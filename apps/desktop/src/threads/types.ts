@@ -21,18 +21,31 @@ export interface ThreadRow {
    *  (`chat`), or the team's work on one of the shop's tasks, which the bot keeps as its notes (`task`). Absent where every
    *  thread is a conversation, as in Practice. The screens say which, so a conversation is never taken for work the team does. */
   kind?: "chat" | "task";
+  /** What a link to it names (item 331b, chat/chatLink.ts): the workspace it lives in and its id there. Only a conversation the
+   *  workspace keeps on the API has one; a thread of one Mac, a terminal or a file never does. */
+  link?: { workspace: string; chat: string };
 }
 
 /** Whether a thread's row offers Remove: a conversation with Buddy, on a runtime that marks its threads (the connected runtime). The
  *  team's work (`task`) is never removed from here, and Practice's threads carry no kind and are archived where a screen offers it. */
 export const canRemove = (row: Pick<ThreadRow, "kind">): boolean => row.kind === "chat";
 
+/** One message of a thread as `thread.open` and `thread.older` give it. `files` (item 238d2) is on a person's message that carried a
+ *  kept text file: its name and its length in characters, never its words. */
+export interface ThreadMessage {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+  ts: number;
+  files?: { name: string; chars: number }[];
+}
+
 export interface ThreadOpenResult {
   thread: string;
   session_id: string;
   title: string;
   cwd: string;
-  messages: { id: string; role: "user" | "assistant"; text: string; ts: number }[];
+  messages: ThreadMessage[];
   running: boolean;
   model: string;
   provider: string;
@@ -60,7 +73,7 @@ export interface ThreadOps {
 }
 
 export type ThreadEvent =
-  | { event: "thread.added"; bot: string; thread: string; title: string }
+  | { event: "thread.added"; bot: string; thread: string; title: string; /** Set on a prepared conversation's announcement, so the main chat does not take it for its own. */ session?: string }
   | { event: "thread.removed"; bot: string; thread: string }
   /** The bot's main-chat answer (`message`) held an ```manut-thread``` block: the bridge opened `thread` for it and
    *  sent the block's task there. The main chat shows one link line under that answer. */

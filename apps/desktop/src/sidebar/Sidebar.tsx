@@ -26,6 +26,7 @@ import type { ShopRow } from "../lib/protocol";
 import { helpedShop, leftWords } from "../lib/shops";
 import { can } from "../runtime";
 import { startedOrigin, useShowingCache, useSignIn } from "../runtime/link";
+import { chatLinkUrl } from "../chat/chatLink";
 import { selectAsks, selectSidebarBots, shopName, useStore, viewedShopName, type ShopsState } from "../state/store";
 import { useSessions } from "../sessions/sessions";
 import { terminalMark } from "../sessions/terminalState";
@@ -57,6 +58,7 @@ import { ChatList, type RecentItem } from "./ChatList";
 import { WorkspaceMenu } from "./WorkspaceMenu";
 import { MoreMenu } from "./MoreMenu";
 import { AccountMenu } from "./AccountMenu";
+import { spentKey, useBudget } from "./budget";
 
 export type { RecentItem } from "./ChatList";
 
@@ -290,7 +292,15 @@ export function Sidebar() {
     why: place === "settled" ? settledWhy(marks[threadRowKey(r.bot, r.thread)]) : null,
     drag: { kind: "thread", bot: r.bot, thread: r.thread },
     ...(canRemove(r) ? { remove: { bot: r.bot, thread: r.thread, title: r.title || untitled } } : {}),
+    ...linkOf(r),
   });
+  // A chat the workspace keeps has a link to copy (item 331b): the web app's hand-off page at the API's own origin, which serves
+  // the web app. Practice and a chat of this Mac have none.
+  const origin = startedOrigin();
+  const linkOf = (r: RecentThread): Pick<RecentItem, "copyLink"> => {
+    const url = origin && r.link ? chatLinkUrl(origin, r.link) : null;
+    return url ? { copyLink: url } : {};
+  };
   const recent = [...parts.pinned.map(item("pinned")), ...parts.recent.map(item(undefined)), ...parts.settled.map(item("settled"))];
   // Manut's row opens the lead's own chat, where its first-week questions and updates arrive; with no team yet, New chat's Home
   const go = (row: PlaceRow) => {
@@ -304,6 +314,8 @@ export function Sidebar() {
   const current = currentRow(s.ui, s.selectedBot, lead);
   // the lanes are read only while the code mode is open, where they are drawn
   const lanes = useMenuLanes(current === "code", !side.hidden);
+  // the month's AI spend and cap of the workspace shown, on Connected only, read again after a turn reports a cost (item 247b)
+  const budget = useBudget(s.shops.current, spentKey(s.chats));
   return (
     <>
       <RowsWatcher />
@@ -340,6 +352,7 @@ export function Sidebar() {
         onNewWorkspace={() => s.openSettings("developer")}
         lanes={{ groups: lanes.groups, marks: lanes.marks, open: s.ui.view === "session" ? s.ui.session : null, onOpen: openLane }}
         machines={<MachineRows variant="menu" />}
+        budget={budget}
         foot={
           <>
             {/* A chip when the home folder's volume is low on space (src/lib/disk.ts), and nothing while it is fine. */}

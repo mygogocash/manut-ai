@@ -5,7 +5,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::messages::{CloseSignal, ErrorCode, Message, OpenRequest};
 use super::records::*;
-use super::{history::History, os};
+use super::{history::History, mask_screen::ScreenMasker, mask_stream::StreamMasker, os};
 
 pub const ACK_WAIT: Duration = Duration::from_secs(30);
 const INPUT_BYTES: usize = 256 * 1024;
@@ -51,8 +51,16 @@ struct Terminal {
     blocked: bool,
     progress: Instant,
     closing: Option<Instant>,
+    /// Masks a terminal's output on both screens (items 205c and 205d); none for a lane, whose stdout the core parses (see
+    /// [`Terminal::output`]).
+    masker: Option<ScreenMasker>,
+    /// Masks a pipe lane's stderr; idle for a terminal, which has no second stream.
+    stderr_masker: StreamMasker,
 }
 impl Terminal {
+    fn masker_for(kind: SessionKind, size: Size) -> Option<ScreenMasker> {
+        (kind == SessionKind::Terminal).then(|| ScreenMasker::new(size))
+    }
     fn detach(&mut self) {
         self.attached = None;
         self.record.attached = false;
@@ -78,21 +86,78 @@ impl Terminal {
         self.signal(signal);
         self.closing = Some(now + Duration::from_secs(2));
     }
+    /// A terminal's output as the program wrote it. It is masked here (item 205c, `docs/terminal-masking.md`) before it
+    /// reaches the ring, the flow-control count or the page, so only masked bytes are ever kept, replayed, counted or
+    /// handed over. A lane's stdout is not masked here: the core parses it, and masks what it shows.
     fn output(&mut self, bytes: Vec<u8>, now: Instant, deliveries: &mut Vec<Delivery>) {
+        let bytes = match &mut self.masker {
+            Some(masker) => masker.feed(&bytes, now),
+            None => bytes,
+        };
+        self.emit(bytes, now, deliveries);
+    }
+    /// A pipe lane's stderr, masked by a masker of its own: it is a second stream, so a key cut across the two streams'
+    /// reads is never one text.
+    fn error_output(&mut self, bytes: Vec<u8>, now: Instant, deliveries: &mut Vec<Delivery>) {
+        let bytes = self.stderr_masker.feed(&bytes, now);
+        self.emit_error(bytes, now, deliveries);
+    }
+    /// Hands on what the maskers held back once their time is up, or at once when `all` (the program ended, or a
+    /// handover is about to freeze the loop). A flush hides more, never less.
+    fn release_held(&mut self, now: Instant, all: bool, deliveries: &mut Vec<Delivery>) {
+        let (out, error) = if all {
+            (
+                self.masker.as_mut().map(|m| m.flush()),
+                Some(self.stderr_masker.flush()),
+            )
+        } else {
+            (
+                self.masker.as_mut().map(|m| m.poll(now)),
+                Some(self.stderr_masker.poll(now)),
+            )
+        };
+        if let Some(bytes) = out {
+            self.emit(bytes, now, deliveries);
+        }
+        if let Some(bytes) = error {
+            self.emit_error(bytes, now, deliveries);
+        }
+    }
+    fn emit_error(&mut self, bytes: Vec<u8>, now: Instant, deliveries: &mut Vec<Delivery>) {
+        if bytes.is_empty() {
+            return;
+        }
+        self.ring.stderr(&bytes);
+        self.deliver(bytes, Stream::Stderr, now, deliveries);
+    }
+    fn emit(&mut self, bytes: Vec<u8>, now: Instant, deliveries: &mut Vec<Delivery>) {
+        if bytes.is_empty() {
+            return;
+        }
         self.ring.push(&bytes);
-        if let Some(peer) = self.attached {
-            if self.unacked == 0 {
-                self.progress = now;
-            }
-            self.unacked = self.unacked.saturating_add(bytes.len() as u64);
-            self.blocked |= self.unacked >= crate::sessions::FLOW_HIGH;
+        self.deliver(bytes, Stream::Output, now, deliveries);
+    }
+    /// Queues `bytes` for the attached peer as frames no larger than a replay's. A masked redraw of a big alternate screen
+    /// can be far past one frame (a read is bounded, the screen it completes is not), and a frame the encoder refuses
+    /// would close the shared connection. The bytes are counted once, in order.
+    fn deliver(&mut self, bytes: Vec<u8>, stream: Stream, now: Instant, deliveries: &mut Vec<Delivery>) {
+        let Some(peer) = self.attached else { return };
+        if self.unacked == 0 {
+            self.progress = now;
+        }
+        self.unacked = self.unacked.saturating_add(bytes.len() as u64);
+        self.blocked |= self.unacked >= crate::sessions::FLOW_HIGH;
+        let id = &self.record.id;
+        // A read is at most one frame, so the common case hands the bytes on without a copy.
+        if bytes.len() <= crate::sessions::COALESCE_BYTES {
+            deliveries.push(Delivery { peer, message: Message::Output { id: id.clone(), stream }, tail: bytes });
+            return;
+        }
+        for chunk in bytes.chunks(crate::sessions::COALESCE_BYTES) {
             deliveries.push(Delivery {
                 peer,
-                message: Message::Output {
-                    id: self.record.id.clone(),
-                    stream: Stream::Output,
-                },
-                tail: bytes,
+                message: Message::Output { id: id.clone(), stream },
+                tail: chunk.to_vec(),
             });
         }
     }
@@ -102,6 +167,9 @@ impl Terminal {
 pub struct Terminals {
     live: HashMap<String, Terminal>,
     ended: VecDeque<String>,
+    /// Masked text a handover's flush put in the rings, for the next tick to deliver if the handover fails and this loop
+    /// goes on; a handover that succeeds drops it, and the page replays the ring from the successor.
+    pending: Vec<Delivery>,
     /// Why the newest open was refused, for a test to print (item 153m): the step that failed and the system's error
     /// number, never a request's words.
     #[cfg(test)]
@@ -139,6 +207,13 @@ impl Terminals {
                     // Queued input is not transferred, so part of a line already written cannot be rebuilt.
                     complete: t.ring.complete() && t.offset == 0 && !t.uncommitted,
                 },
+                drawing: t.masker.as_ref().and_then(|m| m.drawing()),
+                // Every terminal's ring here holds only bytes the masker handed on, an exited one's included.
+                masked: t.record.kind == SessionKind::Terminal,
+                // Every session's stderr ring here holds only bytes its stream masker handed on.
+                stderr_masked: true,
+                // Where the program's bytes stood inside a control sequence, with no text (item 205f).
+                scanning: t.masker.as_ref().and_then(|m| m.scanning()),
             });
             output.push(bytes);
             stderr.push(t.ring.error_bytes());
@@ -175,9 +250,21 @@ impl Terminals {
         {
             return Err(os::refused());
         }
+        // The shadows' cells are the daemon's memory, so a manifest past the budget is refused as an open past it is.
+        let shadows: u32 = manifest
+            .sessions
+            .iter()
+            .filter(|e| e.session.kind == SessionKind::Terminal)
+            // An exited terminal released its shadow when it ended, so it holds no cells here either.
+            .filter(|e| matches!(e.session.status, SessionState::Running {}))
+            .map(|e| e.session.size.cells())
+            .fold(0, u32::saturating_add);
+        if shadows > MAX_TOTAL_CELLS {
+            return Err(os::refused());
+        }
         let mut adopted = Self::default();
         let mut fds = fds.into_iter();
-        for (((entry, bytes), error), tape) in manifest
+        for (((mut entry, mut bytes), error), tape) in manifest
             .sessions
             .into_iter()
             .zip(output)
@@ -189,11 +276,41 @@ impl Terminals {
             {
                 return Err(os::refused());
             }
+            // A predecessor from before the masker kept a terminal's output as the program wrote it, so its ring may hold
+            // a credential and the successor's masker, which only guards what comes next, would replay it as if masked.
+            // That history is dropped and counted as dropped (the replay says it is incomplete); the program goes on.
+            if entry.session.kind == SessionKind::Terminal && !entry.masked && !bytes.is_empty() {
+                entry.retained.dropped = entry.retained.dropped.saturating_add(bytes.len() as u64);
+                entry.retained.complete = false;
+                bytes.clear();
+            }
+            // The same for a lane's stderr: the predecessor's stderr masker only guards what comes next, so retained
+            // stderr that was never masked is dropped and counted as dropped, and the lane's replay says it is incomplete.
+            let mut error = error;
+            if entry.session.kind == SessionKind::Lane && !entry.stderr_masked && !error.is_empty() {
+                entry.retained.dropped = entry.retained.dropped.saturating_add(error.len() as u64);
+                entry.retained.complete = false;
+                error.clear();
+            }
             let ring =
                 History::restore(&entry, &bytes, &error, &tape).map_err(|_| os::refused())?;
+            let stderr_tail = error;
             let mut record = entry.session;
             record.attached = false;
+            // The successor's masker starts from the ring, which holds only masked bytes: on the alternate screen its
+            // shadow is the screen the page shows, so its diffs go on from there and nothing unmasked crossed (item 205d).
+            // The scanners start where the predecessor's stood inside a control sequence, so the rest of one cut at the
+            // handover is read as the page reads it (item 205f answers 205c's question; a predecessor from before it
+            // carried none, and the masker then starts in text as 205c had it).
+            // An exited terminal keeps no masker, as on the live path: it has nothing more to mask and holds no shadow.
             let running = matches!(record.status, SessionState::Running {});
+            let masker = (record.kind == SessionKind::Terminal && running).then(|| {
+                let mut m = ScreenMasker::resumed(record.size, &ring.replay(), ring.alternate(), entry.drawing);
+                if let Some(s) = entry.scanning {
+                    m.resume_scanning(s);
+                }
+                m
+            });
             let pty = if running {
                 Some(match record.kind {
                     SessionKind::Terminal => os::Program::Terminal(os::Terminal::adopt(
@@ -229,6 +346,8 @@ impl Terminals {
                     blocked: false,
                     progress: Instant::now(),
                     closing: None,
+                    masker,
+                    stderr_masker: StreamMasker::resumed(&stderr_tail),
                 },
             );
         }
@@ -268,6 +387,15 @@ impl Terminals {
                     .unwrap_or_default()
             })
             .collect()
+    }
+
+    /// The cells the live terminals' shadow screens hold together, against [`MAX_TOTAL_CELLS`].
+    fn shadow_cells(&self) -> u32 {
+        self.live
+            .values()
+            .filter(|t| t.masker.is_some())
+            .map(|t| t.record.size.cells())
+            .fold(0, u32::saturating_add)
     }
 
     fn prune(&mut self) {
@@ -331,6 +459,9 @@ impl Terminals {
                 if self.live.contains_key(&request.id) {
                     return Err(ErrorCode::Busy);
                 }
+                if request.kind == SessionKind::Terminal && self.shadow_cells().saturating_add(request.size.cells()) > MAX_TOTAL_CELLS {
+                    return Err(ErrorCode::Busy);
+                }
 
                 // The app builds the complete launch plan from its allow-list. Only a proved app reaches here.
                 let pty = os::Program::spawn(&request).map_err(|_why| {
@@ -391,6 +522,8 @@ impl Terminals {
                         blocked: false,
                         progress: now,
                         closing: None,
+                        masker: Terminal::masker_for(kind, size),
+                        stderr_masker: StreamMasker::new(),
                     },
                 );
             }
@@ -409,6 +542,22 @@ impl Terminals {
                 if !t.record.keep {
                     t.owner = peer;
                 }
+                // Masked bytes a failed handover's flush left for the next tick are already in the ring. A replay carries
+                // them (and counts their credit afresh), so sending them again would be acknowledged twice and overrun
+                // `unacked`. Without a replay the same peer still gets them, and `detach` having cleared their credit, they
+                // are counted again here; another peer never asked for them.
+                let mut kept = Vec::new();
+                for d in std::mem::take(&mut self.pending) {
+                    let ours = matches!(&d.message, Message::Output { id: i, .. } if *i == id);
+                    if !ours {
+                        kept.push(d);
+                    } else if !replay && d.peer == peer {
+                        t.unacked = t.unacked.saturating_add(d.tail.len() as u64);
+                        t.progress = now;
+                        kept.push(d);
+                    }
+                }
+                self.pending = kept;
                 if replay {
                     for (stream, bytes) in [
                         (Stream::Reconstruction, t.ring.reconstruction()),
@@ -509,11 +658,21 @@ impl Terminals {
             Message::Resize { id, size } => {
                 // As an input: a resize that races a detach, the program's exit or its end changes nothing, for that program
                 // alone, and never ends the connection (train 18 review). A terminal that will not take a size keeps its own.
+                if size.validate().is_err() {
+                    return Ok(());
+                }
+                let others = self.shadow_cells();
                 let Some(t) = self.held(&id, peer) else {
                     return Ok(());
                 };
-                if t.pty.as_ref().is_some_and(|pty| pty.resize(size).is_ok()) {
+                // A resize that would push the shadows past the budget is not taken, as one the pty refuses is not.
+                let grown = t.masker.is_some()
+                    && others.saturating_sub(t.record.size.cells()).saturating_add(size.cells()) > MAX_TOTAL_CELLS;
+                if !grown && t.pty.as_ref().is_some_and(|pty| pty.resize(size).is_ok()) {
                     t.record.size = size;
+                    if let Some(masker) = &mut t.masker {
+                        masker.resize(size, std::time::Instant::now());
+                    }
                 }
             }
             Message::Foreground { id } => {
@@ -557,8 +716,41 @@ impl Terminals {
     fn held(&mut self, id: &str, peer: u64) -> Option<&mut Terminal> {
         self.live.get_mut(id).filter(|t| t.attached == Some(peer))
     }
-    pub fn tick(&mut self, now: Instant) -> Vec<Delivery> {
+    /// Before a handover freezes this loop: everything the maskers hold goes into the rings, masked as a time out masks
+    /// it, so the successor's rings lack nothing and none of it crosses unmasked (item 205c).
+    pub fn flush_held(&mut self, now: Instant) {
         let mut out = Vec::new();
+        for t in self.live.values_mut() {
+            t.release_held(now, true, &mut out);
+        }
+        self.pending.extend(out);
+    }
+    /// The soonest a masker's held output is due, so the loop wakes for it rather than at its next 25 ms wait: the
+    /// alternate screen's drawing waits for its hold (item 205d), and should wait no longer.
+    pub fn deadline(&self) -> Option<Instant> {
+        self.live
+            .values()
+            .flat_map(|t| [t.masker.as_ref().and_then(|m| m.deadline()), t.stderr_masker.deadline()])
+            .flatten()
+            .min()
+    }
+    pub fn tick(&mut self, now: Instant) -> Vec<Delivery> {
+        // Output a failed handover left is sent only to the peer still attached to its terminal: after a detach the peer
+        // has no credit for it. It waits, for a same-peer attach without a replay to count and send (`attach`), and goes
+        // when its terminal does.
+        let mut out = Vec::new();
+        for d in std::mem::take(&mut self.pending) {
+            let owner = match &d.message {
+                Message::Output { id, .. } => Some(id),
+                _ => None,
+            };
+            match owner.map(|id| self.live.get(id)) {
+                None => out.push(d),
+                Some(Some(t)) if t.attached == Some(d.peer) => out.push(d),
+                Some(Some(_)) => self.pending.push(d),
+                Some(None) => {}
+            }
+        }
         let mut ended = Vec::new();
         for (id, t) in &mut self.live {
             if t.unacked > 0 && now.saturating_duration_since(t.progress) >= ACK_WAIT {
@@ -617,22 +809,7 @@ impl Terminals {
                     if let Ok(n) = pipes.read_error(&mut error) {
                         if n > 0 {
                             error.truncate(n);
-                            t.ring.stderr(&error);
-                            if let Some(peer) = t.attached {
-                                t.unacked += n as u64;
-                                t.blocked |= t.unacked >= crate::sessions::FLOW_HIGH;
-                                if t.unacked == n as u64 {
-                                    t.progress = now;
-                                }
-                                out.push(Delivery {
-                                    peer,
-                                    message: Message::Output {
-                                        id: id.clone(),
-                                        stream: Stream::Stderr,
-                                    },
-                                    tail: error,
-                                });
-                            }
+                            t.error_output(error, now, &mut out);
                         }
                     }
                 }
@@ -661,6 +838,9 @@ impl Terminals {
                     t.output(bytes, now, &mut out);
                 }
             }
+            // Text held back in case a key was still arriving goes out once its time is up, even when the program has
+            // said nothing more and even while the page's credit is spent: it is a few hundred bytes at most.
+            t.release_held(now, false, &mut out);
             // Reap only after EOF, so all final output precedes exit. A detached lane that is not read (its history is
             // full, or no longer reaches back) never sees EOF, so its exit alone ends it: nothing would read that
             // output anyway. No signal follows a reaped identity.
@@ -669,11 +849,16 @@ impl Terminals {
                 && t.closing.is_none()
                 && t.ring.read_limit(false) == 0;
             if t.pty.as_ref().is_some_and(|p| p.eof() || unread) {
+                // Nothing more is coming to finish a key, so what is held goes out masked before the exit.
+                t.release_held(now, true, &mut out);
                 if let Some(code) = t.pty.as_mut().and_then(|p| p.exit()) {
                     t.pty = None;
                     t.closing = None;
                     t.record.status = SessionState::Exited { code };
                     t.ring.shrink(TOMBSTONE_HISTORY);
+                    // Its final output was flushed above, so the shadow screen is no longer needed: dropping it frees
+                    // its cells for the budget. The ring stays for a replay.
+                    t.masker = None;
                     if let Some(peer) = t.attached {
                         out.push(Delivery::new(
                             peer,
@@ -749,6 +934,23 @@ pub(crate) mod tests {
             );
             std::thread::sleep(Duration::from_millis(2));
         }
+    }
+    /// A terminal that has exited keeps its ring for a replay but not its shadow screen, so two exited terminals of the
+    /// biggest size do not leave the budget full for the next open.
+    #[test]
+    fn an_exited_terminal_gives_its_shadow_cells_back() {
+        let mut t = Terminals::default();
+        let id = open(&mut t, 1, "exit 0", true);
+        assert!(t.shadow_cells() > 0);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while matches!(t.list()[0].status, SessionState::Running {}) {
+            t.tick(Instant::now());
+            assert!(Instant::now() < deadline, "the program did not exit");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(matches!(t.list()[0].status, SessionState::Exited { .. }));
+        assert_eq!(t.shadow_cells(), 0);
+        assert!(t.live[&id].masker.is_none());
     }
     #[test]
     fn s2_detach_wait_and_replay_never_answers_a_waiting_agent() {
@@ -1251,3 +1453,7 @@ pub(crate) fn test_client_with(health: super::messages::Health) -> std::sync::Ar
     });
     super::client::Client::from_stream_with(client, health).unwrap()
 }
+
+#[cfg(test)]
+#[path = "terminals_mask_tests.rs"]
+mod mask_tests;

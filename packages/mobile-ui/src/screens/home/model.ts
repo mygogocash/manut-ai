@@ -44,8 +44,9 @@ export function needsTarget(card: NeedsCard): ChatPlace {
   return { host: card.oldest.host, chat: card.oldest.row.chat };
 }
 
-/** Where a deck card goes when pressed: a chat, the page that says what is wrong with a Mac, or nowhere (a note). */
-export type CardGo = { kind: "chat"; place: ChatPlace } | { kind: "more" } | null;
+/** Where a deck card goes when pressed: a chat, the page that says what is wrong with a Mac, Manut's updates (the morning
+ *  brief, item 350a), or nowhere (a note). */
+export type CardGo = { kind: "chat"; place: ChatPlace } | { kind: "more" } | { kind: "feed" } | null;
 
 /** One card of the deck. `id` is stable across renders, so a card keeps its place and the list can drop a repeat. Nothing on
  *  a card answers an ask: a card either says something or opens a page. */
@@ -58,6 +59,10 @@ export interface HomeCard {
   readonly line?: string;
   /** A small tag: the chat's state, or a note's tone. */
   readonly tag?: { readonly text: string; readonly tone: TagTone };
+  /** Words of the card's own under the title: the morning brief's summary (item 350a), already masked and capped by the API. */
+  readonly text?: string;
+  /** Hides the card on this device (the morning brief's); a card without it stays until its source drops it. */
+  readonly dismiss?: { readonly label: string; readonly run: () => void };
   readonly go: CardGo;
 }
 
@@ -96,6 +101,18 @@ export function deckOf<Ctx>(sources: readonly CardSource<Ctx>[], ctx: DeckContex
     }
   }
   return out;
+}
+
+/** The morning brief as a deck card (item 350a): its title, the summary's words, when it was written, the feed it opens and
+ *  the button that hides it on this device. The words are the API's, already masked and capped; nothing is added to them. */
+export function briefCard(brief: { readonly id: string; readonly text: string }, words: { title: string; dismiss: string }, when: string, dismiss: () => void, go: CardGo): HomeCard {
+  return { id: `brief:${brief.id}`, source: "brief", title: words.title, text: brief.text, line: when, go, dismiss: { label: words.dismiss, run: dismiss } };
+}
+
+/** A deck with a card put first (the morning brief is the deck's first card), each id once, at most `DECK_MAX`. */
+export function leadWith(card: HomeCard | null, deck: readonly HomeCard[]): HomeCard[] {
+  if (!card) return [...deck];
+  return [card, ...deck.filter((c) => c.id !== card.id)].slice(0, DECK_MAX);
 }
 
 /** What the composer pill does on Home: starts a chat, or says in one line why it cannot (and then is not shown). */

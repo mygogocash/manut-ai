@@ -1,6 +1,7 @@
 import type { OptionEffect } from "@manut/approval-core";
-import { cloudClient, type CloudClient, type CloudTransport } from "@manut/mobile-ui";
+import { cloudClient, type CloudClient, type CloudTransport, appStrings, type AppStrings, MacTab, type OpenedLink } from "@manut/mobile-ui";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useBriefFeed } from "./brief";
 import { useApiSetup, type PilotApi, type WebShop } from "../api";
 import { SHOP_TIME_ZONE } from "../format";
 import { joinStrings } from "../join/strings";
@@ -12,13 +13,14 @@ import { Loading, Notice, OWNER_CARD as CARD, Pulse, whenText } from "../ui/owne
 import { answeredWords, askParts, AskCard, NeedsNotices, outcomeWords, type Tone } from "./AskCard";
 import { askId, type Outcome } from "./asks";
 import { apiErrorOf, pilotTransport } from "./cloud";
-import { MacTab } from "./mac/MacTab";
 import { browserSubscriber, type Subscriber, WorkspaceNotify } from "./WorkspaceNotify";
-import { macSetup, takeOpenedLink, type OpenedLink } from "./mac/setup";
+import { macSetup, takeOpenedLink } from "./mac/setup";
 import { decideAsk, isOver, readInFull, readNeeds, searchableAsks, type Ask, type NeedsRead } from "./needs";
 import type { ShellView } from "./OwnerShell";
 import { MOBILE_SHELL } from "./shellSwitch";
-import { appStrings, type AppStrings } from "./strings";
+import { OneChat } from "./OneChat";
+import { appRefOf, isAppChatPath } from "../open/chatLink";
+import { usePathname } from "../router";
 
 /// The owner's web app (`/app/`, docs/web-app.md): what a shop owner, or one of their helpers, adds to their phone's home
 /// screen. They sign in with a code sent to their email, see what waits for them across their shops, and approve or
@@ -66,6 +68,12 @@ export function shellViewOf(hash: string, signedIn = true): ShellView {
   return !signedIn && (view === "needs" || view === "shops" || view === "scheduled" || view === "customize" || view === "sites" || view === "data") ? "today" : view;
 }
 
+/// The shell's view for an address: a chat's own address (`/app/chat/...`) shows that chat whatever the hash names, because the
+/// shell draws the supplied body only for some views and a link with no hash would otherwise land on Home.
+export function shellViewFor(hash: string, chatPath: boolean, signedIn = true): ShellView {
+  return chatPath ? "chat" : shellViewOf(hash, signedIn);
+}
+
 /// The address's part after `#`, followed as it changes.
 function useHash(): string {
   const [hash, setHash] = useState(() => window.location.hash);
@@ -101,7 +109,24 @@ function partOfDay(now: number): "morning" | "afternoon" | "evening" {
   return hour < 12 ? "morning" : hour < 18 ? "afternoon" : "evening";
 }
 
-type Answered = { ask: Ask; outcome: Outcome; tone: Tone; text: string };
+/// `settled` is set once a read has found the ask gone from the list, so the next read can retire a finished card.
+type Answered = { ask: Ask; outcome: Outcome; tone: Tone; text: string; settled?: boolean };
+
+/// What the held cards become after a read that is authoritative: a card whose ask is no longer listed and that only
+/// reports something finished (sent, declined, already decided) is shown for one more read and then retired, so Needs
+/// can say nothing waits. A warning or an error ("do not send it again") stays until the sign-in ends, and so does an
+/// approval still "sending": the decision is recorded but delivery has not been settled, and the recent listing records
+/// only the decision, so the card must not be retired on its say-so.
+function reconcileAnswered(current: Map<string, Answered>, listed: Set<string>): Map<string, Answered> {
+  const next = new Map<string, Answered>();
+  for (const [id, one] of current) {
+    const delivering = one.outcome.kind === "decided" && one.outcome.approved
+      && one.outcome.action !== "confirmed" && one.outcome.action !== "failed" && one.outcome.action !== "unknown";
+    if (listed.has(id) || delivering || one.tone === "warn" || one.tone === "err") next.set(id, one);
+    else if (!one.settled) next.set(id, { ...one, settled: true });
+  }
+  return next;
+}
 
 export function OwnerApp({ cloud: transport }: {
   /** The live app's way to the API (`webTransport`, main.tsx). Without one, as in practice mode and the tests, the shared
@@ -119,6 +144,11 @@ export function OwnerApp({ cloud: transport }: {
   const online = useOnline();
   const hash = useHash();
   const tab = tabOf(hash);
+  // A chat link opened in the browser (item 331b): `/app/chat/<workspace>/<chat>` draws that one chat in place of the tabs.
+  // The address is never changed by signing in, so a link opened while signed out comes back to the same chat after it.
+  const pathname = usePathname();
+  const chatPath = isAppChatPath(pathname);
+  const chatRef = useMemo(() => appRefOf(pathname), [pathname]);
   const [phase, setPhase] = useState<Phase>({ name: "starting" });
   const [needs, setNeeds] = useState<NeedsRead | null>(null);
   const [readAt, setReadAt] = useState<number | null>(null);
@@ -132,6 +162,9 @@ export function OwnerApp({ cloud: transport }: {
   const [signOutError, setSignOutError] = useState<string | null>(null);
   const inFlight = useRef(false);
   const readSeq = useRef(0);
+  // Counts the sign-ins this page has ended (sign-out, a deleted account, a linked chat's 401). An answer that was out when one
+  // ended must not write its request into `answered` afterwards, or the next person to sign in on this tab would see it held.
+  const sessionSeq = useRef(0);
   // The Your Mac tab's backend, made once: practice mode's pretend Mac, or the relay on this origin.
   const [mac] = useState(() => macSetup(mode, s.mac.passkeyName));
   // The browser's push subscription for the workspace notifications row (item 349), made once.
@@ -187,6 +220,10 @@ export function OwnerApp({ cloud: transport }: {
   }, [online, start]);
 
   const shops = phase.name === "in" ? phase.shops : null;
+  // The owned workspace's update feed, for the morning brief on Home and in the Manut tab (item 350a, brief.ts).
+  // The brief reads again with each refresh of the app's own below, so a summary published after the app opened arrives.
+  const [briefTick, setBriefTick] = useState(0);
+  const briefFeed = useBriefFeed(api, shops, online, briefTick);
 
   async function read(): Promise<void> {
     if (!shops) return;
@@ -199,6 +236,8 @@ export function OwnerApp({ cloud: transport }: {
         flow.reset(s.signedOutBody);
         // What the last read held belongs to the session that has just ended.
         setNeeds(null);
+        sessionSeq.current += 1;
+        setAnswered(new Map());
         setPhase({ name: "signIn" });
         return;
       }
@@ -208,6 +247,12 @@ export function OwnerApp({ cloud: transport }: {
       }
       setOffline(false);
       setNeeds(next);
+      // A shop that failed to list leaves its asks out, so a card whose ask is "gone" may only be unread: retire cards
+      // after complete reads alone.
+      if (readInFull(next)) {
+        const listed = new Set(next.asks.map((ask) => askId(ask.approval)));
+        setAnswered((current) => reconcileAnswered(current, listed));
+      }
       setReadAt(Date.now());
       if (next.shops) setPhase({ name: "in", shops: next.shops });
     } catch {
@@ -226,10 +271,16 @@ export function OwnerApp({ cloud: transport }: {
     if (!shops || !online) return;
     void readNow.current();
     const timer = setInterval(() => {
-      if (document.visibilityState !== "hidden") void readNow.current();
+      if (document.visibilityState !== "hidden") {
+        void readNow.current();
+        setBriefTick((n) => n + 1);
+      }
     }, REFRESH_MS);
     const visible = () => {
-      if (document.visibilityState === "visible") void readNow.current();
+      if (document.visibilityState === "visible") {
+        void readNow.current();
+        setBriefTick((n) => n + 1);
+      }
     };
     document.addEventListener("visibilitychange", visible);
     return () => {
@@ -238,20 +289,21 @@ export function OwnerApp({ cloud: transport }: {
     };
   }, [shops, online]);
 
-  // Leaving Needs you clears what was answered here; its outcomes are in Answered lately by then.
-  useEffect(() => {
-    setAnswered(new Map());
-  }, [tab]);
+  // What was answered here is kept across tab changes, because the Manut thread stays mounted and a delivery warning
+  // ("do not send it again") must still be there on return. It is cleared when the sign-in ends (see sign out below).
 
   async function answer(ask: Ask, effect: OptionEffect): Promise<void> {
     if (inFlight.current || !online) return;
     inFlight.current = true;
     const id = askId(ask.approval);
+    const session = sessionSeq.current;
     setBusy({ ask: id, effect });
     let outcome: Outcome;
     try {
       outcome = await decideAsk(api, ask, effect);
-      const words = outcomeWords(s, outcome, ask);
+      // An answer that was out when a sign-in ended is dropped whole, so it neither puts its card back nor reads again.
+      if (session !== sessionSeq.current) return;
+      const words = outcomeWords(s, outcome, ask, Date.now(), mode === "fake");
       setAnswered((current) => new Map(current).set(id, { ask, outcome, ...words }));
     } finally {
       inFlight.current = false;
@@ -259,6 +311,8 @@ export function OwnerApp({ cloud: transport }: {
     }
     // The other requests can be answered again as soon as this one has its answer; reading the shops again does not
     // hold them.
+    // A sign-in that ended while the answer was out has no shops to read, and a read begun now would load them for no one.
+    if (session !== sessionSeq.current) return;
     if (isOver(outcome) || outcome.kind === "unclear" || outcome.kind === "session_ended") await read();
   }
 
@@ -268,6 +322,7 @@ export function OwnerApp({ cloud: transport }: {
     // A read still out belongs to the account that is gone: moving the count on makes its late answer fail the guard in `read`, so
     // it cannot set the requests again or reopen the signed-in session.
     readSeq.current += 1;
+    sessionSeq.current += 1;
     setReading(false);
     setNeeds(null);
     setReadAt(null);
@@ -287,6 +342,8 @@ export function OwnerApp({ cloud: transport }: {
         setSignOutError(ended.refusal.kind === "offline" ? s.signOutOffline : s.signOutFailed);
         return;
       }
+      readSeq.current += 1;
+      sessionSeq.current += 1;
       setNeeds(null);
       setReadAt(null);
       setAnswered(new Map());
@@ -301,7 +358,7 @@ export function OwnerApp({ cloud: transport }: {
   }
 
   let body: ReactNode;
-  if (tab === "mac" && phase.name !== "starting") {
+  if (tab === "mac" && phase.name !== "starting" && !chatPath) {
     body = <MacTab s={s} backend={mac.backend} practice={mac.practice} opened={opened} />;
   } else switch (phase.name) {
     case "starting":
@@ -328,7 +385,20 @@ export function OwnerApp({ cloud: transport }: {
       );
       break;
     case "in":
-      body = (
+      body = chatPath ? (
+        <OneChat key={pathname} api={api} chat={chatRef} s={s} onSignedOut={() => {
+          // A read begun before this sign-out must not set the signed-in view again when it ends.
+          readSeq.current += 1;
+          sessionSeq.current += 1;
+          // What the last person loaded must not wait in memory for the next one to sign in on this tab (as signOut() clears it);
+          // the chat's pathname stays, so signing in again returns to the linked chat.
+          setNeeds(null);
+          setReadAt(null);
+          setAnswered(new Map());
+          flow.reset(s.signedOutBody);
+          setPhase({ name: "signIn" });
+        }} />
+      ) : (
         <SignedIn
           s={s}
           tab={tab}
@@ -363,9 +433,11 @@ export function OwnerApp({ cloud: transport }: {
   if (OwnerShell) {
     // The mobile shell (item 336), behind its switch: the same views, in its places. Its Workspaces view is the Shops view
     // with the words that name a workspace.
-    const view = shellViewOf(hash, phase.name === "in");
+    const view = shellViewFor(hash, chatPath, phase.name === "in");
     const shellBody =
-      phase.name === "in" && view === "shops" ? (
+      phase.name === "in" && chatPath ? (
+        body
+      ) : phase.name === "in" && view === "shops" ? (
         <SignedIn
           s={{ ...s, shopsTitle: s.shell.workspacesTitle, youOwn: s.shell.youOwnWorkspace, shopNotReady: s.shell.workspaceNotReady }}
           tab="shops"
@@ -423,7 +495,9 @@ export function OwnerApp({ cloud: transport }: {
               onAnswer: (ask, effect) => void answer(ask, effect),
               onPassedOn: () => void read(),
             } : null}
+            linkedChat={chatPath}
             mode={mode}
+            feed={briefFeed}
           />
         </Suspense>
       </div>
@@ -468,7 +542,7 @@ export function OwnerApp({ cloud: transport }: {
           {body}
         </main>
       </div>
-      {phase.name !== "starting" && <Tabs s={s} tab={tab} tabs={phase.name === "in" ? TABS : SIGNED_OUT_TABS} />}
+      {phase.name !== "starting" && !chatPath && <Tabs s={s} tab={tab} tabs={phase.name === "in" ? TABS : SIGNED_OUT_TABS} />}
     </div>
   );
 }

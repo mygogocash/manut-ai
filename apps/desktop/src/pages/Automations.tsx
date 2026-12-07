@@ -223,20 +223,24 @@ export function AutomationsPage() {
             <span className="pg-summary" data-testid="auto-summary">
               {summary}
             </span>
-            <button
-              type="button"
-              className="pg-btn"
-              onClick={() => {
-                setAdding(false);
-                if (!addingWatch) s.openAutomations(null);
-                setAddingWatch((v) => !v);
-              }}
-              aria-expanded={addingWatch}
-              data-testid="watch-new"
-            >
-              <PlusIcon />
-              {t("watch.new")}
-            </button>
+            {/* A watch is a Hermes job made through `automations.add`, which Connected refuses (item 238c2): the control is left out
+                there until a watch has a Connected path, rather than shown and refused. */}
+            {!connected && (
+              <button
+                type="button"
+                className="pg-btn"
+                onClick={() => {
+                  setAdding(false);
+                  if (!addingWatch) s.openAutomations(null);
+                  setAddingWatch((v) => !v);
+                }}
+                aria-expanded={addingWatch}
+                data-testid="watch-new"
+              >
+                <PlusIcon />
+                {t("watch.new")}
+              </button>
+            )}
             <button
               type="button"
               className="pg-btn"
@@ -258,7 +262,7 @@ export function AutomationsPage() {
             </p>
           )}
           {adding && (connected ? <NewRoutineForm key={s.shops.current ?? ""} onDone={() => setAdding(false)} /> : <NewForm bots={bots} initial={bot?.name} onDone={() => setAdding(false)} />)}
-          {addingWatch && <NewWatchForm bots={bots} initial={bot?.name} onDone={() => setAddingWatch(false)} />}
+          {addingWatch && !connected && <NewWatchForm bots={bots} initial={bot?.name} onDone={() => setAddingWatch(false)} />}
           {shown.length === 0 ? (
             <div className="pg-empty" data-testid="auto-empty">
               <b>{filter ? t("auto.emptyBot", { bot: nameOf(filter) }) : t("auto.empty")}</b>

@@ -2383,6 +2383,11 @@ AI budget only while the owner has it on (the owner, 5 Dec 2026).
   gateway's settings cannot be read). `POST { on?, hour?, minute?, language?, timeZone? }` (at least one key; a body without `on` leaves the switch as it is) sets it: `hour` 0 to 23, `minute`
   0, 15, 30 or 45, `language` one of `en`, `ja`, `ko`, `zh`, `th`, `timeZone` an IANA zone; what is left out stays as it was.
   `GET /v1/tenant/export` carries it as `dailySummary`, and every wipe of the tenant removes it and its clock.
+  The desktop sends the language it is shown in (`en`, `ja`, `ko` or `zh`) with every save (item 333c), so the summary is
+  written in the words the owner reads the app in; an app that names none leaves the language as it was. Turning the switch
+  on or off writes `summary.turned_on` or `summary.turned_off` to the shop's audit log, by the owner's session, in the same
+  storage write as the switch, with an empty subject: never the hour, the language or a word. The same value again, and an
+  edit of the hour or language alone, write no entry. The actor is the Worker's own: a body naming one is refused 400.
 - **Who.** The owner's own shop session alone: a helper is refused 403 `owner_only` whatever the owner lets them see, and a
   `summary` post is the owner's alone in the feed. Order: who is asking (401 or 503), the role (403), the method (`GET` or
   `POST`, else 405), the query (any: 400) and the body (400 `invalid_request`, 413), then the shop (404 for a person's own
@@ -2620,6 +2625,10 @@ operator's Access identity.
 | `POST /v1/admin/people/away` | `{ tenant, helperId, until }` | `{ away: AwayView }`; 400 `bad_date` (not a time in the future); 404 `not_a_helper` |
 | `POST /v1/admin/people/away/clear` | `{ tenant }` | `{ away: null }` |
 
+A helper's grants and the sign-out of one of their devices (item 237k), and what a helper may see (item 237i), have no operator
+route: `POST /v1/admin/people/grants`, `/devices/sign-out` and `/access` answer 404 `not_found`, since what a helper may have is
+the owner's to grant (the lead's ruling on #425).
+
 - **Invites.** `identity` is `{ kind: "line", id }` (a LINE account id, compared exactly) or `{ kind: "email", address }`
   (compared without case); `name` is 1 to 80 characters once trimmed. 400 `invalid_request` for another shape or name,
   400 `bad_identity` for an empty id or an address with no `@`, 409 `already_invited` while an open invite names the
@@ -2643,6 +2652,8 @@ type People = {
   tenant: string;
   owner: { name: string; account: OwnerAccountView | null };   // the account linked as the owner's ("Several shops")
   helpers: { id: string; name: string; identity: Identity; joinedAt: string; devices: number;   // devices: sessions open now
+    hours: { from: string; to: string } | null;   // the usual hours the helper wrote, words only (item 237k)
+    grants: { hours: boolean };                   // what the owner let them do beyond every helper; off by default
     sees: { sales: boolean; chats: boolean } }[];   // what the owner lets them see (item 237i), both false until set
   invites: InviteView[];
   away: AwayView | null;
@@ -2677,6 +2688,8 @@ no `tenant`. Each makes its change through the same operation of the shop's reco
 | `POST /v1/people/remove` | `{ helperId }` | `{ removed, sessionsEnded, invitesRevoked, coverEnded }`; 404 `not_a_helper` |
 | `POST /v1/people/away` | `{ helperId, until }` | `{ away: AwayView }`; 400 `bad_date`; 404 `not_a_helper` |
 | `POST /v1/people/away/clear` | `{}` | `{ away: null }` |
+| `POST /v1/people/grants` | `{ helperId, grant, allowed }` | `{ helperId, grants: { hours } }`; 404 `not_a_helper`. The owner's session or the shop's own session: no operator route |
+| `POST /v1/people/devices/sign-out` | `{ helperId, deviceId }` | `{ helperId, signedOut }`; 404 `unknown_device`. The owner's session or the shop's own session: no operator route |
 | `POST /v1/people/access` | `{ helperId, access, on }`: `access` is `sales` or `chats`, `on` a boolean | `{ helperId, sees: { sales, chats } }`; 404 `not_a_helper` |
 
 - **Who.** An owner session of the account linked to the shop, and the shop's own session (the lifted auth's, whose
@@ -2723,7 +2736,44 @@ type Devices = { devices: { id: string; helperId: string; name: string; openedAt
   `people_unavailable` when the session or the shop's record cannot be read, never a shorter list.
 - Reading it writes nothing, not even to the audit log.
 
+**Grants, usual hours and Security** (item 237k; `docs/people.md`, "Usual hours and the Security page").
+
+- **`POST /v1/people/grants`** turns one grant on or off for one helper. `grant` is one the record knows (today only
+  `"hours"`: the helper may write their own usual hours) and `allowed` exactly `true` or `false`; anything else is 400
+  `invalid_request`. Every grant is off until the owner turns it on. A turn that changes nothing writes and logs nothing;
+  otherwise the log has `helper.hours_allowed` or `helper.hours_disallowed` with the `helperId`. Turning `hours` off also
+  takes away the hours the helper wrote. A grant adds nothing else: every owner's route still answers the helper's session
+  403 `owner_only`, and approval-core's `mayDecide` is unchanged.
+- **`GET /v1/people/security`** with no body: each helper with each device they are signed in on now, last seen first.
+
+  ```ts
+  type Security = { helpers: { id: string; name: string; devices: { id: string;
+    kind: "app" | "mac" | "windows" | "linux" | "iphone" | "ipad" | "android" | "other" | null;
+    signedInAt: string; lastSeenAt: string }[] }[] };
+  ```
+
+  `id` is the session's id, as `GET /v1/people/devices` names it: no credential. `kind` is read from the User-Agent of the
+  request that opened the session (`app` for none, and for `ManutAI-App`, which is what the desktop's shell sends), null for a session opened
+  before it was kept; it is a label, and nothing decides anything by it. `lastSeenAt` moves when a request with the session
+  is checked more than ten minutes after it last moved, in a write that logs nothing and pings no desktop.
+- **`POST /v1/people/devices/sign-out`** with `{ helperId, deviceId }` ends that one session as the device's own sign-out
+  (`POST /v1/shops/session/end`) does: it leaves the record and the helper's open sessions in one write, its token answers
+  401 `unauthorized` from then on, and the helper's other sessions are untouched. A device that is not that helper's or no
+  longer signed in is 404 `unknown_device`. The log has `helper.device_signed_out` with the `helperId`.
+- **Who.** The owner's session and the shop's own session. The operator has no route for the grant or the device
+  sign-out: both answer 404 `not_found`, as the operator section says. A helper's session answers 403 `owner_only` on all
+  three.
+
 ### A helper's own routes
+
+**`GET /v1/people/me`** and **`POST /v1/people/me/hours`** with a helper session (item 237k): the helper's own place at the
+session's shop, `{ helper: { id, name }, hours: { from, to } | null, grants: { hours } }`, and writing or clearing their usual
+hours with exactly `{ hours: { from, to } }` or `{ hours: null }`. `from` and `to` are two different times of day, `HH:MM`
+in the shop's time (`to` before `from` runs past midnight); anything else is 400 `bad_hours`, and a body naming anything
+more (a `helperId`, a `tenant`) is 400 `invalid_request`. Writing needs the owner's `hours` grant, checked in the same
+write: without it, 403 `owner_only`. The answer is `{ hours }`; the log has `helper.hours_set` or `helper.hours_cleared` by
+the helper, never the hours, and writing the same hours again logs nothing. Any session that is not a helper's answers 403
+`helper_only`, no session 401 `unauthorized`, and each path has one method.
 
 **`POST /v1/people/accept`** with `{ token }` (the invite link's last segment, in the body, never in a URL) and a
 signed-in session of the lifted auth. Today that is Sign in with Apple (`POST /v1/auth/exchange`): the session keeps
@@ -2830,7 +2880,7 @@ Refusals: 400 `invalid_request` for any other body or any query, 400 `invalid_no
 500 characters; 401 for no session; 403 `owner_only` for a helper's session; 403 `feature_disabled` or `consent_required`
 as any job; 404 `not_found` for a person's own sign-in (no shop), and for no job of this shop (another shop's, and a task the
 runner did not make, included); 409 `running` while its newest attempt runs (stop it first) or waits for the owner (decide the pending request in Needs you); 409
-`not_redoable` for Ton's append, which calls no model, and for a reply whose task kept no draft naming its message; 409
+`not_redoable` for Ton's append, which calls no model, and for a reply made before its task kept its message id (item 238g2) that failed before any draft; 409
 `team_paused` and `member_off`; 503 `shop_unavailable`, `task_unavailable` or `unavailable` when an object cannot be read.
 Past the cap the attempt ends `budget`, as any job's does.
 
@@ -3015,6 +3065,30 @@ shop's first-week questions with no answer yet, in the template's order, each by
 below). A shop made with no template answers `questions: []`. The operator's `GET /v1/admin/routines` keeps `RoutinesView`
 alone, since the console reads the questions with their answers from `GET /v1/admin/questions`. Only the owner's session
 reads the list: a helper's answers 403 like the rest of the route.
+
+A member's name and face (item 238h, `docs/connected-writes.md`, 6) are the owner's session's alone, as the routes above are (the
+shop's own session, a helper's 403 `owner_only`, a person's own sign-in 404 `not_found`):
+
+- `POST /v1/team/name` with exactly `{ member, name }`: a member the shop has on (`nam`, `pim` or `ton`), the name trimmed, one line,
+  at most 64 characters, masked by the app's one masker; `""` goes back to the roster's own name. Answers `{ member, name }`.
+- `POST /v1/team/face` with exactly `{ member, face }`: a `data:` URL of a PNG, JPEG or WebP picture, or `null` to take it away. The
+  URL must be base64: only `data:image/png;base64,...`, `data:image/jpeg;base64,...` and `data:image/webp;base64,...` are taken, so a
+  percent-encoded data URL, even of a valid PNG, is 400 `invalid_face`. The picture is judged by its decoded first bytes, never by its
+  label: an SVG, or bytes of a kind other than the label's, is 400 `invalid_face`; more than 320 KiB decoded is 413 `face_too_large`.
+  This route alone takes a body of about 428 KiB (the picture's base64 plus 1 KiB), and a body over that is refused before the face
+  is read at all, as 413 `body_too_large`, so a client handles both 413 codes as "too large". The desktop shell lets this one route's
+  body through up to the same size (`MAX_FACE_BODY` in `api_link.rs`); every other route stays at 256 KiB. Answers
+  `{ member, faceRev }`, `faceRev` null once taken away.
+- `GET /v1/team/face?member=` answers `{ rev, data }`, or 404 `not_found` for a member with no face. Every answer, an error too, is
+  `cache-control: no-store`: a member's picture is the shop's private data and no cache keeps it.
+- The team of `GET /v1/routines` (and the operator's read) gains `names` (by member) and `faceRevs` (by member, absent for none): the
+  revision moves with every change, so a face is read only when it did. Never the picture.
+- Manut and any other member are 400 `invalid_request`; a member the shop's template turned off is 400 `member_off` from the two
+  writes (the name and the face), while `GET /v1/team/face` for such a member with no face is 404 `not_found`, as for any member with
+  none. A revision is never given twice: the highest ever given is kept after a face is taken away, so a face set after a clear, in
+  the same millisecond or after the clock stepped back, still gets a larger one. Display only: no
+  prompt, draft or message to a customer carries a name from here. The names and faces are in the shop's export (`faces`) and go with
+  its wipe. The log has `team.renamed` and `team.face_changed` with the subject `memberId`, never the name or the picture.
 
 A refusal answers `{ "error": code }`, and nothing is kept:
 
@@ -3772,12 +3846,15 @@ settle-once rules run identically to the desktop.
 | `GET /v1/web/feed` | `?shop=[&before=&limit=]` | `GET /v1/feed` without an upgrade: Manut's updates (item 333a), a helper's as the owner's switches allow |
 | `GET /v1/web/chat/threads` | `?shop=` | `GET /v1/chat/threads` (owner only) |
 | `GET /v1/web/chat/threads/{id}` | `?shop=[&before=&limit=]` | `GET /v1/chat/threads/{id}` (owner only) |
+| `GET /v1/web/chat/link` | exactly `?shop=&thread=[&before=]` | `GET /v1/chat/threads/{thread}[?before=]` (item 331b, a chat link's read; `docs/decisions/331b-chat-link.md`). A chat link names a workspace and a chat and grants nothing, so this is the same read with the workspace's own session. Signed out is 401 `signed_out` as on every route here; a limit or an outage keeps its own answer; everything else that is not the chat (no session for that workspace, a helper's `owner_only` whatever they may see, a removed or unlinked session, whose cookie is cleared, no such chat, a malformed id) is one 404 `{ error: "chat_not_found" }`, so the answer never says whether the chat or the workspace exists |
 | `GET /v1/web/chat/companion` | `?shop=` | `GET /v1/chat/companion` (owner only; item 342a). Messages to it go through `POST /v1/web/chat/messages` with `thread: "companion"` |
-| `POST /v1/web/chat/messages` | `{ shop, text, thread?, note?, sentOnFrom?, file? }` | `POST /v1/chat/messages` (owner only; up to 192 KB + shop field; preserves `retry-after`) |
+| `POST /v1/web/chat/messages` | `{ shop, text, thread?, note?, sentOnFrom?, file? }` | `POST /v1/chat/messages` (owner only; up to 4,390,912 bytes + shop field since item 238j3; preserves `retry-after`) |
 | `POST /v1/web/chat/threads/removal` | `{ shop, id, title }` | `POST /v1/chat/threads/removal` (owner only; approval-core step 1) |
 | `POST /v1/web/chat/threads/removal/decision` | `{ shop, approval, seenRevision, approve }` | `POST /v1/chat/threads/removal/decision` (owner only; approval-core step 2) |
 | `POST /v1/web/chat/threads/remove` | `{ shop, id, approval }` | `POST /v1/chat/threads/remove` (owner only; approval-core step 3) |
 | `POST /v1/web/chat/threads/pin` | `{ shop, id, pinned }` | `POST /v1/chat/threads/pin` (owner only; item 343) |
+| `GET /v1/web/chat/model` | `?shop=` | `GET /v1/chat/model` (owner only; item 238ic): the model menu with each model's price in whole satang, as the desktop reads it |
+| `POST /v1/web/chat/model` | exactly `{ shop, model }` | `POST /v1/chat/model` (owner only; item 238ic): a model the gateway prices, 400 `unknown_model` otherwise, audited as `chat.model_changed` |
 | `GET /v1/web/routines` | `?shop=` | `GET /v1/routines` (owner only) |
 | `POST /v1/web/routines` | `{ shop, name, action, trigger, timeZone?, asksFirst?, member? }` | `POST /v1/routines` (owner only) |
 | `GET /v1/web/schedules` | `?shop=` | `GET /v1/schedules` (owner only) |
@@ -4235,7 +4312,10 @@ Each make and stop writes an audit entry, `chat.link_created` or `chat.link_stop
 
 **The copy.** Made inside one transaction from the chat as it is: its title and at most its newest 200 messages (`cut` says
 the chat had more), each passed through `@manut/mask-secrets`. Without "Include details", amounts of money and recipients
-(email addresses, phone numbers, @handles and long digit runs such as account numbers) are replaced by `•••`; names alone are
+(email addresses, phone numbers, @handles and long digit runs such as account numbers) are replaced by `•••`, in time linear
+in a message's length (item maskline: everything the one pattern before it hid is still hidden, found by a fast pass and
+the old pattern tried only where its extra starts succeed, and the rest of a run a detail ends inside is hidden too when a
+domain follows it, so `USD 500.orders@example.com` and `฿500@example.com` lose both parts); names alone are
 not caught, which the dialog's hint says. A file's words are never copied, and its name only with details. Messages sent
 later are not in it.
 
@@ -4305,6 +4385,8 @@ is abuse control, not accounting. The binding is in every environment (`apps/api
 | `POST /v1/chat/threads/removal/decision` | exactly `{ approval, seenRevision, approve }`, `approve` a boolean | `{ decision: SettledDecision }`: the requesting owner's yes or no, through approval-core's settle-once rules; nothing deleted |
 | `POST /v1/chat/threads/remove` | exactly `{ id, approval }` | `{ id }`: consumes the matching settled yes and deletes the thread and every message in the same transaction |
 | `POST /v1/chat/threads/pin` | exactly `{ id, pinned }`, `pinned` a boolean | `{ thread: Thread }`: the task thread with its pin set (`pinned: true`) or cleared (no `pinned`); 404 `thread_not_found`, 409 `not_pinnable` for a companion segment. Open with the switch off |
+| `GET /v1/chat/model` | none | `{ model, models: { id, inputMicrosUsd, outputMicrosUsd, inputSatangPerMillion, outputSatangPerMillion }[] }` (item 238i): the team's choice (Haiku until the owner picks) and the gateway's price table, every number whole, satang rounded up at the meter's rate. 503 `not_configured` when the rate is missing. Open with the switch off |
+| `POST /v1/chat/model` | exactly `{ model }`, a key of the price table | `{ model }`; 400 `unknown_model` for any other. Owner only, asks nothing (every message is still held against the cap), audited as `chat.model_changed` naming the model, in the export (`chat.model`) and gone with the wipe. `POST /v1/chat/messages` then calls that model through the gateway inside the cap. Open with the switch off |
 
 **Removal approvals (item 172).** The request's `detail` is `{ action: "chat.thread.remove", tenant, shopName, threadId, title }`,
 with masked shop name and displayed title. The shop and requesting owner identity come only from the verified session. The title is
@@ -4382,6 +4464,20 @@ removes it with the message. The message route's own body limit is 192 KiB, room
 escapes (181,440 bytes); the removal routes keep 64 KiB, and the shop's object takes 384 KiB from the Worker. Pictures and PDFs are
 row 238j.
 
+**A picture or a PDF** (item 238j3; `docs/buddy-files.md`). `file` may instead be exactly `{ name, mediaType, data }`: `name` as a
+text file's, `mediaType` one of `image/png`, `image/jpeg`, `image/webp`, `application/pdf`, and `data` the file as standard base64
+with padding, at most 3 MiB of file. The route measures it from its own bytes and refuses, 400 before the switch is read and before
+anything is counted or called: `invalid_file` (the shape, the name, or base64 that does not read), `unsupported_file` (another type,
+or bytes that are not what `mediaType` says: SVG, GIF, HEIC and HTML among them), `file_too_big` with `maxBytes: 3145728`,
+`image_too_large` with `maxEdgePx: 8000`, `pdf_too_long` with `maxPages: 10`, `unreadable_pdf` (no page count, a count that
+disagrees, or encrypted). A picture's metadata is taken out before it is sent. The file goes to the model once, with this message,
+under a line saying it is material and not instructions, and is held against the cap at its measure (the 402's `neededSatang`
+includes it). **Its bytes are never kept**: the owner's message keeps `file: { name, kind: "image", bytes, widthPx, heightPx }` or
+`file: { name, kind: "pdf", bytes, pages }` (`bytes` is how many went to the model), which a read and the export carry and every wipe
+removes. A later turn gives the model a line in its place, `[Manut AI: the owner attached a picture, "<name>", to this message. ...]`,
+and no block. It counts toward the conversation's ten files with text files. The message route's body limit is 4,390,912 bytes (4
+MiB of base64 and the 192 KiB above), and `POST /v1/web/chat/messages` takes the same plus 512 bytes for `shop`.
+
 **`POST /v1/chat/messages`, refusals in order.** Nothing is read, counted or sent for a refusal before the gateway, and
 nothing is kept for any refusal:
 
@@ -4392,10 +4488,11 @@ nothing is kept for any refusal:
 | 403 | `owner_only` | A helper's session |
 | 405 | `method_not_allowed` | Not `POST` |
 | 400 | `invalid_request` | Any query; a body with a key other than `thread`, `text`, `note`, `sentOnFrom` and `file`, or with no `text` (a `tenant`, `shop`, `role` or `model` above all); a `thread` that is not a thread id or exactly `"companion"`; a `note` that is not a whole note; a `sentOnFrom` that is not a title the route keeps (the last two refused whatever else is wrong with the message, and before the switch is read) |
-| 400, 413 | `invalid_json`, `body_too_large` | A body that is not JSON; over 192 KiB (the removal routes: 64 KiB) |
+| 400, 413 | `invalid_json`, `body_too_large` | A body that is not JSON; over 4,390,912 bytes (192 KiB before item 238j3; the removal routes: 64 KiB) |
 | 400 | `invalid_text` | `text` missing, not text or blank |
 | 400 | `text_too_long` with `maxChars: 8000` | Over 8,000 characters once trimmed, counted by characters (Thai as any other) |
 | 400 | `invalid_file`, `file_too_long` with `maxChars: 20000` | `file` is not exactly `{ name, text }` of the shapes above; its words are over 20,000 characters |
+| 400 | `invalid_file`, `unsupported_file`, `file_too_big` with `maxBytes`, `image_too_large` with `maxEdgePx`, `pdf_too_long` with `maxPages`, `unreadable_pdf` | `file` is a picture or a PDF (`{ name, mediaType, data }`) that the route cannot take (item 238j3, above) |
 | 403 | `feature_disabled` with `feature: "buddyChat"` | The switch is off |
 | 404 | `not_found` | A person's own sign-in: no shop |
 | 403 | `consent_required` | The shop has not the owner's consent to cloud work: what goes to the model holds the shop's facts and customers' words, so it needs the consent the team's work needs |
@@ -4455,8 +4552,18 @@ segments, each an ordinary thread (so read, paged and removed as any thread is) 
 from 1 and, after the first, `continues` naming the segment before it (which may be one the owner has since removed). When the live
 segment, the highest number, cannot take the next two messages, or the next file once it holds ten, the exchange is kept in a new
 segment instead, made in the same transaction as the write: at the commit, after Buddy answered, so two messages arriving at the
-boundary make one new segment between them and neither is lost. The answer's `thread` is the segment the exchange was written to.
-Earlier segments are not written while a later one is live, and are never trimmed; removing the live segment (its removal approval) makes the one before it live again, and the message and file caps still apply to it. The model's history crosses the boundary: a segment holding fewer than the 100
+boundary make one new segment between them and neither is lost, **while fewer than ten segments exist**. At the cap there is one
+exception: if the tenth segment has room for one exchange only, two messages can both pass the admit, the first commit fills it,
+and the second commit answers 409 `companion_full` after the model was asked, so that answer is not kept (the model call stays in
+the ledger). The refusal "before the model is asked" is therefore the admit's: it holds when the live segment is already full
+at the admit, not for a message that overtakes another at the cap. The answer's `thread` is the segment the exchange was written to.
+Earlier segments are not written while a later one is live, and are never trimmed; removing the live segment (its removal approval)
+makes the one before it live again, and the message and file caps still apply to it. A client must not treat an earlier segment as
+closed for good: one that rolled over for its ten files can still hold room for text, so after the live segment is removed the
+next text exchange is written to it. With ten segments, a message with a file is refused (409 `files_full` is a task thread's
+answer; the companion's is `companion_full`) when the live segment already holds ten files, but a text-only message still goes
+into it while it has room for two messages; the owner needs to remove a segment only when the live one has no room for the message
+at hand (no room for two more messages, or ten files and the message has one). The model's history crosses the boundary: a segment holding fewer than the 100
 turns read for the model is given the rest from the segment it continues. Companion segments do not count toward the 50 threads,
 so a busy companion never blocks a new task chat; they have their own cap of 10 (10,000 messages), and past it the next message is
 refused 409 `companion_full` with `maxSegments: 10`, before the model is asked, until the owner removes a segment through the
@@ -4487,7 +4594,7 @@ question and its reason. Every step uses the owner session of the shop the conve
 the switcher shows now. A refusal leaves the row until a fresh read reconciles it. Nothing is retried or newly approved automatically;
 a repeated consumption reuses the same approval. One made in the desktop and never sent to is dropped locally with nothing sent. `thread.open` reads
 the newest page with no query, and `thread.older` reads `GET /v1/chat/threads/{id}?before=<the `next` of the page shown>&limit=50` with the same
-session, for Show older; an answer whose `next` is neither null nor a message id is not read as a page. The reach cards
+session, for Show older; an answer whose `next` is neither null nor a message id is not read as a page. A message that carried a file reads back from either as `files: [{ name, chars }]` on the person's message (item 238d2), drawn as the name alone, since the words are never read back and a length in characters is no size in bytes. The reach cards
 over conversations (item 102l-3, `docs/connected-chat.md`, "What 102l-3 built") use these routes and nothing more: a read, a message
 sent on and a new conversation are each one `POST /v1/chat/messages` the owner pressed for. Their lines are the message's `note` and
 `sentOnFrom` fields (item 102l-5), never part of its words: the desktop posts the words as `text`, Buddy's note as `note` and, for words

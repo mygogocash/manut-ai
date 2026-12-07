@@ -1,6 +1,6 @@
 // OpenCode in SESSIONS, on the mock host (the browser build's MockHost sends what acp_chat.rs sends for a real
 // OpenCode run): the + menu row with its mark, the Not installed line, a chat turn with the model, and the
-// approval card that offers only Deny and Allow once (OpenCode's "always" is a saved project rule, never shown).
+// approval card that offers only Deny and Approve (OpenCode's "always" is a saved project rule, never shown).
 import { expect, test, type Page } from "@playwright/test";
 import { MOCK_PORT } from "./mockPort";
 
@@ -52,7 +52,7 @@ test("OpenCode not installed: the + menu row is dimmed and its tooltip names Ope
   await expect(row.locator('svg[data-agent="opencode"]')).toHaveCount(1);
 });
 
-test("an OpenCode chat: a turn with its model, then an approval card with Deny and Allow once only", async ({ page }) => {
+test("an OpenCode chat: a turn with its model, then an approval card with Deny and Approve only", async ({ page }) => {
   await open(page, ["claude", "opencode"]);
   await page.getByTestId("session-new").click();
   await page.getByTestId("session-agent-opencode").click();
@@ -60,7 +60,7 @@ test("an OpenCode chat: a turn with its model, then an approval card with Deny a
   await page.getByTestId("session-choose").click();
   await page.getByTestId("composer").fill("Add a dark mode toggle");
   await page.keyboard.press("Enter");
-  await expect(page.getByTestId("bubble-bot").last()).toContainText("(mock OpenCode) You said: Add a dark mode toggle");
+  await expect(page.getByTestId("bubble-bot").last()).toContainText("(OpenCode, Practice) You said: Add a dark mode toggle");
   await expect(page.getByTestId("session-status")).toHaveText("Ready");
   await expect(page.getByTestId("model-pill")).toContainText("OpenCode/Big Pickle");
   const start = (await calls(page)).find((c) => c.op === "chat.start")!;
@@ -70,9 +70,9 @@ test("an OpenCode chat: a turn with its model, then an approval card with Deny a
   await page.keyboard.press("Enter");
   const card = page.getByTestId("card-approval");
   await expect(card).toBeVisible();
-  expect(await card.locator(".card-btn").allInnerTexts()).toEqual(["Deny", "Allow once"]);
-  await card.getByRole("button", { name: "Allow once" }).click();
-  await expect(page.getByTestId("card-line")).toContainText("Allowed once");
+  expect(await card.locator(".card-btn").allInnerTexts()).toEqual(["Not now", "Approve"]);
+  await card.getByRole("button", { name: "Approve" }).click();
+  await expect(page.getByTestId("card-line")).toContainText("Approved");
   const approve = (await calls(page)).find((c) => c.op === "chat.input" && c.input?.kind === "approve")!;
   expect(approve.input).toMatchObject({ kind: "approve", choice: "once" });
 });

@@ -132,6 +132,9 @@ export interface ChatProc {
   /** bridge folder chat id (folder) */
   fid?: string;
   bot?: string;
+  /** Events that came from this process while its close was pending (it is out of `procs` then): kept so a refused close can replay
+   *  them, since one of them may be the `session.kept` that says its history is missing (CodeRabbit on #526). */
+  closeBuffer?: import("./host").ChatEvent[];
   /** set when manut itself stopped it (close, Terminal toggle), so its exit is not an end of the session */
   stopping?: boolean;
   /** the program never spoke its chat protocol (an old version, a hung start): the reason its turn and exit carry */

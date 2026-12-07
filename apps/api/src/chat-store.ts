@@ -59,6 +59,8 @@
 /// Only the Worker reaches these paths, and writes also need its `x-chat` header, the same defence in depth as
 /// `x-memory` and `x-model`.
 
+import { MAX_CHAT_FILE_BYTES } from "./chat-files";
+import { MAX_IMAGE_EDGE_PX, MAX_PDF_PAGES, priceOf } from "./model-price";
 import { OWNER_SESSION } from "./people";
 import { shopSessionWorks } from "./people-store";
 import { chatRemoval } from "./removal-approval";
@@ -129,7 +131,17 @@ export const MESSAGE_ID = /^m([1-9][0-9]{0,5})$/;
 export type ThreadRecord = { id: string; title: string; createdAt: number; updatedAt: number; count: number; next: number;
   files?: number; companion?: true; segment?: number; continues?: string; pinned?: true };
 /// A text file kept with the owner's message: its name and its words, both masked by the Worker.
-export type KeptFile = { name: string; text: string };
+export type KeptTextFile = { name: string; text: string };
+/// A picture or a PDF the owner attached (item 238j3, `docs/buddy-files.md`, "Masking and storage"): its masked name, its kind,
+/// how many bytes went to the model, and its measure. Never a byte of the file: those lived for the one call.
+export type KeptMediaFile =
+  | { name: string; kind: "image"; bytes: number; widthPx: number; heightPx: number }
+  | { name: string; kind: "pdf"; bytes: number; pages: number };
+export type KeptFile = KeptTextFile | KeptMediaFile;
+
+export function isMediaFile(file: KeptFile): file is KeptMediaFile {
+  return "kind" in file;
+}
 type MessageRecord = {
   id: string;
   from: "owner" | "buddy";
@@ -158,10 +170,11 @@ export type MessageView = {
   stopReason?: string;
   sentOnFrom?: string;
   noted?: true;
-  file?: { name: string; chars: number };
+  file?: { name: string; chars: number } | KeptMediaFile;
   seenAt?: string;
 };
-/// A message as the tenant export carries it: as it is read back, but with its file's words.
+/// A message as the tenant export carries it: as it is read back, but with a text file's words. A picture or a PDF is its
+/// name and measure, as it is read back, since nothing more of it was kept.
 export type ExportedMessage = Omit<MessageView, "file"> & { file?: KeptFile };
 
 const enc = encodeURIComponent;
@@ -172,6 +185,8 @@ const keys = {
   messages: (tenant: string) => `chat-msg:${enc(tenant)}:`,
   /// One thread's messages. The colon after the id keeps one thread's prefix from matching another's.
   thread: (tenant: string, id: string) => `chat-msg:${enc(tenant)}:${id}:`,
+  /// The shop's choice of the model Buddy answers with (item 238i): one short string, kept beside the threads.
+  model: (tenant: string) => `chat-model:${enc(tenant)}`,
   message: (tenant: string, id: string, n: number) => `chat-msg:${enc(tenant)}:${id}:${String(n).padStart(6, "0")}`,
 };
 
@@ -202,13 +217,27 @@ function messageView(message: MessageRecord): MessageView {
     ...(message.stopReason !== undefined ? { stopReason: message.stopReason } : {}),
     ...(message.sentOnFrom !== undefined ? { sentOnFrom: message.sentOnFrom } : {}),
     ...(message.noted === true ? { noted: true as const } : {}),
-    ...(message.file !== undefined ? { file: { name: message.file.name, chars: [...message.file.text].length } } : {}),
+    ...(message.file !== undefined ? { file: fileView(message.file) } : {}),
     ...(message.seenAt !== undefined ? { seenAt: iso(message.seenAt) } : {}) };
+}
+
+/// A kept file as a message read back names it: a text file by its name and length, a picture or a PDF by all that was kept.
+function fileView(file: KeptFile): { name: string; chars: number } | KeptMediaFile {
+  return isMediaFile(file) ? keptMedia(file) : { name: file.name, chars: [...file.text].length };
+}
+
+/// A copy of a kept picture or PDF with exactly its own fields, so nothing else a record might hold is ever handed on.
+function keptMedia(file: KeptMediaFile): KeptMediaFile {
+  return file.kind === "pdf"
+    ? { name: file.name, kind: "pdf", bytes: file.bytes, pages: file.pages }
+    : { name: file.name, kind: "image", bytes: file.bytes, widthPx: file.widthPx, heightPx: file.heightPx };
 }
 
 function exportedMessage(message: MessageRecord): ExportedMessage {
   const { file: _file, ...view } = messageView(message);
-  return { ...view, ...(message.file !== undefined ? { file: { name: message.file.name, text: message.file.text } } : {}) };
+  const file = message.file;
+  if (file === undefined) return view;
+  return { ...view, file: isMediaFile(file) ? keptMedia(file) : { name: file.name, text: file.text } };
 }
 
 /// Whether `title` can be kept as the conversation a message was sent on from: text of 1 to MAX_FROM_CHARS characters with
@@ -226,10 +255,25 @@ export function isFileName(name: unknown): name is string {
 }
 
 /// Whether `file` can be kept with a message: exactly `{ name, text }`, a name `isFileName` takes and words of 1 to
-/// MAX_FILE_CHARS characters with something in them.
+/// MAX_FILE_CHARS characters with something in them; or a picture's or a PDF's name and measure (`isKeptMediaFile`).
 export function isKeptFile(file: unknown): file is KeptFile {
+  if (isKeptMediaFile(file)) return true;
   if (!isRecord(file) || Object.keys(file).length !== 2 || !isFileName(file.name) || typeof file.text !== "string") return false;
   return file.text.trim() !== "" && [...file.text].length <= MAX_FILE_CHARS;
+}
+
+const isWhole = (value: unknown, min: number, max: number): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= min && value <= max;
+
+/// Whether `file` is a picture's or a PDF's record as the Worker sends it (item 238j3): exactly the name, the kind, the bytes
+/// sent and the measure, each inside the limits the measuring holds. A record with any other field is refused, so a file's
+/// bytes (`data`) can never be written here, whoever writes.
+export function isKeptMediaFile(file: unknown): file is KeptMediaFile {
+  if (!isRecord(file) || !isFileName(file.name) || !isWhole(file.bytes, 1, MAX_CHAT_FILE_BYTES)) return false;
+  const keys = Object.keys(file).sort().join(",");
+  if (file.kind === "pdf") return keys === "bytes,kind,name,pages" && isWhole(file.pages, 1, MAX_PDF_PAGES);
+  return file.kind === "image" && keys === "bytes,heightPx,kind,name,widthPx" &&
+    isWhole(file.widthPx, 1, MAX_IMAGE_EDGE_PX) && isWhole(file.heightPx, 1, MAX_IMAGE_EDGE_PX);
 }
 
 /// A thread's title: the first words of the owner's first message, on one line, cut at TITLE_CHARS characters.
@@ -324,6 +368,7 @@ export function companionOf(kv: SyncKvStorage, tenant: string): { current: Threa
 /// - `GET /chat/thread?tenant=&id=&before=&limit=`: one thread and a page of its messages, oldest first, the newest page
 ///   unless `before` names the message the page ends before, with the id to ask the next page before (`next`);
 /// - `GET /chat/export?tenant=`: every thread with every message, for the tenant export;
+/// - `GET /chat/model?tenant=` and `POST /chat/model` with `{ model }`: the shop's choice of Buddy's model (item 238i);
 /// - `POST /chat/pin` with `{ thread, pinned }`: the owner's pin on a task thread (item 343);
 /// - `POST /chat/admit`, `POST /chat/commit` and the removal steps `/chat/removal`, `/chat/removal/decision`, `/chat/delete`,
 ///   the Worker's writes with its `x-chat` header. The last consumes an exact settled approval; there is no direct delete.
@@ -335,6 +380,7 @@ export async function chatTenantRoute(storage: DurableObjectStorage, request: Re
     if (url.pathname === "/chat/thread") return readThread(storage.kv, tenant, url);
     if (url.pathname === "/chat/companion") return json(companionOf(storage.kv, tenant));
     if (url.pathname === "/chat/export") return json(exportChat(storage.kv, tenant));
+    if (url.pathname === "/chat/model") return json({ model: storage.kv.get<string>(keys.model(tenant)) ?? null });
     return json({ error: "not_found" }, 404);
   }
   if (request.headers.get("x-chat") !== "1") return json({ error: "forbidden" }, 403);
@@ -395,6 +441,25 @@ export async function chatTenantRoute(storage: DurableObjectStorage, request: Re
       const actor = actorOr(body.actor, { kind: "owner" });
       const pinned = body.pinned;
       answer = storage.transactionSync(() => pin(storage.kv, tenant, thread, pinned, actor));
+      break;
+    }
+    case "/chat/model": {
+      // Exactly the tenant, the model and who asked. The Worker has checked the model against the gateway's price table; the
+      // object checks it again, so a model the gateway cannot price (and so cannot cap) is never kept, whoever writes.
+      if (typeof body.model !== "string" || priceOf(body.model) === null ||
+          !Object.keys(body).every((key) => ["tenant", "model", "actor"].includes(key))) {
+        return json({ error: "invalid_request" }, 400);
+      }
+      const actor = actorOr(body.actor, { kind: "owner" });
+      const model = body.model;
+      answer = storage.transactionSync(() => {
+        // Choosing the model already chosen changes nothing and writes no audit entry, as a pin that is set does not.
+        if ((storage.kv.get<string>(keys.model(tenant)) ?? null) === model) return { status: 200, body: { model } };
+        storage.kv.put(keys.model(tenant), model);
+        auditPutSync(storage.kv, tenant, actor ? { actor, action: "chat.model_changed", subject: { model }, outcome: "ok" } : null,
+          "chat.model_changed");
+        return { status: 200, body: { model } };
+      });
       break;
     }
     case "/chat/removal": {
@@ -483,7 +548,7 @@ function keptExchange(body: Record<string, unknown>): Exchange | null {
   if (!isTime(sentAtMs) || !isTime(nowMs) || sentAtMs > nowMs) return null;
   if (seenAtMs !== undefined && (!isTime(seenAtMs) || seenAtMs < sentAtMs || seenAtMs > nowMs)) return null;
   return { owner, ...(sentOnFrom !== undefined ? { sentOnFrom } : {}), ...(noted === true ? { noted } : {}),
-    ...(file !== undefined ? { file: { name: file.name, text: file.text } } : {}), sentAtMs,
+    ...(file !== undefined ? { file: isMediaFile(file) ? keptMedia(file) : { name: file.name, text: file.text } } : {}), sentAtMs,
     ...(seenAtMs !== undefined ? { seenAtMs } : {}), answer, stopReason, nowMs };
 }
 
@@ -594,8 +659,10 @@ export function threadSnapshot(kv: SyncKvStorage, tenant: string, id: string, li
 
 /// Every thread, newest first, each with every message, oldest first: what the tenant export carries as `chat`. A message's
 /// file goes with it, name and words, since the export promises everything the owner gave the chat.
-function exportChat(kv: SyncKvStorage, tenant: string): { threads: (ThreadView & { messages: ExportedMessage[] })[] } {
+function exportChat(kv: SyncKvStorage, tenant: string):
+  { model: string | null; threads: (ThreadView & { messages: ExportedMessage[] })[] } {
   return {
+    model: kv.get<string>(keys.model(tenant)) ?? null,
     threads: readThreads(kv, tenant).map((thread) => ({
       ...threadView(thread),
       messages: [...kv.list<MessageRecord>({ prefix: keys.thread(tenant, thread.id) })].map(([, message]) =>
@@ -623,7 +690,9 @@ const SEARCH_PAGE = 25;
 const SEARCH_MAX_RECORD_CHARS = Math.max(MAX_TEXT_CHARS, MAX_ANSWER_CHARS) + MAX_FILE_CHARS + MAX_FILE_NAME_CHARS + 1;
 /// What a message record weighs in the scan's character count: its words, a file's name and its words.
 function recordChars(message: MessageRecord): number {
-  return message.text.length + (message.file ? 1 + message.file.name.length + message.file.text.length : 0);
+  const file = message.file;
+  if (!file) return message.text.length;
+  return message.text.length + 1 + file.name.length + (isMediaFile(file) ? 0 : file.text.length);
 }
 
 /// What the chat's search answers for one hit: a thread whose title matched, or one message. Only a snippet travels, never a
@@ -634,7 +703,9 @@ export type ChatSearchHit =
 
 /// One thread's place in the scan: the messages read from it and not yet compared, the key the next page ends before, and
 /// the newest time any message still unread there can have (its newest message's at first, then the last one compared).
-type Cursor = { thread: ThreadRecord; buffered: MessageRecord[]; end: string | null; done: boolean; bound: number };
+/// `read` counts the records loaded from the thread, so a page that ends exactly on its first message is known to be the
+/// last without another read (a thread's `count` is the number of message keys it holds).
+type Cursor = { thread: ThreadRecord; buffered: MessageRecord[]; end: string | null; done: boolean; bound: number; read: number };
 
 /// The chat's part of a search: thread titles (one key, read whole), then messages newest first across every thread, merged
 /// by time, until `limit` messages matched or a bound was reached. Read only, so it needs no transaction: a message written
@@ -649,7 +720,7 @@ export function searchChat(kv: SyncKvStorage, tenant: string, needle: string, li
     if (snippet !== null) hits.push({ kind: "thread", threadId: thread.id, at: thread.updatedAt, snippet });
   }
   const cursors: Cursor[] = threads.map((thread) => ({ thread, buffered: [], end: null, done: thread.count === 0,
-    bound: thread.updatedAt }));
+    bound: thread.updatedAt, read: 0 }));
   let keysRead = 0;
   let chars = 0;
   let found = 0;
@@ -680,8 +751,10 @@ export function searchChat(kv: SyncKvStorage, tenant: string, needle: string, li
       }
       next.end = page[page.length - 1]![0];
       next.buffered = page.map(([, message]) => message);
-      // A short page is the thread's first message reached.
-      if (page.length < want) next.done = true;
+      // A short page, or one that brings the records read to the thread's count, is its first message reached. The count
+      // matters when the last page fills `want` exactly: without it the key guard would answer partial with nothing unread.
+      next.read += page.length;
+      if (page.length < want || next.read >= next.thread.count) next.done = true;
       next.bound = next.buffered[0]!.at;
       continue;
     }
@@ -700,7 +773,7 @@ export function searchChat(kv: SyncKvStorage, tenant: string, needle: string, li
 
 /// Part of the TenantObject's tenant wipe: every thread, message, removal approval and the hour's count, a page at a time.
 export async function wipeChatTenant(storage: DurableObjectStorage, tenant: string): Promise<void> {
-  const doomed = [keys.threads(tenant), keys.hour(tenant)];
+  const doomed = [keys.threads(tenant), keys.hour(tenant), keys.model(tenant)];
   for await (const page of keyPages(storage, keys.messages(tenant))) doomed.push(...page);
   for await (const page of keyPages(storage, `chat-removal:${enc(tenant)}:`)) doomed.push(...page);
   for (let i = 0; i < doomed.length; i += STORAGE_BATCH) await storage.delete(doomed.slice(i, i + STORAGE_BATCH));

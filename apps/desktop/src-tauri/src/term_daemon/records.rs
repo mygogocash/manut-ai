@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use serde::{de::Error as _, Deserialize, Deserializer, Serialize};
 
+use super::scanner::{ScannerSnapshot, State};
 use super::Error;
 
 pub const MAX_SESSIONS: usize = 64;
@@ -53,9 +54,35 @@ pub struct Size {
     pub cols: u16,
 }
 
+/// The most cells (rows times columns) a terminal may have: well past any real window, far under the `u16` pair's 4 billion.
+pub const MAX_CELLS: u32 = 1 << 20;
+
+/// The most cells all live terminals may hold together. Each cell is 32 bytes and a terminal keeps up to four screens of
+/// them (the program's two, the page's copy and the masked one being drawn), so 2 Mi cells is a budget of about 256 MiB at
+/// the worst, and 64 terminals of 32 Ki cells each (250 columns by 130 rows) still fit. `MAX_CELLS` bounds one terminal;
+/// this bounds the sum, which Open, resize and adoption all check.
+pub const MAX_TOTAL_CELLS: u32 = 1 << 21;
+
+/// What a terminal's shadow screen holds beyond its cells, which the page is never handed (origin mode is not one of the
+/// modes the page is given) and so the ring cannot replay: carried across a handover so the successor draws the next
+/// cursor address where the program meant it. Holds no text.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Drawing {
+    pub origin: bool,
+    /// The scroll region's first and last rows, one-based, as the program set them.
+    pub margins: Option<(u16, u16)>,
+}
+
 impl Size {
+    pub fn cells(&self) -> u32 {
+        u32::from(self.rows) * u32::from(self.cols)
+    }
+
     pub fn validate(&self) -> Result<(), Error> {
-        if self.rows == 0 || self.cols == 0 {
+        // The masker's shadow screen holds a cell for every row and column, so the daemon refuses a size whose cells
+        // would take its memory before the pty or the shadow is made.
+        if self.rows == 0 || self.cols == 0 || u32::from(self.rows) * u32::from(self.cols) > MAX_CELLS {
             Err(Error::InvalidRecord)
         } else {
             Ok(())
@@ -205,6 +232,38 @@ pub struct ManifestSession {
     pub session: SessionRecord,
     pub modes: Option<ModesSnapshot>,
     pub retained: Retention,
+    /// The masker's drawing state, when it is not the default; a predecessor from before it carried none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drawing: Option<Drawing>,
+    /// Whether a terminal's retained output went through the screen masker before it was kept. A predecessor from before
+    /// the masker wrote none, so a successor does not replay that history as masked (it may hold a credential).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub masked: bool,
+    /// Whether a lane's retained stderr went through the stream masker before it was kept. A predecessor from before the
+    /// masker wrote none, so a successor does not replay that stderr (it may hold a credential).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stderr_masked: bool,
+    /// Where a terminal's output stood inside a control sequence when the predecessor handed it over (item 205f), so the
+    /// successor's masker reads the program's next bytes in the state the predecessor read them in and never takes the
+    /// rest of a sequence for text, nor a sequence's parameters for anything but parameters. Left out in text, where
+    /// nearly every handover happens. It holds no text: a CSI's or an escape's parameters only (digits and the few
+    /// marks [`ScannerSnapshot`] keeps of them), and never an OSC's or a device string's payload.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scanning: Option<ScannerSnapshot>,
+}
+
+/// Whether a carried scanner state is one a masker can resume from and holds no text: inside a sequence, no character
+/// half read, and for a CSI or an escape at most 256 parameter or intermediate bytes (0x20 to 0x3f), which no program's
+/// text is written in; for an OSC or a device string, nothing of its payload.
+pub fn valid_scanning(s: &ScannerSnapshot) -> bool {
+    let params = |seq: &str| seq.len() <= 256 && seq.bytes().all(|b| (0x20..=0x3f).contains(&b));
+    s.utf8_remaining == 0
+        && s.utf8_lead == 0
+        && match s.state {
+            State::Ground => false,
+            State::Csi | State::Escape => s.sequence.as_deref().is_none_or(params),
+            State::Osc | State::String => s.sequence.is_none(),
+        }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -316,6 +375,9 @@ impl Manifest {
                     && entry.retained.output_bytes as usize + entry.retained.stderr_bytes as usize
                         > cap)
                 || entry.modes.as_ref().is_some_and(|m| m.bytes.len() > 8192)
+                || entry.scanning.as_ref().is_some_and(|s| {
+                    session.kind != SessionKind::Terminal || !valid_scanning(s)
+                })
                 || (entry.retained.complete && entry.retained.dropped != 0)
             {
                 return Err(Error::InvalidRecord);

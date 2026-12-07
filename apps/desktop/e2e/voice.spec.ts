@@ -4,7 +4,7 @@
 // agent of src/sessions/host.ts, as chat-box.spec.ts's does. What only a real microphone can show is in docs/voice.md.
 import { expect, test, type Page } from "@playwright/test";
 
-const ROOT = "/home/you/code/baanmali-preorder";
+const ROOT = "/home/you/code/northlight-portal";
 type Call = { op: string; input?: { kind: string; text?: string } };
 type Voice = { calls: string[]; spoken: string[]; status: unknown };
 const sends = async (page: Page) =>
@@ -96,7 +96,7 @@ test("voice mode sends at a pause, reads the answer aloud, listens again, and pa
   // the pause sends what was said, as the person's message, through the same chat
   await expect.poll(() => sends(page), { timeout: 8_000 }).toContain("add a mul function");
   // the agent's answer is read aloud (the stand-in agent says what it was told)
-  await expect.poll(async () => (await voice(page)).spoken.join("\n"), { timeout: 10_000 }).toContain("en-US: (mock Claude Code) You said: add a mul function");
+  await expect.poll(async () => (await voice(page)).spoken.join("\n"), { timeout: 10_000 }).toContain("en-US: (Claude Code, Practice) You said: add a mul function");
   await expect(strip).toHaveAttribute("data-phase", "speaking");
   await page.evaluate(() => (window as any).__manutVoice.doneSpeaking());
   await expect(strip).toHaveAttribute("data-phase", "listening");
@@ -117,7 +117,7 @@ test("voice mode sends at a pause, reads the answer aloud, listens again, and pa
 
   // decided on the card, as always: the agent goes on, its answer is read, and voice mode listens again
   const heardBefore = (await voice(page)).spoken.length;
-  await page.getByTestId("card-approval").getByRole("button", { name: "Allow once", exact: true }).click();
+  await page.getByTestId("card-approval").getByRole("button", { name: "Approve", exact: true }).click();
   await expect.poll(async () => (await voice(page)).spoken.length, { timeout: 10_000 }).toBeGreaterThan(heardBefore);
   await expect(strip).toHaveAttribute("data-phase", "speaking");
   await page.evaluate(() => (window as any).__manutVoice.doneSpeaking());

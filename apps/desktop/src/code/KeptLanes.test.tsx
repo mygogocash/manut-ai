@@ -1,5 +1,5 @@
 // Kit's folders kept on this computer (KeptLanes.tsx), drawn with react-dom/server from props, and its buttons read from the
-// elements it returns (the view uses no hooks). The folders are the canvas's baanmali-preorder's lanes.
+// elements it returns (the view uses no hooks). The folders are the canvas's northlight-portal's lanes.
 import { createElement, isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -9,8 +9,8 @@ import type { KeptLane } from "./laneBranch";
 
 const HOME = "/Users/fon";
 const kept = (over: Partial<KeptLane> = {}): KeptLane => ({
-  worktree: `${HOME}/.manut/lanes/baanmali-preorder/promptpay-qr`,
-  dir: `${HOME}/.manut/lanes/baanmali-preorder/promptpay-qr`,
+  worktree: `${HOME}/.manut/lanes/northlight-portal/promptpay-qr`,
+  dir: `${HOME}/.manut/lanes/northlight-portal/promptpay-qr`,
   branch: "kit/promptpay-qr",
   base: "main",
   made: 1,
@@ -79,7 +79,7 @@ describe("Kit's folders kept", () => {
     expect(out).toContain("Kit&#x27;s folders kept");
     expect(byId(props(), "kept-line")[0].props.children).toBe("3 changed files in it are not on the branch.");
     for (const words of ["1 changed file in it is not on the branch.", "Everything in it is on the branch.", "Could not read what is in it.", "The folder is gone."]) expect(out).toContain(words);
-    expect(out).toContain('title="~/.manut/lanes/baanmali-preorder/promptpay-qr"');
+    expect(out).toContain('title="~/.manut/lanes/northlight-portal/promptpay-qr"');
   });
 
   it("shows a folder that is there, and opens Remove's panel for it", () => {
@@ -96,7 +96,7 @@ describe("Kit's folders kept", () => {
     const p = props({ open: opened() });
     const out = html(p);
     expect(out).toContain("Remove Kit&#x27;s folder for kit/promptpay-qr?");
-    expect(out).toContain("~/.manut/lanes/baanmali-preorder/promptpay-qr");
+    expect(out).toContain("~/.manut/lanes/northlight-portal/promptpay-qr");
     expect(byId(p, "kept-lose")[0].props.children).toBe("3 changed files in it go with it.");
     expect(byId(p, "kept-ahead")[0].props.children).toBe("The branch stays, with its commits.");
     expect(byId(p, "kept-branch")[0].props.checked).toBe(false);
@@ -233,7 +233,7 @@ it("Make again chooses the kept branch whether its folder still exists or is gon
 });
 
 describe("Kit's folders kept: several in one go and past the newest twenty (item 256)", () => {
-  const other = kept({ worktree: `${HOME}/.manut/lanes/baanmali-preorder/line-login`, branch: "kit/line-login", changed: 1 });
+  const other = kept({ worktree: `${HOME}/.manut/lanes/northlight-portal/line-login`, branch: "kit/line-login", changed: 1 });
 
   it("ticks folders only when there is more than one, and offers Remove for the ticked ones", () => {
     const alone = props({ onPick: vi.fn(), picked: new Set() });

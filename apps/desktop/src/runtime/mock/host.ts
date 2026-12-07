@@ -26,6 +26,7 @@ import {
 } from "@manut/shop-memory";
 import type {
   ApprovalChoice,
+  Automation,
   Bot,
   BridgeEvent,
   ClarifyQuestion,
@@ -60,7 +61,7 @@ import {
   type HistorySeed,
 } from "./seed";
 import { HELPED_INTRO, HELPED_REFUSAL, HELPED_SHOP, MADE_SHOP, OWN_SHOP, PRACTICE_OWNER_CODE, sampleAsks, sampleShops, SHOPS_SAID, type WaitingAsk } from "./shops";
-import { PracticePeople, type PeopleResult } from "./people";
+import { PracticeHelperPlace, PracticePeople, type PeopleResult } from "./people";
 import { PracticeGoogle, readPracticeGoogleStart, type GoogleResult } from "./google";
 import { PracticeConsent } from "./consent";
 import { isShopTemplateId, MADE_SHOPS_LIMIT, shopNameOf } from "../makeShop";
@@ -241,6 +242,8 @@ export class MockHost {
   private vault = new PracticeVault(0);
   /** The person's own shop's sample people, for Settings › People (people.ts). */
   private people = new PracticePeople(0);
+  /** The person's own usual hours at Ran Pa Noi, which they help at (item 237k). */
+  private helped = new PracticeHelperPlace();
   /** The person's own shop's sample Google Sheet, for Customize › Connections (google.ts). */
   private google = new PracticeGoogle(0);
   /** The consent to cloud work of the person's own shop and of the shops they made here, for Settings › Permission (consent.ts). */
@@ -332,6 +335,7 @@ export class MockHost {
     this.made = [];
     this.vault = new PracticeVault(boot);
     this.people = new PracticePeople(boot);
+    this.helped = new PracticeHelperPlace();
     this.google = new PracticeGoogle(boot, readPracticeGoogleStart());
     this.consent = new PracticeConsent(OWN_SHOP, boot);
     this.routines = ROUTINE_SEED.map((input) => {
@@ -711,6 +715,31 @@ export class MockHost {
     }
     stored.allowance = made.allowance;
     return this.routineView(stored);
+  }
+
+  /** A routine as the Automations page lists it: one of Buddy's, paused when it is switched off. A routine has no prompt of its own,
+   *  so its name says what it does (as on the connected runtime). */
+  private automationView(stored: StoredRoutine): Automation {
+    const row = this.routineView(stored);
+    return {
+      id: row.id,
+      name: row.name,
+      schedule: row.when,
+      next_run_at: row.next,
+      last_run_at: null,
+      last_status: null,
+      enabled: row.enabled,
+      time_zone: row.timeZone,
+      bot: "buddy",
+      paused: !row.enabled,
+      prompt: "",
+      script: null,
+      deliver: "",
+      origin: null,
+      created_at: null,
+      last_error: null,
+      repeat: { times: null, completed: 0 },
+    };
   }
 
   private switchRoutine(id: unknown, enabled: boolean): RoutineRow {
@@ -1354,10 +1383,12 @@ export class MockHost {
     },
     "links.places": (p) => (this.needBot(p), { places: { slack: {}, discord: {} } }),
     "routines.list": (p) => (this.needBot(p), { routines: [] }),
-    "automations.list": () => ({ automations: [] }),
+    // Automations is the same list Customize shows, read as the connected runtime reads it (http/view.ts `automationRows`): the
+    // team's routines, so the two pages never disagree. Pause and resume switch the routine itself.
+    "automations.list": () => ({ automations: this.routines.map((r) => this.automationView(r)) }),
     "automations.add": () => this.unsupported(),
-    "automations.pause": () => this.unsupported(),
-    "automations.resume": () => this.unsupported(),
+    "automations.pause": (p) => ({ job: this.switchRoutine(p.job, false).id }),
+    "automations.resume": (p) => ({ job: this.switchRoutine(p.job, true).id }),
     "automations.remove": () => this.unsupported(),
     "plugins.list": (p) => (this.needBot(p), { plugins: [] }),
     "plugins.catalog": (p) => (this.needBot(p), { total: 0, matched: 0, entries: [], categories: {}, generated_at: null }),
@@ -1672,6 +1703,12 @@ export class MockHost {
       const done = this.people.clearAway();
       return done.ok ? { ok: true, value: { away: done.value } } : done;
     }),
+    "people.allowHours": (p) => this.atPeople(p.shop, () => this.people.allowHours(p.helper, p.allowed)),
+    "people.security": () => this.atPeople(this.shop, () => ({ ok: true, value: this.people.security(OWN_SHOP) })),
+    "people.signOutDevice": (p) => this.atPeople(p.shop, () => this.people.signOutDevice(p.helper, p.device)),
+    // The person's own usual hours: only at Ran Pa Noi, which they help at. At a shop of their own they are its owner, who has none.
+    "people.mine": () => this.atHelped(this.shop, () => ({ ok: true, value: this.helped.read(HELPED_SHOP) })),
+    "people.setHours": (p) => this.atHelped(p.shop, () => this.helped.set(p.hours)),
     "people.setAccess": (p) => this.atPeople(p.shop, () => this.people.setAccess(p.helper, p.access, p.on)),
 
     // ---- Settings › Permission: the shop's consent to cloud work, of the person's own shop and of each shop they made here. The
@@ -1682,6 +1719,12 @@ export class MockHost {
       if (typeof p.cloudWork !== "boolean") throw new OpError("invalid_request", "Say true to allow cloud work or false to take it back.");
       return this.consent.set(p.shop, p.cloudWork, this.now());
     }),
+
+    // ---- The side menu's budget pill (item 247b): Practice calls no paid model and keeps no budget, so it has none to show, and a
+    // made-up month would be a figure nobody spent.
+    "budget.read": () => {
+      throw new OpError("no_budget", "Practice spends nothing from an AI budget.");
+    },
   };
 
   /** The person's shops as the switcher lists them: the ones they own first (their own sample shop, then each one they made
@@ -1745,6 +1788,16 @@ export class MockHost {
     if (shop === HELPED_SHOP) throw new OpError("owner_only", "Only Noi, the workspace's owner, sees or changes who can help at Noi Photography.");
     if (this.made.some((one) => one.id === shop)) throw new OpError("not_yet", MADE_IN_PRACTICE);
     if (shop !== OWN_SHOP) throw new OpError("not_found", "no such shop");
+    const done = run();
+    if (!done.ok) throw new OpError(done.code, done.message);
+    return done.value;
+  }
+
+  /** Runs a helper's own op on `shop`: only Ran Pa Noi, the sample shop they help at. A shop of their own is refused `helper_only`,
+   *  as the API refuses an owner's session; any other shop is not theirs. */
+  private atHelped<T>(shop: unknown, run: () => PeopleResult<T>): T {
+    if (shop === OWN_SHOP || this.made.some((one) => one.id === shop)) throw new OpError("helper_only", "Only a helper has usual hours here.");
+    if (shop !== HELPED_SHOP) throw new OpError("not_found", "no such shop");
     const done = run();
     if (!done.ok) throw new OpError(done.code, done.message);
     return done.value;

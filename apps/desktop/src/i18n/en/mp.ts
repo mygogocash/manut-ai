@@ -13,4 +13,7 @@ export const mp = {
   "mp.inHermes": "This cannot be changed here yet",
   "mp.appliesChat": "Applies to this chat · {link}",
   "mp.botSettings": "Team member's settings",
+  "mp.price": "{input} in · {output} out per million tokens",
+  "mp.teamWide": "Every chat with Manut on this team uses this model. Each message counts against your monthly limit.",
+  "mp.teamUnknown": "Manut does not offer that model, so nothing changed.",
 };

@@ -4,7 +4,7 @@ import { OWNER_NOTE_CLOSE, OWNER_NOTE_OPEN } from "@manut/agent-prompts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { startAttempt, type JobFlags } from "../src/job-flow";
 import { JOBS_REDO_PATH, jobsRedoRoute } from "../src/jobs-redo";
-import { standInProvider, type ChatRequest, type ModelProvider } from "../src/model-provider";
+import { ProviderError, standInProvider, type ChatRequest, type ModelProvider } from "../src/model-provider";
 import type { AttemptJSON, DraftJSON } from "../src/task-object";
 import { routineStateKey } from "../src/routine-store";
 import { tenantCall, tenantStub } from "../src/tenant-data";
@@ -164,6 +164,52 @@ describe("doing a job again with the owner's note", () => {
     expect(sent.system).not.toContain("90% off");
     expect(sent.system).toContain(`${OWNER_NOTE_OPEN}Say we have it in stock${OWNER_NOTE_CLOSE}`);
     expect(sent.system!.split(OWNER_NOTE_OPEN)).toHaveLength(2);
+  });
+});
+
+/// A provider whose every call fails, so a reply ends failed before any draft is kept.
+const failing: ModelProvider = { id: "failing", missing: null, async complete() {
+  throw new ProviderError({ status: 503, code: "not_configured", retryable: false });
+} };
+
+describe("a reply that failed before any draft", () => {
+  it("is done again from the message id its task keeps, and answers with a draft about that message", async () => {
+    const o = await ownedShop();
+    const messageId = await customerWrites(o, "Do you have the red one?");
+    const run = await runWorker(flowEnv, { tenant: o.shop.tenant, member: "nam", job: { kind: "reply", messageId },
+      startedBy: OPS }, { flags: on, provider: failing });
+    if (!run.ok) throw new Error(run.error);
+    expect(run.outcome).toBe("failed");
+    expect((await taskExport(o, run.taskId)).drafts).toHaveLength(0);
+
+    const model = recording();
+    const answer = await redo(o.owner.headers, { taskId: run.taskId, note: "Say we have it" }, { provider: model.provider });
+    expect(answer).toMatchObject({ status: 200, body: { taskId: run.taskId, member: "nam", outcome: "done",
+      draft: { about: { messageId } } } });
+    expect(model.requests[0]!.messages).toEqual([{ role: "user", content: "Customer message:\nDo you have the red one?" }]);
+    // The id is kept, and the customer's words are not, on the task.
+    const objective = (await (await taskStub(run.taskId).fetch(new Request("https://task/export",
+      { headers: { "x-tenant": o.shop.tenant } }))).json() as { task: { objective: string } }).task.objective;
+    expect(objective).toContain(messageId);
+    expect(objective).not.toContain("red one");
+  });
+
+  it("is still refused not_redoable when its task keeps no message id and no draft names one", async () => {
+    const o = await ownedShop();
+    const messageId = await customerWrites(o, "Hello");
+    const run = await runWorker(flowEnv, { tenant: o.shop.tenant, member: "nam", job: { kind: "reply", messageId },
+      startedBy: OPS }, { flags: on, provider: failing });
+    if (!run.ok) throw new Error(run.error);
+    // A task made before the objective kept the id has the bare sentence.
+    const put = await taskStub(run.taskId).fetch(new Request("https://task/", { method: "PUT",
+      headers: { "content-type": "application/json", "x-task-id": run.taskId, "x-tenant": o.shop.tenant, "x-route": "test" },
+      body: JSON.stringify({ id: run.taskId, title: "A reply to a customer",
+        objective: "Draft a reply to a customer's message for the owner to read.", state: "draft", location: "cloud",
+        funding: "cloudBYOK", criteria: [], updatedAt: new Date().toISOString(), tenantId: o.shop.tenant }) }));
+    expect(put.ok).toBe(true);
+    expect(await redo(o.owner.headers, { taskId: run.taskId, note: "Again" }))
+      .toEqual({ status: 409, body: { error: "not_redoable" } });
+    expect((await taskExport(o, run.taskId)).attempts).toHaveLength(1);
   });
 });
 

@@ -85,9 +85,16 @@ describe("what a lane shows a second window", () => {
     for (const draft of ["", "one", "two\nlines", "token = not one"]) expect(shown(draft)).toBe(draft);
   });
 
+  it("shows a command the shell sent only in its step's line, whole, between the sentence and the buttons (CodeRabbit, #466)", () => {
+    const long = `pnpm test ${"--filter pkg ".repeat(400)}`.trim();
+    const tool = { kind: "command" as const, shownLine: long };
+    const [text] = texts(value(projectLane(identity(), lane([approval({ command: "", tool })]))));
+    expect(text).toBe(`${t("card.plain.run")}\n${long}\n${t("card.askedAs", { title: "Run this command" })}`);
+  });
+
   it("shows an ask as its card does: the title, the command with its keys masked as the card masks them, the plan and the folder, whole", () => {
     const command = "pnpm test && git push origin feat/qr";
-    expect(texts(value(projectLane(identity(), lane([approval({ command })]))))).toEqual([`Run this command\n${command}`]);
+    expect(texts(value(projectLane(identity(), lane([approval({ command })]))))).toEqual([`${t("card.plain.run")}\n${command}\n${t("card.askedAs", { title: "Run this command" })}`]);
     // plan mode's ask is worded as the card words it, and says where it runs
     const planned = approval({ command, plan: "1. test\n2. push", cwd: "/w/lane" });
     expect(texts(value(projectLane(identity(), lane([planned]))))).toEqual([`${t("card.startPlan")}\n${command}\n1. test\n2. push\n${t("card.inCwd", { cwd: "/w/lane" })}`]);
@@ -101,11 +108,11 @@ describe("what a lane shows a second window", () => {
   it("keeps the notes the card puts with a command, and shows what does not show as a mark", () => {
     // a character that does not show is a visible mark, with the card's note that the command holds hidden characters
     const hidden = value(projectLane(identity(), lane([approval({ command: "rm -rf build\u202esrc" })])));
-    expect(texts(hidden)).toEqual([`Run this command\nrm -rf build\u27e8U+202E\u27e9src\n${t("card.cmdHidden")}`]);
+    expect(texts(hidden)).toEqual([`${t("card.plain.run")}\nrm -rf build\u27e8U+202E\u27e9src\n${t("card.cmdHidden")}\n${t("card.askedAs", { title: "Run this command" })}`]);
     // a command that masking could change is shown as it is, with the card's note that it may hold a key
     const held = "echo \u2022\u2022\u2022\u2022 && API_KEY=abc123 pnpm test";
     expect(showCommand(held)).toMatchObject({ text: held, unmasked: true });
-    expect(texts(value(projectLane(identity(), lane([approval({ command: held })]))))).toEqual([`Run this command\n${held}\n${t("card.cmdMayHoldKey")}`]);
+    expect(texts(value(projectLane(identity(), lane([approval({ command: held })]))))).toEqual([`${t("card.plain.run")}\n${held}\n${t("card.cmdMayHoldKey")}\n${t("card.askedAs", { title: "Run this command" })}`]);
     // a browser write's sentence with a hidden character carries the same note
     const sentence = "Post this\u202e";
     expect(texts(value(projectLane(identity(), lane([approval({ command: sentence, whole: true })]))))).toEqual([`Run this command\nPost this\u27e8U+202E\u27e9\n${t("card.cmdHidden")}`]);
@@ -134,6 +141,28 @@ describe("what a lane shows a second window", () => {
     expect(texts(value(projectLane(identity(), lane([activity(t)]))))).toEqual(["All green."]);
     // a turn that has said nothing yet adds no row, and a finished turn's cleared answer none either
     expect(texts(value(projectLane(identity(), lane([activity(turn("")), activity(turn("no newline yet"))]))))).toEqual([]);
+  });
+
+  it("says what an ended turn did in one line, the words the lane's owner-view line says, and nothing for a turn still working (item 251q)", () => {
+    const steps = [{ id: "a", name: "bash" }, { id: "b", name: "edit" }] as Turn["steps"];
+    const worked = turn("", { startedAt: 1_000, endedAt: 1_000 + 161_000, outcome: "done", steps });
+    const stopped = turn("", { startedAt: 1_000, endedAt: 1_000 + 5_000, outcome: "interrupted" });
+    const failed = turn("", { startedAt: 1_000, endedAt: 1_000 + 5_000, outcome: "error", error: `bad key ${KEY}` });
+    const live = turn("", { startedAt: 1_000, steps });
+    const rows = texts(value(projectLane(identity(), lane([activity(worked), activity(stopped), activity(failed), activity(live)]))));
+    expect(rows[0]).toBe(t("act.worked", { t: "2m 41s", n: 2 }));
+    expect(rows[1]).toBe(t("act.stopped", { t: "5s" }));
+    // the failure's reason is masked as every row's words are
+    expect(rows[2]).toContain(t("act.failedAfter", { t: "5s" }));
+    expect(rows[2]).not.toContain(KEY);
+    // a working turn has no line: the window cannot tick
+    expect(rows).toHaveLength(3);
+  });
+
+  it("puts the line before an ended turn's own answer, in one row", () => {
+    const t1 = turn("Done.\n", { startedAt: 1_000, endedAt: 3_000, outcome: "done" });
+    const [row] = texts(value(projectLane(identity(), lane([activity(t1)]))));
+    expect(row).toBe(`${t("act.worked0", { t: "2s" })}\nDone.`);
   });
 
   it("leaves out an ask of another shop, and every kind of row it has no words for", () => {

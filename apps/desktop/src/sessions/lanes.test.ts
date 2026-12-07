@@ -2,7 +2,7 @@
 // and what its events teach the lane, against a fake shell. The lane's rules are tested in src/code/lane.test.ts and
 // laneBranch.test.ts; this is the sessions store keeping them: in what order the shell is asked, where the agent works, what
 // is kept on the row and in the lane, and the folder letting go when the session closes.
-import { beforeEach, expect, test } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
 import { isLaneChat, laneOf, resetLanes } from "../code/laneStore";
 import { isTerminalRec } from "./agents";
 import { testState } from "../code/lane";
@@ -14,11 +14,11 @@ import { createSessions } from "./sessions";
 import { chatOfPull, chatPullOf, resetChatPulls } from "../code/chatPull";
 import { resetPulls } from "../tasks/pulls";
 import type { TaskHost } from "../tasks/host";
-import type { ChatEvent, ChatInput, SessionHost } from "./host";
+import type { ChatEvent, ChatInput, OutboxEffect, SessionHost } from "./host";
 
 const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
 
-const DEV = "/w/baanmali-preorder";
+const DEV = "/w/northlight-portal";
 
 interface Setup {
   /** The branch each folder is on: the developer's never moves; a lane's folder is on its own branch. */
@@ -35,7 +35,7 @@ interface Setup {
 /** The folder the fake shell makes for a lane, as lane.rs names it. */
 const laneDir = (branch: string, cwd = DEV) => `/w/.manut/lanes/${cwd.split("/").pop()}/${branch.slice(4)}`;
 
-async function setup(over: { branch?: string; left?: number; laneWorktree?: SessionHost["laneWorktree"] | null; settings?: Record<string, unknown>; projects?: Record<string, unknown>; release?: boolean; made?: Partial<LaneMade>; pulls?: Pick<TaskHost, "remote" | "view"> } = {}) {
+async function setup(over: { branch?: string; left?: number; laneWorktree?: SessionHost["laneWorktree"] | null; settings?: Record<string, unknown>; projects?: Record<string, unknown>; release?: boolean; made?: Partial<LaneMade>; pulls?: Pick<TaskHost, "remote" | "view">; extra?: Partial<SessionHost> } = {}) {
   // Settings › Worktrees are read from storage: `over.settings` is what the person saved
   const saved = over.settings ? JSON.stringify(over.settings) : null;
   // and one project's own choices (item 99)
@@ -102,7 +102,7 @@ async function setup(over: { branch?: string; left?: number; laneWorktree?: Sess
         },
       }
     : {};
-  const host = { ...base, ...release, ...(over.laneWorktree === null ? {} : { laneWorktree: over.laneWorktree ?? lane }) } as unknown as SessionHost;
+  const host = { ...base, ...release, ...(over.laneWorktree === null ? {} : { laneWorktree: over.laneWorktree ?? lane }), ...over.extra } as unknown as SessionHost;
   const store = createStore(bridge);
   const ss = createSessions(host, () => store, undefined, over.pulls ? () => over.pulls! : undefined);
   await ss.loadAgents();
@@ -200,14 +200,14 @@ test("two lanes work at once in one project, each in its own folder made from th
   const t = await setup();
   const a = await t.startIn("Thai date format");
   t.emit(a, { event: "turn.start" });
-  const b = await t.startIn("Fix stock sync with Shopee");
+  const b = await t.startIn("Fix invoice sync with Xero");
   expect(t.s.made).toHaveLength(2);
   expect(t.row(a)?.lane).toMatchObject({ name: "kit/thai-date-format", base: "main", dir: laneDir("kit/thai-date-format") });
   // never joined to the working lane, never stacked on it
-  expect(t.row(b)?.lane).toMatchObject({ name: "kit/fix-stock-sync-shopee", base: "main", dir: laneDir("kit/fix-stock-sync-shopee") });
-  expect(t.s.started).toEqual([laneDir("kit/thai-date-format"), laneDir("kit/fix-stock-sync-shopee")]);
+  expect(t.row(b)?.lane).toMatchObject({ name: "kit/fix-invoice-sync-xero", base: "main", dir: laneDir("kit/fix-invoice-sync-xero") });
+  expect(t.s.started).toEqual([laneDir("kit/thai-date-format"), laneDir("kit/fix-invoice-sync-xero")]);
   t.emit(a, { event: "turn.end", outcome: "done" });
-  const c = await t.startIn("Rename the pre-order page");
+  const c = await t.startIn("Rename the client portal page");
   expect(t.row(c)?.lane).toMatchObject({ base: "main" });
   expect(t.s.folders[DEV]).toBe("main");
 });
@@ -235,7 +235,7 @@ test("a pull request the chat opened itself is linked once it is read in the lan
   const pulls: Pick<TaskHost, "remote" | "view"> = {
     remote: async (cwd) => {
       asked.push(`remote ${cwd}`);
-      return { source: "github", repo: "baanmali/preorder" };
+      return { source: "github", repo: "northlight/preorder" };
     },
     view: async (source, repo, kind, number) => {
       asked.push(`view ${source} ${repo} ${kind} ${number}`);
@@ -247,21 +247,55 @@ test("a pull request the chat opened itself is linked once it is read in the lan
   const key = t.ss.chatKey(id)!;
   t.emit(id, { event: "turn.start" });
   t.emit(id, { event: "tool.start", tool_id: "t1", name: "terminal", detail: "gh pr create --fill" });
-  t.emit(id, { event: "tool.end", tool_id: "t1", name: "", ok: true, ms: 900, command: "gh pr create --fill", output: "https://github.com/baanmali/preorder/pull/12\n" });
+  t.emit(id, { event: "tool.end", tool_id: "t1", name: "", ok: true, ms: 900, command: "gh pr create --fill", output: "https://github.com/northlight/preorder/pull/12\n" });
   await new Promise((r) => setTimeout(r, 0));
   await new Promise((r) => setTimeout(r, 0));
   // read where the lane works, and one view of the address it printed
-  expect(asked).toEqual([`remote ${laneDir("kit/fix-totals")}`, "view github baanmali/preorder prs 12"]);
-  expect(chatPullOf(key)).toMatchObject({ repo: "baanmali/preorder", number: 12, state: "open" });
-  expect(chatOfPull("github", "baanmali/preorder", 12)).toBe(key);
+  expect(asked).toEqual([`remote ${laneDir("kit/fix-totals")}`, "view github northlight/preorder prs 12"]);
+  expect(chatPullOf(key)).toMatchObject({ repo: "northlight/preorder", number: 12, state: "open" });
+  expect(chatOfPull("github", "northlight/preorder", 12)).toBe(key);
   t.ss.close(id);
   expect(chatPullOf(key)).toBeNull();
   // a store given no Tasks host reads nothing
   const quiet = await setup();
   const q = await quiet.startIn("Fix the totals");
-  quiet.emit(q, { event: "tool.end", tool_id: "t1", name: "", ok: true, ms: 900, command: "gh pr create --fill", output: "https://github.com/baanmali/preorder/pull/12\n" });
+  quiet.emit(q, { event: "tool.end", tool_id: "t1", name: "", ok: true, ms: 900, command: "gh pr create --fill", output: "https://github.com/northlight/preorder/pull/12\n" });
   await new Promise((r) => setTimeout(r, 0));
   expect(chatPullOf(quiet.ss.chatKey(q))).toBeNull();
+});
+
+// Item 218b: a pull request opened while no page heard the command (a reload mid-turn) is linked from the core's outbox, which carries
+// the turn's commands (`session_core/turn_end.rs`), once the turn's work is taken.
+test("a pull request the turn opened is linked from the outbox's pull_link, which carries the command no page heard", async () => {
+  resetChatPulls();
+  resetPulls();
+  const pulls: Pick<TaskHost, "remote" | "view"> = {
+    remote: async () => ({ source: "github", repo: "northlight/preorder" }),
+    view: async (_source, repo, _kind, number) => ({ item: { number, title: "Fix the totals", state: "open", url: `https://github.com/${repo}/pull/${number}`, labels: [], author: "kit", created: 0, updated: 0, checks: null, head: "kit/fix-totals", same: true, from: repo }, body: "", comments: [], checks: [] }),
+  };
+  const held: OutboxEffect[] = [];
+  const done: string[] = [];
+  const extra: Partial<SessionHost> = {
+    outboxTake: async (session: string) => held.splice(0).filter((e) => e.session === session),
+    outboxDone: async (ids: string[]) => { done.push(...ids); },
+  };
+  const t = await setup({ pulls, extra });
+  const id = await t.startIn("Fix the totals");
+  const key = t.ss.chatKey(id)!;
+  const effect = (turn: number, payload: unknown): OutboxEffect => ({ id: `${id}:${turn}:pull_link`, session: id, turn, kind: "pull_link", class: "reads", outcome: "done", state: "taken", payload, answer: null });
+  // a payload that is not the core's shape links nothing, and is still done
+  held.push(effect(2, { commands: [{ event: "tool.start", command: "gh pr create" }, "gh pr create"] }));
+  t.emit(id, { event: "turn.start" });
+  t.emit(id, { event: "turn.end", outcome: "done", chat_seq: 2, outbox: [`${id}:2:pull_link`] });
+  await vi.waitFor(() => expect(done).toEqual([`${id}:2:pull_link`]));
+  expect(chatPullOf(key)).toBeNull();
+  // no tool.end reached this page: only the outbox says the command ran
+  held.push(effect(3, { commands: [{ event: "tool.end", command: "gh pr create --fill", output: "https://github.com/northlight/preorder/pull/12\n" }] }));
+  t.emit(id, { event: "turn.start" });
+  t.emit(id, { event: "turn.end", outcome: "done", chat_seq: 3, outbox: [`${id}:3:pull_link`] });
+  await vi.waitFor(() => expect(done).toContain(`${id}:3:pull_link`));
+  // done only once the link was read and made
+  expect(chatPullOf(key)).toMatchObject({ repo: "northlight/preorder", number: 12, state: "open" });
 });
 
 test("a test run in the developer's folder is not the lane's", async () => {

@@ -53,6 +53,8 @@ export const ss: Record<keyof typeof en, string> = {
   "ss.couldNotStartWhy": "{agent}를 시작하지 못했어요 · {error}",
   "ss.noRules": "직접 설정한 OpenCode 권한 규칙이 그대로 지켜지는지 Manut AI가 확인하지 못해서 OpenCode를 시작하지 않았어요.",
   "ss.signedOut": "{agent} 로그인이 안 되어 있어요. 터미널에서 {cmd}를 실행해 로그인하세요.",
+  "ss.planLimit": "플랜이 한도에 도달해서 이 작업이 멈췄어요. AI 예산은 쓰지 않아요. 플랜이 초기화되면 다시 보내세요.",
+  "ss.planLimitUntil": "플랜이 {time}까지 한도에 도달해서 이 작업이 멈췄어요. AI 예산은 쓰지 않아요. 그때 다시 보내세요.",
   "ss.moreAgents": "다른 에이전트",
   "ss.way.chat": "Kit과 채팅",
   "ss.way.terminal": "터미널에서",
@@ -160,4 +162,5 @@ export const ss: Record<keyof typeof en, string> = {
   "ss.projectFiles": "이 폴더에는 {agent}용 자체 설정({what})이 있어서, 아무것도 묻기 전에 프로그램을 실행하거나 도구를 쓸 수 있기 때문에 시작하지 않았어요. 그것들을 쓰려면 이 폴더를 {agent}의 터미널 세션에서 여세요(거기서는 직접 물어봐요). 쓰지 않으려면 필요한 것을 내 {agent} 설정으로 옮기고 {what}을(를) 지운 뒤 채팅을 다시 시작하세요.",
   "ss.shellReturn": "Press {key} in the terminal to start a new shell.",
   "ss.plan": "Your {agent} plan",
+  "ss.termCloseRefused": "터미널 프로그램을 닫지 못해 터미널 보기에 머물러요. 터미널에서 끝낸 뒤 채팅으로 돌아오세요.",
 };

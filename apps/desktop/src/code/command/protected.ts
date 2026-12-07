@@ -50,7 +50,7 @@ function appOwn(path: string, root: string): boolean {
 /** A file name as a disk that ignores letter case compares it (macOS's, by default): upper case and back folds the
  *  Kelvin sign and the long s as that disk does. A Windows disk also drops dots and spaces at a name's end and reads
  *  `name::$DATA` as the file itself. */
-const fold = (part: string) => part.normalize("NFC").toUpperCase().toLowerCase().replace(/:.*$/, "").replace(/[. ]+$/, "");
+export const fold = (part: string) => part.normalize("NFC").toUpperCase().toLowerCase().replace(/:.*$/, "").replace(/[. ]+$/, "");
 
 /** Whether `written` is a git settings file inside a `.git` folder (`.git/config`, a submodule's `.git/modules/<name>/config`,
  *  a worktree's `config.worktree`), compared as `guardedPath` compares. A remote's address there can hold a key, which

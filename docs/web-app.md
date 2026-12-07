@@ -190,17 +190,29 @@ Signing in happens in the installed app, which keeps its own cookies.
 ## Practice mode
 
 With no `VITE_API_ORIGIN`, the app runs on the in-memory fake (`apps/web/src/api/practiceOwner.ts`): any address, the
-pretend code 123456 (said on the screen), and a person who owns Baan Mali and helps at Khao Soi Nimman, with requests
+pretend code 123456 (said on the screen), and a person who owns Northlight Studio and helps at Noi Photography, with requests
 whose answers show each outcome: sent, refused by LINE, not sure it was sent, answered first from the LINE link, and
 Ton's books, which a helper sees wait for the owner and can pass on with a note. approval-core's own store decides each one. The owner's Manut conversation (`src/api/practiceCompanion.ts`) starts with two segments; a practice segment holds eight messages, so the third message sent rolls over, and Manut answers with one fixed line, since no model is asked. `/app/?demo=sign-in-off`
 shows what a real environment shows today. Practice keeps its sign-in in the page's memory, so a reload signs out.
 
-Your machines in practice pairs with a pretend Mac (`src/app/mac/practice.ts`): any pasted text pairs, the four digits are
+Your machines in practice pairs with a pretend Mac (`packages/mobile-ui/src/mac/practice.ts`): any pasted text pairs, the four digits are
 4821 and "Type them for me" stands for typing them at the Mac, the passkey is pretend (the browser is never asked), and
 its three chats answer Allow once, No, an answer and Stop, and the third has a tiny picture to show. The phone going offline greys the view.
 `/app/?demo=mac-off#mac` shows the tab as it is wherever the relay is off, and `/app/?demo=machines#mac` shows two pretend
 machines already paired with Work, so New thread, its chip, the message box, a picture, Forget and Revoke can all be tried
 with nothing sent anywhere.
+
+## A link to one chat
+
+A chat link (item 331b, `docs/decisions/331b-chat-link.md`) is `<origin>/open/chat/<workspace>/<chat>`: the two ids and
+nothing else, so it grants nothing. The hand-off page (`src/open/OpenPage.tsx`, `OpenChatPage`) tries the desktop's
+`manut://chat/<workspace>/<chat>` once, and after two seconds offers "Use the browser instead", which opens
+`/app/chat/<workspace>/<chat>` (`src/app/OneChat.tsx`). There the chat is read through `GET /v1/web/chat/link`, which
+answers a chat that is not there and one the visitor may not see with one 404, drawn as one card: "This chat doesn't exist
+or you can't see it." A visitor who is signed out signs in on the same address and comes back to the chat. The page only
+reads; it has Back to the app and Copy link. The desktop copies the same link from a chat's menu, for a chat the workspace
+keeps. In practice, Baan Mali's sample chat reads and Khao Soi Nimman's, where the person only helps, is the one card; Home
+links both.
 
 ## Not in it yet
 

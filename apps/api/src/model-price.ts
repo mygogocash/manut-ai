@@ -13,6 +13,7 @@
 /// The products on the way (tokens × micros × satang) pass 2^53 on a large call,
 /// so they are BigInt; only the result, which is small, becomes a number.
 
+import { attachmentLine } from "./model-attachment";
 import type { ChatRequest } from "./model-provider";
 
 export const MILLISATANG_PER_SATANG = 1_000;
@@ -90,21 +91,95 @@ const encoder = new TextEncoder();
 /// An upper bound on the call's input tokens: one per UTF-8 byte of the system
 /// prompt and messages, plus the overheads above. A token always covers at
 /// least one byte, so the provider's count stays below this; Thai text, three
-/// bytes a character, is where the margin is smallest.
+/// bytes a character, is where the margin is smallest. A message with a file
+/// also counts the material line sent before it (`attachmentLine`); the file
+/// itself is counted from its measure (`attachmentInputTokens`), never its bytes.
 export function estimateInputTokens(request: ChatRequest): number {
   let bytes = request.system === undefined ? 0 : encoder.encode(request.system).byteLength;
-  for (const message of request.messages) bytes += encoder.encode(message.content).byteLength;
+  for (const message of request.messages) {
+    bytes += encoder.encode(message.content).byteLength;
+    if (message.attachment !== undefined) bytes += encoder.encode(attachmentLine(message.attachment.measure.kind)).byteLength;
+  }
   return bytes + REQUEST_OVERHEAD_TOKENS + MESSAGE_OVERHEAD_TOKENS * request.messages.length;
 }
 
-/// What the call could cost at most: the input estimate and the whole output
-/// allowance, at the model's price. This is what is reserved before the call.
-export function worstCaseMillisatang(price: ModelPrice, request: ChatRequest, satangPerUsd: number): number {
-  return costMillisatang(
-    price,
-    { inputTokens: estimateInputTokens(request), outputTokens: request.maxOutputTokens },
-    satangPerUsd,
-  );
+/// A picture or a PDF attached to a call, as the gateway measured it from the
+/// file's own bytes (`docs/buddy-files.md`, "The worst cost"). Only the measures
+/// reach the price: the bytes are never counted here, so nothing a person
+/// attached is read by this module.
+export type AttachmentMeasure =
+  | { kind: "image"; widthPx: number; heightPx: number }
+  | { kind: "pdf"; pages: number };
+
+/// Anthropic's vision guide gives a picture's cost as about width × height ÷ 750
+/// tokens (https://docs.claude.com/en/docs/build-with-claude/vision, "Calculate
+/// image costs"). The division rounds up.
+export const IMAGE_PIXELS_PER_TOKEN = 750;
+/// The provider shrinks a picture past its largest size before reading it, so
+/// what a picture costs stops growing there. The vision guide puts that near
+/// 1,600 tokens (a long edge of 1,568 pixels, about 1.15 megapixels), and newer
+/// models read larger pictures, up to about 4,800 tokens. 5,000 covers both with
+/// room, so a large photo is held at this and never at its full pixel count.
+export const IMAGE_TOKEN_CEILING = 5_000;
+/// The PDF guide counts each page as its text, 1,500 to 3,000 tokens a page, and
+/// the page again as a picture (https://docs.claude.com/en/docs/build-with-claude/pdf-support,
+/// "Estimate your costs"). A dense page can pass the guide's range, so the text
+/// is held at 4,000, a third above its top.
+export const PDF_PAGE_TEXT_TOKENS = 4_000;
+/// What each page is held at: its text and its picture at the largest size.
+export const PDF_PAGE_TOKENS = PDF_PAGE_TEXT_TOKENS + IMAGE_TOKEN_CEILING;
+/// Room for the block that carries each file in the request, as each message has.
+export const ATTACHMENT_OVERHEAD_TOKENS = 16;
+/// The largest picture the gateway takes, on either edge: the provider refuses
+/// a larger one, and the bound keeps width × height a small safe integer.
+export const MAX_IMAGE_EDGE_PX = 8_000;
+/// The most pages of one PDF Buddy reads: 10 pages at 9,000 tokens each leave
+/// room in the call for the chat's 48,000-token budget, and cover the receipts,
+/// quotes and menus a shop sends. A longer document is a later call.
+export const MAX_PDF_PAGES = 10;
+
+function isWhole(value: number, min: number, max: number): boolean {
+  return Number.isSafeInteger(value) && value >= min && value <= max;
+}
+
+/// An upper bound on what one attached file adds to a call's input tokens. A
+/// measure outside the gateway's own limits is refused rather than priced, so a
+/// caller that skipped the limits cannot get a small hold for a large file.
+export function attachmentInputTokens(measure: AttachmentMeasure): number {
+  if (measure.kind === "image") {
+    if (!isWhole(measure.widthPx, 1, MAX_IMAGE_EDGE_PX) || !isWhole(measure.heightPx, 1, MAX_IMAGE_EDGE_PX)) {
+      throw new RangeError("invalid_image_size");
+    }
+    const pixels = measure.widthPx * measure.heightPx;
+    const byPixels = (pixels - (pixels % IMAGE_PIXELS_PER_TOKEN)) / IMAGE_PIXELS_PER_TOKEN +
+      (pixels % IMAGE_PIXELS_PER_TOKEN === 0 ? 0 : 1);
+    return Math.min(byPixels, IMAGE_TOKEN_CEILING) + ATTACHMENT_OVERHEAD_TOKENS;
+  }
+  if (measure.kind === "pdf") {
+    if (!isWhole(measure.pages, 1, MAX_PDF_PAGES)) throw new RangeError("invalid_pdf_pages");
+    return measure.pages * PDF_PAGE_TOKENS + ATTACHMENT_OVERHEAD_TOKENS;
+  }
+  throw new RangeError("invalid_attachment");
+}
+
+/// What the call could cost at most: the input estimate, every attached file at
+/// its own bound, and the whole output allowance, at the model's price. This is
+/// what is reserved before the call. A file's tokens count in the same call as
+/// the words, so they can carry it past Haiku's long-prompt price, which is
+/// then charged for the whole call.
+export function worstCaseMillisatang(
+  price: ModelPrice,
+  request: ChatRequest,
+  satangPerUsd: number,
+  attachments: readonly AttachmentMeasure[] = [],
+): number {
+  let inputTokens = estimateInputTokens(request);
+  for (const measure of attachments) inputTokens += attachmentInputTokens(measure);
+  // A file the request carries itself is held too, so no caller can forget to pass its measure (item 238j2).
+  for (const message of request.messages) {
+    if (message.attachment !== undefined) inputTokens += attachmentInputTokens(message.attachment.measure);
+  }
+  return costMillisatang(price, { inputTokens, outputTokens: request.maxOutputTokens }, satangPerUsd);
 }
 
 /// Bangkok is seven hours ahead of UTC all year: Thailand keeps no daylight

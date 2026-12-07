@@ -20,7 +20,7 @@ test.use({
           // quiet hours would hold notifications back by the hour the suite runs at
           { name: "manut.notify.quiet", value: "00:00-00:00" },
           // the first-run setup's record, which names Practice's own shop (it is listed unnamed)
-          { name: "manut.shop", value: JSON.stringify({ person: "Fon", shop: "Baan Mali", sells: "", places: [], main: null }) },
+          { name: "manut.shop", value: JSON.stringify({ person: "Fon", shop: "Northlight Studio", sells: "", places: [], main: null }) },
         ],
       },
     ],
@@ -45,7 +45,7 @@ async function openConsent(page: Page): Promise<void> {
 const today = (page: Page) => page.evaluate(() => new Date().toLocaleDateString("en-GB", { day: "numeric", month: "long" }));
 
 const TAKE_BACK =
-  "If you take it back, Manut AI stops working for Baan Mali in the cloud: nothing new starts, work already under way stops at its next step, replies waiting for you cannot be sent until you allow it again, and a reply already being sent still arrives.";
+  "If you take it back, Manut AI stops working for Northlight Studio in the cloud: nothing new starts, work already under way stops at its next step, replies waiting for you cannot be sent until you allow it again, and a reply already being sent still arrives.";
 
 test("shows the shop's permission in the approval link's words, given, under Workspace after People", async ({ page }) => {
   await openConsent(page);
@@ -55,12 +55,12 @@ test("shows the shop's permission in the approval link's words, given, under Wor
   await expect(page.getByTestId("settings-nav-consent")).toHaveAttribute("aria-current", "page");
   const sw = page.getByTestId("consent-switch");
   await expect(sw).toHaveAttribute("aria-checked", "true");
-  await expect(sw).toHaveAttribute("aria-label", "Allow Manut AI to send messages for Baan Mali on LINE");
-  await expect(page.getByTestId("consent-row")).toContainText("Allow Manut AI to send messages for Baan Mali on LINE");
-  await expect(page.getByTestId("consent-row")).toContainText("Only replies you approve are sent, from Baan Mali's LINE account.");
+  await expect(sw).toHaveAttribute("aria-label", "Allow Manut AI to send messages for Northlight Studio on LINE");
+  await expect(page.getByTestId("consent-row")).toContainText("Allow Manut AI to send messages for Northlight Studio on LINE");
+  await expect(page.getByTestId("consent-row")).toContainText("Only replies you approve are sent, from Northlight Studio's LINE account.");
   await expect(page.getByTestId("consent-row")).toContainText("You give this permission once.");
   await expect(page.getByTestId("consent-intro")).toHaveText(
-    "Nam writes replies to Baan Mali's customers. Before the first one goes out, Manut AI needs your permission to send messages from your LINE account.",
+    "Nam writes replies to Northlight Studio's customers. Before the first one goes out, Manut AI needs your permission to send messages from your LINE account.",
   );
   await expect(page.getByTestId("consent-state")).toHaveText(/^Allowed on \d{1,2} \w+\.$/);
   // what is true only of a link is not on the page

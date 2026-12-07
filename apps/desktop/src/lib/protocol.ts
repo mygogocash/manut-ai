@@ -7,6 +7,7 @@
 // a runtime does not have is declared in its `RuntimeCapabilities`, not removed from here.
 
 import type { ConnectionOps } from "../runtime/connections";
+import type { BudgetOps } from "../runtime/budget";
 import type { ConsentOps } from "../runtime/consent";
 import type { GoogleOps } from "../runtime/google";
 import type { ArtifactOps } from "../runtime/artifacts";
@@ -113,6 +114,8 @@ export interface Msg {
   role: "user" | "assistant";
   text: string;
   ts: number;
+  /** user rows of a Connected conversation that carried a kept text file (item 238d2): its name and length in characters. */
+  files?: { name: string; chars: number }[];
   /** user rows sent with "Reply there": the thread the person pointed the bot at. */
   reply_to?: ReplyRef | null;
   /** assistant rows: the answer to an automation's delivered result (its inbound row is not sent). */
@@ -340,6 +343,9 @@ export interface ModelOptions {
   providers: ModelProvider[];
   current: ModelCurrent;
   reasoning_levels: string[];
+  /** Connected only, for a team the person owns (item 238ib): each model's price in whole satang for a million tokens, by model.
+   *  Its presence also says the choice is the whole team's, not one chat's, so the menu has no reasoning control. */
+  prices?: Record<string, { inputSatangPerMillion: number; outputSatangPerMillion: number }>;
 }
 
 /** The chat box's choices for a chat that answers through the person's own coding agent (Buddy in Practice,
@@ -412,8 +418,8 @@ export interface FolderResumeResult extends FolderOpenResult {
  *  team knows, in `src/runtime/memory.ts`, its routines, in `src/runtime/routines.ts`, and its Connections tab, the shop's
  *  vault and outposts, in `src/runtime/connections.ts`; Settings › People, the helpers around the shop, in
  *  `src/runtime/people.ts`; Settings › Permission, the shop's consent to cloud work, in `src/runtime/consent.ts`; and the
- *  owner's link code, in `src/runtime/ownerCode.ts`). */
-export interface OpMap extends MissionOps, MemoryOps, RoutineOps, ConnectionOps, PeopleOps, GoogleOps, ConsentOps, MakeShopOps, OwnerCodeOps, ArtifactOps, ChatLinkOps, UpdateOps {
+ *  owner's link code, in `src/runtime/ownerCode.ts`; the side menu's budget pill, in `src/runtime/budget.ts`). */
+export interface OpMap extends MissionOps, MemoryOps, RoutineOps, ConnectionOps, PeopleOps, GoogleOps, ConsentOps, MakeShopOps, OwnerCodeOps, ArtifactOps, ChatLinkOps, UpdateOps, BudgetOps {
   hello: { params: Record<string, never>; result: HelloResult };
   "bots.list": { params: Record<string, never>; result: { bots: Bot[] } };
   "chat.open": { params: { bot: string; existing_only?: boolean }; result: ChatOpenResult };
@@ -753,6 +759,8 @@ export type AskTool = {
   name?: string;
   /** A command's whole line as the agent runs it: never cut, its line breaks kept. */
   line?: string;
+  /** A command line too long for the dial to read, sent whole for the card alone: the dial never decides on it. */
+  shownLine?: string;
   /** Every path the step names, as the agent wrote it. */
   paths?: string[];
   /** The folder the step runs in. */
@@ -898,7 +906,7 @@ export type BridgeEvent =
     })
   /** An approval or question is no longer waiting (timed out, withdrawn, or answered somewhere else). `note`, when the
    *  runtime knows more than the reason, says it in words ("Already decided by Mint at 19:42"). */
-  | (EventBase & { event: "prompt.expired"; request_id: string; reason: "timeout" | "cancelled" | "resolved"; note?: string })
+  | (EventBase & { event: "prompt.expired"; request_id: string; reason: "timeout" | "cancelled" | "resolved"; note?: string; ask_gen?: number })
   /** `ended`: a SESSIONS agent exited cleanly (code 0) in the middle of a turn. `usage`: what the turn's model calls used, when the
    *  runtime knows (item 247); absent when it does not, which is never read as nothing used. */
   | (EventBase & { event: "turn.end"; outcome: "done" | "interrupted" | "ended" | "error"; error?: string; usage?: TurnUsage })

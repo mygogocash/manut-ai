@@ -10,7 +10,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { t } from "../i18n";
 import { composing } from "../lib/ime";
-import { canvasOver, clampCanvas, readCanvasWidth, saveCanvasWidth } from "./width";
+import { BESIDE_MIN, CANVAS_MIN, canvasOver, clampCanvas, readCanvasWidth, saveCanvasWidth } from "./width";
 import "./canvas.css";
 
 const STEP = 16;
@@ -96,6 +96,11 @@ export function CanvasPane({ label, onClose, inert, shows, onOver, children }: C
   const paneW = () => pane.current?.getBoundingClientRect().width ?? 0;
   const fit = (w: number) => (measured === null ? Math.round(w) : clampCanvas(w, measured));
 
+  // The divider's range is in pixels of the canvas's width, as its value is: its separator role would take a missing maximum as 100
+  // (CodeRabbit on #527). A room not laid out yet has no widest canvas, so the value stands for it.
+  const now = Math.round(shown ?? paneW());
+  const most = Math.max(now, CANVAS_MIN, measured === null ? 0 : measured - BESIDE_MIN);
+
   const end = () => {
     start.current = null;
     if (drag && width !== null) saveCanvasWidth(width);
@@ -124,8 +129,9 @@ export function CanvasPane({ label, onClose, inert, shows, onOver, children }: C
           role="separator"
           aria-orientation="vertical"
           aria-label={t("canvas.resize")}
-          aria-valuemin={320}
-          aria-valuenow={Math.round(shown ?? paneW())}
+          aria-valuemin={CANVAS_MIN}
+          aria-valuenow={now}
+          aria-valuemax={most}
           title={t("canvas.resizeTip")}
           tabIndex={0}
           data-testid="canvas-divider"

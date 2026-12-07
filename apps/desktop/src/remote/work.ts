@@ -1,5 +1,5 @@
 // The machine's Work boundary, supplied by fromMachine.ts. It has no socket, agent transport or approval action of its own.
-import type { MachineRole, RoleStatus } from "./role";
+import type { MachineRole, RoleStatus, RoleWanted } from "./role";
 
 export const WORK_IDLE_MS = 15 * 60_000;
 export interface MachineStatus {
@@ -47,4 +47,11 @@ export interface MachineWork {
   /** What this machine is kept for, read now and never kept by the caller (part 14): serve.ts refuses a `start` outside it as `role` before any
    *  passkey challenge, and `start` asks again just before its lane opens. Left out, the machine is for Anything. */
   role?(): MachineRole;
+  /** Keeps a role asked for from afar (item 278g), after the passkey: null once kept, or why not (`no_project` for a project no longer listed,
+   *  `not_taken` when it could not be kept). It asks `may` after its own reads, so a connection narrowed meanwhile changes nothing. Left out,
+   *  the machine does not serve `set_role`, and the role is changed only at the machine. */
+  setRole?(role: RoleWanted, may: MayWork): Promise<string | null>;
+  /** What `setRole` would refuse before anything is kept, read without the git identities `projects` costs, so serve.ts can refuse before any
+   *  passkey challenge. Null when it would keep it. Served with `setRole`. */
+  checkRole?(role: RoleWanted): Promise<string | null>;
 }

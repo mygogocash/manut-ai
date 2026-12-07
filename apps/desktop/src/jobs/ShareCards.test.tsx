@@ -21,7 +21,7 @@ const text = (html: string) => withoutTags(html).replace(/&(?:#x27|quot|amp|lt|g
 const KEY = "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789";
 // a long page, so the card is seen to show all of it, its last line included, with HTML's own escapes in it, which the card shows as
 // they are written: they are what is published
-const PAGE = `<!doctype html>\n<h1>Somtam Baan Mali</h1>\n${Array.from({ length: 300 }, (_, i) => `<p>Dish ${i + 1}: 60 baht</p>`).join("\n")}\n<p>Sticky rice &amp; mango &lt;new&gt;</p>\n<footer>Open 10:00 to 21:00</footer>\n`;
+const PAGE = `<!doctype html>\n<h1>Somtam Northlight Studio</h1>\n${Array.from({ length: 300 }, (_, i) => `<p>Dish ${i + 1}: 60 baht</p>`).join("\n")}\n<p>Sticky rice &amp; mango &lt;new&gt;</p>\n<footer>Open 10:00 to 21:00</footer>\n`;
 const ASK: ShareAsk = {
   asker: "s1",
   path: "pages/menu.html",

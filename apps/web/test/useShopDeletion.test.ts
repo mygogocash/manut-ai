@@ -68,10 +68,10 @@ describe("what a failed deletion's answer means", () => {
 
 describe("the typed name that confirms a deletion", () => {
   it("must be the workspace's name, with the same capitals and every space", () => {
-    expect(confirmsShopName("Baan Mali", "Baan Mali")).toBe(true);
-    expect(confirmsShopName("ร้านบ้านมะลิ", "ร้านบ้านมะลิ")).toBe(true);
-    for (const nearly of ["Baan Mal", "baan mali", "Baan Mali ", " Baan Mali", "Baan  Mali", ""]) {
-      expect(confirmsShopName(nearly, "Baan Mali"), nearly).toBe(false);
+    expect(confirmsShopName("Northlight Studio", "Northlight Studio")).toBe(true);
+    expect(confirmsShopName("สตูดิโอนอร์ทไลท์", "สตูดิโอนอร์ทไลท์")).toBe(true);
+    for (const nearly of ["Northlight Studi", "northlight studio", "Northlight Studio ", " Northlight Studio", "Northlight  Studio", ""]) {
+      expect(confirmsShopName(nearly, "Northlight Studio"), nearly).toBe(false);
     }
   });
 

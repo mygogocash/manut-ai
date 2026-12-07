@@ -19,6 +19,7 @@ import { addToList } from "../addbot/bots";
 import { appSounds, setSoundsEnabled, soundsEnabled } from "../lib/sounds";
 import { LANG_NAMES, LANGS, t, type Key, type Lang } from "../i18n";
 import { Avatar, ModelIcon, SourceIcon } from "../ui";
+import { runtimeKind } from "../runtime";
 import { shownId } from "../ui/face";
 import { Modes, Toggle } from "./window/controls";
 import { SoundsRows } from "./SoundsRows";
@@ -29,12 +30,14 @@ import { tabKeys } from "./window/tabKeys";
 import { setBar, useTasks } from "../tasks/state";
 import { DISK_WARN_CHOICES, diskWarn, setDiskWarn } from "../lib/disk";
 import { formatQuiet, hideDetails, quietHours, setHideDetails, setQuietHours } from "../lib/outside";
-import { awakePreference, closeHides, isMacPlatform, setAwakeEnabled, setCloseHides } from "../lib/power";
+import { isMacPlatform } from "../lib/platform";
+import { awakePreference, closeHides, setAwakeEnabled, setCloseHides } from "../lib/power";
 import { machineSetting } from "../remote/machine";
 import { AvatarEditor, BotFacts, LookLink, NameEditor, PictureActions, placeName, useBotInfo, usePictureEditor } from "./BotIdentity";
 import { ShopSettings } from "../onboarding/ShopSettings";
 import { PeoplePage, peopleOffered } from "../pages/PeoplePane";
 import { ConsentPage, consentOffered } from "../pages/ConsentPane";
+import { SecurityPage, securityOffered } from "../pages/SecurityPane";
 import { AccountRows, DeleteAccountPage, DELETE_PAGE } from "./DeleteAccount";
 import { SignInGroup } from "./SignInPanel";
 import { ChatgptRows } from "../chatgpt/Chatgpt";
@@ -105,7 +108,12 @@ const HoodChevron = () => <Icon name="chevron-down" className="st-ic st-hood-ic"
 
 const STATUS: Record<string, Key> = { online: "bot.online", offline: "bot.offline", starting: "bot.starting" };
 /** A bot's status in words; a status manut does not know stays as the bridge wrote it. */
-export const statusText = (status: string) => (STATUS[status] ? t(STATUS[status]) : status);
+export const statusText = (status: string) => (isPractice(status) ? t("dev.practice") : STATUS[status] ? t(STATUS[status]) : status);
+/** A member of Practice's sample workspace is "online" only in the sense that the sample answers: shown as Connected in green it
+ *  read as the Connected mode, which Practice is not (QA of 7 Dec), so it says Practice and its dot is not green. */
+const isPractice = (status: string) => status === "online" && runtimeKind() === "mock";
+/** The class of a member's status dot: working, or the status, but never `online` (green) in Practice. */
+const dotOf = (status: string, live: boolean) => (live ? "working" : isPractice(status) ? "practice" : status);
 
 /** The page a Settings link names: Agents and Accounts are parts of Providers since item 74. */
 export const pageOf = (page: string): string => (page === "agents" || page === "accounts" ? "providers" : page);
@@ -117,9 +125,11 @@ export default function Settings({ page }: SlotProps["settings"]) {
   const asked = pageOf(page);
   // Permission is the owner's: it is listed, and opens, only while the switcher shows a shop the person owns (ConsentPane.tsx).
   const consent = consentOffered(s.shops.list.find((r) => r.id === s.shops.current) ?? null);
-  // Which pages are the person's (window/groups.ts): Permission is the owner's and People is where the runtime has them, and a link to
+  // Security, each helper's devices, is the owner's too, listed and opened only at a shop the person owns (item 237k).
+  const security = securityOffered(s.shops.list.find((r) => r.id === s.shops.current) ?? null);
+  // Which pages are the person's (window/groups.ts): Permission and Security are the owner's and People is where the runtime has them, and a link to
   // a page that is not theirs opens General, as a page the list does not know always did.
-  const who: Viewer = { people: peopleOffered(), consent };
+  const who: Viewer = { people: peopleOffered(), consent, security };
   // A member's page is kept only while the member is there: a remembered or linked `bot:<name>` of one who was removed has no tab to mark and
   // no page of its own, so it opens General (mayOpen cannot say, as it does not know the members).
   const current = bot && mayOpen(`bot:${bot.name}`, who) ? `bot:${bot.name}` : asked.startsWith("bot:") ? "general" : asked === DELETE_PAGE || mayOpen(asked, who) ? asked : "general";
@@ -167,7 +177,7 @@ export default function Settings({ page }: SlotProps["settings"]) {
   // The page's name over it. Three pages and the team's members head themselves (their own title, and their picture and name), so the
   // window adds none there; Permission is named as the list names it.
   const own = current.startsWith("bot:") || current === "bots" || current === "people" || current === DELETE_PAGE;
-  const title = own ? null : current === "consent" ? t("consent.nav") : t(APP_PAGES.find((p) => p.id === current)?.label ?? "set.general");
+  const title = own ? null : current === "consent" ? t("consent.nav") : current === "security" ? t("people.sec.nav") : t(APP_PAGES.find((p) => p.id === current)?.label ?? "set.general");
   const shown = (id: string) => !found.active || !!found.counts[id];
   const count = (id: string) => found.active && <span className="st-count">{found.counts[id]}</span>;
   // The list (window/groups.ts): each group's pages the person is shown. While a search is on only the pages with a result stay, and the
@@ -196,6 +206,7 @@ export default function Settings({ page }: SlotProps["settings"]) {
       ];
     if (id === "people") return entry(id, <NavIcon name={LIST_ICON.people} />, t("set.people"));
     if (id === "consent") return entry(id, <NavIcon name={LIST_ICON.consent} />, t("consent.nav"));
+    if (id === "security") return entry(id, <NavIcon name={LIST_ICON.security} />, t("people.sec.nav"));
     const p = APP_PAGES.find((x) => x.id === id);
     return p ? entry(id, <NavIcon name={p.icon} />, t(p.label), count(id)) : null;
   };
@@ -268,6 +279,8 @@ export default function Settings({ page }: SlotProps["settings"]) {
                 <PeoplePage />
               ) : current === "consent" ? (
                 <ConsentPage />
+              ) : current === "security" ? (
+                <SecurityPage />
               ) : current === DELETE_PAGE ? (
                 <DeleteAccountPage />
               ) : View ? (
@@ -355,7 +368,7 @@ function BotPage({ bot }: { bot: Bot }) {
         <div className="be-id">
           <NameEditor bot={bot} />
           <span className="be-sub">
-            <i className={`st-dot ${live ? "working" : bot.status}`} aria-hidden="true" />
+            <i className={`st-dot ${dotOf(bot.status, live)}`} aria-hidden="true" />
             {live ? t("bot.working") : statusText(bot.status)}
           </span>
           {bot.description && <p className="be-desc">{bot.description}</p>}
@@ -485,7 +498,7 @@ function BotCard({ bot }: { bot: Bot }) {
         <span className="bc-id">
           <b>{bot.display_name}</b>
           <span>
-            <i className={`st-dot ${live ? "working" : bot.status}`} aria-hidden="true" />
+            <i className={`st-dot ${dotOf(bot.status, live)}`} aria-hidden="true" />
             {live ? t("bot.working") : statusText(bot.status)}
             {shownId(bot.name) !== bot.display_name.toLowerCase() && <code>{shownId(bot.name)}</code>}
           </span>

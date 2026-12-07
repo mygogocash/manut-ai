@@ -18,18 +18,22 @@ export interface BotSeed {
   reasoning: string;
 }
 
-const DEMO_PROVIDER = "demo";
+/** The sample team's members answer with real Claude model names, so Practice shows one name for a member that matches what a chat
+ *  with it says (Kit: Opus 5.5, high), and never a model that exists nowhere ("demo-careful", QA of 7 Dec). */
+const DEMO_PROVIDER = "anthropic";
+const STANDARD = "claude-sonnet-5-5";
+const CAREFUL = "claude-opus-5-5";
 
 export const BOT_SEED: readonly BotSeed[] = [
   // Buddy's model is whatever answers it, the person's own coding agent (host.ts reads it from buddy.ts), never a demo one
   { name: "buddy", display_name: "Manut", is_default: true, description: "Your assistant", status: "online", model: "", provider: "", reasoning: "" },
-  { name: "nam", display_name: "Nam", is_default: false, description: "Sales chat", status: "online", model: "demo-standard", provider: DEMO_PROVIDER, reasoning: "low" },
-  { name: "pim", display_name: "Pim", is_default: false, description: "Content", status: "online", model: "demo-standard", provider: DEMO_PROVIDER, reasoning: "medium" },
-  { name: "ton", display_name: "Ton", is_default: false, description: "Invoices", status: "online", model: "demo-careful", provider: DEMO_PROVIDER, reasoning: "high" },
-  { name: "kit", display_name: "Kit", is_default: false, description: "Engineer", status: "online", model: "demo-careful", provider: DEMO_PROVIDER, reasoning: "high" },
+  { name: "nam", display_name: "Nam", is_default: false, description: "Customer messages", status: "online", model: STANDARD, provider: DEMO_PROVIDER, reasoning: "low" },
+  { name: "pim", display_name: "Pim", is_default: false, description: "Content", status: "online", model: STANDARD, provider: DEMO_PROVIDER, reasoning: "medium" },
+  { name: "ton", display_name: "Ton", is_default: false, description: "Invoices", status: "online", model: CAREFUL, provider: DEMO_PROVIDER, reasoning: "high" },
+  { name: "kit", display_name: "Kit", is_default: false, description: "Engineer", status: "online", model: CAREFUL, provider: DEMO_PROVIDER, reasoning: "high" },
 ];
 
-export const PROVIDERS: readonly ModelProvider[] = [{ slug: DEMO_PROVIDER, name: "Demo runtime", models: ["demo-standard", "demo-careful"] }];
+export const PROVIDERS: readonly ModelProvider[] = [{ slug: DEMO_PROVIDER, name: "Anthropic", models: [STANDARD, CAREFUL] }];
 export const REASONING_LEVELS: readonly string[] = ["none", "low", "medium", "high"];
 
 /** [role, text, seconds ago], and for an answer about one of the team's jobs the job it is about (item 325): its card opens the
@@ -163,7 +167,7 @@ export const JOB_SEED: readonly JobSeed[] = [
     trace: [
       step("invoices.list", "overdue > 14 days, 3 found", 800),
       step("calendar.check × 3", "new due day: Friday", 1_900),
-      step("draft_reply", "demo-standard, 1,412 tokens", 31_200, { costSatang: 98, tokens: 1_412 }),
+      step("draft_reply", `${STANDARD}, 1,412 tokens`, 31_200, { costSatang: 98, tokens: 1_412 }),
       step("approval.wait", "allow once, by you", 240_000),
       step("email.send × 3", "3 accepted", 1_100),
       step("verify.delivery", "3 of 3 delivered", 5_000, { costSatang: 22, tokens: 552, result: "pass" }),
@@ -190,7 +194,7 @@ export const JOB_SEED: readonly JobSeed[] = [
     tookSeconds: null,
     trace: [
       step("inbox.search", "3 clients asked about project dates", 700),
-      step("draft_reply", "demo-standard, 903 tokens", 18_400, { costSatang: 45, tokens: 903 }),
+      step("draft_reply", `${STANDARD}, 903 tokens`, 18_400, { costSatang: 45, tokens: 903 }),
       step("email.send × 3", "1 of 3 accepted", 400, { result: "running" }),
     ],
   },
@@ -224,7 +228,7 @@ export const JOB_SEED: readonly JobSeed[] = [
     tookSeconds: 9,
     trace: [
       step("invoices.list", "6 invoices yesterday", 2_100),
-      step("write_summary", "demo-careful, 311 tokens", 6_900, { costSatang: 14, tokens: 311 }),
+      step("write_summary", `${CAREFUL}, 311 tokens`, 6_900, { costSatang: 14, tokens: 311 }),
     ],
   },
   {
@@ -238,7 +242,7 @@ export const JOB_SEED: readonly JobSeed[] = [
     recipients: [],
     costSatang: 28,
     tookSeconds: 11,
-    trace: [step("draft_post", "demo-standard, 588 tokens", 11_000, { costSatang: 28, tokens: 588 })],
+    trace: [step("draft_post", `${STANDARD}, 588 tokens`, 11_000, { costSatang: 28, tokens: 588 })],
     draft: "The spring portfolio is almost here. Join the list to see it first.",
   },
   {
@@ -261,7 +265,7 @@ export const JOB_SEED: readonly JobSeed[] = [
     trace: [
       step("inbox.search", "5 project questions", 900),
       step("tracker.status × 5", "5 projects found", 3_100),
-      step("draft_reply", "demo-standard, 1,044 tokens", 16_000, { costSatang: 85, tokens: 1_044 }),
+      step("draft_reply", `${STANDARD}, 1,044 tokens`, 16_000, { costSatang: 85, tokens: 1_044 }),
       step("email.send × 5", "5 accepted", 2_000),
     ],
   },

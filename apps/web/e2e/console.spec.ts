@@ -58,7 +58,7 @@ async function layoutProblems(page: Page): Promise<string[]> {
 
 /// The names the practice world's customers go by. The console never shows a customer's name or the words of a message
 /// (the owner, 5 Dec 2026: match the spec), so none of them may be on any page of it.
-const CUSTOMERS = /Khun (Ploy|Arthit|Nok|Mai|Fah|Joy)/;
+const CUSTOMERS = /(Ploy|Arthit|Nok|Mai|Fah|Joy)/;
 
 test.describe("the console's first page", () => {
   test("is Shops, as the spec says, before anything is pressed, and holds no customer's name", async ({ page }) => {
@@ -77,8 +77,8 @@ test.describe("the console's first page", () => {
 
   test("shows one shop's counts, states and reasons and no customer's name or words, and the shop's page has no Messages tab", async ({ page }) => {
     await openConsole(page);
-    await page.getByRole("list", { name: "Every workspace" }).getByRole("button", { name: "Baan Mali", exact: true }).tap();
-    await page.getByRole("heading", { name: "Baan Mali", exact: true }).waitFor();
+    await page.getByRole("list", { name: "Every workspace" }).getByRole("button", { name: "Northlight Studio", exact: true }).tap();
+    await page.getByRole("heading", { name: "Northlight Studio", exact: true }).waitFor();
     await settled(page);
     // The approvals waiting are a count and an age, not what they would send.
     await expect(page.locator("dt", { hasText: "Approvals waiting" }).locator("xpath=following-sibling::dd[1]"))
@@ -86,7 +86,7 @@ test.describe("the console's first page", () => {
     await expect(page.getByText(CUSTOMERS)).toHaveCount(0);
 
     // The shop's own page, from the side menu, opens on its LINE account and has no tab of messages.
-    await page.getByRole("navigation", { name: "Console" }).getByRole("button", { name: "Baan Mali", exact: true }).tap();
+    await page.getByRole("navigation", { name: "Console" }).getByRole("button", { name: "Northlight Studio", exact: true }).tap();
     await expect(page.getByRole("tab", { name: "LINE account", exact: true })).toHaveAttribute("aria-selected", "true");
     await expect(page.getByRole("tab", { name: "Messages" })).toHaveCount(0);
     await expect(page.getByText(CUSTOMERS)).toHaveCount(0);
@@ -119,12 +119,12 @@ test.describe("the Shops page at phone width", () => {
 
   test("opens a shop from its card, and the pause ask fits the screen and starts on Cancel", async ({ page }) => {
     await openShops(page);
-    await page.getByRole("list", { name: "Every workspace" }).getByRole("button", { name: "Baan Mali", exact: true }).tap();
-    await page.getByRole("heading", { name: "Baan Mali", exact: true }).waitFor();
+    await page.getByRole("list", { name: "Every workspace" }).getByRole("button", { name: "Northlight Studio", exact: true }).tap();
+    await page.getByRole("heading", { name: "Northlight Studio", exact: true }).waitFor();
     await settled(page);
 
     await page.getByRole("button", { name: "Pause this workspace's team…", exact: true }).tap();
-    const ask = page.getByRole("dialog", { name: "Pause Baan Mali's team?" });
+    const ask = page.getByRole("dialog", { name: "Pause Northlight Studio's team?" });
     await ask.waitFor();
     await expect(ask.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
     // Pause waits for a reason; with one typed it can be pressed, and that is the state whose boxes are measured.
@@ -143,8 +143,8 @@ test.describe("the Shops page at phone width", () => {
 
   test("lists one shop's approvals waiting a row each, with no customer's name, fitting the screen, and sends the owner's card again", async ({ page }) => {
     await openShops(page);
-    await page.getByRole("list", { name: "Every workspace" }).getByRole("button", { name: "Baan Mali", exact: true }).tap();
-    await page.getByRole("heading", { name: "Baan Mali", exact: true }).waitFor();
+    await page.getByRole("list", { name: "Every workspace" }).getByRole("button", { name: "Northlight Studio", exact: true }).tap();
+    await page.getByRole("heading", { name: "Northlight Studio", exact: true }).waitFor();
     await settled(page);
     // The practice world's three replies waiting for Fon, the oldest first: two cards that may not have arrived, each offered again,
     // and one that did. Each row is times and the card's state, never what the reply says or who it is to.
@@ -169,29 +169,29 @@ test.describe("the Shops page at phone width", () => {
   test("opens a shop from the keyboard on its card's name, and comes back with focus on that card", async ({ page }) => {
     // The unit tests cannot press a key (jsdom turns no Enter or Space into a click); a browser does, so the keys are pressed here.
     await openShops(page);
-    const name = page.getByRole("list", { name: "Every workspace" }).getByRole("button", { name: "Sabai Tea", exact: true });
+    const name = page.getByRole("list", { name: "Every workspace" }).getByRole("button", { name: "Willow Tutoring", exact: true });
     await name.focus();
     await expect(name).toBeFocused();
     await page.keyboard.press("Enter");
-    await expect(page.getByRole("heading", { name: "Sabai Tea", exact: true })).toBeFocused();
+    await expect(page.getByRole("heading", { name: "Willow Tutoring", exact: true })).toBeFocused();
     await page.getByRole("button", { name: "All workspaces", exact: true }).press("Enter");
     await expect(name).toBeFocused();
     await page.keyboard.press("Space");
-    await expect(page.getByRole("heading", { name: "Sabai Tea", exact: true })).toBeFocused();
+    await expect(page.getByRole("heading", { name: "Willow Tutoring", exact: true })).toBeFocused();
   });
 
   test("says what a pause did in four lines that start at one edge, at every text size", async ({ page }) => {
     await openShops(page);
-    await page.getByRole("list", { name: "Every workspace" }).getByRole("button", { name: "Baan Mali", exact: true }).tap();
-    await page.getByRole("heading", { name: "Baan Mali", exact: true }).waitFor();
+    await page.getByRole("list", { name: "Every workspace" }).getByRole("button", { name: "Northlight Studio", exact: true }).tap();
+    await page.getByRole("heading", { name: "Northlight Studio", exact: true }).waitFor();
     await settled(page);
 
     await page.getByRole("button", { name: "Pause this workspace's team…", exact: true }).tap();
-    const ask = page.getByRole("dialog", { name: "Pause Baan Mali's team?" });
+    const ask = page.getByRole("dialog", { name: "Pause Northlight Studio's team?" });
     await ask.getByLabel("Reason").fill("Owner asked us to stop");
     await ask.getByRole("button", { name: "Pause", exact: true }).tap();
 
-    const done = page.getByRole("status").filter({ hasText: "Paused Baan Mali's team." });
+    const done = page.getByRole("status").filter({ hasText: "Paused Northlight Studio's team." });
     await expect(done).toBeVisible();
     // The kit's banner centres what it holds; four sentences read down a column belong on one left edge.
     const lines = done.locator("p");
@@ -216,7 +216,7 @@ test.describe("the Shops page at phone width", () => {
     await expect(page.getByRole("button", { name: "Refresh", exact: true })).toBeDisabled();
     await expect(page.getByRole("list", { name: "Every workspace" }).getByRole("listitem")).toHaveCount(2);
     // A shop's page reads three things when it opens and each would only fail offline, so the table is frozen: its names do not open.
-    await expect(page.getByRole("list", { name: "Every workspace" }).getByRole("button", { name: "Baan Mali", exact: true })).toBeDisabled();
+    await expect(page.getByRole("list", { name: "Every workspace" }).getByRole("button", { name: "Northlight Studio", exact: true })).toBeDisabled();
     expect(await layoutProblems(page)).toEqual([]);
   });
 });
@@ -230,7 +230,7 @@ test.describe("a session left alone", () => {
 
     await expect(page.getByRole("heading", { name: "Signed out after 30 minutes" })).toBeVisible();
     await expect(page.getByRole("navigation")).toHaveCount(0);
-    await expect(page.getByText("Baan Mali")).toHaveCount(0);
+    await expect(page.getByText("Northlight Studio")).toHaveCount(0);
     expect(await page.evaluate((name) => sessionStorage.getItem(name), KEY)).toBeNull();
     expect(await layoutProblems(page)).toEqual([]);
 

@@ -173,7 +173,8 @@ export interface NewProjectMade {
 }
 
 export function readMadeProject(v: unknown): NewProjectMade | null {
-  if (!isObj(v) || !str(v.folder).startsWith("/") || !str(v.name)) return null;
+  // a native absolute path: Unix, a Windows drive (the shell's canonical form on Windows) or a share, never a relative one
+  if (!isObj(v) || !/^(?:\/|[A-Za-z]:[\\/]|\\\\)/.test(str(v.folder)) || !str(v.name)) return null;
   return { folder: str(v.folder), name: str(v.name), existed: v.existed === true };
 }
 

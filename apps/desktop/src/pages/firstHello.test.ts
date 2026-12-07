@@ -7,15 +7,15 @@ describe("the hello", () => {
   afterEach(() => setLang("en"));
 
   it("names the workspace, and says it plainly when there is no name", () => {
-    expect(helloLine("Baan Mali")).toBe("Hi, I'm Manut. Where shall we start with Baan Mali?");
+    expect(helloLine("Northlight Studio")).toBe("Hi, I'm Manut. Where shall we start with Northlight Studio?");
     expect(helloLine("  ")).toBe("Hi, I'm Manut. Where shall we start?");
   });
 
   it("is said in the app's language", () => {
     setLang("ko");
-    expect(helloLine("Baan Mali")).toContain("Manut");
-    expect(helloLine("Baan Mali")).toContain("Baan Mali");
-    expect(helloLine("Baan Mali")).not.toContain("Hi,");
+    expect(helloLine("Northlight Studio")).toContain("Manut");
+    expect(helloLine("Northlight Studio")).toContain("Northlight Studio");
+    expect(helloLine("Northlight Studio")).not.toContain("Hi,");
   });
 });
 
@@ -23,6 +23,7 @@ describe("the two cards", () => {
   afterEach(() => setLang("en"));
 
   it("are general ones when nothing was picked", () => {
+    expect(helloStarters({ does: ["coding"], places: [] })[1]).toBe("Help me with a coding task in my project");
     expect(helloStarters({ does: [], places: [] })).toEqual(["Set up my team to help with the daily work", "Help me plan my week"]);
   });
 

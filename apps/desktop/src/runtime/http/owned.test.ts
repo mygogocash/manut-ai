@@ -36,9 +36,11 @@ import {
 } from "./testkit";
 
 const NOW = T0 + 600_000;
+/** What the fake API's clock says; a test moves it to cross an approval's expiry. */
+let served = NOW;
 const OWNER_A = shopToken(SHOP_A.id, "owner");
 
-/** Baan Mali's work: Nam's reply draft (done, ฿0.38), Pim's post being written now, Ton's summary that failed on the
+/** Northlight Studio's work: Nam's reply draft (done, ฿0.38), Pim's post being written now, Ton's summary that failed on the
  *  budget; Ton's morning brief and Pim's weekly post as routines, each with its clock in the schedule object, and one
  *  schedule of the shop's own; one attention item. */
 function work(over: Partial<ShopWorkJson> = {}): Partial<ShopWorkJson> {
@@ -74,7 +76,7 @@ async function opened(over: Partial<ShopWorkJson> = {}, list = [SHOP_A, SHOP_B],
       [SHOP_A.id]: [approvalJson({ id: "a-reply", taskId: "task-reply", createdAt: T0 + 100_000, detail: replyDetail("a-reply", "We open at nine.") })],
       [SHOP_B.id]: [approvalJson({ id: "b-reply", createdAt: T0 + 200_000, detail: replyDetail("b-reply", "Yes, we deliver.") })],
     },
-    () => NOW,
+    () => served,
     { [SHOP_A.id]: work(over), ...more },
   );
   const disk = memoryCacheStore();
@@ -95,6 +97,7 @@ const writes = (api: ReturnType<typeof fakeApi>) => api.calls.filter((c) => c.me
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
   vi.setSystemTime(NOW);
+  served = NOW;
   setLang("en");
   // the kept read is sealed, and Node's Web Crypto finishes on its thread pool, which the fake clock never waits for
   useMicrotaskCrypto();
@@ -331,6 +334,20 @@ describe("choosing the team (item 237e)", () => {
     expect(await refusal(req("team.remove", { member: "ton", approval: approval.id }))).toMatchObject({ code: "not_found" });
   });
 
+  it("refuses a removal whose approval passed its ten minutes, as the API does, and removes nobody", async () => {
+    const { api, req } = await opened();
+    const approval = await req("team.removal", { member: "pim" });
+    await req("team.removalDecision", { approval, approve: true });
+    served += 600_001;
+    expect(await refusal(req("team.remove", { member: "pim", approval: approval.id }))).toMatchObject({ code: "approval_expired" });
+    // the desktop stops it first; the fixture must answer the same if a stale client sent it anyway
+    const sent = await api.fetch(`${ORIGIN}/v1/team/remove`, { method: "POST", headers: { authorization: `Bearer ${OWNER_A}`, "content-type": "application/json" },
+      body: JSON.stringify({ member: "pim", approval: approval.id }) });
+    expect(sent.status).toBe(410);
+    expect(JSON.parse(await sent.text())).toEqual({ error: "approval_expired" });
+    expect(await req("team.state", {})).toMatchObject({ members: ["nam", "pim", "ton"] });
+  });
+
   it("keeps the member on a no", async () => {
     const { api, req } = await opened();
     const approval = await req("team.removal", { member: "pim" });
@@ -375,6 +392,22 @@ describe("the owner's everyday writes", () => {
     expect(writes(api).at(-1)).toEqual(["POST", "/v1/team/member/resume", OWNER_A, { member: "pim" }]);
     expect(resumed).toMatchObject({ pausedMembers: {} });
     expect((await req("bots.list", {})).bots.some((b: { paused?: boolean }) => b.paused)).toBe(false);
+  });
+
+  // CodeRabbit on #546: Pause Nam, then Pause Pim while Nam's answer is delayed. Pim's answer holds both; Nam's, arriving last, holds Nam alone
+  // and must not replace it in what every page and the banner read.
+  it("does not let a member's delayed answer replace the team a later change already showed", async () => {
+    const { api, req } = await opened();
+    const delayed = api.hold("POST", "/v1/team/member/pause", (r) => (r.body as { member?: string }).member === "nam");
+    const nam = req("team.pauseMember", { member: "nam" });
+    const pim = await req("team.pauseMember", { member: "pim" });
+    expect(Object.keys(pim.pausedMembers).sort()).toEqual(["nam", "pim"]);
+    delayed.release();
+    const late = await nam;
+    // the late answer says the team as it stands now, not Nam's moment
+    expect(Object.keys(late.pausedMembers).sort()).toEqual(["nam", "pim"]);
+    expect(Object.keys((await req("team.state", {})).pausedMembers).sort()).toEqual(["nam", "pim"]);
+    expect((await req("bots.list", {})).bots.filter((b: { paused?: boolean }) => b.paused).map((b: { name: string }) => b.name)).toEqual(["nam", "pim"]);
   });
 
   it("refuses here, sending nothing, a pause of Manut, of a member not on the team, and a helper's", async () => {
@@ -639,7 +672,7 @@ describe("a change names the shop its list was read for", () => {
   it("sends a change to the shop it names, with that shop's own session, although the switcher shows another by now", async () => {
     const { api, shops, req } = await two();
     const listedForA = await req("routine.list", {});
-    // the person switches shops after the page read Baan Mali's routines, and then flips one of its switches
+    // the person switches shops after the page read Northlight Studio's routines, and then flips one of its switches
     await req("shops.switch", { shop: SHOP_C.id });
     const paused = await req("routine.pause", { shop: listedForA.shop, routine: "rt-0001-brief" });
     expect(writes(api).at(-1)).toEqual(["POST", "/v1/routines/pause", OWNER_A, { routineId: "rt-0001-brief" }]);
@@ -650,7 +683,7 @@ describe("a change names the shop its list was read for", () => {
     expect(nowViewing.shop).toBe(SHOP_C.id);
     expect(nowViewing.routines.map((r: { id: string; enabled: boolean }) => [r.id, r.enabled])).toEqual([["rt-c-0001", true]]);
     expect(api.calls.filter((c) => c.path === "/v1/routines/pause").map((c) => c.bearer)).toEqual([OWNER_A]);
-    // and Baan Mali, once shown again, has the change
+    // and Northlight Studio, once shown again, has the change
     await req("shops.switch", { shop: SHOP_A.id });
     expect((await req("routine.list", {})).routines.find((r: { id: string }) => r.id === "rt-0001-brief")).toMatchObject({ enabled: false });
     expect(api.to("POST", "/v1/routines/pause").every((c) => c.bearer !== OWNER_C)).toBe(true);
@@ -659,7 +692,7 @@ describe("a change names the shop its list was read for", () => {
   it("refuses, sending nothing, a routine the named shop does not list, although another shop does", async () => {
     const { api, req } = await two();
     const before = writes(api).length;
-    // rt-c-0001 is Baan Suk's, so asked of Baan Mali it is not there
+    // rt-c-0001 is Baan Suk's, so asked of Northlight Studio it is not there
     expect(await refusal(req("routine.pause", { shop: SHOP_A.id, routine: "rt-c-0001" }))).toMatchObject({ code: "not_found" });
     expect(await refusal(req("routine.resume", { shop: SHOP_C.id, routine: "rt-0001-brief" }))).toMatchObject({ code: "not_found" });
     expect(writes(api).slice(before)).toEqual([]);
@@ -685,7 +718,7 @@ describe("a change names the shop its list was read for", () => {
     const { rt, req } = await two();
     const heard: string[] = [];
     rt.on("routines.update", () => heard.push("routines.update"));
-    // viewing Baan Mali: a change to Baan Suk leaves what is shown as it is
+    // viewing Northlight Studio: a change to Baan Suk leaves what is shown as it is
     await req("routine.pause", { shop: SHOP_C.id, routine: "rt-c-0001" });
     // the read that follows a change is waited for, so the next change is not read over by one made before it
     await vi.advanceTimersByTimeAsync(5);

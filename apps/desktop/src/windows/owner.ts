@@ -124,6 +124,7 @@ export function ownerLaneAccess(store: Store = getStore(), sessions: SessionsSto
   };
   return {
     scope: () => JSON.stringify([runtimeKind(), store.getState().shops.current]),
+    scopeKnown: () => store.getState().shops.loaded,
     read: ({ laneId }) => {
       const key = keyOf(laneId);
       const rec = sessions.getState().list.find((r) => r.id === laneId);

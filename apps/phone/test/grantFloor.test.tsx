@@ -7,9 +7,7 @@ import type { MacLink, Message } from "@manut/machine-client";
 import { REQUEST_TABLE, STAYS_ON_MACHINE, covers, ruleFor, type Grant } from "@manut/remote-channel";
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { MacTab } from "../../web/src/app/mac/MacTab";
-import { practiceBackend } from "../../web/src/app/mac/practice";
-import { en as s } from "../../web/src/app/strings";
+import { MacTab, practiceBackend, appEn as s } from "@manut/mobile-ui";
 import { PHONE_MOST, capGrant, grantFloor, grantFloorLink, phoneMay } from "../src/grantFloor";
 
 const ME = "0F8FAD5B-D9CB-469F-A165-70867728950E";
@@ -47,9 +45,9 @@ describe("the app's floor: Work, never Terminal or Manage", () => {
     const capped = grantFloorLink(link, ME);
     const above = [...REQUEST_TABLE.keys()].filter((name) => !covers(PHONE_MOST, ruleFor(name, {})!));
     // The table's requests past the floor: the terminal, opening an editor on the machine (it needs Terminal), saving a file, updates, the masked report, pairing others and
-    // changing another device's level.
+    // changing another device's level, and changing what the machine is for (item 278g, which needs Manage).
     expect(above.toSorted()).toEqual(
-      ["editor_open", "file_save", "pair_allow", "pair_code", "report", "set_level", "term_close", "term_input", "term_open", "term_resize", "update"].toSorted(),
+      ["editor_open", "file_save", "pair_allow", "pair_code", "report", "set_level", "set_role", "term_close", "term_input", "term_open", "term_resize", "update"].toSorted(),
     );
     for (const name of above) expect(await capped.request({ t: name, device: OTHER })).toEqual({ t: "refused", reason: "level" });
     expect(sent).toEqual([]);

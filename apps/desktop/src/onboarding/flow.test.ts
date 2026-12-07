@@ -21,7 +21,7 @@ describe("whether the setup shows", () => {
   });
 
   it("opens from Settings on the name, holding what was saved", () => {
-    const saved: ShopProfile = { ...EMPTY_SHOP, shop: "Baan Mali", does: ["food"] };
+    const saved: ShopProfile = { ...EMPTY_SHOP, shop: "Northlight Studio", does: ["food"] };
     expect(startFlow("name", saved)).toEqual({ screen: "name", draft: saved, problems: [], making: null });
   });
 });
@@ -30,11 +30,11 @@ describe("the pages", () => {
   it("goes Welcome, the name, the chips, and back the same way", () => {
     let s = run(fresh(), { type: "next" });
     expect(s.screen).toBe("name");
-    s = run(s, { type: "name", value: "Baan Mali" }, { type: "next" });
+    s = run(s, { type: "name", value: "Northlight Studio" }, { type: "next" });
     expect(s.screen).toBe("about");
     s = run(s, { type: "back" });
     expect(s.screen).toBe("name");
-    expect(s.draft.shop).toBe("Baan Mali");
+    expect(s.draft.shop).toBe("Northlight Studio");
     expect(run(s, { type: "back" }).screen).toBe("welcome");
     // there is nothing before Welcome
     const w = fresh();
@@ -52,26 +52,26 @@ describe("the pages", () => {
   });
 
   it("leaves the last page's Continue to the store: it changes nothing here", () => {
-    const s = run(fresh(), { type: "next" }, { type: "name", value: "Baan Mali" }, { type: "next" });
+    const s = run(fresh(), { type: "next" }, { type: "name", value: "Northlight Studio" }, { type: "next" });
     expect(flowReduce(s, { type: "next" })).toBe(s);
   });
 
   it("holds still while the workspace is being made", () => {
-    const s: FlowState = { ...startFlow("about", { ...EMPTY_SHOP, shop: "Baan Mali" }), making: "making" };
+    const s: FlowState = { ...startFlow("about", { ...EMPTY_SHOP, shop: "Northlight Studio" }), making: "making" };
     for (const e of [{ type: "back" }, { type: "does", kind: "food" }, { type: "skip" }] as FlowEvent[]) expect(flowReduce(s, e)).toBe(s);
   });
 
   it("clears the creation error at the next move, keeping what was typed", () => {
-    const failed: FlowState = { ...startFlow("about", { ...EMPTY_SHOP, shop: "Baan Mali" }), making: "failed" };
+    const failed: FlowState = { ...startFlow("about", { ...EMPTY_SHOP, shop: "Northlight Studio" }), making: "failed" };
     const s = flowReduce(failed, { type: "does", kind: "food" });
     expect(s.making).toBeNull();
-    expect(s.draft).toMatchObject({ shop: "Baan Mali", does: ["food"] });
+    expect(s.draft).toMatchObject({ shop: "Northlight Studio", does: ["food"] });
   });
 });
 
 describe("the name", () => {
   it("is one line of at most forty characters: breaks become spaces, emoji count as one", () => {
-    expect(nameFrom("Baan\nMali\r\nShop")).toBe("Baan Mali Shop");
+    expect(nameFrom("Northlight\nStudio\r\nShop")).toBe("Northlight Studio Shop");
     expect(Array.from(nameFrom("🙂".repeat(50)))).toHaveLength(NAME_LIMIT);
     expect(Array.from(nameFrom("ก".repeat(41)))).toHaveLength(NAME_LIMIT);
   });
@@ -89,7 +89,7 @@ describe("the chips", () => {
   const chips = (s: FlowState, ...e: FlowEvent[]) => run(s, ...e).draft;
 
   it("pick any number in their own order, and a second press takes one out", () => {
-    const base = startFlow("about", { ...EMPTY_SHOP, shop: "Baan Mali" });
+    const base = startFlow("about", { ...EMPTY_SHOP, shop: "Northlight Studio" });
     const d = chips(base, { type: "does", kind: "other" }, { type: "does", kind: "products" }, { type: "place", channel: "instagram" }, { type: "place", channel: "line" });
     expect(d.does).toEqual(["products", "other"]);
     expect(d.places).toEqual(["line", "instagram"]);
@@ -97,9 +97,9 @@ describe("the chips", () => {
   });
 
   it("are left unanswered by Skip, whatever was picked, and the name stays", () => {
-    const base = startFlow("about", { ...EMPTY_SHOP, shop: "Baan Mali" });
+    const base = startFlow("about", { ...EMPTY_SHOP, shop: "Northlight Studio" });
     const d = chips(base, { type: "does", kind: "food" }, { type: "place", channel: "line" }, { type: "skip" });
-    expect(d).toMatchObject({ shop: "Baan Mali", does: [], places: [] });
+    expect(d).toMatchObject({ shop: "Northlight Studio", does: [], places: [] });
     expect(unanswered(d)).toBe(true);
     expect(unanswered({ does: ["food"], places: [] })).toBe(false);
     expect(unanswered({ does: [], places: ["line"] })).toBe(false);

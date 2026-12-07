@@ -287,7 +287,10 @@ impl Message {
                 if !valid_id(id) {
                     return Err(Error::InvalidRecord);
                 }
-                size.validate()?;
+                // The size is not checked here: a resize is an input, and one the terminal will not take (past the cell
+                // budget, zero) is refused for that terminal alone in `Terminals`. Failing the frame would end the
+                // shared app connection for every terminal on it.
+                let _ = size;
             }
             Self::Input { id, .. }
             | Self::Ack { id, .. }

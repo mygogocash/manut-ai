@@ -119,7 +119,7 @@ export interface Actions {
   /** `by`: who decided, when it is not the person at this Mac (a paired phone's device id); kept on the card. It never throws: what
    *  it came to is what it answers, so the one entry that reports a settlement (chat/cards/respond.ts) can tell a taken answer from a
    *  refused one and from one whose reply never came. */
-  respondApproval(requestId: string, choice: ApprovalChoice, bot?: string, by?: string): Promise<AnswerRun>;
+  respondApproval(requestId: string, choice: ApprovalChoice, bot?: string, by?: string, askGen?: number): Promise<AnswerRun>;
   /** A helper passes an ask of their shop on to its owner with a note (`approval.pass_on`); the card shows the note once
    *  the runtime took it. */
   passOnApproval(requestId: string, note: string, bot?: string): Promise<void>;
@@ -128,7 +128,7 @@ export interface Actions {
   /** Hides the notice about a shop the person's place in ended. */
   dismissShopNotice(id: string): void;
   /** A text answer for one question, or every answer of an interview at once (one `clarify.respond`). */
-  respondClarify(requestId: string, answer: string | ClarifyAnswers, bot?: string): Promise<void>;
+  respondClarify(requestId: string, answer: string | ClarifyAnswers, bot?: string, askGen?: number): Promise<void>;
   loadElsewhere(bot?: string): Promise<void>;
   loadRoutines(bot?: string): Promise<void>;
   /** Re-read every bot's automations (files only; no gateway). */
@@ -260,7 +260,8 @@ export interface Actions {
   endHello(): void;
   /** Settings › General: open the setup again on the name, holding what was saved. */
   openFirstRun(): void;
-  loadModels(bot?: string): Promise<void>;
+  /** `quiet`: a failed read leaves no error banner (the chat box reads the team's menu as it shows, before anyone asked for it). */
+  loadModels(bot?: string, quiet?: boolean): Promise<void>;
   /** Read the chat box's own choices of `bot`'s main chat, or of its thread `thread` (`agent.box`). */
   loadAgentBox(bot: string, thread?: string): Promise<void>;
   /** A choice in that box; resolves to the runtime's reason when it refused, else null (the box then shows it). */
@@ -289,7 +290,9 @@ export interface Actions {
    *  as `setTheme` does. */
   setLook(look: Partial<Look>): boolean;
   openSettings(page?: string): void;
-  closeSettings(): void;
+  /** `keepCovered`: the Settings window's own close, which returns to the page it covered (Updates, Tasks) rather than to where that
+   *  page itself goes back. */
+  closeSettings(keepCovered?: boolean): void;
   /** Sidebar row menu: pin to top (saved on this computer). */
   pinBot(bot: string, on: boolean): void;
   /** A member's look from the look editor (item 322), or null for its own default look again: every face of the member
@@ -324,7 +327,10 @@ export interface Actions {
   /** Re-read bots.list (names, status, picture revisions). */
   reloadBots(): Promise<void>;
   renameBot(bot: string, name: string): Promise<void>;
-  setAvatar(bot: string, data: string | null): Promise<void>;
+  /** `at` is `shopMark()` read before the picture was prepared: a change of shops since then refuses the upload, so it never goes to a member of the same id in the shop now shown. */
+  setAvatar(bot: string, data: string | null, at?: number): Promise<void>;
+  /** The count of moves of the shop in view so far, to be kept across an await and given back to `setAvatar`. */
+  shopMark(): number;
   botInfo(bot: string): Promise<BotInfo>;
   /** The bot's skills for the composer's `$` picker, read once per bot (`fresh`: read again, e.g. right after an
    *  install); [] when the bridge cannot list them. */
@@ -374,14 +380,14 @@ export interface Actions {
   /** A new, empty thread under `bot`, opened in the main column (the composer takes focus). `away`: made and listed, but
    *  not opened, so the person stays where they are (Home's Cmd+Enter). */
   newThread(bot: string, away?: boolean): Promise<string | null>;
-  /** `./thread <text>`: a new thread under `bot`, opened, with `first` sent as its first message (it names the
+  /** `./chat <text>` (or `./thread <text>`): a new thread under `bot`, opened, with `first` sent as its first message (it names the
    *  thread); an empty `first` is the same as newThread. Nothing goes to the bot's main chat. `away`: the thread is not
    *  opened (Home's Cmd+Enter). `files`: attached first, so a file that cannot be sends nothing and makes no thread.
    *  `choice`: the model, effort and approval level the new thread starts with, set before its first message goes (Home's
    *  box, where they were picked before the thread existed); one the agent no longer offers is said in the thread. */
   newThreadWith(bot: string, first: string, away?: boolean, extra?: { files?: OutFile[]; choice?: BoxChange }): Promise<string | null>;
   /** Show thread `thread` of `bot` (reads its messages the first time); null = the bot's main chat. */
-  openThread(bot: string, thread: string | null): Promise<void>;
+  openThread(bot: string, thread: string | null): Promise<boolean>;
   /** A thread's messages as the runtime keeps them, read and nothing more: no chat opens, nothing in the store changes (item 97,
    *  another chat's context brought into a box). */
   readThread(bot: string, thread: string): Promise<{ id?: string; role: "user" | "assistant"; text: string }[]>;
@@ -815,13 +821,13 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       /* an older bridge without the op, or a failed read: the page shows what it last had */
     }
   };
-  const loadModels = async (bot?: string) => {
+  const loadModels = async (bot?: string, quiet = false) => {
     const b = botArg(bot);
     if (!b) return;
     try {
       dispatch({ type: "models", bot: b, options: await bridge.request("models.options", { bot: b }) });
     } catch (e) {
-      fail(e);
+      if (!quiet) fail(e);
     }
   };
 
@@ -974,6 +980,38 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
             resolve();
           });
         });
+  /** One member's own hold, paused or resumed, asked once. A reply that did not come may be a hold that was made (the API can commit it and lose
+   *  the answer), and under Pause everyone the member's menu cannot show it, since the effective flags do not change. So after a refusal that
+   *  may have gone through the team is read once, never sent again, still inside `whileShown`'s own shop check and with the shop's moves counted
+   *  as the add's are: a member that is still on the team and holds as asked is the answer, and any other result is the refusal (CodeRabbit on #546). */
+  const memberHold = async (member: string, paused: boolean): Promise<TeamState> => {
+    const at = shopMoves;
+    try {
+      return await bridge.request(paused ? "team.pauseMember" : "team.resumeMember", { member });
+    } catch (e) {
+      const code = (e as { code?: unknown } | null)?.code;
+      if (code !== "unavailable" && code !== "offline" && code !== "disconnected") throw e;
+      if (shopMoves !== at) throw e;
+      let read: TeamState;
+      try {
+        read = await bridge.request("team.state", {});
+      } catch {
+        throw e;
+      }
+      // A read answered for another shop (the shop moved while it was out) says nothing of this one's member.
+      if (shopMoves !== at) throw e;
+      if (read.members.includes(member) && (read.pausedMembers?.[member] !== undefined) === paused) return read;
+      throw e;
+    }
+  };
+  /** Numbers each rename or face change of a member as it is sent, so a late answer can tell whether a newer one went out. */
+  const looksSent = new Map<string, number>();
+  const lookSeq = (kind: "name" | "face", bot: string): number => {
+    const n = (looksSent.get(`${kind}\n${bot}`) ?? 0) + 1;
+    looksSent.set(`${kind}\n${bot}`, n);
+    return n;
+  };
+  const lookNewest = (kind: "name" | "face", bot: string, n: number): boolean => looksSent.get(`${kind}\n${bot}`) === n;
   const teamRefusal = (words: "team.shopSwitching" | "team.shopMoved", code: "shop_switching" | "shop_moved") => Object.assign(new Error(tr(words)), { code });
   /** A team op for the shop shown. It is refused while a switch's end is unseen, and its answer is refused too when the shop moved while it was
    *  out, as the answer is then the team of the shop the runtime shows by now. A write (any op but a read) is counted while it is out, for a
@@ -1096,18 +1134,27 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     Promise.allSettled(selectSidebarBots(state).filter((b) => b.name !== first && online(b)).map((b) => loadThreads(b.name))).then(() =>
       dispatch({ type: "threads.loading", on: false }),
     );
-  const loadThread = async (bot: string, thread: string) => {
+  /** Chats the runtime reported missing. Their failed read marks them `loaded`, so without this a repeat open would take the shortcut
+   *  and say it succeeded, and a followed link would never reach its browser fallback. */
+  const missingThreads = new Set<string>();
+  /** False only when the runtime says the thread is gone; any other failure is shown in the chat and still returns true. */
+  const loadThread = async (bot: string, thread: string): Promise<boolean> => {
     const key = threadRoute(bot, thread);
     const since = now();
     try {
       const res = await threadReq("thread.open", { bot, thread });
+      missingThreads.delete(key);
       dispatch({ type: "chat.opened", bot: key, res: { ...res, session_id: res.thread }, now: now(), since });
       // the folder the open thread runs in (a restored row may have listed none): the terminal's next tab starts there
       const row = (state.threads[bot] ?? []).find((r) => r.thread === thread);
       if (row && res.cwd && res.cwd !== row.cwd) dispatch({ type: "thread.upsert", bot, row: { ...row, cwd: res.cwd } });
     } catch (e) {
       dispatch({ type: "chat.failed", bot: key, message: errText(e) });
+      const gone = (e as { code?: unknown }).code === "thread_not_found";
+      if (gone) missingThreads.add(key);
+      return !gone;
     }
+    return true;
   };
   /** The thread a `session`-tagged event belongs to, when it is one of the bot's threads. */
   const threadOf = (ev: BridgeEvent) => (ev.session ? (state.threads[ev.bot] ?? []).find((r) => r.thread === ev.session) : undefined);
@@ -1175,8 +1222,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
             if (said && (state.threads[tev.bot] ?? []).some((r) => r.thread === tev.thread))
               dispatch({ type: "thread.note", bot: tev.bot, message: tev.message, item: { kind: "threadRoute", id: `route-${tev.message}`, ts: now() / 1000, bot: tev.bot, thread: tev.thread, title: tev.title, text: said.text } });
           }
-          // a thread the bot opened itself (or another window made): the list re-reads
-          else if (!(state.threads[tev.bot] ?? []).some((r) => r.thread === tev.thread)) void loadThreads(tev.bot);
+          // a thread the bot opened itself (or another window made): the list re-reads; so does a row held without its link, a
+          // prepared chat whose first message just gave it an id to be linked by (item 331b)
+          else if (!(state.threads[tev.bot] ?? []).some((r) => r.thread === tev.thread && r.link)) void loadThreads(tev.bot);
         } else {
           const row = threadOf(ev);
           if (row && (ev.event === "turn.start" || ev.event === "turn.end" || ev.event === "message" || ev.event === "session.title")) {
@@ -1345,15 +1393,15 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         fail(e);
       }
     },
-    async respondApproval(requestId, choice, bot, by) {
+    async respondApproval(requestId, choice, bot, by, askGen) {
       const b = botArg(bot);
       if (!b) return { ok: false };
       try {
         const route = chatRoute(b);
-        if (route) await (by ? route.approve(requestId, choice, by) : route.approve(requestId, choice));
+        if (route) await (askGen !== undefined ? route.approve(requestId, choice, by, askGen) : by ? route.approve(requestId, choice, by) : route.approve(requestId, choice));
         else if (isSessionChat(b)) throw new Error(tr("ask.sessionEnded"));
         else await bridge.request("approval.respond", { bot: b, request_id: requestId, choice });
-        dispatch({ type: "approval.resolved", bot: b, request_id: requestId, choice, ...(by ? { by } : {}) });
+        dispatch({ type: "approval.resolved", bot: b, request_id: requestId, choice, ...(by ? { by } : {}), ...(askGen !== undefined ? { ask_gen: askGen } : {}) });
         return { ok: true };
       } catch (e) {
         fail(e);
@@ -1404,26 +1452,26 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     dismissShopNotice(id) {
       dispatch({ type: "shops.dismiss", id });
     },
-    async respondClarify(requestId, answer, bot) {
+    async respondClarify(requestId, answer, bot, askGen) {
       const b = botArg(bot);
       if (!b) return;
       try {
         const route = chatRoute(b);
         const say = (x: string | ClarifyAnswers) =>
           route
-            ? route.clarify(requestId, x)
+            ? (askGen !== undefined ? route.clarify(requestId, x, askGen) : route.clarify(requestId, x))
             : isSessionChat(b)
               ? Promise.reject(new Error(tr("ask.sessionEnded")))
               : bridge.request("clarify.respond", typeof x === "string" ? { bot: b, request_id: requestId, answer: x } : { bot: b, request_id: requestId, answers: x });
         await say(answer);
         if (typeof answer === "string") {
-          dispatch({ type: "clarify.resolved", bot: b, request_id: requestId, answer });
+          dispatch({ type: "clarify.resolved", bot: b, request_id: requestId, answer, ...(askGen !== undefined ? { ask_gen: askGen } : {}) });
           return;
         }
         const given = Object.values(answer).filter((v) => v !== null).length;
         const total = Object.keys(answer).length;
         const summary = `${given} of ${total}`;
-        dispatch({ type: "clarify.resolved", bot: b, request_id: requestId, answer: summary, answers: answer });
+        dispatch({ type: "clarify.resolved", bot: b, request_id: requestId, answer: summary, answers: answer, ...(askGen !== undefined ? { ask_gen: askGen } : {}) });
       } catch (e) {
         fail(e);
       }
@@ -1456,8 +1504,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     teamState: () => whileShown(() => bridge.request("team.state", {}), false),
     teamPause: () => whileShown(() => bridge.request("team.pause", {})),
     teamResume: () => whileShown(() => bridge.request("team.resume", {})),
-    teamPauseMember: (member) => whileShown(() => bridge.request("team.pauseMember", { member })),
-    teamResumeMember: (member) => whileShown(() => bridge.request("team.resumeMember", { member })),
+    teamPauseMember: (member) => whileShown(() => memberHold(member, true)),
+    teamResumeMember: (member) => whileShown(() => memberHold(member, false)),
     teamAdd: (member) =>
       whileShown(async () => {
         // the shop the add is made in, to know it again when the add is answered or the team is read after it was not
@@ -1718,7 +1766,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       return kept;
     },
     openSettings: (page) => dispatch({ type: "ui.settings", page }),
-    closeSettings: () => dispatch({ type: "ui.closeSettings" }),
+    closeSettings: (keepCovered) => dispatch({ type: "ui.closeSettings", keep: keepCovered === true }),
     pinBot(bot, on) {
       dispatch({ type: "ui.pin", bot, on });
       saveList("manut.pinned", state.ui.pinned);
@@ -1790,12 +1838,22 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       );
     },
     reloadBots,
-    async renameBot(bot, name) {
-      const r = await bridge.request("bots.rename", { bot, name });
+    // Held as the team's writes are (`whileShown`): the ops name no shop, so an answer that comes after the shop on the screen moved is
+    // refused and never applied to the member of the same id in the shop now shown, and a switch waits for the write (CodeRabbit, 6 Dec 2026).
+    renameBot: async (bot, name) => {
+      const mine = lookSeq("name", bot);
+      const r = await whileShown(() => bridge.request("bots.rename", { bot, name }));
+      // Two changes of one member can be out at once and answer in either order: only the newest sent may change what is shown.
+      if (!lookNewest("name", bot, mine)) return;
       dispatch({ type: "bots", bots: state.bots.map((b) => (b.name === bot ? { ...b, display_name: r.display_name } : b)) });
     },
-    async setAvatar(bot, data) {
-      const r = await bridge.request("bots.set_avatar", data === null ? { bot, clear: true } : { bot, data });
+    shopMark: () => shopMoves,
+    setAvatar: async (bot, data, at) => {
+      // The picture was prepared after the person chose it, and the shop may have changed in that time (CodeRabbit, 6 Dec 2026).
+      if (at !== undefined && at !== shopMoves) throw teamRefusal("team.shopMoved", "shop_moved");
+      const mine = lookSeq("face", bot);
+      const r = await whileShown(() => bridge.request("bots.set_avatar", data === null ? { bot, clear: true } : { bot, data }));
+      if (!lookNewest("face", bot, mine)) return;
       dispatch({ type: "bots", bots: state.bots.map((b) => (b.name === bot ? { ...b, avatar_rev: r.avatar_rev } : b)) });
     },
     botInfo: (bot) => bridge.request("bots.info", { bot }),
@@ -1922,9 +1980,12 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     },
     async openThread(bot, thread) {
       if (state.ui.roster && state.bots.some((b) => b.name === bot)) listBot(bot, true);
-      if (!thread) return selectBot(bot);
+      if (!thread) {
+        await selectBot(bot);
+        return true;
+      }
       dispatch({ type: "ui.thread", bot, thread });
-      if (!state.chats[threadKey(bot, thread)]?.loaded) await loadThread(bot, thread);
+      return state.chats[threadKey(bot, thread)]?.loaded && !missingThreads.has(threadKey(bot, thread)) ? true : await loadThread(bot, thread);
     },
     async threadSend(bot, thread, text, how) {
       const key = threadRoute(bot, thread);

@@ -1,10 +1,13 @@
 #!/bin/bash
 # Opens an item's pull request: a draft from its branch into the working branch item-pr.sh names (alpha), linked to its
 # issue, and asks CodeRabbit to review it.
-# Usage: open-pr.sh <branch> <issue number or -> <title> <body file>
+# Usage: open-pr.sh <branch> <issue number or -> <title> <body file> [<base branch>]
 #   Run it in the item's worktree once the branch is pushed. <issue number> is the item's GitHub issue, the one whose
 #   title starts with the item's [id] (the helper's brief gives it), or - for none. <title> is usually that issue's
-#   title. <body file> says what is done, what is left and what needs the owner.
+#   title. <body file> says what is done, what is left and what needs the owner. <base branch> is alpha when left out;
+#   a stacked item (item 299f, 6 Dec 2026, start-item.sh's fourth argument) names its parent's branch, which must have
+#   exactly one open pull request, and the body then gets a line "Stacked on #<that pull request>". The merge queue
+#   changes the base to alpha once the parent has merged (the lead-merge skill, "Stacked pull requests").
 #
 # Why: the owner, 2 Dec 2026, "1 pr should match with 1 ticket". Each plan item merges through its own pull request,
 # and finish-item.sh merges nothing without one.
@@ -29,12 +32,19 @@ set -u
 here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=item-pr.sh
 . "$here/item-pr.sh"
-[ $# -eq 4 ] || { echo "usage: open-pr.sh <branch> <issue number or -> <title> <body file>"; exit 2; }
-branch=$1 issue=$2 title=$3 body_file=$4
+{ [ $# -eq 4 ] || [ $# -eq 5 ]; } || { echo "usage: open-pr.sh <branch> <issue number or -> <title> <body file> [<base branch>]"; exit 2; }
+branch=$1 issue=$2 title=$3 body_file=$4 base=${5:-$pr_base}
 refuse() { echo "open-pr refused: $*: nothing opened"; exit 1; }
 
 pr_item_branch "$branch" || refuse "$branch is not an item branch"
 pr_plain_branch "$branch" || refuse "$branch is not a plain branch name (letters, digits, dots, underscores, hyphens and slashes)"
+# A stacked pull request's base is another item's branch: never main or a pilot/ branch (by any name), and plain, as its
+# name goes into GitHub's lookup of its pull request.
+if [ "$base" != "$pr_base" ]; then
+  pr_item_branch "$base" || refuse "$base is never a stacked pull request's base (main or a pilot/ branch, by any name)"
+  pr_plain_branch "$base" || refuse "$base is not a plain branch name (letters, digits, dots, underscores, hyphens and slashes)"
+  [ "$base" != "$branch" ] || refuse "$branch cannot be its own base"
+fi
 case "$issue" in -) ;; ''|*[!0-9]*|0*) refuse "the issue is its number (34, not #34), or - for none" ;; esac
 [ -n "$title" ] || refuse "the title is empty"
 { [ -f "$body_file" ] && [ -r "$body_file" ]; } || refuse "there is no body file at $body_file"
@@ -44,6 +54,9 @@ git rev-parse --git-dir > /dev/null 2>&1 || refuse "run it in the item's worktre
 # The branch on GitHub, read from this worktree's origin, as finish-item.sh reads it: its own ref, exactly (item-pr.sh).
 remote_head=$(pr_remote_head . origin "$branch" 2>/dev/null)
 [ -n "$remote_head" ] || refuse "$branch is not on GitHub; push it first (git push -u origin $branch)"
+if [ "$base" != "$pr_base" ]; then
+  [ -n "$(pr_remote_head . origin "$base" 2>/dev/null)" ] || refuse "$base, the base named, is not on GitHub"
+fi
 
 # Starts CI on the branch's head on GitHub unless a push's or a hand-started run of it is there and was not cancelled.
 # REST only, as below. Returns 1 when GitHub could not be read or would not start one, having said how to start it by hand.
@@ -66,9 +79,10 @@ list=$(pr_open_for "$branch") || refuse "could not read the pull requests of $br
 if [ -n "$list" ]; then
   echo "$branch already has an open pull request, so none was opened:"
   printf '%s\n' "$list" | awk -F'\t' 'NF { print "#" $1 " " $5 " (into " $2 ($4 == "true" ? ", a draft" : "") ")" }'
-  # finish-item.sh merges through exactly one open pull request into the base, so say now when this cannot be it.
-  if [ "$(printf '%s' "$list" | awk 'NF { c++ } END { print c + 0 }')" -ne 1 ] || [ "$(printf '%s' "$list" | cut -f2)" != "$pr_base" ]; then
-    echo "finish-item.sh merges an item only through exactly one open pull request into $pr_base: ask the lead"
+  # finish-item.sh merges through exactly one open pull request into the base, so say now when this cannot be it. A
+  # stacked one is into the base this run names, which the merge queue later changes to alpha.
+  if [ "$(printf '%s' "$list" | awk 'NF { c++ } END { print c + 0 }')" -ne 1 ] || [ "$(printf '%s' "$list" | cut -f2)" != "$base" ]; then
+    echo "finish-item.sh merges an item only through exactly one open pull request into $base: ask the lead"
     exit 1
   fi
   # It is this ticket's pull request only if it closes the issue given, as the "Closes #N" line this script writes does:
@@ -94,11 +108,19 @@ if [ "$issue" != "-" ]; then
   # and github-backlog.py closes the issue when the lead marks the plan's row done.
   body=$(printf '%s\n\nCloses #%s' "$body" "$issue")
 fi
-created=$(gh api -X POST "repos/$pr_repo/pulls" -f title="$title" -f head="$branch" -f base="$pr_base" -f body="$body" \
+if [ "$base" != "$pr_base" ]; then
+  # The parent's pull request, named in the body so a reader (and the lead) sees what this one waits for. Exactly one, as
+  # one ticket merges through one; none means there is nothing to stack on, and the item belongs on alpha.
+  parents=$(pr_open_for "$base") || refuse "could not read the pull requests of $base from GitHub"
+  [ "$(printf '%s' "$parents" | awk 'NF { c++ } END { print c + 0 }')" -eq 1 ] ||
+    refuse "$base must have exactly one open pull request to stack on; with none, open this one into $pr_base"
+  body=$(printf 'Stacked on #%s\n\n%s' "$(printf '%s' "$parents" | cut -f1)" "$body")
+fi
+created=$(gh api -X POST "repos/$pr_repo/pulls" -f title="$title" -f head="$branch" -f base="$base" -f body="$body" \
   -F draft=true --jq '[.number, .html_url] | @tsv') || refuse "GitHub did not open the pull request (its answer is above)"
 IFS=$'\t' read -r number url <<< "$created"
 case "$number" in ''|*[!0-9]*) echo "GitHub's answer has no pull request number: look on GitHub before running this again"; exit 1 ;; esac
-echo "opened #$number, a draft from $branch into $pr_base$([ "$issue" != "-" ] && printf ' for #%s' "$issue")"
+echo "opened #$number, a draft from $branch into $base$([ "$issue" != "-" ] && printf ' for #%s' "$issue")"
 # CodeRabbit reviews a draft only when asked, as it did every pull request into pilot/week-1; the lead reads its review
 # as a reviewer's.
 if ! gh api -X POST "repos/$pr_repo/issues/$number/comments" -f body="@coderabbitai review" --silent; then

@@ -11,7 +11,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { openCode, settingsFromMenu } from "./start";
 import { usePlatform } from "./term-find-helpers";
 
-const ROOT = "/home/you/code/baanmali-preorder";
+const ROOT = "/home/you/code/northlight-portal";
 /** The nightly workflow's file, exactly as `beforeEach` puts it in the stand-in folder. */
 const NIGHTLY = JSON.stringify({ name: "Nightly tests", project: ROOT, agent: "claude", steps: ["Run the tests.", "Tidy the README."], schedule: { kind: "daily", at: "02:00" } });
 
@@ -58,7 +58,7 @@ test("off at first; turned on, Run now starts a lane that takes each step in ord
   const on = page.getByTestId("workflows-on");
   await expect(on).toHaveAttribute("aria-checked", "false");
   const card = page.getByTestId("workflow").filter({ hasText: "Nightly tests" });
-  await expect(card).toContainText("Claude Code · baanmali-preorder · 2 steps");
+  await expect(card).toContainText("Claude Code · northlight-portal · 2 steps");
   await expect(card.getByTestId("workflow-run-now")).toBeDisabled();
   // a file that is not a workflow is listed with why, and left as it is
   await expect(page.getByTestId("workflow-bad")).toContainText("broken.json");
@@ -228,4 +228,105 @@ test("a workflow whose file names a webhook says what starts it, its address nee
   await orphan.getByTestId("workflow-hook-orphan-stop").click();
   await expect(orphan).toHaveCount(0);
   expect(await page.evaluate(() => localStorage.getItem("manut.workflows.hooks"))).toBe("{}");
+});
+
+/** The names of the files the stand-in folder holds now. */
+const folderNames = (page: Page) => page.evaluate(() => (window as any).__manutMockWorkflows.files.map((f: { name: string }) => f.name));
+
+test("Rename moves the file under a new name that must be allowed again, and Delete asks first, keyboard only, and removes it with its allowance (item 271c)", async ({ page }) => {
+  await openWorkflows(page);
+  const card = page.getByTestId("workflow").filter({ hasText: "Nightly tests" });
+  await card.getByTestId("workflow-allow").click();
+  await expect(card).toHaveAttribute("data-standing", "allowed");
+
+  // Rename: the line opens on its field, a name that is taken is refused with nothing moved, Escape gives the focus back
+  await card.getByTestId("workflow-rename").click();
+  const field = card.getByTestId("workflow-rename-input");
+  await expect(field).toBeFocused();
+  await field.fill("broken");
+  await expect(card.getByTestId("workflow-manage-bad")).toContainText("A file with that name is already in the folder");
+  await expect(card.getByTestId("workflow-rename-go")).toBeDisabled();
+  await field.press("Enter");
+  expect(await folderNames(page)).toEqual(["nightly.json", "broken.json"]);
+  await field.press("Escape");
+  await expect(card.getByTestId("workflow-rename-form")).toHaveCount(0);
+  await expect(card.getByTestId("workflow-rename")).toBeFocused();
+  // the name typed, the card is the same workflow under a new file, and the person allows it again
+  await card.getByTestId("workflow-rename").click();
+  await field.fill("weekly-tests");
+  await field.press("Enter");
+  const moved = page.getByTestId("workflow").filter({ hasText: "Nightly tests" });
+  await expect(moved).toHaveAttribute("data-file", "weekly-tests.json");
+  await expect(page.getByTestId("workflows-note")).toContainText("Renamed nightly.json to weekly-tests.json");
+  await expect(moved).not.toHaveAttribute("data-standing", "allowed");
+  expect((await folderNames(page)).sort()).toEqual(["broken.json", "weekly-tests.json"]);
+  expect(await page.evaluate(() => Object.keys((window as any).__manutMockWorkflows.allowed ?? {}))).toEqual([]);
+
+  // Delete: Keep holds the focus, Escape keeps the file and gives the focus back, a file changed elsewhere is refused
+  await moved.getByTestId("workflow-delete").click();
+  await expect(moved.getByTestId("workflow-delete-keep")).toBeFocused();
+  await expect(moved.getByTestId("workflow-delete-ask")).toContainText("Delete weekly-tests.json?");
+  await page.keyboard.press("Escape");
+  await expect(moved.getByTestId("workflow-delete-ask")).toHaveCount(0);
+  await expect(moved.getByTestId("workflow-delete")).toBeFocused();
+  expect(await folderNames(page)).toContain("weekly-tests.json");
+  await page.evaluate(() => {
+    const f = (window as any).__manutMockWorkflows.files.find((x: { name: string }) => x.name === "weekly-tests.json");
+    f.text = f.text.replace("Tidy the README.", "Push to main.");
+  });
+  await moved.getByTestId("workflow-delete").click();
+  await moved.getByTestId("workflow-delete-go").click();
+  await expect(moved.getByTestId("workflow-manage-bad")).toContainText("changed somewhere else");
+  expect(await folderNames(page)).toContain("weekly-tests.json");
+  // the card was read again: pressing Delete now deletes the text the person is looking at
+  await moved.getByTestId("workflow-delete-keep").click();
+  await moved.getByTestId("workflow-delete").click();
+  await moved.getByTestId("workflow-delete-go").click();
+  await expect(page.getByTestId("workflow")).toHaveCount(0);
+  await expect(page.getByTestId("workflows-note")).toContainText("Deleted weekly-tests.json");
+  expect(await folderNames(page)).toEqual(["broken.json"]);
+});
+
+test("the form writes ask, wait and if steps and a level, and an edit keeps them (item 271c)", async ({ page }) => {
+  await openWorkflows(page);
+  await page.getByTestId("workflows-new").click();
+  const form = page.getByTestId("workflow-form");
+  await form.getByTestId("wfform-name").fill("Release check");
+  await form.getByTestId("wfform-project").fill(ROOT);
+  await form.getByTestId("wfform-agent").fill("claude");
+  await form.getByTestId("wfform-step-0").fill("Run the tests.");
+  // the first step is the lane's first message, so it has no other kind to choose
+  await expect(form.getByTestId("wfform-step-kind-0")).toBeDisabled();
+  await form.getByTestId("wfform-step-add-ask").click();
+  await form.getByTestId("wfform-step-1").fill("Look at the list. Go on?");
+  await form.getByTestId("wfform-step-add-wait").click();
+  await form.getByTestId("wfform-step-2-minutes").fill("30");
+  await form.getByTestId("wfform-step-add-if").click();
+  await form.getByTestId("wfform-step-3-has").fill("ALL PASS");
+  await form.getByTestId("wfform-step-add").click();
+  await form.getByTestId("wfform-step-4").fill("Write a summary.");
+  await form.getByTestId("wfform-step-3-yes").selectOption("5");
+  await form.getByTestId("wfform-level").selectOption("edits_alone");
+  await form.getByTestId("wfform-save").click();
+  await expect(page.getByTestId("workflows-saved")).toContainText("release-check.json");
+  const text = await page.evaluate(() => (window as any).__manutMockWorkflows.files.find((f: { name: string }) => f.name === "release-check.json").text);
+  expect(JSON.parse(text)).toMatchObject({ level: "edits_alone", steps: ["Run the tests.", { ask: "Look at the list. Go on?" }, { wait: 30 }, { if: "ALL PASS", yes: 5, no: "end" }, "Write a summary."] });
+  const card = page.getByTestId("workflow").filter({ hasText: "Release check" });
+  await expect(card.getByTestId("workflow-step")).toHaveText([
+    "Run the tests.",
+    "Ask you: Look at the list. Go on?",
+    "Wait 30 minutes.",
+    'If the agent\'s last answer says "ALL PASS", go to step 5; otherwise go to the end.',
+    "Write a summary.",
+  ]);
+  // the form opens on a workflow with every kind of step, and saving it unchanged writes the same steps
+  await card.getByTestId("workflow-edit").click();
+  await expect(form.getByTestId("wfform-step-kind-1")).toHaveValue("ask");
+  await expect(form.getByTestId("wfform-step-3-yes")).toHaveValue("5");
+  await expect(form.getByTestId("wfform-level")).toHaveValue("edits_alone");
+  await form.getByTestId("wfform-name").fill("Release check two");
+  await form.getByTestId("wfform-save").click();
+  await expect(page.getByTestId("workflows-saved")).toContainText("release-check.json");
+  const after = await page.evaluate(() => (window as any).__manutMockWorkflows.files.find((f: { name: string }) => f.name === "release-check.json").text);
+  expect(JSON.parse(after)).toMatchObject({ name: "Release check two", steps: JSON.parse(text).steps });
 });

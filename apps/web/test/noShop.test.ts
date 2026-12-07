@@ -12,14 +12,27 @@ const SHOP = /\bshop(?:s|'s|’s)?\b/i;
 /** A token with a slash or an underscore is a route, a path or a code, not a word. */
 const INTERNAL = /\S*[/_]\S*/g;
 
-/** Every source file of the web app, as text, but for the samples that are the console's pretend world (below). */
-const SOURCES = import.meta.glob(["../src/**/*.ts", "../src/**/*.tsx"], { query: "?raw", import: "default", eager: true }) as Record<string, string>;
+/** Every source file of the web app, as text, but for the samples that are the console's pretend world (below), and the files
+ *  it drew from its own folder until item rfd2 moved them to @manut/mobile-ui: the app's string table, the Your Mac tab, its
+ *  panels and Practice mode. They are read still, so moving them took no word out of this rule's reach. */
+const SOURCES = import.meta.glob(
+  [
+    "../src/**/*.ts",
+    "../src/**/*.tsx",
+    "../../../packages/mobile-ui/src/strings/app.ts",
+    "../../../packages/mobile-ui/src/mac/{MacTab,Management,Preview,Terminal,Simulators,Files}.tsx",
+    "../../../packages/mobile-ui/src/mac/{practice,scan}.ts",
+  ],
+  { query: "?raw", import: "default", eager: true },
+) as Record<string, string>;
 
 /** The sentences in a source file: its string and template literals and its JSX text, with a space in them. */
-function prose(source: string): string[] {
+// JSX text is read only from a .tsx file: in a .ts file a generic such as `call<T>(api, shop: string, ...): Promise<` sits between
+// a `>` and a `<` and would be taken for words, though such a file can hold no JSX at all.
+function prose(source: string, tsx = true): string[] {
   const code = source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`\\])\/\/.*$/gm, "$1");
   const literals = code.match(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`/g) ?? [];
-  const jsx = [...code.matchAll(/>([^<>{}=;]*[A-Za-z][^<>{}=;]*)</g)].map((m) => m[1] ?? "");
+  const jsx = tsx ? [...code.matchAll(/>([^<>{}=;]*[A-Za-z][^<>{}=;]*)</g)].map((m) => m[1] ?? "") : [];
   // A template's `${...}` holds code, not words, so it is taken out before the words are read.
   // JSX text sits between a tag's `>` and the next `<`; a stretch of code that happens to sit between them is not words.
   const words = jsx.filter((text) => !/(\|\||&&|\?\s*\(|\)\s*:|=>)/.test(text));
@@ -31,22 +44,24 @@ const says = (text: string) => SHOP.test(text.replace(INTERNAL, ""));
 describe("no word of the web app says shop", () => {
   it("finds the word where it is, so the checks below mean something", () => {
     for (const s of ["Your shops", "SHOP", "the shop's name", "the shop’s name"]) expect(says(s), s).toBe(true);
-    for (const s of ["Shopee Seller Centre", "a workshop", "shop_not_found and more", "POST /v1/admin/pilot/shops now"]) expect(says(s), s).toBe(false);
+    for (const s of ["Project board", "a workshop", "shop_not_found and more", "POST /v1/admin/pilot/shops now"]) expect(says(s), s).toBe(false);
     expect(prose("const c = 'Your shop here';")).toEqual(["Your shop here"]);
     expect(prose('const a = "Your shop is open"; const b = <p>Join a shop here</p>;').filter(says)).toEqual(["Your shop is open", "Join a shop here"]);
+    expect(prose("const b = <p>Join a shop here</p>;", false)).toEqual([]);
+    expect(prose("export async function call<T>(api: PilotApi, shop: string, route: Route): Promise<Done<T>> {}", false)).toEqual([]);
   });
 
   it("reads every source file, so a new one is covered too", () => {
     const paths = Object.keys(SOURCES);
     expect(paths.length).toBeGreaterThan(60);
-    for (const must of ["/app/strings.ts", "/join/strings.ts", "/approve/strings.ts", "/delete/strings.ts", "/paid/strings.ts", "/ops/words.ts"]) {
+    for (const must of ["/strings/app.ts", "/mac/MacTab.tsx", "/mac/practice.ts", "/join/strings.ts", "/approve/strings.ts", "/delete/strings.ts", "/paid/strings.ts", "/ops/words.ts"]) {
       expect(paths.some((path) => path.endsWith(must)), must).toBe(true);
     }
   });
 
   it("in any sentence of any page, string table or console view", () => {
     const found = Object.entries(SOURCES).flatMap(([path, source]) =>
-      prose(source).filter(says).map((text) => `${path.replace("../src/", "")}: ${text.slice(0, 120)}`));
+      prose(source, path.endsWith(".tsx")).filter(says).map((text) => `${path.replace(/^(\.\.\/)+(src\/|packages\/mobile-ui\/src\/)/, "")}: ${text.slice(0, 120)}`));
     expect(found).toEqual([]);
   });
 
@@ -61,7 +76,7 @@ describe("no word of the web app says shop", () => {
     const found = tables.flatMap(([path, source]) => {
       const lang = /strings\.(th|ja|ko|zh)\.ts$/.exec(path)?.[1] as string;
       const code = source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
-      return code.split("\n").filter((line) => (SHOP_WORDS[lang] as RegExp).test(line)).map((line) => `${path.replace("../src/", "")}: ${line.trim().slice(0, 80)}`);
+      return code.split("\n").filter((line) => (SHOP_WORDS[lang] as RegExp).test(line)).map((line) => `${path.replace(/^(\.\.\/)+(src\/|packages\/mobile-ui\/src\/)/, "")}: ${line.trim().slice(0, 80)}`);
     });
     expect(found).toEqual([]);
   });

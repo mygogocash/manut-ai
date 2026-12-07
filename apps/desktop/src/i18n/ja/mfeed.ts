@@ -33,5 +33,6 @@ export const mfeed: Record<keyof typeof en, string> = {
   "mfeed.summary.costUnknown": "AI 予算から使います。",
   "mfeed.summary.off": "オフ：何も書かず、何も使いません。",
   "mfeed.summary.failed": "毎日のまとめを変更できませんでした。もう一度お試しください。",
+  "mfeed.summary.unread": "毎日のまとめの設定を読み込めませんでした。もう一度お試しください。",
   "mfeed.summary.ownerOnly": "毎日のまとめを変更できるのはワークスペースのオーナーだけです。",
 };

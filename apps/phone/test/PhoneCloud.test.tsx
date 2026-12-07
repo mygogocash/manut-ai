@@ -5,11 +5,9 @@
 // the offline page draws, a failed read says so with Try again and is never read again by itself, and a 401 ends the session
 // the way the account card does, deleting the offline copy.
 import { encodeRecord, decodeRecord, encodeStanding } from "@manut/approval-core";
-import type { CloudReply, CloudRequest, CloudTransport, OfflineEntry, OfflineScope, OfflineStore } from "@manut/mobile-ui";
-import { cloudReadsEn as w, cloudEn } from "@manut/mobile-ui";
+import { type CloudReply, type CloudRequest, type CloudTransport, type OfflineEntry, type OfflineScope, type OfflineStore, cloudReadsEn as w, cloudEn, practiceBackend } from "@manut/mobile-ui";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { practiceBackend } from "../../web/src/app/mac/practice";
 import { grantFloor } from "../src/grantFloor";
 import { PhoneFrame } from "../src/host";
 import { phoneStrings, phoneWords } from "../src/strings";
@@ -58,6 +56,11 @@ function cloud(role: "owner" | "helper" = "owner") {
     earlier: messages(40, T0 - 100 * 60_000, "Earlier"),
     feedStatus: 200,
     threadsStatus: 200,
+    // Posts put above the three every feed read has: the morning brief's tests' daily summaries (item 350a).
+    feedExtra: [] as Record<string, unknown>[],
+    // When set, the feed's answer waits for it, so a test can have the conversation read first.
+    feedGate: null as Promise<void> | null,
+    chatStatus: 200,
     decided: 0,
   };
   const route = (r: CloudRequest): CloudReply => {
@@ -85,6 +88,11 @@ function cloud(role: "owner" | "helper" = "owner") {
       case "GET /v1/web/chat/threads/cmp-1":
         return { status: 200, body: { thread: { id: "cmp-1" }, ...pageOf(state.earlier, q) } };
       case "GET /v1/web/chat/threads/cht-1":
+        // A 401 here is the API having ended the person's sign-in, as the feed's below.
+        if (state.chatStatus === 401) {
+          state.signedIn = false;
+          return { status: 401, body: { error: "session_ended" } };
+        }
         return { status: 200, body: { thread: { id: "cht-1" }, ...pageOf(messages(2, T0 - 1900_000, "Rice"), q) } };
       case "POST /v1/web/chat/messages": {
         const text = String((r.body as { text: string }).text);
@@ -102,6 +110,7 @@ function cloud(role: "owner" | "helper" = "owner") {
           status: 200,
           body: {
             posts: [
+              ...state.feedExtra,
               { id: "u3", kind: "night.replied", member: "pim", at: iso(T0 - 5 * 60_000), opens: { routine: "r1" }, params: { count: 3, routineId: "r1" } },
               { id: "u2", kind: "a.kind.from.later", member: "nam", at: iso(T0 - 6 * 60_000), opens: { task: "t" }, params: {} },
               { id: "u1", kind: "job.done", member: "nam", at: iso(T0 - 7 * 60_000), opens: { task: "t" }, params: { taskId: "t" } },
@@ -122,7 +131,14 @@ function cloud(role: "owner" | "helper" = "owner") {
     }
   };
   const transport: CloudTransport = {
-    send: async (r) => (sent.push(r), route(r)),
+    send: async (r) => {
+      sent.push(r);
+      if (r.path === "/v1/web/feed") {
+        await Promise.resolve();
+        if (state.feedGate) await state.feedGate;
+      }
+      return route(r);
+    },
     forget: async () => ((state.signedIn = false), true),
     mayHaveSession: async () => state.signedIn,
   };
@@ -324,5 +340,159 @@ describe("a read that fails", () => {
     expect(kept.state.cleared).toBe(1);
     expect(await within(await screen.findByTestId("cloud-account")).findByRole("button", { name: cloudEn.start })).toBeTruthy();
     expect(screen.queryByTestId("cloud-manut")).toBeNull();
+  });
+});
+
+/** A daily summary as the feed answers one (item 333b): Manut's words, masked and capped by the API. */
+const summary = (id: string, at: number, text: string) => ({ id, kind: "summary", member: "manut", at: iso(at), opens: { page: "team" }, params: { day: "2026-12-04" }, text });
+const skipped = (id: string, at: number) => ({ id, kind: "summary.skipped", member: "manut", at: iso(at), opens: { page: "budget" }, params: { reason: "budget_used", month: "2026-12" } });
+const BRIEF = "Yesterday Nam answered 12 questions and Pim posted twice. Nothing waits on you.";
+
+describe("the morning brief on Home (item 350a)", () => {
+  beforeEach(() => localStorage.clear());
+
+  async function home(extra: Record<string, unknown>[], role: "owner" | "helper" = "owner") {
+    const { api, kept } = show({ role });
+    api.state.feedExtra = extra;
+    // The feed is read once the session is known; open Home once the Manut tab has drawn.
+    await screen.findByTestId("cloud-manut");
+    fireEvent.click(screen.getByTestId("shell-tab-home"));
+    await screen.findByTestId("feed-list");
+    return { api, kept };
+  }
+
+  it("is the deck's first card with its words and time, and opens Manut's updates, where it is the newest line", async () => {
+    await home([summary("s-today", Date.now() - 60 * 60_000, BRIEF)]);
+    const deck = await screen.findByTestId("home-deck");
+    const first = deck.querySelector("li > [data-card]")!;
+    expect(first.getAttribute("data-card")).toBe("brief:s-today");
+    expect(within(first as HTMLElement).getByText(f["phone.brief"])).toBeTruthy();
+    expect(within(first as HTMLElement).getByText(BRIEF)).toBeTruthy();
+    expect(first.querySelector(".pf-card-when")?.textContent).toMatch(/today|ago|\d/);
+    fireEvent.click(within(first as HTMLElement).getByText(BRIEF));
+    expect(document.activeElement?.id).toBe("pf-feed-title");
+    const lines = within(screen.getByTestId("feed-list")).getAllByRole("listitem");
+    expect(lines[0]!.getAttribute("data-kind")).toBe("summary");
+    expect(lines[0]!.textContent).toContain(BRIEF);
+  });
+
+  it("is not there with no summary, and the deck is as it was, with no empty card", async () => {
+    await home([]);
+    expect(screen.queryByTestId("home-deck")).toBeNull();
+    expect(document.querySelector("[data-card^='brief']")).toBeNull();
+  });
+
+  it("is not a card when the summary was skipped: the budget's line is a plain line of the feed", async () => {
+    await home([skipped("k-1", Date.now() - 30 * 60_000), summary("s-old", Date.now() - 20 * 3600_000, BRIEF)]);
+    expect(screen.queryByTestId("home-deck")).toBeNull();
+    const lines = within(screen.getByTestId("feed-list")).getAllByRole("listitem");
+    expect(lines[0]!.getAttribute("data-kind")).toBe("summary.skipped");
+    expect(lines[0]!.textContent).toContain("Skipped today's summary: the AI budget is used up.");
+  });
+
+  it("leaves a summary older than a day off the deck", async () => {
+    await home([summary("s-stale", Date.now() - 26 * 3600_000, BRIEF)]);
+    expect(screen.queryByTestId("home-deck")).toBeNull();
+  });
+
+  it("is dismissed on this device only, asking nothing of the API, and stays dismissed when Home opens again", async () => {
+    const { api } = await home([summary("s-today", Date.now() - 60 * 60_000, BRIEF)]);
+    const before = api.sent.length;
+    fireEvent.click(await screen.findByTestId("home-card-dismiss-brief:s-today"));
+    expect(screen.queryByTestId("home-deck")).toBeNull();
+    expect(JSON.parse(localStorage.getItem("manut.brief.dismissed")!)).toEqual(["s-today"]);
+    expect(api.sent.length).toBe(before);
+    fireEvent.click(screen.getByTestId("shell-tab-manut"));
+    fireEvent.click(await screen.findByTestId("shell-tab-home"));
+    await screen.findByTestId("feed-list");
+    expect(screen.queryByTestId("home-deck")).toBeNull();
+  });
+
+  it("is never a helper's, even should a feed hand one a summary", async () => {
+    await home([summary("s-today", Date.now() - 60 * 60_000, BRIEF)], "helper");
+    expect(screen.queryByTestId("home-deck")).toBeNull();
+  });
+
+  it("is kept offline as the feed's other posts are, its words only", async () => {
+    const { kept } = await home([summary("s-today", Date.now() - 60 * 60_000, BRIEF)]);
+    await waitFor(() => expect(kept.state.puts.flat().some((e) => e.id === "s-today")).toBe(true));
+    const entry = kept.state.puts.flat().find((e) => e.id === "s-today")!;
+    expect(entry.kind).toBe("feed");
+    expect(JSON.parse(entry.body)).toEqual({ text: BRIEF, ask: false });
+    expect(JSON.stringify(kept.state.puts.flat())).not.toContain("2026-12-04");
+  });
+});
+
+describe("the morning brief in the Manut thread (item 350a)", () => {
+  it("shows once at its time as Manut's message, marked as the daily summary, with nothing to answer", async () => {
+    const { api } = show();
+    // Between Live 2 (T0 - 9 min) and Live 3 (T0 - 8 min); a repeated post is still drawn once.
+    api.state.feedExtra = [summary("s-1", T0 - 8.5 * 60_000, BRIEF), summary("s-1", T0 - 8.5 * 60_000, BRIEF)];
+    const thread = await screen.findByTestId("cloud-manut");
+    const brief = await within(thread).findByTestId("cloud-brief");
+    expect(within(thread).getAllByTestId("cloud-brief")).toHaveLength(1);
+    expect(within(brief).getByText(f["phone.briefMark"])).toBeTruthy();
+    expect(within(brief).getByText(BRIEF)).toBeTruthy();
+    expect(within(brief).queryByRole("button")).toBeNull();
+    const order = [...thread.querySelectorAll("[data-message], [data-brief]")].map((el) => el.getAttribute("data-brief") ?? el.textContent);
+    const at = order.indexOf("s-1");
+    expect(order[at - 1]).toBe("Live 2");
+    expect(order[at + 1]).toBe("Live 3");
+  });
+
+  it("waits until the person reads back to a summary older than the messages read", async () => {
+    const { api } = show();
+    api.state.feedExtra = [summary("s-old", T0 - 99.5 * 60_000, BRIEF)];
+    const thread = await screen.findByTestId("cloud-manut");
+    await within(thread).findByText("Live 4");
+    expect(within(thread).queryByTestId("cloud-brief")).toBeNull();
+    fireEvent.click(within(thread).getByTestId("cloud-earlier"));
+    expect(await within(thread).findByTestId("cloud-brief")).toBeTruthy();
+  });
+
+  it("scrolls to a summary that arrives after the last message, once the conversation has been read (CodeRabbit, #575)", async () => {
+    const scrolls: boolean[] = [];
+    const original = HTMLElement.prototype.scrollTo;
+    HTMLElement.prototype.scrollTo = function (this: HTMLElement) {
+      scrolls.push(this.querySelector("[data-brief]") !== null);
+    } as typeof HTMLElement.prototype.scrollTo;
+    try {
+      let release = () => {};
+      const { api } = (() => {
+        const shown = show();
+        shown.api.state.feedGate = new Promise<void>((go) => (release = go));
+        return shown;
+      })();
+      const thread = await screen.findByTestId("cloud-manut");
+      await within(thread).findByText("Live 4");
+      api.state.feedExtra = [summary("s-new", T0 - 1 * 60_000, BRIEF)];
+      release();
+      await within(thread).findByTestId("cloud-brief");
+      expect(scrolls.at(-1)).toBe(true);
+    } finally {
+      HTMLElement.prototype.scrollTo = original;
+    }
+  });
+
+  it("is not drawn for a helper, whose page has no conversation", async () => {
+    const { api } = show({ role: "helper" });
+    api.state.feedExtra = [summary("s-1", T0 - 8.5 * 60_000, BRIEF)];
+    await screen.findByText(w.helperNote);
+    await screen.findByTestId("cloud-ask");
+    expect(screen.queryByTestId("cloud-brief")).toBeNull();
+  });
+});
+
+describe("CodeRabbit's findings on #571 (item crfb)", () => {
+  it("says the person is signed out where a cloud chat was, when its read ended the session on a phone with a Mac", async () => {
+    const { api } = show({ paired: true });
+    api.state.chatStatus = 401;
+    fireEvent.click(await screen.findByTestId("phone-menu"));
+    const drawer = await screen.findByRole("dialog", { name: f["phone.menu"] });
+    const cloudRow = await within(drawer).findByTestId("phone-cloud-chat");
+    fireEvent.click(within(cloudRow).getByRole("button"));
+    // The chat's read answered 401 and the account check found the phone signed out: the page says so and is not blank.
+    expect(await screen.findByTestId("cloud-signed-out")).toBeTruthy();
+    expect(screen.getByText(w.signedOutChat)).toBeTruthy();
   });
 });

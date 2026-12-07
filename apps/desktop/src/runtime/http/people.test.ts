@@ -9,7 +9,27 @@ import type { BridgeError } from "../../lib/protocol";
 import { ShopCache } from "./cache";
 import { HttpHost } from "./host";
 import { HttpRuntime } from "./index";
-import { ACCESS_PATH, AWAY_PATH, CANCEL_INVITE_PATH, CLEAR_AWAY_PATH, decodeHelper, decodeIdentity, decodeInvite, INVITE_PATH, PEOPLE_PATH, peopleOf, readLink, REMOVE_HELPER_PATH } from "./people";
+import {
+  ACCESS_PATH,
+  AWAY_PATH,
+  CANCEL_INVITE_PATH,
+  CLEAR_AWAY_PATH,
+  decodeDevice,
+  decodeHelper,
+  decodeIdentity,
+  decodeInvite,
+  GRANTS_PATH,
+  INVITE_PATH,
+  MINE_PATH,
+  MY_HOURS_PATH,
+  PEOPLE_PATH,
+  peopleOf,
+  readLink,
+  REMOVE_HELPER_PATH,
+  SECURITY_PATH,
+  securityOf,
+  SIGN_OUT_DEVICE_PATH,
+} from "./people";
 import { ApiSession } from "./session";
 import {
   fakeApi,
@@ -205,7 +225,8 @@ describe("reading the people", () => {
     expect(listed).toEqual({
       shop: SHOP_A.id,
       owner: { name: "Fon", devices: 1 },
-      helpers: [{ id: "helper-mint", name: "Mint", identity: { kind: "email", address: "mint@example.com" }, joinedAt: (T0 - 22 * 86_400_000) / 1000, devices: 2, sees: { sales: false, chats: false } }],
+      // An API that says neither hours nor grants (as one from before item 237k) means none of either.
+      helpers: [{ id: "helper-mint", name: "Mint", identity: { kind: "email", address: "mint@example.com" }, joinedAt: (T0 - 22 * 86_400_000) / 1000, devices: 2, hours: null, mayHours: false, sees: { sales: false, chats: false } }],
       invites: [
         { id: "inv-beam", name: "Beam", identity: { kind: "line", id: "beam.baanmali" }, state: "pending", createdAt: (NOW - 40 * 60_000) / 1000, expiresAt: (NOW - 40 * 60_000 + 7 * 86_400_000) / 1000, link: LINK },
       ],
@@ -335,7 +356,7 @@ describe("who may see or change the people", () => {
     served!.ended[SHOP_A.id] = { error: "unlinked", at: iso(NOW - 60_000) };
     const out = await refusal(ask("people.list", {}));
     expect(out?.code).toBe("unlinked");
-    expect(out?.message).toContain("Baan Mali");
+    expect(out?.message).toContain("Northlight Studio");
     // the shop is dropped from the person's list, and said to have left it
     const { shops, left } = await ask("shops.list", {});
     expect(shops.some((s) => s.id === SHOP_A.id)).toBe(false);
@@ -624,5 +645,133 @@ describe("a change goes with the shop its list was read for", () => {
     // Shop C's people were not touched.
     expect(shops[SHOP_C.id].helpers.map((h) => h.id)).toEqual(["helper-c"]);
     expect(shops[SHOP_A.id].helpers).toEqual([]);
+  });
+});
+
+describe("usual hours and the Security page (item 237k)", () => {
+  const OWNER = { status: 403, json: { error: "owner_only" } };
+  /** The item's routes as apps/api answers them: the owner's grant, Security and its sign-out with an owner session, and a helper's
+   *  own hours with a helper session (`helper_only` for an owner's). */
+  function serveItem(api: FakeApi, served: ServedShops | null) {
+    let mayHours = false;
+    let hours: { from: string; to: string } | null = null;
+    const devices = [
+      { id: "hs-phone", kind: "iphone", signedInAt: iso(T0 - 86_400_000), lastSeenAt: iso(NOW - 60_000) },
+      { id: "hs-old", kind: "toaster", signedInAt: iso(T0 - 2 * 86_400_000), lastSeenAt: iso(NOW - 3_600_000) },
+      { id: "hs-bad", kind: "mac", signedInAt: "yesterday", lastSeenAt: iso(NOW) },
+    ];
+    const role = (req: Recorded) => (req.bearer ? served?.tokens.get(req.bearer)?.role : undefined);
+    api
+      .on("POST", GRANTS_PATH, (req) => {
+        if (role(req) !== "owner") return OWNER;
+        const body = req.body as { helperId: string; grant: string; allowed: boolean };
+        if (Object.keys(body).length !== 3 || body.grant !== "hours") return { status: 400, json: { error: "invalid_request" } };
+        if (body.helperId !== "helper-mint") return { status: 404, json: { error: "not_a_helper" } };
+        mayHours = body.allowed;
+        if (!mayHours) hours = null;
+        return { status: 200, json: { helperId: body.helperId, grants: { hours: mayHours } } };
+      })
+      .on("GET", SECURITY_PATH, (req) => (role(req) !== "owner" ? OWNER : { status: 200, json: { helpers: [{ id: "helper-mint", name: "Mint", devices }, { name: "No id" }] } }))
+      .on("POST", SIGN_OUT_DEVICE_PATH, (req) => {
+        if (role(req) !== "owner") return OWNER;
+        const body = req.body as { helperId: string; deviceId: string };
+        const i = devices.findIndex((d) => d.id === body.deviceId);
+        if (i < 0) return { status: 404, json: { error: "unknown_device" } };
+        devices.splice(i, 1);
+        return { status: 200, json: { helperId: body.helperId, signedOut: body.deviceId } };
+      })
+      .on("GET", MINE_PATH, (req) => (role(req) !== "helper" ? { status: 403, json: { error: "helper_only" } } : { status: 200, json: { helper: { id: "helper-me", name: "Me" }, hours, grants: { hours: mayHours } } }))
+      .on("POST", MY_HOURS_PATH, (req) => {
+        if (role(req) !== "helper") return { status: 403, json: { error: "helper_only" } };
+        if (!mayHours) return OWNER;
+        hours = (req.body as { hours: { from: string; to: string } | null }).hours;
+        return { status: 200, json: { hours } };
+      });
+  }
+  async function itemSetup() {
+    const s = await setup({ shops: true });
+    serveItem(s.api, s.served);
+    return s;
+  }
+  const sent = (api: FakeApi, path: string) => api.calls.filter((c) => c.path === path).map((c) => [c.method, c.bearer, c.body]);
+
+  it("turns the grant on and off for one helper with the owner's session of the shop the list was read for", async () => {
+    const { api, ask } = await itemSetup();
+    expect(await ask("people.allowHours", { shop: SHOP_A.id, helper: "helper-mint", allowed: true })).toEqual({ helper: "helper-mint", mayHours: true });
+    expect(await ask("people.allowHours", { shop: SHOP_A.id, helper: "helper-mint", allowed: false })).toEqual({ helper: "helper-mint", mayHours: false });
+    expect(sent(api, GRANTS_PATH)).toEqual([
+      ["POST", OWNER_A, { helperId: "helper-mint", grant: "hours", allowed: true }],
+      ["POST", OWNER_A, { helperId: "helper-mint", grant: "hours", allowed: false }],
+    ]);
+    expect((await refusal(ask("people.allowHours", { shop: SHOP_A.id, helper: "helper-nobody", allowed: true })))?.message).toBe(t("people.err.notHelper"));
+    // At a shop the person helps at it is refused with nothing sent, as the API would refuse a helper's session.
+    expect((await refusal(ask("people.allowHours", { shop: SHOP_B.id, helper: "helper-mint", allowed: true })))?.code).toBe("owner_only");
+    expect(sent(api, GRANTS_PATH)).toHaveLength(3);
+  });
+
+  it("reads each helper's devices, last seen first, and leaves out a device it cannot read; a kind it does not know is none", async () => {
+    const { ask } = await itemSetup();
+    const read = await ask("people.security", {});
+    expect(read).toEqual({
+      shop: SHOP_A.id,
+      helpers: [
+        {
+          id: "helper-mint",
+          name: "Mint",
+          devices: [
+            { id: "hs-phone", kind: "iphone", signedInAt: (T0 - 86_400_000) / 1000, lastSeenAt: (NOW - 60_000) / 1000 },
+            { id: "hs-old", kind: null, signedInAt: (T0 - 2 * 86_400_000) / 1000, lastSeenAt: (NOW - 3_600_000) / 1000 },
+          ],
+        },
+      ],
+    });
+    expect(securityOf({ nope: true }, SHOP_A.id)).toBeNull();
+    expect(decodeDevice({ id: "x", signedInAt: iso(NOW) })).toBeNull();
+  });
+
+  it("signs one device out by its id, and says a device that is gone in plain words", async () => {
+    const { api, ask } = await itemSetup();
+    expect(await ask("people.signOutDevice", { shop: SHOP_A.id, helper: "helper-mint", device: "hs-phone" })).toEqual({ helper: "helper-mint", device: "hs-phone" });
+    expect(sent(api, SIGN_OUT_DEVICE_PATH)).toEqual([["POST", OWNER_A, { helperId: "helper-mint", deviceId: "hs-phone" }]]);
+    const again = await refusal(ask("people.signOutDevice", { shop: SHOP_A.id, helper: "helper-mint", device: "hs-phone" }));
+    expect([again?.code, again?.message]).toEqual(["unknown_device", t("people.err.deviceGone")]);
+    expect((await refusal(ask("people.signOutDevice", { shop: SHOP_B.id, helper: "helper-mint", device: "hs-phone" })))?.code).toBe("owner_only");
+  });
+
+  it("is the owner's: at a shop the person helps at, Security is refused with nothing sent", async () => {
+    const { api, ask } = await itemSetup();
+    await ask("shops.switch", { shop: SHOP_B.id });
+    expect((await refusal(ask("people.security", {})))?.code).toBe("owner_only");
+    expect(sent(api, SECURITY_PATH)).toEqual([]);
+  });
+
+  it("reads and writes a helper's own hours with their helper session, only once the owner let them", async () => {
+    const { api, ask } = await itemSetup();
+    // At a shop of their own the person has no usual hours, and nothing is sent.
+    expect((await refusal(ask("people.mine", {})))?.code).toBe("helper_only");
+    expect((await refusal(ask("people.setHours", { shop: SHOP_A.id, hours: null })))?.code).toBe("helper_only");
+    await ask("shops.switch", { shop: SHOP_B.id });
+    const helper = shopToken(SHOP_B.id, "helper");
+    expect(await ask("people.mine", {})).toEqual({ shop: SHOP_B.id, hours: null, mayHours: false });
+    const refused = await refusal(ask("people.setHours", { shop: SHOP_B.id, hours: { from: "18:00", to: "22:00" } }));
+    expect([refused?.code, refused?.message]).toEqual(["owner_only", t("people.err.ownerOnly")]);
+    // Hours that are not two different times are refused here, with nothing sent.
+    expect((await refusal(ask("people.setHours", { shop: SHOP_B.id, hours: { from: "18:00", to: "18:00" } })))?.code).toBe("bad_hours");
+    // The owner lets them (as Noi would, from their own session of Ran Pa Noi, stood in for here), and they write and clear.
+    await ask("shops.switch", { shop: SHOP_A.id });
+    await ask("people.allowHours", { shop: SHOP_A.id, helper: "helper-mint", allowed: true });
+    expect(await ask("people.setHours", { shop: SHOP_B.id, hours: { from: "18:00", to: "22:00" } })).toEqual({ hours: { from: "18:00", to: "22:00" } });
+    expect(await ask("people.setHours", { shop: SHOP_B.id, hours: null })).toEqual({ hours: null });
+    expect(sent(api, MY_HOURS_PATH)).toEqual([
+      ["POST", helper, { hours: { from: "18:00", to: "22:00" } }],
+      ["POST", helper, { hours: { from: "18:00", to: "22:00" } }],
+      ["POST", helper, { hours: null }],
+    ]);
+  });
+
+  it("reads hours and the grant from the list, and only an exact true is a grant", () => {
+    const h = decodeHelper(helperJson({ hours: { from: "18:00", to: "22:00" }, grants: { hours: true } }));
+    expect(h).toMatchObject({ hours: { from: "18:00", to: "22:00" }, mayHours: true });
+    expect(decodeHelper(helperJson({ hours: { from: "18:00" }, grants: { hours: "yes" } }))).toMatchObject({ hours: null, mayHours: false });
   });
 });

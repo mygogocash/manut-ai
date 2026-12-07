@@ -1,7 +1,7 @@
 // The person and their shop, as the first-run setup takes them (Onboarding.tsx): their name, the shop's name, what it
 // sells, where it sells and the one channel that matters most. The store keeps one copy on this computer under
 // `manut.shop`, the way it keeps the theme and the look, and the account row at the bottom of the menu names the person
-// and the shop from it ("Fon, Baan Mali" in the design canvas's sample world). Nothing here reaches the runtime yet: the
+// and the shop from it ("Fon, Northlight Studio" in the design canvas's sample world). Nothing here reaches the runtime yet: the
 // demo runtime has nowhere to send it, and the real runtime adapter comes later in Phase 3.
 //
 // These functions are pure, so the rules can be tested without a page or a store.
@@ -17,7 +17,7 @@ const isChannel = (v: unknown): v is Channel => (CHANNELS as readonly unknown[])
 
 /** What the person does, as the first run's chips offer it (item 329): any number, none required. Manut uses them to
  *  suggest its first starter cards. */
-export const DOES = ["products", "service", "food", "content", "other"] as const;
+export const DOES = ["products", "service", "food", "content", "coding", "other"] as const;
 export type Does = (typeof DOES)[number];
 
 /** The most characters a workspace name has (the flow's "Names are 1 to 40 characters"). */
@@ -113,7 +113,7 @@ export function initialOf(name: string): string {
 }
 
 /** What the account row says, and the initial in its round avatar: the person and the shop as the canvas writes them
- *  ("Fon, Baan Mali"), "You" for a person who gave no name, and plain "You" until either is known. */
+ *  ("Fon, Northlight Studio"), "You" for a person who gave no name, and plain "You" until either is known. */
 export function accountLabel(p: Pick<ShopProfile, "person" | "shop">): { name: string; initial: string } {
   const person = p.person.trim();
   const shop = p.shop.trim();

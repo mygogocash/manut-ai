@@ -3,11 +3,11 @@
 // several shops says who may decide what the person may not, and who passed a request on with what note.
 import { beforeEach, describe, expect, it } from "vitest";
 import { setLang } from "../i18n";
-import { canStopJobs, helpedShop, leftWords, onlyOwnerWords, ownersWords, shopAskLines } from "./shops";
+import { canPickTeamModel, canStopJobs, helpedShop, leftWords, onlyOwnerWords, ownersWords, shopAskLines } from "./shops";
 
 const SUNDAY = Date.UTC(2026, 10, 22, 3, 0, 0) / 1000;
 const HELPED = { id: "pilot:b", name: "Ran Pa Noi", owner: "Noi", role: "helper" as const };
-const OWNED = { id: "pilot:a", name: "Baan Mali", owner: "Fon", role: "owner" as const };
+const OWNED = { id: "pilot:a", name: "Northlight Studio", owner: "Fon", role: "owner" as const };
 
 beforeEach(() => setLang("en"));
 
@@ -22,9 +22,9 @@ describe("a shop the person's place in ended", () => {
   });
 
   it("says an unlinking with its date, and a shop that is gone from the list", () => {
-    expect(leftWords({ name: "Baan Mali", owner: "Fon", why: "unlinked", at: SUNDAY })).toBe("You no longer have access to Baan Mali. Your account was unlinked from it on Sunday, November 22");
-    expect(leftWords({ name: "Baan Mali", owner: "Fon", why: "unlinked", at: null })).toBe("You no longer have access to Baan Mali. Your account was unlinked from it");
-    expect(leftWords({ name: "Baan Mali", owner: "Fon", why: "gone", at: null })).toBe("Baan Mali is no longer one of your workspaces");
+    expect(leftWords({ name: "Northlight Studio", owner: "Fon", why: "unlinked", at: SUNDAY })).toBe("You no longer have access to Northlight Studio. Your account was unlinked from it on Sunday, November 22");
+    expect(leftWords({ name: "Northlight Studio", owner: "Fon", why: "unlinked", at: null })).toBe("You no longer have access to Northlight Studio. Your account was unlinked from it");
+    expect(leftWords({ name: "Northlight Studio", owner: "Fon", why: "gone", at: null })).toBe("Northlight Studio is no longer one of your workspaces");
     expect(leftWords({ name: "", owner: "", why: "gone", at: null })).toBe("a workspace is no longer one of your workspaces");
   });
 
@@ -54,6 +54,14 @@ describe("a shop the person only helps at", () => {
     expect(canStopJobs({ list: [OWNED, HELPED], current: HELPED.id }, true)).toBe(false);
     expect(canStopJobs({ list: [], current: null }, true)).toBe(false);
     expect(canStopJobs({ list: [], current: null }, false)).toBe(true);
+  });
+
+  it("draws Manut's model menu, with its prices, only on the connected runtime at a team the person owns (item 238ib)", () => {
+    expect(canPickTeamModel({ list: [OWNED, HELPED], current: OWNED.id }, true)).toBe(true);
+    expect(canPickTeamModel({ list: [OWNED, HELPED], current: HELPED.id }, true)).toBe(false);
+    expect(canPickTeamModel({ list: [], current: null }, true)).toBe(false);
+    // Practice and the Hermes bridge have their own menus, which this one never replaces
+    expect(canPickTeamModel({ list: [OWNED], current: OWNED.id }, false)).toBe(false);
   });
 
   it("says whose each of the owner's pages is, in the owner's and the shop's names, and where what waits is", () => {

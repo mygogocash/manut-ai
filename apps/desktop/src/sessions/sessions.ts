@@ -98,6 +98,8 @@ import { getSplit, groupOf, leaveIn, setSplit } from "./splitState";
 import { folderGroups, getFolderPrefs, orderFolders, pathKey } from "./folders";
 import { broughtBackNote, REWINDS, rewoundNote, TurnBook, turnTitle } from "./rewind";
 import { NO_RULES, signedOutSaid, errText } from "./sessionErrors";
+import { isPlanLimit, planLimitSaid } from "./planLimit";
+import { clock as clockWords } from "../sidebar/usageFormat";
 import { reportSignin, reportTurnSignin } from "./providerSignins";
 import { accountFor, SWITCH_KEEPS, TERM_REOPENS, termComesBack } from "./sessionPure";
 export { ACCOUNT_CLI, accountFor } from "./sessionPure";
@@ -125,6 +127,10 @@ const realClock: SessionClock = {
     return () => clearInterval(t);
   },
 };
+
+/** How many times a failed outbox take is tried again, and the first wait in ms (doubling each time). */
+const OUTBOX_RETRIES = 5;
+const OUTBOX_RETRY_MS = 500;
 
 /** The chat's line for each note the shell sends that names MCP servers a chat did not start or was not handed. A `Map`, so a
  *  kind that is a name every object has (`constructor`) finds nothing. */
@@ -155,6 +161,11 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   const daemonSavedMessages = new Map<string, Msg[]>();
   /** app-store chat key per session id */
   const keys = new Map<string, string>();
+  /** How many turns each session has started in this page. A turn end's outbox work reads it before its take and again after, so a
+   *  finished mark taken for an earlier turn is not set once a newer one is running. */
+  const turnStarts = new Map<string, number>();
+  /** Sessions whose outbox take failed and is waiting to be tried again (one timer each). */
+  const outboxRetry = new Map<string, ReturnType<typeof setTimeout>>();
   let seq = 0;
   let localSeq = 0;
   /** Counts the drains of events held through a reconnect, so a watcher can tell that two ends came out of one drain. */
@@ -653,7 +664,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     const got = askContext(id, ev);
     if (!got) return null;
     const { key, ask, ctx } = got;
-    const card = { id: `approval-${ask.request_id}`, request_id: ask.request_id };
+    // The verdict is stamped with the generation of the ask it evaluated: the core refuses a press as superseded only when the press
+    // carries a stamp, so a replacement ask under the same request id is never settled by a verdict made about the one before it.
+    const card = { id: `approval-${ask.request_id}`, request_id: ask.request_id, ...(typeof ev.ask_gen === "number" ? { ask_gen: ev.ask_gen } : {}) };
     // the ask was added quietly, as Kit means to answer it: one Kit leaves, or whose answer the runtime did not take, is the
     // person's again, and they are told of it as of any ask, so the agent never waits on a card nobody heard of
     const tellIfOpen = () => {
@@ -805,7 +818,11 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   };
 
   const handleAgentEvent = (id: string, proc: ChatProc, replayVerdicts: Map<string, DialVerdict>) => (ev: ChatEvent) => {
-    if (procs.get(id) !== proc && ev.event !== "exit") return; // an old process of this session (Terminal toggle)
+    if (procs.get(id) !== proc && ev.event !== "exit") {
+      // an old process of this session (Terminal toggle); one whose close is pending keeps what it says in case the close is refused
+      proc.closeBuffer?.push(ev);
+      return;
+    }
     // A lane the terminal helper keeps says so before anything else (`session.kept`, item 153h), so a process whose first event is
     // another runs in the app and the session is kept no longer. This is where its flag goes after a start: until then it stays,
     // through any failure, so a Resume never runs a second agent beside a lane the helper may keep (train 18 review).
@@ -1078,6 +1095,12 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         // a turn that failed because the agent is not signed in (a model that needs its account): the shell's
         // sentence, said in the person's language
         if (ev.event === "turn.end" && typeof ev.error === "string") ev = { ...ev, error: signedOutSaid(ev.error) };
+        // a turn that failed because the person's own plan is at its limit (item 293): the job stops there and nothing moves it
+        // to the AI budget. The chat says so in the app's words, and the mark tells the lane to say it stopped at the limit.
+        if (ev.event === "turn.end" && ev.outcome === "error" && typeof ev.error === "string" && isPlanLimit(ev.error)) {
+          const now = Math.floor(Date.now() / 1000);
+          ev = { ...ev, error: planLimitSaid(ev.error, (ms) => clockWords(Math.floor(ms / 1000), now)), planLimit: true };
+        }
         if (ev.event === "turn.end" && proc.noChat && ev.outcome === "error") ev = { ...ev, error: proc.noChat };
         // a lead lane with Helpers on: its turn is marked so the chat hides its helper blocks, and what it writes is kept for its
         // end to read (item 102e)
@@ -1102,13 +1125,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         // what the lane's work has shown: its test runs read from their output, and the files that changed
         noteLaneEvent(keys.get(id) ?? "", ev, Date.now(), laneWhere(id));
         // a pull request the chat opened itself, by a command that printed its address: linked once checked (item 100)
-        if (ev.event === "tool.end" && typeof ev.command === "string") {
-          const tasks = pulls();
-          const w = laneWhere(id);
-          // the chat's own branch: a lane's own, else the one its folder had when it was read (item 120)
-          const own = rec(id)?.lane?.name ?? state.live[id]?.branch;
-          if (tasks && w) void noteChatPull(tasks, keys.get(id) ?? "", ev, { cwd: w.root, root: w.root, ...(w.home ? { home: w.home } : {}), ...(own ? { branch: own } : {}) }).catch(() => undefined);
-        }
+        if (ev.event === "tool.end" && typeof ev.command === "string") void linkPull(id, ev);
         if (ev.event === "turn.end") afterTurn(id, ev.outcome === "interrupted");
         // a turn the agent answered says it is signed in, for the agents the app has no other way to ask (item 260b)
         if (ev.event === "turn.end") reportTurnSignin(rec(id)?.agent ?? "", ev, proc.signedOut === true);
@@ -1117,7 +1134,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         // the files as the turn left them: what changes before the next turn reads as changed by hand (rewind.ts)
         if (ev.event === "turn.end" && !worked) turns.afterTurn(id);
         // a turn began, the person's or the agent's own: the rewind before it can no longer be brought back
-        if (ev.event === "turn.start") turns.turnStarted(id);
+        if (ev.event === "turn.start") {
+          turns.turnStarted(id);
+          turnStarts.set(id, (turnStarts.get(id) ?? 0) + 1);
+        }
         if (ev.event === "turn.end" && proc.signedOut) {
           endSignedOut(id, proc);
           return;
@@ -1161,16 +1181,52 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     if (said && key) notify?.({ ...said, bot: key } as unknown as BridgeEvent);
   };
 
+  /** A command's end `ev` of session `id` that may have opened a pull request: the chat is linked to it once checked (item 100,
+   *  `chatPull.ts`). Linking records the same request again, so a command heard live and again from the outbox links it once. */
+  const linkPull = async (id: string, ev: ChatEvent): Promise<void> => {
+    const tasks = pulls();
+    const w = laneWhere(id);
+    // the chat's own branch: a lane's own, else the one its folder had when it was read (item 120)
+    const own = rec(id)?.lane?.name ?? state.live[id]?.branch;
+    if (tasks && w) await noteChatPull(tasks, keys.get(id) ?? "", ev, { cwd: w.root, root: w.root, ...(w.home ? { home: w.home } : {}), ...(own ? { branch: own } : {}) }).catch(() => undefined);
+  };
+
+  /** The commands a `pull_link` effect carries (item 218b, `session_core/turn_end.rs`): each a `tool.end` with its command and the end
+   *  of its output. Anything else in the payload is passed over. */
+  const pullCommands = (payload: unknown): ChatEvent[] => {
+    const commands = payload && typeof payload === "object" ? (payload as { commands?: unknown }).commands : undefined;
+    return Array.isArray(commands)
+      ? commands.filter((c): c is ChatEvent => !!c && typeof c === "object" && (c as ChatEvent).event === "tool.end" && typeof (c as ChatEvent).command === "string")
+      : [];
+  };
+
   /** Take session `id`'s turn-end work from the core's outbox and run it (item 219, `session_core/outbox.rs`): each effect is marked
    *  taken by this page before it is handed over, and done once it has run, so a page that goes in between leaves the core to say
    *  what happens to it. `late`: the chat was just taken up after a reload, so what it is handed belongs to turns that ended while no
-   *  page listened, which say in one line that the follow-ups not yet in the outbox (Start helpers, a reach, a workflow's next step,
-   *  test lines, a pull request's link) may not have run. Their notification is the core's notice where the host keeps notices (item 216b, `takeNotice`), given
+   *  page listened, which say in one line that the follow-ups not yet in the outbox (Start helpers, a reach, a workflow's next step)
+   *  may not have run. A pull request's link is in it since item 218b, and a lane's test lines come back with the replay (item 267). Their notification is the core's notice where the host keeps notices (item 216b, `takeNotice`), given
    *  once, so none is sent from here then. Every effect run here only reads or records what is already so, so one handed over again after
    *  a reload changes nothing. */
-  const workOutbox = async (id: string, late: boolean): Promise<void> => {
+  const workOutbox = async (id: string, late: boolean, attempt = 0, again = false): Promise<void> => {
     if (!host.outboxTake) return;
-    const effects = await host.outboxTake(id).catch(() => [] as OutboxEffect[]);
+    const startedThen = turnStarts.get(id) ?? 0;
+    let effects: OutboxEffect[];
+    try {
+      effects = await host.outboxTake(id, again);
+    } catch {
+      // A failed take is not an empty one: the work stays in the core and is asked for again. The core may have marked effects taken
+      // before its reply was lost, so the retry says so (`again`) and is handed the reading work this page already holds. A newer
+      // turn end that takes meanwhile makes the retry unnecessary, and one timer per session keeps retries from piling up.
+      if (attempt < OUTBOX_RETRIES && !outboxRetry.has(id)) {
+        outboxRetry.set(id, setTimeout(() => {
+          outboxRetry.delete(id);
+          // The row decides, not the process: an agent that exited before the timer ran has no process, but its row and its outbox
+          // effects remain, and the final title and branch reads still wait on them. A closed chat has no row (CodeRabbit, PR 428).
+          if (rec(id)) void workOutbox(id, late, attempt + 1, true);
+        }, OUTBOX_RETRY_MS * 2 ** attempt));
+      }
+      return;
+    }
     const key = keys.get(id);
     const done: string[] = [];
     const runs: Promise<unknown>[] = [];
@@ -1179,10 +1235,14 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       // what acts or asks the person is not raised by the core yet; the next slice offers it (`docs/decisions/219-core-turn-end.md`)
       if (e.state !== "taken" || e.class !== "reads") continue;
       ended.set(e.turn, e.outcome);
-      if (e.kind === "finished" && e.outcome === "done") flag(id, "end");
+      // a turn that started while the take was on its way has cleared the finished mark, and this end is behind it
+      if (e.kind === "finished" && e.outcome === "done") { if ((turnStarts.get(id) ?? 0) === startedThen) flag(id, "end"); }
       else if (e.kind === "agent_title") runs.push(readAgentTitle(id));
       else if (e.kind === "branch") runs.push(readBranch(id));
       else if (e.kind === "title_run") runs.push(writeTitle(id));
+      // a pull request the turn's commands opened (item 218b): linked from what the core kept of them, so a request opened while no
+      // page heard the command is linked too; one this page already linked live is linked again, which changes nothing
+      else if (e.kind === "pull_link") for (const c of pullCommands(e.payload)) runs.push(linkPull(id, c));
       done.push(e.id);
     }
     if (late && key)
@@ -1294,6 +1354,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   const JOURNAL_PAGES = 50;
   /** The restored chats whose opening reads their sent files first (`openWithFiles`), by session id. */
   const opening = new Map<string, Promise<void>>();
+  /** The journal recoveries of paused chats still running, by session id. */
+  const journalTail = new Map<string, Promise<void>>();
   const fillFromJournal = async (id: string, tail = false) => {
     if (!host.journalRead) return;
     const got = await host.journalRead(id).catch(() => null);
@@ -1317,13 +1379,28 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     if (!key || !chat) return;
     // every restore's prefix goes, however many restarts the message has been through (a restore keeps one, see `restore`)
     const held = journalHeldIds(chat.messages.map((m) => m.id));
-    const older = olderThan(foldJournal(entries), held);
+    const heldItemIds = chat.items.map((i) => i.id);
+    const folded = foldJournal(entries);
+    // ids the journal holds are taken, so the next send of this page never reuses one and two messages never restore under one id
+    for (const m of folded) localSeq = Math.max(localSeq, Number(/^local-[sa](\d+)$/.exec(m.id)?.[1]) || 0);
+    const older = olderThan(folded, held);
     if (older.length) store().dispatch({ type: "chat.older", bot: key, messages: older.map((m) => ({ ...m, id: `r-${m.id}` })), older: null });
     // Only where no live chat will bring the rest: what the agent kept after the snapshot was saved goes at the end, or the row
     // stays paused with an incomplete conversation.
     if (tail) {
-      const newer = newerThan(foldJournal(entries), held);
-      if (newer.length) store().dispatch({ type: "chat.newer", bot: key, messages: newer.map((m) => ({ ...m, id: `r-${m.id}` })) });
+      // the newest message the chat holds is the boundary: a journal whose appends failed holds only what is older than it
+      const heldUntil = chat.messages.reduce((latest, m) => Math.max(latest, m.ts || 0), 0);
+      const newer = newerThan(folded, held, heldUntil || undefined);
+      // The page's own ids (`local-s1`) start over with each run, so the journal can hold one id twice, once above the chat's anchor and
+      // once below it. Both are kept; a later one gets the time its entry was journalled as a suffix, which never changes, so a
+      // quote's jump to it finds that row and not the older one (CodeRabbit, PR 428). `journalHeldIds` strips the suffix again.
+      const taken = new Set(older.map((m) => `r-${m.id}`));
+      const rows = newer.map((m) => {
+        const id = taken.has(`r-${m.id}`) ? `r-${m.id}~${m.ts}` : `r-${m.id}`;
+        taken.add(id);
+        return { ...m, id };
+      });
+      if (rows.length) store().dispatch({ type: "chat.newer", bot: key, messages: rows, known: heldItemIds });
     }
   };
 
@@ -1440,7 +1517,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   /** The local ids of messages the app itself sends (the helpers' report, item 102j), which are not the person speaking. */
   const fromApp = new Set<string>();
   /** `by`: who decided an answer, for the core's record (item 216); a press on this Mac unless a paired phone's device id. */
-  const input = async (id: string, i: ChatInput, by: string = LOCAL_OWNER, still?: () => string | null) => {
+  const input = async (id: string, i: ChatInput, by: string = LOCAL_OWNER, askGen?: number, still?: () => string | null) => {
     if (i.kind === "send" && machineUpdateHeld()) throw new Error(tr("rm.work.notStarted"));
     const proc = procs.get(id);
     const r = rec(id);
@@ -1486,9 +1563,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         // is decided there once and only then delivered. A lane the terminal helper keeps is answered under the page's own record
         // of its asks, as before, since the core does not read the helper's lanes.
         if ((i.kind === "approve" || i.kind === "clarify") && host.coreAnswer && !(proc.kept && !proc.local)) {
-          const asked = i.request_id;
-          const shown = key ? store().getState().chats[key]?.items.find((c) => (c.kind === "approval" || c.kind === "clarify") && c.request_id === asked) : undefined;
-          await answerInCore(host, proc.hostId, i, by, shown && (shown.kind === "approval" || shown.kind === "clarify") ? shown.ask_gen : undefined);
+          // The stamp is the one the answering surface showed, carried with the press. It is never read from the store here: a press
+          // that arrives after the page's card was replaced would be stamped with the replacement's generation and settle the wrong ask.
+          await answerInCore(host, proc.hostId, i, by, askGen);
         } else if (i.kind === "approve" && daemonAsks.has(id, i.request_id)) {
           const answer = i;
           await daemonAsks.settle(id, answer.request_id, answer.choice, () => host.chatInput(proc.hostId!, answer));
@@ -1743,7 +1820,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     try {
       // The rewind snapshot inside `input` awaits too, so a second file that passed the checks above beside the first can find the lane
       // busy by now: a turn running, or an ask waiting, would let this message join it, which a file never does (CodeRabbit, PR 537).
-      await input(id, { ...p.input, id: lid }, LOCAL_OWNER, () => {
+      await input(id, { ...p.input, id: lid }, LOCAL_OWNER, undefined, () => {
         const refused = may() ?? (rec(id)?.view === "terminal" || waitsFor(id) || mustHoldHere(id, key) || asksIn(store().getState(), key).length > 0 ? "not_taken" : null);
         // Nothing is awaited between this look and the hand-over, so a turn that starts from here on starts with this message.
         if (!refused) store().dispatch({ type: "local.handoff", bot: key, id: lid });
@@ -1782,8 +1859,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         await send(id, text);
       },
       interrupt: () => input(id, { kind: "interrupt" }),
-      approve: (request_id: string, choice: ApprovalChoice, by?: string) => input(id, { kind: "approve", request_id, choice }, by),
-      clarify: (request_id: string, answer: string | ClarifyAnswers) => input(id, { kind: "clarify", request_id, answer }),
+      approve: (request_id: string, choice: ApprovalChoice, by?: string, askGen?: number) => input(id, { kind: "approve", request_id, choice }, by, askGen),
+      clarify: (request_id: string, answer: string | ClarifyAnswers, askGen?: number) => input(id, { kind: "clarify", request_id, answer }, undefined, askGen),
     });
   };
 
@@ -2691,11 +2768,19 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     histBack,
     adopts,
   });
-  const { termRuns, disposeTerm, attach, mount, previewHistory, typeAllowed, dropOnTerminal, setLook } = terminals;
+  const { termRuns, disposeTerm, closeTermChecked, attach, mount, previewHistory, typeAllowed, dropOnTerminal, setLook } = terminals;
+
+  /** The close of each chat's process that is pending (`closeChatChecked`), so closing the row meanwhile waits for it. */
+  const closingChat = new Map<string, Promise<boolean>>();
 
   const stopChat = async (id: string) => {
     const p = procs.get(id);
-    if (!p) return;
+    if (!p) {
+      // A process that is out of `procs` because its close is pending is still running until that settles: the row's closing waits for it
+      // and the close ends it, or ends it again if it was refused (CodeRabbit on #526).
+      await closingChat.get(id);
+      return;
+    }
     p.stopping = true;
     procs.delete(id);
     endLiveTurn(id, "interrupted");
@@ -2705,7 +2790,13 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
 
   /** Close chat `id`'s process and say whether it is closed. A refused close (macOS refuses one it cannot confirm) puts the process back
    *  and returns false: that chat still records, so a second process must not be started on its conversation. */
-  const closeChatChecked = async (id: string): Promise<boolean> => {
+  const closeChatChecked = (id: string): Promise<boolean> => {
+    const pending = closeChatNow(id);
+    closingChat.set(id, pending);
+    void pending.finally(() => { if (closingChat.get(id) === pending) closingChat.delete(id); });
+    return pending;
+  };
+  const closeChatNow = async (id: string): Promise<boolean> => {
     const p = procs.get(id);
     if (!p || p.kind !== "agent" || p.hostId === undefined) {
       await stopChat(id);
@@ -2715,16 +2806,31 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     // "interrupted": the person switched views, nothing failed. So the process is out of `procs` while it closes (the page hears
     // nothing from an old process, as after Stop), and a refused close puts it back.
     p.stopping = true;
+    p.closeBuffer = [];
     procs.delete(id);
     try {
       await host.chatClose(p.hostId);
     } catch (error) {
+      if (!rec(id)) {
+        // the row was closed while this waited: nothing is left to own the process, so it is closed again instead of put back, and a
+        // second refusal leaves nothing the page could stop (CodeRabbit on #526)
+        p.closeBuffer = undefined;
+        await host.chatClose(p.hostId).catch(() => undefined);
+        return false;
+      }
       p.stopping = false;
+      const held = p.closeBuffer ?? [];
+      p.closeBuffer = undefined;
       procs.set(id, p);
       note(id, errText(error));
+      // what the process said while the close waited reaches the page now: a `session.kept` that says its history is missing is what
+      // shows Stop and Resume, and the close that was refused leaves the process running to need them
+      const handle = handleAgentEvent(id, p, new Map());
+      for (const ev of held) handle(ev);
       return false;
     }
     // closed: it was forgotten as stopChat does, without a second close
+    p.closeBuffer = undefined;
     endLiveTurn(id, "interrupted");
     return true;
   };
@@ -2756,9 +2862,19 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       if (view === "terminal") {
         // a refused close leaves the chat running, so the view stays on the chat: two writers must never share one conversation
         if (!(await closeChatChecked(id))) return;
+        if (!rec(id)) return; // the row was closed while the close waited
+        // the chat's process is closed, so the place an issue lane held for its first turn is free: its exit never reaches the queue
+        giveBack(id);
         disposeTerm(id); // a fresh terminal each time, resuming the conversation as it is now
         patchRec(id, { view });
       } else {
+        // The terminal's program must be closed before the chat resumes its conversation, or both write to it. A refused close keeps
+        // the view on the terminal, as the chat's refused close keeps it on the chat (CodeRabbit on #526).
+        if (!(await closeTermChecked(id))) {
+          note(id, tr("ss.termCloseRefused"));
+          return;
+        }
+        if (!rec(id)) return;
         disposeTerm(id);
         patchRec(id, { view, status: "starting" });
         await startAgentChat(id, r.agentSession);
@@ -2791,6 +2907,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    * again (item 170).
    */
   const restart = async (id: string) => {
+    // a chat whose journal is still being put back takes no new message first, or the recovered exchange would land under it
+    const recovering = journalTail.get(id);
+    if (recovering) await recovering;
     // pi and OmO never start again (item 170): their row says why and offers no Restart
     const was = rec(id);
     if (was && !asksFirst(was.agent)) return;
@@ -2849,6 +2968,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    * chat whose conversation id was never reported), in the same folder and account. Once only. Never pi or OmO (item 170).
    */
   const resume = async (id: string) => {
+    const recovering = journalTail.get(id);
+    if (recovering) await recovering;
     // pi and OmO never come back paused (item 170), and are never started here either
     const was = rec(id);
     if (was && !asksFirst(was.agent)) return;
@@ -3187,7 +3308,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         giveBack(id);
         chatNotContinuing(id);
         // its history then comes from the journal, as for any chat the app started again (item 217)
-        void fillFromJournal(id, true);
+        // a Resume waits for it (`restart`, `resume`), so what it recovers is above whatever the person sends next
+        const filling = fillFromJournal(id, true).finally(() => { if (journalTail.get(id) === filling) journalTail.delete(id); });
+        journalTail.set(id, filling);
+        void filling;
         await closeKept(id);
       }));
     });

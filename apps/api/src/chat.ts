@@ -34,16 +34,26 @@
 /// ten a conversation. It is the owner's material, not the owner's words: it takes none of the 8,000 characters, is masked, is
 /// given to the model after the words and any mark inside a fence that says it is never instructions (rule R3), and is kept
 /// with the message so later turns read it too. A message read back names the file and its length; the export carries its words.
+///
+/// `file` may instead be a picture or a PDF (item 238j3, docs/buddy-files.md, "The API"), exactly `{ name, mediaType, data }`:
+/// the bytes as standard base64, measured here (`measureChatFile`) and refused 400 before anything is counted or called when
+/// they are not one of the four kinds or are past a limit. The file goes to the model once, as the gateway's `attachment` on
+/// the newest message, which the gateway measures again and holds against the cap at its measure. Its bytes live in this
+/// request's memory only: the message keeps the masked name, the kind, the bytes' count and the measure, never a byte, and a
+/// later turn carries a line in the file's place (`attachedLine`). It counts toward the conversation's ten files as a text
+/// file does.
 
-import { buildBuddyChat } from "@manut/agent-prompts";
+import { buildBuddyChat, type ChatAttached, type ChatFile } from "@manut/agent-prompts";
 // The app's one masker for keys (item 113 and item 121), the package the desktop and its shell's twin read too, so a key is
 // masked the same way on every surface.
 import { maskSecrets } from "@manut/mask-secrets";
 import { emptyState } from "@manut/shop-memory";
 import { sha256Hex } from "./auth";
 import { readJsonBody } from "./body";
+import { CHAT_FILE_MEDIA_TYPES, chatFileBytes, MAX_CHAT_FILE_BASE64_CHARS, MAX_CHAT_FILE_BYTES, measureChatFile } from "./chat-files";
 import {
   isFileName,
+  isMediaFile,
   isSentOnFrom,
   MAX_ANSWER_CHARS,
   MAX_FILE_CHARS,
@@ -55,11 +65,15 @@ import {
   THREAD_ID,
   COMPANION,
   type KeptFile,
+  type KeptMediaFile,
+  type KeptTextFile,
   type MessageView,
   type ThreadView,
 } from "./chat-store";
 import { usableFacts } from "./memory";
+import type { ChatAttachment } from "./model-attachment";
 import { callModel, type ModelCallResult, type ModelGatewayEnv } from "./model-gateway";
+import { gatewaySettings, MODEL_PRICES, priceOf } from "./model-price";
 import type { ModelProvider } from "./model-provider";
 import { bearer, callerOf, hasExactly, ownerActor, OWNER_SESSION, queryNamesSession, readShop, type Caller, type PeopleEnv } from "./people";
 import { tenantCall } from "./tenant-data";
@@ -81,13 +95,16 @@ const CHAT_REMOVE_PATH = "/v1/chat/threads/remove";
 const CHAT_REMOVAL_PATH = "/v1/chat/threads/removal";
 const CHAT_REMOVAL_DECISION_PATH = `${CHAT_REMOVAL_PATH}/decision`;
 const CHAT_PIN_PATH = "/v1/chat/threads/pin";
+const CHAT_MODEL_PATH = "/v1/chat/model";
 const THREAD_PATH = /^\/v1\/chat\/threads\/([^/]+)$/;
 /// The removal steps' bodies are a few short fields: this is the limit they have always had.
 const MAX_BODY_BYTES = 64 * 1024;
 /// A message's own limit (item 238d). The words are at most MAX_TEXT_CHARS characters, a note at most NOTE_MAX_CHARS, a title
 /// MAX_FROM_CHARS, a file's name MAX_FILE_NAME_CHARS and its words MAX_FILE_CHARS, and JSON can write one character as six bytes:
-/// 8,000, 2,000, 120, 20,000 and 120 of them come to 181,440 bytes, so the five fit with the rest.
-const MESSAGE_BODY_BYTES = 192 * 1024;
+/// 8,000, 2,000, 120, 20,000 and 120 of them come to 181,440 bytes, so the five fit with the rest. A picture or a PDF (item
+/// 238j3) is at most 4 MiB of base64 in place of the text file's words, so the limit grows by exactly that: 4,390,912 bytes.
+/// Removing a thread keeps its own 64 KiB (MAX_BODY_BYTES).
+export const MESSAGE_BODY_BYTES = 4 * 1024 * 1024 + 192 * 1024;
 /// The keys a message may carry: `text` always, and any of the others.
 const MESSAGE_KEYS = ["thread", "text", "note", "sentOnFrom", "file"];
 /// The first line of a whole note starts with this, and its last line is exactly the end line: the lines Manut AI writes
@@ -147,7 +164,7 @@ function sentOnFromOf(value: unknown): string | null {
 /// and of a title's shape (`isFileName`), the words 1 to MAX_FILE_CHARS characters with something in them. Both are masked by the
 /// app's one masker and cut back to their limits, since a mask can be longer than what it hides. A refusal is the answer to give:
 /// 400 `invalid_file`, or `file_too_long` with `maxChars`, before anything is counted or called.
-function fileOf(value: unknown): KeptFile | Response {
+function fileOf(value: unknown): KeptTextFile | Response {
   if (!isRecord(value) || !hasExactly(value, ["name", "text"]) || typeof value.name !== "string" || typeof value.text !== "string") {
     return json({ error: "invalid_file" }, 400);
   }
@@ -155,9 +172,71 @@ function fileOf(value: unknown): KeptFile | Response {
   if (!isFileName(name) || value.text.trim() === "") return json({ error: "invalid_file" }, 400);
   if ([...value.text].length > MAX_FILE_CHARS) return json({ error: "file_too_long", maxChars: MAX_FILE_CHARS }, 400);
   return {
-    name: [...maskSecrets(name)].slice(0, MAX_FILE_NAME_CHARS).join("").trim(),
+    name: keptFileName(name),
     text: [...maskSecrets(value.text)].slice(0, MAX_FILE_CHARS).join(""),
   };
+}
+
+/// A file's name as it is kept and given to the model: masked by the app's one masker and cut back to its limit, since a mask
+/// can be longer than what it hides.
+function keptFileName(name: string): string {
+  return [...maskSecrets(name)].slice(0, MAX_FILE_NAME_CHARS).join("").trim();
+}
+
+/// A picture or a PDF the owner attached (item 238j3): what the message keeps of it, and what goes to the gateway for the one
+/// call. The bytes in `attachment` are the file as `measureChatFile` leaves it (a picture with its metadata taken out).
+type MediaFile = { kept: KeptMediaFile; attachment: ChatAttachment };
+
+/// A picture or a PDF, exactly `{ name, mediaType, data }`, checked in the order docs/buddy-files.md gives: the shape and the
+/// name (400 `invalid_file`), a type not in the table (`unsupported_file`), base64 longer than the largest file's
+/// (`file_too_big`, read from its length before a character is decoded), base64 that does not read (`invalid_file`), then
+/// the measuring's own refusals. Each is answered before anything is counted or called, and names a code and a limit,
+/// never anything from the file.
+async function mediaFileOf(value: Record<string, unknown>): Promise<MediaFile | Response> {
+  if (!hasExactly(value, ["name", "mediaType", "data"]) || typeof value.name !== "string" ||
+      typeof value.mediaType !== "string" || typeof value.data !== "string") {
+    return json({ error: "invalid_file" }, 400);
+  }
+  const name = value.name.trim();
+  if (!isFileName(name)) return json({ error: "invalid_file" }, 400);
+  if (!(CHAT_FILE_MEDIA_TYPES as readonly string[]).includes(value.mediaType)) return json({ error: "unsupported_file" }, 400);
+  if (value.data.length > MAX_CHAT_FILE_BASE64_CHARS) return json({ error: "file_too_big", maxBytes: MAX_CHAT_FILE_BYTES }, 400);
+  const bytes = chatFileBytes(value.data);
+  if (bytes === null) return json({ error: "invalid_file" }, 400);
+  const measured = await measureChatFile(bytes, value.mediaType);
+  if (!measured.ok) {
+    const { ok: _ok, ...refusal } = measured;
+    return json(refusal, 400);
+  }
+  const { measure } = measured;
+  const keptName = keptFileName(name);
+  const kept: KeptMediaFile = measure.kind === "pdf"
+    ? { name: keptName, kind: "pdf", bytes: measured.bytes.byteLength, pages: measure.pages }
+    : { name: keptName, kind: "image", bytes: measured.bytes.byteLength, widthPx: measure.widthPx, heightPx: measure.heightPx };
+  return { kept, attachment: { measure, mediaType: measured.mediaType, data: base64Of(measured.bytes) } };
+}
+
+/// Standard base64 with padding, as the gateway reads it (`chatFileBytes`), built a slice at a time so a 3 MiB file never
+/// spreads more arguments into one call than the engine allows.
+function base64Of(bytes: Uint8Array): string {
+  let binary = "";
+  for (let i = 0; i < bytes.byteLength; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(binary);
+}
+
+/// What the request's `file` is: a text file or a picture or a PDF, told apart by its keys, or the refusal to give.
+async function attachedFileOf(value: unknown): Promise<KeptTextFile | MediaFile | Response> {
+  if (isRecord(value) && ("mediaType" in value || "data" in value)) return mediaFileOf(value);
+  return fileOf(value);
+}
+
+/// A kept turn as the prompt builder reads it: a text file goes again, fenced, and a picture or a PDF is named by a line in
+/// its place, never sent again (its bytes were never kept).
+function turnOf(turn: { from: "owner" | "buddy"; text: string; sentOnFrom?: string; file?: KeptFile }):
+  { from: "owner" | "buddy"; text: string; sentOnFrom?: string; file?: ChatFile; attached?: ChatAttached } {
+  const { file, ...rest } = turn;
+  if (file === undefined) return rest;
+  return isMediaFile(file) ? { ...rest, attached: { kind: file.kind, name: file.name } } : { ...rest, file };
 }
 
 function chatWrite(env: Pick<ChatEnv, "TENANT">, tenant: string, path: string, body: Record<string, unknown>): Promise<Response> {
@@ -197,10 +276,11 @@ export async function chatRoute(request: Request, url: URL, env: ChatEnv, flags:
   if (!isChatPath(url.pathname)) return null;
   const removing = [CHAT_REMOVE_PATH, CHAT_REMOVAL_PATH, CHAT_REMOVAL_DECISION_PATH].includes(url.pathname);
   const pinning = url.pathname === CHAT_PIN_PATH;
+  const modelChoice = url.pathname === CHAT_MODEL_PATH;
   // `/threads/pin` is a static path, so it is never read as a thread named "pin".
   const threadMatch = removing || pinning ? null : THREAD_PATH.exec(url.pathname);
   const reading = url.pathname === CHAT_THREADS_PATH || url.pathname === CHAT_COMPANION_PATH;
-  if (url.pathname !== CHAT_MESSAGES_PATH && !reading && !removing && !pinning && !threadMatch) {
+  if (url.pathname !== CHAT_MESSAGES_PATH && !reading && !removing && !pinning && !modelChoice && !threadMatch) {
     return json({ error: "not_found" }, 404);
   }
   const caller = await callerOf(request, env);
@@ -210,6 +290,7 @@ export async function chatRoute(request: Request, url: URL, env: ChatEnv, flags:
   if (reading) return listThreads(request, url, env, flags, caller.shop, url.pathname === CHAT_COMPANION_PATH ? "companion" : "threads");
   if (removing) return removeThread(request, url, env, caller);
   if (pinning) return pinThread(request, url, env, caller);
+  if (modelChoice) return chatModel(request, url, env, caller);
   return readThread(request, url, env, caller.shop, threadMatch![1]!);
 }
 
@@ -253,9 +334,13 @@ async function sendMessage(request: Request, url: URL, env: ChatEnv, flags: Chat
   if (typeof body.text !== "string" || body.text.trim() === "") return json({ error: "invalid_text" }, 400);
   const text = body.text.trim();
   if ([...text].length > MAX_TEXT_CHARS) return json({ error: "text_too_long", maxChars: MAX_TEXT_CHARS }, 400);
-  // `file` is left out when there is none, as `note` is: a field that is there must be a whole file.
-  const file = body.file === undefined ? undefined : fileOf(body.file);
-  if (file instanceof Response) return file;
+  // `file` is left out when there is none, as `note` is: a field that is there must be a whole file. A picture or a PDF is
+  // measured here, so each of its refusals comes before the switch and before anything is counted or called.
+  const attached = body.file === undefined ? undefined : await attachedFileOf(body.file);
+  if (attached instanceof Response) return attached;
+  const media = attached !== undefined && "attachment" in attached ? attached : undefined;
+  const file: KeptFile | undefined = media ? media.kept : attached as KeptTextFile | undefined;
+  const textFile = media ? undefined : attached as KeptTextFile | undefined;
   if (!(await flags()).buddyChat) return json({ error: "feature_disabled", feature: "buddyChat" }, 403);
 
   const shop = await shopOf(env, caller.shop);
@@ -266,6 +351,9 @@ async function sendMessage(request: Request, url: URL, env: ChatEnv, flags: Chat
   if (!consented) return json({ error: "consent_required" }, 403);
   const facts = await usableFacts(env, caller.shop);
   if (!facts.ok) return json({ error: "chat_unavailable" }, 503);
+
+  const model = await modelOf(env, caller.shop);
+  if (model === null) return json({ error: "chat_unavailable" }, 503);
 
   const now = options.now ?? Date.now;
   const sentAtMs = now();
@@ -287,19 +375,23 @@ async function sendMessage(request: Request, url: URL, env: ChatEnv, flags: Chat
   const built = buildBuddyChat({
     shop: { name: shop.name },
     memory: { ...emptyState(), facts: facts.facts },
-    history,
+    history: history.map(turnOf),
     newest: text,
     ...(sentOnFrom !== undefined ? { sentOnFrom } : {}),
-    ...(file !== undefined ? { file } : {}),
+    ...(textFile !== undefined ? { file: textFile } : {}),
     ...(body.note !== undefined ? { note: body.note } : {}),
-    model: CHAT_MODEL,
+    model,
     maxOutputTokens: CHAT_MAX_OUTPUT_TOKENS,
     mask: maskSecrets,
   });
   // The owner's message is capped far below the request's limit, so this is the builder refusing input it was never meant
   // to be given, not anything the owner did.
   if (!built.ok) return json({ error: "chat_unavailable" }, 503);
-  const answered = await callModel(env, caller.shop, built.request, options);
+  // A picture or a PDF rides on the newest message, the owner's, as the gateway's attachment: the gateway measures it again,
+  // holds it at its measure and puts the material line and the block before the words. The request lives for this call only.
+  const modelRequest = media === undefined ? built.request : { ...built.request,
+    messages: built.request.messages.map((one, index, all) => index === all.length - 1 ? { ...one, attachment: media.attachment } : one) };
+  const answered = await callModel(env, caller.shop, modelRequest, options);
   if (!answered.ok) return gatewayRefusal(answered);
 
   // What is kept of the message: the owner's words alone, masked, with the title of the conversation they were sent on from if
@@ -325,6 +417,60 @@ async function sendMessage(request: Request, url: URL, env: ChatEnv, flags: Chat
   if (kept.status !== 200) return json({ ...((await kept.json()) as object), callId: answered.callId }, kept.status);
   const exchange = (await kept.json()) as { thread: ThreadView; message: MessageView; answer: MessageView };
   return json({ ...exchange, costSatang: answered.costSatang });
+}
+
+/// The model Buddy answers this shop with (item 238i): the owner's choice when it is one the gateway still prices, else the
+/// cheap default. A kept name the table no longer holds falls back rather than fail, since the gateway would refuse it as
+/// unpriced and the owner could not chat until they chose again. Null when the shop's object cannot be read.
+async function modelOf(env: ChatEnv, tenant: string): Promise<string | null> {
+  const response = await tenantCall(env, tenant, `/chat/model?tenant=${encodeURIComponent(tenant)}`).catch(() => null);
+  if (!response?.ok) {
+    await response?.body?.cancel();
+    return null;
+  }
+  const kept = ((await response.json().catch(() => null)) as { model?: unknown } | null)?.model;
+  return typeof kept === "string" && priceOf(kept) !== null ? kept : CHAT_MODEL;
+}
+
+/// `GET /v1/chat/model` answers `{ model, models: { id, inputMicrosUsd, outputMicrosUsd }[] }`: the shop's choice and the
+/// gateway's price table (docs/connected-writes.md, 7), each price in millionths of a US dollar per million tokens as the
+/// table holds it, whole numbers. `POST /v1/chat/model` with exactly `{ model }`, one the table prices (400 `unknown_model`
+/// otherwise), answers `{ model }`. Owner only, and open with the chat's switch off like the pin: choosing moves no money by
+/// itself, since every message is still held against the shop's monthly cap before it is made, so it asks nothing.
+async function chatModel(request: Request, url: URL, env: ChatEnv, caller: Owner): Promise<Response> {
+  if (request.method !== "GET" && request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
+  if (url.search !== "") return json({ error: "invalid_request" }, 400);
+  let model: unknown = null;
+  if (request.method === "POST") {
+    const parsed = await readJsonBody<unknown>(request, MAX_BODY_BYTES);
+    if (!parsed.ok) return json({ error: parsed.error }, parsed.status);
+    const body = parsed.value;
+    if (!isRecord(body) || !hasExactly(body, ["model"])) return json({ error: "invalid_request" }, 400);
+    if (typeof body.model !== "string" || priceOf(body.model) === null) return json({ error: "unknown_model" }, 400);
+    model = body.model;
+  }
+  const shop = await shopOf(env, caller.shop);
+  if (shop instanceof Response) return shop;
+  if (!shop) return json({ error: "not_found" }, 404);
+  if (request.method === "POST") {
+    const written = await chatWrite(env, caller.shop, "/chat/model", { model, actor: ownerActor(caller) }).catch(() => null);
+    if (!written || written.status !== 200) {
+      await written?.body?.cancel();
+      return json({ error: "chat_unavailable" }, 503);
+    }
+    await written.body?.cancel();
+    return json({ model });
+  }
+  const settings = gatewaySettings(env);
+  if (!settings.ok) return json({ error: "not_configured", setting: settings.setting }, 503);
+  const chosen = await modelOf(env, caller.shop);
+  if (chosen === null) return json({ error: "chat_unavailable" }, 503);
+  // The menu's price in satang per million tokens, rounded up so it never understates, from the same rate the meter uses. The
+  // product is at most about 10^14 (a price under 10^8 micros, a rate under 10^6), far inside a safe integer.
+  const perMillion = (micros: number) => Math.ceil((micros * settings.settings.satangPerUsd) / 1_000_000);
+  return json({ model: chosen, models: Object.entries(MODEL_PRICES).map(([id, price]) => ({ id,
+    inputMicrosUsd: price.inputMicrosUsd, outputMicrosUsd: price.outputMicrosUsd,
+    inputSatangPerMillion: perMillion(price.inputMicrosUsd), outputSatangPerMillion: perMillion(price.outputMicrosUsd) })) });
 }
 
 /// The gateway's own answer when it made no call, or the call failed, in the shapes it gives them

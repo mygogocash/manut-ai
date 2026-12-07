@@ -204,6 +204,8 @@ describe("CSRF, origin, method, headers and rate limits across all new mobile ro
     ["POST", "/v1/web/chat/threads/removal/decision", { shop: sampleShop, approval: "ap-1", seenRevision: 1, approve: true }],
     ["POST", "/v1/web/chat/threads/remove", { shop: sampleShop, id: "th-1", approval: "ap-1" }],
     ["POST", "/v1/web/chat/threads/pin", { shop: sampleShop, id: "th-1", pinned: true }],
+    ["GET", `/v1/web/chat/model?shop=${encodeURIComponent(sampleShop)}`],
+    ["POST", "/v1/web/chat/model", { shop: sampleShop, model: "claude-haiku-5-5" }],
     ["GET", `/v1/web/routines?shop=${encodeURIComponent(sampleShop)}`],
     ["POST", "/v1/web/routines", { shop: sampleShop, name: "Morning", action: "brief", trigger: { kind: "daily", at: "08:00" } }],
     ["GET", `/v1/web/schedules?shop=${encodeURIComponent(sampleShop)}`],
@@ -281,6 +283,7 @@ describe("CSRF, origin, method, headers and rate limits across all new mobile ro
       ["GET", "/v1/web/chat/threads/removal/decision?shop=pilot%3Ax"],
       ["GET", "/v1/web/chat/threads/remove?shop=pilot%3Ax"],
       ["GET", "/v1/web/chat/threads/pin?shop=pilot%3Ax"],
+      ["DELETE", "/v1/web/chat/model", { shop: sampleShop }],
       ["DELETE", "/v1/web/routines", { shop: sampleShop }],
       ["POST", "/v1/web/schedules", { shop: sampleShop }],
       ["POST", "/v1/web/budget", { shop: sampleShop }],
@@ -638,6 +641,45 @@ describe("chat and three-step thread deletion through approval-core", () => {
       expect([method, path, refused.status, refused.body]).toEqual([method, path, 403, { error: "owner_only" }]);
     }
   });
+
+  // The model menu with prices (items 238i and 238ic) through the web route: the owner reads the same menu the desktop
+  // does and picks with exactly `model`, a helper is refused, and nothing but `shop` and `model` reaches the chat route.
+  it("reads the model menu with prices, picks a model with exactly model, and refuses a helper", async () => {
+    const { owned, helped, browser } = await ownerAndHelper();
+    const shop = encodeURIComponent(owned.tenant);
+    const path = "/v1/web/chat/model";
+
+    const menu = await browser.send("GET", `${path}?shop=${shop}`, undefined, { env: standInEnv });
+    expect(menu.status).toBe(200);
+    const models = menu.body.models as { id: string; inputSatangPerMillion: number; outputSatangPerMillion: number }[];
+    expect(models.length).toBeGreaterThan(0);
+    for (const one of models) {
+      expect(Number.isInteger(one.inputSatangPerMillion)).toBe(true);
+      expect(Number.isInteger(one.outputSatangPerMillion)).toBe(true);
+    }
+    const dearer = models.find((one) => one.id !== menu.body.model)!;
+
+    // Anything beside `model` or an unpriced model is refused before a write, and the choice stays as it was.
+    expect((await browser.send("POST", path, { shop: owned.tenant }, { env: standInEnv })).status).toBe(400);
+    expect((await browser.send("POST", path, { shop: owned.tenant, model: dearer.id, extra: 1 }, { env: standInEnv })).status).toBe(400);
+    const unknown = await browser.send("POST", path, { shop: owned.tenant, model: "no-such-model" }, { env: standInEnv });
+    expect([unknown.status, unknown.body]).toEqual([400, { error: "unknown_model" }]);
+    expect((await browser.send("GET", `${path}?shop=${shop}`, undefined, { env: standInEnv })).body.model).toBe(menu.body.model);
+    // A query the route does not read is refused rather than passed on.
+    expect((await browser.send("GET", `${path}?shop=${shop}&model=${dearer.id}`, undefined, { env: standInEnv })).status).toBe(400);
+
+    const picked = await browser.send("POST", path, { shop: owned.tenant, model: dearer.id }, { env: standInEnv });
+    expect([picked.status, picked.body]).toEqual([200, { model: dearer.id }]);
+    expect((await browser.send("GET", `${path}?shop=${shop}`, undefined, { env: standInEnv })).body.model).toBe(dearer.id);
+
+    for (const [method, route, body] of [
+      ["GET", `${path}?shop=${encodeURIComponent(helped.tenant)}`],
+      ["POST", path, { shop: helped.tenant, model: dearer.id }],
+    ] as [string, string, unknown?][]) {
+      const refused = await browser.send(method, route, body, { env: standInEnv });
+      expect([method, refused.status, refused.body]).toEqual([method, 403, { error: "owner_only" }]);
+    }
+  });
 });
 
 describe("routines, schedules, team, questions and night allowance", () => {
@@ -935,6 +977,9 @@ describe("Manut's update feed", () => {
       next: null });
     // At the shop the person only helps at, a routine is the owner's: the helper reads nothing of it, nor of their own
     // sign-in there.
+    // An empty `before` is the first page, not an invalid id.
+    const empty = await browser.send("GET", `/v1/web/feed?shop=${encodeURIComponent(owned.tenant)}&before=&limit=20`);
+    expect(empty).toMatchObject({ status: 200, body: { posts: [{ kind: "routine.done" }] } });
     const helping = await browser.send("GET", `/v1/web/feed?shop=${encodeURIComponent(helped.tenant)}`);
     expect(helping).toMatchObject({ status: 200, body: { posts: [], next: null } });
     for (const query of ["&tenant=x", "&role=owner", "&since=1"]) {
@@ -1320,6 +1365,137 @@ describe("self-serve shop creation, owner link code, consent, export and account
     // The helped shop itself still exists in the operator list.
     const shopStillThere = await admin<{ shops: { tenant: string }[] }>("GET", "/v1/admin/pilot/shops");
     expect(shopStillThere.body.shops.some((s) => s.tenant === otherShop.tenant)).toBe(true);
+  });
+});
+
+describe("a chat link's read (item 331b): the link grants nothing, and every refusal answers alike", () => {
+  const linkPath = (shop: string, thread: string) =>
+    `/v1/web/chat/link?shop=${encodeURIComponent(shop)}&thread=${encodeURIComponent(thread)}`;
+  const REFUSED = { error: "chat_not_found" };
+
+  /// A chat in `shop`, made by a browser signed in as that workspace's owner.
+  async function chatIn(owner: Browser, shop: string): Promise<string> {
+    await shopConsents(shop);
+    const sent = await owner.send("POST", "/v1/web/chat/messages", { shop, text: "What are our hours?" }, { env: standInEnv });
+    expect(sent.status).toBe(200);
+    return (sent.body.thread as { id: string }).id;
+  }
+
+  it("reads a chat for its owner and answers a missing chat, another workspace and a malformed link with one 404", async () => {
+    const { owned, browser } = await ownerAndHelper();
+    const thread = await chatIn(browser, owned.tenant);
+
+    const read = await browser.send("GET", linkPath(owned.tenant, thread));
+    expect(read.status).toBe(200);
+    expect((read.body.thread as { id: string }).id).toBe(thread);
+    expect((read.body.messages as unknown[]).length).toBe(2);
+    expect(read.text).not.toMatch(SHOP_TOKEN);
+
+    // Another owner's workspace, holding a chat of its own: this person has no session there.
+    const other = await setupShop("Som Tam Corner");
+    const otherOwner = new Browser();
+    const otherEmail = address("som");
+    await linkAccount(other, await lifted(otherEmail));
+    expect((await otherOwner.signIn(otherEmail)).status).toBe(200);
+    expect((await otherOwner.shops()).status).toBe(200);
+    const otherThread = await chatIn(otherOwner, other.tenant);
+
+    const missing = "cht-000000000-000-00000000";
+    for (const [shop, id] of [
+      [owned.tenant, missing],
+      [other.tenant, otherThread],
+      [other.tenant, missing],
+      ["pilot:no-such-workspace", thread],
+      [owned.tenant, "not-a-chat"],
+      [owned.tenant, `${thread}/x`],
+      ["", thread],
+    ] as const) {
+      const refused = await browser.send("GET", linkPath(shop, id));
+      expect([shop, id, refused.status, refused.body]).toEqual([shop, id, 404, REFUSED]);
+    }
+    // The other workspace's owner still reads their own chat, and not this one's.
+    expect((await otherOwner.send("GET", linkPath(other.tenant, otherThread))).status).toBe(200);
+    expect((await otherOwner.send("GET", linkPath(owned.tenant, thread))).body).toEqual(REFUSED);
+  });
+
+  it("keeps the refreshed sign-in cookies when the chat read itself fails", async () => {
+    const { owned, browser } = await ownerAndHelper();
+    const thread = await chatIn(browser, owned.tenant);
+    // The access cookie is gone, so the route refreshes the sign-in first; the chat read then fails.
+    browser.jar.delete(ACCESS_COOKIE);
+    const real = bindings.TENANT;
+    const flaky = {
+      ...bindings,
+      TENANT: {
+        idFromName: (name: string) => real.idFromName(name),
+        get: (id: DurableObjectId) => {
+          const stub = real.get(id);
+          return { fetch: (request: Request) => new URL(request.url).pathname.startsWith("/chat")
+            // A reply whose body breaks part-way: the chat route reads it and throws instead of answering.
+            ? Promise.resolve(new Response(new ReadableStream({ start: (c) => c.error(new Error("cut")) }), { status: 200 }))
+            : stub.fetch(request) };
+        },
+      },
+    } as unknown as Env;
+    const failed = await browser.send("GET", linkPath(owned.tenant, thread), undefined, { env: flaky });
+    expect([failed.status, failed.body]).toEqual([503, { error: "web_unavailable" }]);
+    expect(failed.cookies.some((line) => line.startsWith(`${ACCESS_COOKIE}=`))).toBe(true);
+  });
+
+  it("refuses a helper alike, with no grant and with every grant, and a removed helper, clearing their session", async () => {
+    const { helped, browser, helperId } = await ownerAndHelper();
+    const helpedOwnerEmail = address("helped-owner");
+    const helpedOwnerPerson = await lifted(helpedOwnerEmail);
+    await linkAccount(helped, helpedOwnerPerson);
+    const helpedOwner = new Browser();
+    expect((await helpedOwner.signIn(helpedOwnerEmail)).status).toBe(200);
+    expect((await helpedOwner.shops()).status).toBe(200);
+    const thread = await chatIn(helpedOwner, helped.tenant);
+    const missing = "cht-000000000-000-00000000";
+
+    // The helper's session reads no chat with Manut (chat.ts answers it 403 owner_only), so a link to one that exists
+    // answers exactly as a link to one that does not.
+    expect((await browser.send("GET", linkPath(helped.tenant, thread))).body).toEqual(REFUSED);
+    expect((await browser.send("GET", linkPath(helped.tenant, missing))).body).toEqual(REFUSED);
+
+    // Both of what a helper may see (`sales` and `chats`) open no chat with Manut either.
+    const opened = await asSession<{ session: { accessToken: string } }>(
+      helpedOwnerPerson.headers, "POST", "/v1/shops/session", { shop: helped.tenant },
+    );
+    const ownerHeaders = { authorization: `Bearer ${opened.body.session.accessToken}` };
+    for (const access of ["sales", "chats"]) {
+      expect((await asSession(ownerHeaders, "POST", "/v1/people/access", { helperId, access, on: true })).status).toBe(200);
+    }
+    const granted = await browser.send("GET", linkPath(helped.tenant, thread));
+    expect([granted.status, granted.body]).toEqual([404, REFUSED]);
+
+    // Removed: the same answer, and the session that can open nothing again is cleared.
+    const cookie = await shopCookieName(helped.tenant);
+    expect(browser.jar.has(cookie)).toBe(true);
+    expect((await admin("POST", "/v1/admin/people/remove", { tenant: helped.tenant, helperId })).status).toBe(200);
+    const removed = await browser.send("GET", linkPath(helped.tenant, thread));
+    expect([removed.status, removed.body]).toEqual([404, REFUSED]);
+    expect(browser.jar.has(cookie)).toBe(false);
+    expect((await browser.send("GET", linkPath(helped.tenant, thread))).body).toEqual(REFUSED);
+
+    // The owner reads it all along.
+    expect((await helpedOwner.send("GET", linkPath(helped.tenant, thread))).status).toBe(200);
+  });
+
+  it("answers signed out as every route does, so the page can sign in and come back, and refuses any other query or method", async () => {
+    const { owned, browser } = await ownerAndHelper();
+    const thread = await chatIn(browser, owned.tenant);
+    const signedOut = await new Browser().send("GET", linkPath(owned.tenant, thread));
+    expect([signedOut.status, signedOut.body]).toEqual([401, { error: "signed_out", emailSignIn: true }]);
+
+    // `before` pages back as the chat read does; anything else is a request the page never makes.
+    const earlier = await browser.send("GET", `${linkPath(owned.tenant, thread)}&before=m2`);
+    expect(earlier.status).toBe(200);
+    expect((earlier.body.messages as { id: string }[]).map((one) => one.id)).toEqual(["m1"]);
+    expect((await browser.send("GET", `${linkPath(owned.tenant, thread)}&before=x`)).status).toBe(400);
+    expect((await browser.send("GET", `${linkPath(owned.tenant, thread)}&limit=1`)).status).toBe(400);
+    expect((await browser.send("GET", `${linkPath(owned.tenant, thread)}&thread=${thread}`)).status).toBe(400);
+    expect((await browser.send("POST", linkPath(owned.tenant, thread), {})).status).toBe(405);
   });
 });
 

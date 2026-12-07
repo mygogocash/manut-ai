@@ -1,6 +1,6 @@
 // The pane beside a lane (src/code/LanePane.tsx, the design canvas's Code board, "What to look at"): the chips Diff, Preview and
 // Tests, and what each shows. Drawn with react-dom/server from props, and its buttons read from the elements it returns (the view
-// uses no hooks). The project is the canvas's baanmali-preorder, and the numbers are the canvas's (14 tests, `src/checkout.tsx`
+// uses no hooks). The project is the canvas's northlight-portal, and the numbers are the canvas's (14 tests, `src/checkout.tsx`
 // +6 -1).
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -41,11 +41,11 @@ const { LanePaneView, openCodeSettings, ownFolderOf, commitWordsFor } = await im
 type LanePaneProps = Parameters<typeof LanePaneView>[0];
 
 const KEY = "sk-FAKE0000000000000000TEST";
-const SHOP: Need = { name: "PROMPTPAY_SHOP_ID", kind: "shop_id" };
+const SHOP: Need = { name: "PROMPTPAY_ID", kind: "shop_id" };
 const STRIPE: Need = { name: "STRIPE_SECRET_KEY", kind: "key" };
 
 const file = (path: string, lines: string[], added: number, removed = 0, kind: DiffFile["kind"] = "update"): DiffFile => ({ path, kind, lines: ["@@ -12,3 +12,9 @@", ...lines], added, removed });
-const CHECKOUT = file("src/checkout.tsx", ["   const total = order.items.reduce(sum, 0);", "-  return <PayByTransfer amount={total} />;", "+  const qr = promptPayQR(SHOP_ID, total);"], 6, 1);
+const CHECKOUT = file("src/checkout.tsx", ["   const total = invoice.items.reduce(sum, 0);", "-  return <PayByTransfer amount={total} />;", "+  const qr = promptPayQR(PAYEE_ID, total);"], 6, 1);
 const PROMPTPAY = file("src/promptpay.ts", ["+export function promptPayQR(id: string, amount: number) {", "+  return `00020101${id}${amount}`;", "+}"], 38, 0, "add");
 
 type Ev = { event: string; [k: string]: unknown };
@@ -60,7 +60,7 @@ const FAIL1 = " FAIL  tests/promptpay.test.ts > locks the amount into the QR\n  
 const fixture = (name: string) => readFileSync(join(__dirname, "__fixtures__", "test-output", `${name}.txt`), "utf8");
 
 /** The lane's own folder, and the canvas's project in it: a Vite app whose `dev` script pnpm runs. */
-const DIR = "/home/you/.manut/lanes/baanmali-preorder/promptpay-qr";
+const DIR = "/home/you/.manut/lanes/northlight-portal/promptpay-qr";
 const PACKAGE = JSON.stringify({ scripts: { dev: "vite" } });
 const record = (over: Partial<PreviewRecord> = {}): PreviewRecord => ({
   dir: DIR,
@@ -142,6 +142,18 @@ describe("the pane's four chips", () => {
     expect(chips.map((c) => (c.props.children as string))).toEqual(["Diff", "Preview", "Tests", "Files"]);
     expect(out.indexOf("Diff")).toBeLessThan(out.indexOf("Preview"));
     expect(out.indexOf("Preview")).toBeLessThan(out.indexOf("Tests"));
+  });
+
+  it("ends the chips' row with the lane's cost line once its agent reported what a turn used, and draws nothing before (item 247b)", async () => {
+    const { CostLine } = await import("../chat/parts/Header");
+    const cost = (spent: Parameters<typeof CostLine>[0]["spent"]) => props({ cost: createElement(CostLine, { spent }) });
+    const out = html(cost({ turns: 2, tokens: 43_405 }));
+    expect(words(cost({ turns: 2, tokens: 43_405 }))).toContain("Since opened: 43,405 tokens");
+    // in the chips' group, after the last chip
+    const group = out.slice(out.indexOf('role="group"'), out.indexOf("</div>", out.indexOf('role="group"')));
+    expect(group.indexOf("Files")).toBeLessThan(group.indexOf('data-testid="head-cost"'));
+    expect(html(cost(undefined))).not.toContain("head-cost");
+    expect(html(cost({ turns: 1 }))).not.toContain("head-cost");
   });
 
   it("start the pane, as the board's do: Put up for review and Merge are the lane's top bar's (item 167e), and nothing offers a Commit, a Push or a Discard", () => {
@@ -270,7 +282,7 @@ describe("Diff", () => {
     expect(out).toContain('class="dv-l add n"');
     expect(out).toContain('class="dv-l del n"');
     expect(out).toContain('class="dv-l ctx n"');
-    expect(out).toContain("const qr = promptPayQR(SHOP_ID, total);");
+    expect(out).toContain("const qr = promptPayQR(PAYEE_ID, total);");
     expect(out).toContain('class="dv-l hunk"');
   });
 
@@ -414,7 +426,7 @@ describe("Preview", () => {
     expect(at(0).key).toBe("http://localhost:5173/#0");
     expect(at(1).key).toBe("http://localhost:5173/#1");
     expect(at(1).props.src).toBe("http://localhost:5173/");
-    const p = preview({ preview: previewOf({ samples: ["PROMPTPAY_SHOP_ID"], record: record({ run: run({ phase: "running", id: 3, url: "http://localhost:5173/" }) }) }) });
+    const p = preview({ preview: previewOf({ samples: ["PROMPTPAY_ID"], record: record({ run: run({ phase: "running", id: 3, url: "http://localhost:5173/" }) }) }) });
     const order = ids(p).filter((id) => ["lane-preview", "lane-preview-page", "lane-preview-frame-note", "lane-preview-samples"].includes(String(id)));
     expect(order).toEqual(["lane-preview", "lane-preview-page", "lane-preview-frame-note", "lane-preview-samples"]);
   });
@@ -522,8 +534,8 @@ describe("Preview", () => {
   });
 
   it("names the secrets it runs on samples, and never a value", () => {
-    const p = preview({ preview: previewOf({ samples: ["PROMPTPAY_SHOP_ID", "STRIPE_SECRET_KEY"] }), needs: [SHOP, STRIPE] });
-    expect(byId(p, "lane-preview-samples")[0].props.children).toBe("Secrets run on samples: PROMPTPAY_SHOP_ID and STRIPE_SECRET_KEY.");
+    const p = preview({ preview: previewOf({ samples: ["PROMPTPAY_ID", "STRIPE_SECRET_KEY"] }), needs: [SHOP, STRIPE] });
+    expect(byId(p, "lane-preview-samples")[0].props.children).toBe("Secrets run on samples: PROMPTPAY_ID and STRIPE_SECRET_KEY.");
     const out = html(p);
     expect(out).not.toContain("0000000000");
     expect(out).not.toContain("sample-value");
@@ -549,11 +561,11 @@ describe("Preview", () => {
   it("answers Add the merchant ID with the vault's note under that secret only, and nothing is added", () => {
     const p = preview({ needs: [SHOP, STRIPE] });
     (byId(p, "kit-sample-add")[0].props.onClick as () => void)();
-    expect(p.onAdd).toHaveBeenCalledWith("PROMPTPAY_SHOP_ID");
-    expect(words(preview({ needs: [SHOP, STRIPE] }))).not.toContain("comes later");
-    const asked = words(preview({ needs: [SHOP, STRIPE], asked: "PROMPTPAY_SHOP_ID" }));
-    expect(asked).toContain("The vault for a project's secrets comes later.");
-    expect(html(preview({ needs: [SHOP, STRIPE], asked: "PROMPTPAY_SHOP_ID" })).match(/data-testid="kit-sample-vault"/g)).toHaveLength(1);
+    expect(p.onAdd).toHaveBeenCalledWith("PROMPTPAY_ID");
+    expect(words(preview({ needs: [SHOP, STRIPE] }))).not.toContain("keychain");
+    const asked = words(preview({ needs: [SHOP, STRIPE], asked: "PROMPTPAY_ID" }));
+    expect(asked).toContain("A real value is kept in this Mac's keychain");
+    expect(html(preview({ needs: [SHOP, STRIPE], asked: "PROMPTPAY_ID" })).match(/data-testid="kit-sample-vault"/g)).toHaveLength(1);
     expect(p.preview.onStart).not.toHaveBeenCalled();
   });
 

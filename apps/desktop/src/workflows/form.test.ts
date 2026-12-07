@@ -1,12 +1,12 @@
 // The form that writes a workflow (item 271): the file it writes is one the page reads as a workflow, a draft it refuses is
 // refused for the reader's own reason, a file name never meets a file already there, and saving writes through the host only.
 import { describe, expect, it } from "vitest";
-import { checkDraft, draftOf, draftText, formCanEdit, saveEdit, emptyDraft, fileNameFor, saveChecked, settleSave, touched, withDay, withNewStep, withoutStep, withStep, type Draft } from "./form";
+import { blankStep, checkDraft, checkRename, draftOf, draftText, saveEdit, saveRemove, saveRename, emptyDraft, fileNameFor, saveChecked, say, settleSave, touched, withDay, withLevel, withNewStep, withoutStep, withStep, type Draft } from "./form";
 import { readFolder, readWorkflow, STEPS_MAX, type Workflow } from "./file";
 import { standingOf } from "./allow";
 import { MockWorkflowsHost } from "./host";
 
-const good = (over: Partial<Draft> = {}): Draft => ({ ...emptyDraft(), name: "Nightly tests", project: "/Users/nam/code/shop-site", agent: "claude", steps: ["Run the tests.", "  ", "Fix them. "], ...over });
+const good = (over: Partial<Draft> = {}): Draft => ({ ...emptyDraft(), name: "Nightly tests", project: "/Users/nam/code/shop-site", agent: "claude", steps: [say("Run the tests."), say("  "), say("Fix them. ")], ...over });
 
 describe("the file the form writes", () => {
   it("is read by the page's own reader as the workflow that was typed", () => {
@@ -43,8 +43,8 @@ describe("checking a draft as the runner does", () => {
     expect(why(good({ project: "/Users/nam/../root" }))).toBe("project");
     expect(why(good({ agent: "" }))).toBe("agent");
     expect(why(good({ agent: "Claude Code" }))).toBe("agent");
-    expect(why(good({ steps: ["", "  "] }))).toBe("steps");
-    expect(why(good({ steps: ["x".repeat(4001)] }))).toBe("step");
+    expect(why(good({ steps: [say(""), say("  ")] }))).toBe("steps");
+    expect(why(good({ steps: [say("x".repeat(4001))] }))).toBe("step");
     expect(why(good({ schedule: "daily", at: "25:00" }))).toBe("time");
     expect(why(good({ schedule: "weekly", weekdays: [] }))).toBe("weekdays");
     expect(why(good({ schedule: "monthly", day: "31" }))).toBe("day");
@@ -53,12 +53,12 @@ describe("checking a draft as the runner does", () => {
   });
 
   it("refuses characters that do not show on screen, as a file would be", () => {
-    const c = checkDraft(good({ steps: ["Run the tests.​"] }), []);
+    const c = checkDraft(good({ steps: [say("Run the tests.​")] }), []);
     expect(c).toMatchObject({ ok: false, why: "unseen" });
   });
 
   it("refuses more steps than a workflow holds", () => {
-    expect(checkDraft(good({ steps: Array.from({ length: STEPS_MAX + 1 }, () => "x") }), [])).toMatchObject({ ok: false, why: "steps" });
+    expect(checkDraft(good({ steps: Array.from({ length: STEPS_MAX + 1 }, () => say("x")) }), [])).toMatchObject({ ok: false, why: "steps" });
   });
 
   it("refuses the name of a workflow already in the folder, naming its file, whatever the case", () => {
@@ -91,12 +91,12 @@ describe("editing a draft", () => {
   it("sets, adds and removes steps, always keeping one to type in, up to the cap", () => {
     let d = emptyDraft();
     expect(touched(d)).toBe(false);
-    d = withStep(d, 0, "a");
+    d = withStep(d, 0, { text: "a" });
     expect(touched(d)).toBe(true);
     d = withNewStep(d);
-    expect(d.steps).toEqual(["a", ""]);
-    expect(withoutStep(d, 0).steps).toEqual([""]);
-    expect(withoutStep(withoutStep(d, 0), 0).steps).toEqual([""]);
+    expect(d.steps).toEqual([say("a"), say("")]);
+    expect(withoutStep(d, 0).steps).toEqual([say("")]);
+    expect(withoutStep(withoutStep(d, 0), 0).steps).toEqual([say("")]);
     for (let i = 0; i < 40; i++) d = withNewStep(d);
     expect(d.steps).toHaveLength(STEPS_MAX);
   });
@@ -175,23 +175,27 @@ describe("editing a workflow in the form (item 271b)", () => {
   it("opens on what the file says, and writes the same fields back", () => {
     const wf = workflowOf(original());
     const d = draftOf(wf);
-    expect(d).toMatchObject({ name: "Nightly tests", schedule: "weekly", at: "02:00", weekdays: [1, 3], timeZone: "Asia/Bangkok", webhook: "stripe.payment_intent.succeeded", steps: ["Run the tests."] });
+    expect(d).toMatchObject({ name: "Nightly tests", schedule: "weekly", at: "02:00", weekdays: [1, 3], timeZone: "Asia/Bangkok", webhook: "stripe.payment_intent.succeeded", steps: [say("Run the tests.")] });
     expect(readWorkflow("nightly.json", draftText(d))).toMatchObject({ workflow: { name: wf.name, project: wf.project, agent: wf.agent, steps: wf.steps, schedule: wf.schedule, timeZone: wf.timeZone, webhook: wf.webhook } });
     expect(draftOf(workflowOf(JSON.stringify({ name: "A", project: "/a/b", agent: "claude", steps: ["x"] })))).toMatchObject({ schedule: "none" });
     expect(draftOf(workflowOf(original({ schedule: { kind: "monthly", at: "08:30", day: "last" } })))).toMatchObject({ schedule: "monthly", day: "last" });
   });
 
 
-  it("keeps the lane's level through an edit, and leaves a workflow with richer steps to its file (item 273)", () => {
+  it("keeps the lane's level through an edit, and writes the one chosen (items 273 and 271c)", () => {
     const wf = workflowOf(original({ level: "edits_alone" }));
     expect(draftOf(wf).level).toBe("edits_alone");
     expect(JSON.parse(draftText(draftOf(wf))).level).toBe("edits_alone");
     // no level is written when the file had none, and a level a workflow may not name is never written
     expect(JSON.parse(draftText(draftOf(workflowOf(original())))).level).toBeUndefined();
     expect(JSON.parse(draftText({ ...draftOf(wf), level: "full" as never })).level).toBeUndefined();
-    expect(formCanEdit(wf)).toBe(true);
-    const rich = workflowOf(original({ steps: ["Run the tests.", { wait: 5 }, { ask: "Deploy?" }] }));
-    expect(formCanEdit(rich)).toBe(false);
+    // chosen in the form: each of the three lower levels is written and read back, and none removes it
+    for (const level of ["asks_every_time", "edits_alone", "edits_and_safe_commands"] as const) {
+      expect(readWorkflow("a.json", draftText(withLevel(good(), level)))).toMatchObject({ workflow: { level } });
+    }
+    expect(JSON.parse(draftText(withLevel(draftOf(wf), ""))).level).toBeUndefined();
+    // the top level, which pushes and deletes alone, is not one the form can write
+    expect(JSON.parse(draftText(withLevel(good(), "everything_in_project" as never))).level).toBeUndefined();
   });
 
   it("keeps its file name when the name is changed, and is not a second workflow of its own name", () => {
@@ -209,7 +213,7 @@ describe("editing a workflow in the form (item 271b)", () => {
     const before = workflowOf(text);
     const allowed = { "nightly.json": { digest: before.digest, project: before.project, at: 1 } };
     expect(standingOf(before, allowed)).toBe("allowed");
-    const c = checkDraft({ ...draftOf(before), steps: ["Run the tests.", "Then deploy."] }, readFolder((await h.read()).files), "nightly.json");
+    const c = checkDraft({ ...draftOf(before), steps: [say("Run the tests."), say("Then deploy.")] }, readFolder((await h.read()).files), "nightly.json");
     if (!c.ok) throw new Error("draft");
     expect(await saveEdit(c, before, h)).toEqual({ ok: true, file: "nightly.json" });
     const after = readFolder((await h.read()).files)[0] as { workflow: Workflow };
@@ -239,5 +243,173 @@ describe("editing a workflow in the form (item 271b)", () => {
     const link = new MockWorkflowsHost({ __manutMockWorkflows: { path: "/w", state: "link", files: [], reads: 0 } } as never);
     expect(await link.replace("a.json", "{}", "0")).toEqual({ ok: false, why: "link" });
     expect(await link.replace("../a.json", "{}", "0")).toEqual({ ok: false, why: "name" });
+  });
+});
+
+describe("ask, wait and if steps in the form (item 271c)", () => {
+  const rich = (): Draft => ({
+    ...good(),
+    steps: [say("Run the tests."), { ...blankStep("ask"), text: "Look at the list. Go on?" }, { ...blankStep("wait"), minutes: "30" }, { ...blankStep("if"), has: "ALL PASS", yes: "5", no: "end" }, say("Write a summary.")],
+  });
+
+  it("writes each kind the way file.ts reads it, and the page's reader gives back the steps that were typed", () => {
+    const text = draftText(rich());
+    expect(JSON.parse(text).steps).toEqual(["Run the tests.", { ask: "Look at the list. Go on?" }, { wait: 30 }, { if: "ALL PASS", yes: 5, no: "end" }, "Write a summary."]);
+    expect(readWorkflow("a.json", text)).toMatchObject({
+      workflow: { steps: [{ kind: "say" }, { kind: "ask", text: "Look at the list. Go on?" }, { kind: "wait", minutes: 30 }, { kind: "if", has: "ALL PASS", yes: 5, no: "end" }, { kind: "say" }] },
+    });
+    expect(checkDraft(rich(), [])).toMatchObject({ ok: true });
+  });
+
+  it("opens a workflow with every kind of step on those steps and writes the very same steps back, so an edit never flattens one", () => {
+    const wf = (() => {
+      const f = readWorkflow("a.json", draftText(rich()));
+      if (!("workflow" in f)) throw new Error("not a workflow");
+      return f.workflow;
+    })();
+    const d = draftOf(wf);
+    expect(d.steps.map((s) => s.kind)).toEqual(["say", "ask", "wait", "if", "say"]);
+    expect(d.steps[3]).toMatchObject({ has: "ALL PASS", yes: "5", no: "end" });
+    expect(draftText(d)).toBe(draftText(rich()));
+  });
+
+  it("refuses what the reader refuses: a wait that is not whole minutes in range, an if with no words, a jump back or past the end, a first step that is not a message", () => {
+    const why = (steps: Draft["steps"]) => {
+      const c = checkDraft(good({ steps }), []);
+      return c.ok ? "ok" : c.why;
+    };
+    const wait = (minutes: string) => ({ ...blankStep("wait"), minutes });
+    expect(why([say("a"), wait("")])).toBe("stepform");
+    expect(why([say("a"), wait("0")])).toBe("stepform");
+    expect(why([say("a"), wait("1441")])).toBe("stepform");
+    expect(why([say("a"), wait("1.5")])).toBe("stepform");
+    expect(why([say("a"), wait("1440")])).toBe("ok");
+    expect(why([say("a"), { ...blankStep("if"), has: "  ", yes: "end", no: "end" }])).toBe("stepform");
+    // an if at step 2 may go to step 3 or later, or end; to itself, back or past the last step it may not
+    const jump = (yes: string) => why([say("a"), { ...blankStep("if"), has: "x", yes }, say("c")]);
+    expect(jump("3")).toBe("ok");
+    expect(jump("2")).toBe("jump");
+    expect(jump("1")).toBe("jump");
+    expect(jump("4")).toBe("jump");
+    expect(jump("999")).toBe("jump");
+    expect(jump("later")).toBe("jump");
+    expect(why([{ ...blankStep("ask"), text: "Ready?" }, say("a")])).toBe("first");
+    // the form never lets the first step become another kind, so the one way to that refusal is closed
+    expect(withStep(emptyDraft(), 0, { kind: "wait" }).steps[0]!.kind).toBe("say");
+    expect(withStep({ ...emptyDraft(), steps: [say("a"), say("b")] }, 1, { kind: "ask" }).steps[1]!.kind).toBe("ask");
+  });
+
+  it("an if step added to the form ends the run on both answers, which the file takes", () => {
+    const d = withNewStep(withNewStep(good({ steps: [say("a")] })), "if");
+    expect(d.steps[2]).toMatchObject({ kind: "if", yes: "end", no: "end" });
+    // with words to look for it is a step the file takes (the blank message before it is left out); without them the reader refuses it
+    expect(checkDraft({ ...d, steps: d.steps.map((s) => (s.kind === "if" ? { ...s, has: "x" } : s)) }, [])).toMatchObject({ ok: true });
+    expect(checkDraft(d, [])).toMatchObject({ ok: false, why: "stepform" });
+  });
+
+  it("writes a jump as the number of the step that is written, past a blank step before its target", () => {
+    // form steps: 1 a, 2 if -> 4, 3 blank (not written), 4 c: the file has a, if, c and the jump must say 3
+    const d = good({ steps: [say("a"), { ...blankStep("if"), has: "x", yes: "4", no: "end" }, say(""), say("c")] });
+    expect(JSON.parse(draftText(d)).steps).toEqual(["a", { if: "x", yes: 3, no: "end" }, "c"]);
+    expect(checkDraft(d, [])).toMatchObject({ ok: true });
+    // a jump to the blank step itself lands on the next one written
+    expect(JSON.parse(draftText({ ...d, steps: d.steps.map((s) => (s.kind === "if" ? { ...s, yes: "3" } : s)) })).steps[1]).toEqual({ if: "x", yes: 3, no: "end" });
+  });
+
+  it("removing a step moves the jumps after it down by one, so an if still goes to the step it went to", () => {
+    const d = good({ steps: [say("a"), say("b"), { ...blankStep("if"), has: "x", yes: "5", no: "4" }, say("d"), say("e")] });
+    const next = withoutStep(d, 1);
+    expect(next.steps.map((s) => s.kind)).toEqual(["say", "if", "say", "say"]);
+    // e was step 5 and is step 4 now; d was step 4 and is step 3
+    expect(next.steps[1]).toMatchObject({ yes: "4", no: "3" });
+    expect(JSON.parse(draftText(next)).steps[1]).toEqual({ if: "x", yes: 4, no: 3 });
+    // a jump before the removed step, or to the end, is left as it was
+    const kept = withoutStep(good({ steps: [say("a"), { ...blankStep("if"), has: "x", yes: "end", no: "3" }, say("c"), say("d")] }), 3);
+    expect(kept.steps[1]).toMatchObject({ yes: "end", no: "3" });
+  });
+
+  it("keeps what was typed in a step's other fields when its kind changes and changes back", () => {
+    let d = good({ steps: [say("a"), say("b")] });
+    d = withStep(d, 1, { kind: "wait", minutes: "5" });
+    d = withStep(d, 1, { kind: "say" });
+    expect(d.steps[1]).toMatchObject({ kind: "say", text: "b", minutes: "5" });
+    expect(JSON.parse(draftText(d)).steps).toEqual(["a", "b"]);
+  });
+
+  it("stays within the file's cap of steps whatever kind is added", () => {
+    let d = emptyDraft();
+    for (let i = 0; i < 40; i++) d = withNewStep(d, (["say", "ask", "wait", "if"] as const)[i % 4]);
+    expect(d.steps).toHaveLength(STEPS_MAX);
+  });
+});
+
+describe("renaming and deleting a workflow's file (item 271c)", () => {
+  const text = JSON.stringify({ name: "Nightly tests", project: "/Users/nam/code/shop-site", agent: "claude", steps: ["Run the tests."] });
+  const world = (files: { name: string; text: string }[] = [{ name: "nightly.json", text }], allowed: Record<string, unknown> = {}) =>
+    new MockWorkflowsHost({ __manutMockWorkflows: { path: "/w", state: "ok", files, reads: 0, allowed } } as never);
+  const cardOf = async (h: MockWorkflowsHost, file = "nightly.json"): Promise<Workflow> => {
+    const f = readFolder((await h.read()).files).find((x) => x.file === file);
+    if (!f || !("workflow" in f)) throw new Error("no card");
+    return f.workflow;
+  };
+
+  it("checks a typed name as the shell does: .json added, a plain name, not its own, not one that is taken in any case", () => {
+    const existing = readFolder([{ name: "nightly.json", text }, { name: "Other.json", why: "link" }]);
+    expect(checkRename("weekly", "nightly.json", existing)).toEqual({ ok: true, file: "weekly.json" });
+    expect(checkRename("  weekly.json ", "nightly.json", existing)).toEqual({ ok: true, file: "weekly.json" });
+    expect(checkRename("nightly", "nightly.json", existing)).toEqual({ ok: false, why: "same" });
+    expect(checkRename("OTHER", "nightly.json", existing)).toEqual({ ok: false, why: "exists" });
+    for (const bad of ["", "  ", "../x", "a/b", "a b", ".hidden", "x".repeat(96), "ทดสอบ"]) expect(checkRename(bad, "nightly.json", existing), bad).toEqual({ ok: false, why: "name" });
+    // 95 characters and .json is the longest the shell takes, 100 bytes
+    expect(checkRename("x".repeat(95), "nightly.json", existing)).toMatchObject({ ok: true });
+  });
+
+  it("deletes the file, and its allowance with it, only while it is the text the card showed", async () => {
+    const h = world(undefined, { "nightly.json": { digest: "a".repeat(64), project: "/p", at: 1 } });
+    const card = await cardOf(h);
+    expect(Object.keys(await h.allowed())).toEqual(["nightly.json"]);
+    // changed elsewhere since the card was drawn: refused with the text and the allowance kept
+    expect(await saveRemove({ file: "nightly.json", digest: "0".repeat(64) }, h)).toEqual({ ok: false, why: "changed" });
+    expect((await h.read()).files).toHaveLength(1);
+    expect(Object.keys(await h.allowed())).toEqual(["nightly.json"]);
+    expect(await saveRemove(card, h)).toEqual({ ok: true });
+    expect((await h.read()).files).toEqual([]);
+    expect(await h.allowed()).toEqual({});
+    // a second press finds nothing to delete
+    expect(await saveRemove(card, h)).toEqual({ ok: false, why: "missing" });
+  });
+
+  it("renames the file with the same text under the new name and no allowance under either name", async () => {
+    const h = world(undefined, { "nightly.json": { digest: "a".repeat(64), project: "/p", at: 1 } });
+    const card = await cardOf(h);
+    expect(Object.keys(await h.allowed())).toEqual(["nightly.json"]);
+    const to = checkRename("weekly", "nightly.json", []);
+    if (!to.ok) throw new Error("name");
+    expect(await saveRename(to, card, h)).toEqual({ ok: true, file: "weekly.json" });
+    const files = (await h.read()).files;
+    expect(files).toEqual([{ name: "weekly.json", text }]);
+    // the text is the same, so the digest is; the allowance was by name, so the card asks again (item 91)
+    expect((await cardOf(h, "weekly.json")).digest).toBe(card.digest);
+    expect(standingOf(await cardOf(h, "weekly.json"), await h.allowed())).not.toBe("allowed");
+    expect(await h.allowed()).toEqual({});
+  });
+
+  it("never renames onto a file that is there, and says so with both files kept", async () => {
+    const h = world([{ name: "nightly.json", text }, { name: "weekly.json", text: "mine" }]);
+    const card = await cardOf(h);
+    expect(await saveRename({ ok: true, file: "weekly.json" }, card, h)).toEqual({ ok: false, why: "exists" });
+    expect((await h.read()).files).toEqual([{ name: "nightly.json", text }, { name: "weekly.json", text: "mine" }]);
+  });
+
+  it("refuses through a link, for a bad name and for a file that changed, as the shell does", async () => {
+    const link = new MockWorkflowsHost({ __manutMockWorkflows: { path: "/w", state: "link", files: [], reads: 0 } } as never);
+    expect(await link.remove("a.json", "0")).toEqual({ ok: false, why: "link" });
+    expect(await link.rename("a.json", "b.json", "0")).toEqual({ ok: false, why: "link" });
+    const h = world();
+    expect(await h.remove("../a.json", "0")).toEqual({ ok: false, why: "name" });
+    expect(await h.rename("nightly.json", "../b.json", "0")).toEqual({ ok: false, why: "name" });
+    expect(await h.rename("nightly.json", "nightly.json", "0")).toEqual({ ok: false, why: "name" });
+    expect(await h.rename("nightly.json", "b.json", "0".repeat(64))).toEqual({ ok: false, why: "changed" });
+    expect((await h.read()).files).toEqual([{ name: "nightly.json", text }]);
   });
 });

@@ -66,8 +66,8 @@ A key can arrive split across reads. The daemon reads up to `COALESCE_BYTES` (64
 macOS hands a terminal's output over about 1 KiB a read, so a key a program writes at once nearly always lands in one
 batch. The masker holds back only the end of a batch's current line, and only while it could still be part of a key:
 
-- the line is unended and its last run is token-shaped (letters, digits, `_`, `-`, `+`, `/`, `=`) or follows a secret's
-  name and `=` or `:`;
+- the line is unended and its last run is token-shaped (letters, digits, `_`, `-`, `+`, `/`, `=`, and since 205b `.`
+  and `:`) or follows a secret's name and `=` or `:`;
 - the held text is at most 512 bytes and is held at most 8 ms past the batch that brought it, then flushed.
 
 A flush masks what is held as it stands, and in addition masks a trailing run that starts with a known prefix
@@ -85,8 +85,38 @@ Full-screen programs (an editor, a pager, `htop`) paint the alternate screen by 
 painted in pieces in any order, which the text view does not see whole. Masking it needs a shadow of the screen: a
 terminal emulator in the daemon, fed the same stream, whose cells are read after each batch; a key found across cells
 on a row is masked by writing `•` over those cells (a cursor move, the mask, the cursor put back) after the program's own
-bytes. That is its own row, after a check of the emulator crates in the registry (licence, size, speed). Until it lands,
-the alternate screen passes through as it does today, and the page says so where the terminal is shown.
+bytes. That is its own row, after a check of the emulator crates in the registry (licence, size, speed).
+
+As built (item 205d, `term_daemon/mask_screen.rs`, `docs/decisions/205d-alt-screen-mask.md`), the page is not given the
+program's bytes and a mask written over them, since those bytes would still carry the key to the page, the ring, a replay
+and a handover. Instead, while a program is on the alternate screen (modes 47, 1047 and 1049, as the shadow sees them):
+
+- the shadow (doy's vt100) is fed every byte, and nothing the program draws is handed on as it wrote it (on the normal
+  screen it is given only private modes and resets, so it sees the switch without drawing a shell's output);
+- 8 ms (the hold) after the first read that changed the screen, each row is read as a line is (the patterns, and the
+  made-up continuations a flush reads, at the end of every run of a key's characters), every key's cells are written as
+  `•` in the key's colours in a copy of the shadow, and the page is handed the escape codes that turn the masked screen it
+  has into this one (vt100's `contents_diff`; the whole screen after entering it or a resize);
+- the controls that draw nothing (modes, queries, the keypad, titles) follow the drawing as the program wrote them, and
+  every other sequence is drawn by the render or dropped;
+- leaving the alternate screen draws it first, hands on the switch, and the stream masker reads on from there;
+- a handover's successor rebuilds its shadow from the ring, which holds only masked bytes, so nothing unmasked crosses;
+  origin mode and the scroll region, which the page is never given, travel as the manifest session's `drawing` field;
+- a run of a key's characters drawn straight after masked cells is masked as the rest of the key they stand for, and a
+  row ending in masked cells is read with a next row that starts with a key's character (item 205f): a successor's
+  shadow holds a head drawn before the handover as cells, so its tail drawn after is masked;
+- a handover inside a control sequence carries where the scanner stood (the manifest session's `scanning`: the state,
+  and a CSI's or an escape's parameters, never an OSC's or a device string's payload), so the successor reads the rest
+  of that sequence as the page does (item 205f);
+- the shadows' cells of all live terminals together are bounded at 2 Mi cells (about 256 MiB at the worst), which Open,
+  resize and adoption check, beside each terminal's own 1 Mi.
+
+A key drawn in one read, split across reads, or a character at a time in any order within one hold is never handed on;
+a key's head is masked whenever it is drawn, and a tail drawn after a handover beside its masked head is masked. A tail
+drawn more than a hold before its head shows, as no single screen can tell it from text (closing it means masking text
+that only looks like a key's tail, a call left to the owner in item 205f's pull request). On the alternate screen a
+hyperlink is not a link, and blink and strike-through are not drawn, since vt100 keeps none of them; underline, bold,
+dim, italic, inverse and colours are.
 
 ## A key printed on purpose
 
@@ -116,9 +146,23 @@ From item 205: the core's masker masks about 150 MiB/s at opt-level 3, 0.40 to 0
 
 - **205b. The stream masker, alone.** `term_daemon/mask_stream.rs`: the text view over the scanner, `mask_spans` in
   `mask.rs` with its equality test, the cell-width mask, the holdback and flush, the streaming key block; the tests
-  above that need no daemon. Opus.
+  above that need no daemon. Opus. Built (6 Dec 2026, `docs/decisions/205b-stream-masker.md`): `StreamMasker` with
+  `feed(bytes, now)`, `poll(now)`, `deadline()` and `flush()`, not yet called by the daemon. Where it differs from the
+  text above: the held run also takes `.` and `:` (a JSON web token's dots, a Telegram token's colon); what is held and
+  what a flush masks are found by reading the line again with made-up continuations rather than from a list of
+  prefixes and names, so every pattern the table has is covered; a breaking control flushes the text before it as a
+  time out does; a sequence or a character cut by a read's end is held with the text before it. Its mutants are in
+  `check-mask-mutations.py`.
 - **205c. Into the daemon.** `Terminal::output` and the stderr reader mask through it; the ring, replay, ack and
-  handover tests; the page's note that the alternate screen is not masked yet. Sonnet, after 205b.
+  handover tests; the page's note that the alternate screen is not masked yet. Sonnet, after 205b. Built (6 Dec 2026, `docs/decisions/205c-masker-in-daemon.md`): only a terminal session is masked in the daemon, a pipe lane's stderr has a masker of its own and its stdout none; held text is released by `tick`, before an exit and by `Terminals::flush_held` before a handover; the page shows `termpanel.altNotMasked` while a terminal is on the alternate screen.
 - **205d. The alternate screen by cell.** A shadow emulator (a registry check first), cells masked after each batch.
-  Opus, after 205c.
+  Opus, after 205c. Built (6 Dec 2026, `docs/decisions/205d-alt-screen-mask.md`): `ScreenMasker` wraps the stream masker
+  and draws the alternate screen from a masked vt100 shadow (see "The alternate screen"); the page's note
+  `termpanel.altNotMasked` is gone; the daemon wakes at a held output's deadline; three mutants in
+  `check-mask-mutations.py`.
+- **205f. What 205c and 205d left.** Built (7 Dec 2026, `docs/decisions/205f-leftovers.md`): a tail drawn after a
+  handover beside its masked head is masked; the scanner's place inside a control sequence crosses a handover with no
+  text (205c's question); three mutants in `check-mask-mutations.py`. Left: a tail drawn more than a hold before its
+  head (the owner's call on masking text that only looks like a key), hyperlinks, blink and strike-through on the
+  alternate screen (vt100 keeps none of them), the optimised build's speed, and a try with vim, less and htop.
 - **205e. Showing keys on purpose.** Only if the owner wants it: an approval that shows one terminal's keys for a time.

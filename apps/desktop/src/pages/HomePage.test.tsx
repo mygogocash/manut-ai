@@ -293,14 +293,14 @@ describe("Home's ask box is the chat's own box (item 248)", () => {
   });
 
   // Item 251f: Make on Connected starts a lane on this Mac, and the person is told so before they press Send.
-  const LANE = { to: "lane", mac: { agent: "claude", agentWord: "Claude Code", folder: "/Users/mali/baanmali-preorder", account: "" } } as const;
+  const LANE = { to: "lane", mac: { agent: "claude", agentWord: "Claude Code", folder: "/Users/mali/northlight-portal", account: "" } } as const;
 
   it("Send's tooltip says where a Make goes when it starts a lane on this Mac, and says nothing of Cmd+Enter, which a lane ignores", () => {
     const send = tagOf(drawBox({ mode: "make", route: LANE }), "send");
-    expect(send).toMatch(/title="Start a lane in baanmali-preorder with Claude Code on this Mac and open it"/);
+    expect(send).toMatch(/title="Start a lane in northlight-portal with Claude Code on this Mac and open it"/);
     expect(send).not.toMatch(/Enter sends/);
     // the lane's words win over Settings' stay, and a team's route keeps the two tooltips above
-    expect(tagOf(drawBox({ mode: "make", route: LANE, after: "stay" }), "send")).toContain("Start a lane in baanmali-preorder");
+    expect(tagOf(drawBox({ mode: "make", route: LANE, after: "stay" }), "send")).toContain("Start a lane in northlight-portal");
     expect(drawBox({ mode: "make", route: { to: "thread", bot: "kit" } })).not.toContain("Start a lane");
   });
 
@@ -315,7 +315,7 @@ describe("Home's ask box is the chat's own box (item 248)", () => {
     for (const lang of ["ja", "ko", "zh"] as const) {
       setLang(lang);
       const send = tagOf(renderToString(createElement(HomeBox, { mode: "make", route: LANE, after: "open", onSent: noop })), "send");
-      expect(send, lang).toMatch(/title="[^"]*baanmali-preorder[^"]*Claude Code[^"]*"|title="[^"]*Claude Code[^"]*baanmali-preorder[^"]*"/);
+      expect(send, lang).toMatch(/title="[^"]*northlight-portal[^"]*Claude Code[^"]*"|title="[^"]*Claude Code[^"]*northlight-portal[^"]*"/);
       expect(send, lang).not.toContain("Start a lane");
       expect(send, lang).not.toContain("{folder}");
     }
@@ -413,12 +413,12 @@ describe("Home's Needs you", () => {
 
 describe("Home's Working now", () => {
   it("lists each member at work with what the turn says and for how long, and leads to the team", () => {
-    const html = draw({ working: [worker(), worker({ name: "nam", displayName: "Nam", description: "Sales chat", status: "", elapsed: null })] });
+    const html = draw({ working: [worker(), worker({ name: "nam", displayName: "Nam", description: "Customer messages", status: "", elapsed: null })] });
     const text = words(html);
     expect(count(html, 'data-testid="home-worker"')).toBe(2);
     expect(text).toMatch(/Pim Content Drafting the post 38s/);
     // a turn that says nothing yet reads as Working
-    expect(text).toMatch(/Nam Sales chat Working/);
+    expect(text).toMatch(/Nam Customer messages Working/);
     expect(html).toMatch(/data-testid="home-see-team"[^>]*>See the team</);
     expect(count(html, 'class="ui-av"')).toBe(2);
   });
@@ -512,11 +512,11 @@ describe("Home on the demo runtime", () => {
     const rows = needsYouRows(store.getSnapshot(), [{ bot: "nam", id: approval.item.id }], {}, Date.now(), noop);
     expect(rows.map((r) => [r.who, r.settled, !!r.approve])).toEqual([
       ["Pim", null, false],
-      ["Nam", "Allowed once", false],
+      ["Nam", "Approved", false],
     ]);
     expect(rows[0].title).toBe(CLARIFY_SEED.question);
     const html = draw({ asks: rows, waiting: selectAsks(store.getState()).length });
-    expect(words(html)).toMatch(/Allowed once/);
+    expect(words(html)).toMatch(/Approved/);
     expect(html).toMatch(/data-testid="home-see-all"[^>]*>See all 1</);
   });
 
