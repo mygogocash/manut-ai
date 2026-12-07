@@ -100,7 +100,7 @@ export class TauriPreviewHost implements PreviewHost {
 /** How a fake preview goes: `serve` prints its lines and then its address; `quiet` prints lines and never an address; `crash`
  *  prints an error (with a key in it, which the view must hide) and ends by itself with exit 1; `refuse:<word>` is a start the
  *  shell refuses with that word (`refuse:missing:pnpm`, `refuse:changed`). */
-export type MockPreviewMode = "serve" | "quiet" | "crash" | `refuse:${string}`;
+type MockPreviewMode = "serve" | "quiet" | "crash" | `refuse:${string}`;
 
 /** What `window.__manutMockPreview` gives a test (mock host only). */
 export interface MockPreviewControl {

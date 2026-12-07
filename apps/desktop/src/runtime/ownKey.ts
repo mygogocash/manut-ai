@@ -25,7 +25,7 @@ export type Provider = (typeof PROVIDERS)[number];
 export const PROVIDER_NAME: Record<Provider, string> = { openai: "OpenAI", anthropic: "Anthropic" };
 
 /** The model each provider answers with (`model_of` in own_key.rs, which is what decides it). */
-export const PROVIDER_MODEL: Record<Provider, string> = { openai: "gpt-4.1-mini", anthropic: "claude-sonnet-5-5" };
+const PROVIDER_MODEL: Record<Provider, string> = { openai: "gpt-4.1-mini", anthropic: "claude-sonnet-5-5" };
 
 /** Where to make a key, for the Settings row's link. */
 export const KEY_PAGE: Record<Provider, string> = {
@@ -58,10 +58,10 @@ export interface AiChoice {
   runtime: Runtime;
   provider: Provider;
 }
-export const DEFAULT_CHOICE: AiChoice = { runtime: "auto", provider: "openai" };
+const DEFAULT_CHOICE: AiChoice = { runtime: "auto", provider: "openai" };
 
 /** Where the choice is kept: this page's own storage. It holds no key, only which road and which provider. */
-export const CHOICE_KEY = "manut.buddy.ai";
+const CHOICE_KEY = "manut.buddy.ai";
 const RUNTIMES: readonly string[] = ["auto", "hosted", "own", "agent"];
 
 export type ChoiceStore = Pick<Storage, "getItem" | "setItem">;
@@ -448,7 +448,7 @@ export function writeChoice(store: ChoiceStore | undefined, choice: AiChoice): v
 }
 
 /** This page's storage, or none where there is none. */
-export function pageStore(): ChoiceStore | undefined {
+function pageStore(): ChoiceStore | undefined {
   try {
     return typeof localStorage === "undefined" ? undefined : localStorage;
   } catch {

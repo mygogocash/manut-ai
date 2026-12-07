@@ -106,7 +106,7 @@ function Post({ post, p }: { post: UpdatePost; p: UpdatesViewProps }) {
 /** The owner's daily summary switch at the top of the feed (item 333b): off by default, the hour it posts, and one plain line on what it
  *  spends. Drawn only for the owner once the switch is read: a helper's page, Practice and a read that failed show nothing of it, and the
  *  feed below is the same either way. */
-export function SummaryCard({ s }: { s: SummaryCardProps }) {
+function SummaryCard({ s }: { s: SummaryCardProps }) {
   const sw = s.summary;
   const busy = s.saving;
   return (
@@ -160,7 +160,7 @@ export function SummaryCard({ s }: { s: SummaryCardProps }) {
   );
 }
 
-export interface SummaryCardProps {
+interface SummaryCardProps {
   summary: SummarySwitch;
   /** a change is on its way to the API */
   saving: boolean;

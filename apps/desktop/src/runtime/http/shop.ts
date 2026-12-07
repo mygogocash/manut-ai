@@ -399,7 +399,7 @@ export function decodeNames(v: unknown): Record<string, string> {
 }
 
 /** The face revisions a read lists: only a roster member's, only a whole number above zero. */
-export function decodeFaceRevs(v: unknown): Record<string, number> {
+function decodeFaceRevs(v: unknown): Record<string, number> {
   if (!isObj(v)) return {};
   const revs: Record<string, number> = {};
   for (const member of ROSTER_ORDER) {

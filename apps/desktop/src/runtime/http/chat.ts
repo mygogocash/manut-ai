@@ -87,14 +87,14 @@ const NOT_TEXT_NAME = /\.(png|jpe?g|gif|webp|bmp|tiff?|svg|ico|heic|heif|pdf)$/i
 const HEIC_NAME = /\.(heic|heif)$/i;
 /** The most a picture or a PDF may be, the API's own limit (apps/api chat-files.ts, 3 MiB), read from the base64's length so a larger
  *  one is refused before it is decoded or held. */
-export const MAX_MEDIA_BYTES = 3 * 1024 * 1024;
+const MAX_MEDIA_BYTES = 3 * 1024 * 1024;
 
 /** The four types the API takes, told by the file's first bytes and never by its name or the type a page names (docs/buddy-files.md). */
-export type MediaType = "image/png" | "image/jpeg" | "image/webp" | "application/pdf";
+type MediaType = "image/png" | "image/jpeg" | "image/webp" | "application/pdf";
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 const ascii = (b: Uint8Array, at: number, s: string) => [...s].every((c, i) => b[at + i] === c.charCodeAt(0));
 /** The type `bytes` say they are, or null when they are none of the four. PDFs begin `%PDF-1.` or `%PDF-2.`, as the API reads them. */
-export function mediaTypeOf(b: Uint8Array): MediaType | null {
+function mediaTypeOf(b: Uint8Array): MediaType | null {
   if (b.length >= 8 && PNG_SIGNATURE.every((v, i) => b[i] === v)) return "image/png";
   if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "image/jpeg";
   if (b.length >= 12 && ascii(b, 0, "RIFF") && ascii(b, 8, "WEBP")) return "image/webp";
@@ -102,7 +102,7 @@ export function mediaTypeOf(b: Uint8Array): MediaType | null {
   return null;
 }
 /** Whether `bytes` are a HEIC or HEIF picture (an `ftyp` box naming one of their brands), which the box converts to JPEG first. */
-export const isHeic = (b: Uint8Array): boolean => b.length >= 12 && ascii(b, 4, "ftyp") && ["heic", "heix", "hevc", "hevx", "heim", "heis", "mif1", "msf1"].some((x) => ascii(b, 8, x));
+const isHeic = (b: Uint8Array): boolean => b.length >= 12 && ascii(b, 4, "ftyp") && ["heic", "heix", "hevc", "hevx", "heim", "heis", "mif1", "msf1"].some((x) => ascii(b, 8, x));
 
 /** What a message carries beside its words: Buddy's two lines and the one file (a text file's words, or a picture's or PDF's bytes). */
 type Lines = { note?: string; sentOnFrom?: string; file?: { name: string; text: string } | { name: string; mediaType: MediaType; data: string } };
@@ -129,7 +129,7 @@ type HeldFile = { name: string; shop: string | null } & ({ text: string } | { me
 const isMedia = (f: HeldFile): f is Extract<HeldFile, { mediaType: MediaType }> => "mediaType" in f;
 
 /** A file's name as the API keeps it: one line, no double quote, trimmed, at most 120 characters. Empty when nothing is left. */
-export function fileNameOf(name: string): string {
+function fileNameOf(name: string): string {
   return [...name.replace(NAME_BREAKS, " ").replace(/"/g, "'").trim()].slice(0, MAX_FILE_NAME_CHARS).join("").trim();
 }
 

@@ -23,7 +23,7 @@ import { boundedList, type MachineFiles, type WireFile } from "./files";
 const R13_PICTURE = /^data:image\/(png|jpeg|webp);base64,/;
 
 /** What this reads of a session (sessions.ts's `SessionRec`): whether its row is a terminal's, and its lane's own folder. */
-export interface LaneSession {
+interface LaneSession {
   readonly view: "chat" | "terminal";
   readonly lane?: { readonly dir?: string };
 }

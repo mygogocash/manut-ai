@@ -1880,7 +1880,7 @@ const MOCK_CAREFUL: Partial<Record<AgentId, string>> = { claude: "default", code
 /** As the shell's `daemon::keepable` (item 268): every agent whose chat the terminal helper may keep, which is every chat agent
  *  but these. pi and OmO never ask, and DeepSeek Harness and Oh My Hermes run no process the helper could keep. */
 const NOT_KEPT_IN_HELPER: readonly string[] = ["pi", "omo", "dsh", "omh"];
-export const keptInHelper = (agent: string): boolean => !NOT_KEPT_IN_HELPER.includes(agent);
+const keptInHelper = (agent: string): boolean => !NOT_KEPT_IN_HELPER.includes(agent);
 
 /** One mock chat agent. `/approve` asks to run `rm -rf ./build`; `/slow` streams long enough to stop with
  *  Esc; `/exit` ends the program; `/title <name>` names the conversation as the agent; anything else gets a

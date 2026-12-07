@@ -166,7 +166,7 @@ export interface WorkflowDeps {
  *  most 5 seconds and its project check runs one short git read, so an answer later than this is a shell that will not answer:
  *  the run is then refused as if the shell had said no, rather than holding its place, and saying `running`, until the app is
  *  started again. */
-export const SHELL_WAIT_MS = 15_000;
+const SHELL_WAIT_MS = 15_000;
 
 /** `p`, or a rejection once `ms` have passed without its answer. The timer is cleared either way, so none outlives the wait. */
 function within<T>(p: Promise<T>, ms: number): Promise<T> {

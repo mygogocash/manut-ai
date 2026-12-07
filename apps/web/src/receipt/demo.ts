@@ -6,7 +6,7 @@
 /// capability the pages Worker does not have today, and the day it does, it also needs the one-origin Worker's rules for a
 /// path that carries a token (no-store, no other origin; apps/api/scripts/one-origin-contract.mjs).
 
-export type ReceiptStatus = "paid" | "pending" | "refunded";
+type ReceiptStatus = "paid" | "pending" | "refunded";
 
 export type ReceiptView = {
   status: ReceiptStatus;

@@ -55,15 +55,15 @@ export const pushTiming = { coalesceMs: 60_000 };
 export const MAX_SHOWN = 99;
 /// Registrations one workspace keeps. Each is a shop session, and sessions are capped per person (people-store.ts), so an
 /// honest workspace stays far below; past it the oldest goes.
-export const MAX_REGISTRATIONS = 64;
+const MAX_REGISTRATIONS = 64;
 /// The Web Push topic for the workspace's pushes, apart from the relay's ("manut-mac").
-export const WORKSPACE_TOPIC = "manut-workspace";
+const WORKSPACE_TOPIC = "manut-workspace";
 
 export type Role = "owner" | "helper";
 type WebTarget = { endpoint: string } & PushKeys;
 type ApnsTarget = { token: string; env: ApnsEnvironment };
 export type Registration = { role: Role; person: string; web?: WebTarget; apns?: ApnsTarget; at: number };
-export type NotifyPrefs = { on: boolean; quietHours: QuietHours };
+type NotifyPrefs = { on: boolean; quietHours: QuietHours };
 type Pending = { firstAt: number; kinds: Partial<Record<WorkspaceKind, number>> };
 
 /// Who a registration and a setting belong to: `owner:<linked account id>` or `helper:<helper id>`, as the Worker reads
@@ -92,11 +92,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-export function isWorkspaceKind(value: unknown): value is WorkspaceKind {
+function isWorkspaceKind(value: unknown): value is WorkspaceKind {
   return typeof value === "string" && (WORKSPACE_KINDS as readonly string[]).includes(value);
 }
 
-export function quietHoursOk(value: unknown): value is QuietHours {
+function quietHoursOk(value: unknown): value is QuietHours {
   return isRecord(value) && Object.keys(value).length === 2 && typeof value.start === "string" &&
     typeof value.end === "string" && CLOCK.test(value.start) && CLOCK.test(value.end);
 }
@@ -107,14 +107,14 @@ export function kindsFor(role: Role): readonly WorkspaceKind[] {
 }
 
 /// How many of `pending`'s events `role` may hear of, capped at MAX_SHOWN.
-export function countFor(role: Role, pending: Pending["kinds"]): number {
+function countFor(role: Role, pending: Pending["kinds"]): number {
   const total = kindsFor(role).reduce((sum, kind) => sum + (pending[kind] ?? 0), 0);
   return Math.min(total, MAX_SHOWN);
 }
 
 /// The one thing a workspace Web Push carries: the marker and the count. The service worker reads nothing else
 /// (apps/web/src/app/swPush.ts, `noticeFor`).
-export function workspacePayload(count: number): string {
+function workspacePayload(count: number): string {
   return JSON.stringify({ v: 1, k: "workspace", n: Math.max(1, Math.min(MAX_SHOWN, Math.trunc(count))) });
 }
 

@@ -118,7 +118,7 @@ const isOpen = (view: ChatView) => view.asks.some((a) => a.open);
 const PREVIEW_VIEW = "0b5c2d11-7e4a-4f0b-9c3d-2a1b3c4d5e6f";
 /// What a real, up-to-date Mac reports beside its work, so every line of Practice's machine card reads as a sentence. This is
 /// only the pretend Mac's sample: a live Mac that reports none of these still shows "Not reported", which is the truth.
-export const PRACTICE_REPORT = {
+const PRACTICE_REPORT = {
   version: "1.4.0",
   update: { newest: "1.4.0", state: "idle", reason: null },
   asks: 1,

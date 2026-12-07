@@ -32,9 +32,9 @@ export type ChatLinkFlags = () => Promise<{ chatLinks: boolean }>;
 const LINKS_PATH = "/v1/chat-links";
 const STOP_PATH = "/v1/chat-links/stop";
 /// Where a link's copy is read, by the web page, with no sign-in.
-export const PUBLIC_CHAT_PREFIX = "/v1/public/chats/";
+const PUBLIC_CHAT_PREFIX = "/v1/public/chats/";
 /// Where the web app draws a link: the path a link names, on the web app's origin.
-export const WEB_CHAT_PREFIX = "/shared/";
+const WEB_CHAT_PREFIX = "/shared/";
 /// A link's last part: the shop's object id (32 bytes) and the secret (24 bytes), each in base64url.
 const LINK = /^([A-Za-z0-9_-]{43})\.([A-Za-z0-9_-]{32})$/;
 const MAX_BODY_BYTES = 4 * 1024;

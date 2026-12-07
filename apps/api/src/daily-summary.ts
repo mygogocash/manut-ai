@@ -34,7 +34,7 @@ import { MAX_SUMMARY_CHARS, postUpdate, UPDATE_KINDS, type DayCounts } from "./u
 
 export const SUMMARY_PATH = "/v1/feed/summary";
 /// The model a summary is written with: chat's, the gateway's cheapest.
-export const SUMMARY_MODEL = CHAT_MODEL;
+const SUMMARY_MODEL = CHAT_MODEL;
 /// A summary is two or three short sentences; this is room for them in any of its languages, and what the gateway holds.
 export const SUMMARY_MAX_OUTPUT_TOKENS = 200;
 /// The most input a summary's call can send, by the gateway's own estimate: its fixed instructions and one line a kind. A test

@@ -86,7 +86,7 @@ export type TeamView = {
   /// a member could be paused alone.
   pausedMembers?: Partial<Record<WorkerMember, string>>;
 };
-export type AllowanceView = { id: string; scope: "order_status_reply"; from: string; to: string; timeZone: string;
+type AllowanceView = { id: string; scope: "order_status_reply"; from: string; to: string; timeZone: string;
   grantedAt: string };
 
 /// Whether approval-core would let the owner grant an allowance on the routine: it replies, on a window that crosses

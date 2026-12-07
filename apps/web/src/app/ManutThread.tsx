@@ -83,7 +83,7 @@ type Item =
 
 /// The most characters the companion's API takes in one message. The composer stops the box here, so a longer message is never
 /// cleared from it into a receipt that cannot be sent again.
-export const COMPANION_MESSAGE_MAX = 8000;
+const COMPANION_MESSAGE_MAX = 8000;
 /// How often an open conversation reads the chat switch again.
 const CAN_SEND_REFRESH_MS = 30_000;
 

@@ -81,7 +81,7 @@ export class HandedSecrets {
 
 /** The relay link as webhooks need it: not up ("down": Sharing and access is off, or the link is not connected), up and taking
  *  no addresses (null), or up with the addresses it keeps. */
-export type RelayHooks = readonly string[] | null | "down";
+type RelayHooks = readonly string[] | null | "down";
 
 /** Item 109b: "New secret" on a GitHub address's card. The secret lives only in this page's state, so the server is told the
  *  person holds it (`confirm`), and stops taking the secret before it, only once this page has shown it. Item 109c: the

@@ -19,7 +19,7 @@ export interface LocalRoadProps {
 }
 
 /** The road's line: what it is doing, and where it listens while it is on. */
-export function localHint(road: LocalRoad): string {
+function localHint(road: LocalRoad): string {
   return road.state === "on" ? t("local.on", { addresses: road.addresses.join(", ") }) : t(`local.${road.state}`);
 }
 

@@ -77,7 +77,7 @@ export type DeviceKind = (typeof DEVICE_KINDS)[number];
 /// What the owner may let one helper do beyond what every helper may (item 237k). Each is off until the owner turns it on
 /// for that helper. `hours`: the helper may write their own usual hours.
 export const HELPER_GRANTS = ["hours"] as const;
-export type HelperGrant = (typeof HELPER_GRANTS)[number];
+type HelperGrant = (typeof HELPER_GRANTS)[number];
 
 /// A helper's usual hours, as wall-clock times in the shop's own time ("18:00" to "22:00"). `to` before `from` runs past
 /// midnight. Words only: nothing compares them to a clock.

@@ -49,7 +49,7 @@ export interface WireFile {
 
 /** What a save came to, as it crosses: written, with the hash of the text now in the file, or not written because the
  *  file's bytes no longer have the hash the save named, with the hash they have now (item 165's conflict). */
-export interface WireSaved { readonly status: "saved" | "conflict"; readonly hash: string }
+interface WireSaved { readonly status: "saved" | "conflict"; readonly hash: string }
 
 /** A save as the server admitted it, field by field in the order the client signs them. */
 export interface FileSave { readonly chat: string; readonly path: string; readonly content: string; readonly hash: string }

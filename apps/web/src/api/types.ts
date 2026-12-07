@@ -554,7 +554,7 @@ export type WebPassOn = { shop: string; requestId: string; note: string };
 
 /// A message to the shop's lifelong conversation with Manut (item 342): the owner's words alone.
 /// A text file may go with it (item 343): exactly `{ name, text }`, which the API masks and limits (docs/pilot-api.md, "Chat").
-export type WebCompanionSend = { shop: string; text: string; file?: { name: string; text: string } };
+type WebCompanionSend = { shop: string; text: string; file?: { name: string; text: string } };
 
 /// A shop route's answer as the web routes pass it on: its status and its JSON body, which the app reads field by field
 /// (src/app/asks.ts), since every answer of the decision route's table is one to show.

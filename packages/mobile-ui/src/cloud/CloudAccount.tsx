@@ -364,7 +364,7 @@ export function useCloudAccount(client: CloudClient, w: CloudWords, clock: () =>
   };
 }
 
-export type CloudAccountState = ReturnType<typeof useCloudAccount>;
+type CloudAccountState = ReturnType<typeof useCloudAccount>;
 
 /** The one session a frame's screens share (item 341e): the client and the account's state, so the Manut tab, Home and the
  *  chat list read under the session the card shows, and a read that finds the session ended asks the card to check it. */

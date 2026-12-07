@@ -53,7 +53,7 @@ const done = <T>(req: IDBRequest<T>): Promise<T> =>
   });
 
 /** The store in this webview's IndexedDB. The database is opened once, on the first call. */
-export function idbChatStore(idb: IDBFactory = indexedDB, name = DB): ChatStore {
+function idbChatStore(idb: IDBFactory = indexedDB, name = DB): ChatStore {
   let opened: Promise<IDBDatabase> | null = null;
   const db = () =>
     (opened ??= new Promise<IDBDatabase>((resolve, reject) => {

@@ -87,7 +87,7 @@ export type ShellView = "today" | "needs" | "chat" | "shops" | "mac" | "more" | 
 
 /// What Home shows of the signed-in person's workspaces (item 337): their name where a workspace holds it, how many requests
 /// wait with the oldest one's line, and whether the first read of them has come back.
-export interface ShellHome {
+interface ShellHome {
   name: string | null;
   waiting: number;
   oldest: string | null;
@@ -108,7 +108,7 @@ const NO_SHOPS: readonly WebShop[] = [];
 
 /// The workspace the controls work on until the person chooses another: the first they own, else the first they are in (the one
 /// Settings has always named).
-export function defaultWorkspace(shops: readonly WebShop[]): WebShop | undefined {
+function defaultWorkspace(shops: readonly WebShop[]): WebShop | undefined {
   return shops.find((one) => one.role === "owner") ?? shops[0];
 }
 

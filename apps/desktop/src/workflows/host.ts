@@ -69,7 +69,7 @@ export type WriteResult = { ok: true; path: string } | { ok: false; why: WriteWh
 const WRITE_WHYS: readonly WriteWhy[] = ["name", "too_big", "link", "exists", "unwritable", "missing", "changed"];
 
 /** A shell's refusal of a write (an Error's message, or the string Tauri rejects with) as a reason. */
-export function writeWhy(e: unknown): WriteWhy {
+function writeWhy(e: unknown): WriteWhy {
   const code = e instanceof Error ? e.message : typeof e === "string" ? e : "";
   return (WRITE_WHYS as readonly string[]).includes(code) ? (code as WriteWhy) : "unwritable";
 }

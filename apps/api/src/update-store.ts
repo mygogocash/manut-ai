@@ -62,7 +62,7 @@ export const UPDATE_KINDS = [
   "summary",
   "summary.skipped",
 ] as const;
-export type UpdateKind = (typeof UPDATE_KINDS)[number];
+type UpdateKind = (typeof UPDATE_KINDS)[number];
 
 /// The longest a summary's text may be, in characters (code points). The call's own output cap keeps it far shorter; this
 /// is the store's limit whatever a producer hands in.
@@ -70,12 +70,12 @@ export const MAX_SUMMARY_CHARS = 600;
 
 /// Who a post is from: one of the team, or Manut, the lead, for what is the shop's own (a pause, a device, the budget).
 export const UPDATE_MEMBERS = ["manut", "nam", "pim", "ton"] as const;
-export type UpdateMember = (typeof UPDATE_MEMBERS)[number];
+type UpdateMember = (typeof UPDATE_MEMBERS)[number];
 
 /// What a click on a post opens: a job's page, a routine, or one of the app's own pages.
 export type UpdateOpens = { task: string } | { routine: string } | { page: "people" | "team" | "budget" };
 /// Counts, ids, codes and times only.
-export type UpdateParams = Record<string, string | number>;
+type UpdateParams = Record<string, string | number>;
 
 /// `text` is a summary's alone (`summary`): the model's words, masked by the app's one masker and capped at MAX_SUMMARY_CHARS.
 /// Every other kind is refused with it, so a fixed-sentence post still cannot carry words.
@@ -162,7 +162,7 @@ function paramFits(rule: ParamRule, value: unknown): boolean {
 }
 
 /// Whether `params` holds only what `kind` may carry, each value its own shape.
-export function checkParams(kind: UpdateKind, params: unknown): params is UpdateParams {
+function checkParams(kind: UpdateKind, params: unknown): params is UpdateParams {
   if (!isRecord(params)) return false;
   const rules = PARAMS[kind];
   return Object.entries(params).every(([name, value]) => {

@@ -86,7 +86,7 @@ export const PICKS_MAX = 50;
 const NAME_MAX = 100;
 
 /** What a page storage offers: a `Storage`, or a stand-in for one in a test. */
-export type PickStore = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+type PickStore = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
 /** How and for which conversations the choices are kept. `lasts` says whether a conversation exists again when the app
  *  starts anew: only those are kept, since a choice kept under the key of one that does not would land on whichever

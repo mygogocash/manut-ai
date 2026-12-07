@@ -20,7 +20,7 @@ export interface ApiAnswer {
 }
 
 /** Why there is no answer: the network was not there, or anything else, the plugin's refusals included. */
-export type ApiFailure = "offline" | "failed";
+type ApiFailure = "offline" | "failed";
 
 export type ApiResult = ApiAnswer | { readonly error: ApiFailure };
 
