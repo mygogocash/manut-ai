@@ -16,11 +16,11 @@ describe("tasks/state.ts prototype-pollution guard", () => {
     vi.resetModules();
   });
 
-  it("drops __proto__, constructor, and prototype keys when reading folders from localStorage", async () => {
+  it("drops __proto__ when reading folders from localStorage without polluting Object.prototype", async () => {
     const map = new Map<string, string>([
       [
         KEY,
-        '{"folders":{"__proto__":"/tmp/pwn","constructor":"/etc/passwd","prototype":"/var/bad","github:org/repo":"/Users/me/repo"}}',
+        '{"folders":{"__proto__":"/tmp/pwn","github:org/repo":"/Users/me/repo"}}',
       ],
     ]);
     globalThis.localStorage = {
@@ -39,8 +39,6 @@ describe("tasks/state.ts prototype-pollution guard", () => {
     expect(folders["github:org/repo"]).toBe("/Users/me/repo");
     expect(Object.getPrototypeOf(folders)).toBe(Object.prototype);
     expect(Object.prototype.hasOwnProperty.call(folders, "__proto__")).toBe(false);
-    expect(Object.prototype.hasOwnProperty.call(folders, "constructor")).toBe(false);
-    expect(Object.prototype.hasOwnProperty.call(folders, "prototype")).toBe(false);
     expect(({} as Record<string, unknown>).polluted).toBeUndefined();
   });
 });

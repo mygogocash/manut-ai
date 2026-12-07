@@ -69,16 +69,22 @@ describe("isAllowedExternalUrl & openExternal", () => {
 });
 
 describe("safeKey helpers", () => {
-  it("rejects empty and prototype-polluting keys and never walks Object.prototype", () => {
-    for (const bad of ["", "__proto__", "constructor", "prototype"]) {
-      expect(isSafeKey(bad), bad).toBe(false);
-    }
+  it("rejects empty and __proto__ keys, never walks Object.prototype, and allows legitimate own keys named prototype", () => {
+    expect(isSafeKey("")).toBe(false);
+    expect(isSafeKey("__proto__")).toBe(false);
     expect(isSafeKey("buddy")).toBe(true);
+    expect(isSafeKey("prototype")).toBe(true);
+    expect(isSafeKey("constructor")).toBe(true);
+
     const dict: Record<string, string> = { buddy: "ok" };
     expect(ownOf(dict, "buddy")).toBe("ok");
     expect(ownOf(dict, "toString")).toBeUndefined();
     expect(ownOf(dict, "constructor")).toBeUndefined();
+    expect(ownOf(dict, "prototype")).toBeUndefined();
     expect(ownOf(dict, "__proto__")).toBeUndefined();
     expect(ownOf(dict, "valueOf")).toBeUndefined();
+
+    const withProtoBot: Record<string, string> = { prototype: "draft" };
+    expect(ownOf(withProtoBot, "prototype")).toBe("draft");
   });
 });

@@ -3,7 +3,7 @@
 // markdown link with its own text keeps that text, with the small mark before it. A link to anything not
 // recognised (or a lookalike host) stays a plain link, shortened to its real host and path. Clicking opens
 // the link through the system (the desktop app's opener; a new tab in the browser build).
-import { memo, useEffect, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
 import { BrandIcon } from "../../ui/brandIcons";
 import { PrIcon } from "../../ui/PrIcon";
 import type { NodePr, PrState } from "../../lib/runs";
@@ -82,6 +82,28 @@ function open(e: MouseEvent<HTMLAnchorElement>, url: string) {
   void openExternal(url).catch(() => {});
 }
 
+const useBrowserLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
+
+/** Moves focus off `document.body` to the next enabled control in the current pane (or the main container) when a focused
+ *  `LinkChip` anchor transitions to an inert `<span>` because its URL became disallowed. */
+function recoverChipFocus(anchorFallback: HTMLElement | null): void {
+  const scope = anchorFallback?.closest<HTMLElement>('main, [role="main"]') ?? document.querySelector<HTMLElement>('main, [role="main"]');
+  const root: ParentNode = scope ?? document;
+  const focusables = Array.from(root.querySelectorAll<HTMLElement>('a[href], button:not(:disabled), textarea:not(:disabled), input:not(:disabled), select:not(:disabled)'));
+  const target =
+    (anchorFallback
+      ? focusables.find((el) => Boolean(anchorFallback.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING))
+      : undefined) ??
+    focusables[0] ??
+    scope ??
+    anchorFallback;
+  if (!target) return;
+  if (target.tabIndex < 0 && !target.hasAttribute("tabindex") && !target.matches("a[href], button, input, textarea, select")) {
+    target.setAttribute("tabindex", "-1");
+  }
+  target.focus();
+}
+
 /** `children` given (a markdown link with its own text): that text after the mark. Otherwise the label. A GitHub
  * pull request whose state is known (`prState`, from the plan's own `runs.prs`) leads with GitHub's state mark. */
 export const LinkChip = memo(function LinkChip({ url, children, prState }: { url: string; children?: ReactNode; prState?: PrState }) {
@@ -89,8 +111,20 @@ export const LinkChip = memo(function LinkChip({ url, children, prState }: { url
   const info = isAllowedExternalUrl(trimmed) ? classifyLink(trimmed) : null;
   const named = !!info && (info.service === "slack" || info.service === "discord") && !children;
   const p = usePlaces(named);
+  const wasSafe = useRef(info !== null);
+  const hadFocus = useRef(false);
+  const unsafeRef = useRef<HTMLSpanElement | null>(null);
+  useBrowserLayoutEffect(() => {
+    const isSafe = info !== null;
+    if (wasSafe.current && !isSafe) {
+      const lostToBody = !document.activeElement || document.activeElement === document.body || !document.activeElement.isConnected;
+      if (hadFocus.current && lostToBody) recoverChipFocus(unsafeRef.current);
+      hadFocus.current = false;
+    }
+    wasSafe.current = isSafe;
+  }, [info !== null]);
   // Reject non-http(s), malformed, or credential-bearing links as plain text rather than emitting a clickable `<a href>`.
-  if (!info) return <span className="lk-web" data-testid="link-unsafe">{children ?? url}</span>;
+  if (!info) return <span ref={unsafeRef} className="lk-web" data-testid="link-unsafe">{children ?? url}</span>;
   const common = {
     href: trimmed,
     title: trimmed,
@@ -98,6 +132,12 @@ export const LinkChip = memo(function LinkChip({ url, children, prState }: { url
     rel: "noreferrer",
     "data-service": info.service,
     "data-kind": info.kind,
+    onFocus: () => {
+      hadFocus.current = true;
+    },
+    onBlur: () => {
+      hadFocus.current = false;
+    },
     onClick: (e: MouseEvent<HTMLAnchorElement>) => open(e, trimmed),
   };
   if (info.service === "web") {

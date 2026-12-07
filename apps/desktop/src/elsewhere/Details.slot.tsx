@@ -1,6 +1,6 @@
 // Details panel: who the bot is, where it is right now (this chat + read-only sessions elsewhere),
 // and its routines from cron. Nothing here writes to another session.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { SlotProps } from "../features";
 import type { ReactNode as JSXChild } from "react";
 import type { Away, Bot, Routine } from "../lib/protocol";
@@ -34,6 +34,30 @@ import { t as tr } from "../i18n";
 export const slot = "detailsPanel";
 
 const SHOW = 6;
+const useBrowserLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
+
+/** Moves focus off `document.body` to an enabled control in the same or next session row (falling back to the details panel)
+ *  when a focused session link refreshes to a disallowed URL and swaps `<a>` for an inert `<div>`. */
+function recoverRowFocus(panel: HTMLElement | null, list: HTMLElement | null, sessionId: string): void {
+  const rowEl = list
+    ? Array.from(list.querySelectorAll<HTMLElement>('[data-testid="where-row"]')).find((el) => el.getAttribute("data-session") === sessionId) ?? null
+    : null;
+  const inRow = rowEl?.querySelector<HTMLElement>('a[href], button:not(:disabled)') ?? null;
+  if (inRow) {
+    inRow.focus();
+    return;
+  }
+  const controls = Array.from((list ?? panel ?? document).querySelectorAll<HTMLElement>('a[href], button:not(:disabled)'));
+  const target =
+    (rowEl ? controls.find((el) => Boolean(rowEl.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)) : undefined) ??
+    controls[0] ??
+    panel;
+  if (!target) return;
+  if (target.tabIndex < 0 && !target.hasAttribute("tabindex") && !target.matches("a[href], button, input, textarea, select")) {
+    target.setAttribute("tabindex", "-1");
+  }
+  target.focus();
+}
 
 export default function DetailsPanel({ bot, open, onClose }: SlotProps["detailsPanel"]) {
   const s = useStore();
@@ -104,9 +128,27 @@ function DetailsTab({ bot, open, head }: { bot: Bot; open: boolean; head: JSXChi
   const chat = s.chats[bot.name];
   const now = useNow(open && away.some((a) => a.running));
   const [all, setAll] = useState(false);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const listRef = useRef<HTMLUListElement | null>(null);
+  const focusedSession = useRef<string | null>(null);
+  const prevSafeUrls = useRef<Map<string, boolean>>(new Map());
   // Running sessions first, then most recent; a short list keeps Routines on screen.
   const sorted = [...away].sort((x, y) => Number(y.running) - Number(x.running) || y.last_active - x.last_active);
   const shown = all ? sorted : sorted.slice(0, SHOW);
+  const safeUrlKey = shown.map((a) => `${a.id}:${a.url && isAllowedExternalUrl(a.url) ? "1" : "0"}`).join("\u0000");
+
+  useBrowserLayoutEffect(() => {
+    const nextSafe = new Map<string, boolean>();
+    for (const a of shown) nextSafe.set(a.id, Boolean(a.url && isAllowedExternalUrl(a.url)));
+    const activeId = focusedSession.current;
+    if (activeId && prevSafeUrls.current.get(activeId) === true && !nextSafe.get(activeId)) {
+      const lostToBody = !document.activeElement || document.activeElement === document.body || !document.activeElement.isConnected;
+      if (lostToBody) recoverRowFocus(panelRef.current, listRef.current, activeId);
+      focusedSession.current = null;
+    }
+    prevSafeUrls.current = nextSafe;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [safeUrlKey]);
 
   // Fresh lists each time the panel opens. While open, the store itself re-reads the elsewhere list on
   // `elsewhere.update` and the routines on `routine.ran`, and this panel re-renders from that state.
@@ -123,7 +165,7 @@ function DetailsTab({ bot, open, head }: { bot: Bot; open: boolean; head: JSXChi
   const sources = sourceList(away.map((a) => a.source));
 
   return (
-    <div className="details-in ew-panel" data-testid="details-panel" data-tab="details">
+    <div ref={panelRef} className="details-in ew-panel" data-testid="details-panel" data-tab="details">
       {head}
       <div className="details-id">
         <Avatar bot={bot.name} size={40} />
@@ -149,7 +191,7 @@ function DetailsTab({ bot, open, head }: { bot: Bot; open: boolean; head: JSXChi
           {tr("pn.where", { bot: bot.display_name })}
           <span>{away.length + 1}</span>
         </div>
-        <ul className="ew-sess" data-testid="where-list">
+        <ul ref={listRef} className="ew-sess" data-testid="where-list">
           <li className="ew-ss here" data-testid="where-row" data-session="main">
             <span className="t1">{tr("pn.thisChat")}</span>
             <span className="st">{hereTime}</span>
@@ -206,6 +248,12 @@ function DetailsTab({ bot, open, head }: { bot: Bot; open: boolean; head: JSXChi
                     href={safeUrl}
                     rel="noreferrer"
                     title={tr("pn.openIn", { app: src })}
+                    onFocus={() => {
+                      focusedSession.current = a.id;
+                    }}
+                    onBlur={() => {
+                      if (focusedSession.current === a.id) focusedSession.current = null;
+                    }}
                     onClick={(e) => {
                       e.preventDefault();
                       void openExternal(safeUrl).catch(() => undefined);

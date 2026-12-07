@@ -1,8 +1,14 @@
+// @vitest-environment jsdom
 // Security regression tests for LinkChip (chat/parts/LinkChip.tsx): dangerous URL schemes and credential-bearing URLs must
-// render as inert text (never `<a href>`), and Slack/Discord channel label lookups must never return `Object.prototype` methods.
+// render as inert text (never `<a href>`), Slack/Discord channel label lookups must never return `Object.prototype` methods,
+// and transitioning a focused chip from allowed to disallowed recovers focus instead of dropping it to document.body.
+import { act } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToString } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { LinkChip } from "./LinkChip";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 describe("LinkChip security boundaries", () => {
   it("renders dangerous schemes and credential-bearing URLs as plain text with no clickable anchor", () => {
@@ -42,6 +48,35 @@ describe("LinkChip security boundaries", () => {
       const html = renderToString(<LinkChip url={url} />);
       expect(html, url).not.toContain("native code");
       expect(html, url).not.toContain("function ");
+    }
+  });
+
+  it("recovers keyboard focus to the next enabled control when a focused LinkChip transitions to a disallowed URL", async () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      const View = ({ url }: { url: string }) => (
+        <main>
+          <LinkChip url={url}>Link</LinkChip>
+          <button type="button" data-testid="after-chip">
+            Next
+          </button>
+        </main>
+      );
+      await act(async () => root.render(<View url="https://example.com/docs" />));
+      const anchor = host.querySelector<HTMLAnchorElement>("a[href]");
+      expect(anchor).not.toBeNull();
+      await act(async () => anchor!.focus());
+      expect(document.activeElement).toBe(anchor);
+
+      await act(async () => root.render(<View url="javascript:alert(1)" />));
+      expect(host.querySelector("a[href]")).toBeNull();
+      expect(host.querySelector('[data-testid="link-unsafe"]')).not.toBeNull();
+      expect(document.activeElement).toBe(host.querySelector('[data-testid="after-chip"]'));
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
     }
   });
 });
