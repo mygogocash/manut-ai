@@ -166,7 +166,7 @@ test("a read card and a send card over Manut's conversations post nothing before
 
   // the list under the box: the shop's other conversation, added at the person's own press
   const list = page.getByTestId("reach-list");
-  await expect(list.getByTestId("reach-add")).toHaveText("Let Manut reach another conversation…");
+  await expect(list.getByTestId("reach-add")).toHaveText("Let Manut reach another chat…");
   await list.getByTestId("reach-add").click();
   await page.getByTestId("bring-option").filter({ hasText: "Price list for March" }).click();
   await expect(list.getByTestId("reach-chip")).toHaveText(/1\s*Price list for March/);
@@ -221,7 +221,7 @@ test("a read card and a send card over Manut's conversations post nothing before
   await shot(page, "send");
 
   await send.getByTestId("reach-yes").click();
-  await expect(page.getByTestId("reach-line").filter({ hasText: "Sent to “Price list for March”, marked as from this conversation." })).toBeVisible();
+  await expect(page.getByTestId("reach-line").filter({ hasText: "Sent to “Price list for March”, marked as from this chat." })).toBeVisible();
   // the card settles as it is pressed, and its one post follows
   await expect.poll(async () => (await writes(page)).length).toBe(4);
   sent = await writes(page);
@@ -255,7 +255,7 @@ test("a Start conversation card posts the brief alone as the words, the conversa
   // Buddy asks to start a conversation: the card shows the brief whole, and only the owner's own message has gone
   await page.getByTestId("composer").fill("Can we plan a sale?");
   await page.getByTestId("send").click();
-  const start = page.getByTestId("reach-card").filter({ hasText: "Manut asks to start a new conversation" });
+  const start = page.getByTestId("reach-card").filter({ hasText: "Manut asks to start a new chat" });
   await expect(start).toBeVisible();
   await expect(start.getByTestId("reach-text")).toHaveText("Plan the Songkran sale");
   expect(await writes(page)).toHaveLength(1);
@@ -263,7 +263,7 @@ test("a Start conversation card posts the brief alone as the words, the conversa
   expect(await writes(page)).toHaveLength(1);
 
   await start.getByTestId("reach-yes").click();
-  await expect(page.getByTestId("reach-line").filter({ hasText: "Conversation started" })).toBeVisible();
+  await expect(page.getByTestId("reach-line").filter({ hasText: "Chat started" })).toBeVisible();
   await expect.poll(async () => (await writes(page)).length).toBe(2);
   // the brief is the whole text, and the asking chat's name is the field beside it: nothing of ours is in the words, so nothing leaks into the name
   expect((await writes(page))[1].body).toEqual({ text: "Plan the Songkran sale", sentOnFrom: "Can we plan a sale?" });
