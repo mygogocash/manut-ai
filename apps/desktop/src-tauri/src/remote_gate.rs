@@ -511,17 +511,18 @@ pub fn remote_passkey_begin(origin: String) -> Result<(), String> {
 }
 
 /// Draws a fresh 32-byte nonce outside the gate lock before issuing a challenge, returning `busy` if the system RNG
-/// fails so no zeroed array exists prior to filling (CodeQL `rust/hard-coded-cryptographic-value`, alert #75).
+/// fails so no zeroed array exists prior to filling (CodeQL `rust/hard-coded-cryptographic-value`, alert #75). Both
+/// clocks are sampled after acquiring the lock so challenge expiry and cleanup use post-wait timestamps.
 fn issue_with_nonce_source(
     lock: &Mutex<Option<Gate>>,
     binding: Binding,
     draw: impl FnOnce() -> Option<[u8; 32]>,
-    now: Instant,
-    wall: u64,
+    now: impl FnOnce() -> Instant,
+    wall: impl FnOnce() -> u64,
 ) -> Result<Issued, &'static str> {
     let nonce = draw().ok_or("busy")?;
     let mut held = lock.lock().unwrap_or_else(|e| e.into_inner());
-    held.get_or_insert_with(Gate::new).issue(binding, nonce, now, wall)
+    held.get_or_insert_with(Gate::new).issue(binding, nonce, now(), wall())
 }
 
 /// A new challenge for one decision, from the system's own generator: its id (the nonce) and when it expires. `busy`
@@ -529,7 +530,7 @@ fn issue_with_nonce_source(
 /// `unknown_device` for a phone not kept.
 #[tauri::command]
 pub fn remote_passkey_issue(binding: Binding) -> Result<Issued, String> {
-    issue_with_nonce_source(&GATE, binding, crate::remote_door::random32, Instant::now(), wall_ms()).map_err(String::from)
+    issue_with_nonce_source(&GATE, binding, crate::remote_door::random32, Instant::now, wall_ms).map_err(String::from)
 }
 
 /// What a checked answer was bound to, and its counter, as the page is told.
@@ -784,17 +785,65 @@ mod tests {
         assert_eq!(g.verify(&late.answer(&issued.id, &binding), A, t0).map(|v| v.1), Err("unknown"));
     }
 
-    /// `issue_with_nonce_source` draws distinct non-zero 32-byte nonces from `random32` and fails closed with `busy`
-    /// without storing a challenge when the random generator cannot answer.
+    /// `issue_with_nonce_source` draws distinct non-zero 32-byte nonces outside the gate lock, samples both clocks only
+    /// after acquiring the lock, and fails closed with `busy` without sampling clocks or storing a challenge on RNG error.
     #[test]
     fn issue_with_nonce_source_draws_fresh_nonces_and_fails_closed_on_rng_error() {
-        let lock: Mutex<Option<Gate>> = Mutex::new(Some(gate_with(vec![device(A, Level::Work, false, false)])));
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::{mpsc, Arc};
+        let lock = Arc::new(Mutex::new(Some(gate_with(vec![device(A, Level::Work, false, false)]))));
         let t0 = Instant::now();
         let binding = Binding { device_id: A.into(), request_id: work_binding(A, "1"), revision: 1, option_id: "once".into() };
-        assert_eq!(issue_with_nonce_source(&lock, binding.clone(), || None, t0, 0), Err("busy"));
+        assert_eq!(
+            issue_with_nonce_source(
+                &lock,
+                binding.clone(),
+                || None,
+                || panic!("monotonic clock must not be sampled on RNG error"),
+                || panic!("wall clock must not be sampled on RNG error"),
+            ),
+            Err("busy"),
+        );
         assert_eq!(lock.lock().unwrap().as_ref().unwrap().challenges.len(), 0);
-        let first = issue_with_nonce_source(&lock, binding.clone(), crate::remote_door::random32, t0, 0).unwrap();
-        let second = issue_with_nonce_source(&lock, binding, crate::remote_door::random32, t0, 0).unwrap();
+
+        // Hold the gate lock on another thread until `draw` completes so this proves nonce generation runs outside the
+        // lock and both clocks are sampled only after the lock is acquired.
+        let (locked_tx, locked_rx) = mpsc::channel();
+        let (drawn_tx, drawn_rx) = mpsc::channel();
+        let unlocked = Arc::new(AtomicBool::new(false));
+        let holder = {
+            let lock = Arc::clone(&lock);
+            let unlocked = Arc::clone(&unlocked);
+            std::thread::spawn(move || {
+                let guard = lock.lock().unwrap();
+                locked_tx.send(()).unwrap();
+                drawn_rx.recv().unwrap();
+                unlocked.store(true, Ordering::Release);
+                drop(guard);
+            })
+        };
+        locked_rx.recv().unwrap();
+        let first = issue_with_nonce_source(
+            &lock,
+            binding.clone(),
+            || {
+                let nonce = crate::remote_door::random32();
+                drawn_tx.send(()).unwrap();
+                nonce
+            },
+            || {
+                assert!(unlocked.load(Ordering::Acquire), "monotonic clock must be sampled after acquiring the gate lock");
+                t0
+            },
+            || {
+                assert!(unlocked.load(Ordering::Acquire), "wall clock must be sampled after acquiring the gate lock");
+                0
+            },
+        )
+        .unwrap();
+        holder.join().unwrap();
+
+        let second = issue_with_nonce_source(&lock, binding, crate::remote_door::random32, || t0, || 0).unwrap();
         assert_ne!(first.id, second.id);
         let first_bytes = crate::remote_keys::from_b64url(&first.id).unwrap();
         let second_bytes = crate::remote_keys::from_b64url(&second.id).unwrap();
