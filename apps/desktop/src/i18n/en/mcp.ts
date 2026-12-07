@@ -61,6 +61,7 @@ export const mcp = {
   "mcp.app.missing": "No value is kept for {names}, so no agent gets it. Choose Edit to add one.",
   // why no agent gets a server (`Shown::withheld` in src-tauri/src/mcp_servers.rs)
   "mcp.app.withheld.agent_folder": "It runs from a folder an agent works in (a project, a lane or your home folder), where that agent could change what runs, so no agent gets it. Keep the server's files in a folder no agent works in, then choose Edit and save their new place.",
+  "mcp.app.heldBy": "A lane's folder holds it back: {folder}. An agent can work in a lane, or in the project it was made from, so keep this server's files somewhere else, then save their new place.",
   "mcp.app.heldIn": "The folder that holds it back: {folder}. An agent worked there, and a session started there again would hold it back again. Choose Forget this folder only if you trust everything in it.",
   "mcp.app.forget": "Forget this folder",
   "mcp.app.forgetLabel": "Forget the folder {folder}",
