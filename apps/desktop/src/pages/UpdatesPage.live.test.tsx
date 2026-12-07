@@ -211,6 +211,25 @@ describe("the Updates page, mounted", () => {
     expect(q("upd-summary-switch")).toBeNull();
   });
 
+  it("sends the language the owner reads the app in with each save, read when the save is sent", async () => {
+    h.updatesList = (_cursor) => Promise.resolve({ shop: h.st.shops.current, posts: [], next: null });
+    const sw = { on: false, hour: 8, minute: 0, timeZone: "Asia/Bangkok", language: "en", maxDailySatang: 2 };
+    h.updatesSummary = () => Promise.resolve({ shop: h.st.shops.current, summary: sw });
+    const sent: unknown[] = [];
+    h.updatesSetSummary = (p) => {
+      sent.push(p);
+      return Promise.resolve({ shop: "pilot:a", summary: sw });
+    };
+    await open();
+    // The language changes after the card was drawn: the one at the click is the one sent.
+    await act(async () => setLang("ja"));
+    await click(q("upd-summary-switch"));
+    expect(sent).toEqual([{ shop: "pilot:a", on: true, language: "ja" }]);
+    await act(async () => setLang("zh"));
+    await click(q("upd-summary-switch"));
+    expect(sent[1]).toEqual({ shop: "pilot:a", on: true, language: "zh" });
+  });
+
   it("reads the switch again after every failed save, since the server may have saved it", async () => {
     h.updatesList = (_cursor) => Promise.resolve({ shop: h.st.shops.current, posts: [], next: null });
     const sw = { on: false, hour: 8, minute: 0, timeZone: "Asia/Bangkok", language: "en", maxDailySatang: 2 };

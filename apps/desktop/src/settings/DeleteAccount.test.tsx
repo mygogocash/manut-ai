@@ -18,7 +18,7 @@ import { withoutTags } from "../withoutTags";
 
 const words = (html: string) => withoutTags(html).replace(/&#x27;/g, "'").replace(/\s+/g, " ").trim();
 const noop = () => {};
-const SHOP = { id: "pilot:a", name: "Baan Mali" };
+const SHOP = { id: "pilot:a", name: "Northlight Studio" };
 const HELPED = { id: "pilot:b", name: "Khao Hom" };
 
 function view(over: Partial<DeleteAccountViewProps>): string {
@@ -71,7 +71,7 @@ describe("the page", () => {
   it("step 1, for an owner, says exactly what goes, what stays, and that it cannot be undone", () => {
     const text = words(view({ helping: [HELPED] }));
     expect(text).toBe(
-      "Delete your account What goes Your Manut AI account, and your sign-in on every device. Baan Mali, the workspace you own: its " +
+      "Delete your account What goes Your Manut AI account, and your sign-in on every device. Northlight Studio, the workspace you own: its " +
         "customers' messages, the replies, the payments, the LINE connection, the team and what it remembers, and your helpers' " +
         "access. Your access to Khao Hom as a helper. The workspace and everything in it stay with its owner. What stays Nothing on " +
         "this Mac is touched: your coding agents, your files and git stay as they are. Practice mode is unaffected. Step 1 of 2 " +
@@ -91,23 +91,23 @@ describe("the page", () => {
 
   it("step 2, for an owner, asks for the shop's name in a labelled field, and the red button submits the form", () => {
     const empty = view({ step: { kind: "confirm", busy: false } });
-    expect(words(empty)).toContain("Step 2 of 2 Delete Baan Mali and your account for good? This is the last step. You will be " +
-      "signed out, and nothing can be brought back. To confirm, type the workspace's name exactly as it is shown. Type Baan Mali");
+    expect(words(empty)).toContain("Step 2 of 2 Delete Northlight Studio and your account for good? This is the last step. You will be " +
+      "signed out, and nothing can be brought back. To confirm, type the workspace's name exactly as it is shown. Type Northlight Studio");
     expect(empty).toContain('<form class="st-del-dialog"');
     expect(confirmButton(empty)).toContain('type="submit"');
     expect(confirmButton(empty)).toContain('class="st-btn danger solid"');
     // Never greyed out for a name not typed yet: pressing says what is wrong beside the field (the page checks it first).
     expect(confirmButton(empty)).not.toContain("disabled");
-    expect(empty).toMatch(/<label class="st-del-field"><span>Type Baan Mali<\/span><input[^>]*autoComplete="off"|<label class="st-del-field"><span>Type Baan Mali<\/span><input[^>]*autocomplete="off"/);
+    expect(empty).toMatch(/<label class="st-del-field"><span>Type Northlight Studio<\/span><input[^>]*autoComplete="off"|<label class="st-del-field"><span>Type Northlight Studio<\/span><input[^>]*autocomplete="off"/);
     expect(empty).toContain('data-testid="delete-name-0"');
   });
 
   it("step 2, for an owner of several shops, asks for each name", () => {
-    const html = view({ owned: [SHOP, { id: "pilot:c", name: "Second" }], step: { kind: "confirm", busy: false }, typed: { "pilot:a": "Baan Mali" } });
+    const html = view({ owned: [SHOP, { id: "pilot:c", name: "Second" }], step: { kind: "confirm", busy: false }, typed: { "pilot:a": "Northlight Studio" } });
     expect(words(html)).toContain("Delete your workspaces and your account for good?");
     expect(html).toContain('data-testid="delete-name-1"');
     // A wrong name marks only the field that is wrong.
-    const wrong = view({ owned: [SHOP, { id: "pilot:c", name: "Second" }], step: { kind: "confirm", busy: false, error: "name" }, typed: { "pilot:a": "Baan Mali" } });
+    const wrong = view({ owned: [SHOP, { id: "pilot:c", name: "Second" }], step: { kind: "confirm", busy: false, error: "name" }, typed: { "pilot:a": "Northlight Studio" } });
     expect(/<input[^>]*data-testid="delete-name-0"[^>]*>/.exec(wrong)?.[0]).not.toContain("aria-invalid");
     expect(/<input[^>]*aria-invalid="true"[^>]*>/.exec(wrong)?.[0]).toContain('data-testid="delete-name-1"');
   });
@@ -120,7 +120,7 @@ describe("the page", () => {
   });
 
   it("while it runs, says so and takes no second press", () => {
-    const html = view({ step: { kind: "confirm", busy: true }, typed: { "pilot:a": "Baan Mali" } });
+    const html = view({ step: { kind: "confirm", busy: true }, typed: { "pilot:a": "Northlight Studio" } });
     expect(confirmButton(html)).toContain("disabled");
     expect(confirmButton(html)).toContain('aria-busy="true"');
     expect(words(html)).toContain("Deleting…");
@@ -142,13 +142,13 @@ describe("the page", () => {
       expect(words(html)).toContain(text);
     }
     expect(view({ step: { kind: "confirm", busy: false, error: "name" } })).toContain('aria-invalid="true"');
-    expect(view({ step: { kind: "confirm", busy: false, error: "name" }, typed: { "pilot:a": "Baan Mali" } })).not.toContain("aria-invalid");
+    expect(view({ step: { kind: "confirm", busy: false, error: "name" }, typed: { "pilot:a": "Northlight Studio" } })).not.toContain("aria-invalid");
     expect(words(view({ step: { kind: "what", error: "changed" } }))).toContain("Your workspaces changed since this page opened.");
   });
 
   it("when it is done, says so, what went, what became of Apple's link, and that Practice comes back at the next start", () => {
     const text = words(view({ step: { kind: "done", shops: [SHOP], left: [HELPED], apple: "revoked" } }));
-    expect(text).toBe("Delete your account Your account is deleted. Deleted with it: Baan Mali. You no longer help at Khao Hom. " +
+    expect(text).toBe("Delete your account Your account is deleted. Deleted with it: Northlight Studio. You no longer help at Khao Hom. " +
       "Sign in with Apple no longer lets Manut AI in. This Mac goes back to Practice mode at the next start. Restart now " +
       "Restarting stops terminals and coding sessions.");
     expect(words(view({ step: { kind: "done", shops: [], left: [], apple: "retrying" } })))
@@ -176,11 +176,11 @@ describe("the page", () => {
 
 describe("the rules the page keeps", () => {
   it("reads a typed name as the API does: outer spaces and how an accent was typed do not count", () => {
-    expect(sameName("  Baan Mali ", "Baan Mali")).toBe(true);
+    expect(sameName("  Northlight Studio ", "Northlight Studio")).toBe(true);
     expect(sameName("Café", "Café")).toBe(true);
-    expect(sameName("baan mali", "Baan Mali")).toBe(false);
+    expect(sameName("baan mali", "Northlight Studio")).toBe(false);
     expect(namesTyped([], {})).toBe(true);
-    expect(namesTyped([SHOP], { "pilot:a": "Baan Mali" })).toBe(true);
+    expect(namesTyped([SHOP], { "pilot:a": "Northlight Studio" })).toBe(true);
     expect(namesTyped([SHOP], {})).toBe(false);
   });
 

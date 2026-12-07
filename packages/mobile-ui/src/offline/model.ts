@@ -191,11 +191,14 @@ export const offlineErasures = (store: OfflineStore): number => erasureOf(store)
 /** Keeps what was read, when the copy is on: a copy that is off, or a read with nothing whole in it, sends nothing to the
  *  store. Answers whether anything was kept; a refusal is not the page's to show, since reading went on as it would have. */
 export async function keepRead(store: OfflineStore | null | undefined, scope: OfflineScope | null, read: OfflineRead,
-  now: number, reason: string): Promise<boolean> {
+  now: number, reason: string, since?: number): Promise<boolean> {
   if (!store || !scope || !id(scope.person) || !id(scope.workspace)) return false;
   const entries = entriesOf(read);
   if (entries.length === 0) return false;
-  const before = offlineErasures(store);
+  // `since` is the erasure count when the read BEGAN: a read that walked pages past an erase began before it, so counting
+  // from the moment of keeping would miss the erase that came while it walked.
+  const before = since ?? offlineErasures(store);
+  if (offlineErasures(store) !== before) return false;
   const status = await store.status();
   if (!status.ok || !status.value.on) return false;
   // Signed out meanwhile: this read belongs to a session that is over and is kept nowhere.
