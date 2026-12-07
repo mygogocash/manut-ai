@@ -14,7 +14,8 @@
 }
 .hs-greet {
   margin: 0;
-  font-size: 24px;
+  /* Scale the greeting with the shared text-size setting so Large and Small modes move the heading in step with the body. */
+  font-size: calc(24px * var(--ui-scale));
   font-weight: 600;
   line-height: 1.45;
   overflow-wrap: anywhere;
@@ -74,6 +75,10 @@
   flex: 0 0 min(84%, 300px);
   min-width: 0;
   scroll-snap-align: start;
+}
+/* A lone card spans the column cleanly in alignment with Needs you above it; two or more cards peek the next slide to invite swiping. */
+.hs-slide:only-child {
+  flex: 1 1 100%;
 }
 .hs-slide > .hs-card {
   height: 100%;

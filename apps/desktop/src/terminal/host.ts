@@ -67,8 +67,9 @@ export interface ShellHost {
   /** The terminal has drawn `bytes` more of shell `id`'s output (the PTY's output credit). */
   ack(id: number, bytes: number): void;
   resize(id: number, cols: number, rows: number): Promise<void>;
-  /** Stop the shell (hang-up, then a hard kill) and forget it. */
-  close(id: number): Promise<void>;
+  /** Stop the shell (hang-up, then a hard kill) and forget it. Resolves true only when it is known to have exited, as
+   *  `SessionHost.close` does (the same `session_close`, item crfj). */
+  close(id: number): Promise<boolean>;
 }
 
 // ---- Tauri ----------------------------------------------------------------------------------
@@ -129,7 +130,8 @@ class TauriShellHost implements ShellHost {
   async close(id: number) {
     this.drawn.delete(id);
     const { invoke } = await this.core();
-    await invoke("session_close", { id });
+    // Only the shell's exact true is an exit; anything else, an older shell's null included, is not confirmed.
+    return (await invoke<unknown>("session_close", { id })) === true;
   }
 }
 
@@ -298,8 +300,9 @@ export class MockShellHost implements ShellHost {
   }
   async close(id: number) {
     this.log({ op: "close", id });
-    this.live.delete(id);
     closeLocalKeep(this.g, id);
+    // a mock shell ends at once, so its exit is confirmed; an id this page does not hold has nothing to confirm (item crfj)
+    return this.live.delete(id);
   }
 }
 

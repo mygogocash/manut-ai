@@ -46,6 +46,7 @@ async function rig(rows: SavedSession[], opts: { manual?: boolean; holdReset?: (
   };
   host.close = async (id: number) => {
     closed.push(id);
+    return true;
   };
   const store = createStore(bridge);
   const sessions = createSessions(host, () => store);

@@ -146,10 +146,12 @@ impl Entries {
         self.0.is_empty()
     }
 
+    #[cfg(test)]
     pub fn len(&self) -> usize {
         self.0.len()
     }
 
+    #[cfg(test)]
     pub fn contains(&self, name: &str) -> bool {
         self.0.contains_key(name)
     }
@@ -240,6 +242,7 @@ impl McpFile {
     }
 
     /// The file, while it is kept.
+    #[cfg(test)]
     pub fn path(&self) -> Option<&Path> {
         self.path.as_deref()
     }

@@ -978,15 +978,20 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
   }
   async close(id: number) {
     this.log({ op: "close", id });
-    this.live.delete(id);
+    const held = this.live.delete(id);
     closeLocalKeep(this.g, id);
     // a program the helper kept for it goes with it, as a close ends the program
     const d = this.daemon();
+    let kept = false;
     for (const [heldId, n] of [...this.adopted]) {
       if (n !== id) continue;
+      kept = true;
       this.adopted.delete(heldId);
       if (d) d.held = d.held.filter((h) => h.id !== heldId);
     }
+    // As the shell answers (item crfj): a mock program ends at once, so its exit is confirmed, but not for an id this page does not
+    // hold, nor for one the helper keeps, whose end the real helper never reports to the app.
+    return held && !kept;
   }
 
   // ---- chat: a scripted agent with the same events the Rust adapters emit -------------------

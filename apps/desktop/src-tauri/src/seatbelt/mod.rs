@@ -306,6 +306,7 @@ pub fn git_dirs(lane: &Path) -> Option<(PathBuf, PathBuf)> {
 }
 
 /// The repository's git folder for a worktree lane (see `git_dirs`).
+#[cfg(test)]
 pub fn git_common_dir(lane: &Path) -> Option<PathBuf> {
     git_dirs(lane).map(|(_, common)| common)
 }

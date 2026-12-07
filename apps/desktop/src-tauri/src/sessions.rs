@@ -401,6 +401,7 @@ pub fn file_names(program: &str, os: Os) -> Vec<String> {
 }
 
 /// The first `dir/name` that `is_program` accepts.
+#[cfg(test)]
 pub fn resolve<X: Fn(&Path) -> bool>(program: &str, dirs: &[PathBuf], is_program: X, os: Os) -> Option<PathBuf> {
     let names = file_names(program, os);
     dirs.iter().flat_map(|d| names.iter().map(move |n| d.join(n))).find(|p| is_program(p))
@@ -1051,6 +1052,14 @@ impl Live {
 /// further writes fail at once instead of piling up.
 pub(crate) const INPUT_QUEUE: usize = 256;
 
+/// How long a closed terminal's program has after its hang-up before it is killed hard (unchanged by item crfj).
+pub(crate) const CLOSE_GRACE: Duration = Duration::from_millis(1500);
+/// How long the hard kill's end is waited for before a close says the exit was not confirmed.
+pub(crate) const KILL_REAP: Duration = Duration::from_millis(1000);
+/// How long `session_close` waits for the program's exit before it answers that the exit was not confirmed: the grace, the
+/// hard kill's reap and the writer's 200 ms, with room for a busy machine. Past it the stop carries on in the background.
+pub const CLOSE_EXIT_LIMIT: Duration = Duration::from_millis(4000);
+
 /// Reads from the PTY are merged into one message of up to this many bytes...
 pub(crate) const COALESCE_BYTES: usize = 64 * 1024;
 /// ...collected for at most this long after the first byte arrives (keeps typing echo prompt).
@@ -1586,20 +1595,41 @@ impl Sessions {
         Ok(())
     }
 
-    /// Stop the session's program (hang-up, then a hard kill after a grace period) and forget it.
+    /// Stop the session's program (hang-up, then a hard kill after a grace period) and forget it, without waiting for the end.
     pub fn close(&self, id: u32) {
+        let _ = self.close_waiting(id, Duration::ZERO);
+    }
+
+    /// Stop the session's program as [`Sessions::close`] does, and answer whether it is known to have exited within `limit`
+    /// (item crfj, CodeRabbit on #615). The page's `closeProgram` starts a chat on the same conversation only on `true`, so the
+    /// answer is a termination barrier: `true` only once the program's own wait returned. False for a stop still under way
+    /// when `limit` passes (it carries on in the background, grace and hard kill unchanged), for an id this app does not hold
+    /// (nothing here can say whether it ended), and for a terminal the macOS helper keeps: the helper lets the app go of it
+    /// before it signals it, so no exit of its ever reaches the app, and its close cannot be confirmed here.
+    pub fn close_waiting(&self, id: u32, limit: Duration) -> bool {
         #[cfg(target_os = "macos")]
         let remote = self.remote.lock().unwrap().remove(&id);
         #[cfg(target_os = "macos")]
         if let Some(remote) = remote {
-            remote.client.close(&remote.record.id);
-            self.held.lock().unwrap().remove(&remote.record.id);
-            return;
+            // The helper's request can wait up to five seconds behind its shared serial lock, longer than any close
+            // deadline, so it runs on its own thread and the caller's limit never waits on it. The answer is false
+            // either way (no exit reaches the app), and the close itself is not cancelled.
+            let held = self.held.clone();
+            named(format!("manut-pty-{id}-helper-close"), move || {
+                remote.client.close(&remote.record.id);
+                held.lock().unwrap().remove(&remote.record.id);
+            });
+            return false;
         }
-        let live = self.live.lock().unwrap().remove(&id);
-        if let Some(s) = live {
-            named(format!("manut-pty-{id}-close"), move || stop(s, Duration::from_millis(1500)));
+        let Some(s) = self.live.lock().unwrap().remove(&id) else { return false };
+        let (tell, heard) = mpsc::channel();
+        named(format!("manut-pty-{id}-close"), move || {
+            let _ = tell.send(stop(s, CLOSE_GRACE));
+        });
+        if limit.is_zero() {
+            return false;
         }
+        heard.recv_timeout(limit).unwrap_or(false)
     }
 
     /// A lane script has a deadline and its folder may go next. Finish synchronously, including background children of a
@@ -1639,7 +1669,7 @@ impl Sessions {
     /// are not touched: they are let go of by [`Sessions::detach_kept`] or ended by [`Sessions::close_all`], by a press.
     pub fn close_local(&self) {
         let all: Vec<(u32, Live)> = self.live.lock().unwrap().drain().collect();
-        let handles: Vec<_> = all.into_iter().map(|(id, s)| named(format!("manut-pty-{id}-close"), move || stop(s, Duration::from_millis(400)))).collect();
+        let handles: Vec<_> = all.into_iter().map(|(id, s)| named(format!("manut-pty-{id}-close"), move || { stop(s, Duration::from_millis(400)); })).collect();
         for h in handles {
             let _ = h.join();
         }
@@ -2141,8 +2171,9 @@ pub(crate) fn coalesce(rx: Receiver<Vec<u8>>, max: usize, window: Duration, mut 
 
 /// Hang up the program's process group, wait up to `grace`, then kill it hard. Dropping the master side
 /// closes the terminal, which hangs up anything still attached to it. A writer thread stuck on a full PTY
-/// is waited for only briefly: it ends once the terminal is gone, and nothing here waits on it for long.
-fn stop(mut s: Live, grace: Duration) {
+/// is waited for only briefly: it ends once the terminal is gone, and nothing here waits on it for long. True when the
+/// program's own wait returned: it exited by itself, at the hang-up, or at the hard kill within [`KILL_REAP`] after it.
+fn stop(mut s: Live, grace: Duration) -> bool {
     s.out.close();
     // A program that already ended is not signalled: its pid may belong to someone else by now.
     if !s.exited.load(Ordering::SeqCst) {
@@ -2158,11 +2189,14 @@ fn stop(mut s: Live, grace: Duration) {
         }
         flag.load(Ordering::SeqCst)
     };
-    if !wait(&exited, grace) {
+    let ended = wait(&exited, grace) || {
         signal_group(pid, true);
-    }
+        // A hard kill cannot be refused, but the program is gone only once its wait returns, so that is waited for too.
+        wait(&exited, KILL_REAP)
+    };
     drop(master);
     wait(&writer_done, Duration::from_millis(200));
+    ended
 }
 
 /// SIGHUP (or SIGKILL when `hard`) to the session's process group. The child is a session leader (the
@@ -3262,6 +3296,98 @@ mod tests {
             thread::sleep(Duration::from_millis(20));
         }
         false
+    }
+
+    /// Whether process `pid` is still there (unix: signal 0 checks without sending anything).
+    #[cfg(unix)]
+    fn alive(pid: u32) -> bool {
+        unsafe { libc::kill(pid as i32, 0) == 0 }
+    }
+
+    #[cfg(unix)]
+    fn pid_of(s: &Sessions, id: u32) -> u32 {
+        s.live.lock().unwrap().get(&id).and_then(|l| l.pid).unwrap()
+    }
+
+    /// Starts `script` with its output and its exit sent down channels, so a test waits on a signal and never polls.
+    #[cfg(unix)]
+    fn spawn_signalled(s: &Sessions, script: &str) -> (u32, mpsc::Receiver<Vec<u8>>, mpsc::Receiver<Option<u32>>) {
+        let (out_tx, out_rx) = mpsc::channel();
+        let (exit_tx, exit_rx) = mpsc::channel();
+        let id = s
+            .spawn(
+                ["/bin/sh", "-c", script].iter().map(OsString::from).collect(),
+                &std::env::temp_dir().canonicalize().unwrap(),
+                None,
+                &[],
+                80,
+                24,
+                move |ev| match ev {
+                    Output::Data(b) => {
+                        let _ = out_tx.send(b);
+                    }
+                    Output::Exit(c) => {
+                        let _ = exit_tx.send(c);
+                    }
+                },
+            )
+            .unwrap();
+        (id, out_rx, exit_rx)
+    }
+
+    /// Reads the program's output until `needle` has come, or fails after ten seconds.
+    #[cfg(unix)]
+    fn wait_for_text(out: &mpsc::Receiver<Vec<u8>>, needle: &str) {
+        let mut seen = String::new();
+        while !seen.contains(needle) {
+            let chunk = out.recv_timeout(Duration::from_secs(10)).unwrap_or_else(|_| panic!("no {needle:?} in {seen:?}"));
+            seen.push_str(&String::from_utf8_lossy(&chunk));
+        }
+    }
+
+    /// Item crfj: a waiting close answers true only once the program has exited, so a chat started after it cannot overlap it.
+    #[cfg(unix)]
+    #[test]
+    fn a_waiting_close_answers_true_only_after_the_program_exited() {
+        let s = Sessions::default();
+        let (id, _out, _exit) = collect(&s, &["/bin/sh", "-c", "sleep 68"], 80, 24);
+        let pid = pid_of(&s, id);
+        assert!(alive(pid));
+        assert!(s.close_waiting(id, CLOSE_EXIT_LIMIT));
+        assert!(!alive(pid), "true was answered while the program was still there");
+        // a second close of the same id has nothing to confirm, and an id never started neither
+        assert!(!s.close_waiting(id, CLOSE_EXIT_LIMIT));
+        assert!(!s.close_waiting(u32::MAX, CLOSE_EXIT_LIMIT));
+    }
+
+    /// Item crfj: a program that ignores the hang-up is killed hard after the whole grace, which the barrier does not shorten,
+    /// and the answer comes after that kill.
+    #[cfg(unix)]
+    #[test]
+    fn a_waiting_close_of_a_program_that_ignores_the_hang_up_answers_after_the_hard_kill() {
+        let s = Sessions::default();
+        let (id, out, _exit) = spawn_signalled(&s, "trap '' HUP; echo ready; while :; do sleep 0.05; done");
+        wait_for_text(&out, "ready");
+        let pid = pid_of(&s, id);
+        let begun = Instant::now();
+        assert!(s.close_waiting(id, CLOSE_EXIT_LIMIT));
+        assert!(begun.elapsed() >= CLOSE_GRACE, "the grace was cut short: {:?}", begun.elapsed());
+        assert!(!alive(pid));
+    }
+
+    /// Item crfj: past its limit a waiting close says the exit was not confirmed, never that it happened, and the stop carries on:
+    /// the hard kill still comes after the grace.
+    #[cfg(unix)]
+    #[test]
+    fn a_waiting_close_past_its_limit_is_not_confirmed_and_the_stop_carries_on() {
+        let s = Sessions::default();
+        let (id, out, exit) = spawn_signalled(&s, "trap '' HUP; echo ready; while :; do sleep 0.05; done");
+        wait_for_text(&out, "ready");
+        let pid = pid_of(&s, id);
+        assert!(!s.close_waiting(id, Duration::from_millis(50)));
+        assert!(alive(pid), "the program is still in its grace when the answer comes");
+        exit.recv_timeout(Duration::from_secs(10)).expect("the stop did not carry on to the hard kill");
+        assert!(!alive(pid));
     }
 
     #[cfg(unix)]
