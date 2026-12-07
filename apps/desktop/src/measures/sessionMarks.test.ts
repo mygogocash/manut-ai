@@ -18,13 +18,32 @@ const SESSION = "11111111-2222-4333-8444-555555555555";
 const LONG = { timeout: 8000 };
 /** The test itself is given longer than the wait inside it. */
 const TEST = 20_000;
+/** Step size in simulated milliseconds when advancing fake timers until a condition holds. */
+const STEP_MS = 10;
 /** Long enough for the mock agent to say everything it says as it starts, which is a few timers of 20 to 40 ms. */
 const SETTLED = 400;
 
 let told: { kind: MeasureMark; ms: number }[] = [];
-const settled = () => new Promise<void>((done) => setTimeout(done, SETTLED));
+// Fake timers let MockHost's startup timers settle deterministically without spending real wall-clock seconds.
+const settled = () => vi.advanceTimersByTimeAsync(SETTLED);
+
+/** Advances fake timers in bounded steps until `check` passes, rethrowing the last assertion failure at the limit. */
+async function advanceUntil(check: () => void, limitMs: number = LONG.timeout): Promise<void> {
+  let lastError: unknown;
+  for (let elapsed = 0; elapsed <= limitMs; elapsed += STEP_MS) {
+    try {
+      check();
+      return;
+    } catch (error) {
+      lastError = error;
+    }
+    await vi.advanceTimersByTimeAsync(STEP_MS);
+  }
+  throw lastError;
+}
 
 beforeEach(() => {
+  vi.useFakeTimers();
   setLang("en");
   (globalThis as { localStorage?: unknown }).localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
   resetStart();
@@ -36,6 +55,8 @@ beforeEach(() => {
   });
 });
 afterEach(() => {
+  vi.clearAllTimers();
+  vi.useRealTimers();
   setMeasures(null);
   resetStart();
 });
@@ -55,7 +76,7 @@ describe("a chat that goes on by itself at a start", () => {
   it("is told once, when the chat the terminal helper kept speaks first", async () => {
     const sessions = rig(heldBy("s1"));
     sessions.restore([kept]);
-    await vi.waitFor(() => expect(told.map((m) => m.kind)).toEqual(["chat"]), LONG);
+    await advanceUntil(() => expect(told.map((m) => m.kind)).toEqual(["chat"]));
     expect(Number.isFinite(told[0]!.ms) && told[0]!.ms >= 0).toBe(true);
     // what it replays after that, and the live line that follows, are not another first event
     await settled();
@@ -65,7 +86,7 @@ describe("a chat that goes on by itself at a start", () => {
   it("is told for each kept chat, and only once for each", async () => {
     const sessions = rig(heldBy("s1", "s2"));
     sessions.restore([kept, { ...kept, id: "s2", agentSession: "99999999-2222-4333-8444-555555555555" }]);
-    await vi.waitFor(() => expect(told).toHaveLength(2), LONG);
+    await advanceUntil(() => expect(told).toHaveLength(2));
     await settled();
     expect(told.map((m) => m.kind)).toEqual(["chat", "chat"]);
   }, TEST);
@@ -75,13 +96,13 @@ describe("a chat that goes on by itself at a start", () => {
     const sessions = rig(g);
     sessions.restore([kept]);
     // the helper cannot be asked, so the chat waits paused with nothing said by it
-    await vi.waitFor(() => expect(sessions.getState().list[0]).toMatchObject({ status: "exited", paused: true }), LONG);
+    await advanceUntil(() => expect(sessions.getState().list[0]).toMatchObject({ status: "exited", paused: true }));
     await settled();
     expect(told).toEqual([]);
     // the person presses Resume once the helper can be asked: that start is theirs, and it is not the app's start to time
     g.__manutMockLaneUnreachable = false;
     await sessions.resume("s1");
-    await vi.waitFor(() => expect(sessions.getState().list[0]).toMatchObject({ status: "running" }), LONG);
+    await advanceUntil(() => expect(sessions.getState().list[0]).toMatchObject({ status: "running" }));
     await settled();
     expect(told).toEqual([]);
   }, TEST);
@@ -95,7 +116,7 @@ describe("a chat that goes on by itself at a start", () => {
     // a chat the person starts now speaks, and that is not the app's start
     const id = sessions.draft("claude");
     await sessions.start(id, "hello");
-    await vi.waitFor(() => expect(sessions.getState().list.find((r) => r.id === id)?.status).toBe("running"), LONG);
+    await advanceUntil(() => expect(sessions.getState().list.find((r) => r.id === id)?.status).toBe("running"));
     await settled();
     expect(told).toEqual([]);
   }, TEST);

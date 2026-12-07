@@ -31,7 +31,9 @@ const LANES = "/w/.manut/lanes/northlight-portal";
 const GB = 1024 ** 3;
 const T0 = 1_800_000_000_000;
 const MIN = 60_000;
-const tick = () => new Promise((r) => setTimeout(r, 0));
+// Every host call and clock in this suite is in-memory, so yielding with setImmediate drains all chained microtasks
+// without paying Node's 1 ms minimum clamp on setTimeout(0) thirty times per settle().
+const tick = () => new Promise<void>((r) => setImmediate(r));
 const settle = async () => {
   for (let i = 0; i < 30; i++) await tick();
 };

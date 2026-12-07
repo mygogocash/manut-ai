@@ -16,7 +16,7 @@
 import { t } from "../../i18n";
 import { isObj } from "../../lib/guards";
 import type { CloudConsent, ConsentOps } from "../consent";
-import { OpError } from "../mock/host";
+import { OpError } from "../opError";
 import type { OwnerLink } from "./connections";
 import type { ShopAnswer } from "./shops";
 

@@ -245,6 +245,7 @@ impl AgentAsks {
 
     /// One answer to an ask of chat `chat`: refused with nothing sent, or decided in the store and only then handed to
     /// `deliver`. The same command id gets the same receipt and nothing more.
+    #[cfg(test)]
     pub fn answer(&self, chat: u32, a: &Answer, deliver: impl FnOnce() -> Result<(), String>) -> Receipt {
         self.answer_once(chat, a, deliver).0
     }

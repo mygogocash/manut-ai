@@ -9,6 +9,7 @@ import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { MacTab, practiceBackend, appEn as s } from "@manut/mobile-ui";
 import { PHONE_MOST, capGrant, grantFloor, grantFloorLink, phoneMay } from "../src/grantFloor";
+import { quickTimers, withNormalTimers } from "./quickTimers";
 
 const ME = "0F8FAD5B-D9CB-469F-A165-70867728950E";
 const OTHER = "7C9E6679-7425-40DE-944B-E07FC1F90AE7";
@@ -16,7 +17,6 @@ const WATCH: Grant = { level: "watch", terminal: false, manage: false };
 const ANSWER: Grant = { level: "answer", terminal: false, manage: false };
 const WORK: Grant = { level: "work", terminal: false, manage: false };
 const WORK_ALL: Grant = { level: "work", terminal: true, manage: true };
-const quick = { set: (run: () => void) => setTimeout(run, 0), clear: (h: unknown) => clearTimeout(h as ReturnType<typeof setTimeout>) };
 
 /** A session that records what reaches the Mac and answers each request with `answer`. */
 function fakeLink(answer: (message: Message) => Message | null = () => ({ t: "done" })) {
@@ -149,15 +149,15 @@ describe("the app's floor: Work, never Terminal or Manage", () => {
 
 describe("the pages under the floor, at each grant the Mac gives", () => {
   it("offers New chat where the Mac gives Work, even one that also gives Terminal and Manage", async () => {
-    const pretend = practiceBackend({ paired: true, grant: WORK_ALL, timers: quick });
-    render(<MacTab s={s} backend={grantFloor(pretend)} practice={pretend} />);
+    const pretend = practiceBackend({ paired: true, grant: WORK_ALL, timers: quickTimers });
+    render(<MacTab s={s} backend={withNormalTimers(grantFloor(pretend))} practice={pretend} />);
     expect(await screen.findByRole("button", { name: s.mac.newThread })).toBeTruthy();
   });
 
   for (const grant of [WATCH, ANSWER]) {
     it(`offers no New chat where the Mac gives ${grant.level}: the Mac stays the authority below the floor`, async () => {
-      const pretend = practiceBackend({ paired: true, grant, timers: quick });
-      render(<MacTab s={s} backend={grantFloor(pretend)} practice={pretend} />);
+      const pretend = practiceBackend({ paired: true, grant, timers: quickTimers });
+      render(<MacTab s={s} backend={withNormalTimers(grantFloor(pretend))} practice={pretend} />);
       expect(await screen.findByRole("button", { name: /December client update/ })).toBeTruthy();
       expect(screen.queryByRole("button", { name: s.mac.newThread })).toBeNull();
     });
