@@ -37,11 +37,13 @@ export class AddRaced extends Error {
 const RETRY_WITH_ID = new Set(["unavailable", "disconnected"]);
 
 /** What an add with an idempotent `addId` came to when the first call failed (item 327b):
- *  - `already_on` on a call that carried our `addId` proves ANOTHER device won the race -> reread `team.state` and throw `AddRaced`.
+ *  - `already_on` on a call that carried our `addId` proves ANOTHER device won the race -> reread `team.state` and throw `AddRaced`
+ *    only when the reread still lists `member` (otherwise another device removed it since, so rethrow the refusal).
  *  - `unavailable` / `disconnected` retries `team.add` ONCE with the exact same `addId`: 200 (`alreadyAddedByThisRequest` or fresh)
- *    proves it was ours (safe to apply our custom name); `already_on` proves another device won (`AddRaced`); another lost reply
- *    throws `AddUnsure` without overwriting blindly. */
+ *    proves it was ours (safe to apply our custom name); `already_on` proves another device won (`AddRaced` if still on team); any
+ *    other retry failure (including `signed_out`) throws `AddUnsure` because the first call may already have created the member. */
 export async function settledAddWithId(
+  member: string,
   refusal: unknown,
   retryWithSameId: () => Promise<TeamState & { alreadyAddedByThisRequest?: boolean }>,
   reread: () => Promise<TeamState>,
@@ -55,7 +57,8 @@ export async function settledAddWithId(
     } catch {
       throw new AddUnsure(refusal);
     }
-    throw new AddRaced(team, msg);
+    if (team.members.includes(member)) throw new AddRaced(team, msg);
+    throw refusal;
   }
   if (typeof code !== "string" || !RETRY_WITH_ID.has(code)) throw refusal;
   try {
@@ -69,13 +72,14 @@ export async function settledAddWithId(
       } catch {
         throw new AddUnsure(retryErr);
       }
-      const retryMsg = typeof (retryErr as { message?: unknown } | null)?.message === "string" ? (retryErr as { message: string }).message : msg;
-      throw new AddRaced(team, retryMsg);
+      if (team.members.includes(member)) {
+        const retryMsg = typeof (retryErr as { message?: unknown } | null)?.message === "string" ? (retryErr as { message: string }).message : msg;
+        throw new AddRaced(team, retryMsg);
+      }
+      throw retryErr;
     }
-    if (typeof retryCode === "string" && (RETRY_WITH_ID.has(retryCode) || retryCode === "offline")) {
-      throw new AddUnsure(retryErr);
-    }
-    throw retryErr;
+    // The first call lost its reply, so any non-`already_on` failure on the retry leaves the outcome unknown: never claim nothing was created.
+    throw new AddUnsure(retryErr);
   }
 }
 

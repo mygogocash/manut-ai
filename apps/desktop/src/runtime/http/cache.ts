@@ -192,7 +192,15 @@ function workOf(w: ShopWork) {
     tasks: w.tasks.map(taskOf),
     schedules: w.schedules.map(scheduleOf),
     attention: w.attention.map(attentionOf),
-    team: { paused: w.team.paused, since: w.team.since, members: w.team.members, names: w.team.names, ...(w.team.stopsJobs ? { stopsJobs: true } : {}), ...(w.team.pausedMembers ? { pausedMembers: { ...w.team.pausedMembers } } : {}) },
+    team: {
+      paused: w.team.paused,
+      since: w.team.since,
+      members: w.team.members,
+      names: w.team.names,
+      ...(w.team.stopsJobs ? { stopsJobs: true } : {}),
+      ...(w.team.pausedMembers ? { pausedMembers: { ...w.team.pausedMembers } } : {}),
+      ...(w.team.memberLimit !== undefined ? { memberLimit: w.team.memberLimit } : {}),
+    },
     routines: w.routines.map((r) => ({
       id: r.id,
       name: r.name,

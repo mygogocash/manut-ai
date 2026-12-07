@@ -306,6 +306,8 @@ export class HttpHost {
   private readonly devices: DeviceWatch;
   /** The routine removal asks this runtime opened and how each was settled, live only (removal.ts). */
   private readonly routineRemovals = new RemovalRequests();
+  /** Cleanup hooks registered by sub-handlers (e.g. live invite approvals) to drop held in-memory state on sign-out or stop. */
+  private readonly onForget: (() => void)[] = [];
   /** What the screens are answered from: the latest good read, or while the API cannot be reached the kept one. */
   private snapshot: ShopSnapshot | null = null;
   /** The shop the person chose to view, when they are in several; the first one listed until they choose. */
@@ -426,6 +428,7 @@ export class HttpHost {
     this.closings.clear();
     this.chat.forget();
     this.forgotten += 1;
+    for (const clear of this.onForget) clear();
     this.viewing = null;
     this.departed = [];
     this.firstAsked = false;
@@ -446,6 +449,7 @@ export class HttpHost {
       this.closings.clear();
       this.chat.forget();
       this.forgotten += 1;
+      for (const clear of this.onForget) clear();
       this.viewing = null;
       this.departed = [];
       this.firstAsked = false;
@@ -2196,7 +2200,10 @@ export class HttpHost {
       // the owner about shows in Needs you at once, from a new read of the shop.
       ...googleHandlers(this.ownerLink(), { asked: () => this.refresh() }),
       // Settings › People: who can use Manut AI for the shop, invites, removal and cover, with the owner's session (people.ts).
-      ...peopleHandlers(this.ownerLink()),
+      ...peopleHandlers(this.ownerLink(), {
+        generation: () => this.forgotten,
+        onForget: (clear) => this.onForget.push(clear),
+      }),
       // Settings › Permission: the shop's consent to cloud work, read, given and withdrawn with the owner's session (consent.ts).
       ...consentHandlers(this.ownerLink()),
       // The owner's link code, asked for with the sign-in and handed to the page that asked: held nowhere here (ownerCode.ts).

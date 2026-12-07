@@ -18,6 +18,7 @@ import type { Op, OpParams, OpResult, ShopRow } from "../lib/protocol";
 import { MAX_HELPER_NAME, MAX_HELPERS, type HelperAccess, type HelperPlace, type InviteApproval, type ShopHelper, type ShopInvite, type ShopPeople } from "../runtime/people";
 import { Toggle } from "./kit";
 import { formKeys } from "./formKeys";
+import { useFocusBack } from "./focusBack";
 import { LOADING, load, newestOnly, unavailable, type Load } from "./load";
 import { Loading } from "./Loading";
 import { OwnerCodePane } from "./OwnerCodePane";
@@ -806,6 +807,10 @@ export function usePeople(shop: string | null, row: ShopRow | null, shopName: st
   const mineEdits = useRef(0);
   /** Holds an unsettled invite approval so cancel, workspace switch, or unmount settles it declined cleanly. */
   const openApproval = useRef<{ shop: string; approval: InviteApproval } | null>(null);
+  /** Tracks whether the hook is still mounted so an in-flight approval resolving after unmount is declined before closing. */
+  const mounted = useRef(true);
+  /** Tracks an in-flight `openInviteApproval` call so unmount waits briefly to decline it before closing the client. */
+  const openingApproval = useRef<Promise<void> | null>(null);
   /** Synchronous in-flight guard preventing double-clicks before React commits `ui.busy`. */
   const inFlight = useRef(false);
   const again = useRef<() => void>(() => undefined);
@@ -819,16 +824,30 @@ export function usePeople(shop: string | null, row: ShopRow | null, shopName: st
 
   useEffect(() => {
     if (!offered) return;
+    mounted.current = true;
     const own = createRuntime();
     client.current = own;
     return () => {
-      if (openApproval.current) {
-        const pending = openApproval.current;
-        openApproval.current = null;
-        void own.request("people.inviteApprovalDecision", { shop: pending.shop, approval: pending.approval, approve: false }).catch(() => undefined);
-      }
+      mounted.current = false;
       client.current = null;
-      own.close();
+      const pending = openApproval.current;
+      openApproval.current = null;
+      const inFlightOpen = openingApproval.current;
+      if (!pending && !inFlightOpen) {
+        own.close();
+        return;
+      }
+      // Wait briefly for any open or in-flight invite approval decline to settle before closing `own`, so runtimes such as
+      // MockRuntime record the decline cleanly instead of rejecting after `close()`.
+      const finish = async () => {
+        if (pending) {
+          await own.request("people.inviteApprovalDecision", { shop: pending.shop, approval: pending.approval, approve: false }).catch(() => undefined);
+        }
+        if (inFlightOpen) {
+          await inFlightOpen.catch(() => undefined);
+        }
+      };
+      void Promise.race([finish(), new Promise<void>((resolve) => setTimeout(resolve, 1500))]).finally(() => own.close());
     };
   }, [offered]);
   useEffect(
@@ -989,15 +1008,23 @@ export function usePeople(shop: string | null, row: ShopRow | null, shopName: st
     if (state.kind !== "ready" || inFlight.current) return;
     inFlight.current = true;
     const data = state.value;
+    const visit = visits.current;
+    const ownAtStart = client.current;
     changes.current += 1;
     dispatch({ type: "begin", at });
+    let finishOpening: (() => void) | null = null;
+    if (todo.what === "openInviteApproval") {
+      openingApproval.current = new Promise<void>((resolve) => {
+        finishOpening = resolve;
+      });
+    }
     try {
       const step = await peopleDo(calls, data, todo);
-      // The owner switched shops while the change was on its way: what it did belongs to the shop it was sent for, not the one shown
-      // now (the change itself went with that shop's session), so it is not put on this page.
-      if (viewing.current !== data.shop) {
+      // The page unmounted, switched shops, or revisited (`A -> B -> A`) while the change was on its way: decline any newly
+      // opened invite approval on the client that opened it and never write stale state into the current visit.
+      if (!mounted.current || visits.current !== visit || viewing.current !== data.shop) {
         if (step.action.type === "inviteApproval") {
-          void calls.inviteApprovalDecision?.(data.shop, step.action.approval, false).catch(() => undefined);
+          await ownAtStart?.request("people.inviteApprovalDecision", { shop: data.shop, approval: step.action.approval, approve: false }).catch(() => undefined);
         }
         return;
       }
@@ -1014,6 +1041,10 @@ export function usePeople(shop: string | null, row: ShopRow | null, shopName: st
       dispatch(step.action);
       if (step.reread) void refresh();
     } finally {
+      if (finishOpening) {
+        openingApproval.current = null;
+        (finishOpening as () => void)();
+      }
       inFlight.current = false;
     }
   };
@@ -1108,6 +1139,12 @@ export function PeoplePage() {
   const s = useStore();
   const row = s.shops.list.find((r) => r.id === s.shops.current) ?? null;
   const p = usePeople(s.shops.current, row, viewedShopName(s));
+  // Restore keyboard focus to Invite (or the next enabled control) when closing the invite form or approval card.
+  useFocusBack(p?.ui.ask?.kind === "invite", () =>
+    document.querySelector<HTMLElement>(
+      '[data-testid="people-invite"]:not(:disabled), [data-testid="people-copy-big"]:not(:disabled), [data-testid="people-invite"]',
+    ),
+  );
   // How the person signed in, for the link code's words: only Connected has a sign-in (Practice has none).
   const started = startedRuntime();
   const signIn = useSignIn(started.mode === "connected" && runtimeKind(started) === "http" ? started.origin : null);

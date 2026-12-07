@@ -17,7 +17,7 @@ import { t } from "../i18n";
 import { composing } from "../lib/ime";
 import type { TeamState } from "../runtime/mission";
 import { getStore, useStore } from "../state/store";
-import { AddRaced } from "../state/teamAdd";
+import { AddRaced, AddUnsure } from "../state/teamAdd";
 import { useDialogFocus } from "../ui/ConfirmDialog";
 import { Avatar } from "../ui";
 import { Icon } from "../ui/icons";
@@ -73,6 +73,9 @@ export function AddMemberCard({ offer, first, onClose, onTeam, onAdded }: AddMem
   const [failed, setFailed] = useState<{ text: string; why: string } | null>(null);
   // Set when another device added this role first (`AddRaced`), so the dialog keeps that device's name and blocks a blind retry.
   const [raced, setRaced] = useState<string | null>(null);
+  // Set when an attempt ended unsure (`AddUnsure`), so a background refresh removing the role or filling `memberLimit` still allows
+  // confirming with the same `addId` (telling our own lost-reply add from another device's race).
+  const [unsureRole, setUnsureRole] = useState<string | null>(null);
   // One idempotency id per role attempt, reused on retries of the same role so a lost-reply retry is recognised as our own add
   // (safe to apply our custom name) instead of another device's add (never overwrite its custom name).
   const attemptRef = useRef<{ role: string; id: string } | null>(role ? { role, id: makeAddId() } : null);
@@ -110,7 +113,16 @@ export function AddMemberCard({ offer, first, onClose, onTeam, onAdded }: AddMem
   // A role that has left the offer comes first: the runtime would refuse it whatever the name, and the name it has may now be the member's own.
   const racedText = raced && chosen && raced === chosen.name ? t("addm.raced", { name: chosen.displayName }) : null;
   const goneText = gone && chosen ? t("addm.gone", { name: chosen.displayName }) : null;
-  const blocked = offer.why ?? (step === "role" ? null : (racedText ?? goneText ?? problemText ?? null));
+  const retryingUnsure =
+    step !== "role" &&
+    !!chosen &&
+    unsureRole === chosen.name &&
+    attemptRef.current?.role === chosen.name &&
+    !racedText;
+  // When retrying an uncertain add with the same `addId`, allow confirming even if a refresh removed the role from `offer.roles`
+  // or filled `memberLimit` (our own lost-reply add may have succeeded), while still honoring offline and name checks.
+  const offerWhy = retryingUnsure && offer.atLimit && s.conn === "open" ? null : offer.why;
+  const blocked = offerWhy ?? (step === "role" ? null : (racedText ?? (retryingUnsure ? null : goneText) ?? problemText ?? null));
 
   const pick = (r: AddRole) => {
     // Back keeps the choice, and a second role starts from its own name and its own idempotency id.
@@ -121,11 +133,13 @@ export function AddMemberCard({ offer, first, onClose, onTeam, onAdded }: AddMem
     }
     setFailed(null);
     setRaced(null);
+    setUnsureRole(null);
     setStep("name");
   };
   const back = () => {
     setFailed(null);
     setRaced(null);
+    setUnsureRole(null);
     // A role that is no longer offered has nothing left to name or connect, so Back goes to the roles from either step.
     setStep(step === "connect" && !gone && !racedText ? "name" : "role");
   };
@@ -153,6 +167,7 @@ export function AddMemberCard({ offer, first, onClose, onTeam, onAdded }: AddMem
         ...(onTeam ? { onTeam } : {}),
       });
       attemptRef.current = null;
+      setUnsureRole(null);
       const next = afterAdd({ connect, signIn: needsSignIn(chosen.name), addedIn, shops: getStore().getState().shops });
       onAdded(chosen.name, displayName, next.later);
       if (next.customize) s.openPage("customize");
@@ -162,11 +177,13 @@ export function AddMemberCard({ offer, first, onClose, onTeam, onAdded }: AddMem
         // and show the honest message.
         onTeam?.(e.team);
         attemptRef.current = null;
+        setUnsureRole(null);
         setRaced(chosen.name);
         setFailed({ text: addFailureText(e, chosen.displayName), why: "" });
       } else {
         // What the person chose and its `addId` are kept: Try again retries the same attempt. A refusal made nothing, while an add
         // that got no reply may have made the member (`AddUnsure`), so the dialog does not claim it did not.
+        if (e instanceof AddUnsure) setUnsureRole(chosen.name);
         setFailed({ text: addFailureText(e, shown), why: reasonOf(e) });
       }
       adding.current = false;
@@ -183,7 +200,7 @@ export function AddMemberCard({ offer, first, onClose, onTeam, onAdded }: AddMem
       onClick={() => (onLast ? void add(false) : setStep("connect"))}
       testId="addm-add"
     >
-      {failed && !goneText && !racedText ? t("addm.again") : onLast ? t("addm.add", { name: shown }) : t("addm.next")}
+      {failed && (retryingUnsure || !goneText) && !racedText ? t("addm.again") : onLast ? t("addm.add", { name: shown }) : t("addm.next")}
     </Button>
   );
 
@@ -303,19 +320,19 @@ export function AddMemberCard({ offer, first, onClose, onTeam, onAdded }: AddMem
         {/* A role the team read took off the offer while the dialog was open: said on the step, where Add, Connect and Later are held for
             it, and not while an add is under way, whose own answer takes the role off the offer as it lands. It stands in for the failure
             before it, since a Try again would be refused. */}
-        {step !== "role" && goneText && !racedText && !busy && (
+        {step !== "role" && goneText && !retryingUnsure && !racedText && !busy && (
           <div className="am-err" role="alert" data-testid="addm-gone">
             <strong>{goneText}</strong>
           </div>
         )}
 
-        {step === "connect" && problemText && !goneText && !racedText && (
+        {step === "connect" && problemText && (!goneText || retryingUnsure) && !racedText && (
           <div className="am-err" role="alert" data-testid="addm-name-problem">
             <strong>{problemText}</strong>
           </div>
         )}
 
-        {failed && (!goneText || racedText) && (
+        {failed && (!goneText || retryingUnsure || racedText) && (
           <div className="am-err" role="alert" data-testid="addm-error">
             <strong>{failed.text}</strong>
             {failed.why && <span> {failed.why}</span>}

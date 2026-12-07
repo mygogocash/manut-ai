@@ -140,7 +140,8 @@ export interface Actions {
   /** Open the Tasks page (src/tasks: issues and pull requests, read-only). */
   openTasks(): void;
   /** Open one of the side menu's pages; `find` (the palette's "Search History for ...") also focuses History's search box, with `query` in it. */
-  openPage(page: MenuPage, opts?: { find?: boolean; query?: string }): void;
+  openPage(page: MenuPage, opts?: { find?: boolean; query?: string; tab?: "memory" | "connections" }): void;
+  clearCustomizeTab(): void;
   /** Open one job (`jobs.list`'s id) as the canvas beside the place shown (item 325), with its steps; `openDraft` opens the
    *  same job leading with the draft it wrote; `closeCanvas` closes either. The shop's activity log is a page, and returns to
    *  where it was opened from. */
@@ -904,14 +905,18 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
 
   const reloadBots = async () => {
     try {
+      const at = shopMoves;
       const before = new Set(state.bots.map((b) => b.name));
       const r = await bridge.request("bots.list", {});
+      // Drop a slow bots.list from an earlier workspace so it never overwrites the newly viewed workspace's roster.
+      if (shopMoves !== at) return;
       dispatch({ type: "bots", bots: r.bots });
       ensureRoster();
       // a reconnect whose bots.list failed left chats unread (stale): read them now, so their held rows go out
       const names = new Set(state.bots.map((b) => b.name));
       const stale = Object.entries(state.chats).filter(([n, c]) => c.stale && c.loaded && names.has(n)).map(([n]) => n);
       await Promise.allSettled(stale.map(loadChat));
+      if (shopMoves !== at) return;
       // a profile that appeared since: ask it too (only new names, so a bots.update storm asks nobody twice)
       await Promise.allSettled(
         selectUnlisted(state).filter((b) => !before.has(b.name) && !state.chats[b.name]?.loaded).map((b) => peekAsks(b.name)),
@@ -1492,7 +1497,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       void loadAutomations();
     },
     openTasks: () => dispatch({ type: "ui.tasks" }),
-    openPage: (page, opts) => dispatch({ type: "ui.page", page, find: opts?.find, query: opts?.query }),
+    openPage: (page, opts) => dispatch({ type: "ui.page", page, find: opts?.find, query: opts?.query, tab: opts?.tab }),
+    clearCustomizeTab: () => dispatch({ type: "ui.customizeTab.clear" }),
     openJob: (job) => dispatch({ type: "ui.canvas", canvas: { kind: "job", job } }),
     openDraft: (job) => dispatch({ type: "ui.canvas", canvas: { kind: "draft", job } }),
     openCanvas: (canvas) => dispatch({ type: "ui.canvas", canvas }),
@@ -1532,6 +1538,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           if (addId !== undefined) {
             try {
               team = await settledAddWithId(
+                member,
                 e,
                 async () => {
                   if (shopMoves !== at) throw teamRefusal("team.shopMoved", "shop_moved");

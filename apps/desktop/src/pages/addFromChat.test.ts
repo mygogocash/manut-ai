@@ -24,6 +24,7 @@ describe("matchAddFromChat", () => {
   it("ignores ordinary chat, negated requests, human-helper invites, and huge pastes", () => {
     expect(matchAddFromChat("How many orders came in today?")).toBeNull();
     expect(matchAddFromChat("Please don't add a new team member yet")).toBeNull();
+    expect(matchAddFromChat("Don\u2019t add Nam")).toBeNull();
     expect(matchAddFromChat("ไม่ต้องเพิ่มสมาชิกตอนนี้")).toBeNull();
     expect(matchAddFromChat("メンバーを追加しないで")).toBeNull();
     expect(matchAddFromChat("Invite a helper to approve messages")).toBeNull();

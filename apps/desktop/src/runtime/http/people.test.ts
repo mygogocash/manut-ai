@@ -43,6 +43,7 @@ import {
   ORIGIN,
   serveShop,
   serveShops,
+  tokens,
   SHOP_A,
   SHOP_B,
   shopToken,
@@ -202,7 +203,7 @@ async function setup(opts: { shops: boolean }) {
   const rt = new HttpRuntime(host);
   await rt.connect();
   const ask = rt.request.bind(rt);
-  return { api, served, shops, host, rt, ask, disk };
+  return { api, served, shops, host, rt, ask, disk, session };
 }
 
 const refusal = (p: Promise<unknown>) => p.then(() => null, (e: BridgeError) => e);
@@ -834,14 +835,65 @@ describe("usual hours and the Security page (item 237k)", () => {
     // Mismatched name is rejected locally before hitting POST /v1/people/invites.
     expect((await refusal(ask("people.invite", { shop: SHOP_A.id, name: "Other", identity: id, approval: approval.id })))?.code).toBe("approval_required");
     // Exact match forwards approval id and consumes it.
+    const invitesBefore = api.to("POST", INVITE_PATH).length;
     const made = await ask("people.invite", { shop: SHOP_A.id, name: "Tum", identity: id, approval: approval.id });
     expect(made.invite.name).toBe("Tum");
+    expect(api.to("POST", INVITE_PATH)).toHaveLength(invitesBefore + 1);
     expect(api.to("POST", INVITE_PATH).at(-1)?.body).toEqual({ name: "Tum", identity: id, approval: approval.id });
+    // Immediate retry of the same approved invite refuses locally with no second POST to INVITE_PATH.
+    expect((await refusal(ask("people.invite", { shop: SHOP_A.id, name: "Tum", identity: id, approval: approval.id })))?.code).toBe("approval_required");
+    expect(api.to("POST", INVITE_PATH)).toHaveLength(invitesBefore + 1);
+    // Fast client clock ahead of server expiresAt does not reject fresh approvals locally (server enforces expiry).
+    const fastClockSpy = vi.spyOn(Date, "now").mockReturnValue(NOW + 900_000);
+    try {
+      const fastAsk = await ask("people.inviteApproval", { shop: SHOP_A.id, name: "Clock", identity: { kind: "email", address: "clock@example.com" } });
+      await ask("people.inviteApprovalDecision", { shop: SHOP_A.id, approval: fastAsk.approval, approve: true });
+      const fastMade = await ask("people.invite", { shop: SHOP_A.id, name: "Clock", identity: { kind: "email", address: "clock@example.com" }, approval: fastAsk.approval.id });
+      expect(fastMade.invite.name).toBe("Clock");
+    } finally {
+      fastClockSpy.mockRestore();
+    }
     // Cap test (MAX_HELD_INVITE_APPROVALS + 1): oldest approval is evicted once the cap is exceeded.
     const firstCap = await ask("people.inviteApproval", { shop: SHOP_A.id, name: "Cap0", identity: { kind: "email", address: "cap0@example.com" } });
     for (let i = 1; i <= MAX_HELD_INVITE_APPROVALS; i++) {
       await ask("people.inviteApproval", { shop: SHOP_A.id, name: `Cap${i}`, identity: { kind: "email", address: `cap${i}@example.com` } });
     }
     expect((await refusal(ask("people.inviteApprovalDecision", { shop: SHOP_A.id, approval: firstCap.approval, approve: true })))?.code).toBe("approval_required");
+  });
+
+  it("clears held invite approvals on sign-out and drops in-flight replies that land after sign-out (item 327b)", async () => {
+    const { api, ask, session } = await setup({ shops: true });
+    const opened = openTransition(
+      undefined,
+      {
+        id: "inv-signout-1",
+        kind: "message",
+        expiresAt: NOW + 600_000,
+        detail: { action: "people.invite", tenant: SHOP_A.id, shopName: SHOP_A.name, name: "Mint2", identity: { kind: "email", address: "mint2@example.com" } },
+        options: [
+          { id: "approve", label: "Approve invite", effect: "approve" },
+          { id: "decline", label: "Cancel", effect: "decline" },
+        ],
+      },
+      NOW,
+    );
+    if (!opened.result.ok) throw new Error("openTransition failed");
+    const request = opened.result.request;
+    api.on("POST", INVITE_APPROVAL_PATH, () => ({ status: 200, json: { request } }));
+    api.on("DELETE", "/v1/auth/session", { status: 200, json: { revoked: true } });
+    api.on("POST", "/v1/auth/exchange", { status: 200, json: tokens(2, "apple:owner-1") });
+    const { approval } = await ask("people.inviteApproval", { shop: SHOP_A.id, name: "Mint2", identity: { kind: "email", address: "mint2@example.com" } });
+    // Start a second in-flight open, sign out while it is pending, then release the stale reply.
+    const gate = api.hold("POST", INVITE_APPROVAL_PATH);
+    const inFlight = ask("people.inviteApproval", { shop: SHOP_A.id, name: "Mint2", identity: { kind: "email", address: "mint2@example.com" } });
+    await vi.waitFor(() => expect(api.to("POST", INVITE_APPROVAL_PATH)).toHaveLength(2));
+    await session.signOut();
+    gate.release();
+    expect((await refusal(inFlight))?.code).toBe("signed_out");
+    // Held approval from before sign-out is gone once signed back in.
+    await session.signIn("identity-token", "nonce");
+    await vi.advanceTimersByTimeAsync(0);
+    expect((await ask("people.list", {})).shop).toBe(SHOP_A.id);
+    expect((await refusal(ask("people.inviteApprovalDecision", { shop: SHOP_A.id, approval, approve: true })))?.code).toBe("approval_required");
   });
 });

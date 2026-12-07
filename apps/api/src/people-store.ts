@@ -62,6 +62,8 @@ export const OWNER_SESSION = "owner-session";
 
 /// How long an owner's invite approval stays open before expiring, matching `removal-approval.ts`.
 const INVITE_APPROVAL_TTL_MS = 10 * 60 * 1000;
+/// Upper bound on stored invite approval records per tenant so abandoned or settled asks cannot grow storage unboundedly.
+const MAX_STORED_INVITE_APPROVALS = 64;
 const inviteApprovalPrefix = (tenant: string) => `invite-approval:${encodeURIComponent(tenant)}:`;
 const inviteApprovalKey = (tenant: string, id: string) => `${inviteApprovalPrefix(tenant)}${id}`;
 type InviteApprovalDetail = { action: "people.invite"; tenant: string; shopName: string; name: string; identity: Identity };
@@ -381,7 +383,7 @@ export async function peopleTenantRoute(storage: DurableObjectStorage, request: 
         ...(ownerSessions ? { ownerSessions: livingSessions(ownerSessions, nowMs) } : {}),
         ...(signIns ? { signIns: recentSignIns(signIns, nowMs) } : {}) } satisfies PeopleRecord);
       if (approvedInvite) {
-        kv.put(approvedInvite.key, { ...approvedInvite.stored, consumedAt: nowMs } satisfies StoredInviteApproval);
+        kv.put(approvedInvite.key, { ...blankInviteApproval(approvedInvite.stored), consumedAt: nowMs } satisfies StoredInviteApproval);
       }
       // Most changes are one entry; what a helper may see is one for each switch that changed.
       for (const { record, missed } of [done.audit ?? []].flat()) auditPutSync(kv, tenant, record, missed);
@@ -909,6 +911,46 @@ function verifyInviteOwner(kv: SyncKvStorage, tenant: string, body: Record<strin
   return { ok: true, owner: body.owner };
 }
 
+/// Blanks proposed helper PII (`name` and `identity`) once an invite approval is declined or consumed while keeping its
+/// approval-core decision and replay-protection marker intact.
+function blankInviteApproval(stored: StoredInviteApproval): StoredInviteApproval {
+  const detail = stored.record.request.detail as InviteApprovalDetail;
+  return {
+    ...stored,
+    record: {
+      ...stored.record,
+      request: {
+        ...stored.record.request,
+        detail: { ...detail, name: "", identity: { kind: "line", id: "" } },
+      },
+    },
+  };
+}
+
+/// Drops expired invite approvals and enforces `MAX_STORED_INVITE_APPROVALS` per tenant (evicting oldest settled records
+/// first) whenever a new invite approval opens, so abandoned or settled proposals do not grow storage unboundedly.
+function pruneInviteApprovals(kv: SyncKvStorage, tenant: string, nowMs: number): void {
+  const live: { storageKey: string; settled: boolean; expiresAt: number }[] = [];
+  for (const [storageKey, stored] of kv.list<StoredInviteApproval>({ prefix: inviteApprovalPrefix(tenant) })) {
+    const rec = stored.record;
+    const expiresAt = rec.request.expiresAt ?? 0;
+    if (expiresAt <= nowMs) {
+      kv.delete(storageKey);
+      continue;
+    }
+    const declined =
+      rec.status === "decided" &&
+      rec.request.options.find((option) => option.id === rec.decision.optionId)?.effect !== "approve";
+    live.push({ storageKey, settled: stored.consumedAt !== undefined || declined, expiresAt });
+  }
+  if (live.length < MAX_STORED_INVITE_APPROVALS) return;
+  live.sort((a, b) => Number(b.settled) - Number(a.settled) || a.expiresAt - b.expiresAt);
+  const dropCount = live.length - (MAX_STORED_INVITE_APPROVALS - 1);
+  for (let i = 0; i < dropCount; i += 1) {
+    kv.delete(live[i]!.storageKey);
+  }
+}
+
 /// Opens or settles an owner's invite approval through `@manut/approval-core` (item 327b). Opening runs `rules.invite`
 /// read-only first so `already_invited`, `already_helper` and `helper_limit` fail before asking the owner to approve.
 function inviteApprovalStep(kv: SyncKvStorage, route: string, tenant: string, body: Record<string, unknown>, nowMs: number): Answer {
@@ -933,7 +975,11 @@ function inviteApprovalStep(kv: SyncKvStorage, route: string, tenant: string, bo
       return { status: result.refused === "expired" ? 410 : 409,
         body: { error: result.refused === "expired" ? "approval_expired" : result.refused } };
     }
-    if (next) kv.put(storageKey, { ...stored, record: next } satisfies StoredInviteApproval);
+    if (next) {
+      const updated: StoredInviteApproval = { ...stored, record: next };
+      // Blank proposed name and contact identity immediately on decline so rejected proposals retain no PII.
+      kv.put(storageKey, body.approve ? updated : blankInviteApproval(updated));
+    }
     return { status: 200, body: { decision: result.decision } };
   }
   const name = keptName(body.name);
@@ -945,6 +991,7 @@ function inviteApprovalStep(kv: SyncKvStorage, route: string, tenant: string, bo
     return { status: preflight.refused === "bad_identity" || preflight.refused === "bad_id" ? 400 : 409,
       body: { error: preflight.refused } };
   }
+  pruneInviteApprovals(kv, tenant, nowMs);
   const id = crypto.randomUUID();
   const storageKey = inviteApprovalKey(tenant, id);
   const detail: InviteApprovalDetail = { action: "people.invite", tenant, shopName: body.shopName, name, identity };
@@ -978,9 +1025,11 @@ function checkInviteApproval(kv: SyncKvStorage, tenant: string, body: Record<str
   const { record } = stored;
   const detail = record.request.detail as InviteApprovalDetail | undefined;
   if (record.request.id !== body.approval || record.request.kind !== "message" || detail?.action !== "people.invite" ||
-      detail.tenant !== tenant || detail.name !== name || !rules.sameIdentity(detail.identity, identity)) {
+      detail.tenant !== tenant) {
     return fail("approval_mismatch");
   }
+  // Check consumed, expired, unsettled, and declined states before comparing `detail.name`/`detail.identity` because
+  // consumed and declined approvals have their PII blanked on settlement.
   if (stored.consumedAt !== undefined) return fail("approval_consumed");
   if (record.request.expiresAt === undefined || nowMs >= record.request.expiresAt) return fail("approval_expired", 410);
   if (record.status !== "decided") return fail("approval_required");
@@ -990,6 +1039,9 @@ function checkInviteApproval(kv: SyncKvStorage, tenant: string, body: Record<str
   }
   if (record.request.options.find((option) => option.id === record.decision.optionId)?.effect !== "approve") {
     return fail("approval_declined");
+  }
+  if (detail.name !== name || !rules.sameIdentity(detail.identity, identity)) {
+    return fail("approval_mismatch");
   }
   return { ok: true, key: storageKey, stored };
 }

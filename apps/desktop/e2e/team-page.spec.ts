@@ -1200,7 +1200,7 @@ test.describe("Item 327b: phone layout, plan limit, Needs LINE, chat pre-fill, p
     await expect(page.getByTestId("team-add-why")).toHaveText("This workspace has reached its limit of 2 team members.");
   });
 
-  test("adding Nam with Later shows a persistent Needs LINE line with Connect opening Customize", async ({ page }) => {
+  test("adding Nam with Later shows a persistent Needs LINE line with Connect opening Customize on Connections", async ({ page }) => {
     await openTeam(page);
     await page.getByTestId("team-add-open").click();
     await page.getByTestId("addm-role-nam").click();
@@ -1209,6 +1209,7 @@ test.describe("Item 327b: phone layout, plan limit, Needs LINE, chat pre-fill, p
     await expect(page.getByTestId("team-needs-signin-nam")).toContainText("Needs LINE");
     await page.getByTestId("team-connect-nam").click();
     await expect(page.getByTestId("page-customize")).toBeVisible();
+    await expect(page.getByTestId("customize-tab-connections")).toHaveAttribute("aria-selected", "true");
   });
 
   test("asking in chat to add a member for LINE customer replies offers an inline shortcut pre-filled on Nam without silent adding", async ({ page }) => {
@@ -1242,10 +1243,11 @@ test.describe("Item 327b: phone layout, plan limit, Needs LINE, chat pre-fill, p
     await page.getByTestId("addm-role-nam").click();
     await page.getByTestId("addm-name").fill("Mali");
     await page.getByTestId("addm-add").click();
-    // Simulate another device adding Nam with its own addId right before we submit Connect/Later.
-    await mock("mock.teamRefuse", { which: "team.add", code: "already_on", message: "This member is already on the team." });
+    // Simulate another device adding Nam right before our distinct addId lands: Nam is on the team when reread and the call gets already_on.
+    await mock("mock.teamRefuse", { which: "team.add", code: "already_on", message: "This member is already on the team.", after: true });
     await page.getByTestId("addm-later").click();
     await expect(page.getByTestId("addm-error")).toContainText("Nam was just added on another device.");
+    // The dialog never called bots.rename over the member that another device added.
     expect(await calls("bots.rename")).toHaveLength(0);
   });
 });

@@ -1397,6 +1397,7 @@ describe("store", () => {
           if (params.addId === "replay-1234") return { ...teamOf("a"), members: ["nam"], alreadyAddedByThisRequest: true };
           if (params.addId === "raced-1234") throw Object.assign(new Error("already on"), { code: "already_on" });
         }
+        if (op === "team.state") return { ...teamOf("a"), members: ["nam"] };
         return baseReq(op as never, params as never);
       }) as unknown as typeof f.bridge.request;
       const replayed = await store.actions.teamAdd("nam", "replay-1234");
@@ -1404,6 +1405,40 @@ describe("store", () => {
       const raced = await store.actions.teamAdd("nam", "raced-1234").catch((e) => e);
       expect(raced).toBeInstanceOf(Error);
       expect(raced.name).toBe("AddRaced");
+    });
+
+    it("drops a slow reloadBots response from an earlier workspace after switching shops (item 327b)", async () => {
+      const { f, store } = await shops();
+      const baseReq = f.bridge.request;
+      const slow = gate();
+      let holdNextBots = true;
+      f.bridge.request = vi.fn(async (op: string, params: Record<string, unknown> = {}) => {
+        if (op === "bots.list" && holdNextBots) {
+          holdNextBots = false;
+          await slow.wait;
+          return { bots: [{ name: "stale-from-a", display_name: "Stale A", model: "m", provider: "p", status: "online", running: false, reasoning: "" }] };
+        }
+        if (op === "bots.list") {
+          return { bots: [{ name: "fresh-b", display_name: "Fresh B", model: "m", provider: "p", status: "online", running: false, reasoning: "" }] };
+        }
+        return baseReq(op as never, params as never);
+      }) as unknown as typeof f.bridge.request;
+      const staleLoad = store.actions.reloadBots();
+      await store.actions.switchShop("b");
+      expect(store.getState().bots.map((b) => b.name)).toEqual(["fresh-b"]);
+      slow.open();
+      await staleLoad;
+      // The slow response from shop A must never overwrite shop B's roster.
+      expect(store.getState().bots.map((b) => b.name)).toEqual(["fresh-b"]);
+    });
+
+    it("opens Customize directly on Connections when requested and resets for ordinary Customize opens (item 327b)", async () => {
+      const { store } = await shops();
+      store.actions.openPage("customize", { tab: "connections" });
+      expect(store.getState().ui.view).toBe("customize");
+      expect(store.getState().ui.customizeTab).toBe("connections");
+      store.actions.openPage("customize");
+      expect(store.getState().ui.customizeTab).toBeNull();
     });
   });
 

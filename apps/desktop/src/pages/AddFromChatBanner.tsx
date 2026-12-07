@@ -27,8 +27,13 @@ export function AddFromChatBanner({ chatKey, items }: { chatKey: string; items: 
     : t("team.fromChat.any");
   const openLabel = known ? t("team.fromChat.openRole", { name: known.name }) : t("team.fromChat.open");
   const onDismiss = () => {
-    // Move focus to the composer input before unmounting the dismiss button so keyboard focus never drops to document.body.
-    document.querySelector<HTMLElement>('[data-testid="composer"], .composer textarea')?.focus();
+    // Move focus to an enabled composer input (or another enabled control outside this banner) before unmounting so keyboard focus never drops to document.body.
+    const target =
+      document.querySelector<HTMLElement>('[data-testid="composer"]:not(:disabled), .composer textarea:not(:disabled)') ??
+      Array.from(document.querySelectorAll<HTMLElement>('main button:not(:disabled), [role="main"] button:not(:disabled), button:not(:disabled)')).find(
+        (el) => !el.closest('[data-testid="chat-add-member-suggest"]'),
+      );
+    target?.focus();
     setDismissed(scopeKey);
   };
   return (

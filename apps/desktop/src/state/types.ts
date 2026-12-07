@@ -556,6 +556,8 @@ export interface Ui {
   /** Pre-filled Add-member handoff opened from chat (item 327b): opens My team with AddMember on `template` for `shop`,
    *  never adding silently and always cleared on workspace switch. */
   addMemberDraft: { template: string | null; shop: string | null; seq: number } | null;
+  /** One-shot Customize tab hint when opening Customize directly to Connections (e.g. from a tile's Connect button). */
+  customizeTab: "connections" | null;
 }
 
 export interface FocusAsk {

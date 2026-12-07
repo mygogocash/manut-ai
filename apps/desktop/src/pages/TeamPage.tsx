@@ -616,8 +616,9 @@ function ShopTeam({ shop }: { shop: string | null }) {
     void (async () => {
       try {
         if (own.status !== "open") {
-          await Promise.race([own.connect().catch(() => undefined), new Promise((r) => setTimeout(r, 0))]);
+          await own.connect().catch(() => undefined);
         }
+        if (!live || connReads.current !== gen) return;
         const res = await own.request("connections.list", {});
         if (!live || connReads.current !== gen) return;
         if (shop === null || res.shop === shop || res.shop === null) {
@@ -650,7 +651,7 @@ function ShopTeam({ shop }: { shop: string | null }) {
     const asOf = memberSeen.current.get(r.name) ?? lastLive.current;
     return {
       ...r,
-      ...(missingSignIn ? { needsSignIn: missingSignIn, onConnect: () => s.openPage("customize") } : {}),
+      ...(missingSignIn ? { needsSignIn: missingSignIn, onConnect: () => s.openPage("customize", { tab: "connections" }) } : {}),
       ...(asOf !== null ? { asOf } : {}),
       menu: memberMenu({
         own,
@@ -782,10 +783,19 @@ function ShopTeam({ shop }: { shop: string | null }) {
   askRef.current = askPause;
   const pausePlace = useMemo(() => (offersPause ? { ask: () => askRef.current() } : null), [offersPause]);
   usePlace("pause", pausePlace);
+  // Picks a currently laid-out element so narrow-viewport focus recovery lands on the visible overflow trigger when desktop buttons are hidden.
+  const visibleEl = (selector: string): HTMLElement | null => {
+    const el = document.querySelector<HTMLElement>(selector);
+    return el && el.getClientRects().length > 0 ? el : null;
+  };
   // Keep working, Keep and Esc give the keyboard back to the button that asked; an answer that settled (Pause, Remove) leaves no button
   // to give it to, and nothing is moved.
   const pauseAsking = ui.ask && !(state.kind === "ready" && state.value.paused);
-  useFocusBack(pauseAsking, () => document.querySelector<HTMLElement>('[data-testid="pause-open"]'));
+  useFocusBack(pauseAsking, () =>
+    visibleEl('[data-testid="pause-open"]') ??
+    visibleEl('[data-testid="team-top-menu-open"]') ??
+    document.querySelector<HTMLElement>('[data-testid="pause-open"], [data-testid="team-top-menu-open"]'),
+  );
   const removingName = removing?.name ?? null;
   const removeFrom = useRef(removingName);
   if (removingName) removeFrom.current = removingName;
@@ -821,6 +831,12 @@ function ShopTeam({ shop }: { shop: string | null }) {
     s.clearAddMemberDraft();
     if (offer.why) return;
     const wanted = addDraft.template && offer.roles.some((r) => r.name === addDraft.template) ? addDraft.template : null;
+    // Focus the visible team Add trigger (or phone overflow menu button) before opening so `useDialogFocus` returns focus cleanly on Escape/Close.
+    const opener =
+      visibleEl('[data-testid="team-add-open"]') ??
+      visibleEl('[data-testid="team-top-menu-open"]') ??
+      document.querySelector<HTMLElement>('[data-testid="team-add-open"], [data-testid="team-top-menu-open"]');
+    opener?.focus();
     setAdding({ template: wanted });
     // `s` is the store handle; `offer.roles` and `offer.why` follow `state`.
     // eslint-disable-next-line react-hooks/exhaustive-deps

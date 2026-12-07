@@ -200,8 +200,14 @@ const refusal = (code: string): OpError => new OpError(code, (REFUSED[code] ?? (
 
 type Handlers = { [K in keyof PeopleOps]: (p: PeopleOps[K]["params"]) => Promise<PeopleOps[K]["result"]> };
 
+/** Optional lifecycle hook so `HttpHost` clears held invite approvals on sign-out / stop and rejects stale in-flight replies. */
+export interface PeopleSessionLifecycle {
+  generation: () => number;
+  onForget?: (clear: () => void) => void;
+}
+
 /** The People ops over `link`. */
-export function peopleHandlers(link: OwnerLink): Handlers {
+export function peopleHandlers(link: OwnerLink, session?: PeopleSessionLifecycle): Handlers {
   /** The JSON of an answer that did what it said, or the refusal to throw. `changing`: the request made a change, so an API that
    *  does not answer leaves it unknown whether it was made, which the words say (the page reads the list again to see). */
   const ok = (answer: ShopAnswer, shop: string, changing = false): unknown => {
@@ -226,19 +232,26 @@ export function peopleHandlers(link: OwnerLink): Handlers {
     if (!text(v, 256)) throw refusal(code);
     return v;
   };
-  // Live invite approvals held in memory only (never cached offline), keyed by approval id.
-  const inviteApprovals = new Map<string, { shop: string; name: string; identity: PersonIdentity; request: ApprovalRequest; approved: boolean }>();
+  // Live invite approvals held in memory only (never cached offline), keyed by approval id. Cleared on sign-out / stop.
+  const inviteApprovals = new Map<string, { shop: string; name: string; identity: PersonIdentity; request: ApprovalRequest; approved: boolean; gen: number }>();
+  session?.onForget?.(() => inviteApprovals.clear());
+  const sessionGen = () => session?.generation() ?? 0;
   const pruneInviteApprovals = () => {
-    const nowMs = Date.now();
-    for (const [key, held] of inviteApprovals) {
-      if ((held.request.expiresAt ?? 0) <= nowMs) inviteApprovals.delete(key);
-    }
+    // Bound in-memory approvals strictly by FIFO count; expiry is enforced by the server clock so fast client clocks never reject fresh asks.
     while (inviteApprovals.size >= MAX_HELD_INVITE_APPROVALS) {
       const oldest = inviteApprovals.keys().next().value;
       if (oldest === undefined) break;
       inviteApprovals.delete(oldest);
     }
   };
+  const TERMINAL_APPROVAL_CODES = new Set([
+    "approval_expired",
+    "approval_not_found",
+    "already_decided",
+    "approval_consumed",
+    "approval_declined",
+    "approval_owner_mismatch",
+  ]);
 
   return {
     "people.list": async () => {
@@ -258,7 +271,9 @@ export function peopleHandlers(link: OwnerLink): Handlers {
       if (!name) throw refusal("invalid_name");
       const identity = identityOk(p.identity);
       if (!identity) throw refusal("bad_identity");
+      const gen = sessionGen();
       const json = ok(await link.write(shop, INVITE_APPROVAL_PATH, { name, identity }), shop, true);
+      if (sessionGen() !== gen) throw new OpError("signed_out", t("rt.signedOut"));
       let request: ApprovalRequest | undefined;
       try {
         request = isObj(json) ? toKnownRequest(decodeRequest(json.request)) : undefined;
@@ -270,8 +285,9 @@ export function peopleHandlers(link: OwnerLink): Handlers {
       if (
         !request ||
         request.kind !== "message" ||
-        !request.expiresAt ||
-        request.expiresAt <= Date.now() ||
+        typeof request.expiresAt !== "number" ||
+        !Number.isFinite(request.expiresAt) ||
+        request.expiresAt <= 0 ||
         !detail ||
         detail.action !== "people.invite" ||
         detail.tenant !== shop ||
@@ -284,7 +300,7 @@ export function peopleHandlers(link: OwnerLink): Handlers {
         throw unreadable();
       }
       pruneInviteApprovals();
-      inviteApprovals.set(request.id, { shop, name, identity, request, approved: false });
+      inviteApprovals.set(request.id, { shop, name, identity, request, approved: false, gen });
       const approval: InviteApproval = { id: request.id, revision: request.revision };
       return { approval };
     },
@@ -293,17 +309,21 @@ export function peopleHandlers(link: OwnerLink): Handlers {
       link.live();
       const shop = target(p.shop);
       const approval = p.approval;
+      const gen = sessionGen();
       const held = isObj(approval) && typeof approval.id === "string" ? inviteApprovals.get(approval.id) : null;
-      if (!held || held.shop !== shop || held.request.revision !== approval.revision) throw refusal("approval_required");
-      if ((held.request.expiresAt ?? 0) <= Date.now()) {
-        inviteApprovals.delete(approval.id);
-        throw refusal("approval_expired");
+      if (!held || held.gen !== gen || held.shop !== shop || held.request.revision !== approval.revision) throw refusal("approval_required");
+      let json: unknown;
+      try {
+        json = ok(
+          await link.write(shop, INVITE_APPROVAL_DECISION_PATH, { approval: approval.id, seenRevision: approval.revision, approve: p.approve }),
+          shop,
+          true,
+        );
+      } catch (e) {
+        if (e instanceof OpError && TERMINAL_APPROVAL_CODES.has(e.code)) inviteApprovals.delete(approval.id);
+        throw e;
       }
-      const json = ok(
-        await link.write(shop, INVITE_APPROVAL_DECISION_PATH, { approval: approval.id, seenRevision: approval.revision, approve: p.approve }),
-        shop,
-        true,
-      );
+      if (sessionGen() !== gen) throw new OpError("signed_out", t("rt.signedOut"));
       let decided = false;
       try {
         const decision = isObj(json) ? decodeDecision(json.decision) : null;
@@ -330,20 +350,25 @@ export function peopleHandlers(link: OwnerLink): Handlers {
       if (!name) throw refusal("invalid_name");
       const identity = identityOk(p.identity);
       if (!identity) throw refusal("bad_identity");
+      const gen = sessionGen();
       const body: Record<string, unknown> = { name, identity };
       if (p.approval !== undefined) {
         const held = typeof p.approval === "string" ? inviteApprovals.get(p.approval) : null;
-        if (!held || held.shop !== shop || !held.approved || held.name !== name || !sameIdentity(held.identity, identity)) {
+        if (!held || held.gen !== gen || held.shop !== shop || !held.approved || held.name !== name || !sameIdentity(held.identity, identity)) {
           throw refusal("approval_required");
-        }
-        if ((held.request.expiresAt ?? 0) <= Date.now()) {
-          inviteApprovals.delete(p.approval);
-          throw refusal("approval_expired");
         }
         body.approval = p.approval;
       }
       // Exactly the fields the route reads: a body with anything more is refused by the API, never read.
-      const json = ok(await link.write(shop, INVITE_PATH, body), shop, true);
+      let json: unknown;
+      try {
+        json = ok(await link.write(shop, INVITE_PATH, body), shop, true);
+      } catch (e) {
+        if (typeof p.approval === "string" && e instanceof OpError && TERMINAL_APPROVAL_CODES.has(e.code)) {
+          inviteApprovals.delete(p.approval);
+        }
+        throw e;
+      }
       if (typeof p.approval === "string") inviteApprovals.delete(p.approval);
       const made = isObj(json) ? decodeInvite(json.invite) : null;
       if (!made || made.status !== "pending") throw unreadable();
