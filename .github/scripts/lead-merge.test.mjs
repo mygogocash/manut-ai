@@ -271,7 +271,7 @@ exit "\${WAIT_VERDICT:-0}"
     git(w.env, w.item, "push", "-q", "origin", "feat/x");
     setOpen(w.gh, [pullRequest({ sha: late })]);
     const { status, out } = w.finish({ EXPECT_HEAD: w.head }, "--ci");
-    assert.equal(status, 1);
+    assert.equal(status, 75, "75 is the queue's word for a branch that moved after its head was picked: stay queued, do not hold");
     assert.match(out, new RegExp(`feat/x moved to ${late.slice(0, 7)} after the queue checked ${w.head.slice(0, 7)}: nothing merged`));
     assert.equal(w.asked(), "", "refused before CI was asked");
     assert.equal(w.leadHead(), before);

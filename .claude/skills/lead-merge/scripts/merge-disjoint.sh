@@ -29,7 +29,7 @@ git fetch -q origin || exit 1
 head=$(git rev-parse "origin/$branch") || exit 1
 # The queue passes the head its CodeRabbit check passed (EXPECT_HEAD); a push since then is a head no review has covered,
 # however green its run (CodeRabbit on #605).
-[ -z "${EXPECT_HEAD:-}" ] || [ "$head" = "$EXPECT_HEAD" ] || { echo "$branch moved to ${head:0:8} after the queue checked ${EXPECT_HEAD:0:8}: nothing merged"; exit 1; }
+[ -z "${EXPECT_HEAD:-}" ] || [ "$head" = "$EXPECT_HEAD" ] || { echo "$branch moved to ${head:0:8} after the queue checked ${EXPECT_HEAD:0:8}: nothing merged"; exit 75; }
 info=$(gh api "repos/$repo/pulls/$pr" --jq '"\(.state) \(.base.ref) \(.head.ref) \(.head.sha)"') || exit 1
 read -r state base hb hs <<< "$info"
 [ "$state" = open ] && [ "$base" = alpha ] && [ "$hb" = "$branch" ] && [ "$hs" = "$head" ] || { echo "#$pr is not open into alpha from $branch at ${head:0:8} ($info)"; exit 1; }

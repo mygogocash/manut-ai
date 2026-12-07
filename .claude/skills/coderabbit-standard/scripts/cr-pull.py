@@ -18,6 +18,7 @@ paged to the end, so a long one is read whole. The file is written only when eve
 failed read leaves the previous one as it was and exits nonzero."""
 import argparse
 import json
+import re
 from datetime import datetime
 import subprocess
 import sys
@@ -44,7 +45,12 @@ MORE_THREAD = """query($id:ID!,$after:String!){node(id:$id){... on PullRequestRe
 def cutoff(text):
     """--since in the form GitHub writes createdAt (YYYY-MM-DDTHH:MM:SSZ), so the two compare as strings: a day is its
     first second, and a time without seconds is its minute's first."""
-    for form in ("%Y-%m-%dT%H:%M:%SZ", "%Y-%m-%dT%H:%MZ", "%Y-%m-%d"):
+    # strptime takes "2026-1-6" and "10:3Z", so the shape is checked in full first and strptime only checks the calendar
+    # (CodeRabbit on #603).
+    for shape, form in ((r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", "%Y-%m-%dT%H:%M:%SZ"),
+                        (r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z", "%Y-%m-%dT%H:%MZ"), (r"\d{4}-\d{2}-\d{2}", "%Y-%m-%d")):
+        if not re.fullmatch(shape, text):
+            continue
         try:
             return datetime.strptime(text, form).strftime("%Y-%m-%dT%H:%M:%SZ")
         except ValueError:
@@ -55,7 +61,9 @@ def cutoff(text):
 def gql(query, **fields):
     args = ["gh", "api", "graphql", "-f", f"query={query}"]
     for k, v in fields.items():
-        args += ["-F", f"{k}={v}"]
+        # -F turns an integer-looking value into a JSON number, which a String! variable refuses (a base branch named
+        # "2026"), so only the pull request's number, the one Int!, is sent typed (CodeRabbit on #603).
+        args += ["-F" if k == "pr" else "-f", f"{k}={v}"]
     return json.loads(subprocess.check_output(args))["data"]
 
 

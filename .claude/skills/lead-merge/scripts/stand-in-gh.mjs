@@ -28,7 +28,8 @@
 //                                              else one review of the head and no thread (clean); fails when cr-<N>.fail
 //                                              exists (the merge queue, 299e). It first runs on-cr-<N> once when that
 //                                              exists: a test's own commands for what happens while CodeRabbit is read,
-//                                              such as a push to the branch
+//                                              such as a push to the branch; after-cr-<N> runs once after the answer,
+//                                              and a default answer names the head of pr-<N>.json
 //   pr comment <N> --repo <repo> --body ...    cr-state.sh --ask's "@coderabbitai review"; fails when comment.fail
 //                                              exists
 //   auth token                                 fails, so the scripts keep the made-up GH_TOKEN the tests give
@@ -71,7 +72,16 @@ case "$1 $2" in
     [ -f "$d/cr-$num.fail" ] && { echo "gh: Something went wrong (HTTP 502)" >&2; exit 1; }
     f="$d/cr-$num.json"
     [ -f "$f" ] || { f="$d/cr-clean.json"; printf '%s' '{"data":{"repository":{"pullRequest":{"headRefOid":"h","reviews":{"nodes":[{"author":{"login":"coderabbitai"},"commit":{"oid":"h"},"body":"## Actionable comments"}]},"comments":{"nodes":[]},"first":{"nodes":[]},"reviewThreads":{"nodes":[]}}}}}' > "$f"; }
-    answer "$f" ;;
+    # The default answer is about whatever head the test's pull request has now (pr-<N>.json), so a verdict bound to a head
+    # with --head can be tested. The stand-in's own head "h" stands for it in a setReview file too; a file that names real commits is served as it is.
+    sha=$(jq -r '.head.sha // empty' "$d/pr-$num.json" 2>/dev/null || true)
+    if [ -n "$sha" ]; then
+      jq --arg s "$sha" 'walk(if . == "h" then $s else . end)' "$f" > "$d/cr-served-$num.json"; f="$d/cr-served-$num.json"
+    fi
+    answer "$f"
+    # after-cr-<N> runs once after the answer: what happens to the branch after CodeRabbit was read.
+    [ -f "$d/after-cr-$num" ] && { bash "$d/after-cr-$num"; rm -f "$d/after-cr-$num"; }
+    exit 0 ;;
   "api user")
     [ -f "$d/user.fail" ] && { echo "gh: Bad credentials (HTTP 401)" >&2; exit 1; }
     answer "$d/user.json" ;;

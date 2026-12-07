@@ -173,6 +173,23 @@ describe("cr-pull.py", () => {
     const bad = run([join(here, "cr-pull.py"), out, "--since", "6 Dec"], { ...process.env, PATH: `${dir}:${process.env.PATH}` });
     assert.equal(bad.status, 2);
     assert.match(bad.err, /is not YYYY-MM-DD or YYYY-MM-DDTHH:MM\[:SS\]Z/);
+    // strptime alone would take these unpadded shapes.
+    for (const text of ["2026-1-6", "2026-12-06T10:3Z", "2026-12-6T10:36:00Z"]) {
+      const r2 = run([join(here, "cr-pull.py"), out, "--since", text], { ...process.env, PATH: `${dir}:${process.env.PATH}` });
+      assert.equal(r2.status, 2, text);
+    }
+  });
+
+  it("sends the base branch and repository name as strings, so a numeric one is not made a JSON number", () => {
+    const dir = standInGh("pull-numeric");
+    const out = join(dir, "all.jsonl");
+    const r = run([join(here, "cr-pull.py"), out, "--base", "2026"], { ...process.env, PATH: `${dir}:${process.env.PATH}` });
+    assert.equal(r.status, 0, r.err);
+    const args = readFileSync(join(dir, "args"), "utf8").split("\n");
+    const at = args.indexOf("base=2026");
+    assert.ok(at > 0 && args[at - 1] === "-f", "base is sent with -f, which keeps it a string");
+    const pr = args.indexOf("pr=1");
+    if (pr > 0) assert.equal(args[pr - 1], "-F");
   });
 
   it("stops at --max pull requests", () => {
@@ -299,6 +316,20 @@ describe("cr-prepush.py", () => {
     assert.equal(c.status, 1);
     assert.match(c.out, /docs\/t\.md:3: 2 cells, the header has 3/);
     assert.doesNotMatch(c.out, /docs\/t\.md:7/, "the other table's header did not change");
+  });
+
+  it("takes a table only with a delimiter row, counts rows without boundary pipes, and leaves indented code alone", () => {
+    const r = repo("tables-shapes");
+    r.change({ "docs/a.md": "| a | b |\n| --- | --- |\nx | y | z\n" });
+    let c = r.check();
+    assert.equal(c.status, 1, "a body row with no leading pipe is still a row");
+    assert.match(c.out, /docs\/a\.md:3: 3 cells, the header has 2/);
+    r.change({ "docs/a.md": "| alpha | beta |\n| gamma |\n\n    | a | b |\n    | --- | --- |\n    | c |\n\n- item\n\n    | a | b |\n    | --- | --- |\n    | c | d |\n" });
+    c = r.check();
+    assert.equal(c.status, 0, "no delimiter row, so text; an indented block is code; a list's indented table is a table: " + c.out);
+    r.change({ "docs/a.md": "- item\n\n    | a | b |\n    | --- | --- |\n    | c |\n" });
+    c = r.check();
+    assert.equal(c.status, 1, "an indented table inside a list is still checked");
   });
 
   it("reads a changed file whose name has a space", () => {

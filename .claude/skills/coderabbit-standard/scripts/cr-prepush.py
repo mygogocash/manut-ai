@@ -100,14 +100,27 @@ def touched_lines(base, path):
     return lines
 
 
+DELIMITER = re.compile(r"^\s*:?-+:?\s*$")
+LIST_ITEM = re.compile(r"\s*(?:[-*+]|\d{1,9}[.)])\s")
+
+
+def is_delimiter_row(line):
+    """A GFM delimiter row: every cell is dashes with optional colons. It needs a pipe, or `---` would be a heading."""
+    return "|" in line and all(DELIMITER.match(c) for c in line.replace("\\|", "x").strip().strip("|").split("|"))
+
+
 def table_problems(path, only=None):
-    """Rows of `path` whose cell count differs from their table's header. With `only`, the rows on those lines, and every
-    row of a table whose header or delimiter row is among them, since a changed header can break rows the change left
-    alone (CodeRabbit on #603)."""
+    """Rows of `path` whose cell count differs from their table's header. A table is a header line followed by a
+    delimiter row with the same number of cells (GFM), so two lines with pipes and no delimiter are text. Its body rows
+    run to the first blank line and need no pipe at the start or the end. Fenced code and a standalone block indented
+    four spaces are not tables (CodeRabbit on #603). With `only`, the rows on those lines, and every row of a table whose
+    header or delimiter row is among them, since a changed header can break rows the change left alone."""
     with open(path, encoding="utf-8", errors="replace") as f:
         lines = f.read().split("\n")
-    tables, table = [], None  # each table as its (line number, text) rows, the header first
+    tables, table = [], None  # each table as its (line number, text) rows, the header and delimiter first
     fence = None  # the open code fence's character and length, while inside one
+    code = False  # inside an indented code block
+    in_list = False  # the last unindented paragraph or item began a list, whose indented lines are not code
     for i, line in enumerate(lines, 1):
         m = re.match(r"\s{0,3}(`{3,}|~{3,})", line)
         if m:
@@ -118,18 +131,35 @@ def table_problems(path, only=None):
                 fence = None
             table = None
             continue
-        if fence or not line.lstrip().startswith("|"):
+        if fence:
+            continue
+        if not line.strip():
+            table, code = None, False
+            continue
+        indented = re.match(r" {4,}|\t", line) is not None
+        if not indented:
+            code = False
+            in_list = LIST_ITEM.match(line) is not None
+        elif (code or (i > 1 and not lines[i - 2].strip() and not in_list)):
+            code = True
             table = None
             continue
-        if table is None:
-            table = []
+        if table is not None:
+            if re.match(r"\s{0,3}(#{1,6}\s|>)", line):
+                table = None
+            else:
+                table.append((i, line))
+                continue
+        # A header starts a table only when the next line is a delimiter row of the same width.
+        nxt = lines[i] if i < len(lines) else ""
+        if "|" in line and is_delimiter_row(nxt) and cells(nxt) == cells(line):
+            table = [(i, line)]
             tables.append(table)
-        table.append((i, line))
     problems = []
     for rows in tables:
         header = cells(rows[0][1])
         whole = only is None or any(n in only for n, _ in rows[:2])
-        for n, line in rows[1:]:
+        for n, line in rows[2:]:
             if cells(line) != header and (whole or n in only):
                 problems.append(f"{path}:{n}: {cells(line)} cells, the header has {header}")
     return problems

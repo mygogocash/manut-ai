@@ -10,7 +10,7 @@
 // stand-in-gh.mjs and a stand-in pnpm whose type check passes unless a test says it fails.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
@@ -774,13 +774,31 @@ jq --arg s "$sha" '.head.sha = $s' pr-41.json > pr.tmp && mv pr.tmp pr-41.json
     const p = l.pass();
     assert.equal(p.rc, 0, p.err);
     assert.ok(!existsSync(join(l.bin, "on-cr-41")), "the push happened while CodeRabbit was read");
-    assert.match(p.log, new RegExp(`feat/1 moved to \\w+ after the queue checked ${head.slice(0, 8)}: nothing merged`));
+    assert.match(p.log, /CodeRabbit's review reads "moved": not merging it this pass/);
     assert.equal(l.remote("alpha"), before, "nothing merged");
+    assert.ok(head);
+  });
+
+  it("keeps the entry queued, not held, when the branch moves after the review was read (CodeRabbit on #605)", () => {
+    const { l, head, before } = greenFront("cr-moved-after");
+    setReview(l.bin, 41, { open: 0 });
+    // The push comes after cr-state.sh answered for the head this pass picked, so only the merge's own check can see it.
+    writeFileSync(join(l.bin, "after-cr-41"), `set -e
+cd "${l.wt(1)}" && echo late > late.txt && git add late.txt && git commit -qm late && git push -q origin HEAD:feat/1
+`);
+    const p = l.pass();
+    assert.equal(p.rc, 0, p.err);
+    assert.ok(!existsSync(join(l.bin, "after-cr-41")), "the push happened after CodeRabbit was read");
+    assert.match(p.log, new RegExp(`#41: its branch moved after this pass picked ${head.slice(0, 8)}; staying queued`));
+    assert.doesNotMatch(p.log, /HELD/);
+    assert.equal(l.remote("alpha"), before, "nothing merged");
+    assert.equal(l.file("merge-queue.txt"), "cc-item-1:41:299z:Item 1\n", "still queued");
   });
 
   it("asks CodeRabbit once a head about a real commit it has not reviewed, and merges nothing until it has", () => {
     const { l, before } = greenFront("cr-ask");
-    const history = { commits: [{ oid: "c1" }, { oid: "c2" }], reviews: [{ oid: "c1", body: "## Actionable comments" }, { oid: "c2", body: "" }] };
+    // "h" is the stand-in's name for the pull request's head, as the queue picked it (cr-state.sh is asked about that head).
+    const history = { commits: [{ oid: "c1" }, { oid: "h" }], reviews: [{ oid: "c1", body: "## Actionable comments" }, { oid: "h", body: "" }] };
     setReview(l.bin, 41, history);
     const asks = () => l.calls().filter((c) => c[0] === "pr" && c[1] === "comment" && c.includes("41")).length;
     const p = l.pass();
@@ -790,14 +808,9 @@ jq --arg s "$sha" '.head.sha = $s' pr-41.json > pr.tmp && mv pr.tmp pr-41.json
     assert.equal(asks(), 1);
     l.pass();
     assert.equal(asks(), 1, "asked once for this head");
-    // A new real commit is a new head: asked about once more, so the asks are keyed by head and not by pull request.
-    const next = { commits: [...history.commits, { oid: "c3" }], reviews: history.reviews };
-    setReview(l.bin, 41, next);
-    assert.match(l.pass().log, /CodeRabbit's review reads "none"/);
-    assert.equal(asks(), 2, "asked once more for the new head");
-    l.pass();
-    assert.equal(asks(), 2);
-    setReview(l.bin, 41, { ...next, reviews: [...next.reviews, { oid: "c3", body: "## Actionable comments" }] });
+    // That asks are keyed by head, and not by pull request, is tested on cr-state.sh itself below: the queue's head cannot
+    // change under a stand-in without a real commit.
+    setReview(l.bin, 41, { ...history, reviews: [...history.reviews, { oid: "h", body: "## Actionable comments" }] });
     assert.match(l.pass().log, /merging #41/);
   });
 });
@@ -810,6 +823,12 @@ describe("cr-state.sh: a review must cover the newest commit that is not a merge
   const read = (name, review, ...args) => {
     const bin = standInGh(join(scratch, "cr-state", name));
     setReview(bin, 7, review);
+    // A test can say when this head was asked about: the marker's time, which is what a quiet reply is compared with.
+    if (review.askedAt) {
+      const mark = join(bin, `cr-asked-7-${review.commits[review.commits.length - 1].oid}`);
+      writeFileSync(mark, "");
+      utimesSync(mark, new Date(review.askedAt), new Date(review.askedAt));
+    }
     // The merges here are made-up ids that no repository holds, so the settled-merge check (tested below with a real
     // repository) is off: on, it would try to fetch them and count each as settled.
     const o = spawnSync("bash", [crState, "7", ...args], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, CR_ASKED_DIR: bin, CR_MERGE_CHECK: "0" }, encoding: "utf8" });
@@ -841,6 +860,11 @@ describe("cr-state.sh: a review must cover the newest commit that is not a merge
     const o = spawnSync("bash", [crState, "7", "--ask"], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, CR_ASKED_DIR: bin, CR_MERGE_CHECK: "0" }, encoding: "utf8" });
     assert.equal(o.stdout.trim(), "none");
     assert.equal(ghCalls(bin).filter((c) => c[0] === "pr" && c[1] === "comment").length, 1);
+    // A new real commit is a new head, asked about once more: the marker is keyed by head and not by pull request.
+    setReview(bin, 7, { ...history, commits: [...history.commits, real("c3")] });
+    spawnSync("bash", [crState, "7", "--ask"], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, CR_ASKED_DIR: bin, CR_MERGE_CHECK: "0" }, encoding: "utf8" });
+    assert.equal(ghCalls(bin).filter((c) => c[0] === "pr" && c[1] === "comment").length, 2);
+    assert.ok(existsSync(join(bin, "cr-asked-7-c3")));
   });
 
   it("takes the summary's \"Last reviewed commit\" as a review of that commit", () => {
@@ -848,11 +872,39 @@ describe("cr-state.sh: a review must cover the newest commit that is not a merge
     assert.equal(read("summary", { commits: [real("c1"), real("c2c2c2c2c2c2ffff")], reviews: [review("c1")], comments: [summary] }).out, "clean");
   });
 
-  it("takes a \"No actionable comments\" comment written after the newest real commit, and not one written before it", () => {
+  it("takes a \"No actionable comments\" comment written after this head was asked about, and not one written before", () => {
     const quiet = (at) => ({ body: "No actionable comments were generated in the recent review.", at });
     const commits = [real("c1", "2026-12-06T07:00:00Z"), real("c2", "2026-12-06T08:00:00Z")];
-    assert.equal(read("quiet-after", { commits, reviews: [review("c1")], comments: [quiet("2026-12-06T08:05:00Z")] }).out, "clean");
-    assert.equal(read("quiet-before", { commits, reviews: [review("c1")], comments: [quiet("2026-12-06T07:30:00Z")] }).out, "none");
+    const askedAt = "2026-12-06T08:02:00Z";
+    assert.equal(read("quiet-after", { commits, askedAt, reviews: [review("c1")], comments: [quiet("2026-12-06T08:05:00Z")] }).out, "clean");
+    assert.equal(read("quiet-before", { commits, askedAt, reviews: [review("c1")], comments: [quiet("2026-12-06T07:30:00Z")] }).out, "none");
+  });
+
+  it("does not take a quiet reply to an earlier commit for a later one that was committed before it and pushed after (CodeRabbit on #605)", () => {
+    const quiet = { body: "No actionable comments were generated in the recent review.", at: "2026-12-06T08:05:00Z" };
+    // c2 was committed at 08:00 and pushed at 08:10: the reply of 08:05 is older than any ask on c2, and its commit time
+    // alone says nothing, so with no ask marker, or one made after the reply, the head is not reviewed.
+    const commits = [real("c1", "2026-12-06T07:00:00Z"), real("c2", "2026-12-06T08:00:00Z")];
+    assert.equal(read("quiet-unasked", { commits, reviews: [review("c1")], comments: [quiet] }).out, "none");
+    assert.equal(read("quiet-asked-later", { commits, askedAt: "2026-12-06T08:12:00Z", reviews: [review("c1")], comments: [quiet] }).out, "none");
+  });
+
+  it("answers moved, and asks nothing, when --head is not the head GitHub reports, and clean for the head it is", () => {
+    const history = { commits: [real("c1"), real("c2")], reviews: [review("c2")] };
+    assert.equal(read("bound-other", history, "--ask", "--head", "c1").out, "moved");
+    assert.equal(read("bound-other", history, "--ask", "--head", "c1").asks, 0);
+    assert.equal(read("bound-same", history, "--head", "c2").out, "clean");
+    assert.equal(read("bound-unknown-flag", history, "--bogus").status, 2);
+  });
+
+  it("keeps its ask marker in the queue's own folder when only MERGE_QUEUE_DIR is set (CodeRabbit on #605)", () => {
+    const bin = standInGh(join(scratch, "cr-state", "queue-dir"));
+    setReview(bin, 7, { commits: [real("c1"), real("c2")], reviews: [review("c1")] });
+    const q = join(bin, "q");
+    mkdirSync(q);
+    const o = spawnSync("bash", [crState, "7", "--ask"], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, CR_ASKED_DIR: "", MERGE_QUEUE_DIR: q, CR_MERGE_CHECK: "0" }, encoding: "utf8" });
+    assert.equal(o.stdout.trim(), "none", o.stderr);
+    assert.ok(existsSync(join(q, "cr-asked-7-c2")));
   });
 
   it("reads a history of merges only as reviewed only once CodeRabbit has reviewed something", () => {
@@ -949,6 +1001,29 @@ describe("cr-state.sh: a merge that settled a conflict in code needs a review", 
     assert.equal(r.asks, 1);
     assert.equal(r.kept, "settled");
     assert.equal(read("code-reviewed", code, [code.c1, code.m]).out, "clean");
+  });
+
+  it("treats an empty or half-written cached verdict as a miss and writes a whole one (CodeRabbit on #605)", () => {
+    const bin = standInGh(join(home, "empty-verdict"));
+    setReview(bin, 7, { commits: [{ oid: code.c1 }, { oid: code.m, merge: true }], reviews: [{ oid: code.c1, body: "## Actionable comments" }] });
+    writeFileSync(join(bin, `cr-merge-${code.m}`), "");
+    const run = () => spawnSync("bash", [crState, "7"], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, CR_ASKED_DIR: bin, CR_GIT_DIR: repo }, encoding: "utf8" });
+    assert.equal(run().stdout.trim(), "none", "an empty verdict is not read as clean");
+    assert.equal(readFileSync(join(bin, `cr-merge-${code.m}`), "utf8").trim(), "settled");
+    writeFileSync(join(bin, `cr-merge-${code.m}`), "cle");
+    assert.equal(run().stdout.trim(), "none", "a cut-off value is not read either");
+    assert.deepEqual(readdirSync(bin).filter((f) => f.startsWith(".cr-merge-")), [], "no temporary file is left");
+  });
+
+  it("asks for a review of the head when the page holds only merges and a settled one in view is not the head (CodeRabbit on #605)", () => {
+    const run = (name, reviewed) => {
+      const bin = standInGh(join(home, name));
+      // 150 commits, the page holds two merges: the settled code merge, then a clean one as the head.
+      setReview(bin, 7, { commits: [{ oid: code.m, merge: true }, { oid: clean.m, merge: true }], total: 150, reviews: [{ oid: reviewed, body: "## Actionable comments" }] });
+      return spawnSync("bash", [crState, "7"], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, CR_ASKED_DIR: bin, CR_GIT_DIR: repo }, encoding: "utf8" }).stdout.trim();
+    };
+    assert.equal(run("page-settled-only", code.m), "none", "a review of the settled merge does not cover the head");
+    assert.equal(run("page-head", clean.m), "clean");
   });
 
   it("leaves out a conflict settled in docs alone", () => {
@@ -1105,8 +1180,8 @@ describe("cr-sweep.sh on a queue folder of its own (CodeRabbit on #605)", () => 
     const runner = join(home, "runner.sh");
     writeFileSync(runner, `#!/bin/bash\nprintf '%s\\n' "$@" > "${home}/runner-args.tmp" && mv "${home}/runner-args.tmp" "${home}/runner-args"\n`);
     writeFileSync(join(q, "cr-wait.txt"), "wt-clean:51:x:Clean\nwt-open:52:y:Open\n");
-    const run = () => spawnSync("bash", [sweep, "1"], {
-      env: { ...env, PATH: `${bin}:${process.env.PATH}`, MERGE_QUEUE_DIR: q, CR_ASKED_DIR: q, CR_MERGE_CHECK: "0", CR_SWEEP_PAUSE: "0", CR_SWEEP_RUNNER: runner, CR_ACCOUNTS: join(home, "acct") },
+    const run = (path = "") => spawnSync("bash", [sweep, "1"], {
+      env: { ...env, PATH: `${path}${bin}:${process.env.PATH}`, MERGE_QUEUE_DIR: q, CR_ASKED_DIR: q, CR_MERGE_CHECK: "0", CR_SWEEP_PAUSE: "0", CR_SWEEP_RUNNER: runner, CR_ACCOUNTS: join(home, "acct") },
       encoding: "utf8",
     });
     return { home, q, wt, run, head: git(env, wt, "rev-parse", "HEAD") };
@@ -1132,8 +1207,42 @@ describe("cr-sweep.sh on a queue folder of its own (CodeRabbit on #605)", () => 
     assert.match(readFileSync(join(w.q, "briefs", "cr-52.md"), "utf8"), /#52/);
     // A second round on the same head starts no second helper.
     rmSync(join(w.home, "runner-args"));
-    assert.equal(w.run().status, 0);
+    const second = w.run();
+    assert.equal(second.status, 0);
     assert.ok(!existsSync(join(w.home, "runner-args")));
+    // The sweep logs each launch before it returns, so the count is settled when the second sweep ends, where the runner's
+    // own file could still be on its way (CodeRabbit on #605).
+    const launches = (out.stdout + second.stdout).split("\n").filter((l) => /#52 .*helper started/.test(l));
+    assert.equal(launches.length, 1, "one launch in two sweeps");
+  });
+
+  it("leaves the head to be tried again when its brief could not be written, and marks it only once it was (CodeRabbit on #605)", () => {
+    const w = world("sweep-retry-");
+    // A stand-in mv that fails while its flag exists makes write_into fail, as a full disk would.
+    const shim = join(w.home, "shim");
+    mkdirSync(shim);
+    writeFileSync(join(shim, "mv"), `#!/bin/bash\n[ -f "${w.home}/mv.fail" ] && exit 1\nexec /bin/mv "$@"\n`);
+    chmodSync(join(shim, "mv"), 0o755);
+    writeFileSync(join(w.home, "mv.fail"), "");
+    assert.equal(w.run(`${shim}:`).status, 0);
+    assert.ok(!existsSync(join(w.q, `cr-fixed-52-${w.head}`)), "no marker for a head that was never started");
+    assert.ok(!existsSync(join(w.home, "runner-args")), "and no helper");
+    rmSync(join(w.home, "mv.fail"));
+    assert.equal(w.run(`${shim}:`).status, 0);
+    assert.ok(existsSync(join(w.q, `cr-fixed-52-${w.head}`)));
+    assert.ok(waitFor(join(w.home, "runner-args")), "the next round started the helper");
+  });
+
+  it("refuses a queue folder named with a trailing slash that is a link, leaving the target's mode alone (CodeRabbit on #605)", () => {
+    const w = world("sweep-slash-");
+    const target = mkdtempSync(join(scratch, "shared-"));
+    chmodSync(target, 0o755);
+    const linked = join(w.home, "q-link");
+    symlinkSync(target, linked);
+    const out = spawnSync("bash", [sweep, "1"], { env: { ...process.env, MERGE_QUEUE_DIR: `${linked}//`, HOME: w.home, CR_SWEEP_PAUSE: "0" }, encoding: "utf8" });
+    assert.equal(out.status, 1, out.stdout + out.stderr);
+    assert.match(out.stderr, /is a link: not starting/);
+    assert.equal(statSync(target).mode & 0o777, 0o755, "the folder it points at is left as it was");
   });
 
   it("replaces a link planted at a brief's name instead of writing through it", () => {
