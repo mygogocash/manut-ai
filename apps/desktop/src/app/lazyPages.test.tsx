@@ -42,7 +42,7 @@ describe("route-level lazy desktop pages (Perf Plan #9)", () => {
       "../canvas/CanvasHost",
     ];
     for (const path of lazyPaths) {
-      const escaped = path.replace(/[./]/g, "\\$&");
+      const escaped = path.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
       expect(app, `static import of ${path}`).not.toMatch(new RegExp(`^import\\s+[^\\n]*from\\s+["']${escaped}["']`, "m"));
       expect(app, `lazy import of ${path}`).toMatch(new RegExp(`retryableLazy(?:<[^>]+>)?\\(\\(\\)\\s*=>\\s*import\\(["']${escaped}["']\\)`));
     }
