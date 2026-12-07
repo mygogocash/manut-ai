@@ -138,13 +138,22 @@ export function shellSessions(invoke: Invoke, phones: boolean): Sessions {
       };
       // A call that fails ends the session on both sides: the shell has already ended it for any refusal of its own.
       const call = async <T,>(cmd: string, args: Record<string, unknown>): Promise<T> => {
-        if (closed) throw new RemoteChannelError("closed");
+        if (closed || ended) throw new RemoteChannelError("closed");
+        let result: T;
         try {
-          return await invoke<T>(cmd, { id, ...args });
+          result = await invoke<T>(cmd, { id, ...args });
         } catch (error) {
           close();
           throw refused(error);
         }
+        // A reset that began while the shell worked ends this session: what it answered is dropped. No close is sent,
+        // since the reset clears the shell's whole table and its number may already belong to a newer session (finding
+        // on #725).
+        if (ended) {
+          closed = true;
+          throw new RemoteChannelError("closed");
+        }
+        return result;
       };
       return {
         welcome,
@@ -170,7 +179,7 @@ export function shellSessions(invoke: Invoke, phones: boolean): Sessions {
             const frames = await call<unknown>("remote_channel_seal", { message: toBase64(message) });
             // Closed while the shell sealed: its frames belong to a stream that may since have given its number away, so
             // they are dropped, as the package's channel drops a message sealed after its close.
-            if (closed) throw new RemoteChannelError("closed");
+            if (closed || ended) throw new RemoteChannelError("closed");
             if (!Array.isArray(frames) || !frames.every((f): f is string => typeof f === "string")) {
               close();
               throw new RemoteChannelError("malformed");

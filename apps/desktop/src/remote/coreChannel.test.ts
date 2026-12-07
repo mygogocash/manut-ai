@@ -175,7 +175,7 @@ describe("shellSessions", () => {
       if (cmd === "remote_channel_seal") return new Promise<string[]>((resolve) => (release = resolve));
       return undefined;
     });
-    const { session } = await shellSessions(invoke, true).hello(Uint8Array.of(0x20));
+    const { session } = await shellSessions(invoke, true).hello(Uint8Array.of(0x20), DEVICE);
     const sealing = session.seal(new TextEncoder().encode("x"));
     // Close first, then let the shell's late reply arrive.
     await Promise.resolve();
@@ -233,6 +233,31 @@ describe("shellSessions", () => {
     sessions.reset();
     await expect(sessions.hello(new Uint8Array(1), DEVICE)).rejects.toMatchObject({ problem: "closed" });
     expect(shell.said.map(([c]) => c)).toEqual(["remote_channel_reset", "remote_channel_hello", "remote_channel_reset"]);
+  });
+
+  it("ends a retained handle at once when the reset starts, and drops what the shell answered after it (finding on #725)", async () => {
+    let release: (frames: string[]) => void = () => undefined;
+    const shell = fakeShell((cmd) => {
+      if (cmd === "remote_channel_hello") return { id: 3, welcome: "" };
+      if (cmd === "remote_channel_seal") return new Promise<string[]>((resolve) => (release = resolve));
+      return "";
+    });
+    const sessions = shellSessions(shell.invoke, true);
+    const { session } = await sessions.hello(new Uint8Array(1), DEVICE);
+    const sealing = session.seal(new TextEncoder().encode("x"));
+    await Promise.resolve();
+    sessions.reset();
+    release([toBase64(Uint8Array.of(9))]);
+    await expect(sealing).rejects.toMatchObject({ problem: "closed" });
+    // The reset has begun but not been answered: the handle still reaches the shell for nothing.
+    await expect(session.finish(new Uint8Array(1))).rejects.toMatchObject({ problem: "closed" });
+    await expect(session.open(new Uint8Array(1))).rejects.toMatchObject({ problem: "closed" });
+    await expect(session.seal(new Uint8Array(1))).rejects.toMatchObject({ problem: "closed" });
+    const sent = shell.said.map(([c]) => c);
+    expect(sent.filter((c) => c === "remote_channel_finish" || c === "remote_channel_open")).toEqual([]);
+    expect(sent.filter((c) => c === "remote_channel_seal")).toHaveLength(1);
+    // No close for a number the reset may already have given away.
+    expect(sent).not.toContain("remote_channel_close");
   });
 
   it("sends a new server's first command only after the last server's reset has been answered", async () => {
