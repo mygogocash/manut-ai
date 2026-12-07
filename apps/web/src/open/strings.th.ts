@@ -4,7 +4,7 @@ import type { OpenStrings } from "./strings";
 /// Latin, and one message serves both a chat that does not exist and one the visitor may not see, as the flow asks.
 export const th: OpenStrings = {
   practiceMode: "โหมดทดลอง หน้านี้ใช้ข้อมูลตัวอย่างและไม่เปิดอะไรจริง",
-  tabOpening: (what) => `กำลังเปิด ${what}`,
+  tabOpeningChat: "กำลังเปิดแชตใน Manut AI",
   tabMissing: "เปิดไม่ได้",
   tabMac: "เปิดบน Mac ของคุณ",
   openingTitle: "กำลังเปิด Manut AI…",

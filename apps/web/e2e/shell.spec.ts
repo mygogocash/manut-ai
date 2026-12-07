@@ -96,7 +96,7 @@ for (const scheme of ["light", "dark"] as const) {
       await page.getByTestId("shell-tab-home").waitFor();
       await page.getByTestId("phone-home-needs").tap();
       // The visible one: the hidden Manut thread holds the same request (item 342).
-      const thai = page.getByText(/ขออภัยที่พัสดุล่าช้า/).filter({ visible: true }).first();
+      const thai = page.getByText(/ขออภัยที่ส่งงานล่าช้านะคะ/).filter({ visible: true }).first();
       await thai.waitFor();
       // the normal size first, which the helper measures every later size against
       await scaleText(page, 1);

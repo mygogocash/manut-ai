@@ -171,20 +171,20 @@ describe("the chips' page", () => {
     const html = draw("about");
     expect(html).toMatch(/<h1 id="frun-title" tabindex="-1">What do you do, and where do people write to you\?<\/h1>/);
     expect(count(html, 'role="group"')).toBe(2);
-    expect(count(html, 'role="checkbox"')).toBe(11);
+    expect(count(html, 'role="checkbox"')).toBe(12);
     expect(html).toMatch(/aria-checked="true"[^>]*data-testid="frun-does-products"/);
     expect(html).toMatch(/aria-checked="false"[^>]*data-testid="frun-does-food"/);
     expect(html).toMatch(/aria-checked="true"[^>]*data-testid="frun-place-line"/);
     expect(html).toMatch(/aria-checked="false"[^>]*data-testid="frun-place-facebook"/);
     const labels = [...html.matchAll(/role="checkbox"[^>]*>([^<]*)<\/button>/g)].map((m) => m[1]);
-    expect(labels).toEqual(["Sell things", "Offer a service", "Food and drink", "Make content", "Something else", "LINE", "Facebook", "Instagram", "Shopee", "Lazada", "In person"]);
+    expect(labels).toEqual(["Sell things", "Offer a service", "Food and drink", "Make content", "Write code", "Something else", "LINE", "Facebook", "Instagram", "Shopee", "Lazada", "In person"]);
     expect(footButtons(html)).toEqual(["Back", "Skip", "Continue"]);
   });
 
   it("shows a ring and Creating… on Continue while the workspace is made, and holds every other control", () => {
     const html = draw("about", { making: "making" });
     expect(html).toMatch(/aria-busy="true"[^>]*data-testid="frun-next"[^>]*><span class="ui-spin[^>]*><\/span> <!-- -->Creating…/);
-    expect(count(html, "disabled=\"\"")).toBe(11 + 3);
+    expect(count(html, "disabled=\"\"")).toBe(12 + 3);
   });
 
   it("says it could not make the workspace, announced, with the chips and Continue back to try again", () => {

@@ -112,7 +112,9 @@ export function refusalOf(answer: WebAnswer): CompanionRefusal {
     case "file_too_long":
       return "bad_file";
     default:
-      return "unavailable";
+      // A 403 for any other reason ends the session as it does for every other read (`endsSession`); a 503 stays
+      // unavailable (CodeRabbit on #571).
+      return answer.status === 403 ? "session_ended" : "unavailable";
   }
 }
 

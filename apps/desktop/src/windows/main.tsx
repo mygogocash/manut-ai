@@ -5,6 +5,7 @@ import { App } from "../app/App";
 import { getSessions } from "../sessions/sessions";
 import { bootResume } from "../app/resumeBoot";
 import { startTermLinks } from "../sessions/termLinkOpen";
+import { startChatLinks } from "../chat/chatLinkOpen";
 import { startTermShare } from "../sessions/termShare";
 import { startSnapshots } from "../computer/snapshot";
 import { resolveTheme } from "../app/theme";
@@ -17,6 +18,7 @@ import { LoadFailed } from "../pages/MenuPage";
 import { maskSecrets } from "../lib/secrets";
 import { watchFirstPaint } from "../measures/start";
 import { codeView } from "../code/codeView";
+import { inTauri } from "../lib/tauri";
 
 let started = false;
 
@@ -56,6 +58,8 @@ export function startMain(): void {
 function afterResume(): void {
   // manut://terminal/<id> links opened from outside: the ones waiting, then each new one (after the list is back)
   startTermLinks();
+  // manut://chat/<workspace>/<chat> links (item 331b): opened once the workspaces are read, or said to be not in this app
+  startChatLinks();
   // the status files bots holding a terminal link read, and the requests they leave (shown as cards, typed only on Allow)
   startTermShare();
   // a snapshot of any app (item 104): what the key the person set took opens in a new chat's box, never sent from here
@@ -65,6 +69,9 @@ function afterResume(): void {
   void import("../remote/state").then((m) => m.resumeRemote());
   // the machines this desktop paired with (item 108e): the client is built, and dials, only when the keychain holds one
   void import("../machines/client").then((m) => m.resumeMachines());
+  // A lane window the page before this one left open when it loaded again (item 221) is shown from this page now, once the lane is back
+  // in the list read above. Only the desktop app keeps such a window; elsewhere there is none to ask about.
+  if (inTauri()) void import("./display").then((m) => m.adoptCarriedWindow());
   // pages that name their moves (rows arriving once, rows sliding to a new place) are looked after in one place
   startMotionDriver();
   // a hidden window holds its loops still (item 136)

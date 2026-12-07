@@ -95,8 +95,22 @@ test.describe("motion in the chat", () => {
       expect(await page.locator(".thread .row.mo-rise").count()).toBe(2);
       await tl.evaluate((el) => el.getAnimations({ subtree: true }).forEach((a) => a.finish()));
       // another message and a scroll: the earlier rows are not animated again
-      await page.getByTestId("timeline").evaluate((el) => (el.scrollTop = 0));
-      await page.getByTestId("timeline").evaluate((el) => (el.scrollTop = el.scrollHeight));
+      // Leaving the bottom mounts the "Jump to latest" pill, which Rises once of its own (TimelineJump.tsx); it unmounts when
+      // the view is back. Each scroll is held until the browser has dispatched its scroll event and drawn a frame, so the
+      // timeline has read the position it ended at. Then the count waits on the pill being gone: under load the pill's own
+      // Rise was still running when the count was read, which is not a row playing again.
+      const scrollTo = (to: "top" | "bottom") =>
+        tl.evaluate(
+          (el, to) =>
+            new Promise<void>((done) => {
+              el.scrollTop = to === "top" ? 0 : el.scrollHeight;
+              requestAnimationFrame(() => requestAnimationFrame(() => done()));
+            }),
+          to,
+        );
+      await scrollTo("top");
+      await scrollTo("bottom");
+      await expect(page.getByTestId("jump-bottom")).toHaveCount(0);
       expect(await arriving(page)).toBe(0);
     });
   }
