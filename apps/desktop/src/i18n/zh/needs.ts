@@ -12,5 +12,7 @@ export const needs: Record<keyof typeof en, string> = {
   "needs.emptyText": "团队要发送、付款或公开发布内容时，会先在这里问你。",
   // Needs you says since when an ask waits; History's chips and kinds
   "needs.since": "自 {when} 起等待",
+  "needs.workflow": "Workflow",
+  "needs.workflowAsk": "Step {step} of {steps} asks you: {text} Open its lane to read it; Go on or End the run is on the workflow's card in Settings › Workflows.",
   "needs.terminal": "{agent} is waiting for you in its terminal. Open it to read and answer there.",
 };
