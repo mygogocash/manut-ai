@@ -125,7 +125,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 234c | Checking 234b's holes on a Mac that has the tools: podman, nerdctl, OpenTofu, git-annex, OpenCode 2.3.0 and `help.format=html` were not installed where 234b was built ... |
 | 237g | Customize's third tab, Budget and plan (the canvas's Brain.dc.html and Connections.dc.html top bar; `src/pages/CustomizePage.tsx:530-531`): the shop's plan and its AI ... |
 | 237h | The People board's LINE and sending pieces (`docs/people.md:283-289`): an invite sent for the owner by LINE or email (today the owner sends the link), an invite made for ... |
-| 237ya | The Thai canvas boards (237d, "Canvas fixes", item 25): MainTH and ApprovalsTH redrawn as 237c's Main and Approvals, with the words from the Thai dictionary, each board ... |
+| 237ya | The Thai canvas boards (237d, "Canvas fixes", item 25): MainTH and ApprovalsTH redrawn as 237c's Main and Approvals, with item 1 of "Canvas fixes" (item 323's side menu) ... |
 | 239b | "Nothing expires while the team is paused" as the canvas draws it (#384): a request keeps its own expiry today. Holding expiry changes `packages/approval-core`'s rule ... |
 | 244 | Android from the same Tauri code (the owner, 3 Dec: iPhone first; 4 Dec: not a priority yet): Tauri 2's Android target with the same pages and channel, and an ongoing ... |
 | 258b | Starting and arranging sessions, the rest (#526): Add project lists the person's repositories (needs `gh` signed in), clone progress in git's percentages and not a ... |

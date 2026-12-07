@@ -11,7 +11,7 @@ they start with `src/`.
 | Date | Decision | Why | By | Undo by |
 | --- | --- | --- | --- | --- |
 | 7 Dec 2026 | The boards on To review that no row builds and no redesign flow draws are one owner row, 237z: Away, Welcome back, Privacy, Pim's posts calendar, a live page's incident, Money's growth brief, Help's articles and people, the weekly report, StatesForms' maintenance window, contact and 1-to-5 feedback, Security's two-step sign-in and Touch ID, ScenarioReview's numbers hidden from the AI, StatesAsks' handover and a big send that asks twice, StatesSafety's "never claims to be a person" and StatesLimits' cost estimate before a big job | Each reaches customers, spends money, needs support staff or an address, or is a product call; AUTHORING.md says To review is what waits for the owner, and the owner has not read them since 23 Nov | Claude | Drop 237z, or split a board the owner keeps into a row of its own |
-| 7 Dec 2026 | Every canvas-only fix is one row, 237y, with the list under "Canvas fixes" below, done as 237c did: each board backed up first | The canvas is the screen spec (`CLAUDE.md`), and a list in a decisions file alone is not in the backlog; one row keeps the canvas work in one pass, as 237c was | Claude | Split 237y by area |
+| 7 Dec 2026 | Every canvas-only fix is one row, 237y, except the Thai boards' (MainTH and ApprovalsTH), which are row 237ya, with the list under "Canvas fixes" below, done as 237c did: each board backed up first | The canvas is the screen spec (`CLAUDE.md`), and a list in a decisions file alone is not in the backlog; one row keeps the canvas work in one pass, as 237c was | Claude | Split 237y by area |
 | 7 Dec 2026 | Findings were joined so the new rows fit the letters 237l to 237z: a member's page with ⌘K's Add a member; the approval card's Change with Ask again; a job's next move with Something was wrong's quick picks; a routine said in words with its last run; the owner's workspace with their own devices; four small states in one row | Row 237's rule: new rows take letters under 237 so they cannot collide with rows other helpers add at the same time, and 15 letters were left | Claude | Split a joined row into lettered slices of its own (for example 237n-1) |
 | 7 Dec 2026 | A finding became a row only after its claim was checked in the code (the file and line each row cites) and `docs/plan.md` was searched for an open row that already holds it | The boards were read by four readers side by side, one per group of boards; their reports are model output, so each claimed gap was checked before it was written down | Claude | |
 | 7 Dec 2026 | Not rows: what the redesign drops on purpose (the first-time tip on Needs you, a summary to carry a long chat into a new one, "Remember this for next time" on a question, a fact with an end date, the Needs you filter pills, the Answer, Used and Steps tabs, the Next follow-ups, the reply-language select, which is 237x's How Manut answers); and what an open row holds: 237g (the budget page, its states, the spend per member and "raise the limit"), 247b (the menu's budget pill), 305b (a small free cap, not a 14-day trial), 327b (a plan limit on Add, Add pre-filled from chat), 329b (the skipped first-run questions), 333 (the morning brief as Manut's update feed), 238h (a face's upload limits), 239b ("nothing expires" while paused or away), 187 (the cloud outpost), 188 (LINE), 189 (payments, slips, refunds, plans and billing), 65 and 334 (Thai) | The redesign is the look and the flows for every screen since 4 Dec; a row for a thing it dropped would undo the owner's approval, and a second row for a promise splits it in two | Claude | Give one of them a row of its own |
@@ -38,7 +38,7 @@ they start with `src/`.
 | 237w | StatesSafety (two facts that disagree, a source that changed) | M, Opus |
 | 237x | KitForms ("Reply language") and BrandVoice (the voice the owner picks), as the redesign's How Manut answers | M, Sonnet |
 | 237y | Every board below under "Canvas fixes", but not the Thai boards | M, Sonnet |
-| 237ya | MainTH and ApprovalsTH (waits for 334) | S, Sonnet |
+| 237ya | MainTH and ApprovalsTH (waits for 334), with item 1 of "Canvas fixes" (the side menu) | S, Sonnet |
 | 237z | The To review boards no row builds (the first decision above) | owner |
 
 ## Board by board
@@ -148,7 +148,7 @@ Back up each board first, to `~/Developer/manut-ai-artifacts/app-screens/backup-
 5. Needs you settles nothing and an approval card's buttons are Send it, Change and Not now: StatesApproval, StatesStress, KitApproval, WelcomeBack, StatesSlips.
 6. A member's powers (Allowed, Asks first, Never) in place of the level dial, and Practice as a connection's: Team, Member, StatesTeam, StatesTeamMore, HomeEmpty, KitActions, KitLists, Map.
 7. Faces from `@manut/faces`: KitFaces, StatesFaces, MemberLook, KitStatus, BrandColour, BrandLogoRules, Logo, BrandType.
-8. The real step, not working words: BrandWords, BrandMotion, KitStatus, Settings, Main and Team's working pills.
+8. The real step, not working words, and a waiting face that stays still: BrandWords, BrandMotion, KitStatus, Settings, Main and Team's working pills.
 9. The chat's answer row, the draft beside the chat, no Next: Chat, StatesAsk, KitAsk, KitNavigation, StatesAsks.
 10. Onboarding redrawn to item 329's first run, and Welcome's tagline.
 11. Sign-in as it is: no LINE or Google on Settings, Security, StatesOutside, ChecklistReview; the code email's subject (Emails); the session's 30 and 90 days (StatesForms).
@@ -165,5 +165,5 @@ Back up each board first, to `~/Developer/manut-ai-artifacts/app-screens/backup-
 22. Handoff, HandoffMap, Tokens and AUTHORING.md without shadcn or affectUI, the kit boards pointing to `flows/states.html` and ui-kit's classes.
 23. Map, ChecklistReview and ScenarioReview's out-of-date entries.
 24. StatesTeamMore's status words and Remove with Undo; Hire as the Add dialog.
-25. Moved to row 237ya (it waits for 334), so 237y can be marked done without losing it.
-26. BrandMotion's Arrive, Leave and Spin rows (`docs/motion.md:47-58`) and its open-source kits section, with the capsule row of item 3.
+25. Moved to row 237ya (it waits for 334), so 237y can be marked done without losing it. The side menu of item 1 is also 237ya's for MainTH and ApprovalsTH.
+26. BrandMotion's Arrive, Leave and Spin rows (`docs/motion.md:47-58`), its waiting face made still (`:17-18`) and its open-source kits section, with the capsule row of item 3.
