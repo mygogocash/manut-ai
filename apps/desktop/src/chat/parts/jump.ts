@@ -17,6 +17,12 @@ export function takeJump(chat: string, has: (id: string) => boolean): string | n
   return id;
 }
 
+/** The message chat `chat` is asked to open at, without taking it: a conversation whose older pages are not read yet reads them
+ *  until this one is drawn (threads/ShowOlderMessages.tsx). Null when the ask is for another chat or none. */
+export function wantedJump(chat: string): string | null {
+  return want && want.chat === chat ? want.id : null;
+}
+
 /** Drops a pending ask (a test's, or one the person walked away from). */
 export function clearJump(): void {
   want = null;

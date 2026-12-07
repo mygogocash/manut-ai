@@ -65,6 +65,7 @@ mod power;
 mod run_as_machine;
 mod review;
 mod preview;
+mod preview_secrets;
 mod preview_view;
 mod pulls;
 mod pull_review;
@@ -1891,7 +1892,8 @@ async fn lane_scripts_execute(shell: State<'_, Shell>, worktree: String, kind: S
 async fn lane_scripts_preview_start(shell: State<'_, Shell>, cwd: String, hash: String, env: Vec<(String, String)>, on_event: Channel<serde_json::Value>) -> Result<u32, String> {
     let home = user_home()?;
     let previews = shell.previews.clone();
-    tauri::async_runtime::spawn_blocking(move || previews.start_scripts(&home, std::path::Path::new(&cwd), &hash, &env, move |out| {
+    // as `preview_start`: the project's kept secrets over their samples, in the shell (item 293)
+    tauri::async_runtime::spawn_blocking(move || previews.start_scripts(&home, std::path::Path::new(&cwd), &hash, &preview_secrets::for_start(&home, std::path::Path::new(&cwd), &env), move |out| {
         let _ = on_event.send(match out {
             preview::PreviewOut::Lines(lines) => serde_json::json!({"event": "lines", "lines": lines}),
             preview::PreviewOut::Exit { code, stopped } => serde_json::json!({"event": "exit", "code": code, "stopped": stopped}),
@@ -2109,6 +2111,9 @@ async fn preview_start(shell: State<'_, Shell>, cwd: String, argv: Vec<String>, 
     let home = user_home()?;
     let previews = shell.previews.clone();
     tauri::async_runtime::spawn_blocking(move || {
+        // the project's secrets kept in the keychain go over their samples here, in the shell, so the page never holds one
+        // (item 293, preview_secrets.rs)
+        let env = preview_secrets::for_start(&home, std::path::Path::new(&cwd), &env);
         previews.start(&home, std::path::Path::new(&cwd), &argv, &package, &env, move |out| {
             let _ = on_event.send(match out {
                 preview::PreviewOut::Lines(lines) => serde_json::json!({"event": "lines", "lines": lines}),
@@ -2118,6 +2123,32 @@ async fn preview_start(shell: State<'_, Shell>, cwd: String, argv: Vec<String>, 
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// Keep `value` in the macOS keychain as secret `name` of the project at `root`, for its lanes' previews (item 293,
+/// preview_secrets.rs). The value is never handed back to the page. Refusals: `bad_name`, `bad_value`, `bad_project`,
+/// `keychain`, `unavailable`.
+#[tauri::command]
+async fn preview_secret_save(root: String, name: String, value: String) -> Result<(), String> {
+    let value = zeroize::Zeroizing::new(value);
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || preview_secrets::save(&home, &root, &name, &value)).await.map_err(|e| e.to_string())?
+}
+
+/// Remove secret `name` of the project at `root` (or the project a lane's folder was made from) from the keychain: its previews
+/// run on the sample again.
+#[tauri::command]
+async fn preview_secret_remove(root: String, name: String) -> Result<(), String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || preview_secrets::remove(&home, &root, &name)).await.map_err(|e| e.to_string())?
+}
+
+/// Which of `names` the project at `root` (or the project a lane's folder was made from) keeps in the keychain, without reading
+/// a value.
+#[tauri::command]
+async fn preview_secrets_kept(root: String, names: Vec<String>) -> Result<Vec<String>, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || preview_secrets::kept(&home, &root, &names)).await.map_err(|e| e.to_string())?
 }
 
 /// Stop preview `id` and everything it started (its process group, as a chat's close stops a chat): `stopping`, or `gone`
@@ -3271,6 +3302,9 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         preview_stop,
         preview_close_all,
         preview_open,
+        preview_secret_save,
+        preview_secret_remove,
+        preview_secrets_kept,
         host_name,
         asks_badge,
         tasks_status,

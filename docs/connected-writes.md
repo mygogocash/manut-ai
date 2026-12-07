@@ -261,7 +261,7 @@ and faces, and Buddy's model, are settings an owner may never touch.
   fenced as a customer's. Like the owner's ask for a month of the books (`POST /v1/google/books`,
   `apps/api/src/google-connect.ts:355`), it answers the run's result: the draft, or why it failed. Refusals: 409 `running`
   (a run of it is live: stop it first); 409 `not_redoable` (Ton's append, which calls no model and whose rows are the
-  shop's own); 409 `team_paused`; 409 `member_off`; 403 `consent_required` or `feature_disabled`; the stop route's own. Past
+  shop's own, and a reply made before its task kept the message id that failed before any draft); 409 `team_paused`; 409 `member_off`; 403 `consent_required` or `feature_disabled`; the stop route's own. Past
   the cap the attempt ends `budget`, as any job's does.
 - **Approval: none.** It starts work the owner asked for, as the books route already does from the owner's session; a run
   only drafts, and anything that would leave the app still asks through approval-core (`ask`).
