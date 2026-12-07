@@ -1512,6 +1512,11 @@ export class MacRemote {
     // without `scope` so searching Chats or Waiting still works against an older paired Mac.
     if (scope !== "all" && answer?.t === "refused" && answer.reason === "malformed") {
       answer = await this.#ask(base, SEARCH_MS);
+      const found = readFound(answer);
+      // An older Mac lists waiting asks first and stops at the limit as not partial, so for Chats a full answer may have hidden
+      // chat history behind those asks: report it as incomplete rather than as no matches.
+      if (found && scope === "chats" && found.hits.length >= limit) return { ...found, partial: true };
+      return found;
     }
     return readFound(answer);
   }

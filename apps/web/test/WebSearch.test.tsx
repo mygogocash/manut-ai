@@ -341,6 +341,36 @@ describe("OwnerShell live Search overlay (item 348c)", () => {
     expect(webSearch).toHaveBeenCalledTimes(2);
   });
 
+  it("treats a second 401 after webShops confirms the account is signed in as a failed read, never a sign-out (rule 7)", async () => {
+    const onSignedOut = vi.fn();
+    const webShops = vi.fn(async () => ({ signedIn: true as const, shops: [...PRACTICE_SHOPS] }));
+    const webSearch = vi.fn(async () => ({ status: 401, body: { error: "session_ended" } }));
+    await drawShell({ who: "owner", api: stubApi({ webSearch, webShops }), onSignedOut });
+    fireEvent.click(screen.getByTestId("more-search"));
+    fireEvent.change(await screen.findByTestId("search-input"), { target: { value: "Renewed" } });
+    await waitFor(() => expect(webSearch).toHaveBeenCalledTimes(2), { timeout: SEARCH_DEBOUNCE_MS + 1500 });
+    await waitFor(() => expect(screen.getByTestId("search-status").textContent).not.toBe(""));
+    expect(onSignedOut).not.toHaveBeenCalled();
+  });
+
+  it("drops a webShops answer that arrives after Search closed, so it cannot end or replace a later session (rule 1)", async () => {
+    const onSignedOut = vi.fn();
+    const onShopsRefreshed = vi.fn();
+    let release: (v: { signedIn: false; emailSignIn: boolean }) => void = () => {};
+    const webShops = vi.fn(() => new Promise<{ signedIn: false; emailSignIn: boolean }>((resolve) => { release = resolve; }));
+    const webSearch = vi.fn(async () => ({ status: 401, body: { error: "session_ended" } }));
+    await drawShell({ who: "owner", api: stubApi({ webSearch, webShops: webShops as never }), onSignedOut, onShopsRefreshed });
+    fireEvent.click(screen.getByTestId("more-search"));
+    fireEvent.change(await screen.findByTestId("search-input"), { target: { value: "Renewed" } });
+    await waitFor(() => expect(webShops).toHaveBeenCalledTimes(1), { timeout: SEARCH_DEBOUNCE_MS + 1500 });
+    fireEvent.keyDown(screen.getByTestId("search-overlay"), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByTestId("search-overlay")).toBeNull());
+    release({ signedIn: false, emailSignIn: true });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(onSignedOut).not.toHaveBeenCalled();
+    expect(onShopsRefreshed).not.toHaveBeenCalled();
+  });
+
   it("resets signed-in state and clears private requests from OwnerApp when cloud search discovers an ended session", async () => {
     window.history.replaceState(null, "", "/app/?shell=1#more");
     let signedIn = true;

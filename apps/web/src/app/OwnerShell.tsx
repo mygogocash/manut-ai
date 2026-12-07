@@ -345,6 +345,8 @@ function WebSearch({
               if (answer.status === 401 && !signal.aborted) {
                 // A single 401 can come from an expired cookie racing another refresh; reopen once via webShops as OneChat does.
                 const session = await api.webShops();
+                // Search may have closed while this refresh was pending: a late answer must not end or replace a later session.
+                if (signal.aborted) return { state: "offline" };
                 if (!session.signedIn) {
                   // Reset the signed-in shell immediately so loaded private requests cannot remain searchable in memory.
                   skipNextEnd.current = true;
@@ -360,6 +362,9 @@ function WebSearch({
                   return { state: "owner_only" };
                 }
                 answer = await api.webSearch({ shop: active.id, q, scope, limit }, { signal });
+                // The account is still signed in, so a second 401 means this workspace's session is missing, not that the account
+                // ended: treat it as a failed read, as OneChat does, and never reset the signed-in shell for it.
+                if (answer.status === 401) return { state: "failed" };
               }
               return readCloudSearchAnswer(answer);
             } catch (err) {

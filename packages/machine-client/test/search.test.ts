@@ -236,6 +236,11 @@ describe("MacRemote.search", () => {
         { t: "search", q: "sale", limit: 10, scope: "chats" },
         { t: "search", q: "sale", limit: 10 },
       ]);
+      // An older Mac's unscoped answer that fills the limit may hide chat history behind waiting asks: Chats reports it as partial.
+      expect(await remote.search("sale", { limit: 1, scope: "chats" })).toEqual({
+        hits: [{ chat: "agent:1", kind: "message", ref: "m1", ts: 5, snippet: "fallback hit" }],
+        partial: true,
+      });
     } finally {
       machines.dispose();
     }
