@@ -157,6 +157,19 @@ describe("cr-pull.py", () => {
     assert.doesNotMatch(args, /^cursor=C1$/m, "no page is read after it");
   });
 
+  it("skips pull requests created at or after --before, so a baseline stays before the rules (CodeRabbit on #727)", () => {
+    const dir = standInGh("pull-before");
+    const p = structuredClone(page1);
+    p.data.repository.pullRequests.nodes.push(pr(9, [["apps/old.ts", true, [{ author: cr, body: inline("Minor", "Functional Correctness", "Before the rules.") }]]], [], "2026-12-01T00:00:00Z"));
+    writeFileSync(join(dir, "p1.json"), JSON.stringify(p));
+    const out = join(dir, "all.jsonl");
+    const r = run([join(here, "cr-pull.py"), out, "--merged", "--before", "2026-12-05"], { ...process.env, PATH: `${dir}:${process.env.PATH}` });
+    assert.equal(r.status, 0, r.err);
+    const text = readFileSync(out, "utf8");
+    assert.ok(text.includes("apps/old.ts"), "a pull request created before --before is read");
+    assert.ok(!text.includes('"pr": 10'), "one created after it is not");
+  });
+
   it("takes a UTC time for --since, leaving out one opened earlier that day, and refuses a malformed one", () => {
     const dir = standInGh("pull-since-time");
     const p = structuredClone(page1);
@@ -330,6 +343,20 @@ describe("cr-prepush.py", () => {
     r.change({ "docs/a.md": "- item\n\n    | a | b |\n    | --- | --- |\n    | c |\n" });
     c = r.check();
     assert.equal(c.status, 1, "an indented table inside a list is still checked");
+  });
+
+  it("treats the start of the file as a blank line before indented code, and ends a table at an unindented list item (CodeRabbit on #727)", () => {
+    const r = repo("tables-edges");
+    r.change({ "docs/a.md": "    a | b\n    --- | ---\n    c | d | e\n" });
+    let c = r.check();
+    assert.equal(c.status, 0, "a file that opens with an indented block opens with code: " + c.out);
+    r.change({ "docs/a.md": "a | b\n--- | ---\nc | d\n- next item\n* another | one | here\n1. third\n" });
+    c = r.check();
+    assert.equal(c.status, 0, "a list item after a table is not one of its rows: " + c.out);
+    r.change({ "docs/a.md": "a | b\n--- | ---\nc | d | e\n- next item\n" });
+    c = r.check();
+    assert.equal(c.status, 1, "a real bad row before the list is still found");
+    assert.match(c.out, /docs\/a\.md:3: 3 cells/);
   });
 
   it("reads a changed file whose name has a space", () => {

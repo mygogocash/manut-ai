@@ -155,7 +155,13 @@ elif [ "$reviewed" -eq 0 ]; then
     if [ -n "$again" ] && [ -e "$mark" ]; then
       [ "$(date -u '+%Y-%m-%d %H:%M:%S')" \> "$again" ] && rm -f "$mark"
     fi
-    [ -e "$mark" ] || { gh pr comment "$pr" --repo "$repo" --body "@coderabbitai review" > /dev/null && touch "$mark"; }
+    # The marker is made before the ask, so its time is earlier than any reply posted while the call runs; made after, it
+    # would reject that reply as older than the ask and block the head. A failed ask removes it, so the next run asks
+    # again (CodeRabbit on #727).
+    if [ ! -e "$mark" ]; then
+      touch "$mark"
+      gh pr comment "$pr" --repo "$repo" --body "@coderabbitai review" > /dev/null || { rm -f "$mark"; echo "could not ask CodeRabbit to review #$pr" >&2; exit 1; }
+    fi
   fi
   echo none
 elif [ "$open" -gt 0 ]; then echo "open $open"

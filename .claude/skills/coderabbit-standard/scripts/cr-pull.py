@@ -3,12 +3,14 @@
 what CodeRabbit flags here and the rules in .claude/rules/ can follow it (the owner, 6 Dec 2026: learn how CodeRabbit
 reviews so the code is written to its standard).
 
-Usage: cr-pull.py <out.jsonl> [--repo owner/name] [--base alpha] [--max 400] [--merged] [--since TIME]
+Usage: cr-pull.py <out.jsonl> [--repo owner/name] [--base alpha] [--max 400] [--merged] [--since TIME] [--before TIME]
 
 --merged reads merged pull requests only, whose rounds are final, and --since stops at the first one created before a
 UTC time (YYYY-MM-DDTHH:MM[:SS]Z) or the start of a day (YYYY-MM-DD): together they measure what was written after a
 change to the rules (`--merged --since <the time it merged>`). A day alone would let in pull requests opened earlier
-that day, before the change (CodeRabbit on #603).
+that day, before the change (CodeRabbit on #603). --before leaves out the pull requests created at or after a time, so a
+baseline stays frozen to the period before the rules (`--merged --before <the time they merged>`), however many pull
+requests have merged since (CodeRabbit on #727).
 
 Each line is one finding: {"kind": "thread", ...} for an inline thread whose first comment is CodeRabbit's (with the
 replies that are not CodeRabbit's), or {"kind": "review", ...} for the body of one of CodeRabbit's reviews, which holds
@@ -119,6 +121,7 @@ def main():
     ap.add_argument("--max", type=int, default=400)
     ap.add_argument("--merged", action="store_true")
     ap.add_argument("--since", type=cutoff, help="a UTC time or a day: stop at the first pull request created before it")
+    ap.add_argument("--before", type=cutoff, help="a UTC time or a day: skip pull requests created at or after it")
     a = ap.parse_args()
     owner, name = a.repo.split("/", 1)
     query = QUERY.replace("@STATES@", ",states:[MERGED]" if a.merged else "")
@@ -130,6 +133,8 @@ def main():
             if a.since and pr.get("createdAt", "") < a.since:
                 done = True
                 break
+            if a.before and pr.get("createdAt", "") >= a.before:
+                continue
             seen += 1
             lines += [json.dumps(row) + "\n" for row in rows(pr, owner, name)]
         if done or not d["pageInfo"]["hasNextPage"]:

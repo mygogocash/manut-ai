@@ -58,20 +58,24 @@ the screens, `-rust`, `-api`, `-scripts` and `-docs`. The ten general rules cove
    shows whether the rounds are coming down. Give the time the rules merged, not its day, so pull requests opened
    earlier that day are left out. The 6 Dec baseline (a median of 3 and a mean of 3.3 over the 222 pull requests CodeRabbit wrote on) counted open pull
    requests too, whose rounds were not final, so do not compare it with a merged-only sample: pull the baseline again
-   with `cr-pull.py --merged --max 220` into its own file and count that (CodeRabbit on #603).
+   with `cr-pull.py --merged --before 2026-12-07T01:40:57Z --max 220` (the time #603 merged) into its own file and count
+   that (CodeRabbit on #603). `--before` freezes it to pull requests created before the rules, so merges since cannot
+   enter it (CodeRabbit on #727).
 2. Sort the findings into root causes with one Sonnet helper, using `templates/classify-brief.md`. It reads the TSV and
    writes a taxonomy like the reference. The lead stays out of the 2,000 titles. Render the brief with the codex-review
    skill's renderer, which refuses a word left unfilled:
    ```bash
-   B=/tmp/lead-cc/briefs/cr-classify.md
-   if [ -L "$B" ] || { [ -e "$B" ] && [ ! -O "$B" ]; }; then echo "refusing $B: a link, or not yours" >&2; false; fi &&
-     T=$(mktemp /tmp/lead-cc/briefs/cr-classify.XXXXXX) &&
+   D=/tmp/lead-cc/briefs; B=$D/cr-classify.md
+   if [ -L "$D" ] || [ ! -d "$D" ] || [ ! -O "$D" ]; then echo "refusing $D: a link, missing, or not yours" >&2; false; fi &&
+     if [ -L "$B" ] || { [ -e "$B" ] && [ ! -O "$B" ]; }; then echo "refusing $B: a link, or not yours" >&2; false; fi &&
+     T=$(mktemp "$D/cr-classify.XXXXXX") &&
      bash .claude/skills/codex-review/scripts/render-brief.sh .claude/skills/coderabbit-standard/templates/classify-brief.md \
        TSV=/tmp/lead-cc/cr-study/dataset.tsv PREVIOUS=study-2026-12-06.md OUT=/tmp/lead-cc/cr-study/taxonomy.md > "$T" &&
      mv -f "$T" "$B"
    ```
    The brief is written to a new file and moved over `cr-classify.md` only when the renderer succeeded, after the check
-   that the old file is not a link and is yours, so a link cannot make the shell truncate its target.
+   that the folder and the old file are not links and are yours, so a link cannot make `mktemp` or `mv` write outside
+   the folder (CodeRabbit on #727).
    `/tmp/lead-cc/briefs` is the lead's private folder, which `claude-run.sh` checks; on a machine without it, make it
    first with `mkdir -m 700`.
 3. Compare its patterns with the reference. Add a rule for a new pattern, sharpen one that still draws findings, and

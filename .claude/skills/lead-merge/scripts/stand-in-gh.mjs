@@ -12,7 +12,7 @@
 //                                              "gh event listen" hint block to stderr, as the real gh does
 //   api -X POST repos/<repo>/pulls ...         answers created.json, or fails as gh does for a 422 when create.fail
 //                                              exists
-//   api -X POST repos/<repo>/issues/<N>/comments ...   fails when comment.fail exists
+//   api -X POST repos/<repo>/issues/<N>/comments ...   fails when comment.fail, and runs on-comment first exists
 //   api repos/<repo>/actions/workflows/ci.yml/runs?...   answers ci-runs.json, or no run
 //   api -X POST repos/<repo>/actions/workflows/ci.yml/dispatches ...   fails when dispatch.fail exists
 //   api user                                   answers user.json (ME, the account the scripts act as), or fails when
@@ -86,6 +86,7 @@ case "$1 $2" in
     [ -f "$d/user.fail" ] && { echo "gh: Bad credentials (HTTP 401)" >&2; exit 1; }
     answer "$d/user.json" ;;
   "pr comment")
+    [ -f "$d/on-comment" ] && bash "$d/on-comment"
     [ -f "$d/comment.fail" ] && { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
     exit 0 ;;
   "pr ready")

@@ -85,8 +85,8 @@ if [ $ci -eq 1 ]; then
   pr_require "$branch" "$head" || { echo "nothing merged"; exit 1; }
   "$here/ci-wait.sh" "$branch" "$head" || { echo "CI is not green on ${head:0:7}: nothing merged"; exit 1; }
   # Nothing may have moved while it waited.
-  [ "$(git -C "$wt" rev-parse HEAD)" = "$head" ] || { echo "$branch moved here while CI ran: nothing merged"; exit 1; }
-  [ "$(pr_remote_head "$wt" origin "$branch")" = "$head" ] || { echo "$branch moved on GitHub while CI ran: nothing merged"; exit 1; }
+  [ "$(git -C "$wt" rev-parse HEAD)" = "$head" ] || { echo "$branch moved here while CI ran: nothing merged"; exit 75; }
+  [ "$(pr_remote_head "$wt" origin "$branch")" = "$head" ] || { echo "$branch moved on GitHub while CI ran: nothing merged"; exit 75; }
   git -C "$lead" merge-base --is-ancestor "$lead_branch" "$head" || { echo "$lead_branch moved while CI ran: merge it into $branch again"; exit 1; }
 else
   git -C "$wt" push -q -u origin "$branch"
@@ -101,16 +101,17 @@ pr_require "$branch" "$head" "$tries" || { echo "nothing merged"; exit 1; }
 # Checked right before merging, as CI's wait can be long and two sessions once shared one worktree: the item's head, here
 # and on GitHub, is still the commit that merges, and the lead's worktree is still on the branch it was on, still clean,
 # and what it has checked out is still in the checked commit. The lead's worktree comes last, as the merge lands on
-# whatever it has checked out. <after> ends each refusal.
+# whatever it has checked out. <after> ends each refusal. The item's own branch moving returns 75, as the queue's first
+# guard does, so the queue keeps the entry for the next pass; the lead's worktree refusals return 1 and are held.
 recheck() {
   local after=$1
-  [ "$(git -C "$wt" rev-parse HEAD)" = "$head" ] || { echo "$branch moved here: nothing merged$after"; return 1; }
-  [ "$(pr_remote_head "$wt" origin "$branch")" = "$head" ] || { echo "$branch moved on GitHub: nothing merged$after"; return 1; }
+  [ "$(git -C "$wt" rev-parse HEAD)" = "$head" ] || { echo "$branch moved here: nothing merged$after"; return 75; }
+  [ "$(pr_remote_head "$wt" origin "$branch")" = "$head" ] || { echo "$branch moved on GitHub: nothing merged$after"; return 75; }
   [ "$(git -C "$lead" branch --show-current)" = "$lead_branch" ] || { echo "the lead's worktree is no longer on $lead_branch: nothing merged$after"; return 1; }
   [ -z "$(git -C "$lead" status --porcelain)" ] || { echo "the lead's worktree has uncommitted files: nothing merged$after"; return 1; }
   git -C "$lead" merge-base --is-ancestor HEAD "$head" || { echo "$lead_branch moved: merge it into $branch again$after"; return 1; }
 }
-recheck "" || exit 1
+recheck "" || exit $?
 # Every check has passed, so a draft is marked ready for review now and never earlier: a refusal above leaves it a draft,
 # and if GitHub refuses, nothing is merged. gh pr ready is a call to GitHub that can take a while, and in the lead's
 # review of #150 (2 Dec 2026) a lead's worktree switched to another branch during it took the merge, while this said it
@@ -123,7 +124,7 @@ if [ "$pr_draft" = "true" ]; then
   after=", though #$readied is now marked ready for review"
   pr_require "$branch" "$head" || { echo "nothing merged$after"; exit 1; }
   [ "$pr_number" = "$readied" ] || { echo "$branch's open pull request is now #$pr_number, not #$readied: nothing merged$after"; exit 1; }
-  recheck "$after" || exit 1
+  recheck "$after" || exit $?
 fi
 # The commit itself, not the branch's name, so the merge is of the commit that was checked.
 git -C "$lead" merge -q --no-ff "$head" -F "$msg"

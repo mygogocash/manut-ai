@@ -140,12 +140,15 @@ def table_problems(path, only=None):
         if not indented:
             code = False
             in_list = LIST_ITEM.match(line) is not None
-        elif (code or (i > 1 and not lines[i - 2].strip() and not in_list)):
+        elif code or ((i == 1 or not lines[i - 2].strip()) and not in_list):
+            # The start of the file counts as a blank line before it, so a file that opens with an indented block opens
+            # with code (CodeRabbit on #727).
             code = True
             table = None
             continue
         if table is not None:
-            if re.match(r"\s{0,3}(#{1,6}\s|>)", line):
+            # A heading, a quote or an unindented list item begins another block and ends the table (GFM).
+            if re.match(r"\s{0,3}(#{1,6}\s|>)", line) or (not indented and LIST_ITEM.match(line)):
                 table = None
             else:
                 table.append((i, line))

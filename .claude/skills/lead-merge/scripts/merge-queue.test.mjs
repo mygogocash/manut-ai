@@ -867,6 +867,26 @@ describe("cr-state.sh: a review must cover the newest commit that is not a merge
     assert.ok(existsSync(join(bin, "cr-asked-7-c3")));
   });
 
+  it("makes its ask marker before the ask, and removes it when the ask fails (CodeRabbit on #727)", () => {
+    const history = { commits: [real("c1"), real("c2")], reviews: [review("c1")] };
+    const bin = standInGh(join(scratch, "cr-state", "ask-order"));
+    setReview(bin, 7, history);
+    // A reply posted while the ask is in flight must not be older than the marker, so the marker is already there then.
+    writeFileSync(join(bin, "on-comment"), `[ -e "${join(bin, "cr-asked-7-c2")}" ] && echo yes > "${join(bin, "marker-during-ask")}"\n`);
+    const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, CR_ASKED_DIR: bin, CR_MERGE_CHECK: "0" };
+    assert.equal(spawnSync("bash", [crState, "7", "--ask"], { env, encoding: "utf8" }).stdout.trim(), "none");
+    assert.ok(existsSync(join(bin, "marker-during-ask")), "the marker existed when the ask was sent");
+    // A refused ask leaves no marker, so the next run asks again, and the failure is not reported as "none".
+    rmSync(join(bin, "cr-asked-7-c2"));
+    writeFileSync(join(bin, "comment.fail"), "");
+    const failed = spawnSync("bash", [crState, "7", "--ask"], { env, encoding: "utf8" });
+    assert.equal(failed.status, 1, failed.stdout);
+    assert.ok(!existsSync(join(bin, "cr-asked-7-c2")), "no marker after a failed ask");
+    rmSync(join(bin, "comment.fail"));
+    assert.equal(spawnSync("bash", [crState, "7", "--ask"], { env, encoding: "utf8" }).stdout.trim(), "none");
+    assert.ok(existsSync(join(bin, "cr-asked-7-c2")));
+  });
+
   it("takes the summary's \"Last reviewed commit\" as a review of that commit", () => {
     const summary = { body: "<!-- This is an auto-generated comment: summarize by coderabbit.ai -->\n> - Last reviewed commit: c2c2c2c2c2c2\n" };
     assert.equal(read("summary", { commits: [real("c1"), real("c2c2c2c2c2c2ffff")], reviews: [review("c1")], comments: [summary] }).out, "clean");
