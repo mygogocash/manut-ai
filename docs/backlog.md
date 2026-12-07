@@ -93,7 +93,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 290 | iPhone simulator taps and keys: the computer-use permission, or Apple's private frameworks (`docs/phone-simulators.md:218-235`; row 110's "Left"). | the owner |
 | 291 | The phone link's words and cost: the consent sheet's marked sentence on who runs the relay (78b), the relay's Workers Paid cost, and the Tailscale road's words (78f-2). ... | the owner |
 | 292 | The coding agents' open questions, answered with real sign-ins on the owner's Mac (`docs/code-editor.md:1258`, `:1278`, `:2435`, `:2629`, `:2668-2678`, `:2749`, `:2771` ... | the owner |
-| 305c | The free cap, live, once the owner sets the launch date and the free cap's number (the design proposes 2,000 satang, ฿20, a Bangkok month ... | the owner |
+| 305d | Turn the free cap and sign-ups on, once the owner sets the launch date and the free cap's number (the design proposes 2,000 satang, ฿20, a Bangkok month ... | the owner |
 
 ## Later (18)
 

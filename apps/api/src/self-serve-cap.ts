@@ -24,8 +24,8 @@ export const MAX_SELF_SERVE_FREE_CAP_SATANG = DEFAULT_CAP_SATANG;
 export type SelfServeCapEnv = { SELF_SERVE_FREE_CAP_SATANG?: string | number };
 
 /// The free cap in satang a month: unset is off (0), a whole number from 0 to the maximum is that number, and anything
-/// else names the setting, so a caller answers 503 `not_configured` as for the gateway's other settings rather than
-/// guessing a number that spends money.
+/// else names the setting rather than guessing a number that spends money. Every caller reads it through `freeCapOrOff`,
+/// which takes a setting it cannot read as off (item 305c).
 export function selfServeFreeCap(env: SelfServeCapEnv): { ok: true; capSatang: number } | { ok: false; setting: string } {
   const capSatang = wholeSetting(env.SELF_SERVE_FREE_CAP_SATANG, SELF_SERVE_FREE_CAP_OFF, 0, MAX_SELF_SERVE_FREE_CAP_SATANG);
   return capSatang === null ? { ok: false, setting: "SELF_SERVE_FREE_CAP_SATANG" } : { ok: true, capSatang };

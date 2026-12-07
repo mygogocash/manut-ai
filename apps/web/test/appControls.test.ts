@@ -285,6 +285,15 @@ describe("the budget", () => {
     expect(await readBudget(await practice(), OWNER)).toEqual({ spentSatang: 18_725, capSatang: 50_000 });
   });
 
+  it("keeps freeCap only when the API says exactly true (item 305c)", async () => {
+    expect(await readBudget(recording(() => ok({ spentSatang: 1_275, capSatang: 2_000, freeCap: true })).api, "pilot:a"))
+      .toEqual({ spentSatang: 1_275, capSatang: 2_000, freeCap: true });
+    for (const freeCap of ["true", 1, false, null]) {
+      expect(await readBudget(recording(() => ok({ spentSatang: 1, capSatang: 2, freeCap })).api, "pilot:a"), String(freeCap))
+        .toEqual({ spentSatang: 1, capSatang: 2 });
+    }
+  });
+
   it("gives a helper the owner has not let see it nothing", async () => {
     expect(await readBudget(await practice(), HELPER)).toBeNull();
   });

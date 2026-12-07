@@ -263,7 +263,7 @@ export function SettingsSheet({ words: w, m, host, machines, practice, close }: 
           {budget && (
             <Group title={w["phone.set.budget"]} id={`${id}-budget`}>
               <Row label={w["phone.set.budgetUsed"]} value={formatMoney(budget.spentSatang)} testId="settings-budget-used" />
-              <Row label={w["phone.set.budgetLimit"]} value={formatMoney(budget.capSatang)} testId="settings-budget-limit" />
+              <Row label={budget.freeCap ? w["phone.set.budgetFreeLimit"] : w["phone.set.budgetLimit"]} value={formatMoney(budget.capSatang)} testId="settings-budget-limit" />
             </Group>
           )}
 

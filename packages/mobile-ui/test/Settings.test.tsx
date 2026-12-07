@@ -182,6 +182,12 @@ describe("rows, each only where it works now", () => {
     expect(within(screen.getByTestId("settings-budget-limit")).queryByRole("button")).toBeNull();
   });
 
+  it("names the limit as the free allowance when the API says the workspace spends within it (item 305c)", () => {
+    draw({ budget: { spentSatang: 1_275, capSatang: 2_000, freeCap: true } });
+    expect(screen.getByTestId("settings-budget-limit").textContent).toBe("Free allowance this month฿20");
+    expect(screen.getByTestId("settings-budget-used").textContent).toBe("Used this month฿12.75");
+  });
+
   it("refuses a budget that is not whole satang, as the money formatter does", () => {
     expect(() => draw({ budget: { spentSatang: 1.5, capSatang: 100 } })).toThrow();
   });

@@ -52,7 +52,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { companionShopOf, ManutThread, type ManutThreadProps } from "./ManutThread";
 import type { ApiMode, PilotApi, WebShop } from "../api";
 import { detailOf } from "./asks";
-import { customizeApi, readBudget, scheduledApi } from "./controls";
+import { customizeApi, readBudget, scheduledApi, type WebBudget } from "./controls";
 import { accountOnlyDataApi, dataApi, hasHeldDeletion, sitesApi } from "./sites";
 import { MacTab } from "./mac/MacTab";
 import type { Ask } from "./needs";
@@ -161,12 +161,12 @@ export interface OwnerShellProps {
 /// Settings (item 340), with the list of Macs made when it opens: the Macs' status and this browser's Web Push switch are the
 /// Your Mac tab's own, read through the same client, so the sheet shows no second truth. It is its own component so the
 /// sessions to the Macs are made only while the sheet is up.
-function WebSettings({ s, host, mac, close, budget }: { s: AppStrings; host: HostSettings; mac: OwnerShellProps["mac"]; close: () => void; budget?: (() => Promise<{ spentSatang: number; capSatang: number } | null>) | undefined }) {
+function WebSettings({ s, host, mac, close, budget }: { s: AppStrings; host: HostSettings; mac: OwnerShellProps["mac"]; close: () => void; budget?: (() => Promise<WebBudget | null>) | undefined }) {
   const machines = useMachines(mac.backend);
   const prefs = useSettingsPrefs();
   // The Budget group (item 344a) is read when Settings opens and drawn only if the API gave it to this person: an owner, or a helper
   // the owner let see sales. A refusal, no answer or a figure that is not whole satang leaves the group out, never shows it empty.
-  const [spend, setSpend] = useState<{ spentSatang: number; capSatang: number } | null>(null);
+  const [spend, setSpend] = useState<WebBudget | null>(null);
   useEffect(() => {
     let live = true;
     setSpend(null);

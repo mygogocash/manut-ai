@@ -146,6 +146,7 @@ export const rt: Record<keyof typeof en, string> = {
   "rt.chat.disabled": "このワークスペースでは Manut のチャットはまだオンになっていません。",
   "rt.chat.notConfigured": "Manut cannot answer yet: the team's model is not set up.",
   "rt.chat.budget": "このワークスペースの今月の利用上限に達したため、Manut は来月まで答えられません。",
+  "rt.chat.budgetFree": "このワークスペースの今月の無料 AI 枠を使い切りました。Manut は来月、または Manut AI のスタッフがワークスペースを追加すればそれより早く、また答えられます。",
   "rt.chat.notCountedIn": "Manut はまだこのワークスペースでは答えられません。Manut AI のスタッフがパイロットに追加していません。",
   "rt.chat.ownerOnly": "{shop}で Manut とチャットできるのは {owner} さんだけです。答えるたびにワークスペースの月間上限から支払われます。",
   "rt.chat.consent": "このワークスペースがクラウドでの作業を許可するまで、Manut は答えられません。あなたのメッセージとチームが知っていることがモデルに送られます。",
