@@ -13,7 +13,7 @@
 import { Tag } from "@manut/ui-kit";
 import { useState, type ReactNode } from "react";
 import { MESSAGE_MAX } from "../../chat/Composer";
-import { NewChatIcon } from "../../frame/icons";
+import { CloseIcon, NewChatIcon } from "../../frame/icons";
 import { fill, type FrameWords } from "../../strings/frame";
 import { useMic } from "../../voiceui/useVoice";
 import { MicButton } from "../../voiceui/VoiceUi";
@@ -51,6 +51,7 @@ function Card({ card, open }: { card: HomeCard; open: HomeScreenProps["open"] })
   const body = (
     <>
       <span className="pf-card-title">{card.title}</span>
+      {card.text && <span className="hs-card-text">{card.text}</span>}
       {(card.tag || card.line) && (
         <span className="pf-card-sub">
           {card.tag && <Tag tone={card.tag.tone}>{card.tag.text}</Tag>}
@@ -60,6 +61,25 @@ function Card({ card, open }: { card: HomeCard; open: HomeScreenProps["open"] })
     </>
   );
   const go = card.go;
+  const dismiss = card.dismiss;
+  if (dismiss) {
+    // A card that can be dismissed is two buttons side by side, never one inside the other: the card's own, which opens where
+    // it goes, and the small one that hides it on this device.
+    return (
+      <div className="hs-card hs-dismissable" data-card={card.id}>
+        {go ? (
+          <button type="button" className="pf-card hs-card-open" onClick={() => open(go)}>
+            {body}
+          </button>
+        ) : (
+          <div className="hs-note hs-card-open">{body}</div>
+        )}
+        <button type="button" className="hs-dismiss" aria-label={dismiss.label} title={dismiss.label} onClick={dismiss.run} data-testid={`home-card-dismiss-${card.id}`}>
+          <CloseIcon />
+        </button>
+      </div>
+    );
+  }
   return go ? (
     <button type="button" className="pf-card hs-card" data-card={card.id} onClick={() => open(go)}>
       {body}

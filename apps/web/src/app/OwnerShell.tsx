@@ -41,6 +41,13 @@ import {
   usePrefs,
   useSettingsPrefs,
   useWide,
+  briefCard,
+  briefCardOf,
+  briefsOf,
+  dismissBrief,
+  dismissedBriefs,
+  type BriefSource,
+  type BriefStorage,
   voiceWords,
   type DrawerRow,
   type HomeCard,
@@ -48,6 +55,8 @@ import {
   type SearchSources,
   type TabId,
 } from "@manut/mobile-ui/shell";
+import { whenText } from "../ui/owner";
+import { useBriefClock } from "./brief";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { companionShopOf, ManutThread, type ManutThreadProps } from "./ManutThread";
 import type { ApiMode, PilotApi, WebShop } from "../api";
@@ -143,6 +152,11 @@ export interface OwnerShellProps {
   /// The Manut tab's conversation and the requests in it (item 342), for a signed-in person; null otherwise, when the
   /// Chat view shows the app's Chat view as before.
   thread?: Omit<ManutThreadProps, "s"> | null;
+  /// The owned workspace's update feed (item 350a, brief.ts), for the morning brief: Home's first card is today's daily
+  /// summary, and the Manut tab draws each summary at its time. Empty or absent, neither shows anything of it.
+  feed?: readonly BriefSource[];
+  /// Where this device keeps the briefs it dismissed, for a test; else the browser's storage.
+  briefStorage?: BriefStorage | null;
   /// The address is one chat's own (`/app/chat/...`): the Chat view then draws `body`, that chat, and keeps the companion
   /// mounted but hidden, so a message still on its way is not lost. Without it the Chat view is the companion.
   linkedChat?: boolean;
@@ -236,7 +250,7 @@ export function OwnerShell(props: OwnerShellProps) {
   );
 }
 
-function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, asks = [], account, workspaces, onAccountDeleted, thread = null, linkedChat = false, workspaceStore, top, setTop }: OwnerShellProps & { workspaceStore: ActiveWorkspaceStore; top: "settings" | "search" | null; setTop: (top: "settings" | "search" | null) => void }) {
+function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, asks = [], account, workspaces, onAccountDeleted, thread = null, linkedChat = false, feed = [], briefStorage, workspaceStore, top, setTop }: OwnerShellProps & { workspaceStore: ActiveWorkspaceStore; top: "settings" | "search" | null; setTop: (top: "settings" | "search" | null) => void }) {
   const w = s.shell;
   // The workspace Scheduled, Customize and Budget work on (item 344a): the one the person chose in Settings, else the first they own.
   // It is this page's own state and sends nothing; a workspace the person is no longer in falls back to the default.
@@ -293,6 +307,8 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
   const [menu, setMenu] = useState(false);
   const title = useRef<HTMLHeadingElement>(null);
   const { prefs } = usePrefs();
+  const [dismissed, setDismissed] = useState<ReadonlySet<string>>(() => dismissedBriefs(briefStorage));
+  const briefNow = useBriefClock();
   // Where a view was opened from, where that is not its usual parent: Needs you from More's tile goes Back to More.
   const [via, setVia] = useState<{ view: ShellView; from: ShellView } | null>(null);
   // The origin holds only while its destination is on screen: leaving that view by any way (the drawer, a tab, Back, Home's own card)
@@ -534,7 +550,13 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
   // Home: the greeting, the one Needs you card (which opens the Needs you view, where each request has its own buttons) and the
   // deck. The morning brief is item 333's, so its card says it is not on yet, as Today did. The cloud has no pill yet: a chat
   // is started from the Manut tab (item 338).
-  const deck: HomeCard[] = [{ id: "brief", source: "brief", title: s.briefTitle, line: s.briefWaits, go: null }];
+  // The morning brief is item 350a's: today's daily summary is the deck's first card while there is one (brief.ts in
+  // mobile-ui chooses it), and with none the deck is empty. It opens the Manut tab, where the summary sits at its time in
+  // the conversation, since `/app/` has no page of updates. Dismissing it hides it on this device and tells no one.
+  const brief = signedIn ? briefCardOf(feed, briefNow, dismissed) : null;
+  const deck: HomeCard[] = brief
+    ? [briefCard(brief, { title: w.brief, dismiss: w.briefDismiss }, whenText(s, new Date(brief.at).toISOString()), () => setDismissed(dismissBrief(brief.id, briefStorage, dismissed)), { kind: "feed" })]
+    : [];
   const homeWords = { "phone.greetNamed": w.greetNamed, "phone.homeAsk": w.homeAsk, "phone.deck": w.deck, "phone.allClear": w.allClear, "phone.needsYouCount": w.needsYouCount };
   const homeView =
     view === "today" && signedIn && home ? (
@@ -545,7 +567,9 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
         needs={home.waiting > 0 && home.oldest !== null ? { count: home.waiting, title: home.oldest } : null}
         clear={home.read && home.waiting === 0}
         deck={deck}
-        open={() => undefined}
+        open={(to) => {
+          if (to.kind === "feed") go("chat");
+        }}
         openNeeds={() => go("needs")}
       />
     ) : null;
@@ -611,7 +635,7 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
           // changed workspace still clear it (`thread` goes null; ManutThread is keyed by workspace). A Call request made on Home
           // waits in `callFor` and reaches the thread only once Chat shows, so the microphone never opens on a hidden view.
           <div style={{ display: view === "chat" && !linkedChat ? "contents" : "none" }} data-testid="companion-slot">
-            <ManutThread s={s} {...thread} visible={view === "chat" && !linkedChat} call={{ on: calling && view === "chat" && !linkedChat, set: setCalling }} onCanSend={onCanSend} />
+            <ManutThread s={s} {...thread} briefs={signedIn ? briefsOf(feed) : []} visible={view === "chat" && !linkedChat} call={{ on: calling && view === "chat" && !linkedChat, set: setCalling }} onCanSend={onCanSend} />
           </div>
         )}
         {homeView ??

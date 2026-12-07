@@ -99,6 +99,10 @@ describe("the web app's routes", () => {
     expectWebRequest(sent[1]!, "GET", "/v1/web/chat/threads/cht-1%2Fx?shop=pilot%3Aa");
     await api.webChatThread("pilot:a", "cht-1", { before: "m31", limit: 30 });
     expectWebRequest(sent[2]!, "GET", "/v1/web/chat/threads/cht-1?shop=pilot%3Aa&before=m31&limit=30");
+    await api.webFeed("pilot:a");
+    expectWebRequest(sent[3]!, "GET", "/v1/web/feed?shop=pilot%3Aa");
+    await api.webFeed("pilot:a", { before: "c1" });
+    expectWebRequest(sent[4]!, "GET", "/v1/web/feed?shop=pilot%3Aa&before=c1");
   });
 
   it("sends to the companion with exactly the shop, the words and thread companion, and passes a refusal on (item 342)", async () => {

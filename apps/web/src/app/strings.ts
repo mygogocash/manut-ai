@@ -65,6 +65,10 @@ export type AppStrings = {
     deck: string;
     allClear: string;
     needsYouCount: string;
+    /// The morning brief (item 350a): Home's first card, its dismiss button, and its mark in the Manut thread.
+    brief: string;
+    briefDismiss: string;
+    briefMark: string;
   };
   /// The words of Settings and Search in the mobile shell (item 340), under the same keys the phone's dictionaries use
   /// (apps/desktop/src/i18n/<lang>/phone.ts), so the one screen is drawn with either. Workspace, never shop.
@@ -341,6 +345,9 @@ export const en: AppStrings = {
     deck: "Right now",
     allClear: "Nothing needs you",
     needsYouCount: "Needs you, {count} waiting",
+    brief: "Morning brief",
+    briefDismiss: "Dismiss the morning brief",
+    briefMark: "Daily summary",
   },
   controls: {
     scheduled: "Scheduled",
