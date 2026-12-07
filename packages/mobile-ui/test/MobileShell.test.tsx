@@ -256,6 +256,21 @@ describe("the tablet", () => {
     expect(document.activeElement).toBe(screen.getByTestId("phone-title"));
   });
 
+  it("hands the focus to the page's own heading, not the hidden title, when the page has one (crfh, CodeRabbit on #616)", () => {
+    const page = <h1 data-testid="own-heading">Needs you</h1>;
+    const { rerender } = render(crossing(false, { titleHidden: true }, page));
+    screen.getByTestId("shell-tab-manut").focus();
+    rerender(crossing(true, { titleHidden: true }, page));
+    expect(document.activeElement).toBe(screen.getByTestId("own-heading"));
+  });
+
+  it("falls back to the title when the page has no heading of its own, hidden title or not", () => {
+    const { rerender } = render(crossing(false, { titleHidden: true }));
+    screen.getByTestId("shell-tab-manut").focus();
+    rerender(crossing(true, { titleHidden: true }));
+    expect(document.activeElement).toBe(screen.getByTestId("phone-title"));
+  });
+
   it("leaves the focus alone when it was somewhere else as the layout changes", () => {
     const inPage = <button type="button" data-testid="in-page">page</button>;
     const { rerender } = render(crossing(false, {}, inPage));

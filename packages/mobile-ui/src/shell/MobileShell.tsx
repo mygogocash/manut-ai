@@ -201,8 +201,14 @@ export function MobileShell(props: MobileShellProps) {
     lostFocus.current = null;
     const page = measured.main.current;
     if (was === "practice") page?.querySelector<HTMLElement>(".ps-practice-exit")?.focus({ preventScroll: true });
-    else if (was === "tabs") page?.querySelector<HTMLElement>(".ps-title")?.focus({ preventScroll: true });
-  }, [sideShown, measured.main]);
+    else if (was === "tabs") {
+      // Where the page draws its own heading the shell's title is hidden from a screen reader, so the focus goes to the
+      // exposed one (given a tabindex, as the host's own handoff does) and falls back to the title when the page has none.
+      const own = props.titleHidden ? page?.querySelector<HTMLElement>("h1:not(.ps-title)") : null;
+      if (own) own.tabIndex = -1;
+      (own ?? page?.querySelector<HTMLElement>(".ps-title"))?.focus({ preventScroll: true });
+    }
+  }, [sideShown, measured.main, props.titleHidden]);
   const lead = props.back ? (
     <Button kind="icon" label={words.back} className="ps-round" onClick={props.back} testId="shell-back">
       <BackIcon />
