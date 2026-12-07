@@ -101,6 +101,13 @@ list names only.
   your branch: `git push -u origin <your branch>`. CI runs on every push of a `feat/`, `fix/`, `refactor/`, `test/`,
   `docs/`, `ci/` or `chore/` branch, measured from your branch's last green commit, or on its first push from the newest
   commit CI passed on `main` or a `pilot/` branch that it holds (`alpha`'s too once row 195 changes `changed-areas.mjs`).
+- A stacked item (your brief names a parent branch, and your worktree started from it; the `lead-merge` skill, "Stacked
+  pull requests") commits on its own branch only, merges `origin/<parent>` where the step above says `origin/alpha`
+  (also whenever the parent changes), never merges or pushes the parent's branch itself, and opens its pull request with
+  the parent as a fifth argument to `open-pr.sh`. The merge queue moves it onto alpha once the parent merges.
+  Keep the parent argument only while the parent is unmerged: once it has merged (`gh pr view <parent's number>`), the
+  queue has retargeted your pull request to `alpha` and may have deleted the parent's branch, so merge `origin/alpha`
+  instead and run `open-pr.sh` again, if you must, without a fifth argument.
 - Then open your item's pull request, once, from your worktree:
   `.claude/skills/lead-merge/scripts/open-pr.sh <your branch> <issue number> "<title>" <body file>`. The owner asked on
   2 Dec 2026 for one pull request per ticket ("1 pr should match with 1 ticket"), and the lead merges an item only
