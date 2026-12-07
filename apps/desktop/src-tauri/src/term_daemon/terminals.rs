@@ -212,6 +212,8 @@ impl Terminals {
                 masked: t.record.kind == SessionKind::Terminal,
                 // Every session's stderr ring here holds only bytes its stream masker handed on.
                 stderr_masked: true,
+                // Where the program's bytes stood inside a control sequence, with no text (item 205f).
+                scanning: t.masker.as_ref().and_then(|m| m.scanning()),
             });
             output.push(bytes);
             stderr.push(t.ring.error_bytes());
@@ -297,11 +299,18 @@ impl Terminals {
             record.attached = false;
             // The successor's masker starts from the ring, which holds only masked bytes: on the alternate screen its
             // shadow is the screen the page shows, so its diffs go on from there and nothing unmasked crossed (item 205d).
-            // The stream masker's scanner starts afresh, as item 205c decided.
+            // The scanners start where the predecessor's stood inside a control sequence, so the rest of one cut at the
+            // handover is read as the page reads it (item 205f answers 205c's question; a predecessor from before it
+            // carried none, and the masker then starts in text as 205c had it).
             // An exited terminal keeps no masker, as on the live path: it has nothing more to mask and holds no shadow.
             let running = matches!(record.status, SessionState::Running {});
-            let masker = (record.kind == SessionKind::Terminal && running)
-                .then(|| ScreenMasker::resumed(record.size, &ring.replay(), ring.alternate(), entry.drawing));
+            let masker = (record.kind == SessionKind::Terminal && running).then(|| {
+                let mut m = ScreenMasker::resumed(record.size, &ring.replay(), ring.alternate(), entry.drawing);
+                if let Some(s) = entry.scanning {
+                    m.resume_scanning(s);
+                }
+                m
+            });
             let pty = if running {
                 Some(match record.kind {
                     SessionKind::Terminal => os::Program::Terminal(os::Terminal::adopt(
