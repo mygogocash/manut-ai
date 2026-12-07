@@ -3,7 +3,7 @@
 // every call, so a control that reached for one it should not have would show.
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import type { Done, RoutineItem, ScheduledApi } from "../src/controls/model";
+import type { Done, RoutineAsk, RoutineItem, ScheduledApi } from "../src/controls/model";
 import { ScheduledPage, whenOf } from "../src/controls/ScheduledPage";
 import { controlsWords as w } from "./words";
 
@@ -20,7 +20,9 @@ function host(routines: RoutineItem[] = [brief, night, books]) {
     resume: vi.fn(async (id: string): Promise<Done<RoutineItem>> => ok({ ...routines.find((r) => r.id === id)!, paused: false, next: "2026-12-06T01:00:00.000Z" })),
     allow: vi.fn(async (id: string): Promise<Done<RoutineItem>> => ok({ ...routines.find((r) => r.id === id)!, night: { from: "21:00", to: "08:00" } })),
     stop: vi.fn(async (id: string): Promise<Done<RoutineItem>> => ok({ ...routines.find((r) => r.id === id)!, night: null })),
-    remove: vi.fn(async (id: string) => ok(id)),
+    openRemoval: vi.fn(async (_r: RoutineItem): Promise<Done<RoutineAsk>> => ok({ id: "ask-1", revision: 1 })),
+    decideRemoval: vi.fn(async (_a: RoutineAsk, _approve: boolean): Promise<Done<null>> => ok(null)),
+    remove: vi.fn(async (id: string, _a: RoutineAsk) => ok(id)),
   } satisfies ScheduledApi;
   return api;
 }
@@ -47,7 +49,7 @@ describe("what it shows", () => {
     await draw(api);
     expect(screen.getByTestId("scheduled-empty").textContent).toBe(w.scheduledEmpty);
     expect(api.list).toHaveBeenCalledTimes(1);
-    for (const m of [api.pause, api.resume, api.allow, api.stop, api.remove]) expect(m).not.toHaveBeenCalled();
+    for (const m of [api.pause, api.resume, api.allow, api.stop, api.openRemoval, api.decideRemoval, api.remove]) expect(m).not.toHaveBeenCalled();
   });
 
   it("says it did not load, with a way to try again, when the read is refused", async () => {
@@ -147,21 +149,51 @@ describe("the night reply allowance", () => {
 });
 
 describe("Remove", () => {
-  it("asks once, and removes only on Remove it", async () => {
+  const ask = { id: "ask-1", revision: 1 };
+
+  it("opens the ask naming the routine, answers it only from Remove it, and removes with that yes", async () => {
     const api = host();
     await draw(api);
     fireEvent.click(within(row("r3")).getByTestId("routine-remove"));
-    expect(within(row("r3")).getByTestId("remove-ask").textContent).toContain(w.removeAsk);
+    // Pressing Remove opens the ask (step 1) and nothing more: nothing is decided or removed yet.
+    expect(await within(row("r3")).findByTestId("remove-ask")).toBeTruthy();
+    expect(within(row("r3")).getByTestId("remove-ask").textContent).toContain("Monthly books");
+    expect(api.openRemoval).toHaveBeenCalledWith(books);
+    expect(api.decideRemoval).not.toHaveBeenCalled();
     expect(api.remove).not.toHaveBeenCalled();
+    // Keep sends the owner's no and removes nothing.
     fireEvent.click(within(row("r3")).getByTestId("remove-keep"));
+    await waitFor(() => expect(api.decideRemoval).toHaveBeenCalledWith(ask, false));
     expect(api.remove).not.toHaveBeenCalled();
     expect(row("r3")).toBeTruthy();
     fireEvent.click(within(row("r3")).getByTestId("routine-remove"));
-    fireEvent.click(within(row("r3")).getByTestId("remove-yes"));
+    fireEvent.click(await within(row("r3")).findByTestId("remove-yes"));
     await waitFor(() => expect(row("r3")).toBeNull());
+    expect(api.decideRemoval).toHaveBeenLastCalledWith(ask, true);
     expect(api.remove).toHaveBeenCalledTimes(1);
-    expect(api.remove).toHaveBeenCalledWith("r3");
+    expect(api.remove).toHaveBeenCalledWith("r3", ask);
     expect(screen.getAllByTestId("routine")).toHaveLength(2);
+  });
+
+  it("removes nothing when the owner's yes is not settled", async () => {
+    const api = host();
+    api.decideRemoval.mockResolvedValueOnce({ ok: false, code: "approval_expired" });
+    await draw(api);
+    fireEvent.click(within(row("r3")).getByTestId("routine-remove"));
+    fireEvent.click(await within(row("r3")).findByTestId("remove-yes"));
+    expect((await within(row("r3")).findByTestId("routine-error")).textContent).toBe(w.changeFailed);
+    expect(api.remove).not.toHaveBeenCalled();
+    expect(row("r3")).toBeTruthy();
+  });
+
+  it("shows no ask, and removes nothing, when the ask cannot be opened", async () => {
+    const api = host();
+    api.openRemoval.mockResolvedValueOnce({ ok: false, code: "bad_response" });
+    await draw(api);
+    fireEvent.click(within(row("r3")).getByTestId("routine-remove"));
+    await within(row("r3")).findByTestId("routine-error");
+    expect(within(row("r3")).queryByTestId("remove-ask")).toBeNull();
+    expect(api.remove).not.toHaveBeenCalled();
   });
 
   it("drops a routine the shop no longer has, instead of leaving it on the list", async () => {
@@ -169,7 +201,7 @@ describe("Remove", () => {
     api.remove.mockResolvedValueOnce({ ok: false, code: "not_found" });
     await draw(api);
     fireEvent.click(within(row("r3")).getByTestId("routine-remove"));
-    fireEvent.click(within(row("r3")).getByTestId("remove-yes"));
+    fireEvent.click(await within(row("r3")).findByTestId("remove-yes"));
     await waitFor(() => expect(row("r3")).toBeNull());
   });
 });
@@ -180,7 +212,10 @@ describe("leaving", () => {
     const view = await draw(api);
     fireEvent.click(within(row("r2")).getByTestId("routine-night"));
     fireEvent.click(within(row("r3")).getByTestId("routine-remove"));
+    await within(row("r3")).findByTestId("remove-ask");
     view.unmount();
-    for (const m of [api.pause, api.resume, api.allow, api.stop, api.remove]) expect(m).not.toHaveBeenCalled();
+    // Opening a removal's ask (step 1) deletes nothing; leaving answers it neither yes nor no and removes nothing.
+    expect(api.openRemoval).toHaveBeenCalledTimes(1);
+    for (const m of [api.pause, api.resume, api.allow, api.stop, api.decideRemoval, api.remove]) expect(m).not.toHaveBeenCalled();
   });
 });

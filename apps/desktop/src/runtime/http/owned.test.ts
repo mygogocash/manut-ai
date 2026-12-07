@@ -394,6 +394,22 @@ describe("the owner's everyday writes", () => {
     expect((await req("bots.list", {})).bots.some((b: { paused?: boolean }) => b.paused)).toBe(false);
   });
 
+  // CodeRabbit on #546: Pause Nam, then Pause Pim while Nam's answer is delayed. Pim's answer holds both; Nam's, arriving last, holds Nam alone
+  // and must not replace it in what every page and the banner read.
+  it("does not let a member's delayed answer replace the team a later change already showed", async () => {
+    const { api, req } = await opened();
+    const delayed = api.hold("POST", "/v1/team/member/pause", (r) => (r.body as { member?: string }).member === "nam");
+    const nam = req("team.pauseMember", { member: "nam" });
+    const pim = await req("team.pauseMember", { member: "pim" });
+    expect(Object.keys(pim.pausedMembers).sort()).toEqual(["nam", "pim"]);
+    delayed.release();
+    const late = await nam;
+    // the late answer says the team as it stands now, not Nam's moment
+    expect(Object.keys(late.pausedMembers).sort()).toEqual(["nam", "pim"]);
+    expect(Object.keys((await req("team.state", {})).pausedMembers).sort()).toEqual(["nam", "pim"]);
+    expect((await req("bots.list", {})).bots.filter((b: { paused?: boolean }) => b.paused).map((b: { name: string }) => b.name)).toEqual(["nam", "pim"]);
+  });
+
   it("refuses here, sending nothing, a pause of Manut, of a member not on the team, and a helper's", async () => {
     const { api, req } = await opened({ team: { paused: false, since: null, members: ["nam"] } });
     const before = writes(api).length;

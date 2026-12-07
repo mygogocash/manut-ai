@@ -54,8 +54,8 @@ describe("the switch", () => {
 });
 
 describe("the shell's places", () => {
-  it("puts Today and Needs you under Home, Chat under Manut, and Workspaces and Your machines under More", () => {
-    expect((["today", "needs", "chat", "shops", "mac", "more"] as const).map((v) => tabOfView(v))).toEqual(["home", "home", "manut", "more", "more", "more"]);
+  it("puts Today under Home, Needs you under no tab, Chat under Manut, and Workspaces and Your machines under More", () => {
+    expect((["today", "needs", "chat", "shops", "mac", "more"] as const).map((v) => tabOfView(v))).toEqual(["home", null, "manut", "more", "more", "more"]);
   });
 
   it("draws the view's own content under the shell's title and tab", () => {
@@ -82,6 +82,12 @@ describe("the shell's places", () => {
     expect(screen.getByTestId("chat-face").querySelector("[data-face='manut']")).not.toBeNull();
     expect(screen.getAllByTestId("shell-blur")).toHaveLength(1);
     expect(current()).toBe("manut");
+  });
+
+  it("highlights no tab on Needs you, which is not one of the tabs, and a pinned Needs you is its own tab", () => {
+    draw("needs");
+    expect(current()).toBeUndefined();
+    expect(screen.getByTestId("shell-tabs").querySelectorAll("[aria-current]")).toHaveLength(0);
   });
 
   it("floats no title and draws no blur on a page that is not the chat", () => {
@@ -198,6 +204,25 @@ describe("pinning from More (item 339)", () => {
     expect(screen.queryByTestId("shell-tab-pin:needs")).toBeNull();
     expect(screen.getByTestId("shell-tab-pin:machines")).toBeTruthy();
     expect(screen.getByTestId("shell-tab-pin:shops")).toBeTruthy();
+  });
+
+  it("forgets that Needs you was opened from More once it is left, so Home's own card goes Back to Home (item crfd)", () => {
+    const pretend = practiceBackend();
+    const shell = (view: ShellView) => (
+      <OwnerShell s={s} view={view} signedIn waiting={3} practice={null} mode="fake" body={<p data-testid="view-body">the view</p>} mac={{ backend: pretend, practice: pretend }} />
+    );
+    const { rerender } = render(shell("more"));
+    fireEvent.click(screen.getByTestId("more-tile-needs"));
+    rerender(shell("needs"));
+    // A direct More to Needs keeps More as the parent.
+    fireEvent.click(screen.getByTestId("shell-back"));
+    expect(window.location.hash).toBe("#more");
+    rerender(shell("more"));
+    rerender(shell("today"));
+    // Home's Needs card then opens Needs you: its parent is Home, not More.
+    rerender(shell("needs"));
+    fireEvent.click(screen.getByTestId("shell-back"));
+    expect(window.location.hash).toBe("#today");
   });
 
   it("opens a tile's view by its address", () => {

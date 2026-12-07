@@ -72,7 +72,8 @@ for (const scheme of ["light", "dark"] as const) {
         // The shell is on screen: the three tabs, with the one the page belongs to marked.
         const tabs = page.getByRole("navigation", { name: "Sections" });
         await expect(tabs.getByRole("button")).toHaveCount(3);
-        await expect(tabs.locator("[aria-current=page]")).toHaveCount(1);
+        // Needs you is not one of the tabs, so it marks none (qafix3); every other place marks one.
+        await expect(tabs.locator("[aria-current=page]")).toHaveCount(place.name.startsWith("needs you") ? 0 : 1);
         const screen = page.viewportSize()?.width ?? 0;
         expect(screen).toBeGreaterThan(0);
         const name = (scale: number) => `${shots}/${`${info.project.name}-${scheme}-${place.name}-${percent(scale)}`.replace(/[^\w%-]+/g, "_")}.png`;

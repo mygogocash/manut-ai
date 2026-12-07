@@ -110,7 +110,24 @@ function partOfDay(now: number): "morning" | "afternoon" | "evening" {
   return hour < 12 ? "morning" : hour < 18 ? "afternoon" : "evening";
 }
 
-type Answered = { ask: Ask; outcome: Outcome; tone: Tone; text: string };
+/// `settled` is set once a read has found the ask gone from the list, so the next read can retire a finished card.
+type Answered = { ask: Ask; outcome: Outcome; tone: Tone; text: string; settled?: boolean };
+
+/// What the held cards become after a read that is authoritative: a card whose ask is no longer listed and that only
+/// reports something finished (sent, declined, already decided) is shown for one more read and then retired, so Needs
+/// can say nothing waits. A warning or an error ("do not send it again") stays until the sign-in ends, and so does an
+/// approval still "sending": the decision is recorded but delivery has not been settled, and the recent listing records
+/// only the decision, so the card must not be retired on its say-so.
+function reconcileAnswered(current: Map<string, Answered>, listed: Set<string>): Map<string, Answered> {
+  const next = new Map<string, Answered>();
+  for (const [id, one] of current) {
+    const delivering = one.outcome.kind === "decided" && one.outcome.approved
+      && one.outcome.action !== "confirmed" && one.outcome.action !== "failed" && one.outcome.action !== "unknown";
+    if (listed.has(id) || delivering || one.tone === "warn" || one.tone === "err") next.set(id, one);
+    else if (!one.settled) next.set(id, { ...one, settled: true });
+  }
+  return next;
+}
 
 export function OwnerApp({ cloud: transport }: {
   /** The live app's way to the API (`webTransport`, main.tsx). Without one, as in practice mode and the tests, the shared
@@ -216,6 +233,8 @@ export function OwnerApp({ cloud: transport }: {
         flow.reset(s.signedOutBody);
         // What the last read held belongs to the session that has just ended.
         setNeeds(null);
+        sessionSeq.current += 1;
+        setAnswered(new Map());
         setPhase({ name: "signIn" });
         return;
       }
@@ -225,6 +244,12 @@ export function OwnerApp({ cloud: transport }: {
       }
       setOffline(false);
       setNeeds(next);
+      // A shop that failed to list leaves its asks out, so a card whose ask is "gone" may only be unread: retire cards
+      // after complete reads alone.
+      if (readInFull(next)) {
+        const listed = new Set(next.asks.map((ask) => askId(ask.approval)));
+        setAnswered((current) => reconcileAnswered(current, listed));
+      }
       setReadAt(Date.now());
       if (next.shops) setPhase({ name: "in", shops: next.shops });
     } catch {
@@ -255,10 +280,8 @@ export function OwnerApp({ cloud: transport }: {
     };
   }, [shops, online]);
 
-  // Leaving Needs you clears what was answered here; its outcomes are in Answered lately by then.
-  useEffect(() => {
-    setAnswered(new Map());
-  }, [tab]);
+  // What was answered here is kept across tab changes, because the Manut thread stays mounted and a delivery warning
+  // ("do not send it again") must still be there on return. It is cleared when the sign-in ends (see sign out below).
 
   async function answer(ask: Ask, effect: OptionEffect): Promise<void> {
     if (inFlight.current || !online) return;
@@ -269,8 +292,10 @@ export function OwnerApp({ cloud: transport }: {
     let outcome: Outcome;
     try {
       outcome = await decideAsk(api, ask, effect);
+      // An answer that was out when a sign-in ended is dropped whole, so it neither puts its card back nor reads again.
+      if (session !== sessionSeq.current) return;
       const words = outcomeWords(s, outcome, ask);
-      if (session === sessionSeq.current) setAnswered((current) => new Map(current).set(id, { ask, outcome, ...words }));
+      setAnswered((current) => new Map(current).set(id, { ask, outcome, ...words }));
     } finally {
       inFlight.current = false;
       setBusy(null);

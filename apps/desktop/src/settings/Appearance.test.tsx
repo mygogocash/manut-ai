@@ -43,13 +43,19 @@ afterEach(() => {
 describe("Settings › General › Appearance", () => {
   it("has the theme, bubbles, text size, chat width and colours rows, the brand's look picked and no editor", () => {
     const html = renderToString(<Appearance />);
-    for (const id of ["appearance-preview", "theme-seg", "bubbles-seg", "text-seg", "width-seg", "theme-pick", "theme-make", "theme-import", "theme-file"]) expect(html, id).toContain(`data-testid="${id}"`);
+    for (const id of ["appearance-preview", "theme-seg", "bubbles-seg", "text-seg", "width-seg", "font-seg", "theme-pick", "theme-make", "theme-import", "theme-file"]) expect(html, id).toContain(`data-testid="${id}"`);
     expect(html).toMatch(/<option value="manut" selected="">Manut AI<\/option>/);
     expect(html).not.toContain('data-testid="theme-editor"');
     const text = words(html);
     for (const w of ["Chat width", "Narrow", "Medium", "Wide", "Colours", "The brand's look, or a theme of your own", "Make my own", "Import VS Code theme…"]) expect(text, w).toContain(w);
     // the file picker takes a theme's JSON only
     expect(html).toMatch(/type="file" accept="\.json,\.jsonc,application\/json" hidden=""/);
+  });
+
+  it("marks the font in force, the computer's own until another is chosen", () => {
+    expect(renderToString(<Appearance />)).toMatch(/data-testid="font-seg"[^]*?aria-checked="true" class="ui-mode"[^>]*>System</);
+    store.actions.setLook({ font: "serif" });
+    expect(renderToString(<Appearance />)).toMatch(/data-testid="font-seg"[^]*?aria-checked="true" class="ui-mode"[^>]*>Source Serif</);
   });
 
   it("marks the chat width in force", () => {
@@ -120,7 +126,7 @@ describe("Settings › General › Appearance", () => {
       setLang(lang);
       const text = words(renderToString(<Appearance />))
         // what stays as written: the product, a theme's own name, the preview's sample code and the editor's name
-        .replace(/Manut AI|Harbor Night|VS Code|\/v1\/responses|\/plan|keep-alive|MB|Mac/g, "");
+        .replace(/Manut AI|Harbor Night|VS Code|\/v1\/responses|\/plan|keep-alive|MB|Mac|Geist|Source Serif/g, "");
       expect(text, lang).not.toMatch(/[A-Za-z]{3,}/);
     }
   });

@@ -104,10 +104,12 @@ export function defaultWorkspace(shops: readonly WebShop[]): WebShop | undefined
 }
 
 /// The tab a view belongs to: a view the person pinned is its own tab on the bar.
-export function tabOfView(view: ShellView, pinned: ReadonlySet<string> = new Set()): TabId {
+export function tabOfView(view: ShellView, pinned: ReadonlySet<string> = new Set()): TabId | null {
   const pin = PIN_OF[view];
   if (pin && pinned.has(pin)) return pinTab(pin);
-  return view === "today" || view === "needs" ? "home" : view === "chat" ? "manut" : "more";
+  // Needs you, not pinned, is not one of the tabs, so no tab is highlighted (qafix3).
+  if (view === "needs") return null;
+  return view === "today" ? "home" : view === "chat" ? "manut" : "more";
 }
 
 /// Opens a view. From a chat's own address (`/app/chat/...`) the path has to change too: the hash alone leaves the chat path
@@ -293,6 +295,15 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
   const { prefs } = usePrefs();
   // Where a view was opened from, where that is not its usual parent: Needs you from More's tile goes Back to More.
   const [via, setVia] = useState<{ view: ShellView; from: ShellView } | null>(null);
+  // The origin holds only while its destination is on screen: leaving that view by any way (the drawer, a tab, Back, Home's own card)
+  // forgets it, so the next time the view is opened from somewhere else it goes Back to its usual parent. It cannot be cleared when
+  // it is set, since the view is still the old one until the address changes, so the view just left is what is compared.
+  const lastView = useRef(view);
+  useEffect(() => {
+    const left = lastView.current;
+    lastView.current = view;
+    if (left !== view) setVia((now) => (now && now.view === left ? null : now));
+  }, [view]);
   const pinnedViews = new Set(prefs.pinnedTabs.filter((id) => Object.hasOwn(PINNABLE, id) && (signedIn || id === "machines") && (owns || !OWNER_VIEWS.has(PINNABLE[id] ?? ""))));
   const page = useRef<HTMLDivElement>(null);
   // Whether the page on screen draws its own level-one heading (Needs you, Workspaces, Your machines). If so that is the
@@ -434,7 +445,7 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
   };
   const tab = tabOfView(view, pinnedViews);
   // A pinned view is a root of its own: no Back.
-  const parent = tab.startsWith("pin:") ? undefined : via?.view === view ? via.from : PARENT[view];
+  const parent = tab?.startsWith("pin:") ? undefined : via?.view === view ? via.from : PARENT[view];
   const onTab = (to: TabId) => {
     setVia(null);
     go(to === "home" ? "today" : to === "manut" ? "chat" : to === "more" ? "more" : (PINNABLE[to.slice(4)] ?? "more"));

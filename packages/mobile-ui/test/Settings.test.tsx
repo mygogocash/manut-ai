@@ -87,6 +87,20 @@ describe("the sheet", () => {
     expect(notifyOff).not.toHaveBeenCalled();
   });
 
+  it("closes from a swipe down on the fixed header even when the list is scrolled, but not from one inside the scrolled list", () => {
+    const { close } = draw();
+    const list = sheet().querySelector<HTMLElement>(".pm-scroll")!;
+    list.scrollTop = 80;
+    // jsdom lays nothing out: the header is given the first 60px of the sheet, as it has on a phone.
+    vi.spyOn(sheet().querySelector("header")!, "getBoundingClientRect").mockReturnValue({ top: 0, bottom: 60, left: 0, right: 400, width: 400, height: 60, x: 0, y: 0, toJSON: () => ({}) });
+    fireEvent.pointerDown(screen.getByText("Settings"), { pointerId: 1, pointerType: "touch", clientX: 100, clientY: 30, button: 0 });
+    fireEvent.pointerUp(window, { pointerId: 1, pointerType: "touch", clientX: 104, clientY: 160 });
+    expect(close).toHaveBeenCalledTimes(1);
+    fireEvent.pointerDown(list, { pointerId: 2, pointerType: "touch", clientX: 100, clientY: 300, button: 0 });
+    fireEvent.pointerUp(window, { pointerId: 2, pointerType: "touch", clientX: 104, clientY: 430 });
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
   it("does not close for a swipe sideways or a short one", () => {
     const { close } = draw();
     fireEvent.pointerDown(screen.getByText("Settings"), { pointerId: 1, pointerType: "touch", clientX: 100, clientY: 100, button: 0 });
@@ -328,6 +342,20 @@ describe("the workspace switcher and the budget (item 344a)", () => {
     expect(document.activeElement).toBe(radios[1]);
     fireEvent.keyDown(radios[0]!, { key: "ArrowUp" });
     expect(choose).toHaveBeenLastCalledWith("shop_b");
+  });
+
+  it("does not count a radio with a negative tab stop as the last control: Tab from the last one Tab can reach wraps to the first", () => {
+    draw({ workspaces: { current: "shop_a", options, choose: vi.fn() } });
+    const radios = within(screen.getByTestId("settings-workspaces")).getAllByRole("radio");
+    // The checked radio is the last control Tab reaches; the other has tabIndex -1 though it is a button, later in the document.
+    const reachable = [...sheet().querySelectorAll<HTMLElement>("button:not(:disabled), [href], input:not(:disabled), [tabindex]:not([tabindex='-1'])")].filter((el) => el.tabIndex >= 0);
+    const last = reachable[reachable.length - 1]!;
+    expect(last).not.toBe(radios[1]);
+    last.focus();
+    const proceeded = fireEvent.keyDown(last, { key: "Tab" });
+    // preventDefault was called (the event was not left to the browser) and the focus moved to the first control, inside the dialog.
+    expect(proceeded).toBe(false);
+    expect(document.activeElement).toBe(reachable[0]);
   });
 
   it("draws no list for one workspace, where there is nothing to switch to", () => {
