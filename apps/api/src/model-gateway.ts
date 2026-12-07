@@ -8,9 +8,10 @@
 /// The order of one call:
 ///
 /// 1. Check the request, the owner's settings and the provider's key, before
-///    anything is held.
-/// 2. Reserve the worst case (the input estimate and the whole output allowance
-///    at the model's price) in the shop's TenantObject, which refuses with 402
+///    anything is held. A picture or a PDF on the newest message (item 238j2)
+///    is measured again from its own bytes and must match the measure it came with.
+/// 2. Reserve the worst case (the input estimate, any file at its measure's bound,
+///    and the whole output allowance at the model's price) in the shop's TenantObject, which refuses with 402
 ///    `budget_exceeded` when that would pass the cap (model-meter.ts).
 /// 3. Call the provider.
 /// 4. Settle at the provider's own token counts and release the rest; after a
@@ -22,10 +23,13 @@
 /// admin gate's exact ADMIN_METHODS entries (index.ts).
 
 import { readJsonBody } from "./body";
+import { CHAT_FILE_MEDIA_TYPES, chatFileBytes, MAX_CHAT_FILE_BASE64_CHARS, measureChatFile } from "./chat-files";
 import { isValidTenant } from "./companies";
 import type { CapCrossing, CapNotice } from "./model-alerts";
 import type { CapOverride, UsageState } from "./model-meter";
 import {
+  attachmentInputTokens,
+  type AttachmentMeasure,
   bangkokMonth,
   ceilSatang,
   costMillisatang,
@@ -41,6 +45,7 @@ import {
 import {
   modelProvider,
   ProviderError,
+  type ChatAttachment,
   type ChatRequest,
   type ChatResult,
   type ChatUsage,
@@ -131,15 +136,68 @@ function sendable(request: unknown): request is ChatRequest {
   if (!Array.isArray(messages) || messages.length === 0 || messages.length > MAX_MESSAGES) return false;
   if (!isRecord(messages[0]) || messages[0].role !== "user") return false;
   let bytes = typeof system === "string" ? encoder.encode(system).byteLength : 0;
-  for (const message of messages) {
+  for (const [index, message] of messages.entries()) {
     if (!isRecord(message) || (message.role !== "user" && message.role !== "assistant") ||
         typeof message.content !== "string" || message.content.length === 0) {
+      return false;
+    }
+    // One file a call, on the newest message, which is the owner's (item 238j2): a file on any other turn, or a second
+    // one, is refused rather than sent unpriced. Later turns carry a line in a file's place, never the file again.
+    if (message.attachment !== undefined &&
+        (index !== messages.length - 1 || message.role !== "user" || !attachmentShape(message.attachment))) {
       return false;
     }
     bytes += encoder.encode(message.content).byteLength;
     if (bytes > MAX_INPUT_BYTES) return false;
   }
   return true;
+}
+
+/// Exactly `{ measure, mediaType, data }`: one of the four types, a measure of the kind that type is and inside the limits
+/// `attachmentInputTokens` prices (it throws outside them), and base64 no longer than the largest file's. Whether the
+/// bytes are what the measure says is `attachmentMatches`, after this.
+function attachmentShape(value: unknown): value is ChatAttachment {
+  if (!isRecord(value) || !hasExactly(value, ["measure", "mediaType", "data"])) return false;
+  const { measure, mediaType, data } = value;
+  if (typeof mediaType !== "string" || !(CHAT_FILE_MEDIA_TYPES as readonly string[]).includes(mediaType)) return false;
+  if (typeof data !== "string" || data.length === 0 || data.length > MAX_CHAT_FILE_BASE64_CHARS) return false;
+  if (!isRecord(measure)) return false;
+  const pdf = mediaType === "application/pdf";
+  if (pdf ? !hasExactly(measure, ["kind", "pages"]) || measure.kind !== "pdf"
+      : !hasExactly(measure, ["kind", "widthPx", "heightPx"]) || measure.kind !== "image") {
+    return false;
+  }
+  try {
+    attachmentInputTokens(measure as AttachmentMeasure);
+  } catch {
+    return false;
+  }
+  return true;
+}
+
+function hasExactly(record: Record<string, unknown>, keys: readonly string[]): boolean {
+  const own = Object.keys(record);
+  return own.length === keys.length && keys.every((key) => Object.hasOwn(record, key));
+}
+
+/// Whether the file is what its measure says, measured again from its own bytes (`measureChatFile`), so the hold can never
+/// be smaller than the file: a caller that measured one picture and attached another, or passed a PDF's page count low,
+/// is refused before anything is held. A picture must also come already stripped of its metadata, byte for byte as
+/// `measureChatFile` leaves it, so a photo's place and time never reach the provider whoever called. The bytes are read
+/// here and dropped when this returns.
+async function attachmentMatches(attachment: ChatAttachment): Promise<boolean> {
+  const bytes = chatFileBytes(attachment.data);
+  if (bytes === null) return false;
+  const measured = await measureChatFile(bytes, attachment.mediaType);
+  if (!measured.ok || !sameMeasure(measured.measure, attachment.measure)) return false;
+  if (measured.bytes.byteLength !== bytes.byteLength) return false;
+  for (let i = 0; i < bytes.byteLength; i += 1) if (measured.bytes[i] !== bytes[i]) return false;
+  return true;
+}
+
+function sameMeasure(a: AttachmentMeasure, b: AttachmentMeasure): boolean {
+  if (a.kind === "pdf" || b.kind === "pdf") return a.kind === "pdf" && b.kind === "pdf" && a.pages === b.pages;
+  return a.widthPx === b.widthPx && a.heightPx === b.heightPx;
 }
 
 /// Whether a provider's answer can be priced. One that cannot is charged its
@@ -183,6 +241,10 @@ export async function callModel(
   if (!isValidTenant(tenant) || !sendable(request)) return { ok: false, status: 400, error: "invalid_request" };
   const price = priceOf(request.model);
   if (!price) return { ok: false, status: 400, error: "unknown_model" };
+  const attachment = request.messages.at(-1)?.attachment;
+  if (attachment !== undefined && !(await attachmentMatches(attachment))) {
+    return { ok: false, status: 400, error: "invalid_request" };
+  }
   const settings = gatewaySettings(env);
   if (!settings.ok) return { ok: false, status: 503, error: "not_configured", setting: settings.setting };
   const provider = options.provider ?? modelProvider(env);
