@@ -7,7 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToString } from "react-dom/server";
 import { setLang } from "../i18n";
 import { ImportPastView, importParts, offerOnLaunch, skippedLine, type ImportViewProps } from "./ImportPast";
-import { closeImport, getImportRecord, importOpen, importReduce, NO_SKIPS, resetImportRecordForTests, setImportRecord, type ImportFound, type ImportStep } from "./offer";
+import { getFolderPrefs } from "../sessions/folders";
+import { closeImport, getImportRecord, importOpen, importReduce, markOffered, NO_SKIPS, resetImportRecordForTests, setImportRecord, type ImportFound, type ImportStep } from "./offer";
 import { withoutTags } from "../withoutTags";
 
 /** The person said in the setup that they write code (item 310): the launch looks only then. */
@@ -208,6 +209,37 @@ describe("the first launch's look", () => {
     expect(host.importScan).not.toHaveBeenCalled();
     expect(importOpen()).toBeNull();
     expect(getImportRecord().offered).toBe(false);
+  });
+
+  // item 310b (the owner, 6 Dec 2026): an old profile is offered once, and nothing comes over before the person's yes
+  const no = () => false;
+  it("offers an old profile who did not say they write code, and opens it with nothing added or recorded", async () => {
+    const host = { importScan: vi.fn(async () => found) };
+    const before = JSON.stringify(getFolderPrefs());
+    expect(await offerOnLaunch(host, false, () => [OLD], () => true, no, yes)).toBe("open");
+    expect(importOpen()?.found).toBe(found);
+    // nothing copied before the yes: no folder added, no folder recorded, the offer not yet counted as made
+    expect(JSON.stringify(getFolderPrefs())).toBe(before);
+    expect(getImportRecord()).toEqual({ offered: false, folders: [] });
+  });
+
+  it("does not offer twice: once the old profile closed the offer (a no) the next launch does not look and nothing was copied", async () => {
+    const host = { importScan: vi.fn(async () => found) };
+    const before = JSON.stringify(getFolderPrefs());
+    expect(await offerOnLaunch(host, false, () => [OLD], () => true, no, yes)).toBe("open");
+    // the dialog's close, which is a no (ImportPast.tsx `close`)
+    markOffered();
+    closeImport();
+    expect(await offerOnLaunch(host, false, () => [OLD], () => true, no, yes)).toBe("skip");
+    expect(host.importScan).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(getFolderPrefs())).toBe(before);
+    expect(getImportRecord()).toEqual({ offered: true, folders: [] });
+  });
+
+  it("does not offer someone who is neither an old profile nor writes code", async () => {
+    const host = { importScan: vi.fn(async () => found) };
+    expect(await offerOnLaunch(host, false, () => [], () => true, no, no)).toBe("skip");
+    expect(host.importScan).not.toHaveBeenCalled();
   });
 
   it("tries again on the next launch after a failed look, and opens nothing for a launch that is gone", async () => {

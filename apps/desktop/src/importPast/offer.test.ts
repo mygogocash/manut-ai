@@ -14,6 +14,7 @@ import {
   parseRecord,
   pickedConversations,
   readFound,
+  isOldProfile,
   shouldLook,
   writesCode,
   skipParts,
@@ -197,5 +198,28 @@ describe("whether the person said they write code (item 310)", () => {
   it("is no for a copy an earlier version kept, a missing one and storage that is not JSON", () => {
     expect(writesCode(JSON.stringify({ shop: "Baan Mali", sells: "Candles", places: ["line"] }))).toBe(false);
     for (const raw of [null, "", "not json", "[]", "7", JSON.stringify({ does: "coding" })]) expect(writesCode(raw)).toBe(false);
+  });
+});
+
+describe("whether the stored profile is an old one (item 310b)", () => {
+  it("is yes for a profile the setup before 329 saved: an object with no 'what you do' list", () => {
+    expect(isOldProfile(JSON.stringify({ person: "Fon", shop: "Baan Mali", sells: "Candles", places: ["line"], main: "line" }))).toBe(true);
+    expect(isOldProfile(JSON.stringify({ shop: "Baan Mali", kinds: ["messages"] }))).toBe(true);
+  });
+
+  it("is no for any profile the new setup writes, even one that picked nothing, so a new person is never an old profile", () => {
+    expect(isOldProfile(JSON.stringify(cleanShop({})))).toBe(false);
+    expect(isOldProfile(JSON.stringify(cleanShop({ shop: "Baan Mali", does: ["products"] })))).toBe(false);
+  });
+
+  it("is no for no copy, one that is not JSON and one that is not an object", () => {
+    for (const raw of [null, "", "not json", "[]", "7", "null", JSON.stringify("x")]) expect(isOldProfile(raw)).toBe(false);
+  });
+
+  it("opens a launch's look for an old profile, once", () => {
+    const fresh = { offered: false, folders: [] };
+    expect(shouldLook(fresh, { can: true, firstRun: false, codes: false, old: true })).toBe(true);
+    expect(shouldLook(fresh, { can: true, firstRun: true, codes: false, old: true })).toBe(false);
+    expect(shouldLook({ offered: true, folders: [] }, { can: true, firstRun: false, codes: false, old: true })).toBe(false);
   });
 });

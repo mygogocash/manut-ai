@@ -201,11 +201,35 @@ export function storedWritesCode(): boolean {
   }
 }
 
+/** Whether the stored profile was saved by the setup before item 329's, the old profile (item 310b: the owner, 6 Dec 2026).
+ *  That setup never wrote a `does` list and the new one always does (`cleanShop` supplies `does: []` even for a skipped
+ *  row), so a profile that is an object with no `does` list is the old one. A missing copy, one that cannot be read, or one
+ *  that is not an object is not: someone who never finished a setup is not an old profile, they are a new person. */
+export function isOldProfile(raw: string | null): boolean {
+  try {
+    const v = JSON.parse(raw ?? "null") as { does?: unknown } | null;
+    return !!v && typeof v === "object" && !Array.isArray(v) && !Array.isArray(v.does);
+  } catch {
+    return false;
+  }
+}
+
+/** `isOldProfile` of what this computer keeps; storage that cannot be read says no. */
+export function storedOldProfile(): boolean {
+  try {
+    return isOldProfile(localStorage.getItem(PROFILE_KEY));
+  } catch {
+    return false;
+  }
+}
+
 /** Whether a launch looks for work to offer: the host can look, the first-run setup is not filling the window, the person
- *  said they write code (`codes`), and the offer was not made on this computer yet. Someone who did not say so is not
- *  interrupted: Bring over stays on the Code page, in Settings › Code and in History. */
-export function shouldLook(rec: ImportRecord, o: { can: boolean; firstRun: boolean; codes: boolean }): boolean {
-  return o.can && !o.firstRun && o.codes && !rec.offered;
+ *  said they write code (`codes`) or is an old profile that never was asked (`old`), and the offer was not made on this
+ *  computer yet. The look only reads; nothing comes over until the person picks and confirms in the offer, and any close
+ *  counts as the offer made, so an old profile is offered once and a no copies nothing. Someone who did not say they write
+ *  code and is not an old profile is not interrupted: Bring over stays on the Code page, in Settings › Code and in History. */
+export function shouldLook(rec: ImportRecord, o: { can: boolean; firstRun: boolean; codes: boolean; old?: boolean }): boolean {
+  return o.can && !o.firstRun && (o.codes || o.old === true) && !rec.offered;
 }
 
 /** Bring `picked` over: each becomes an added folder on the Code page's list (`addFolder`, which adds a folder that is added
