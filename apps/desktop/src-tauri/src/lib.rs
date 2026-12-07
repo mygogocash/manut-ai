@@ -66,6 +66,7 @@ mod run_as_machine;
 mod review;
 mod preview;
 mod preview_secrets;
+mod secret_move;
 mod preview_view;
 mod pulls;
 mod pull_review;
@@ -916,11 +917,13 @@ async fn session_resize(shell: State<'_, Shell>, id: u32, cols: u16, rows: u16) 
     shell.sessions.resize(id, cols, rows)
 }
 
-/// Stop the session's program and forget the session.
+/// Stop the session's program and forget the session, and answer whether the program is known to have exited (item crfj): true
+/// only once its wait returned, within [`sessions::CLOSE_EXIT_LIMIT`]. False is "not confirmed", never "still running": the stop
+/// carries on in the background. The wait runs off the async runtime, as `session_close_all`'s does.
 #[tauri::command]
-async fn session_close(shell: State<'_, Shell>, id: u32) -> Result<(), String> {
-    shell.sessions.close(id);
-    Ok(())
+async fn session_close(shell: State<'_, Shell>, id: u32) -> Result<bool, String> {
+    let sessions = shell.sessions.clone();
+    tauri::async_runtime::spawn_blocking(move || sessions.close_waiting(id, crate::sessions::CLOSE_EXIT_LIMIT)).await.map_err(|e| e.to_string())
 }
 
 /// Stop every session the helper does not keep. The page calls this once per page load, before any UI renders, so a
@@ -1755,13 +1758,26 @@ async fn project_new(path: String) -> Result<new_project::Made, String> {
     tauri::async_runtime::spawn_blocking(move || new_project::make(&home, &path)).await.map_err(|e| e.to_string())?
 }
 
-/// An existing project opened from GitHub (item 258, repo_clone.rs): the repository `url` (a GitHub address or `owner/repo`, read into
-/// an owner and a name, never passed on as typed) cloned into the folder at `path` in the person's home, by the app's own git with a
-/// fixed argument list. Reads the repository and writes only that folder.
+/// An existing project opened from GitHub (item 258 & 258b, repo_clone.rs): the repository `url` (a GitHub address or `owner/repo`,
+/// read into an owner and a name, never passed on as typed) cloned into the folder at `path` in the person's home, by the app's own
+/// git with a fixed argument list and streamed `--progress` percentages. Reads the repository and writes only that folder.
 #[tauri::command]
-async fn project_clone(url: String, path: String) -> Result<new_project::Made, String> {
+async fn project_clone(url: String, path: String, on_progress: Channel<repo_clone::CloneProgress>) -> Result<new_project::Made, String> {
     let home = user_home()?;
-    tauri::async_runtime::spawn_blocking(move || repo_clone::clone(&home, &url, &path)).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        repo_clone::clone_with_progress(&home, &url, &path, move |progress| {
+            let _ = on_progress.send(progress);
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Lists the signed-in person's GitHub repositories through read-only `gh repo list` (item 258b, repo_clone.rs): returns
+/// `not_installed` or `not_signed_in` cleanly when `gh` is unavailable or signed out, and never logs or returns tokens.
+#[tauri::command]
+async fn project_github_repos() -> Result<repo_clone::GithubRepoList, String> {
+    tauri::async_runtime::spawn_blocking(repo_clone::list_repos).await.map_err(|e| e.to_string())
 }
 
 /// The ask to make the GitHub repository `name` from the new project at `folder`, private unless `public` (review.rs `ask_repo`):
@@ -2160,7 +2176,7 @@ async fn preview_start(shell: State<'_, Shell>, cwd: String, argv: Vec<String>, 
 async fn preview_secret_save(root: String, name: String, value: String) -> Result<(), String> {
     let value = zeroize::Zeroizing::new(value);
     let home = user_home()?;
-    tauri::async_runtime::spawn_blocking(move || preview_secrets::save(&home, &root, &name, &value)).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || preview_secrets::exclusive(|| preview_secrets::save(&home, &root, &name, &value))).await.map_err(|e| e.to_string())?
 }
 
 /// Remove secret `name` of the project at `root` (or the project a lane's folder was made from) from the keychain: its previews
@@ -2168,7 +2184,7 @@ async fn preview_secret_save(root: String, name: String, value: String) -> Resul
 #[tauri::command]
 async fn preview_secret_remove(root: String, name: String) -> Result<(), String> {
     let home = user_home()?;
-    tauri::async_runtime::spawn_blocking(move || preview_secrets::remove(&home, &root, &name)).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || preview_secrets::exclusive(|| preview_secrets::remove(&home, &root, &name))).await.map_err(|e| e.to_string())?
 }
 
 /// Which of `names` the project at `root` (or the project a lane's folder was made from) keeps in the keychain, without reading
@@ -2177,6 +2193,68 @@ async fn preview_secret_remove(root: String, name: String) -> Result<(), String>
 async fn preview_secrets_kept(root: String, names: Vec<String>) -> Result<Vec<String>, String> {
     let home = user_home()?;
     tauri::async_runtime::spawn_blocking(move || preview_secrets::kept(&home, &root, &names)).await.map_err(|e| e.to_string())?
+}
+
+/// Move it out (item 293b, secret_move.rs): the ask to move the first key in `file` of the lane's folder `root` into this Mac's
+/// keychain as `name` (or the name the code suggests). Writes nothing and hands back no key, only its mask. Refusals:
+/// `bad_root`, `bad_file`, `too_large`, `unsupported`, `no_key`, `not_quoted`, `bad_name`, `already_kept`.
+#[tauri::command]
+async fn secret_move_ask(moves: State<'_, Arc<secret_move::Moves>>, root: String, file: String, name: Option<String>) -> Result<secret_move::MoveAsk, String> {
+    let home = user_home()?;
+    let m = Arc::clone(&moves);
+    // The folder is held from the lane's own record when one names it, not from the page's string.
+    tauri::async_runtime::spawn_blocking(move || {
+        // The file is read from the folder the page named (a lane in `apps/web` stays there); only the keychain's entry is kept
+        // under the project the lane was made from.
+        let project = secret_move::folder_of(&home, &root);
+        let ask = m.ask_in(&root, &project, &file, name.as_deref())?;
+        // A name the project already keeps is refused before the person is asked: a Yes would replace that value unseen.
+        match preview_secrets::kept(&home, &project, std::slice::from_ref(&ask.name)) {
+            Ok(k) if k.is_empty() => Ok(ask),
+            Ok(_) => {
+                m.withdraw(&ask.id);
+                Err("already_kept".to_string())
+            }
+            Err(e) => {
+                m.withdraw(&ask.id);
+                Err(e)
+            }
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// The person's answer to move ask `id`: approval-core's rules in the shell decide its request first (the page's card settled
+/// its own copy before this), and only a decision that settled it moves anything. A No moves nothing; a Yes keeps the value in
+/// the keychain for the lane's project, then writes the file with the key replaced, once. Only the id and the answer cross.
+#[tauri::command]
+async fn secret_move_settle(moves: State<'_, Arc<secret_move::Moves>>, id: String, yes: bool) -> Result<Option<secret_move::MoveDone>, String> {
+    let home = user_home()?;
+    let m = Arc::clone(&moves);
+    // Held across the keep, the write and any take-back, so a plain save of the same name cannot land between them and then be
+    // deleted by the take-back (the commands above take the same lock).
+    tauri::async_runtime::spawn_blocking(move || preview_secrets::exclusive(|| {
+        m.settle(&id, yes, |root, name, value| {
+            // read again at the moment of the write: a value kept since the ask is never replaced without the person seeing it
+            if preview_secrets::kept(&home, root, &[name.to_string()])?.iter().any(|k| k == name) {
+                return Err("already_kept".to_string());
+            }
+            preview_secrets::save(&home, root, name, value)
+        }, |root, name| {
+            // the file was not written, so the value this move just kept is taken back
+            let _ = preview_secrets::remove(&home, root, name);
+        })
+    }))
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Takes a waiting move back, so a later answer to it moves nothing.
+#[tauri::command]
+async fn secret_move_withdraw(moves: State<'_, Arc<secret_move::Moves>>, id: String) -> Result<(), String> {
+    moves.withdraw(&id);
+    Ok(())
 }
 
 /// Stop preview `id` and everything it started (its process group, as a chat's close stops a chat): `stopping`, or `gone`
@@ -2887,6 +2965,8 @@ pub fn run() {
             // the projects' own icons, kept by size and modified time (project_icon.rs)
             app.manage(Arc::new(project_icon::Icons::default()));
             app.manage(Arc::new(skill_links::Installs::default()));
+            // the keys being moved out of a lane's code into the keychain (secret_move.rs)
+            app.manage(Arc::new(secret_move::Moves::default()));
             // free space on the home folder's volume, read once a minute (disk.rs)
             app.manage(disk::Disk::start(app.handle().clone(), user_home().ok()));
             // close = hide to the tray / menu bar, and the keep-awake assertion's worker (tray.rs, power.rs)
@@ -3267,6 +3347,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         review_ask_repo,
         project_new,
         project_clone,
+        project_github_repos,
         review_settle,
         review_withdraw,
         session_main_moved,
@@ -3335,6 +3416,9 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         preview_secret_save,
         preview_secret_remove,
         preview_secrets_kept,
+        secret_move_ask,
+        secret_move_settle,
+        secret_move_withdraw,
         host_name,
         asks_badge,
         tasks_status,

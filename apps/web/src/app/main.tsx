@@ -3,7 +3,8 @@ import "../app.css";
 import { webTransport } from "@manut/mobile-ui";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { ApiProvider, createApi } from "../api";
+import { ApiProvider } from "../api";
+import { ApiGate } from "../api/ApiGate";
 import { ErrorBoundary } from "../ErrorBoundary";
 import { loadBrandFonts } from "../fonts";
 import { OwnerApp } from "./OwnerApp";
@@ -18,17 +19,23 @@ if (!root) throw new Error("app/index.html has no #root");
 
 loadBrandFonts();
 
-const setup = createApi();
-// The live app signs in, signs out and lists its workspaces through the shared cloud client on the browser's fetch (item
-// 341c); practice mode has no API to fetch, and the app answers those calls from its practice world.
-const cloud = setup.mode === "live" && setup.origin ? webTransport({ origin: setup.origin }) : undefined;
-
+// The fake API behind practice mode is a chunk of its own, fetched only when practice starts (api/ApiGate.tsx); the live
+// app's API is made at once, so the deployed app draws in its first frame.
 createRoot(root).render(
   <StrictMode>
     <ErrorBoundary>
-      <ApiProvider value={setup}>
-        <OwnerApp {...(cloud ? { cloud } : {})} />
-      </ApiProvider>
+      <ApiGate>
+        {(setup) => {
+          // The live app signs in, signs out and lists its workspaces through the shared cloud client on the browser's fetch (item
+          // 341c); practice mode has no API to fetch, and the app answers those calls from its practice world.
+          const cloud = setup.mode === "live" && setup.origin ? webTransport({ origin: setup.origin }) : undefined;
+          return (
+            <ApiProvider value={setup}>
+              <OwnerApp {...(cloud ? { cloud } : {})} />
+            </ApiProvider>
+          );
+        }}
+      </ApiGate>
     </ErrorBoundary>
   </StrictMode>,
 );

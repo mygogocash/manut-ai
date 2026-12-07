@@ -29,6 +29,7 @@ async function mock(op: string, params: Record<string, unknown> = {}): Promise<u
 
 /** kami is open; friren is listed. Notifications go to __manutNotes; the test says whether the window is watched. */
 async function open(page: Page, theme: "dark" | "light" = "dark") {
+  await page.clock.install();
   await page.addInitScript((th) => {
     const w = window as unknown as { __manutNotes: { title: string; body?: string }[]; __watched: boolean; Notification: unknown };
     w.__manutNotes = [];
@@ -74,7 +75,7 @@ test("a bot error marks its chat but raises no notification by default", async (
   // the chat says the turn failed
   await openChat(page, "friren");
   await expect(page.getByText("Failed").first()).toBeVisible({ timeout: 10_000 });
-  await page.waitForTimeout(300);
+  await page.clock.runFor(300);
   expect(await notes(page)).toEqual([]);
 });
 
@@ -94,10 +95,12 @@ test("an empty question followed by a texted one within 8 s rings once", async (
   await open(page);
   await watched(page, false);
   await mock("mock.emit", { events: [{ event: "clarify.request", bot: "friren", request_id: "q0", question: "" }] });
-  await page.waitForTimeout(1500);
+  // Wait for the empty clarify event to reach the app and arm the 8 s hold timer before advancing the browser clock.
+  await expect(page.getByTestId("menu-needs")).toContainText("1");
+  await page.clock.runFor(1500);
   await mock("mock.emit", { events: [{ event: "clarify.request", bot: "friren", request_id: "q1", question: "Which branch should I deploy? main or next." }] });
   await expect.poll(() => notes(page), { timeout: 10_000 }).toEqual([{ title: "Friren needs you", body: "Which branch should I deploy?" }]);
-  await page.waitForTimeout(8000);
+  await page.clock.runFor(8000);
   expect(await notes(page)).toHaveLength(1);
 });
 
@@ -134,7 +137,9 @@ test("Hide details and Quiet hours are in Settings, kept, and a notification fol
   await page.getByTestId("set-quiet-end").fill(to);
   expect(await page.evaluate(() => localStorage.getItem("manut.notify.quiet"))).toBe(`${from}-${to}`);
   await mock("mock.emit", { events: [{ event: "clarify.request", bot: "friren", request_id: "q-quiet", question: "Which size should I order?" }] });
-  await page.waitForTimeout(1500);
+  // Wait for the quiet-hours request to arrive in Needs you before advancing the clock past any hold delay.
+  await expect(page.getByTestId("menu-needs")).toContainText("2");
+  await page.clock.runFor(1500);
   expect(await notes(page)).toHaveLength(1);
 });
 

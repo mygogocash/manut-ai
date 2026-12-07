@@ -25,9 +25,15 @@
 //! once a stream closes: a late frame for a closed stream can then never reach the session that took its number. Every
 //! session ends with the switch, a new server (`reset`), and its phone leaving the record or being learned without its K.
 //! No error text crosses to the page: only the package's own refusal words.
+//!
+//! The table is shared by every phone, and a hello costs the sender nothing it has to prove: the device id travels in clear
+//! in every hello, so anyone on a road who saw one can say it (item 206e). One device therefore holds at most
+//! `SESSIONS_PER_DEVICE` sessions, a handshake whose finish has not come within `HANDSHAKE_WAIT` is dropped, and a hello must
+//! name the device the road opened its stream for.
 
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant};
 
 use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM};
 use ring::agreement::{self, EphemeralPrivateKey, UnparsedPublicKey, ECDH_P256};
@@ -65,6 +71,14 @@ pub const MAX_MESSAGE_BYTES: usize = 4 * 1024 * 1024;
 /// Sessions the shell keeps at once, handshakes included. The relay holds eight devices a Mac, and each of the three roads
 /// may carry one stream of each, with room for a redial whose old stream has not closed yet. Past it a hello is `busy`.
 pub const SESSIONS_MAX: usize = 32;
+/// Sessions one device holds at once, handshakes included: one on each of the three roads and a redial whose old stream
+/// has not closed yet. Past it that device's hello is `busy`, so a device, or anyone who saw its id, cannot take the slots
+/// every other phone needs (item 206e). Eight devices at this many fill `SESSIONS_MAX` exactly.
+pub const SESSIONS_PER_DEVICE: usize = 4;
+/// How long a handshake waits for the phone's finish. A phone answers a welcome in one round trip; a hello whose finish
+/// never comes would otherwise hold its slot until the stream closed, and a stream need never close (item 206e). Past it
+/// the handshake is dropped, and a finish that comes later is `closed`.
+pub const HANDSHAKE_WAIT: Duration = Duration::from_secs(10);
 
 /// The words the package refuses with (`RemoteChannelError`), and `busy` for a full table. Nothing else reaches the page.
 pub mod word {
@@ -117,7 +131,9 @@ fn direction(secret: &[u8; 32], ecdh: &[u8], purpose: &str, name: &str, th: &[u8
     Ok(DirectionKeys { key, iv })
 }
 
-/// Every key one handshake needs (`handshakeKeys` in keys.ts). Each derived byte is wiped once it is a key.
+/// Every key one handshake needs (`handshakeKeys` in keys.ts). The derived bytes are wiped once they are a key, but ring's
+/// key types (`hmac::Key`, `LessSafeKey`) are not wiped on drop: ring offers no way to, so their copies stay in freed
+/// memory until it is used again.
 fn handshake_keys(purpose: &str, secret: &[u8; 32], ecdh: &[u8], th: &[u8; 32]) -> Result<HandshakeKeys, &'static str> {
     let confirm = |name: &str| -> Result<hmac::Key, &'static str> {
         let mut raw = Zeroizing::new([0u8; 32]);
@@ -159,6 +175,12 @@ pub struct Pending {
     device: String,
     keys: HandshakeKeys,
     th: [u8; 32],
+}
+
+/// A handshake in the table: what waits for the finish, and when its hello was answered.
+struct Waiting {
+    pending: Pending,
+    since: Instant,
 }
 
 impl Pending {
@@ -339,16 +361,21 @@ impl Drop for Channel {
 }
 
 enum State {
-    Finish(Pending),
+    Finish(Waiting),
     Open(Channel),
 }
 
 impl State {
     fn device(&self) -> &str {
         match self {
-            State::Finish(p) => p.device(),
+            State::Finish(w) => w.pending.device(),
             State::Open(c) => c.device(),
         }
+    }
+
+    /// A handshake whose finish has waited `HANDSHAKE_WAIT` or longer. An open session never expires here.
+    fn expired(&self, now: Instant) -> bool {
+        matches!(self, State::Finish(w) if now.saturating_duration_since(w.since) >= HANDSHAKE_WAIT)
     }
 }
 
@@ -412,11 +439,11 @@ impl Sessions {
     /// A hello from the page, admitted only while the switch is on and the server serves phones. The caller reads the
     /// switch while it holds this table's lock, so a reset that follows the switch's turning off always runs after this
     /// check and clears whatever it inserted.
-    pub fn hello_for_phones(&mut self, switch_on: bool, hello: &[u8]) -> Result<(u64, Vec<u8>), &'static str> {
+    pub fn hello_for_phones(&mut self, switch_on: bool, hello: &[u8], claimed: &str, now: Instant) -> Result<(u64, Vec<u8>), &'static str> {
         if !switch_on || !self.phones {
             return Err(word::OFF);
         }
-        self.hello(hello)
+        self.hello(hello, claimed, now)
     }
 
     /// Opens a frame given as base64. Text that cannot be decoded ends the session as any other refusal does.
@@ -431,9 +458,9 @@ impl Sessions {
     }
 
     /// Checks a finish given as base64; text that cannot be decoded ends the session, as a wrong finish does.
-    pub fn finish_b64(&mut self, id: u64, finish: &str) -> Result<String, &'static str> {
+    pub fn finish_b64(&mut self, id: u64, finish: &str, now: Instant) -> Result<String, &'static str> {
         match from_b64(finish, FINISH_BYTES) {
-            Ok(bytes) => self.finish(id, &bytes),
+            Ok(bytes) => self.finish(id, &bytes, now),
             Err(refusal) => {
                 self.close(id);
                 Err(refusal)
@@ -446,28 +473,43 @@ impl Sessions {
         self.next
     }
 
-    /// Answers a hello with `own` as the throwaway key: the new session's id and the welcome.
-    pub fn hello_with(&mut self, hello: &[u8], own: EphemeralPrivateKey) -> Result<(u64, Vec<u8>), &'static str> {
+    /// Drops every handshake whose finish has waited too long, before anything counts the table or looks a session up.
+    fn expire(&mut self, now: Instant) {
+        self.sessions.retain(|_, s| !s.expired(now));
+    }
+
+    /// Answers a hello with `own` as the throwaway key, on a stream the road opened for `claimed`: the new session's id and
+    /// the welcome. The hello's shape and its device are checked before any slot is counted, so a hello for another device
+    /// than the stream's is refused whatever the table holds.
+    pub fn hello_with(&mut self, hello: &[u8], claimed: &str, own: EphemeralPrivateKey, now: Instant) -> Result<(u64, Vec<u8>), &'static str> {
         let host = self.host.ok_or(word::OFF)?;
-        if self.sessions.len() >= SESSIONS_MAX {
+        header(hello, HELLO, HELLO_BYTES)?;
+        // The road's device is checked by the road (the relay's token, the door's proof); the hello's is only said. Both
+        // are the relay's upper-case spelling, so they are compared exactly.
+        if uuid_from_bytes(&hello[2..18]) != claimed {
+            return Err(word::UNAUTHENTICATED);
+        }
+        self.expire(now);
+        if self.sessions.len() >= SESSIONS_MAX || self.sessions.values().filter(|s| s.device() == claimed).count() >= SESSIONS_PER_DEVICE {
             return Err(word::BUSY);
         }
         let secrets = &self.secrets;
         let (welcome, pending) = accept_with(hello, &host, |device| secrets.get(device).cloned(), own)?;
         let id = self.take_id();
-        self.sessions.insert(id, State::Finish(pending));
+        self.sessions.insert(id, State::Finish(Waiting { pending, since: now }));
         Ok((id, welcome))
     }
 
-    pub fn hello(&mut self, hello: &[u8]) -> Result<(u64, Vec<u8>), &'static str> {
+    pub fn hello(&mut self, hello: &[u8], claimed: &str, now: Instant) -> Result<(u64, Vec<u8>), &'static str> {
         let own = EphemeralPrivateKey::generate(&ECDH_P256, &ring::rand::SystemRandom::new()).map_err(|_| word::INVALID)?;
-        self.hello_with(hello, own)
+        self.hello_with(hello, claimed, own, now)
     }
 
-    /// Checks a finish: the device it proved. A wrong one ends the session.
-    pub fn finish(&mut self, id: u64, finish: &[u8]) -> Result<String, &'static str> {
+    /// Checks a finish: the device it proved. A wrong one ends the session, and so does one that came too late.
+    pub fn finish(&mut self, id: u64, finish: &[u8], now: Instant) -> Result<String, &'static str> {
+        self.expire(now);
         let pending = match self.sessions.remove(&id) {
-            Some(State::Finish(p)) => p,
+            Some(State::Finish(w)) => w.pending,
             Some(open @ State::Open(_)) => {
                 self.sessions.insert(id, open);
                 return Err(word::CLOSED);
@@ -553,14 +595,15 @@ pub struct Welcome {
     pub welcome: String,
 }
 
-/// A phone's hello on a stream: the session's id and the welcome to send back. Refused while the switch is off.
+/// A phone's hello on a stream the road opened for `device`: the session's id and the welcome to send back. Refused while
+/// the switch is off.
 #[tauri::command]
-pub async fn remote_channel_hello(hello: String) -> Result<Welcome, String> {
+pub async fn remote_channel_hello(hello: String, device: String) -> Result<Welcome, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let bytes = from_b64(&hello, HELLO_BYTES)?;
         // The switch is read inside the table's lock (the gate's lock is never held while this one is taken, so the
         // order is safe), so no reset can fall between the check and the insert.
-        with(|s| s.hello_for_phones(crate::remote_keys::gate().is_on(), &bytes)).map(|(id, welcome)| Welcome { id, welcome: b64(&welcome) })
+        with(|s| s.hello_for_phones(crate::remote_keys::gate().is_on(), &bytes, &device, Instant::now())).map(|(id, welcome)| Welcome { id, welcome: b64(&welcome) })
     })
     .await
     .map_err(|_| word::INVALID.to_string())?
@@ -571,7 +614,7 @@ pub async fn remote_channel_hello(hello: String) -> Result<Welcome, String> {
 #[tauri::command]
 pub async fn remote_channel_finish(id: u64, finish: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        with(|s| s.finish_b64(id, &finish))
+        with(|s| s.finish_b64(id, &finish, Instant::now()))
     })
     .await
     .map_err(|_| word::INVALID.to_string())?
@@ -698,10 +741,25 @@ mod tests {
     /// A whole session through `Sessions`: the session's id and the phone's channel.
     fn open_session(s: &mut Sessions, p: &Phone) -> (u64, Channel) {
         let (hello, own) = p.hello();
-        let (id, welcome) = s.hello(&hello).unwrap();
+        let (id, welcome) = say(s, &hello).unwrap();
         let (finish, keys) = p.welcome(&hello, own, &welcome).unwrap();
-        assert_eq!(s.finish(id, &finish).unwrap(), p.device);
+        assert_eq!(fin(s, id, &finish).unwrap(), p.device);
         (id, phone_channel(keys))
+    }
+
+    /// A hello on a stream the road opened for the device the hello names, now.
+    fn say(s: &mut Sessions, hello: &[u8]) -> Result<(u64, Vec<u8>), &'static str> {
+        let claimed = if hello.len() >= 18 { uuid_from_bytes(&hello[2..18]) } else { DEVICE.to_owned() };
+        s.hello(hello, &claimed, Instant::now())
+    }
+
+    fn fin(s: &mut Sessions, id: u64, finish: &[u8]) -> Result<String, &'static str> {
+        s.finish(id, finish, Instant::now())
+    }
+
+    /// The `i`th made-up device id, in the relay's upper-case spelling.
+    fn nth(i: usize) -> String {
+        format!("{i:08X}-0000-4000-8000-{i:012X}")
     }
 
     #[test]
@@ -728,17 +786,17 @@ mod tests {
         let mut s = Sessions::default();
         s.learn(&doc(vec![device(DEVICE, 1)]));
         let (hello, _) = phone(OTHER, 1).hello();
-        assert_eq!(s.hello(&hello), Err(word::UNKNOWN_DEVICE));
+        assert_eq!(say(&mut s, &hello), Err(word::UNKNOWN_DEVICE));
         // Another K: the Mac's proof does not check on the phone, and the phone's finish would not check here.
         let wrong = phone(DEVICE, 2);
         let (hello, own) = wrong.hello();
-        let (id, welcome) = s.hello(&hello).unwrap();
+        let (id, welcome) = say(&mut s, &hello).unwrap();
         assert_eq!(wrong.welcome(&hello, own, &welcome).err(), Some(word::UNAUTHENTICATED));
         let mut finish = vec![FINISH, VERSION];
         finish.extend_from_slice(&[0u8; 32]);
-        assert_eq!(s.finish(id, &finish), Err(word::UNAUTHENTICATED));
+        assert_eq!(fin(&mut s, id, &finish), Err(word::UNAUTHENTICATED));
         // Ended by the wrong finish: a second try finds nothing.
-        assert_eq!(s.finish(id, &finish), Err(word::CLOSED));
+        assert_eq!(fin(&mut s, id, &finish), Err(word::CLOSED));
         assert_eq!(s.len(), 0);
     }
 
@@ -747,20 +805,20 @@ mod tests {
         let mut s = Sessions::default();
         s.learn(&doc(vec![device(DEVICE, 1)]));
         let (hello, _) = phone(DEVICE, 1).hello();
-        assert_eq!(s.hello(&hello[..HELLO_BYTES - 1]), Err(word::MALFORMED));
+        assert_eq!(say(&mut s, &hello[..HELLO_BYTES - 1]), Err(word::MALFORMED));
         let mut long = hello.clone();
         long.push(0);
-        assert_eq!(s.hello(&long), Err(word::MALFORMED));
+        assert_eq!(say(&mut s, &long), Err(word::MALFORMED));
         let mut version = hello.clone();
         version[1] = 2;
-        assert_eq!(s.hello(&version), Err(word::MALFORMED));
+        assert_eq!(say(&mut s, &version), Err(word::MALFORMED));
         // A compressed point, and a point off the curve.
         let mut compressed = hello.clone();
         compressed[18] = 0x02;
-        assert_eq!(s.hello(&compressed), Err(word::MALFORMED));
+        assert_eq!(say(&mut s, &compressed), Err(word::MALFORMED));
         let mut off = hello.clone();
         off[19..].fill(1);
-        assert_eq!(s.hello(&off), Err(word::MALFORMED));
+        assert_eq!(say(&mut s, &off), Err(word::MALFORMED));
         assert_eq!(s.len(), 0);
     }
 
@@ -768,17 +826,102 @@ mod tests {
     fn no_record_no_session_and_a_full_table_is_busy() {
         let mut s = Sessions::default();
         let (hello, _) = phone(DEVICE, 1).hello();
-        assert_eq!(s.hello(&hello), Err(word::OFF));
-        s.learn(&doc(vec![device(DEVICE, 1)]));
-        for _ in 0..SESSIONS_MAX {
-            let (hello, _) = phone(DEVICE, 1).hello();
-            s.hello(&hello).unwrap();
+        assert_eq!(say(&mut s, &hello), Err(word::OFF));
+        // One device more than the table holds at its per-device limit: the last is turned away by the table's own limit.
+        let devices = SESSIONS_MAX / SESSIONS_PER_DEVICE;
+        s.learn(&doc((0..=devices).map(|i| device(&nth(i), 1)).collect()));
+        for i in 0..devices {
+            for _ in 0..SESSIONS_PER_DEVICE {
+                let (hello, _) = phone(&nth(i), 1).hello();
+                say(&mut s, &hello).unwrap();
+            }
         }
-        let (hello, _) = phone(DEVICE, 1).hello();
-        assert_eq!(s.hello(&hello), Err(word::BUSY));
+        assert_eq!(s.len(), SESSIONS_MAX);
+        let (hello, _) = phone(&nth(devices), 1).hello();
+        assert_eq!(say(&mut s, &hello), Err(word::BUSY));
         s.reset();
         assert_eq!(s.len(), 0);
-        assert!(s.hello(&hello).is_ok());
+        assert!(say(&mut s, &hello).is_ok());
+    }
+
+    #[test]
+    fn one_device_holds_at_most_its_own_share_of_the_table() {
+        let mut s = Sessions::default();
+        s.learn(&doc(vec![device(DEVICE, 1), device(OTHER, 3)]));
+        // Open sessions count as handshakes do: two of each.
+        let (open, _) = open_session(&mut s, &phone(DEVICE, 1));
+        open_session(&mut s, &phone(DEVICE, 1));
+        let mut waiting = Vec::new();
+        for _ in 2..SESSIONS_PER_DEVICE {
+            let (hello, _) = phone(DEVICE, 1).hello();
+            waiting.push(say(&mut s, &hello).unwrap().0);
+        }
+        // One past the device's limit is busy, with the table far from full, and another phone is not held up.
+        let (hello, _) = phone(DEVICE, 1).hello();
+        assert_eq!(say(&mut s, &hello), Err(word::BUSY));
+        assert_eq!(s.len(), SESSIONS_PER_DEVICE);
+        open_session(&mut s, &phone(OTHER, 3));
+        // A session that ends, open or still in its handshake, gives its place back.
+        s.close(open);
+        assert!(say(&mut s, &hello).is_ok());
+        assert_eq!(say(&mut s, &hello), Err(word::BUSY));
+        s.close(waiting[0]);
+        assert!(say(&mut s, &hello).is_ok());
+    }
+
+    #[test]
+    fn a_handshake_whose_finish_does_not_come_is_dropped_at_its_wait() {
+        let mut s = Sessions::default();
+        s.learn(&doc(vec![device(DEVICE, 1)]));
+        let start = Instant::now();
+        let just_before = start + HANDSHAKE_WAIT - Duration::from_millis(1);
+        let p = phone(DEVICE, 1);
+        // An open session, finished one moment inside its wait, which never expires after it.
+        let (hello, own) = p.hello();
+        let (open, welcome) = s.hello(&hello, DEVICE, start).unwrap();
+        let (finish, keys) = p.welcome(&hello, own, &welcome).unwrap();
+        assert_eq!(s.finish(open, &finish, just_before).unwrap(), DEVICE);
+        let mut phone_side = phone_channel(keys);
+        // Handshakes that fill the rest of the device's places, the first of which has its finish ready but late.
+        let (late_hello, late_own) = p.hello();
+        let (late, late_welcome) = s.hello(&late_hello, DEVICE, start).unwrap();
+        let (late_finish, _) = p.welcome(&late_hello, late_own, &late_welcome).unwrap();
+        for _ in 2..SESSIONS_PER_DEVICE {
+            let (hello, _) = p.hello();
+            s.hello(&hello, DEVICE, start).unwrap();
+        }
+        let (hello, _) = p.hello();
+        // One moment before the wait ends they still hold their places.
+        assert_eq!(s.hello(&hello, DEVICE, just_before), Err(word::BUSY));
+        // At the wait they are dropped: a new hello is taken, and the late finish finds nothing.
+        let at = start + HANDSHAKE_WAIT;
+        assert!(s.hello(&hello, DEVICE, at).is_ok());
+        assert_eq!(s.len(), 2);
+        assert_eq!(s.finish(late, &late_finish, at), Err(word::CLOSED));
+        // The open session goes on long after.
+        let later = start + HANDSHAKE_WAIT * 360;
+        assert!(s.hello(&p.hello().0, DEVICE, later).is_ok());
+        let frame = phone_side.seal(b"still here").unwrap().remove(0);
+        assert_eq!(s.open(open, &frame).unwrap().as_deref(), Some(&b"still here"[..]));
+    }
+
+    #[test]
+    fn a_hello_for_another_device_than_the_streams_is_refused() {
+        let mut s = Sessions::default();
+        s.learn(&doc(vec![device(DEVICE, 1), device(OTHER, 3)]));
+        let (hello, _) = phone(DEVICE, 1).hello();
+        let now = Instant::now();
+        // Another paired device's stream, the same id in another spelling, and no device at all.
+        assert_eq!(s.hello(&hello, OTHER, now), Err(word::UNAUTHENTICATED));
+        assert_eq!(s.hello(&hello, &DEVICE.to_lowercase(), now), Err(word::UNAUTHENTICATED));
+        assert_eq!(s.hello(&hello, "", now), Err(word::UNAUTHENTICATED));
+        assert_eq!(s.len(), 0);
+        // Refused before any place is counted: a device at its limit is still told the mismatch, not busy.
+        for _ in 0..SESSIONS_PER_DEVICE {
+            say(&mut s, &phone(OTHER, 3).hello().0).unwrap();
+        }
+        assert_eq!(s.hello(&phone(OTHER, 3).hello().0, DEVICE, now), Err(word::UNAUTHENTICATED));
+        assert!(s.hello(&hello, DEVICE, now).is_ok());
     }
 
     #[test]
@@ -789,11 +932,11 @@ mod tests {
         let (b, _) = open_session(&mut s, &phone(OTHER, 3));
         // A handshake under way for the phone that leaves ends too.
         let (hello, _) = phone(DEVICE, 1).hello();
-        let (pending, _) = s.hello(&hello).unwrap();
+        let (pending, _) = say(&mut s, &hello).unwrap();
         s.learn(&doc(vec![device(OTHER, 3)]));
         let frame = pa.seal(b"x").unwrap().remove(0);
         assert_eq!(s.open(a, &frame), Err(word::CLOSED));
-        assert_eq!(s.finish(pending, &[FINISH, VERSION]), Err(word::CLOSED));
+        assert_eq!(fin(&mut s, pending, &[FINISH, VERSION]), Err(word::CLOSED));
         assert!(s.seal(b, b"y").is_ok());
         // The same phone kept with a new K: its session was keyed with the old one.
         s.learn(&doc(vec![device(OTHER, 4)]));
@@ -861,16 +1004,16 @@ mod tests {
         s.learn(&doc(vec![device(DEVICE, 1)]));
         let (hello, _) = phone(DEVICE, 1).hello();
         // No server has begun: refused, as in the webhook-only mode.
-        assert_eq!(s.hello_for_phones(true, &hello), Err(word::OFF));
+        assert_eq!(s.hello_for_phones(true, &hello, DEVICE, Instant::now()), Err(word::OFF));
         s.begin(false);
-        assert_eq!(s.hello_for_phones(true, &hello), Err(word::OFF));
+        assert_eq!(s.hello_for_phones(true, &hello, DEVICE, Instant::now()), Err(word::OFF));
         s.begin(true);
-        assert_eq!(s.hello_for_phones(false, &hello), Err(word::OFF));
-        assert!(s.hello_for_phones(true, &hello).is_ok());
+        assert_eq!(s.hello_for_phones(false, &hello, DEVICE, Instant::now()), Err(word::OFF));
+        assert!(s.hello_for_phones(true, &hello, DEVICE, Instant::now()).is_ok());
         // The switch turning off resets: a hello after it is refused until a new server begins.
         s.reset();
         assert_eq!(s.len(), 0);
-        assert_eq!(s.hello_for_phones(true, &hello), Err(word::OFF));
+        assert_eq!(s.hello_for_phones(true, &hello, DEVICE, Instant::now()), Err(word::OFF));
     }
 
     #[test]
@@ -884,8 +1027,8 @@ mod tests {
         assert_eq!(s.open_b64(id, &"A".repeat(MAX_FRAME_BYTES.div_ceil(3) * 4 + 4)), Err(word::TOO_LARGE));
         assert_eq!(s.len(), 0);
         let (hello, _) = phone(DEVICE, 1).hello();
-        let (id, _) = s.hello(&hello).unwrap();
-        assert_eq!(s.finish_b64(id, "!!!!"), Err(word::MALFORMED));
+        let (id, _) = s.hello(&hello, DEVICE, Instant::now()).unwrap();
+        assert_eq!(s.finish_b64(id, "!!!!", Instant::now()), Err(word::MALFORMED));
         assert_eq!(s.len(), 0);
     }
 

@@ -1,6 +1,7 @@
 // Chat links on the connected runtime (chatLinks.ts; docs/pilot-api.md, "Chat links"): nothing is sent while Settings › Artifacts ›
-// Allow sharing chats by link is off; a link is made only from an ask the person settled with a yes, once, and sent as exactly
-// `{ thread, includeDetails }` with the API's id of the conversation; a shop the person helps at and a chat the API does not keep are
+// Allow sharing chats by link is off; a link is made only from an ask the person settled with a yes, once, through the API's own
+// ask (item 331f): opened with exactly `{ thread, includeDetails }` and the API's id of the conversation, then settled with that yes
+// only when the API's ask names the same conversation and details choice; a shop the person helps at and a chat the API does not keep are
 // refused with nothing sent; and the API's answers are read field by field.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLang, t } from "../../i18n";
@@ -36,6 +37,12 @@ function fakeLink(role: ShopRole = "owner", answer: (c: Call) => ShopAnswer = ()
 
 const target = (bot: string, thread: string) => (bot === "buddy" && thread === "conv-1" ? { shop: SHOP, api: API_ID, title: "Our prices", messages: 4 } : null);
 const plan = (over: Partial<ChatSharePlan> = {}): ChatSharePlan => ({ shop: SHOP, title: "Our prices", messages: 4, bot: "buddy", thread: "conv-1", includeDetails: false, ...over });
+const ASK_ID = "6f1c2d3e-4a5b-4c6d-8e7f-001122334455";
+/** The API's answers to the two steps: its ask, naming `detail`, then the link its yes made. */
+const api = (detail: Record<string, unknown> = {}) => (c: Call): ShopAnswer => c.path === "/v1/chat-links/ask"
+  ? { kind: "ok", status: 200, json: { request: { id: ASK_ID, kind: "public_post", revision: 1, detail: { action: "chat.link.create",
+    threadId: API_ID, includeDetails: (c.body as { includeDetails: boolean }).includeDetails, ...detail } } } }
+  : { kind: "ok", status: 200, json: { decision: { optionId: "share" }, link: { ...LINK, url: URL_MADE } } };
 const refusal = (p: Promise<unknown>) => p.then(() => null, (e: OpError) => ({ code: e.code, message: e.message }));
 
 async function settled(p: ChatSharePlan, yes = true) {
@@ -53,7 +60,7 @@ afterEach(() => vi.unstubAllGlobals());
 describe("while sharing chats is off", () => {
   it("sends nothing, a read included, and leaves a settled ask unused", async () => {
     let on = false;
-    const { link, calls } = fakeLink("owner", () => ({ kind: "ok", status: 200, json: { link: { ...LINK, url: URL_MADE } } }));
+    const { link, calls } = fakeLink("owner", api());
     const ops = chatLinkHandlers(link, target, () => on);
     const ask = await settled(plan());
     for (const run of [() => ops["chatLinks.target"]({ bot: "buddy", thread: "conv-1" }), () => ops["chatLinks.list"]({}), () => ops["chatLinks.create"]({ ask })]) {
@@ -65,18 +72,51 @@ describe("while sharing chats is off", () => {
   });
 });
 
+describe("sharing switched off while the ask is pending", () => {
+  it("declines the API's ask with a no and makes no link", async () => {
+    let on = true;
+    const inner = api();
+    const { link, calls } = fakeLink("owner", (c) => {
+      // The switch goes off while the API's ask is on its way back.
+      if (c.path === "/v1/chat-links/ask") on = false;
+      return inner(c);
+    });
+    const ops = chatLinkHandlers(link, target, () => on);
+    expect(await refusal(ops["chatLinks.create"]({ ask: await settled(plan()) }))).toEqual({ code: "switched_off", message: t("shr.err.switchedOff") });
+    expect(calls.map((c) => [c.path, c.body])).toEqual([
+      ["/v1/chat-links/ask", { thread: API_ID, includeDetails: false }],
+      ["/v1/chat-links/ask/decision", { approval: ASK_ID, seenRevision: 1, approve: false }],
+    ]);
+  });
+});
+
 describe("making a link", () => {
-  it("sends exactly the conversation's API id and the details choice, once, only after a yes", async () => {
-    const { link, calls } = fakeLink("owner", () => ({ kind: "ok", status: 200, json: { link: { ...LINK, url: URL_MADE } } }));
+  it("opens the API's ask with exactly the conversation's API id and the details choice, and settles it yes, once, only after a yes", async () => {
+    const { link, calls } = fakeLink("owner", api());
     const ops = chatLinkHandlers(link, target, () => true);
     expect(await ops["chatLinks.target"]({ bot: "buddy", thread: "conv-1" })).toEqual({ shop: SHOP, title: "Our prices", messages: 4 });
     const ask = await settled(plan({ includeDetails: true }));
     const made = await ops["chatLinks.create"]({ ask });
     expect(made).toEqual({ url: URL_MADE, link: { ...decodeChatLink(LINK)! } });
-    expect(calls).toEqual([{ method: "POST", shop: SHOP, path: "/v1/chat-links", body: { thread: API_ID, includeDetails: true } }]);
+    expect(calls).toEqual([
+      { method: "POST", shop: SHOP, path: "/v1/chat-links/ask", body: { thread: API_ID, includeDetails: true } },
+      { method: "POST", shop: SHOP, path: "/v1/chat-links/ask/decision", body: { approval: ASK_ID, seenRevision: 1, approve: true } },
+    ]);
     // used once
     expect(await refusal(ops["chatLinks.create"]({ ask }))).toMatchObject({ code: "not_settled" });
-    expect(calls).toHaveLength(1);
+    expect(calls).toHaveLength(2);
+  });
+
+  it("answers no to an API ask that names another conversation or another details choice, and makes nothing", async () => {
+    for (const other of [{ threadId: "cht-000000009-000-0000ffff" }, { includeDetails: true }, { action: "artifact.publish" }]) {
+      const { link, calls } = fakeLink("owner", api(other));
+      const ops = chatLinkHandlers(link, target, () => true);
+      expect(await refusal(ops["chatLinks.create"]({ ask: await settled(plan()) }))).toMatchObject({ code: "not_settled" });
+      expect(calls.map((c) => [c.path, c.body])).toEqual([
+        ["/v1/chat-links/ask", { thread: API_ID, includeDetails: false }],
+        ["/v1/chat-links/ask/decision", { approval: ASK_ID, seenRevision: 1, approve: false }],
+      ]);
+    }
   });
 
   it("makes nothing for an ask answered no, still waiting, of another kind, or never opened", async () => {
@@ -108,8 +148,12 @@ describe("making a link", () => {
     const { link } = fakeLink("owner", () => next);
     const ops = chatLinkHandlers(link, target, () => true);
     expect(await refusal(ops["chatLinks.create"]({ ask: await settled(plan()) }))).toEqual({ code: "feature_disabled", message: t("shr.err.featureOff") });
-    next = { kind: "ok", status: 200, json: { link: { ...LINK, url: "javascript:alert(1)" } } };
+    next = { kind: "ok", status: 200, json: { request: { id: ASK_ID } } };
     expect(await refusal(ops["chatLinks.create"]({ ask: await settled(plan()) }))).toEqual({ code: "unavailable", message: "Couldn't create the link." });
+    const { link: bad } = fakeLink("owner", (c) => c.path === "/v1/chat-links/ask" ? api()(c)
+      : { kind: "ok", status: 200, json: { link: { ...LINK, url: "javascript:alert(1)" } } });
+    expect(await refusal(chatLinkHandlers(bad, target, () => true)["chatLinks.create"]({ ask: await settled(plan()) })))
+      .toEqual({ code: "unavailable", message: "Couldn't create the link." });
   });
 });
 

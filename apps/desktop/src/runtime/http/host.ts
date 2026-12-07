@@ -68,7 +68,7 @@ import type { NodeSessionResult } from "../../harness/session";
 import type { ThreadEvent, ThreadOps } from "../../threads/types";
 import { isObj } from "../../lib/guards";
 import { factTextRefusal } from "../memory";
-import { OpError } from "../mock/host";
+import { OpError } from "../opError";
 import { decisionPath, outcomeOf, type Closing, type Outcome } from "./answer";
 import { answerable, isAsk, optionFor, parseAskId, parseShopAskId, type ShopApproval } from "./approvals";
 import { CACHE_MAX_AGE_MS, type CachedRead, type ShopCache } from "./cache";
@@ -1873,7 +1873,7 @@ export class HttpHost {
       },
       inShops: () => !!this.snapshot?.shops,
       read: (shop, path) => (shop === null ? this.session.read(path) : this.shopSessions.read(shop, path)),
-      write: (shop, path, body) => (shop === null ? this.session.write(path, body) : this.shopSessions.write(shop, path, body)),
+      write: (shop, path, body, signal) => (shop === null ? this.session.write(path, body) : this.shopSessions.write(shop, path, body, signal)),
       put: (shop, path, body) => this.shopSessions.put(shop, path, body),
       writeVia: (shop, path, body, through) =>
         shop === null ? this.session.writeVia(path, body, through) : this.shopSessions.writeVia(shop, path, body, through),

@@ -1,6 +1,7 @@
-import { useEffect, useMemo } from "react";
-import { ApiProvider, createApi, type ApiSetup } from "./api";
-import { APP_SIGN_IN_OFF, DEMO_DELETION_TOKENS, DEMO_JOIN_TOKENS, DEMO_SHARED_TOKENS, DEMO_TOKENS, PRACTICE_OWNER_CODES } from "./api/fake";
+import { useEffect } from "react";
+import { ApiProvider, type ApiSetup } from "./api";
+import { ApiGate } from "./api/ApiGate";
+import { APP_SIGN_IN_OFF, DEMO_DELETION_TOKENS, DEMO_JOIN_TOKENS, DEMO_SHARED_TOKENS, DEMO_TOKENS, PRACTICE_OWNER_CODES } from "./api/practiceConstants";
 import { ApprovePage } from "./approve/ApprovePage";
 import { DeletePage } from "./delete/DeletePage";
 import { loadBrandFonts } from "./fonts";
@@ -18,7 +19,11 @@ import { BrandMark, useColorScheme } from "./ui/marks";
 import { LazyOpsConsole, LazyOwnerApp } from "./lazyRoutes";
 
 export function App({ setup }: { setup?: ApiSetup }) {
-  const api = useMemo(() => setup ?? createApi(), [setup]);
+  // Practice mode's fake API is a chunk of its own, so the pages wait for it there and only there (api/ApiGate.tsx).
+  return <ApiGate {...(setup ? { setup } : {})}>{(api) => <Pages api={api} />}</ApiGate>;
+}
+
+function Pages({ api }: { api: ApiSetup }) {
   const route = matchRoute(usePathname());
   // The join page asks no other origin for anything, its fonts included (fonts.ts); every other page has the brand's.
   const joining = route.name === "join";
