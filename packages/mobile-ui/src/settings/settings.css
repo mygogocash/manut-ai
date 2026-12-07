@@ -188,25 +188,26 @@
   background: var(--main);
   color: var(--ink);
 }
+/* Scope chips wrap inside the viewport rather than scrolling sideways, so narrow phones at large text sizes never clip. */
 .pm-scopes {
   flex: none;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
   padding: max(12px, env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) 8px max(16px, env(safe-area-inset-left, 0px));
 }
 .pm-scopes + .pm-results {
   padding-top: 8px;
 }
 .pm-chip {
-  flex: none;
+  flex: 0 1 auto;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  max-width: 100%;
   min-height: 44px;
-  padding: 0 14px;
+  padding: 6px 14px;
   border: 1px solid var(--line);
   border-radius: var(--rad-pill);
   background: var(--bg);
@@ -214,7 +215,7 @@
   font-size: var(--fs-13);
   font-weight: 500;
   line-height: 1.45;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   transition: background-color var(--tr-hover);
 }
 .pm-chip:active {
@@ -301,8 +302,9 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  max-width: 100%;
   min-height: 44px;
-  padding: 0 14px;
+  padding: 6px 14px;
   border: 1px solid var(--line);
   border-radius: var(--rad-pill);
   background: var(--main);
@@ -310,6 +312,7 @@
   font-size: var(--fs-14);
   font-weight: 500;
   line-height: 1.45;
+  overflow-wrap: anywhere;
   transition: background-color var(--tr-hover);
 }
 .pm-retry:active {
