@@ -138,18 +138,23 @@ export class PracticeAnswerStyle {
     }
     // A read that throws is not "nothing stored": merging onto defaults would overwrite the saved fields this patch did not
     // name, so a durable save is refused until the stored record can be read (a missing record still merges onto defaults).
+    // The record is read once and that one answer is the merge base, so a second read that fails cannot slip in between.
     if (this.isDurable(shop)) {
       const store = this.activeStorage();
       if (store) {
+        let raw: string | null;
         try {
-          store.getItem(`${ANSWER_STYLE_STORAGE_PREFIX}${shop}`);
+          raw = store.getItem(`${ANSWER_STYLE_STORAGE_PREFIX}${shop}`);
         } catch {
           throw new OpError("storage_refused", t("set.saveNotKept"));
         }
+        const stored = parseStored(raw);
+        if (stored) this.kept.set(shop, stored);
+        else this.kept.delete(shop);
       }
     }
     // Merge onto what is kept now, so a field this save did not name keeps its stored value.
-    const current = this.read(shop, true);
+    const current = this.kept.get(shop) ?? { ...DEFAULT_ANSWER_STYLE, at: null };
     const checked = {
       style: {
         tone: patched.patch.tone ?? current.tone,

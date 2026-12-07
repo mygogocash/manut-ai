@@ -231,6 +231,34 @@ describe("Practice per-workspace answer style (item 237x)", () => {
     expect(fresh.set(OWN_SHOP, { length: "detailed" }, T0)).toMatchObject({ tone: "friendly", length: "detailed" });
   });
 
+  it("reads the stored record once for a save, so a failing second read cannot overwrite it with defaults", () => {
+    const real = memoryStorage();
+    let reads = 0;
+    let armed = false;
+    const counting = {
+      removeItem: (k: string) => real.removeItem(k),
+      clear: () => real.clear(),
+      key: () => null,
+      length: 0,
+      getItem: (k: string) => {
+        if (armed && ++reads === 2) throw new Error("storage unavailable");
+        return real.getItem(k);
+      },
+      setItem: (k: string, v: string) => real.setItem(k, v),
+    } as Storage;
+    const style = new PracticeAnswerStyle(OWN_SHOP, HELPED_SHOP, T0, counting);
+    style.set(OWN_SHOP, { tone: "formal", length: "short", instructions: "Use bullets." }, T0);
+    armed = true;
+    // The first read is the save's merge base; the second is its read-back, which the fault may hit but never the merge.
+    try {
+      style.set(OWN_SHOP, { length: "detailed" }, T0 + 1);
+    } catch (error) {
+      expect(error).toMatchObject({ code: "storage_refused" });
+    }
+    armed = false;
+    expect(style.read(OWN_SHOP, true)).toMatchObject({ tone: "formal", instructions: "Use bullets." });
+  });
+
   it("answers a message held behind a running turn by the style of the workspace it was sent in", async () => {
     const prompts: string[] = [];
     const emptyBox = new AgentBuddy(() => NO_AGENTS).box("buddy");

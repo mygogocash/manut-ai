@@ -5,8 +5,9 @@ import { chatRoute } from "../src/chat";
 import { standInProvider, type ChatRequest, type ModelProvider } from "../src/model-provider";
 import { tenantCall } from "../src/tenant-data";
 import { runWorker } from "../src/workers";
+import { sha256Hex } from "../src/auth";
 import { tenantSession } from "./authenticated-fixtures";
-import { admin, asSession, call, bindings, joinHelper, setFlags, setupShop, stubLine, type Shop } from "./people-fixtures";
+import { admin, asSession, call, bindings, joinHelper, linkedOwner, setFlags, setupShop, stubLine, type Shop } from "./people-fixtures";
 
 // Item 237x (Settings › How Manut answers) in real workerd: per-workspace tone, length and bounded instructions kept in
 // TenantObject, readable by both owner and helper (owner-only writes), strictly refusing approval-weakening instructions
@@ -314,5 +315,26 @@ describe("GET and PUT /v1/answers/style (item 237x)", () => {
       }
     }
     expect(seen).toHaveLength(modelCallsAfterFailure);
+  });
+});
+
+describe("an owner session that ends before the style write commits (item 237x, CodeRabbit round 4)", () => {
+  it("refuses a write whose shop session was unlinked after the Worker checked it, and keeps a live one", async () => {
+    const shop = await setupShop(`Answers shop ${crypto.randomUUID().slice(0, 8)}`);
+    const owner = await linkedOwner(shop);
+    const token = owner.headers.authorization.slice("Bearer ".length);
+    const sessionHash = await sha256Hex(token);
+    const post = (fields: Record<string, unknown>) => tenantCall(bindings, shop.tenant, "/answer-style", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-answer-style": "1" },
+      body: JSON.stringify({ tenant: shop.tenant, sessionHash, ...fields }),
+    });
+    expect((await post({ tone: "formal" })).status).toBe(200);
+    // The operator unlinks the account: the Worker's earlier check passed, but this write reaches the object after it.
+    expect((await admin("POST", "/v1/admin/shops/owner/unlink", { tenant: shop.tenant })).status).toBe(200);
+    const late = await post({ tone: "plain" });
+    expect(late.status).toBe(401);
+    const stored = await tenantCall(bindings, shop.tenant, `/answer-style?tenant=${enc(shop.tenant)}`);
+    expect(await stored.json()).toMatchObject({ tone: "formal" });
   });
 });

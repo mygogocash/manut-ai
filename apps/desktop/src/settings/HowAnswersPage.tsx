@@ -70,6 +70,9 @@ export interface HowAnswersViewProps {
   onInstructions: (instructions: string) => Promise<void> | void;
 }
 
+/** Set on the page container while the page itself moves focus off a control that is about to become a static label. */
+const PROGRAMMATIC_BLUR_ATTR = "data-moving-focus";
+
 /** Free-text workspace instructions field inside a `SavedRow`: saves on blur or Mod+Enter (guarded against IME
  *  composition), restores saved text on Escape without closing the Settings window, shows a live code-point counter,
  *  preserves edits typed while an earlier save is in flight, and refuses overlong or approval-weakening text. */
@@ -84,18 +87,22 @@ function InstructionsField({
   const [draft, setDraft] = useState(saved);
   const [seenSaved, setSeenSaved] = useState(saved);
   const [rejected, setRejected] = useState(false);
-  const submittedRef = useRef<string | null>(null);
+  // Every submission that has not settled, oldest first, each with its own id. The latest one is what Escape restores, and
+  // a completion retires only its own entry, so an earlier save finishing can never clear or replace a later submission.
+  const pendingRef = useRef<{ id: number; text: string }[]>([]);
+  const nextIdRef = useRef(0);
+  // The text of the submission that settled last, so a single save's normalised text can still replace the draft.
+  const lastSettledRef = useRef<string | null>(null);
+  const latestPending = () => pendingRef.current[pendingRef.current.length - 1]?.text ?? null;
 
-  // Sync draft to incoming saved text unless the user already typed newer edits after submitting.
+  // Sync draft to incoming saved text unless the user already typed newer edits, or a newer submission is still queued.
   if (seenSaved !== saved) {
-    const canSync = draft === seenSaved || draft === submittedRef.current;
+    const canSync =
+      draft === seenSaved || (pendingRef.current.length === 0 && draft === lastSettledRef.current);
     setSeenSaved(saved);
     if (canSync) {
       setDraft(saved);
       setRejected(false);
-    }
-    if (submittedRef.current === saved || canSync) {
-      submittedRef.current = null;
     }
   }
 
@@ -117,32 +124,38 @@ function InstructionsField({
     }
     // The text already submitted and still pending is not a new change: it is what Escape restores, and a second send of
     // it would only queue a duplicate behind itself.
-    if (submittedRef.current !== null && checked.instructions === submittedRef.current) {
+    const latest = latestPending();
+    if (latest !== null && checked.instructions === latest) {
       setRejected(false);
-      if (draft !== submittedRef.current) setDraft(submittedRef.current);
+      if (draft !== latest) setDraft(latest);
       run(() => NO_CHANGE);
       return;
     }
     // A value equal to the confirmed text is a no-op only while no submission is pending: a pending write will change
     // the stored text, so submitting the old text again is a real change that must queue behind it.
-    if (checked.instructions === saved && submittedRef.current === null) {
+    if (checked.instructions === saved && latest === null) {
       setRejected(false);
-      submittedRef.current = null;
       if (draft !== saved) setDraft(saved);
       run(() => NO_CHANGE);
       return;
     }
     setRejected(false);
     const submitted = checked.instructions;
-    submittedRef.current = submitted;
+    const id = ++nextIdRef.current;
+    pendingRef.current.push({ id, text: submitted });
     setDraft(submitted);
     run(
-      () => onSave(submitted),
-      () => {
-        // A failed write leaves nothing pending, unless a newer submission has replaced this one.
-        if (submittedRef.current === submitted) submittedRef.current = null;
-        setRejected(true);
+      async () => {
+        try {
+          return await onSave(submitted);
+        } finally {
+          // The write settling retires this submission whatever the row shows now: a newer local validation error makes the
+          // row skip its own failure callback, and that must not leave this text marked pending, unable to be sent again.
+          pendingRef.current = pendingRef.current.filter((one) => one.id !== id);
+          lastSettledRef.current = submitted;
+        }
       },
+      () => setRejected(true),
     );
   };
 
@@ -160,7 +173,10 @@ function InstructionsField({
           setDraft(e.currentTarget.value);
           if (rejected) setRejected(false);
         }}
-        onBlur={commit}
+        onBlur={(e) => {
+          if (e.currentTarget.closest(`[${PROGRAMMATIC_BLUR_ATTR}]`)) return;
+          commit();
+        }}
         onKeyDown={(e) => {
           // Never intercept Enter or Escape while an IME composition is active (Japanese, Korean, Chinese keyboards).
           if (composing(e)) return;
@@ -171,7 +187,7 @@ function InstructionsField({
           }
           // Pressing Escape with unsaved edits restores the latest submitted text (the saved text when nothing is pending, so
           // the blur that follows does not queue a reversal of a save still in flight) and keeps the Settings window open.
-          const restore = submittedRef.current ?? saved;
+          const restore = latestPending() ?? saved;
           if (e.key === "Escape" && (draft !== restore || rejected)) {
             e.preventDefault();
             setDraft(restore);
@@ -358,7 +374,14 @@ export function HowAnswersPage({ client: injectedClient }: { client?: RuntimeAda
     const box = pageRef.current;
     const active = document.activeElement;
     if (box && active && active !== box && box.contains(active)) {
-      box.focus();
+      // The move blurs the focused control, and a text field saves on blur. This move is not the person's gesture, so the
+      // marker tells the field to leave its draft alone (it saves on its own blur or Mod+Enter only).
+      box.setAttribute(PROGRAMMATIC_BLUR_ATTR, "");
+      try {
+        box.focus();
+      } finally {
+        box.removeAttribute(PROGRAMMATIC_BLUR_ATTR);
+      }
     }
     setOffline(true);
   };
@@ -512,7 +535,12 @@ export function HowAnswersPage({ client: injectedClient }: { client?: RuntimeAda
         } catch (error: unknown) {
           if (gen === genRef.current) {
             const code = (error as { code?: string })?.code;
-            if (code === "offline") {
+            if (code === "unavailable" || code === "storage_refused") {
+              // The request may have been committed although its answer could not be read: the page must not go on showing
+              // the old value as confirmed. Re-read the stored settings (never resend the write) and show what comes back.
+              loadFailedRef.current = true;
+              setReloadTick((n) => n + 1);
+            } else if (code === "offline") {
               loadFailedRef.current = true;
               enterOffline();
               // The runtime may have reported `open` while this write was pending, and that event found no failure to
@@ -553,7 +581,14 @@ export function HowAnswersPage({ client: injectedClient }: { client?: RuntimeAda
     autoReloadedRef.current = false;
     // The Retry button is removed once the reload clears the error, so focus moves to the page first.
     const box = pageRef.current;
-    if (box && document.activeElement !== box && box.contains(document.activeElement)) box.focus();
+    if (box && document.activeElement !== box && box.contains(document.activeElement)) {
+      box.setAttribute(PROGRAMMATIC_BLUR_ATTR, "");
+      try {
+        box.focus();
+      } finally {
+        box.removeAttribute(PROGRAMMATIC_BLUR_ATTR);
+      }
+    }
     setReloadTick((n) => n + 1);
   };
 

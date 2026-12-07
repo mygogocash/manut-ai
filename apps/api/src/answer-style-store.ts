@@ -16,6 +16,7 @@ import {
 import { maskSecrets } from "@manut/mask-secrets";
 import { readJsonBody } from "./body";
 import { isValidTenant } from "./companies";
+import { shopSessionWorks } from "./people-store";
 
 export type StoredAnswerStyle = AnswerStyle & {
   readonly updatedAt: string | null;
@@ -66,7 +67,13 @@ export async function answerStyleTenantRoute(
   if (!isRecord(body) || !isValidTenant(body.tenant)) return json({ error: "invalid_request" }, 400);
   // The body is the tenant plus a non-empty subset of the three fields; the merge with what is stored happens inside the
   // transaction below, so two writers each changing one field never undo each other.
-  const fields = Object.fromEntries(Object.entries(body).filter(([name]) => name !== "tenant"));
+  const fields = Object.fromEntries(Object.entries(body).filter(([name]) => name !== "tenant" && name !== "sessionHash"));
+  // A linked owner's write names the SHA-256 of its session token, so the transaction below can check that the session is
+  // still live at the moment of the write. A malformed hash is refused rather than read as "no session".
+  const sessionHash = body.sessionHash;
+  if (sessionHash !== undefined && (typeof sessionHash !== "string" || !/^[0-9a-f]{64}$/.test(sessionHash))) {
+    return json({ error: "invalid_request" }, 400);
+  }
   const checked = validateAnswerStylePatch(fields);
   if (!checked.ok) return json({ error: checked.reason }, 400);
   let patch: AnswerStylePatch = checked.patch;
@@ -79,7 +86,14 @@ export async function answerStyleTenantRoute(
     patch = { ...patch, instructions: masked.instructions };
   }
   const tenant = body.tenant;
+  let sessionEnded = false;
   const record = storage.transactionSync((): StoredAnswerStyle | null => {
+    // The Worker checked the session before this request travelled here; an operator's unlink in between ends it, and the
+    // write must not commit for a session that no longer works (the unlink does not delete the workspace or tombstone it).
+    if (sessionHash !== undefined && !shopSessionWorks(storage.kv, tenant, sessionHash, Date.now())) {
+      sessionEnded = true;
+      return null;
+    }
     // Refuse writes once a tenant wipe has tombstoned the workspace so an in-flight PUT cannot outlive deletion.
     if (storage.kv.get(tombKey(tenant)) !== undefined) return null;
     const current = readAnswerStyle(storage.kv, tenant);
@@ -92,6 +106,7 @@ export async function answerStyleTenantRoute(
     storage.kv.put(key(tenant), next);
     return next;
   });
+  if (sessionEnded) return json({ error: "unauthorized" }, 401);
   if (!record) return json({ error: "not_found" }, 404);
   return json(record);
 }

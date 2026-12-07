@@ -2,13 +2,13 @@
 // Settings › How Manut answers (item 237x, HowAnswersPage.tsx): accessible radio groups tied to live sample sentences,
 // per-workspace persistence and helper read-only presentation, approval-override and length refusals, IME/Escape draft
 // handling, offline display, and async failure rollback.
-import { act } from "react";
+import { act, useLayoutEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLang, t } from "../i18n";
 import { DEFAULT_ANSWER_STYLE, MAX_ANSWER_INSTRUCTIONS_CHARS } from "../runtime/answerStyle";
 import { HELPED_SHOP, OWN_SHOP } from "../runtime/mock/shops";
-import { getStore } from "../state/store";
+import { getStore, useStore } from "../state/store";
 import { HowAnswersPage, HowAnswersView } from "./HowAnswersPage";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -29,6 +29,21 @@ const flush = () =>
   act(async () => {
     for (let i = 0; i < 8; i++) await Promise.resolve();
   });
+
+/** Records what both displays hold in the very commit where the workspace changes, before any effect or later read can
+ *  replace it. A layout effect of a sibling runs after the page's DOM is updated in the same commit, so a transient view of
+ *  another workspace cannot hide behind a microtask the way it can from a MutationObserver. */
+function FirstCommitProbe({ host, seen }: { host: HTMLElement; seen: Map<string | null, string[]> }) {
+  const shop = useStore().shops.current;
+  useLayoutEffect(() => {
+    const text =
+      host.querySelector<HTMLTextAreaElement>('[data-testid="ans-instructions"]')?.value ??
+      host.querySelector('[data-testid="ans-instructions-readonly"]')?.textContent ??
+      "";
+    seen.set(shop, [...(seen.get(shop) ?? []), `${text}|${host.textContent}`]);
+  }, [shop, host, seen]);
+  return null;
+}
 
 function setNativeValue(el: HTMLTextAreaElement, value: string) {
   const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
@@ -640,13 +655,18 @@ describe("Settings › How Manut answers (item 237x)", () => {
     const shownText = () =>
       host.querySelector<HTMLTextAreaElement>('[data-testid="ans-instructions"]')?.value ??
       host.querySelector('[data-testid="ans-instructions-readonly"]')?.textContent;
-    const frames: Array<string | null | undefined> = [];
-    const observer = new MutationObserver(() => frames.push(shownText()));
+    const seen = new Map<string | null, string[]>();
     try {
-      act(() => root.render(<HowAnswersPage client={rt} />));
+      act(() =>
+        root.render(
+          <>
+            <HowAnswersPage client={rt} />
+            <FirstCommitProbe host={host} seen={seen} />
+          </>,
+        ),
+      );
       await flush();
       expect(shownText()).toBe("Owner text.");
-      observer.observe(host, { childList: true, subtree: true, characterData: true, attributes: true });
       await act(async () => {
         await getStore().actions.switchShop(HELPED_SHOP);
       });
@@ -657,9 +677,10 @@ describe("Settings › How Manut answers (item 237x)", () => {
       await act(async () => releaseHelped());
       await flush();
       expect(shownText()).toBe("Helped text.");
-      expect(frames).not.toContain("Owner text.");
+      // Every commit made for the second workspace, the first one included, held none of the first workspace's text.
+      expect(seen.get(HELPED_SHOP)?.length).toBeGreaterThan(0);
+      expect(seen.get(HELPED_SHOP)?.some((frame) => frame.includes("Owner text."))).toBe(false);
     } finally {
-      observer.disconnect();
       spy.mockRestore();
       rt.close();
     }
@@ -901,7 +922,9 @@ describe("Settings › How Manut answers (item 237x)", () => {
     const spy = vi.spyOn(rt, "request").mockImplementation((op) => {
       if (op === "answers.read") {
         reads += 1;
-        return Promise.resolve({ shop: OWN_SHOP, tone: "friendly", length: "normal", instructions: "", editable: true, at: null } as never);
+        // The server applied Formal before the reply was lost, so the reload must show it.
+        const tone = reads === 1 ? "friendly" : "formal";
+        return Promise.resolve({ shop: OWN_SHOP, tone, length: "normal", instructions: "", editable: true, at: null } as never);
       }
       if (op === "answers.set") {
         sets += 1;
@@ -931,6 +954,192 @@ describe("Settings › How Manut answers (item 237x)", () => {
       expect(reads).toBe(2);
       expect(sets).toBe(1);
       expect(host.querySelectorAll('[data-testid="row-offline"]')).toHaveLength(0);
+      // The page shows what the reload returned, not the value from before the save.
+      expect(host.querySelector('[data-testid="ans-tone-sample"]')?.textContent).toBe(t("ans.tone.sample.formal"));
+    } finally {
+      spy.mockRestore();
+      rt.close();
+    }
+  });
+
+  it("drops a read of the first workspace that finishes after the second is active", async () => {
+    const { createRuntime } = await import("../runtime");
+    const rt = createRuntime();
+    await rt.connect();
+    let releaseOwn!: () => void;
+    let reads = 0;
+    const spy = vi.spyOn(rt, "request").mockImplementation((op) => {
+      if (op !== "answers.read") return Promise.resolve({} as never);
+      // The read names no workspace, so the first one is the first workspace's, held until after the switch.
+      reads += 1;
+      if (reads === 1) {
+        return new Promise((resolve) => {
+          releaseOwn = () =>
+            resolve({ shop: OWN_SHOP, tone: "formal", length: "short", instructions: "Late owner text.", editable: true, at: 1 } as never);
+        }) as never;
+      }
+      return Promise.resolve({ shop: HELPED_SHOP, tone: "plain", length: "detailed", instructions: "Helped text.", editable: false, at: 2 } as never);
+    });
+    try {
+      act(() => root.render(<HowAnswersPage client={rt} />));
+      await flush();
+      await act(async () => {
+        await getStore().actions.switchShop(HELPED_SHOP);
+      });
+      await flush();
+      expect(host.querySelector('[data-testid="ans-instructions-readonly"]')?.textContent).toBe("Helped text.");
+      await act(async () => releaseOwn());
+      await flush();
+      expect(host.querySelector('[data-testid="ans-instructions-readonly"]')?.textContent).toBe("Helped text.");
+      expect(host.querySelector('[data-testid="ans-instructions"]')).toBeNull();
+      expect(host.textContent).not.toContain("Late owner text.");
+    } finally {
+      spy.mockRestore();
+      rt.close();
+    }
+  });
+
+  it("keeps the latest submitted instructions when an earlier save finishes first, and Escape restores the latest", async () => {
+    const resolvers: Array<() => void> = [];
+    const onSave = vi.fn(() => new Promise<void>((resolve) => void resolvers.push(resolve)));
+    const render = (instructions: string) =>
+      act(() =>
+        root.render(
+          <HowAnswersView
+            shop="pilot:shop-a"
+            style={{ tone: "friendly", length: "normal", instructions }}
+            editable
+            offline={false}
+            loadError={null}
+            onTone={() => {}}
+            onLength={() => {}}
+            onInstructions={onSave}
+          />,
+        ),
+      );
+    render("");
+    const ta = () => host.querySelector<HTMLTextAreaElement>('[data-testid="ans-instructions"]')!;
+    const submit = () =>
+      act(() => {
+        ta().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true, cancelable: true }));
+      });
+    act(() => setNativeValue(ta(), "B text."));
+    submit();
+    act(() => setNativeValue(ta(), "C text."));
+    submit();
+    expect(onSave).toHaveBeenCalledTimes(2);
+    // B settles first, so the confirmed text becomes B while C is still queued.
+    await act(async () => resolvers[0]!());
+    render("B text.");
+    expect(ta().value).toBe("C text.");
+    act(() => setNativeValue(ta(), "typing"));
+    act(() => {
+      ta().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(ta().value).toBe("C text.");
+    // C settles: with nothing else queued the draft takes the confirmed text.
+    await act(async () => resolvers[1]!());
+    render("C text.");
+    expect(ta().value).toBe("C text.");
+  });
+
+  it("lets the same valid text be sent again after its write failed behind a newer local validation error", async () => {
+    let rejectFirst!: (e: unknown) => void;
+    const onSave = vi.fn(() => new Promise<void>((_resolve, reject) => void (rejectFirst = reject)));
+    act(() =>
+      root.render(
+        <HowAnswersView
+          shop="pilot:shop-a"
+          style={{ tone: "friendly", length: "normal", instructions: "" }}
+          editable
+          offline={false}
+          loadError={null}
+          onTone={() => {}}
+          onLength={() => {}}
+          onInstructions={onSave}
+        />,
+      ),
+    );
+    const ta = host.querySelector<HTMLTextAreaElement>('[data-testid="ans-instructions"]')!;
+    const submit = () =>
+      act(() => {
+        ta.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true, cancelable: true }));
+      });
+    act(() => setNativeValue(ta, "Valid text."));
+    submit();
+    act(() => setNativeValue(ta, "x".repeat(MAX_ANSWER_INSTRUCTIONS_CHARS + 1)));
+    submit();
+    await act(async () => rejectFirst(new Error("no")));
+    await flush();
+    act(() => setNativeValue(ta, "Valid text."));
+    submit();
+    expect(onSave).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not submit an instructions draft on the blur of a focus move the page makes, but does on the person's own blur", async () => {
+    const onSave = vi.fn();
+    act(() =>
+      root.render(
+        <HowAnswersView
+          shop="pilot:shop-a"
+          style={{ tone: "friendly", length: "normal", instructions: "" }}
+          editable
+          offline={false}
+          loadError={null}
+          onTone={() => {}}
+          onLength={() => {}}
+          onInstructions={onSave}
+        />,
+      ),
+    );
+    const ta = host.querySelector<HTMLTextAreaElement>('[data-testid="ans-instructions"]')!;
+    const page = host.querySelector<HTMLElement>('[data-testid="how-answers-page"]')!;
+    act(() => setNativeValue(ta, "Draft that was never submitted."));
+    // The page marks its own focus move (enterOffline and Retry do) so the blur it causes is not a save gesture.
+    page.setAttribute("data-moving-focus", "");
+    await act(async () => {
+      ta.focus();
+      page.focus();
+    });
+    page.removeAttribute("data-moving-focus");
+    expect(onSave).not.toHaveBeenCalled();
+    await act(async () => {
+      ta.focus();
+      ta.blur();
+    });
+    expect(onSave).toHaveBeenCalledWith("Draft that was never submitted.");
+  });
+
+  it("re-reads without resending when a save fails with an unknown outcome, and shows what was stored", async () => {
+    const { createRuntime } = await import("../runtime");
+    const rt = createRuntime();
+    await rt.connect();
+    let reads = 0;
+    let sets = 0;
+    const spy = vi.spyOn(rt, "request").mockImplementation((op) => {
+      if (op === "answers.read") {
+        reads += 1;
+        const tone = reads === 1 ? "friendly" : "formal";
+        return Promise.resolve({ shop: OWN_SHOP, tone, length: "normal", instructions: "", editable: true, at: null } as never);
+      }
+      if (op === "answers.set") {
+        sets += 1;
+        return Promise.reject({ code: "unavailable", message: t("ans.err.unavailable") }) as never;
+      }
+      return Promise.resolve({} as never);
+    });
+    try {
+      act(() => root.render(<HowAnswersPage client={rt} />));
+      await flush();
+      const formalBtn = [...host.querySelectorAll<HTMLButtonElement>('[data-testid="ans-tone"] button')].find(
+        (b) => b.textContent === t("ans.tone.formal"),
+      )!;
+      await act(async () => formalBtn.click());
+      await flush();
+      await flush();
+      expect(sets).toBe(1);
+      expect(reads).toBe(2);
+      expect(host.querySelector('[data-testid="ans-tone-sample"]')?.textContent).toBe(t("ans.tone.sample.formal"));
     } finally {
       spy.mockRestore();
       rt.close();

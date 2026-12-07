@@ -21,7 +21,8 @@ import {
 import { maskSecrets } from "@manut/mask-secrets";
 import type { StoredAnswerStyle } from "./answer-style-store";
 import { readJsonBody } from "./body";
-import { callerOf, readShop, type PeopleEnv } from "./people";
+import { sha256Hex } from "./auth";
+import { bearer, callerOf, isShopSession, readShop, type PeopleEnv } from "./people";
 import { tenantCall, type TenantDataEnv } from "./tenant-data";
 
 export const ANSWER_STYLE_PATH = "/v1/answers/style";
@@ -122,12 +123,18 @@ export async function answerStyleRoute(
   }
 
   if (!patch) return json({ error: "invalid_request" }, 400);
+  // A shop session (an owner's linked-account session) is checked again by the object inside the write's transaction, so an
+  // operator's unlink between `callerOf` above and the commit still stops the write. The shop's own session has no record
+  // to check and is covered by the tombstone.
+  const token = bearer(request);
+  const sessionHash = isShopSession(token) ? await sha256Hex(token) : undefined;
   try {
     const response = await tenantCall(env, caller.shop, "/answer-style", {
       method: "POST",
       headers: { "content-type": "application/json", "x-answer-style": "1" },
       body: JSON.stringify({
         tenant: caller.shop,
+        ...(sessionHash === undefined ? {} : { sessionHash }),
         ...patch,
       }),
     });
@@ -135,6 +142,7 @@ export async function answerStyleRoute(
       if (response.status === 400) return json(await response.json(), 400);
       await response.body?.cancel();
       if (response.status === 404) return json({ error: "not_found" }, 404);
+      if (response.status === 401) return json({ error: "unauthorized" }, 401);
       return json({ error: "answer_style_unavailable" }, 503);
     }
     const saved = parseStoredAnswerStyle(await response.json());
