@@ -26,6 +26,7 @@ import { RunningPanel } from "../running/RunningPanel";
 import { ruleText, type Rule } from "./command";
 import { BringBack } from "./BringBack";
 import { projectName, sessionsWithKeys, useKeysVersion } from "./kitAsks";
+import { MoveOut } from "./MoveOut";
 import { showPull } from "../tasks/state";
 import { useRowMarks } from "../sidebar/rows";
 import { MachineRows } from "../machines/MachineRows";
@@ -57,6 +58,8 @@ import { folderLabels } from "./folderLabels";
 interface KeyNote {
   session: string;
   files: string[];
+  /** The session's own folder (a lane's, or the project's), where Move it out finds each file. */
+  folder?: string;
 }
 
 export interface KitPanelProps {
@@ -88,6 +91,8 @@ export interface KitPanelProps {
   onDropRule: (rule: Rule) => void;
   onDropFolder: (folder: string) => void;
   onOpenSession: (id: string) => void;
+  /** Move it out for one file of a key note (item 293b; KitPanel fills it: MoveOut.tsx). Without it the note has only See the change. */
+  moveOut?: (folder: string, file: string) => ReactNode;
   /** What the project's own state adds under the keys: a preview on a sample, the main branch moving (KitPanel fills it). */
   children?: ReactNode;
   /** The lanes' folders kept on this computer, under the lanes (KitPanel fills it: KeptLanes.tsx). */
@@ -173,6 +178,8 @@ export function KitPanelView(p: KitPanelProps) {
           <button type="button" className="lk" onClick={() => p.onOpenSession(k.session)}>
             {t("kit.seeChange")}
           </button>
+          {/* each file's key can be moved into this Mac's keychain by the shell, so Kit never reads it (item 293b) */}
+          {p.moveOut && k.folder && k.files.map((f) => <div key={f}>{p.moveOut!(k.folder!, f)}</div>)}
         </div>
       ))}
 
@@ -398,8 +405,13 @@ export function KitPanel({ onJobView }: { onJobView?: (job: string) => void } = 
       </LanesEmpty>
     );
   const keys: KeyNote[] = sessionsWithKeys()
-    .map((k) => ({ session: k.chat.slice("agent:".length), files: k.files }))
-    .filter((k) => pathKey(ss.list.find((r) => r.id === k.session)?.cwd ?? "") === root);
+    .map((k) => {
+      const session = k.chat.slice("agent:".length);
+      const rec = ss.list.find((r) => r.id === session);
+      return { session, files: k.files, folder: rec?.lane?.dir || rec?.cwd || undefined, cwd: rec?.cwd ?? "" };
+    })
+    .filter((k) => pathKey(k.cwd) === root)
+    .map(({ cwd: _cwd, ...k }) => k);
   // the owner's box stands under the cards whether the project has lanes or not (items 251e and 328); the developer's only while the
   // project is empty
   let next: ReactNode;
@@ -418,6 +430,7 @@ export function KitPanel({ onJobView }: { onJobView?: (job: string) => void } = 
         projects={projects}
         project={project}
         keys={keys}
+        moveOut={(folder, file) => <MoveOut folder={folder} file={file} />}
         home={ss.home}
         lanes={lanes}
         now={now}
