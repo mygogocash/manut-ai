@@ -290,10 +290,12 @@
   }
   .k-btn.k-primary:disabled:hover,
   .k-btn.k-primary[aria-disabled="true"]:hover {
-    background: var(--aui-subtle);
+    background: var(--aui-primary);
   }
+  /* a primary held for a reason keeps the band's fill (above) under the pointer; a busy one is working, so it keeps its ink */
   .k-btn.k-primary:disabled:hover,
   .k-btn.k-primary[aria-disabled="true"]:not([aria-busy="true"]):hover {
+    background: var(--aui-subtle);
     opacity: 1;
   }
   .k-btn.k-primary[aria-busy="true"]:hover {

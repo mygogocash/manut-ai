@@ -42,7 +42,7 @@ describe("controls.css", () => {
   // button showed white on white in light (CodeRabbit on #470).
   it("keeps a held button's resting fill under the pointer, whatever its kind", () => {
     for (const [kind, fill] of [
-      ["k-primary", "var(--aui-subtle)"],
+      ["k-primary", "var(--aui-primary)"],
       ["k-quiet", "transparent"],
       ["k-danger", "var(--k-danger)"],
     ] as const) {
@@ -63,6 +63,8 @@ describe("controls.css", () => {
       const sel = selectorsSetting(prop, value).join(",");
       for (const c of own) expect(sel, `${prop} of ${c}`).toContain(c);
     }
+    // and under the pointer: the band's fill, so its words never sit on ink they were not drawn for; a busy one is left alone
+    expect(selectorsSetting("background", "var(--aui-subtle)").join(",")).toContain('.k-btn.k-primary[aria-disabled="true"]:not([aria-busy="true"]):hover');
   });
 
   it("draws an unavailable control at 45%, a busy one at its full colour", () => {
