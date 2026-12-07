@@ -19,6 +19,7 @@ import {
   queuedStopsForShop,
   queueStop,
   scheduleBackgroundStopTimer,
+  setStopSettled,
   setStopStatus,
   stopStatusesForShop,
   takeQueuedStop,
@@ -139,7 +140,7 @@ export function CanvasHost({ inert, onOver }: { inert?: boolean; onOver?: (over:
     try {
       const r = await getStore().actions.missionStop(jobId);
       if (getStore().getState().shops.current !== forShop) return;
-      setStopStatus(forShop, jobId, { kind: "note", note: r.already ? "already" : "stopped" });
+      setStopSettled(forShop, jobId, r.already);
     } catch (e) {
       if (getStore().getState().shops.current !== forShop) return;
       if (connRef.current.offline) {

@@ -104,6 +104,11 @@ export function setStopStatus(shop: string | null, jobId: string, status: Backgr
   notify();
 }
 
+/** Records a settled background Stop outcome (`already` vs freshly stopped) without placing English state literals in `.tsx`. */
+export function setStopSettled(shop: string | null, jobId: string, already: boolean): void {
+  setStopStatus(shop, jobId, { kind: "note", note: already ? "already" : "stopped" });
+}
+
 /** Clears any background stop status and cancels any pending background retry timer for `(shop, jobId)`. */
 export function clearStopStatus(shop: string | null, jobId: string): void {
   const key = keyOf(runtimeKind(), shop, jobId);
