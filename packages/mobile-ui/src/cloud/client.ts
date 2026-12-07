@@ -119,6 +119,12 @@ export interface CloudClient {
   companionSend(workspace: string, text: string): Promise<CloudResult<CloudAnswer>>;
   /** `GET /v1/web/feed?shop=[&before=]`: Manut's updates (item 333a), a helper's as the owner's switches allow, as `approvals`. */
   feed(workspace: string, before?: string): Promise<CloudResult<CloudAnswer>>;
+  /** `POST /v1/web/chat/threads/removal` with `{ shop, id, title }` (owner only): step 1 of removing a chat (item 339b). */
+  openChatRemoval(workspace: string, id: string, title: string): Promise<CloudResult<CloudAnswer>>;
+  /** `POST /v1/web/chat/threads/removal/decision` with `{ shop, approval, seenRevision, approve }` (owner only): step 2. */
+  decideChatRemoval(workspace: string, approval: string, seenRevision: number, approve: boolean): Promise<CloudResult<CloudAnswer>>;
+  /** `POST /v1/web/chat/threads/remove` with `{ shop, id, approval }` (owner only): step 3. */
+  removeChat(workspace: string, id: string, approval: string): Promise<CloudResult<CloudAnswer>>;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -324,6 +330,15 @@ export function cloudClient(transport: CloudTransport): CloudClient {
 
     feed: (workspace, before) =>
       answer({ method: "GET", path: "/v1/web/feed", query: { shop: workspace, ...(before === undefined ? {} : { before }) } }),
+
+    openChatRemoval: (workspace, id, title) =>
+      answer({ method: "POST", path: "/v1/web/chat/threads/removal", body: { shop: workspace, id, title } }),
+
+    decideChatRemoval: (workspace, approval, seenRevision, approve) =>
+      answer({ method: "POST", path: "/v1/web/chat/threads/removal/decision", body: { shop: workspace, approval, seenRevision, approve } }),
+
+    removeChat: (workspace, id, approval) =>
+      answer({ method: "POST", path: "/v1/web/chat/threads/remove", body: { shop: workspace, id, approval } }),
   };
 }
 

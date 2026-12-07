@@ -56,6 +56,10 @@ export interface WorkspaceChats {
   readonly chats: readonly WorkspaceChat[];
   pin(id: string, pinned: boolean): Promise<boolean>;
   open(id: string): void;
+  /** Opens the shared approval-core removal flow for a cloud chat (owner only; omitted for helpers). */
+  remove?: (chat: { readonly id: string; readonly title: string }) => void;
+  /** True while offline: Remove stays disabled so no removal can start without a connection. */
+  offline?: boolean;
 }
 
 export interface MobileHost {

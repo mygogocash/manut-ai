@@ -39,6 +39,23 @@ export function useBackOnline(machines: Machines | null, back: () => void): void
   });
 }
 
+/** Whether the device reports network connectivity right now, following the browser's online and offline events. */
+export function useOnline(): boolean {
+  const [online, setOnline] = useState(() => (typeof navigator === "undefined" ? true : navigator.onLine !== false));
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const sync = () => setOnline(typeof navigator === "undefined" ? true : navigator.onLine !== false);
+    sync();
+    window.addEventListener("online", sync);
+    window.addEventListener("offline", sync);
+    return () => {
+      window.removeEventListener("online", sync);
+      window.removeEventListener("offline", sync);
+    };
+  }, []);
+  return online;
+}
+
 /** Where the drawer stays open as a sidebar (machines.md: "On a tablet the drawer stays open as a sidebar"). The markup
  *  differs by this query (PhoneFrame.tsx), so frame.css has no query of its own to keep in step with it. */
 export const TABLET = "(min-width: 600px)";

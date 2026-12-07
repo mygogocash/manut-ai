@@ -54,6 +54,21 @@ export {
   type Brief, type BriefSource, type BriefStorage, type ThreadEntry,
 } from "./cloud/brief";
 export { cloudReadsEn, type CloudReadsWords } from "./strings/cloudReads";
+export { removeChatEn, type RemoveChatWords } from "./strings/removeChat";
+export {
+  cloudChatRemoval,
+  isTerminalRemovalCode,
+  practiceChatRemoval,
+  REMOVAL_ID_MAX_CHARS,
+  REMOVAL_TITLE_MAX_CHARS,
+  REMOVAL_TTL_MS,
+  removalInputValid,
+  type ChatRemovalApi,
+  type ChatRemovalAsk,
+  type ChatRemovalDone,
+  type PracticeRemovalOptions,
+  type RemovalChat,
+} from "./cloud/removeChat";
 export { cloudEn, type CloudWords } from "./strings/cloud";
 export {
   entriesOf, keepRead, offlineErasing, OFFLINE_MAX_BYTES, scopeOf, sizeText, viewOf,

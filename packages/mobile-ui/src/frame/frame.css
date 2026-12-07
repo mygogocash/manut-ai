@@ -684,6 +684,10 @@
   display: flex;
   width: 84px;
 }
+.pf-swipe[data-actions="2"] .pf-swipe-acts {
+  width: 168px;
+  gap: 4px;
+}
 /* Closed, the row above is transparent, so without this the Pin button showed through behind every unfocused chat of the
    drawer (found in the iOS Simulator, 7 Dec 2026). Hidden, it is also out of the screen reader's tree, as `inert` asks. */
 .pf-swipe:not([data-open]) .pf-swipe-acts {
@@ -699,6 +703,14 @@
   font-weight: 500;
   line-height: 1.45;
 }
+.pf-act.pf-act-danger {
+  background: var(--errbg);
+  color: var(--erri);
+}
+.pf-act:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
 .pf-act:focus-visible,
 .pf-new:focus-visible,
 .pf-join-btn:focus-visible {
@@ -713,6 +725,9 @@
 .pf-swipe[data-open] .pf-swipe-row {
   background: var(--side);
   transform: translateX(-84px);
+}
+.pf-swipe[data-actions="2"][data-open] .pf-swipe-row {
+  transform: translateX(-168px);
 }
 .pf-act-sr {
   position: absolute;
@@ -847,6 +862,12 @@
   overflow-wrap: anywhere;
   white-space: pre-wrap;
   font-size: var(--fs-15);
+}
+.pf-sheet-error {
+  margin: 0;
+  color: var(--erri);
+  font-size: var(--fs-13);
+  line-height: 1.45;
 }
 /* Full-width buttons, the action first, then Change or No, then Not now (the flow: the order the thumb and VoiceOver meet them). */
 .pf-sheet-buttons {

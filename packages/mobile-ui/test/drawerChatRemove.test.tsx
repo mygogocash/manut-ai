@@ -1,0 +1,908 @@
+// Cloud chat removal from the mobile drawer (item 339b): exercises the three-step packages/approval-core flow
+// (`cloudChatRemoval` and `practiceChatRemoval`), the owner-only Drawer swipe/keyboard Remove action (never shown on Mac
+// chats or for helpers), the motionless RemoveChatSheet (.pf-sheet.mo-fade), settle-once / single-use invariants, limit + 1
+// bounds, offline disabling, keyboard/focus restoration on phone and tablet, and workspace-switch race isolation.
+import {
+  InMemoryApprovalStore,
+  encodeDecision,
+  encodeRequest,
+  type ApprovalRequest,
+} from "@manut/approval-core";
+import type { ChatRow, ChatState } from "@manut/machine-client";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  MobileHostProvider,
+  REMOVAL_ID_MAX_CHARS,
+  REMOVAL_TITLE_MAX_CHARS,
+  REMOVAL_TTL_MS,
+  cloudChatRemoval,
+  cloudClient,
+  practiceBackend,
+  practiceChatRemoval,
+  removeChatEn,
+  removalInputValid,
+  type ChatRemovalApi,
+  type CloudReply,
+  type CloudRequest,
+  type CloudTransport,
+  type MobileHost,
+  type RemovalChat,
+  type WorkspaceChats,
+} from "../src";
+import { PhoneFrame, RemoveChatSheet } from "../src/frame";
+import { Drawer, type Page } from "../src/frame/Drawer";
+import type { PhoneChat } from "../src/frame/model";
+import { createMemoryPrefsStore } from "../src/prefsSchema";
+import { phoneStrings, phoneWords } from "./words";
+
+const f = phoneWords.frame;
+const m = phoneStrings().mac;
+const T0 = Date.parse("2026-12-06T03:00:00Z");
+const iso = (ms: number) => new Date(ms).toISOString();
+const NoMac = () => null;
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+function makeWireRequest(
+  overrides: {
+    id?: string;
+    revision?: number;
+    kind?: ApprovalRequest["kind"];
+    expiresAt?: number;
+    options?: ApprovalRequest["options"];
+    detail?: Record<string, unknown>;
+  } = {},
+) {
+  return encodeRequest({
+    id: overrides.id ?? "rem-1",
+    kind: overrides.kind ?? "command",
+    revision: overrides.revision ?? 1,
+    createdAt: T0,
+    expiresAt: overrides.expiresAt ?? T0 + REMOVAL_TTL_MS,
+    options: overrides.options ?? [
+      { id: "remove", label: "Remove conversation", effect: "approve" },
+      { id: "keep", label: "Cancel", effect: "decline" },
+    ],
+    detail: {
+      action: "chat.thread.remove",
+      tenant: "t_1",
+      shopName: "Baan Mali",
+      threadId: "cht-1",
+      title: "Restock jasmine rice",
+      ...overrides.detail,
+    },
+  });
+}
+
+function makeWireDecision(
+  overrides: {
+    requestId?: string;
+    optionId?: string;
+    seenRevision?: number;
+    role?: "owner" | "helper";
+    decidedBy?: string;
+  } = {},
+) {
+  return encodeDecision({
+    requestId: overrides.requestId ?? "rem-1",
+    optionId: overrides.optionId ?? "remove",
+    seenRevision: overrides.seenRevision ?? 1,
+    decidedAt: T0 + 1_000,
+    decidedBy: overrides.decidedBy ?? "o-1",
+    role: overrides.role ?? "owner",
+  });
+}
+
+function fakeTransport(handler: (req: CloudRequest) => Promise<CloudReply> | CloudReply) {
+  const sent: CloudRequest[] = [];
+  const transport: CloudTransport = {
+    send: async (req) => {
+      sent.push(req);
+      return handler(req);
+    },
+    forget: async () => true,
+    mayHaveSession: async () => true,
+  };
+  return { client: cloudClient(transport), transport, sent };
+}
+
+function setNavigatorOnline(value: boolean) {
+  Object.defineProperty(navigator, "onLine", { configurable: true, get: () => value });
+}
+
+function stubMedia(matches: boolean) {
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: query.includes("min-width") ? matches : false,
+    media: query,
+    onchange: null,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+    addListener: () => undefined,
+    removeListener: () => undefined,
+    dispatchEvent: () => false,
+  }));
+}
+
+afterEach(() => {
+  setNavigatorOnline(true);
+  vi.unstubAllGlobals();
+});
+
+describe("cloudChatRemoval (3-step approval-core adapter)", () => {
+  const target: RemovalChat = { id: "cht-1", title: "Restock jasmine rice" };
+
+  it("runs open -> decide(true) -> remove in order with exact bodies and enforces single-use", async () => {
+    let now = T0;
+    const { client, sent } = fakeTransport((req) => {
+      if (req.path === "/v1/web/chat/threads/removal") {
+        return { status: 200, body: { request: makeWireRequest() } };
+      }
+      if (req.path === "/v1/web/chat/threads/removal/decision") {
+        const body = req.body as { approve: boolean };
+        return { status: 200, body: { decision: makeWireDecision({ optionId: body.approve ? "remove" : "keep" }) } };
+      }
+      if (req.path === "/v1/web/chat/threads/remove") {
+        return { status: 200, body: { id: "cht-1" } };
+      }
+      return { status: 404, body: { error: "not_found" } };
+    });
+
+    const api = cloudChatRemoval(client, "t_1", () => now);
+    const opened = await api.open(target);
+    expect(opened).toEqual({
+      ok: true,
+      value: { id: "rem-1", revision: 1, title: target.title, expiresAt: T0 + REMOVAL_TTL_MS },
+    });
+    if (!opened.ok) return;
+
+    // Step 3 is refused locally before Step 2 settles yes.
+    expect(await api.remove(target, opened.value)).toEqual({ ok: false, code: "approval_required" });
+    expect(sent).toHaveLength(1);
+
+    const decided = await api.decide(opened.value, true);
+    expect(decided).toEqual({ ok: true, value: null });
+
+    // Settle-once: any second decision on the same ask is refused locally without hitting the wire.
+    expect(await api.decide(opened.value, true)).toEqual({ ok: false, code: "already_decided" });
+    expect(await api.decide(opened.value, false)).toEqual({ ok: false, code: "already_decided" });
+    expect(sent).toHaveLength(2);
+
+    const removed = await api.remove(target, opened.value);
+    expect(removed).toEqual({ ok: true, value: null });
+
+    // Single-use: a second remove for the same approval is refused locally without hitting the wire.
+    expect(await api.remove(target, opened.value)).toEqual({ ok: false, code: "approval_consumed" });
+    expect(sent).toHaveLength(3);
+    expect(sent.map((r) => [r.method, r.path, r.body])).toEqual([
+      ["POST", "/v1/web/chat/threads/removal", { shop: "t_1", id: "cht-1", title: "Restock jasmine rice" }],
+      ["POST", "/v1/web/chat/threads/removal/decision", { shop: "t_1", approval: "rem-1", seenRevision: 1, approve: true }],
+      ["POST", "/v1/web/chat/threads/remove", { shop: "t_1", id: "cht-1", approval: "rem-1" }],
+    ]);
+  });
+
+  it("refuses remove after Keep (decline) locally without hitting the wire", async () => {
+    const { client, sent } = fakeTransport((req) => {
+      if (req.path === "/v1/web/chat/threads/removal") return { status: 200, body: { request: makeWireRequest() } };
+      return { status: 200, body: { decision: makeWireDecision({ optionId: "keep" }) } };
+    });
+    const api = cloudChatRemoval(client, "t_1", () => T0);
+    const opened = await api.open(target);
+    expect(opened.ok).toBe(true);
+    if (!opened.ok) return;
+    expect(await api.decide(opened.value, false)).toEqual({ ok: true, value: null });
+    expect(await api.decide(opened.value, true)).toEqual({ ok: false, code: "already_decided" });
+    expect(await api.remove(target, opened.value)).toEqual({ ok: false, code: "approval_declined" });
+    expect(sent).toHaveLength(2);
+  });
+
+  it("enforces limit and limit + 1 bounds on thread id and title before hitting the wire", async () => {
+    const { client, sent } = fakeTransport(() => ({ status: 200, body: { request: makeWireRequest() } }));
+    const api = cloudChatRemoval(client, "t_1", () => T0);
+
+    const exactId = "a".repeat(REMOVAL_ID_MAX_CHARS);
+    const overId = "a".repeat(REMOVAL_ID_MAX_CHARS + 1);
+    const exactThaiTitle = "ก".repeat(REMOVAL_TITLE_MAX_CHARS);
+    const overThaiTitle = "ก".repeat(REMOVAL_TITLE_MAX_CHARS + 1);
+
+    expect(removalInputValid({ id: exactId, title: exactThaiTitle })).toBe(true);
+    expect(removalInputValid({ id: overId, title: exactThaiTitle })).toBe(false);
+    expect(removalInputValid({ id: exactId, title: overThaiTitle })).toBe(false);
+    expect(removalInputValid({ id: "../evil", title: "Fine" })).toBe(false);
+    expect(removalInputValid({ id: "cht-1", title: "" })).toBe(false);
+    expect(removalInputValid({ id: "cht-1", title: "Bad\u0007title" })).toBe(false);
+
+    expect(await api.open({ id: overId, title: "Fine" })).toEqual({ ok: false, code: "invalid_request" });
+    expect(await api.open({ id: "cht-1", title: overThaiTitle })).toEqual({ ok: false, code: "invalid_request" });
+    expect(sent).toHaveLength(0);
+  });
+
+  it("rejects mismatched, tampered or expired Step 1 approval payloads", async () => {
+    const cases: { name: string; req: unknown }[] = [
+      { name: "wrong action", req: makeWireRequest({ detail: { action: "shop.delete" } }) },
+      { name: "wrong threadId", req: makeWireRequest({ detail: { threadId: "cht-other" } }) },
+      { name: "wrong title", req: makeWireRequest({ detail: { title: "Different title" } }) },
+      { name: "wrong tenant", req: makeWireRequest({ detail: { tenant: "t_other" } }) },
+      { name: "wrong kind", req: makeWireRequest({ kind: "reply" }) },
+      { name: "missing decline option", req: makeWireRequest({ options: [{ id: "remove", label: "Remove", effect: "approve" }] }) },
+      { name: "already expired", req: makeWireRequest({ expiresAt: T0 }) },
+    ];
+
+    for (const c of cases) {
+      const { client } = fakeTransport(() => ({ status: 200, body: { request: c.req } }));
+      const api = cloudChatRemoval(client, "t_1", () => T0);
+      expect(await api.open(target), c.name).toEqual({ ok: false, code: "bad_response" });
+    }
+  });
+
+  it("refuses expired approvals locally at Step 2 and Step 3 once the clock reaches expiresAt", async () => {
+    let now = T0;
+    const { client, sent } = fakeTransport((req) => {
+      if (req.path === "/v1/web/chat/threads/removal") return { status: 200, body: { request: makeWireRequest() } };
+      return { status: 200, body: { decision: makeWireDecision() } };
+    });
+    const api = cloudChatRemoval(client, "t_1", () => now);
+
+    const first = await api.open(target);
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    now = T0 + REMOVAL_TTL_MS;
+    expect(await api.decide(first.value, true)).toEqual({ ok: false, code: "approval_expired" });
+    expect(sent).toHaveLength(1);
+
+    now = T0;
+    const second = await api.open(target);
+    expect(second.ok).toBe(true);
+    if (!second.ok) return;
+    expect(await api.decide(second.value, true)).toEqual({ ok: true, value: null });
+    now = T0 + REMOVAL_TTL_MS;
+    expect(await api.remove(target, second.value)).toEqual({ ok: false, code: "approval_expired" });
+    expect(sent).toHaveLength(3);
+  });
+
+  it("marks Step 3 network drop and 500 responses as uncertain and marks 401/403 as ended", async () => {
+    let step3Mode: "network" | "500" | "401" = "network";
+    const { client } = fakeTransport((req) => {
+      if (req.path === "/v1/web/chat/threads/removal") return { status: 200, body: { request: makeWireRequest() } };
+      if (req.path === "/v1/web/chat/threads/removal/decision") return { status: 200, body: { decision: makeWireDecision() } };
+      if (step3Mode === "network") throw new Error("socket closed");
+      if (step3Mode === "500") return { status: 500, body: { error: "internal" } };
+      return { status: 401, body: { error: "session_ended" } };
+    });
+    const api = cloudChatRemoval(client, "t_1", () => T0);
+
+    const opened = await api.open(target);
+    if (!opened.ok) throw new Error("expected open");
+    expect(await api.decide(opened.value, true)).toEqual({ ok: true, value: null });
+
+    step3Mode = "network";
+    expect(await api.remove(target, opened.value)).toEqual({ ok: false, code: "failed", uncertain: true });
+
+    step3Mode = "500";
+    expect(await api.remove(target, opened.value)).toEqual({ ok: false, code: "internal", uncertain: true });
+
+    step3Mode = "401";
+    expect(await api.remove(target, opened.value)).toEqual({ ok: false, code: "session_ended", ended: true });
+  });
+});
+
+describe("practiceChatRemoval (in-memory approval-core store)", () => {
+  it("removes a practice chat through all 3 approval-core steps with zero network calls", async () => {
+    const fetchSpy = vi.fn();
+    vi.stubGlobal("fetch", fetchSpy);
+    let list: RemovalChat[] = [{ id: "p-1", title: "Restock jasmine rice" }];
+    let now = T0;
+    const api = practiceChatRemoval({
+      chats: () => list,
+      onRemove: (id) => {
+        list = list.filter((c) => c.id !== id);
+      },
+      now: () => now,
+    });
+
+    const opened = await api.open({ id: "p-1", title: "Restock jasmine rice" });
+    expect(opened.ok).toBe(true);
+    if (!opened.ok) return;
+    // Step 1 alone removes nothing.
+    expect(list).toHaveLength(1);
+    expect(await api.remove({ id: "p-1", title: "Restock jasmine rice" }, opened.value)).toEqual({ ok: false, code: "approval_required" });
+
+    expect(await api.decide(opened.value, true)).toEqual({ ok: true, value: null });
+    expect(await api.decide(opened.value, true)).toEqual({ ok: false, code: "already_decided" });
+    expect(await api.remove({ id: "p-1", title: "Restock jasmine rice" }, opened.value)).toEqual({ ok: true, value: null });
+    expect(list).toHaveLength(0);
+    expect(await api.remove({ id: "p-1", title: "Restock jasmine rice" }, opened.value)).toEqual({ ok: false, code: "approval_consumed" });
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("refuses helper role, title drift, Keep decline, and expiry", async () => {
+    let now = T0;
+    const list: RemovalChat[] = [{ id: "p-1", title: "Restock jasmine rice" }];
+    const onRemove = vi.fn();
+
+    const helperApi = practiceChatRemoval({ role: "helper", chats: () => list, onRemove, now: () => now });
+    expect(await helperApi.open(list[0]!)).toEqual({ ok: false, code: "owner_only" });
+
+    const ownerApi = practiceChatRemoval({ chats: () => list, onRemove, now: () => now });
+    expect(await ownerApi.open({ id: "p-1", title: "Stale title" })).toEqual({ ok: false, code: "thread_changed" });
+    expect(await ownerApi.open({ id: "missing", title: "Restock jasmine rice" })).toEqual({ ok: false, code: "thread_not_found" });
+
+    const declined = await ownerApi.open(list[0]!);
+    if (!declined.ok) throw new Error("expected open");
+    expect(await ownerApi.decide(declined.value, false)).toEqual({ ok: true, value: null });
+    expect(await ownerApi.remove(list[0]!, declined.value)).toEqual({ ok: false, code: "approval_declined" });
+
+    const expiring = await ownerApi.open(list[0]!);
+    if (!expiring.ok) throw new Error("expected open");
+    now = T0 + REMOVAL_TTL_MS;
+    expect(await ownerApi.decide(expiring.value, true)).toEqual({ ok: false, code: "approval_expired" });
+    expect(onRemove).not.toHaveBeenCalled();
+  });
+});
+
+describe("Drawer Remove affordance and accessibility", () => {
+  const macChat = (id: string, title: string, state: ChatState = "done"): PhoneChat => ({
+    host: "mac",
+    machine: "Fon's Mac",
+    row: { chat: id, title, state, updatedAt: T0 / 1000 - 60 } satisfies ChatRow,
+  });
+
+  function drawDrawer(opts: {
+    chats?: PhoneChat[];
+    cloud?: Parameters<typeof Drawer>[0]["cloud"];
+    workspace?: WorkspaceChats;
+  }) {
+    const go = vi.fn<(page: Page, again?: boolean) => void>();
+    const host: MobileHost = {
+      YourMac: NoMac,
+      prefs: createMemoryPrefsStore(),
+      ...(opts.workspace ? { workspace: opts.workspace } : {}),
+    };
+    render(
+      <MobileHostProvider host={host}>
+        <Drawer
+          m={m}
+          words={f}
+          chats={opts.chats ?? []}
+          cloud={opts.cloud ?? null}
+          page={null}
+          now={T0}
+          canStart={false}
+          multi={false}
+          go={go}
+          modal={false}
+          open
+          close={vi.fn()}
+          id="drawer"
+        />
+      </MobileHostProvider>,
+    );
+    return { go };
+  }
+
+  it("shows Remove on owner cloud chats via swipe left, ArrowLeft and SR button, and never on Mac chats", () => {
+    const onRemove = vi.fn();
+    const { go } = drawDrawer({
+      chats: [macChat("m-1", "December update")],
+      cloud: {
+        where: "In the cloud",
+        chats: [{ id: "cht-1", title: "Restock jasmine rice" }],
+        remove: onRemove,
+      },
+    });
+
+    // Mac chat has Pin only, never Remove.
+    const macItem = screen.getByTestId("phone-chat-item");
+    expect(within(macItem).queryByTestId("phone-chat-remove")).toBeNull();
+    expect(within(macItem).getByTestId("phone-chat-pin")).toBeTruthy();
+
+    // Cloud chat reveals Remove on ArrowLeft and invokes onRemove without navigating.
+    const cloudItem = screen.getByTestId("phone-cloud-chat");
+    const rowBtn = within(cloudItem).getByRole("button", { name: /^Restock jasmine rice/ });
+    const acts = cloudItem.querySelector<HTMLElement>(".pf-swipe-acts")!;
+    expect(acts.hasAttribute("inert")).toBe(true);
+
+    fireEvent.keyDown(rowBtn, { key: "ArrowLeft" });
+    expect(cloudItem.hasAttribute("data-open")).toBe(true);
+    expect(acts.hasAttribute("inert")).toBe(false);
+
+    const removeBtn = within(cloudItem).getByTestId("phone-chat-remove");
+    expect(removeBtn.getAttribute("aria-label")).toBe("Remove Restock jasmine rice");
+    fireEvent.click(removeBtn);
+    expect(onRemove).toHaveBeenCalledWith({ id: "cht-1", title: "Restock jasmine rice" });
+    expect(go).not.toHaveBeenCalled();
+  });
+
+  it("exposes both Pin and Remove (data-actions=2) on host workspace cloud chats when remove is provided", () => {
+    const onRemove = vi.fn();
+    drawDrawer({
+      workspace: {
+        chats: [{ id: "w-1", title: "Supplier quote", pinned: false, updatedAt: T0 - 60_000 }],
+        pin: vi.fn(async () => true),
+        open: vi.fn(),
+        remove: onRemove,
+      },
+    });
+    const item = screen.getByTestId("phone-chat-item");
+    expect(item.getAttribute("data-actions")).toBe("2");
+    expect(within(item).getByTestId("phone-chat-pin")).toBeTruthy();
+    fireEvent.click(within(item).getByRole("button", { name: /Actions for Supplier quote/ }));
+    fireEvent.click(within(item).getByTestId("phone-chat-remove"));
+    expect(onRemove).toHaveBeenCalledWith({ id: "w-1", title: "Supplier quote" });
+  });
+
+  it("omits Remove and SR actions when cloud.remove is absent (helper or read-only)", () => {
+    drawDrawer({
+      cloud: {
+        where: "In the cloud",
+        chats: [{ id: "cht-1", title: "Restock jasmine rice" }],
+      },
+    });
+    const cloudItem = screen.getByTestId("phone-cloud-chat");
+    expect(within(cloudItem).queryByTestId("phone-chat-remove")).toBeNull();
+    expect(within(cloudItem).queryByRole("button", { name: /Actions for/ })).toBeNull();
+  });
+
+  it("disables Remove when offline and returns focus to the chat row when closing swipe actions via Escape", () => {
+    const onRemove = vi.fn();
+    drawDrawer({
+      cloud: {
+        where: "In the cloud",
+        chats: [{ id: "cht-1", title: "Restock jasmine rice" }],
+        remove: onRemove,
+        offline: true,
+      },
+    });
+    const cloudItem = screen.getByTestId("phone-cloud-chat");
+    const rowBtn = within(cloudItem).getByRole("button", { name: /^Restock jasmine rice/ });
+    fireEvent.keyDown(rowBtn, { key: "ArrowLeft" });
+    const removeBtn = within(cloudItem).getByTestId("phone-chat-remove") as HTMLButtonElement;
+    expect(removeBtn.disabled).toBe(true);
+    fireEvent.click(removeBtn);
+    expect(onRemove).not.toHaveBeenCalled();
+
+    // Focus moving into the actions tray must be pulled back to the row before inert is applied.
+    removeBtn.disabled = false;
+    removeBtn.focus();
+    expect(document.activeElement).toBe(removeBtn);
+    fireEvent.keyDown(removeBtn, { key: "Escape" });
+    expect(cloudItem.hasAttribute("data-open")).toBe(false);
+    expect(document.activeElement).toBe(rowBtn);
+  });
+});
+
+describe("RemoveChatSheet (motionless approval sheet)", () => {
+  const chat: RemovalChat = { id: "cht-1", title: "Restock jasmine rice" };
+
+  const swipeDown = (target: Element) => {
+    fireEvent.pointerDown(target, { pointerId: 7, pointerType: "touch", clientX: 100, clientY: 100, button: 0 });
+    fireEvent.pointerUp(window, { pointerId: 7, pointerType: "touch", clientX: 100, clientY: 210 });
+  };
+
+  it("renders in .pf-sheet.mo-fade naming the exact verified title and runs Practice mode end to end", async () => {
+    const fetchSpy = vi.fn();
+    vi.stubGlobal("fetch", fetchSpy);
+    let list: RemovalChat[] = [chat];
+    const api = practiceChatRemoval({
+      chats: () => list,
+      onRemove: (id) => {
+        list = list.filter((c) => c.id !== id);
+      },
+      now: () => T0,
+    });
+    const onRemoved = vi.fn();
+    const close = vi.fn();
+    render(
+      <RemoveChatSheet chat={chat} workspace="practice" api={api} online onRemoved={onRemoved} close={close} />,
+    );
+
+    const sheet = screen.getByTestId("phone-remove-sheet");
+    expect(sheet.className).toContain("pf-sheet");
+    expect(sheet.className).toContain("mo-fade");
+    expect(sheet.getAttribute("role")).toBe("dialog");
+    expect(sheet.getAttribute("aria-modal")).toBe("true");
+    expect(within(sheet).getByTestId("phone-remove-title").textContent).toContain("Restock jasmine rice");
+
+    const confirmBtn = await within(sheet).findByTestId("phone-remove-confirm");
+    fireEvent.click(confirmBtn);
+    await waitFor(() => expect(onRemoved).toHaveBeenCalledWith("cht-1"));
+    expect(list).toHaveLength(0);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("sends decline on Keep it, never removes, and closes without answering on Answer later, Escape, scrim or swipe down", async () => {
+    const decide = vi.fn(async () => ({ ok: true as const, value: null }));
+    const remove = vi.fn(async () => ({ ok: true as const, value: null }));
+    const api: ChatRemovalApi = {
+      open: async () => ({ ok: true, value: { id: "rem-1", revision: 1, title: chat.title, expiresAt: T0 + REMOVAL_TTL_MS } }),
+      decide,
+      remove,
+    };
+
+    const closeKeep = vi.fn();
+    const { unmount } = render(
+      <RemoveChatSheet chat={chat} workspace="t_1" api={api} online onRemoved={vi.fn()} close={closeKeep} />,
+    );
+    fireEvent.click(await screen.findByTestId("phone-remove-keep"));
+    await waitFor(() => expect(closeKeep).toHaveBeenCalledTimes(1));
+    expect(decide).toHaveBeenCalledWith(expect.objectContaining({ id: "rem-1" }), false);
+    expect(remove).not.toHaveBeenCalled();
+    unmount();
+
+    decide.mockClear();
+    for (const how of ["later", "escape", "scrim", "swipe"] as const) {
+      const close = vi.fn();
+      const view = render(<RemoveChatSheet chat={chat} workspace="t_1" api={api} online onRemoved={vi.fn()} close={close} />);
+      await screen.findByTestId("phone-remove-confirm");
+      if (how === "later") fireEvent.click(screen.getByTestId("phone-remove-later"));
+      if (how === "escape") fireEvent.keyDown(screen.getByTestId("phone-remove-sheet"), { key: "Escape" });
+      if (how === "scrim") fireEvent.click(screen.getByTestId("phone-remove-scrim"));
+      if (how === "swipe") swipeDown(screen.getByTestId("phone-remove-grab"));
+      expect(close, how).toHaveBeenCalledTimes(1);
+      expect(decide, how).not.toHaveBeenCalled();
+      expect(remove, how).not.toHaveBeenCalled();
+      view.unmount();
+    }
+  });
+
+  it("blocks dismiss and duplicate clicks while a decision is in flight", async () => {
+    const gate = deferred<{ ok: true; value: null }>();
+    const decide = vi.fn(() => gate.promise);
+    const remove = vi.fn(async () => ({ ok: true as const, value: null }));
+    const api: ChatRemovalApi = {
+      open: async () => ({ ok: true, value: { id: "rem-1", revision: 1, title: chat.title, expiresAt: T0 + REMOVAL_TTL_MS } }),
+      decide,
+      remove,
+    };
+    const close = vi.fn();
+    const onRemoved = vi.fn();
+    render(<RemoveChatSheet chat={chat} workspace="t_1" api={api} online onRemoved={onRemoved} close={close} />);
+
+    const confirmBtn = await screen.findByTestId("phone-remove-confirm");
+    fireEvent.click(confirmBtn);
+    fireEvent.click(confirmBtn);
+    fireEvent.click(screen.getByTestId("phone-remove-later"));
+    fireEvent.click(screen.getByTestId("phone-remove-scrim"));
+    fireEvent.keyDown(screen.getByTestId("phone-remove-sheet"), { key: "Escape" });
+    swipeDown(screen.getByTestId("phone-remove-grab"));
+
+    expect(decide).toHaveBeenCalledTimes(1);
+    expect(close).not.toHaveBeenCalled();
+
+    gate.resolve({ ok: true, value: null });
+    await waitFor(() => expect(onRemoved).toHaveBeenCalledWith("cht-1"));
+  });
+
+  it("does not re-send Step 2 when retrying Step 3 after a non-uncertain rate limit, and keeps Keep disabled", async () => {
+    const decide = vi.fn(async () => ({ ok: true as const, value: null }));
+    let attempt = 0;
+    const remove = vi.fn(async () => {
+      attempt += 1;
+      return attempt === 1 ? { ok: false as const, code: "rate_limited" } : { ok: true as const, value: null };
+    });
+    const api: ChatRemovalApi = {
+      open: async () => ({ ok: true, value: { id: "rem-1", revision: 1, title: chat.title, expiresAt: T0 + REMOVAL_TTL_MS } }),
+      decide,
+      remove,
+    };
+    const onRemoved = vi.fn();
+    render(<RemoveChatSheet chat={chat} workspace="t_1" api={api} online onRemoved={onRemoved} close={vi.fn()} />);
+
+    fireEvent.click(await screen.findByTestId("phone-remove-confirm"));
+    expect(await screen.findByText(removeChatEn.refusal.rate_limited!)).toBeTruthy();
+    expect((screen.getByTestId("phone-remove-keep") as HTMLButtonElement).disabled).toBe(true);
+
+    // Retry invokes Step 3 only; Step 2 was already settled once.
+    fireEvent.click(screen.getByTestId("phone-remove-confirm"));
+    await waitFor(() => expect(onRemoved).toHaveBeenCalledWith("cht-1"));
+    expect(decide).toHaveBeenCalledTimes(1);
+    expect(remove).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows honest uncertain words when Step 3 fails with no reply and never claims nothing was removed", async () => {
+    const api: ChatRemovalApi = {
+      open: async () => ({ ok: true, value: { id: "rem-1", revision: 1, title: chat.title, expiresAt: T0 + REMOVAL_TTL_MS } }),
+      decide: async () => ({ ok: true, value: null }),
+      remove: async () => ({ ok: false, code: "failed", uncertain: true }),
+    };
+    const onRemoved = vi.fn();
+    render(<RemoveChatSheet chat={chat} workspace="t_1" api={api} online onRemoved={onRemoved} close={vi.fn()} />);
+
+    fireEvent.click(await screen.findByTestId("phone-remove-confirm"));
+    const alert = await screen.findByTestId("phone-remove-error");
+    expect(alert.textContent).toBe(removeChatEn.uncertain);
+    expect(alert.textContent).not.toContain("Nothing was removed");
+    expect(screen.queryByTestId("phone-remove-confirm")).toBeNull();
+    expect(screen.queryByTestId("phone-remove-keep")).toBeNull();
+    expect(screen.getByTestId("phone-remove-later").textContent).toBe(removeChatEn.close);
+    expect(onRemoved).not.toHaveBeenCalled();
+  });
+
+  it("shows honest failure on expired Step 2 without ever calling Step 3", async () => {
+    const remove = vi.fn();
+    const api: ChatRemovalApi = {
+      open: async () => ({ ok: true, value: { id: "rem-1", revision: 1, title: chat.title, expiresAt: T0 + REMOVAL_TTL_MS } }),
+      decide: async () => ({ ok: false, code: "approval_expired" }),
+      remove,
+    };
+    render(<RemoveChatSheet chat={chat} workspace="t_1" api={api} online onRemoved={vi.fn()} close={vi.fn()} />);
+    fireEvent.click(await screen.findByTestId("phone-remove-confirm"));
+    expect(await screen.findByText(removeChatEn.refusal.approval_expired!)).toBeTruthy();
+    expect(remove).not.toHaveBeenCalled();
+  });
+
+  it("disables Confirm and Keep when going offline while keeping Answer later usable", async () => {
+    const api: ChatRemovalApi = {
+      open: async () => ({ ok: true, value: { id: "rem-1", revision: 1, title: chat.title, expiresAt: T0 + REMOVAL_TTL_MS } }),
+      decide: vi.fn(async () => ({ ok: true as const, value: null })),
+      remove: vi.fn(async () => ({ ok: true as const, value: null })),
+    };
+    const close = vi.fn();
+    const { rerender } = render(
+      <RemoveChatSheet chat={chat} workspace="t_1" api={api} online onRemoved={vi.fn()} close={close} />,
+    );
+    await screen.findByTestId("phone-remove-confirm");
+
+    rerender(<RemoveChatSheet chat={chat} workspace="t_1" api={api} online={false} onRemoved={vi.fn()} close={close} />);
+    expect((screen.getByTestId("phone-remove-confirm") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId("phone-remove-keep") as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId("phone-remove-offline").textContent).toBe(removeChatEn.offline);
+    expect((screen.getByTestId("phone-remove-later") as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(screen.getByTestId("phone-remove-later"));
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it("traps Tab focus inside the sheet, returns focus to the opener on Escape, and ignores stale workspace responses", async () => {
+    const gateWs1 = deferred<Awaited<ReturnType<ChatRemovalApi["open"]>>>();
+    const gateWs2 = deferred<Awaited<ReturnType<ChatRemovalApi["open"]>>>();
+    let wsCalls = 0;
+    const api: ChatRemovalApi = {
+      open: () => (++wsCalls === 1 ? gateWs1.promise : gateWs2.promise),
+      decide: vi.fn(async () => ({ ok: true as const, value: null })),
+      remove: vi.fn(async () => ({ ok: true as const, value: null })),
+    };
+
+    const opener = document.createElement("button");
+    opener.textContent = "Open";
+    document.body.appendChild(opener);
+    opener.focus();
+
+    const close = vi.fn();
+    const { rerender, unmount } = render(
+      <RemoveChatSheet chat={chat} workspace="ws-1" api={api} online onRemoved={vi.fn()} close={close} />,
+    );
+
+    // Switch workspace before ws-1 resolves, then resolve ws-1 late: its stale title must be ignored.
+    rerender(<RemoveChatSheet chat={chat} workspace="ws-2" api={api} online onRemoved={vi.fn()} close={close} />);
+    await act(async () => {
+      gateWs1.resolve({ ok: true, value: { id: "stale-1", revision: 1, title: "STALE WS1 TITLE", expiresAt: T0 + REMOVAL_TTL_MS } });
+    });
+    expect(screen.queryByText(/STALE WS1 TITLE/)).toBeNull();
+    expect(screen.queryByTestId("phone-remove-confirm")).toBeNull();
+
+    await act(async () => {
+      gateWs2.resolve({ ok: true, value: { id: "fresh-2", revision: 1, title: "Workspace 2 chat", expiresAt: T0 + REMOVAL_TTL_MS } });
+    });
+    expect(await screen.findByTestId("phone-remove-confirm")).toBeTruthy();
+    expect(screen.getByTestId("phone-remove-title").textContent).toContain("Workspace 2 chat");
+
+    // Keyboard wrap: Shift+Tab on first button wraps to last, Tab on last wraps to first.
+    const firstBtn = screen.getByTestId("phone-remove-confirm");
+    const lastBtn = screen.getByTestId("phone-remove-later");
+    firstBtn.focus();
+    fireEvent.keyDown(screen.getByTestId("phone-remove-sheet"), { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(lastBtn);
+    fireEvent.keyDown(screen.getByTestId("phone-remove-sheet"), { key: "Tab" });
+    expect(document.activeElement).toBe(firstBtn);
+
+    unmount();
+    expect(document.activeElement).toBe(opener);
+    opener.remove();
+  });
+});
+
+describe("PhoneFrame focus restoration, offline events, and workspace switching", () => {
+  function frameCloud() {
+    const store = new InMemoryApprovalStore({ now: () => T0 });
+    const spent = new Set<string>();
+    let seq = 0;
+    const threadsByShop: Record<string, { id: string; title: string }[]> = {
+      t_1: [
+        { id: "cht-1", title: "Restock jasmine rice" },
+        { id: "cht-2", title: "Confirm Friday shift" },
+      ],
+    };
+    const transport: CloudTransport = {
+      send: async (r) => {
+        const shop = String((r.query?.shop ?? (r.body as { shop?: string } | undefined)?.shop) ?? "t_1");
+        switch (`${r.method} ${r.path}`) {
+          case "POST /v1/web/shops":
+            return {
+              status: 200,
+              body: {
+                shops: [{ id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-1", ready: true }],
+              },
+            };
+          case "GET /v1/web/chat/threads":
+            return {
+              status: 200,
+              body: {
+                threads: [
+                  ...(threadsByShop[shop] ?? []).map((t, i) => ({
+                    ...t,
+                    createdAt: iso(T0 - (i + 2) * 60_000),
+                    updatedAt: iso(T0 - (i + 1) * 60_000),
+                    messageCount: 1,
+                  })),
+                  { id: `cmp-${shop}`, title: "Live", createdAt: iso(T0), updatedAt: iso(T0), messageCount: 1, companion: true, segment: 1 },
+                ],
+              },
+            };
+          case "GET /v1/web/chat/companion":
+            return { status: 200, body: { current: { id: `cmp-${shop}`, segment: 1, companion: true }, earlier: [] } };
+          case "GET /v1/web/chat/threads/cmp-t_1":
+          case "GET /v1/web/chat/threads/cmp-t_2":
+            return { status: 200, body: { thread: { id: `cmp-${shop}` }, messages: [{ id: "m1", from: "buddy", text: "Hello", at: iso(T0) }], next: null } };
+          case "GET /v1/web/chat/threads/cht-1":
+            return { status: 200, body: { thread: { id: "cht-1" }, messages: [{ id: "c1", from: "buddy", text: "Rice", at: iso(T0) }], next: null } };
+          case "GET /v1/web/chat/threads/cht-2":
+            return { status: 200, body: { thread: { id: "cht-2" }, messages: [{ id: "c2", from: "buddy", text: "Shift", at: iso(T0) }], next: null } };
+          case "GET /v1/web/feed":
+            return { status: 200, body: { posts: [], next: null } };
+          case "GET /v1/web/approvals":
+            return { status: 200, body: { state: "open", approvals: [] } };
+          case "POST /v1/web/chat/threads/removal": {
+            const body = r.body as { shop: string; id: string; title: string };
+            const id = `rem-${++seq}`;
+            const opened = await store.open({
+              id,
+              kind: "command",
+              options: [
+                { id: "remove", label: "Remove conversation", effect: "approve" },
+                { id: "keep", label: "Cancel", effect: "decline" },
+              ],
+              expiresAt: T0 + REMOVAL_TTL_MS,
+              detail: { action: "chat.thread.remove", tenant: body.shop, shopName: body.shop, threadId: body.id, title: body.title },
+            });
+            if (!opened.ok) return { status: 409, body: { error: "approval_mismatch" } };
+            return { status: 200, body: { request: encodeRequest(opened.request) } };
+          }
+          case "POST /v1/web/chat/threads/removal/decision": {
+            const body = r.body as { approval: string; seenRevision: number; approve: boolean };
+            const decided = await store.decide(
+              { requestId: body.approval, optionId: body.approve ? "remove" : "keep", seenRevision: body.seenRevision, decidedBy: "o-1", role: "owner" },
+              { running: {} },
+            );
+            if (!decided.ok) return { status: 409, body: { error: decided.refused } };
+            return { status: 200, body: { decision: encodeDecision(decided.decision) } };
+          }
+          case "POST /v1/web/chat/threads/remove": {
+            const body = r.body as { shop: string; id: string; approval: string };
+            if (spent.has(body.approval)) return { status: 409, body: { error: "approval_consumed" } };
+            spent.add(body.approval);
+            threadsByShop[body.shop] = (threadsByShop[body.shop] ?? []).filter((t) => t.id !== body.id);
+            return { status: 200, body: { id: body.id } };
+          }
+          default:
+            return { status: 404, body: { error: "not_found" } };
+        }
+      },
+      forget: async () => true,
+      mayHaveSession: async () => true,
+    };
+    return transport;
+  }
+
+  function renderFrame(transport: CloudTransport) {
+    const host: MobileHost = { YourMac: NoMac, prefs: createMemoryPrefsStore(), cloud: transport };
+    return render(
+      <MobileHostProvider host={host}>
+        <PhoneFrame
+          s={phoneStrings()}
+          words={phoneWords}
+          backend={practiceBackend({ paired: false })}
+          practice={false}
+          clock={() => T0}
+        />
+      </MobileHostProvider>,
+    );
+  }
+
+  it("restores focus cleanly on tablet sidebar (row on cancel, next row on delete, title when removing current chat) and reacts to offline/online events", async () => {
+    stubMedia(true);
+    const transport = frameCloud();
+    renderFrame(transport);
+
+    const side = await screen.findByRole("navigation", { name: f["phone.menu"] });
+    const rows = await within(side).findAllByTestId("phone-cloud-chat");
+    expect(rows).toHaveLength(2);
+
+    // Offline disables Remove in the sidebar; online re-enables it.
+    act(() => {
+      setNavigatorOnline(false);
+      window.dispatchEvent(new Event("offline"));
+    });
+    fireEvent.click(within(rows[0]!).getByRole("button", { name: /Actions for Restock jasmine rice/ }));
+    expect((within(rows[0]!).getByTestId("phone-chat-remove") as HTMLButtonElement).disabled).toBe(true);
+
+    act(() => {
+      setNavigatorOnline(true);
+      window.dispatchEvent(new Event("online"));
+    });
+    expect((within(rows[0]!).getByTestId("phone-chat-remove") as HTMLButtonElement).disabled).toBe(false);
+
+    // Open removal sheet and cancel -> focus returns to cht-1 in the sidebar.
+    fireEvent.click(within(rows[0]!).getByTestId("phone-chat-remove"));
+    await screen.findByTestId("phone-remove-confirm");
+    fireEvent.click(screen.getByTestId("phone-remove-later"));
+    await waitFor(() => expect(screen.queryByTestId("phone-remove-sheet")).toBeNull());
+    expect(document.activeElement?.getAttribute("data-cloud")).toBe("cht-1");
+
+    // Remove cht-1 while on Manut -> focus moves to the next remaining sidebar chat row (cht-2).
+    fireEvent.click(within(rows[0]!).getByRole("button", { name: /Actions for Restock jasmine rice/ }));
+    fireEvent.click(within(rows[0]!).getByTestId("phone-chat-remove"));
+    fireEvent.click(await screen.findByTestId("phone-remove-confirm"));
+    await waitFor(() => expect(screen.queryByTestId("phone-remove-sheet")).toBeNull());
+    expect(within(side).getAllByTestId("phone-cloud-chat")).toHaveLength(1);
+    expect(document.activeElement?.getAttribute("data-cloud")).toBe("cht-2");
+
+    // Open cht-2, then remove it while viewing it -> navigates back to Manut and focuses the page title.
+    const remaining = within(side).getByTestId("phone-cloud-chat");
+    fireEvent.click(within(remaining).getByRole("button", { name: /^Confirm Friday shift/ }));
+    expect(await screen.findByTestId("cloud-chat")).toBeTruthy();
+    fireEvent.click(within(remaining).getByRole("button", { name: /Actions for Confirm Friday shift/ }));
+    fireEvent.click(within(remaining).getByTestId("phone-chat-remove"));
+    fireEvent.click(await screen.findByTestId("phone-remove-confirm"));
+    await waitFor(() => expect(screen.queryByTestId("phone-remove-sheet")).toBeNull());
+    expect(await screen.findByTestId("cloud-manut")).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByTestId("phone-title"));
+  });
+
+  it("returns focus to the menu button on a phone modal drawer after cancelling removal", async () => {
+    stubMedia(false);
+    const transport = frameCloud();
+    renderFrame(transport);
+
+    fireEvent.click(await screen.findByTestId("phone-menu"));
+    const drawer = await screen.findByRole("dialog", { name: f["phone.menu"] });
+    const rows = await within(drawer).findAllByTestId("phone-cloud-chat");
+    fireEvent.click(within(rows[0]!).getByRole("button", { name: /Actions for Restock jasmine rice/ }));
+    fireEvent.click(within(rows[0]!).getByTestId("phone-chat-remove"));
+
+    await screen.findByTestId("phone-remove-confirm");
+    fireEvent.keyDown(screen.getByTestId("phone-remove-sheet"), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByTestId("phone-remove-sheet")).toBeNull());
+    expect(document.activeElement).toBe(screen.getByTestId("phone-menu"));
+  });
+
+  it("closes an open removal sheet and clears stale state when the session ends on Step 1", async () => {
+    stubMedia(false);
+    const transport = frameCloud();
+    const endedTransport: CloudTransport = {
+      ...transport,
+      send: async (r) => {
+        if (r.path === "/v1/web/chat/threads/removal") {
+          return { status: 401, body: { error: "session_ended" } };
+        }
+        return transport.send(r);
+      },
+    };
+    renderFrame(endedTransport);
+
+    fireEvent.click(await screen.findByTestId("phone-menu"));
+    const drawer = await screen.findByRole("dialog", { name: f["phone.menu"] });
+    const rows = await within(drawer).findAllByTestId("phone-cloud-chat");
+    fireEvent.click(within(rows[0]!).getByRole("button", { name: /Actions for Restock jasmine rice/ }));
+    fireEvent.click(within(rows[0]!).getByTestId("phone-chat-remove"));
+
+    await waitFor(() => expect(screen.queryByTestId("phone-remove-sheet")).toBeNull());
+  });
+});

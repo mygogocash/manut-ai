@@ -20,8 +20,11 @@ import { CloudChatPage, CloudManutPage, FeedCard } from "../cloud/CloudPages";
 import { useWorkspaceReads, workspaceOf } from "../cloud/useWorkspaceReads";
 import { briefCardOf, dismissBrief, dismissedBriefs } from "../cloud/brief";
 import { detailOf } from "../cloud/asks";
+import { cloudChatRemoval, type RemovalChat } from "../cloud/removeChat";
+import { offlineErasing } from "../offline/model";
 import { offlineEn } from "../strings/offline";
 import { cloudReadsEn } from "../strings/cloudReads";
+import { removeChatEn } from "../strings/removeChat";
 import { OfflineStorage } from "../offline/OfflineStorage";
 import { isCompanion } from "../chat/model";
 import { MobileHostProvider, useMobileHost } from "../host";
@@ -37,7 +40,8 @@ import { AskSheet } from "./AskSheet";
 import { useAskHaptics } from "./askHaptics";
 import { ChatPage } from "./ChatPage";
 import { Drawer, placeOf, type Page } from "./Drawer";
-import { useBackOnline, useKeyboardInset, useNow, useSwipe, useWide } from "./hooks";
+import { RemoveChatSheet } from "./RemoveChatSheet";
+import { useBackOnline, useKeyboardInset, useNow, useOnline, useSwipe, useWide } from "./hooks";
 import { voiceWords } from "../voiceui/words";
 import { CallIcon, MacIcon, NeedsIcon, NewChatIcon, VoiceIcon } from "./icons";
 import {
@@ -172,6 +176,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   const lookPrefs = useSettingsPrefs();
   const { prefs } = usePrefs();
   const wide = useWide();
+  const online = useOnline();
   const keyboard = useKeyboardInset();
   const now = useNow(clock);
   const drawerId = useId();
@@ -195,11 +200,32 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     clock,
   });
   const cloudOn = session !== null && workspace !== null;
+  const workspaceId = workspace?.id ?? null;
   // The morning brief (item 350a): the newest daily summary in the feed just read, for the owner (the API gives a summary to
   // no one else), unless it was dismissed on this device. Dismissing tells no one: it is kept in this device's storage.
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(() => dismissedBriefs());
   const brief = cloudOn && reads.owner && reads.feed.state === "ok" ? briefCardOf(reads.feed.value, now, dismissed) : null;
-  const cloudChats = reads.threads.state === "ok" ? reads.threads.value : [];
+  // Removed cloud thread ids per workspace, so a completed step 3 removes the chat from the drawer immediately.
+  const [removedThreads, setRemovedThreads] = useState<ReadonlyMap<string, ReadonlySet<string>>>(() => new Map());
+  const removedForWorkspace = workspaceId !== null ? removedThreads.get(workspaceId) : undefined;
+  const cloudChats = reads.threads.state === "ok" ? reads.threads.value.filter((t) => !removedForWorkspace?.has(t.id)) : [];
+  // Owner-only three-step approval-core removal adapter for the current workspace (item 339b); null for helpers or signed out.
+  // Depend on session.client (stable per transport) rather than session so account refreshes never recreate the adapter.
+  const sessionClient = session?.client ?? null;
+  const removalApi = useMemo(
+    () => (cloudOn && reads.owner && sessionClient && workspaceId !== null ? cloudChatRemoval(sessionClient, workspaceId, clock) : null),
+    [cloudOn, reads.owner, sessionClient, workspaceId, clock],
+  );
+  const [removing, setRemoving] = useState<{ workspace: string; chat: RemovalChat } | null>(null);
+  const removeFromDrawer = useRef(false);
+  const removeReturnChat = useRef<string | null>(null);
+  // Signing out or switching workspaces closes any open removal sheet and clears removed-thread state from memory.
+  useEffect(() => {
+    if (!cloudOn) setRemovedThreads((was) => (was.size === 0 ? was : new Map()));
+  }, [cloudOn]);
+  useEffect(() => {
+    if (removing && (!cloudOn || !reads.owner || workspaceId !== removing.workspace)) setRemoving(null);
+  }, [removing, cloudOn, reads.owner, workspaceId]);
   const [stack, setStack] = useState<Stack<Page> | null>(null);
   const [menu, setMenu] = useState(false);
   const menuOpen = useRef(false);
@@ -245,8 +271,8 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   const frame = useRef<HTMLDivElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
   // Where the focus goes after the next render: the page's title when a page was opened (so a screen reader says where it
-  // is), the menu button when the drawer was closed without going anywhere.
-  const refocus = useRef<"title" | "menu" | null>(null);
+  // is), the menu button when the drawer was closed without going anywhere, or a sidebar row after a tablet sheet closes.
+  const refocus = useRef<"title" | "menu" | { sidebar: string | null } | null>(null);
 
   const page = stack ? topOf(stack) : null;
   const ready = machines?.ready === true;
@@ -312,13 +338,14 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   // menu left open when the screen widened neither holds a sheet back nor makes the page modal; and the open state is let go
   // of at the widening, or narrowing again would bring back a drawer that nobody opened, over whatever is in front by then.
   const drawerOpen = modal && menu;
-  const modalOpen = drawerOpen || sheetOn || top !== null;
+  const removeOn = removing !== null;
+  const modalOpen = drawerOpen || sheetOn || removeOn || top !== null;
   useEffect(() => {
     if (wide) setMenu(false);
   }, [wide]);
   useEffect(() => {
-    if (!sheetOn && candidateId !== null && chatHost !== null && chatId !== null && !drawerOpen && top === null && topNow.current === null) setSheet({ place: { host: chatHost, chat: chatId }, ask: candidateId });
-  }, [sheetOn, candidateId, chatHost, chatId, drawerOpen, top]);
+    if (!sheetOn && !removeOn && candidateId !== null && chatHost !== null && chatId !== null && !drawerOpen && top === null && topNow.current === null) setSheet({ place: { host: chatHost, chat: chatId }, ask: candidateId });
+  }, [sheetOn, removeOn, candidateId, chatHost, chatId, drawerOpen, top]);
   const sheetRemote = sheet ? (entries.find((e) => e.id === sheet.place.host)?.remote ?? null) : null;
   const sheetView = sheetRemote?.view ?? null;
   // The sheet goes by itself once its ask is settled (by this phone's answer, or at the Mac), or its Mac is gone; a closed or
@@ -341,6 +368,17 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     if (to === "title") title.current?.focus();
     // A page with Back has no menu button, so the focus falls back to Back: shut, the drawer is inert and would drop it.
     else if (to === "menu") frame.current?.querySelector<HTMLElement>("[data-menu], [data-testid=shell-back]")?.focus();
+    else if (to && typeof to === "object") {
+      const side = frame.current?.querySelector<HTMLElement>(".pf-drawer.side");
+      const same = to.sidebar ? [...(side?.querySelectorAll<HTMLElement>("[data-cloud]") ?? [])].find((el) => el.getAttribute("data-cloud") === to.sidebar) : undefined;
+      const target =
+        same ??
+        side?.querySelector<HTMLElement>("[data-cloud]:not(:disabled)") ??
+        side?.querySelector<HTMLElement>(".pf-chat:not(:disabled)") ??
+        side?.querySelector<HTMLElement>(".pf-row:not(:disabled)") ??
+        frame.current?.querySelector<HTMLElement>("[data-menu], [data-testid=shell-back]");
+      target?.focus();
+    }
   });
 
   /** Moves to the stack `next`: the Mac of the chat left goes back to its list, unless the page now on screen is a chat of
@@ -357,6 +395,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     refocus.current = "title";
     setCalling(false);
     setSheet(null);
+    setRemoving(null);
     setStack(next);
     setMenu(false);
     putTop(null);
@@ -437,12 +476,71 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   // Mac's chat says which Mac it is on even when there is only one.
   // A failed read of the chats says so in the drawer and offers to read again, and is not shown as no chats.
   const threadsFailed = reads.threads.state === "failed" ? reads.threads : null;
+  const requestRemoveChat = (chat: RemovalChat) => {
+    if (!online) {
+      toasts.say(removeChatEn.offline);
+      return;
+    }
+    if (!workspaceId || !reads.owner || !removalApi) return;
+    removeFromDrawer.current = menuOpen.current;
+    removeReturnChat.current = chat.id;
+    setMenu(false);
+    setRemoving({ workspace: workspaceId, chat });
+  };
+  const closeRemove = () => {
+    const wasModal = removeFromDrawer.current;
+    const targetId = removeReturnChat.current;
+    removeFromDrawer.current = false;
+    removeReturnChat.current = null;
+    setRemoving(null);
+    refocus.current = wasModal ? "menu" : { sidebar: targetId };
+  };
+  const handleChatRemoved = (id: string) => {
+    const shop = removing?.workspace ?? workspaceId;
+    const wasModal = removeFromDrawer.current;
+    removeFromDrawer.current = false;
+    removeReturnChat.current = null;
+    setRemoving(null);
+    if (shop !== null) {
+      setRemovedThreads((was) => {
+        const next = new Map(was);
+        const set = new Set(next.get(shop) ?? []);
+        set.add(id);
+        next.set(shop, set);
+        return next;
+      });
+    }
+    // Clear the sealed offline copy after deleting a chat so its messages cannot linger on disk.
+    if (copy) {
+      offlineErasing(copy);
+      void copy.clear().catch(() => undefined);
+    }
+    haptics?.notification("success");
+    toasts.say(removeChatEn.removed);
+    if (page?.kind === "cloud" && page.thread === id) {
+      moveTo(rootOf<Page>({ kind: "manut" }));
+    } else {
+      refocus.current = wasModal ? "menu" : { sidebar: null };
+    }
+  };
+  const retryCloudThreads = () => {
+    if (workspaceId !== null) {
+      setRemovedThreads((was) => {
+        if (!was.has(workspaceId)) return was;
+        const next = new Map(was);
+        next.delete(workspaceId);
+        return next;
+      });
+    }
+    void reads.retryThreads();
+  };
   const cloudList =
     cloudOn && (cloudChats.length > 0 || threadsFailed)
       ? {
           where: cloudReadsEn.inCloud,
           chats: cloudChats,
-          ...(threadsFailed ? { failed: { text: threadsFailed.offline ? cloudReadsEn.offline : cloudReadsEn.failed, retryLabel: cloudReadsEn.retry, retry: () => void reads.retryThreads() } } : {}),
+          ...(reads.owner && removalApi ? { remove: requestRemoveChat, offline: !online } : {}),
+          ...(threadsFailed ? { failed: { text: threadsFailed.offline ? cloudReadsEn.offline : cloudReadsEn.failed, retryLabel: cloudReadsEn.retry, retry: retryCloudThreads } } : {}),
         }
       : null;
   const markWhere = multi || cloudList !== null;
@@ -619,7 +717,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
       modal={modalOpen}
       rootRef={frame}
       rootProps={edge}
-      sidebar={<Drawer m={m} words={f} chats={chats} cloud={cloudList} page={page} now={now} canStart={canStart} multi={markWhere} go={go} modal={false} open close={closeMenu} id={drawerId} inert={sheetOn} />}
+      sidebar={<Drawer m={m} words={f} chats={chats} cloud={cloudList} page={page} now={now} canStart={canStart} multi={markWhere} go={go} modal={false} open close={closeMenu} id={drawerId} inert={sheetOn || removeOn} />}
       drawer={<Drawer m={m} words={f} chats={chats} cloud={cloudList} page={page} now={now} canStart={canStart} multi={markWhere} go={go} modal open={menu} close={closeMenu} id={drawerId} />}
       overlay={
         <>
@@ -633,6 +731,18 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
               remote={sheetRemote}
               live={chatLive(sheetView)}
               close={closeSheet}
+            />
+          )}
+          {removing && removalApi && workspaceId === removing.workspace && (
+            <RemoveChatSheet
+              key={`${removing.workspace}\n${removing.chat.id}`}
+              chat={removing.chat}
+              workspace={removing.workspace}
+              api={removalApi}
+              online={online}
+              onRemoved={handleChatRemoved}
+              onSessionEnded={ended}
+              close={closeRemove}
             />
           )}
           {sw && top === "settings" && <SettingsSheet words={sw} m={m} host={{ ...(settings ?? { version: "" }), prefs: lookPrefs }} machines={machines} practice={practice ? { exit: practiceNote?.exit } : null} close={closeTop} />}

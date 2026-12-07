@@ -1,0 +1,58 @@
+// Words for removing a cloud chat from the mobile drawer (item 339b). English only for now, following cloud.ts and
+// cloudReads.ts: the owner put language last (5 Dec 2026), and a later item moves them into the four desktop dictionaries.
+// Every sentence names a workspace, never a shop (item 300), and distinguishes confirmed refusal from an unknown outcome.
+
+export const removeChatEn = {
+  /** Short swipe action label on a cloud chat row in the drawer. */
+  remove: "Remove",
+  /** Accessible button label naming the exact chat to remove. */
+  removeNamed: "Remove {title}",
+  /** Heading of the motionless removal approval sheet. */
+  sheetTitle: "Remove this chat?",
+  /** Exact chat name and permanent consequence shown before the person decides. */
+  sheetBody: "“{title}” and all its messages will be removed for good. This can't be undone.",
+  /** Shown while step 1 is opening the approval request on the server. */
+  opening: "Preparing removal",
+  /** Destructive confirm button that settles the approval yes and removes the chat. */
+  confirm: "Remove chat",
+  /** Busy label while step 2 and step 3 are in flight. */
+  removing: "Removing",
+  /** Secondary button that settles the approval no and leaves the chat intact. */
+  keep: "Keep it",
+  /** Busy label while step 2 decline is in flight. */
+  keeping: "Keeping",
+  /** Closes the sheet without answering the approval. */
+  later: "Answer later",
+  /** Closes the sheet once an error or uncertain outcome leaves no approval action to take. */
+  close: "Close",
+  /** Polite confirmation after step 3 removes the chat. */
+  removed: "Chat removed.",
+  /** Shown when the device is offline and cannot open or settle a removal. */
+  offline: "You're offline. Connect, then try again.",
+  /** Shown when step 3's network reply was lost after step 2 already settled yes. */
+  uncertain: "We couldn't confirm whether the chat was removed. Check your chats before trying again.",
+  /** Generic refusal when step 1 or step 2 failed and nothing was deleted. */
+  failed: "That didn't work. Nothing was removed.",
+  /** Known API refusal codes in plain words. */
+  refusal: {
+    offline: "You're offline. Connect, then try again.",
+    owner_only: "Only the workspace's owner can remove a chat.",
+    thread_not_found: "That chat is gone already.",
+    thread_changed: "That chat changed while you were looking. Refresh and try again.",
+    approval_expired: "That question ran out, so nothing was removed. Press Remove to ask again.",
+    approval_required: "That question ran out, so nothing was removed. Press Remove to ask again.",
+    approval_consumed: "That question ran out, so nothing was removed. Press Remove to ask again.",
+    approval_not_found: "That question ran out, so nothing was removed. Press Remove to ask again.",
+    approval_mismatch: "That question ran out, so nothing was removed. Press Remove to ask again.",
+    approval_owner_mismatch: "Only the workspace's owner can remove a chat.",
+    already_decided: "That question ran out, so nothing was removed. Press Remove to ask again.",
+    approval_declined: "That question was declined, so nothing was removed.",
+    changed: "That question ran out, so nothing was removed. Press Remove to ask again.",
+    rate_limited: "Too many tries. Wait a minute, then try again.",
+    invalid_request: "That chat can't be removed from here.",
+    signed_out: "You're signed out of your workspace.",
+    session_ended: "Your workspace session ended. Sign in again, then try again.",
+  } as Readonly<Record<string, string>>,
+};
+
+export type RemoveChatWords = typeof removeChatEn;
