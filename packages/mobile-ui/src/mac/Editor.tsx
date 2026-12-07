@@ -1,38 +1,69 @@
-// Open on that machine, in an editor there (item 278o; the desktop's card is item 278k's, apps/desktop/src/machines/Editor.tsx):
-// the open coding chat's lane opened in one of item 107's editors on the machine's own screen. It is offered only with Work and
-// Terminal and only with the editors the machine's `status` names (the shared client's `editors`), and each opening asks for the
-// passkey through the one path every passkey request takes (`openInEditor`); nothing here is a second way round. No folder,
-// path or flag is built here: the card names the chat and an id of the fixed list, and the machine maps the chat to its own folder.
+// Open on that machine, in an editor there (items 278o and 278p; the desktop's card is item 278k's,
+// apps/desktop/src/machines/Editor.tsx): either an open coding chat's lane or a project the machine listed, opened in one of
+// item 107's editors on the machine's own screen. It is offered only with Work and Terminal and only with the editors the
+// machine's `status` names (the shared client's `editors`), and in project mode only while the machine lists at least one
+// project; each opening asks for the passkey through the one path every passkey request takes (`openInEditor`), with no second
+// way round. No folder, path or flag is built here: the card names the chat or listed project id and an id of the fixed list,
+// and the machine maps that target to its own folder (never home).
 //
-// A refusal and a closed sheet are the operation's, which the page already shows (`NoteBanner`); this card says only where it
-// opened, and says it only for the opening whose answer is the latest.
-import { useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+// A refusal and a closed sheet are the operation's, which the page already shows (`OperationNote`); this card says only where
+// it opened, and says it only for the opening whose answer is the latest and still matches the shown target and editor.
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { REMOTE_EDITOR_NAMES, type RemoteEditorId } from "@manut/remote-channel";
 import type { MacRemote } from "@manut/machine-client";
 import { OWNER_CARD, OWNER_TAP as TAP } from "@manut/ui-kit";
 import type { MacStrings } from "../strings/mac";
 
-const COLUMN: CSSProperties = { display: "flex", flexDirection: "column", gap: 8 };
+const COLUMN: CSSProperties = { display: "flex", flexDirection: "column", gap: 8, minWidth: 0 };
+// WebKit ignores `min-height` on native menulist selects; an explicit floor height keeps phone tap targets at least 44px.
+const PICK: CSSProperties = { ...TAP, height: "max(44px, 2.75em)", maxWidth: "100%" };
 
-export function MachineEditorPanel({ m, remote, name, chat }: { m: MacStrings; remote: MacRemote; name: string; chat: string }) {
+/** `chat` opens that coding chat's lane; without it the person picks one of the machine's listed projects. */
+export function MachineEditorPanel({ m, remote, name, chat }: { m: MacStrings; remote: MacRemote; name: string; chat?: string }) {
   const [editor, setEditor] = useState<RemoteEditorId | "">("");
-  const [opened, setOpened] = useState<RemoteEditorId | null>(null);
+  const [project, setProject] = useState("");
+  const [opened, setOpened] = useState<{ editor: RemoteEditorId; target: string } | null>(null);
+  const projectId = useId();
+  const editorId = useId();
   // A late answer changes nothing: each opening takes a number before it waits, and only the latest may say "Opened".
   const turn = useRef(0);
   const card = useRef<HTMLElement>(null);
   const openButton = useRef<HTMLButtonElement>(null);
-  // Where the card sits and whether focus was inside it, so that when the machine's list empties (or the pairing ends) and the
-  // card goes, focus moves to an enabled control beside it and not to the page's top.
+  // When an opening finishes before React commits `busy: false`, remember to return focus to Open once it is enabled again.
+  const returnFocus = useRef(false);
+  // Where the card sits and whether focus was inside it, so that when the editor or project list empties (or the pairing
+  // ends) and the card goes, focus moves to an enabled control beside it and not to the page's top.
   const home = useRef<HTMLElement | null>(null);
   const hadFocus = useRef(false);
+  // Switching machines without remounting drops the prior machine's project and editor choices.
+  useEffect(() => {
+    setProject("");
+    setEditor("");
+  }, [remote]);
+  // Unmounting or switching to another machine or chat invalidates any opening still waiting for a passkey or answer.
+  useEffect(() => {
+    setOpened(null);
+    returnFocus.current = false;
+    return () => {
+      turn.current += 1;
+    };
+  }, [remote, chat]);
   const view = remote.view;
   const editors = remote.editors();
-  const shown = view.phase === "paired" && editors.length > 0;
+  const projects = view.phase === "paired" ? (view.projects ?? []) : [];
+  const shown = view.phase === "paired" && editors.length > 0 && (chat !== undefined ? chat.startsWith("agent:") : projects.length > 0);
+  const busy = view.phase !== "paired" || view.operation.busy || !!view.operation.confirm;
   useLayoutEffect(() => {
     if (shown) {
       home.current = card.current?.parentElement ?? null;
+      if (returnFocus.current && !busy) {
+        returnFocus.current = false;
+        const active = document.activeElement;
+        if (!active || active === document.body || active === card.current) openButton.current?.focus();
+      }
       return;
     }
+    returnFocus.current = false;
     if (!hadFocus.current) return;
     hadFocus.current = false;
     const parent = home.current;
@@ -46,39 +77,89 @@ export function MachineEditorPanel({ m, remote, name, chat }: { m: MacStrings; r
     }
   });
   if (!shown) return null;
-  // The person's pick while the machine still has it; otherwise the first it names, in 107's order.
+  // The person's pick while the machine still names it; otherwise the first listed, in the machine's order.
   const chosen = editor !== "" && editors.includes(editor) ? editor : editors[0]!;
-  const busy = view.operation.busy || !!view.operation.confirm;
+  const chosenProject = chat === undefined ? (projects.some((p) => p.id === project) ? project : projects[0]!.id) : "";
+  const target = chat !== undefined ? { chat } : { project: chosenProject };
+  const targetKey = chat !== undefined ? `chat:${chat}` : `project:${chosenProject}`;
   const title = m.editor.title(name);
+  const help = chat !== undefined ? m.editor.help(name) : m.editor.projectHelp(name);
   return (
     <section ref={card} tabIndex={-1} className="box" style={{ ...OWNER_CARD, outline: "none" }} aria-label={title} data-testid="machine-editor"
       onFocus={() => { hadFocus.current = true; }} onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null) && e.relatedTarget) hadFocus.current = false; }}>
       <h2 style={{ margin: 0, fontSize: 17 }}>{title}</h2>
-      <p className="hint" style={{ margin: 0 }}>{m.editor.help(name)}</p>
+      <p className="hint" style={{ margin: 0 }}>{help}</p>
       <form style={COLUMN} onSubmit={(e) => {
         e.preventDefault();
         if (busy) return;
         const mine = ++turn.current;
+        const finishFocus = () => {
+          const active = document.activeElement;
+          if (!active || active === document.body || active === card.current) {
+            if (openButton.current && !openButton.current.disabled) openButton.current.focus();
+            else returnFocus.current = true;
+          }
+        };
         setOpened(null);
+        returnFocus.current = false;
         // The operation disables the button the person just pressed, so focus moves to the card first and returns to the
         // button once the answer is in, but only if focus is still on the card or has been dropped to the page.
         card.current?.focus();
-        void remote.openInEditor({ chat }, chosen).then((answer) => {
-          if (mine !== turn.current) return;
-          setOpened(answer?.t === "done" ? chosen : null);
-          const active = document.activeElement;
-          if (!active || active === document.body || active === card.current) openButton.current?.focus();
-        });
+        void remote.openInEditor(target, chosen).then(
+          (answer) => {
+            if (mine !== turn.current) return;
+            setOpened(answer?.t === "done" ? { editor: chosen, target: targetKey } : null);
+            finishFocus();
+          },
+          () => {
+            if (mine !== turn.current) return;
+            setOpened(null);
+            finishFocus();
+          },
+        );
       }}>
-        <label style={COLUMN}>{m.editor.editor}
-          <select className="input" style={TAP} value={chosen} onChange={(e) => setEditor(e.target.value as RemoteEditorId)} disabled={busy} data-testid="machine-editor-pick">
+        {chat === undefined && (
+          <div className="field" style={COLUMN}>
+            <label htmlFor={projectId}>{m.editor.project}</label>
+            <select
+              id={projectId}
+              className="input"
+              style={PICK}
+              value={chosenProject}
+              onChange={(e) => {
+                setProject(e.target.value);
+                setOpened(null);
+              }}
+              disabled={busy}
+              data-testid="machine-editor-project"
+            >
+              {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </select>
+          </div>
+        )}
+        <div className="field" style={COLUMN}>
+          <label htmlFor={editorId}>{m.editor.editor}</label>
+          <select
+            id={editorId}
+            className="input"
+            style={PICK}
+            value={chosen}
+            onChange={(e) => {
+              setEditor(e.target.value as RemoteEditorId);
+              setOpened(null);
+            }}
+            disabled={busy}
+            data-testid="machine-editor-pick"
+          >
             {editors.map((id) => <option key={id} value={id}>{REMOTE_EDITOR_NAMES[id]}</option>)}
           </select>
-        </label>
+        </div>
         <div><button ref={openButton} type="submit" className="btn" style={TAP} disabled={busy} data-testid="machine-editor-open">{m.editor.open}</button></div>
       </form>
       {/* No role here: the page's one OperationNote region already announces "Done" for this opening, once. */}
-      {opened && <p className="hint" style={{ margin: 0 }} data-testid="machine-editor-opened">{m.editor.opened(REMOTE_EDITOR_NAMES[opened], name)}</p>}
+      {opened && opened.target === targetKey && opened.editor === chosen && (
+        <p className="hint" style={{ margin: 0 }} data-testid="machine-editor-opened">{m.editor.opened(REMOTE_EDITOR_NAMES[opened.editor], name)}</p>
+      )}
     </section>
   );
 }
