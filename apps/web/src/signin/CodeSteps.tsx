@@ -1,6 +1,6 @@
 import type { CSSProperties, FormEvent } from "react";
 import { CODE_LENGTH, normalizeEmail } from "../api/email";
-import { PRACTICE_SIGN_IN_CODE } from "../api/fake";
+import { PRACTICE_SIGN_IN_CODE } from "../api/practiceConstants";
 import { maskEmail, waitText, waitWords } from "../join/code";
 import type { SignInStrings } from "../join/strings";
 import { OWNER_CARD as CARD, Pulse } from "../ui/owner";
