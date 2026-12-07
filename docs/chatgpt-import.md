@@ -21,6 +21,20 @@ what ChatGPT remembers about them. Code: `apps/desktop/src/chatgpt/`.
   *Keep* tells Manut each one through `memory.remember`, the op Customize's Remember box uses, so `@manut/shop-memory`'s
   rules (280 characters, known already, at most 200 facts) apply in the runtime, and the facts show in Customize.
 
+## Search and Remove (item 311b)
+
+- **Search.** With words typed, History reads the imported chats from the store, newest first and four at a time, into an index of
+  their own (`searchIndex.ts`, item 302's `MessageIndex`; the runtime's fill forgets every key that is not a runtime thread, so it
+  could not share one). Within the per-chat (200,000 characters) and total (30,000,000 characters) indexing budgets, a chat is found by the text of its messages, and its row shows the matching line; text past either budget is found only through the title and last message, and History says so. A chat is read again when its
+  stamp (updated time and message count) changes. Nothing is read until the person types. The budget: a chat adds at most 200,000
+  characters and the index holds at most 30 million (`GPT_CHAT_CHARS`, `GPT_INDEX_CHARS`); chats after that are found by title and
+  last message only, and a line under the list says so.
+- **Remove.** Each imported row has a Remove button that opens a question naming the chat. It says the copy on this Mac is deleted
+  and the chat in ChatGPT is not touched. Cancel (Escape, a click outside) holds the focus and removes nothing; only the Remove button
+  deletes. The head and the messages go in one IndexedDB transaction, so a chat is never left half there. If the store refuses, the
+  question stays open and says the chat is still in History. This is a local delete of a copy the person made, so it goes through no
+  runtime approval; the question is its ask, and nothing leaves this Mac.
+
 ## How it reads the file
 
 - `zip.ts` finds the zip's central directory from the file's tail (Zip64 too) and streams one entry through the webview's
@@ -45,5 +59,5 @@ whole flow in the browser, both themes.
 
 - The first-launch screens' optional step, beside where item 310 moves Bring over Claude Code: 310 has not landed and
   item 300 rewrites those screens, so the row waits for both.
-- Search inside every message of an imported chat (item 302's message index reads the runtime's threads only).
-- Removing imported chats (a Settings row that asks first).
+- Opening a chat that a search found at the message that matched (311c): the row shows the matching line, the reader opens at the top.
+- Removing every imported chat at once (a Settings row); each chat is removed from its History row today.

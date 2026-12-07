@@ -45,6 +45,7 @@ describe("what Kit's changes make the project read", () => {
     expect(names(file("src/a.ts", ['+  const k = process.env["STRIPE_SECRET_KEY"];']))).toEqual(["STRIPE_SECRET_KEY"]);
     expect(names(file("src/a.ts", ["+  const k = import.meta.env.VITE_SHOP_ID;"]))).toEqual(["VITE_SHOP_ID"]);
     expect(names(file("src/worker.ts", ["+  const id = env.PROMPTPAY_ID;"]))).toEqual(["PROMPTPAY_ID"]);
+    expect(names(file("app.rb", ['+k = ENV.fetch("STRIPE_KEY", "")']))).toEqual(["STRIPE_KEY"]);
     expect(names(file("app.py", ['+SECRET = os.environ["SESSION_SECRET"]', '+ID = os.getenv("SHOP_ID")']))).toEqual(["SESSION_SECRET", "SHOP_ID"]);
     expect(names(file("main.go", ['+  key := os.Getenv("API_KEY")']))).toEqual(["API_KEY"]);
     expect(names(file("main.ts", ['+  const t = Deno.env.get("LINE_CHANNEL_TOKEN");']))).toEqual(["LINE_CHANNEL_TOKEN"]);

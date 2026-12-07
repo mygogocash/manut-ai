@@ -3,7 +3,7 @@ import { ApiError, useApiSetup, type JoinAnswer } from "../api";
 import { CodeForm, EmailForm } from "../signin/CodeSteps";
 import { useCodeSignIn } from "../signin/useCodeSignIn";
 import { ActionButton, ActionLink, LinkActions, LinkCard, LinkPage } from "../ui/link";
-import { linkLocale } from "../ui/locale";
+import { joinLocale } from "../ui/locale";
 import { CheckIcon } from "../ui/marks";
 import { visitDeviceId } from "./code";
 import { joinStrings, type JoinStrings } from "./strings";
@@ -49,7 +49,7 @@ const APP_PATH = "/app/";
 
 export function JoinPage({ token }: { token: string }) {
   const { api, mode } = useApiSetup();
-  const locale = linkLocale();
+  const locale = joinLocale();
   const s = joinStrings(locale);
   const [step, setStep] = useState<Step>({ name: "signIn" });
   const [deviceId] = useState(visitDeviceId);
