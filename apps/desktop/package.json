@@ -13,19 +13,9 @@
     "tauri": "tauri"
   },
   "dependencies": {
-    "@codemirror/commands": "6.11.2",
-    "@codemirror/lang-css": "6.3.1",
-    "@codemirror/lang-html": "6.4.12",
-    "@codemirror/lang-javascript": "6.2.5",
-    "@codemirror/lang-json": "6.0.2",
-    "@codemirror/lang-markdown": "6.5.3",
-    "@codemirror/lang-python": "6.2.1",
-    "@codemirror/lang-rust": "6.0.2",
-    "@codemirror/language": "6.13.1",
-    "@codemirror/state": "6.7.6",
-    "@codemirror/view": "6.44.2",
     "@manut/agent-prompts": "workspace:*",
     "@manut/approval-core": "workspace:*",
+    "@manut/code-editor": "workspace:*",
     "@manut/dev-url": "workspace:*",
     "@manut/format": "workspace:*",
     "@manut/env-example": "workspace:*",
@@ -62,6 +52,7 @@
     "remark-gfm": "^4.0.1"
   },
   "devDependencies": {
+    "@codemirror/language": "6.13.1",
     "@playwright/test": "^1",
     "@tauri-apps/cli": "^2",
     "@types/node": "^26.6.11",

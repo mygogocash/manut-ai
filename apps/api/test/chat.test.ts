@@ -1207,7 +1207,7 @@ describe("a text file the owner attached (item 238d)", () => {
       .toBe(200);
   });
 
-  it("takes a whole message of escaped Thai at every limit, refuses a byte more than 192 KiB, and keeps removal at 64 KiB", async () => {
+  it("takes a whole message of escaped Thai at every limit, refuses a text file past its words at the door's new size, and keeps removal at 64 KiB", async () => {
     const { owner } = await chattingShop();
     const head = "[Manut AI: a note to Manut]";
     const end = "[End of the Manut AI note]";
@@ -1220,8 +1220,11 @@ describe("a text file the owner attached (item 238d)", () => {
     expect(taken.status).toBe(200);
     expect((taken.body.message as Kept).file).toEqual({ name: "ก".repeat(120), chars: MAX_FILE_CHARS });
     expect([...taken.body.message.text]).toHaveLength(MAX_TEXT_CHARS);
-    // a byte over the route's own limit is refused before anything is read
-    const over = `{"text":"Hi","file":{"name":"a.txt","text":"${"x".repeat(192 * 1024)}"}}`;
+    // The route's limit grew to 4,390,912 bytes for a picture or a PDF (item 238j3, chat-media-files.test.ts pins it): a text
+    // file of 192 KiB is now read, and refused for its own length, and a body past the new limit is refused before it is read.
+    const long = `{"text":"Hi","file":{"name":"a.txt","text":"${"x".repeat(192 * 1024)}"}}`;
+    expect(await message(owner.headers, long)).toMatchObject({ status: 400, body: { error: "file_too_long", maxChars: MAX_FILE_CHARS } });
+    const over = `{"text":"Hi","file":{"name":"a.txt","text":"${"x".repeat(4_390_912)}"}}`;
     expect(await message(owner.headers, over)).toMatchObject({ status: 413 });
     // removal kept its 64 KiB: a padded body that a message would take is refused there
     const padded = `{"id":"${taken.body.thread.id}","title":"${"x".repeat(64 * 1024)}"}`;

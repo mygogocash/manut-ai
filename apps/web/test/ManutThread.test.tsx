@@ -50,7 +50,7 @@ describe("the Manut tab's conversation", () => {
     show(api, needs);
     await waitFor(() => expect(order()).toContain("cht-practice-2/m4"));
     const shown = order();
-    // The live segment's messages were said 50, 49, 15 and 14 minutes ago; Baan Mali's late-parcel reply was asked 25 minutes
+    // The live segment's messages were said 50, 49, 15 and 14 minutes ago; Northlight Studio's late-parcel reply was asked 25 minutes
     // ago and Khao Soi Nimman's opening hours 18 minutes ago, so both sit between m2 and m3.
     const at = (key: string) => shown.indexOf(key);
     expect(at("cht-practice-2/m2")).toBeLessThan(at("ask:practice-bm-late"));

@@ -393,7 +393,7 @@ test("main comes forward for a return the person asked for, and not for a window
 // Item 163m (docs/second-window.md "Runtime changes, sign-out or shop switch"): the person's own switch of shop brings the lane in the window
 // back first, under the shop it was moved under and with the words the window passed on, and only then is the other shop shown.
 test("a switch of shop brings the lane back first, with what its window passed on, and then shows the other shop", async ({ page }) => {
-  const owned = { id: "pilot:a", name: "Baan Mali", owner: "Fon", role: "owner" };
+  const owned = { id: "pilot:a", name: "Northlight Studio", owner: "Fon", role: "owner" };
   const helped = { id: "pilot:b", name: "Ran Pa Noi", owner: "Noi", role: "helper" };
   await mock("mock.shops", { shops: [owned, helped] });
   // what the page sends the bridge, in the page's own order: the request for another shop is read off the socket itself

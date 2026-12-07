@@ -97,7 +97,7 @@ import { CLAIM_LEASE_MS, GUESS_LIMIT, GUESS_WINDOW_MS, LINK_CODE_DIGITS, LINK_CO
 /// connection, and the owner's decisions are the times recorded on its replies. It lets every screen run and be
 /// tested with no backend.
 ///
-/// Sample world: Northlight Studio (owner Fon) on LINE, on day 14 of its trial, with customers asking about late parcels
+/// Sample world: Northlight Studio (owner Fon) on LINE, on day 14 of its trial, with clients asking about invoices and files
 /// and a refund, and a second shop, Willow Tutoring, with nothing connected yet. Demo links on the practice home page
 /// open the owner's page in each state: /approve/demo, demo-failed, demo-unknown, demo-sent, demo-declined,
 /// demo-old and demo-expired; any other token is an invalid link. Two more are about the words on the page, for the specs that
@@ -146,7 +146,7 @@ import { CLAIM_LEASE_MS, GUESS_LIMIT, GUESS_WINDOW_MS, LINK_CODE_DIGITS, LINK_CO
 /// removed and the outposts, each as the operator lists them, and the four changes an operator may make, each recorded in the
 /// shop's audit log by the record's id only. It holds no password, no credential and no digest of one, because nothing the
 /// console can ask for answers one: a new credential is made, answered once and forgotten, so it is in no saved world. Northlight Studio
-/// starts with the two sign-ins and two outposts its audit log tells the story of: a Shopee sign-in that broke and was mended, a
+/// starts with the two sign-ins and two outposts its audit log tells the story of: a Project board sign-in that broke and was mended, a
 /// carrier's portal that broke two days ago and still is, Fon's Mac, which beats while the page is open, and a cloud outpost that
 /// never has. Willow Tutoring has nothing in its vault. The vault is exported with the shop and deleted with it.
 ///

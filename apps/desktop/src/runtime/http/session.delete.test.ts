@@ -24,16 +24,16 @@ function setup() {
   return { api, vault, session, ended: () => ended };
 }
 
-const OWNED = [{ shop: "pilot:a", name: "Baan Mali" }];
+const OWNED = [{ shop: "pilot:a", name: "Northlight Studio" }];
 
 describe("deleting the account", () => {
   it("sends exactly { owned } with the sign-in's own token, and once it is done forgets the session without calling back", async () => {
     const { api, vault, session, ended } = setup();
-    api.on("POST", "/v1/account/deletion", { status: 200, json: { deleted: true, shops: [{ id: "pilot:a", name: "Baan Mali" }], left: [],
+    api.on("POST", "/v1/account/deletion", { status: 200, json: { deleted: true, shops: [{ id: "pilot:a", name: "Northlight Studio" }], left: [],
       apple: "revoked" } });
     await session.load();
     const result = await session.deleteAccount(OWNED);
-    expect(result).toEqual({ kind: "deleted", shops: [{ id: "pilot:a", name: "Baan Mali" }], left: [], apple: "revoked" });
+    expect(result).toEqual({ kind: "deleted", shops: [{ id: "pilot:a", name: "Northlight Studio" }], left: [], apple: "revoked" });
     expect(api.calls).toHaveLength(1);
     expect(api.calls[0]).toMatchObject({ method: "POST", path: "/v1/account/deletion", bearer: "access-1", body: { owned: OWNED } });
     // The API ended every session: nothing is sent to end them again, and nothing of them is kept here.

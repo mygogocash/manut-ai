@@ -6,7 +6,7 @@
 import { describe, expect, it } from "vitest";
 import { gitDefaults, readCommand, type GitSettings, type Where } from "./command";
 
-const root = "/Users/fon/baanmali-preorder";
+const root = "/Users/fon/northlight-portal";
 const BRANCH = "kit/promptpay-qr";
 const at = (git?: Partial<GitSettings> | null): Where => ({
   cwd: root,
