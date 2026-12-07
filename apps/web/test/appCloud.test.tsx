@@ -54,7 +54,8 @@ describe("the live app's sign-in, workspaces and sign-out", () => {
     const paths = sent.map((r) => new URL(r.url).pathname);
     expect(paths).toEqual(["/v1/web/shops", "/v1/web/shops", "/v1/web/sign-in", "/v1/web/shops", "/v1/web/sign-out"]);
     for (const { url, init } of sent) {
-      expect(url.startsWith(ORIGIN)).toBe(true);
+      // Compare parsed origins rather than a string prefix so an arbitrary host suffix cannot match ORIGIN.
+      expect(new URL(url).origin).toBe(ORIGIN);
       expect(init.credentials).toBe("same-origin");
       expect(init.headers).toMatchObject({ "x-manut-web": "1" });
       expect(Object.keys(init.headers as Record<string, string>).map((h) => h.toLowerCase())).not.toContain("authorization");

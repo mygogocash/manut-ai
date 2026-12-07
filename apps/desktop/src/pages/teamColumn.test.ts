@@ -5,7 +5,9 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const css = readFileSync(fileURLToPath(new URL("./teamTiles.css", import.meta.url)), "utf8");
-const body = (sel: string) => css.match(new RegExp(`${sel.replace(/[.[\]"=-]/g, "\\$&")}\\s*\\{([^}]*)\\}`))?.[1] ?? "";
+// Escape backslashes along with every regex metacharacter before matching a literal CSS selector.
+const body = (sel: string) =>
+  css.match(new RegExp(`${sel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\{([^}]*)\\}`))?.[1] ?? "";
 
 describe("My team's column", () => {
   it("is 736px at most and centred", () => {

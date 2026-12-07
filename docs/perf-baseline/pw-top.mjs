@@ -1,8 +1,17 @@
 // Usage: node pw-top.mjs <dir> <prefixToStrip> -> slowest spec files (sum of attempts) and slowest single tests from Playwright JSON reports.
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 const files = {}, tests = [];
-function walk(d) { for (const n of readdirSync(d)) { const p = join(d, n); if (statSync(p).isDirectory()) walk(p); else if (p.endsWith(".json") && !p.endsWith("timings.json")) walkSuite(JSON.parse(readFileSync(p, "utf8")).suites, p); } }
+// Read directory entry kinds directly from readdirSync instead of statSync + readFileSync to avoid a TOCTOU race.
+function walk(d) {
+  for (const entry of readdirSync(d, { withFileTypes: true })) {
+    const p = join(d, entry.name);
+    if (entry.isDirectory()) walk(p);
+    else if (entry.isFile() && p.endsWith(".json") && !p.endsWith("timings.json")) {
+      walkSuite(JSON.parse(readFileSync(p, "utf8")).suites, p);
+    }
+  }
+}
 function walkSuite(suites, src) {
   for (const s of suites ?? []) {
     for (const spec of s.specs ?? []) for (const t of spec.tests ?? []) {
