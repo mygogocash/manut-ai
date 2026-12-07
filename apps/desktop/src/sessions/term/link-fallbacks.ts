@@ -132,7 +132,7 @@ export function detectFallbackLinks(line: string): IFallbackLink[] {
 /**
  * Characters that are likely to be trailing punctuation, not part of the path.
  */
-const TRAILING_SPECIAL_CHARS = /[[\]"'.,;:!?)]+$/;
+const TRAILING_SPECIAL_CHARS = "[]\"'.,;:!?)";
 
 /**
  * A trimmed path candidate with the amount trimmed.
@@ -152,22 +152,8 @@ export interface ITrimmedCandidate {
  * @returns Array of trimmed candidates, most trimmed last
  */
 export function generateTrimmedCandidates(path: string): ITrimmedCandidate[] {
-  const candidates: ITrimmedCandidate[] = [];
-  let current = path;
-  let totalTrimmed = 0;
-
-  while (true) {
-    const match = current.match(TRAILING_SPECIAL_CHARS);
-    if (!match) break;
-
-    const trimmed = current.slice(0, -match[0].length);
-    totalTrimmed += match[0].length;
-
-    if (trimmed.length === 0) break;
-
-    candidates.push({ path: trimmed, trimAmount: totalTrimmed });
-    current = trimmed;
-  }
-
-  return candidates;
+  let end = path.length;
+  while (end > 0 && TRAILING_SPECIAL_CHARS.includes(path[end - 1])) end -= 1;
+  if (end === path.length || end === 0) return [];
+  return [{ path: path.slice(0, end), trimAmount: path.length - end }];
 }

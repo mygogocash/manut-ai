@@ -143,4 +143,14 @@ describe("an answer read aloud", () => {
     expect(chunks("x".repeat(120), 50).map((p) => p.length)).toEqual([50, 50, 20]);
     expect(chunks("one\n\ntwo")).toEqual(["one", "two"]);
   });
+
+  it("handles 50k unclosed markdown link/image brackets in linear time without ReDoS", () => {
+    speakable("![alt](https://example.com) [text](https://example.com)");
+    const evilLinks = `${"[".repeat(50_000)}!`;
+    const evilImages = `${"![".repeat(25_000)}!`;
+    const t0 = performance.now();
+    expect(speakable(evilLinks)).toBe(evilLinks);
+    expect(speakable(evilImages)).toBe(evilImages);
+    expect(performance.now() - t0).toBeLessThan(25);
+  });
 });

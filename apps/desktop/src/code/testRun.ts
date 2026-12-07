@@ -14,6 +14,7 @@
 // a broken change. A failure is the other way round: it is read from what the output says, whatever the exit status
 // said, because a command such as `vitest run || true` hides its failure from the status and not from its output.
 
+import { trimEndChars } from "../lib/linearText";
 import { insideProject } from "./command";
 
 /** What the output of a test run says. */
@@ -62,8 +63,28 @@ const num = (s: string): number => Number.parseInt(s, 10);
 /** `3 passed | 1 skipped` or `1 failed, 12 passed, 14 total` as `{ passed: 3, skipped: 1 }`. */
 function counts(list: string): Record<string, number> {
   const out: Record<string, number> = {};
-  for (const m of list.matchAll(/(\d+) ([a-z]+)/g)) out[m[2]] = (out[m[2]] ?? 0) + num(m[1]);
+  for (const m of list.matchAll(/(?<!\d)(\d+) ([a-z]+)/g)) out[m[2]] = (out[m[2]] ?? 0) + num(m[1]);
   return out;
+}
+
+/** Strips trailing `\s*\[.*\]\s*$` in O(n) without regex backtracking on long whitespace runs. */
+function stripTrailingBracket(rest: string): string {
+  let end = rest.length;
+  while (end > 0 && /\s/.test(rest[end - 1])) end -= 1;
+  if (end === 0 || rest.charCodeAt(end - 1) !== 93) return rest;
+  let lineStart = 0;
+  for (let i = end - 1; i >= 0; i -= 1) {
+    const c = rest.charCodeAt(i);
+    if (c === 10 || c === 13 || c === 0x2028 || c === 0x2029) {
+      lineStart = i + 1;
+      break;
+    }
+  }
+  const open = rest.indexOf("[", lineStart);
+  if (open < 0 || open >= end - 1) return rest;
+  let cut = open;
+  while (cut > 0 && /\s/.test(rest[cut - 1])) cut -= 1;
+  return rest.slice(0, cut);
 }
 
 /** A name as one short line. */
@@ -200,7 +221,7 @@ function vitest(lines: string[]): Found {
       // `|project| file > suite > test` in a workspace; a file that could not load is `file [ file ]`
       const rest = fail[1].replace(/^\|[^|]*\|\s*/, "");
       const at = rest.indexOf(" > ");
-      const name = nameOf(at >= 0 ? rest.slice(at + 3) : rest.replace(/\s*\[.*\]\s*$/, ""));
+      const name = nameOf(at >= 0 ? rest.slice(at + 3) : stripTrailingBracket(rest));
       names.push(name);
       // the heading's own text up to the title is the place: the project (`|unit| `) and the file
       const place = at >= 0 ? fail[1].slice(0, fail[1].length - rest.length + at) : fail[1];
@@ -264,7 +285,21 @@ function jest(lines: string[]): Found {
 
 const NODE_COUNT = /^\s*(?:ℹ|#)\s+(tests|suites|pass|fail|cancelled|skipped|todo)\s+(\d+)\s*$/;
 const NODE_FAILING = /^\s*✖ failing tests:\s*$/;
-const NODE_FAILED = /^\s*✖\s+(\S.*?)\s+\(\d+(?:\.\d+)?ms\)\s*$/;
+/** Linear-time match equivalent to `/^\s*\u2716\s+(\S.*?)\s+\(\d+(?:\.\d+)?ms\)\s*$/` without lazy-wildcard backtracking. */
+function matchNodeFailed(line: string): string | null {
+  if (line.includes("\n") || line.includes("\r")) return null;
+  const trimmed = line.trimEnd();
+  if (!trimmed.endsWith("ms)")) return null;
+  const open = trimmed.lastIndexOf("(");
+  if (open <= 0 || !/^\(\d+(?:\.\d+)?ms\)$/.test(trimmed.slice(open))) return null;
+  const beforeParen = trimmed.slice(0, open);
+  const nameEnd = beforeParen.trimEnd().length;
+  if (nameEnd === beforeParen.length) return null;
+  const head = /^\s*\u2716\s+/.exec(beforeParen.slice(0, nameEnd));
+  if (!head) return null;
+  const name = beforeParen.slice(head[0].length, nameEnd);
+  return name.length > 0 ? name : null;
+}
 const TAP_NOT_OK = /^(\s*)not ok \d+ - (.+?)(?:\s+# (SKIP|TODO)\b.*)?$/;
 
 function node(lines: string[]): Found {
@@ -294,11 +329,11 @@ function node(lines: string[]): Found {
       listing = true;
       continue;
     }
-    const failed = listing ? NODE_FAILED.exec(line) : null;
+    const failed = listing ? matchNodeFailed(line) : null;
     if (failed) {
-      names.push(nameOf(failed[1]));
+      names.push(nameOf(failed));
       // what follows is the error, up to its stack, and the next failure begins with `test at file:line` and its own `✖`
-      keep(wrong, nameOf(failed[1]), messageFrom(lines, i + 1, /^(?:test at |\s*✖)/));
+      keep(wrong, nameOf(failed), messageFrom(lines, i + 1, /^(?:test at |\s*\u2716)/));
     }
     // the TAP reporter marks a failure `not ok N - name`, and a suite that failed because a test in it did is marked too:
     // its block says `type: 'suite'`
@@ -1302,7 +1337,7 @@ function folderFrom(word: string, at: string, home: string | null | undefined): 
   if (word === "~" || word.startsWith("~/")) return home ? home + word.slice(1) : null;
   if (word.startsWith("~")) return null;
   if (word.startsWith("/") || /^[A-Za-z]:[\\/]/.test(word)) return word;
-  return `${at.replace(/[\\/]+$/, "")}/${word}`;
+  return `${trimEndChars(at, "/\\")}/${word}`;
 }
 
 /** Whether a test run of `line` runs outside `root`, the folder a lane works in: after a `cd` or `pushd` to a folder outside

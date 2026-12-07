@@ -1,4 +1,5 @@
 import { pickTitle, type TitleSource } from "./titles";
+import { trimEndChars } from "../lib/linearText";
 import { isAppStore } from "../appStore";
 import { t } from "../i18n";
 import { harness, harnessByName } from "../harness/registry";
@@ -250,7 +251,7 @@ export function agentLabel(id: AgentId, agents: AgentInfo[] | null | undefined):
 
 /** The last folder segment of a macOS/Linux or Windows path: `/a/b/` -> `b`, `C:\\x\\y` -> `y`, `/` -> `/`. */
 export function folderName(path: string): string {
-  const trimmed = path.replace(/[\\/]+$/, "");
+  const trimmed = trimEndChars(path, "/\\");
   if (!trimmed) return path ? "/" : "";
   if (/^[A-Za-z]:$/.test(trimmed)) return `${trimmed}\\`;
   const parts = trimmed.split(/[\\/]/);
@@ -259,7 +260,7 @@ export function folderName(path: string): string {
 
 /** The folder that holds `path`: `~/code/x` -> `~/code`, `/x` -> `/`. */
 export function parentPath(path: string): string {
-  const trimmed = path.replace(/[\\/]+$/, "");
+  const trimmed = trimEndChars(path, "/\\");
   const i = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
   if (i < 0) return "";
   return i === 0 ? trimmed[0] : trimmed.slice(0, i);
@@ -268,7 +269,7 @@ export function parentPath(path: string): string {
 /** `/home/k/code/x` -> `~/code/x` when it is under `home`. */
 export function tildePath(path: string, home: string | null): string {
   if (!home) return path;
-  const h = home.replace(/[\\/]+$/, "");
+  const h = trimEndChars(home, "/\\");
   if (h && (path === h || path.startsWith(`${h}/`) || path.startsWith(`${h}\\`))) return `~${path.slice(h.length)}`;
   return path;
 }

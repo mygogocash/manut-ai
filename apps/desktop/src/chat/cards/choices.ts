@@ -10,12 +10,16 @@ export interface ParsedChoice {
   recommended: boolean;
 }
 
-const BADGE = /\s*\((?:Recommended|권장)\)$/i;
+function stripBadge(text: string): string {
+  const lower = text.toLowerCase();
+  const suffixLen = lower.endsWith("(recommended)") ? 13 : text.endsWith("(권장)") ? 4 : 0;
+  return suffixLen > 0 ? text.slice(0, text.length - suffixLen).trimEnd() : text;
+}
 
 export function parseChoice(raw: string): ParsedChoice {
   let text = raw.trim();
   let recommended = false;
-  const stripped = text.replace(BADGE, "");
+  const stripped = stripBadge(text);
   if (stripped && stripped !== text) {
     text = stripped;
     recommended = true;

@@ -162,13 +162,46 @@ export function withHeard(base: string, heard: string): string {
   return /\s$/.test(base) ? base + words : `${base} ${words}`;
 }
 
+/** Replaces markdown images (`![alt](url)`) or links (`[label](url)`) with their label in O(n) without regex backtracking. */
+function stripMarkdownLinks(s: string, opts: { onlyImages?: boolean; requireLabel?: boolean }): string {
+  const { onlyImages = false, requireLabel = false } = opts;
+  let out = "";
+  let pos = 0;
+  let lastEmit = 0;
+  while (pos < s.length) {
+    const open = s.indexOf("[", pos);
+    if (open < 0) break;
+    const hasBang = open > 0 && s.charCodeAt(open - 1) === 33 && open - 1 >= lastEmit;
+    if (onlyImages && !hasBang) {
+      pos = open + 1;
+      continue;
+    }
+    const closeBracket = s.indexOf("]", open + 1);
+    if (closeBracket < 0) break;
+    if (s.charCodeAt(closeBracket + 1) !== 40) {
+      pos = closeBracket + 1;
+      continue;
+    }
+    const closeParen = s.indexOf(")", closeBracket + 2);
+    if (closeParen < 0) break;
+    if (requireLabel && closeBracket === open + 1) {
+      pos = closeBracket + 1;
+      continue;
+    }
+    const matchStart = onlyImages ? open - 1 : open;
+    out += s.slice(lastEmit, matchStart) + s.slice(open + 1, closeBracket);
+    lastEmit = closeParen + 1;
+    pos = lastEmit;
+  }
+  return lastEmit === 0 ? s : out + s.slice(lastEmit);
+}
+
 /** An answer as words to read aloud: the markdown's marks go, a link reads as its text, and code and addresses are left
  *  out (read aloud they are noise; they stay on screen). Lines stay lines, so the voice pauses between them. */
 export function speakable(md: string): string {
-  return md
-    .replace(/```[\s\S]*?(```|$)/g, "\n")
-    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+  const withoutCode = md.replace(/```[\s\S]*?(```|$)/g, "\n");
+  const withoutImages = stripMarkdownLinks(withoutCode, { onlyImages: true });
+  return stripMarkdownLinks(withoutImages, { requireLabel: true })
     .replace(/<?https?:\/\/[^\s>)]+>?/g, "")
     .replace(/`([^`]*)`/g, "$1")
     .split("\n")
