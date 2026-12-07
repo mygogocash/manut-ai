@@ -19,6 +19,8 @@ export function MachineEditorPanel({ m, remote, name, chat }: { m: MacStrings; r
   const [opened, setOpened] = useState<RemoteEditorId | null>(null);
   // A late answer changes nothing: each opening takes a number before it waits, and only the latest may say "Opened".
   const turn = useRef(0);
+  const card = useRef<HTMLElement>(null);
+  const openButton = useRef<HTMLButtonElement>(null);
   const view = remote.view;
   const editors = remote.editors();
   if (view.phase !== "paired" || !editors.length) return null;
@@ -27,7 +29,7 @@ export function MachineEditorPanel({ m, remote, name, chat }: { m: MacStrings; r
   const busy = view.operation.busy || !!view.operation.confirm;
   const title = m.editor.title(name);
   return (
-    <section className="box" style={OWNER_CARD} aria-label={title} data-testid="machine-editor">
+    <section ref={card} tabIndex={-1} className="box" style={{ ...OWNER_CARD, outline: "none" }} aria-label={title} data-testid="machine-editor">
       <h2 style={{ margin: 0, fontSize: 17 }}>{title}</h2>
       <p className="hint" style={{ margin: 0 }}>{m.editor.help(name)}</p>
       <form style={COLUMN} onSubmit={(e) => {
@@ -35,8 +37,14 @@ export function MachineEditorPanel({ m, remote, name, chat }: { m: MacStrings; r
         if (busy) return;
         const mine = ++turn.current;
         setOpened(null);
+        // The operation disables the button the person just pressed, so focus moves to the card first and returns to the
+        // button once the answer is in, but only if focus is still on the card or has been dropped to the page.
+        card.current?.focus();
         void remote.openInEditor({ chat }, chosen).then((answer) => {
-          if (mine === turn.current) setOpened(answer?.t === "done" ? chosen : null);
+          if (mine !== turn.current) return;
+          setOpened(answer?.t === "done" ? chosen : null);
+          const active = document.activeElement;
+          if (!active || active === document.body || active === card.current) openButton.current?.focus();
         });
       }}>
         <label style={COLUMN}>{m.editor.editor}
@@ -44,9 +52,10 @@ export function MachineEditorPanel({ m, remote, name, chat }: { m: MacStrings; r
             {editors.map((id) => <option key={id} value={id}>{REMOTE_EDITOR_NAMES[id]}</option>)}
           </select>
         </label>
-        <div><button type="submit" className="btn" style={TAP} disabled={busy} data-testid="machine-editor-open">{m.editor.open}</button></div>
+        <div><button ref={openButton} type="submit" className="btn" style={TAP} disabled={busy} data-testid="machine-editor-open">{m.editor.open}</button></div>
       </form>
-      {opened && <p className="hint" role="status" style={{ margin: 0 }} data-testid="machine-editor-opened">{m.editor.opened(REMOTE_EDITOR_NAMES[opened], name)}</p>}
+      {/* No role here: the page's one OperationNote region already announces "Done" for this opening, once. */}
+      {opened && <p className="hint" style={{ margin: 0 }} data-testid="machine-editor-opened">{m.editor.opened(REMOTE_EDITOR_NAMES[opened], name)}</p>}
     </section>
   );
 }

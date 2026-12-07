@@ -77,3 +77,23 @@ it("drops a late answer of an older opening", async () => {
   await act(async () => s.pending[0]!({ t: "done" }));
   expect(screen.queryByTestId("machine-editor-opened")).toBeNull();
 });
+
+it("moves focus to the card before the operation disables the button, and back after the answer", async () => {
+  const s = stand();
+  render(s.panel());
+  const button = screen.getByTestId("machine-editor-open") as HTMLButtonElement;
+  button.focus();
+  fireEvent.submit(button.closest("form")!);
+  // The button is about to be disabled by the operation, so focus has already left it.
+  expect(document.activeElement).toBe(screen.getByTestId("machine-editor"));
+  await act(async () => s.pending[0]!({ t: "done" }));
+  expect(document.activeElement).toBe(button);
+});
+
+it("announces nothing itself: the page's one status region says Done", async () => {
+  const s = stand();
+  render(s.panel());
+  fireEvent.click(screen.getByTestId("machine-editor-open"));
+  await act(async () => s.pending[0]!({ t: "done" }));
+  expect(screen.getByTestId("machine-editor-opened").getAttribute("role")).toBeNull();
+});
