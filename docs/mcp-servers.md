@@ -278,8 +278,20 @@ The folder rule's own limits:
   included, is held back. A chat nobody chose a folder for no longer starts there: it starts in `~/.manut/scratch`
   (0700, made by `scratch_folder`), so the home folder is noted only when a person picks it. A row held back by a noted
   folder names it, and "Forget this folder" (`mcp_servers_forget_folder`) takes it out of `folders.json`, so a program it
-  alone held back is handed again until a session starts there again. A folder of a lane or the project a lane was made
-  from is not in the file and has no such button (item 298c).
+  alone held back is handed again until a session starts there again. The bottom panel's login shell with no folder (or
+  a gone one) starts in the same scratch folder, and in the home folder only when the scratch folder cannot be made
+  (`shell_fallback`, item 298d). A folder of a lane or the project a lane was made from has no such button, since it
+  cannot be forgotten while the lane exists, unless a session started in that same folder has also noted it in
+  `folders.json`: then the row has the button, and forgetting it takes only that note out while the lane record still
+  holds the program's current location back. The row stays held back until the lane is gone (which releases only a
+  program inside that lane's own worktree or the project it was made from, never one under the shared lanes folder
+  outside that worktree, since that folder stays protected even when no lane record exists), or until the person moves
+  the program outside the agent folders and saves its new path (and moves or changes any file argument that still names
+  a file inside such a folder, since that argument holds the server back too). When a noted folder holds the server
+  back, the row shows that folder (`held_in`) and no `held_by`. When only a lane's folder or the project it was made
+  from does, `held_by` holds that folder's path, which is the project's, the shared lanes folder or the worktree path a
+  lane was given outside the shared folder, not a lane's identity, and the row says "A lane's folder holds it back" so a
+  person knows where the program must not live (item 298d).
 - What a program loads from elsewhere is not followed: the interpreter its first line names, a module it imports, a file
   it reads by a name of its own, or a path inside a longer argument (`-s<path>`, code given to `-e`).
 - A file an argument names inside such a folder is held back whether the program runs it or only reads it (a database

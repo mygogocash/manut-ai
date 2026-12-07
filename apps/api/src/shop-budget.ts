@@ -10,13 +10,14 @@
 
 import { callerOf, callerSees, readShop, type PeopleEnv } from "./people";
 import type { UsageState } from "./model-meter";
-import { bangkokMonth, ceilSatang, effectiveCap, floorSatang, gatewaySettings, MILLISATANG_PER_SATANG,
+import { bangkokMonth, ceilSatang, floorSatang, gatewaySettings, MILLISATANG_PER_SATANG,
   type GatewaySettingsEnv } from "./model-price";
+import { shownCap, type SelfServeCapEnv } from "./self-serve-cap";
 import { tenantCall } from "./tenant-data";
 
 export const BUDGET_PATH = "/v1/budget";
 
-export type BudgetEnv = PeopleEnv & GatewaySettingsEnv;
+export type BudgetEnv = PeopleEnv & GatewaySettingsEnv & SelfServeCapEnv;
 
 function json(data: unknown, status = 200): Response {
   // What a shop spends is the owner's business: no browser or proxy keeps a copy.
@@ -45,12 +46,15 @@ export async function budgetRoute(request: Request, url: URL, env: BudgetEnv): P
       return json({ error: "budget_unavailable" }, 503);
     }
     const state = (await response.json()) as UsageState;
-    const cap = effectiveCap(state.capOverride, settings.settings.defaultCapSatang);
+    // The cap the meter's reserve holds the team to (self-serve-cap.ts), so the page never shows another number.
+    const cap = shownCap(env, settings.settings.defaultCapSatang, state);
     const spent = state.totals.spentMillisatang;
     const held = state.holds.reduce((sum, hold) => sum + hold.worstMillisatang, 0);
     const left = cap.capSatang * MILLISATANG_PER_SATANG - spent - held;
     return json({ month, capSatang: cap.capSatang, spentSatang: ceilSatang(spent), heldSatang: ceilSatang(held),
-      remainingSatang: left > 0 ? floorSatang(left) : 0 });
+      remainingSatang: left > 0 ? floorSatang(left) : 0,
+      // A waiting team spending within the self-serve free cap (item 305c): the page says it is a free allowance.
+      ...(cap.freeCap ? { freeCap: true } : {}) });
   } catch {
     return json({ error: "budget_unavailable" }, 503);
   }

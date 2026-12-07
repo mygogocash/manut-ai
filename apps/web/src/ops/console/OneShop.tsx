@@ -1,43 +1,20 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { useApi, type RoutinesView, type Shop, type Team, type WorkerMember } from "../../api";
-import { formatIsoDate, formatStamp } from "../../format";
-import { useLoad } from "../useLoad";
-import { isAuthError, memberName, routinesErrorText, runText, shopsWords } from "../words";
-import { Pending, SpendCell, StateCell, Unreadable } from "./cells";
-import { withDeadline } from "./deadline";
-import { ageText, failedRunsOf, healthOf, waitingOf, waitingRepliesOf, type Health } from "./health";
-import { ArrowLeftIcon } from "./icons";
+import { useApi, type Shop } from "../../api";
+import { isAuthError, routinesErrorText } from "../words";
+import { failedRunsOf, waitingOf, waitingRepliesOf } from "./health";
 import { offlineText } from "./offline";
-import { OPEN_ORDER, type ShopPage } from "./pages";
-import { PauseAsk } from "./PauseAsk";
-import { heldReplies, type HeldReply } from "./redact";
-import { readingOf, spendOf, type Reading } from "./rows";
+import type { ShopPage } from "./pages";
+import { OneShopFacts, OneShopHeader, OneShopLinks, PauseSection } from "./OneShopParts";
+import type { HeldReply } from "./redact";
+import { readingOf, type Reading } from "./rows";
 import { OfflineBanner, ReadBanner } from "./screens";
 import { consoleStrings } from "./strings";
+import { failuresOf, shownTeamOf, useLive, usePageFocus, useShopReads, type Done } from "./oneShopState";
 import { useNow } from "./useNow";
-import { WaitingReplies } from "./WaitingReplies";
 import "./console.css";
 
 const W = consoleStrings;
 
-const MEMBERS: readonly WorkerMember[] = ["nam", "pim", "ton"];
-
-/// What a pause that went through left behind on the page.
-type Done = {
-  /// The reason that was typed, which is shown back and never sent.
-  reason: string;
-  /// The team as the pause answered, or null when it did not say.
-  team: Team | null;
-  /// The routines read that was on screen when the pause answered: it says nothing about the pause, so only another read, made after it,
-  /// may outdate the confirmation. A read is told from another by being a different object, not by its time, which two reads may share
-  /// and a clock may take back.
-  readBefore: RoutinesView | null;
-  /// When the pause answered, in epoch milliseconds: the time of the team the page shows until a read made after it has come back.
-  at: number;
-  /// A read made after the pause has come back well. From then on the page is told what it read, and the pause's own answer is never
-  /// asked again, even when a later read fails: it would bring back a team that the read after the pause had already corrected.
-  superseded: boolean;
-};
 
 /// How often the age of the oldest waiting approval is drawn again while the page is open and online: often enough that "under 1 min"
 /// is not still there ten minutes later, and no request is made for it.
@@ -49,11 +26,6 @@ function shownAt(read: Reading<unknown>): number | null {
   return read.status === "ok" ? read.at : null;
 }
 
-/// A member's state as the team has it: off when its shop turned it off, paused with the whole team, on otherwise.
-function memberState(team: Team, member: WorkerMember): { label: string; className: string } {
-  if (!team.members.includes(member)) return { label: W.oneShop.teamOff, className: "tag" };
-  return team.paused ? { label: W.shops.state.paused, className: "tag warn" } : { label: W.oneShop.teamOn, className: "tag ok" };
-}
 
 /// One shop, in the redesign's words: how its team is, what failed last and why, the approvals waiting by how long they have
 /// waited, and this month's spend, then the one thing an operator may do to the shop, pause its team, with a reason. Everything is
@@ -78,33 +50,7 @@ export function OneShop({ shop, online, onBack, onOpen, onRefused, onReloadShop,
 }) {
   const api = useApi();
   const now = useNow(AGE_TICK_MS, online);
-  // Held while offline, as the table's reads are: an answer that lands after the browser went offline does not move a page that
-  // says it is frozen, and the page reads again when the browser is back. Each read is given up on at the deadline, as the table's are:
-  // a request that never comes back is a fact that could not be read, with the way to read again, and not a bar for ever, and Pause is
-  // not kept off for ever by the read that checks a failed pause.
-  const routines = useLoad(
-    () => withDeadline((options) => api.getRoutines(shop.tenant, options)),
-    `one:routines:${shop.tenant}`,
-    { hold: !online },
-  );
-  // "Spend this month" is one Bangkok month's figure, so its read is keyed by the month: a page left open past midnight on the 1st
-  // clears the old month's total, which would otherwise be called this month's until someone pressed Refresh, and reads again. The month
-  // comes from the page's clock, which stands still while the browser is offline (`useNow`), so a frozen page keeps what it had; the
-  // API still decides which month it answers for.
-  const month = formatIsoDate(new Date(now).toISOString()).slice(0, 7);
-  const usage = useLoad(
-    () => withDeadline((options) => api.getModelUsage(shop.tenant, undefined, options)),
-    `one:usage:${shop.tenant}:${month}`,
-    { hold: !online },
-  );
-  // The only read that carries a reply's words, and the only way to count the approvals waiting and list them: the API has no route
-  // that counts them (docs/decisions/332-redesign-console.md). Each reply is kept as its id, state, time and card alone as the answer
-  // arrives (`heldReplies`), so what the page holds, and what its rows are drawn from, is states and times.
-  const actions = useLoad(
-    () => withDeadline(() => api.listActions(shop.tenant).then(heldReplies)),
-    `one:actions:${shop.tenant}`,
-    { hold: !online },
-  );
+  const { routines, usage, actions } = useShopReads(shop, online, now);
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [pauseError, setPauseError] = useState<string | null>(null);
@@ -125,41 +71,9 @@ export function OneShop({ shop, online, onBack, onOpen, onRefused, onReloadShop,
   /// What became of a failed pause is not known until the team has been read well since, and the banner for a read that failed does
   /// not say that nothing was changed while it is not.
   const [unsure, setUnsure] = useState(false);
-  /// False once the page is gone, whether it was left or the key was forgotten. A pause that was on its way then is not applied to
-  /// the console, which may by now hold another key: a refusal of the old one must not turn the new session into Not staff.
-  const live = useRef(true);
-  const heading = useRef<HTMLHeadingElement>(null);
-  const opener = useRef<HTMLButtonElement>(null);
-  const doneBox = useRef<HTMLDivElement>(null);
-  const askBox = useRef<HTMLDivElement>(null);
-  const focusOpener = useRef(false);
-
-  useEffect(() => {
-    live.current = true;
-    return () => {
-      live.current = false;
-    };
-  }, []);
-
-  // The page opened on a click or a key, so a screen reader is taken to what it opened on.
-  useEffect(() => {
-    heading.current?.focus();
-  }, []);
-  // When the ask closes without pausing, focus goes back to the button that opened it, and to the answer when it is paused. Offline that
-  // button is off and cannot take focus, so focus goes to the shop's name, as it did when the page opened.
-  useEffect(() => {
-    if (asking || !focusOpener.current) return;
-    focusOpener.current = false;
-    const button = opener.current;
-    if (button && !button.disabled) button.focus();
-    else heading.current?.focus();
-  }, [asking]);
-  // The confirmation takes focus when it appears, and only then. `done` is replaced by a copy when a read made after the pause comes
-  // back (`superseded`), and that must not pull focus back from wherever the operator has moved it since.
+  const live = useLive();
   const confirmed = done !== null;
-  useEffect(() => {
-    if (confirmed) doneBox.current?.focus();
-  }, [confirmed]);
+  const { heading, opener, doneBox, askBox, focusOpener } = usePageFocus(asking, confirmed);
   useEffect(() => {
     if ([routines.error, usage.error, actions.error].some(isAuthError)) onRefused();
   }, [routines.error, usage.error, actions.error, onRefused]);
@@ -171,18 +85,7 @@ export function OneShop({ shop, online, onBack, onOpen, onRefused, onReloadShop,
   // A read made after the pause has come back well: the pause's own answer has done its work and is not asked again (`Done.superseded`).
   // Set in the render, so that no drawing of the page can show the old answer after the read that corrected it.
   if (done !== null && !done.superseded && read !== null && read !== done.readBefore) setDone({ ...done, superseded: true });
-  // What the pause answered with stands for the team until a read made after it has come back: while the read on screen is the one from
-  // before the pause, and also while there is none, because the routines had not been read when the pause was made or could not be since.
-  // The confirmation and the team do not disagree for as long as the read is slow, or fails; and once a newer read has come back, a
-  // later one that fails leaves the team unread, and does not bring the pause's answer back.
-  const acknowledged = done !== null && done.team !== null && !done.superseded && (read === null || read === done.readBefore) ? done.team : null;
-  // The team on screen is the pause's answer for as long as that stands, and the page says when it was read like any other fact.
-  const acknowledgedAt = acknowledged !== null && done !== null ? done.at : null;
-  // The routines, which carry the failed runs, are only ever what was read; only their team is the acknowledged one.
-  const view: RoutinesView | null = read !== null && acknowledged !== null ? { ...read, team: acknowledged } : read;
-  const team: Team | null = view?.team ?? acknowledged;
-  // A paused team is said before anything else about the shop, so it needs no read of the routines to be said.
-  const health: Health = view === null && acknowledged?.paused ? { kind: "paused", since: acknowledged.since } : healthOf(view);
+  const { view, team, health, acknowledgedAt } = shownTeamOf(done, read);
   const failedRuns = view ? failedRunsOf(view) : [];
   const waiting = actionsRead.status === "ok" ? waitingOf(actionsRead.value, now) : null;
   const waitingReplies = actionsRead.status === "ok" ? waitingRepliesOf(actionsRead.value) : [];
@@ -191,8 +94,7 @@ export function OneShop({ shop, online, onBack, onOpen, onRefused, onReloadShop,
   // rows are hidden, it is not, and its time is not the time of anything shown.
   const cardAnsweredAt =
     cardAnswer !== null && actionsRead.status === "ok" && actionsRead.value.includes(cardAnswer.on) ? cardAnswer.at : null;
-  const refused = [routines.error, usage.error, actions.error].some(isAuthError);
-  const couldntRead = !refused && [routines.error, usage.error, actions.error].some(Boolean);
+  const { couldntRead } = failuresOf([routines.error, usage.error, actions.error]);
 
   // The confirmation is about one pause. A read made after it that shows the team on again (the owner resumed it, and Refresh was
   // pressed) has outdated it, so it goes and the pause button comes back, rather than staying hidden behind a note that is no
@@ -225,7 +127,7 @@ export function OneShop({ shop, online, onBack, onOpen, onRefused, onReloadShop,
     if (askBox.current?.contains(document.activeElement)) focusOpener.current = true;
     setAsking(false);
     setPauseError(null);
-  }, [teamIsPaused]);
+  }, [teamIsPaused, askBox, focusOpener]);
 
   function refresh() {
     onReloadShop?.();
@@ -269,21 +171,7 @@ export function OneShop({ shop, online, onBack, onOpen, onRefused, onReloadShop,
 
   return (
     <>
-      <div className="top">
-        <button type="button" className="btn ghost" onClick={onBack}>
-          <ArrowLeftIcon />
-          {W.oneShop.back}
-        </button>
-        <h1 ref={heading} tabIndex={-1}>
-          {shop.name}
-        </h1>
-        <StateCell state={health} />
-        <div className="acts">
-          <button type="button" className="btn ghost" disabled={!online} onClick={refresh}>
-            {W.shops.refresh}
-          </button>
-        </div>
-      </div>
+      <OneShopHeader name={shop.name} health={health} online={online} headingRef={heading} onBack={onBack} onRefresh={refresh} />
       <div className="con-one">
         {online ? null : (
           <OfflineBanner>
@@ -301,143 +189,40 @@ export function OneShop({ shop, online, onBack, onOpen, onRefused, onReloadShop,
           </ReadBanner>
         ) : null}
 
-        <dl className="con-list">
-          <div>
-            <dt>{W.oneShop.team}</dt>
-            <dd>
-              {team !== null ? (
-                <>
-                  <span className={team.paused ? "tag warn" : "tag ok"}>{team.paused ? W.shops.state.paused : W.oneShop.teamOn}</span>
-                  {team.paused && team.since ? W.oneShop.since(formatStamp(team.since, now)) : null}
-                  <ul className="con-members">
-                    {MEMBERS.map((member) => {
-                      const state = memberState(team, member);
-                      return (
-                        <li key={member}>
-                          {memberName(member)} <span className={state.className}>{state.label}</span>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </>
-              ) : routinesRead.status === "pending" ? (
-                <Pending />
-              ) : (
-                <Unreadable />
-              )}
-            </dd>
-          </div>
+        <OneShopFacts
+          shop={shop}
+          online={online}
+          now={now}
+          team={team}
+          routinesPending={routinesRead.status === "pending"}
+          hasView={view !== null}
+          failedRuns={failedRuns}
+          actionsPending={actionsRead.status === "pending"}
+          waiting={waiting}
+          waitingReplies={waitingReplies}
+          usageRead={usageRead}
+          onCardAnswered={(on, at) => setCardAnswer({ on, at })}
+          onRefused={onRefused}
+        />
 
-          {failedRuns.length > 0 ? (
-            failedRuns.map((failed) => (
-              <div key={failed.routineId}>
-                <dt>{failed.name}</dt>
-                <dd>
-                  {W.oneShop.failedAt(formatStamp(failed.run.at, now))}
-                  {runText(failed.run) ? ` · ${runText(failed.run)}` : ""}
-                </dd>
-              </div>
-            ))
-          ) : (
-            <div>
-              <dt>{W.oneShop.failedRuns}</dt>
-              <dd>
-                {routinesRead.status === "pending" ? <Pending /> : view === null ? <Unreadable /> : W.oneShop.noFailedRuns}
-              </dd>
-            </div>
-          )}
+        <OneShopLinks shop={shop} onOpen={onOpen} />
 
-          <div>
-            <dt>{W.oneShop.approvals}</dt>
-            <dd>
-              {actionsRead.status === "pending" ? (
-                <Pending />
-              ) : waiting === null ? (
-                <Unreadable />
-              ) : waiting.count === 0 ? (
-                W.oneShop.noApprovals
-              ) : (
-                <>
-                  {W.oneShop.approvalsValue(waiting.count, ageText(waiting.oldestMs ?? 0))}
-                  <WaitingReplies
-                    replies={waitingReplies}
-                    shop={shop}
-                    online={online}
-                    now={now}
-                    onCardAnswered={(on, at) => setCardAnswer({ on, at })}
-                    onRefused={onRefused}
-                  />
-                </>
-              )}
-            </dd>
-          </div>
-
-          <div>
-            <dt>{W.oneShop.spend}</dt>
-            <dd>
-              <SpendCell spend={spendOf(usageRead)} full />
-            </dd>
-          </div>
-        </dl>
-
-        <div className="con-links" role="group" aria-label={W.oneShop.pages}>
-          {OPEN_ORDER.map((page) => (
-            <button
-              key={page}
-              type="button"
-              className="lk"
-              aria-label={shopsWords.openLabel(shopsWords.open[page], shop.name)}
-              onClick={() => onOpen(page)}
-            >
-              {shopsWords.open[page]}
-            </button>
-          ))}
-        </div>
-
-        {done !== null ? (
-          <div ref={doneBox} className="banner ok con-done" role="status" tabIndex={-1}>
-            <p>{W.pause.done(shop.name)}</p>
-            <p>{W.pause.yourReason(done.reason)}</p>
-            <p>{W.pause.ownerNotTold}</p>
-            <p>{W.pause.resumeWhere}</p>
-          </div>
-        ) : asking ? (
-          // Before the paused note, so that the ask is still there for the one frame in which the team is found paused and the page
-          // puts it away (above), and can tell where the keyboard is.
-          <PauseAsk
-            ref={askBox}
-            shop={shop.name}
-            busy={busy}
-            checking={checking !== null}
-            error={pauseError}
-            offline={!online}
-            onPause={(reason) => void pause(reason)}
-            onCancel={closeAsk}
-          />
-        ) : health.kind === "paused" ? (
-          <div className="con-done">
-            <p>{W.pause.alreadyPaused}</p>
-            <p className="mut">{W.pause.resumeWhere}</p>
-          </div>
-        ) : (
-          <div className="con-acts">
-            <button
-              ref={opener}
-              type="button"
-              className="btn danger solid"
-              disabled={!online}
-              aria-describedby={online ? undefined : "con-offline-why"}
-              onClick={() => setAsking(true)}
-            >
-              {W.pause.button}
-            </button>
-            {online ? null : (
-              <span id="con-offline-why" className="mut">
-                {W.offline.actionsOff}
-              </span>
-            )}
-          </div>
-        )}
+        <PauseSection
+          shop={shop}
+          online={online}
+          done={done}
+          asking={asking}
+          busy={busy}
+          checking={checking !== null}
+          pauseError={pauseError}
+          paused={health.kind === "paused"}
+          doneRef={doneBox}
+          askRef={askBox}
+          openerRef={opener}
+          onAsk={() => setAsking(true)}
+          onPause={(reason) => void pause(reason)}
+          onCancel={closeAsk}
+        />
       </div>
     </>
   );
