@@ -64,7 +64,43 @@ function rememberHeld<T>(map: Map<string, T>, id: string, entry: T): void {
   map.set(id, entry);
 }
 
+type ShopCallResult<T> = {
+  readonly done: Done<T>;
+  /** True only when the request never left the device (pre-flight offline) or got a definitive non-executed 429. */
+  readonly retryableUnspent: boolean;
+};
+
 /** Sends one allowlisted shop-scoped control request through `CloudClient`, failing closed when offline or malformed. */
+async function callShopDetailed<T>(
+  client: CloudClient,
+  workspace: string,
+  route: CloudShopRoute,
+  fields: Readonly<Record<string, unknown>> | undefined,
+  read: (body: unknown) => T | null,
+  options: CloudControlOptions = {},
+  revalidateOwnerOnly = true,
+): Promise<ShopCallResult<T>> {
+  const online = options.isOnline ?? isNavigatorOnline;
+  if (!online()) return { done: { ok: false, code: "network" }, retryableUnspent: true };
+  const result = await client.webShop({ workspace, route, ...(fields ? { fields } : {}) });
+  if (!result.ok) {
+    return { done: { ok: false, code: result.refusal.kind === "offline" ? "network" : "bad_response" }, retryableUnspent: false };
+  }
+  const answer = result.value;
+  if (answer.status >= 200 && answer.status < 300) {
+    const value = read(answer.body);
+    return value === null
+      ? { done: { ok: false, code: "bad_response" }, retryableUnspent: false }
+      : { done: { ok: true, value }, retryableUnspent: false };
+  }
+  const code = isRecord(answer.body) ? text(answer.body.error) : null;
+  // Any 401 or owner-only 403 triggers account revalidation so a signed-out or demoted helper loses owner controls at once.
+  if (answer.status === 401 || (revalidateOwnerOnly && answer.status === 403 && code === "owner_only")) {
+    options.onEnded?.();
+  }
+  return { done: { ok: false, code: code ?? "bad_response" }, retryableUnspent: answer.status === 429 };
+}
+
 async function callShop<T>(
   client: CloudClient,
   workspace: string,
@@ -72,21 +108,9 @@ async function callShop<T>(
   fields: Readonly<Record<string, unknown>> | undefined,
   read: (body: unknown) => T | null,
   options: CloudControlOptions = {},
+  revalidateOwnerOnly = true,
 ): Promise<Done<T>> {
-  const online = options.isOnline ?? isNavigatorOnline;
-  if (!online()) return { ok: false, code: "network" };
-  const result = await client.webShop({ workspace, route, ...(fields ? { fields } : {}) });
-  if (!result.ok) {
-    return { ok: false, code: result.refusal.kind === "offline" ? "network" : "bad_response" };
-  }
-  const answer = result.value;
-  if (answer.status >= 200 && answer.status < 300) {
-    const value = read(answer.body);
-    return value === null ? { ok: false, code: "bad_response" } : { ok: true, value };
-  }
-  const code = isRecord(answer.body) ? text(answer.body.error) : null;
-  if (answer.status === 401 && code === "signed_out") options.onEnded?.();
-  return { ok: false, code: code ?? "bad_response" };
+  return (await callShopDetailed(client, workspace, route, fields, read, options, revalidateOwnerOnly)).done;
 }
 
 type HeldAsk = {
@@ -230,7 +254,7 @@ export function cloudScheduledApi(client: CloudClient, shop: string, options: Cl
       if (mine.request.expiresAt !== undefined && mine.request.expiresAt <= now()) return { ok: false, code: "approval_expired" };
       mine.spending = true;
       try {
-        const got = await callShop(
+        const { done, retryableUnspent } = await callShopDetailed(
           client,
           shop,
           "POST /v1/web/routines/remove",
@@ -238,10 +262,17 @@ export function cloudScheduledApi(client: CloudClient, shop: string, options: Cl
           (body) => (isRecord(body) && body.removed === id ? id : null),
           options,
         );
-        if (!got.ok) return got;
+        if (!done.ok) {
+          // Once the destructive POST left the device, ambiguous post-dispatch failures consume the held approval so it cannot replay.
+          if (!retryableUnspent) {
+            mine.spent = true;
+            held.delete(ask.id);
+          }
+          return done;
+        }
         mine.spent = true;
         held.delete(ask.id);
-        return got;
+        return done;
       } finally {
         mine.spending = false;
       }
@@ -354,7 +385,7 @@ export function cloudCustomizeApi(
       if (mine.request.expiresAt !== undefined && mine.request.expiresAt <= now()) return { ok: false, code: "approval_expired" };
       mine.spending = true;
       try {
-        const got = await callShop(
+        const { done, retryableUnspent } = await callShopDetailed(
           client,
           shop,
           "POST /v1/web/memory/forget",
@@ -362,7 +393,13 @@ export function cloudCustomizeApi(
           (body) => (isRecord(body) && body.id === fact.id ? fact.id : null),
           options,
         );
-        if (!got.ok) return got;
+        if (!done.ok) {
+          if (!retryableUnspent) {
+            mine.spent = true;
+            held.delete(ask.id);
+          }
+          return done;
+        }
         mine.spent = true;
         held.delete(ask.id);
         return { ok: true, value: null };
@@ -393,6 +430,8 @@ export async function readCloudBudget(
       return whole(spentSatang) && whole(capSatang) ? { spentSatang, capSatang } : null;
     },
     options,
+    // Helpers without a `sales` grant legitimately receive 403 `owner_only` on budget without being demoted.
+    false,
   );
   return got.ok ? got.value : null;
 }
@@ -545,18 +584,56 @@ export function cloudExportName(shop: string, at: number): string {
   return `manut-ai-export-${safe}-${new Date(at).toISOString().slice(0, 10)}.json`;
 }
 
-/** Exact confirmation held in memory for this session after an incomplete or unconfirmed account deletion so the retry
- *  resubmits it unchanged (docs/decisions/344b-sites-data.md). Never persisted to storage. */
-let heldCloudDeletion: OwnedConfirmation | null = null;
+type HeldCloudDeletion = {
+  readonly person: string | null;
+  readonly owned: OwnedConfirmation;
+};
 
-/** Whether a stopped account deletion is waiting to be finished. */
-export function hasHeldCloudDeletion(): boolean {
-  return heldCloudDeletion !== null;
+/** Exact confirmation held in memory for this session after an incomplete or unconfirmed account deletion so the retry
+ *  resubmits it unchanged (docs/decisions/344b-sites-data.md). Scoped by the signed-in person id (`you`), cleared on
+ *  explicit sign-out, and never persisted to storage. */
+let heldCloudDeletion: HeldCloudDeletion | null = null;
+const heldDeletionListeners = new Set<() => void>();
+
+function setHeldCloudDeletion(next: HeldCloudDeletion | null): void {
+  heldCloudDeletion = next;
+  for (const listener of heldDeletionListeners) listener();
 }
 
-/** Clears held deletion state (for tests). */
+function personOfWorkspaces(workspaces: readonly CloudWorkspace[]): string | null {
+  for (const one of workspaces) {
+    if (typeof one.you === "string" && one.you.length > 0) return one.you;
+  }
+  return null;
+}
+
+function heldDeletionFor(workspaces?: readonly CloudWorkspace[]): OwnedConfirmation | null {
+  if (heldCloudDeletion === null) return null;
+  if (!workspaces || workspaces.length === 0 || heldCloudDeletion.person === null) {
+    return heldCloudDeletion.owned;
+  }
+  const person = personOfWorkspaces(workspaces);
+  if (person !== null && person !== heldCloudDeletion.person) return null;
+  return heldCloudDeletion.owned;
+}
+
+/** Whether a stopped account deletion is waiting to be finished for the active session's person. */
+export function hasHeldCloudDeletion(workspaces?: readonly CloudWorkspace[]): boolean {
+  return heldDeletionFor(workspaces) !== null;
+}
+
+/** Subscribes to changes in held account deletion state so the frame updates reactively. */
+export function subscribeHeldCloudDeletion(listener: () => void): () => void {
+  heldDeletionListeners.add(listener);
+  return () => {
+    heldDeletionListeners.delete(listener);
+  };
+}
+
+/** Clears held deletion state (on explicit sign-out and in tests). */
 export function forgetHeldCloudDeletion(): void {
-  heldCloudDeletion = null;
+  if (heldCloudDeletion === null) return;
+  setHeldCloudDeletion(null);
 }
 
 export interface CloudDataOptions extends CloudControlOptions {
@@ -579,6 +656,7 @@ export function cloudDataApi(
   const online = options.isOnline ?? isNavigatorOnline;
   const held = new Map<string, HeldAsk>();
   let deleting = false;
+  const person = personOfWorkspaces(workspaces);
   const owned: OwnedConfirmation = workspaces.filter((one) => one.role === "owner").map((one) => ({ shop: one.id, name: one.name }));
 
   return {
@@ -678,7 +756,7 @@ export function cloudDataApi(
       if (mine.request.expiresAt !== undefined && mine.request.expiresAt <= now()) return { ok: false, code: "approval_expired" };
       mine.spending = true;
       try {
-        const got = await callShop(
+        const { done, retryableUnspent } = await callShopDetailed(
           client,
           shop,
           "POST /v1/web/chat/threads/remove",
@@ -686,7 +764,13 @@ export function cloudDataApi(
           (body) => (isRecord(body) && body.id === chat.id ? chat.id : null),
           options,
         );
-        if (!got.ok) return got;
+        if (!done.ok) {
+          if (!retryableUnspent) {
+            mine.spent = true;
+            held.delete(ask.id);
+          }
+          return done;
+        }
         mine.spent = true;
         held.delete(ask.id);
         options.onChatRemoved?.(chat.id);
@@ -696,29 +780,30 @@ export function cloudDataApi(
       }
     },
 
-    pending: () => heldCloudDeletion,
+    pending: () => heldDeletionFor(workspaces),
 
     async deleteAccount(confirmation) {
       // Offline before sending: the request never left the device, so keep prior held state unchanged.
       if (!online()) return { ok: false, code: "network" };
       if (deleting) return { ok: false, code: "deletion_running" };
       deleting = true;
+      const ownerPerson = person ?? heldCloudDeletion?.person ?? null;
       try {
         const result = await client.accountDeletion(confirmation);
         if (!result.ok) {
           // The request left the device and its outcome is unknown, so hold the confirmation for Finish deleting.
-          heldCloudDeletion = confirmation;
+          setHeldCloudDeletion({ person: ownerPerson, owned: confirmation });
           return { ok: false, code: "network" };
         }
         const answer = result.value;
         const code = isRecord(answer.body) ? text(answer.body.error) : null;
         if (answer.status === 200 && isRecord(answer.body) && answer.body.deleted === true) {
-          heldCloudDeletion = null;
+          setHeldCloudDeletion(null);
           options.onDeleted();
           return { ok: true, value: null };
         }
         if (answer.status === 500 && code === "deletion_incomplete") {
-          heldCloudDeletion = confirmation;
+          setHeldCloudDeletion({ person: ownerPerson, owned: confirmation });
           return { ok: false, code };
         }
         if (code === "signed_out" || code === "deletion_running" || answer.status === 401) {
@@ -728,7 +813,7 @@ export function cloudDataApi(
         if (answer.status === 503 || answer.status === 429 || code === "account_unavailable" || code === "rate_limited") {
           return { ok: false, code: code ?? (answer.status === 429 ? "rate_limited" : "account_unavailable") };
         }
-        heldCloudDeletion = null;
+        setHeldCloudDeletion(null);
         return { ok: false, code: code ?? "bad_response" };
       } finally {
         deleting = false;
@@ -792,7 +877,7 @@ export function createCloudControlsFactory(factoryOptions: CloudControlsFactoryO
       ...(factoryOptions.isOnline ? { isOnline: factoryOptions.isOnline } : {}),
     };
     const owns = workspace !== null && workspace.role === "owner";
-    const pending = hasHeldCloudDeletion();
+    const pending = hasHeldCloudDeletion(workspaces);
     const dataOptions: CloudDataOptions = {
       ...base,
       onDeleted,

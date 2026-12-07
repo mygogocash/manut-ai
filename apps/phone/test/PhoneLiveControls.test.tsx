@@ -10,6 +10,7 @@ import {
   cloudEn,
   cloudReadsEn,
   forgetHeldCloudDeletion,
+  offlineEn,
   practiceBackend,
   type CloudWorkspace,
   type OfflineStore,
@@ -133,6 +134,7 @@ function makePhoneHarness(options: {
     ],
     deletionMode: "ok" as "ok" | "incomplete_once",
     online: options.online ?? true,
+    offlineClearFails: false,
     apiCleared: 0,
     offlineCleared: 0,
     prefsDoc: options.initialPrefs ?? null,
@@ -346,6 +348,7 @@ function makePhoneHarness(options: {
     turnOff: offlineStatus,
     clear: async () => {
       state.offlineCleared += 1;
+      if (state.offlineClearFails) return { ok: false as const, refusal: "failed" as const };
       return offlineStatus();
     },
     put: async () => offlineStatus(),
@@ -444,8 +447,12 @@ describe("signed-in owner live controls on the phone host (item 344d)", () => {
     expect(screen.getByTestId("settings-budget-used").textContent).toContain(formatMoney(18_725));
     expect(screen.getByTestId("settings-budget-limit").textContent).toContain(formatMoney(50_000));
 
-    // Reload over the same manut-prefs store remembers the chosen workspace (`t_helper`).
+    // Switching from Owner to Helper drops the Owner's budget synchronously on the switch render (zero 1-frame flash).
+    const slowHelperBudget = deferred<void>();
+    h.state.budgetGate = { shop: HELPER_WS.id, gate: slowHelperBudget.promise };
     fireEvent.click(within(group).getByText("Noi Studio"));
+    expect(screen.queryByTestId("settings-budget-used")).toBeNull();
+    slowHelperBudget.resolve();
     await waitFor(() => expect(JSON.parse(h.state.prefsDoc!).activeWorkspace).toBe(HELPER_WS.id));
     h.view.unmount();
 
@@ -624,6 +631,44 @@ describe("signed-in owner live controls on the phone host (item 344d)", () => {
     fireEvent.click(await screen.findByTestId("account-finish"));
     await waitFor(() => expect(retry.state.apiCleared).toBe(1));
     await waitFor(() => expect(retry.state.offlineCleared).toBe(1));
+    retry.view.unmount();
+
+    // Explicit Sign out clears heldCloudDeletion so a later account signing in never inherits it.
+    const second = makePhoneHarness({ workspaces: [OWNER_WS] });
+    second.state.deletionMode = "incomplete_once";
+    await screen.findByTestId("cloud-manut");
+    await openMore();
+    fireEvent.click(screen.getByTestId("more-settings"));
+    fireEvent.click(await screen.findByTestId("settings-data"));
+    await screen.findByTestId("data-controls");
+    fireEvent.change(screen.getByTestId("account-name"), { target: { value: "Baan Mali" } });
+    fireEvent.click(screen.getByTestId("account-delete"));
+    expect(await screen.findByTestId("account-finish")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("shell-back"));
+    await screen.findByTestId("more-grid");
+    fireEvent.click(screen.getByTestId("more-settings"));
+    fireEvent.click(await screen.findByTestId("settings-out"));
+    await waitFor(() => expect(second.state.apiCleared).toBe(1));
+    second.view.unmount();
+
+    // Next sign-in with zero workspaces sees no inherited account-only Data controls.
+    makePhoneHarness({ workspaces: [] });
+    expect(screen.queryByTestId("more-grid")).toBeNull();
+  });
+
+  it("surfaces an honest warning toast when native offline erase fails after deleting a chat in Data controls", async () => {
+    const h = makePhoneHarness({ workspaces: [OWNER_WS] });
+    h.state.offlineClearFails = true;
+    await screen.findByTestId("cloud-manut");
+    await openMore();
+    fireEvent.click(screen.getByTestId("more-settings"));
+    fireEvent.click(await screen.findByTestId("settings-data"));
+    const chatsSection = await screen.findByTestId("data-chats");
+    const chatCard = (await within(chatsSection).findByText("Restock jasmine rice")).closest("li")!;
+    fireEvent.click(within(chatCard).getByTestId("chat-delete"));
+    fireEvent.click(await within(chatCard).findByTestId("chat-delete-yes"));
+    await waitFor(() => expect(screen.queryByText("Restock jasmine rice")).toBeNull());
+    expect((await screen.findAllByText(offlineEn.failed)).length).toBeGreaterThan(0);
   });
 });
 

@@ -251,16 +251,31 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     setStack((was) => (was && (topOf(was).kind === "data" || topOf(was).kind === "scheduled" || topOf(was).kind === "customize" || topOf(was).kind === "sites") ? rootOf<Page>({ kind: "more" }) : was));
   }, [putTop]);
   const { retryThreads } = reads;
+  const sayToast = toasts.say;
   // After Data controls deletes a chat on the server, wipe the sealed offline copy first so deleted messages never stay on
-  // disk, then refresh the drawer's cloud thread list from the server.
+  // disk (surfacing an honest warning if native erase fails), then refresh the drawer's cloud thread list from the server.
   const onChatRemoved = useCallback(() => {
     if (copy) {
       offlineErasing(copy);
-      void copy.clear().finally(() => void retryThreads());
+      void copy
+        .clear()
+        .then(
+          (cleared) => {
+            if (!cleared.ok) {
+              sayToast(offlineEn.failed);
+              haptics?.notification("warning");
+            }
+          },
+          () => {
+            sayToast(offlineEn.failed);
+            haptics?.notification("warning");
+          },
+        )
+        .finally(() => void retryThreads());
       return;
     }
     void retryThreads();
-  }, [copy, retryThreads]);
+  }, [copy, retryThreads, sayToast, haptics]);
   const controls = usePhoneControls({
     factory: host.controls,
     session,

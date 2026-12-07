@@ -17,6 +17,7 @@ import {
   forgetHeldCloudDeletion,
   hasHeldCloudDeletion,
   readCloudBudget,
+  subscribeHeldCloudDeletion,
 } from "../src/controls/cloudControls";
 import { pickActiveWorkspace } from "../src/frame/usePhoneControls";
 import { en } from "../src/strings/app";
@@ -451,5 +452,116 @@ describe("cloudSitesApi and cloudDataApi security and offline rules", () => {
     expect(helperBundle.sites).toBeNull();
     expect(helperBundle.data).toBeNull();
     expect(helperBundle.readBudget).not.toBeNull();
+  });
+
+  it("revalidates on owner-only 403 owner_only and any 401, but not on helper budget 403 owner_only", async () => {
+    let ended = 0;
+    const { client } = makeTransport((req) => {
+      if (req.path === "/v1/web/budget") return { status: 403, body: { error: "owner_only" } };
+      if (req.path === "/v1/web/routines") return { status: 403, body: { error: "owner_only" } };
+      return { status: 401, body: { error: "session_expired" } };
+    });
+
+    // Helper budget 403 owner_only is expected and must not trigger account revalidation.
+    expect(await readCloudBudget(client, SHOP, { onEnded: () => (ended += 1) })).toBeNull();
+    expect(ended).toBe(0);
+
+    // Owner-only control route 403 owner_only triggers account revalidation so a demoted helper loses owner pages.
+    const sched = cloudScheduledApi(client, SHOP, { onEnded: () => (ended += 1) });
+    expect(await sched.list()).toEqual({ ok: false, code: "owner_only" });
+    expect(ended).toBe(1);
+
+    // Any 401 (even with an error code other than signed_out) triggers account revalidation.
+    const cust = cloudCustomizeApi(client, SHOP, WORDS, { onEnded: () => (ended += 1) });
+    expect(await cust.list()).toEqual({ ok: false, code: "session_expired" });
+    expect(ended).toBe(2);
+  });
+
+  it("consumes step-3 approval on ambiguous post-dispatch failure (500/network/bad 200) while keeping pre-flight offline and 429 retryable", async () => {
+    let online = false;
+    const step3Replies: Array<CloudReply> = [
+      { status: 429, body: { error: "rate_limited" } },
+      { status: 500, body: { error: "internal" } },
+    ];
+    let step3Count = 0;
+    const { client } = makeTransport((req) => {
+      if (req.path === "/v1/web/routines/removal") {
+        return {
+          status: 200,
+          body: {
+            request: makeCommandRequest("ask-replay", {
+              action: "routine.remove",
+              routineId: "rt-1",
+              name: "Daily check",
+              tenant: SHOP,
+            }),
+          },
+        };
+      }
+      if (req.path === "/v1/web/routines/removal/decision") {
+        return { status: 200, body: { decision: makeOwnerDecision("ask-replay", "remove", 1) } };
+      }
+      if (req.path === "/v1/web/routines/remove") {
+        step3Count += 1;
+        return step3Replies.shift() ?? { status: 200, body: { removed: "rt-1" } };
+      }
+      return { status: 404, body: { error: "not_found" } };
+    });
+
+    const api = cloudScheduledApi(client, SHOP, { now: () => NOW, isOnline: () => online });
+    online = true;
+    const ask = await api.openRemoval({ id: "rt-1", name: "Daily check", when: "08:00", paused: false, next: null, night: null, window: null });
+    expect(ask.ok).toBe(true);
+    if (!ask.ok) return;
+    expect(await api.decideRemoval(ask.value, true)).toEqual({ ok: true, value: null });
+
+    // Pre-flight offline refuses without sending or consuming the approval.
+    online = false;
+    expect(await api.remove("rt-1", ask.value)).toEqual({ ok: false, code: "network" });
+    expect(step3Count).toBe(0);
+
+    // 429 rate_limited leaves the approval spendable.
+    online = true;
+    expect(await api.remove("rt-1", ask.value)).toEqual({ ok: false, code: "rate_limited" });
+    expect(step3Count).toBe(1);
+
+    // 500 ambiguous post-dispatch failure consumes the approval so a retry cannot replay the POST.
+    expect(await api.remove("rt-1", ask.value)).toEqual({ ok: false, code: "internal" });
+    expect(step3Count).toBe(2);
+    expect(await api.remove("rt-1", ask.value)).toEqual({ ok: false, code: "approval_required" });
+    expect(step3Count).toBe(2);
+  });
+
+  it("scopes heldCloudDeletion by person id and notifies subscribers reactively", async () => {
+    const userA: CloudWorkspace = { id: "ws_a", name: "Shop A", ownerName: "Fon", role: "owner", you: "person-a", ready: true };
+    const userB: CloudWorkspace = { id: "ws_b", name: "Shop B", ownerName: "Noi", role: "helper", you: "person-b", ready: true };
+    let notifications = 0;
+    const unsub = subscribeHeldCloudDeletion(() => (notifications += 1));
+    try {
+      const { client } = makeTransport(() => ({ status: 500, body: { error: "deletion_incomplete" } }));
+      const apiA = cloudDataApi(client, userA.id, [userA], { onDeleted: () => {} });
+      await apiA.deleteAccount([{ shop: userA.id, name: userA.name }]);
+      expect(notifications).toBe(1);
+      expect(hasHeldCloudDeletion([userA])).toBe(true);
+      expect(hasHeldCloudDeletion([])).toBe(true);
+      // A different signed-in person never inherits userA's held deletion or account-only recovery.
+      expect(hasHeldCloudDeletion([userB])).toBe(false);
+      const factory = createCloudControlsFactory();
+      const bundleB = factory({
+        client,
+        workspace: userB,
+        workspaces: [userB],
+        words: WORDS,
+        now: () => NOW,
+        onEnded: () => {},
+        onDeleted: () => {},
+      });
+      expect(bundleB.hasPendingDeletion).toBe(false);
+      expect(bundleB.data).toBeNull();
+      forgetHeldCloudDeletion();
+      expect(notifications).toBe(2);
+    } finally {
+      unsub();
+    }
   });
 });

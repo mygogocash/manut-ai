@@ -48,6 +48,7 @@ export {
   hasHeldCloudDeletion,
   isNavigatorOnline,
   readCloudBudget,
+  subscribeHeldCloudDeletion,
   type CloudControlOptions,
   type CloudControlsBundle,
   type CloudControlsFactory,

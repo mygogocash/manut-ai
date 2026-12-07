@@ -1,11 +1,17 @@
 // Live More and Settings cloud controls state for the phone frame (item 344d): workspace selection persisted through
 // `MobilePrefsStore` (iOS `manut-prefs`, never WebView `localStorage`), Budget read on Settings open in whole satang,
 // owner-only scoping for Scheduled, Customize, Sites and Data controls, and sign-out / account-deletion cleanup.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { CloudSessionValue } from "../cloud/CloudAccount";
 import type { CloudWorkspace } from "../cloud/client";
 import { workspaceOf } from "../cloud/useWorkspaceReads";
-import type { CloudControlsBundle, CloudControlsFactory } from "../controls/cloudControls";
+import {
+  forgetHeldCloudDeletion,
+  hasHeldCloudDeletion,
+  subscribeHeldCloudDeletion,
+  type CloudControlsBundle,
+  type CloudControlsFactory,
+} from "../controls/cloudControls";
 import type { ControlsWords } from "../controls/words";
 import type { MobilePrefs, MobilePrefsPatch } from "../prefsSchema";
 import type { HostSettings, SettingsPrefs } from "../settings/model";
@@ -94,14 +100,26 @@ export function usePhoneControls(input: UsePhoneControlsInput): PhoneControlsSta
   const activePrefRef = useRef(prefs.activeWorkspace);
   activePrefRef.current = prefs.activeWorkspace;
 
-  // Clear persisted activeWorkspace strictly when a signed-in session ends (not on initial signed-out launch or offline checks).
+  // Clear persisted activeWorkspace strictly when a signed-in session ends (not on initial signed-out launch or offline checks),
+  // and clear held account deletion state when an explicit Sign out ends the session so another account cannot inherit it.
   const hadSession = useRef(signedIn);
+  const explicitSignOut = useRef(false);
+  const signOutBusy = session?.account.busy === "signOut";
   useEffect(() => {
-    if (hadSession.current && !signedIn && activePrefRef.current !== null) {
-      updatePrefsRef.current({ activeWorkspace: null });
+    if (hadSession.current && !signedIn) {
+      if (activePrefRef.current !== null) updatePrefsRef.current({ activeWorkspace: null });
+      if (explicitSignOut.current) {
+        explicitSignOut.current = false;
+        forgetHeldCloudDeletion();
+      }
+    } else if (signOutBusy) {
+      explicitSignOut.current = true;
+    } else if (signedIn && explicitSignOut.current) {
+      // Explicit sign-out finished without ending the session (e.g. offline), so keep prior held deletion state intact.
+      explicitSignOut.current = false;
     }
     hadSession.current = signedIn;
-  }, [signedIn]);
+  }, [signedIn, signOutBusy]);
 
   const chooseWorkspace = useCallback((id: string) => {
     updatePrefsRef.current({ activeWorkspace: id });
@@ -125,6 +143,13 @@ export function usePhoneControls(input: UsePhoneControlsInput): PhoneControlsSta
   const client = session?.client ?? null;
   const sourceOwner = controlsWords?.sourceOwner ?? "You told Manut";
   const sourceLearned = controlsWords?.sourceLearned ?? "Learned by Manut";
+  // Subscribe to held account deletion changes so `hasPendingDeletion` and account-only recovery update reactively.
+  const pendingDeletion = useSyncExternalStore(
+    subscribeHeldCloudDeletion,
+    () => (signedIn ? hasHeldCloudDeletion(workspaces) : false),
+    () => false,
+  );
+  const needsAccountOnly = !(workspace !== null && workspace.role === "owner") && pendingDeletion;
 
   const bundle = useMemo<CloudControlsBundle | null>(() => {
     if (!factory || !client || !signedIn) return null;
@@ -138,27 +163,36 @@ export function usePhoneControls(input: UsePhoneControlsInput): PhoneControlsSta
       onDeleted: handleDeleted,
       onChatRemoved: handleChatRemoved,
     });
-  }, [factory, client, signedIn, workspace, workspaces, sourceOwner, sourceLearned, stableNow, handleEnded, handleDeleted, handleChatRemoved]);
+    // `needsAccountOnly` rebuilds the bundle when a stopped deletion enters or leaves account-only recovery.
+    // oxlint-disable-next-line react/exhaustive-deps
+  }, [factory, client, signedIn, workspace, workspaces, sourceOwner, sourceLearned, stableNow, handleEnded, handleDeleted, handleChatRemoved, needsAccountOnly]);
 
-  // Read budget when Settings opens or the active workspace changes while open; stale reads from earlier workspaces are dropped.
-  const [budget, setBudget] = useState<{ spentSatang: number; capSatang: number } | null>(null);
+  // Read budget when Settings opens or the active workspace changes while open; tag each read with its workspace id so a
+  // workspace switch never flashes the previous workspace's spend for even one render frame.
+  const [budget, setBudget] = useState<{ workspaceId: string; spentSatang: number; capSatang: number } | null>(null);
   const budgetSeq = useRef(0);
   const readBudget = bundle?.readBudget ?? null;
+  const activeWorkspaceId = workspace?.id ?? null;
   useEffect(() => {
     const mine = ++budgetSeq.current;
     setBudget(null);
-    if (settingsOpen && readBudget) {
+    if (settingsOpen && readBudget && activeWorkspaceId !== null) {
+      const forWorkspace = activeWorkspaceId;
       void readBudget().then((got) => {
-        if (mine === budgetSeq.current) setBudget(got);
+        if (mine === budgetSeq.current) setBudget(got ? { workspaceId: forWorkspace, ...got } : null);
       });
     }
     return () => {
       budgetSeq.current += 1;
     };
-  }, [settingsOpen, readBudget]);
+  }, [settingsOpen, readBudget, activeWorkspaceId]);
 
   const owns = bundle !== null && workspace !== null && workspace.role === "owner";
-  const hasPendingDeletion = bundle?.hasPendingDeletion === true;
+  const hasPendingDeletion = bundle !== null && (pendingDeletion || bundle.hasPendingDeletion === true);
+  const scopedBudget =
+    budget !== null && activeWorkspaceId !== null && budget.workspaceId === activeWorkspaceId
+      ? { spentSatang: budget.spentSatang, capSatang: budget.capSatang }
+      : null;
 
   const settingsHost: HostSettings = {
     ...(baseSettings ?? { version: "" }),
@@ -181,12 +215,15 @@ export function usePhoneControls(input: UsePhoneControlsInput): PhoneControlsSta
           },
         }
       : {}),
-    ...(budget ? { budget } : {}),
+    ...(scopedBudget ? { budget: scopedBudget } : {}),
     ...(bundle?.data && dataLabel ? { data: { label: dataLabel, open: openData } } : {}),
     ...(factory && signedIn && session
       ? {
           signOut: {
-            run: () => void session.account.signOut(),
+            run: () => {
+              if (session.account.busy === null) explicitSignOut.current = true;
+              void session.account.signOut();
+            },
             busy: session.account.busy === "signOut",
             error: session.account.signOutError,
           },

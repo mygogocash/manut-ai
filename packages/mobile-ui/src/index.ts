@@ -32,7 +32,7 @@ export {
   type CloudSession, type CloudShopRoute, type CloudTransport, type CloudWorkspace, type CodeSent,
 } from "./cloud/client";
 export {
-  createCloudControlsFactory, forgetHeldCloudDeletion, hasHeldCloudDeletion, cloudConsentUrl, cloudExportName,
+  createCloudControlsFactory, forgetHeldCloudDeletion, hasHeldCloudDeletion, subscribeHeldCloudDeletion, cloudConsentUrl, cloudExportName,
   type CloudControlsBundle, type CloudControlsFactory, type CloudControlsFactoryOptions, type CloudControlsInput,
 } from "./controls/cloudControls";
 export { CloudAccount, CloudSessionProvider, codeFrom, normalizeEmail, useCloudAccount, useCloudSession, type CloudPhase, type CloudSessionValue } from "./cloud/CloudAccount";
