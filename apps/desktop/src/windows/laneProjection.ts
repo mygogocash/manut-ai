@@ -2,6 +2,7 @@ import { computerWords } from "../chat/cards/computerCard";
 import { plainAsk } from "../chat/cards/plain";
 import { ALLOW_LABEL, ANSWER_BUTTONS, buttonId, type CardButton } from "../chat/cards/respond";
 import { computerAsk } from "../computer/computer";
+import { finishedLine } from "../chat/activity/turnLine";
 import { t } from "../i18n";
 import { maskSecrets, revealHidden, showCommand } from "../lib/secrets";
 import { answerSoFar } from "../state/activity";
@@ -241,7 +242,9 @@ function build(item: ChatItem, shop: string | null, ctx: Ctx): Built {
   switch (item.kind) {
     case "user": case "assistant": case "system": words = item.text; break;
     // what the chat itself shows of an answer still being written (its whole lines after the latest tool call), never the raw turn
-    case "activity": words = answerSoFar(item.turn); break;
+    // and, once the turn has ended, its one line first ("Worked for 2m 41s · 6 steps"), as the lane's owner-view line says it (item 251q):
+    // the window has no steps to open, so the line is all it can say of the work. It rides in the text row, since the wire has no other kind
+    case "activity": words = [finishedLine(item.turn), answerSoFar(item.turn)].filter(Boolean).join("\n"); break;
     case "approval":
       // another shop's ask is no part of this view
       if (item.shop && item.shop.id !== shop) return null;
