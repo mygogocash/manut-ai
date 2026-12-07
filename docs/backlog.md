@@ -6,7 +6,7 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 18, ready to build 40, waiting on another item 8, waiting on the owner 24, later 32, parked 4.
+In flight 18, ready to build 39, waiting on another item 8, waiting on the owner 24, later 32, parked 4.
 
 ## In flight (18)
 
@@ -33,7 +33,7 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | 348 | `feat/search-api` | Full-text global search API (mobile redesign Phase 3): `POST /v1/search` and `POST /v1/web/search` (the words in a body, never a URL; rate-limited, tenant and role ... | Opus |
 | 349 | `feat/cloud-push` | Cloud shop push notifications and notification prefs (mobile redesign Phase 3): extend APNs and Web Push from `RelayObject` (Macs) to `TenantObject` shop events ... | Opus |
 
-## Ready to build (40)
+## Ready to build (39)
 
 Everything each depends on is done, and nothing waits on the owner.
 
@@ -61,7 +61,6 @@ Everything each depends on is done, and nothing waits on the owner.
 | 278o | Open on that machine, the rest (#379): the browser page offers the control (a small card on the shared client's `openInEditor`), and R3's frame scan in ... | Sonnet |
 | 293 | Product calls the documents leave to the owner with no row (`docs/code-editor.md:72`, `:124`, `:142`, `:166`, `:510`, `:3325`, `:3385`), answered on 6 Dec ... | Opus |
 | 298d | Program servers, the rest (#398): the bottom-panel login shell (`shell_start`) still starts at home when no thread folder is open and may note the home folder, and a ... | Sonnet |
-| 299g | `.coderabbit.yaml` (#605): set `reviews.auto_review.auto_incremental_review: false` and add `!docs/backlog.md` to `path_filters` (neither is in the file on alpha). Size S | Haiku |
 | 300d | Server messages of `apps/api` that the desktop shows as they come (refusal texts) may still say "shop" (#439); text that goes only to the AI (`jobs/reachMarks.ts` ... | Sonnet |
 | 301b | Item 301's New chat key hint (#479, a review finding of #438): it can show Cmd+N after a person saved New session on Cmd+N (`app/keys.ts`). Size S | Sonnet |
 | 302b | History search over past Claude Code and Codex conversations and jobs, which are searched by title only (#437), and the time to read 3,000 chats from a real runtime ... | Sonnet |

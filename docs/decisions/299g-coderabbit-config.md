@@ -1,0 +1,7 @@
+# Item 299g: CodeRabbit makes no review on each push, and skips the backlog
+
+| Date | Decision | Why | By | Undo by |
+| --- | --- | --- | --- | --- |
+| 7 Dec 2026 | `.coderabbit.yaml` sets `reviews.auto_review.auto_incremental_review: false`, so CodeRabbit reviews a pull request when it opens and when it is asked by comment, not on each push | Each push of a helper's branch spent one of the about ten reviews an hour that all pull requests here share. `cr-state.sh` already reads the asked-for review as the one that counts, so nothing waits on the automatic one | Claude | The `auto_incremental_review` line in `.coderabbit.yaml` |
+| 7 Dec 2026 | `.coderabbit.yaml` adds `reviews.path_filters: ["!docs/backlog.md"]`. Nothing else in the file changed | `docs/backlog.md` is written by `backlog.py` from the plan and changes on nearly every merge, so reviewing it costs a review and finds nothing a fix would change in its source | Claude | The `path_filters` block in `.coderabbit.yaml` |
+| 7 Dec 2026 | `.github/scripts/coderabbit-config.test.mjs` reads `.coderabbit.yaml` with a small reader for the shape the file uses (nested keys, `- ` items, whole-line comments) and refuses any other line, rather than adding a YAML dependency. It is in the root `pnpm test` list | The repository has no YAML parser, and a test that read the file wrongly would pass the wrong config. Refusing an unknown line makes the test fail instead | Claude | Delete the test file and its entry in the root `package.json` `test` script |
