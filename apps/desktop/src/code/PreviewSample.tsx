@@ -117,7 +117,9 @@ export function PreviewSampleFor({ vault, all, bare = false }: { vault: VaultSta
   const pendingSaved = useRef<string | null>(null);
   /** The control this restoration focused while the saved name's kept row had not arrived yet, so it is not focused again. */
   const restored = useRef<HTMLElement | null>(null);
-  const { sample, kept } = splitKept(all, vault.kept);
+  // While the keychain read for this folder has not answered (pending, or failed) nothing is known about what is kept, so no name
+  // is claimed as a sample and no Add is offered for a secret that may already be kept.
+  const { sample, kept } = vault.ready && !vault.checked ? { sample: [], kept: [] } : splitKept(all, vault.kept);
 
   const bindRef = (map: Map<string, HTMLButtonElement>) => (name: string, el: HTMLButtonElement | null) => {
     if (el) map.set(name, el);

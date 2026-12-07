@@ -206,6 +206,19 @@ describe("TerminalPreviewPaneView", () => {
     expect(html).toContain("disabled");
   });
 
+  it("names no sample and offers no Add while the keychain read has not answered", () => {
+    const need = { name: "PROMPTPAY_ID", kind: "shop_id" as const };
+    const vault = (checked: boolean, kept: string[]): VaultState => ({
+      ready: true, checked, kept, failed: null, save: async () => true, remove: async () => undefined,
+    });
+    // pending or failed: `checked` is false and `kept` is empty, though the secret may be kept
+    const unread = renderToStaticMarkup(createElement(PreviewSampleFor, { vault: vault(false, []), all: [need], bare: true }));
+    expect(unread).not.toContain("kit-sample-add");
+    expect(unread).not.toContain("kit-sample-remove");
+    // once read as not kept, the Add shows
+    expect(renderToStaticMarkup(createElement(PreviewSampleFor, { vault: vault(true, []), all: [need], bare: true }))).toContain("kit-sample-add");
+  });
+
   it("restores focus in PreviewSampleFor on Cancel and Save", async () => {
     const prevAct = (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -432,6 +445,29 @@ describe("TerminalLaneSplit when the terminal moves to another window", () => {
       expect(document.activeElement).toBe(close);
       act(() => root.render(draw(true)));
       expect(host.querySelector('[data-testid="terminal-preview-pane"]')).toBeNull();
+      expect(onAwayFocus).toHaveBeenCalledTimes(1);
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+    }
+  });
+
+  it("moves focus on when the resize separator held it as the pane went", () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    setTermPreviewOpen("term:s5", true);
+    const onAwayFocus = vi.fn();
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    const draw = (away: boolean) =>
+      <TerminalLaneSplit previewKey="term:s5" laneDir={null} away={away} onRestoreFocus={() => undefined} onAwayFocus={onAwayFocus}>{createElement("div")}</TerminalLaneSplit>;
+    try {
+      act(() => root.render(draw(false)));
+      const edge = host.querySelector<HTMLElement>('[data-testid="lane-pane-resizer"]')!;
+      act(() => edge.focus());
+      expect(document.activeElement).toBe(edge);
+      act(() => root.render(draw(true)));
+      expect(host.querySelector('[data-testid="lane-pane-resizer"]')).toBeNull();
       expect(onAwayFocus).toHaveBeenCalledTimes(1);
     } finally {
       act(() => root.unmount());

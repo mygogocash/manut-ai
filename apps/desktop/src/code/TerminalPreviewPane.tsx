@@ -174,7 +174,8 @@ export function TerminalPreviewPane({
   const preview: LanePreviewProps = {
     dir: laneDir,
     record,
-    samples: secretNames.filter((name) => !vault.kept.includes(name)),
+    // No claim while the folder's keychain read has not answered: a kept secret would be listed as a sample.
+    samples: vault.ready && !vault.checked ? [] : secretNames.filter((name) => !vault.kept.includes(name)),
     onStart: () => {
       // Not `all`: it holds names the displayed project's `.env.example` listed, which may have changed since. Start reads the
       // folder again and adds the names its fresh `.env.example` holds, as Start from Chat view does.
@@ -224,7 +225,7 @@ export function TerminalLaneSplit({
   const record = usePreviewRecord(previewKey);
   const display = previewDisplayRun(record);
   const open = !away && isTermPreviewOpen(previewKey, display.phase !== "idle");
-  // Whether keyboard focus is inside the preview pane. The pane unmounts in the very render where `away` turns true, so what
+  // Whether keyboard focus is inside the preview region (the pane and its resize separator). The pane unmounts in the very render where `away` turns true, so what
   // held focus cannot be asked afterwards: it is noted as focus moves (a blur with no new target, as removal gives, keeps it).
   const focusInPane = useRef(false);
   useLayoutEffect(() => {
@@ -244,7 +245,8 @@ export function TerminalLaneSplit({
       <div
         className="ss-lane-body"
         onFocus={(e) => {
-          focusInPane.current = !!(e.target as Element).closest('[data-testid="terminal-preview-pane"]');
+          // The resize separator is the pane's sibling, not its descendant, and it goes with the pane, so it counts as inside.
+          focusInPane.current = !!(e.target as Element).closest('[data-testid="terminal-preview-pane"], [data-testid="lane-pane-resizer"]');
         }}
       >
         <div className="ss-term-main">{children}</div>

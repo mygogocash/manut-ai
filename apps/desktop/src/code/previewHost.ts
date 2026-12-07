@@ -170,9 +170,11 @@ export class TauriPreviewHost implements PreviewHost {
     try {
       const raw = folders?.length ? await invoke<unknown>("preview_list", { folders: [...folders] }) : await invoke<unknown>("preview_list");
       return readListedPreviews(raw);
-    } catch {
-      // A shell older than item 269b has no preview_list command, so nothing detached can be adopted.
-      return [];
+    } catch (e) {
+      // A shell older than item 269b has no preview_list command, so nothing detached can be adopted: that is an answer, an empty
+      // list. Any other failure is not one, so it is thrown and the store retries instead of reading "nothing kept".
+      if (/not found|unknown command|not allowed/i.test(word(e))) return [];
+      throw new Error(word(e), { cause: e });
     }
   }
   async adopt(id: number, onEvent: (ev: PreviewEvent) => void) {

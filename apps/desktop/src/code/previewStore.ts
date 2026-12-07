@@ -206,6 +206,9 @@ export async function startPreview(key: string, dir: string, needs: readonly Nee
   // The lane's lifetime as of this press: if its session closes during any wait below, `forgetPreview` changes it and Start
   // returns before it can read the folder again (which would recreate the forgotten record) or start a server no session controls.
   const life = lifeOf(key);
+  // A listing that failed before is asked again first, so a retained preview is found (and gets its Stop) instead of Start
+  // reporting it as the run it just launched.
+  if (unconfirmedLanes) await adoptPreviews(unconfirmedLanes);
   // Wait for the reload adoption (the listing too) so pressing Start never replaces and stops the live preview.
   await adoptionsSettled(key);
   if (lifeOf(key) !== life || isLive(runOf(key))) return;
@@ -346,13 +349,28 @@ export function adoptPreviews(lanes: () => readonly AdoptableLane[]): Promise<vo
   return run;
 }
 
+/** How many times one adoption asks the shell for its retained previews before it calls the answer unknown. */
+const MAX_LIST_ATTEMPTS = 3;
+/** The lanes of an adoption whose listing failed every attempt, so the next Start can ask again. */
+let unconfirmedLanes: (() => readonly AdoptableLane[]) | null = null;
+
 async function adoptAll(lanes: () => readonly AdoptableLane[]): Promise<void> {
   const h = host();
   if (!h.list || !h.adopt) return;
   const epoch = ++adoptEpoch;
   const initialLanes = lanes();
-  const listed = await h.list(initialLanes.map((l) => l.dir)).catch(() => [] as ListedPreview[]);
-  if (epoch !== adoptEpoch || listed.length === 0) return;
+  let listed: ListedPreview[] | null = null;
+  for (let attempt = 0; attempt < MAX_LIST_ATTEMPTS && listed === null; attempt++) {
+    listed = await h.list(initialLanes.map((l) => l.dir)).catch(() => null);
+    if (epoch !== adoptEpoch) return;
+  }
+  if (listed === null) {
+    // The shell never answered: that is not "nothing is kept". The next Start asks again before it launches anything.
+    unconfirmedLanes = lanes;
+    return;
+  }
+  unconfirmedLanes = null;
+  if (listed.length === 0) return;
 
   const open = lanes();
   const claimed = new Set<string>();
@@ -526,6 +544,7 @@ export function resetPreviewRuns(): void {
   pendingStart.clear();
   adopting.clear();
   adoptionRun = null;
+  unconfirmedLanes = null;
   releasePreviewAdoptionHold();
   for (const k of [...waits.keys()]) clearWait(k);
   records.clear();

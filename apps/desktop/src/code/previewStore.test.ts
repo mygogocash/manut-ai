@@ -446,6 +446,55 @@ describe("a lane whose session closes", () => {
 });
 
 describe("re-adopting shell-owned previews across a reload (item 269b)", () => {
+  it("retries a failed listing within a bound and adopts once it answers", async () => {
+    let tries = 0;
+    const h: PreviewHost = {
+      kind: "mock",
+      startWait: 60_000,
+      read: (dir) => host.read(dir),
+      start: (dir, argv, pkg, env, onEvent) => host.start(dir, argv, pkg, env, onEvent),
+      stop: (id) => host.stop(id),
+      open: (url) => host.open(url),
+      list: async () => {
+        if (++tries < 3) throw new Error("ipc closed");
+        return [{ id: 41, folder: DIR, label: "pnpm run dev", since: 1_000, sessionKey: KEY, exited: false }];
+      },
+      adopt: async (id): Promise<AdoptedPreview> => ({ id, folder: DIR, label: "pnpm run dev", since: 1_000, sessionKey: KEY, urlLines: [], lines: [], exit: null }),
+    };
+    setPreviewTestHooks({ host: h, clock });
+    await adoptPreviews(() => [{ key: KEY, dir: DIR }]);
+    expect(tries).toBe(3);
+    expect(run()).toMatchObject({ id: 41 });
+  });
+
+  it("keeps a listing that failed every attempt as unknown and asks again before Start launches", async () => {
+    let fail = true;
+    let lists = 0;
+    const h: PreviewHost = {
+      kind: "mock",
+      startWait: 60_000,
+      read: (dir) => host.read(dir),
+      start: (dir, argv, pkg, env, onEvent) => host.start(dir, argv, pkg, env, onEvent),
+      stop: (id) => host.stop(id),
+      open: (url) => host.open(url),
+      list: async () => {
+        lists++;
+        if (fail) throw new Error("ipc closed");
+        return [{ id: 42, folder: DIR, label: "pnpm run dev", since: 1_000, sessionKey: KEY, exited: false }];
+      },
+      adopt: async (id): Promise<AdoptedPreview> => ({ id, folder: DIR, label: "pnpm run dev", since: 1_000, sessionKey: KEY, urlLines: [], lines: [], exit: null }),
+    };
+    setPreviewTestHooks({ host: h, clock });
+    await adoptPreviews(() => [{ key: KEY, dir: DIR }]);
+    expect(lists).toBe(3);
+    expect(run().phase).toBe("idle");
+    fail = false;
+    await startPreview(KEY, DIR, []);
+    expect(lists).toBe(4);
+    expect(run()).toMatchObject({ id: 42 });
+    expect(host.calls.filter((c) => c.op === "start")).toEqual([]);
+  });
+
   it("buffers live events arriving before adopt resolves, stops orphans, and keeps stale or attached previews untouched", async () => {
     const listed: ListedPreview[] = [
       { id: 21, folder: DIR, label: "pnpm run dev", since: 1_000, sessionKey: KEY, exited: false },

@@ -131,6 +131,8 @@ describe("the shell", () => {
 
     // Older shells without preview_list resolve to an empty list rather than throwing.
     expect(await new Bridged(() => new Error("command preview_list not found")).list()).toEqual([]);
+    // A failed read is not "nothing kept": it is thrown so the store can retry.
+    await expect(new Bridged(() => new Error("ipc channel closed")).list()).rejects.toThrow("ipc channel closed");
     expect(readListedPreviews("bad")).toEqual([]);
     expect(readAdoptedPreview(null)).toBeNull();
     expect(readAdoptedPreview({ id: 0, folder: "/a", label: "x", since: 1 })).toBeNull();

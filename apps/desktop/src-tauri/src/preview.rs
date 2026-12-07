@@ -995,6 +995,10 @@ impl Previews {
                 while !output_done.load(Ordering::SeqCst) && Instant::now() < deadline {
                     thread::sleep(Duration::from_millis(10));
                 }
+                // True when nobody can reach this record any more: its Exit went to a page, or a cleanup closed the stream
+                // while this waiter had not yet set `exited` (the cleanup saw a live child, its hang-up found it gone, and it
+                // left the record for us). A closed stream is not evictable and listing and adoption skip it, so keeping it
+                // would hold its retained output until app exit.
                 let delivered = {
                     let mut st = stream.lock().unwrap_or_else(|e| e.into_inner());
                     let exit = PreviewExit { code, stopped: stopped.load(Ordering::SeqCst) };
@@ -1004,7 +1008,7 @@ impl Previews {
                         f(PreviewOut::Exit { code: exit.code, stopped: exit.stopped });
                         true
                     } else {
-                        false
+                        st.closed
                     }
                 };
                 let mut map = live.lock().unwrap_or_else(|e| e.into_inner());
@@ -2095,6 +2099,39 @@ mod tests {
         prune_detached_exited(&mut map);
         assert_eq!(map.len(), MAX_DETACHED_EXITED + 1);
         assert!(!streams[0].lock().unwrap().closed, "an attached stream was closed by the cap");
+    }
+
+    /// A cleanup that read `exited` as false, found its hang-up too late and closed the stream leaves the record to the
+    /// waiter, which must remove it: a closed stream is neither listed, adopted nor evicted (item 269b, CodeRabbit round 4).
+    #[test]
+    #[cfg(unix)]
+    fn waiter_removes_a_record_a_cleanup_closed_before_the_exit_was_recorded() {
+        let (home, lane, _) = home_with_lane("closed-race");
+        fs::write(lane.join("package.json"), PACKAGE).unwrap();
+        let trigger = lane.join("die");
+        let prog = manager(&home, &format!("echo 'BOOT'\nwhile [ ! -f '{}' ]; do /bin/sleep 0.05; done\nexit 3", trigger.display()));
+        let previews = Previews::default();
+        let got = Got::default();
+        let id = previews.start_with_meta(&lane, &prog, "dev", "/usr/bin:/bin".into(), PACKAGE, &[], "pnpm run dev", None, None, got.sink()).unwrap();
+        got.wait("boot", |g| g.lines().iter().any(|l| l == "BOOT"));
+        previews.detach_pages();
+        let stream = previews.live.lock().unwrap().get(&id).unwrap().stream.clone();
+        {
+            // Held across the child's exit, so the waiter reaches the stream after the cleanup's close and not before it.
+            let mut st = stream.lock().unwrap();
+            st.closed = true;
+            fs::write(&trigger, "now").unwrap();
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !previews.live.lock().unwrap().get(&id).is_some_and(|l| l.exited.load(Ordering::SeqCst)) && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(20));
+            }
+            st.closed = true;
+        }
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while previews.count() != 0 && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(previews.count(), 0, "a closed, exited record stayed in the map");
     }
 
     #[test]

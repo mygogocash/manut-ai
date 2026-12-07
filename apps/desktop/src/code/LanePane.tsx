@@ -350,7 +350,8 @@ export function LanePane({ chatKey, chat, laneDir = null, worktree = null, own =
     dir: laneDir,
     record,
     // a secret the project keeps in the keychain runs with its real value, so it is not named as a sample
-    samples: previewSecrets(all, record.project?.envExample ?? null).map(([name]) => name).filter((name) => !vault.kept.includes(name)),
+    // while the folder's keychain read has not answered, nothing is known to be missing, so no sample is claimed
+    samples: vault.ready && !vault.checked ? [] : previewSecrets(all, record.project?.envExample ?? null).map(([name]) => name).filter((name) => !vault.kept.includes(name)),
     onStart: () => {
       if (laneDir) void startPreview(chatKey, laneDir, all);
     },
