@@ -956,6 +956,10 @@ export function createWorkflows(deps: WorkflowDeps) {
       const wf = workflowOf(file);
       if (!wf?.webhook) return { ok: false, why: "no_webhook" };
       if (standingOf(wf, await readAllowed()) !== "allowed") return { ok: false, why: "not_allowed" };
+      // The allowance was read after an await: a delete that finished meanwhile has already stopped this file's addresses, and
+      // the shell may have kept the allowance, so a binding saved now would be one nothing ever stops (CodeRabbit on #750).
+      await refresh();
+      if (!workflowOf(file)?.webhook) return { ok: false, why: "gone" };
       const bindings = readHookBindings();
       if (bindingOf(bindings, file)) return { ok: false, why: "exists" };
       if (Object.keys(bindings).length >= HOOKS_MAX) return { ok: false, why: "hook_limit" };

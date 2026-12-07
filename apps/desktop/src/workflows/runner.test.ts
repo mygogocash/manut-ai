@@ -67,6 +67,8 @@ async function setup(
     risky?: string;
     onProject?: () => void;
     onBranch?: () => void;
+    /** the allowances are being read (a delete can finish meanwhile) */
+    onAllowed?: () => void;
     onLane?: () => void;
     /** item 235: what the page's web storage holds under its old key as the app starts */
     web?: string;
@@ -179,6 +181,7 @@ async function setup(
       return a as never;
     },
     allowed: async () => {
+      o.onAllowed?.();
       if (o.plantAtRead !== undefined) storage.set(WEB, o.plantAtRead);
       if (shell.broken) throw new Error("allow_store");
       return structuredClone(shell.allowed) as never;
@@ -1600,6 +1603,17 @@ describe("a workflow's webhook address (item 109)", () => {
     expect(await t.wf.makeHook("nightly.json", r.road)).toEqual({ ok: false, why: "binding_save_failed" });
     expect(r.kept).toEqual([]);
     store.setItem = write;
+  });
+
+  it("is not made for a file deleted while its allowance was being read, and the relay is not asked", async () => {
+    const files = [{ name: "nightly.json", text: text({ webhook: PR }) }];
+    let armed = false;
+    const t = await setup({ files, onAllowed: () => armed && void files.splice(0, files.length) });
+    armed = true;
+    const r = road();
+    expect(await t.wf.makeHook("nightly.json", r.road)).toEqual({ ok: false, why: "gone" });
+    expect(r.kept).toEqual([]);
+    expect(t.wf.getState().hooks).toEqual({});
   });
 
   it("is refused for a workflow not allowed or with no webhook, and forgotten when the relay does not keep it", async () => {
