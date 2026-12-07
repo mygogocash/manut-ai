@@ -20,7 +20,7 @@ export interface SessionQueue {
 import { quoteFor } from "./answers";
 import { lastAnswerOf, startWatch, watchAnswers } from "./answered";
 import { sayWorking, startWorkingSay } from "./workingSay";
-import { flipTo, handoverTo, noteRegen, previousShown, shownVersion, versionsOf, type Regen } from "./answerVersions";
+import { flipTo, handoverTo, lastUserShown, noteRegen, previousShown, recallChat, rememberChat, sentMark, shownVersion, versionsOf, type ChatMemory } from "./answerVersions";
 import { TurnEndLine } from "./TurnEndLine";
 import { endWords, hearEnds, replayTarget, startHeard, turnEnds } from "./turnEnd";
 import { silentSince } from "./slow";
@@ -129,15 +129,20 @@ export function Timeline({
   const pinned = useRef(true);
   const lastTop = useRef(0);
   const lastBot = useRef<string | null>(null);
-  // the person's last message, when the chat can take it back (a SESSIONS agent's own rewind)
-  const lastUser = onEditLast ? [...items].reverse().find((i) => i.kind === "user") : undefined;
-  // The answers a regenerated answer replaced, one flip away ("1 / 2", answerVersions.ts). Each press of Regenerate is remembered here, for
-  // this chat and this window; another chat starts with none, and a chat's marks are dropped with its row. `pick` is the version the
-  // person flipped to, by the shown answer's id; a flip is a look and sends nothing.
-  const [regens, setRegens] = useState<{ chat: string; marks: Regen[] }>({ chat: bot.name, marks: [] });
-  const [picks, setPicks] = useState<{ chat: string; at: Record<string, number> }>({ chat: bot.name, at: {} });
-  const flips = picks.chat === bot.name ? picks.at : {};
-  const versions = useMemo(() => versionsOf(items, regens.chat === bot.name ? regens.marks : [], !!chat?.turn), [items, regens, bot.name, chat?.turn]);
+  // The answers a regenerated answer replaced, one flip away ("1 / 2", answerVersions.ts). Each press of Regenerate is remembered, for this
+  // window: in a store outside this component, by chat, so that another chat and back keeps them, and only a reload clears them. `picks`
+  // is the version the person flipped to, by the shown answer's id; a flip is a look and sends nothing.
+  const [, redraw] = useState(0);
+  const mem = recallChat(bot.name);
+  const flips = mem.picks;
+  const versions = useMemo(() => versionsOf(items, mem.marks, !!chat?.turn), [items, mem, chat?.turn]);
+  const remember = (next: ChatMemory) => {
+    rememberChat(bot.name, next);
+    redraw((n) => n + 1);
+  };
+  // the person's last message, when the chat can take it back (a SESSIONS agent's own rewind): the last one drawn, since a message sent
+  // again for a regeneration is hidden
+  const lastUser = onEditLast ? lastUserShown(items, versions.hidden) : undefined;
   // The row the focus is in, kept so that a row the column stops drawing (a replaced answer) hands its focus on instead of dropping it to
   // the page: React cannot move focus before a derived removal, so the handover happens right after it, while the page still holds none.
   const focusRow = useRef<string | null>(null);
@@ -153,7 +158,8 @@ export function Timeline({
   }, [versions]);
   // the one press of Regenerate: remembered for the flip, then the very send a typed message takes (the handler given by the chat)
   const regenerateAnswer = (r: { answer: string; text: string }) => {
-    setRegens((cur) => ({ chat: bot.name, marks: noteRegen(cur.chat === bot.name ? cur.marks : [], { from: r.answer, text: r.text }) }));
+    const cur = recallChat(bot.name);
+    remember({ ...cur, marks: noteRegen(cur.marks, { from: r.answer, text: r.text }) });
     onRegenerate?.(r.text);
   };
   // the answer that carries Regenerate, or Try again when it was cut short (regenerate.ts); not one whose turn was lost from view
@@ -210,7 +216,8 @@ export function Timeline({
   // taking it back rewinds the conversation only: when its turn changed files, the Edit control says they stay
   const lastUserAt = lastUser ? items.indexOf(lastUser) : -1;
   // the person's last message that went out: it carries the messenger-style "Read" mark
-  const lastSent = [...items].reverse().find((i) => i.kind === "user" && (!i.held || i.autoSteer) && !i.error && !i.steerUnknown)?.id;
+  const sent = sentMark(items, versions.hidden);
+  const lastSent = sent.id;
   // the way back: the Jump to latest pill and the pinned own message (TimelineJump.tsx)
   const nav = useTimelineNav(ref, items, bot.name, pinned);
   const { measure } = nav;
@@ -293,7 +300,7 @@ export function Timeline({
         const off = queue ? queue.off(it) : (it.held && !it.autoSteer) || it.steerUnknown ? {} : null;
         return (
           <Bubble
-            item={it}
+            item={it.id === lastSent && sent.readAt !== undefined ? { ...it, readAt: sent.readAt } : it}
             onEdit={it === lastUser && !it.error && !it.wait && !it.held ? onEditLast : undefined}
             editKeepsFiles={it === lastUser && keptFiles}
             onQueue={off ? (queue ? (c: QueueChoice) => queue.pick(it.id, c) : queuePick(it.id)) : undefined}
@@ -321,7 +328,7 @@ export function Timeline({
         const at1 = chain ? shownVersion(chain.length, flips[it.id]) : 0;
         // an answer that replaced others shows the version the person flipped to (the newest at first), in the same bubble
         const body = chain ? (items.find((x) => x.id === chain[at1]) as MessageItem | undefined) ?? it : it;
-        const flip = chain && chain.length > 1 ? { n: at1 + 1, m: chain.length, onPrev: () => setPicks((cur) => ({ chat: bot.name, at: { ...(cur.chat === bot.name ? cur.at : {}), [it.id]: flipTo(chain.length, at1, -1) } })), onNext: () => setPicks((cur) => ({ chat: bot.name, at: { ...(cur.chat === bot.name ? cur.at : {}), [it.id]: flipTo(chain.length, at1, 1) } })) } : undefined;
+        const flip = chain && chain.length > 1 ? { n: at1 + 1, m: chain.length, onPrev: () => { const cur = recallChat(bot.name); remember({ ...cur, picks: { ...cur.picks, [it.id]: flipTo(chain.length, at1, -1) } }); }, onNext: () => { const cur = recallChat(bot.name); remember({ ...cur, picks: { ...cur.picks, [it.id]: flipTo(chain.length, at1, 1) } }); } } : undefined;
         return <Bubble item={body} flip={flip} bot={bot.name} face={!botSpoke(prev)} faceEl={face} quote={quoteFor(items, at)} onQuote={showMessage} drawingsBy={bot.display_name} who={bot.display_name} last={it.id === lastAnswer} cost={it.id === lastAnswer && costShown} onRegenerate={regen?.answer === it.id ? () => regenerateAnswer(regen) : undefined} onStop={regen?.answer === it.id && chat?.turn ? onStop : undefined} />;
       }
       case "activity": {

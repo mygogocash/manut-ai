@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TimelineItem } from "../../state/store";
-import { MAX_REGENS, flipTo, handoverTo, noteRegen, previousShown, shownVersion, versionsOf } from "./answerVersions";
+import { MAX_CHATS_REMEMBERED, MAX_REGENS, flipTo, forgetAllChats, handoverTo, lastUserShown, noteRegen, previousShown, recallChat, rememberChat, sentMark, shownVersion, versionsOf } from "./answerVersions";
 
 const user = (id: string, text: string) => ({ kind: "user", id, text }) as unknown as TimelineItem;
 const bot = (id: string, text = id) => ({ kind: "assistant", id, text }) as unknown as TimelineItem;
@@ -159,5 +159,42 @@ describe("review fixes (item 324b, #710)", () => {
     const v = versionsOf(items, [{ from: "a1", text: "hi" }]);
     expect(v.byAnswer.get("a2")).toEqual(["a1", "a2"]);
     expect(v.hidden.has("a1")).toBe(true);
+  });
+});
+
+describe("after a regeneration the last drawn message keeps Edit and the Read mark", () => {
+  const sentUser = (id: string, text: string, readAt?: number) => ({ kind: "user", id, text, readAt }) as unknown as TimelineItem;
+  const items = [sentUser("u1", "hi", 0), bot("a1"), sentUser("u2", "hi", 5000), bot("a2")];
+  const { hidden } = versionsOf(items, [{ from: "a1", text: "hi" }]);
+
+  it("takes the last message still drawn, never the hidden resent one", () => {
+    expect(lastUserShown(items, hidden)?.id).toBe("u1");
+    expect(lastUserShown(items, new Set())?.id).toBe("u2");
+  });
+
+  it("puts the Read mark on the drawn message, with the read time of the resent one", () => {
+    expect(sentMark(items, hidden)).toEqual({ id: "u1", readAt: 5000 });
+    expect(sentMark(items, new Set())).toEqual({ id: "u2", readAt: 5000 });
+  });
+});
+
+describe("the chat memory outlives one chat's column", () => {
+  it("keeps each chat's marks and flips while another chat is regenerated, and forgets all on a reload", () => {
+    forgetAllChats();
+    rememberChat("a", { marks: [{ from: "a1", text: "hi" }], picks: { a2: 0 } });
+    rememberChat("b", { marks: [{ from: "b1", text: "yo" }], picks: {} });
+    expect(recallChat("a").marks).toEqual([{ from: "a1", text: "hi" }]);
+    expect(recallChat("a").picks).toEqual({ a2: 0 });
+    forgetAllChats();
+    expect(recallChat("a").marks).toEqual([]);
+  });
+
+  it("forgets the chat least recently written past its limit, and no other", () => {
+    forgetAllChats();
+    for (let i = 0; i <= MAX_CHATS_REMEMBERED; i++) rememberChat(`c${i}`, { marks: [{ from: `x${i}`, text: "t" }], picks: {} });
+    expect(recallChat("c0").marks).toEqual([]);
+    expect(recallChat("c1").marks).toHaveLength(1);
+    expect(recallChat(`c${MAX_CHATS_REMEMBERED}`).marks).toHaveLength(1);
+    forgetAllChats();
   });
 });

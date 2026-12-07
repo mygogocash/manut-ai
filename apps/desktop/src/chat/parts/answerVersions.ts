@@ -113,3 +113,38 @@ export function previousShown(items: readonly TimelineItem[], at: number, hidden
   for (let i = at - 1; i >= 0; i--) if (!hidden.has(items[i]!.id)) return items[i];
   return undefined;
 }
+
+/** The person's last message the column draws. A message sent again for a regeneration is hidden (`Versions.hidden`), so the one that
+ *  carries Edit is the last one still drawn: the earlier of the two with the same words. */
+export function lastUserShown(items: readonly TimelineItem[], hidden: ReadonlySet<string>): TimelineItem | undefined {
+  return [...items].reverse().find((i) => i.kind === "user" && !hidden.has(i.id));
+}
+
+/** The message that carries the "Read" mark: the id of the last drawn message that went out, and the read time of the very last one
+ *  that went out, hidden or not, since the hidden resent message is the one the member actually read. */
+export function sentMark(items: readonly TimelineItem[], hidden: ReadonlySet<string>): { id: string | undefined; readAt: number | undefined } {
+  const sent = (i: TimelineItem) => i.kind === "user" && (!i.held || i.autoSteer) && !i.error && !i.steerUnknown;
+  const all = [...items].reverse();
+  const last = all.find(sent);
+  const shown = all.find((i) => sent(i) && !hidden.has(i.id));
+  const readAt = last && last.kind === "user" ? last.readAt : undefined;
+  return { id: shown?.id, readAt };
+}
+
+/** What a chat's column remembers of its regenerations for this window: the marks and the flips, per chat, kept outside any one
+ *  component so that leaving a chat and coming back keeps them. Bounded: past `MAX_CHATS_REMEMBERED` the chat least recently written is
+ *  forgotten, and its turns show as the two turns they are. A reload clears all of it. */
+export const MAX_CHATS_REMEMBERED = 100;
+export interface ChatMemory {
+  marks: Regen[];
+  picks: Record<string, number>;
+}
+const memory = new Map<string, ChatMemory>();
+export const NO_MEMORY: ChatMemory = { marks: [], picks: {} };
+export const recallChat = (chat: string): ChatMemory => memory.get(chat) ?? NO_MEMORY;
+export function rememberChat(chat: string, next: ChatMemory): void {
+  memory.delete(chat);
+  memory.set(chat, next);
+  while (memory.size > MAX_CHATS_REMEMBERED) memory.delete(memory.keys().next().value as string);
+}
+export const forgetAllChats = (): void => memory.clear();
