@@ -1631,6 +1631,41 @@ describe("a workflow's webhook address (item 109)", () => {
     expect(t.wf.getState().hooks).toEqual({});
   });
 
+  it("is not saved when a disallow finished during the second folder read and left an empty allowance record (CodeRabbit on #750)", async () => {
+    const t = await setup({ files: [{ name: "nightly.json", text: text({ webhook: PR }) }] });
+    const r = road();
+    const record = t.host.allowed;
+    // each folder read takes the allowances too: the first refresh and the standing check still see the allowance, and the
+    // second refresh, which the disallow finishes during, and every read after it see what the disallow left
+    let reads = 0;
+    t.host.allowed = async () => (++reads <= 2 ? record() : ({} as never));
+    expect(await t.wf.makeHook("nightly.json", r.road)).toEqual({ ok: false, why: "not_allowed" });
+    expect(r.kept).toEqual([]);
+    expect(t.wf.getState().hooks).toEqual({});
+  });
+
+  it("does not tell the relay to drop an address this Mac still lists when storage refused the removal after a delete during the keep", async () => {
+    const t = await setup({ files: [{ name: "nightly.json", text: text({ webhook: PR }) }] });
+    const store = globalThis.localStorage as unknown as { setItem: (k: string, v: string) => void };
+    const write = store.setItem;
+    const r = road();
+    const slow: HookRoad = {
+      ...r.road,
+      keep: async (id, kind, secret, ask) => {
+        // from here storage refuses every write of the bindings, so the delete's stop and the removal both fail
+        store.setItem = (k, v) => {
+          if (k === "manut.workflows.hooks") throw new Error("QuotaExceededError");
+          write(k, v);
+        };
+        expect(t.wf.stopHookOfFile("nightly.json", r.road)).toBe("unsaved");
+        return r.road.keep(id, kind, secret, ask);
+      },
+    };
+    expect(await t.wf.makeHook("nightly.json", slow)).toEqual({ ok: false, why: "binding_save_failed" });
+    store.setItem = write;
+    expect(r.dropped).toEqual([]);
+  });
+
   it("is dropped again when a delete finished while the relay was asked to keep it", async () => {
     const t = await setup({ files: [{ name: "nightly.json", text: text({ webhook: PR }) }] });
     const r = road();

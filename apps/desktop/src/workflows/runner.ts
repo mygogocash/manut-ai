@@ -132,7 +132,7 @@ export type RunRefusal = "off" | "running" | "unreadable" | "unkept" | BlockWhy;
 export type AllowRefusal = AllowWhy;
 
 /** Why the card could not make or change a webhook address (item 109): the relay's answer, or the page's own reason. */
-export type HookRefusal = Exclude<HookAnswer, "kept"> | "not_allowed" | "no_webhook" | "exists" | "bad_secret" | "gone" | "binding_save_failed";
+export type HookRefusal = Exclude<HookAnswer, "kept"> | "not_allowed" | "no_webhook" | "exists" | "bad_secret" | "gone" | "binding_save_failed" | "stop_unsaved";
 
 /** What stopping an address came to (item 271d): it had none, the relay was told, or it was forgotten here and the relay
  *  could not be reached, so it lets the address go at its next ready (only while the relay's hooks are on). "unsaved": this
@@ -828,12 +828,18 @@ export function createWorkflows(deps: WorkflowDeps) {
     // the shell may have kept the allowance, so a binding saved now would be one nothing ever stops (CodeRabbit on #750).
     await refresh();
     // the folder read above may be one that began before a delete, so the move itself is what is asked
-    if (making.moved || !workflowOf(file)?.webhook) return { ok: false, why: "gone" };
+    const current = workflowOf(file);
+    if (making.moved || !current?.webhook) return { ok: false, why: "gone" };
+    // a disallow that finished during that refresh may have left an empty allowance record, so the standing of the file as it
+    // is now is read once more, and the move flag is checked again after that last wait (CodeRabbit on #750, "check again
+    // after you wait")
+    if (standingOf(current, await readAllowed()) !== "allowed") return { ok: false, why: "not_allowed" };
+    if (making.moved) return { ok: false, why: "gone" };
     const bindings = readHookBindings();
     if (bindingOf(bindings, file)) return { ok: false, why: "exists" };
     if (Object.keys(bindings).length >= HOOKS_MAX) return { ok: false, why: "hook_limit" };
     const id = newHookId();
-    const event = wf.webhook;
+    const event = current.webhook;
     saveHooks({ ...bindings, [id]: { file, event, at: now(), kept: false } });
     // storage may refuse the write (full, or none): an address this Mac did not keep would start nothing, so none is made
     if (readHookBindings()[id]?.file !== file) return { ok: false, why: "binding_save_failed" };
@@ -848,6 +854,9 @@ export function createWorkflows(deps: WorkflowDeps) {
         delete left[id];
         saveHooks(left);
       }
+      // storage may refuse this removal too: the binding is then still listed, so the relay is not told to drop what this
+      // Mac keeps, as `stopHook` does, and the leftover is not hidden behind "gone" (CodeRabbit on #750)
+      if (readHookBindings()[id]) return { ok: false, why: "binding_save_failed" };
       if (answer === "kept") road.drop(id);
       return { ok: false, why: "gone" };
     }

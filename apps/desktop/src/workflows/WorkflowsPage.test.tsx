@@ -6,7 +6,7 @@ import { LANGS, setLang, t } from "../i18n";
 import { pinComputerZone } from "../lib/zone";
 import { readFolder } from "./file";
 import { WORKFLOW_DEFAULTS } from "./settings";
-import { askNewSecret, HandedSecrets, HooksOnlySheet, keptOf, moveKey, WorkflowsView, type HookNote, type WorkflowsViewProps } from "./WorkflowsPage";
+import { askNewSecret, HandedSecrets, HooksOnlySheet, keptOf, moveKey, stopNoteOf, WorkflowsView, type HookNote, type WorkflowsViewProps } from "./WorkflowsPage";
 import { runLine, whenWords } from "./words";
 import type { RunRec } from "./history";
 import type { HookRoad } from "./hooks";
@@ -483,6 +483,11 @@ describe("Settings › Workflows", () => {
       expect(html).toContain('data-testid="workflow-hook-done"');
     });
 
+    it("says so, and keeps Stop as the retry, when storage did not keep a manual Stop (CodeRabbit on #750)", () => {
+      expect(stopNoteOf("unsaved")).toEqual({ why: "stop_unsaved" });
+      for (const done of ["none", "stopped", "relay_unreached"] as const) expect(stopNoteOf(done)).toBeNull();
+    });
+
     it("asks for Stripe's signing secret until the relay keeps it, and says why a press did not work", () => {
       const hooks = { [ID]: { file: "pay.json", event: "stripe.payment_intent.succeeded" as const, at: 1, kept: false } };
       const html = card(draw({ files: hookFiles, allowed: allowedHooks, hooks, relayHooks: [] }), "pay.json");
@@ -494,6 +499,7 @@ describe("Settings › Workflows", () => {
         ["down", "The relay link is not up just now."], ["hook_failed", "The server could not keep the address."],
         ["bad_secret", "A Stripe signing secret starts with whsec_"], ["hooks_off", "does not take webhooks yet"],
         ["binding_save_failed", "This Mac could not keep the address."],
+        ["stop_unsaved", "could not save that the address was stopped"],
       ] as const) {
         expect(words(card(draw({ files: hookFiles, allowed: allowedHooks, hooks, relayHooks: [], hookNotes: { "pay.json": { why } } }), "pay.json"))).toContain(said);
       }

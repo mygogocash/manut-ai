@@ -58,6 +58,11 @@ export const moveKey = (base: "wfform.deleted" | "wfform.renamed", h: HookStoppe
 
 /** What a card's webhook panel says now (item 109): GitHub's secret to show once (with the keep that gave it, for a new
  *  secret: item 109c), why a press did not work, or a press under way. */
+/** What the card says after Stop: nothing when the removal is kept, and a refusal when this Mac's storage kept the binding,
+ *  since the address then stays live here and the relay was not told to drop it. Stop stays on the card as the retry
+ *  (CodeRabbit on #750, "say only what is known"). */
+export const stopNoteOf = (stopped: HookStopped): HookNote | null => (stopped === "unsaved" ? { why: "stop_unsaved" } : null);
+
 export type HookNote = { secret: string; shown?: HookShown } | { why: HookRefusal } | { busy: true };
 
 /** Item 109c: the new GitHub secrets this page was handed and has not yet shown, by version. Each is confirmed once, when its
@@ -1029,8 +1034,7 @@ export function WorkflowsPage() {
           .then((why) => note(file, why ? { why } : null));
       }}
       onStopHook={(id, file) => {
-        getWorkflows().stopHook(id, road());
-        note(file, null);
+        note(file, stopNoteOf(getWorkflows().stopHook(id, road())));
       }}
       onHookNoteDone={(file) => note(file, null)}
       onCopy={(text) => void navigator.clipboard?.writeText(text).catch(() => undefined)}
