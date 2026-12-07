@@ -98,6 +98,8 @@ import { getSplit, groupOf, leaveIn, setSplit } from "./splitState";
 import { folderGroups, getFolderPrefs, orderFolders, pathKey } from "./folders";
 import { broughtBackNote, REWINDS, rewoundNote, TurnBook, turnTitle } from "./rewind";
 import { NO_RULES, signedOutSaid, errText } from "./sessionErrors";
+import { isPlanLimit, planLimitSaid } from "./planLimit";
+import { clock as clockWords } from "../sidebar/usageFormat";
 import { reportSignin, reportTurnSignin } from "./providerSignins";
 import { accountFor, SWITCH_KEEPS, TERM_REOPENS, termComesBack } from "./sessionPure";
 export { ACCOUNT_CLI, accountFor } from "./sessionPure";
@@ -1089,6 +1091,12 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         // a turn that failed because the agent is not signed in (a model that needs its account): the shell's
         // sentence, said in the person's language
         if (ev.event === "turn.end" && typeof ev.error === "string") ev = { ...ev, error: signedOutSaid(ev.error) };
+        // a turn that failed because the person's own plan is at its limit (item 293): the job stops there and nothing moves it
+        // to the AI budget. The chat says so in the app's words, and the mark tells the lane to say it stopped at the limit.
+        if (ev.event === "turn.end" && ev.outcome === "error" && typeof ev.error === "string" && isPlanLimit(ev.error)) {
+          const now = Math.floor(Date.now() / 1000);
+          ev = { ...ev, error: planLimitSaid(ev.error, (ms) => clockWords(Math.floor(ms / 1000), now)), planLimit: true };
+        }
         if (ev.event === "turn.end" && proc.noChat && ev.outcome === "error") ev = { ...ev, error: proc.noChat };
         // a lead lane with Helpers on: its turn is marked so the chat hides its helper blocks, and what it writes is kept for its
         // end to read (item 102e)

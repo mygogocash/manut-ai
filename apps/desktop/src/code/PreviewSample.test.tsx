@@ -55,14 +55,15 @@ describe("a preview on a sample", () => {
     expect(byId(props({ needs: [SHOP, STRIPE] }), "kit-sample")).toHaveLength(2);
   });
 
-  it("keeps the vault's note until Add is pressed, then says the vault comes later", () => {
-    expect(html(props())).not.toContain("comes later");
+  it("keeps the keychain's note until Add is pressed, then says where a real value lives where nothing can keep one", () => {
+    expect(html(props())).not.toContain("keychain");
     const p = props();
     (byId(p, "kit-sample-add")[0].props.onClick as () => void)();
     expect(p.onAdd).toHaveBeenCalledWith("PROMPTPAY_ID");
     const out = html(props({ asked: "PROMPTPAY_ID" }));
-    expect(out).toContain("The vault for a project&#x27;s secrets comes later.");
+    expect(out).toContain("A real value is kept in this Mac&#x27;s keychain");
     expect(out).toContain("a test payment can&#x27;t reach your account");
+    expect(out).not.toContain("kit-sample-input");
   });
 
   it("puts the note under the secret that was asked about only", () => {
@@ -75,6 +76,52 @@ describe("a preview on a sample", () => {
     const out = html(props({ needs: [SHOP, STRIPE] }));
     expect(out).not.toContain("0000000000");
     expect(out).not.toContain("sample-value");
+  });
+
+  it("item 293: Add opens a password field whose value goes to the keychain once, and the page keeps no copy", () => {
+    const onSave = vi.fn();
+    const p = props({ asked: "PROMPTPAY_ID", onSave, onCancel: vi.fn() });
+    const out = html(p);
+    expect(out).toContain('type="password"');
+    expect(out).toContain('autoComplete="off"');
+    expect(out).toContain("It goes into this Mac&#x27;s keychain, never a file.");
+    expect(out).toContain("Keep in keychain");
+    // the submit reads the field, empties it at once and hands the value on; a blank field hands nothing
+    const form = byId(p, "kit-sample-form")[0];
+    let reset = 0;
+    const submit = (value: string) => {
+      const target = { reset: () => reset++ } as unknown as HTMLFormElement;
+      const real = globalThis.FormData;
+      (globalThis as { FormData: unknown }).FormData = class {
+        get = () => value;
+      };
+      try {
+        (form.props.onSubmit as (e: unknown) => void)({ preventDefault: () => undefined, currentTarget: target });
+      } finally {
+        (globalThis as { FormData: unknown }).FormData = real;
+      }
+    };
+    submit("made-up-1234");
+    expect(onSave).toHaveBeenCalledWith("PROMPTPAY_ID", "made-up-1234");
+    submit("   ");
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(reset).toBe(2);
+    // a save the shell refused says so, and nothing was kept
+    expect(html(props({ asked: "PROMPTPAY_ID", onSave, failed: "keychain" }))).toContain("It could not be kept in the keychain. Nothing was saved.");
+  });
+
+  it("item 293: a secret kept in the keychain is named with Keychain and Remove, never with its value", () => {
+    const onRemove = vi.fn();
+    const p = props({ needs: [STRIPE], kept: [SHOP], onRemove });
+    const out = html(p);
+    expect(out).toContain("Keychain");
+    expect(out).toContain("The preview runs with your value for PROMPTPAY_ID, kept in this Mac&#x27;s keychain.");
+    expect(byId(p, "kit-sample-kept")).toHaveLength(1);
+    expect(byId(p, "kit-sample")).toHaveLength(1);
+    (byId(p, "kit-sample-remove")[0].props.onClick as () => void)();
+    expect(onRemove).toHaveBeenCalledWith("PROMPTPAY_ID");
+    // only kept ones: the rows still show
+    expect(html(props({ needs: [], kept: [SHOP] }))).toContain("kit-sample-kept");
   });
 
   it("is in all four languages", () => {
