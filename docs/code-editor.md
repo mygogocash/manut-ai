@@ -158,8 +158,10 @@ markdown), and (this branch) the lane row and its mono branch tag, and the pane'
 result that was read, the lines in which the runner said what was wrong and the end of the run's output, as the board's Tests box
 draws a run. The test results are the canvas's: one tag ("Checked: 14 tests passed", beside "Tests failed", "Not run yet" and
 "Running tests" in the working tag) and one line ("Edited 3 files and ran 14 tests", item 250). Part (item 247): each turn's
-activity line ends with the tokens its agent reported (Claude Code), and its cost in baht when one was reported; one row per turn,
-not per model call, and Codex and Pi report none yet. Lacks: the trace with tokens and baht per call.
+activity line ends with the tokens its agent reported (Claude Code; since item 247b Codex, from the change in its thread's
+running token totals across the turn, and pi and oh-my-pi, from each assistant message's `usage` added up), and its cost in baht
+when one was reported; one row per turn, not per model call. The lane's pane ends its chips' row with the chat header's cost
+line, the lane's tally since it was opened (item 247b). Lacks: the trace with tokens and baht per call.
 
 ## Needs the owner
 
@@ -3955,6 +3957,24 @@ deletes alone, is refused. Without `level` the lane asks every time, as above. I
 under Steps and project, the lane's box shows the level it reads at, and `SessionRec.workflowLevel` keeps it across a restart.
 Going live and commands nobody can read ask at every level.
 
+**Writing these in the form, and Rename and Delete (item 271c).** The form writes all four kinds of step, each with the fields of
+its kind (a message or a question, minutes, or words with a yes and a no chosen from the end and the steps after it), and a
+choice of the three lower levels or none; it never offers `everything_in_project`. The first step stays a message. The form
+numbers its steps as it shows them and writes each jump as the number of the step written, past any blank message left out; removing a
+step moves the jumps after it down by one. What the form writes is read by the same `readWorkflow` as a hand-written file, so a
+wait out of range, an `if` with no words or a jump that does not go forward is refused for the reader's own reason. A workflow
+with richer steps opens in the form as those steps, and an edit of it writes them back.
+A card also has Rename file and Delete (shell commands `workflows_rename` and `workflows_remove`, `src-tauri/src/workflows.rs`).
+Each acts only while the file is still the text whose SHA-256 the card was drawn from (`changed` otherwise), is refused through a
+link or for a name that is not plain, and a rename never lands on a name that is taken (`exists`): the new name is hard-linked first
+and the old removed after, so a failure leaves the file under its old name, or under both for a moment, never under none. Delete
+asks first, with Keep it holding the focus, and says that it cannot be undone there. Both drop the old name's allowance, which is kept
+by file name, so a renamed workflow is allowed again under its new name (item 91), and a file written under a deleted name later is
+never allowed by it. If the allowance record cannot be changed, the file's move or removal still stands and the answer is still done:
+an allowance for a file that is not there runs nothing. A webhook address made for the old name is not touched: it is listed with the
+addresses that have no workflow, for the person to stop. After a refusal or a failure the card's list is read again, so what it
+shows is what the folder holds; a result the shell could not confirm is said as that and never as "nothing changed".
+
 **Started by a webhook (item 109).** A workflow whose file names a `webhook` says under Steps and project what starts it ("Starts
 when a pull request opens on GitHub"), so allowing it allows that too. Once it is allowed, and while Settings › Sharing and access
 › Reach this Mac from your phone is on, its card offers Make a webhook address: an address at the API (`/v1/inbound/hook/<id>`,
@@ -4831,7 +4851,7 @@ Built on 4 Dec 2026, with its calls in `docs/decisions/251c-kit-note.md`. It sta
 - **The box.** `boxChips(view, lane)` (`code/ownerLane.tsx`) says which chips a lane's box draws. The owner's view drops the agent's chip,
   the model with its effort and the agent's own modes. It keeps Add files, the microphone, Send and Rewind, and the approval button says
   Kit's dial as its level's words ("Asks every time", "Edits alone"), with the dial in its menu.
-- **Left.** The lane's own window still draws its snapshot as 251b made it.
+- **Left.** The lane's own window still drew its snapshot as 251b made it; row 251q added its line (`docs/decisions/251q-lane-window-line.md`).
 - **Tests.** `chat/activity/kitNote.test.tsx` (a turn with steps, a diff, thinking and a plan drawn in both views, a failed and a stopped
   turn, a turn waiting on an ask, the card's bytes the same in both views, a chat that is not a lane) and `code/kitBox.test.tsx` (the
   chips of each view, and the box reading them).

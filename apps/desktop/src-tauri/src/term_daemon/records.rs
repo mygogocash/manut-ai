@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use serde::{de::Error as _, Deserialize, Deserializer, Serialize};
 
+use super::scanner::{ScannerSnapshot, State};
 use super::Error;
 
 pub const MAX_SESSIONS: usize = 64;
@@ -242,6 +243,27 @@ pub struct ManifestSession {
     /// masker wrote none, so a successor does not replay that stderr (it may hold a credential).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stderr_masked: bool,
+    /// Where a terminal's output stood inside a control sequence when the predecessor handed it over (item 205f), so the
+    /// successor's masker reads the program's next bytes in the state the predecessor read them in and never takes the
+    /// rest of a sequence for text, nor a sequence's parameters for anything but parameters. Left out in text, where
+    /// nearly every handover happens. It holds no text: a CSI's or an escape's parameters only (digits and the few
+    /// marks [`ScannerSnapshot`] keeps of them), and never an OSC's or a device string's payload.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scanning: Option<ScannerSnapshot>,
+}
+
+/// Whether a carried scanner state is one a masker can resume from and holds no text: inside a sequence, no character
+/// half read, and for a CSI or an escape at most 256 parameter or intermediate bytes (0x20 to 0x3f), which no program's
+/// text is written in; for an OSC or a device string, nothing of its payload.
+pub fn valid_scanning(s: &ScannerSnapshot) -> bool {
+    let params = |seq: &str| seq.len() <= 256 && seq.bytes().all(|b| (0x20..=0x3f).contains(&b));
+    s.utf8_remaining == 0
+        && s.utf8_lead == 0
+        && match s.state {
+            State::Ground => false,
+            State::Csi | State::Escape => s.sequence.as_deref().is_none_or(params),
+            State::Osc | State::String => s.sequence.is_none(),
+        }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -353,6 +375,9 @@ impl Manifest {
                     && entry.retained.output_bytes as usize + entry.retained.stderr_bytes as usize
                         > cap)
                 || entry.modes.as_ref().is_some_and(|m| m.bytes.len() > 8192)
+                || entry.scanning.as_ref().is_some_and(|s| {
+                    session.kind != SessionKind::Terminal || !valid_scanning(s)
+                })
                 || (entry.retained.complete && entry.retained.dropped != 0)
             {
                 return Err(Error::InvalidRecord);

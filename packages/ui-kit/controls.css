@@ -249,6 +249,16 @@
     opacity: 0.88;
   }
 }
+/* A primary that cannot be pressed is not faded to 45% like the others: its ink fill and white words, halved, read at about 2 to 1
+   (the QA of 7 Dec found Add on My team unreadable). It takes the band's fill and the second-line words instead, which read at 4.5
+   to 1 or better in both themes (test/contrast.test.ts), and is still plainly the quieter one beside a live button. */
+.k-btn.k-primary:disabled,
+.k-btn.k-primary[aria-disabled="true"]:not([aria-busy="true"]) {
+  opacity: 1;
+  background: var(--aui-subtle);
+  border-color: var(--aui-border);
+  color: var(--aui-muted);
+}
 .k-btn.k-quiet {
   background: transparent;
   border-color: transparent;
@@ -282,9 +292,11 @@
   .k-btn.k-primary[aria-disabled="true"]:hover {
     background: var(--aui-primary);
   }
+  /* a primary held for a reason keeps the band's fill (above) under the pointer; a busy one is working, so it keeps its ink */
   .k-btn.k-primary:disabled:hover,
   .k-btn.k-primary[aria-disabled="true"]:not([aria-busy="true"]):hover {
-    opacity: 0.45;
+    background: var(--aui-subtle);
+    opacity: 1;
   }
   .k-btn.k-primary[aria-busy="true"]:hover {
     opacity: 1;

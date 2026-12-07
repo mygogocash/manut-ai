@@ -1,14 +1,13 @@
 // The phone engines drive the real client, card, parser and fit addon, with no relay, real passkey or shell.
 import "@manut/ui-kit/app.css";
 import "../src/app.css";
-import "../src/app/mac/machines.css";
+import "../../../packages/mobile-ui/src/mac/machines.css";
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { answerOption, importSharedSecret, toBase64Url, type Grant } from "@manut/remote-channel";
 import { MacRemote, PasskeyCancelled, memoryVault, systemTimers, type MacBackend, type MacLink, type MachineTerminal, type Message } from "@manut/machine-client";
-import { MachineTerminalPanel } from "../src/app/mac/Terminal";
+import { MachineTerminalPanel, appEn as en } from "@manut/mobile-ui";
 import { OperationNote } from "../src/app/mac/MachineWork";
-import { en } from "../src/app/strings";
 import { OWNER_MAIN } from "../src/ui/owner";
 
 export interface Probe {
