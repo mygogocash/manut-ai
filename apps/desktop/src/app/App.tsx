@@ -194,7 +194,7 @@ export function App() {
       <Sidebar />
       <SideResizer drag={sideDrag} onDrag={setSideDrag} />
       <SideShow />
-      <main className="main" inert={panelMax} aria-hidden={panelMax || undefined}>
+      <main className="main" tabIndex={-1} inert={panelMax} aria-hidden={panelMax || undefined}>
         {/* while everyone is paused, on every page, first in the page: Resume is the first thing the keyboard reaches in the page, after the
             side menu, which comes before every page (item 327; docs/design/redesign/flows/team.md, "Keyboard and screen reader") */}
         <PauseBanner />
@@ -218,13 +218,15 @@ export function App() {
         ) : <Chat />}
         </div>
         {canvasOpen && (
-          <LazyBoundary
-            entry={CanvasHost}
-            props={{ inert: settingsOpen, onOver: setCovered }}
-            routeKey="canvas"
-            fallback={null}
-            errorTestId="canvas-failed"
-          />
+          <div className="stage-canvas-slot" style={{ display: "contents" }} inert={settingsOpen} data-testid="canvas-slot">
+            <LazyBoundary
+              entry={CanvasHost}
+              props={{ inert: settingsOpen, onOver: setCovered }}
+              routeKey="canvas"
+              fallback={null}
+              errorTestId="canvas-failed"
+            />
+          </div>
         )}
         </div>
         {term.mounted && (

@@ -16,6 +16,9 @@
 .window.panel-open {
   grid-template-columns: var(--side-w) minmax(0, 1fr) var(--panel-w);
 }
+/* Focus parks here (tabindex -1) when a failed page's Retry removes the button that held it; it is never a tab stop, so it draws no ring. */
+.main:focus { outline: none; }
+
 .main {
   display: flex;
   flex-direction: column;

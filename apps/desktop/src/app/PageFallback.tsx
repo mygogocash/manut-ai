@@ -29,11 +29,23 @@ export interface RetryableLazy<P extends object = Record<string, never>> {
 export function retryableLazy<P extends object = Record<string, never>>(
   load: () => Promise<{ default: FunctionComponent<P> }>,
 ): RetryableLazy<P> {
+  // A wrapper that finds its import rejected replaces itself at once, but only while it is still the cached one, so the
+  // route never keeps a pinned rejection when the person left before the failure UI mounted. The rejection still
+  // reaches the error boundary through this wrapper, and a newer wrapper made by Retry is never overwritten.
+  const make = (): LazyExoticComponent<FunctionComponent<P>> => {
+    const self: LazyExoticComponent<FunctionComponent<P>> = lazy(() =>
+      load().catch((e: unknown) => {
+        entry.reset(self);
+        throw e;
+      }),
+    );
+    return self;
+  };
   const entry: RetryableLazy<P> = {
     load,
-    component: lazy(load),
+    component: make(),
     reset(ifStill) {
-      if (!ifStill || entry.component === ifStill) entry.component = lazy(load);
+      if (!ifStill || entry.component === ifStill) entry.component = make();
     },
   };
   return entry;
@@ -56,6 +68,17 @@ function LazyLoadFailed<P extends object>({
 }) {
   useEffect(() => () => entry.reset(failed), [entry, failed]);
   return <LoadFailed details={details} onRetry={onRetry} testId={testId} />;
+}
+
+/** Retry removes the focused button when the boundary remounts, which would drop focus to the body and take Escape and Tab
+ *  away from an enclosing dialog. Focus moves first to the nearest element that stays mounted (the dialog, or the main
+ *  area), and only when it was on the failed view: focus the person already placed elsewhere is left alone. */
+function keepFocus(failedTestId: string) {
+  const active = document.activeElement;
+  const failed = active?.closest(`[data-testid="${failedTestId}"]`);
+  if (!failed) return;
+  const stable = failed.parentElement?.closest<HTMLElement>('[tabindex], main');
+  stable?.focus();
 }
 
 /** Wraps a `RetryableLazy` view in both a route-scoped ErrorBoundary (`source="page"`) and `<Suspense>`. Clicking Retry
@@ -88,6 +111,7 @@ export function LazyBoundary<P extends object>({
           details={maskSecrets(e.message || e.name)}
           testId={errorTestId}
           onRetry={() => {
+            keepFocus(errorTestId);
             entry.reset(Component);
             setAttempt((n) => n + 1);
           }}

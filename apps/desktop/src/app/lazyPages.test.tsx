@@ -5,7 +5,7 @@
 // failures with fresh retryable lazy() imports, and that real Settings.slot lazy mount hands off focus safely.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { act, lazy, Suspense, type ComponentType } from "react";
+import { act, lazy, Suspense, type ComponentType, type FunctionComponent } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLang, t } from "../i18n";
@@ -208,6 +208,100 @@ describe("route-level lazy desktop pages (Perf Plan #9)", () => {
       await settle();
       expect(leaveCalls).toBe(2);
       expect(host.querySelector('[data-testid="reopened-page"]')?.textContent).toBe("Reopened");
+    });
+
+    it("replaces a rejected wrapper even when the person left the route before the failure UI mounted", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      let calls = 0;
+      let rejectFirst!: (e: Error) => void;
+      const entry = retryableLazy(() => {
+        calls += 1;
+        if (calls === 1) return new Promise<{ default: FunctionComponent }>((_, rej) => (rejectFirst = rej));
+        return Promise.resolve({ default: () => <div data-testid="back-page">Back</div> });
+      });
+      act(() => {
+        root.render(<LazyBoundary entry={entry} props={{}} routeKey="team" fallback={<PageFallback />} />);
+      });
+      // Leaves while the import is pending, so no failure UI ever mounts and its cleanup never runs.
+      act(() => root.render(<div data-testid="elsewhere">Chat</div>));
+      rejectFirst(new Error("offline"));
+      await settle();
+      act(() => {
+        root.render(<LazyBoundary entry={entry} props={{}} routeKey="team" fallback={<PageFallback />} />);
+      });
+      await settle();
+      expect(calls).toBe(2);
+      expect(host.querySelector('[data-testid="back-page"]')?.textContent).toBe("Back");
+      expect(host.querySelector('[data-testid="page-failed"]')).toBeNull();
+    });
+
+    it("keeps focus inside the dialog when Retry removes the focused button, and Escape still closes Settings", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const onClose = vi.fn();
+      let calls = 0;
+      const entry = retryableLazy(async () => {
+        calls += 1;
+        if (calls === 1) throw new Error("chunk fetch failed");
+        return { default: () => <div data-testid="recovered-page">Recovered</div> };
+      });
+      act(() => {
+        root.render(
+          <SettingsWindow onClose={onClose}>
+            <LazyBoundary entry={entry} props={{}} routeKey="settings" fallback={null} errorTestId="settings-failed" />
+          </SettingsWindow>,
+        );
+      });
+      await settle();
+      const retry = host.querySelector<HTMLButtonElement>('[data-testid="settings-failed-retry"]')!;
+      retry.focus();
+      expect(document.activeElement).toBe(retry);
+      act(() => retry.click());
+      await settle();
+      const win = host.querySelector<HTMLElement>('[data-testid="settings-window"]')!;
+      expect(host.querySelector('[data-testid="recovered-page"]')).not.toBeNull();
+      expect(win.contains(document.activeElement)).toBe(true);
+      expect(document.activeElement).not.toBe(document.body);
+      act(() => {
+        document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      });
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it("leaves focus alone on Retry when it was already placed in another control, and parks it in main on a page route", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      let calls = 0;
+      const entry = retryableLazy(async () => {
+        calls += 1;
+        if (calls === 1) throw new Error("chunk fetch failed");
+        return { default: () => <div data-testid="recovered-page">Recovered</div> };
+      });
+      act(() => {
+        root.render(
+          <div>
+            <button data-testid="elsewhere-btn">x</button>
+            <main tabIndex={-1} data-testid="main">
+              <LazyBoundary entry={entry} props={{}} routeKey="team" fallback={null} />
+            </main>
+          </div>,
+        );
+      });
+      await settle();
+      const retry = host.querySelector<HTMLButtonElement>('[data-testid="page-failed-retry"]')!;
+      retry.focus();
+      act(() => retry.click());
+      await settle();
+      expect(document.activeElement).toBe(host.querySelector('[data-testid="main"]'));
+
+      // Focus on a control outside the failed view is kept.
+      const again = retryableLazy(async () => {
+        throw new Error("still down");
+      });
+      act(() => root.render(<div><button data-testid="elsewhere-btn">x</button><main tabIndex={-1} data-testid="main"><LazyBoundary entry={again} props={{}} routeKey="plugins" fallback={null} /></main></div>));
+      await settle();
+      const other = host.querySelector<HTMLButtonElement>('[data-testid="elsewhere-btn"]')!;
+      other.focus();
+      act(() => host.querySelector<HTMLButtonElement>('[data-testid="page-failed-retry"]')!.click());
+      expect(document.activeElement).toBe(other);
     });
 
     it("loads real Settings.slot lazily inside SettingsWindow, moves focus to the selected tab, and never steals focus if already moved", async () => {
