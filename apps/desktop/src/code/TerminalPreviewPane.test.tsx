@@ -444,7 +444,7 @@ describe("TerminalPreviewPane wired to the store (item 269b review)", () => {
       read: async () => ({
         packageJson: JSON.stringify({ scripts: { dev: "vite" } }),
         files: ["package.json"],
-        envExample: ++reads === 1 ? "INTERNAL_PRIVATE=x\n" : "PORT=3000\n",
+        envExample: ++reads === 1 ? "INTERNAL_PRIVATE=x\n" : "STRIPE_SECRET_KEY=x\n",
       }),
       start: async (_dir, _argv, _pkg, env) => {
         started.push({ env });
@@ -468,6 +468,18 @@ describe("TerminalPreviewPane wired to the store (item 269b review)", () => {
       });
       expect(started).toHaveLength(1);
       expect(started[0]!.env.map(([name]) => name)).not.toContain("INTERNAL_PRIVATE");
+      // The running notice names what this launch ran on after its fresh read, not the name the pane loaded with.
+      const notice = () => el.querySelector('[data-testid="lane-preview-samples"]')?.textContent ?? "";
+      expect(notice()).toContain("STRIPE_SECRET_KEY");
+      expect(notice()).not.toContain("INTERNAL_PRIVATE");
+      // Closing the pane and opening it again keeps the notice: the names live with the run, not in the pane.
+      act(() => root.unmount());
+      const again = createRoot(el);
+      await act(async () => {
+        again.render(createElement(TerminalPreviewPane, { previewKey: "term:s2", laneDir: DIR, onClose: () => undefined }));
+      });
+      expect(notice()).toContain("STRIPE_SECRET_KEY");
+      act(() => again.unmount());
     } finally {
       act(() => root.unmount());
     }

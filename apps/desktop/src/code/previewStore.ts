@@ -46,6 +46,10 @@ export interface PreviewRecord {
   run: PreviewRun;
   /** A loopback address inferred only from this preview's shell-owned listeners. */
   detectedUrl?: string | null;
+  /** The secrets the Start that began the run (`since`) put on samples, taken from the fresh read that Start launched with. It lives
+   *  here, not in a pane, so closing the pane or switching between Chat and Terminal view keeps it. A run adopted after a reload
+   *  has none. */
+  launchSamples?: { since: number; names: string[] } | null;
   /** Open was pressed and the browser could not be reached. */
   openFailed: boolean;
   /** Which Start the run is: an answer or a line of an earlier one (a run whose session closed, or one replaced) is not this run's. */
@@ -202,7 +206,7 @@ async function readOnce(key: string, dir: string, seq: number, signal?: AbortSig
 /** Start the lane's preview in its own folder `dir`, at most one per lane: the folder is read again first and the command chosen
  *  from what it holds now (the shell runs it only while package.json is still that text), and it runs with `needs`, the secrets
  *  Kit's changes read, and the secrets the folder's `.env.example` names, each on its sample (`previewSecrets`). */
-export async function startPreview(key: string, dir: string, needs: readonly Need[]): Promise<void> {
+export async function startPreview(key: string, dir: string, needs: readonly Need[], kept: readonly string[] | null = null): Promise<void> {
   // The lane's lifetime as of this press: if its session closes during any wait below, `forgetPreview` changes it and Start
   // returns before it can read the folder again (which would recreate the forgotten record) or start a server no session controls.
   const life = lifeOf(key);
@@ -236,7 +240,13 @@ export async function startPreview(key: string, dir: string, needs: readonly Nee
   const token = ++tokens;
   const since = clock.now();
   const wait = host().startWait;
-  patch(key, { run: startingRun(plan.label, since), token, openFailed: false, detectedUrl: null });
+  // Every secret goes on its sample from here: a value the project keeps in this Mac's keychain is put over its sample by the shell
+  // as the process starts (item 293, preview_secrets.rs), so no real one passes through the page.
+  const env = previewSecrets(needs, project.envExample, {});
+  // `kept` null: the keychain read had not answered at the press, so nothing is claimed. The names come from `env`, the very list
+  // this launch runs with after the fresh read, never from what the pane showed when it loaded.
+  const launchSamples = { since, names: kept === null ? [] : env.map(([name]) => name).filter((name) => !kept.includes(name)) };
+  patch(key, { run: startingRun(plan.label, since), token, openFailed: false, detectedUrl: null, launchSamples });
   clearWait(key);
   waits.set(
     key,
@@ -244,9 +254,6 @@ export async function startPreview(key: string, dir: string, needs: readonly Nee
       if (current(key, token)) setRun(key, waitedRun(runOf(key), clock.now(), wait));
     }, wait),
   );
-  // Every secret goes on its sample from here: a value the project keeps in this Mac's keychain is put over its sample by the shell
-  // as the process starts (item 293, preview_secrets.rs), so no real one passes through the page.
-  const env = previewSecrets(needs, project.envExample, {});
   const readHint = createPortHintReader(() => portHints.emit());
   const onEvent = (ev: PreviewEvent) => {
     if (!current(key, token)) return;
