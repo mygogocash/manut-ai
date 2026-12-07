@@ -38,7 +38,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 99 | The person's own keys, and settings for one project (`docs/t3code-parity.md`, the owner's list of 26 Nov): a page to set every shortcut, kept on this Mac; more of ... | Sonnet |
 | 205f | What 205c (#585) and 205d (#590) left (`docs/decisions/205f-leftovers.md`): on the alternate screen a run drawn straight after masked cells, and a row ending in them ... | Opus |
 | 206b-f | The passkey review's fixes (the lead's security review of #643): the docs say plainly that only Work's grace is out of the page's reach, and that Allow and answers still ... | Opus |
-| 206c | The channel and simulator acts in the desktop's Rust core (after 206b, #643): the handshake, K, frames and roads, the API origin the passkey check binds to, and the ... | Opus |
+| 206d | The phone's roads, the API origin and the simulator acts in the desktop's Rust core (after 206c): the relay's socket (its hello signed by the relay key the shell already ... | Opus |
 | 237l | A team member's own page, and Add a member from ⌘K (237d; the canvas's Member and Search boards, `docs/design/redesign/flows/team.md:16`): a tile on the Team page opens ... | Sonnet |
 | 237m | A member's power set to Never, and back to Asks first (237d; the canvas's Member board, `docs/design/redesign/flows/team.md:61`): the other answers are drawn and cannot ... | Opus |
 | 237n | The approval card's Change and Ask again (237d; the canvas's StatesApproval, `docs/design/redesign/flows/approvals.md:61`, `:145`): Change edits the words of a waiting ... | Opus |
@@ -166,6 +166,7 @@ What a merged row says was not verified or is left, usually a real device, accou
 | 203 | a comment in `secrets.test.ts` and two sentences of its decisions file lost their escape text |
 | 206 | the passkey check, channel, device control and simulator acts move into the shell (row 206b) |
 | 206b | the channel and simulator acts (row 206c) |
+| 206c | the roads, the API origin and the simulator acts (row 206d) |
 | 211 | `no-unnecessary-type-assertion` (968 casts) |
 | 233 | Kimi Code, Copilot CLI, Cline and Antigravity project files, Grok's project allow rules, DeepSeek Harness and a person's own agent, one slice each, and each tried with a real sign-in (item 184, the ... |
 | 258 | OpenCode, Grok and Gemini still start a fresh terminal view when switching (`docs/decisions/258-start-sessions.md`) |
