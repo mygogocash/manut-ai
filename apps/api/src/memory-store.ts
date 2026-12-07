@@ -27,9 +27,9 @@ import { actorOr, auditPutSync, type AuditAction, type AuditActor, type AuditOut
 import { readJsonBody } from "./body";
 import { isValidTenant } from "./companies";
 import { memoryRemoval } from "./removal-approval";
-import { OWNER_SESSION } from "./people";
+import { OWNER_SESSION } from "./owner-session";
 import { shopSessionWorks } from "./people-store";
-import { keyPages } from "./pilot-store";
+import { keyPages } from "./storage-ids";
 
 /// Twice what the Worker reads from an operator (memory.ts). The body the Worker forwards also carries the time and the
 /// operator, so with the same limit, words that were just inside the Worker's would be refused here as too large instead of

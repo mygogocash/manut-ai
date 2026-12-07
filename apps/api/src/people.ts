@@ -36,6 +36,7 @@ import type { AuditActor } from "./audit-log";
 import { sha256Hex } from "./auth";
 import { readJsonBody } from "./body";
 import { isValidTenant } from "./companies";
+import { OWNER_SESSION } from "./owner-session";
 import { operatorIdentity } from "./pilot";
 import { keptIdentity, keptName, type DeviceKind, type OwnerSessionCheck, type PeopleView, type SessionCheck,
   type UsualHours } from "./people-store";
@@ -198,10 +199,6 @@ export type Caller =
 export function callerSees(caller: Caller, access: HelperAccess): boolean {
   return caller.role === "owner" || caller.sees[access] === true;
 }
-
-/// Who a decision or a change names when the shop's own session makes it, as `owner-link` names the owner's link
-/// (pilot.ts). An owner session names the account linked to the shop instead (docs/several-shops.md).
-export const OWNER_SESSION = "owner-session";
 
 /// Who the shop's audit log names for a change its owner makes from a session: the linked account by its id for an
 /// owner session, and `owner-session` for the shop's own session, as their decisions name them (approvals.ts). Never

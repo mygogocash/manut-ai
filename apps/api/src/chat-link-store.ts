@@ -46,7 +46,7 @@ import { readJsonBody } from "./body";
 import { shopPart } from "./artifact-store";
 import { THREAD_ID, threadSnapshot } from "./chat-store";
 import { isValidTenant } from "./companies";
-import { keyPages, sortableId } from "./pilot-store";
+import { keyPages, sortableId } from "./storage-ids";
 import { base64url } from "./relay";
 
 /// How long a link opens: seven days from when it was made (account.md: "หมดอายุใน 7 วัน").

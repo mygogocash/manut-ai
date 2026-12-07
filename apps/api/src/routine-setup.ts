@@ -27,7 +27,7 @@ import {
   type Trigger,
 } from "@manut/routine-rules";
 import { checkTemplate, templateById, type RoutineKind, type ShopTemplate } from "@manut/shop-templates";
-import { sortableId } from "./pilot-store";
+import { sortableId } from "./storage-ids";
 import { activeAllowance, heldFor, type RoutineRun, type RoutineState, type StoredRoutine, type Team } from "./routine-store";
 import { scheduleStub, tenantCall, type TenantDataEnv } from "./tenant-data";
 import type { WorkerMember } from "./workers";

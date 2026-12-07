@@ -43,7 +43,8 @@ import {
 import { readJsonBody } from "./body";
 import { sha256Hex } from "./auth";
 import { maskSecrets } from "@manut/mask-secrets";
-import { bearer, callerOf, hasExactly, ownerActor, OWNER_SESSION, queryNamesSession, readShop, type PeopleEnv } from "./people";
+import { bearer, callerOf, hasExactly, ownerActor, queryNamesSession, readShop, type PeopleEnv } from "./people";
+import { OWNER_SESSION } from "./owner-session";
 import { tenantCall } from "./tenant-data";
 
 export type ArtifactEnv = PeopleEnv & {
