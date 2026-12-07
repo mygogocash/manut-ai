@@ -6,7 +6,7 @@ import { LANGS, setLang, t } from "../i18n";
 import { pinComputerZone } from "../lib/zone";
 import { readFolder } from "./file";
 import { WORKFLOW_DEFAULTS } from "./settings";
-import { askNewSecret, HandedSecrets, HooksOnlySheet, keptOf, moveKey, stopNoteOf, WorkflowsView, type HookNote, type WorkflowsViewProps } from "./WorkflowsPage";
+import { askNewSecret, HandedSecrets, HooksOnlySheet, keptOf, moveKey, stopFailedOf, WorkflowsView, type HookNote, type WorkflowsViewProps } from "./WorkflowsPage";
 import { runLine, whenWords } from "./words";
 import type { RunRec } from "./history";
 import type { HookRoad } from "./hooks";
@@ -59,6 +59,7 @@ function draw(over: Partial<WorkflowsViewProps> = {}) {
       unreadableHooks={[]}
       origin="https://dev.manut.xyz"
       hookNotes={{}}
+      stopFailed={{}}
       onMakeHook={noop}
       onNewHookSecret={noop}
       onHookShown={noop}
@@ -484,8 +485,8 @@ describe("Settings › Workflows", () => {
     });
 
     it("says so, and keeps Stop as the retry, when storage did not keep a manual Stop (CodeRabbit on #750)", () => {
-      expect(stopNoteOf("unsaved")).toEqual({ why: "stop_unsaved" });
-      for (const done of ["none", "stopped", "relay_unreached"] as const) expect(stopNoteOf(done)).toBeNull();
+      expect(stopFailedOf("unsaved")).toBe(true);
+      for (const done of ["none", "stopped", "relay_unreached"] as const) expect(stopFailedOf(done)).toBe(false);
     });
 
     it("asks for Stripe's signing secret until the relay keeps it, and says why a press did not work", () => {
@@ -543,8 +544,11 @@ describe("Settings › Workflows", () => {
 
     it("says beside an orphan's Stop that storage could not save it, and keeps the button", () => {
       const hooks = { [ID]: { file: "gone.json", event: "github.pull_request.opened" as const, at: 1, kept: true } };
-      const html = draw({ files: hookFiles, hooks, relayHooks: [ID], hookNotes: { "gone.json": { why: "stop_unsaved" } } });
+      const html = draw({ files: hookFiles, hooks, relayHooks: [ID], stopFailed: { "gone.json": true } });
       expect(html).toContain('data-testid="workflow-hook-orphan-refused"');
+      // a panel note for the same file (a secret update's answer) never hides or replaces the failed Stop's line
+      const both = draw({ files: hookFiles, hooks, relayHooks: [ID], stopFailed: { "gone.json": true }, hookNotes: { "gone.json": { why: "hook_failed" } } });
+      expect(words(both)).toContain("could not save that the address was stopped");
       expect(words(html)).toContain("could not save that the address was stopped");
       expect(html).toContain('data-testid="workflow-hook-orphan-stop"');
       expect(draw({ files: hookFiles, hooks, relayHooks: [ID] })).not.toContain("workflow-hook-orphan-refused");

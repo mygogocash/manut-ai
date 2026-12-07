@@ -61,7 +61,8 @@ export const moveKey = (base: "wfform.deleted" | "wfform.renamed", h: HookStoppe
 /** What the card says after Stop: nothing when the removal is kept, and a refusal when this Mac's storage kept the binding,
  *  since the address then stays live here and the relay was not told to drop it. Stop stays on the card as the retry
  *  (CodeRabbit on #750, "say only what is known"). */
-export const stopNoteOf = (stopped: HookStopped): HookNote | null => (stopped === "unsaved" ? { why: "stop_unsaved" } : null);
+// A Stop storage refused is kept apart from the panel notes (a secret update clears those), because the address stays active until a retry works.
+export const stopFailedOf = (stopped: HookStopped): boolean => stopped === "unsaved";
 
 export type HookNote = { secret: string; shown?: HookShown } | { why: HookRefusal } | { busy: true };
 
@@ -192,6 +193,8 @@ export interface WorkflowsViewProps {
   origin: string | null;
   /** what each card's webhook panel says now, by file */
   hookNotes: Record<string, HookNote>;
+  /** the files whose orphan address could not be stopped; separate from hookNotes so a secret update never clears it */
+  stopFailed: Record<string, true>;
   onMakeHook: (file: string) => void;
   onNewHookSecret: (file: string) => void;
   /** item 109c: a panel has shown the new secret of this keep */
@@ -810,9 +813,9 @@ export function WorkflowsView(p: WorkflowsViewProps) {
                   <b className="mono">{b.file}</b>
                   <span className="mono">{hookAddress(p.origin, id) ?? id}</span>
                   {/* a Stop that storage refused leaves the address active, so the row says so and keeps its button for a retry */}
-                  {p.hookNotes[b.file] && "why" in p.hookNotes[b.file]! && (
+                  {p.stopFailed[b.file] && (
                     <span role="status" data-testid="workflow-hook-orphan-refused">
-                      {hookRefusalWords((p.hookNotes[b.file] as { why: HookRefusal }).why)}
+                      {hookRefusalWords("stop_unsaved")}
                     </span>
                   )}
                 </div>
@@ -907,6 +910,7 @@ export function WorkflowsPage() {
   const remote = useRemote();
   // item 109: what each card's webhook panel says; a GitHub secret lives here only while it is shown
   const [hookNotes, setHookNotes] = useState<Record<string, HookNote>>({});
+  const [stopFailed, setStopFailed] = useState<Record<string, true>>({});
   // item 109b: whether this page is still open, so a secret whose answer came after it closed is neither shown nor confirmed
   const open = useRef(true);
   // item 109c: the new secrets handed to a panel and not yet shown; those left as the page closes are reverted
@@ -1022,6 +1026,7 @@ export function WorkflowsPage() {
       unreadableHooks={unreadableHooks}
       origin={origin}
       hookNotes={hookNotes}
+      stopFailed={stopFailed}
       onMakeHook={(file) => {
         note(file, { busy: true });
         void getWorkflows()
@@ -1040,7 +1045,13 @@ export function WorkflowsPage() {
           .then((why) => note(file, why ? { why } : null));
       }}
       onStopHook={(id, file) => {
-        note(file, stopNoteOf(getWorkflows().stopHook(id, road())));
+        const failed = stopFailedOf(getWorkflows().stopHook(id, road()));
+        setStopFailed((all) => {
+          const out = { ...all };
+          if (failed) out[file] = true;
+          else delete out[file];
+          return out;
+        });
       }}
       onHookNoteDone={(file) => note(file, null)}
       onCopy={(text) => void navigator.clipboard?.writeText(text).catch(() => undefined)}
