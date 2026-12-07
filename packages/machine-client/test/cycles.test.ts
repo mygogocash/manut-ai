@@ -66,6 +66,9 @@ function tokenize(source: string): Token[] {
   let canStartRegex = true;
   // Index of the last token that was a postfix `!`, so a second `!` straight after it is also postfix (`a!! / 2`).
   let postfixBangAt = -1;
+  // The token count when a line break was last skipped: a line break precedes the next token exactly when this equals
+  // `tokens.length`. A `!` after a line break is never a non-null assertion (it starts a new statement), so it is prefix.
+  let lineBreakAt = -1;
 
   const isPropertyDot = (tok: Token | undefined): boolean => tok?.kind === "punct" && (tok.value === "." || tok.value === "?.");
 
@@ -99,6 +102,7 @@ function tokenize(source: string): Token[] {
   while (i < n) {
     const ch = source[i]!;
     if (/\s/.test(ch)) {
+      if (/[\n\r\u2028\u2029]/.test(ch)) lineBreakAt = tokens.length;
       i++;
       continue;
     }
@@ -109,7 +113,10 @@ function tokenize(source: string): Token[] {
     }
     if (ch === "/" && source[i + 1] === "*") {
       i += 2;
-      while (i < n && !(source[i] === "*" && source[i + 1] === "/")) i++;
+      while (i < n && !(source[i] === "*" && source[i + 1] === "/")) {
+        if (/[\n\r\u2028\u2029]/.test(source[i]!)) lineBreakAt = tokens.length;
+        i++;
+      }
       i += 2;
       continue;
     }
@@ -242,6 +249,7 @@ function tokenize(source: string): Token[] {
     const prevForBang = tokens[tokens.length - 1];
     const isPostfixBang =
       ch === "!" &&
+      lineBreakAt !== tokens.length &&
       source[i + 1] !== "=" &&
       prevForBang !== undefined &&
       (prevForBang.kind === "string" ||
@@ -319,8 +327,12 @@ function extractModuleSpecifiers(source: string): string[] {
           const open = tokens[j + 2];
           const arg = tokens[j + 3];
           const close = tokens[j + 4];
+          // Only `import R =` and `import type R =` are alias headers; a class field `import = require("./x")` is not.
+          const isAliasHeader =
+            (j === i + 2 && tokens[i + 1]?.kind === "ident") ||
+            (j === i + 3 && tokens[i + 1]?.kind === "ident" && tokens[i + 1]?.value === "type" && tokens[i + 2]?.kind === "ident");
           if (
-            req?.kind === "ident" && req.value === "require" && open?.kind === "punct" && open.value === "(" &&
+            isAliasHeader && req?.kind === "ident" && req.value === "require" && open?.kind === "punct" && open.value === "(" &&
             arg?.kind === "string" && close?.kind === "punct" && close.value === ")"
           ) {
             specifiers.push(arg.value);
@@ -599,6 +611,20 @@ describe("import extractor and cycle detector", () => {
     expect(extractModuleSpecifiers('const n = maybe!! / 2; import("./remote");')).toEqual(["./remote"]);
     expect(extractModuleSpecifiers('const n = maybe!!! / 2; import("./remote");')).toEqual(["./remote"]);
     expect(extractModuleSpecifiers('const ok = !!/import(".")/.test(text);\nimport "./real";')).toEqual(["./real"]);
+  });
+
+  it("treats a `!` after a line break as prefix, so a regex literal after it stays a regex", () => {
+    expect(extractModuleSpecifiers('maybe!\n!/import(".")/.test(text);\nimport "./real";')).toEqual(["./real"]);
+    expect(extractModuleSpecifiers('const a = b\n!/import(".")/.test(text);\nimport "./real";')).toEqual(["./real"]);
+    expect(extractModuleSpecifiers('f(x)\n!/import(".")/.test(text);\nimport "./real";')).toEqual(["./real"]);
+    expect(extractModuleSpecifiers('maybe /* a\nb */ !/import(".")/.test(text);\nimport "./real";')).toEqual(["./real"]);
+    expect(extractModuleSpecifiers('const n = maybe! / 2; import("./remote");')).toEqual(["./remote"]);
+  });
+
+  it("ignores a class field named import that is initialised with require", () => {
+    expect(
+      extractModuleSpecifiers('declare function require(s: string): unknown; export class Loader { import = require("./remote"); }'),
+    ).toEqual([]);
   });
 
   it("reads non-ASCII and astral identifiers as identifiers, so a following slash divides", () => {
