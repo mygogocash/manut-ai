@@ -3431,7 +3431,7 @@ environment, not a value found in the code. The sample for a shop ID is all zero
 
 The preview of a lane runs with `previewEnv` (see [The preview of a lane](#the-preview-of-a-lane)), with a sample too for each secret
 the lane folder's `.env.example` names. Since item 293 Add keeps the value in this Mac's keychain (`preview_secrets.rs`), and the
-shell puts it over its sample as the preview starts.
+shell puts it over its sample as the preview starts, except when the keychain cannot be read then (`for_start`), in which case the preview keeps the sample and runs without the saved value.
 
 ### Kit needing a secret, and a key moved out of the code (item 293b)
 
@@ -3459,16 +3459,16 @@ model's. The page never holds the key either.
 
 1. Move it out on the note asks the shell (`secret_move_ask`) about that file in the lane's folder. The shell reads it (inside
    the folder, a real path, a file of at most 1 MB), finds the first line the masker hides something on (`mask_spans`, the same
-   patterns the note counted with), and needs that key to sit inside one quoted string with no backslash and no `${` in it.
+   patterns the note counted with), and needs that key to sit inside one quoted string with no backslash and no `${` in it, and with no letter, digit or `_` right before the opening quote (a Python `f"..."`, `b'...'` or `r"..."` keeps its prefix in front of the replacement, so it is refused as `not_quoted`).
    The whole string between the quotes is the value. The file's kind decides what stands in its place:
-   `(process.env.NAME ?? "")` in JavaScript and TypeScript, `os.environ.get("NAME", "")` in Python when the file already has
+   `(process.env.NAME ?? "")` in JavaScript and TypeScript (`{process.env.NAME ?? ""}` for a JSX attribute written on one line with its tag in `.jsx` and `.tsx`; an attribute that began on an earlier line cannot be told from a plain assignment and is refused), `os.environ.get("NAME", "")` in Python when the file already has
    `import os` on a line of its own, `ENV.fetch("NAME", "")` in Ruby. Any other file, or a key it cannot place, is refused
    with why (`unsupported`, `no_key`, `not_quoted`), and the note says Kit can be asked to do it as an edit, which asks.
 2. The name is the variable's or the field's before the string (`stripeKey = "..."` gives `STRIPE_KEY`), else `SECRET_KEY`,
    and must be one a preview may set (`check_name`). The person can change it: a new name is a new ask, the old one withdrawn.
 3. The shell answers an ask: an id, the file, the line's number, the name, the line as it is with the key masked and the line
-   as it will be, masked too (a second key on the same line stays in the file and never reaches the page). It keeps the
-   file's hash and the folder it resolved (a lane's own worktree from its record, else the page's folder as a real path); no
+   as it will be, masked too: a second key on the same line stays in the file and does not reach the page when the masker hides it, and any other copy of the moved value on those two lines is hidden too, but a different secret the masker does not recognise stays as it is in the line the page shows. It keeps the
+   file's hash and the folder it resolved. A relative file is read from the working folder the page named (a lane working in `apps/web` reads `apps/web/src/pay.ts`, never `src/pay.ts` at the worktree's root); only the keychain entry is kept under the project the lane was made from (its own worktree from its record, else the folder as a real path). A name the project already keeps is refused (`already_kept`) at the ask and again at the write, since a Yes would replace that value without the person seeing it; no
    value leaves it and nothing is logged. It opens the move as a request in approval-core's rules in the shell
    (`session_core::asks`, the Rust twin), kind `command`, Yes or No, waiting at most 30 minutes.
 4. The page opens it as an approval-core request too (kind `command`, Yes or No), whose words name the exact file and
@@ -3481,7 +3481,7 @@ model's. The page never holds the key either.
    keychain first (`preview_secrets::save`, for the project the lane was made from) and then writes the file with the one line
    changed: a new file beside it with a name nobody can guess, made with `create_new` (so a link planted there is refused, never
    followed), its permissions set on the open file, flushed to disk and renamed over the file. A keychain that refuses leaves
-   the file as it was. The file's bytes and text are zeroized when dropped.
+   the file as it was. The file is read once more right before the rename, so an edit saved while the keychain was being written is kept (`changed`, the file untouched); a rename cannot compare, so a save inside the instant between that read and the rename can still be lost. The file's bytes and text are zeroized when dropped.
 6. The note then says "Moved to this Mac's keychain as STRIPE_KEY." The key still counts for the commit and push asks: nothing
    is taken away (item 117), since a key that was there may already be in a commit, and the note says so. Its words say that a
    preview runs Kit's code with the real value, so code Kit wrote can use it.

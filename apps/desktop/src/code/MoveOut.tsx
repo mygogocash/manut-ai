@@ -10,7 +10,7 @@ import { t, type Key } from "../i18n";
 import { answerMoveAsk, getSecretMover, movedAs, openMoveAsk, useMovedVersion, withdrawMoveAsk, type MoveAsk } from "./secretMove";
 
 /** The shell's refusals the note has words of its own for; any other says the file is as it was. */
-const WHY = ["unsupported", "no_key", "not_quoted", "changed", "bad_name"] as const;
+const WHY = ["unsupported", "no_key", "not_quoted", "changed", "bad_name", "already_kept"] as const;
 const whyKey = (code: string): Key => ((WHY as readonly string[]).includes(code) ? (`kit.move.why.${code}` as Key) : "kit.move.why.other");
 
 export interface MoveOutProps {
@@ -104,7 +104,7 @@ export function MoveOut({ folder, file }: { folder: string; file: string }) {
     setAsk(null);
     try {
       const a = await getSecretMover().ask(folder, file, name);
-      await openMoveAsk(a);
+      await openMoveAsk(a, folder);
       open.current = a.id;
       setAsk(a);
     } catch (e) {
@@ -133,7 +133,7 @@ export function MoveOut({ folder, file }: { folder: string; file: string }) {
     <MoveOutView
       file={file}
       ask={ask}
-      moved={movedAs(file)}
+      moved={movedAs(folder, file)}
       why={why}
       busy={busy}
       onStart={() => void start()}

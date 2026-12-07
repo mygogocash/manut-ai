@@ -249,7 +249,7 @@ function ChatPaneBody({ rec, chatKey }: { rec: SessionRec; chatKey: string }) {
       {/* a message kept to send when this chat's account resets (item 95) */}
       <WaitingRow chatKey={chatKey} />
       {/* a secret Kit's change reads that the project keeps no value for: asked here, kept in the keychain (item 293b) */}
-      {takesFiles && <SecretNeed chat={chatKey} folder={rec.lane?.dir || rec.cwd || null} />}
+      {takesFiles && <SecretNeed key={`${chatKey}\n${rec.lane?.dir || rec.cwd || ""}`} chat={chatKey} folder={rec.lane?.dir || rec.cwd || null} />}
       <Composer
         key={chatKey}
         bot={bot}

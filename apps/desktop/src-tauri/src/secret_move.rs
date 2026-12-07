@@ -53,8 +53,10 @@ impl Lang {
 
     /// What stands where the quoted key stood. Each gives an empty string when the variable is not set, so the code keeps the
     /// type it had (a string) and a run without the secret behaves as one with a blank value, never as one with the old key.
-    fn read(self, name: &str) -> String {
+    fn read(self, name: &str, braced: bool) -> String {
         match self {
+            // a JSX attribute's value is an expression only inside braces: `apiKey={...}`, not `apiKey=(...)`
+            Lang::Js if braced => format!("{{process.env.{name} ?? \"\"}}"),
             Lang::Js => format!("(process.env.{name} ?? \"\")"),
             Lang::Python => format!("os.environ.get(\"{name}\", \"\")"),
             Lang::Ruby => format!("ENV.fetch(\"{name}\", \"\")"),
@@ -72,6 +74,8 @@ pub struct Found {
     /// The name the variable before it suggests, upper snake case.
     pub suggested: String,
     lang: Lang,
+    /// The string is the value of a JSX attribute, so its replacement needs braces.
+    braced: bool,
 }
 
 /// The first key the masker hides in `text`, a file of the kind `path` names, as one quoted string a move can replace.
@@ -95,9 +99,30 @@ pub fn find(path: &Path, text: &str) -> Result<Found, String> {
     if inner.contains('\\') || inner.contains("${") || inner.trim().is_empty() {
         return Err("not_quoted".into());
     }
+    let before = &line[..quoted.start];
+    // A letter or digit right before the quote is a prefix (`f"..."`, `b'...'`, `r"..."`) that would stay in front of the
+    // replacement and turn it into another word (`fos.environ.get`), so a prefixed string is refused.
+    if before.chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == '_') {
+        return Err("not_quoted".into());
+    }
+    let mut braced = false;
+    if matches!(path.extension().and_then(|e| e.to_str()), Some("jsx" | "tsx")) {
+        let t = before.trim_end();
+        if t.ends_with('=') && !t.ends_with("==") {
+            let in_tag = t.rfind('<').is_some_and(|i| t[i..].find('>').is_none());
+            let bare = t.trim_start().trim_end_matches('=').trim_end().chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+            // `<Client key="..."`: braces. A line of only `name=` is a JSX attribute that began on an earlier line or a plain
+            // assignment, and which one cannot be told from here, so it is refused rather than guessed.
+            if in_tag {
+                braced = true;
+            } else if bare {
+                return Err("not_quoted".into());
+            }
+        }
+    }
     let suggested = name_before(&line[..quoted.start]).unwrap_or_else(|| FALLBACK_NAME.to_string());
     let number = text[..line_start].matches('\n').count() + 1;
-    Ok(Found { line: number, quoted: line_start + quoted.start..line_start + quoted.end, suggested, lang })
+    Ok(Found { line: number, quoted: line_start + quoted.start..line_start + quoted.end, suggested, lang, braced })
 }
 
 /// The quoted string of `line` (by `"` or `'`, quotes included) that holds the bytes `s..e`, read from the line's start so a
@@ -150,7 +175,7 @@ fn moved(text: &str, found: &Found, name: &str) -> (Zeroizing<String>, Zeroizing
     let value = Zeroizing::new(text[found.quoted.start + 1..found.quoted.end - 1].to_string());
     let mut out = Zeroizing::new(String::with_capacity(text.len()));
     out.push_str(&text[..found.quoted.start]);
-    out.push_str(&found.lang.read(name));
+    out.push_str(&found.lang.read(name, found.braced));
     out.push_str(&text[found.quoted.end..]);
     (out, value)
 }
@@ -280,14 +305,27 @@ impl Moves {
     /// Asks to move the first key in `file` of the folder `root` into the keychain as `name` (or the name the code suggests).
     /// Writes nothing. Err as [`resolve`] and [`find`], or `bad_name`.
     pub fn ask(&self, root: &str, file: &str, name: Option<&str>) -> Result<MoveAsk, String> {
-        let (root, path) = resolve(root, file)?;
+        self.ask_in(root, root, file, name)
+    }
+
+    /// [`Moves::ask`] for a file of the working folder `dir`, whose key is kept under the project folder `project` (a lane that
+    /// works in `<worktree>/apps/web` keeps under the worktree). A relative `file` is the working folder's, never the project's,
+    /// so a same-named file at the project's root is not the one read, and `dir` must lie inside `project`.
+    pub fn ask_in(&self, dir: &str, project: &str, file: &str, name: Option<&str>) -> Result<MoveAsk, String> {
+        let (dir, path) = resolve(dir, file)?;
+        let root = Path::new(project).canonicalize().map_err(|_| "bad_root")?;
+        if !dir.starts_with(&root) {
+            return Err("bad_root".into());
+        }
         let (bytes, text) = read(&path)?;
         let found = find(&path, &text)?;
         let name = name.map(str::to_string).unwrap_or_else(|| found.suggested.clone());
         crate::preview_secrets::check_name(&name)?;
-        let (after_text, _value) = moved(&text, &found, &name);
-        let before = crate::mask::mask_secrets(line_of(&text, found.line));
-        let after = crate::mask::mask_secrets(line_of(&after_text, found.line));
+        let (after_text, value) = moved(&text, &found, &name);
+        // The moved value is hidden wherever it stands on the line, not only where the masker's patterns see it (`log('...')`).
+        let shown = |line: &str| crate::mask::mask_secrets(&line.replace(value.as_str(), "••••"));
+        let before = shown(line_of(&text, found.line));
+        let after = shown(line_of(&after_text, found.line));
         let id = crate::skill_links::new_id();
         let ask = MoveAsk { id: id.clone(), file: file.to_string(), line: found.line, name: name.clone(), before, after };
         // The request approval-core's rules will settle, waiting at most the ask's life. Its detail is what the page is shown.
@@ -346,7 +384,7 @@ fn apply(proof: Settled, id: &str, p: Pending, keep: impl FnOnce(&str, &str, &st
     let found = find(&p.path, &text)?;
     let (out, value) = moved(&text, &found, &p.name);
     keep(&p.root.to_string_lossy(), &p.name, &value)?;
-    write_over(&p.path, out.as_bytes()).map_err(|_| "write")?;
+    write_over(&p.path, out.as_bytes(), p.hash).map_err(|e| if e.to_string() == CHANGED { "changed" } else { "write" })?;
     Ok(Some(MoveDone { file: p.file, name: p.name }))
 }
 
@@ -356,16 +394,19 @@ const TMP_TRIES: usize = 8;
 
 /// Writes `bytes` over `path` through a new file beside it renamed over it, keeping the file's permissions, so a failure part
 /// way leaves the old file whole.
-fn write_over(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+fn write_over(path: &Path, bytes: &[u8], expect: [u8; 32]) -> std::io::Result<()> {
     let name = path.file_name().ok_or(std::io::ErrorKind::NotFound)?.to_string_lossy().into_owned();
-    write_over_named(path, bytes, std::iter::repeat_with(|| format!(".{name}.{}.manut-move", crate::skill_links::new_id())).take(TMP_TRIES))
+    write_over_named(path, bytes, std::iter::repeat_with(|| format!(".{name}.{}.manut-move", crate::skill_links::new_id())).take(TMP_TRIES), Some(expect))
 }
+
+/// The text of the error a write gives when the file is no longer the one the move was asked about.
+const CHANGED: &str = "changed";
 
 /// [`write_over`] through the first of `names` (file names in `path`'s folder) that nothing is at. Each is made new
 /// (`create_new`, O_EXCL), which refuses anything already there, a link included, so a link planted at the name can never send
 /// the file elsewhere; the permissions are set on the open file, not through its name, and it is flushed to disk before the
 /// rename puts it in the file's place.
-fn write_over_named(path: &Path, bytes: &[u8], names: impl IntoIterator<Item = String>) -> std::io::Result<()> {
+fn write_over_named(path: &Path, bytes: &[u8], names: impl IntoIterator<Item = String>, expect: Option<[u8; 32]>) -> std::io::Result<()> {
     let dir = path.parent().ok_or(std::io::ErrorKind::NotFound)?;
     let perms = std::fs::metadata(path)?.permissions();
     for n in names {
@@ -385,6 +426,13 @@ fn write_over_named(path: &Path, bytes: &[u8], names: impl IntoIterator<Item = S
         };
         let done = f.write_all(bytes).and_then(|()| f.set_permissions(perms.clone())).and_then(|()| f.sync_all());
         drop(f);
+        // The keychain save ran after the first digest check and its length is not ours, so the file is read once more right
+        // before it is replaced: an edit saved in that time is kept, not written over. A rename cannot compare, so what is left
+        // is the moment between this read and the rename.
+        let done = done.and_then(|()| match expect {
+            Some(h) if std::fs::read(path).map(|b| hash(&b)).ok() != Some(h) => Err(std::io::Error::other(CHANGED)),
+            _ => Ok(()),
+        });
         let done = done.and_then(|()| std::fs::rename(&tmp, path));
         if done.is_err() {
             let _ = std::fs::remove_file(&tmp);
@@ -537,10 +585,10 @@ mod tests {
         std::fs::write(&file, "old\n").unwrap();
         std::os::unix::fs::symlink(&victim, d.join("src/.guessed")).unwrap();
         // every name planted: nothing is written anywhere
-        assert!(write_over_named(&file, b"new\n", [".guessed".to_string()]).is_err());
+        assert!(write_over_named(&file, b"new\n", [".guessed".to_string()], None).is_err());
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "old\n");
         // the planted name is passed over for the next one
-        write_over_named(&file, b"new\n", [".guessed".to_string(), ".free".to_string()]).unwrap();
+        write_over_named(&file, b"new\n", [".guessed".to_string(), ".free".to_string()], None).unwrap();
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "new\n");
         assert_eq!(std::fs::read_to_string(&victim).unwrap(), "outside, as it was\n");
         assert!(!std::fs::symlink_metadata(&file).unwrap().file_type().is_symlink());
@@ -642,6 +690,79 @@ mod tests {
         let ask = old.ask(root.to_str().unwrap(), "pay.ts", None).unwrap();
         std::thread::sleep(Duration::from_millis(5));
         assert_eq!(old.settle(&ask.id, true, |_, _, _| unreachable!()), Err("expired".into()));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+    #[test]
+    fn another_copy_of_the_moved_value_on_the_line_does_not_reach_the_page() {
+        // a value the masker hides only after a name like `password`, so its second copy is hidden by the move itself
+        let d = dir("copy");
+        std::fs::write(d.join("src/pay.ts"), "const dbPassword = 'xK9mQ2vL7nR4tY8w'; console.log('xK9mQ2vL7nR4tY8w');\n").unwrap();
+        let ask = Moves::default().ask(d.to_str().unwrap(), "src/pay.ts", None).unwrap();
+        let shown = serde_json::to_string(&ask).unwrap();
+        assert!(!shown.contains("xK9mQ2vL"), "{shown}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_jsx_attribute_gets_braces_and_a_prefixed_string_is_refused() {
+        let attr = format!("const a = <Client apiKey=\"{KEY}\" />;\n");
+        let f = find(Path::new("App.tsx"), &attr).unwrap();
+        assert_eq!(line_of(&moved(&attr, &f, "API_KEY").0, 1), "const a = <Client apiKey={process.env.API_KEY ?? \"\"} />;");
+        // an ordinary assignment in the same kind of file keeps its parentheses
+        let plain = format!("const apiKey = \"{KEY}\";\n");
+        let f = find(Path::new("App.tsx"), &plain).unwrap();
+        assert_eq!(line_of(&moved(&plain, &f, "API_KEY").0, 1), "const apiKey = (process.env.API_KEY ?? \"\");");
+        // an attribute that began on an earlier line cannot be told from a bare assignment: refused, not guessed
+        let multi = format!("<Client\n  apiKey=\"{KEY}\"\n/>\n");
+        assert_eq!(find(Path::new("App.tsx"), &multi), Err("not_quoted".into()));
+        // a Python f-string or a bytes string keeps its prefix in front of the replacement, so it is refused
+        for prefix in ["f", "b", "r"] {
+            let py = format!("import os\nK = {prefix}\"{KEY}\"\n");
+            assert_eq!(find(Path::new("a.py"), &py), Err("not_quoted".into()), "{prefix}");
+        }
+    }
+
+    #[test]
+    fn a_lane_in_a_subfolder_resolves_its_file_there_and_keeps_under_the_project() {
+        let d = dir("nested");
+        let sub = d.join("apps/web");
+        std::fs::create_dir_all(sub.join("src")).unwrap();
+        // the same relative path at the project's root holds another key, which must not be the one read
+        std::fs::write(d.join("src/pay.ts"), "const other = \"nothing\";\n").unwrap();
+        std::fs::write(sub.join("src/pay.ts"), format!("const stripeKey = \"{KEY}\";\n")).unwrap();
+        let moves = Moves::default();
+        let ask = moves.ask_in(sub.to_str().unwrap(), d.to_str().unwrap(), "src/pay.ts", None).unwrap();
+        let kept = std::cell::RefCell::new(String::new());
+        moves.settle(&ask.id, true, |root, _, _| { *kept.borrow_mut() = root.to_string(); Ok(()) }).unwrap();
+        assert_eq!(kept.borrow().as_str(), d.to_str().unwrap());
+        assert!(std::fs::read_to_string(sub.join("src/pay.ts")).unwrap().contains("process.env.STRIPE_KEY"));
+        assert_eq!(std::fs::read_to_string(d.join("src/pay.ts")).unwrap(), "const other = \"nothing\";\n");
+        // a working folder outside the project is refused
+        let other = dir("nested-other");
+        assert_eq!(moves.ask_in(other.to_str().unwrap(), d.to_str().unwrap(), "src/pay.ts", None).map(|_| ()), Err("bad_file".into()));
+        std::fs::write(other.join("src/pay.ts"), format!("const k = \"{KEY}\";\n")).unwrap();
+        assert_eq!(moves.ask_in(other.to_str().unwrap(), d.to_str().unwrap(), "src/pay.ts", None).map(|_| ()), Err("bad_root".into()));
+        let _ = std::fs::remove_dir_all(&d);
+        let _ = std::fs::remove_dir_all(&other);
+    }
+
+    #[test]
+    fn a_file_edited_while_the_keychain_saves_is_not_written_over() {
+        let d = dir("late-edit");
+        let file = d.join("src/pay.ts");
+        let first = format!("const stripeKey = \"{KEY}\";\n");
+        std::fs::write(&file, &first).unwrap();
+        let moves = Moves::default();
+        let ask = moves.ask(d.to_str().unwrap(), "src/pay.ts", None).unwrap();
+        let edited = format!("// edited in the editor\n{first}");
+        let result = moves.settle(&ask.id, true, |_, _, _| {
+            // the editor saves while the keychain is being written
+            std::fs::write(&file, &edited).unwrap();
+            Ok(())
+        });
+        assert_eq!(result, Err("changed".into()));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), edited);
+        assert_eq!(std::fs::read_dir(d.join("src")).unwrap().count(), 1);
         let _ = std::fs::remove_dir_all(&d);
     }
 }

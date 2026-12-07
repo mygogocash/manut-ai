@@ -101,9 +101,11 @@ let store = new InMemoryApprovalStore();
 
 /** Opens the shell's move as an approval-core request whose detail is the move as the shell wrote it. Its kind is `command`: the
  *  move changes the project's code and this Mac's keychain, which only the person decides. */
-export async function openMoveAsk(ask: MoveAsk): Promise<void> {
+export async function openMoveAsk(ask: MoveAsk, folder: string): Promise<void> {
   const opened = await store.open({ id: ask.id, kind: "command", options: OPTIONS, detail: ask });
   if (!opened.ok) throw new Error(opened.refused);
+  // which folder the ask is for, so its completion is recorded for that folder's file and no other lane's file of the same name
+  folderOf.set(ask.id, folder);
 }
 
 export type MoveAnswer = { ok: true; done: MoveDone | null } | { ok: false; refused: string };
@@ -115,7 +117,9 @@ export async function answerMoveAsk(id: string, yes: boolean): Promise<MoveAnswe
   if (!decided.ok) return { ok: false, refused: decided.refused };
   try {
     const done = await getSecretMover().settle(id, yes);
-    if (done) noteMoved(done);
+    const folder = folderOf.get(id);
+    folderOf.delete(id);
+    if (done && folder !== undefined) noteMoved(folder, done);
     return { ok: true, done };
   } catch (e) {
     return { ok: false, refused: word(e) };
@@ -124,6 +128,7 @@ export async function answerMoveAsk(id: string, yes: boolean): Promise<MoveAnswe
 
 /** Takes a waiting move back on both sides, so a later answer moves nothing. */
 export async function withdrawMoveAsk(id: string): Promise<void> {
+  folderOf.delete(id);
   await store.withdraw(id);
   await getSecretMover().withdraw(id);
 }
@@ -132,18 +137,21 @@ export const moveAskRecord = (id: string) => store.get(id);
 
 // ---- what was moved, for the note ---------------------------------------------------------------------------------------
 
+const folderOf = new Map<string, string>();
 const moved = new Map<string, string>();
+// a folder and a file together name one file: lanes of one project each hold their own `src/pay.ts`
+const movedKey = (folder: string, file: string): string => JSON.stringify([folder, file]);
 const subs = new Set<() => void>();
 let version = 0;
 
-function noteMoved(done: MoveDone): void {
-  moved.set(done.file, done.name);
+function noteMoved(folder: string, done: MoveDone): void {
+  moved.set(movedKey(folder, done.file), done.name);
   version++;
   subs.forEach((f) => f());
 }
 
-/** The name file `file`'s key was moved to the keychain as, in this run of the app, or null. */
-export const movedAs = (file: string): string | null => moved.get(file) ?? null;
+/** The name `file`'s key in `folder` was moved to the keychain as, in this run of the app, or null. */
+export const movedAs = (folder: string, file: string): string | null => moved.get(movedKey(folder, file)) ?? null;
 
 export function useMovedVersion(): number {
   return useSyncExternalStore(
@@ -157,6 +165,7 @@ export function useMovedVersion(): number {
 export function resetSecretMoves(): void {
   store = new InMemoryApprovalStore();
   moved.clear();
+  folderOf.clear();
   mover = null;
   version++;
 }

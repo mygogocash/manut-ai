@@ -33,7 +33,7 @@ describe("Move it out's ask", () => {
   it("names the exact file, line and variable, and holds no key", async () => {
     standIn();
     const ask = await getSecretMover().ask("/Users/fon/web", "src/pay.ts");
-    await openMoveAsk(ask);
+    await openMoveAsk(ask, "/p");
     const rec = await moveAskRecord(ask.id);
     expect(rec?.request.kind).toBe("command");
     expect(rec?.request.detail).toMatchObject({ file: "src/pay.ts", line: 3, name: "STRIPE_KEY" });
@@ -43,11 +43,20 @@ describe("Move it out's ask", () => {
   it("settles once: a Yes reaches the shell one time and a second press moves nothing", async () => {
     const s = standIn();
     const ask = await getSecretMover().ask("/Users/fon/web", "src/pay.ts");
-    await openMoveAsk(ask);
+    await openMoveAsk(ask, "/p");
     const [a, b] = await Promise.all([answerMoveAsk(ask.id, true), answerMoveAsk(ask.id, true)]);
     expect([a.ok, b.ok].filter(Boolean)).toHaveLength(1);
     expect(s.settled).toEqual([[ask.id, true]]);
-    expect(movedAs("src/pay.ts")).toBe("STRIPE_KEY");
+    expect(movedAs("/p", "src/pay.ts")).toBe("STRIPE_KEY");
+  });
+
+  it("records a move for its folder and file together, so another lane's file of the same name still offers the move", async () => {
+    standIn();
+    const ask = await getSecretMover().ask("/lanes/a", "src/pay.ts");
+    await openMoveAsk(ask, "/lanes/a");
+    await answerMoveAsk(ask.id, true);
+    expect(movedAs("/lanes/a", "src/pay.ts")).toBe("STRIPE_KEY");
+    expect(movedAs("/lanes/b", "src/pay.ts")).toBeNull();
   });
 
   it("never reaches the shell for an ask approval-core never opened", async () => {
@@ -60,29 +69,29 @@ describe("Move it out's ask", () => {
   it("moves nothing once withdrawn, on either side", async () => {
     const s = standIn();
     const ask: MoveAsk = await getSecretMover().ask("/Users/fon/web", "src/pay.ts");
-    await openMoveAsk(ask);
+    await openMoveAsk(ask, "/p");
     await withdrawMoveAsk(ask.id);
     expect(s.withdrawn).toEqual([ask.id]);
     expect((await answerMoveAsk(ask.id, true)).ok).toBe(false);
     expect(s.settled).toEqual([]);
-    expect(movedAs("src/pay.ts")).toBeNull();
+    expect(movedAs("/p", "src/pay.ts")).toBeNull();
   });
 
   it("a No reaches the shell as a No and nothing is noted as moved", async () => {
     const s = standIn();
     const ask = await getSecretMover().ask("/Users/fon/web", "src/pay.ts");
-    await openMoveAsk(ask);
+    await openMoveAsk(ask, "/p");
     expect(await answerMoveAsk(ask.id, false)).toEqual({ ok: true, done: null });
     expect(s.settled).toEqual([[ask.id, false]]);
-    expect(movedAs("src/pay.ts")).toBeNull();
+    expect(movedAs("/p", "src/pay.ts")).toBeNull();
   });
 
   it("says the shell's refusal and notes nothing as moved", async () => {
     standIn("changed");
     const ask = await getSecretMover().ask("/Users/fon/web", "src/pay.ts");
-    await openMoveAsk(ask);
+    await openMoveAsk(ask, "/p");
     expect(await answerMoveAsk(ask.id, true)).toEqual({ ok: false, refused: "changed" });
-    expect(movedAs("src/pay.ts")).toBeNull();
+    expect(movedAs("/p", "src/pay.ts")).toBeNull();
   });
 
   it("in a browser, the stand-in shows a masked line and refuses a name no variable has", async () => {

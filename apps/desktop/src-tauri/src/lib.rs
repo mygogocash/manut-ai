@@ -2174,13 +2174,32 @@ async fn preview_secrets_kept(root: String, names: Vec<String>) -> Result<Vec<St
 
 /// Move it out (item 293b, secret_move.rs): the ask to move the first key in `file` of the lane's folder `root` into this Mac's
 /// keychain as `name` (or the name the code suggests). Writes nothing and hands back no key, only its mask. Refusals:
-/// `bad_root`, `bad_file`, `too_large`, `unsupported`, `no_key`, `not_quoted`, `bad_name`.
+/// `bad_root`, `bad_file`, `too_large`, `unsupported`, `no_key`, `not_quoted`, `bad_name`, `already_kept`.
 #[tauri::command]
 async fn secret_move_ask(moves: State<'_, Arc<secret_move::Moves>>, root: String, file: String, name: Option<String>) -> Result<secret_move::MoveAsk, String> {
     let home = user_home()?;
     let m = Arc::clone(&moves);
     // The folder is held from the lane's own record when one names it, not from the page's string.
-    tauri::async_runtime::spawn_blocking(move || m.ask(&secret_move::folder_of(&home, &root), &file, name.as_deref())).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        // The file is read from the folder the page named (a lane in `apps/web` stays there); only the keychain's entry is kept
+        // under the project the lane was made from.
+        let project = secret_move::folder_of(&home, &root);
+        let ask = m.ask_in(&root, &project, &file, name.as_deref())?;
+        // A name the project already keeps is refused before the person is asked: a Yes would replace that value unseen.
+        match preview_secrets::kept(&home, &project, std::slice::from_ref(&ask.name)) {
+            Ok(k) if k.is_empty() => Ok(ask),
+            Ok(_) => {
+                m.withdraw(&ask.id);
+                Err("already_kept".to_string())
+            }
+            Err(e) => {
+                m.withdraw(&ask.id);
+                Err(e)
+            }
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// The person's answer to move ask `id`: approval-core's rules in the shell decide its request first (the page's card settled
@@ -2190,7 +2209,17 @@ async fn secret_move_ask(moves: State<'_, Arc<secret_move::Moves>>, root: String
 async fn secret_move_settle(moves: State<'_, Arc<secret_move::Moves>>, id: String, yes: bool) -> Result<Option<secret_move::MoveDone>, String> {
     let home = user_home()?;
     let m = Arc::clone(&moves);
-    tauri::async_runtime::spawn_blocking(move || m.settle(&id, yes, |root, name, value| preview_secrets::save(&home, root, name, value))).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        m.settle(&id, yes, |root, name, value| {
+            // read again at the moment of the write: a value kept since the ask is never replaced without the person seeing it
+            if preview_secrets::kept(&home, root, &[name.to_string()])?.iter().any(|k| k == name) {
+                return Err("already_kept".to_string());
+            }
+            preview_secrets::save(&home, root, name, value)
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Takes a waiting move back, so a later answer to it moves nothing.

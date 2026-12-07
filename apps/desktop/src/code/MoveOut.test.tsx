@@ -5,7 +5,7 @@ import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { setLang } from "../i18n";
 import { MoveOutView, type MoveOutProps } from "./MoveOut";
-import { SecretNeedView, stillNeeded, type SecretNeedProps } from "./SecretNeed";
+import { SecretNeedView, expireSent, stillNeeded, type SecretNeedProps } from "./SecretNeed";
 import type { Need } from "./preview";
 
 function drawn(node: ReactNode): ReactElement<Record<string, unknown>>[] {
@@ -123,5 +123,13 @@ describe("Kit needing a secret, in the chat", () => {
   it("asks only for names neither kept nor put off", () => {
     expect(stillNeeded([SHOP, STRIPE], ["PROMPTPAY_SHOP_ID"], undefined)).toEqual([STRIPE]);
     expect(stillNeeded([SHOP, STRIPE], [], new Set(["STRIPE_SECRET_KEY"]))).toEqual([SHOP]);
+  });
+
+  it("stops bridging a saved name once the keychain's own list shows it, so a later removal asks again", () => {
+    expect(expireSent(["STRIPE_SECRET_KEY"], [])).toEqual(["STRIPE_SECRET_KEY"]);
+    const gone = expireSent(["STRIPE_SECRET_KEY", "PROMPTPAY_SHOP_ID"], ["STRIPE_SECRET_KEY"]);
+    expect(gone).toEqual(["PROMPTPAY_SHOP_ID"]);
+    // the value is removed later: kept no longer lists it and nothing hides it
+    expect(stillNeeded([STRIPE], [], undefined)).toEqual([STRIPE]);
   });
 });

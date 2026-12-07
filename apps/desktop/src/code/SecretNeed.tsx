@@ -8,7 +8,7 @@
 // Not now hides a name in that chat until the app starts again; the Code page's Sample row still offers it. `SecretNeedView`
 // uses no hooks and takes all it shows as props, so a test can draw it; `SecretNeed` reads the chat's reads and the keychain.
 import "./kit.css";
-import { useState, useSyncExternalStore, type FormEvent } from "react";
+import { useEffect, useState, useSyncExternalStore, type FormEvent } from "react";
 import { t } from "../i18n";
 import { needsOfChat, usePreviewVersion, type Need } from "./preview";
 import { usePreviewVault } from "./previewVault";
@@ -78,6 +78,13 @@ export function stillNeeded(needs: readonly Need[], kept: readonly string[], off
   return needs.filter((n) => !kept.includes(n.name) && !off?.has(n.name));
 }
 
+/** The names handed to the keychain whose first confirming read has not come yet. A name the keychain's own list now shows is
+ *  dropped, so a later removal of that value makes the name needed again. */
+export function expireSent(sent: readonly string[], kept: readonly string[]): string[] {
+  const left = sent.filter((n) => !kept.includes(n));
+  return left.length === sent.length ? (sent as string[]) : left;
+}
+
 /** Tests: nothing put off. */
 export function resetSecretNeeds(): void {
   later.clear();
@@ -96,7 +103,12 @@ export function SecretNeed({ chat, folder }: { chat: string; folder: string | nu
   const vault = usePreviewVault(folder, all.map((n) => n.name));
   // a value handed to the keychain whose kept list has not been read again yet is not asked for twice
   const [sent, setSent] = useState<string[]>([]);
-  if (!vault.ready) return null;
+  const { kept } = vault;
+  useEffect(() => {
+    setSent((s) => expireSent(s, kept));
+  }, [kept]);
+  // nothing is asked until the keychain has answered for this folder: a name is not missing before that read succeeds
+  if (!vault.ready || !vault.checked) return null;
   const needs = stillNeeded(all, [...vault.kept, ...sent], later.get(chat));
   return (
     <SecretNeedView
