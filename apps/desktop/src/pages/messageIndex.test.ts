@@ -1,7 +1,7 @@
 // History's index of every kept message (item 302): what a search finds, the line it shows, how a change is noticed, and the speed
 // that decided "a scan of the index, not an inverted index".
 import { describe, expect, it } from "vitest";
-import { MessageIndex, lineAround, stampOf } from "./messageIndex";
+import { MessageIndex, lineAround, originalOffset, stampOf } from "./messageIndex";
 
 describe("search", () => {
   const index = new MessageIndex();
@@ -81,6 +81,36 @@ describe("the line shown", () => {
     const line = lineAround(text, 0, 6);
     expect(line.startsWith("NEEDLE")).toBe(true);
     expect(line.endsWith("…")).toBe(true);
+  });
+});
+
+describe("offsets on the original text (item 302c)", () => {
+  it("maps a lowered offset back after letters whose lower case is longer", () => {
+    // "İ".toLowerCase() is two units, so the lowered copy runs ahead of the text by one per İ
+    expect(originalOffset("İİ ab", 5)).toBe(3);
+    expect(originalOffset("abc", 1)).toBe(1);
+    expect(originalOffset("abc", 99)).toBe(3);
+  });
+
+  it("shows the line that holds the words, not the one the lowered offset lands in", () => {
+    const i = new MessageIndex();
+    // 30 İ before the first line break push the lowered offset of line two 30 units past where it is in the text
+    i.set("c", "s", [{ id: "m1", text: `${"İ".repeat(30)}\nthe parcel left today` }]);
+    const hit = i.search("parcel", ["c"]).get("c");
+    expect(hit?.line).toBe("the parcel left today");
+  });
+
+  it("cuts a long line around the words in the original text", () => {
+    const i = new MessageIndex();
+    i.set("c", "s", [{ id: "m1", text: `${"İ".repeat(80)} NEEDLE ${"b".repeat(200)}` }]);
+    const line = i.search("needle", ["c"]).get("c")?.line ?? "";
+    expect(line).toContain("NEEDLE");
+  });
+
+  it("finds text that is only the longer-lowered letter", () => {
+    const i = new MessageIndex();
+    i.set("c", "s", [{ id: "m1", text: "İstanbul" }]);
+    expect(i.search("stanbul", ["c"]).get("c")?.line).toBe("İstanbul");
   });
 });
 
