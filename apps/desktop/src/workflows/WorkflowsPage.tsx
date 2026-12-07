@@ -809,6 +809,12 @@ export function WorkflowsView(p: WorkflowsViewProps) {
                 <div className="st-k">
                   <b className="mono">{b.file}</b>
                   <span className="mono">{hookAddress(p.origin, id) ?? id}</span>
+                  {/* a Stop that storage refused leaves the address active, so the row says so and keeps its button for a retry */}
+                  {p.hookNotes[b.file] && "why" in p.hookNotes[b.file]! && (
+                    <span role="status" data-testid="workflow-hook-orphan-refused">
+                      {hookRefusalWords((p.hookNotes[b.file] as { why: HookRefusal }).why)}
+                    </span>
+                  )}
                 </div>
                 <button type="button" className="st-btn" onClick={() => p.onStopHook(id, b.file)} data-testid="workflow-hook-orphan-stop">
                   {t("wf.hook.stop")}

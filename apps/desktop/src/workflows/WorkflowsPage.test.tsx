@@ -541,6 +541,15 @@ describe("Settings › Workflows", () => {
       expect(draw({ files: hookFiles, hooks })).toContain('data-testid="workflow-hook-orphan-stop"');
     });
 
+    it("says beside an orphan's Stop that storage could not save it, and keeps the button", () => {
+      const hooks = { [ID]: { file: "gone.json", event: "github.pull_request.opened" as const, at: 1, kept: true } };
+      const html = draw({ files: hookFiles, hooks, relayHooks: [ID], hookNotes: { "gone.json": { why: "stop_unsaved" } } });
+      expect(html).toContain('data-testid="workflow-hook-orphan-refused"');
+      expect(words(html)).toContain("could not save that the address was stopped");
+      expect(html).toContain('data-testid="workflow-hook-orphan-stop"');
+      expect(draw({ files: hookFiles, hooks, relayHooks: [ID] })).not.toContain("workflow-hook-orphan-refused");
+    });
+
     it("says in the history which event started a run, or was kept as skipped", () => {
       pinComputerZone("Asia/Bangkok");
       expect(runLine(run({ by: "webhook", event: "github.pull_request.opened" }))).toContain("A pull request opened · Done · step 2 of 2");
