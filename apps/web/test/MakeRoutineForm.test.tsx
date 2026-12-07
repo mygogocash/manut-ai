@@ -1,5 +1,5 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { describeTrigger, nextRun } from "@manut/routine-rules";
 import {
   ApiError,
@@ -21,9 +21,22 @@ import { deferred, renderWithApi, stubApi } from "./helpers";
 // November at 08:00" on any other, so the clock is held here to keep every sentence below the same on every day the tests run.
 const NOW = Date.parse("2026-11-23T03:00:00Z");
 
+// `MakeRoutineForm` renders every zone returned by `Intl.supportedValuesOf("timeZone")` (~420 `<option>` nodes in
+// jsdom), which Testing Library's role queries walk on every call. Stub it to a compact list for tests that do not
+// inspect the full browser zone catalog; the zone-suggestion test restores the real list before rendering.
+let zonesSpy: ReturnType<typeof vi.spyOn> | null = null;
+
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(NOW);
+  if (typeof Intl.supportedValuesOf === "function") {
+    zonesSpy = vi.spyOn(Intl, "supportedValuesOf").mockReturnValue(["Asia/Bangkok", "Asia/Tokyo", "UTC", "Europe/London"]);
+  }
+});
+
+afterEach(() => {
+  zonesSpy?.mockRestore();
+  zonesSpy = null;
 });
 
 const SHOPS: Shop[] = [
@@ -94,12 +107,24 @@ const rowsOf = () => within(screen.getByRole("list", { name: LIST })).getAllByRo
 
 const select = (label: string) => screen.getByLabelText(label) as HTMLSelectElement;
 const text = (label: string) => screen.getByLabelText(label) as HTMLInputElement;
-const radio = (name: string) => screen.getByRole("radio", { name }) as HTMLInputElement;
-const box = (name: string) => screen.getByRole("checkbox", { name }) as HTMLInputElement;
+// Radio buttons and checkboxes live inside their own `<label>` elements; reading them by label avoids full-DOM
+// `getByRole` `getComputedStyle` scans across every test while still checking exact accessible labeling and input type.
+const radio = (name: string) => {
+  const input = screen.getByLabelText(name) as HTMLInputElement;
+  expect(input.tagName).toBe("INPUT");
+  expect(input.type).toBe("radio");
+  return input;
+};
+const box = (name: string) => {
+  const input = screen.getByLabelText(name) as HTMLInputElement;
+  expect(input.tagName).toBe("INPUT");
+  expect(input.type).toBe("checkbox");
+  return input;
+};
 const typeInto = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
 const press = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
-const optionsOf = (label: string) => within(select(label)).getAllByRole("option").map((option) => option.textContent);
-const valuesOf = (label: string) => within(select(label)).getAllByRole("option").map((option) => (option as HTMLOptionElement).value);
+const optionsOf = (label: string) => [...select(label).options].map((option) => option.textContent);
+const valuesOf = (label: string) => [...select(label).options].map((option) => option.value);
 /// What is written under a field, found as a reader of the page finds it: by the field's own `aria-describedby`.
 const helpOf = (element: HTMLElement) => document.getElementById(element.getAttribute("aria-describedby") ?? "")?.textContent ?? null;
 const linesOf = (dialog: HTMLElement) => [...dialog.querySelectorAll("p")].map((paragraph) => paragraph.textContent);
@@ -1203,6 +1228,9 @@ describe("the Make a routine form, when it refuses before it asks", () => {
   });
 
   it("suggests the zones the browser knows as the operator types, Asia/Bangkok among them", async () => {
+    // Restore the real Intl.supportedValuesOf so this test verifies the full browser time-zone catalog.
+    zonesSpy?.mockRestore();
+    zonesSpy = null;
     const { container } = renderPage();
     await ready();
     const listed = [...container.querySelectorAll("#make-zones option")].map((option) => (option as HTMLOptionElement).value);
