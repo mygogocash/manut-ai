@@ -5,7 +5,11 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { join, relative } from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, describe, expect, it } from "vitest";
+import { beforeAll, afterEach, describe, expect, it } from "vitest";
+import { markdownRenderer } from "../parts/Markdown";
+
+// Markdown loads its renderer on first use (item rfb3); these tests draw it at once, so it is loaded first.
+beforeAll(() => markdownRenderer.load());
 import { setLang } from "../../i18n";
 import { Markdown } from "../parts/Markdown";
 import { DRAWING_MAX_BYTES } from "./drawingDoc";
@@ -73,10 +77,11 @@ describe("where a drawing never appears", () => {
       .sort();
     // asks and approval cards (chat/cards), Needs you, tasks, runs, the agent-to-agent chat and the phone (apps/web) render
     // markdown without it
-    expect(passing).toEqual(["chat/parts/Bubble.tsx", "chat/parts/Timeline.tsx"]);
+    // Markdown.tsx only forwards the prop to its lazy renderer (MarkdownRender.tsx), which holds the rule below
+    expect(passing).toEqual(["chat/parts/Bubble.tsx", "chat/parts/Markdown.tsx", "chat/parts/Timeline.tsx"]);
     const bubble = readFileSync(join(SRC, "chat/parts/Bubble.tsx"), "utf8");
     expect(bubble).toContain("<Markdown text={shown} drawingsBy={streaming ? undefined : drawingsBy} />");
-    expect(readFileSync(join(SRC, "chat/parts/Markdown.tsx"), "utf8")).toContain("if (!drawingsBy || !drawableFence(fenceOf(node))) return block;");
+    expect(readFileSync(join(SRC, "chat/parts/MarkdownRender.tsx"), "utf8")).toContain("if (!drawingsBy || !drawableFence(fenceOf(node))) return block;");
   });
 
   it("the drawing's parts never listen to a frame or send it anything", () => {

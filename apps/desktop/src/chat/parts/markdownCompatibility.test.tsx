@@ -1,6 +1,10 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { expect, it } from "vitest";
+import { beforeAll, expect, it } from "vitest";
+import { markdownRenderer } from "./Markdown";
+
+// Markdown loads its renderer on first use (item rfb3); these tests draw it at once, so it is loaded first.
+beforeAll(() => markdownRenderer.load());
 import { Markdown } from "./Markdown";
 const draw = (text: string) => renderToStaticMarkup(createElement(Markdown, { text }));
 it("keeps bare URL, email, mailto and xmpp recognition after removing dependency lookbehind", () => {
