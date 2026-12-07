@@ -2066,15 +2066,26 @@ lane's own folder, says where it runs, and Open hands that address to the person
   secret's name the shell will not take, package.json changed, a preview already running, the manager not installed, Windows.
   Start again after any end.
 - **Its lines.** stdout and stderr go to the page as they come, every 50 ms and at most 500 at once, a line cut at 4 KiB, a progress
-  line read as what shows last; the shell keeps none. The page keeps the last 200, in memory only, with a terminal's escapes taken
-  out.
+  line read as what shows last; across a webview reload the shell keeps only a bounded in-memory ring of the last 200 lines and
+  up to 4 early URL-bearing lines (never on disk or in a log) so the reloaded page recovers the preview's address and tail. The
+  page keeps the last 200 lines, in memory only, with a terminal's escapes taken out.
 - **Open in browser.** `preview_open` takes only `http` or `https`, then `localhost`, `127.0.0.1` or `[::1]`, a port or none, and a
   closing `/` with nothing after it (`loopback_url`), and hands it to the system opener. The same address is what the pane draws
   while the preview runs ([The page in the pane](#the-page-in-the-pane)).
-- **Stop, and the other ends.** Stop hangs up the preview's process group, as a chat's close does, and kills what still runs 1.5
-  seconds later. A preview also stops when its lane's session closes, when the page loads again (`preview_close_all`) and when the
-  app quits; a start the shell answers after its lane closed is stopped at once. When its program ends by itself, what it started
-  goes with it.
+- **Stop, reload adoption, and the other ends (item 269b).** Stop hangs up the preview's process group, as a chat's close does,
+  and kills what still runs 1.5 seconds later. The Rust shell (`Shell.previews`) owns every preview process while the app runs:
+  on a main webview reload, `detach_pages` drops the old page's channel while keeping live previews running, the reloaded page
+  passes its restored lanes' folders to `preview_close_all(keep)` (reaping orphans whose lane closed or whose worktree vanished,
+  and stopping every preview when `keep` is empty), and `adoptPreviews` reattaches live or detached-exited previews via
+  `preview_list` and `preview_adopt` (refusing stale reloads, double adoption, and missing worktrees, and stopping any preview
+  whose lane closed mid-adopt). A preview also stops when its lane's session closes and when the app quits (`RunEvent::Exit`),
+  so no dev server runs unseen after quit and no script auto-starts on relaunch without a click; a start the shell answers after
+  its lane closed is stopped at once. When its program ends by itself, what it started goes with it.
+- **A lane running in its own terminal (item 269b).** When a lane shows its terminal view (`TerminalPreviewPane.tsx`,
+  `termPreviewPane.ts`), the developer's header shows a Preview toggle button that opens a resizable Preview pane beside the
+  terminal (or beneath it under 820px), reusing `LanePreviewView`, `PreviewSampleFor`, `previewStore.ts`, and the same
+  localhost-only sandboxed frame and sample-secret rules without a chat composer; a preview started in chat stays live and visible
+  when switching to terminal view and back, and in the owner's view the header keeps `OwnerPreview` with Stop while a preview runs.
 - **What keeps running** lists each preview, tagged Preview and named by its lane, with the ports of everything it started; its Stop
   is the preview's own, so the pane says Stopped.
 - **Where.** macOS and Linux. On Windows the view says the preview runs on macOS and Linux for now.
@@ -2125,14 +2136,18 @@ session closed.
   the frame loads, whatever the CSP says, and it also keeps anything from taking the window to another site. It cannot tell the
   frame from the window, so it lets both load loopback pages and the app's own pages: the sandbox keeps the frame from moving the
   window, and the CSP keeps the app's pages out of the frame.
-- **The window told from the frame (item 269).** On macOS each of the two app windows also gets a hook in front of wry's as its
-  webview is made (`frame_hook.rs`, the outpost's navigation delegate lifted out so both use it; lib.rs `app_window_guard`'s
+- **The window told from the frame (items 269 and 269b).** On macOS each of the two app windows gets a delegate in front of wry's
+  as its webview is made (`frame_hook.rs`, the outpost's navigation delegate lifted out so both use it; lib.rs `app_window_guard`'s
   `on_webview_ready`). It reads WebKit's navigation action, which names the frame a navigation is for, and asks
   `app_window_may_load_for`: the window loads only the app's own pages, `about:blank` and, in a debug build, the dev server that
   serves them (its origin as Tauri's config names it at run time); a frame loads only `about:blank`, `about:srcdoc` and loopback
   pages by `loopback_url`'s rule with any path, never the app's own pages nor, in a debug build, the dev server's origin. It cancels
   what that refuses and hands the rest to wry's delegate, which still asks the one rule above, so a navigation goes ahead only when
-  both allow it. On Linux and Windows the hook is not put in place and wry's hook alone judges, as before.
+  both allow it. On Linux (item 269b), `frame_hook::install` connects to WebKitGTK's `decide-policy` signal: wry's navigation
+  handler blocks external sites before any request leaves, and our handler checks `ResponsePolicyDecision::is_main_frame_main_resource`
+  (checking both request and redirected response URIs) to enforce `app_window_may_load_for` before any document commits to the main
+  window or a subframe, while also guarding `NewWindowAction` and closing wry's fall-through on navigation actions without a URI. On
+  Windows the hook is not put in place and wry's hook alone judges, as before.
 - **No way into the app.** Tauri (2.12.5) puts its scripts, the invoke key among them, in the main frame only on macOS and Linux
   (WKWebView's and WebKitGTK's main-frame user scripts), so the frame has no `__TAURI_INTERNALS__`. It can still reach wry's `ipc`
   message handler and the `ipc://` scheme, and both reach Tauri, which drops a call without the key unanswered; a call with the key
@@ -4208,14 +4223,11 @@ and a closed lane's conversation in the + menu (Left for later).
   and session (`setsid`) and one an agent detached are not found; Windows has no reader, so the page draws nothing there; a
   long-lived `sh -c` that an agent keeps for its own use would be listed as a command; and so might a helper a shell's
   startup file leaves running (not seen yet).
-- The preview of a lane, past its second slice: Windows (an environment list of its own and the package manager's `.cmd` shim,
+- The preview of a lane, past item 269b: Windows (an environment list of its own and the package manager's `.cmd` shim,
   and for the page in the pane, a frame that does not hold Tauri's scripts, which WebView2 puts in every frame); the page in the
-  pane at `[::1]` (no CSP source names it); on Linux, the shell's hook telling the frame from the window (macOS has it since item
-  269; WebKitGTK's own decide-policy signal would be the way); a
-  preview from the Code page's lane row, where only the session view has one; the owner's own secrets once a vault exists
-  (`previewSecrets` already takes them as `added`); an address read from the ports a preview listens on when it prints none; a
-  preview kept through a reload or a restart of the app (every one stops); and a lane that runs in its own terminal, which has no
-  pane.
+  pane at `[::1]` (no CSP source names it); a preview kept across a full app quit and relaunch (previews survive webview reloads
+  while the app process runs, and stop cleanly on `RunEvent::Exit`); and a preview started directly from the Code page's lane row,
+  where only the session view has one.
 - Where an agent's shell is. Since item 116 every Claude Code the app starts (a chat, Buddy, a terminal, a title run)
   runs with `CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR=1` (`fixed_env` in `src-tauri/src/providers.rs`, set after the
   person's own variables), so its shell starts every command in the session's folder and a `cd` no longer carries to
