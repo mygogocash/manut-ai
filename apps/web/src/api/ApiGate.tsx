@@ -30,12 +30,25 @@ function PracticeGate({ children }: { children: (setup: ApiSetup) => ReactNode }
   const [attempt, setAttempt] = useState(0);
   // One element lives through loading and failure, so the focused Retry button's removal has somewhere for focus to go.
   const hostRef = useRef<HTMLElement>(null);
+  // Whether the gate's `main` held focus when the load succeeded, read before it is removed (a ref, so no closure reads an old value).
+  const ownedFocus = useRef(false);
+  useEffect(() => {
+    if (!loaded || !ownedFocus.current) return;
+    ownedFocus.current = false;
+    // The gate's `main` is gone, so focus would fall to the document. The loaded page's first `main` takes it instead.
+    const target = document.querySelector<HTMLElement>("main");
+    if (!target) return;
+    if (!target.hasAttribute("tabindex")) target.tabIndex = -1;
+    target.focus({ preventScroll: true });
+  }, [loaded]);
   useEffect(() => {
     // Each attempt owns its flag, and its cleanup (a retry or an unmount) drops that attempt's late answer.
     let current = true;
     createPracticeApi().then(
       (api) => {
-        if (current) setLoaded(api);
+        if (!current) return;
+        ownedFocus.current = hostRef.current !== null && document.activeElement === hostRef.current;
+        setLoaded(api);
       },
       () => {
         if (current) setFailures((n) => n + 1);

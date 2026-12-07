@@ -82,6 +82,36 @@ describe("ApiGate", () => {
     expect(document.activeElement?.tagName).toBe("MAIN");
   });
 
+  it("hands focus to the loaded page's main when a retry succeeds while the gate holds focus", async () => {
+    const second = deferred<ApiSetup>();
+    mocks.createPracticeApi.mockRejectedValueOnce(new Error("x")).mockReturnValueOnce(second.promise);
+    // A div root, so the page's `main` is a new element and the gate's focused `main` really is removed.
+    render(<ApiGate>{(s) => <div><main data-testid="page">mode {s.mode}</main></div>}</ApiGate>);
+    const retry = await screen.findByRole("button", { name: GATE_WORDS.retry });
+    retry.focus();
+    fireEvent.click(retry);
+    await waitFor(() => expect(screen.getByText(GATE_WORDS.loading)).toBeTruthy());
+    second.resolve(setup("fake"));
+    await waitFor(() => expect(screen.getByTestId("page")).toBeTruthy());
+    expect(document.activeElement).toBe(screen.getByTestId("page"));
+  });
+
+  it("does not steal focus on success when the person has moved it elsewhere", async () => {
+    const chunk = deferred<ApiSetup>();
+    mocks.createPracticeApi.mockReturnValue(chunk.promise);
+    render(
+      <>
+        <input aria-label="elsewhere" />
+        <ApiGate>{(s) => <div><main data-testid="page">mode {s.mode}</main></div>}</ApiGate>
+      </>,
+    );
+    const input = screen.getByLabelText("elsewhere");
+    input.focus();
+    chunk.resolve(setup("fake"));
+    await waitFor(() => expect(screen.getByTestId("page")).toBeTruthy());
+    expect(document.activeElement).toBe(input);
+  });
+
   it("offers a reload once a retry has failed too, since the browser may keep the failed fetch", async () => {
     mocks.createPracticeApi.mockRejectedValue(new Error("cached failure"));
     const reload = vi.fn();
