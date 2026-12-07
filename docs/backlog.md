@@ -6,7 +6,7 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 3, ready to build 36, waiting on another item 4, waiting on the owner 24, later 30, parked 4.
+In flight 3, ready to build 35, waiting on another item 4, waiting on the owner 24, later 30, parked 4.
 
 ## In flight (3)
 
@@ -18,7 +18,7 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | 300d | `feat/samples-leftovers` | The last of the old sample world (the owner, 4 Dec; what 300c left): every on-screen or sample use of Baan Mali moves to Northlight Studio (the desktop's code-room spec ... | Sonnet |
 | 310c | `fix/import-parse-shop` | `writesCode` in `importPast/offer.ts` reads `manut.shop` through `parseShop` (#463), now that 300 is on alpha (`docs/decisions/310c-import-parse-shop.md`). Size S | Haiku |
 
-## Ready to build (36)
+## Ready to build (35)
 
 Everything each depends on is done, and nothing waits on the owner.
 
@@ -43,11 +43,10 @@ Everything each depends on is done, and nothing waits on the owner.
 | 237y | The canvas fixes 237d found (`docs/decisions/237d-canvas-rest.md`, "Canvas fixes"; standing permission 3; the lead, or a helper given the canvas, each board backed up ... | Sonnet |
 | 247b | What #382 (item 247) left: the side menu's budget pill on Connected (`budget.read` over `GET /v1/budget`, item 237i's shop-session route, with the session of the shop ... | Opus |
 | 271d | Stop a workflow's webhook address when its file is deleted or renamed (item 271c leaves it listed with the addresses that have no workflow, for the person to stop): the ... | Sonnet |
-| 278o | Open on that machine, the rest (#379): the browser page offers the control (a small card on the shared client's `openInEditor`), and R3's frame scan in ... | Sonnet |
-| 298d | Program servers, the rest (#398): the bottom-panel login shell (`shell_start`) still starts at home when no thread folder is open and may note the home folder, and a ... | Sonnet |
+| 278p | What 278o left: the browser page's Open on that machine for a project the machine lists, not only an open chat's lane (the shared client's `openInEditor({ project })` ... | Sonnet |
 | 302b | History search over past Claude Code and Codex conversations and jobs, which are searched by title only (#437), and the time to read 3,000 chats from a real runtime ... | Sonnet |
 | 304b | Buddy's hosted road in the desktop (#441): `pick()` never takes hosted yet (`runtime/ownKey.ts`), so ask `GET /v1/buddy/hosted` in Connected, send Buddy's messages ... | Opus |
-| 308c | One vocabulary, the rest (#464): add `conn`, `outpost`, `rt` and `reach` to `EVERYDAY` in `i18n/vocabulary.test.ts` and sweep the keys other branches held back ... | Haiku |
+| 308d | One vocabulary, the outposts page (after 308c): the `outposts.*` page still says outposts beside 308c's "Work computers" box, and `vault.*` says vault; rename both in ... | Haiku |
 | 309c | The Mac tab's plain approval titles (left by 309): the phone receives the ask over the relay (`remote/project.ts`) and draws the Mac's raw title with its own words ... | Opus |
 | 311b | Bring over from ChatGPT, the rest (#467): search inside every message of an imported chat (302's index covers runtime threads only) and remove imported chats through a ... | Sonnet |
 | 311c | The first-launch ChatGPT import step (row 311's "Left"; 310 merged as #463 and 310b as #623): `importPast/offer.ts` offers Bring over on a first launch only for someone ... | Sonnet |
@@ -94,7 +93,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 290 | iPhone simulator taps and keys: the computer-use permission, or Apple's private frameworks (`docs/phone-simulators.md:218-235`; row 110's "Left"). | the owner |
 | 291 | The phone link's words and cost: the consent sheet's marked sentence on who runs the relay (78b), the relay's Workers Paid cost, and the Tailscale road's words (78f-2). ... | the owner |
 | 292 | The coding agents' open questions, answered with real sign-ins on the owner's Mac (`docs/code-editor.md:1258`, `:1278`, `:2435`, `:2629`, `:2668-2678`, `:2749`, `:2771` ... | the owner |
-| 305c | The free cap, live, once the owner sets the launch date and the free cap's number (the design proposes 2,000 satang, ฿20, a Bangkok month ... | the owner |
+| 305d | Turn the free cap and sign-ups on, once the owner sets the launch date and the free cap's number (the design proposes 2,000 satang, ฿20, a Bangkok month ... | the owner |
 | 326b | Settings as one window, the owner's calls (#478): whether a restart from Settings comes back to the session behind it or stays as it is and says so in the confirm ... | the owner |
 | 331e | Chat links need the owner (#550, #570): turn on `chatLinks` (`PUT /v1/admin/flags`) and set `WEB_ORIGIN` per environment, settle the words of use for sharing a chat and ... | the owner |
 | 332b | The operator console and what the API still sends (#485): four reads the console makes still answer with customers' names and words (`GET /v1/admin/pilot/actions` ... | the owner |
@@ -143,7 +142,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 188 | LINE: the owner cards and the morning brief on `feat/owner-line-cards` (not reviewed or merged), and the dry run on dev with a test LINE Official Account ... |
 | 189 | Payments: the owner's billing page and anything new about payments, slips or refunds. Parked by the owner, 23 Nov |
 
-## Checks left on merged items (22)
+## Checks left on merged items (21)
 
 What a merged row says was not verified or is left, usually a real device, account or signed build.
 
@@ -170,4 +169,3 @@ What a merged row says was not verified or is left, usually a real device, accou
 | 299c | the lead restarts the queue so it runs the merged `pipeline-q.sh` |
 | 300b | the web's own sample data (Baan Mali, Thai candle messages) and the Code page's sample project (`docs/decisions/300b-general-words-rest.md`) |
 | 300c | the shop templates' catalog (`packages/shop-templates`), the Rust fixtures, the helper-access labels ("See sales") (`docs/decisions/300c-general-samples.md`) |
-| 310b | the first-launch ChatGPT step of row 311 |

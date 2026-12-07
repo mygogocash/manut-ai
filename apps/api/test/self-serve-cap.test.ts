@@ -1,9 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_CAP_SATANG } from "../src/model-price";
 import {
+  freeCapOrOff,
+  isFreeCap,
   MAX_SELF_SERVE_FREE_CAP_SATANG,
   SELF_SERVE_FREE_CAP_OFF,
   selfServeFreeCap,
+  shownCap,
+  teamCap,
   waitingTeamCap,
 } from "../src/self-serve-cap";
 
@@ -62,5 +66,65 @@ describe("waitingTeamCap", () => {
       source: "default",
     });
     expect(waitingTeamCap(1_000, { capSatang: 1_000, source: "default" })).toEqual({ capSatang: 1_000, source: "default" });
+  });
+});
+
+// Item 305c: the wiring's pure pieces. The meter asks `teamCap`; every reader asks `shownCap`.
+describe("freeCapOrOff", () => {
+  it("is the number when the var reads, and off when it is unset or cannot be read", () => {
+    expect(freeCapOrOff({})).toBe(SELF_SERVE_FREE_CAP_OFF);
+    expect(freeCapOrOff({ SELF_SERVE_FREE_CAP_SATANG: "2000" })).toBe(2_000);
+    expect(freeCapOrOff({ SELF_SERVE_FREE_CAP_SATANG: MAX_SELF_SERVE_FREE_CAP_SATANG })).toBe(MAX_SELF_SERVE_FREE_CAP_SATANG);
+    for (const value of [MAX_SELF_SERVE_FREE_CAP_SATANG + 1, "20001", "2,000", "-1", "", 2.5, "x"]) {
+      expect(freeCapOrOff({ SELF_SERVE_FREE_CAP_SATANG: value }), String(value)).toBe(SELF_SERVE_FREE_CAP_OFF);
+    }
+  });
+});
+
+describe("isFreeCap", () => {
+  it("takes a whole number from off to the maximum, and nothing else", () => {
+    for (const value of [0, 1, MAX_SELF_SERVE_FREE_CAP_SATANG]) expect(isFreeCap(value), String(value)).toBe(true);
+    for (const value of [-1, MAX_SELF_SERVE_FREE_CAP_SATANG + 1, 1.5, "2000", null, undefined, NaN]) {
+      expect(isFreeCap(value), String(value)).toBe(false);
+    }
+  });
+});
+
+describe("teamCap", () => {
+  const base = { capOverride: null, defaultCapSatang: DEFAULT_CAP_SATANG };
+
+  it("gives a counted-in team the cap it always had, whatever the free cap", () => {
+    expect(teamCap({ ...base, teamWaits: false, freeCapSatang: 2_000 })).toEqual({ capSatang: DEFAULT_CAP_SATANG,
+      source: "default", freeCap: false });
+    expect(teamCap({ ...base, capOverride: { capSatang: 0 }, teamWaits: false, freeCapSatang: 0 })).toEqual({ capSatang: 0,
+      source: "override", freeCap: false });
+  });
+
+  it("is null for a waiting team while the free cap is off, so the meter refuses not_counted_in", () => {
+    expect(teamCap({ ...base, teamWaits: true, freeCapSatang: SELF_SERVE_FREE_CAP_OFF })).toBeNull();
+  });
+
+  it("holds a waiting team to the smaller of the free cap and its counted-in cap", () => {
+    expect(teamCap({ ...base, teamWaits: true, freeCapSatang: 2_000 })).toEqual({ capSatang: 2_000, source: "free",
+      freeCap: true });
+    expect(teamCap({ ...base, capOverride: { capSatang: 500 }, teamWaits: true, freeCapSatang: 2_000 })).toEqual({
+      capSatang: 500, source: "override", freeCap: true });
+  });
+});
+
+describe("shownCap", () => {
+  it("shows a waiting team the counted-in cap, as before item 305c, while the free cap is off or unreadable", () => {
+    for (const env of [{}, { SELF_SERVE_FREE_CAP_SATANG: "0" }, { SELF_SERVE_FREE_CAP_SATANG: "nope" }]) {
+      expect(shownCap(env, DEFAULT_CAP_SATANG, { capOverride: null, teamWaits: true })).toEqual({
+        capSatang: DEFAULT_CAP_SATANG, source: "default", freeCap: false });
+    }
+  });
+
+  it("shows the free cap the meter holds a waiting team to, and nothing new for a counted-in one", () => {
+    const env = { SELF_SERVE_FREE_CAP_SATANG: "2000" };
+    expect(shownCap(env, DEFAULT_CAP_SATANG, { capOverride: null, teamWaits: true })).toEqual({ capSatang: 2_000,
+      source: "free", freeCap: true });
+    expect(shownCap(env, DEFAULT_CAP_SATANG, { capOverride: null })).toEqual({ capSatang: DEFAULT_CAP_SATANG,
+      source: "default", freeCap: false });
   });
 });
