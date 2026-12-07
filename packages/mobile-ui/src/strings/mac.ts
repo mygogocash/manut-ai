@@ -171,6 +171,16 @@ export const fileWords = {
   "binary": "This file is not text or a picture, so it is not shown here."
 };
 
+/// Open on that machine, in an editor there (item 278o; docs/multi-machine.md, part 15): the page's small card on the shared
+/// client's `openInEditor`. The machine's own screen shows the editor, so the words say where it opened.
+export const editorWords = {
+  "title": (machine: string) => `Open on ${machine} in an editor`,
+  "help": (machine: string) => `Opens this lane's folder on ${machine}'s own screen, for someone at that machine. It asks for your passkey each time.`,
+  "editor": "Editor",
+  "open": "Open",
+  "opened": (editor: string, machine: string) => `Opened in ${editor} on ${machine}'s screen.`
+};
+
 /// The + sheet's words (item 343, chat/Attach.tsx), one table for every chat that takes a text file: the workspace's chat with
 /// Manut (the web app's `companion.attach`) and a coding chat on a Mac that lists `send_file` (item 343b).
 export const attachEn: AttachWords = {
@@ -196,6 +206,7 @@ export type MacStrings = {
   preview: typeof previewWords;
   sims: typeof simWords;
   files: typeof fileWords;
+  editor: typeof editorWords;
   terminalTitle: (machine: string) => string;
   terminalHelp: (machine: string) => string;
   terminalOpen: string;
@@ -438,6 +449,7 @@ export const macEn: MacStrings = {
   preview: previewWords,
   sims: simWords,
   files: fileWords,
+  editor: editorWords,
   terminalTitle: (machine) => `Terminal on ${machine}`,
   terminalHelp: (machine) => `What you type here runs on ${machine}, as if you sat at it. It closes after 15 minutes without typing, and when the connection drops.`,
   terminalOpen: "Open a terminal",

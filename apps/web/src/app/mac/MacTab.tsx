@@ -27,6 +27,7 @@ import { MachinePreviewPanel } from "./Preview";
 import { MachineTerminalPanel } from "./Terminal";
 import { MachineSimulatorsPanel } from "./Simulators";
 import { MachineFilesPanel } from "./Files";
+import { MachineEditorPanel } from "./Editor";
 import "./machines.css";
 import { BrokenLinkIcon, CheckIcon, CloudOffIcon, QrIcon } from "../../ui/marks";
 import { Loading, Notice, OWNER_CARD as CARD, OWNER_TAP as TAP, OWNER_TOUCH as TOUCH, Pulse, whenText } from "../../ui/owner";
@@ -553,6 +554,7 @@ function ChatScreen({ s, open, live, greyed, remote, now }: { s: AppStrings; ope
       )}
       {view.chat.startsWith("agent:") && <MachinePreviewPanel key={`preview:${view.chat}`} m={m} remote={remote} />}
       {view.chat.startsWith("agent:") && <MachineFilesPanel key={`files:${view.chat}`} m={m} remote={remote} files={open.files} note={(n) => <NoteBanner m={m} note={n} />} />}
+      {view.chat.startsWith("agent:") && <MachineEditorPanel key={`editor:${view.chat}`} m={m} remote={remote} name={remote.view.phase === "paired" ? remote.view.machine?.status.name ?? m.machine : m.machine} chat={view.chat} />}
       {view.chat.startsWith("agent:") && <SendMessage key={view.chat} m={m} remote={remote} />}
       {view.state !== "done" && live && remote.may("stop") && (
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
