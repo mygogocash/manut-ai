@@ -8,6 +8,7 @@
 //
 // `BuddyAiView` draws a given state so a test can draw it; `BuddyAiPage` reads and changes it through the host.
 import { useEffect, useState } from "react";
+import { useStore } from "../state/store";
 import { t } from "../i18n";
 import { openExternal } from "../lib/openExternal";
 import { Modes } from "../ui/Modes";
@@ -60,6 +61,8 @@ export interface BuddyAiViewProps {
   onGetKey: (provider: Provider) => void;
 }
 
+const HIDDEN = { position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)", whiteSpace: "nowrap" } as const;
+
 export function BuddyAiView(p: BuddyAiViewProps) {
   const roads: { value: Runtime; label: string }[] = [
     { value: "auto", label: t("bai.auto") },
@@ -84,12 +87,19 @@ export function BuddyAiView(p: BuddyAiViewProps) {
             </span>
           </Row>
         ) : !p.hostedOn ? (
+          // A read that failed says it could not tell and shows no badge: "Coming soon" would say the allowance is closed.
           <Row title={t("bai.hosted")} hint={p.hostedUnknown ? t("bai.h.unread") : t("bai.hostedHint")} testId="bai-hosted">
-            <span className="st-tag" data-testid="bai-hosted-soon">
-              {t("bai.soon")}
-            </span>
+            {p.hostedUnknown ? null : (
+              <span className="st-tag" data-testid="bai-hosted-soon">
+                {t("bai.soon")}
+              </span>
+            )}
           </Row>
         ) : null}
+        {/* One polite live region, mounted before the read ends, says each resolved status once (hidden for the eye: the row shows it). */}
+        <div role="status" aria-live="polite" style={HIDDEN} data-testid="bai-hosted-live">
+          {p.hostedUse ? t("bai.h.use", { spent: satangText(p.hostedUse.spentSatang), allowance: satangText(p.hostedUse.allowanceSatang) }) : p.hostedUnknown ? t("bai.h.unread") : ""}
+        </div>
         <Row title={t("bai.provider")}>
           <Modes
             label={t("bai.provider")}
@@ -193,9 +203,13 @@ export function connectedHosted(setting: RuntimeSetting = startedRuntime()): (()
 export function BuddyAiPage({ host = getHost(), hostedOn = false, hosted = connectedHosted() }: { host?: OwnKeyHost; hostedOn?: boolean; hosted?: (() => Promise<HostedRead>) | null }) {
   const [choice, setChoice] = useState<AiChoice>(() => aiChoice());
   const [read0, setRead0] = useState<HostedRead | null>(null);
+  // The workspace shown, which the allowance is read for: a switch drops what is shown and reads again for the new one.
+  const shop = useStore().shops.current;
   useEffect(() => {
     if (!hosted) return;
-    // A read that finishes after the page closed is dropped (the cleanup), so it never draws on a page that is gone.
+    setRead0(null);
+    // A read that finishes after the page closed or the workspace moved (the cleanup runs on both) is dropped, so it never
+    // draws on a page that is gone or another workspace's usage in this one.
     let live = true;
     hosted().then(
       (r) => live && setRead0(r),
@@ -204,7 +218,7 @@ export function BuddyAiPage({ host = getHost(), hostedOn = false, hosted = conne
     return () => {
       live = false;
     };
-  }, [hosted]);
+  }, [hosted, shop]);
   const hostedUse = read0 && read0.on === true ? { allowanceSatang: read0.allowanceSatang, spentSatang: read0.spentSatang } : null;
   const [kept, setKept] = useState<Record<Provider, boolean> | null | "unavailable">(null);
   const [drafts, setDrafts] = useState(none);

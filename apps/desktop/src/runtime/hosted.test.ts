@@ -186,6 +186,16 @@ describe("the conversation sent to the allowance", () => {
     expect(lines).toEqual([{ role: "user", text: "b" }, { role: "assistant", text: "c" }, { role: "user", text: "new" }]);
   });
 
+  it("keeps the new message when it joins an older user message that fills the line (also history kept after Stop)", () => {
+    const older = "o".repeat(HOSTED_MAX_TEXT_CHARS);
+    const lines = hostedLines([{ role: "user", text: older }], "hi")!;
+    expect(lines).toHaveLength(1);
+    expect([...lines[0].text]).toHaveLength(HOSTED_MAX_TEXT_CHARS);
+    expect(lines[0].text.endsWith("\n\nhi")).toBe(true);
+    // a new message that fills the line alone leaves no room for the older text
+    expect(hostedLines([{ role: "user", text: older }], "n".repeat(HOSTED_MAX_TEXT_CHARS))).toEqual([{ role: "user", text: "n".repeat(HOSTED_MAX_TEXT_CHARS) }]);
+  });
+
   it("says the words for a message that is too long with the limit in them", () => {
     expect(hostedSaid({ kind: "too_long" })).toContain(String(HOSTED_MAX_TEXT_CHARS));
   });

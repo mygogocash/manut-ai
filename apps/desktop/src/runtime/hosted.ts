@@ -59,6 +59,14 @@ const chars = (text: string): number => [...text].length;
 export function hostedLines(before: readonly BuddyLine[], text: string): BuddyLine[] | null {
   if (chars(text) > HOSTED_MAX_TEXT_CHARS) return null;
   const all = linesFor(before, text);
+  // Consecutive user messages are joined by `linesFor`. When the join is longer than the route takes, the older text gives way
+  // (its end is kept, as the newest is), never the new message, which fits alone (checked above).
+  const last = all[all.length - 1];
+  if (last && chars(last.text) > HOSTED_MAX_TEXT_CHARS && last.text.endsWith(text) && last.text.length > text.length) {
+    const room = HOSTED_MAX_TEXT_CHARS - chars(text) - 2;
+    const older = [...last.text.slice(0, last.text.length - text.length - 2)];
+    last.text = room > 0 ? `${older.slice(-room).join("")}\n\n${text}` : text;
+  }
   // Newest first, so the cut keeps the end of the conversation; a joined line longer than the route takes ends what is kept.
   const kept: BuddyLine[] = [];
   for (let i = all.length - 1; i >= 0 && kept.length < HOSTED_MAX_MESSAGES; i--) {

@@ -62,9 +62,10 @@ export function hostedLink(link: OwnerLink): HostedLink & { status(): Promise<Ho
         if (at.kind === "owner_only") return { kind: "refused", status: 403, code: "owner_only" };
         return at.kind === "no_shop" ? { kind: "no_shop" } : { kind: "refused", status: 0, code: "not_sent" };
       }
-      // Stop came while the workspace was read: nothing is sent.
+      // Stop came while the workspace was read: nothing is sent. The signal also goes down to the request, which checks it again
+      // after any session open, the wait this check cannot see.
       if (signal.aborted) return { kind: "refused", status: 0, code: "not_sent" };
-      const answer = await link.write(at.shop, HOSTED_CHAT_PATH, { system: body.system, messages: body.messages.map((m) => ({ role: m.role, text: m.text })) });
+      const answer = await link.write(at.shop, HOSTED_CHAT_PATH, { system: body.system, messages: body.messages.map((m) => ({ role: m.role, text: m.text })) }, signal);
       return replyOf(link, at.shop, answer);
     },
 

@@ -9,6 +9,7 @@ import { setLang, t } from "../i18n";
 import { satangText } from "../pages/job";
 import type { HostedRead } from "../runtime/http/hostedLink";
 import type { OwnKeyHost } from "../runtime/ownKey";
+import { getStore } from "../state/store";
 import { BuddyAiPage, connectedHosted } from "./BuddyAiPage";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -63,6 +64,34 @@ describe("the free allowance in Settings", () => {
       act(() => root.unmount());
       root = createRoot(el);
     }
+  });
+
+  it("shows no Coming soon badge when the read failed, and says the result in one polite live region mounted before it", async () => {
+    let done: (r: HostedRead) => void = () => {};
+    await draw(() => new Promise<HostedRead>((r) => (done = r)));
+    const live = el.querySelector('[data-testid="bai-hosted-live"]');
+    expect(live?.getAttribute("role")).toBe("status");
+    expect(live?.textContent).toBe("");
+    await act(async () => done({ on: "unknown" }));
+    expect(el.querySelector('[data-testid="bai-hosted-live"]')).toBe(live);
+    expect(live?.textContent).toBe(t("bai.h.unread"));
+    expect(el.querySelector('[data-testid="bai-hosted-soon"]')).toBeNull();
+  });
+
+  it("drops a read that ends after the workspace changed, and reads again for the new one", async () => {
+    const store = getStore();
+    const shops = (current: string) => store.dispatch({ type: "shops", list: [], current, left: [] });
+    shops("a");
+    const finish: ((r: HostedRead) => void)[] = [];
+    await draw(() => new Promise<HostedRead>((r) => finish.push(r)));
+    expect(finish).toHaveLength(1);
+    await act(async () => shops("b"));
+    expect(finish).toHaveLength(2);
+    // the first workspace's answer comes last: nothing of it is shown in the second
+    await act(async () => finish[1]!({ on: true, allowanceSatang: 100, spentSatang: 10 }));
+    await act(async () => finish[0]!({ on: true, allowanceSatang: 9900, spentSatang: 9000 }));
+    expect(row()?.textContent).toContain(t("bai.h.use", { spent: satangText(10), allowance: satangText(100) }));
+    expect(row()?.textContent).not.toContain(satangText(9000));
   });
 
   it("in Practice there is no read, so it stays coming soon", async () => {
