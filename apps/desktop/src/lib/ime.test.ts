@@ -22,7 +22,7 @@ describe("a key an input method is composing with", () => {
 
   it("holds an Enter that commits a word from submitting a form, and lets any other key through", () => {
     let held = 0;
-    const press = (key: string, isComposing: boolean) => holdImeEnter({ key, nativeEvent: { isComposing }, preventDefault: () => void held++ });
+    const press = (key: string, isComposing: boolean) => holdImeEnter({ key, nativeEvent: { isComposing }, preventDefault: () => { held++; } });
     press("Enter", true);
     expect(held).toBe(1);
     press("Enter", false);
