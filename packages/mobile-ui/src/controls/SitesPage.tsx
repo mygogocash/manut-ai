@@ -11,6 +11,7 @@
 import { Button, Checkbox, Field } from "@manut/ui-kit";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { fill } from "../strings/frame";
+import { useEscape } from "../useEscape";
 import type { SitesWords } from "./dataWords";
 import { lastMonth, originsOf, SIGN_IN_MEMBERS, type BooksRun, type Done, type GoogleState, type OutpostItem, type SignInItem, type SitesApi } from "./model";
 import { PasswordField, takePassword } from "./PasswordField";
@@ -26,18 +27,6 @@ async function attempt<T>(work: () => Promise<Done<T>>): Promise<Done<T>> {
   } catch {
     return { ok: false, code: "network" };
   }
-}
-
-/** Escape closes what is open, and nothing is sent. */
-function useEscape(open: boolean, close: () => void) {
-  useEffect(() => {
-    if (!open) return;
-    const key = (e: KeyboardEvent) => {
-      if (e.key === "Escape") close();
-    };
-    document.addEventListener("keydown", key);
-    return () => document.removeEventListener("keydown", key);
-  }, [open, close]);
 }
 
 export interface SitesPageProps {

@@ -103,12 +103,42 @@ describe("deleting a chat", () => {
     fireEvent.click(within(chat("cht-1")).getByTestId("chat-delete"));
     await screen.findByTestId("chat-delete-ask");
     fireEvent.keyDown(document, { key: "Escape" });
-    expect(screen.queryByTestId("chat-delete-ask")).toBeNull();
+    await waitFor(() => expect(screen.queryByTestId("chat-delete-ask")).toBeNull());
     fireEvent.click(within(chat("cht-1")).getByTestId("chat-delete"));
     await screen.findByTestId("chat-delete-ask");
     view.unmount();
     await act(async () => {});
     expect(sent()).toEqual(["openChatRemoval", "openChatRemoval"]);
+  });
+
+  it("handles Escape as soon as the delete ask commits to the DOM, before passive effects flush", async () => {
+    const { api, sent } = host();
+    const view = await draw(api);
+    let sawAsk = false;
+    let done: () => void = () => {};
+    const dispatched = new Promise<void>((resolve) => {
+      done = resolve;
+    });
+    // MutationObserver runs on the microtask right after React commits the DOM, before React's scheduled
+    // passive useEffect macrotask flushes; a listener attached in useEffect misses this Escape.
+    const observer = new MutationObserver(() => {
+      if (screen.queryByTestId("chat-delete-ask")) {
+        sawAsk = true;
+        observer.disconnect();
+        fireEvent.keyDown(document, { key: "Escape" });
+        done();
+      }
+    });
+    try {
+      observer.observe(view.container, { childList: true, subtree: true });
+      fireEvent.click(within(chat("cht-1")).getByTestId("chat-delete"));
+      await dispatched;
+    } finally {
+      observer.disconnect();
+    }
+    expect(sawAsk).toBe(true);
+    expect(screen.queryByTestId("chat-delete-ask")).toBeNull();
+    expect(sent()).toEqual(["openChatRemoval"]);
   });
 
   it("never removes when the yes did not settle", async () => {

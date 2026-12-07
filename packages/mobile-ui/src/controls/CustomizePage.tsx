@@ -8,8 +8,9 @@
 //
 // The page never calls step 3 without step 2's answer, and never calls step 2 from anything but a button.
 import { Button, Field } from "@manut/ui-kit";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { fill } from "../strings/frame";
+import { useEscape } from "../useEscape";
 import { orderedFacts, factTextOk, FACT_LIMIT, type CustomizeApi, type Done, type FactItem, type ForgetAsk } from "./model";
 import { useList } from "./ScheduledPage";
 import type { ControlsWords } from "./words";
@@ -58,14 +59,7 @@ export function CustomizePage({ words: w, api }: CustomizePageProps) {
   const [said, setSaid] = useState<string | null>(null);
 
   // Escape closes the forget panel without answering it: nothing is sent.
-  useEffect(() => {
-    if (!forgetting) return;
-    const key = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setForgetting(null);
-    };
-    document.addEventListener("keydown", key);
-    return () => document.removeEventListener("keydown", key);
-  }, [forgetting]);
+  useEscape(forgetting !== null, () => setForgetting(null));
 
   async function run<T>(id: string, work: () => Promise<Done<T>>): Promise<Done<T>> {
     setBusy(id);
