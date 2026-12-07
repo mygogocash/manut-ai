@@ -1146,6 +1146,56 @@ describe("Settings › How Manut answers (item 237x)", () => {
     }
   });
 
+  it("still sends a queued write after a same-workspace recovery read, so it is never dropped while the row says Saved", async () => {
+    const { createRuntime } = await import("../runtime");
+    const rt = createRuntime();
+    await rt.connect();
+    let reads = 0;
+    const sent: Array<Record<string, unknown>> = [];
+    let releaseLength: () => void = () => {};
+    const spy = vi.spyOn(rt, "request").mockImplementation(((op: string, args: Record<string, unknown>) => {
+      if (op === "answers.read") {
+        reads += 1;
+        return Promise.resolve({ shop: OWN_SHOP, tone: "friendly", length: "normal", instructions: "", editable: true, at: null });
+      }
+      if (op === "answers.set") {
+        sent.push(args);
+        if (sent.length === 1) return Promise.reject({ code: "unavailable", message: t("ans.err.unavailable") });
+        const done = { shop: OWN_SHOP, tone: "friendly", length: "short", instructions: "", editable: true, at: 1 };
+        // The second write (length) is held until the recovery read has run, as a slow request is.
+        return sent.length === 2 ? new Promise((resolve) => (releaseLength = () => resolve(done))) : Promise.resolve(done);
+      }
+      return Promise.resolve({});
+    }) as never);
+    try {
+      act(() => root.render(<HowAnswersPage client={rt} />));
+      await flush();
+      const pick = (group: string, label: string) =>
+        [...host.querySelectorAll<HTMLButtonElement>(`[data-testid="${group}"] button`)].find((b) => b.textContent === label)!;
+      // The length and second tone clicks are queued behind the tone write, which fails with an unknown outcome and triggers the re-read.
+      await act(async () => {
+        pick("ans-tone", t("ans.tone.formal")).click();
+        pick("ans-length", t("ans.length.short")).click();
+        pick("ans-tone", t("ans.tone.plain")).click();
+      });
+      await flush();
+      await flush();
+      // The recovery read has run while the length write is still in flight; the third write must wait for it, then go.
+      expect(reads).toBe(2);
+      await act(async () => releaseLength());
+      await flush();
+      await flush();
+      expect(sent).toEqual([
+        expect.objectContaining({ tone: "formal" }),
+        expect.objectContaining({ length: "short" }),
+        expect.objectContaining({ tone: "plain" }),
+      ]);
+    } finally {
+      spy.mockRestore();
+      rt.close();
+    }
+  });
+
   it("does not let Escape queue a reversal of a save still pending, but a typed return to the old text still does", async () => {
     const saves: string[] = [];
     const onSave = vi.fn((text: string) => {

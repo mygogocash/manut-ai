@@ -99,9 +99,19 @@ export class PracticeAnswerStyle {
   read(shop: string, editable: boolean): WorkspaceAnswerStyle {
     const store = this.activeStorage();
     if (this.isDurable(shop) && store) {
-      const stored = readStoredPracticeAnswerStyle(shop, store);
-      if (stored) this.kept.set(shop, stored);
-      else this.kept.delete(shop);
+      // A read that throws says nothing about the stored record, so the kept entry stays; only a read that answers (a value or
+      // nothing) refreshes it, as `set` does.
+      let raw: string | null | undefined;
+      try {
+        raw = store.getItem(`${ANSWER_STYLE_STORAGE_PREFIX}${shop}`);
+      } catch {
+        raw = undefined;
+      }
+      if (raw !== undefined) {
+        const stored = parseStored(raw);
+        if (stored) this.kept.set(shop, stored);
+        else this.kept.delete(shop);
+      }
     }
     const entry = this.kept.get(shop) ?? { ...DEFAULT_ANSWER_STYLE, at: null };
     return { shop, tone: entry.tone, length: entry.length, instructions: entry.instructions, editable, at: entry.at };

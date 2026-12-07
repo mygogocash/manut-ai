@@ -231,6 +231,30 @@ describe("Practice per-workspace answer style (item 237x)", () => {
     expect(fresh.set(OWN_SHOP, { length: "detailed" }, T0)).toMatchObject({ tone: "friendly", length: "detailed" });
   });
 
+  it("keeps the saved style when a read throws, and shows the stored record again once reads work", () => {
+    const real = memoryStorage();
+    let failReads = false;
+    const flaky = {
+      removeItem: (k: string) => real.removeItem(k),
+      clear: () => real.clear(),
+      key: () => null,
+      length: 0,
+      getItem: (k: string) => {
+        if (failReads) throw new Error("storage unavailable");
+        return real.getItem(k);
+      },
+      setItem: (k: string, v: string) => real.setItem(k, v),
+    } as Storage;
+    const style = new PracticeAnswerStyle(OWN_SHOP, HELPED_SHOP, T0, flaky);
+    style.set(OWN_SHOP, { tone: "formal", length: "short", instructions: "Use bullets." }, T0);
+    failReads = true;
+    expect(style.read(OWN_SHOP, true)).toMatchObject({ tone: "formal", length: "short", instructions: "Use bullets." });
+    failReads = false;
+    real.removeItem(`${ANSWER_STYLE_STORAGE_PREFIX}${OWN_SHOP}`);
+    // A read that answers "nothing stored" still clears the kept entry.
+    expect(style.read(OWN_SHOP, true)).toMatchObject({ tone: "friendly", at: null });
+  });
+
   it("reads the stored record once for a save, so a failing second read cannot overwrite it with defaults", () => {
     const real = memoryStorage();
     let reads = 0;

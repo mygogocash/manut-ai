@@ -366,7 +366,12 @@ export function HowAnswersPage({ client: injectedClient }: { client?: RuntimeAda
   // Ordered map of outstanding writes keyed by write id so each failure/settle evicts only its own patch.
   const pendingWritesRef = useRef<Map<number, Partial<AnswerStyle>>>(new Map());
   const writeIdRef = useRef(0);
+  // Load generation: a newer read (a retry, a reconnect, a role change) supersedes an older one.
   const genRef = useRef(0);
+  // Workspace generation: bumped only when the workspace changes or the page unmounts. A write belongs to the workspace it
+  // was made in, not to one read of it, so a same-workspace recovery read never drops or hides a queued write.
+  const wsGenRef = useRef(0);
+  const lastShopRef = useRef<string | null>(currentShop);
   const queueRef = useRef<Promise<void>>(Promise.resolve());
 
   // Move keyboard focus onto the page container before swapping focused controls to static Offline labels.
@@ -421,15 +426,28 @@ export function HowAnswersPage({ client: injectedClient }: { client?: RuntimeAda
   }, [injectedClient]);
 
   useEffect(() => {
+    const wsGenAtMount = wsGenRef;
+    return () => {
+      wsGenAtMount.current += 1;
+    };
+  }, []);
+
+  useEffect(() => {
     const gen = ++genRef.current;
+    const switched = lastShopRef.current !== currentShop;
+    lastShopRef.current = currentShop;
+    if (switched) {
+      wsGenRef.current += 1;
+      // Only a workspace switch drops queued edits; a recovery read of the same workspace keeps them.
+      pendingWritesRef.current.clear();
+    }
     const isMock = runtimeKind() === "mock";
     const seed = initialStyleFor(currentShop);
     committedRef.current = seed;
     targetShopRef.current = currentShop;
     editableRef.current = role !== "helper";
     loadFailedRef.current = false;
-    pendingWritesRef.current.clear();
-    setStyle(seed);
+    setStyle(mergePending(seed, pendingWritesRef.current));
     setStateShop(currentShop);
     setLoadedShop(currentShop);
     setEditable(role !== "helper");
@@ -498,13 +516,20 @@ export function HowAnswersPage({ client: injectedClient }: { client?: RuntimeAda
   }, [currentShop, role, injectedClient, reloadTick]);
 
   const saveField = (patch: Partial<AnswerStyle>): Promise<void> => {
-    const gen = genRef.current;
+    const gen = wsGenRef.current;
     const id = ++writeIdRef.current;
     pendingWritesRef.current.set(id, patch);
     const runWrite = async () => {
       try {
-        const loaded = await loadRef.current;
-        if (gen !== genRef.current) return;
+        // A recovery read may start while this write waits, so wait for the newest read, not the one that was current when
+        // the write was queued (that older read answers false once it is superseded).
+        let waitedOn = loadRef.current;
+        let loaded = await waitedOn;
+        while (gen === wsGenRef.current && loadRef.current !== waitedOn) {
+          waitedOn = loadRef.current;
+          loaded = await waitedOn;
+        }
+        if (gen !== wsGenRef.current) return;
         if (!loaded) {
           throw new Error(t("ans.err.unavailable"));
         }
@@ -522,18 +547,18 @@ export function HowAnswersPage({ client: injectedClient }: { client?: RuntimeAda
         try {
           await ensureOpen(own);
           // The owner left this workspace while the connection opened: send nothing for it.
-          if (gen !== genRef.current) return;
+          if (gen !== wsGenRef.current) return;
           // Only the changed field goes; the server merges it into the stored record, so another client's newer value
           // for a field this page did not touch is never written back from an older copy.
           const res = await own.request("answers.set", { shop, ...patch });
-          if (gen !== genRef.current) return;
+          if (gen !== wsGenRef.current) return;
           const next: AnswerStyle = { tone: res.tone, length: res.length, instructions: res.instructions };
           committedRef.current = next;
           editableRef.current = res.editable;
           setEditable(res.editable);
           setOffline(false);
         } catch (error: unknown) {
-          if (gen === genRef.current) {
+          if (gen === wsGenRef.current) {
             const code = (error as { code?: string })?.code;
             if (code === "unavailable" || code === "storage_refused") {
               // The request may have been committed although its answer could not be read: the page must not go on showing
@@ -554,7 +579,7 @@ export function HowAnswersPage({ client: injectedClient }: { client?: RuntimeAda
           throw error;
         }
       } finally {
-        if (gen === genRef.current) {
+        if (gen === wsGenRef.current) {
           pendingWritesRef.current.delete(id);
           setStyle(mergePending(committedRef.current, pendingWritesRef.current));
         }
