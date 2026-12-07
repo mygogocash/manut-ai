@@ -194,11 +194,14 @@ export const fileWords = {
   "drafts": (machine: string) => `Edits not saved on ${machine}`
 };
 
-/// Open on that machine, in an editor there (item 278o; docs/multi-machine.md, part 15): the page's small card on the shared
-/// client's `openInEditor`. The machine's own screen shows the editor, so the words say where it opened.
+/// Open on that machine, in an editor there (items 278o and 278p; docs/multi-machine.md, part 15): the page's small card on
+/// the shared client's `openInEditor`, for either an open coding chat's lane or a project the machine listed. The machine's
+/// own screen shows the editor, so the words say where it opened.
 export const editorWords = {
   "title": (machine: string) => `Open on ${machine} in an editor`,
   "help": (machine: string) => `Opens this lane's folder on ${machine}'s own screen, for someone at that machine. It asks for your passkey each time.`,
+  "projectHelp": (machine: string) => `Opens a listed project's folder on ${machine}'s own screen, for someone at that machine. It asks for your passkey each time.`,
+  "project": "Project",
   "editor": "Editor",
   "open": "Open",
   "opened": (editor: string, machine: string) => `Opened in ${editor} on ${machine}'s screen.`

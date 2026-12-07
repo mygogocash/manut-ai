@@ -4,7 +4,7 @@ import { t } from "../i18n";
 import type { FilesHost, FileView } from "./fileRead";
 import { FileActions, FileEditorFlow, type EditState } from "./fileEdit";
 import { openBuffer, releaseBuffer } from "./editBuffers";
-import { ReadOnlyFile } from "./LaneFiles";
+import { ReadOnlyFile } from "./ReadOnlyFile";
 import { FileCompare } from "./FileCompare";
 import { setAutoSave, useAutoSave, useAutoSaveUnkept, useAutoSaver } from "./autoSave";
 

@@ -38,6 +38,7 @@ import { RecentWorkList, recentRows, useJobs, type RecentRow } from "./RecentWor
 import { StarterCards, type Starters } from "./StarterCards";
 import { greeting } from "./greeting";
 import { helloLine, helloStarters } from "./firstHello";
+import { FirstRunAskCard } from "../onboarding/FirstRunAskCard";
 import {
   askLines,
   askRoute,
@@ -105,6 +106,8 @@ export interface HomeViewProps {
   greeting: string;
   /** One quiet line under the greeting: on the first chat after a skipped setup, Manut's question (firstHello.ts). */
   hint?: string;
+  /** In-chat chip card directly under `hint` when the person skipped the setup's chip questions (item 329b). */
+  firstRunAsk?: ReactNode;
   mode: HomeMode;
   /** the modes the team can take (home.ts `offeredModes`): the strip shows only when there is a choice */
   modes: readonly HomeMode[];
@@ -181,6 +184,7 @@ export function HomeView(p: HomeViewProps) {
               {p.hint}
             </p>
           )}
+          {p.firstRunAsk}
           {p.helped?.owner && (
             <p className="nc-for" data-testid="home-shop">
               {t("home.forHelped", { shop: p.helped.name || t("shops.aShop"), owner: p.helped.owner })}
@@ -444,7 +448,8 @@ export function HomePage() {
   return (
     <HomeView
       greeting={hello ? helloLine(s.ui.shop.shop) : greeting(hour, s.ui.shop.person)}
-      hint={hello?.asks ? t("onb.hello.asks") : undefined}
+      hint={hello?.asks && !helped && s.ui.firstRunAsk === "pending" ? t("onb.hello.asks") : undefined}
+      firstRunAsk={hello && !helped ? <FirstRunAskCard where="home" showLead={false} /> : undefined}
       mode={mode}
       modes={modes}
       // The focus stays on the mode just chosen, so a keyboard can move on through the strip; a starter card, which puts words

@@ -62,6 +62,8 @@ export function hookRefusalWords(why: HookRefusal): string {
       return t("wf.hook.stripe.bad");
     case "binding_save_failed":
       return t("wf.hook.err.save");
+    case "stop_unsaved":
+      return t("wf.hook.err.stopSave");
     case "down":
     case "timeout":
     case "hook_limit":

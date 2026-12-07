@@ -6,6 +6,8 @@
 // words over (apps/phone/src/strings.ts); a dictionary that lost a key would fail the phone's type check there.
 import type { WhenWords } from "@manut/format";
 import type { FeedWords } from "../cloud/reads";
+import type { DataWords, SitesWords } from "../controls/dataWords";
+import type { ControlsWords } from "../controls/words";
 import type { SettingsWords } from "../settings/words";
 import type { MacStrings } from "./mac";
 
@@ -60,6 +62,7 @@ export const FRAME_WORD_KEYS = [
   "phone.cancel",
   "phone.pinnedNote",
   "phone.unpinnedNote",
+  "phone.tabPinsFull",
   "phone.pinned",
   "phone.seeAll",
   "phone.chats",
@@ -95,9 +98,14 @@ export interface MobileWords {
   settings?: SettingsWords;
 }
 
-/** What the shared views read of the app's strings table: the Mac pages' words, and the words for when something happened.
- *  The web app's `AppStrings` is one of these, so either host hands over the table it has. */
-export type MobileStrings = WhenWords & { mac: MacStrings };
+/** What the shared views read of the app's strings table: the Mac pages' words, the words for when something happened,
+ *  and optionally the live controls' words (items 344a, 344b, 344d). `AppStrings` satisfies this directly. */
+export type MobileStrings = WhenWords & {
+  mac: MacStrings;
+  controls?: ControlsWords;
+  sites?: SitesWords;
+  data?: DataWords;
+};
 
 /** The shell's words (shell/MobileShell.tsx) from the frame's: the phone hands its dictionaries' `phone` area. */
 export function shellWordsOf(f: FrameWords) {
@@ -135,6 +143,8 @@ export interface MoreWords {
   /** "{name} is pinned to the tab bar.", said politely once it is. */
   pinned: string;
   unpinned: string;
+  /** Said when both slots hold pins this workspace hides, so nothing visible can be replaced and nothing is changed. */
+  pinsFull: string;
   search: string;
   settings: string;
 }
@@ -151,6 +161,7 @@ export function moreWordsOf(f: FrameWords): MoreWords {
     cancel: f["phone.cancel"],
     pinned: f["phone.pinnedNote"],
     unpinned: f["phone.unpinnedNote"],
+    pinsFull: f["phone.tabPinsFull"],
     search: f["phone.search"],
     settings: f["phone.settings"],
   };

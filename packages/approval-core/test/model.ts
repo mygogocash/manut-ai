@@ -138,7 +138,8 @@ function expiry(expiresAt: number | undefined): { expiresAt?: number } {
 // The rules, restated from the comments.
 // ---------------------------------------------------------------------------------------------
 
-const isKnownKind = (kind: string): boolean => (APPROVAL_KINDS as readonly string[]).includes(kind);
+const KNOWN_KINDS: ReadonlySet<string> = new Set<string>(APPROVAL_KINDS);
+const isKnownKind = (kind: string): boolean => KNOWN_KINDS.has(kind);
 const known = (value: string | null | undefined): value is string => value != null;
 
 /// roles.ts: the owner decides every kind; a helper decides private messages and replies only;
@@ -151,10 +152,23 @@ function specMayDecide(role: Role, kind: ApprovalKind): boolean {
 /// transitions.ts `requestProblem`: a known kind, at least one option, unique non-empty ids, every
 /// effect approve or decline, and an expiry that is a finite time when there is one.
 function specAskable(kind: ApprovalKind, body: { readonly options: readonly ApprovalOption[]; readonly expiresAt?: number }): boolean {
-  if (!isKnownKind(kind) || body.options.length === 0) return false;
-  const ids = body.options.map((option) => option.id);
-  if (ids.some((id) => typeof id !== "string" || id === "") || new Set(ids).size !== ids.length) return false;
-  if (body.options.some((option) => option.effect !== "approve" && option.effect !== "decline")) return false;
+  const options = body.options;
+  const count = options.length;
+  if (!isKnownKind(kind) || count === 0) return false;
+  // Check ids, uniqueness, and effects without allocating intermediate arrays for the common 1- or 2-option lists.
+  let seen: Set<string> | undefined;
+  for (let i = 0; i < count; i++) {
+    const option = options[i]!;
+    if (typeof option.id !== "string" || option.id === "") return false;
+    if (option.effect !== "approve" && option.effect !== "decline") return false;
+    if (count === 2) {
+      if (i === 1 && options[0]!.id === option.id) return false;
+    } else if (count > 2) {
+      seen ??= new Set<string>();
+      if (seen.has(option.id)) return false;
+      seen.add(option.id);
+    }
+  }
   return body.expiresAt === undefined || Number.isFinite(body.expiresAt);
 }
 
@@ -290,18 +304,33 @@ export function codeStep(world: World, op: Op): Step {
 // The search.
 // ---------------------------------------------------------------------------------------------
 
-/// Structural equality for the plain data the rules return. Key order is ignored.
+/// Structural equality for the plain data the rules return. Key order is ignored, and zero temporary key arrays are allocated
+/// because the model checker calls this millions of times per run.
 export function same(a: unknown, b: unknown): boolean {
   if (a === b) return true;
   if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
-  if (Array.isArray(a) !== Array.isArray(b)) return false;
-  const keysA = Object.keys(a);
-  if (keysA.length !== Object.keys(b).length) return false;
-  for (const key of keysA) {
-    if (!Object.prototype.hasOwnProperty.call(b, key)) return false;
-    if (!same((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key])) return false;
+  if (Array.isArray(a)) {
+    if (!Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+      if (!same(a[i], b[i])) return false;
+    }
+    return true;
   }
-  return true;
+  if (Array.isArray(b)) return false;
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  let countA = 0;
+  for (const key in left) {
+    if (!Object.prototype.hasOwnProperty.call(left, key)) continue;
+    countA++;
+    if (!Object.prototype.hasOwnProperty.call(right, key)) return false;
+    if (!same(left[key], right[key])) return false;
+  }
+  let countB = 0;
+  for (const key in right) {
+    if (Object.prototype.hasOwnProperty.call(right, key)) countB++;
+  }
+  return countA === countB;
 }
 
 /// Two invalid refusals agree whatever sentence explains them; the sentence must not be empty.
@@ -434,6 +463,55 @@ export interface Report {
   readonly violations: readonly string[];
 }
 
+/// Length-prefixed field encoding so injective cache keys avoid JSON.stringify overhead without delimiter collisions.
+const tagStr = (value: string): string => `${value.length}:${value}`;
+const tagOptStr = (value: string | null | undefined): string => (value === undefined ? "u" : value === null ? "n" : `s${value.length}:${value}`);
+const tagNum = (value: number | undefined): string => (value === undefined ? "u" : `n${value}`);
+
+function optionsKey(options: readonly ApprovalOption[]): string {
+  let out = `${options.length}:`;
+  for (let i = 0; i < options.length; i++) {
+    const o = options[i]!;
+    out += `${tagStr(o.id)}|${tagStr(o.label)}|${tagStr(o.effect)};`;
+  }
+  return out;
+}
+
+function requestKey(r: ApprovalRequest): string {
+  const detail = r.detail === undefined ? "u" : `d${JSON.stringify(r.detail)}`;
+  return `${tagStr(r.id)}|${tagStr(r.kind)}|${r.revision}|${r.createdAt}|${tagOptStr(r.turnId)}|${tagOptStr(r.attemptId)}|${tagNum(r.expiresAt)}|${optionsKey(r.options)}|${detail}`;
+}
+
+function decisionKey(d: SettledDecision): string {
+  return `${tagStr(d.requestId)}|${tagStr(d.optionId)}|${d.seenRevision}|${tagStr(d.decidedBy)}|${tagStr(d.role)}|${d.decidedAt}`;
+}
+
+function recordKey(record: ApprovalRecord | undefined): string {
+  if (record === undefined) return "empty";
+  if (record.status === "pending") return `p|${requestKey(record.request)}`;
+  if (record.status === "decided") return `d|${requestKey(record.request)}|${decisionKey(record.decision)}`;
+  return `w|${requestKey(record.request)}|${record.withdrawnAt}`;
+}
+
+function worldKey(world: World): string {
+  return `${world.now}|${recordKey(world.record)}|${world.first ? decisionKey(world.first) : "u"}|${tagNum(world.withdrawnAt)}`;
+}
+
+function standingKey(standing: Standing): string {
+  switch (standing.state) {
+    case "open":
+      return "open";
+    case "expired":
+      return `expired|${standing.expiredAt}`;
+    case "changed":
+      return `changed|${standing.currentRevision}`;
+    case "superseded":
+      return `superseded|${standing.reason}`;
+    case "decided":
+      return `decided|${decisionKey(standing.decision)}`;
+  }
+}
+
 /// Walks every world reachable from the empty store, breadth first so the first violation found
 /// has the shortest history, and checks every operation from every world. `onStep` hears every
 /// step the code took, with the world it started from, so `cases.test.ts` can share them with the
@@ -442,8 +520,9 @@ export function explore(onStep?: (world: World, op: Op, code: Step) => void): Re
   const opens = opensFromEmpty();
   const revises = revisesFor();
   const decidesByRevision = new Map<number, Op[]>();
-  const tick: Op = { op: "tick" };
-  const withdraw: Op = { op: "withdraw" };
+  const tickOnly: readonly Op[] = [{ op: "tick" }];
+  const withdrawOnly: readonly Op[] = [{ op: "withdraw" }];
+  const emptyOps: readonly Op[] = [];
   const parent = new Map<string, { readonly from: string | undefined; readonly op: Op | undefined }>();
   const worlds = new Map<string, World>();
   const queue: string[] = [];
@@ -456,7 +535,7 @@ export function explore(onStep?: (world: World, op: Op, code: Step) => void): Re
   let openToSomeoneRefused = 0;
 
   const visit = (world: World, from: string | undefined, op: Op | undefined): void => {
-    const key = JSON.stringify(world);
+    const key = worldKey(world);
     if (parent.has(key)) return;
     parent.set(key, { from, op });
     worlds.set(key, world);
@@ -475,7 +554,10 @@ export function explore(onStep?: (world: World, op: Op, code: Step) => void): Re
     if (violations.length < 5) violations.push(`${message}\n${history(at, op)}`);
   };
   const wireOnce = (kind: keyof typeof viaWire, value: ApprovalRecord | Standing | SettledDecision, at: string, op: Op | undefined) => {
-    const key = `${kind}:${JSON.stringify(value)}`;
+    const key =
+      kind === "standing" ? `s:${standingKey(value as Standing)}`
+      : kind === "record" ? `r:${recordKey(value as ApprovalRecord)}`
+      : `d:${decisionKey(value as SettledDecision)}`;
     if (wireChecked.has(key)) return;
     wireChecked.add(key);
     const back = (viaWire[kind] as (value: unknown) => unknown)(value);
@@ -506,69 +588,71 @@ export function explore(onStep?: (world: World, op: Op, code: Step) => void): Re
     // settled only, since no answer about a decided request reads the clock. A withdrawn request is
     // also checked at later times: withdrawing it again answers with its first time, whatever now is.
     const ticks = DEEP || (record !== undefined && (!settled || record.status === "withdrawn"));
-    const alphabet: readonly Op[] = [
-      ...(ticks ? [tick] : []),
-      withdraw,
-      ...(record === undefined ? opens : REOPENS),
-      ...(revision <= MAX_REVISION ? revises : []),
-      ...decides,
+    const segments: readonly (readonly Op[])[] = [
+      ticks ? tickOnly : emptyOps,
+      withdrawOnly,
+      record === undefined ? opens : REOPENS,
+      revision <= MAX_REVISION ? revises : emptyOps,
+      decides,
     ];
 
-    for (const op of alphabet) {
-      steps++;
-      const code = codeStep(world, op);
-      const spec = specStep(world, op);
-      onStep?.(world, op, code);
-      if (op.op !== "tick") answers.add(`${op.op}:${code.result.ok ? "ok" : code.result.refused}`);
-      if (!sameResult(code.result, spec.result)) {
-        fail(at, op, `answered ${JSON.stringify(code.result)}, the rules say ${JSON.stringify(spec.result)}`);
-        continue;
-      }
-      if (!same(code.next, spec.next)) {
-        fail(at, op, `wrote ${JSON.stringify(code.next)}, the rules say ${JSON.stringify(spec.next)}`);
-        continue;
-      }
-
-      // Settle once: a request that left pending never changes again, a refusal never writes, and
-      // no history accepts two decisions.
-      if (code.next !== undefined && settled) fail(at, op, "a settled request was written again");
-      if (!code.result.ok && code.next !== undefined) fail(at, op, "a refusal wrote");
-      if (op.op === "decide" && code.result.ok && world.first !== undefined) fail(at, op, "a second decision was accepted");
-      // A revision only goes up, by one, and only on a revise; id, kind and creation time never change.
-      if (code.next !== undefined && record !== undefined) {
-        const before = record.request;
-        const after = code.next.request;
-        const revisionAfter = op.op === "revise" ? before.revision + 1 : before.revision;
-        if (after.revision !== revisionAfter || after.id !== before.id || after.kind !== before.kind || after.createdAt !== before.createdAt) {
-          fail(at, op, "a write changed the request's revision, id, kind or creation time out of turn");
+    for (const segment of segments) {
+      for (const op of segment) {
+        steps++;
+        const code = codeStep(world, op);
+        const spec = specStep(world, op);
+        onStep?.(world, op, code);
+        if (op.op !== "tick") answers.add(`${op.op}:${code.result.ok ? "ok" : code.result.refused}`);
+        if (!sameResult(code.result, spec.result)) {
+          fail(at, op, `answered ${JSON.stringify(code.result)}, the rules say ${JSON.stringify(spec.result)}`);
+          continue;
         }
-      }
-
-      if (op.op === "decide") {
-        const view = { seenRevision: op.decision.seenRevision, running: op.running, now: world.now };
-        const standing = requestStanding(record, view);
-        standings.add(standing.state === "superseded" ? `superseded:${standing.reason}` : standing.state);
-        if (!same(standing, specStanding(record, view.seenRevision, view.running, view.now))) {
-          fail(at, op, `standing ${JSON.stringify(standing)} differs from the rules`);
+        if (!same(code.next, spec.next)) {
+          fail(at, op, `wrote ${JSON.stringify(code.next)}, the rules say ${JSON.stringify(spec.next)}`);
+          continue;
         }
-        wireOnce("standing", standing, at, op);
-        if (code.result.ok && "decision" in code.result) wireOnce("decision", code.result.decision, at, op);
-        // standing.ts promises a surface the answer the store gives. That holds for a person who
-        // may decide the kind and an option the request offers. For anyone else a request can read
-        // as open while every press is refused, which is why every surface also asks `mayDecide`
-        // and draws only offered options (counted, not a failure).
-        const offered = record?.request.options.some((option) => option.id === op.decision.optionId) ?? false;
-        const mayDecideKind = record !== undefined && specMayDecide(op.decision.role, record.request.kind);
-        if (op.decision.requestId === ID && mayDecideKind && offered && (standing.state === "open") !== code.result.ok) {
-          fail(at, op, "the standing and the decision disagree for someone who may decide");
-        }
-        if (op.decision.requestId === ID && standing.state === "open" && !mayDecideKind) openToSomeoneRefused++;
-      }
 
-      const next = worldAfter(world, op, code);
-      if (next === world) continue;
-      if (next.record !== undefined && record === undefined && !KINDS_SEARCHED.has(next.record.request.kind)) continue;
-      visit(next, at, op);
+        // Settle once: a request that left pending never changes again, a refusal never writes, and
+        // no history accepts two decisions.
+        if (code.next !== undefined && settled) fail(at, op, "a settled request was written again");
+        if (!code.result.ok && code.next !== undefined) fail(at, op, "a refusal wrote");
+        if (op.op === "decide" && code.result.ok && world.first !== undefined) fail(at, op, "a second decision was accepted");
+        // A revision only goes up, by one, and only on a revise; id, kind and creation time never change.
+        if (code.next !== undefined && record !== undefined) {
+          const before = record.request;
+          const after = code.next.request;
+          const revisionAfter = op.op === "revise" ? before.revision + 1 : before.revision;
+          if (after.revision !== revisionAfter || after.id !== before.id || after.kind !== before.kind || after.createdAt !== before.createdAt) {
+            fail(at, op, "a write changed the request's revision, id, kind or creation time out of turn");
+          }
+        }
+
+        if (op.op === "decide") {
+          const view = { seenRevision: op.decision.seenRevision, running: op.running, now: world.now };
+          const standing = requestStanding(record, view);
+          standings.add(standing.state === "superseded" ? `superseded:${standing.reason}` : standing.state);
+          if (!same(standing, specStanding(record, view.seenRevision, view.running, view.now))) {
+            fail(at, op, `standing ${JSON.stringify(standing)} differs from the rules`);
+          }
+          wireOnce("standing", standing, at, op);
+          if (code.result.ok && "decision" in code.result) wireOnce("decision", code.result.decision, at, op);
+          // standing.ts promises a surface the answer the store gives. That holds for a person who
+          // may decide the kind and an option the request offers. For anyone else a request can read
+          // as open while every press is refused, which is why every surface also asks `mayDecide`
+          // and draws only offered options (counted, not a failure).
+          const offered = record?.request.options.some((option) => option.id === op.decision.optionId) ?? false;
+          const mayDecideKind = record !== undefined && specMayDecide(op.decision.role, record.request.kind);
+          if (op.decision.requestId === ID && mayDecideKind && offered && (standing.state === "open") !== code.result.ok) {
+            fail(at, op, "the standing and the decision disagree for someone who may decide");
+          }
+          if (op.decision.requestId === ID && standing.state === "open" && !mayDecideKind) openToSomeoneRefused++;
+        }
+
+        const next = worldAfter(world, op, code);
+        if (next === world) continue;
+        if (next.record !== undefined && record === undefined && !KINDS_SEARCHED.has(next.record.request.kind)) continue;
+        visit(next, at, op);
+      }
     }
   }
   return { worlds: queue.length, steps, byStatus, answers, standings, openToSomeoneRefused, violations };

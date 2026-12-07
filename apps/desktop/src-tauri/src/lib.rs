@@ -1758,13 +1758,26 @@ async fn project_new(path: String) -> Result<new_project::Made, String> {
     tauri::async_runtime::spawn_blocking(move || new_project::make(&home, &path)).await.map_err(|e| e.to_string())?
 }
 
-/// An existing project opened from GitHub (item 258, repo_clone.rs): the repository `url` (a GitHub address or `owner/repo`, read into
-/// an owner and a name, never passed on as typed) cloned into the folder at `path` in the person's home, by the app's own git with a
-/// fixed argument list. Reads the repository and writes only that folder.
+/// An existing project opened from GitHub (item 258 & 258b, repo_clone.rs): the repository `url` (a GitHub address or `owner/repo`,
+/// read into an owner and a name, never passed on as typed) cloned into the folder at `path` in the person's home, by the app's own
+/// git with a fixed argument list and streamed `--progress` percentages. Reads the repository and writes only that folder.
 #[tauri::command]
-async fn project_clone(url: String, path: String) -> Result<new_project::Made, String> {
+async fn project_clone(url: String, path: String, on_progress: Channel<repo_clone::CloneProgress>) -> Result<new_project::Made, String> {
     let home = user_home()?;
-    tauri::async_runtime::spawn_blocking(move || repo_clone::clone(&home, &url, &path)).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        repo_clone::clone_with_progress(&home, &url, &path, move |progress| {
+            let _ = on_progress.send(progress);
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Lists the signed-in person's GitHub repositories through read-only `gh repo list` (item 258b, repo_clone.rs): returns
+/// `not_installed` or `not_signed_in` cleanly when `gh` is unavailable or signed out, and never logs or returns tokens.
+#[tauri::command]
+async fn project_github_repos() -> Result<repo_clone::GithubRepoList, String> {
+    tauri::async_runtime::spawn_blocking(repo_clone::list_repos).await.map_err(|e| e.to_string())
 }
 
 /// The ask to make the GitHub repository `name` from the new project at `folder`, private unless `public` (review.rs `ask_repo`):
@@ -3334,6 +3347,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         review_ask_repo,
         project_new,
         project_clone,
+        project_github_repos,
         review_settle,
         review_withdraw,
         session_main_moved,

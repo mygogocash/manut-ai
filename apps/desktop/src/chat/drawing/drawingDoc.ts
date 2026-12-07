@@ -262,7 +262,7 @@ export function outerDoc(inner: string, title: string): string {
 
 const positive = (s: string | null): number | null => {
   if (s === null) return null;
-  const m = /^\s*([0-9]*\.?[0-9]+)\s*(px)?\s*$/.exec(s);
+  const m = /^([0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:\s*px)?$/.exec(s.trim());
   const n = m ? Number(m[1]) : NaN;
   return Number.isFinite(n) && n > 0 ? n : null;
 };

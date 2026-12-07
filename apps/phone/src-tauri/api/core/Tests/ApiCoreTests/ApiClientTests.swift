@@ -120,7 +120,7 @@ final class ApiClientTests: XCTestCase {
     let line = "__Host-manut-sign-in=web-2.r; Max-Age=600; Path=/; Secure; HttpOnly; SameSite=Strict"
     StubServer.reply = { _ in .answer(status: 200, headers: ["Set-Cookie": line, "Content-Length": "2048"], body: Data(repeating: 0x61, count: 2048)) }
     let outcome = await client(maxAnswer: 1024).send(method: "POST", path: "/v1/web/shops", body: "{}")
-    XCTAssertEqual(outcome, .failure(.failed))
+    XCTAssertEqual(outcome, .failure(.tooLarge))
     XCTAssertEqual(store.cookies().map(\.value), ["web-2.r"], "the rotated session is not lost with the body")
   }
 
@@ -135,7 +135,7 @@ final class ApiClientTests: XCTestCase {
   func testAnAnswerOverTheCapFails() async {
     StubServer.reply = { _ in .answer(status: 200, headers: [:], body: Data(repeating: 0x61, count: 1025)) }
     let over = await client(maxAnswer: 1024).send(method: "GET", path: "/v1/web/shops", body: nil)
-    XCTAssertEqual(over, .failure(.failed))
+    XCTAssertEqual(over, .failure(.tooLarge))
     StubServer.reply = { _ in .answer(status: 200, headers: [:], body: Data(repeating: 0x61, count: 1024)) }
     let at = await client(maxAnswer: 1024).send(method: "GET", path: "/v1/web/shops", body: nil)
     XCTAssertEqual(try? at.get().body.count, 1024)
@@ -144,7 +144,7 @@ final class ApiClientTests: XCTestCase {
   func testAnAnswerThatSaysItIsTooLargeIsNotRead() async {
     StubServer.reply = { _ in .answer(status: 200, headers: ["Content-Length": "2048"], body: Data(repeating: 0x61, count: 2048)) }
     let outcome = await client(maxAnswer: 1024).send(method: "GET", path: "/v1/web/shops", body: nil)
-    XCTAssertEqual(outcome, .failure(.failed))
+    XCTAssertEqual(outcome, .failure(.tooLarge))
   }
 
   func testTheNetworkIsOfflineAndEverythingElseFailed() async {
