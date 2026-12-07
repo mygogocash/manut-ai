@@ -45,7 +45,7 @@ async function opened(settings: Record<string, string> = {}, first: Record<strin
   vi.stubGlobal("window", { __TAURI_INTERNALS__: {}, addEventListener: () => {} });
   vi.stubGlobal("navigator", { platform: "MacIntel" });
   const data: Record<string, string> = { ...settings };
-  vi.stubGlobal("localStorage", { getItem: (k: string) => (k in data ? data[k] : null), setItem: (k: string, v: string) => void (data[k] = v), removeItem: (k: string) => void delete data[k] });
+  vi.stubGlobal("localStorage", { getItem: (k: string) => (k in data ? data[k] : null), setItem: (k: string, v: string) => { data[k] = v; }, removeItem: (k: string) => { delete data[k]; } });
   const kit = await import("../runtime/http/testkit");
   const { createStore, notifySessionEvent } = await import("../state/store");
   const { HttpHost } = await import("../runtime/http/host");
