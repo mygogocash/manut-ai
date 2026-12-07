@@ -7,9 +7,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToString } from "react-dom/server";
 import { setLang } from "../i18n";
 import { ImportPastView, importParts, offerOnLaunch, skippedLine, type ImportViewProps } from "./ImportPast";
-import { closeImport, getImportRecord, importOpen, importReduce, NO_SKIPS, resetImportRecordForTests, setImportRecord, type ImportFound, type ImportStep } from "./offer";
+import { getFolderPrefs } from "../sessions/folders";
+import { closeImport, getImportRecord, importOpen, importReduce, markOffered, NO_SKIPS, resetImportRecordForTests, setImportRecord, type ImportFound, type ImportStep } from "./offer";
 import { withoutTags } from "../withoutTags";
 
+/** The person said in the setup that they write code (item 310): the launch looks only then. */
+const yes = () => true;
 const HOME = "/home/you";
 const WEB = "/home/you/code/web-app";
 const API = "/home/you/code/shop-api";
@@ -175,7 +178,7 @@ describe("the first launch's look", () => {
 
   it("opens the offer once a folder that is not a project yet is found, and the offer is made when it closes", async () => {
     const host = { importScan: vi.fn(async () => found) };
-    expect(await offerOnLaunch(host, false, () => [OLD])).toBe("open");
+    expect(await offerOnLaunch(host, false, () => [OLD], () => true, yes)).toBe("open");
     expect(importOpen()?.found).toBe(found);
     // not made until the person closes it
     expect(getImportRecord().offered).toBe(false);
@@ -183,29 +186,68 @@ describe("the first launch's look", () => {
 
   it("only counts the offer as made when everything found is a project already, or nothing was", async () => {
     const host = { importScan: vi.fn(async () => found) };
-    expect(await offerOnLaunch(host, false, () => [WEB, API, OLD])).toBe("none");
+    expect(await offerOnLaunch(host, false, () => [WEB, API, OLD], () => true, yes)).toBe("none");
     expect(importOpen()).toBeNull();
     expect(getImportRecord().offered).toBe(true);
     // made once: the next launch does not look
-    expect(await offerOnLaunch(host, false, () => [])).toBe("skip");
+    expect(await offerOnLaunch(host, false, () => [], () => true, yes)).toBe("skip");
     expect(host.importScan).toHaveBeenCalledTimes(1);
   });
 
   it("does not look while the first-run setup fills the window, on a host that cannot, or once the offer was made", async () => {
     const host = { importScan: vi.fn(async () => found) };
-    expect(await offerOnLaunch(host, true, () => [])).toBe("skip");
-    expect(await offerOnLaunch({}, false, () => [])).toBe("skip");
+    expect(await offerOnLaunch(host, true, () => [], () => true, yes)).toBe("skip");
+    expect(await offerOnLaunch({}, false, () => [], () => true, yes)).toBe("skip");
     setImportRecord({ offered: true, folders: [] });
-    expect(await offerOnLaunch(host, false, () => [])).toBe("skip");
+    expect(await offerOnLaunch(host, false, () => [], () => true, yes)).toBe("skip");
+    expect(host.importScan).not.toHaveBeenCalled();
+  });
+
+  it("does not look for someone who did not say they write code, and leaves the offer unmade (item 310)", async () => {
+    const host = { importScan: vi.fn(async () => found) };
+    expect(await offerOnLaunch(host, false, () => [], () => true, () => false)).toBe("skip");
+    expect(host.importScan).not.toHaveBeenCalled();
+    expect(importOpen()).toBeNull();
+    expect(getImportRecord().offered).toBe(false);
+  });
+
+  // item 310b (the owner, 6 Dec 2026): an old profile is offered once, and nothing comes over before the person's yes
+  const no = () => false;
+  it("offers an old profile who did not say they write code, and opens it with nothing added or recorded", async () => {
+    const host = { importScan: vi.fn(async () => found) };
+    const before = JSON.stringify(getFolderPrefs());
+    expect(await offerOnLaunch(host, false, () => [OLD], () => true, no, yes)).toBe("open");
+    expect(importOpen()?.found).toBe(found);
+    // nothing copied before the yes: no folder added, no folder recorded, the offer not yet counted as made
+    expect(JSON.stringify(getFolderPrefs())).toBe(before);
+    expect(getImportRecord()).toEqual({ offered: false, folders: [] });
+  });
+
+  it("does not offer twice: once the old profile closed the offer (a no) the next launch does not look and nothing was copied", async () => {
+    const host = { importScan: vi.fn(async () => found) };
+    const before = JSON.stringify(getFolderPrefs());
+    expect(await offerOnLaunch(host, false, () => [OLD], () => true, no, yes)).toBe("open");
+    // the dialog's close, which is a no (ImportPast.tsx `close`)
+    markOffered();
+    closeImport();
+    expect(await offerOnLaunch(host, false, () => [OLD], () => true, no, yes)).toBe("skip");
+    expect(host.importScan).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(getFolderPrefs())).toBe(before);
+    expect(getImportRecord()).toEqual({ offered: true, folders: [] });
+  });
+
+  it("does not offer someone who is neither an old profile nor writes code", async () => {
+    const host = { importScan: vi.fn(async () => found) };
+    expect(await offerOnLaunch(host, false, () => [], () => true, no, no)).toBe("skip");
     expect(host.importScan).not.toHaveBeenCalled();
   });
 
   it("tries again on the next launch after a failed look, and opens nothing for a launch that is gone", async () => {
     const failing = { importScan: vi.fn(async (): Promise<ImportFound> => Promise.reject(new Error("busy"))) };
-    expect(await offerOnLaunch(failing, false, () => [])).toBe("failed");
+    expect(await offerOnLaunch(failing, false, () => [], () => true, yes)).toBe("failed");
     expect(getImportRecord().offered).toBe(false);
     const host = { importScan: vi.fn(async () => found) };
-    expect(await offerOnLaunch(host, false, () => [], () => false)).toBe("skip");
+    expect(await offerOnLaunch(host, false, () => [], () => false, yes)).toBe("skip");
     expect(importOpen()).toBeNull();
   });
 });

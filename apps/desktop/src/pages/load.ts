@@ -13,6 +13,14 @@ export function unavailable(e: unknown): Load<never> {
   return { kind: "unavailable", code: "internal", message: e instanceof Error ? e.message : String(e) };
 }
 
+/** Takes the next turn on a counter and returns a check that is true only while no later turn has been taken. A page that can
+ *  start a read while an earlier one is still on its way asks the check when each answer arrives, so the older answer, which can
+ *  land last, never writes over the newer one. */
+export function newestOnly(counter: { current: number }): () => boolean {
+  const turn = ++counter.current;
+  return () => counter.current === turn;
+}
+
 /** Asks, and says how it went. */
 export async function load<T>(ask: () => Promise<T>): Promise<Load<T>> {
   try {

@@ -10,7 +10,7 @@ const target = { kind: "lane", laneId: "lane-1" } as const;
 const made: Registration = { label: "secondary", role: "secondary", target, lifecycle: "ready", ownerEpoch: 1, scopeGeneration: 1, displayGeneration: 2 };
 const ready = (over: Partial<DisplayView> = {}): DisplayView => ({ target, lifecycle: "ready", displayGeneration: 2, viewed: true, focused: false, ...over });
 
-function rig(over: { open?: () => Promise<Registration>; close?: () => Promise<void>; read?: () => Promise<DisplayView | null>; bind?: () => Promise<DisplayBinding>; quiesce?: () => Promise<void>; lingering?: () => Promise<void> | null; lanes?: string[] } = {}) {
+function rig(over: { open?: () => Promise<Registration>; close?: () => Promise<void>; read?: () => Promise<DisplayView | null>; bind?: () => Promise<DisplayBinding>; quiesce?: () => Promise<void>; lingering?: () => Promise<void> | null; lanes?: string[]; carried?: Registration | null; memo?: string | null; shopKnown?: boolean; enabled?: boolean | (() => boolean); claim?: () => Promise<void> } = {}) {
   const log: string[] = [];
   const store = createDisplayState();
   // what the pane in main shows, at each step: so "the old display loses its buttons before the new one has them" is read off the log
@@ -19,6 +19,10 @@ function rig(over: { open?: () => Promise<Registration>; close?: () => Promise<v
   let focusAnswer = true;
   let mainFails = false;
   let scope = "mock|shop-a";
+  let shopKnown = over.shopKnown ?? true;
+  let carried = over.carried ?? null;
+  // the scope kept across a load of main's page (item 221), in memory here
+  const memo = { value: over.memo ?? null, get: () => memo.value, set: (s: string | null) => void (memo.value = s) };
   const lanes = new Set(over.lanes ?? ["lane-1"]);
   const hints = new Set<() => void>();
   let hooks: { requestReturn(): void } | null = null;
@@ -44,6 +48,19 @@ function rig(over: { open?: () => Promise<Registration>; close?: () => Promise<v
       seen("focusMain");
       if (mainFails) throw new Error("no window");
     },
+    // item 221: the lane window a page of main before this one kept, given once
+    ...(over.carried !== undefined
+      ? {
+          takeCarried: async () => {
+            seen("take");
+            await over.claim?.();
+            const kept = carried;
+            carried = null;
+            if (kept) shown = ready({ viewed: false });
+            return kept;
+          },
+        }
+      : {}),
   };
   const binding: DisplayBinding = {
     quiesce: async () => {
@@ -58,7 +75,7 @@ function rig(over: { open?: () => Promise<Registration>; close?: () => Promise<v
   const display = createDisplay(
     {
       shell,
-      access: { scope: () => scope, read: ({ laneId }) => (lanes.has(laneId) ? { title: "Lane", draft: "", shop: null, items: [] } : null) },
+      access: { scope: () => (shopKnown ? scope : "mock|null"), scopeKnown: () => shopKnown, read: ({ laneId }) => (lanes.has(laneId) ? { title: "Lane", draft: "", shop: null, items: [] } : null) },
       bind: async (registration, h) => {
         seen("bind");
         expect(registration).toBe(made);
@@ -69,6 +86,8 @@ function rig(over: { open?: () => Promise<Registration>; close?: () => Promise<v
         hints.add(wake);
         return () => void hints.delete(wake);
       },
+      memo,
+      ...(over.enabled === undefined ? {} : { enabled: () => (typeof over.enabled === "function" ? over.enabled() : over.enabled!) }),
     },
     store,
   );
@@ -76,6 +95,7 @@ function rig(over: { open?: () => Promise<Registration>; close?: () => Promise<v
     display,
     store,
     log,
+    memo,
     hints,
     /** The window's page was given its view. */
     view: () => (shown = ready({ viewed: true })),
@@ -84,6 +104,9 @@ function rig(over: { open?: () => Promise<Registration>; close?: () => Promise<v
     replace: () => (shown = ready({ displayGeneration: 3 })),
     setScope: (s: string) => (scope = s),
     lose: (id: string) => lanes.delete(id),
+    /** The lane is back in this page's sessions (item 221). */
+    regain: (id: string) => lanes.add(id),
+    shopsLoaded: () => (shopKnown = true),
     askToReturn: () => hooks!.requestReturn(),
     /** The shell holds the window for the lane, or does not (a window that is gone brings nothing forward). */
     holds: (answer: boolean) => (focusAnswer = answer),
@@ -541,5 +564,199 @@ describe("a switch of shop", () => {
     expect(await asked).toBe(false);
     expect(r.log.filter((l) => l.startsWith("close"))).toHaveLength(1);
     expect(r.store.get().note).toBe("closed");
+  });
+});
+
+// Item 221: a page of main that loads again while a lane is in the window. The shell keeps that window for the new page, which takes it up
+// once the lane is back in its sessions, under the scope it was moved under, and otherwise gives it back.
+describe("a window kept through a load of main's page", () => {
+  const scope = "mock|shop-a";
+
+  it("keeps the scope the lane was moved under while it is in the window, and forgets it when the lane is back", async () => {
+    const r = rig();
+    await r.display.open("lane-1");
+    expect(r.memo.get()).toBe(scope);
+    await r.display.giveBack();
+    expect(r.memo.get()).toBeNull();
+  });
+
+  it("does nothing when no window was kept, and asks a shell with no such command nothing", async () => {
+    const none = rig({ carried: null, memo: scope });
+    expect(await none.display.adopt()).toBe("none");
+    expect(none.log).toEqual(["take [main]"]);
+    expect(none.store.get()).toMatchObject({ phase: "main", away: false, note: null });
+    const old = rig();
+    expect(await old.display.adopt()).toBe("none");
+    expect(old.log).toEqual([]);
+  });
+
+  it("takes the kept window up: no window is made, the owner is bound to it, main's pane gives way, and the window holds the lane once it has its view", async () => {
+    const r = rig({ carried: made, memo: scope });
+    expect(await r.display.adopt()).toBe("taken");
+    expect(r.log).toEqual(["take [main]", "bind [opening]"]);
+    expect(r.store.get()).toMatchObject({ phase: "opening", away: true, laneId: "lane-1" });
+    r.view();
+    await flush(FAST_MS);
+    expect(r.store.get()).toMatchObject({ phase: "secondary", away: true });
+    // taken once: a second ask finds nothing
+    expect(await r.display.adopt()).toBe("none");
+    // and it returns as any lane in the window does
+    await r.display.giveBack();
+    expect(r.store.get()).toMatchObject({ phase: "main", away: false });
+    expect(r.memo.get()).toBeNull();
+  });
+
+  it("does not compare the scope while the shop is unknown: the lane waits for the shops list and is then taken up, not given back", async () => {
+    const r = rig({ carried: made, memo: scope, shopKnown: false });
+    const taking = r.display.adopt();
+    await flush(FAST_MS * 4);
+    // the lane's record is readable, but the shop is not known yet, so nothing was bound or given back
+    expect(r.log).toEqual(["take [main]"]);
+    r.shopsLoaded();
+    await flush(FAST_MS);
+    expect(await taking).toBe("taken");
+    expect(r.log).toEqual(["take [main]", "bind [opening]"]);
+  });
+
+  it("waits for the lane to come back with this page's sessions, and gives the window back with no note when it does not", async () => {
+    const late = rig({ carried: made, memo: scope, lanes: [] });
+    const taking = late.display.adopt();
+    await flush(FAST_MS * 4);
+    expect(late.log).toEqual(["take [main]"]);
+    late.regain("lane-1");
+    await flush(FAST_MS);
+    expect(await taking).toBe("taken");
+    expect(late.log).toEqual(["take [main]", "bind [opening]"]);
+
+    const gone = rig({ carried: made, memo: scope, lanes: [] });
+    const giving = gone.display.adopt();
+    await flush(READY_MS + FAST_MS);
+    expect(await giving).toBe("given_back");
+    expect(gone.log).toEqual(["take [main]", "close [opening]"]);
+    expect(gone.store.get()).toMatchObject({ phase: "main", away: false, note: null });
+  });
+
+  it("gives the window back when the lane was moved under another runtime or shop, or when this page has no memo of it", async () => {
+    const other = rig({ carried: made, memo: "mock|shop-b" });
+    expect(await other.display.adopt()).toBe("given_back");
+    expect(other.log).toEqual(["take [main]", "close [opening]"]);
+    expect(other.store.get()).toMatchObject({ phase: "main", away: false, note: "scope", laneId: "lane-1" });
+
+    const unknown = rig({ carried: made, memo: null });
+    expect(await unknown.display.adopt()).toBe("given_back");
+    expect(unknown.log).toEqual(["take [main]", "close [opening]"]);
+    expect(unknown.store.get()).toMatchObject({ phase: "main", note: null });
+  });
+
+  it("gives the window back when the owner cannot be bound to it, and refuses an open while the kept window is being taken up", async () => {
+    const r = rig({ carried: made, memo: scope, bind: async () => Promise.reject(new Error("no")) });
+    expect(await r.display.adopt()).toBe("given_back");
+    expect(r.log).toEqual(["take [main]", "bind [opening]", "close [opening]"]);
+    expect(r.store.get()).toMatchObject({ phase: "main", away: false, note: "open_failed" });
+
+    const busy = rig({ carried: made, memo: scope, lanes: [] });
+    const taking = busy.display.adopt();
+    await flush(0);
+    expect(await busy.display.open("lane-2")).toEqual({ ok: false, reason: "busy" });
+    busy.regain("lane-1");
+    await flush(FAST_MS);
+    expect(await taking).toBe("taken");
+    expect(busy.log.filter((l) => l.startsWith("open"))).toEqual([]);
+  });
+});
+
+// CodeRabbit on #428: the claim of a kept window, the scope's memo, the readiness deadline and the setting.
+describe("a window kept through a load of main's page, the review's cases", () => {
+  const scope = "mock|shop-a";
+  const stub = (log: string[]): DisplayBinding => ({ quiesce: async () => {}, abandon: async () => {}, stop: () => void log.push("late stop") });
+
+  it("keeps the scope before the owner is bound, so a reload while the bind publishes finds it", async () => {
+    let at: string | null | undefined;
+    const r: ReturnType<typeof rig> = rig({ bind: async () => ((at = r.memo.get()), stub([])) });
+    await r.display.open("lane-1");
+    expect(at).toBe(scope);
+  });
+
+  it("gives a kept window back, with the lane main's, when the second window is switched off", async () => {
+    const r = rig({ carried: made, memo: scope, enabled: false });
+    expect(await r.display.adopt()).toBe("given_back");
+    expect(r.log).toEqual(["take [main]", "close [main]"]);
+    expect(r.store.get()).toMatchObject({ phase: "main", away: false });
+  });
+
+  it("gives a kept window back when the second window is switched off while the lane waits for the shops list", async () => {
+    let on = true;
+    const r = rig({ carried: made, memo: scope, shopKnown: false, enabled: () => on });
+    const taking = r.display.adopt();
+    await flush(FAST_MS * 2);
+    on = false;
+    r.shopsLoaded();
+    await flush(FAST_MS);
+    expect(await taking).toBe("given_back");
+    expect(r.log).toEqual(["take [main]", "close [opening]"]);
+    expect(r.store.get()).toMatchObject({ phase: "main", away: false });
+  });
+
+  it("is in flight while the shell is still being asked: an open is busy, and a switch of shop waits and then gives the window back", async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const r = rig({ carried: made, memo: scope, claim: () => gate });
+    const adopting = r.display.adopt();
+    await flush(0);
+    expect(await r.display.open("lane-1")).toEqual({ ok: false, reason: "busy" });
+    let switched: boolean | null = null;
+    void r.display.beforeScopeChange().then((ok) => (switched = ok));
+    await flush(0);
+    expect(switched).toBeNull();
+    release();
+    await flush(FAST_MS);
+    expect(await adopting).toBe("taken");
+    await flush(FAST_MS);
+    expect(switched).toBe(true);
+    expect(r.store.get()).toMatchObject({ phase: "main", away: false });
+    expect(r.log.filter((l) => l.startsWith("close"))).toHaveLength(1);
+  });
+
+  it("a switch of shop during a claim that returns no window changes nothing", async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const r = rig({ carried: null, memo: scope, claim: () => gate });
+    const adopting = r.display.adopt();
+    await flush(0);
+    const switching = r.display.beforeScopeChange();
+    release();
+    await flush(0);
+    expect(await adopting).toBe("none");
+    expect(await switching).toBe(true);
+    expect(r.log).toEqual(["take [main]"]);
+  });
+});
+
+describe("the readiness deadline does not wait for the shell", () => {
+  it("gives the display back when every read fails, and when a read never settles", async () => {
+    const failing = rig({ read: () => Promise.reject(new Error("no answer")) });
+    await failing.display.open("lane-1");
+    await flush(READY_MS + 1);
+    expect(failing.store.get()).toMatchObject({ phase: "main", away: false, note: "not_ready" });
+
+    const hanging = rig({ read: () => new Promise<DisplayView | null>(() => {}) });
+    await hanging.display.open("lane-1");
+    await flush(READY_MS + 1);
+    expect(hanging.store.get()).toMatchObject({ phase: "main", away: false, note: "not_ready" });
+  });
+
+  it("gives the window back when the bind does not settle in time, and lets a late binding go without marking the lane away", async () => {
+    const log: string[] = [];
+    let finish: (b: DisplayBinding) => void = () => {};
+    const r = rig({ bind: () => new Promise<DisplayBinding>((resolve) => (finish = resolve)) });
+    const opening = r.display.open("lane-1");
+    await flush(READY_MS + 1);
+    expect(await opening).toEqual({ ok: false, reason: "not_available" });
+    expect(r.store.get()).toMatchObject({ phase: "main", away: false, note: "not_ready" });
+    expect(r.log.filter((l) => l.startsWith("close"))).toHaveLength(1);
+    finish({ quiesce: async () => {}, abandon: async () => {}, stop: () => void log.push("late stop") });
+    await flush(0);
+    expect(log).toEqual(["late stop"]);
+    expect(r.store.get()).toMatchObject({ phase: "main", away: false });
   });
 });

@@ -7,8 +7,8 @@ import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { openCode } from "./start";
 
-const ROOT = "/home/you/code/baanmali-preorder";
-const LANES = "/home/you/.manut/lanes/baanmali-preorder";
+const ROOT = "/home/you/code/northlight-portal";
+const LANES = "/home/you/.manut/lanes/northlight-portal";
 const SHOTS = process.env.NEXT_SHOTS;
 
 type Call = { op: string; cwd?: string; agent?: string; mode?: string };
@@ -47,7 +47,7 @@ test("from the empty Code page to a started lane: the chips, a suggestion that s
   await expect(box.getByRole("heading", { name: "What should Kit build?" })).toBeVisible();
   // the chips: the Code page's project, the branch a lane starts from, the agent with its approval level
   await expect(box.getByTestId("next-folder")).toHaveAttribute("title", ROOT);
-  await expect(box.getByTestId("next-folder")).toContainText("baanmali-preorder");
+  await expect(box.getByTestId("next-folder")).toContainText("northlight-portal");
   await expect(box.getByTestId("next-branch")).toHaveText("From main");
   await expect(box.getByTestId("next-agent")).toContainText("Claude Code");
   await expect(box.getByTestId("next-approval")).toHaveText("Ask");

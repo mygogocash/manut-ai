@@ -274,3 +274,59 @@ describe("the card's words", () => {
     expect(text.toLowerCase()).not.toMatch(/\bshops?\b/);
   });
 });
+
+describe("CodeRabbit's findings on #529 and #571", () => {
+  it("shows the workspaces a recovered sign-in read, without reading them a second time (#529)", async () => {
+    let reads = 0;
+    const c = cloud({
+      "/v1/auth/email/code": sendCodeOk,
+      "/v1/web/sign-in": () => {
+        c.jar.signedIn = true;
+        return { error: "offline" };
+      },
+      // Only the first read answers: a second one, which the card used to make, would put "unreachable" over a session it had
+      // just found.
+      "/v1/web/shops": () => (++reads === 1 ? { status: 200, body: WORKSPACES } : { error: "offline" }),
+    });
+    show(c.transport);
+    await toCode();
+    fireEvent.change(screen.getByLabelText(w.codeLabel), { target: { value: "123456" } });
+    expect(await screen.findByTestId("cloud-workspaces")).toBeTruthy();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(screen.getByTestId("cloud-workspaces")).toBeTruthy();
+    expect(reads).toBe(1);
+  });
+
+  it("takes a code again after an ended code's resend went unanswered, since the server may have sent one (#529)", async () => {
+    let sends = 0;
+    const c = cloud({
+      "/v1/auth/email/code": () => (++sends === 1 ? sendCodeOk() : ({ error: "offline" } as never)),
+      "/v1/web/sign-in": () => ({ status: 401, body: { error: "code_ended" } }),
+    });
+    show(c.transport);
+    await toCode();
+    fireEvent.change(screen.getByLabelText(w.codeLabel), { target: { value: "111111" } });
+    expect(await screen.findByText(w.codeEnded)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: w.confirm })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: w.resend }));
+    await waitFor(() => expect(sends).toBe(2));
+    // The code form is back: a code that arrived by email can be entered and is tried.
+    expect(await screen.findByRole("button", { name: w.confirm })).toBeTruthy();
+    const tried = c.sent.filter((r) => r.path === "/v1/web/sign-in").length;
+    fireEvent.change(screen.getByLabelText(w.codeLabel), { target: { value: "222222" } });
+    fireEvent.click(screen.getByRole("button", { name: w.confirm }));
+    await waitFor(() => expect(c.sent.filter((r) => r.path === "/v1/web/sign-in").length).toBeGreaterThan(tried));
+  });
+
+  it("leaves the signed-in card for the signed-out one when a sign-out ended the session but this device could not forget it (#571)", async () => {
+    const c = cloud({ "/v1/web/shops": () => ({ status: 200, body: WORKSPACES }), "/v1/web/sign-out": () => ({ status: 200, body: { signedOut: true } }) }, true);
+    c.transport.forget = async () => false;
+    show(c.transport);
+    await screen.findByTestId("cloud-workspaces");
+    fireEvent.click(screen.getByRole("button", { name: w.signOut }));
+    expect(await screen.findByRole("button", { name: w.start })).toBeTruthy();
+    expect(screen.queryByTestId("cloud-workspaces")).toBeNull();
+    expect(screen.queryByText(w.signOutFailed)).toBeNull();
+    expect(screen.getByText(w.signOutEnded)).toBeTruthy();
+  });
+});
