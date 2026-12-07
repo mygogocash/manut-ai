@@ -51,7 +51,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 238j2 | The gateway and the Anthropic provider carry one file (`docs/buddy-files.md`): `attachment` `{ measure, mediaType, data }` on the newest user message only, `sendable` ... | Sonnet |
 | 251p | GitLab's `detailed_merge_status` words in `code/ownerStep.ts` were mapped without reading GitLab's documentation (#404): read it and fix the mapping. Only `mergeable` ... | Sonnet |
 | 251q | The owner's view of a lane, the rest (#396): the lane's own window still draws 251b's snapshot with no activity line, and `e2e/lane-owner.spec.ts` gains a turn case and ... | Sonnet |
-| 271c | The workflow form, the rest (#408, #405): delete a workflow from the page, rename a workflow's file, and write ask, wait, if and level steps in the form (it writes ... | Sonnet |
+| 271d | Stop a workflow's webhook address when its file is deleted or renamed (item 271c leaves it listed with the addresses that have no workflow, for the person to stop): the ... | Sonnet |
 | 273b | A waiting ask step of a workflow listed in Needs you (#405): it shows on the card and in the lane's chat only. Size S | Sonnet |
 | 278j | The browser page's editor (part 15, question 11): CodeMirror 6 in `apps/web`, pinned as 165's is, for 278i's saves, with the same banner and words. The owner said yes to ... | Sonnet |
 | 278o | Open on that machine, the rest (#379): the browser page offers the control (a small card on the shared client's `openInEditor`), and R3's frame scan in ... | Sonnet |
@@ -155,7 +155,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 188 | LINE: the owner cards and the morning brief on `feat/owner-line-cards` (not reviewed or merged), and the dry run on dev with a test LINE Official Account ... |
 | 189 | Payments: the owner's billing page and anything new about payments, slips or refunds. Parked by the owner, 23 Nov |
 
-## Checks left on merged items (26)
+## Checks left on merged items (27)
 
 What a merged row says was not verified or is left, usually a real device, account or signed build.
 
@@ -179,6 +179,7 @@ What a merged row says was not verified or is left, usually a real device, accou
 | 258 | OpenCode, Grok and Gemini still start a fresh terminal view when switching (`docs/decisions/258-start-sessions.md`) |
 | 265 | multi-pick questions and multi-question interviews (the window shows them as words; main's card answers them) |
 | 271 | a browser spec (the rest merged as 271b) |
+| 271c | a webhook address made for a deleted or renamed workflow stays listed for the person to stop, as 271d.) |
 | 272b | telling a harmless ask from a risky one by Kit's verdict |
 | 281 | the picture-and-measure pass in a real window, in light and dark (the type floor, the switch and the progress bar are done in 281b) |
 | 287 | lists for grep, rg, ag, sort, jq and yq and for the commands that go alone only at the higher levels; tree and fd, not installed here, take no option; Claude Code's "ultracode" keyword in a typed ... |

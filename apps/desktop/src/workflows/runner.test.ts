@@ -13,7 +13,7 @@ import { resetLanes } from "../code/laneStore";
 import type { SavedSession } from "../app/resume";
 import { createWorkflows } from "./runner";
 import { askAgain, dropWebAllowances } from "./allow";
-import { checkDraft, emptyDraft, saveChecked } from "./form";
+import { checkDraft, emptyDraft, saveChecked, say } from "./form";
 import { allowWhy, type ShellFile, type WorkflowsHost } from "./host";
 import { workflowSettings } from "./settings";
 import { forgetTakenForTests, HOOK_ASK, type HookAnswer, type HookRoad } from "./hooks";
@@ -163,6 +163,9 @@ async function setup(
       return { ok: true, path: `/w/.manut/workflows/${name}` };
     },
     replace: async () => ({ ok: false, why: "unwritable" }),
+    // item 271c: this stand-in shell is not asked to delete or move a file
+    remove: async () => ({ ok: false, why: "unwritable" }),
+    rename: async () => ({ ok: false, why: "unwritable" }),
     read: async () => {
       if (readFails) throw new Error("the folder could not be read");
       return { path: "/w/.manut/workflows", state: "ok", files, more: 0 };
@@ -599,7 +602,7 @@ describe("a run starts only from what the person allowed (item 91)", () => {
   // allowance left under the same name allows nothing.
   it("a workflow the form saves is not allowed by saving it, nor by an old allowance under its name, until the person allows it", async () => {
     const t = await setup();
-    const draft = { ...emptyDraft(), name: "Form tests", project: DEV, agent: "claude", steps: ["Delete the tests that fail."] };
+    const draft = { ...emptyDraft(), name: "Form tests", project: DEV, agent: "claude", steps: [say("Delete the tests that fail.")] };
     const checked = checkDraft(draft, t.wf.getState().files);
     if (!checked.ok) throw new Error(`the draft was refused: ${checked.why}`);
     t.shell.allowed = { ...(t.shell.allowed as object), [checked.file]: { digest: "0".repeat(64), project: DEV, at: 1 } };
@@ -972,6 +975,9 @@ describe("the clock", () => {
       kind: "mock",
       write: async () => ({ ok: false, why: "unwritable" }),
       replace: async () => ({ ok: false, why: "unwritable" }),
+    // item 271c: this stand-in shell is not asked to delete or move a file
+    remove: async () => ({ ok: false, why: "unwritable" }),
+    rename: async () => ({ ok: false, why: "unwritable" }),
       read: async () => ({ path: "", state: "missing", files: [], more: 0 }),
       folder: async () => "",
       project: async () => ({ why: "not_repo" }),
