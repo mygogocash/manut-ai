@@ -1314,17 +1314,23 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
     await waitFor(() => expect(clear).toHaveBeenCalledTimes(1));
   });
 
-  it("tracks a second unconfirmed removal beside the first and erases the offline copy once when one whole read omits both", async () => {
+  it("tracks a second unconfirmed removal beside the first, so a read that omits only the first keeps the second pending", async () => {
     stubMedia(true);
+    let second: { id: string; title: string } | null = null;
     const { transport, offline, clear } = droppedStep3({
       serverDeletes: true,
       after: (r, n, base) => {
-        if (n !== 1) return null;
-        // The first read is stale: it still lists the chat the server has just deleted, so it stays pending.
+        if (n > 2) return null;
         return base.send(r).then((res) => {
           const body = (res as { body: unknown }).body as { threads: { id: string; title: string }[] };
-          const other = body.threads.find((t) => t.id === "cht-2")!;
-          return { status: 200, body: { ...body, threads: [{ ...other, id: "cht-1", title: "Restock jasmine rice" }, ...body.threads] } };
+          if (n === 1) {
+            // The first read is stale: it still lists the chat the server has just deleted, so it stays pending.
+            const other = body.threads.find((t) => t.id === "cht-2")!;
+            second = other;
+            return { status: 200, body: { ...body, threads: [{ ...other, id: "cht-1", title: "Restock jasmine rice" }, ...body.threads] } };
+          }
+          // The second read omits the first chat but still lists the second: only the second is still pending.
+          return { status: 200, body: { ...body, threads: [second!, ...body.threads.filter((t) => t.id !== "cht-1" && t.id !== "cht-2")] } };
         });
       },
     });
@@ -1338,9 +1344,54 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
     fireEvent.click(await screen.findByTestId("phone-remove-confirm"));
     expect((await screen.findByTestId("phone-remove-error")).textContent).toBe(removeChatEn.uncertain);
     await waitFor(() => expect(clear).toHaveBeenCalledTimes(1));
-    // Nothing is pending after that, so the drawer no longer offers a check.
+    // The second chat is still listed, so a check stays on offer: the second removal did not replace the first.
+    const retry = await within(side).findByTestId("phone-cloud-chats-retry");
+    // A keyboard user is on the button that settles the last doubt: focus must survive its unmounting.
+    retry.focus();
+    fireEvent.click(retry);
     await waitFor(() => expect(within(side).queryByTestId("phone-cloud-chats-retry")).toBeNull());
-    expect(clear).toHaveBeenCalledTimes(1);
+    expect(clear).toHaveBeenCalledTimes(2);
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
+  it("leaves the open chat when its removal is confirmed gone but keeps a removal sheet of another chat up", async () => {
+    stubMedia(true);
+    const gate = deferred<void>();
+    const { transport, offline } = droppedStep3({
+      serverDeletes: true,
+      after: (r, n, base) => {
+        if (n === 1) {
+          // The first read is stale and answers at once: the chat stays pending and the drawer keeps its rows.
+          return base.send(r).then((res) => {
+            const body = (res as { body: unknown }).body as { threads: { id: string; title: string }[] };
+            const other = body.threads.find((t) => t.id === "cht-2")!;
+            return { status: 200, body: { ...body, threads: [{ ...other, id: "cht-1", title: "Restock jasmine rice" }, ...body.threads] } };
+          });
+        }
+        return n === 2 ? gate.promise.then(() => base.send(r)) : null;
+      },
+    });
+    renderFrame(transport, offline);
+    const side = await screen.findByRole("navigation", { name: f["phone.menu"] });
+    const rows = await within(side).findAllByTestId("phone-cloud-chat");
+    fireEvent.click(within(rows[0]!).getByText("Restock jasmine rice"));
+    await waitFor(() => expect(screen.getByTestId("phone-title").textContent).toContain("Restock jasmine rice"));
+    await removeFirstInSidebar();
+    fireEvent.click(screen.getByTestId("phone-remove-later"));
+    await waitFor(() => expect(screen.queryByTestId("phone-remove-sheet")).toBeNull());
+    const again = await within(side).findAllByTestId("phone-cloud-chat");
+    const retry = await within(side).findByTestId("phone-cloud-chats-retry");
+    fireEvent.click(within(again[1]!).getByRole("button", { name: /Actions for Confirm Friday shift/ }));
+    fireEvent.click(within(again[1]!).getByTestId("phone-chat-remove"));
+    await screen.findByTestId("phone-remove-sheet");
+    // Try again asks for the second read, which is held back until the other chat's sheet is up.
+    fireEvent.click(retry);
+    await act(async () => {
+      gate.resolve();
+    });
+    await waitFor(() => expect(screen.getByTestId("phone-title").textContent).toContain(f["phone.manut"]));
+    // The sheet belongs to a chat that was not left, so it stays to receive its own answer.
+    expect(screen.getByTestId("phone-remove-sheet")).toBeTruthy();
   });
 
   it("clears what the owner saw when the removal answers 401, not only the sheet", async () => {

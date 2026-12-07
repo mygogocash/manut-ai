@@ -164,10 +164,10 @@ export function viewOf(opened: Pick<OfflineOpened, "savedAt" | "entries">): Offl
 /** How many times each store's copy has been erased from outside the Storage card (sign-out, a session the API ended), and
  *  who wants to know. A read begun before an erase must not write after it, since the native `put` checks only the switch
  *  and would make a new key for the previous account's chats; and a card showing the copy must stop showing it. */
-const erasures = new WeakMap<OfflineStore, { count: number; listeners: Set<() => void> }>();
+const erasures = new WeakMap<OfflineStore, { count: number; listeners: Set<() => void>; writes: Set<Promise<unknown>> }>();
 const erasureOf = (store: OfflineStore) => {
   let one = erasures.get(store);
-  if (!one) erasures.set(store, (one = { count: 0, listeners: new Set() }));
+  if (!one) erasures.set(store, (one = { count: 0, listeners: new Set(), writes: new Set() }));
   return one;
 };
 
@@ -184,6 +184,12 @@ export function onOfflineErased(store: OfflineStore, listener: () => void): () =
   one.listeners.add(listener);
   return () => void one.listeners.delete(listener);
 }
+
+/** Resolves once every `put` already sent to the store has answered. The native side orders calls by arrival at its lock, not by
+ *  send time, so a `clear` sent while a `put` is in flight could run first and the late `put` would write the erased chats again. */
+export const offlineWritesSettled = async (store: OfflineStore): Promise<void> => {
+  await Promise.allSettled([...erasureOf(store).writes]);
+};
 
 /** The number of erasures so far: a value read before an `await` and compared after it says an erase came between. */
 export const offlineErasures = (store: OfflineStore): number => erasureOf(store).count;
@@ -203,8 +209,14 @@ export async function keepRead(store: OfflineStore | null | undefined, scope: Of
   if (!status.ok || !status.value.on) return false;
   // Signed out meanwhile: this read belongs to a session that is over and is kept nowhere.
   if (offlineErasures(store) !== before) return false;
-  const kept = await store.put(scope, entries, now, reason);
-  return kept.ok;
+  const writes = erasureOf(store).writes;
+  const sent = store.put(scope, entries, now, reason);
+  writes.add(sent);
+  try {
+    return (await sent).ok;
+  } finally {
+    writes.delete(sent);
+  }
 }
 
 /** The scope a signed-in session's copy is kept under: its first workspace that names the person. Null when none does. */

@@ -3,7 +3,7 @@
 // deleting the copy, and the copy read back read-only with an "Offline, as of" line, where an ask is shown and never
 // answerable and nothing can be sent. A host with no store draws nothing.
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   cloudEn,
   entriesOf,
@@ -24,6 +24,7 @@ import {
 } from "../src";
 import { CloudAccount } from "../src/cloud/CloudAccount";
 import { OfflineStorage } from "../src/offline/OfflineStorage";
+import { offlineWritesSettled } from "../src/offline/model";
 
 const SCOPE: OfflineScope = { person: "owner-1", workspace: "t_1" };
 const NOW = Date.UTC(2026, 11, 5, 9, 0);
@@ -121,6 +122,26 @@ describe("Settings › Storage", () => {
     expect(await keepRead(s.store, SCOPE, READ, NOW, w.reason)).toBe(false);
     expect(s.calls.filter((c) => c === "put")).toEqual([]);
     expect(s.state.entries).toEqual([]);
+  });
+
+  it("lets a put already sent finish before the settled signal, so a clear sent after it cannot be overtaken", async () => {
+    const s = memoryStore();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const slow: OfflineStore = { ...s.store, put: async (...a) => (await gate, s.store.put(...a)) };
+    s.state.on = true;
+    const kept = keepRead(slow, SCOPE, READ, NOW, w.reason);
+    let settled = false;
+    await vi.waitFor(() => expect(s.calls).toContain("status"));
+    // The write is in flight now: the signal must not come until it has answered.
+    void offlineWritesSettled(slow).then(() => (settled = true));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(settled).toBe(false);
+    release();
+    expect(await kept).toBe(true);
+    await vi.waitFor(() => expect(settled).toBe(true));
+    expect(s.calls.indexOf("put")).toBeGreaterThan(-1);
   });
 
   it("turns on only past Face ID, then shows the size used and keeps what is read", async () => {

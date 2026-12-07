@@ -21,7 +21,7 @@ import { useWorkspaceReads, workspaceOf } from "../cloud/useWorkspaceReads";
 import { briefCardOf, dismissBrief, dismissedBriefs } from "../cloud/brief";
 import { detailOf } from "../cloud/asks";
 import { cloudChatRemoval, type RemovalChat } from "../cloud/removeChat";
-import { offlineErasing } from "../offline/model";
+import { offlineErasing, offlineWritesSettled } from "../offline/model";
 import { offlineEn } from "../strings/offline";
 import { cloudReadsEn } from "../strings/cloudReads";
 import { removeChatEn } from "../strings/removeChat";
@@ -225,6 +225,8 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     [cloudOn, reads.owner, sessionClient, workspaceId, clock],
   );
   const [removing, setRemoving] = useState<{ workspace: string; chat: RemovalChat } | null>(null);
+  const removingNow = useRef<typeof removing>(null);
+  removingNow.current = removing;
   const removeReturnChat = useRef<string | null>(null);
   const frameMounted = useRef(true);
   useEffect(() => {
@@ -414,7 +416,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
 
   /** Moves to the stack `next`: the Mac of the chat left goes back to its list, unless the page now on screen is a chat of
    *  the same Mac, which takes over. A sheet that was up is closed as Answer later closes it: remembered, never answered. */
-  const moveTo = (next: Stack<Page>) => {
+  const moveTo = (next: Stack<Page>, keepRemoving = false) => {
     const to = topOf(next);
     // A tick for reaching another page; pressing the page already shown (a chat opened again for its sheet) moves nothing.
     const moved = page === null || page.kind !== to.kind || (page.kind === "chat" && to.kind === "chat" && !samePlace(page.place, to.place));
@@ -426,7 +428,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     refocus.current = "title";
     setCalling(false);
     setSheet(null);
-    setRemoving(null);
+    if (!keepRemoving) setRemoving(null);
     setStack(next);
     setMenu(false);
     putTop(null);
@@ -533,9 +535,12 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
       haptics?.notification("warning");
       toasts.say(removeChatEn.offlineClearFailed);
     };
-    void copy.clear().then((res) => {
-      if (!res.ok) failed();
-    }, failed);
+    // A write sent before this erase is waited for, so it cannot land after the clear and bring the chat back.
+    void offlineWritesSettled(copy)
+      .then(() => copy.clear())
+      .then((res) => {
+        if (!res.ok) failed();
+      }, failed);
   };
   // After an unconfirmed step 3 the server may or may not have deleted the chat. The workspace and chat stay pending across
   // failed reads, so a later Try again in the drawer reconciles them too. Only a successful, whole, still-current read of the
@@ -558,12 +563,17 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
       } else if (seen + 1 >= MAX_STILL_LISTED_READS) tracked.ids.delete(id);
       else tracked.ids.set(id, seen + 1);
     }
+    // The Retry button goes when nothing is pending: focus moves to a surviving drawer control before it unmounts.
+    if (tracked.ids.size === 0 && frame.current?.querySelector("[data-testid=phone-cloud-chats-retry]")?.contains(document.activeElement)) {
+      refocus.current = wideNow.current ? { sidebar: null } : "menu";
+    }
     setHasPending(tracked.ids.size > 0);
     if (gone.length === 0) return;
     // Erasing clears the whole offline copy (the store keeps one for the account), as a confirmed removal does, once.
     eraseOfflineCopy();
     const open = pageNow.current;
-    if (open?.kind === "cloud" && gone.includes(open.thread)) moveTo(rootOf<Page>({ kind: "manut" }));
+    // A sheet for another chat stays up to receive its own answer; only the sheet of the chat being left closes.
+    if (open?.kind === "cloud" && gone.includes(open.thread)) moveTo(rootOf<Page>({ kind: "manut" }), removingNow.current !== null && removingNow.current.chat.id !== open.thread);
   };
   const handleChatRemoved = (id: string) => {
     const shop = removing?.workspace ?? workspaceId;
