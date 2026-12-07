@@ -13,6 +13,9 @@ import { PhoneFrame, type PhoneFrameProps } from "../src/host";
 import { phoneStrings, phoneWords } from "../src/strings";
 
 const s = phoneStrings();
+// The pretend Mac's own waits (a connect 300 ms, a request 200 ms, its journal 150 ms) made immediate. They are its pace, not what
+// this file proves, and each is still a macrotask, so the order of what happens does not change.
+const quick = { set: (run: () => void) => setTimeout(run, 0), clear: (h: unknown) => clearTimeout(h as ReturnType<typeof setTimeout>) };
 const m = s.mac;
 const f = phoneWords.frame;
 /** The first pretend Mac's id in the app's list of Macs (web/src/app/mac/practice.ts `practiceMac`). */
@@ -52,7 +55,7 @@ const answers = (sent: readonly Message[]) => sent.filter((message) => ANSWERING
 function show(extra: Partial<Pick<PhoneFrameProps, "start" | "pinnedTabs" | "prefs">> = {}) {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(Date.parse("2026-12-05T03:00:00Z"));
-  const pretend = practiceBackend({ paired: true });
+  const pretend = practiceBackend({ paired: true, timers: quick });
   const sent: Message[] = [];
   render(<PhoneFrame s={s} words={phoneWords} backend={recording(grantFloor(pretend), sent)} practice={pretend} {...extra} />);
   return { sent };

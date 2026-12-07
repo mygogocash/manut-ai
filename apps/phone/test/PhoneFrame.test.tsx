@@ -18,6 +18,9 @@ import { fill, phoneStrings, phoneWords } from "../src/strings";
 import { openDrawer } from "../src/tour";
 
 const s = phoneStrings();
+// The pretend Mac's own waits (a connect 300 ms, a request 200 ms, its journal 150 ms) made immediate. They are its pace, not what
+// this file proves, and each is still a macrotask, so the order of what happens does not change.
+const quick = { set: (run: () => void) => setTimeout(run, 0), clear: (h: unknown) => clearTimeout(h as ReturnType<typeof setTimeout>) };
 const m = s.mac;
 const f = phoneWords.frame;
 
@@ -74,7 +77,7 @@ function show(options: { machines?: number; relay?: "on" | "off"; unreachable?: 
   // Only the date is faked: the pretend Mac's timers and the page's waits are real.
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(Date.parse("2026-12-05T03:00:00Z"));
-  const pretend: PracticeBackend = practiceBackend({ paired: true, machines: options.machines ?? 1, ...(options.relay ? { relay: options.relay } : {}) });
+  const pretend: PracticeBackend = practiceBackend({ paired: true, timers: quick, machines: options.machines ?? 1, ...(options.relay ? { relay: options.relay } : {}) });
   const sent: Message[] = [];
   const reached = recording(refusing(grantFloor(pretend), options.refuse), sent, options.hold);
   // A phone that is online while its Mac does not answer: the connect itself ends "lost".
@@ -436,6 +439,9 @@ describe("the swipe in from the edge", () => {
     fireEvent.click(screen.getByTestId("shell-tab-home"));
     fireEvent.click(await screen.findByTestId("phone-home-needs"));
     const back = await screen.findByTestId("shell-back");
+    // Opening the card puts its approval up again, as it does on a device. Once the Mac answers at once, that sheet is up before the
+    // swipe, so the person closes it first, and the focus then goes where it was before the drawer.
+    await dismissSheet();
     expect(screen.queryByTestId("phone-menu")).toBeNull();
     swipe(screen.getByTestId("phone-frame"), [5, 300], [120, 304]);
     await waitFor(() => expect(drawerOpen()).toBe(true));
