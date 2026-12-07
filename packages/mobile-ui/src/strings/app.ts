@@ -180,6 +180,8 @@ export type AppStrings = {
   outdated: string;
 
   sent: string;
+  /** The same answer in Practice, which sends nothing: it must not say a send happened. */
+  practiceSent: string;
   sending: string;
   sendFailed: (line: boolean) => string;
   sendUnknown: string;
@@ -703,6 +705,7 @@ export const en: AppStrings = {
   outdated: "This needs a newer Manut AI to answer. Open Manut AI on the Mac.",
 
   sent: "Approved and sent.",
+  practiceSent: "Approved. Practice sends nothing.",
   sending: "Approved. It's being sent now, once.",
   sendFailed: (line) =>
     line ? "You approved, but LINE did not accept the reply. Nothing was sent." : "You approved, but it could not be done. Nothing was sent.",
