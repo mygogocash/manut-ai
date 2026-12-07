@@ -13,6 +13,7 @@
 import { useRef, useSyncExternalStore } from "react";
 import { t } from "../i18n";
 import { isMacPlatform } from "../lib/platform";
+import { inTauri } from "../lib/tauri";
 import {
   declineNotifyPrompt,
   notifySettingsMode,
@@ -23,6 +24,14 @@ import {
   type NotifyPermissionState,
 } from "../lib/notifyPermission";
 import { notifyEnabled } from "../state/store";
+
+/**
+ * The macOS wording ("macOS System Settings", "macOS will ask") is true only in the native app. A Mac person in a browser
+ * answers a browser site-permission sheet and must change the site's permission, so the runtime counts as well as the platform.
+ */
+function nativeMac(): boolean {
+  return inTauri() && isMacPlatform();
+}
 
 function useNotifyEnabled(): boolean {
   return useSyncExternalStore(onNotifyEnabledChange, notifyEnabled, notifyEnabled);
@@ -137,7 +146,7 @@ export function NotifyStatusView({
 export function NotifyStatus() {
   const notifyOn = useNotifyEnabled();
   const perm = useNotifyPermission();
-  const mac = isMacPlatform();
+  const mac = nativeMac();
 
   const onAllow = () => {
     if (typeof document !== "undefined") {
@@ -215,7 +224,7 @@ export function HomeNotifyPromptView({
 export function HomeNotifyPrompt() {
   const notifyOn = useNotifyEnabled();
   const perm = useNotifyPermission();
-  const mac = isMacPlatform();
+  const mac = nativeMac();
 
   const moveFocusToHome = (onlyIfLost = false) => {
     if (typeof document === "undefined") return;

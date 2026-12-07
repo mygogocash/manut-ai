@@ -125,6 +125,7 @@ describe("HomeNotifyPromptView", () => {
 describe("NotifyStatus live focus recovery", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
     resetNotifyPermissionForTest();
   });
 
@@ -190,6 +191,29 @@ describe("NotifyStatus live focus recovery", () => {
     expect(document.activeElement).toBe(seg);
 
     act(() => root.unmount());
+  });
+
+  it("never gives macOS System Settings wording to a Mac person in a browser", async () => {
+    vi.stubGlobal("Notification", { permission: "denied", requestPermission: async () => "denied" });
+    vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    localStorage.clear();
+    const render = async () => {
+      resetNotifyPermissionForTest();
+      const mount = document.createElement("div");
+      document.body.appendChild(mount);
+      const root = createRoot(mount);
+      await act(async () => {
+        root.render(<NotifyStatus />);
+      });
+      const text = mount.querySelector('[data-testid="notify-status-denied"]')?.textContent ?? "";
+      act(() => root.unmount());
+      mount.remove();
+      return text;
+    };
+    // A Mac browser: the browser's own site permission is what to change.
+    expect(await render()).toContain(DICT.en["out.statusDenied"]);
+    // The native Mac wording is asserted through the view's `mac` prop above: inside the shell the permission comes from
+    // the native plugin, which this browser-only test does not stand in for.
   });
 
   it("returns focus to Allow when the permission sheet is dismissed without an answer", async () => {
