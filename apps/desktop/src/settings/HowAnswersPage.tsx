@@ -364,6 +364,18 @@ export function HowAnswersPage({ client: injectedClient }: { client?: RuntimeAda
     }
   }, [conn]);
 
+  // The rendered `conn` can skip a `closed` then `open` pair that arrives in one synchronous burst after a kept-cache
+  // outage, so recovery also listens to the runtime's own status events and reloads when it reports `open` again.
+  useEffect(() => {
+    const own = clientRef.current;
+    if (!own) return;
+    return own.onStatus((status) => {
+      if (status === "open" && loadFailedRef.current) {
+        setReloadTick((n) => n + 1);
+      }
+    });
+  }, [injectedClient]);
+
   useEffect(() => {
     const gen = ++genRef.current;
     const isMock = runtimeKind() === "mock";
@@ -491,6 +503,9 @@ export function HowAnswersPage({ client: injectedClient }: { client?: RuntimeAda
   const handleInstructions = (instructions: string) => saveField({ instructions });
 
   const handleRetry = () => {
+    // The Retry button is removed once the reload clears the error, so focus moves to the page first.
+    const box = pageRef.current;
+    if (box && document.activeElement !== box && box.contains(document.activeElement)) box.focus();
     setReloadTick((n) => n + 1);
   };
 

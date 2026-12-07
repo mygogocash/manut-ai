@@ -473,9 +473,12 @@ describe("Settings › How Manut answers (item 237x)", () => {
       await flush();
       expect(host.querySelector('[data-testid="ans-load-error"]')?.textContent).toContain("Temporary hiccup");
       const retryBtn = host.querySelector<HTMLButtonElement>('[data-testid="ans-retry"]')!;
+      act(() => retryBtn.focus());
       await act(async () => {
         retryBtn.click();
       });
+      // The Retry button is gone after the reload, so focus must already sit on the page container, not on body.
+      expect(document.activeElement).toBe(host.querySelector('[data-testid="how-answers-page"]'));
       await flush();
       expect(host.querySelector('[data-testid="ans-load-error"]')).toBeNull();
 
@@ -495,6 +498,46 @@ describe("Settings › How Manut answers (item 237x)", () => {
       expect(document.activeElement).toBe(host.querySelector('[data-testid="how-answers-page"]'));
     } finally {
       spy.mockRestore();
+      rt.close();
+    }
+  });
+
+  it("reloads from the runtime's own open status event after an offline load failure", async () => {
+    const { createRuntime } = await import("../runtime");
+    const rt = createRuntime();
+    await rt.connect();
+    const handlers: Array<(s: "connecting" | "open" | "closed") => void> = [];
+    const statusSpy = vi.spyOn(rt, "onStatus").mockImplementation((h) => {
+      handlers.push(h);
+      return () => {};
+    });
+    let reads = 0;
+    const spy = vi.spyOn(rt, "request").mockImplementation((op) => {
+      if (op === "answers.read") {
+        reads += 1;
+        if (reads === 1) return Promise.reject({ code: "offline", message: t("rt.offline") });
+        return Promise.resolve({ shop: OWN_SHOP, tone: "plain", length: "normal", instructions: "", editable: true, at: null } as never);
+      }
+      return Promise.resolve({} as never);
+    });
+    try {
+      act(() => root.render(<HowAnswersPage client={rt} />));
+      await flush();
+      expect(host.querySelectorAll('[data-testid="row-offline"]')).toHaveLength(3);
+      expect(reads).toBe(1);
+      // The runtime reports closed then open in one burst: the rendered connection never changes, only this event shows it.
+      await act(async () => {
+        for (const h of handlers) {
+          h("closed");
+          h("open");
+        }
+      });
+      await flush();
+      expect(reads).toBeGreaterThanOrEqual(2);
+      expect(host.querySelectorAll('[data-testid="row-offline"]')).toHaveLength(0);
+    } finally {
+      spy.mockRestore();
+      statusSpy.mockRestore();
       rt.close();
     }
   });
