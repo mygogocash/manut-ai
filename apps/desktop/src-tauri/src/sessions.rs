@@ -1566,8 +1566,14 @@ impl Sessions {
         let remote = self.remote.lock().unwrap().remove(&id);
         #[cfg(target_os = "macos")]
         if let Some(remote) = remote {
-            remote.client.close(&remote.record.id);
-            self.held.lock().unwrap().remove(&remote.record.id);
+            // The helper's request can wait up to five seconds behind its shared serial lock, longer than any close
+            // deadline, so it runs on its own thread and the caller's limit never waits on it. The answer is false
+            // either way (no exit reaches the app), and the close itself is not cancelled.
+            let held = self.held.clone();
+            named(format!("manut-pty-{id}-helper-close"), move || {
+                remote.client.close(&remote.record.id);
+                held.lock().unwrap().remove(&remote.record.id);
+            });
             return false;
         }
         let Some(s) = self.live.lock().unwrap().remove(&id) else { return false };
@@ -3258,6 +3264,42 @@ mod tests {
         s.live.lock().unwrap().get(&id).and_then(|l| l.pid).unwrap()
     }
 
+    /// Starts `script` with its output and its exit sent down channels, so a test waits on a signal and never polls.
+    #[cfg(unix)]
+    fn spawn_signalled(s: &Sessions, script: &str) -> (u32, mpsc::Receiver<Vec<u8>>, mpsc::Receiver<Option<u32>>) {
+        let (out_tx, out_rx) = mpsc::channel();
+        let (exit_tx, exit_rx) = mpsc::channel();
+        let id = s
+            .spawn(
+                ["/bin/sh", "-c", script].iter().map(OsString::from).collect(),
+                &std::env::temp_dir().canonicalize().unwrap(),
+                None,
+                &[],
+                80,
+                24,
+                move |ev| match ev {
+                    Output::Data(b) => {
+                        let _ = out_tx.send(b);
+                    }
+                    Output::Exit(c) => {
+                        let _ = exit_tx.send(c);
+                    }
+                },
+            )
+            .unwrap();
+        (id, out_rx, exit_rx)
+    }
+
+    /// Reads the program's output until `needle` has come, or fails after ten seconds.
+    #[cfg(unix)]
+    fn wait_for_text(out: &mpsc::Receiver<Vec<u8>>, needle: &str) {
+        let mut seen = String::new();
+        while !seen.contains(needle) {
+            let chunk = out.recv_timeout(Duration::from_secs(10)).unwrap_or_else(|_| panic!("no {needle:?} in {seen:?}"));
+            seen.push_str(&String::from_utf8_lossy(&chunk));
+        }
+    }
+
     /// Item crfj: a waiting close answers true only once the program has exited, so a chat started after it cannot overlap it.
     #[cfg(unix)]
     #[test]
@@ -3279,8 +3321,8 @@ mod tests {
     #[test]
     fn a_waiting_close_of_a_program_that_ignores_the_hang_up_answers_after_the_hard_kill() {
         let s = Sessions::default();
-        let (id, out, _exit) = collect(&s, &["/bin/sh", "-c", "trap '' HUP; echo ready; while :; do sleep 0.05; done"], 80, 24);
-        assert!(wait_for(|| String::from_utf8_lossy(&out.lock().unwrap()).contains("ready")));
+        let (id, out, _exit) = spawn_signalled(&s, "trap '' HUP; echo ready; while :; do sleep 0.05; done");
+        wait_for_text(&out, "ready");
         let pid = pid_of(&s, id);
         let begun = Instant::now();
         assert!(s.close_waiting(id, CLOSE_EXIT_LIMIT));
@@ -3294,12 +3336,13 @@ mod tests {
     #[test]
     fn a_waiting_close_past_its_limit_is_not_confirmed_and_the_stop_carries_on() {
         let s = Sessions::default();
-        let (id, out, _exit) = collect(&s, &["/bin/sh", "-c", "trap '' HUP; echo ready; while :; do sleep 0.05; done"], 80, 24);
-        assert!(wait_for(|| String::from_utf8_lossy(&out.lock().unwrap()).contains("ready")));
+        let (id, out, exit) = spawn_signalled(&s, "trap '' HUP; echo ready; while :; do sleep 0.05; done");
+        wait_for_text(&out, "ready");
         let pid = pid_of(&s, id);
         assert!(!s.close_waiting(id, Duration::from_millis(50)));
         assert!(alive(pid), "the program is still in its grace when the answer comes");
-        assert!(wait_for(|| !alive(pid)), "the stop did not carry on to the hard kill");
+        exit.recv_timeout(Duration::from_secs(10)).expect("the stop did not carry on to the hard kill");
+        assert!(!alive(pid));
     }
 
     #[cfg(unix)]
