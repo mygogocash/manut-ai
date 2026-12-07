@@ -575,11 +575,14 @@ describe("what CodeRabbit's third round asked for (rules 1, 2, 4, 5, 7)", () => 
   it("does not send a decision whose lock was released while the session reopened, and does not write its outcome", async () => {
     let decisions = 0;
     let finishReopen: (() => void) | null = null;
+    let reopening = false;
     const { client } = makeClient(async (r) => {
       if (r.path === "/v1/web/approvals" && r.method === "GET") return { status: 200, body: { state: r.query?.state, approvals: [] } };
       if (r.path === "/v1/web/shops") {
+        reopening = true;
         await new Promise<void>((done) => (finishReopen = done));
-        return { status: 200, body: { signedIn: true, shops: [] } };
+        // The same ready workspace and account as the decision began with, so only the released lock can stop a replay.
+        return { status: 200, body: { signedIn: true, shops: [WS_A, WS_B] } };
       }
       if (r.method === "POST") {
         decisions += 1;
@@ -596,6 +599,7 @@ describe("what CodeRabbit's third round asked for (rules 1, 2, 4, 5, 7)", () => 
       pending = hook.result.current.answer(ask, "approve");
     });
     await waitFor(() => expect(decisions).toBe(1));
+    await waitFor(() => expect(reopening).toBe(true));
     // A leaves the scope, which releases its lock; it comes back before the reopen answers.
     hook.rerender({ workspaces: [WS_B] });
     hook.rerender({ workspaces: [WS_A, WS_B] });
@@ -708,5 +712,93 @@ describe("a read belongs to the workspace it was made for (rule 5)", () => {
     hook.rerender({ workspace: WS_B });
     await waitFor(() => expect(hook.result.current.feed.state).toBe("ok"));
     expect(renders.find((one) => one.shop === WS_B.id)?.state).not.toBe("ok");
+  });
+});
+
+describe("what CodeRabbit's fifth round asked for (rules 2, 4, 8)", () => {
+  it("stops offering sending the moment a switch poll reports the session ended, and offers it again only after a later good read", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      let companionReads = 0;
+      const { client } = makeClient(async (r) => {
+        if (r.path === "/v1/web/chat/companion") {
+          companionReads += 1;
+          // The opening read and the last poll are good; the first poll says the session is over.
+          if (companionReads === 2) return { status: 401, body: { error: "session_ended" } };
+          return { status: 200, body: { current: { id: "cmp-1", segment: 1 }, earlier: [], canSend: true } };
+        }
+        if (r.path === "/v1/web/chat/threads/cmp-1") return { status: 200, body: { messages: [], next: null } };
+        return { status: 200, body: {} };
+      });
+      const seen: (boolean | null)[] = [];
+      render(
+        <PhoneManutThread
+          s={appEn}
+          client={client}
+          workspaces={[WS_A]}
+          needsState={{ needs: { ok: true, asks: [], recent: [], problems: [], unreadable: 0, shops: null }, answered: new Map(), busy: null, retry: async () => undefined, answer: async () => undefined }}
+          live
+          visible
+          now={T0}
+          briefs={[]}
+          offline={null}
+          keepWords={WORDS}
+          reason="r"
+          ended={() => new Promise<boolean>(() => undefined)}
+          onCanSend={(_shop, can) => seen.push(can)}
+        />,
+      );
+      // The faked interval also drives testing-library's polling, so the clock is stepped by hand instead of waited on.
+      const step = async (ms: number) => {
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(ms);
+        });
+      };
+      await step(50);
+      expect(seen.at(-1)).toBe(true);
+      await step(30_000);
+      // The account check never answers, yet sending is already off.
+      expect(seen.at(-1)).toBe(false);
+      await step(30_000);
+      expect(seen.at(-1)).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps the answer of a request that the later recent listing reports settled, while one found only open is cleared", async () => {
+    let phase: "both" | "open" = "both";
+    const settledCopy = (id: string) => ({
+      taskId: "task-1",
+      record: encodeRecord(decodeRecord({ status: "pending", request: { ...(approval(id).record as never as { request: object }).request, revision: 2 } })),
+      standing: { state: "expired", reason: "expired", expiredAt: T0 - 1000 },
+    });
+    let listOpen = false;
+    const { client } = makeClient(async (r) => {
+      if (r.path === "/v1/web/approvals" && r.method === "GET") {
+        if (r.query?.state === "open") return { status: 200, body: { state: "open", approvals: listOpen ? [approval("req-s")] : [] } };
+        return { status: 200, body: { state: "recent", approvals: listOpen && phase === "both" ? [settledCopy("req-s")] : [] } };
+      }
+      if (r.method === "POST") return { error: "offline" };
+      return { status: 200, body: {} };
+    });
+    const ask = askOf(WS_A, "req-s");
+    const hook = renderHook(() => useCloudNeeds(needsArgs(client, [WS_A])));
+    await waitFor(() => expect(hook.result.current.needs?.ok).toBe(true));
+    await act(async () => {
+      await hook.result.current.answer(ask, "approve");
+    });
+    expect(hook.result.current.answered.get(scopedAskKey(ask))?.outcome.kind).toBe("unclear");
+    listOpen = true;
+    await act(async () => {
+      await hook.result.current.retry();
+    });
+    // Open in the first listing and settled in the second: the retained answer stays.
+    expect(hook.result.current.answered.get(scopedAskKey(ask))?.outcome.kind).toBe("unclear");
+    phase = "open";
+    await act(async () => {
+      await hook.result.current.retry();
+    });
+    await waitFor(() => expect(hook.result.current.answered.has(scopedAskKey(ask))).toBe(false));
   });
 });

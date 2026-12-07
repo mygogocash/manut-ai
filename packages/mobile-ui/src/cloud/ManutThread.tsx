@@ -288,6 +288,11 @@ function Thread({
   const endSession = useCallback((why: SessionEndWhy = "session_ended") => {
     sessionEndedNow.current = true;
     pendingSave.current = null;
+    // Sending stops being offered at once, on every road that ends the session (a poll, a send, an earlier page): the
+    // capability is restored only by a later successful switch read, and a read begun before this refusal is dropped
+    // (CodeRabbit on #759, rule 4).
+    refusals.current += 1;
+    setSwitch(false);
     const ending = ++endings.current;
     const seq = openSeq.current;
     const check = onSessionEndedRef.current?.(why);

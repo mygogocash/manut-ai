@@ -23,6 +23,9 @@ export type CloudAnswered = { ask: Ask; outcome: Outcome; tone: Tone; text: stri
 /** Workspace-scoped key for an approval revision so two workspaces with the same request id never collide. */
 export const scopedAskKey = (ask: Ask): string => `${ask.shop.id}/${askId(ask.approval)}`;
 
+/** The workspace and request id of a scoped key, without its revision, so two revisions of one request match. */
+const requestOf = (key: string): string => key.slice(0, key.lastIndexOf("@"));
+
 /** Retires finished cards after one complete read where their ask is no longer listed, while keeping delivery warnings,
  *  errors and in-progress deliveries until the session ends (matching `/app/`'s `reconcileAnswered`). */
 function reconcileAnswered(current: Map<string, CloudAnswered>, listed: Set<string>): Map<string, CloudAnswered> {
@@ -165,7 +168,10 @@ export function useCloudNeeds({ client, workspaces, live, s, ended, offline, kee
     if (unclearAt.current.size > 0) {
       const open = new Set(next.asks.map(scopedAskKey));
       const cleared: string[] = [];
-      for (const [key, after] of unclearAt.current) if (seq > after && open.has(key)) cleared.push(key);
+      // The recent listing is read after the open one, so a request in both was settled between the reads: its answer is
+      // kept, as the timeline's own match is on workspace and request id, not revision (CodeRabbit on #759).
+      const settled = new Set(next.recent.map((one) => `${one.shop.id}/${one.approval.record.request.id}`));
+      for (const [key, after] of unclearAt.current) if (seq > after && open.has(key) && !settled.has(requestOf(key))) cleared.push(key);
       if (cleared.length > 0) {
         for (const key of cleared) unclearAt.current.delete(key);
         setAnswered((current) => {
