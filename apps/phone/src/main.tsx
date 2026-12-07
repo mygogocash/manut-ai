@@ -1,6 +1,6 @@
 import "@manut/ui-kit/app.css";
 import "@manut/ui-kit/controls.css";
-import "../../web/src/app.css";
+import "./phone.css";
 // The brand's fonts, from the app itself: its content policy loads fonts from nowhere else, where the web app links them
 // from Google Fonts (apps/web/src/fonts.ts). The desktop app bundles the same files.
 import "../../desktop/src/theme/fonts.css";

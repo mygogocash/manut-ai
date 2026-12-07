@@ -4,8 +4,7 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { AskNote, FilesView, MacRemote, RemoteFile } from "@manut/machine-client";
-import { MachineFilesPanel } from "../src/app/mac/Files";
-import { en } from "../src/app/strings";
+import { MachineDrafts, MachineFilesPanel, appEn as en } from "@manut/mobile-ui";
 
 const m = en.mac;
 afterEach(cleanup);
@@ -119,4 +118,188 @@ it("shows what a machine sent and never runs it, with Back to the list", () => {
   expect(screen.queryByTestId("machine-file-cut")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: m.files.back }));
   expect(s.remote.closeFile).toHaveBeenCalledTimes(1);
+});
+
+// Item 278j: the editor for a remote lane's file, the desktop's CodeMirror with the desktop's words.
+import { act } from "@testing-library/react";
+import { EditorView } from "@codemirror/view";
+import type { RemoteDraft } from "@manut/machine-client";
+import { files as desktopFiles } from "../../desktop/src/i18n/en/files";
+import { machines as desktopMachines } from "../../desktop/src/i18n/en/machines";
+
+// jsdom has no layout, which CodeMirror measures after each change; these empty answers let it draw nothing and carry on.
+Range.prototype.getClientRects = () => [] as unknown as DOMRectList;
+Range.prototype.getBoundingClientRect = () => new DOMRect();
+
+const LANE = "agent:lane-1";
+const MACHINE = "Studio Mac";
+const draft = (changes: Partial<RemoteDraft> = {}): RemoteDraft => ({ chat: LANE, path: "src/cart.ts", text: "export const total = 1;\n", base: "a".repeat(64), state: "editing", theirs: null, found: null, gone: false, ...changes });
+
+/// A stand-in for the shared client that also holds the one draft and the calls made on it.
+function editing(allowed: string[], current: RemoteDraft | null = null) {
+  const state = { allowed: new Set(allowed), busy: false, draft: current };
+  const remote = {
+    may: (name: string) => state.allowed.has(name),
+    get view() { return { phase: "paired", operation: { busy: state.busy, confirm: null } }; },
+    listFiles: vi.fn(async () => {}), openFile: vi.fn(async () => {}), closeFile: vi.fn(),
+    draftOf: () => state.draft,
+    editFile: vi.fn(), saveFile: vi.fn(async () => {}), overwriteFile: vi.fn(async () => {}), keepEditing: vi.fn(),
+    loadFromMachine: vi.fn(async () => {}), lookAgain: vi.fn(async () => {}), discardDraft: vi.fn(),
+  };
+  const open = (file: RemoteFile = CART) => {
+    const view = render(<MachineFilesPanel m={m} remote={remote as unknown as MacRemote} files={listed([file.path], { file })} note={() => null} chat={LANE} machine={MACHINE} />);
+    fireEvent.click(screen.getByRole("button", { name: m.files.open }));
+    return view;
+  };
+  return { state, remote, open };
+}
+const editor = async () => EditorView.findFromDOM(await screen.findByRole("textbox", { name: m.files.editSource }))!;
+
+it("says the desktop's words, letter for letter, in the editor and its banner", () => {
+  const same = (word: string, key: keyof typeof desktopFiles | keyof typeof desktopMachines, args: Record<string, string> = {}) => {
+    const source = ({ ...desktopFiles, ...desktopMachines } as Record<string, string>)[key]!;
+    expect(word).toBe(source.replace(/\{(\w+)\}/g, (_, k: string) => args[k] ?? ""));
+  };
+  const w = m.files;
+  same(w.editSource, "files.editSource"); same(w.save, "files.save"); same(w.saving, "files.saving"); same(w.keepEditing, "files.keepEditing");
+  same(w.overwrite, "files.overwrite"); same(w.discard, "files.discard"); same(w.notEditable, "files.notEditable"); same(w.loadingEditor, "files.loadingEditor");
+  same(w.copy, "machines.files.copy"); same(w.lookAgain, "machines.files.lookAgain"); same(w.looking, "machines.files.looking"); same(w.draftsHelp, "machines.files.draftsHelp");
+  const named = { machine: MACHINE };
+  same(w.needsTerminal(MACHINE), "machines.files.needsTerminal", named); same(w.notSaved(MACHINE), "machines.files.notSaved", named);
+  same(w.load(MACHINE), "machines.files.load", named); same(w.unknown(MACHINE), "machines.files.unknown", named);
+  same(w.foundEdits(MACHINE), "machines.files.foundEdits", named); same(w.foundOpened(MACHINE), "machines.files.foundOpened", named);
+  same(w.foundChanged(MACHINE), "machines.files.foundChanged", named); same(w.conflict(MACHINE), "machines.files.conflict", named);
+  same(w.laneGone(MACHINE), "machines.files.laneGone", named); same(w.drafts(MACHINE), "machines.files.drafts", named);
+});
+
+it("opens a whole text read only without Terminal and says why, and a masked file read only with its reason", () => {
+  const s = editing(["files_list", "file_read"]);
+  s.open();
+  expect(screen.queryByTestId("machine-file-edit")).toBeNull();
+  expect(screen.getByTestId("machine-file-needs-terminal").textContent).toBe(m.files.needsTerminal(MACHINE));
+  expect(screen.getByTestId("machine-file-text").textContent).toBe(CART.content);
+  cleanup();
+  const t = editing(["files_list", "file_read", "file_save"]);
+  t.open({ path: CART.path, kind: CART.kind, content: CART.content, cut: CART.cut });
+  expect(screen.queryByTestId("machine-file-edit")).toBeNull();
+  expect(screen.getByTestId("machine-file-not-editable").textContent).toBe(m.files.notEditable);
+});
+
+it("edits a whole text in CodeMirror with Terminal: typing becomes the client's draft, Mod-S saves, and nothing is sent by this page itself", async () => {
+  const s = editing(["files_list", "file_read", "file_save"]);
+  s.open();
+  const view = await editor();
+  expect(view.state.sliceDoc()).toBe(CART.content);
+  expect(screen.getByTestId("machine-file-save").hasAttribute("disabled")).toBe(true);
+  act(() => { view.dispatch({ changes: { from: 0, insert: "// edited\n" } }); });
+  expect(s.remote.editFile).toHaveBeenCalledWith("// edited\n" + CART.content);
+  // Mod-S is the person's own press of Save; no draft yet, so it asks for nothing.
+  act(() => { view.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key: "s", ctrlKey: true, bubbles: true, cancelable: true })); });
+  expect(s.remote.saveFile).not.toHaveBeenCalled();
+  s.state.draft = draft({ text: "// edited\n" + CART.content });
+  cleanup();
+  s.open();
+  expect(screen.getByTestId("machine-file-unsaved").textContent).toBe(m.files.notSaved(MACHINE));
+  fireEvent.click(screen.getByTestId("machine-file-save"));
+  expect(s.remote.saveFile).toHaveBeenCalledTimes(1);
+  const again = await editor();
+  act(() => { again.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key: "s", ctrlKey: true, bubbles: true, cancelable: true })); });
+  expect(s.remote.saveFile).toHaveBeenCalledTimes(2);
+  const writeText = vi.fn(async () => {});
+  vi.stubGlobal("navigator", { clipboard: { writeText } });
+  fireEvent.click(screen.getByTestId("machine-file-copy"));
+  expect(writeText).toHaveBeenCalledWith("// edited\n" + CART.content);
+  vi.unstubAllGlobals();
+  fireEvent.click(screen.getByTestId("machine-file-discard"));
+  expect(s.remote.discardDraft).toHaveBeenCalledWith(LANE, "src/cart.ts");
+});
+
+it("holds the editor still while a save is on its way, a passkey waits, or a conflict is shown", async () => {
+  const s = editing(["files_list", "file_read", "file_save"], draft({ state: "saving" }));
+  s.open();
+  let view = await editor();
+  act(() => { view.dispatch({ changes: { from: 0, insert: "x" } }); });
+  expect(s.remote.editFile).not.toHaveBeenCalled();
+  expect(view.state.sliceDoc()).toBe(draft().text);
+  expect(screen.getByTestId("machine-file-save").textContent).toBe(m.files.saving);
+  expect(screen.getByTestId("machine-file-save").hasAttribute("disabled")).toBe(true);
+  expect(screen.getByTestId("machine-file-discard").hasAttribute("disabled")).toBe(true);
+  cleanup();
+  s.state.draft = draft(); s.state.busy = true;
+  s.open();
+  view = await editor();
+  act(() => { view.dispatch({ changes: { from: 0, insert: "x" } }); });
+  expect(s.remote.editFile).not.toHaveBeenCalled();
+  cleanup();
+  s.state.draft = draft({ state: "conflict", theirs: "b".repeat(64) }); s.state.busy = false;
+  s.open();
+  view = await editor();
+  act(() => { view.dispatch({ changes: { from: 0, insert: "x" } }); });
+  expect(s.remote.editFile).not.toHaveBeenCalled();
+});
+
+it("shows the desktop's conflict banner with Keep editing, Load and Overwrite, and Overwrite only when the file can still be saved", async () => {
+  const s = editing(["files_list", "file_read", "file_save"], draft({ state: "conflict", theirs: "b".repeat(64) }));
+  s.open();
+  expect(screen.getByTestId("machine-file-conflict").getAttribute("role")).toBe("alert");
+  expect(screen.getByTestId("machine-file-conflict").textContent).toContain(m.files.conflict(MACHINE));
+  fireEvent.click(screen.getByRole("button", { name: m.files.keepEditing }));
+  expect(s.remote.keepEditing).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole("button", { name: m.files.load(MACHINE) }));
+  expect(s.remote.loadFromMachine).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole("button", { name: m.files.overwrite }));
+  expect(s.remote.overwriteFile).toHaveBeenCalledTimes(1);
+  // Nothing in a banner saves by itself: Save is not offered while it is shown.
+  expect(screen.getByTestId("machine-file-save").hasAttribute("disabled")).toBe(true);
+  cleanup();
+  // Look again found a different file that cannot be saved from afar: Keep editing and Load only.
+  s.state.draft = draft({ state: "conflict", theirs: null, found: "changed" });
+  s.open();
+  expect(screen.getByTestId("machine-file-conflict").textContent).toContain(m.files.foundChanged(MACHINE));
+  expect(screen.queryByRole("button", { name: m.files.overwrite })).toBeNull();
+  cleanup();
+  s.state.busy = true;
+  s.state.draft = draft({ state: "conflict", theirs: "b".repeat(64) });
+  s.open();
+  for (const name of [m.files.keepEditing, m.files.load(MACHINE), m.files.overwrite]) expect(screen.getByRole("button", { name }).hasAttribute("disabled")).toBe(true);
+});
+
+it("offers only Look again for a save the link cut, and says what it found, never that the save landed", async () => {
+  const s = editing(["files_list", "file_read", "file_save"], draft({ state: "unknown" }));
+  s.open();
+  expect(screen.getByTestId("machine-draft-unknown").textContent).toBe(m.files.unknown(MACHINE));
+  expect(screen.queryByTestId("machine-file-save")).toBeNull();
+  fireEvent.click(screen.getByTestId("machine-file-look"));
+  expect(s.remote.lookAgain).toHaveBeenCalledWith("src/cart.ts");
+  expect(s.remote.saveFile).not.toHaveBeenCalled();
+  cleanup();
+  s.state.draft = draft({ found: "edits" });
+  s.open();
+  expect(screen.getByTestId("machine-draft-found").textContent).toBe(m.files.foundEdits(MACHINE));
+  cleanup();
+  s.state.draft = draft({ found: "opened" });
+  s.open();
+  expect(screen.getByTestId("machine-draft-found").textContent).toBe(m.files.foundOpened(MACHINE));
+  cleanup();
+  s.state.draft = draft({ gone: true });
+  s.open();
+  expect(screen.getByTestId("machine-draft-gone").textContent).toBe(m.files.laneGone(MACHINE));
+  expect(screen.getByTestId("machine-file-save").hasAttribute("disabled")).toBe(true);
+  await editor();
+});
+
+it("lists edits not open in the editor with Copy and Discard, and leaves out the one shown", () => {
+  const remote = { discardDraft: vi.fn() } as unknown as MacRemote;
+  const other = draft({ path: "src/other.ts", state: "unknown" });
+  const shown = draft();
+  const { rerender } = render(<MachineDrafts m={m} remote={remote} drafts={[shown, other]} machine={MACHINE} shown={{ chat: LANE, path: "src/cart.ts" }} />);
+  expect(screen.getAllByTestId("machine-draft")).toHaveLength(1);
+  expect(screen.getByTestId("machine-draft").textContent).toContain("src/other.ts");
+  expect(screen.getByTestId("machine-draft-unknown").textContent).toBe(m.files.unknown(MACHINE));
+  fireEvent.click(screen.getByTestId("machine-draft-discard"));
+  expect((remote.discardDraft as ReturnType<typeof vi.fn>)).toHaveBeenCalledWith(LANE, "src/other.ts");
+  rerender(<MachineDrafts m={m} remote={remote} drafts={[shown]} machine={MACHINE} shown={{ chat: LANE, path: "src/cart.ts" }} />);
+  expect(screen.queryByTestId("machine-drafts")).toBeNull();
+  rerender(<MachineDrafts m={m} remote={remote} drafts={[shown]} machine={MACHINE} shown={null} />);
+  expect(screen.getByTestId("machine-drafts")).toBeTruthy();
 });

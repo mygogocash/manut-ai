@@ -75,6 +75,9 @@ export const FRAME_WORD_KEYS = [
   "phone.queued",
   "phone.notSent",
   "phone.tryAgain",
+  "phone.brief",
+  "phone.briefDismiss",
+  "phone.briefMark",
 ] as const;
 
 export type FrameWordKey = (typeof FRAME_WORD_KEYS)[number];

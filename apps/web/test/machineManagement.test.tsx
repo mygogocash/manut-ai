@@ -2,8 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { mayRequest, type MachineInfo, type MacRemote, type Machines } from "@manut/machine-client";
 import type { Preference } from "@manut/remote-channel";
-import { MachineManagement, MachineTelemetry, UpdateAll } from "../src/app/mac/Management";
-import { en } from "../src/app/strings";
+import { MachineManagement, MachineTelemetry, UpdateAll, appEn as en } from "@manut/mobile-ui";
 
 const info = (): MachineInfo => ({ binding: "test", grant: { level: "work", terminal: false, manage: true }, requests: ["status", "report", "update", "set_level", "pair_code", "pair_allow", "revoke"], status: {
   name: "Mini", atOnce: 3, working: 1, waiting: 2, asks: 1, disk: { level: "ok", free: 1e10 },
@@ -84,4 +83,31 @@ it("shows the road in use and a translated update failure without reflecting a m
   shown.rerender(<MachineTelemetry m={en.mac} info={s.machine} lastSeen={1} live={true} road="relay" />);
   expect(screen.queryByText(/private\/machine-error/)).toBeNull();
   expect(screen.getByText(/The update did not finish/)).toBeTruthy();
+});
+
+// Item 278g: what the machine is kept for, changed from afar. The browser's passkey prompt names nothing, so the page names the new role before the
+// button; the client sends exactly the role chosen, and only where the machine serves `set_role` to this connection.
+it("names the new role on the page before the passkey and sends exactly it, only where the machine serves set_role", async () => {
+  const s = fixture();
+  s.machine.requests = [...s.machine.requests, "projects", "set_role"];
+  s.machine.status.role = { kind: "named" };
+  const setRole = vi.fn(async () => ({ t: "done" }));
+  Object.assign(s.remote, { setRole });
+  Object.assign(s.view, { projects: [{ id: "shop", name: "Shop website", identity: null }, { id: "till", name: "Till", identity: null }] });
+  const shown = render(<MachineManagement m={en.mac} remote={s.remote} machines={s.machines} id="mini" />);
+  expect(screen.getByText("Now: Only when picked by name")).toBeTruthy();
+  expect((screen.getByTestId("machine-role-apply") as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(screen.getByTestId("machine-role-projects"));
+  fireEvent.click(screen.getByTestId("machine-role-project-till"));
+  expect(screen.getByTestId("machine-role-next").textContent).toBe("Your passkey is asked to change it to: Kept for Till");
+  fireEvent.click(screen.getByTestId("machine-role-apply"));
+  await waitFor(() => expect(setRole).toHaveBeenCalledExactlyOnceWith({ kind: "projects", projects: ["till"] }));
+  await screen.findByText(/Changed\. Every device/);
+  // Without Manage, or on a machine that does not serve it, there is nothing to change.
+  s.machine.grant = { level: "work", terminal: false, manage: false };
+  shown.rerender(<MachineManagement m={en.mac} remote={s.remote} machines={s.machines} id="mini" />);
+  expect(screen.queryByTestId("machine-role")).toBeNull();
+  s.machine.grant = { level: "work", terminal: false, manage: true }; s.machine.requests = s.machine.requests.filter((r) => r !== "set_role");
+  shown.rerender(<MachineManagement m={en.mac} remote={s.remote} machines={s.machines} id="mini" />);
+  expect(screen.queryByTestId("machine-role")).toBeNull();
 });

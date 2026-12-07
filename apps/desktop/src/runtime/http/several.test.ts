@@ -105,11 +105,11 @@ describe("one Needs you across the shops", () => {
     const { api, store } = await opened();
     expect(newestFirst(selectAsks(store.getState())).map((a) => [(a.item as ApprovalItem).shop?.name, a.item.request_id.split("/")[1]])).toEqual([
       ["Ran Pa Noi", "b-refund@1"],
-      ["Baan Mali", "a-refund@1"],
+      ["Northlight Studio", "a-refund@1"],
       ["Ran Pa Noi", "b-reply-3@1"],
       ["Ran Pa Noi", "b-reply-2@1"],
       ["Ran Pa Noi", "b-reply-1@1"],
-      ["Baan Mali", "a-reply@1"],
+      ["Northlight Studio", "a-reply@1"],
     ]);
     // the sign-in lists the shops and opens a session for each, with exactly { shop }; nothing else is read with it
     expect(api.calls.filter((c) => c.bearer === "access-1").map((c) => [c.method, c.path, c.body])).toEqual([
@@ -121,7 +121,7 @@ describe("one Needs you across the shops", () => {
       [`${ORIGIN}/v1/approvals?state=open`, OWNER_A],
       [`${ORIGIN}/v1/approvals?state=open`, HELPER_B],
     ]);
-    // the owner's session of Baan Mali also reads its tasks, routines, schedules and attention items; the helper's session
+    // the owner's session of Northlight Studio also reads its tasks, routines, schedules and attention items; the helper's session
     // of Ran Pa Noi reads nothing but what waits there; and no session reads the export
     for (const path of ["/v1/tasks", "/v1/routines", "/v1/schedules", "/v1/inbound/attention"]) expect(api.to("GET", path).map((c) => c.bearer)).toEqual([OWNER_A]);
     expect(api.to("GET", "/v1/tenant/export")).toEqual([]);
@@ -133,7 +133,7 @@ describe("one Needs you across the shops", () => {
     // the owner decides a refund, and sees the note a helper passed on with it
     expect(card(store, "a-refund")).toMatchObject({
       choices: ["once", "deny"],
-      shop: { id: SHOP_A.id, name: "Baan Mali", owner: "Fon", role: "owner" },
+      shop: { id: SHOP_A.id, name: "Northlight Studio", owner: "Fon", role: "owner" },
       passedOn: { name: "Mint", note: "It looks right to me." },
     });
     expect(card(store, "a-refund")?.passOn).toBeUndefined();
@@ -147,7 +147,7 @@ describe("one Needs you across the shops", () => {
     const { store, rt } = await opened();
     expect(store.getState().shops).toMatchObject({
       list: [
-        { id: SHOP_A.id, name: "Baan Mali", owner: "Fon", role: "owner" },
+        { id: SHOP_A.id, name: "Northlight Studio", owner: "Fon", role: "owner" },
         { id: SHOP_B.id, name: "Ran Pa Noi", owner: "Noi", role: "helper" },
       ],
       current: SHOP_A.id,
@@ -169,7 +169,7 @@ describe("a decision goes with its own shop's session", () => {
     await store.actions.respondApproval(card(store, "b-reply-2")!.request_id, "once", "buddy");
     // Approve on a notification
     await approveFromNotification(store, "buddy", card(store, "b-reply-3")!.request_id);
-    // and the other way round: viewing Ran Pa Noi, Baan Mali's ask goes with Baan Mali's own session
+    // and the other way round: viewing Ran Pa Noi, Northlight Studio's ask goes with Northlight Studio's own session
     await store.actions.switchShop(SHOP_B.id);
     await settled();
     expect(store.getState().shops.current).toBe(SHOP_B.id);
@@ -194,7 +194,7 @@ describe("a decision goes with its own shop's session", () => {
     api.on("POST", "/v1/approvals/b-reply-1/decision", met("b-reply-1", "owner-link")).on("POST", "/v1/approvals/a-reply/decision", met("a-reply", "owner-session"));
     // Noi's own LINE link decided the reply at Ran Pa Noi, where the person is a helper: it was Noi's decision, not theirs
     expect(await settleApproval(store, "buddy", card(store, "b-reply-1")!, "once")).toBe(`Already decided by Noi at ${dayTime(first, NOW)}`);
-    // and at Baan Mali, which the person owns, their own session decided it
+    // and at Northlight Studio, which the person owns, their own session decided it
     expect(await settleApproval(store, "buddy", card(store, "a-reply")!, "once")).toBe(`Already decided by you at ${dayTime(first, NOW)}`);
   });
 
@@ -279,14 +279,14 @@ describe("a shop the person's place in ended", () => {
 
   it("is dropped at the next read when it leaves the list, and its own session says why", async () => {
     const { store, shops, vault } = await opened();
-    // the operator unlinked the person's account from Baan Mali, the shop being viewed
+    // the operator unlinked the person's account from Northlight Studio, the shop being viewed
     shops.list = [SHOP_B];
     shops.ended[SHOP_A.id] = { error: "unlinked", at: REMOVED_AT };
     await vi.advanceTimersByTimeAsync(POLL_MS);
     await settled();
     expect(cardEvenClosed(store, "a-reply")).toMatchObject({
       expired: "cancelled",
-      expiredNote: "You no longer have access to Baan Mali. Your account was unlinked from it on Sunday, November 22",
+      expiredNote: "You no longer have access to Northlight Studio. Your account was unlinked from it on Sunday, November 22",
     });
     expect(JSON.parse(vault.value!).shops[SHOP_A.id]).toBeUndefined();
     // every page now shows the shop that is left, and its asks are still there
@@ -312,10 +312,10 @@ describe("signing out", () => {
 
   it("deleting the account (item 124) ends nothing on the API again, and the store lists no shop of it any more", async () => {
     const { api, session, store, disk } = await opened();
-    expect(store.getState().shops.list.map((s) => s.name)).toEqual(["Baan Mali", "Ran Pa Noi"]);
-    api.on("POST", "/v1/account/deletion", { status: 200, json: { deleted: true, shops: [{ id: SHOP_A.id, name: "Baan Mali" }],
+    expect(store.getState().shops.list.map((s) => s.name)).toEqual(["Northlight Studio", "Ran Pa Noi"]);
+    api.on("POST", "/v1/account/deletion", { status: 200, json: { deleted: true, shops: [{ id: SHOP_A.id, name: "Northlight Studio" }],
       left: [{ id: SHOP_B.id, name: "Ran Pa Noi" }] } });
-    expect((await session.deleteAccount([{ shop: SHOP_A.id, name: "Baan Mali" }])).kind).toBe("deleted");
+    expect((await session.deleteAccount([{ shop: SHOP_A.id, name: "Northlight Studio" }])).kind).toBe("deleted");
     await settled();
     expect(store.getState().shops.list).toEqual([]);
     expect(api.to("POST", "/v1/shops/session/end")).toEqual([]);

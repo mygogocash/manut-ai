@@ -37,7 +37,7 @@ import {
 } from "./testkit";
 
 const NOW = T0 + 600_000;
-/** When the API says the person's account was unlinked from Baan Mali. */
+/** When the API says the person's account was unlinked from Northlight Studio. */
 const REMOVED_AT = "2026-11-22T03:00:00.000Z";
 const SHOP_C: ShopJson = { id: "pilot:shop-c", name: "Baan Suk", ownerName: "Fon", role: "owner" };
 const OWNER_A = shopToken(SHOP_A.id, "owner");
@@ -170,11 +170,11 @@ describe("asking the questions", () => {
     const { api, req, events } = await opened([SHOP_A, SHOP_C, SHOP_B], { [SHOP_A.id]: { questions: asked() }, [SHOP_C.id]: { questions: firstWeek(NAME) } });
     await req("chat.open", { bot: "buddy" });
     await settle();
-    expect(t("rt.question.forShop", { shop: "Baan Mali", question: "When are you open?" })).toBe("For Baan Mali: When are you open?");
+    expect(t("rt.question.forShop", { shop: "Northlight Studio", question: "When are you open?" })).toBe("For Northlight Studio: When are you open?");
     expect(asking(events).map((e) => [e.request_id, e.question])).toEqual([
-      [Q1, "For Baan Mali: What do you sell, in a few words?"],
-      [Q2, "For Baan Mali: When are you open?"],
-      [Q3, "For Baan Mali: Do you ship, and what does it cost?"],
+      [Q1, "For Northlight Studio: What do you sell, in a few words?"],
+      [Q2, "For Northlight Studio: When are you open?"],
+      [Q3, "For Northlight Studio: Do you ship, and what does it cost?"],
       [questionRef(SHOP_C.id, "q1"), `For Baan Suk: ${NAME}`],
     ]);
     // two shops' q1 never share an id
@@ -193,9 +193,9 @@ describe("asking the questions", () => {
     await vi.advanceTimersByTimeAsync(POLL_MS);
     await settled();
     expect(asking(events).slice(3).map((e) => [e.request_id, e.question])).toEqual([
-      [Q1, "For Baan Mali: What do you sell, in a few words?"],
-      [Q2, "For Baan Mali: When are you open?"],
-      [Q3, "For Baan Mali: Do you ship, and what does it cost?"],
+      [Q1, "For Northlight Studio: What do you sell, in a few words?"],
+      [Q2, "For Northlight Studio: When are you open?"],
+      [Q3, "For Northlight Studio: Do you ship, and what does it cost?"],
     ]);
     // a read that finds nothing changed tells nothing again
     await vi.advanceTimersByTimeAsync(POLL_MS);
@@ -261,7 +261,7 @@ describe("answering a question", () => {
 
   it("goes to the shop the card came from, whichever shop the switcher shows", async () => {
     const { api, req } = await opened([SHOP_A, SHOP_C], { [SHOP_A.id]: { questions: asked() }, [SHOP_C.id]: { questions: firstWeek(NAME) } });
-    // Baan Mali is the shop shown: Baan Suk's question goes with Baan Suk's session, though both are "q1"
+    // Northlight Studio is the shop shown: Baan Suk's question goes with Baan Suk's session, though both are "q1"
     await answer(req, questionRef(SHOP_C.id, "q1"), "Baan Suk.");
     await req("shops.switch", { shop: SHOP_C.id });
     await answer(req, Q1, "Candles.");
@@ -393,7 +393,7 @@ describe("what the API refuses", () => {
 
   it("says whose the shop is when the API tells a session it is a helper's, and keeps the card", async () => {
     const { req, events } = await opened([SHOP_A], undefined, (api) => api.on("POST", PATH, { status: 403, json: { error: "owner_only" } }));
-    expect(await refusal(answer(req, Q1, "Candles."))).toEqual({ code: "owner_only", message: t("rt.ownerOnly", { owner: "Fon", shop: "Baan Mali" }) });
+    expect(await refusal(answer(req, Q1, "Candles."))).toEqual({ code: "owner_only", message: t("rt.ownerOnly", { owner: "Fon", shop: "Northlight Studio" }) });
     expect(closed(events)).toEqual([]);
   });
 
@@ -476,19 +476,19 @@ describe("when a question is no longer asked", () => {
 
   it("closes a shop's cards as not answered, in the words of the departure, when the person's place in it ended", async () => {
     const { shops, events } = await opened([SHOP_A, SHOP_C], { [SHOP_A.id]: { questions: asked() }, [SHOP_C.id]: { questions: firstWeek(NAME) } });
-    // the operator unlinked the person's account from Baan Mali
+    // the operator unlinked the person's account from Northlight Studio
     shops.list = [SHOP_C];
     shops.ended[SHOP_A.id] = { error: "unlinked", at: REMOVED_AT };
     await vi.advanceTimersByTimeAsync(POLL_MS);
     await settled();
-    const note = "You no longer have access to Baan Mali. Your account was unlinked from it on Sunday, November 22";
+    const note = "You no longer have access to Northlight Studio. Your account was unlinked from it on Sunday, November 22";
     expect(closed(events)).toEqual([Q1, Q2, Q3].map((id) => ({ event: "prompt.expired", bot: "buddy", request_id: id, reason: "cancelled", note })));
   });
 
   it("says the departure when the answer itself finds the person's place ended, closing the shop's cards and sending the answer once", async () => {
     const { api, shops, req, events } = await opened([SHOP_A, SHOP_C], { [SHOP_A.id]: { questions: asked() }, [SHOP_C.id]: { questions: firstWeek(NAME) } });
     shops.ended[SHOP_A.id] = { error: "unlinked", at: REMOVED_AT };
-    const note = "You no longer have access to Baan Mali. Your account was unlinked from it on Sunday, November 22";
+    const note = "You no longer have access to Northlight Studio. Your account was unlinked from it on Sunday, November 22";
     expect(await refusal(answer(req, Q1, "Candles."))).toEqual({ code: "unlinked", message: note });
     expect(api.to("POST", PATH)).toHaveLength(1);
     expect(closed(events)).toEqual([Q1, Q2, Q3].map((id) => ({ event: "prompt.expired", bot: "buddy", request_id: id, reason: "cancelled", note })));
@@ -590,8 +590,8 @@ describe("in the app's own store", () => {
     shops.list = [SHOP_A, SHOP_C];
     await vi.advanceTimersByTimeAsync(POLL_MS);
     await settled();
-    expect(card(Q2)?.question).toBe("For Baan Mali: When are you open?");
-    expect(card(Q3)?.question).toBe("For Baan Mali: Do you ship, and what does it cost?");
+    expect(card(Q2)?.question).toBe("For Northlight Studio: When are you open?");
+    expect(card(Q3)?.question).toBe("For Northlight Studio: Do you ship, and what does it cost?");
     expect(card(Q1)).toMatchObject({ question: "What do you sell, in a few words?", answer: "We sell candles." });
     // the same cards, not new ones, and the same two still waiting
     expect(store.getState().chats.buddy?.items.filter((i) => i.kind === "clarify")).toHaveLength(3);

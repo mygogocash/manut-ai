@@ -2,7 +2,7 @@ import { DecisionChallenges, decisionChallenge, fromBase64Url, toBase64Url, veri
 import { expect, it, vi } from "vitest";
 import { REQUESTS, Server } from "./serve";
 import type { Grant } from "./levels";
-import { ANYTHING, type MachineRole, type RoleStatus } from "./role";
+import { ANYTHING, type MachineRole, type RoleStatus, type RoleWanted } from "./role";
 import type { MachineStatus } from "./work";
 import { FakeChats } from "./testkit/chats";
 import { settle } from "./testkit/clock";
@@ -41,6 +41,14 @@ async function setup(extra: Partial<ConstructorParameters<typeof Server>[0]> = {
     sendFile: vi.fn(async (_chat: string, _message: string, _file: { name: string; text: string }) => null),
     picture: vi.fn(async () => ({ mime: "image/png", data: "iVBORw0KGgo=", total: 8, offset: 0 })),
     role: vi.fn((): MachineRole => role),
+    // Changing the role from afar (item 278g): this machine lists p1 and p2, and keeps a role naming only those, as fromMachine.ts does.
+    checkRole: vi.fn(async (wanted: RoleWanted) => wanted.kind === "projects" && !wanted.projects.every((id) => ["p1", "p2"].includes(id)) ? "no_project" : null),
+    setRole: vi.fn(async (wanted: RoleWanted, may: () => string | null) => {
+      const denied = may();
+      if (denied) return denied;
+      role = wanted.kind === "projects" ? only(...wanted.projects) : { kind: wanted.kind };
+      return null;
+    }),
   };
   const revoke = vi.fn(async (id: string) => { paired.delete(id); });
   const challenges = new DecisionChallenges();
@@ -59,7 +67,7 @@ async function setup(extra: Partial<ConstructorParameters<typeof Server>[0]> = {
     const c = await send(request, device, session);
     return c.t === "challenge" ? send({ ...request, passkey: await sign(c, device) }, device, session) : c;
   };
-  return { server, send, sign, act, work, revoke, levels, paired, seen, issue, pushSession, setRole: (next: MachineRole) => { role = next; }, advance: (ms: number) => { now += ms; } };
+  return { server, send, sign, act, work, revoke, levels, paired, seen, issue, pushSession, setRole: (next: MachineRole) => { role = next; }, role: () => role, advance: (ms: number) => { now += ms; } };
 }
 
 const rows = [
@@ -186,7 +194,7 @@ it("answers status with the device's own grant, the requests served and the chan
     const status = await s.send({ t: "status" });
     // `compact` says this machine answers a catch-up with a chat's changes when asked (item 278a).
     expect(status).toMatchObject({ t: "status", grant, binding: JSON.stringify(["machine-work", JSON.stringify([A, "one"])]), compact: true });
-    expect(status.requests).toEqual([...REQUESTS, "send_file"]);
+    expect(status.requests).toEqual([...REQUESTS, "send_file", "set_role"]);
   }
   s.levels.set(A, grants[2]);
   const status = await s.send({ t: "status" });
@@ -301,6 +309,107 @@ it("pushes a changed role to a watching channel the same way: the ids only to a 
   await settle();
   const pushed = s.pushSession.mock.calls.map(([device, session, message]) => [device, session, (message as { status: { role: unknown } }).status.role]);
   expect(pushed).toEqual([[A, "one", { kind: "projects", projects: ["p1"] }], [B, "two", { kind: "projects" }]]);
+});
+
+// Item 278g: changing the role from afar (part 14, question 10). Work and Manage, a passkey every time, and the challenge binds the exact role, so
+// the touch names it; the table row itself is tested cell by cell in packages/remote-channel's levels.test.ts.
+const setRole = (role: unknown) => ({ t: "set_role", role });
+const MANAGE: Grant = { level: "work", terminal: false, manage: true };
+
+it("lets only a connection with Work and Manage change the role, each with a challenge, and refuses every other as `level` before any", async () => {
+  for (const grant of grants) {
+    const s = await setup();
+    s.levels.set(A, grant);
+    const got = await s.send(setRole({ kind: "named" }));
+    if (grant.level === "work" && grant.manage) {
+      expect(got.t, JSON.stringify(grant)).toBe("challenge");
+      expect(s.work.setRole).not.toHaveBeenCalled();
+      expect((await s.send({ ...setRole({ kind: "named" }), passkey: await s.sign(got) })).t).toBe("done");
+      expect(s.role()).toEqual({ kind: "named" });
+    } else {
+      expect(got, JSON.stringify(grant)).toMatchObject({ t: "refused", request: "set_role", reason: "level" });
+      expect(s.issue).not.toHaveBeenCalled();
+      expect(s.work.checkRole).not.toHaveBeenCalled();
+      expect(s.work.setRole).not.toHaveBeenCalled();
+      expect(s.role()).toBe(ANYTHING);
+    }
+  }
+});
+
+it("asks for the passkey every time, even inside Work's fifteen minutes and right after another change", async () => {
+  const s = await setup();
+  s.levels.set(A, MANAGE);
+  expect((await s.act(start)).t).toBe("done");
+  for (const role of [{ kind: "projects", projects: ["p1"] }, { kind: "projects", projects: ["p1", "p2"] }, { kind: "any" }]) {
+    const asked = await s.send(setRole(role));
+    expect(asked.t, JSON.stringify(role)).toBe("challenge");
+    expect((await s.send({ ...setRole(role), passkey: await s.sign(asked) })).t).toBe("done");
+  }
+  expect(s.work.setRole).toHaveBeenCalledTimes(3);
+  expect(s.role()).toEqual({ kind: "any" });
+});
+
+it("binds the challenge to the exact role: a touch for one role keeps no other, and is spent", async () => {
+  const s = await setup();
+  s.levels.set(A, MANAGE);
+  const asked = await s.send(setRole({ kind: "projects", projects: ["p1"] }));
+  const proof = await s.sign(asked);
+  for (const other of [{ kind: "projects", projects: ["p2"] }, { kind: "projects", projects: ["p1", "p2"] }, { kind: "any" }, { kind: "named" }, { kind: "projects", projects: [] }]) {
+    expect((await s.send({ ...setRole(other), passkey: proof })).t, JSON.stringify(other)).toBe("refused");
+  }
+  expect(s.work.setRole).not.toHaveBeenCalled();
+  // The first refusal spent it, so even the role it was asked for is not kept with it now.
+  expect((await s.send({ ...setRole({ kind: "projects", projects: ["p1"] }), passkey: proof })).t).toBe("refused");
+  expect(s.role()).toBe(ANYTHING);
+});
+
+it("refuses a role it cannot read whole, or a project this machine does not list, before any challenge", async () => {
+  const s = await setup();
+  s.levels.set(A, MANAGE);
+  const odd: unknown[] = [
+    undefined, null, "any", [], {}, { kind: "Any" }, { kind: "admin" },
+    { kind: "any", projects: [] }, { kind: "named", extra: 1 },
+    { kind: "projects" }, { kind: "projects", projects: "p1" }, { kind: "projects", projects: [1] }, { kind: "projects", projects: [""] },
+    { kind: "projects", projects: [{ id: "p1", name: "Till" }] }, { kind: "projects", projects: ["p1", "p1"] },
+    { kind: "projects", projects: Array.from({ length: 21 }, (_, i) => `p${i}`) }, { kind: "projects", projects: ["x".repeat(129)] },
+    { kind: "projects", projects: ["p1"], names: ["Till"] },
+  ];
+  for (const role of odd) expect(await s.send(setRole(role)), JSON.stringify(role)).toMatchObject({ t: "refused", reason: "malformed" });
+  expect(await s.send({ ...setRole({ kind: "any" }), device: B })).toMatchObject({ t: "refused", reason: "malformed" });
+  expect(await s.send(setRole({ kind: "projects", projects: ["p1", "gone"] }))).toMatchObject({ t: "refused", reason: "no_project" });
+  expect(s.issue).not.toHaveBeenCalled();
+  expect(s.work.setRole).not.toHaveBeenCalled();
+});
+
+it("keeps nothing for a connection narrowed while the person used their passkey", async () => {
+  const s = await setup();
+  s.levels.set(A, MANAGE);
+  const asked = await s.send(setRole({ kind: "named" }));
+  const proof = await s.sign(asked);
+  s.levels.set(A, grants[2]);
+  expect(await s.send({ ...setRole({ kind: "named" }), passkey: proof })).toMatchObject({ t: "refused", reason: "level" });
+  expect(s.work.setRole).not.toHaveBeenCalled();
+  expect(s.role()).toBe(ANYTHING);
+});
+
+it("tells every watching channel the new role once it is kept", async () => {
+  const s = await setup();
+  s.levels.set(A, MANAGE);
+  s.work.status.mockImplementation(async () => ({ name: "Mac", memory: null, atOnce: 2, working: 0, waiting: 0, disk: { level: "ok" as const, free: 100 }, agents: [], role: s.role().kind === "projects" ? { kind: "projects", projects: ["p1"] } : { kind: s.role().kind } as RoleStatus }));
+  await s.send({ t: "status" }, B, "two");
+  s.advance(5_000);
+  expect((await s.act(setRole({ kind: "projects", projects: ["p1"] }))).t).toBe("done");
+  await settle();
+  expect(s.pushSession.mock.calls.map(([device, , message]) => [device, (message as { status: { role: unknown } }).status.role])).toEqual([[B, { kind: "projects", projects: ["p1"] }]]);
+});
+
+it("serves set_role only where the machine can keep a role, and refuses it by name where it cannot", async () => {
+  const s = await setup();
+  expect(s.server.requests).toContain("set_role");
+  delete (s.work as Partial<typeof s.work>).setRole;
+  expect(s.server.requests).not.toContain("set_role");
+  s.levels.set(A, MANAGE);
+  expect(await s.send(setRole({ kind: "named" }))).toMatchObject({ t: "refused", reason: "unknown_request" });
 });
 
 // Item 343b: words with one text file. The request is `send`'s act at `send`'s level and passkey (the table row above), served only

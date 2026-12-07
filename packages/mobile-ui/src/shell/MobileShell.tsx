@@ -55,7 +55,7 @@ export interface PracticeNote {
 /** The compact Practice pill: "Practice" and, where there is a way out, Exit. Shared by the shell and the bare frame. */
 export function PracticePill({ words, practice }: { words: Pick<ShellWords, "practice" | "exitPractice">; practice: PracticeNote }) {
   return (
-    <div className="ps-practice" role="note" data-testid={practice.testId ?? "phone-practice-note"}>
+    <div className="ps-practice" role="note" data-shell-focus="practice" data-testid={practice.testId ?? "phone-practice-note"}>
       <span className="k-vh">{practice.note}</span>
       <span className="ps-practice-word" aria-hidden="true" data-testid="phone-practice-tag">
         {words.practice}
@@ -177,10 +177,32 @@ export function MobileShell(props: MobileShellProps) {
   // Where the sidebar is drawn beside the page it already holds the places the tabs open, so a second way round is not drawn
   // at all (left out, not hidden: nothing to focus or read). Narrow, where the sidebar goes, the tab bar comes back with it.
   // `false` is a ReactNode that draws nothing, so it is no sidebar here and the tab bar stays.
-  const hasSidebar = props.sidebar != null && props.sidebar !== false;
+  // Nothing a ReactNode draws is no sidebar either: `true`, an empty string and an empty array all render no content, and with the
+  // tab bar left out for them a wide screen would have no way round.
+  const side = props.sidebar;
+  const hasSidebar = side != null && side !== false && side !== true && side !== "" && !(Array.isArray(side) && side.length === 0);
   const sideShown = wide && hasSidebar;
   const practice = props.practice ? <PracticePill words={words} practice={props.practice} /> : null;
   const measured = useTopHeight(float);
+  // The Practice pill and the tab bar change parent (or are taken away) when the viewport crosses the tablet width, and React
+  // replaces a focused control inside either, which drops the focus to the top of the page. Where the focus was is read while the old
+  // tree is still on the page (in the draw that changes the layout) and handed on once the new one is there: the pill's Exit to the
+  // new Exit, and a tab, whose bar is gone, to the page's title (the sidebar's own controls are the host's to focus).
+  const lastSide = useRef(sideShown);
+  const lostFocus = useRef<string | null>(null);
+  if (sideShown !== lastSide.current) {
+    const at = typeof document !== "undefined" && document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    lostFocus.current = at?.closest("[data-shell-focus]")?.getAttribute("data-shell-focus") ?? null;
+  }
+  useLayoutEffect(() => {
+    if (sideShown === lastSide.current) return;
+    lastSide.current = sideShown;
+    const was = lostFocus.current;
+    lostFocus.current = null;
+    const page = measured.main.current;
+    if (was === "practice") page?.querySelector<HTMLElement>(".ps-practice-exit")?.focus({ preventScroll: true });
+    else if (was === "tabs") page?.querySelector<HTMLElement>(".ps-title")?.focus({ preventScroll: true });
+  }, [sideShown, measured.main]);
   const lead = props.back ? (
     <Button kind="icon" label={words.back} className="ps-round" onClick={props.back} testId="shell-back">
       <BackIcon />
@@ -235,7 +257,7 @@ export function MobileShell(props: MobileShellProps) {
         <div className="ps-body">{props.children}</div>
         {props.pill && <div className="ps-pill">{props.pill}</div>}
         {!sideShown && (
-        <nav className="ps-tabs" aria-label={words.tabs} hidden={kb || undefined} data-testid="shell-tabs">
+        <nav className="ps-tabs" data-shell-focus="tabs" aria-label={words.tabs} hidden={kb || undefined} data-testid="shell-tabs">
           <ul className="ps-tab-list">
             {(["home", "manut", "more"] as const).map((id) => (
               <Tab key={id} id={id} label={words[id]} current={tab === id} onTab={onTab}>

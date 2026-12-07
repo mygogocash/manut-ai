@@ -195,7 +195,7 @@ whose answers show each outcome: sent, refused by LINE, not sure it was sent, an
 Ton's books, which a helper sees wait for the owner and can pass on with a note. approval-core's own store decides each one. The owner's Manut conversation (`src/api/practiceCompanion.ts`) starts with two segments; a practice segment holds eight messages, so the third message sent rolls over, and Manut answers with one fixed line, since no model is asked. `/app/?demo=sign-in-off`
 shows what a real environment shows today. Practice keeps its sign-in in the page's memory, so a reload signs out.
 
-Your machines in practice pairs with a pretend Mac (`src/app/mac/practice.ts`): any pasted text pairs, the four digits are
+Your machines in practice pairs with a pretend Mac (`packages/mobile-ui/src/mac/practice.ts`): any pasted text pairs, the four digits are
 4821 and "Type them for me" stands for typing them at the Mac, the passkey is pretend (the browser is never asked), and
 its three chats answer Allow once, No, an answer and Stop, and the third has a tiny picture to show. The phone going offline greys the view.
 `/app/?demo=mac-off#mac` shows the tab as it is wherever the relay is off, and `/app/?demo=machines#mac` shows two pretend

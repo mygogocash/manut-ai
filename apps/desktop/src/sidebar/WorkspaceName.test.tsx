@@ -20,7 +20,7 @@ describe("the workspace's name in the sidebar", () => {
 
   it("keeps its whole text as the button's accessible name and title", () => {
     setLang("en");
-    const name = "Baan Mali Thai Silk and Cotton Studio";
+    const name = "Northlight Studio Thai Silk and Cotton Studio";
     const html = renderToString(<WorkspaceMenu name={name} list={[]} current={null} onSwitch={() => {}} onNew={() => {}} />);
     expect(html).toContain(`title="${name}"`);
     expect(html).toMatch(new RegExp(`aria-label="[^"]*${name}`));

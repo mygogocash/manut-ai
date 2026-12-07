@@ -1610,6 +1610,7 @@ Pushes ("A machine needs you", with no content) are 78d's, unchanged except for 
 10. **A machine's role, changed from afar** (item 278, part 14). Today `settings` stays on the machine, so the role is set
     only there. Recommended: yes, by a connection with Manage, with a passkey each time that names the new role (278g),
     since Manage already changes levels and pairs devices from afar, and a role only narrows what a machine takes on.
+    **Answered 6 Dec 2026: yes** (`docs/decisions/2026-12-06-owner-answers.md`); 278g built it.
 11. **An editor in the browser page** (item 278, part 15). 278j adds CodeMirror 6 to `apps/web`, a dependency as
     `@xterm/xterm` was for 108f. Recommended: yes, once the desktop's editor from afar (278i) has been used; until then
     the page shows a lane's files read only.
@@ -1889,7 +1890,7 @@ front) and `localRoad.test.ts` (one device by the relay and by the local door, e
 #### What 278c built (4 Dec 2026)
 
 The client's half of "What is kept where", and "What a person sees and does" on the web page and the desktop's sheet,
-in `packages/machine-client/src/remote.ts` (shared by both), `work.ts`, `apps/web/src/app/mac/MacTab.tsx` and
+in `packages/machine-client/src/remote.ts` (shared by both), `work.ts`, `packages/mobile-ui/src/mac/MacTab.tsx` and
 `apps/desktop/src/machines/MachineChat.tsx`. Sending only `state` events of a chat out of front (point 1) is still
 278b's, and "Still loading" after 3 seconds is 278d's, so a machine that has not got 278b yet still sends every event of
 every chat it watches, and the client takes only the front chat's. The decisions are in
@@ -1993,10 +1994,11 @@ permission and never widens one.
 
 #### Which asks it needs
 
-None. The role is set at the machine, as its roads are, and `settings` stays on the machine (`STAYS_ON_MACHINE`). A start
+Setting it at the machine asks nothing, as its roads do, and `settings` stays on the machine (`STAYS_ON_MACHINE`). A start
 it lets through asks for everything an ordinary start does: the Work passkey, the agent's Ask mode, and each ask of the
-lane through that machine's approval-core (R1). **Needs the owner:** whether a connection with Manage may change the role
-from afar (question 10; recommended yes, with a passkey each time).
+lane through that machine's approval-core (R1). Changing it from afar (`set_role`, 278g) asks for the passkey of a
+connection with Work and Manage every time, never within Work's fifteen minutes, and the challenge binds the exact new role
+(the owner's yes to question 10, 6 Dec 2026).
 
 #### What it costs the owner
 
@@ -2044,6 +2046,35 @@ afar (278g) is not built.
   projects with its role; a refused start says which machine is now kept for other projects. The machines page puts the
   role in the line under a machine's name (`MachinesPage.tsx`, `roleWords.ts`).
 - Decisions: `docs/decisions/278f-pick-by-role.md`.
+
+#### What 278g built (6 Dec 2026)
+
+Changing a role from afar, as question 10's answer allowed: a connection with Work and Manage, a passkey each time naming
+the new role. `settings` still stays on the machine; `set_role` is one request of the table, not a way into Settings.
+
+- **The table** (`packages/remote-channel/src/levels.ts`). `set_role` is `rule("work", "each", "manage")`, beside
+  `set_level`, with no narrower form of its own; its two cells in `levels.test.ts` hold that a request claiming one is read
+  whole. The shell's compiled table (`remote_gate_table.json`) is written again from it and `remote_gate.rs` asserts the row.
+- **The wire.** `{t: "set_role", role}`, the role as `status` says it: `{kind: "any"}`, `{kind: "named"}` or
+  `{kind: "projects", projects}`, the projects as the ids `projects` lists, never names. The machine reads it strictly
+  (`readRoleWanted` in `src/remote/role.ts`): a field it does not know, a repeat, more than twenty, or anything not an id
+  refuses the request whole as `malformed`, since a passkey will bind it.
+- **The machine** (`serve.ts`, `fromMachine.ts`). Served only where `work.setRole` is (the app gives it `writeRole`).
+  After the level and the shell's gate, a project it does not list is refused as `no_project` before any challenge
+  (`checkRole`, without `projects`' git reads), so it never costs a touch. The challenge binds `["set_role", {role}]`, and
+  the passkey is asked every time. After the touch, `setRole` reads the projects again, takes their names from this
+  machine's own list (`roleFromAfar`), asks `may` again, and keeps the role where Settings keeps it; then every watching
+  channel is sent the new status. Settings reads it again when its window comes back.
+- **The clients** (`packages/machine-client/src/remote.ts`). `setRole` sends only projects this connection was shown,
+  through the one `#operate` path every passkey request takes, and hands the passkey the role in those projects' names
+  (`PasskeyGet.role`). The desktop's own sheet says it ("keep Studio Mac for new work in Shop website only",
+  `src/machines/passkeys.ts`). The browser's prompt names nothing, so both Management panels say the new role on screen
+  beside the button ("Your passkey is asked to change it to: Kept for Shop website").
+- **What a person sees.** "What this machine is for" in a machine's Management, on the desktop and the web page, only where
+  the machine serves `set_role` to this connection: the role now, the three choices, the projects to tick (at most
+  twenty), and the change named before the passkey. The phone app's floor stays Work without Manage, so it refuses
+  `set_role` itself (`apps/phone/src/grantFloor.ts`).
+- Decisions: `docs/decisions/278g-role-from-afar.md`.
 
 ### 15. A project in an editor, on another machine
 
@@ -2178,7 +2209,7 @@ Reading only: no `file_save`, `editor_open` or CodeMirror, which are 278i, 278k 
   the greyed view's clear and Forget; a list or a read still on its way when the chat was opened again or the level fell
   lands nowhere. It reads only a path the list holds, through the one path every passkey request takes, and the sheet
   says "read files on Studio Mac". A list or a read the machine refuses as `no_lane` closes the files.
-- The desktop's Files (`apps/desktop/src/machines/Files.tsx`) and the browser page's (`apps/web/src/app/mac/Files.tsx`)
+- The desktop's Files (`apps/desktop/src/machines/Files.tsx`) and the browser page's (`packages/mobile-ui/src/mac/Files.tsx`)
   are a card under a coding chat's preview: Show files lists on the press, a flat list with Find as item 149's Files has
   it rather than a tree, 200 paths at a time on the desktop and 100 on a phone, and a file read only: text and markdown
   as plain text, a picture as its data, nothing of any other file, and a cut file says so.
