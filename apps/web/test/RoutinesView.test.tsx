@@ -1,5 +1,5 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ApiError,
   type PilotApi,
@@ -20,10 +20,27 @@ import { deferred, renderWithApi, stubApi } from "./helpers";
 // 10:00 on Monday 23 November in Bangkok. The page words a time as "at 10:00" on the day the browser's clock says it is and as "on 24
 // November at 08:00" on any other, so the clock is held here to keep every sentence below the same on every day the tests run.
 const NOW = Date.parse("2026-11-23T03:00:00Z");
+const TEST_ZONES = ["Asia/Bangkok", "Asia/Tokyo", "UTC", "America/New_York"];
+const REAL_SUPPORTED_VALUES_OF = Object.getOwnPropertyDescriptor(Intl, "supportedValuesOf");
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(NOW);
+  // MakeRoutineForm renders a datalist from Intl.supportedValuesOf("timeZone"); trimming it from ~420 zones to 4 keeps
+  // every ARIA query across all 60 RoutinesView tests fast while MakeRoutineForm.test.tsx covers the full browser catalog.
+  Object.defineProperty(Intl, "supportedValuesOf", {
+    configurable: true,
+    writable: true,
+    value: (key: string) => (key === "timeZone" ? TEST_ZONES : REAL_SUPPORTED_VALUES_OF?.value?.call(Intl, key) ?? []),
+  });
+});
+
+afterEach(() => {
+  if (REAL_SUPPORTED_VALUES_OF) {
+    Object.defineProperty(Intl, "supportedValuesOf", REAL_SUPPORTED_VALUES_OF);
+  } else {
+    delete (Intl as { supportedValuesOf?: unknown }).supportedValuesOf;
+  }
 });
 
 const SHOPS: Shop[] = [

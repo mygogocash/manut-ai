@@ -378,6 +378,14 @@ impl Challenges {
         before - self.entries.len()
     }
 
+    /// Drops every challenge waiting for `device` whose binding names `request_id`, and says how many, so closing a
+    /// channel ends any Work challenge issued for it without touching other channels or chat asks.
+    pub fn revoke_request(&mut self, device: &str, request_id: &str) -> usize {
+        let before = self.entries.len();
+        self.entries.retain(|_, e| e.binding.device_id != device || e.binding.request_id != request_id);
+        before - self.entries.len()
+    }
+
     /// Spends, unchecked, the challenge `id` names when it waits for `device` (item 108m); another device's is left.
     pub fn spend(&mut self, id: &str, device: &str) -> bool {
         if self.entries.get(id).is_some_and(|e| e.binding.device_id == device) {
@@ -693,6 +701,34 @@ mod tests {
         assert_eq!(store.revoke(DEVICE), 0);
         let signed = assertion(&other, &decision_challenge(&nonce(3), &theirs_binding).unwrap(), &Shape::default());
         assert!(store.verify(&signed.answer(&theirs.id, &theirs_binding), OTHER, Some(&other.passkey), Some(&rp()), t0).is_ok());
+    }
+
+    /// Revoking one request id drops every open challenge for that device and request id, leaving other requests for
+    /// the same device and the same request id for another device untouched.
+    #[test]
+    fn revoke_request_drops_only_matching_device_and_request() {
+        let mut store = Challenges::default();
+        let t0 = Instant::now();
+        let device = authenticator(0xc1, 0);
+        let other = authenticator(0xc5, 0);
+        let target = allow();
+        let other_req = with(&allow(), |b| b.request_id = "req-43".into());
+        let other_dev = with(&allow(), |b| b.device_id = OTHER.into());
+        let dropped_a = store.issue(target.clone(), nonce(1), t0, 0).unwrap();
+        let dropped_b = store.issue(target.clone(), nonce(2), t0, 0).unwrap();
+        let kept_req = store.issue(other_req.clone(), nonce(3), t0, 0).unwrap();
+        let kept_dev = store.issue(other_dev.clone(), nonce(4), t0, 0).unwrap();
+        assert_eq!(store.revoke_request(DEVICE, &target.request_id), 2);
+        assert_eq!(store.revoke_request(DEVICE, &target.request_id), 0);
+        assert_eq!(store.len(), 2);
+        for (issued, n) in [(dropped_a, 1u8), (dropped_b, 2)] {
+            let signed = assertion(&device, &decision_challenge(&nonce(n), &target).unwrap(), &Shape::default());
+            assert_eq!(store.verify(&signed.answer(&issued.id, &target), DEVICE, Some(&device.passkey), Some(&rp()), t0), Err("unknown"));
+        }
+        let signed_req = assertion(&device, &decision_challenge(&nonce(3), &other_req).unwrap(), &Shape::default());
+        assert!(store.verify(&signed_req.answer(&kept_req.id, &other_req), DEVICE, Some(&device.passkey), Some(&rp()), t0).is_ok());
+        let signed_dev = assertion(&other, &decision_challenge(&nonce(4), &other_dev).unwrap(), &Shape::default());
+        assert!(store.verify(&signed_dev.answer(&kept_dev.id, &other_dev), OTHER, Some(&other.passkey), Some(&rp()), t0).is_ok());
     }
 
     /// An answer refused before its check spends its own device's challenge, and frees its place (item 108m).
