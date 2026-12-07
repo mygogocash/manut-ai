@@ -3165,7 +3165,7 @@ A new shop can start from one of `@manut/shop-templates`' three templates: `hand
 type ShopTemplate = {
   id: string;
   name: string;
-  fits: string;                  // one line saying which shops it fits
+  fits: string;                  // one line saying which businesses it fits
   team: string[];                // the members it turns on; Buddy is always on
   routines: { when: string; does: string; asksFirst: boolean }[];
   questions: string[];           // what Buddy asks the owner in the first week
