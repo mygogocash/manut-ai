@@ -214,6 +214,7 @@ describe("MacRemote.search", () => {
             if (m.t === "list") return { t: "chats", chats: [] };
             if (m.t === "search") {
               if ("scope" in m) return { t: "refused", request: "search", reason: "malformed" };
+              if (m.q === "mixed") return { t: "found", hits: [{ chat: "agent:1", kind: "message", ref: "m1", ts: 5, snippet: "chat text" }, { chat: "agent:2", kind: "ask", ref: "a1", ts: 6, snippet: "ask text", waiting: true }], partial: false };
               return { t: "found", hits: [{ chat: "agent:1", kind: "message", ref: "m1", ts: 5, snippet: "fallback hit" }], partial: false };
             }
             return { t: "refused", reason: "unknown_request" };
@@ -241,6 +242,11 @@ describe("MacRemote.search", () => {
         hits: [{ chat: "agent:1", kind: "message", ref: "m1", ts: 5, snippet: "fallback hit" }],
         partial: true,
       });
+      // An older Mac ignores the scope, so each scope keeps only its own hits from the mixed answer.
+      const waitingAsk = { chat: "agent:2", kind: "ask", ref: "a1", ts: 6, snippet: "ask text", waiting: true };
+      const chatText = { chat: "agent:1", kind: "message", ref: "m1", ts: 5, snippet: "chat text" };
+      expect((await remote.search("mixed", { scope: "waiting" }))?.hits).toEqual([waitingAsk]);
+      expect((await remote.search("mixed", { scope: "chats" }))?.hits).toEqual([chatText]);
     } finally {
       machines.dispose();
     }

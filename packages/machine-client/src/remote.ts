@@ -1515,8 +1515,12 @@ export class MacRemote {
       const found = readFound(answer);
       // An older Mac lists waiting asks first and stops at the limit as not partial, so for Chats a full answer may have hidden
       // chat history behind those asks: report it as incomplete rather than as no matches.
-      if (found && scope === "chats" && found.hits.length >= limit) return { ...found, partial: true };
-      return found;
+      if (!found) return found;
+      const full = found.hits.length >= limit;
+      // An older Mac ignores the scope, so its answer mixes waiting asks and chat texts: keep only what the scope asked for.
+      // The completeness check above reads the unfiltered count, since that is what the Mac stopped at.
+      const hits = found.hits.filter((hit) => (scope === "waiting") === (hit.waiting === true));
+      return { ...found, hits, ...(scope === "chats" && full ? { partial: true } : {}) };
     }
     return readFound(answer);
   }
