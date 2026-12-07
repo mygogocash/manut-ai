@@ -86,6 +86,31 @@
 .card-cmd::-webkit-scrollbar {
   width: 6px;
 }
+/* Every file a reworded step names (item 309): the command's quiet panel, one whole name to a line, scrolling inside
+   when long, always above the buttons. */
+.card-files {
+  margin: 0;
+  padding: 12px 14px;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-lg);
+  background: var(--soft);
+  font-family: var(--mono);
+  font-size: var(--fs-12);
+  line-height: 1.6;
+  color: var(--ink);
+  /* two spaces in a name are two spaces: a collapsed name would be a different file */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 172px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+/* A long list scrolls by keyboard too, so it takes focus and shows where it is (3:1 against the card). */
+.card-files:focus-visible {
+  outline: 2px solid var(--aui-primary);
+  outline-offset: 2px;
+}
 .card-cmd::-webkit-scrollbar-track {
   background: transparent;
 }
@@ -152,6 +177,30 @@
   color: var(--aui-muted);
   overflow-wrap: anywhere;
 }
+/* The exact action under a plain sentence (item 309): the agent's words, the command and the folder, one tap away. The
+   summary is the kit's quiet second line; nothing moves when it opens, so Reduce Motion has nothing to stop. */
+.card-details > * + * {
+  margin-top: 8px;
+}
+.card-details-s {
+  width: fit-content;
+  color: var(--aui-muted);
+  font-size: var(--fs-13);
+  cursor: pointer;
+  border-radius: var(--rad);
+}
+.card-details-s:hover {
+  color: var(--ink);
+}
+.card-details-s:focus-visible {
+  outline: 2px solid var(--aui-primary);
+  outline-offset: 2px;
+}
+.card-asked {
+  color: var(--aui-muted);
+  font-size: var(--fs-13);
+  overflow-wrap: anywhere;
+}
 /* The row of answers: the kit's .chips. */
 .card-acts {
   display: flex;
@@ -184,7 +233,7 @@
 }
 /* The main choice the board names is the one black button (.btn.dark): Allow once on an approval (a terminal's Resume
    and send is its Allow once), Send to the owner in a note being passed on, Submit and Answer on a question, Send there
-   on a thread's card. Deny, Allow for session and Always allow stay quiet, and Deny still comes first. */
+   on a thread's card. Not now, Allow for the rest of this chat and Always allow stay quiet, and Not now still comes first. */
 .card-btn.once,
 .card-btn.primary {
   border-color: var(--aui-primary);

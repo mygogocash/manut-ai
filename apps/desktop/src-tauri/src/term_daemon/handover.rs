@@ -281,6 +281,7 @@ pub fn transfer(
     sessions: &mut Terminals,
     until: Instant,
 ) -> io::Result<()> {
+    sessions.flush_held(Instant::now());
     let snapshot = sessions.snapshot()?;
     transfer_snapshot(stream, sessions, &snapshot, until)
 }

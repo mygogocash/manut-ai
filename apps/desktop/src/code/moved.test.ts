@@ -1,6 +1,6 @@
 // The main branch moving while Kit worked, read without a DOM: which files both sides changed, what the shell's answer
 // must look like to be believed, the diff text of each side, and the ask "Let Kit merge" sends. The project is the
-// canvas's baanmali-preorder, whose lane kit/promptpay-qr changed src/checkout.tsx while main changed it too.
+// canvas's northlight-portal, whose lane kit/promptpay-qr changed src/checkout.tsx while main changed it too.
 import { afterEach, describe, expect, it } from "vitest";
 import { DICT, setLang, t } from "../i18n";
 import fixture from "./mainMoved.fixture.json";
@@ -156,10 +156,10 @@ const UPDATE = [
   "index 1a2b3c4..5d6e7f8 100644",
   "--- a/src/checkout.tsx",
   "+++ b/src/checkout.tsx",
-  "@@ -12,3 +12,5 @@ export function Checkout({ order }: Props) {",
-  "   const total = order.items.reduce(sum, 0);",
+  "@@ -12,3 +12,5 @@ export function Checkout({ invoice }: Props) {",
+  "   const total = invoice.items.reduce(sum, 0);",
   "-  return <PayByTransfer amount={total} />;",
-  "+  const qr = promptPayQR(SHOP_ID, total);",
+  "+  const qr = promptPayQR(PAYEE_ID, total);",
   "+  return <PayPanel amount={total} qr={qr} />;",
   " }",
   "\\ No newline at end of file",
@@ -174,10 +174,10 @@ describe("one side's diff", () => {
     expect(f.added).toBe(2);
     expect(f.removed).toBe(1);
     expect(f.lines).toEqual([
-      "@@ -12,3 +12,5 @@ export function Checkout({ order }: Props) {",
-      "   const total = order.items.reduce(sum, 0);",
+      "@@ -12,3 +12,5 @@ export function Checkout({ invoice }: Props) {",
+      "   const total = invoice.items.reduce(sum, 0);",
       "-  return <PayByTransfer amount={total} />;",
-      "+  const qr = promptPayQR(SHOP_ID, total);",
+      "+  const qr = promptPayQR(PAYEE_ID, total);",
       "+  return <PayPanel amount={total} qr={qr} />;",
       " }",
     ]);

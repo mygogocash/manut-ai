@@ -60,10 +60,10 @@ export const routines: Record<keyof typeof en, string> = {
   "routines.err.full": "团队已经有 {max} 个定时任务，这是上限。请先删除一个。",
   "routines.night.label": "夜间不用先问就回复",
   "routines.night.says":
-    "从 {from} 到 {to}，只说明顾客订单到哪了的回复，会直接发出，不再先问你。涉及金额、退款，或找不到的订单，仍会先问你。",
+    "从 {from} 到 {to}，只说明顾客项目进展到哪了的回复，会直接发出，不再先问你。涉及金额、退款，或找不到的项目，仍会先问你。",
   "routines.night.turnOn": "开启",
   "routines.night.cancel": "取消",
-  "routines.night.isOn": "从 {from} 到 {to}，订单进度的回复会自动发出。其他回复仍会先问你。",
+  "routines.night.isOn": "从 {from} 到 {to}，项目进度的回复会自动发出。其他回复仍会先问你。",
   "routines.night.turnOff": "关闭",
   "routines.night.err.notReply": "夜间回复只适用于回复顾客的定时任务。",
   "routines.night.err.notNight": "夜间回复只适用于跨过午夜的时间段内运行的定时任务，例如 21:00 到 08:00。",

@@ -2,7 +2,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { openCode } from "./start";
 
-const ROOT = "/home/you/code/baanmali-preorder";
+const ROOT = "/home/you/code/northlight-portal";
 async function startIn(page: Page, first: string): Promise<string> {
   return page.evaluate(async ([root, text]) => {
     const s = (window as any).__manutSessions;
@@ -78,14 +78,14 @@ for (const source of ["click", "keyboard"] as const) test(`${source} opens the a
     await page.keyboard.press("Enter");
   }
   await expect(page.getByTestId("card-approval")).toBeInViewport();
-  await expect(page.getByTestId("card-approval").locator("button")).toHaveText(["No", "Allow once", "Always allow in this project"]);
+  await expect(page.getByTestId("card-approval").locator("button")).toHaveText(["Not now", "Approve", "Always allow in this project"]);
   await expect(page.getByTestId(`menu-lane-${asking}`)).toHaveAttribute("data-status", "needs_you");
   expect(await writes(page)).toEqual(before);
 });
 
 test("Removed holds a closed lane's kept folder and still asks before removing anything", async ({ page }) => {
   const id = await startIn(page, "Thai date format");
-  const dir = "/home/you/.manut/lanes/baanmali-preorder/thai-date-format";
+  const dir = "/home/you/.manut/lanes/northlight-portal/thai-date-format";
   await page.evaluate(async ([id, dir]) => {
     (window as any).__manutLaneChanged = { [dir]: 2 };
     (window as any).__manutLaneAhead = { [dir]: 1 };

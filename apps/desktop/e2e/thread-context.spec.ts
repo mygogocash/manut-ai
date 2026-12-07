@@ -215,7 +215,7 @@ async function tabTo(page: Page, id: string) {
   await expect(page.getByTestId(id).first()).toBeFocused();
 }
 
-const ROOT = "/home/you/code/baanmali-preorder";
+const ROOT = "/home/you/code/northlight-portal";
 
 /** A coding chat with Claude Code in a lane of ROOT, started with `first` and opened, as the + menu's Chat with Kit does. */
 async function codingChat(page: Page, first: string): Promise<string> {

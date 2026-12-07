@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { rowsOf } from "./diffLayout";
 import { pickedLines, type Cell } from "./diffNote";
 
-const LINES = ["@@ -12,4 +12,5 @@", "   const total = order.items.reduce(sum, 0);", "-  return <PayByTransfer amount={total} />;", "+  const qr = promptPayQR(SHOP_ID, total);", "+  return <PromptPayQR value={qr} />;", " }"];
+const LINES = ["@@ -12,4 +12,5 @@", "   const total = invoice.items.reduce(sum, 0);", "-  return <PayByTransfer amount={total} />;", "+  const qr = promptPayQR(PAYEE_ID, total);", "+  return <PromptPayQR value={qr} />;", " }"];
 const rows = rowsOf(LINES);
 const cell = (i: number, side?: Cell["side"]): Cell => ({ ...rows[i], ...(side ? { side } : {}) });
 
@@ -12,7 +12,7 @@ describe("a selection of lines of one file in the unified layout", () => {
   it("quotes the lines as a patch and names the file and the new file's lines", () => {
     const got = pickedLines("src/checkout.tsx", [cell(3), cell(4)]);
     expect(got?.at).toEqual({ file: "src/checkout.tsx", range: { from: 13, to: 14, side: "new" } });
-    expect(got?.quote).toBe(["+  const qr = promptPayQR(SHOP_ID, total);", "+  return <PromptPayQR value={qr} />;"].join("\n"));
+    expect(got?.quote).toBe(["+  const qr = promptPayQR(PAYEE_ID, total);", "+  return <PromptPayQR value={qr} />;"].join("\n"));
   });
 
   it("says deleted lines are the old file's, and a mix of both is the new file's numbers with the removed lines in the quote", () => {
@@ -32,7 +32,7 @@ describe("a selection of lines of one file in the unified layout", () => {
 
   it("leaves a hunk's rule out of what it quotes and counts a line once", () => {
     const got = pickedLines("src/checkout.tsx", [cell(0), cell(3), cell(3)]);
-    expect(got?.quote).toBe("+  const qr = promptPayQR(SHOP_ID, total);");
+    expect(got?.quote).toBe("+  const qr = promptPayQR(PAYEE_ID, total);");
     expect(got?.at.range).toEqual({ from: 13, to: 13, side: "new" });
   });
 });
@@ -48,6 +48,6 @@ describe("a selection in the split layout", () => {
   it("numbers the left side as the old file, over every line there, context included", () => {
     const got = pickedLines("src/checkout.tsx", [cell(1, "old"), cell(2, "old"), cell(3, "new")]);
     expect(got?.at.range).toEqual({ from: 12, to: 13, side: "old" });
-    expect(got?.quote).toBe(["   const total = order.items.reduce(sum, 0);", "-  return <PayByTransfer amount={total} />;"].join("\n"));
+    expect(got?.quote).toBe(["   const total = invoice.items.reduce(sum, 0);", "-  return <PayByTransfer amount={total} />;"].join("\n"));
   });
 });

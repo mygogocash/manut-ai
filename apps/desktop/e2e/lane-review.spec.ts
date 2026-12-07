@@ -9,15 +9,15 @@ import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { openCode } from "./start";
 
-const ROOT = "/home/you/code/baanmali-preorder";
+const ROOT = "/home/you/code/northlight-portal";
 const SHOTS = process.env.MANUT_SHOTS || "";
 
 const patch = (path: string, body: string[], head: string[] = []) => [`diff --git a/${path} b/${path}`, ...head, `--- a/${path}`, `+++ b/${path}`, ...body].join("\n") + "\n";
 const CHECKOUT = patch("src/checkout.tsx", [
   "@@ -12,4 +12,5 @@",
-  "   const total = order.items.reduce(sum, 0);",
+  "   const total = invoice.items.reduce(sum, 0);",
   "-  return <PayByTransfer amount={total} />;",
-  "+  const qr = promptPayQR(SHOP_ID, total);",
+  "+  const qr = promptPayQR(PAYEE_ID, total);",
   "+  return <PromptPayQR value={qr} />;",
   " }",
 ]);
@@ -117,7 +117,7 @@ test("the Diff draws numbered lines, unified, with three scopes and the whole li
   await expect(removed.locator(".dv-n").first()).toHaveText("13");
   await expect(removed.locator(".dv-n").nth(1)).toHaveText("");
   await expect(checkout(page).locator(".dv-l.add .dv-n:nth-child(2)")).toHaveText(["13", "14"]);
-  await expect(checkout(page).locator(".dv-l.add .dv-t")).toHaveText(["  const qr = promptPayQR(SHOP_ID, total);", "  return <PromptPayQR value={qr} />;"]);
+  await expect(checkout(page).locator(".dv-l.add .dv-t")).toHaveText(["  const qr = promptPayQR(PAYEE_ID, total);", "  return <PromptPayQR value={qr} />;"]);
   // the gutter is no part of what is selected or copied
   expect(await removed.locator(".dv-n").first().evaluate((el) => getComputedStyle(el).userSelect)).toBe("none");
   await expect(page.getByTestId("lane-diff-prev")).toHaveCount(0);
@@ -133,7 +133,7 @@ test("side by side puts the removed line against the added one, and the choice i
   await expect(change.locator(".dv-l.del")).toHaveAttribute("data-side", "old");
   await expect(change.locator(".dv-l.add")).toHaveAttribute("data-side", "new");
   await expect(change.locator(".dv-l.del .dv-t")).toHaveText("  return <PayByTransfer amount={total} />;");
-  await expect(change.locator(".dv-l.add .dv-t")).toHaveText("  const qr = promptPayQR(SHOP_ID, total);");
+  await expect(change.locator(".dv-l.add .dv-t")).toHaveText("  const qr = promptPayQR(PAYEE_ID, total);");
   await expect(change.locator(".dv-l.del .dv-n")).toHaveText("13");
   await expect(change.locator(".dv-l.add .dv-n")).toHaveText("13");
   const left = (await change.locator(".dv-l.del").boundingBox())!;
@@ -274,7 +274,7 @@ test("a note on selected lines becomes a chip with the file and the line range, 
   await page.getByTestId("composer").press("Enter");
   const bubble = page.getByTestId("bubble-carry").first();
   await expect(bubble).toContainText("src/checkout.tsx:L13-L14");
-  await expect(bubble).toContainText("+  const qr = promptPayQR(SHOP_ID, total);");
+  await expect(bubble).toContainText("+  const qr = promptPayQR(PAYEE_ID, total);");
   await expect(bubble).toContainText("+  return <PromptPayQR value={qr} />;");
   await expect(page.getByTestId("bubble-carry-note").first()).toHaveText("check the QR size");
   await expect(page.getByTestId("carry-chip")).toHaveCount(0);
@@ -317,7 +317,7 @@ test("in the split layout a drag that begins on the right side takes the right s
   await page.getByTestId("composer").fill("Look.");
   await page.getByTestId("composer").press("Enter");
   const bubble = page.getByTestId("bubble-carry").first();
-  await expect(bubble).toContainText("+  const qr = promptPayQR(SHOP_ID, total);");
+  await expect(bubble).toContainText("+  const qr = promptPayQR(PAYEE_ID, total);");
   await expect(bubble).toContainText("+  return <PromptPayQR value={qr} />;");
   await expect(bubble).not.toContainText("PayByTransfer");
 });

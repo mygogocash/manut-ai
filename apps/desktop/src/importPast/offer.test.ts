@@ -3,6 +3,7 @@
 // folders, the record this computer keeps, and when a launch looks at all.
 import { describe, expect, it } from "vitest";
 import { addedFolders, parseFolderPrefs, type FolderPrefs } from "../sessions/folders";
+import { cleanShop, DOES, toggleIn } from "../onboarding/shop";
 import {
   bringOver,
   hasNew,
@@ -14,6 +15,7 @@ import {
   pickedConversations,
   readFound,
   shouldLook,
+  writesCode,
   skipParts,
   type ImportFound,
   type ImportStep,
@@ -170,9 +172,30 @@ describe("the record this computer keeps", () => {
 
   it("looks on a launch only where it can, after the first-run setup, and only until the offer was made", () => {
     const fresh = { offered: false, folders: [] };
-    expect(shouldLook(fresh, { can: true, firstRun: false })).toBe(true);
-    expect(shouldLook(fresh, { can: true, firstRun: true })).toBe(false);
-    expect(shouldLook(fresh, { can: false, firstRun: false })).toBe(false);
-    expect(shouldLook({ offered: true, folders: [] }, { can: true, firstRun: false })).toBe(false);
+    expect(shouldLook(fresh, { can: true, firstRun: false, codes: true })).toBe(true);
+    expect(shouldLook(fresh, { can: true, firstRun: true, codes: true })).toBe(false);
+    expect(shouldLook(fresh, { can: false, firstRun: false, codes: true })).toBe(false);
+    // item 310: not for someone who did not say they write code
+    expect(shouldLook(fresh, { can: true, firstRun: false, codes: false })).toBe(false);
+    expect(shouldLook({ offered: true, folders: [] }, { can: true, firstRun: false, codes: true })).toBe(false);
+  });
+});
+
+describe("whether the person said they write code (item 310)", () => {
+  it("is yes only when the setup's saved 'what you do' picks include coding", () => {
+    expect(writesCode(JSON.stringify({ person: "Fon", does: ["content", "coding"] }))).toBe(true);
+    expect(writesCode(JSON.stringify({ does: ["content", "service"] }))).toBe(false);
+    expect(writesCode(JSON.stringify({ does: [] }))).toBe(false);
+  });
+
+  it("is reachable: a profile the setup writes after the Write code chip is picked says yes (the first review's finding)", () => {
+    const picked = toggleIn(DOES, [], "coding");
+    expect(writesCode(JSON.stringify(cleanShop({ shop: "Baan Mali", does: picked })))).toBe(true);
+    expect(writesCode(JSON.stringify(cleanShop({ shop: "Baan Mali", does: ["products"] })))).toBe(false);
+  });
+
+  it("is no for a copy an earlier version kept, a missing one and storage that is not JSON", () => {
+    expect(writesCode(JSON.stringify({ shop: "Baan Mali", sells: "Candles", places: ["line"] }))).toBe(false);
+    for (const raw of [null, "", "not json", "[]", "7", JSON.stringify({ does: "coding" })]) expect(writesCode(raw)).toBe(false);
   });
 });
