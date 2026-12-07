@@ -8,7 +8,11 @@
 
 ## Before and after measurements
 
-Measured on `origin/alpha` at `8f77607cc` after setting `OUT` to a writable absolute path (for example `export OUT="$(mktemp -d)"`), with `cd apps/desktop && pnpm exec tsc -b && pnpm exec vite build --outDir $OUT/desktop-dist --emptyOutDir` followed by `node ../../docs/perf-baseline/sizes.mjs $OUT/desktop-dist 30`.
+How each column was produced. The baseline is commit `8f77607cc` (the state before this change) and "After" is this branch's head. `sizes.mjs` prints KiB to one decimal and lists only the 12 largest non-JS/CSS files, so it is the source of the KiB totals per extension and of the whole-`dist` KiB, and it is not the source of any byte value or of the per-tone rows.
+
+1. Per-asset bytes, Before: `git cat-file -s 8f77607cc:apps/desktop/src/assets/sounds/<Tone>.wav` for each of the five tones, and `git cat-file -s 8f77607cc:apps/desktop/src/assets/fonts/SymbolsNerdFontMono-Regular.woff2` for the font. After: `stat -f %z apps/desktop/src/assets/sounds/<Tone>.m4a apps/desktop/src/assets/fonts/SymbolsNerdFontMono-Regular.woff2` from the repository root. Both were re-run on 7 Dec 2026 and gave the byte values in the table. Each KiB cell in the per-asset rows is that byte value divided by 1024.
+2. Group and `dist` figures, both revisions: check out the revision (`git worktree add "$OUT/before" 8f77607cc` for Before, this branch for After), run `export OUT="$(mktemp -d)"` first, then `cd apps/desktop && pnpm exec tsc -b && pnpm exec vite build --outDir "$OUT/<before-or-after>-dist" --emptyOutDir` and `node ../../docs/perf-baseline/sizes.mjs "$OUT/<before-or-after>-dist" 30`. The `TOTAL <ext>` and `TOTAL all` lines give the KiB columns for the `.woff2`, `.css`, `.js` and whole-`dist` rows. The gzip and `.m4a` figures come from the same lines.
+3. Group bytes (the After `.woff2`, `.css` and `.js` byte cells, and the Before `.woff2` cell): `find "$OUT/<before-or-after>-dist" -name '*.woff2' -exec stat -f %z {} + | awk '{s+=$1} END {print s}'`, with the `-name` pattern changed for `.css` and `.js`. The `n/a` cells are Before values that were only read from `sizes.mjs` in KiB and not recomputed in bytes.
 
 | Asset or bundle group | Before (bytes) | Before (KiB) | After (bytes) | After (KiB) | Delta (KiB) | Delta (%) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
