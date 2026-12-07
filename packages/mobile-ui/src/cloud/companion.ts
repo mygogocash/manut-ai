@@ -112,7 +112,9 @@ export function refusalOf(answer: WebAnswer): CompanionRefusal {
     case "file_too_long":
       return "bad_file";
     default:
-      return "unavailable";
+      // A 403 for any other reason ends the session as it does for every other read (`endsSession`); a 503 stays
+      // unavailable (CodeRabbit on #571).
+      return answer.status === 403 ? "session_ended" : "unavailable";
   }
 }
 
@@ -220,6 +222,9 @@ export async function openCompanion(api: CompanionApi, shop: string, want = COMP
   return queue.length === 0 ? { ok: true, value: empty } : readOlder(api, shop, empty, want);
 }
 
+/// How long a send waits on the reread of history after the server has taken its words.
+export const RECONCILE_MS = 8000;
+
 /// Whether the owner's chat switch lets a message through now, read alone (no messages), so an open conversation learns of a
 /// switch turned off or back on without paging. Null when the read failed: the caller keeps what it knew.
 export async function readCanSend(api: CompanionApi, shop: string): Promise<boolean | null> {
@@ -229,7 +234,7 @@ export async function readCanSend(api: CompanionApi, shop: string): Promise<bool
 
 /// Sends the owner's words to the companion. On success the pager holds the message and Manut's answer at its end, and
 /// knows the segment they were written to (a new one at a rollover, which needs nothing else from the page).
-export async function sendToCompanion(api: CompanionApi, shop: string, text: string, pager: Pager, file?: { name: string; text: string }): Promise<Read<Pager>> {
+export async function sendToCompanion(api: CompanionApi, shop: string, text: string, pager: Pager, file?: { name: string; text: string }): Promise<Read<Pager & { answer: CompanionMessage | null; ended?: CompanionRefusal }>> {
   let read = await ask(() => api.send({ shop, text, ...(file ? { file } : {}) }));
   // As in openCompanion: an ended workspace session is opened again once and the send made again. A 401 means the message
   // was not accepted, so sending it again cannot write it twice.
@@ -246,21 +251,45 @@ export async function sendToCompanion(api: CompanionApi, shop: string, text: str
   if (!thread) return { ok: false, why: "unavailable" };
   const written = [messageOf(thread.id, read.value.message), messageOf(thread.id, read.value.answer)].filter((one): one is CompanionMessage => one !== null);
   const held = new Set(pager.messages.map((one) => one.key));
+  // The answer this send wrote is named apart from the history, so a caller announces it and not another tab's later answer
+  // that a reread brought in.
+  const answer = messageOf(thread.id, read.value.answer);
   const fresh = written.filter((one) => !held.has(one.key));
-  if (fresh.length === 0 || continues(pager.messages.at(-1), thread.id, fresh[0]!)) {
-    return { ok: true, value: { ...pager, messages: [...pager.messages, ...fresh], live: thread.id } };
+  const appended = { ...pager, messages: [...pager.messages, ...fresh], live: thread.id, answer };
+  // A pager that holds nothing takes the shortcut only for the conversation's first send, which is segment 1. A later
+  // segment's m1 after an empty pager is a rollover, and the older history is still to be offered, so it reads again.
+  if (fresh.length === 0 || (continues(pager.messages.at(-1), thread.id, fresh[0]!) && (pager.messages.length > 0 || thread.segment === 1))) {
+    return { ok: true, value: appended };
   }
   // Another device wrote between what this page last read and this exchange (or the segment rolled over meanwhile): the
   // exchange does not follow the last message held, and the older-messages cursor can only fill gaps above the first one, so
   // the missing messages are read now and the whole tail merged by id.
-  const missing = await readTail(api, shop, pager.messages.at(-1)?.key.split("/")[0], thread.id, held);
-  if (missing === null) {
-    // The exchange is written whatever this read says: the person's words and Manut's answer are kept, appended as before.
-    return { ok: true, value: { ...pager, messages: [...pager.messages, ...fresh], live: thread.id } };
+  // The send is already committed, so the receipt must not wait on history without a bound: the reread has a deadline, and
+  // past it, or when a read fails, the appended pager is the answer, since the sent words showing beats losing them.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const gave = new Promise<"late">((done) => {
+    timer = setTimeout(() => done("late"), RECONCILE_MS);
+  });
+  // A pager that holds nothing has no tail to merge into: the conversation is read again from its newest page, so the older
+  // history stays on offer behind it (a rollover's earlier segment, or what another tab wrote), and the pager comes from that.
+  if (pager.messages.length === 0) {
+    const reopened = await Promise.race([openCompanion(api, shop, Math.max(COMPANION_PAGE, written.length + 2)), gave]);
+    clearTimeout(timer);
+    if (reopened === "late") return { ok: true, value: appended };
+    if (!reopened.ok) return reopened.why === "signed_out" || reopened.why === "session_ended" ? { ok: true, value: { ...appended, ended: reopened.why } } : { ok: true, value: appended };
+    return written.every((one) => reopened.value.messages.some((m) => m.key === one.key)) ? { ok: true, value: { ...reopened.value, answer } } : { ok: true, value: appended };
+  }
+  const missing = await Promise.race([readTail(api, shop, pager.messages.at(-1)?.key.split("/")[0], thread.id, held), gave]);
+  clearTimeout(timer);
+  if (missing === "late") return { ok: true, value: appended };
+  if (!Array.isArray(missing)) {
+    // The send committed, but the reread may have found the session over. That refusal is kept beside the success, so a
+    // caller that checks the account for it on any other read still does, and keeps nothing of the old scope.
+    return missing === "signed_out" || missing === "session_ended" ? { ok: true, value: { ...appended, ended: missing } } : { ok: true, value: appended };
   }
   const merged = new Set(held);
   const tail = [...missing, ...fresh].filter((one) => !merged.has(one.key) && (merged.add(one.key), true));
-  return { ok: true, value: { ...pager, messages: [...pager.messages, ...tail], live: thread.id } };
+  return { ok: true, value: { ...pager, messages: [...pager.messages, ...tail], live: thread.id, answer } };
 }
 
 /// The number in a message's id (`m33` is 33), or null for an id this build cannot order.
@@ -281,13 +310,13 @@ function continues(tail: CompanionMessage | undefined, segment: string, first: C
 
 /// The newest pages of a segment, read back until one holds a message already held (or the segment's start): what the page
 /// has not seen of it, oldest first. Null when a read failed, so the caller keeps what it has.
-async function readNewest(api: CompanionApi, shop: string, segment: string, held: ReadonlySet<string>): Promise<CompanionMessage[] | null> {
+async function readNewest(api: CompanionApi, shop: string, segment: string, held: ReadonlySet<string>): Promise<CompanionMessage[] | CompanionRefusal> {
   const pages: CompanionMessage[][] = [];
   let before = "";
   // A segment holds at most 1,000 messages, so five pages of 200 reach its start; the bound only guards a bad answer.
   for (let round = 0; round < 6; round += 1) {
     const read = await ask(() => api.thread(shop, segment, { ...(before ? { before } : {}), limit: 200 }));
-    if (!read.ok) return null;
+    if (!read.ok) return read.why;
     const page = (Array.isArray(read.value.messages) ? read.value.messages : []).map((one) => messageOf(segment, one)).filter((one): one is CompanionMessage => one !== null);
     // On the page that reaches the held messages, everything up to the last one held is older than what the phone shows (a
     // 200-message page can reach back past the first held message), so only the suffix after it is new. Filtering by id alone
@@ -303,12 +332,12 @@ async function readNewest(api: CompanionApi, shop: string, segment: string, held
 
 /// What the page missed: the segment it last read to its end first (so a rollover leaves nothing behind), then the segment
 /// the exchange was written to when that is another.
-async function readTail(api: CompanionApi, shop: string, tailSegment: string | undefined, written: string, held: ReadonlySet<string>): Promise<CompanionMessage[] | null> {
+async function readTail(api: CompanionApi, shop: string, tailSegment: string | undefined, written: string, held: ReadonlySet<string>): Promise<CompanionMessage[] | CompanionRefusal> {
   const segments = tailSegment && tailSegment !== written ? [tailSegment, written] : [written];
   const out: CompanionMessage[] = [];
   for (const segment of segments) {
     const more = await readNewest(api, shop, segment, held);
-    if (more === null) return null;
+    if (!Array.isArray(more)) return more;
     out.push(...more);
   }
   return out;

@@ -4,7 +4,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { openCode, startDone } from "./start";
 
 const ROOT = "/home/you/code/baanmali-site";
-const REPO = "baanmali/site";
+const REPO = "northlight/site";
 const KEY = `github:${REPO}:12`;
 const FAKE = `ghp_${"X".repeat(36)}`;
 

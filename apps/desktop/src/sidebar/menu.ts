@@ -132,6 +132,8 @@ export interface RecentThread {
   needs?: boolean;
   /** What the runtime says it is (a conversation with Buddy, or the team's work, item 102l-2); a row's menu offers Remove for a conversation. */
   kind?: ThreadRow["kind"];
+  /** What a link to it names, for a conversation the workspace keeps (item 331b). */
+  link?: ThreadRow["link"];
 }
 
 /** The `n` threads of the listed members with the newest activity, newest first. */
@@ -167,7 +169,7 @@ export function recentParts(
   const working = opts.working ?? (() => false);
   const all = threadsNewestFirst(threads, members).map((e) => ({ key: threadRowKey(e.bot, e.row.thread), needs: needs(e.bot, e.row), working: working(e.bot, e.row), e }));
   const places = arrange(all, marks, now);
-  const of = (x: (typeof all)[number]): RecentThread => ({ bot: x.e.bot, thread: x.e.row.thread, title: x.e.row.title, ts: x.e.ts, working: x.working, ...(x.needs ? { needs: true } : {}), ...(x.e.row.kind ? { kind: x.e.row.kind } : {}) });
+  const of = (x: (typeof all)[number]): RecentThread => ({ bot: x.e.bot, thread: x.e.row.thread, title: x.e.row.title, ts: x.e.ts, working: x.working, ...(x.needs ? { needs: true } : {}), ...(x.e.row.kind ? { kind: x.e.row.kind } : {}), ...(x.e.row.link ? { link: x.e.row.link } : {}) });
   // a chat that needs the person stays in Recent whatever else it is doing
   const away = (x: (typeof all)[number]) => !!opts.group && x.working && !x.needs;
   return {

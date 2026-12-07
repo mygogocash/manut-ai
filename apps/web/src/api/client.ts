@@ -119,6 +119,8 @@ const WEB_SHOP_ROUTES: ReadonlySet<string> = new Set<WebShopRoute>([
   "GET /v1/web/routines",
   "POST /v1/web/routines/pause",
   "POST /v1/web/routines/resume",
+  "POST /v1/web/routines/removal",
+  "POST /v1/web/routines/removal/decision",
   "POST /v1/web/routines/remove",
   "POST /v1/web/routines/allowance",
   "POST /v1/web/routines/allowance/revoke",
@@ -624,6 +626,8 @@ export function createHttpApi(options: HttpApiOptions): PilotApi {
     webSignOut: async () => {
       await request<unknown>({ method: "POST", path: "/v1/web/sign-out", body: {}, web: true });
     },
+    webChatByLink: (shop, thread, before) =>
+      answerOf(send({ method: "GET", path: "/v1/web/chat/link", query: before === undefined ? { shop, thread } : { shop, thread, before }, web: true })),
     webNotify: (shop) => answerOf(send({ method: "GET", path: "/v1/web/notify", query: { shop }, web: true })),
     webNotifyPrefs: (shop, on) => answerOf(send({ method: "PUT", path: "/v1/web/notify/prefs", body: { shop, on }, web: true })),
     webNotifyDevice: (shop, web) =>

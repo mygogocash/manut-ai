@@ -1,9 +1,10 @@
 // Machine management keeps its reads in memory and offers only requests that this machine advertises for this device.
 import { useEffect, useId, useState } from "react";
-import { updatePlan, type MachineInfo, type Machines, type MacRemote } from "@manut/machine-client";
+import { ROLE_PROJECTS_MAX, roleView, updatePlan, type MachineInfo, type MachineRoleStatus, type Machines, type MacRemote, type RoleView } from "@manut/machine-client";
 import { within, type Grant, type Preference } from "@manut/remote-channel";
 import { type Key, t } from "../i18n";
 import { OperationFeedback } from "./MachineChat";
+import { roleWords } from "./roleWords";
 
 const GRANTS: { grant: Grant; key: Key }[] = [
   { grant: { level: "watch", terminal: false, manage: false }, key: "machines.manage.watch" },
@@ -44,6 +45,39 @@ function LevelPicker({ ceiling, value, onChange, label, disabled }: { ceiling: G
   return <div><label htmlFor={id}>{label}</label><select id={id} className="input" disabled={disabled} value={GRANTS.findIndex((v) => same(v.grant, value))} onChange={(e) => { const picked = GRANTS[Number(e.target.value)]; if (picked && within(picked.grant, ceiling)) onChange(picked.grant); }}>
     {GRANTS.map((v, i) => within(v.grant, ceiling) && <option key={i} value={i}>{t(v.key)}</option>)}
   </select></div>;
+}
+
+/** A role as this screen says it: 278f's words, with Anything said too, since here it is one of the choices. */
+const sayRole = (role: RoleView) => roleWords(role) ?? t("machines.role.any");
+
+/** What the machine is kept for, changed from afar (item 278g; part 14, the owner's yes to question 10). Offered only to a connection the machine
+ *  lets send `set_role` (Work and Manage). The new role is named on screen beside the button and again on the passkey's own sheet, and the
+ *  machine asks for the passkey every time, binding its challenge to exactly this role. Only projects this machine listed can be ticked. */
+function RoleSection({ remote, locked }: { remote: MacRemote; locked: boolean }) {
+  const view = remote.view;
+  const machine = view.phase === "paired" ? view.machine : null;
+  const projects = view.phase === "paired" ? view.projects : [];
+  const now: MachineRoleStatus = machine?.status.role ?? { kind: "any" };
+  const [wanted, setWanted] = useState<MachineRoleStatus>(now);
+  const [result, setResult] = useState<"done" | "failed" | null>(null);
+  const groupId = useId();
+  if (!machine) return null;
+  const ticked = wanted.kind === "projects" ? wanted.projects.filter((id) => projects.some((p) => p.id === id)) : [];
+  const next: MachineRoleStatus = wanted.kind === "projects" ? { kind: "projects", projects: ticked } : { kind: wanted.kind };
+  const same = JSON.stringify(roleView(next, projects)) === JSON.stringify(roleView(now, projects));
+  const pick = (kind: MachineRoleStatus["kind"]) => { setResult(null); setWanted(kind === "projects" ? { kind, projects: now.kind === "projects" ? now.projects : [] } : { kind }); };
+  const tick = (id: string, on: boolean) => { setResult(null); setWanted({ kind: "projects", projects: on ? [...ticked.filter((p) => p !== id), id].slice(0, ROLE_PROJECTS_MAX) : ticked.filter((p) => p !== id) }); };
+  const apply = async () => { const answer = await remote.setRole(next); setResult(answer?.t === "done" ? "done" : "failed"); };
+  return <fieldset data-testid="machine-role" aria-labelledby={groupId}>
+    <legend id={groupId}>{t("machines.manage.role")}</legend>
+    <p>{t("machines.manage.role.now", { role: sayRole(roleView(now, projects)) })}</p>
+    {(["any", "projects", "named"] as const).map((kind) => <label key={kind}><input type="radio" name={groupId} data-testid={`machine-role-${kind}`} checked={wanted.kind === kind} disabled={locked} onChange={() => pick(kind)} />{t(`machines.manage.role.${kind}`)}</label>)}
+    {wanted.kind === "projects" && <ul>{projects.map((p) => <li key={p.id}><label><input type="checkbox" data-testid={`machine-role-project-${p.id}`} checked={ticked.includes(p.id)} disabled={locked || !ticked.includes(p.id) && ticked.length >= ROLE_PROJECTS_MAX} onChange={(e) => tick(p.id, e.target.checked)} />{p.name}</label></li>)}</ul>}
+    {wanted.kind === "projects" && ticked.length >= ROLE_PROJECTS_MAX && <p>{t("machines.manage.role.max", { n: ROLE_PROJECTS_MAX })}</p>}
+    {!same && <p data-testid="machine-role-next">{t("machines.manage.role.next", { role: sayRole(roleView(next, projects)) })}</p>}
+    <button className="btn" type="button" data-testid="machine-role-apply" disabled={locked || same} onClick={() => void apply()}>{t("machines.manage.role.apply")}</button>
+    {result && <p role="status">{t(result === "done" ? "machines.manage.role.done" : "machines.manage.failed")}</p>}
+  </fieldset>;
 }
 
 interface Connection { id: string; name: string; grant: Grant; lastSeen: number }
@@ -90,6 +124,7 @@ export function MachineManagement({ remote, machines, id }: { remote: MacRemote;
       <LevelPicker ceiling={grant} value={narrow} onChange={setNarrow} label={t("machines.manage.narrow")} disabled={locked} />
       <button className="btn" type="submit" disabled={locked || !within(narrow, grant) || same(narrow, grant)}>{t("machines.manage.apply")}</button>
     </form>}
+    {remote.may("set_role") && <RoleSection remote={remote} locked={locked} />}
     <div className="rm-acts">
       {remote.may("report") && <button type="button" className="btn" disabled={locked} data-testid="machine-manage-details" onClick={() => void read()}>{t("machines.manage.details")}</button>}
       {remote.may("pair_code") && <button type="button" className="btn" disabled={locked} data-testid="machine-manage-pair" onClick={() => void pair()}>{t("machines.manage.pair")}</button>}

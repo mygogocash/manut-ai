@@ -34,7 +34,8 @@ export const thread = {
   "thread.empty": "No messages yet",
   "thread.cmdList": "New chat command",
   "thread.cmdHint": "New chat with {name}",
-  "thread.cmdFiles": "Files cannot start a chat. Send ./thread first, then add them in the chat.",
+  "thread.cmdOld": "Old name for {name}, still works",
+  "thread.cmdFiles": "Files cannot start a chat. Send ./chat first, then add them in the chat.",
   "thread.newWith": "New chat with {name}",
   // a thread the connected runtime marks (item 102l-2): a conversation with Manut, or the team's work on a task
   "thread.kind.chat": "Chat",

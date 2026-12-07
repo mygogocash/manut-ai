@@ -84,6 +84,9 @@ struct State {
     list: Vec<Value>,
     /// The JSON last written, so a save that changes nothing writes nothing (the page saves on every change of the store).
     last: Option<String>,
+    /// The kept list is the one in the file. A failed write leaves the list kept in memory and this false, so a later save that
+    /// is older than it cannot say the core holds the list durably.
+    durable: bool,
 }
 
 /// The session list of this run of the app.
@@ -158,12 +161,12 @@ impl Table {
             Some((at, list)) => (true, at, list),
             None => (false, 0, Vec::new()),
         };
-        Table { path: Some(path), volatile: false, inner: Mutex::new(State { saved, at, list, last: None }) }
+        Table { path: Some(path), volatile: false, inner: Mutex::new(State { saved, at, list, last: None, durable: saved }) }
     }
 
     /// A list kept in memory only.
     pub fn memory() -> Table {
-        Table { path: None, volatile: false, inner: Mutex::new(State { saved: false, at: 0, list: Vec::new(), last: None }) }
+        Table { path: None, volatile: false, inner: Mutex::new(State { saved: false, at: 0, list: Vec::new(), last: None, durable: false }) }
     }
 
     /// The list of a computer with no home folder: in memory, and every save says it was not written.
@@ -206,8 +209,19 @@ impl Table {
         }
         let mut s = self.state();
         if s.saved && at < s.at {
-            // Saves run on separate threads and can arrive out of order; an older list must not replace the newer one (its
-            // sender already has the newer list's answer, so this is not an error).
+            // Saves run on separate threads and can arrive out of order; an older list must not replace the newer one. The
+            // page orders its saves past every `at` it has seen (`resumeBoot.ts`), so this is a save that really is older. It
+            // is acknowledged only when the core holds the newer list durably: a table with no home, or a file whose write
+            // failed, says so instead, as the newer list's own save did, and a failed write is tried again with the list kept.
+            if self.volatile {
+                return Err("memory_only".into());
+            }
+            if !s.durable {
+                let kept = serde_json::to_string(&json!({ "sessions": VERSION, "at": s.at, "list": s.list })).map_err(|e| e.to_string())?;
+                self.write(&kept)?;
+                s.last = Some(kept);
+                s.durable = true;
+            }
             return Ok(());
         }
         s.saved = true;
@@ -217,15 +231,23 @@ impl Table {
             // A table with no home still has nowhere to keep the list, so an identical retry says so again.
             return if self.volatile { Err("memory_only".into()) } else { Ok(()) };
         }
+        s.durable = false;
+        self.write(&text)?;
+        s.last = Some(text);
+        s.durable = self.path.is_some();
+        if self.volatile {
+            return Err("memory_only".into());
+        }
+        Ok(())
+    }
+
+    /// Write `text` to the file, if there is one.
+    fn write(&self, text: &str) -> Result<(), String> {
         if let Some(path) = &self.path {
             if let Some(dir) = path.parent() {
                 fs::create_dir_all(dir).map_err(|e| e.to_string())?;
             }
             write_private(&path.with_extension("json.tmp"), path, text.as_bytes())?;
-        }
-        s.last = Some(text);
-        if self.volatile {
-            return Err("memory_only".into());
         }
         Ok(())
     }
@@ -396,6 +418,32 @@ mod tests {
         let got = t.read();
         assert_eq!(got.at, 20);
         assert_eq!(got.list[0]["id"], "s2");
+    }
+
+    #[test]
+    fn an_older_save_on_a_table_with_no_home_still_says_it_is_not_durable() {
+        let t = Table::without_home();
+        assert_eq!(t.save(20, vec![row("s2")]), Err("memory_only".to_string()));
+        assert_eq!(t.save(10, vec![row("s1")]), Err("memory_only".to_string()));
+        assert_eq!(t.read().list[0]["id"], "s2");
+    }
+
+    #[test]
+    fn an_older_save_after_a_failed_write_does_not_say_the_newer_list_is_kept_until_it_is() {
+        let dir = temp("stale-fail");
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("sessions.json");
+        // a folder where the file should be: the write of the newer list fails
+        fs::create_dir_all(path.join("x")).unwrap();
+        let t = Table::open(path.clone());
+        assert!(t.save(20, vec![row("s2")]).is_err());
+        assert!(t.save(10, vec![row("s1")]).is_err(), "nothing is on disk, so the older save cannot be acknowledged");
+        // the folder goes; the older save now writes the retained newer list, and only then says Ok
+        fs::remove_dir_all(&path).unwrap();
+        assert_eq!(t.save(10, vec![row("s1")]), Ok(()));
+        let again = Table::open(path).read();
+        assert_eq!((again.at, again.list[0]["id"].clone()), (20, json!("s2")), "the file holds the newer list");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -357,10 +357,11 @@ async function ingressRateGate(request: Request, pathname: string, env: Env, art
   else if (relay) binding = relay.role === "socket" ? env.RELAY_HOST_LIMITER : env.RELAY_PHONE_LIMITER;
   else return null;
 
-  // The web contract: every answer under /v1/web/ is no-store, the limiter's own failures included.
-  // A chat link's public answers carry the public headers whatever stops them here, the limiter's own failures included.
-  const noStore: Record<string, string> = pathname.startsWith("/v1/web/") ? { "cache-control": "no-store" } :
-    isPublicChatPath(pathname) ? { ...PUBLIC_CHAT_HEADERS } : {};
+  // The web contract: every answer under /v1/web/ is no-store, the limiter's own failures included. So are the search's and
+  // the chat's, whose routes answer no-store: a refusal here comes before the route runs, so it must say the same
+  // (CodeRabbit on #518). A chat link's public answers carry the public headers whatever stops them here.
+  const noStore: Record<string, string> = pathname.startsWith("/v1/web/") || pathname === SEARCH_PATH || isChatPath(pathname)
+    ? { "cache-control": "no-store" } : isPublicChatPath(pathname) ? { ...PUBLIC_CHAT_HEADERS } : {};
   if (!binding || !key) return Response.json({ error: "rate_limit_unavailable" }, { status: 503, headers: noStore });
   try {
     const { success } = await binding.limit({ key });
@@ -465,9 +466,12 @@ const ADMIN_METHODS = new Set([
   // in the body (run) or the query (drafts).
   "POST /v1/admin/workers/run", "GET /v1/admin/workers/drafts",
   // The people around a shop (people.ts), on the owner's word: read them, invite a helper (a link to copy; nothing is
-  // sent), revoke an invite, remove a helper, and set or clear cover. The tenant travels in the query or the body.
+  // sent), revoke an invite, remove a helper, set or clear cover, turn a helper's grant on or off and sign one of a helper's
+  // devices out (item 237k). The tenant travels in the query or the body.
   "GET /v1/admin/people", "POST /v1/admin/people/invites", "POST /v1/admin/people/invites/revoke",
   "POST /v1/admin/people/remove", "POST /v1/admin/people/away", "POST /v1/admin/people/away/clear",
+  // A helper's grants and the sign-out of one of their devices are the owner's own (item 237k, the lead's ruling on #425, as
+  // item 237i's access): they have no operator route here, and people.ts marks them owner-only as well.
   // Several shops (shops.ts): link the account a code names to a shop as its owner, and unlink it. The tenant and the
   // code travel in the body.
   "POST /v1/admin/shops/owner", "POST /v1/admin/shops/owner/unlink",

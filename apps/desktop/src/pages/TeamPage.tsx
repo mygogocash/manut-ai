@@ -92,7 +92,7 @@ const JOINED_MS = 30_000;
 export interface TeamRow {
   name: string;
   displayName: string;
-  /** what the member does ("Sales chat"), as the runtime describes it */
+  /** what the member does ("Customer messages"), as the runtime describes it */
   description: string;
   status: MemberStatus;
   open: () => void;
@@ -786,9 +786,10 @@ function ShopTeam({ shop }: { shop: string | null }) {
   const [error, setError] = useState<string | null>(null);
   // What an operation of this page found (Pause, Resume, Add, Remove): the team as the runtime has it after the change. It outranks every
   // read of the team still on its way, here and in the banner, so a slow read cannot put an older team back (pages/pauseShared.ts).
-  const settled = (next: TeamState) => {
-    sharedPause.settle(next, shop);
-    setState({ kind: "ready", value: next });
+  // `order` is the operation's place from when it was sent (`sharedPause.issue`): an answer older than one already settled, of this kind of
+  // operation or the other, is not drawn (CodeRabbit on #546).
+  const settled = (next: TeamState, order?: number) => {
+    if (sharedPause.settle(next, shop, order)) setState({ kind: "ready", value: next });
   };
   // A press anywhere but the open menu and its button closes it. The focus goes to the first entry as the menu opens and
   // back to its button when it closes, unless the person has already put it somewhere else.
@@ -841,10 +842,11 @@ function ShopTeam({ shop }: { shop: string | null }) {
     setSaved(false);
     setJoined(null);
     try {
+      const order = sharedPause.issue(shop);
       const next = await change();
       // Nothing changed: the owner pressed Keep while the removal was being approved, so it was never carried out.
       if (!next) return false;
-      settled(next);
+      settled(next, order);
       return true;
     } catch (e) {
       setError(e instanceof Error ? e.message : String((e as { message?: unknown })?.message ?? e));
@@ -939,9 +941,10 @@ function ShopTeam({ shop }: { shop: string | null }) {
   // removed it (addMemberRules.ts `undoRemoval`). It is the toast's, so it still works after the person has left this page; a refusal,
   // or a press made after another shop was shown, is said by a toast of its own.
   const undoRemove = async (name: string, displayName: string) => {
+    const order = sharedPause.issue(shop);
     const done = await undoRemoval({ member: name, shop, viewing: () => getStore().getState().shops.current, add: getStore().actions.teamAdd });
     if (done.kind === "restored") {
-      settled(done.team);
+      settled(done.team, order);
       setJoined(name);
       sayToast(t("team.members.restored", { name: displayName }));
     } else if (done.kind === "elsewhere") {
@@ -1070,8 +1073,9 @@ function ShopTeam({ shop }: { shop: string | null }) {
     // the question can be open when the connection goes: nothing is sent into it (CodeRabbit, 5 Dec 2026)
     if (!online) return;
     dispatch({ type: "begin" });
+    const order = sharedPause.issue(shop);
     const step = await pauseStep(() => (resuming ? s.teamResume() : s.teamPause()), resuming);
-    if (step.state) settled(step.state);
+    if (step.state) settled(step.state, order);
     dispatch(step.action);
   };
 

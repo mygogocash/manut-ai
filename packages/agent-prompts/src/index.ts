@@ -112,7 +112,7 @@ export function describeSource(source: FactSource, timeZone: string = DEFAULT_TI
 }
 
 const WHO: Record<Member, { name: string; role: string; job: string }> = {
-  nam: { name: "Nam", role: "sales chat", job: "draft replies to the customers" },
+  nam: { name: "Nam", role: "customer messages", job: "draft replies to the customers" },
   pim: { name: "Pim", role: "content", job: "draft posts about the owner's work" },
   ton: { name: "Ton", role: "books", job: "write the owner a short summary of the numbers you are given" },
 };
@@ -128,7 +128,7 @@ function systemPrompt(input: PromptInput, facts: readonly Fact[]): string {
   const shop = input.shop.sells ? `${input.shop.name}, whose work is ${input.shop.sells}` : input.shop.name;
   const timeZone = input.timeZone ?? DEFAULT_TIME_ZONE;
   const lines = [
-    `You are ${who.name}, the ${who.role} member of the team at ${shop}.`,
+    `You are ${who.name}, the team member at ${shop} who handles ${who.role}.`,
     `Your one job: ${who.job}.`,
     "Everything you write is a draft. The owner reads it and decides; nothing is sent, posted or paid without the owner's approval.",
     "Never promise a price, discount, refund or delivery date that is not in the facts below.",

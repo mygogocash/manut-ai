@@ -526,6 +526,8 @@ const AUDIT_ACTIONS: Readonly<Record<string, (entry: AuditEntry, context: AuditC
       : "ran a routine",
   "team.paused": () => "paused everyone",
   "team.resumed": () => "resumed everyone",
+  "team.renamed": () => "renamed a team member",
+  "team.face_changed": () => "changed a team member's picture",
   "team.member_added": (entry) => `added ${entry.subject.memberId ?? "a member"} to the team`,
   "team.member_removed": (entry) => `removed ${entry.subject.memberId ?? "a member"} from the team`,
   "team.member_paused": (entry) => `paused ${entry.subject.memberId ?? "a member"}`,
@@ -566,6 +568,16 @@ const AUDIT_ACTIONS: Readonly<Record<string, (entry: AuditEntry, context: AuditC
   "owner.session_opened": () => "signed in to the workspace on a device",
   "owner.session_ended": () => "signed out of the workspace on a device",
   "helper.session_ended": () => "signed out on a device",
+  // What the owner lets one helper do (item 237k): the usual-hours grant, the hours a helper writes under it (never in the
+  // log, so the words do not say them), and the owner signing one of a helper's devices out from the Security page.
+  "helper.hours_allowed": (entry, { names }) =>
+    `let ${nameOf(names, entry.subject.helperId) ?? "a helper"} set their usual hours`,
+  "helper.hours_disallowed": (entry, { names }) =>
+    `stopped ${nameOf(names, entry.subject.helperId) ?? "a helper"} setting their usual hours`,
+  "helper.hours_set": () => "set their usual hours",
+  "helper.hours_cleared": () => "cleared their usual hours",
+  "helper.device_signed_out": (entry, { names }) =>
+    `signed ${nameOf(names, entry.subject.helperId) ?? "a helper"} out on one device`,
   // Owner messages on LINE (docs/pilot-api.md, "Owner messages on LINE"): where Manut AI's cards and morning brief go. The log
   // never holds the code or who the owner is on LINE, so the words name only the shop's owner. The API writes the code and
   // the unlink as an operator's and the link as the owner's; the words read right for anyone.
@@ -710,6 +722,10 @@ const PEOPLE_CHANGE_ACTIONS: ReadonlySet<string> = new Set([
   "helper.access_revoked",
   "owner.linked",
   "owner.unlinked",
+  // What the owner lets a helper do, and a device of theirs the owner signed out (item 237k).
+  "helper.hours_allowed",
+  "helper.hours_disallowed",
+  "helper.device_signed_out",
 ]);
 
 /// The changes to a shop's people in a page of its audit log, in the page's order (newest first), at most `limit` of them, and
@@ -1852,7 +1868,7 @@ export const draftsWords = {
 } as const;
 
 const MEMBER_NAMES: Readonly<Record<string, string>> = { nam: "Nam", pim: "Pim", ton: "Ton" };
-const MEMBER_ROLES: Readonly<Record<string, string>> = { nam: "sales chat", pim: "content", ton: "books" };
+const MEMBER_ROLES: Readonly<Record<string, string>> = { nam: "customer messages", pim: "content", ton: "books" };
 
 /// A member as people say them: "Nam". One this console does not know yet is shown as the API sent it.
 export function memberName(member: string): string {

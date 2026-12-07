@@ -70,6 +70,9 @@ export const AUDIT_ACTIONS = [
   "routine.ran",
   "team.paused",
   "team.resumed",
+  // A member's display name or face changed (item 238h): the member by its id, never the name or the picture.
+  "team.renamed",
+  "team.face_changed",
   // The owner adding a member to the team from its template, or removing one through the shared removal approval (item
   // 237e). Each names the member by its roster id (`nam`, `pim`, `ton`), which no person wrote.
   "team.member_added",
@@ -104,6 +107,14 @@ export const AUDIT_ACTIONS = [
   "owner.session_opened",
   "owner.session_ended",
   "helper.session_ended",
+  // What the owner lets one helper do (item 237k, people-store.ts): the `hours` grant turned on or off for them, the usual
+  // hours a helper with it writes or clears for themselves, and the owner signing one of a helper's devices out from the
+  // Security page. Each names the helper by their id, never the hours, a device or a name.
+  "helper.hours_allowed",
+  "helper.hours_disallowed",
+  "helper.hours_set",
+  "helper.hours_cleared",
+  "helper.device_signed_out",
   // Owner messages on LINE (owner-line.ts, owner-line-store.ts): an operator gets a link code for the shop's owner, the owner
   // sends it to Manut AI's LINE account and is linked, and an operator unlinks them. Whoever is linked receives the shop's
   // approval cards, with its customers' words, so each change is logged; none names the code, the LINE account or its user
@@ -253,7 +264,7 @@ export const AUDIT_SUBJECT_KEYS = [
   "chatLinkId",
   // A Stripe Checkout Session's id (`cs_…`, stripe-payments.ts): the payment link it stands for is never kept.
   "checkoutId",
-  // A member of the AI team, by its roster id (`nam`, `pim`, `ton`, routine-store.ts), added or removed by the owner.
+  // A member of the AI team, by its roster id (`nam`, `pim`, `ton`, routine-store.ts): added, removed, renamed or given a face (item 238h).
   "memberId",
   // Which of a helper's two switches the owner turned on or off (`sales`, `chats`; `HELPER_ACCESS` in @manut/people-rules).
   "access",

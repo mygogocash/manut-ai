@@ -6,7 +6,7 @@
 // Hermes. A theme whose body or second-line text would read under 4.5 to 1 on one of its backgrounds is refused with the
 // ratio and the background (src/theme/themes.ts), when it is imported and on every change.
 import { useRef, useState } from "react";
-import { useStore, BUBBLE_STYLES, CHAT_WIDTHS, type BubbleStyle, type ChatWidth, type Look, type TextSize, type Theme } from "../state/store";
+import { useStore, BUBBLE_STYLES, CHAT_WIDTHS, type BubbleStyle, type ChatWidth, type FontChoice, type Look, type TextSize, type Theme } from "../state/store";
 import { useReducedMotion, useResolvedTheme } from "../app/theme";
 import { Modes, Toggle } from "./window/controls";
 import { keptThrough } from "./window/kept";
@@ -35,6 +35,11 @@ const SIZES: { value: TextSize; label: Key }[] = [
   { value: "large", label: "look.large" },
 ];
 const WIDTH_NAME: Record<ChatWidth, Key> = { narrow: "look.narrow", medium: "look.medium", wide: "look.wide" };
+const FONT_NAME: { value: FontChoice; label: Key }[] = [
+  { value: "system", label: "look.fontSystem" },
+  { value: "geist", label: "look.fontGeist" },
+  { value: "serif", label: "look.fontSerif" },
+];
 const opts = <V extends string>(list: { value: V; label: Key }[]) => list.map((o) => ({ value: o.value, label: t(o.label) }));
 
 const BAND_WORD: Record<Band, Key> = {
@@ -212,6 +217,16 @@ export function Appearance() {
             options={CHAT_WIDTHS.map((w) => ({ value: w, label: t(WIDTH_NAME[w]) }))}
             onChange={(v) => setLook({ width: v as ChatWidth }, { width: look.width })}
             testId="width-seg"
+          />
+        </SavedRow>
+        {/* The interface font (item 99e): the computer's own, or one of two bundled; applied app-wide through <html data-font>. */}
+        <SavedRow title={t("look.font")} hint={t("look.fontHint")}>
+          <Modes
+            label={t("look.font")}
+            value={look.font}
+            options={opts(FONT_NAME)}
+            onChange={(v) => setLook({ font: v as FontChoice }, { font: look.font })}
+            testId="font-seg"
           />
         </SavedRow>
         {/* Faces move (item 322). While the system asks for less motion no face moves whatever is saved here, so the switch

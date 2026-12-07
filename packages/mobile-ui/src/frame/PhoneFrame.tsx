@@ -207,6 +207,14 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   // Settings (a page sheet) or Search (a full-screen overlay), opened from More and the drawer (item 340). Either is modal: the page
   // under it is out of reach, and closing it only closes it.
   const [top, setTop] = useState<"settings" | "search" | null>(null);
+  // What was asked for last, written in the same tick as the request and not at the next draw. The approval sheet's effect reads
+  // this and not `top`: it runs with the `top` of the draw that made it, so a Settings or Search request made between that draw
+  // and the effect (a tap on the tablet's sidebar) would be missed and the sheet would open under it.
+  const topNow = useRef<"settings" | "search" | null>(null);
+  const putTop = useCallback((next: "settings" | "search" | null) => {
+    topNow.current = next;
+    setTop(next);
+  }, []);
   // The host a screen under the shell sees: this frame draws Settings and Search itself (they need its Macs and chats), so it
   // gives More and the drawer the two ways in. With no words for them, none is given and nothing is drawn dead.
   // When either opens from the drawer, its close hands the focus to the menu button: the drawer is shut and inert by then, so
@@ -215,18 +223,18 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   const openSettings = useCallback(() => {
     fromDrawer.current = menuOpen.current;
     setMenu(false);
-    setTop("settings");
-  }, []);
+    putTop("settings");
+  }, [putTop]);
   const openSearch = useCallback(() => {
     fromDrawer.current = menuOpen.current;
     setMenu(false);
-    setTop("search");
-  }, []);
+    putTop("search");
+  }, [putTop]);
   const closeTop = () => {
     // A result that opened a page has already asked for the page's title: the destination is announced, not the menu button.
     if (fromDrawer.current && refocus.current !== "title") refocus.current = "menu";
     fromDrawer.current = false;
-    setTop(null);
+    putTop(null);
   };
   const shellHost = useMemo(() => (sw ? { ...host, onSearch: openSearch, onSettings: openSettings } : host), [host, sw, openSearch, openSettings]);
   const frame = useRef<HTMLDivElement>(null);
@@ -304,7 +312,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     if (wide) setMenu(false);
   }, [wide]);
   useEffect(() => {
-    if (!sheetOn && candidateId !== null && chatHost !== null && chatId !== null && !drawerOpen && top === null) setSheet({ place: { host: chatHost, chat: chatId }, ask: candidateId });
+    if (!sheetOn && candidateId !== null && chatHost !== null && chatId !== null && !drawerOpen && top === null && topNow.current === null) setSheet({ place: { host: chatHost, chat: chatId }, ask: candidateId });
   }, [sheetOn, candidateId, chatHost, chatId, drawerOpen, top]);
   const sheetRemote = sheet ? (entries.find((e) => e.id === sheet.place.host)?.remote ?? null) : null;
   const sheetView = sheetRemote?.view ?? null;
@@ -346,7 +354,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     setSheet(null);
     setStack(next);
     setMenu(false);
-    setTop(null);
+    putTop(null);
   };
   /** A drawer row and a page's link open a root; a card (`again`) opens its chat on top of the page it is on, with Back, and
    *  puts the chat's waiting approval up again even if it was closed before. */
@@ -429,7 +437,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
       ? {
           where: cloudReadsEn.inCloud,
           chats: cloudChats,
-          ...(threadsFailed ? { failed: { text: threadsFailed.offline ? cloudReadsEn.offline : cloudReadsEn.failed, retryLabel: cloudReadsEn.retry, retry: () => void reads.retry() } } : {}),
+          ...(threadsFailed ? { failed: { text: threadsFailed.offline ? cloudReadsEn.offline : cloudReadsEn.failed, retryLabel: cloudReadsEn.retry, retry: () => void reads.retryThreads() } } : {}),
         }
       : null;
   const markWhere = multi || cloudList !== null;
@@ -488,14 +496,37 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
           clock={clock}
         />
       ) : (
-        <div className="pf-scroll" />
+        // The session ended under this chat (a read answered 401 and the account check found it signed out): say so, and
+        // Back or the tabs lead on, rather than a blank page with no title (CodeRabbit on #571).
+        <div className="pf-scroll">
+          <div className="pf-page">
+            <p className="hint" role="status" data-testid="cloud-signed-out">
+              {cloudReadsEn.signedOutChat}
+            </p>
+          </div>
+        </div>
       );
   } else if (page.kind === "home") {
     const feed = cloudOn && words.feed ? <FeedCard feed={reads.feed} words={words.feed} w={cloudReadsEn} s={s} now={now} retry={() => void reads.retry()} /> : null;
     const waiting = cloudOn && reads.asks.state === "ok" ? reads.asks.value : [];
     const first = waiting[0] ? (detailOf(waiting[0].record.request).text ?? cloudReadsEn.waiting) : "";
     const cloudNeeds = waiting.length > 0 ? { count: waiting.length, title: first, open: () => go({ kind: "manut" }) } : null;
-    content = <PhoneHome s={s} words={f} machines={machines} chats={chats} multi={multi} settled={settled} now={now} go={go} feed={feed} cloudNeeds={cloudNeeds} />;
+    // A request list that failed or is still being read is not an empty one: Home says so, with the way to read it again, and
+    // promises all clear only after a read that came back empty (CodeRabbit on #571).
+    const asksUnread = cloudOn && reads.asks.state !== "ok";
+    const asksFailed = cloudOn && reads.asks.state === "failed" ? reads.asks : null;
+    const unread = asksFailed ? (
+      <div className="pf-flat" data-testid="cloud-asks-failed">
+        <p className="hint" role="status">{asksFailed.offline ? cloudReadsEn.offline : cloudReadsEn.failed}</p>
+        <Button kind="secondary" onClick={() => void reads.retryAsks()}>
+          {cloudReadsEn.retry}
+        </Button>
+      </div>
+    ) : null;
+    content = (
+      <PhoneHome s={s} words={f} machines={machines} chats={chats} multi={multi} settled={settled} now={now} go={go}
+        feed={unread ? <>{unread}{feed}</> : feed} cloudNeeds={cloudNeeds} cloudUnread={asksUnread} />
+    );
   } else if (page.kind === "needs") {
     content = <NeedsPage s={s} words={f} machines={machines} chats={chats} multi={multi} settled={settled} now={now} go={go} />;
   } else if (page.kind === "more") {

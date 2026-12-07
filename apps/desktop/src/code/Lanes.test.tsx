@@ -1,5 +1,5 @@
 // Kit's lanes on the Code page, drawn with react-dom/server from props, and its buttons read from the elements it returns
-// (the view uses no hooks). The project is the canvas's baanmali-preorder, and the lanes are the canvas's.
+// (the view uses no hooks). The project is the canvas's northlight-portal, and the lanes are the canvas's.
 import { createElement, isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -21,7 +21,7 @@ const FAIL1 = " FAIL  tests/promptpay.test.ts > locks the amount into the QR\n  
 
 function input(over: Partial<LaneRowInput> = {}): LaneRowInput {
   return {
-    rec: { id: "s1", agent: "claude", cwd: "/Users/fon/baanmali-preorder", status: "running", promptTitle: "PromptPay QR at checkout", lane: { name: "kit/promptpay-qr", base: "main" } },
+    rec: { id: "s1", agent: "claude", cwd: "/Users/fon/northlight-portal", status: "running", promptTitle: "PromptPay QR at checkout", lane: { name: "kit/promptpay-qr", base: "main" } },
     agent: "Claude Code",
     live: { branch: "kit/promptpay-qr" },
     lane: emptyLane(),
@@ -37,12 +37,12 @@ describe("a lane's row", () => {
   it("is named as the session is: the person's name, the agent's, the first message's, else the folder", () => {
     expect(row().title).toBe("PromptPay QR at checkout");
     expect(row({ rec: { ...input().rec, title: "QR work", promptTitle: "x" } }).title).toBe("QR work");
-    expect(row({ rec: { ...input().rec, promptTitle: undefined } }).title).toBe("baanmali-preorder");
+    expect(row({ rec: { ...input().rec, promptTitle: undefined } }).title).toBe("northlight-portal");
   });
 
   it("keeps its marks by its own folder, else by the session's link id, so they last across a restart (item 94)", () => {
-    const lane = { name: "kit/promptpay-qr", base: "main", dir: "/Users/fon/.manut/lanes/baanmali-preorder/promptpay-qr", worktree: "/Users/fon/.manut/lanes/baanmali-preorder/promptpay-qr" };
-    expect(row({ rec: { ...input().rec, linkId: "k7m2p9q4", lane } }).rowKey).toBe("lane:/Users/fon/.manut/lanes/baanmali-preorder/promptpay-qr");
+    const lane = { name: "kit/promptpay-qr", base: "main", dir: "/Users/fon/.manut/lanes/northlight-portal/promptpay-qr", worktree: "/Users/fon/.manut/lanes/northlight-portal/promptpay-qr" };
+    expect(row({ rec: { ...input().rec, linkId: "k7m2p9q4", lane } }).rowKey).toBe("lane:/Users/fon/.manut/lanes/northlight-portal/promptpay-qr");
     expect(row({ rec: { ...input().rec, linkId: "k7m2p9q4" } }).rowKey).toBe("session:k7m2p9q4");
   });
 
@@ -51,7 +51,7 @@ describe("a lane's row", () => {
   });
 
   it("shows the folder of its own the lane works in, which its main-moved note reads", () => {
-    const dir = "/Users/fon/.manut/lanes/baanmali-preorder/promptpay-qr";
+    const dir = "/Users/fon/.manut/lanes/northlight-portal/promptpay-qr";
     const r = row({ rec: { ...input().rec, lane: { name: "kit/promptpay-qr", base: "main", dir, worktree: dir } } });
     expect(r.branch).toEqual({ name: "kit/promptpay-qr", kind: "own", base: "main", dir });
     expect(r.dir).toBe(dir);
@@ -147,11 +147,11 @@ function drawn(node: ReactNode): ReactElement<Record<string, unknown>>[] {
 const byId = (rows: LaneRow[], id: string, onOpen = vi.fn()) => drawn(LanesView({ rows, now: 100_000, onOpen })).filter((e) => e.props["data-testid"] === id);
 const html = (rows: LaneRow[]) => renderToString(createElement(LanesView, { rows, now: 100_000, onOpen: vi.fn() }));
 
-/** The canvas's Code board: three lanes in baanmali-preorder, each in the state its Lanes band draws. */
+/** The canvas's Code board: three lanes in northlight-portal, each in the state its Lanes band draws. */
 const canvas = (): LaneRow[] => [
   // the board's first lane edited 3 files and ran 14 tests (item 250): the tag says the tests, the line says both
   laneRowOf(input({ lane: feed(tests(true, PASS14)), files: 3 })),
-  laneRowOf(input({ rec: { id: "s2", agent: "claude", cwd: "/x", status: "running", promptTitle: "Fix stock sync with Shopee", lane: { name: "kit/fix-stock-sync-shopee", base: "main" } }, live: { branch: "kit/fix-stock-sync-shopee" }, turn: { status: "Running the tests", startedAt: 28_000 } })),
+  laneRowOf(input({ rec: { id: "s2", agent: "claude", cwd: "/x", status: "running", promptTitle: "Fix invoice sync with Xero", lane: { name: "kit/fix-invoice-sync-xero", base: "main" } }, live: { branch: "kit/fix-invoice-sync-xero" }, turn: { status: "Running the tests", startedAt: 28_000 } })),
   laneRowOf(input({ rec: { id: "s3", agent: "claude", cwd: "/x", status: "running", promptTitle: "Thai date format", lane: { name: "kit/thai-date-format", base: "main" } }, live: { branch: "kit/thai-date-format" }, asks: ["Which year should customers see: 2026 or 2569?"], turn: { status: "", startedAt: 1 } })),
 ];
 
@@ -223,7 +223,7 @@ describe("the Lanes band", () => {
 
   it("draws the canvas's three lanes: Checked, Working with its step and time, and Needs you with Answer Kit", () => {
     const out = html(canvas());
-    for (const words of ["Lanes", "PromptPay QR at checkout", "Fix stock sync with Shopee", "Thai date format", "Kit · Claude Code", "kit/promptpay-qr", "kit/fix-stock-sync-shopee", "Checked: 14 tests passed", "Edited 3 files and ran 14 tests.", "Running the tests", "1m 12s", "Kit works on a separate branch. Nothing is live.", "Needs you", "Kit asks: Which year should customers see: 2026 or 2569?", "Answer Kit"]) expect(out, words).toContain(words);
+    for (const words of ["Lanes", "PromptPay QR at checkout", "Fix invoice sync with Xero", "Thai date format", "Kit · Claude Code", "kit/promptpay-qr", "kit/fix-invoice-sync-xero", "Checked: 14 tests passed", "Edited 3 files and ran 14 tests.", "Running the tests", "1m 12s", "Kit works on a separate branch. Nothing is live.", "Needs you", "Kit asks: Which year should customers see: 2026 or 2569?", "Answer Kit"]) expect(out, words).toContain(words);
     // the kit's tag (item 328), in the tone of each lane's mark: the mark's own tone is `data-mark`, and the tag's, which draws it, `data-tone`
     expect(byId(canvas(), "lane-state").map((e) => [e.props.className, e.props["data-mark"], e.props["data-tone"]])).toEqual([["k-tag", "ok", "ok"], ["k-tag", "run", "work"], ["k-tag", "warn", "wait"]]);
   });
@@ -272,7 +272,7 @@ describe("the Lanes band", () => {
   it("says what its branch is: made from where and in which folder, moved, or the folder's own", () => {
     const title = (r: LaneRow) => byId([r], "lane-branch")[0].props.title as string;
     expect(title(laneRowOf(input()))).toBe("Made from main. Kit never pushes or merges from here.");
-    const dir = "/Users/fon/.manut/lanes/baanmali-preorder/promptpay-qr";
+    const dir = "/Users/fon/.manut/lanes/northlight-portal/promptpay-qr";
     expect(title(laneRowOf(input({ rec: { ...input().rec, lane: { name: "kit/promptpay-qr", base: "main", dir, worktree: dir } } })))).toBe(
       `Made from main, in a folder of its own: ${dir}. Kit never pushes or merges from here.`,
     );
@@ -299,7 +299,7 @@ describe("the branch a lane's main-moved note reads", () => {
   it("is the lane's own branch and the one it was made from, while the folder is on it", () => {
     expect(laneBase(laneRowOf(input()))).toEqual({ branch: "kit/promptpay-qr", base: "main" });
     // in its own folder, read for the branch it was made from
-    const dir = "/Users/fon/.manut/lanes/baanmali-preorder/promptpay-qr";
+    const dir = "/Users/fon/.manut/lanes/northlight-portal/promptpay-qr";
     expect(laneBase(laneRowOf(input({ rec: { ...input().rec, lane: { name: "kit/promptpay-qr", base: "develop", dir, worktree: dir } } })))).toEqual({ branch: "kit/promptpay-qr", base: "develop" });
   });
 
@@ -464,7 +464,7 @@ describe("the pull request on a lane's row (item 76)", () => {
 
 describe("a job's row (Ask several agents, item 102a)", () => {
   const lane = (id: string, agent: string, over: Partial<LaneRowInput> = {}, startedAt = 1_000) =>
-    laneRowOf(input({ rec: { id, agent: agent as never, cwd: "/Users/fon/baanmali-preorder", status: "running", promptTitle: "Add the PromptPay QR", startedAt, job: "jk7m2", lane: { name: `kit/${id}`, base: "main" } }, agent, live: { branch: `kit/${id}` }, ...over }));
+    laneRowOf(input({ rec: { id, agent: agent as never, cwd: "/Users/fon/northlight-portal", status: "running", promptTitle: "Add the PromptPay QR", startedAt, job: "jk7m2", lane: { name: `kit/${id}`, base: "main" } }, agent, live: { branch: `kit/${id}` }, ...over }));
   const job = (): LaneRow[] => [lane("s3", "codex", { turn: { status: "", startedAt: 1 }, asks: ["Allow npm install?"] }, 3_000), lane("s2", "claude", {}, 2_000), lane("s1", "claude", {}, 1_000)];
 
   it("is saved on the row, and the lane's start, so the lanes keep their order", () => {
@@ -547,11 +547,11 @@ describe("a job's row (Ask several agents, item 102a)", () => {
 
 describe("helper lanes under their lead (item 102h)", () => {
   const LEAD = "Add the PromptPay QR";
-  const lead = laneRowOf(input({ rec: { id: "s1", agent: "claude", cwd: "/Users/fon/baanmali-preorder", status: "running", promptTitle: LEAD, startedAt: 1_000, lane: { name: "kit/promptpay-qr", base: "main" } } }));
+  const lead = laneRowOf(input({ rec: { id: "s1", agent: "claude", cwd: "/Users/fon/northlight-portal", status: "running", promptTitle: LEAD, startedAt: 1_000, lane: { name: "kit/promptpay-qr", base: "main" } } }));
   const helper = (id: string, index: number, agent: string, over: Partial<LaneRowInput> = {}) =>
     laneRowOf(
       input({
-        rec: { id, agent: agent as never, cwd: "/Users/fon/baanmali-preorder", status: "running", title: `Part ${index + 1}`, startedAt: 2_000 + index, lane: { name: `kit/promptpay-qr-help-${index + 1}`, base: "kit/promptpay-qr" }, helperOf: { lead: "s1", job: "jk7m2", round: "r1", index } },
+        rec: { id, agent: agent as never, cwd: "/Users/fon/northlight-portal", status: "running", title: `Part ${index + 1}`, startedAt: 2_000 + index, lane: { name: `kit/promptpay-qr-help-${index + 1}`, base: "kit/promptpay-qr" }, helperOf: { lead: "s1", job: "jk7m2", round: "r1", index } },
         agent,
         live: { branch: `kit/promptpay-qr-help-${index + 1}` },
         leadTitle: LEAD,
@@ -585,7 +585,7 @@ describe("helper lanes under their lead (item 102h)", () => {
 
   it("a lead that is a lane of a job (102b's row): the row still opens the side-by-side view, and its helper lanes sit under it once the job's lanes are shown", () => {
     const inJob = (id: string, startedAt: number) =>
-      laneRowOf(input({ rec: { id, agent: "claude", cwd: "/Users/fon/baanmali-preorder", status: "running", promptTitle: LEAD, startedAt, job: "jk7m2", lane: { name: `kit/${id}`, base: "main" } } }));
+      laneRowOf(input({ rec: { id, agent: "claude", cwd: "/Users/fon/northlight-portal", status: "running", promptTitle: LEAD, startedAt, job: "jk7m2", lane: { name: `kit/${id}`, base: "main" } } }));
     const rows = [inJob("s1", 1_000), inJob("s9", 1_500), helper("s2", 0, "Claude Code")];
     const onJobView = vi.fn();
     const closed = drawn(LanesView({ rows, now: 100_000, onOpen: vi.fn(), onJobView }));
@@ -844,6 +844,18 @@ describe("a lane's row: the dial's level, a failing check and whose plan it is (
     const out = renderToString(createElement(LanesView, { rows: working, now: 100_000, onOpen: vi.fn() }));
     expect(out).toContain("Costs nothing from the AI budget.");
     expect(out.split('data-testid="lane-plan"').length - 1).toBe(1);
+  });
+
+  it("says a lane stopped at the plan's limit spends nothing from the AI budget, and offers no way to spend it (item 293)", () => {
+    const rows = canvas().map((r, i) => (i === 0 ? { ...r, status: "checked" as const, atLimit: true } : { ...r, status: "checked" as const }));
+    const out = renderToString(createElement(LanesView, { rows, now: 100_000, onOpen: vi.fn() }));
+    expect(out).toContain("Stopped at your plan&#x27;s limit. Nothing comes from the AI budget.");
+    expect(out.split('data-testid="lane-at-limit"').length - 1).toBe(1);
+    // the owner's call: the job waits for the plan, so no button anywhere on the row offers the budget
+    expect(out).not.toMatch(/use the AI budget/i);
+    // once a new turn is working, the working line speaks instead
+    const again = rows.map((r, i) => (i === 0 ? { ...r, status: "working" as const, step: "", since: 1 } : r));
+    expect(renderToString(createElement(LanesView, { rows: again, now: 100_000, onOpen: vi.fn() }))).not.toContain("lane-at-limit");
   });
 });
 

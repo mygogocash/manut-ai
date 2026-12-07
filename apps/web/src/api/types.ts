@@ -570,6 +570,9 @@ export type WebShopRoute =
   | "GET /v1/web/routines"
   | "POST /v1/web/routines/pause"
   | "POST /v1/web/routines/resume"
+  // A routine's removal is three steps, as a fact's is: the exact ask, the owner's one press, then the removal that consumes it.
+  | "POST /v1/web/routines/removal"
+  | "POST /v1/web/routines/removal/decision"
   | "POST /v1/web/routines/remove"
   | "POST /v1/web/routines/allowance"
   | "POST /v1/web/routines/allowance/revoke"
@@ -696,7 +699,7 @@ export const SIGN_IN_MEMBERS: readonly string[] = ["nam", "pim", "ton", "kit"];
 /// an id such as `nam`; one this console does not know yet is shown as it is.
 export type SignIn = {
   id: string;
-  /// The name people use: "Shopee Seller Centre".
+  /// The name people use: "Project board".
   site: string;
   /// 1 to 5 https origins: the only places the vault types this sign-in's password.
   origins: string[];
@@ -1154,6 +1157,10 @@ export interface PilotApi {
   webChatPin(input: { shop: string; id: string; pinned: boolean }): Promise<WebAnswer>;
   /// `POST /v1/web/sign-out` with `{}`: ends every session the browser holds and clears its cookies.
   webSignOut(): Promise<void>;
+  /// `GET /v1/web/chat/link?shop=&thread=` (item 331b): one chat a link names, read as the chat read is. Resolves as
+  /// `webApprovals` does: 200 `{ thread, messages, next }`, 401 `signed_out`, and one 404 `chat_not_found` for a chat that
+  /// is not there and one the person may not see alike.
+  webChatByLink(shop: string, thread: string, before?: string): Promise<WebAnswer>;
   /// Workspace notifications (item 349; docs/pilot-api.md, "Workspace notifications"), each resolving as `webApprovals`
   /// does: `GET /v1/web/notify?shop=`, the person's settings and this browser's registration; `PUT /v1/web/notify/prefs`
   /// with exactly `{ shop, on }`; and `POST /v1/web/notify/device` with exactly `{ shop, web }`, this browser's

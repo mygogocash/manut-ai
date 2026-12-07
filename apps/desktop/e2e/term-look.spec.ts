@@ -95,15 +95,16 @@ test.beforeEach(async () => {
   await mock("mock.reset");
 });
 
-test("Terminal is the first page under the hood; manut's own two themes lead the list and are picked", async ({ page }) => {
+test("Terminal follows Sharing and access and Machines under the hood; manut's own two themes lead the list and are picked", async ({ page }) => {
   await open(page);
   await settingsFromMenu(page);
   const nav = page.locator(".st-nav button");
   const names = await nav.allTextContents();
   // General, Appearance (a page of its own since item 326), Shortcuts (item 99), Manut's AI (item 304) and Voice lead the list (Voice
-  // since the chat box got its microphone, item 81); Terminal opens the developer pages under "Under the hood" (item 85h)
+  // since the chat box got its microphone, item 81); Sharing and access and Machines lead the pages under "Under the hood" since item 310, then Terminal opens the developer pages (item 85h)
   expect(names.slice(0, 5)).toEqual(["General", "Appearance", "Shortcuts", "Manut's AI", "Voice"]);
-  expect(names[names.indexOf("Under the hood") + 1]).toBe("Terminal");
+  const hoodAt = names.indexOf("Under the hood");
+  expect(names.slice(hoodAt + 1, hoodAt + 4)).toEqual(["Sharing and access", "Machines", "Terminal"]);
   await page.getByTestId("settings-nav-terminal").click();
   await expect(page.getByTestId("settings-nav-terminal")).toHaveAttribute("aria-current", "page");
 

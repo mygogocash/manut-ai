@@ -14,8 +14,8 @@ import type { AgentInfo, SessionRec } from "./agents";
 import { continuedDraft, continuePicks, laneFree, linkedOf } from "./continueWith";
 
 const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
-const DEV = "/w/baanmali-preorder";
-const LANE = "/w/.manut/lanes/baanmali-preorder/fix-totals";
+const DEV = "/w/northlight-portal";
+const LANE = "/w/.manut/lanes/northlight-portal/fix-totals";
 
 const rec = (over: Partial<SessionRec> = {}): SessionRec => ({ id: "s1", linkId: "L1", agent: "claude", cwd: DEV, startedAt: 1, status: "running", view: "chat", ...over });
 const AGENTS = [

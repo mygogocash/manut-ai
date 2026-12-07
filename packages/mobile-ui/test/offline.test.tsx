@@ -463,7 +463,11 @@ describe("review answers on pull request 557", () => {
     };
     show(s.store, transport);
     fireEvent.click(await screen.findByRole("button", { name: cloudEn.signOut }));
-    expect(await screen.findByText(cloudEn.signOutFailed)).toBeTruthy();
+    // The server ended the session, so the card is the signed-out one at once and does not say "still signed in"
+    // (CodeRabbit on #571).
+    expect(await screen.findByTestId("cloud-start")).toBeTruthy();
+    expect(screen.queryByText(cloudEn.signOutFailed)).toBeNull();
+    expect(screen.getByText(cloudEn.signOutEnded)).toBeTruthy();
     await waitFor(() => expect(s.calls).toContain("clear"));
     expect(s.state.entries).toEqual([]);
   });

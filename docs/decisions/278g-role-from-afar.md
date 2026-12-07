@@ -1,0 +1,11 @@
+# Item 278g: changing a machine's role from afar
+
+| Date | Decision | Why | By | Undo by |
+| --- | --- | --- | --- | --- |
+| 6 Dec 2026 | Both Management panels (desktop and web page) say the new role on screen beside the button, besides the desktop sheet naming it | The browser's passkey prompt shows no words of ours, so on the web page the screen is the only place the touch can be named | Claude | Drop the `machine-role-next` line |
+| 6 Dec 2026 | After a role is kept, every channel watching the status is sent it at once (`publishStatus`) | Another client's New thread chip redraws without first having a start refused as `role` | Claude | Remove the call in `serve.ts`; the 5-second status push still carries it |
+| 6 Dec 2026 | A project the machine does not list is refused as `no_project` before the challenge, through `checkRole`, which reads the project ids without `projects`' git identities | A refusal the machine can make first never costs the person a touch, as with `send_file` and `file_read`; the git reads would slow every ask | Claude | Check only after the touch, in `setRole` |
+| 6 Dec 2026 | The wire names projects by id only; the machine fills in the names from its own list | Names stay on the machine (part 14), and a name from the wire could say one thing while the id meant another | Claude | None needed |
+| 6 Dec 2026 | A role from afar is read strictly (`readRoleWanted`): any field it does not know, a repeat or a 21st project refuses it whole, where `parseRole` trims what was kept | The passkey binds what was sent, so trimming it would keep a role the person did not see | Claude | Trim as `parseRole` does |
+| 6 Dec 2026 | "These projects only" with none ticked is taken from afar, as Settings takes it | It is a role the machine can already hold (every start from afar refused), and the screen names it before the touch ("Kept for projects it does not list now") | Claude | Refuse an empty list in `readRoleWanted` |
+| 6 Dec 2026 | `set_role` is `rule("work", "each", "manage")`, with no own form, and served only where `work.setRole` is | The owner's yes to question 10 (`2026-12-06-owner-answers.md`): Manage, with a passkey each time naming the new role | The owner | Remove `set_role` from `REQUEST_TABLE` |

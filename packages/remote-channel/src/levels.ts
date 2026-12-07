@@ -10,7 +10,8 @@
 //            remote lane's files (item 278h)
 // and two permissions that only Work holds:
 //   terminal open a terminal, and save a remote lane's file (item 278i), which writes as a terminal could
-//   manage   update the machine, pair a device from afar, change levels, see its masked report
+//   manage   update the machine, pair a device from afar, change levels and the machine's role (item 278g), see its
+//            masked report
 //
 // Shared with the browser so its controls follow the same table. The machine remains the authority for every request.
 
@@ -130,6 +131,10 @@ export const REQUEST_TABLE: ReadonlyMap<string, Row> = new Map<string, Row>([
   ["pair_code", rule("work", "each", "manage")],
   ["pair_allow", rule("work", "each", "manage")],
   ["set_level", { ...rule("work", "each", "manage"), own: rule("watch", "none") }],
+  // Changing what the machine is kept for (item 278g; part 14, question 10, the owner's yes on 6 Dec 2026). Manage already
+  // changes levels and pairs devices from afar, and a role only narrows what a machine takes on, so it sits beside them: Work
+  // and Manage, with a passkey every time, whose challenge binds the exact role asked for so the person's touch names it.
+  ["set_role", rule("work", "each", "manage")],
   // Revoking only removes power, so any connection may, with a passkey unless it removes itself.
   ["revoke", { ...rule("watch", "each"), own: rule("watch", "none") }],
 ]);

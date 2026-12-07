@@ -35,12 +35,13 @@ export interface RuntimeCapabilities {
   accounts: boolean;
   /** The models a member can answer with, named by the runtime and picked by the person: the model menu in the chat box
    *  and the first chat's "no model yet" line (`models.options`, `chat.set_model`). Off for a runtime that answers with a
-   *  model the person does not pick: on Connected the API chooses it, under the shop's cap, so there is nothing to pick
-   *  and nothing missing. */
+   *  model the person does not pick: on Connected the API chooses it, under the team's cap, so there is nothing missing and
+   *  this stays off. The one menu Connected has is Buddy's, for a team the person owns, which the chat box draws by `canPickTeamModel`
+   *  (lib/shops.ts, item 238ib) and not by this capability, since it depends on who owns the team viewed. */
   models: boolean;
-  /** Renaming a team member, the name the person reads (`bots.rename`): the look editor's name (item 322). Off on
-   *  Connected, which does not change a member yet (`rt.notYet`), so the editor shows the name as it is, says why, and
-   *  still keeps a look, which lives on this computer. */
+  /** Renaming a team member, the name the person reads (`bots.rename`): the look editor's name (item 322). On for
+   *  Connected too since item 238h, which sends the name to the API (`POST /v1/team/name`); a runtime that cannot rename
+   *  members has it off, and the editor then shows the name as it is, says why, and still keeps a look. */
   rename: boolean;
 }
 

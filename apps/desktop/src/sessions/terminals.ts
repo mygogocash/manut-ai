@@ -641,6 +641,13 @@ export function createTerminals(d: TerminalsDeps) {
   /** Tell the program its terminal's size, if it is not the one it was last told (the owner, which holds the size). */
   const tellSize = (t: Term) => ownerOf(t).tellSize();
 
+  /** Close session `id`'s terminal program and say whether it is closed, leaving the terminal in place when the host refuses. The chat
+   *  that takes the conversation back starts only after this says true: two writers must never share one conversation. */
+  const closeTermChecked = (id: string): Promise<boolean> => {
+    const t = terms.get(id);
+    return t ? ownerOf(t).closeProgram() : Promise.resolve(true);
+  };
+
   const disposeTerm = (id: string) => {
     const t = terms.get(id);
     if (!t) return;
@@ -961,6 +968,7 @@ export function createTerminals(d: TerminalsDeps) {
     pressed,
     tellSize,
     disposeTerm,
+    closeTermChecked,
     attach,
     mount,
     previewHistory,

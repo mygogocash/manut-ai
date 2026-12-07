@@ -182,7 +182,7 @@ describe("what the script sends is what the page reads", () => {
     expect(picked({ tag: "linearGradient" }).tag).toBe("lineargradient");
   });
   it("leaves out a link or picture address that masking refuses, or that is not http or https, instead of sending a word for it", () => {
-    const slugPage = "http://localhost:5373/products/baanmali-preorder-special-edition/";
+    const slugPage = "http://localhost:5373/products/northlight-portal-special-edition/";
     expect(picked({ href: slugPage }, { href: "pay" }).attributes.href).toBe("");
     expect(picked({ href: slugPage }, { src: "cover.png" }).attributes.src).toBe("");
     // an absolute path takes only the page's origin, so it is shown

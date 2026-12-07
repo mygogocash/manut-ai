@@ -23,7 +23,7 @@ import { simulatorShell } from "../simulators/shell";
 import { MachineTerminals } from "./terminals";
 import { getShellHost } from "../terminal/host";
 import { fromMachine, machineActivity, knownMachineProjects, terminalFolder } from "./fromMachine";
-import { readRole } from "./role";
+import { readRole, writeRole } from "./role";
 import { localMoves } from "./localMoves";
 import { shellGate } from "./coreGate";
 import { machineFiles } from "./filesHost";
@@ -284,6 +284,9 @@ export function remoteMac(deps?: RemoteMacDeps): RemoteMac {
         sessions, store, host: getHost(),
         // What this machine is for (part 14, item 278e): set in Settings, kept in page storage as `manut.remote.role`, and read at each use.
         role: () => readRole(),
+        // Changed from afar by a connection with Manage and a passkey each time (item 278g), into the same place Settings writes, which
+        // Settings reads again when its window comes back.
+        keepRole: (role) => writeRole(role),
         editors: () => editors.installed(),
         // Names of the simulator tools only, from the shell's look that starts no tool (item 277); outside the app there is none.
         // The versions come from the tools' own files and are left out when they cannot be read (item 277b).
