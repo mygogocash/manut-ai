@@ -39,6 +39,11 @@ pub const KEYCHAIN_ACCOUNT: &str = "session";
 
 /// The API itself refuses a larger body, so nothing larger is sent.
 const MAX_BODY: usize = 256 * 1024;
+/// A member's face is the one body larger than that (apps/api `MAX_FACE_BODY_BYTES` plus the 1 KiB its route adds): a picture of at
+/// most 320 KiB decoded, base64-encoded in the JSON, which is about 427 KiB. Only `POST /v1/team/face` is given this room, so no other
+/// route's limit moves.
+const MAX_FACE_BODY: usize = (320 * 1024usize).div_ceil(3) * 4 + 256 + 1024;
+const FACE_PATH: &str = "/v1/team/face";
 /// The largest answer read back. The tenant export is the largest one the runtime reads.
 const MAX_ANSWER: usize = 16 * 1024 * 1024;
 /// A session is a few hundred bytes; anything far larger is not one.
@@ -155,8 +160,9 @@ pub(crate) fn checked_bearer(token: &str) -> Result<(), &'static str> {
 
 /// A JSON body: within the API's own limit, and no control characters but line breaks and tabs (JSON writes the
 /// others escaped, so one here means the page sent something that is not what it says).
-fn checked_body(body: &str) -> Result<(), &'static str> {
-    if body.len() > MAX_BODY {
+fn checked_body(url: &str, method: &str, body: &str) -> Result<(), &'static str> {
+    let limit = if method == "POST" && api_path(url) == FACE_PATH { MAX_FACE_BODY } else { MAX_BODY };
+    if body.len() > limit {
         return Err("body too large");
     }
     if body.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t')) {
@@ -285,7 +291,7 @@ pub fn request(url: &str, method: &str, bearer: Option<&str>, body: Option<&str>
         checked_bearer(token).map_err(LinkError::Failed)?;
     }
     if let Some(body) = body {
-        checked_body(body).map_err(LinkError::Failed)?;
+        checked_body(url, method, body).map_err(LinkError::Failed)?;
     }
     let config = curl_config(url, method, bearer, body);
     run_curl(&curl_program(), &config)
@@ -347,7 +353,7 @@ pub fn request_sealed(url: &str, method: &str, bearer: Option<&str>, body: Optio
         checked_bearer(token).map_err(LinkError::Failed)?;
     }
     if let Some(body) = body {
-        checked_body(body).map_err(LinkError::Failed)?;
+        checked_body(url, method, body).map_err(LinkError::Failed)?;
     }
     let config = curl_config(url, method, bearer, body);
     // Room for the largest answer read, the status mark and more than std's read_to_end probes with, so the buffer is
@@ -810,6 +816,19 @@ mod tests {
         assert!(matches!(request(url, "POST", None, Some(&"x".repeat(MAX_BODY + 1))), Err(LinkError::Failed(_))));
         assert!(matches!(request(url, "POST", None, Some("{\u{0}}")), Err(LinkError::Failed(_))));
         assert!(matches!(request("https://evil.example/admin", "GET", Some("tok"), None), Err(LinkError::Failed(_))));
+    }
+
+    #[test]
+    fn gives_only_a_post_of_a_face_the_room_a_picture_needs() {
+        // A 320 KiB picture is about 427 KiB (428 with its JSON) once base64-encoded in its JSON, more than any other route's body.
+        let face = "http://127.0.0.1:9/v1/team/face";
+        let picture = "x".repeat(420 * 1024);
+        assert_eq!(checked_body(face, "POST", &picture), Ok(()));
+        assert_eq!(checked_body(face, "POST", &"x".repeat(MAX_FACE_BODY + 1)), Err("body too large"));
+        // No other route, and no other method of that route, gets it.
+        assert_eq!(checked_body("http://127.0.0.1:9/v1/team/name", "POST", &picture), Err("body too large"));
+        assert_eq!(checked_body("http://127.0.0.1:9/v1/team/face?x=1", "POST", &picture), Err("body too large"));
+        assert_eq!(checked_body(face, "DELETE", &picture), Err("body too large"));
     }
 
     #[test]

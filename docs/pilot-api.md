@@ -3061,6 +3061,30 @@ below). A shop made with no template answers `questions: []`. The operator's `GE
 alone, since the console reads the questions with their answers from `GET /v1/admin/questions`. Only the owner's session
 reads the list: a helper's answers 403 like the rest of the route.
 
+A member's name and face (item 238h, `docs/connected-writes.md`, 6) are the owner's session's alone, as the routes above are (the
+shop's own session, a helper's 403 `owner_only`, a person's own sign-in 404 `not_found`):
+
+- `POST /v1/team/name` with exactly `{ member, name }`: a member the shop has on (`nam`, `pim` or `ton`), the name trimmed, one line,
+  at most 64 characters, masked by the app's one masker; `""` goes back to the roster's own name. Answers `{ member, name }`.
+- `POST /v1/team/face` with exactly `{ member, face }`: a `data:` URL of a PNG, JPEG or WebP picture, or `null` to take it away. The
+  URL must be base64: only `data:image/png;base64,...`, `data:image/jpeg;base64,...` and `data:image/webp;base64,...` are taken, so a
+  percent-encoded data URL, even of a valid PNG, is 400 `invalid_face`. The picture is judged by its decoded first bytes, never by its
+  label: an SVG, or bytes of a kind other than the label's, is 400 `invalid_face`; more than 320 KiB decoded is 413 `face_too_large`.
+  This route alone takes a body of about 428 KiB (the picture's base64 plus 1 KiB), and a body over that is refused before the face
+  is read at all, as 413 `body_too_large`, so a client handles both 413 codes as "too large". The desktop shell lets this one route's
+  body through up to the same size (`MAX_FACE_BODY` in `api_link.rs`); every other route stays at 256 KiB. Answers
+  `{ member, faceRev }`, `faceRev` null once taken away.
+- `GET /v1/team/face?member=` answers `{ rev, data }`, or 404 `not_found` for a member with no face. Every answer, an error too, is
+  `cache-control: no-store`: a member's picture is the shop's private data and no cache keeps it.
+- The team of `GET /v1/routines` (and the operator's read) gains `names` (by member) and `faceRevs` (by member, absent for none): the
+  revision moves with every change, so a face is read only when it did. Never the picture.
+- Manut and any other member are 400 `invalid_request`; a member the shop's template turned off is 400 `member_off` from the two
+  writes (the name and the face), while `GET /v1/team/face` for such a member with no face is 404 `not_found`, as for any member with
+  none. A revision is never given twice: the highest ever given is kept after a face is taken away, so a face set after a clear, in
+  the same millisecond or after the clock stepped back, still gets a larger one. Display only: no
+  prompt, draft or message to a customer carries a name from here. The names and faces are in the shop's export (`faces`) and go with
+  its wipe. The log has `team.renamed` and `team.face_changed` with the subject `memberId`, never the name or the picture.
+
 A refusal answers `{ "error": code }`, and nothing is kept:
 
 | Status | `error` | When |
