@@ -10,7 +10,7 @@
 Command (the baseline's, strict run, with jscpd 5.4.3 from `npx`, the ignore list as in `/tmp/lead-cc/refactor/baseline.md` section 6; raw output in `/tmp/lead-cc/refactor/rfd1a/jscpd/`):
 
 ```sh
-npx --yes jscpd apps packages --format "typescript,tsx,javascript" --min-lines 15 --min-tokens 120 \
+npx --yes jscpd@5.4.3 apps packages --format "typescript,tsx,javascript" --min-lines 15 --min-tokens 120 \
   --ignore "**/node_modules/**,**/*.test.*,**/*.spec.*,**/test/**,**/e2e/**,**/i18n/**,**/snapshot/**,**/*.gen.ts,**/dist/**,**/src-tauri/**,**/spike/**,**/__fixtures__/**,**/strings*.ts,**/*.d.ts" --reporters json,console --output /tmp/lead-cc/refactor/rfd1a/jscpd --silent
 ```
 
@@ -23,11 +23,11 @@ Bundle sizes are unchanged for the same reason.
 
 | Screen | Judged | Why |
 |---|---|---|
-| `Simulators` | sends asks | Start and Shut down (`powerSimulator`) run something on the Mac, with Work's passkey. Its card also hosts `PreviewScreen`. |
-| `Preview` | sends asks | Take control, taps and typed text (`preview.control`, `input`) act on the Mac's screen. |
-| `Management` | sends asks | `setRole`, `setLevel`, `revoke`, `pairAllow` and `update` change the Mac. |
-| `Terminal` | sends asks | Each typed slice goes to `terminal.input`, which returns `false` for a slice it refuses (an empty one, or one above the part limit), and that slice is not sent. The desktop stops the batch at the first refused slice without a message; `mobile-ui` shows an error and closes the terminal. |
-| `Files` | sends asks in part | The list and read-only view are reads, but the same module holds `RemoteFileEditor`, whose Save and Overwrite write to the Mac. Look again is a read (`lookAgain` calls `openFile`, which asks for `file_read`) and writes nothing. |
+| `Simulators` | sends asks | Start and Shut down (`powerSimulator`) ask the Mac to run something, with Work's passkey, and the Mac can refuse. Its card also hosts `PreviewScreen`. |
+| `Preview` | sends asks | Take control, taps and typed text (`preview.control`, `input`) ask the Mac to act on its screen, and the Mac can refuse. |
+| `Management` | sends asks | `setRole`, `setLevel`, `revoke`, `pairAllow` and `update` ask the Mac to change its settings. The Mac can refuse, and a save whose answer is lost is unconfirmed, not unchanged. |
+| `Terminal` | sends asks | Each typed slice goes to `terminal.input`, which returns `false` for a slice it refuses (an empty one, or one above the part limit), and then nothing was sent. It also returns `false` when the Mac may have written the slice but the link changed and `#ask` dropped the reply, so `false` means refused or not confirmed, and only the first is known to have changed nothing. The desktop stops the batch at the first refused slice without a message; `mobile-ui` shows an error and closes the terminal. |
+| `Files` | sends asks in part | The list and read-only view are reads, yet they are still asks (`listFiles` sends `files_list`, `openFile` sends `file_read`), so they go through the one ask path too. The same module holds the same module holds `RemoteFileEditor`, whose Save and Overwrite write to the Mac. Look again is a read (`lookAgain` calls `openFile`, which asks for `file_read`) and writes nothing. |
 
 ## What is left
 
