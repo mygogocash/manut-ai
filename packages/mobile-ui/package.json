@@ -17,12 +17,16 @@
   },
   "dependencies": {
     "@manut/approval-core": "workspace:*",
+    "@manut/code-editor": "workspace:*",
     "@manut/faces": "workspace:*",
     "@manut/format": "workspace:*",
     "@manut/machine-client": "workspace:*",
     "@manut/mask-secrets": "workspace:*",
+    "@manut/remote-channel": "workspace:*",
     "@manut/ui-kit": "workspace:*",
-    "@manut/voice": "workspace:*"
+    "@manut/voice": "workspace:*",
+    "@xterm/addon-fit": "0.12.0-beta.334",
+    "@xterm/xterm": "6.1.0-beta.338"
   },
   "peerDependencies": {
     "react": "^19",

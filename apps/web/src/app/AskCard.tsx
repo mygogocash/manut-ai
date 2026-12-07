@@ -5,7 +5,7 @@ import { CheckIcon } from "../ui/marks";
 import { OWNER_CARD as CARD, OWNER_TOUCH as TOUCH, Pulse, whenText } from "../ui/owner";
 import { answerable, detailOf, outcomeSettles, type Outcome } from "./asks";
 import { whoDecided, type Ask, type NeedsRead } from "./needs";
-import type { AppStrings } from "./strings";
+import type { AppStrings } from "@manut/mobile-ui";
 
 /// One request on the owner's phone, as the phone board draws one: who asks and where, what approving does in one sentence,
 /// and the exact words or action it names, then Approve and Decline for someone who may decide it. What a request shows is

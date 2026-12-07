@@ -2,8 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { StrictMode } from "react";
 import { MachinePreview, type MacRemote } from "@manut/machine-client";
-import { MachinePreviewPanel, PreviewScreen } from "../src/app/mac/Preview";
-import { en } from "../src/app/strings";
+import { MachinePreviewPanel, PreviewScreen, appEn as en } from "@manut/mobile-ui";
 const m = en.mac;
 const ID = "0b5c2d11-7e4a-4f0b-9c3d-2a1b3c4d5e6f";
 let urls: string[], revoked: string[];

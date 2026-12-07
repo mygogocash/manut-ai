@@ -9,7 +9,7 @@ import { type PilotApi, type WebAnswer } from "../src/api";
 import { createHttpApi } from "../src/api/client";
 import { createFakeApi, PRACTICE_SIGN_IN_CODE } from "../src/api/fake";
 import { checkOwned, PRACTICE_SHOPS } from "../src/api/practiceOwner";
-import { en as s } from "../src/app/strings";
+import { appEn as s } from "@manut/mobile-ui";
 import { consentUrl, dataApi, exportName, forgetHeldDeletion, sitesApi } from "../src/app/sites";
 
 const OWNER = PRACTICE_SHOPS[0]!.id;

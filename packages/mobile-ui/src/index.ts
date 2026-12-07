@@ -8,6 +8,19 @@ export { attachEn, fileWords, machineManagementWords, macEn, previewWords, simWo
 export { answerOf, ApprovalCard, CommandBox, NoteBanner, QuestionCard, SettledAsk } from "./asks/AskCards";
 export { MachineActions, NewThread, OperationNote, Picture, SendMessage } from "./mac/MachineWork";
 export { Notify } from "./mac/Notify";
+// The Your Mac tab and its panels (item rfd2 moved them here from apps/web/src/app/mac, so the phone and the web app both
+// draw the one copy), Practice mode's pretend Mac, and the QR scanner the tab takes as a prop.
+export { MacTab } from "./mac/MacTab";
+export { MachineManagement, MachineTelemetry, UpdateAll } from "./mac/Management";
+export { MachinePreviewPanel, PreviewScreen } from "./mac/Preview";
+export { MachineTerminalPanel, TerminalScreen } from "./mac/Terminal";
+export { MachineSimulatorsPanel } from "./mac/Simulators";
+export { MachineDrafts, MachineFilesPanel, RemoteFileEditor, RemoteFileView } from "./mac/Files";
+export { browserScanner, type Scanner } from "./mac/scan";
+export type { OpenedLink } from "./mac/opened";
+export { PRACTICE_DIGITS, PRACTICE_MAC_OFF, PRACTICE_REPORT, PRACTICE_TAKES_MS, practiceBackend, type PracticeBackend } from "./mac/practice";
+// The whole table of the owner's web app and the phone (item rfd2 moved it from apps/web/src/app/strings.ts).
+export { appStrings, en as appEn, type AppStrings, type Who } from "./strings/app";
 export { useMachines } from "./mac/useMachines";
 export type { HostSettings, SettingsPrefs, TextSize, Theme } from "./settings/model";
 export { SEARCH_WORD_KEYS, SETTINGS_WORD_KEYS, settingsWordsOf, type SettingsWords } from "./settings/words";
