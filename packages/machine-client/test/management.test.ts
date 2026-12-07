@@ -138,3 +138,40 @@ it("reloads projects after pushed status removes and later restores Work", async
     expect(s.remote.view).toMatchObject({ projects: [{ id: "one" }] });
   } finally { s.machines.dispose(); }
 });
+
+// Item 278g: changing the machine's role from afar. One request through the passkey path every Manage request takes; the machine binds the
+// challenge to the exact role, and the sheet is handed the role in the names this client was shown.
+it("sends set_role with the exact role, then the passkey, and hands the sheet the role by its projects' names", async () => {
+  const s = await setup();
+  try {
+    s.states.get("one")!.requests.push("set_role"); await s.remote.refreshProjects(); s.sent.length = 0;
+    expect(await s.remote.setRole({ kind: "projects", projects: ["one"] })).toMatchObject({ t: "done" });
+    const requests = s.sent.filter((r) => r.message.t === "set_role").map((r) => r.message);
+    expect(requests).toHaveLength(2);
+    expect(requests[0]).toEqual({ t: "set_role", role: { kind: "projects", projects: ["one"] } });
+    expect(Object.keys(requests[1]!).sort()).toEqual(["passkey", "role", "t"]);
+    expect(s.passkeys.signed.at(-1)).toMatchObject({ purpose: "set_role", role: { kind: "projects", names: ["Shop"] } });
+    for (const kind of ["any", "named"] as const) {
+      expect(await s.remote.setRole({ kind })).toMatchObject({ t: "done" });
+      expect(s.sent.filter((r) => r.message.t === "set_role").at(-1)!.message).toMatchObject({ role: { kind } });
+      expect(s.passkeys.signed.at(-1)).toMatchObject({ purpose: "set_role", role: { kind } });
+    }
+  } finally { s.machines.dispose(); }
+});
+
+it("sends no set_role for a project it was not shown, a repeat, a kind it does not know, or to a machine that does not offer it", async () => {
+  const s = await setup();
+  try {
+    await s.remote.refreshProjects(); s.sent.length = 0;
+    expect(s.remote.may("set_role")).toBe(false);
+    expect(await s.remote.setRole({ kind: "named" })).toBeNull();
+    s.states.get("one")!.requests.push("set_role"); await s.remote.refreshProjects(); s.sent.length = 0;
+    expect(await s.remote.setRole({ kind: "projects", projects: ["two"] })).toBeNull();
+    expect(await s.remote.setRole({ kind: "projects", projects: ["one", "one"] })).toBeNull();
+    expect(await s.remote.setRole({ kind: "admin" } as never)).toBeNull();
+    // Without Manage the table refuses it here too, before anything is sent.
+    s.states.get("one")!.grant = { ...MANAGE, manage: false }; await s.remote.refreshProjects(); s.sent.length = 0;
+    expect(await s.remote.setRole({ kind: "named" })).toBeNull();
+    expect(s.sent).toEqual([]); expect(s.passkeys.signed).toEqual([]);
+  } finally { s.machines.dispose(); }
+});

@@ -44,6 +44,9 @@
 //             project, and the editor an id of 107's list this Mac has, never a path, a flag or a command
 //   file_save whole text over one of them (item 278i), naming the hash it was opened with, written only by the shell's own
 //             save, with Work, Terminal and the session's passkey. Nothing is created, renamed, moved or deleted from afar
+//   set_role  what this Mac is kept for (item 278g; part 14, question 10), with Work and Manage and a passkey each time whose
+//             challenge binds the exact new role; projects by the ids `projects` lists, one not listed refused as
+//             `no_project` before any challenge. Kept where Settings keeps it (role.ts), and served only where `work.setRole` is
 //
 // Work's first start or send on each channel, and the first after 15 idle minutes, needs its device's passkey before
 // acting. The challenge binds the channel and exact request; the grace period never answers a lane's asks for it. A preview's
@@ -106,7 +109,7 @@ import {
 } from "@manut/remote-channel";
 import { type Cursor, EventJournal, eventBytes } from "./journal";
 import { type Grant, type Rule, REQUEST_TABLE, STAYS_ON_MACHINE, covers, ruleFor, isGrant, mayGive } from "./levels";
-import { ANYTHING, roleTakes } from "./role";
+import { ANYTHING, readRoleWanted, roleTakes, type RoleWanted } from "./role";
 import { type AskView, type ChatEvent, type ChatSource, type ChatView, Projector, askBinding, chatChanges, chatEvents, chatRow } from "./project";
 import { WORK_IDLE_MS, type MachineWork, type WorkStart, type PictureRequest } from "./work";
 import type { MachineManagement, ManageDevices } from "./manage";
@@ -373,7 +376,7 @@ export class Server {
   }
 
   get requests(): readonly string[] {
-    return [...REQUESTS, ...(this.#deps.work?.sendFile ? ["send_file"] : []), ...(this.#deps.views ? VIEW_REQUESTS : []), ...(this.#deps.simulators ? SIM_REQUESTS : []), ...(this.#deps.terminals ? TERMINAL_REQUESTS : []), ...(this.#deps.moves ? MOVE_REQUESTS : []), ...(this.#deps.files ? FILE_REQUESTS : []), ...(this.#deps.editors ? EDITOR_REQUESTS : []), ...(this.#deps.manage ? ["update", "report"] : []), ...(this.#deps.devices ? ["pair_code", "pair_allow", "set_level"] : [])];
+    return [...REQUESTS, ...(this.#deps.work?.sendFile ? ["send_file"] : []), ...(this.#deps.views ? VIEW_REQUESTS : []), ...(this.#deps.simulators ? SIM_REQUESTS : []), ...(this.#deps.terminals ? TERMINAL_REQUESTS : []), ...(this.#deps.moves ? MOVE_REQUESTS : []), ...(this.#deps.files ? FILE_REQUESTS : []), ...(this.#deps.editors ? EDITOR_REQUESTS : []), ...(this.#deps.manage ? ["update", "report"] : []), ...(this.#deps.devices ? ["pair_code", "pair_allow", "set_level"] : []), ...(this.#deps.work?.setRole ? ["set_role"] : [])];
   }
 
   /** Answers one message from `deviceId`, the device the channel's handshake proved. */
@@ -455,7 +458,7 @@ export class Server {
       rule = { ...pageRule, passkey: stricter(pageRule.passkey, core.passkey) };
     }
     if ((MOVE_REQUESTS as readonly string[]).includes(name)) return this.#move(deviceId, sessionId, id, name, request, refuse, rule);
-    if (["status", "projects", "start", "send", "send_file", "picture", "revoke", ...MANAGE_REQUESTS, ...TERMINAL_REQUESTS, ...VIEW_REQUESTS, ...SIM_REQUESTS, ...FILE_REQUESTS, ...EDITOR_REQUESTS].includes(name)) return this.#work(deviceId, sessionId, id, name, request, refuse, rule, epoch);
+    if (["status", "projects", "start", "send", "send_file", "picture", "revoke", "set_role", ...MANAGE_REQUESTS, ...TERMINAL_REQUESTS, ...VIEW_REQUESTS, ...SIM_REQUESTS, ...FILE_REQUESTS, ...EDITOR_REQUESTS].includes(name)) return this.#work(deviceId, sessionId, id, name, request, refuse, rule, epoch);
     switch (name as RequestName) {
       case "list":
         return [{ t: "chats", id, chats: this.#deps.chats.list().map(chatRow) }];
@@ -490,14 +493,15 @@ export class Server {
       files_list: ["chat"], file_read: ["chat", "path", "passkey"], file_save: ["chat", "path", "content", "hash", "passkey"],
       editor_open: ["chat", "project", "editor", "passkey"],
       update: ["now", "turns", "passkey"], report: [], pair_code: ["passkey"], pair_allow: ["digits", "grant", "passkey"], set_level: ["device", "grant", "passkey"],
+      set_role: ["role", "passkey"],
     };
     if (Object.keys(request).some((key) => !["t", "id", ...(fields[name] ?? [])].includes(key))) return refuse("malformed");
     const work = this.#deps.work;
     if ((!["revoke", ...MANAGE_REQUESTS, ...TERMINAL_REQUESTS, ...VIEW_REQUESTS, ...SIM_REQUESTS, ...FILE_REQUESTS, ...EDITOR_REQUESTS].includes(name) && !work) || (name === "revoke" && !this.#deps.revoke)
-      || (name === "send_file" && !work?.sendFile)) return refuse("not_offered");
+      || (name === "send_file" && !work?.sendFile) || (name === "set_role" && !work?.setRole)) return refuse("not_offered");
     /** A `send_file`'s file as the agent will be handed it: checked, and masked by the shell where there is one. */
     let handed: SentFile | null = null;
-    let payload: ViewTarget | { simulator: string; action: SimAction } | { view: string; action: ViewAction } | { view: string } | TerminalOpen | WorkStart | PictureRequest | { chat: string; message: string } | { chat: string; message: string; file: SentFile } | { chat: string; path?: string } | FileSave | EditorOpen | { device: string } | { now: boolean; turns: string[] } | { digits: string; grant: Grant } | { device: string; grant: Grant } | Record<string, never> | null = name === "pair_code" ? {} : null;
+    let payload: ViewTarget | { simulator: string; action: SimAction } | { view: string; action: ViewAction } | { view: string } | TerminalOpen | WorkStart | PictureRequest | { chat: string; message: string } | { chat: string; message: string; file: SentFile } | { chat: string; path?: string } | FileSave | EditorOpen | { device: string } | { now: boolean; turns: string[] } | { digits: string; grant: Grant } | { device: string; grant: Grant } | { role: RoleWanted } | Record<string, never> | null = name === "pair_code" ? {} : null;
     if ((FILE_REQUESTS as readonly string[]).includes(name)) {
       const chat = text(request.chat), path = request.path;
       if (!chat || name !== "files_list" && (typeof path !== "string" || !path.length || path.length > 4096)) return refuse("malformed");
@@ -630,6 +634,16 @@ export class Server {
         payload = { device: target, grant };
       }
       if (!mayGive(this.#deps.phones.grant(device)!, grant, name === "set_level" && request.device === device)) return refuse("level");
+    } else if (name === "set_role") {
+      // The new role, in ids `projects` lists (part 14; item 278g). It is read whole and rebuilt field by field in the order the
+      // client signs it, so the passkey binds exactly the role the person was shown and no other. A project this machine does not
+      // list now is refused here, before any challenge, so a role the machine would not keep never costs the person a touch;
+      // `setRole` asks again after the touch, since a project can go while the sheet is open.
+      const role = readRoleWanted(request.role);
+      if (!role) return refuse("malformed");
+      const why = await work!.checkRole?.(role);
+      if (why) return refuse(why);
+      payload = { role };
     }
     // A machine's role narrows the new work it takes on from afar (docs/multi-machine.md, part 14): a start in a project outside it is refused
     // here as `role`, after the level was checked (`#dispatch`) and before any passkey challenge, so that no passkey is spent on a start that
@@ -772,6 +786,13 @@ export class Server {
       if (name === "set_level") {
         const p = payload as { device: string; grant: Grant };
         await this.#deps.devices!.setLevel(p.device, p.grant, may);
+        return [{ t: "done", id }];
+      }
+      if (name === "set_role") {
+        const why = await work!.setRole!((payload as { role: RoleWanted }).role, may);
+        if (why) return refuse(why);
+        // Every channel that watches the status hears the new role, so another client's chip redraws without a start refused.
+        this.publishStatus();
         return [{ t: "done", id }];
       }
       if (name === "status" || name === "projects" || name === "picture") {

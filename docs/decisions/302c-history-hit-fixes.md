@@ -1,0 +1,6 @@
+# Item 302c: History opens an older hit where it is; offsets on the original text
+
+| Date | Decision | Why | By | Undo by |
+| --- | --- | --- | --- | --- |
+| 7 Dec 2026 | A match offset found in the lower-cased copy is mapped back to the original text (`originalOffset`, `pages/messageIndex.ts`) before the line is cut, by walking code points, and only for a hit. | `İ` lower-cases to two units, so the copy runs ahead of the text and the cut showed the wrong line. Mapping at the hit keeps a keystroke's scan a plain `indexOf`; a second index of original offsets would double the memory for no gain. | Claude | Use the lowered offset in `search` again. |
+| 7 Dec 2026 | A History hit on an older page is reached by `ShowOlderMessages` reading pages (its own `threadOlder` press) while a jump is asked for that chat and its message is not yet in the chat's items, at most `HIT_PAGES_MAX` = 40 pages (2,000 messages). | The chat opened at its newest page and the ask stayed unmet. Reusing the button's press keeps one read at a time, the runtime's refusal wording and Try again. A failed page stops the reading and leaves the chat as it was; past the cap Show older is the person's to press. A message that is gone ends where the pages run out. | Claude | Remove the effect in `ShowOlderMessages.tsx` and `wantedJump` in `chat/parts/jump.ts`. |

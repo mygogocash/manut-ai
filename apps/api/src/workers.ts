@@ -533,6 +533,12 @@ export function taskTitle(job: WorkerJob, day: string): string {
 const POST_GOAL_HEAD = "Draft a post about ";
 const POST_GOAL_TAIL = ", for the owner to read.";
 
+/// A reply's objective keeps the id of the message it answers (never its words, which stay a customer's), so a job that failed
+/// before any draft can still be done again (item 238g2): a draft's `about` was the only other place the id lived, and a job
+/// that failed first left no draft. A task made before this has the bare sentence, and `jobToRedo` falls back to its drafts.
+const REPLY_GOAL = "Draft a reply to a customer's message for the owner to read.";
+const REPLY_ID_HEAD = " Message id: ";
+
 function kindOfTitle(title: unknown): WorkerJob["kind"] | null {
   if (title === TITLE_REPLY) return "reply";
   if (title === TITLE_POST) return "post";
@@ -547,7 +553,7 @@ async function createTask(env: JobFlowEnv, tenant: string, taskId: string, job: 
   Promise<boolean> {
   const named = {
     title: taskTitle(job, day),
-    objective: job.kind === "reply" ? "Draft a reply to a customer's message for the owner to read."
+    objective: job.kind === "reply" ? `${REPLY_GOAL}${REPLY_ID_HEAD}${job.messageId}`
       : job.kind === "post" ? `${POST_GOAL_HEAD}${job.topic}${POST_GOAL_TAIL}`
         : job.kind === "books_sheet"
           ? `Append the books for ${job.month} to the owner's Google Sheet, once the owner approves the rows.`
@@ -698,8 +704,12 @@ export async function jobToRedo(env: Pick<TenantDataEnv, "TASK">, tenant: string
   let job: WorkerJob | null = null;
   switch (entry.job) {
     case "reply": {
-      // The newest draft that names the message it answers, of any attempt.
-      const named = [...(exported.drafts ?? [])].sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0))
+      // The id the task's objective keeps, else the newest draft that names the message it answers, of any attempt (a task made
+      // before the objective kept it). Only the exact sentence is read, so an objective a client edited names nothing.
+      const kept = objective.startsWith(`${REPLY_GOAL}${REPLY_ID_HEAD}`)
+        ? objective.slice(REPLY_GOAL.length + REPLY_ID_HEAD.length) : "";
+      const named = kept.length > 0 ? kept : [...(exported.drafts ?? [])]
+        .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0))
         .map((draft) => draft.about?.messageId).find((id): id is string => typeof id === "string" && id.length > 0);
       job = named && named.length <= MAX_MESSAGE_ID ? { kind: "reply", messageId: named } : null;
       break;

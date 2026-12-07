@@ -261,7 +261,7 @@ and faces, and Buddy's model, are settings an owner may never touch.
   fenced as a customer's. Like the owner's ask for a month of the books (`POST /v1/google/books`,
   `apps/api/src/google-connect.ts:355`), it answers the run's result: the draft, or why it failed. Refusals: 409 `running`
   (a run of it is live: stop it first); 409 `not_redoable` (Ton's append, which calls no model and whose rows are the
-  shop's own); 409 `team_paused`; 409 `member_off`; 403 `consent_required` or `feature_disabled`; the stop route's own. Past
+  shop's own, and a reply made before its task kept the message id that failed before any draft); 409 `team_paused`; 409 `member_off`; 403 `consent_required` or `feature_disabled`; the stop route's own. Past
   the cap the attempt ends `budget`, as any job's does.
 - **Approval: none.** It starts work the owner asked for, as the books route already does from the owner's session; a run
   only drafts, and anything that would leave the app still asks through approval-core (`ask`).
@@ -338,9 +338,12 @@ and faces, and Buddy's model, are settings an owner may never touch.
 - **Approval: none.** A choice moves no money by itself: every message is still held against the shop's monthly cap, the
   money limit, before it is made (`budget_exceeded`), and the menu shows what each model costs before the owner picks one.
   Whether a shop may pick a model dearer than Haiku at all is the owner's call (money), and the slice waits for it.
-- **The desktop.** For a shop the person owns, Connected's capabilities include `models` for Buddy; `models.options` reads
-  `GET /v1/chat/model` and `chat.set_model` sends `POST /v1/chat/model`, with or without a conversation, since the choice is
-  the shop's.
+- **The desktop** (built in item 238ib). The `models` capability stays off, since it cannot depend on who owns the team viewed; the chat
+  box draws Buddy's menu by `canPickTeamModel` (`src/lib/shops.ts`) instead: Connected, Buddy, and a team the person owns. `models.options`
+  reads `GET /v1/chat/model` (`src/runtime/http/chatModel.ts`) with the owner's session and answers one maker, Manut AI, with each model's
+  `prices` (whole satang for a million tokens, written as baht by `@manut/format`, never a float); `chat.set_model` sends exactly
+  `{ model }` to `POST /v1/chat/model`, with or without a conversation, since the choice is the team's. A helper's session is refused
+  `owner_only` with nothing sent, so a helper sees no menu and no price, and while only a kept read is shown both answer offline.
 - **What the owner sees.** The menu shows a new choice only once the API answered; a refusal leaves it on the model the API
   holds, with the reason; no answer: "No reply from the API. Checking whether it changed."
 - **Practice instead.** A member's model is the demo's list. Buddy's is the one his coding agent runs, chosen in the agent

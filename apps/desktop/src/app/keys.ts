@@ -530,6 +530,16 @@ export function takeKey(action: KeyAction, chord: Chord, mac: boolean = isMacHer
   return { ok: true };
 }
 
+/** Whether `action`'s chord `c` is a default that gives way (item 301b): the two newest chat actions have defaults (⌘N for New chat,
+ *  ⇧⌘N for New session) that can land on a key the person had saved for another action before, such as New session on ⌘N. The saved
+ *  key wins when a key is pressed (`shortcutFor` asks this), so a hint must not offer the default that would never act. */
+export function givesWay(keys: Keys, action: KeyAction, c: Chord, mac: boolean): boolean {
+  if (action !== "new-session" && action !== "new-chat") return false;
+  const defaults = defaultKeys(mac);
+  const isDefault = (a: KeyAction, k: Chord) => defaults[a].some((d) => sameChord(k, d));
+  return isDefault(action, c) && KEY_ACTIONS.some((o) => o !== action && keys[o].some((d) => sameChord(c, d)) && !isDefault(o, c));
+}
+
 /** Whether two lists of chords are the same chords in the same order. */
 export const sameKeys = (a: readonly Chord[], b: readonly Chord[]): boolean => a.length === b.length && a.every((c, i) => sameChord(c, b[i]!));
 

@@ -66,6 +66,23 @@ describe("the key an action is shown with", () => {
     expect(keyShown(defaultKeys(true), "new-session", true)?.text).toBe("⇧⌘N");
   });
 
+  it("is not ⌘N for New chat when the person had saved New session on ⌘N: the next key that acts, ⇧⌘O (item 301b)", () => {
+    storage.set(KEYS_KEY, JSON.stringify({ "new-session": ["Meta+KeyN"] }));
+    forgetKeys();
+    const keys = currentKeys(true);
+    expect(keyShown(keys, "new-chat", true)?.text).toBe("⇧⌘O");
+    expect(keyShown(keys, "new-session", true)?.text).toBe("⌘N");
+  });
+
+  it("is nothing for New chat when both its keys went to other actions, and ⌘N again once the person puts New session back", () => {
+    storage.set(KEYS_KEY, JSON.stringify({ "new-session": ["Meta+KeyN"], find: ["Meta+Shift+KeyO"] }));
+    forgetKeys();
+    expect(keyShown(currentKeys(true), "new-chat", true)).toBeNull();
+    resetKeys("new-session");
+    resetKeys("find");
+    expect(keyShown(currentKeys(true), "new-chat", true)?.text).toBe("⌘N");
+  });
+
   it("is the one the person set, and follows when they change it and when they put it back", () => {
     setKeys("details", [c("KeyB", { meta: true })], true);
     expect(keyShown(currentKeys(true), "details", true)?.text).toBe("⌘B");

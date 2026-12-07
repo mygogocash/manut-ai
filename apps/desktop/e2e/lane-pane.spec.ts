@@ -130,7 +130,8 @@ test("Preview names the command with Start, shows a Sample for the secret the co
   await expect(page.getByTestId("lane-preview")).toBeVisible();
   const before = await calls(page);
   await page.getByTestId("kit-sample-add").click();
-  await expect(page.getByTestId("kit-sample-vault")).toContainText("The vault for a project's secrets comes later.");
+  // item 293: where a real value lives (the field's note where the lane has a folder, the plain note where it has none)
+  await expect(page.getByTestId("kit-sample-vault")).toContainText("this Mac's keychain");
   // pressing Add changed nothing and started nothing: the shell was asked for no more than before, and no preview runs
   expect(await calls(page)).toEqual(before);
   const preview = await page.evaluate(() => ((window as unknown as { __manutPreviewCalls?: Call[] }).__manutPreviewCalls ?? []).map((c) => c.op));
