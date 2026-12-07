@@ -59,6 +59,7 @@ const fromNow = (page: Page, o: World) =>
   }, o);
 
 async function open(page: Page) {
+  await page.clock.install();
   await page.addInitScript((folder) => {
     if (!sessionStorage.getItem("__kept")) {
       for (const k of ["manut.sessions.recent", "manut.sessions.open", "manut.resume", "manut.termpanel.tabs", "__manutMockHistory", "__manutMockClaudeConvs", "manut.term"])
@@ -279,6 +280,7 @@ test("a Codex terminal whose conversation cannot be continued after a restart st
   const A = "01a1f29c-c5b1-7301-a199-2dd07ff4b0aa";
   const pty = await page.evaluate((i) => (window as unknown as { __manutSessions: { ptyOf(id: string): number | null } }).__manutSessions.ptyOf(i), id);
   await page.evaluate(([p, c]) => void (((window as unknown as { __manutMockCodexOwn?: Record<number, string> }).__manutMockCodexOwn ??= {})[p as number] = c as string), [pty, A] as const);
+  await page.clock.runFor(5_100);
   await expect.poll(async () => (await savedOf(page, id))?.agentSession, { timeout: 15_000 }).toBe(A);
 
   await nextLoads(page, { gone: [A] });
@@ -325,6 +327,7 @@ async function codex(page: Page, conv: string): Promise<string> {
   await expect(screen(page)).toContainText("(mock)");
   const pty = await page.evaluate((i) => (window as unknown as { __manutSessions: { ptyOf(id: string): number | null } }).__manutSessions.ptyOf(i), id);
   await page.evaluate(([p, c]) => void (((window as unknown as { __manutMockCodexOwn?: Record<number, string> }).__manutMockCodexOwn ??= {})[p as number] = c as string), [pty, conv] as const);
+  await page.clock.runFor(5_100);
   await expect.poll(async () => (await savedOf(page, id))?.agentSession, { timeout: 15_000 }).toBe(conv);
   return id;
 }
@@ -367,6 +370,7 @@ test("a Codex that refuses its conversation after it set up its screen and past 
   await nextLoads(page, { gone: [A], codexRefuseMs: 2_500 });
   await page.reload();
   await expect.poll(() => starts(page)).toEqual([expect.objectContaining({ agent: "codex", resume: A })]);
+  await page.clock.runFor(2_600);
   await expect.poll(() => savedOf(page, id), { timeout: 10_000 }).toMatchObject({ agent: "codex", agentSession: A, running: false });
   await openRow(page, id);
   await expect(screen(page)).toContainText("No saved session found with ID");
@@ -461,6 +465,7 @@ test("keys pressed while Codex looks for its conversation do not hide its refusa
   // Codex has set up its screen; the person types before it says it found nothing (2.5 s after the start)
   await say(page, "hello");
   expect((await savedOf(page, id))?.running).toBe(true);
+  await page.clock.runFor(2_600);
   await expect.poll(() => savedOf(page, id), { timeout: 10_000 }).toMatchObject({ agent: "codex", agentSession: A, running: false, resumeFailed: true });
   await expect(screen(page)).toContainText("No saved session found with ID");
   expect(await shellStarts(page)).toEqual([]);

@@ -18,6 +18,26 @@ const lines: ChatEvent[] = [
 const saved: SavedSession = { id: "s1", agent: "claude", cwd: "/w/project", startedAt: 1, running: true, view: "chat", daemonKept: true,
   agentSession: "11111111-2222-4333-8444-555555555555", effort: "high" };
 
+const nextTurn = () =>
+  typeof setImmediate === "function"
+    ? new Promise<void>((done) => setImmediate(done))
+    : new Promise<void>((done) => setTimeout(done, 0));
+
+/** Polls an in-process assertion on each event-loop turn instead of vi.waitFor's 50 ms default interval. */
+async function waitUntil(check: () => void, timeoutMs = 1_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  let spins = 0;
+  for (;;) {
+    try {
+      check();
+      return;
+    } catch (err) {
+      if (Date.now() >= deadline) throw err;
+      await (spins++ < 50 ? nextTurn() : new Promise<void>((done) => setTimeout(done, 1)));
+    }
+  }
+}
+
 beforeEach(() => {
   setLang("en");
   (globalThis as { localStorage?: unknown }).localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
@@ -36,8 +56,8 @@ async function rig(options: { agent?: AgentId; missing?: boolean; idle?: boolean
   sessions.setNotify(notify);
   sessions.onChatEvent(watch);
   sessions.restore([{ ...saved, ...(options.agent ? { agent: options.agent } : {}), ...(options.messages ? { messages: options.messages } : {}) }], options.manual);
-  if (options.enabled !== false && !options.manual) await vi.waitFor(() => expect(g.__manutSessionCalls?.filter((c) => c.op === "chat.start").length).toBe(options.idle ? 2 : 1));
-  await new Promise<void>((done) => setTimeout(done, 0));
+  if (options.enabled !== false && !options.manual) await waitUntil(() => expect(g.__manutSessionCalls?.filter((c) => c.op === "chat.start").length).toBe(options.idle ? 2 : 1));
+  await nextTurn();
   const calls = () => g.__manutSessionCalls ?? [];
   const inputs = () => calls().filter((c) => c.op === "chat.input");
   return { host, sessions, store, notify, watch, calls, inputs, g };
@@ -77,8 +97,8 @@ test("a kept lead lane's replay keeps the restored helper-round card the reset w
   const sessions = createSessions(new MockHost(g), () => store);
   const rounds = { roundsThisMessage: 1, rounds: [{ id: "r1", dropped: { breaker: 0, person: 0 }, helpers: [{ index: 0, title: "Tests", ended: "done" as const, words: "Added the tests." }] }] };
   sessions.restore([{ ...saved, lane, helperRounds: rounds, messages: [{ id: "a1", role: "assistant", text: "Earlier", ts: 1 }] }]);
-  await vi.waitFor(() => expect(g.__manutSessionCalls?.filter((c) => c.op === "chat.start").length).toBe(1));
-  await new Promise<void>((done) => setTimeout(done, 0));
+  await waitUntil(() => expect(g.__manutSessionCalls?.filter((c) => c.op === "chat.start").length).toBe(1));
+  await nextTurn();
   const items = store.getState().chats["agent:s1"]!.items;
   expect(items.filter((i) => i.kind === "helpersRestart")).toHaveLength(1);
   expect(items.some((i) => i.kind === "assistant" && i.text === "Earlier")).toBe(true);
@@ -217,7 +237,7 @@ test("153h review, blocker: a kept lane's Resume starts nothing beside it when t
   const off = await rig({ enabled: false });
   expect(off.sessions.getState().list[0]).toMatchObject({ status: "exited", paused: true, daemonKept: true });
   await off.sessions.resume("s1");
-  await vi.waitFor(() => expect(off.sessions.getState().list[0]).toMatchObject({ status: "exited", paused: true, daemonKept: true, error: tr("daemon.kept.unreachable") }));
+  await waitUntil(() => expect(off.sessions.getState().list[0]).toMatchObject({ status: "exited", paused: true, daemonKept: true, error: tr("daemon.kept.unreachable") }));
   // no agent was started in the app beside the kept one
   expect(off.calls().filter((c) => c.op === "chat.start")).toEqual([]);
   // the switch on, but the helper cannot be asked (a refused hand-over): the page coming back keeps the row's flag too
@@ -225,15 +245,15 @@ test("153h review, blocker: a kept lane's Resume starts nothing beside it when t
   const store = createStore(bridge);
   const sessions = createSessions(new MockHost(g), () => store);
   sessions.restore([saved]);
-  await vi.waitFor(() => expect(sessions.getState().list[0]).toMatchObject({ paused: true, daemonKept: true, error: tr("daemon.kept.unreachable") }));
+  await waitUntil(() => expect(sessions.getState().list[0]).toMatchObject({ paused: true, daemonKept: true, error: tr("daemon.kept.unreachable") }));
   await sessions.resume("s1");
-  await new Promise<void>((done) => setTimeout(done, 0));
+  await nextTurn();
   expect(sessions.getState().list[0]).toMatchObject({ paused: true, daemonKept: true });
   expect((g.__manutSessionCalls ?? []).filter((c) => c.op === "chat.start")).toEqual([]);
   // once the helper can be asked, the Resume hands the kept lane back
   g.__manutMockLaneUnreachable = false;
   await sessions.resume("s1");
-  await vi.waitFor(() => expect(sessions.getState().list[0]).toMatchObject({ status: "running", daemonKept: true }));
+  await waitUntil(() => expect(sessions.getState().list[0]).toMatchObject({ status: "running", daemonKept: true }));
 });
 
 test("train 18 review: an adopt or a Resume that fails partway keeps the kept flag, so no later Resume runs a second agent", async () => {
@@ -245,22 +265,22 @@ test("train 18 review: an adopt or a Resume that fails partway keeps the kept fl
   const sessions = createSessions(new MockHost(g), () => store);
   const starts = () => (g.__manutSessionCalls ?? []).filter((c) => c.op === "chat.start");
   sessions.restore([saved]);
-  await vi.waitFor(() => expect(sessions.getState().list[0]).toMatchObject({ status: "exited", paused: true, daemonKept: true }));
+  await waitUntil(() => expect(sessions.getState().list[0]).toMatchObject({ status: "exited", paused: true, daemonKept: true }));
   g.__manutMockLaneFails = undefined;
   g.__manutMockLaneUnreachable = true;
   // the Resume still says the session is kept, so the shell starts nothing beside the lane (no `claude --resume` of its conversation)
   await sessions.resume("s1");
-  await vi.waitFor(() => expect(sessions.getState().list[0]).toMatchObject({ status: "exited", paused: true, daemonKept: true, error: tr("daemon.kept.unreachable") }));
+  await waitUntil(() => expect(sessions.getState().list[0]).toMatchObject({ status: "exited", paused: true, daemonKept: true, error: tr("daemon.kept.unreachable") }));
   expect(starts()).toEqual([]);
   // a Resume that reaches the helper and fails partway keeps it as well, and so the Restart after it starts nothing either
   g.__manutMockLaneUnreachable = false;
   g.__manutMockLaneFails = "terminal helper unavailable";
   await sessions.resume("s1");
-  await vi.waitFor(() => expect(sessions.getState().list[0]).toMatchObject({ status: "failed", daemonKept: true }));
+  await waitUntil(() => expect(sessions.getState().list[0]).toMatchObject({ status: "failed", daemonKept: true }));
   g.__manutMockLaneFails = undefined;
   g.__manutMockLaneUnreachable = true;
   await sessions.restart("s1");
-  await vi.waitFor(() => expect(sessions.getState().list[0]).toMatchObject({ status: "exited", paused: true, daemonKept: true, error: tr("daemon.kept.unreachable") }));
+  await waitUntil(() => expect(sessions.getState().list[0]).toMatchObject({ status: "exited", paused: true, daemonKept: true, error: tr("daemon.kept.unreachable") }));
   expect(starts()).toEqual([]);
 });
 
@@ -274,8 +294,8 @@ test("the kept flag goes only when the helper keeps no lane of the session, or w
   const local = await rig({ manual: true, noKept: true });
   expect(local.sessions.getState().list[0]).toMatchObject({ paused: true, daemonKept: true });
   await local.sessions.resume("s1");
-  await vi.waitFor(() => expect(local.sessions.getState().list[0]).toMatchObject({ status: "running" }));
-  await vi.waitFor(() => expect(local.sessions.getState().list[0]!.daemonKept).toBeUndefined());
+  await waitUntil(() => expect(local.sessions.getState().list[0]).toMatchObject({ status: "running" }));
+  await waitUntil(() => expect(local.sessions.getState().list[0]!.daemonKept).toBeUndefined());
   expect(local.calls().filter((c) => c.op === "chat.start").at(-1)!.resume).toBe(saved.agentSession);
 });
 
@@ -400,10 +420,10 @@ test("267b: what a reconnect's replay held is heard only after the lane takes in
     if (sid === id && ev.event === "turn.end") void t.sessions.send(id, "next step").then((ok) => sent.push(ok), () => sent.push(false));
   });
   t.host.keptEvent(hostId, { event: "turn.end", outcome: "done", daemon_event: `${lane}:9`, replay: true });
-  await new Promise<void>((done) => setTimeout(done, 0));
+  await nextTurn();
   expect(sent).toEqual([]);
   t.host.keptEvent(hostId, { event: "session.live" });
-  await vi.waitFor(() => expect(sent).toEqual([true]));
+  await waitUntil(() => expect(sent).toEqual([true]));
 });
 
 // CodeRabbit on #600: a watcher that closes the session on the first held event leaves the rest with no process to hear them.

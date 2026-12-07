@@ -31,7 +31,7 @@ import {
   type ArtifactOps,
   type Publishing,
 } from "../artifacts";
-import { OpError } from "../mock/host";
+import { OpError } from "../opError";
 import { MAX_SKILL_FILES, MAX_SKILLS, skillsBody, skillsPlanRefusal, type BundleRefusal } from "../skillBundle";
 import type { OwnerLink } from "./connections";
 import type { ShopAnswer } from "./shops";

@@ -209,7 +209,8 @@ export interface HookRoad {
    *  name its own keep and no other; one is made when none is given. A keep that names its version is finished by its
    *  caller's `confirm` or `revert`, or by the Mac itself when its answer is lost (item 109c, remote/host.ts). */
   keep(id: string, kind: HookKind, secret: string, ask?: string): Promise<HookAnswer>;
-  drop(id: string): void;
+  /** Lets address `id` go. Says whether the relay was told now (item 271d); false means it will be at its next ready. */
+  drop(id: string): boolean;
   /** Item 109b: the person was shown the new secret the relay just kept for address `id` (or pasted it, for Stripe), so the
    *  server stops taking the one before it. Until then the server takes both, so an answer lost on the way, or one that
    *  came while no page could show it, never leaves an address whose only secret nobody was shown. It names `ask`, the

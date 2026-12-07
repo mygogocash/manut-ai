@@ -55,7 +55,6 @@ Everything each depends on is done, and nothing waits on the owner.
 | 237y | The canvas fixes 237d found (`docs/decisions/237d-canvas-rest.md`, "Canvas fixes"; standing permission 3; the lead, or a helper given the canvas, each board backed up ... | Sonnet |
 | 238h | A member's name and face (6): `POST /v1/team/name` (64 characters, one line, masked), `POST /v1/team/face` (PNG, JPEG or WebP by their first bytes, never SVG, 320 KiB) ... | Sonnet |
 | 247b | What #382 (item 247) left: the side menu's budget pill on Connected (`budget.read` over `GET /v1/budget`, item 237i's shop-session route, with the session of the shop ... | Opus |
-| 271d | Stop a workflow's webhook address when its file is deleted or renamed (item 271c leaves it listed with the addresses that have no workflow, for the person to stop): the ... | Sonnet |
 | 278p | What 278o left: the browser page's Open on that machine for a project the machine lists, not only an open chat's lane (the shared client's `openInEditor({ project })` ... | Sonnet |
 | 293b | What item 293 (#632) left, Kit needing a secret and a key moved out of the code, designed first (`docs/code-editor.md`, "Kit needing a secret, and a key moved out of the ... | Opus |
 | 302b | History search over past Claude Code and Codex conversations and jobs, which are searched by title only (#437), and the time to read 3,000 chats from a real runtime ... | Sonnet |
@@ -175,7 +174,7 @@ What a merged row says was not verified or is left, usually a real device, accou
 | 258 | OpenCode, Grok and Gemini still start a fresh terminal view when switching (`docs/decisions/258-start-sessions.md`) |
 | 265 | multi-pick questions and multi-question interviews (the window shows them as words; main's card answers them) |
 | 271 | a browser spec (the rest merged as 271b) |
-| 271c | a webhook address made for a deleted or renamed workflow stays listed for the person to stop, as 271d.) |
+| 271c | a webhook address made for a deleted or renamed workflow stays listed for the person to stop, done as 271d.) |
 | 272b | telling a harmless ask from a risky one by Kit's verdict |
 | 281 | the picture-and-measure pass in a real window, in light and dark (the type floor, the switch and the progress bar are done in 281b) |
 | 287 | lists for grep, rg, ag, sort, jq and yq and for the commands that go alone only at the higher levels; tree and fd, not installed here, take no option; Claude Code's "ultracode" keyword in a typed ... |

@@ -59,7 +59,7 @@ export type { Ask } from "./selectors";
 export { briefNoticed, reduce } from "./reducer";
 export type { Action } from "./reducer";
 export { newWatchRows, onBridgeEvent, createStore } from "./createStore";
-export type { Actions, AnswerRun, BoxChange, BridgeLike, Store, StoreOptions } from "./createStore";
+export type { Actions, AnswerRun, BoxChange, BridgeLike, FirstRunAskResult, Store, StoreOptions } from "./createStore";
 
 // ---- app singleton + hook -------------------------------------------------------------------
 

@@ -20,8 +20,14 @@ export type Route =
   | { name: "home" }
   | { name: "notFound" };
 
+function trimTrailingSlashes(pathname: string): string {
+  let end = pathname.length;
+  while (end > 0 && pathname.charCodeAt(end - 1) === 47) end -= 1;
+  return end === pathname.length ? pathname : pathname.slice(0, end);
+}
+
 export function matchRoute(pathname: string): Route {
-  const path = pathname.replace(/\/+$/, "") || "/";
+  const path = trimTrailingSlashes(pathname) || "/";
   if (path === "/") return { name: "home" };
   if (path === "/ops") return { name: "ops" };
   if (path === "/app" || path.startsWith("/app/")) return { name: "app" };

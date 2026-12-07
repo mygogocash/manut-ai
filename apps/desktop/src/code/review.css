@@ -146,3 +146,105 @@
 .review .np-opt input {
   accent-color: var(--aui-primary);
 }
+/* GitHub repository picker and streamed percentage progress bar inside the clone step (item 258b). */
+.review .np-repos {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.review .np-repos-fail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+/* Visually hidden live-region text while the repository list has matches, so screen readers keep one live region mounted. */
+.review .np-repos-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+.review .np-repo-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 184px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--rad);
+  background: var(--aui-surface);
+}
+.review .np-repo-list li + li {
+  border-top: 1px solid var(--line);
+}
+.review .np-repo-item {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 8px 10px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.review .np-repo-item:hover:not(:disabled),
+.review .np-repo-item[data-selected] {
+  background: var(--aui-subtle);
+}
+.review .np-repo-item:focus-visible {
+  outline: 2px solid var(--aui-primary);
+  outline-offset: -2px;
+}
+.review .np-repo-item:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.review .np-repo-head {
+  width: 100%;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.review .np-repo-name {
+  font-size: var(--fs-13);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.review .np-repo-vis {
+  flex: none;
+  font-size: var(--fs-12-5);
+  color: var(--muted);
+}
+.review .np-repo-desc {
+  font-size: var(--fs-12-5);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.review .np-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.review .np-bar {
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--line);
+  overflow: hidden;
+}
+.review .np-bar-fill {
+  height: 100%;
+  background: var(--aui-primary);
+  transition: width var(--tr-hover);
+}
