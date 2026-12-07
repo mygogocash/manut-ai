@@ -80,6 +80,11 @@ export class MessageIndex {
     return this.docs.get(key)?.stamp === stamp;
   }
 
+  /** How many characters chat `key` holds (0 when it is not held), so a caller can measure the room a replacement has. */
+  charsOf(key: string): number {
+    return this.docs.get(key)?.chars ?? 0;
+  }
+
   /** Whether chat `key` is held at any stamp. */
   has(key: string): boolean {
     return this.docs.has(key);

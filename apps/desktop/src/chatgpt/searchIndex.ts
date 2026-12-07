@@ -74,7 +74,8 @@ export async function fillGptIndex(
   // A chat cut by the full index is read again as soon as the index has room (a removal freed some); complete chats stay fresh.
   const todo = heads.filter((h) => !index.fresh(gptKey(h.id), gptStamp(h)) || (budgetCuts.has(gptKey(h.id)) && index.chars < GPT_INDEX_CHARS));
   // A chat that changed keeps no old text while its new text waits (or never gets read, the index being full).
-  for (const h of todo) index.forget(gptKey(h.id));
+  // A fresh partial chat keeps its prefix until the replacement read succeeds: a read that fails must not take away words that were searchable.
+  for (const h of todo) if (!index.fresh(gptKey(h.id), gptStamp(h))) index.forget(gptKey(h.id));
   for (const k of cuts) if (!index.has(k)) cuts.delete(k);
   for (const k of budgetCuts) if (!index.has(k)) budgetCuts.delete(k);
   let next = 0;
@@ -91,12 +92,14 @@ export async function fillGptIndex(
         // a fill replaced while this read ran must not write: the page's words changed, or the chat was removed meanwhile
         if (stop() || !chat) continue;
         // The room is measured now, not before the read: four reads can finish together, and the total must stay within the budget.
-        const { msgs, cut } = indexable(chat, GPT_INDEX_CHARS - index.chars);
+        // A chat read again replaces its own held prefix, so that prefix counts as room.
+        const { msgs, cut } = indexable(chat, GPT_INDEX_CHARS - (index.chars - index.charsOf(gptKey(h.id))));
         if (cut) {
           capped = true;
           cuts.add(gptKey(h.id));
-          // cut at the chat's own budget too: no room freed later would change that
-          if (indexable(chat).cut) budgetCuts.delete(gptKey(h.id));
+          // Read again once room is freed unless the chat already holds all of its own allowance, where no room would change it.
+          const stored = msgs.reduce((n, m) => n + m.text.length, 0);
+          if (stored >= GPT_CHAT_CHARS) budgetCuts.delete(gptKey(h.id));
           else budgetCuts.add(gptKey(h.id));
         } else {
           cuts.delete(gptKey(h.id));

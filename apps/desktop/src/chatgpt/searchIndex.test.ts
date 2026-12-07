@@ -87,6 +87,41 @@ describe("the search of every imported message", () => {
     expect(out.capped).toBe(true);
   });
 
+  it("keeps a partial chat's prefix when its second read fails, and fills it once the read works", async () => {
+    const per = GPT_CHAT_CHARS;
+    const fillers = Array.from({ length: GPT_INDEX_CHARS / per }, (_, i) => chat(`f${i}`, `F${i}`, ["w".repeat(i === 0 ? per - 5 : per)], 9000 - i));
+    const z = chat("z", "Z", ["x", "needle", "bye"], 100);
+    const all = [...fillers, z];
+    const index = new MessageIndex();
+    await fillGptIndex(index, all.map(headOf), read(all), () => {});
+    expect(index.search("x", [gptKey("z")]).size).toBe(1);
+    const left = all.filter((c) => c.id !== "f1");
+    const failing = async (id: string) => {
+      if (id === "z") throw new Error("store refused");
+      return left.find((c) => c.id === id) ?? null;
+    };
+    await fillGptIndex(index, left.map(headOf), failing, () => {});
+    // the prefix that was searchable still is, and the page still says text is left out
+    expect(index.search("x", [gptKey("z")]).size).toBe(1);
+    expect((await fillGptIndex(index, left.map(headOf), failing, () => {})).capped).toBe(true);
+    await fillGptIndex(index, left.map(headOf), read(left), () => {});
+    expect(index.search("needle", [gptKey("z")]).size).toBe(1);
+  });
+
+  it("reads a long chat again when the full index gave it less than its own allowance", async () => {
+    const per = GPT_CHAT_CHARS;
+    const fillers = Array.from({ length: GPT_INDEX_CHARS / per }, (_, i) => chat(`f${i}`, `F${i}`, ["w".repeat(per)], 9000 - i));
+    // longer than its own allowance, with a word inside the permitted prefix; the index is already full when it is read
+    const own = chat("own", "Own", ["early needle", "x".repeat(per)], 50);
+    const all = [...fillers, own];
+    const index = new MessageIndex();
+    await fillGptIndex(index, all.map(headOf), read(all), () => {});
+    expect(index.search("needle", [gptKey("own")]).size).toBe(0);
+    const left = all.filter((c) => c.id !== "f1");
+    await fillGptIndex(index, left.map(headOf), read(left), () => {});
+    expect(index.search("needle", [gptKey("own")]).get(gptKey("own"))?.line).toBe("early needle");
+  });
+
   it("searches only chats whose indexed text is current, so a re-import never shows its old line while the new read waits or fails", async () => {
     const old = chat("a", "A", ["one", "old needle"], 1000);
     const same = chat("b", "B", ["needle here"], 1000);
