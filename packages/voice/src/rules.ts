@@ -115,6 +115,19 @@ export function savePrefs(change: Partial<VoicePrefs>, store: Store | undefined 
   return next;
 }
 
+/** Puts back the choices that were in force before a settings change the storage refused. `savePrefs` holds a refused choice
+ *  in memory so a consent given in the chat box lasts the session; a change made on the settings page that was not kept
+ *  must not, or voice would read "Apple when needed" while the page shows "This Mac only" and the person could not take it
+ *  back by clicking the shown option (CodeRabbit on #512). */
+export function restorePrefs(before: VoicePrefs, store: Store | undefined = browserStore()): VoicePrefs {
+  const stored = readStoredPrefs(store);
+  const same = stored.lang === before.lang && stored.where === before.where && JSON.stringify(stored.voices) === JSON.stringify(before.voices);
+  if (same) held.delete(store ?? NO_STORE);
+  else held.set(store ?? NO_STORE, before);
+  for (const l of listeners) l();
+  return before;
+}
+
 /** Why listening cannot start, as the shells and the pages name it. */
 export const REFUSALS = ["unsupported", "mic-denied", "speech-denied", "apple-not-allowed", "unavailable", "input", "busy", "not-here", "failed", "nothing"] as const;
 export type Refusal = (typeof REFUSALS)[number];

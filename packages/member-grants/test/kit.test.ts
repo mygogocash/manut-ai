@@ -27,12 +27,13 @@ describe("Kit's dial", () => {
     expect(DEFAULT_KIT_LEVEL).toBe("asks_every_time");
   });
 
-  // Every level against every kind of step, inside the project, with no rule kept. Reading and checks never ask
-  // ("Reading files and running the tests do not"); each level adds what the canvas's line says it does alone; going
-  // live and what nobody can read ask at every level.
+  // Every level against every kind of step, inside the project, with no rule kept. Reading never asks; a check asks at
+  // Edits alone only (item 287, the owner on 6 Dec 2026: an agent there may edit a test alone but asks before running
+  // it), and offers no kept rule; each level adds what the canvas's line says it does alone; going live and what nobody
+  // can read ask at every level.
   const table: Record<KitAction, Record<KitLevel, unknown>> = {
     read: { asks_every_time: alone, edits_alone: alone, edits_and_safe_commands: alone, everything_in_project: alone },
-    check: { asks_every_time: alone, edits_alone: alone, edits_and_safe_commands: alone, everything_in_project: alone },
+    check: { asks_every_time: alone, edits_alone: ask(false), edits_and_safe_commands: alone, everything_in_project: alone },
     edit: { asks_every_time: ask(false), edits_alone: alone, edits_and_safe_commands: alone, everything_in_project: alone },
     change: { asks_every_time: ask(true), edits_alone: ask(true), edits_and_safe_commands: alone, everything_in_project: alone },
     install: { asks_every_time: ask(true), edits_alone: ask(true), edits_and_safe_commands: ask(true), everything_in_project: alone },
@@ -71,6 +72,18 @@ describe("rules no level or data can change", () => {
         expect(kitDecide({ action, outside: false, holdsSecret: true, alwaysAllowed: true }, level, project, now)).toEqual(ask(false));
     // a read or a check saves nothing, so a key in the change does not stop it
     expect(kitDecide({ action: "check", outside: false, holdsSecret: true }, "asks_every_time", project, now)).toEqual(alone);
+  });
+
+  // Item 287 (the owner, 6 Dec 2026, answering item 88's question): at Edits alone an agent may edit a test alone but
+  // asks before running it, since the run would carry out what it edited with nobody having seen it.
+  it("at Edits alone, a check asks, a kept rule does not let it go, and the edit before it still goes alone", () => {
+    expect(kitDecide({ action: "edit", outside: false }, "edits_alone", project, now)).toEqual(alone);
+    expect(kitDecide({ action: "check", outside: false }, "edits_alone", project, now)).toEqual(ask(false));
+    expect(kitDecide({ action: "check", outside: false, alwaysAllowed: true }, "edits_alone", project, now)).toEqual(ask(false));
+    expect(kitDecide({ action: "check", outside: false, holdsSecret: true }, "edits_alone", project, now)).toEqual(ask(false));
+    expect(mayAlwaysAllow("check")).toBe(false);
+    // a broken level is the lowest, where every edit asked, so a check there still runs alone
+    expect(kitDecide({ action: "check", outside: false }, "edits" as KitLevel, project, now)).toEqual(alone);
   });
 
   it("asks for a step nobody can read, at every level, and keeps no rule for it", () => {

@@ -1,5 +1,5 @@
 // "No secret in the preview", drawn with react-dom/server from props, and its buttons read from the elements it returns
-// (the view uses no hooks). The project is the canvas's baanmali-preorder, whose checkout reads a PromptPay shop ID.
+// (the view uses no hooks). The project is the canvas's northlight-portal, whose checkout reads a PromptPay shop ID.
 import { createElement, isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -7,7 +7,7 @@ import { setLang } from "../i18n";
 import type { Need } from "./preview";
 import { PreviewSampleView, type PreviewSampleProps } from "./PreviewSample";
 
-const SHOP: Need = { name: "PROMPTPAY_SHOP_ID", kind: "shop_id" };
+const SHOP: Need = { name: "PROMPTPAY_ID", kind: "shop_id" };
 const STRIPE: Need = { name: "STRIPE_SECRET_KEY", kind: "key" };
 
 const props = (over: Partial<PreviewSampleProps> = {}): PreviewSampleProps => ({ needs: [SHOP], asked: null, onAdd: vi.fn(), ...over });
@@ -59,8 +59,8 @@ describe("a preview on a sample", () => {
     expect(html(props())).not.toContain("keychain");
     const p = props();
     (byId(p, "kit-sample-add")[0].props.onClick as () => void)();
-    expect(p.onAdd).toHaveBeenCalledWith("PROMPTPAY_SHOP_ID");
-    const out = html(props({ asked: "PROMPTPAY_SHOP_ID" }));
+    expect(p.onAdd).toHaveBeenCalledWith("PROMPTPAY_ID");
+    const out = html(props({ asked: "PROMPTPAY_ID" }));
     expect(out).toContain("A real value is kept in this Mac&#x27;s keychain");
     expect(out).toContain("a test payment can&#x27;t reach your account");
     expect(out).not.toContain("kit-sample-input");
@@ -80,7 +80,7 @@ describe("a preview on a sample", () => {
 
   it("item 293: Add opens a password field whose value goes to the keychain once, and the page keeps no copy", () => {
     const onSave = vi.fn();
-    const p = props({ asked: "PROMPTPAY_SHOP_ID", onSave, onCancel: vi.fn() });
+    const p = props({ asked: "PROMPTPAY_ID", onSave, onCancel: vi.fn() });
     const out = html(p);
     expect(out).toContain('type="password"');
     expect(out).toContain('autoComplete="off"');
@@ -102,12 +102,12 @@ describe("a preview on a sample", () => {
       }
     };
     submit("made-up-1234");
-    expect(onSave).toHaveBeenCalledWith("PROMPTPAY_SHOP_ID", "made-up-1234");
+    expect(onSave).toHaveBeenCalledWith("PROMPTPAY_ID", "made-up-1234");
     submit("   ");
     expect(onSave).toHaveBeenCalledTimes(1);
     expect(reset).toBe(2);
     // a save the shell refused says so, and nothing was kept
-    expect(html(props({ asked: "PROMPTPAY_SHOP_ID", onSave, failed: "keychain" }))).toContain("It could not be kept in the keychain. Nothing was saved.");
+    expect(html(props({ asked: "PROMPTPAY_ID", onSave, failed: "keychain" }))).toContain("It could not be kept in the keychain. Nothing was saved.");
   });
 
   it("item 293: a secret kept in the keychain is named with Keychain and Remove, never with its value", () => {
@@ -115,11 +115,11 @@ describe("a preview on a sample", () => {
     const p = props({ needs: [STRIPE], kept: [SHOP], onRemove });
     const out = html(p);
     expect(out).toContain("Keychain");
-    expect(out).toContain("The preview runs with your value for PROMPTPAY_SHOP_ID, kept in this Mac&#x27;s keychain.");
+    expect(out).toContain("The preview runs with your value for PROMPTPAY_ID, kept in this Mac&#x27;s keychain.");
     expect(byId(p, "kit-sample-kept")).toHaveLength(1);
     expect(byId(p, "kit-sample")).toHaveLength(1);
     (byId(p, "kit-sample-remove")[0].props.onClick as () => void)();
-    expect(onRemove).toHaveBeenCalledWith("PROMPTPAY_SHOP_ID");
+    expect(onRemove).toHaveBeenCalledWith("PROMPTPAY_ID");
     // only kept ones: the rows still show
     expect(html(props({ needs: [], kept: [SHOP] }))).toContain("kit-sample-kept");
   });

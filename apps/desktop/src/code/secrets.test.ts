@@ -21,7 +21,7 @@ describe("a key in a line", () => {
     expect(holdsKey(`const KEY = "${FAKE_KEY}";`)).toBe(true);
     expect(holdsKey("password=fake-password-123")).toBe(true);
     expect(holdsKey("export const SHOP_ID = process.env.PROMPTPAY_ID;")).toBe(false);
-    expect(holdsKey("const total = order.items.reduce(sum, 0);")).toBe(false);
+    expect(holdsKey("const total = invoice.items.reduce(sum, 0);")).toBe(false);
   });
 });
 

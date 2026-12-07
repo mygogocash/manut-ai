@@ -227,19 +227,19 @@ describe("Data controls over practice", () => {
     const api = await practice();
     const onDeleted = vi.fn();
     const d = data(api, { onDeleted });
-    expect(d.owned).toEqual([{ shop: OWNER, name: "Baan Mali" }]);
-    expect(await d.deleteAccount([{ shop: OWNER, name: "Baan Malee" }])).toEqual({ ok: false, code: "name_mismatch" });
+    expect(d.owned).toEqual([{ shop: OWNER, name: "Northlight Studio" }]);
+    expect(await d.deleteAccount([{ shop: OWNER, name: "Northlight Studios" }])).toEqual({ ok: false, code: "name_mismatch" });
     expect(await d.deleteAccount([])).toEqual({ ok: false, code: "owned_changed" });
     expect(onDeleted).not.toHaveBeenCalled();
-    expect(await d.deleteAccount([{ shop: OWNER, name: " Baan Mali " }])).toEqual({ ok: true, value: null });
+    expect(await d.deleteAccount([{ shop: OWNER, name: " Northlight Studio " }])).toEqual({ ok: true, value: null });
     expect(onDeleted).toHaveBeenCalledTimes(1);
     expect((await api.webShops()).signedIn).toBe(false);
   });
 
   it("checks owned as the API does: exactly the keys, exactly the workspaces owned", () => {
-    expect(checkOwned(PRACTICE_SHOPS, [{ shop: OWNER, name: "Baan Mali", role: "owner" }]).status).toBe(400);
-    expect(checkOwned(PRACTICE_SHOPS, [{ shop: OWNER, name: "Baan Mali" }, { shop: HELPER, name: "Khao Soi Nimman" }]).body).toMatchObject({ error: "owned_changed" });
-    expect(checkOwned(PRACTICE_SHOPS, [{ shop: OWNER, name: "Baan Mali" }]).body).toMatchObject({ deleted: true, left: [{ id: HELPER }] });
+    expect(checkOwned(PRACTICE_SHOPS, [{ shop: OWNER, name: "Northlight Studio", role: "owner" }]).status).toBe(400);
+    expect(checkOwned(PRACTICE_SHOPS, [{ shop: OWNER, name: "Northlight Studio" }, { shop: HELPER, name: "Noi Photography" }]).body).toMatchObject({ error: "owned_changed" });
+    expect(checkOwned(PRACTICE_SHOPS, [{ shop: OWNER, name: "Northlight Studio" }]).body).toMatchObject({ deleted: true, left: [{ id: HELPER }] });
   });
 });
 

@@ -1800,6 +1800,12 @@ impl Acp {
 }
 
 impl Adapter for Acp {
+    /// The servers replace the ones it was made with, names and all: the names were said once at the start, from the seed, so
+    /// what changes is only what the next `session/new`, `session/load` or `session/resume` carries.
+    fn hand_servers(&mut self, servers: crate::acp_mcp::Approved) {
+        self.mcp = servers;
+    }
+
     fn start(&mut self) -> Step {
         let mut st = Step::default();
         // the project's servers whose entry in this lane is not the one the person approved are not handed on: said once,
