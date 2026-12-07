@@ -41,7 +41,7 @@ import { Icon } from "../ui/icons";
 import { memberName } from "../lib/lead";
 import { useConnection } from "../app/connection";
 import { canvasSteps, canvasTag, foldSteps, jobEnded, liveStep, replaySteps, stepSaid, type CanvasStep, type ReplayStep } from "./steps";
-import { clearStopStatus, currentStopEpoch, isStopEpoch, queueStop, takeQueuedStopAttempt, unqueueStop, useStopQueued, useStopStatus } from "./stopQueue";
+import { clearStopStatus, currentStopEpoch, isStopEpoch, queueStop, setStopStatus, takeQueuedStopAttempt, unqueueStop, useStopQueued, useStopStatus } from "./stopQueue";
 
 /** A job still going is read again this often while its canvas is open, so its steps tick as they finish. */
 export const REREAD_MS = 5_000;
@@ -662,7 +662,7 @@ export function JobView(p: JobViewProps) {
           }}
           testId="canvas-replay"
         >
-          {t("canvas.replay")}
+          {canScrub ? t("canvas.replay") : t("job.replay")}
         </Button>
       )}
     </>
@@ -981,6 +981,8 @@ export function JobCanvas({
   const id = canvas.job;
   const shop = s.shops.current;
   const switchingShop = s.shops.switching !== null;
+  const switchingRef = useRef(switchingShop);
+  switchingRef.current = switchingShop;
   const conn = useConnection();
   const [state, setState] = useState<Load<Job>>(LOADING);
   const [hood, setHood] = useState(false);
@@ -1228,7 +1230,9 @@ export function JobCanvas({
       disarmEsc();
       stoppingRef.current = true;
       setStopping(true);
-      stopRetryEpoch.current = currentStopEpoch();
+      // The session this Stop began in: once sign-out ends it, nothing below sends, queues or arms a retry for it.
+      const epoch = currentStopEpoch();
+      stopRetryEpoch.current = epoch;
       // a re-read already on its way saw the job before the stop, so it is dropped when it lands; the read after the stop shows it
       readGen.current += 1;
       const current = guard.ticket();
@@ -1242,34 +1246,54 @@ export function JobCanvas({
         setStopNote(r.already ? "already" : "stopped");
         setReads((n) => n + 1);
       } catch (e) {
-        if (!current() || shopRef.current !== sentShop || shown.current !== jobId) return;
+        const failure = isBridgeError(e) && typeof e.message === "string" && e.message ? e.message : t("rt.change.noReply");
+        if (!current()) {
+          // This canvas closed (a tab switch or a close) while the request was out. The old canvas sends and shows nothing more,
+          // but the failure is not lost: the host takes it over under the workspace and attempt it began with, as a retry when
+          // one remains and as the final error when not.
+          if (!isStopEpoch(epoch)) return;
+          if (attempt < STOP_MAX_RETRIES) onHandoffStopRetryRef.current?.(sentShop, jobId, epoch);
+          else setStopStatus(sentShop, jobId, { kind: "error", message: failure });
+          return;
+        }
+        if (shopRef.current !== sentShop || shown.current !== jobId) return;
         stoppingRef.current = false;
         setStopping(false);
         setReads((n) => n + 1);
-        // If the connection is now offline, queue the stop for reconnect instead of retrying into a dead link.
-        if (connRef.current.offline) {
-          queueStop(sentShop, jobId, Math.min(attempt + 1, STOP_MAX_RETRIES));
+        // A session that ended while the request was out leaves nothing to retry or queue for it.
+        if (!isStopEpoch(epoch)) return;
+        // The last attempt failed: show the error even if the link has since dropped, and queue nothing, so reconnecting never
+        // sends one more Stop than the limit allows.
+        if (attempt >= STOP_MAX_RETRIES) {
+          setStopRetrying(false);
+          setStopError(failure);
           return;
         }
-        if (attempt < STOP_MAX_RETRIES) {
-          setStopRetrying(true);
-          stopRetryTimer.current = setTimeout(() => {
-            stopRetryTimer.current = null;
-            if (shopRef.current !== sentShop || shown.current !== jobId || !workingRef.current) {
-              setStopRetrying(false);
-              return;
-            }
-            if (connRef.current.offline) {
-              setStopRetrying(false);
-              queueStop(sentShop, jobId, attempt + 1);
-              return;
-            }
-            void sendStop(jobId, sentShop, attempt + 1);
-          }, STOP_RETRY_MS);
-        } else {
-          setStopRetrying(false);
-          setStopError(isBridgeError(e) && typeof e.message === "string" && e.message ? e.message : t("rt.change.noReply"));
+        // A retry remains, so offline it waits in the queue as the next attempt, not the one that just failed.
+        if (connRef.current.offline) {
+          queueStop(sentShop, jobId, attempt + 1);
+          return;
         }
+        setStopRetrying(true);
+        stopRetryTimer.current = setTimeout(() => {
+          stopRetryTimer.current = null;
+          if (!isStopEpoch(epoch)) {
+            setStopRetrying(false);
+            return;
+          }
+          if (shopRef.current !== sentShop || shown.current !== jobId || !workingRef.current) {
+            setStopRetrying(false);
+            return;
+          }
+          // Offline, or a workspace switch under way (the runtime may already point at the other workspace while this one still
+          // reads as current): keep the retry for this workspace's return instead of sending through the wrong runtime.
+          if (connRef.current.offline || switchingRef.current) {
+            setStopRetrying(false);
+            queueStop(sentShop, jobId, attempt + 1);
+            return;
+          }
+          void sendStop(jobId, sentShop, attempt + 1);
+        }, STOP_RETRY_MS);
       }
     },
     [clearStopRetry, disarmEsc, guard],
@@ -1280,6 +1304,8 @@ export function JobCanvas({
     if (!workingRef.current || !mayStopRef.current || stoppingRef.current || stopQueuedRef.current) return;
     const jobId = shown.current;
     if (!jobId) return;
+    // A switch under way may already point the runtime at the other workspace, so a Stop for this one is not sent now.
+    if (switchingRef.current) return;
     clearStopRetry();
     disarmEsc();
     if (connRef.current.offline) {

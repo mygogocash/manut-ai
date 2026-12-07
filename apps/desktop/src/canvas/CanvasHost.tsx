@@ -202,24 +202,27 @@ export function CanvasHost({ inert, onOver }: { inert?: boolean; onOver?: (over:
         if (getStore().getState().shops.current === forShop) refreshTabMeta(forShop, epoch);
       } catch (e) {
         if (!isStopEpoch(epoch)) return;
-        if (!canRunStopFor(forShop) || connRef.current.offline) {
-          deferStop(forShop, jobId, attempt);
-          return;
-        }
-        if (attempt < STOP_MAX_RETRIES) {
-          setStopStatus(forShop, jobId, { kind: "retrying" });
-          scheduleBackgroundStopTimer(forShop, jobId, STOP_RETRY_MS, () => {
-            if (!isStopEpoch(epoch)) return;
-            if (!canRunStopFor(forShop) || connRef.current.offline) {
-              deferStop(forShop, jobId, attempt + 1);
-              return;
-            }
-            void runBackgroundStop(forShop, jobId, attempt + 1, epoch);
-          });
-        } else {
+        if (attempt >= STOP_MAX_RETRIES) {
+          // The last attempt failed: the error belongs to its own workspace whether or not the link has since dropped, and no
+          // further Stop is queued, so reconnecting never sends a third one.
           const message = isBridgeError(e) && typeof e.message === "string" && e.message ? e.message : t("rt.change.noReply");
           setStopStatus(forShop, jobId, { kind: "error", message });
+          return;
         }
+        // A retry remains: when it cannot run now it is kept as the next attempt, never the one that just failed.
+        if (!canRunStopFor(forShop) || connRef.current.offline) {
+          deferStop(forShop, jobId, attempt + 1);
+          return;
+        }
+        setStopStatus(forShop, jobId, { kind: "retrying" });
+        scheduleBackgroundStopTimer(forShop, jobId, STOP_RETRY_MS, () => {
+          if (!isStopEpoch(epoch)) return;
+          if (!canRunStopFor(forShop) || connRef.current.offline) {
+            deferStop(forShop, jobId, attempt + 1);
+            return;
+          }
+          void runBackgroundStop(forShop, jobId, attempt + 1, epoch);
+        });
       }
     },
     [refreshTabMeta],
@@ -382,13 +385,17 @@ export function CanvasHost({ inert, onOver }: { inert?: boolean; onOver?: (over:
       <div role="status" aria-live="polite" data-testid="canvas-bg-stop-live">
         {bgBanners}
       </div>
-      {showTabs ? (
-        <div className="cv-panel" role="tabpanel" id="cv-tabpanel" aria-labelledby={activeTabId}>
-          {jobCanvasEl}
-        </div>
-      ) : (
-        jobCanvasEl
-      )}
+      {/* One wrapper in both cases, so tabs appearing or disappearing never remounts JobCanvas (an open Replay or correction form
+          would be lost); only its tabpanel attributes change, and without tabs it adds no box of its own. */}
+      <div
+        className={showTabs ? "cv-panel" : undefined}
+        style={showTabs ? undefined : { display: "contents" }}
+        role={showTabs ? "tabpanel" : undefined}
+        id={showTabs ? "cv-tabpanel" : undefined}
+        aria-labelledby={showTabs ? activeTabId : undefined}
+      >
+        {jobCanvasEl}
+      </div>
     </CanvasPane>
   );
 }

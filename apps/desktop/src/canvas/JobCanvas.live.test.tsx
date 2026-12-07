@@ -12,7 +12,7 @@ import { MockHost, MockRuntime } from "../runtime/mock";
 import { getStore } from "../state/store";
 import { CanvasHost } from "./CanvasHost";
 import { ESC_STOP_MS, JobCanvas, STOP_RETRY_MS } from "./JobCanvas";
-import { currentStopEpoch, getStopStatus, isStopQueued, queueStop, resetStopQueue } from "./stopQueue";
+import { currentStopEpoch, getStopStatus, isStopQueued, queueStop, resetStopQueue, takeQueuedStopAttempt } from "./stopQueue";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -293,6 +293,15 @@ describe("the job canvas, mounted", () => {
     fail(new Error("no reply"));
     await settle();
     expect(q("job-stop")!.getAttribute("aria-busy")).not.toBe("true");
+  });
+
+  it("labels the header button as the action it takes: Replay opens the scrubber, Replay as a test runs a draft when there is no trace", async () => {
+    const job = await demoJob("late-parcels");
+    await mount(job);
+    expect(q("canvas-replay")!.textContent).toBe("Replay");
+    act(() => root.render(null));
+    await mount({ ...job, trace: [] });
+    expect(q("canvas-replay")!.textContent).toBe("Replay as a test");
   });
 
   it("opens the Replay step-by-step scrubber, steps through the trace without mutating the job, and closes on Esc back to Replay", async () => {
@@ -1160,6 +1169,209 @@ describe("the job canvas, mounted", () => {
         expect(live[0]!.getAttribute("role")).toBe("status");
         expect(live[0]!.querySelectorAll('[data-testid="canvas-bg-stop-retrying"]').length).toBeGreaterThan(1);
         expect(live[0]!.querySelectorAll('[role="status"], [role="alert"]')).toHaveLength(0);
+      } finally {
+        act(() => stageRoot.unmount());
+        stage.remove();
+      }
+    });
+
+    const goOffline = async () => {
+      act(() => getStore().dispatch({ type: "conn", status: "closed" }));
+      await act(async () => {
+        vi.advanceTimersByTime(OFFLINE_AFTER_MS);
+      });
+    };
+
+    it("records the final error when the last background attempt is rejected after the link dropped, and queues nothing", async () => {
+      vi.useFakeTimers();
+      const { working, stage, stageRoot } = await openHost();
+      try {
+        let reject!: (e: Error) => void;
+        const stop = vi.spyOn(getStore().actions, "missionStop").mockImplementation(() => new Promise((_, no) => (reject = no)));
+        act(() => queueStop(null, working.id, 1));
+        await settle();
+        expect(stop).toHaveBeenCalledTimes(1);
+        await goOffline();
+        reject(new Error("dropped"));
+        await settle();
+        expect(getStopStatus(null, working.id)?.kind).toBe("error");
+        expect(isStopQueued(null, working.id)).toBe(false);
+        act(() => getStore().dispatch({ type: "conn", status: "open" }));
+        await settle();
+        expect(stop).toHaveBeenCalledTimes(1);
+      } finally {
+        act(() => stageRoot.unmount());
+        stage.remove();
+      }
+    });
+
+    it("keeps the next attempt, not the failed one, when the first background attempt is rejected after the link dropped", async () => {
+      vi.useFakeTimers();
+      const { working, stage, stageRoot } = await openHost();
+      try {
+        let reject!: (e: Error) => void;
+        const stop = vi.spyOn(getStore().actions, "missionStop").mockImplementation(() => new Promise((_, no) => (reject = no)));
+        act(() => queueStop(null, working.id));
+        await settle();
+        await goOffline();
+        reject(new Error("dropped"));
+        await settle();
+        expect(stop).toHaveBeenCalledTimes(1);
+        expect(takeQueuedStopAttempt(null, working.id)).toBe(1);
+      } finally {
+        act(() => stageRoot.unmount());
+        stage.remove();
+      }
+    });
+
+    it("hands a foreground Stop that fails after a tab switch to the host as its retry, then as the final error", async () => {
+      vi.useFakeTimers();
+      const { working, done, stage, stageRoot } = await openHost();
+      try {
+        let reject!: (e: Error) => void;
+        const stop = vi.spyOn(getStore().actions, "missionStop").mockImplementation(() => new Promise((_, no) => (reject = no)));
+        act(() => getStore().actions.openJob(working.id));
+        await settle();
+        act(() => stage.querySelector<HTMLElement>('[data-testid="job-stop"]')!.click());
+        expect(stop).toHaveBeenCalledTimes(1);
+        act(() => getStore().actions.openJob(done.id));
+        await settle();
+        stop.mockRejectedValue(new Error("still down"));
+        reject(new Error("down"));
+        await settle();
+        expect(getStopStatus(null, working.id)).toEqual({ kind: "retrying" });
+        await act(async () => {
+          vi.advanceTimersByTime(STOP_RETRY_MS);
+        });
+        await settle();
+        expect(stop).toHaveBeenCalledTimes(2);
+        expect(getStopStatus(null, working.id)?.kind).toBe("error");
+      } finally {
+        act(() => stageRoot.unmount());
+        stage.remove();
+      }
+    });
+
+    it("shows the final error from a foreground Stop rejected offline on its last attempt, without queueing a third", async () => {
+      vi.useFakeTimers();
+      const { working, stage, stageRoot } = await openHost();
+      try {
+        let reject!: (e: Error) => void;
+        const stop = vi
+          .spyOn(getStore().actions, "missionStop")
+          .mockRejectedValueOnce(new Error("blip"))
+          .mockImplementationOnce(() => new Promise((_, no) => (reject = no)));
+        act(() => getStore().actions.openJob(working.id));
+        await settle();
+        act(() => stage.querySelector<HTMLElement>('[data-testid="job-stop"]')!.click());
+        await settle();
+        await act(async () => {
+          vi.advanceTimersByTime(STOP_RETRY_MS);
+        });
+        expect(stop).toHaveBeenCalledTimes(2);
+        await goOffline();
+        reject(new Error("dropped"));
+        await settle();
+        expect(stage.querySelector('[data-testid="job-stop-error"]')).not.toBeNull();
+        expect(isStopQueued(null, working.id)).toBe(false);
+      } finally {
+        act(() => stageRoot.unmount());
+        stage.remove();
+      }
+    });
+
+    it("drops a foreground Stop's failure after sign-out: no retry timer, no queue, no request", async () => {
+      vi.useFakeTimers();
+      const { working, stage, stageRoot } = await openHost();
+      try {
+        let reject!: (e: Error) => void;
+        const stop = vi.spyOn(getStore().actions, "missionStop").mockImplementation(() => new Promise((_, no) => (reject = no)));
+        act(() => getStore().actions.openJob(working.id));
+        await settle();
+        act(() => stage.querySelector<HTMLElement>('[data-testid="job-stop"]')!.click());
+        act(() => resetStopQueue());
+        reject(new Error("down"));
+        await settle();
+        await act(async () => {
+          vi.advanceTimersByTime(STOP_RETRY_MS * 2);
+        });
+        expect(stop).toHaveBeenCalledTimes(1);
+        expect(isStopQueued(null, working.id)).toBe(false);
+        expect(stage.querySelector('[data-testid="job-stop-retrying"]')).toBeNull();
+      } finally {
+        act(() => stageRoot.unmount());
+        stage.remove();
+      }
+    });
+
+    it("sends no foreground Stop while a workspace switch is under way", async () => {
+      vi.useFakeTimers();
+      const { working, stage, stageRoot } = await openHost();
+      try {
+        const stop = vi.spyOn(getStore().actions, "missionStop").mockResolvedValue({ job: working.id, already: false });
+        act(() => getStore().actions.openJob(working.id));
+        await settle();
+        act(() => getStore().dispatch({ type: "shops.switching", to: "next" }));
+        act(() => stage.querySelector<HTMLElement>('[data-testid="job-stop"]')?.click());
+        await settle();
+        expect(stop).not.toHaveBeenCalled();
+        act(() => getStore().dispatch({ type: "shops.switching", to: null }));
+      } finally {
+        act(() => stageRoot.unmount());
+        stage.remove();
+      }
+    });
+
+    it("keeps a foreground retry for its workspace when the timer fires during a switch", async () => {
+      vi.useFakeTimers();
+      const { working, stage, stageRoot } = await openHost();
+      try {
+        const stop = vi.spyOn(getStore().actions, "missionStop").mockRejectedValue(new Error("down"));
+        act(() => getStore().actions.openJob(working.id));
+        await settle();
+        act(() => stage.querySelector<HTMLElement>('[data-testid="job-stop"]')!.click());
+        await settle();
+        act(() => getStore().dispatch({ type: "shops.switching", to: "next" }));
+        await act(async () => {
+          vi.advanceTimersByTime(STOP_RETRY_MS);
+        });
+        expect(stop).toHaveBeenCalledTimes(1);
+        expect(takeQueuedStopAttempt(null, working.id)).toBe(1);
+        act(() => getStore().dispatch({ type: "shops.switching", to: null }));
+      } finally {
+        act(() => stageRoot.unmount());
+        stage.remove();
+      }
+    });
+
+    it("keeps the same JobCanvas mounted when the chat's tabs disappear", async () => {
+      const done = await demoJob("late-parcels");
+      const working = await demoJob("weekend-replies");
+      vi.spyOn(getStore().actions, "missionJobs").mockResolvedValue({ jobs: [] });
+      vi.spyOn(getStore().actions, "missionJob").mockImplementation(async (jobId) => (jobId === working.id ? working : done));
+      const store = getStore();
+      const chat = (messages: { id: string; role: "assistant"; text: string; ts: number; job: { id: string; draft: boolean } }[]) =>
+        store.dispatch({ type: "chat.opened", bot: "nam", now: 2, res: { session_id: "s-nam", running: false, model: "", provider: "", reasoning: "", messages } });
+      const ref = (id: string, n: number) => ({ id: `m${n}`, role: "assistant" as const, text: "Job", ts: n, job: { id, draft: false } });
+      act(() => {
+        store.dispatch({ type: "ui.page", page: "home" });
+        chat([ref(done.id, 1), ref(working.id, 2)]);
+        store.dispatch({ type: "select", bot: "nam" });
+        store.actions.openJob(done.id);
+      });
+      const stage = document.createElement("div");
+      document.body.append(stage);
+      const stageRoot = createRoot(stage);
+      try {
+        act(() => stageRoot.render(<CanvasHost />));
+        await settle();
+        expect(stage.querySelector('[data-testid="canvas-tabs"]')).not.toBeNull();
+        const before = stage.querySelector('[data-testid="canvas-replay"]');
+        expect(before).not.toBeNull();
+        act(() => store.dispatch({ type: "ui.page", page: "team" }));
+        await settle();
+        expect(stage.querySelector('[data-testid="canvas-tabs"]')).toBeNull();
+        expect(stage.querySelector('[data-testid="canvas-replay"]')).toBe(before);
       } finally {
         act(() => stageRoot.unmount());
         stage.remove();

@@ -73,23 +73,41 @@ describe("offline stop queue (item 325b)", () => {
     expect(takeQueuedStopAttempt("shop-a", "job-2")).toBe(0);
   });
 
-  it("never cancels an armed retry when the status map is full: it evicts a note first, then requeues the retry", () => {
+  it("evicts a note first, then requeues an armed retry as attempt 1 and cancels its timer so it never sends twice", () => {
     vi.useFakeTimers();
     try {
       const run = vi.fn();
       setStopStatus("shop-a", "retry-job", { kind: "retrying" });
       scheduleBackgroundStopTimer("shop-a", "retry-job", 100, run);
       setStopStatus("shop-a", "note-job", { kind: "note", note: "stopped" });
-      for (let i = 0; i < STOP_QUEUE_MAX - 2; i++) setStopStatus("shop-a", `fill-${i}`, { kind: "retrying" });
-      setStopStatus("shop-a", "new-1", { kind: "retrying" });
+      for (let i = 0; i < STOP_QUEUE_MAX - 2; i++) setStopStatus("shop-a", `fill-${i}`, { kind: "error", message: "x" });
+      setStopStatus("shop-a", "new-1", { kind: "error", message: "x" });
       expect(getStopStatus("shop-a", "note-job")).toBeNull();
       expect(getStopStatus("shop-a", "retry-job")).not.toBeNull();
+      // Errors go before an armed retry; with none left, the armed retry (its timer still pending) goes back to the queue.
+      for (let i = 0; i < STOP_QUEUE_MAX; i++) setStopStatus("shop-a", `more-${i}`, { kind: "retrying" });
+      expect(getStopStatus("shop-a", "retry-job")).toBeNull();
+      expect(takeQueuedStopAttempt("shop-a", "retry-job")).toBe(1);
+      vi.advanceTimersByTime(100);
+      expect(run).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not requeue a retry already in flight when the status map is full: its request keeps ownership", () => {
+    vi.useFakeTimers();
+    try {
+      const run = vi.fn();
+      setStopStatus("shop-a", "flying", { kind: "retrying" });
+      scheduleBackgroundStopTimer("shop-a", "flying", 100, run);
       vi.advanceTimersByTime(100);
       expect(run).toHaveBeenCalledTimes(1);
-      // With only retries left, the oldest goes back to the queue instead of vanishing.
-      setStopStatus("shop-a", "new-2", { kind: "retrying" });
-      expect(getStopStatus("shop-a", "retry-job")).toBeNull();
-      expect(isStopQueued("shop-a", "retry-job")).toBe(true);
+      // The timer fired, so the request is pending and `flying` is the oldest entry; all others are in flight too.
+      for (let i = 0; i < STOP_QUEUE_MAX; i++) setStopStatus("shop-a", `other-${i}`, { kind: "retrying" });
+      expect(getStopStatus("shop-a", "flying")).toBeNull();
+      expect(isStopQueued("shop-a", "flying")).toBe(false);
+      expect(queuedStopsForShop("shop-a")).toEqual([]);
     } finally {
       vi.useRealTimers();
     }

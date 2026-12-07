@@ -10,7 +10,7 @@ import { onForgetShop } from "../runtime/http";
 /**
  * Maximum queued stops held per runtime and workspace, and background stop statuses held in all, at once. Past it the oldest
  * queued stop of the same workspace is dropped, so one workspace never evicts another's; a full status map drops a settled note
- * first, then a final error, and only then hands the oldest armed retry back to the queue (never silently).
+ * first, then a final error, then hands the oldest armed retry back to the queue (never silently), and last drops only the banner of a retry already in flight, whose request keeps ownership.
  */
 export const STOP_QUEUE_MAX = 32;
 
@@ -40,6 +40,10 @@ export const currentStopEpoch = (): number => stopEpoch;
 
 /** Whether `epoch` is still the session in force, so nothing from a closed session changes state or sends a request. */
 export const isStopEpoch = (epoch: number): boolean => epoch === stopEpoch;
+
+// The attempt number a retry carries: the one automatic retry is attempt 1, so a retry handed back to the queue is sent once and
+// never restarts the sequence (`STOP_MAX_RETRIES` in JobCanvas.tsx is 1; stopQueue.test.ts pins the two together).
+const RETRY_ATTEMPT = 1;
 
 const normShop = (shop: string | null) => shop ?? "";
 const keyOf = (runtime: string, shop: string | null, jobId: string) => `${runtime}\0${normShop(shop)}\0${jobId}`;
@@ -119,24 +123,29 @@ export function queuedStopsForShop(shop: string | null): string[] {
   return out;
 }
 
-// Frees one slot: a settled note is harmless to lose, a final error has already been shown, and an armed retry is never
-// cancelled without being kept, so it goes back to the queue to be sent when its workspace is current and connected.
+// Frees one slot: a settled note is harmless to lose, a final error has already been shown, and an armed retry (its timer
+// still pending) is never cancelled without being kept, so it goes back to the queue as the retry's own attempt to be sent when
+// its workspace is current and connected. A retry already in flight (its timer fired, its request pending) is owned by that
+// request: requeueing it would send a second Stop, so only its banner is dropped and the request's answer sets a fresh status.
 function evictOneStatus(): void {
   let victim: string | undefined;
-  for (const rank of ["note", "error", "retrying"] as const) {
+  const pick = (want: (k: string, kind: BackgroundStopStatus["kind"]) => boolean) => {
     for (const [k, entry] of statuses) {
-      if (entry.status.kind === rank) {
-        victim = k;
-        break;
-      }
+      if (want(k, entry.status.kind)) return k;
     }
-    if (victim !== undefined) break;
-  }
+    return undefined;
+  };
+  victim =
+    pick((_, kind) => kind === "note") ??
+    pick((_, kind) => kind === "error") ??
+    pick((k, kind) => kind === "retrying" && bgTimers.has(k)) ??
+    pick((_, kind) => kind === "retrying");
   if (victim === undefined) return;
   const entry = statuses.get(victim)!;
+  const armed = entry.status.kind === "retrying" && bgTimers.has(victim);
   cancelBgTimer(victim);
   statuses.delete(victim);
-  if (entry.status.kind === "retrying") queueStopFor(entry.runtime, entry.shop, entry.jobId, 0);
+  if (armed) queueStopFor(entry.runtime, entry.shop, entry.jobId, RETRY_ATTEMPT);
 }
 
 /** Records a workspace-scoped background stop status (retrying, final error, or settled note) for `(shop, jobId)`. */
