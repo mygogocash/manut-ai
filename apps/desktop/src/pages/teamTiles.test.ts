@@ -292,7 +292,7 @@ describe("a member's menu in the flow's order", () => {
   it("offers Pause for a member at work and Resume for one paused alone, each running what the page gave it", () => {
     setLang("en");
     let ran = 0;
-    const entry = (paused: boolean) => memberMenu({ own: [], look: null, pause: { paused, run: () => void ran++ }, remove: null, offline: false })[0];
+    const entry = (paused: boolean) => memberMenu({ own: [], look: null, pause: { paused, run: () => { ran++; } }, remove: null, offline: false })[0];
     expect(entry(false)).toMatchObject({ action: "pause" });
     expect(entry(false).why).toBeUndefined();
     expect(entry(true)).toMatchObject({ action: "resume" });

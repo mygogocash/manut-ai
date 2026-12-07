@@ -14,13 +14,13 @@
     "test:origin": "node scripts/one-origin-contract.mjs"
   },
   "devDependencies": {
-    "@cloudflare/vitest-plugin": "1.9.2",
-    "@cloudflare/workers-types": "5.20261125.1",
+    "@cloudflare/vitest-plugin": "1.10.1",
+    "@cloudflare/workers-types": "5.20261129.1",
     "@manut/remote-channel": "workspace:*",
     "fast-check": "4.11.0",
     "typescript": "7.0.2",
     "vitest": "5.1.2",
-    "wrangler": "^4.168.0"
+    "wrangler": "^4.169.1"
   },
   "dependencies": {
     "@manut/agent-prompts": "workspace:*",
