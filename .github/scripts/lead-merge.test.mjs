@@ -222,7 +222,7 @@ exit "\${WAIT_VERDICT:-0}"
     const asked = () => (existsSync(join(bin, "asked")) ? readFileSync(join(bin, "asked"), "utf8") : "");
     const leadHead = () => git(env, lead, "rev-parse", "HEAD");
     const portsRan = () => (existsSync(join(home, "ports-ran")) ? readFileSync(join(home, "ports-ran"), "utf8") : "");
-    return { env, repo, lead, item, head, finish, asked, leadHead, portsRan };
+    return { env, repo, lead, item, head, gh, finish, asked, leadHead, portsRan };
   }
 
   it("merges the exact commit CI passed, then removes the item's worktree and local branch, keeping it on GitHub", () => {
@@ -260,6 +260,25 @@ exit "\${WAIT_VERDICT:-0}"
     assert.equal(status, 1);
     assert.match(out, /GitHub has feat\/x at .*, the worktree at .*: push it/);
     assert.equal(w.asked(), "");
+  });
+
+  it("refuses a head other than the one the merge queue's CodeRabbit check passed (EXPECT_HEAD), however green", () => {
+    const w = world("expect-head");
+    const before = w.leadHead();
+    // A later commit, pushed and shown as the pull request's head, whose CI would pass: only EXPECT_HEAD stops it.
+    const late = commit(w.env, w.item, "late.txt", "late\n");
+    git(w.env, w.item, "push", "-q", "origin", "feat/x");
+    setOpen(w.gh, [pullRequest({ sha: late })]);
+    const { status, out } = w.finish({ EXPECT_HEAD: w.head }, "--ci");
+    assert.equal(status, 1);
+    assert.match(out, new RegExp(`feat/x moved to ${late.slice(0, 7)} after the queue checked ${w.head.slice(0, 7)}: nothing merged`));
+    assert.equal(w.asked(), "", "refused before CI was asked");
+    assert.equal(w.leadHead(), before);
+    // The head it checked merges.
+    const v = world("expect-head-same");
+    const same = v.finish({ EXPECT_HEAD: v.head }, "--ci");
+    assert.equal(same.status, 0, same.out);
+    assert.equal(git(v.env, v.lead, "rev-parse", "HEAD^2"), v.head);
   });
 
   it("refuses when the branch moved on GitHub while CI ran", () => {

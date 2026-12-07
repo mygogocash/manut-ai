@@ -10,7 +10,7 @@
 // stand-in-gh.mjs and a stand-in pnpm whose type check passes unless a test says it fails.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
@@ -198,6 +198,7 @@ function lane(name, { lookahead = 3 } = {}) {
   const base = gitEnvOf(home);
   const env = {
     ...base, PATH: `${bin}:${process.env.PATH}`, MERGE_QUEUE_DIR: join(home, "q"), MERGE_QUEUE_SOURCED: "1",
+    CR_ASKED_DIR: join(home, "q"),
     LEAD_WORKTREE: lead, CI_WAIT_REMOTE: origin, CI_WAIT_TRIES: "1", CI_WAIT_POLL: "0", LOOKAHEAD: String(lookahead),
     BACKLOG_FAIL: join(bin, "backlog.fail"), BACKLOG_FAIL_AFTER: join(bin, "backlog.fail-after"),
   };
@@ -261,9 +262,9 @@ function lane(name, { lookahead = 3 } = {}) {
     writeFileSync(join(home, "q", "merge-queue.txt"), ks.map((k) => `cc-item-${k}:${40 + k}:299z:Item ${k}\n`).join(""));
   };
   const runs = (list) => writeFileSync(join(bin, "runs.json"), JSON.stringify(list));
-  /** One pass of the queue: its return code and what it logged. */
-  const pass = () => {
-    const out = spawnSync("bash", ["-c", '. "$0"; pass; echo "rc=$?"', queue], { env, encoding: "utf8" });
+  /** One pass of the queue, with `extra` added to its environment: its return code and what it logged. */
+  const pass = (extra = {}) => {
+    const out = spawnSync("bash", ["-c", '. "$0"; pass; echo "rc=$?"', queue], { env: { ...env, ...extra }, encoding: "utf8" });
     assert.equal(out.status, 0, out.stderr);
     return { rc: Number(/rc=(\d+)\s*$/.exec(out.stdout)[1]), log: out.stdout, err: out.stderr };
   };
@@ -351,6 +352,19 @@ describe("the merge queue's lookahead and disjoint merges (item 299c)", () => {
     assert.equal(l.file("merge-queue.txt"), "");
     assert.equal(l.file("merge-merged.txt"), `${merged} 41 disjoint\n`);
     assert.ok(!existsSync(l.wt(1)), "the item's worktree is removed, as finish-item.sh removes it");
+  });
+
+  it("logs the reason a disjoint merge was refused, not gh's hint about waiting on a pull request", () => {
+    const l = lane("overlap-hint");
+    const head = l.item(1, { "a.txt": TEN_LINES.replace("line 1\n", "line one\n") });
+    l.alpha({ "a.txt": TEN_LINES.replace("line 10\n", "line ten\n") });
+    l.queue(1);
+    l.runs([ghRun({ id: 12, branch: "feat/1", sha: head })]);
+    writeFileSync(join(l.bin, "hint"), "");
+    const p = l.pass();
+    assert.equal(p.rc, 0, p.err);
+    assert.match(p.log, /not merged without a run \(alpha and the item both changed these .* a\.txt\); taking alpha in/);
+    assert.doesNotMatch(p.log, /hint:|gh event listen/);
   });
 
   it("takes alpha in and runs CI when alpha changed a file the entry changed too", () => {
@@ -727,6 +741,420 @@ describe("CodeRabbit's review before a merge (item 299e)", () => {
     assert.equal(l.remote("alpha"), before);
     setReview(l.bin, 41, { open: 0 });
     assert.match(l.pass().log, /merging #41/);
+  });
+  it("merges on green CI alone with CR_GATE=off, without reading CodeRabbit, and gates by default", () => {
+    // The owner, 6 Dec 2026: "for pending pr if ci pass merge it". Findings are fixed afterwards, in follow-ups.
+    const { l, head } = greenFront("cr-gate-off");
+    setReview(l.bin, 41, { open: 2 });
+    const p = l.pass({ CR_GATE: "off" });
+    assert.equal(p.rc, 0, p.err);
+    assert.match(p.log, /merging #41 \(299z\)/);
+    assert.equal(l.remote("alpha^2"), head);
+    assert.equal(crReads(l), 0, "CodeRabbit is not read");
+    const on = greenFront("cr-gate-default");
+    setReview(on.l.bin, 41, { open: 2 });
+    assert.match(on.l.pass().log, /#41 has 2 open CodeRabbit findings: back to cr-wait/);
+  });
+
+  it("merges only the head it checked: a green push while CodeRabbit is read is not merged without a review", () => {
+    const { l, head, before } = greenFront("cr-moved");
+    setReview(l.bin, 41, { open: 0 });
+    // While the queue reads CodeRabbit, a helper pushes a commit whose run is green and which the pull request shows as
+    // its head (CodeRabbit on #605: the merge took whatever origin/<branch> pointed to by then).
+    writeFileSync(join(l.bin, "on-cr-41"), `set -e
+cd "${l.wt(1)}" && echo late > late.txt && git add late.txt && git commit -qm late && git push -q origin HEAD:feat/1
+sha=$(git rev-parse HEAD)
+cd "${l.bin}"
+jq --arg s "$sha" '[{databaseId: 99, attempt: 1, event: "workflow_dispatch", status: "completed", conclusion: "success", headBranch: "feat/1", headSha: $s}] + .' runs.json > runs.tmp && mv runs.tmp runs.json
+jq --arg s "$sha" '.head.sha = $s' pr-41.json > pr.tmp && mv pr.tmp pr-41.json
+`);
+    const p = l.pass();
+    assert.equal(p.rc, 0, p.err);
+    assert.ok(!existsSync(join(l.bin, "on-cr-41")), "the push happened while CodeRabbit was read");
+    assert.match(p.log, new RegExp(`feat/1 moved to \\w+ after the queue checked ${head.slice(0, 8)}: nothing merged`));
+    assert.equal(l.remote("alpha"), before, "nothing merged");
+  });
+
+  it("asks CodeRabbit once a head about a real commit it has not reviewed, and merges nothing until it has", () => {
+    const { l, before } = greenFront("cr-ask");
+    const history = { commits: [{ oid: "c1" }, { oid: "c2" }], reviews: [{ oid: "c1", body: "## Actionable comments" }, { oid: "c2", body: "" }] };
+    setReview(l.bin, 41, history);
+    const asks = () => l.calls().filter((c) => c[0] === "pr" && c[1] === "comment" && c.includes("41")).length;
+    const p = l.pass();
+    assert.equal(p.rc, 0, p.err);
+    assert.match(p.log, /CodeRabbit's review reads "none": not merging it this pass/);
+    assert.equal(l.remote("alpha"), before);
+    assert.equal(asks(), 1);
+    l.pass();
+    assert.equal(asks(), 1, "asked once for this head");
+    // A new real commit is a new head: asked about once more, so the asks are keyed by head and not by pull request.
+    const next = { commits: [...history.commits, { oid: "c3" }], reviews: history.reviews };
+    setReview(l.bin, 41, next);
+    assert.match(l.pass().log, /CodeRabbit's review reads "none"/);
+    assert.equal(asks(), 2, "asked once more for the new head");
+    l.pass();
+    assert.equal(asks(), 2);
+    setReview(l.bin, 41, { ...next, reviews: [...next.reviews, { oid: "c3", body: "## Actionable comments" }] });
+    assert.match(l.pass().log, /merging #41/);
+  });
+});
+
+// cr-state.sh's rule (6 Dec 2026): CodeRabbit has reviewed a pull request when a review of its, one with a body, covers
+// the newest commit that is not a merge. Its thread replies, "Rate Limit Exceeded" among them, are reviews with an empty
+// body on whatever was the head, and read as reviews before; #575 read clean with its last fix unreviewed.
+describe("cr-state.sh: a review must cover the newest commit that is not a merge", () => {
+  const crState = join(dirname(fileURLToPath(import.meta.url)), "cr-state.sh");
+  const read = (name, review, ...args) => {
+    const bin = standInGh(join(scratch, "cr-state", name));
+    setReview(bin, 7, review);
+    // The merges here are made-up ids that no repository holds, so the settled-merge check (tested below with a real
+    // repository) is off: on, it would try to fetch them and count each as settled.
+    const o = spawnSync("bash", [crState, "7", ...args], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, CR_ASKED_DIR: bin, CR_MERGE_CHECK: "0" }, encoding: "utf8" });
+    const asks = ghCalls(bin).filter((c) => c[0] === "pr" && c[1] === "comment").length;
+    return { out: o.stdout.trim(), status: o.status, err: o.stderr, asks };
+  };
+  const real = (oid, at) => ({ oid, at });
+  const merge = (oid, at) => ({ oid, merge: true, at });
+  const review = (oid) => ({ oid, body: "## Actionable comments" });
+  const reply = (oid) => ({ oid, body: "" });
+
+  it("is clean when the newest real commit has a review and only merges from alpha came after it", () => {
+    assert.equal(read("merges-after", { commits: [real("c1"), merge("m1"), merge("m2")], reviews: [review("c1")] }).out, "clean");
+  });
+
+  it("is none when a real commit came after the last review, and a thread reply on it does not count", () => {
+    const r = read("reply-only", { commits: [real("c1"), real("c2")], reviews: [review("c1"), reply("c2")] });
+    assert.equal(r.out, "none");
+    assert.equal(r.asks, 0, "no ask without --ask");
+  });
+
+  it("asks with --ask, once a head", () => {
+    const history = { commits: [real("c1"), merge("m1"), real("c2")], reviews: [review("c1")] };
+    const bin = join(scratch, "cr-state", "ask");
+    const first = read("ask", history, "--ask");
+    assert.equal(first.out, "none");
+    assert.equal(first.asks, 1);
+    assert.ok(existsSync(join(bin, "cr-asked-7-c2")));
+    const o = spawnSync("bash", [crState, "7", "--ask"], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, CR_ASKED_DIR: bin, CR_MERGE_CHECK: "0" }, encoding: "utf8" });
+    assert.equal(o.stdout.trim(), "none");
+    assert.equal(ghCalls(bin).filter((c) => c[0] === "pr" && c[1] === "comment").length, 1);
+  });
+
+  it("takes the summary's \"Last reviewed commit\" as a review of that commit", () => {
+    const summary = { body: "<!-- This is an auto-generated comment: summarize by coderabbit.ai -->\n> - Last reviewed commit: c2c2c2c2c2c2\n" };
+    assert.equal(read("summary", { commits: [real("c1"), real("c2c2c2c2c2c2ffff")], reviews: [review("c1")], comments: [summary] }).out, "clean");
+  });
+
+  it("takes a \"No actionable comments\" comment written after the newest real commit, and not one written before it", () => {
+    const quiet = (at) => ({ body: "No actionable comments were generated in the recent review.", at });
+    const commits = [real("c1", "2026-12-06T07:00:00Z"), real("c2", "2026-12-06T08:00:00Z")];
+    assert.equal(read("quiet-after", { commits, reviews: [review("c1")], comments: [quiet("2026-12-06T08:05:00Z")] }).out, "clean");
+    assert.equal(read("quiet-before", { commits, reviews: [review("c1")], comments: [quiet("2026-12-06T07:30:00Z")] }).out, "none");
+  });
+
+  it("reads a history of merges only as reviewed only once CodeRabbit has reviewed something", () => {
+    assert.equal(read("merges-only-unreviewed", { commits: [merge("m1"), merge("m2")], reviews: [reply("m2")] }).out, "none");
+    assert.equal(read("merges-only-reviewed", { commits: [merge("m1"), merge("m2")], reviews: [review("m1")] }).out, "clean");
+  });
+
+  it("is pending only while a \"still reviewing\" comment is recent, and asks once it has gone stale", () => {
+    const at = (minutesAgo) => new Date(Date.now() - minutesAgo * 60000).toISOString().replace(/\.\d+Z$/, "Z");
+    const marker = (minutesAgo) => ({ body: "Currently processing new changes in this PR.", at: at(minutesAgo) });
+    const history = { commits: [real("c1", at(120)), real("c2", at(90))], reviews: [review("c1"), reply("c2")] };
+    assert.equal(read("marker-fresh", { ...history, comments: [marker(5)] }, "--ask").out, "pending");
+    const stale = read("marker-stale", { ...history, comments: [marker(60)] }, "--ask");
+    assert.equal(stale.out, "none");
+    assert.equal(stale.asks, 1);
+    // A marker older than the newest real commit is about an earlier head.
+    assert.equal(read("marker-before-commit", { commits: [real("c1", at(120)), real("c2", at(3))], reviews: [review("c1")], comments: [marker(10)] }).out, "none");
+  });
+
+  it("needs a review of the head itself when the page holds merges only and older commits lie beyond it", () => {
+    // 150 commits, the last 100 all merges: a real commit before them is out of view, and an earlier review counts for
+    // nothing (CodeRabbit on #605).
+    const page = Array.from({ length: 100 }, (_, i) => merge(`m${i}`));
+    assert.equal(read("deep-unreviewed", { commits: page, total: 150, reviews: [review("c-old")] }).out, "none");
+    assert.equal(read("deep-head", { commits: page, total: 150, reviews: [review("m99")] }).out, "clean");
+    // The whole history in view, merges only: some review is enough, as before.
+    assert.equal(read("deep-whole", { commits: page, reviews: [review("m3")] }).out, "clean");
+  });
+
+  it("reads open threads only once the newest real commit is reviewed", () => {
+    assert.equal(read("open", { open: 2, commits: [real("c1"), merge("m1")], reviews: [review("c1")] }).out, "open 2");
+  });
+
+  it("counts any review with a body when there is no commit list, and never a thread reply", () => {
+    assert.equal(read("no-commits", {}).out, "clean");
+    assert.equal(read("no-commits-reply", { reviews: [reply("h")] }).out, "none");
+  });
+});
+
+// A merge that settled a conflict in code brings lines no review has seen: #572's merge of alpha rewrote companion.ts on
+// 6 Dec 2026 and read clean. cr-state.sh counts the newest such merge as a real commit, read from a real repository with
+// git's --remerge-diff, and a merge it cannot read as settled.
+describe("cr-state.sh: a merge that settled a conflict in code needs a review", () => {
+  const crState = join(dirname(fileURLToPath(import.meta.url)), "cr-state.sh");
+  const home = join(scratch, "cr-settled");
+  const repo = join(home, "repo");
+  const env = gitEnvOf(home);
+  mkdirSync(repo, { recursive: true });
+  const put = (files) => { for (const [f, text] of Object.entries(files)) writeFileSync(join(repo, f), text); };
+  git(env, repo, "init", "-q");
+  put({ "a.ts": "one\n", "b.ts": "one\n", "notes.md": "one\n" });
+  git(env, repo, "add", "-A");
+  git(env, repo, "commit", "-qm", "base");
+  git(env, repo, "tag", "base");
+  /** The item's commit and its merge of an "alpha" that changed `theirs`; `settle` is what a conflict is settled to. */
+  const merged = (name, ours, theirs, settle) => {
+    git(env, repo, "checkout", "-q", "-b", `${name}-alpha`, "base");
+    put(theirs);
+    git(env, repo, "commit", "-qam", "alpha");
+    git(env, repo, "checkout", "-q", "-b", `${name}-item`, "base");
+    put(ours);
+    git(env, repo, "commit", "-qam", "item");
+    const c1 = git(env, repo, "rev-parse", "HEAD");
+    const m = spawnSync("git", ["merge", "-q", "--no-edit", `${name}-alpha`], { cwd: repo, env, encoding: "utf8" });
+    if (settle) {
+      assert.notEqual(m.status, 0, "the merge conflicts");
+      put(settle);
+      git(env, repo, "add", "-A");
+      git(env, repo, "commit", "-q", "--no-edit");
+    } else assert.equal(m.status, 0, m.stderr);
+    return { c1, m: git(env, repo, "rev-parse", "HEAD") };
+  };
+  const clean = merged("clean", { "a.ts": "item\n" }, { "b.ts": "alpha\n" });
+  const code = merged("code", { "a.ts": "item\n" }, { "a.ts": "alpha\n" }, { "a.ts": "both\n" });
+  const docs = merged("docs", { "notes.md": "item\n" }, { "notes.md": "alpha\n" }, { "notes.md": "both\n" });
+  const read = (name, { c1, m }, reviewedOids, ...args) => {
+    const bin = standInGh(join(home, name));
+    setReview(bin, 7, { commits: [{ oid: c1 }, { oid: m, merge: true }], reviews: reviewedOids.map((oid) => ({ oid, body: "## Actionable comments" })) });
+    const o = spawnSync("bash", [crState, "7", ...args], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, CR_ASKED_DIR: bin, CR_GIT_DIR: repo }, encoding: "utf8" });
+    const asks = ghCalls(bin).filter((c) => c[0] === "pr" && c[1] === "comment").length;
+    const kept = join(bin, `cr-merge-${m}`);
+    return { out: o.stdout.trim(), err: o.stderr, asks, kept: existsSync(kept) ? readFileSync(kept, "utf8").trim() : null };
+  };
+
+  it("is clean when the merge after the review settled nothing, and keeps that verdict", () => {
+    const r = read("clean", clean, [clean.c1]);
+    assert.equal(r.out, "clean", r.err);
+    assert.equal(r.kept, "clean");
+  });
+
+  it("is none when the merge after the review settled a conflict in code, asks once, and is clean once the merge is reviewed", () => {
+    const r = read("code", code, [code.c1], "--ask");
+    assert.equal(r.out, "none", r.err);
+    assert.equal(r.asks, 1);
+    assert.equal(r.kept, "settled");
+    assert.equal(read("code-reviewed", code, [code.c1, code.m]).out, "clean");
+  });
+
+  it("leaves out a conflict settled in docs alone", () => {
+    assert.equal(read("docs", docs, [docs.c1]).out, "clean");
+  });
+
+  it("reads the main clone when run from a copy outside any checkout, as the lead runs it from /tmp/lead-cc/bin", () => {
+    const outside = mkdtempSync(join(tmpdir(), "cr-state-copy-"));
+    writeFileSync(join(outside, "cr-state.sh"), readFileSync(crState));
+    const run = (name, { c1, m }) => {
+      const bin = standInGh(join(home, name));
+      setReview(bin, 7, { commits: [{ oid: c1 }, { oid: m, merge: true }], reviews: [{ oid: c1, body: "## Actionable comments" }] });
+      return spawnSync("bash", [join(outside, "cr-state.sh"), "7"], { cwd: outside, env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, CR_ASKED_DIR: bin, CR_GIT_DIR: "", MERGE_MAIN_CLONE: repo }, encoding: "utf8" }).stdout.trim();
+    };
+    try {
+      assert.equal(run("copy-code", code), "none");
+      assert.equal(run("copy-clean", clean), "clean");
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  it("counts a merge it cannot read as settled, and keeps no verdict for it", () => {
+    const r = read("unknown", { c1: clean.c1, m: "f".repeat(40) }, [clean.c1]);
+    assert.equal(r.out, "none", r.err);
+    assert.equal(r.kept, null);
+  });
+});
+
+describe("cr-sweep.sh's wait file (item 299e)", () => {
+  const sweep = join(dirname(fileURLToPath(import.meta.url)), "cr-sweep.sh");
+
+  it("takes an entry out under the queue lock, so an append made while the lock is held is kept", () => {
+    const dir = mkdtempSync(join(scratch, "unwait-"));
+    const wait = join(dir, "cr-wait.txt");
+    writeFileSync(wait, "a:1:x:A\nb:2:y:B\n");
+    // The queue holds its lock while it appends c, as to_cr_wait does; unwait must wait for it, then read the file with
+    // c in it. Without the lock it rewrote the file from its earlier read and c was lost. A stand-in mkdir notes each try
+    // at the lock, so the test goes on only once unwait has tried twice, that is, has found the lock held and is waiting,
+    // and checks then that a is still there (CodeRabbit on #605: a sleep let an unwait that ignored the lock pass).
+    const bin = join(dir, "bin");
+    mkdirSync(bin);
+    writeFileSync(join(bin, "mkdir"), `#!/bin/bash\ncase "$1" in */merge-queue.lock) echo try >> "${dir}/tries" ;; esac\nexec /bin/mkdir "$@"\n`);
+    chmodSync(join(bin, "mkdir"), 0o755);
+    const script = `
+      . "$0"
+      /bin/mkdir "$MERGE_QUEUE_DIR/merge-queue.lock"
+      unwait "a:1:x:A" &
+      for _ in $(seq 1 200); do [ "$(wc -l < "$MERGE_QUEUE_DIR/tries" 2>/dev/null || echo 0)" -ge 2 ] && break; sleep 0.05; done
+      [ "$(wc -l < "$MERGE_QUEUE_DIR/tries")" -ge 2 ] || exit 8
+      grep -qx 'a:1:x:A' "$MERGE_QUEUE_DIR/cr-wait.txt" || exit 9
+      printf 'c:3:z:C\\n' >> "$MERGE_QUEUE_DIR/cr-wait.txt"
+      rmdir "$MERGE_QUEUE_DIR/merge-queue.lock"
+      wait`;
+    const out = spawnSync("bash", ["-c", script, sweep], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, MERGE_QUEUE_DIR: dir, CR_SWEEP_SOURCED: "1", HOME: dir }, encoding: "utf8" });
+    assert.equal(out.status, 0, `exit ${out.status} (8: unwait never waited on the lock; 9: it took a out while the lock was held) ${out.stderr}`);
+    assert.equal(readFileSync(wait, "utf8"), "b:2:y:B\nc:3:z:C\n");
+    assert.ok(!existsSync(join(dir, "merge-queue.lock")), "the lock is released");
+  });
+});
+
+describe("cr-sweep.sh's lock on a stop (CodeRabbit on #605)", () => {
+  const sweep = join(dirname(fileURLToPath(import.meta.url)), "cr-sweep.sh");
+  const stopped = (name, body) => {
+    const dir = mkdtempSync(join(scratch, name));
+    writeFileSync(join(dir, "cr-wait.txt"), "");
+    const out = spawnSync("bash", ["-c", `. "$0"; ${body}; kill -TERM $$; sleep 5`, sweep], { env: { ...process.env, MERGE_QUEUE_DIR: dir, CR_SWEEP_SOURCED: "1", HOME: dir }, encoding: "utf8" });
+    return { dir, status: out.status };
+  };
+
+  it("releases a lock the sweep holds when it is stopped", () => {
+    const { dir, status } = stopped("lock-stop-", 'mkdir "$lock"; held=1');
+    assert.equal(status, 143);
+    assert.ok(!existsSync(join(dir, "merge-queue.lock")), "the lock is released");
+  });
+
+  it("leaves a lock the queue holds alone", () => {
+    const { dir } = stopped("lock-other-", 'mkdir "$lock"');
+    assert.ok(existsSync(join(dir, "merge-queue.lock")), "the queue's lock stays");
+  });
+
+  // The races are made real with a stand-in rmdir or mkdir, first on PATH, that does its work and then stops the sweep
+  // once, at the exact moment between the lock changing and `held` following it.
+  const raced = (name, tool, body) => {
+    const dir = mkdtempSync(join(scratch, name));
+    writeFileSync(join(dir, "cr-wait.txt"), "");
+    const bin = join(dir, "bin");
+    mkdirSync(bin);
+    const other = tool === "rmdir" ? '&& /bin/mkdir "$1"' : "";
+    writeFileSync(join(bin, tool), `#!/bin/bash\ncase "$1" in */merge-queue.lock) ;; *) exec /bin/${tool} "$@" ;; esac\n` +
+      `/bin/${tool} "$@" || exit\nif [ ! -e "${dir}/raced" ]; then touch "${dir}/raced"; true ${other}; kill -TERM "$PPID"; fi\n`);
+    chmodSync(join(bin, tool), 0o755);
+    const out = spawnSync("bash", ["-c", `. "$0"; ${body}; echo carried-on`, sweep], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, MERGE_QUEUE_DIR: dir, CR_SWEEP_SOURCED: "1", HOME: dir }, encoding: "utf8" });
+    return { dir, status: out.status, out: out.stdout };
+  };
+
+  it("leaves a lock the queue took just after the sweep released its own, when the stop comes between", () => {
+    // The stand-in rmdir removes the sweep's lock, the queue takes it at once, and then the stop arrives.
+    const { dir, status, out } = raced("lock-race-release-", "rmdir", 'mkdir "$lock"; held=1; release_lock');
+    assert.equal(status, 143);
+    assert.ok(!out.includes("carried-on"), "the stop is handled");
+    assert.ok(existsSync(join(dir, "merge-queue.lock")), "the queue's lock stays");
+  });
+
+  it("releases a lock it had just taken when the stop comes before it marked it held", () => {
+    const { dir, status } = raced("lock-race-take-", "mkdir", 'unwait "x"');
+    assert.equal(status, 143);
+    assert.ok(!existsSync(join(dir, "merge-queue.lock")), "the lock is released");
+  });
+});
+
+describe("cr-sweep.sh's unwait removes one copy (item 299e)", () => {
+  it("removes only the first matching line, so a copy the queue moved back in meanwhile is kept", () => {
+    const dir = mkdtempSync(join(scratch, "unwait-dup-"));
+    const wait = join(dir, "cr-wait.txt");
+    writeFileSync(wait, "a:1:x:A\nb:2:y:B\na:1:x:A\n");
+    const sweep = join(dirname(fileURLToPath(import.meta.url)), "cr-sweep.sh");
+    const out = spawnSync("bash", ["-c", '. "$0"; unwait "a:1:x:A"', sweep], { env: { ...process.env, MERGE_QUEUE_DIR: dir, CR_SWEEP_SOURCED: "1", HOME: dir }, encoding: "utf8" });
+    assert.equal(out.status, 0, out.stderr);
+    assert.equal(readFileSync(wait, "utf8"), "b:2:y:B\na:1:x:A\n");
+  });
+});
+
+describe("q-add.sh's queue directory (item 299e)", () => {
+  it("adds to the queue under MERGE_QUEUE_DIR and leaves the default queue alone", () => {
+    const dir = mkdtempSync(join(scratch, "qadd-"));
+    const qadd = join(dirname(fileURLToPath(import.meta.url)), "q-add.sh");
+    const out = spawnSync("bash", [qadd, "w:1:x:T"], { env: { ...process.env, MERGE_QUEUE_DIR: dir }, encoding: "utf8" });
+    assert.equal(out.status, 0, out.stderr);
+    assert.equal(readFileSync(join(dir, "merge-queue.txt"), "utf8"), "w:1:x:T\n");
+    assert.ok(!existsSync(join(dir, "merge-queue.lock")), "the lock is released");
+  });
+});
+
+// The sweep run whole on a queue folder of its own, with a stand-in gh and a stand-in for claude-run.sh: a clean entry
+// reaches that folder's queue, and an entry with findings gets its brief, marker and helper there, nothing in
+// /tmp/lead-cc (CodeRabbit on #605). A queue folder that is a link or open to others is refused before anything is written.
+describe("cr-sweep.sh on a queue folder of its own (CodeRabbit on #605)", () => {
+  const sweep = join(dirname(fileURLToPath(import.meta.url)), "cr-sweep.sh");
+  const world = (name) => {
+    const home = mkdtempSync(join(scratch, name));
+    const q = join(home, "q");
+    mkdirSync(q, { mode: 0o700 });
+    const env = gitEnvOf(home);
+    const wt = join(home, ".t3", "worktrees", "manut-ai", "wt-open");
+    mkdirSync(wt, { recursive: true });
+    git(env, wt, "init", "-q");
+    writeFileSync(join(wt, "a.txt"), "a\n");
+    git(env, wt, "add", ".");
+    git(env, wt, "commit", "-qm", "a");
+    const bin = standInGh(join(home, "bin"));
+    setReview(bin, 51, { open: 0 });
+    setReview(bin, 52, { open: 1 });
+    const runner = join(home, "runner.sh");
+    writeFileSync(runner, `#!/bin/bash\nprintf '%s\\n' "$@" > "${home}/runner-args.tmp" && mv "${home}/runner-args.tmp" "${home}/runner-args"\n`);
+    writeFileSync(join(q, "cr-wait.txt"), "wt-clean:51:x:Clean\nwt-open:52:y:Open\n");
+    const run = () => spawnSync("bash", [sweep, "1"], {
+      env: { ...env, PATH: `${bin}:${process.env.PATH}`, MERGE_QUEUE_DIR: q, CR_ASKED_DIR: q, CR_MERGE_CHECK: "0", CR_SWEEP_PAUSE: "0", CR_SWEEP_RUNNER: runner, CR_ACCOUNTS: join(home, "acct") },
+      encoding: "utf8",
+    });
+    return { home, q, wt, run, head: git(env, wt, "rev-parse", "HEAD") };
+  };
+  /** Waits for the detached runner's file, up to five seconds: a signal, not a sleep for a guessed time. */
+  const waitFor = (path) => {
+    for (let i = 0; i < 100 && !existsSync(path); i++) spawnSync("sleep", ["0.05"]);
+    return existsSync(path);
+  };
+
+  it("queues a clean entry in its own folder and starts one helper on an entry with findings, its state kept there too", () => {
+    const w = world("sweep-run-");
+    const out = w.run();
+    assert.equal(out.status, 0, out.stdout + out.stderr);
+    assert.equal(readFileSync(join(w.q, "merge-queue.txt"), "utf8"), "wt-clean:51:x:Clean\n");
+    assert.equal(readFileSync(join(w.q, "cr-wait.txt"), "utf8"), "wt-open:52:y:Open\n");
+    assert.match(readFileSync(join(w.q, "merge-msgs", "51.txt"), "utf8"), /^Merge #51 \(item x\): Clean\n[\s\S]*Co-Authored-By: /);
+    assert.ok(existsSync(join(w.q, `cr-fixed-52-${w.head}`)), "the marker is in the queue folder");
+    assert.ok(!existsSync(`/tmp/lead-cc/cr-fixed-52-${w.head}`), "and not in /tmp/lead-cc");
+    assert.ok(waitFor(join(w.home, "runner-args")), "the helper was started");
+    const args = readFileSync(join(w.home, "runner-args"), "utf8").trim().split("\n");
+    assert.deepEqual(args, [w.wt, join(w.q, "briefs", "cr-52.md"), `cr-52-${w.head.slice(0, 8)}`, join(w.home, "acct"), "sonnet"]);
+    assert.match(readFileSync(join(w.q, "briefs", "cr-52.md"), "utf8"), /#52/);
+    // A second round on the same head starts no second helper.
+    rmSync(join(w.home, "runner-args"));
+    assert.equal(w.run().status, 0);
+    assert.ok(!existsSync(join(w.home, "runner-args")));
+  });
+
+  it("replaces a link planted at a brief's name instead of writing through it", () => {
+    const w = world("sweep-link-");
+    const elsewhere = join(w.home, "elsewhere.md");
+    writeFileSync(elsewhere, "keep\n");
+    mkdirSync(join(w.q, "briefs"), { mode: 0o700 });
+    symlinkSync(elsewhere, join(w.q, "briefs", "cr-52.md"));
+    assert.equal(w.run().status, 0);
+    assert.equal(readFileSync(elsewhere, "utf8"), "keep\n");
+    assert.ok(!lstatSync(join(w.q, "briefs", "cr-52.md")).isSymbolicLink());
+  });
+
+  it("refuses to start on a briefs folder that is a link, writing nothing", () => {
+    const w = world("sweep-linkdir-");
+    const other = mkdtempSync(join(scratch, "other-"));
+    symlinkSync(other, join(w.q, "briefs"));
+    chmodSync(other, 0o755);
+    const out = w.run();
+    assert.equal(out.status, 1);
+    assert.match(out.stderr, /briefs is a link: not starting/);
+    assert.deepEqual(readdirSync(other), []);
+    assert.equal(statSync(other).mode & 0o777, 0o755, "the folder it points at is left as it was");
+    assert.ok(!existsSync(join(w.q, "merge-queue.txt")));
   });
 });
 

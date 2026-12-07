@@ -8,7 +8,8 @@
 //                                              each / in B as _, else none; fails when based.fail exists
 //   api -X PATCH repos/<repo>/pulls/<N> ...    a change of N's base: fails when retarget-<N>.fail exists
 //   api repos/<repo>/pulls/<N>                 the k-th read of N answers pr-<N>-<k>.json when there is one, else
-//                                              pr-<N>.json
+//                                              pr-<N>.json; with a file named hint, it first writes gh 2.106's
+//                                              "gh event listen" hint block to stderr, as the real gh does
 //   api -X POST repos/<repo>/pulls ...         answers created.json, or fails as gh does for a 422 when create.fail
 //                                              exists
 //   api -X POST repos/<repo>/issues/<N>/comments ...   fails when comment.fail exists
@@ -25,7 +26,11 @@
 //                                              queue, 299e and 299f)
 //   api graphql ... -F pr=<N> ...              cr-state.sh's read of CodeRabbit on N: answers cr-<N>.json (setReview),
 //                                              else one review of the head and no thread (clean); fails when cr-<N>.fail
-//                                              exists (the merge queue, 299e)
+//                                              exists (the merge queue, 299e). It first runs on-cr-<N> once when that
+//                                              exists: a test's own commands for what happens while CodeRabbit is read,
+//                                              such as a push to the branch
+//   pr comment <N> --repo <repo> --body ...    cr-state.sh --ask's "@coderabbitai review"; fails when comment.fail
+//                                              exists
 //   auth token                                 fails, so the scripts keep the made-up GH_TOKEN the tests give
 //   run list [--branch B] [--commit S] [--event E] ...   answers the runs in runs.json (each with databaseId, attempt,
 //                                              event, status, conclusion, headBranch, headSha and optional jobs) that
@@ -62,13 +67,17 @@ case "$1 $2" in
     answer "$d/pr-viewed.json" ;;
   "api graphql")
     num=$(printf '%s\n' "$@" | sed -n 's/^pr=//p')
+    [ -f "$d/on-cr-$num" ] && { bash "$d/on-cr-$num"; rm -f "$d/on-cr-$num"; }
     [ -f "$d/cr-$num.fail" ] && { echo "gh: Something went wrong (HTTP 502)" >&2; exit 1; }
     f="$d/cr-$num.json"
-    [ -f "$f" ] || { f="$d/cr-clean.json"; printf '%s' '{"data":{"repository":{"pullRequest":{"headRefOid":"h","reviews":{"nodes":[{"author":{"login":"coderabbitai"},"commit":{"oid":"h"}}]},"comments":{"nodes":[]},"first":{"nodes":[]},"reviewThreads":{"nodes":[]}}}}}' > "$f"; }
+    [ -f "$f" ] || { f="$d/cr-clean.json"; printf '%s' '{"data":{"repository":{"pullRequest":{"headRefOid":"h","reviews":{"nodes":[{"author":{"login":"coderabbitai"},"commit":{"oid":"h"},"body":"## Actionable comments"}]},"comments":{"nodes":[]},"first":{"nodes":[]},"reviewThreads":{"nodes":[]}}}}}' > "$f"; }
     answer "$f" ;;
   "api user")
     [ -f "$d/user.fail" ] && { echo "gh: Bad credentials (HTTP 401)" >&2; exit 1; }
     answer "$d/user.json" ;;
+  "pr comment")
+    [ -f "$d/comment.fail" ] && { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+    exit 0 ;;
   "pr ready")
     [ -f "$d/lead" ] && git -C "$(cat "$d/lead")" rev-parse HEAD > "$d/lead-at-ready"
     [ -f "$d/on-ready" ] && bash "$d/on-ready"
@@ -100,6 +109,8 @@ case "$1 $2" in
   "api repos/$repo/actions/workflows/ci.yml/runs?"*)
     f="$d/ci-runs.json"; [ -f "$f" ] || printf '%s' '{"workflow_runs":[]}' > "$f"; answer "$f" ;;
   "api repos/$repo/pulls/"*)
+    # gh 2.106's hint after a read of a pull request, on stderr, while the test's hint file exists.
+    [ -f "$d/hint" ] && printf 'hint: if you need to wait for this pull request to be reviewed, merged, or closed before continuing, use this instead of polling:\n    gh event listen --resource https://github.com/%s/pull/N\n  - It prints the first event as a JSON line on stdout and exits.\n' "$repo" >&2
     num=$(basename "$2"); k=$(count_read "reads-$num"); f="$d/pr-$num-$k.json"; [ -f "$f" ] || f="$d/pr-$num.json"; answer "$f" ;;
   "run list")
     [ -f "$d/runs.json" ] || printf '[]' > "$d/runs.json"
@@ -158,13 +169,21 @@ export const setPull = (dir, number, pr, read) =>
   writeFileSync(join(dir, read ? `pr-${number}-${read}.json` : `pr-${number}.json`), JSON.stringify(pr));
 
 /** What cr-state.sh reads of CodeRabbit on pull request `number`: reviewed with `open` threads of its still open, or,
- *  with `pending`, still reviewing a head it has not reviewed. */
-export const setReview = (dir, number, { open = 0, pending = false } = {}) => {
+ *  with `pending`, still reviewing a head it has not reviewed. `commits` (oldest first, each { oid, merge, at }), `reviews`
+ *  (each { oid, body }, a thread reply having an empty body) and `comments` (each { body, at }) describe the head's history
+ *  for the rule that a review must cover the newest commit that is not a merge; without them the head "h" is reviewed.
+ *  `total` is how many commits the pull request has, when more than the page of `commits` shows. */
+export const setReview = (dir, number, { open = 0, pending = false, commits, reviews, comments, total } = {}) => {
   const bot = { login: "coderabbitai" };
+  const said = (comments ?? []).map((c) => ({ author: bot, body: c.body, createdAt: c.at ?? "2026-12-06T00:00:00Z", updatedAt: c.at ?? "2026-12-06T00:00:00Z" }));
+  // A "still reviewing" comment counts only while it is recent, so the stand-in's is written now, to the second.
+  const justNow = new Date().toISOString().replace(/\.\d+Z$/, "Z");
   const pr = {
-    headRefOid: "h",
-    reviews: { nodes: pending ? [] : [{ author: bot, commit: { oid: "h" } }] },
-    comments: { nodes: pending ? [{ author: bot, body: "Currently processing new changes in this PR." }] : [] },
+    headRefOid: commits ? commits[commits.length - 1].oid : "h",
+    commits: { totalCount: total ?? (commits ?? []).length, nodes: (commits ?? []).map((c) => ({ commit: { oid: c.oid, committedDate: c.at ?? "2026-12-06T00:00:00Z", parents: { totalCount: c.merge ? 2 : 1 } } })) },
+    reviews: { nodes: reviews ? reviews.map((r) => ({ author: bot, commit: { oid: r.oid }, body: r.body ?? "" }))
+      : pending ? [] : [{ author: bot, commit: { oid: "h" }, body: "## Actionable comments" }] },
+    comments: { nodes: [...said, ...(pending ? [{ author: bot, body: "Currently processing new changes in this PR.", createdAt: justNow, updatedAt: justNow }] : [])] },
     first: { nodes: [] },
     reviewThreads: { nodes: Array.from({ length: open }, () => ({ isResolved: false, isOutdated: false, comments: { nodes: [{ author: bot }] } })) },
   };
