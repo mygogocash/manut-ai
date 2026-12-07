@@ -114,5 +114,8 @@ describe("review fixes (item 324b, #710)", () => {
     expect(handoverTo(v, "a1")).toBe("a2");
     expect(handoverTo(v, "a2")).toBeNull();
     expect(handoverTo(v, "zzz")).toBeNull();
+    // the repeated message is hidden too, and focus on its Copy goes to the answer that replaced it
+    expect(handoverTo(v, "u2")).toBe("a2");
+    expect(handoverTo(v, "u1")).toBeNull();
   });
 });

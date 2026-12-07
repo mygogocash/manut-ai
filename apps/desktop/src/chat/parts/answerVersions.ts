@@ -30,6 +30,8 @@ export interface Versions {
   hidden: ReadonlySet<string>;
   /** the answers each shown answer stands for, oldest first and itself last: more than one only where a flip is drawn */
   byAnswer: ReadonlyMap<string, readonly string[]>;
+  /** each hidden message that was sent again, and the answer drawn in its place (where focus inside it goes) */
+  standsIn: ReadonlyMap<string, string>;
 }
 
 /** Applies `marks` to the rows. A mark applies once its new answer is there: the first answer after the first message of the same words
@@ -39,6 +41,7 @@ export interface Versions {
 export function versionsOf(items: readonly TimelineItem[], marks: readonly Regen[]): Versions {
   const hidden = new Set<string>();
   const byAnswer = new Map<string, readonly string[]>();
+  const standsIn = new Map<string, string>();
   for (const mark of marks) {
     const at = items.findIndex((i) => i.kind === "assistant" && i.id === mark.from);
     // a clarification note is context, never an answer, so a press recorded against one marks nothing
@@ -54,15 +57,17 @@ export function versionsOf(items: readonly TimelineItem[], marks: readonly Regen
     byAnswer.set(items[to]!.id, [...chain, items[to]!.id]);
     hidden.add(mark.from);
     hidden.add(items[sent]!.id);
+    // the repeated message is in no chain (a chain holds answers), so its focus goes to the answer that replaced it too
+    standsIn.set(items[sent]!.id, items[to]!.id);
   }
-  return { hidden, byAnswer };
+  return { hidden, byAnswer, standsIn };
 }
 
 /** The answer that now stands for the hidden row `id`, which focus is handed to when it was inside that row; null when `id` is drawn. */
 export function handoverTo(v: Versions, id: string): string | null {
   if (!v.hidden.has(id)) return null;
   for (const [shown, chain] of v.byAnswer) if (chain.includes(id)) return shown;
-  return null;
+  return v.standsIn.get(id) ?? null;
 }
 
 /** The version a flip shows: `pick` (0-based, from the person's flips) kept inside what there is, the newest when none was picked. */
