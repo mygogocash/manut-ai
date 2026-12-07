@@ -549,6 +549,94 @@ describe("re-adopting shell-owned previews across a reload (item 269b)", () => {
     expect(run()).toMatchObject({ phase: "ended", code: 2, id: null });
   });
 
+  it("leaves a preview alone when its adoption is refused as attached, the same as stale", async () => {
+    const h: PreviewHost = {
+      kind: "mock",
+      startWait: 60_000,
+      read: (dir) => host.read(dir),
+      start: (dir, argv, pkg, env, onEvent) => host.start(dir, argv, pkg, env, onEvent),
+      stop: (id) => host.stop(id),
+      open: (url) => host.open(url),
+      list: async () => [{ id: 51, folder: DIR, label: "pnpm run dev", since: 1_000, sessionKey: KEY, exited: false }],
+      adopt: async () => {
+        throw new Error("attached");
+      },
+    };
+    setPreviewTestHooks({ host: h, clock });
+    await adoptPreviews(() => [{ key: KEY, dir: DIR }]);
+    expect(host.calls.filter((c) => c.op === "stop")).toEqual([]);
+    expect(run().phase).toBe("idle");
+  });
+
+  it("makes Start wait for the shell's listing, so it cannot launch beside a preview about to be adopted", async () => {
+    let releaseList!: () => void;
+    const h: PreviewHost = {
+      kind: "mock",
+      startWait: 60_000,
+      read: (dir) => host.read(dir),
+      start: (dir, argv, pkg, env, onEvent) => host.start(dir, argv, pkg, env, onEvent),
+      stop: (id) => host.stop(id),
+      open: (url) => host.open(url),
+      list: async () => {
+        await new Promise<void>((r) => (releaseList = r));
+        return [{ id: 61, folder: DIR, label: "pnpm run dev", since: 1_000, sessionKey: KEY, exited: false }];
+      },
+      adopt: async (id) => ({ id, folder: DIR, label: "pnpm run dev", since: 1_000, sessionKey: KEY, urlLines: ["http://localhost:5173/"], lines: [], exit: null }),
+    };
+    setPreviewTestHooks({ host: h, clock });
+    const adopting = adoptPreviews(() => [{ key: KEY, dir: DIR }]);
+    await settle();
+    const started = startPreview(KEY, DIR, []);
+    await settle();
+    // The listing is still pending, so Start has launched nothing.
+    expect(host.ops()).not.toContain("start");
+    releaseList();
+    await adopting;
+    await started;
+    expect(host.ops()).not.toContain("start");
+    expect(run()).toMatchObject({ phase: "running", id: 61 });
+  });
+
+  it("keeps a loopback address printed after a remote one, past a flood of later events", async () => {
+    let releaseAdopt!: () => void;
+    let adoptEmit: ((ev: PreviewEvent) => void) | null = null;
+    const h: PreviewHost = {
+      kind: "mock",
+      startWait: 60_000,
+      read: (dir) => host.read(dir),
+      start: (dir, argv, pkg, env, onEvent) => host.start(dir, argv, pkg, env, onEvent),
+      stop: (id) => host.stop(id),
+      open: (url) => host.open(url),
+      list: async () => [{ id: 71, folder: DIR, label: "pnpm run dev", since: 1_000, sessionKey: KEY, exited: false }],
+      adopt: async (id, onEvent) => {
+        adoptEmit = onEvent;
+        await new Promise<void>((r) => (releaseAdopt = r));
+        return { id, folder: DIR, label: "pnpm run dev", since: 1_000, sessionKey: KEY, urlLines: [], lines: [], exit: null };
+      },
+    };
+    setPreviewTestHooks({ host: h, clock });
+    const p = adoptPreviews(() => [{ key: KEY, dir: DIR }]);
+    await settle();
+    adoptEmit!({ event: "lines", lines: ["docs: https://docs.example.com/guide"] });
+    adoptEmit!({ event: "lines", lines: ["  Local:   http://localhost:5173/"] });
+    for (let i = 0; i < 505; i++) adoptEmit!({ event: "lines", lines: [`flood-${i}`] });
+    releaseAdopt();
+    await p;
+    expect(run()).toMatchObject({ phase: "running", url: "http://localhost:5173/" });
+  });
+
+  it("drops only a display read whose own signal was aborted, and a Start's read still completes", async () => {
+    const control = new AbortController();
+    const shown = readPreview(KEY, DIR, control.signal);
+    control.abort();
+    expect(await shown).toBeNull();
+    expect(previewRecord(KEY).reading).toBe(false);
+    expect(previewRecord(KEY).project).toBeNull();
+    await startPreview(KEY, DIR, []);
+    expect(previewRecord(KEY).project).not.toBeNull();
+    expect(host.ops()).toContain("start");
+  });
+
   it("matches symlinked lane folders through matchedFolder returned by preview_list and ports", async () => {
     const symlinkDir = "/var/home/you/.manut/lanes/northlight-portal/promptpay-qr";
     const canonicalDir = "/private/var/home/you/.manut/lanes/northlight-portal/promptpay-qr";

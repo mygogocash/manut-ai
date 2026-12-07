@@ -10,6 +10,7 @@ import { LANGS, setLang, t } from "../i18n";
 import { NOT_STARTED, startingRun, startedRun, linesRun } from "./previewRun";
 import type { PreviewRecord } from "./previewStore";
 import {
+  TerminalPreviewPane,
   TerminalPreviewPaneView,
   TerminalPreviewToggle,
   terminalLanePreview,
@@ -17,6 +18,9 @@ import {
   type TerminalPreviewPaneViewProps,
 } from "./TerminalPreviewPane";
 import { PreviewSampleFor } from "./PreviewSample";
+import { resetPreviewRuns, setPreviewTestHooks } from "./previewStore";
+import type { PreviewHost } from "./previewHost";
+import { answerMoveAsk, getSecretMover, openMoveAsk, resetSecretMoves, setSecretMover } from "./secretMove";
 import type { VaultState } from "./previewVault";
 import {
   forgetTermPreview,
@@ -298,6 +302,64 @@ describe("TerminalPreviewPaneView", () => {
       host.remove();
       other.remove();
       (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = prevAct;
+    }
+  });
+});
+
+describe("TerminalPreviewPane wired to the store (item 269b review)", () => {
+  afterEach(() => {
+    setPreviewTestHooks({ host: null });
+    resetPreviewRuns();
+    resetSecretMoves();
+  });
+
+  it("offers Add for a secret only .env.example names, and starts with a moved name, as the chat pane does", async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const started: { env: [string, string][] }[] = [];
+    const host: PreviewHost = {
+      kind: "mock",
+      startWait: 60_000,
+      read: async () => ({ packageJson: JSON.stringify({ scripts: { dev: "vite" } }), files: ["package.json"], envExample: "STRIPE_SECRET_KEY=sk_test_x\n" }),
+      start: async (_dir, _argv, _pkg, env) => {
+        started.push({ env });
+        return 1;
+      },
+      stop: async () => "stopping",
+      open: async () => undefined,
+    };
+    setPreviewTestHooks({ host });
+    setSecretMover({
+      async ask(_f, file) {
+        return { id: "m1", file, line: 1, name: "MOVED_TOKEN", before: "a", after: "b" };
+      },
+      async settle() {
+        return { file: "src/pay.ts", name: "MOVED_TOKEN" };
+      },
+      async withdraw() {},
+    });
+    const ask = await getSecretMover().ask(DIR, "src/pay.ts");
+    await openMoveAsk(ask, DIR);
+    await answerMoveAsk(ask.id, true);
+    const el = document.createElement("div");
+    document.body.appendChild(el);
+    const root = createRoot(el);
+    try {
+      await act(async () => {
+        root.render(createElement(TerminalPreviewPane, { previewKey: "term:s1", laneDir: DIR, onClose: () => undefined }));
+      });
+      // The name only `.env.example` holds has its Add control.
+      const rows = [...el.querySelectorAll('[data-testid="kit-sample"]')].map((r) => r.textContent ?? "");
+      expect(rows.some((r) => r.includes("STRIPE_SECRET_KEY"))).toBe(true);
+      // Start from this pane names the moved secret, which no chat diff or .env.example mentions.
+      el.querySelector<HTMLButtonElement>('[data-testid="lane-preview-start"]')?.click();
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(started.length).toBeGreaterThan(0);
+      expect(started[0]!.env.map(([name]) => name)).toContain("MOVED_TOKEN");
+    } finally {
+      act(() => root.unmount());
     }
   });
 });

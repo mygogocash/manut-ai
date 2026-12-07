@@ -2324,7 +2324,10 @@ async fn preview_close_all(shell: State<'_, Shell>, keep: Option<Vec<String>>) -
     }
     let home = user_home()?;
     let paths: Vec<std::path::PathBuf> = keep.into_iter().map(std::path::PathBuf::from).collect();
-    tauri::async_runtime::spawn_blocking(move || previews.close_except(&home, &paths))
+    // The ticket is taken now, not when the blocking worker starts: a request queued before a reload then loses to the
+    // replacement page's reset instead of running after it with the newest ticket.
+    let ticket = previews.reserve_reset();
+    tauri::async_runtime::spawn_blocking(move || previews.close_except_at(&home, &paths, ticket))
         .await
         .map_err(|e| e.to_string())
 }

@@ -1157,7 +1157,23 @@ impl Previews {
             self.close_all();
             return;
         }
-        let ticket = self.resets.fetch_add(1, Ordering::SeqCst) + 1;
+        let ticket = self.reserve_reset();
+        self.close_except_at(home, keep, ticket);
+    }
+
+    /// Takes the next reset ticket. A caller that queues its close work on a blocking worker takes the ticket when the
+    /// request is dispatched and passes it to [`Previews::close_except_at`], so a request queued before a reload cannot run
+    /// after the replacement page's reset holding the newest ticket and stop what that page kept.
+    pub fn reserve_reset(&self) -> u64 {
+        self.resets.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    /// [`Previews::close_except`] with a ticket taken earlier by [`Previews::reserve_reset`]. A newer reset makes it stop at
+    /// its first ticket check, before it stops or detaches anything.
+    pub fn close_except_at(&self, home: &Path, keep: &[PathBuf], ticket: u64) {
+        if keep.is_empty() {
+            return;
+        }
         let page_gen = self.page_gen.load(Ordering::SeqCst);
         let kept: HashSet<PathBuf> = keep.iter().filter_map(|p| lane_folder(home, p).ok()).collect();
         let all: Vec<(u32, PathBuf, u64, u32, Arc<Mutex<Child>>, Arc<Option<ProcessTree>>, Arc<AtomicBool>, Arc<AtomicBool>, Arc<Mutex<StreamState>>)> = self
@@ -1894,6 +1910,33 @@ mod tests {
         previews.close_all();
         adopted_got.wait("close_all exit", |g| g.exit().is_some());
         assert!(previews.roots().is_empty());
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_close_except_queued_before_a_newer_reset_stops_nothing() {
+        let (home, lane_a, _) = home_with_lane("stale-ticket");
+        let lane_b = home.join(".manut").join("lanes").join("web-app").join("other-lane");
+        fs::create_dir_all(&lane_b).unwrap();
+        fs::write(lane_b.join("package.json"), PACKAGE).unwrap();
+        let bin = home.join("bin-t");
+        fs::create_dir_all(&bin).unwrap();
+        let prog = bin.join("pnpm");
+        crate::test_programs::write_program(&prog, "#!/bin/sh\n/bin/sleep 300\n", 0o755);
+        let previews = Previews::default();
+        let id_b = previews.start_with_meta(&lane_b, &prog, "dev", "/usr/bin:/bin".into(), PACKAGE, &[], "pnpm run dev", Some("agent:s9"), |_| {}).unwrap();
+
+        // The older request took its ticket at dispatch; a newer page's reset was taken before the older worker ran.
+        let old = previews.reserve_reset();
+        let _newer = previews.reserve_reset();
+        previews.close_except_at(&home, std::slice::from_ref(&lane_a), old);
+        assert_eq!(previews.count(), 1, "the stale request stopped a preview");
+
+        // The same request with the newest ticket does stop the preview that no kept lane names.
+        let fresh = previews.reserve_reset();
+        previews.close_except_at(&home, std::slice::from_ref(&lane_a), fresh);
+        assert_eq!(previews.stop(id_b), "gone");
         let _ = fs::remove_dir_all(&home);
     }
 

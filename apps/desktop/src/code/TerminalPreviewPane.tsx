@@ -11,10 +11,11 @@ import { isLaneChat } from "./laneStore";
 import { LanePreviewView, type LanePreviewProps } from "./LanePreview";
 import { PreviewSampleFor, PreviewSampleView } from "./PreviewSample";
 import { usePreviewVault } from "./previewVault";
-import { needsOfChat, onSample, usePreviewVersion, type Need } from "./preview";
+import { kindOf, needsOfChat, onSample, usePreviewVersion, type Need } from "./preview";
+import { useMovedVersion, withMoved } from "./secretMove";
 import { frameHere } from "./previewFrame";
 import { isLive, previewSecrets } from "./previewRun";
-import { cancelPreviewRead, openPreview, previewDisplayRun, previewKeyFor, readPreview, startPreview, stopPreview, usePreviewRecord } from "./previewStore";
+import { openPreview, previewDisplayRun, previewKeyFor, readPreview, startPreview, stopPreview, usePreviewRecord } from "./previewStore";
 import { isTermPreviewOpen, setTermPreviewOpen, toggleTermPreview, useTermPreviewState } from "./termPreviewPane";
 import { showsCode, type CodeView } from "./viewChoice";
 import { PaneEdge } from "./PaneEdge";
@@ -153,15 +154,22 @@ export function TerminalPreviewPane({
   const here = useMemo(() => frameHere(), []);
   const record = usePreviewRecord(previewKey);
   const live = isLive(record.run);
-  // Read the lane's folder when the pane mounts or becomes idle. The cancel is its own effect, so it runs only when the pane
-  // closes or switches lanes: a run turning live (an adoption) must keep the refresh read adoption just started.
+  // Read the lane's folder when the pane mounts or becomes idle. The read carries this effect's own abort signal, so closing the
+  // pane drops only this display read: a Start's read and the refresh an adoption started are not the pane's to cancel.
   useEffect(() => {
     if (!laneDir || live) return;
-    void readPreview(previewKey, laneDir);
+    const control = new AbortController();
+    void readPreview(previewKey, laneDir, control.signal);
+    return () => control.abort();
   }, [laneDir, previewKey, live]);
-  useEffect(() => () => cancelPreviewRead(previewKey), [previewKey]);
-  const all = needsOfChat(previewKey);
-  const secretNames = previewSecrets(all, record.project?.envExample ?? null).map(([name]) => name);
+  // The names moved out to the keychain are needs too (the moved code reads them by name), as in the chat pane, so Start from
+  // here runs with the same secrets as Start from Chat view. Names only: no value passes through here.
+  useMovedVersion();
+  const chatNeeds = laneDir ? withMoved(laneDir, needsOfChat(previewKey)) : needsOfChat(previewKey);
+  const secretNames = previewSecrets(chatNeeds, record.project?.envExample ?? null).map(([name]) => name);
+  // A name only `.env.example` holds still gets its Add or Remove control: the form lists what it is given.
+  const known = new Set(chatNeeds.map((n) => n.name));
+  const all: Need[] = [...chatNeeds, ...secretNames.filter((name) => !known.has(name)).map((name): Need => ({ name, kind: kindOf(name) ?? "key" }))];
   const vault = usePreviewVault(laneDir, secretNames);
   const preview: LanePreviewProps = {
     dir: laneDir,
