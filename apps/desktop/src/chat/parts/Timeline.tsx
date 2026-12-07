@@ -20,7 +20,7 @@ export interface SessionQueue {
 import { quoteFor } from "./answers";
 import { lastAnswerOf, startWatch, watchAnswers } from "./answered";
 import { sayWorking, startWorkingSay } from "./workingSay";
-import { flipTo, noteRegen, shownVersion, versionsOf, type Regen } from "./answerVersions";
+import { flipTo, noteRegen, previousShown, shownVersion, versionsOf, type Regen } from "./answerVersions";
 import { TurnEndLine } from "./TurnEndLine";
 import { endWords, hearEnds, replayTarget, startHeard, turnEnds } from "./turnEnd";
 import { silentSince } from "./slow";
@@ -462,7 +462,7 @@ export function Timeline({
         // the live activity line with nothing to say yet: the typing bubble below stands in for it
         if (it.kind === "activity" && chat?.turn?.id === it.turn.id && !turnHasActivity(it.turn)) return endLine ? <Fragment key={it.id}>{endLine}</Fragment> : null;
         if (hideOpenAsks && (it.kind === "approval" || it.kind === "clarify") && askOpen(chat?.items ?? [], it)) return endLine ? <Fragment key={it.id}>{endLine}</Fragment> : null;
-        const label = divider(items[i - 1], it);
+        const label = divider(previousShown(items, i, versions.hidden), it);
         // the live activity line holds the face between the typing bubble and the answer, and keeps the typing
         // bubble's height until the turn ends, so neither hand-over moves it
         const liveLine = it.kind === "activity" && chat?.turn?.id === it.turn.id && (faceRow === "activity" || faceRow === "streaming");

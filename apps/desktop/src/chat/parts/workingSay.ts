@@ -25,8 +25,10 @@ export function sayWorking(w: WorkingSay, chat: string, line: string, now: numbe
   if (w.chat !== chat) return sayWorking(startWorkingSay(chat), chat, line, now);
   if (!line) return { state: w.line ? startWorkingSay(chat) : w, say: null, wait: 0 };
   if (line === w.line) return { state: w, say: null, wait: 0 };
-  // a clock that went backwards (the system's time was set) is never read as "not yet" for longer than the interval itself
-  const since = Math.min(Math.max(now - w.at, 0), WORKING_SAY_MS);
+  // A clock that went backwards (the system's time was set) is never read as "not yet" for longer than the interval itself: the time
+  // the last line was said is moved back with it, so the wait just given counts down from now and the next ask finds it over.
+  if (w.line && now < w.at) return { state: { ...w, at: now }, say: null, wait: WORKING_SAY_MS };
+  const since = now - w.at;
   if (w.line && since < WORKING_SAY_MS) return { state: w, say: null, wait: WORKING_SAY_MS - since };
   return { state: { chat, line, at: now }, say: line, wait: 0 };
 }

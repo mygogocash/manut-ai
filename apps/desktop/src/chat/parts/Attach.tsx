@@ -63,9 +63,10 @@ export function chipsFor(files: File[], have: number): Chip[] {
         isHeicFile(f.name, f.type)
           ? heicToJpegBase64(f, t("att.heicFailed"))
           : smaller
-            ? shrinkImage(f, browserEncode).then(readBase64)
+            ? shrinkImage(f, browserEncode, t("att.shrinkFailed")).then(readBase64)
             : readBase64(f),
-      ...(smaller ? { smaller: true as const } : {}),
+      // Set aside keeps the file's own bytes: the smaller copy is made when the message goes, never for a draft.
+      ...(smaller ? { smaller: true as const, readOriginal: () => readBase64(f) } : {}),
       probe: () => f.slice(0, 1).arrayBuffer().then(() => true, () => false),
       reason,
     };

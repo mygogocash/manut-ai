@@ -1,7 +1,7 @@
 // How long a message may be (item 324): the flow's 20,000 with a counter from 18,000, and Connected's 8,000, counted as the
 // API counts them.
 import { describe, expect, it } from "vitest";
-import { BOX_MAX_CHARS, asFileRefusal, boxLimit, lengthOf, refusesInsert, wordsAsFile } from "./length";
+import { BOX_MAX_CHARS, asFileRefusal, boxLimit, fileChars, lengthOf, refusesInsert, wordsAsFile } from "./length";
 import { MAX_CHAT_TEXT, MAX_FILE_CHARS } from "../../runtime/http/chat";
 
 describe("boxLimit", () => {
@@ -20,14 +20,18 @@ describe("boxLimit", () => {
 });
 
 describe("asFileRefusal", () => {
-  const ok = { redReason: null, others: 0, chars: 9_000 };
+  const ok = { tooMany: false, tooBig: false, others: 0, chars: 9_000 };
   it("is no refusal where a file can be made", () => {
     expect(asFileRefusal("mock", { ...ok, others: 3, chars: 90_000 }, 20)).toBeNull();
     expect(asFileRefusal("http", ok, 20)).toBeNull();
   });
 
   it("says in a sentence that the box has no room, on any runtime", () => {
-    for (const kind of ["mock", "http"] as const) expect(asFileRefusal(kind, { ...ok, redReason: "Over 20 files" }, 20)).toEqual({ key: "cmp.asFileRoom", vars: { n: 20 } });
+    for (const kind of ["mock", "http"] as const) expect(asFileRefusal(kind, { ...ok, tooMany: true }, 20)).toEqual({ key: "cmp.asFileRoom", vars: { n: 20 } });
+  });
+
+  it("keeps a size refusal apart from a count's, so a paste over 100 MB is not told the box holds twenty files", () => {
+    for (const kind of ["mock", "http"] as const) expect(asFileRefusal(kind, { ...ok, tooBig: true }, 20)).toEqual({ key: "att.tooBig", vars: {} });
   });
 
   it("on Connected, one file a message, of at most 20,000 characters, at the limit and one over", () => {
@@ -35,6 +39,14 @@ describe("asFileRefusal", () => {
     expect(asFileRefusal("http", { ...ok, chars: MAX_FILE_CHARS }, 20)).toBeNull();
     expect(asFileRefusal("http", { ...ok, chars: MAX_FILE_CHARS + 1 }, 20)).toEqual({ key: "cmp.asFileLong", vars: { max: MAX_FILE_CHARS } });
     expect(asFileRefusal("websocket", { ...ok, others: 1, chars: MAX_FILE_CHARS + 1 }, 20)).toBeNull();
+  });
+});
+
+describe("fileChars", () => {
+  it("counts the spaces around the words, as the runtime counts a file, and an emoji as one", () => {
+    expect(fileChars(`  ${"a".repeat(MAX_FILE_CHARS - 1)}  `)).toBe(MAX_FILE_CHARS + 3);
+    expect(fileChars("a😀")).toBe(2);
+    expect(asFileRefusal("http", { tooMany: false, tooBig: false, others: 0, chars: fileChars(` ${"a".repeat(MAX_FILE_CHARS)}`) }, 20)).toEqual({ key: "cmp.asFileLong", vars: { max: MAX_FILE_CHARS } });
   });
 });
 

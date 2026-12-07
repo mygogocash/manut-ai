@@ -6,7 +6,7 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 13, ready to build 22, waiting on another item 3, waiting on the owner 23, later 29, parked 4.
+In flight 13, ready to build 21, waiting on another item 3, waiting on the owner 23, later 30, parked 4.
 
 ## In flight (13)
 
@@ -28,7 +28,7 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | 348 | `feat/search-api` | Full-text global search API (mobile redesign Phase 3): `POST /v1/search` and `POST /v1/web/search` (the words in a body, never a URL; rate-limited, tenant and role ... | Opus |
 | 350 | `` | Mobile roadmap convergence (mobile redesign Phase 3): wire proactive Morning Brief (333) into Home Card Deck and `Manut`; load approved Thai dictionary (334) and ... | Opus |
 
-## Ready to build (22)
+## Ready to build (21)
 
 Everything each depends on is done, and nothing waits on the owner.
 
@@ -52,7 +52,6 @@ Everything each depends on is done, and nothing waits on the owner.
 | 310b | The old-profile import (the owner, 6 Dec, `docs/decisions/2026-12-06-owner-answers.md`, a question raised inside row 310): offered once, and data comes over only on the ... | Sonnet |
 | 310c | `writesCode` in `importPast/offer.ts` reads `manut.shop` as JSON (#463): use `parseShop` now that 300 is on alpha. Size S | Haiku |
 | 311b | Bring over from ChatGPT, the rest (#467): search inside every message of an imported chat (302's index covers runtime threads only) and remove imported chats through a ... | Sonnet |
-| 324b | The chat column's states the flows draw and the code lacks (#479): the "1 / 2" flip between a regenerated answer and the one before it (the store keeps no earlier ... | Sonnet |
 | 331c | Web link pages, the rest (#474, #570): real routes for a payment's receipt and the hand-off (`apps/api/scripts/one-origin-contract.mjs` extended with them), and the ... | Sonnet |
 | 331d | Share a chat as a read-only link, the rest (#550): the phone's share sheet, and a helper sharing a chat they made (Buddy's chats are all the owner's, so a helper is ... | Sonnet |
 | 341g | The phone reads the workspace, the rest (#571): replying to a task chat from the phone, what a feed post opens and older pages of the feed. Size M | Sonnet |
@@ -93,7 +92,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 331e | Chat links need the owner (#550, #570): turn on `chatLinks` (`PUT /v1/admin/flags`) and set `WEB_ORIGIN` per environment, settle the words of use for sharing a chat and ... | the owner |
 | 332b | The operator console and what the API still sends (#485): four reads the console makes still answer with customers' names and words (`GET /v1/admin/pilot/actions` ... | the owner |
 
-## Later (29)
+## Later (30)
 
 | Item | What |
 | --- | --- |
@@ -120,6 +119,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 275b | The outpost, the rest (#388): a frame-aware sign-in hook on Windows and Linux (macOS only today), and a step never reported, or whose report is taken back, keeps a ... |
 | 289 | The outpost's supervised trial on a real site (`officeExternalWrites`; `docs/browser-control.md`, "Next slices" 1). The owner, 6 Dec: not now, after the pilot ... |
 | 294 | (the owner, 4 Dec 2026: Windows and Android are not a priority yet, so this waits until the owner asks for Windows) A Windows machine, or a Windows runner in CI, for the ... |
+| 324c | Show the folder-permission page (`computer/FolderPermission.tsx`, built in 324b) where a refused folder read is reported: no code path reports one yet, so the work is to ... |
 | 325b | The canvas beside the chat, the rest (#527): Replay as a step-by-step scrubber, Stop queued while offline and "Trying again…" after a failed stop, later steps drawn ... |
 | 326c | The fourth text size, Largest at 125% (#547): decision 326 chose three sizes and made the fourth its own item. Size S |
 | 327b | My team, the rest (#483), each drawn but not built: the invite's approval card, a plan limit on Add, Add pre-filled from chat, a persistent "Needs LINE" line on a tile ... |

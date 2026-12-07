@@ -62,6 +62,13 @@ describe("the flip between a regenerated answer and the one before it (item 324b
     expect(/<button[^>]*data-testid="answer-flip-next"[^>]*>/.exec(last)![0]).toContain("disabled");
   });
 
+  it("stays on a version of only media lines, which has no words to copy and no Regenerate of its own", () => {
+    const out = renderToStaticMarkup(<Bubble item={{ kind: "assistant", text: "MEDIA:/tmp/a.png" }} bot="buddy" flip={flip(1, 2)} />);
+    expect(out).toContain('data-testid="answer-flip-next"');
+    expect(out).not.toContain("copy-answer");
+    expect(renderToStaticMarkup(<Bubble item={{ kind: "assistant", text: "MEDIA:/tmp/a.png" }} bot="buddy" />)).not.toContain("answer-acts");
+  });
+
   it("speaks ja, ko and zh", () => {
     for (const [lang, word] of [["ja", "回答 2 / 2"], ["ko", "답변 2 / 2"], ["zh", "第 2 个回答，共 2 个"]] as const) {
       setLang(lang);

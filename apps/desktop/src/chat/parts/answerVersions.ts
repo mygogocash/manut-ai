@@ -22,6 +22,9 @@ export function noteRegen(marks: readonly Regen[], mark: Regen): Regen[] {
   return [...marks, mark].slice(-MAX_REGENS);
 }
 
+/** The id prefix of the assistant row that carries a question's context (state/reducer.ts): never an answer. */
+const CLARIFY_NOTE = "clarify-note-";
+
 export interface Versions {
   /** the rows the column does not draw: each replaced answer, and the message that was sent again for it */
   hidden: ReadonlySet<string>;
@@ -41,7 +44,9 @@ export function versionsOf(items: readonly TimelineItem[], marks: readonly Regen
     if (at < 0 || hidden.has(mark.from)) continue;
     const sent = items.findIndex((i, n) => n > at && i.kind === "user" && i.text.trim() === mark.text.trim() && !hidden.has(i.id));
     if (sent < 0) continue;
-    const to = items.findIndex((i, n) => n > sent && i.kind === "assistant");
+    // A question the regenerated turn asks first leaves its context as an assistant row (`clarify-note-*`, state/reducer.ts): it stays
+    // in the column and is not the answer, so the answer is the first assistant row that is not one.
+    const to = items.findIndex((i, n) => n > sent && i.kind === "assistant" && !i.id.startsWith(CLARIFY_NOTE));
     if (to < 0) continue;
     const chain = byAnswer.get(mark.from) ?? [mark.from];
     byAnswer.delete(mark.from);
@@ -60,3 +65,10 @@ export function shownVersion(count: number, pick: number | undefined): number {
 
 /** The flip's next place: a step in `dir`, stopping at either end (the flow's flip does not wrap). */
 export const flipTo = (count: number, at: number, dir: -1 | 1): number => Math.min(Math.max(at + dir, 0), count - 1);
+
+/** The row before row `at` that the column draws: a divider (a new day, a quiet gap) is measured from it, so hiding a replaced
+ *  message does not leave the answer that replaced it under the earlier day's label. */
+export function previousShown(items: readonly TimelineItem[], at: number, hidden: ReadonlySet<string>): TimelineItem | undefined {
+  for (let i = at - 1; i >= 0; i--) if (!hidden.has(items[i]!.id)) return items[i];
+  return undefined;
+}

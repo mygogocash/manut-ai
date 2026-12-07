@@ -11,8 +11,35 @@ export const IMAGE_SHRINK_BYTES = 20 * 1024 * 1024;
 export const SHRINK_TRIES = 6;
 
 /** The kinds of picture that can be drawn smaller and written again with the same extension (so the name the model is told stays
- *  true). A vector picture (svg), an icon and a bitmap with several frames are sent as they are. */
-const RASTER = new Set(["png", "jpg", "jpeg", "webp", "bmp"]);
+ *  true). A vector picture (svg), an icon, a bitmap (bmp: the canvas cannot write one, so it would come back as a png under a bmp
+ *  name), a tiff and a bitmap with several frames (gif; an animated png or webp is found by `isAnimated`) are sent as they are. */
+const RASTER = new Set(["png", "jpg", "jpeg", "webp"]);
+
+/** How much of a picture's start is read to find out whether it has frames: a png's animation chunk comes before its pixels, and a
+ *  webp's flag is in its first header. A png whose chunks before the pixels run past this is taken as still. */
+export const ANIM_SCAN_BYTES = 256 * 1024;
+
+const ascii = (b: Uint8Array, at: number, s: string): boolean => [...s].every((c, i) => b[at + i] === c.charCodeAt(0));
+
+/** Whether the start `b` of a png or webp says the picture has several frames (apng's `acTL` chunk, webp's animation flag). */
+export function animatedHead(b: Uint8Array): boolean {
+  if (b.length >= 21 && ascii(b, 0, "RIFF") && ascii(b, 8, "WEBP")) return ascii(b, 12, "VP8X") && (b[20]! & 0x02) !== 0;
+  if (b.length < 8 || !ascii(b, 1, "PNG")) return false;
+  let at = 8;
+  while (at + 8 <= b.length) {
+    if (ascii(b, at + 4, "acTL")) return true;
+    // the pixels start at the first data chunk, and no animation chunk may come after it
+    if (ascii(b, at + 4, "IDAT")) return false;
+    const len = ((b[at]! << 24) | (b[at + 1]! << 16) | (b[at + 2]! << 8) | b[at + 3]!) >>> 0;
+    at += 12 + len;
+  }
+  return false;
+}
+
+/** Whether `file` is an animated png or webp, which one drawn frame would spoil. */
+export async function isAnimated(file: Blob): Promise<boolean> {
+  return animatedHead(new Uint8Array(await file.slice(0, ANIM_SCAN_BYTES).arrayBuffer()));
+}
 
 /** Whether `name` of `size` bytes goes smaller: a raster picture over the limit. */
 export function goesSmaller(name: string, size: number): boolean {
@@ -36,9 +63,11 @@ export function firstScale(size: number): number {
   return Math.min(1, Math.sqrt((IMAGE_SHRINK_BYTES * 0.8) / size));
 }
 
-/** `file` written smaller, at most `IMAGE_SHRINK_BYTES`. Throws when it cannot be made that small, so the caller never sends a picture
+/** `file` written smaller, at most `IMAGE_SHRINK_BYTES`; an animated one is returned as it is, whole, since one drawn frame would lose
+ *  the rest. Throws `failed` (the caller's translated words) when it cannot be made that small, so the caller never sends a picture
  *  over the limit by mistake. */
-export async function shrinkImage(file: File, encode: Encode): Promise<Blob> {
+export async function shrinkImage(file: File, encode: Encode, failed: string): Promise<Blob> {
+  if (await isAnimated(file)) return file;
   const type = shrinkType(file.name);
   let scale = firstScale(file.size);
   for (let i = 0; i < SHRINK_TRIES; i++) {
@@ -47,7 +76,7 @@ export async function shrinkImage(file: File, encode: Encode): Promise<Blob> {
     if (out.size <= IMAGE_SHRINK_BYTES) return out;
     scale *= 0.7;
   }
-  throw new Error("could not make the picture smaller");
+  throw new Error(failed);
 }
 
 /** The browser's own way of drawing a picture smaller: decode it, draw it on a canvas, write it out. */

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TimelineItem } from "../../state/store";
-import { MAX_REGENS, flipTo, noteRegen, shownVersion, versionsOf } from "./answerVersions";
+import { MAX_REGENS, flipTo, noteRegen, previousShown, shownVersion, versionsOf } from "./answerVersions";
 
 const user = (id: string, text: string) => ({ kind: "user", id, text }) as unknown as TimelineItem;
 const bot = (id: string, text = id) => ({ kind: "assistant", id, text }) as unknown as TimelineItem;
@@ -18,6 +18,16 @@ describe("versionsOf", () => {
     const v = versionsOf(items, [{ from: "a1", text: "hi" }]);
     expect([...v.hidden].sort()).toEqual(["a1", "u2"]);
     expect(v.byAnswer.get("a2")).toEqual(["a1", "a2"]);
+  });
+
+  it("never takes a clarification's context row for the new answer", () => {
+    const note = bot("clarify-note-r1", "context");
+    const asked = [user("u1", "hi"), bot("a1"), user("u2", "hi"), note];
+    expect(versionsOf(asked, [{ from: "a1", text: "hi" }]).hidden.size).toBe(0);
+    const answered = [...asked, bot("a2")];
+    const v = versionsOf(answered, [{ from: "a1", text: "hi" }]);
+    expect(v.byAnswer.get("a2")).toEqual(["a1", "a2"]);
+    expect(v.hidden.has("clarify-note-r1")).toBe(false);
   });
 
   it("gathers every version of an answer regenerated twice under the newest", () => {
@@ -69,5 +79,16 @@ describe("the flip", () => {
     expect(flipTo(2, 0, 1)).toBe(1);
     expect(flipTo(2, 1, 1)).toBe(1);
     expect(flipTo(2, 1, -1)).toBe(0);
+  });
+});
+
+describe("previousShown", () => {
+  it("skips the rows the column does not draw, so a divider is measured from what is drawn", () => {
+    const items = [user("u1", "hi"), bot("a1"), user("u2", "hi"), bot("a2")];
+    const hidden = new Set(["a1", "u2"]);
+    expect(previousShown(items, 3, hidden)?.id).toBe("u1");
+    expect(previousShown(items, 3, new Set())?.id).toBe("u2");
+    expect(previousShown(items, 0, hidden)).toBeUndefined();
+    expect(previousShown(items, 2, new Set(["u1", "a1"]))).toBeUndefined();
   });
 });

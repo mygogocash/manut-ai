@@ -37,7 +37,7 @@ export function FolderPermission({ folder, shell }: { folder: string; shell?: Co
         {t("folderPerm.open")}
       </button>
       {failed && (
-        <span className="line-t" role="alert" data-testid="folder-permission-failed">
+        <span className="line-t" data-testid="folder-permission-failed">
           {t("folderPerm.failed")}
         </span>
       )}

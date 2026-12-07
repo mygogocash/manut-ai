@@ -33,8 +33,7 @@ import { keysCaption, sendKey, stashKey, useFollowUp, whileRunning, type BoxKind
 import { filesOf, stashDraft, takeHanded, takeLoose } from "../../app/stash";
 import { BoxDraftContext } from "../box/boxDraft";
 import type { Away } from "../../app/connection";
-import { runtimeKind } from "../../runtime";
-import { asFileRefusal, lengthOf, refusesInsert, wordsAsFile } from "./length";
+import { asFileRefusal, fileChars, lengthOf, refusesInsert, wordsAsFile } from "./length";
 import { listenInBox } from "./boxNotes";
 import { frontAfter, handSpent, handWords, leaveWords, listenForSpent, listenForWords, releaseWords, typedAfter } from "./boxWords";
 
@@ -1284,7 +1283,9 @@ export function Composer({
     const [chip] = chipsFor([new File([text], "message.txt", { type: "text/plain" })], going);
     // A refusal is said in a sentence that says why and what to do (item 324b), not in the chip's two words. On Connected a message takes
     // one file of at most 20,000 characters, so a box that holds a file already, or words longer than that, makes nothing there either.
-    const refusal = asFileRefusal(runtimeKind(), { redReason: chip.reason, others: going, chars: [...text.trim()].length }, MAX_FILES);
+    // The file holds the box's text whole, so its length is counted whole, as the runtime counts a file (chat.ts `attach`).
+    const tooMany = going >= MAX_FILES;
+    const refusal = asFileRefusal(runtimeKind(), { tooMany, tooBig: !!chip.reason && !tooMany, others: going, chars: fileChars(text) }, MAX_FILES);
     if (refusal) {
       setErr(t(refusal.key, refusal.vars));
       ref.current?.focus();

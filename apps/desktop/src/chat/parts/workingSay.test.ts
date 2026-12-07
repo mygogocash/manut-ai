@@ -39,6 +39,9 @@ describe("the working line said at most every 5 seconds", () => {
 
   it("a clock set backwards waits no longer than the interval", () => {
     const a = sayWorking(startWorkingSay("c"), "c", "one", 100_000);
-    expect(sayWorking(a.state, "c", "two", 0).wait).toBe(WORKING_SAY_MS);
+    const b = sayWorking(a.state, "c", "two", 0);
+    expect(b.wait).toBe(WORKING_SAY_MS);
+    // the retry the caller schedules after that wait says the line: the silence is bounded by the interval, not by the old reading
+    expect(sayWorking(b.state, "c", "two", WORKING_SAY_MS).say).toBe("two");
   });
 });
