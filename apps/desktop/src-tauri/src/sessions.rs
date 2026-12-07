@@ -974,6 +974,17 @@ pub fn shell_cwd(wanted: Option<&str>, home: &Path) -> PathBuf {
     }
 }
 
+/// The folder [`shell_cwd`] falls back to for the bottom panel's shell when no folder was asked for or it is gone: the app's own
+/// scratch folder (`mcp_servers::scratch_folder`, asked only when it is needed), and only when that cannot be made, `home`. A
+/// shell that started in the home folder would be one an agent can be started in, and the home folder holds every program of the
+/// app's own MCP list back once an agent works there (item 298d); the scratch folder holds none back.
+pub fn shell_fallback(wanted: Option<&str>, scratch: impl FnOnce() -> Option<String>, home: &Path) -> PathBuf {
+    if wanted.map(Path::new).is_some_and(|p| p.is_absolute() && p.is_dir()) {
+        return home.to_path_buf();
+    }
+    scratch().map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| home.to_path_buf())
+}
+
 // ---------------------------------------------------------------------------------------------
 // Live sessions
 // ---------------------------------------------------------------------------------------------
@@ -4035,6 +4046,29 @@ mod tests {
         for bad in [None, Some(""), Some("relative/dir"), Some(file.to_str().unwrap()), Some("/manut-no-such-dir-x9/deeper")] {
             assert_eq!(shell_cwd(bad, &home), home, "{bad:?}");
         }
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// Item 298d: the panel's shell with no folder (or a gone one) falls back to the app's scratch folder and never to home unless the
+    /// scratch folder cannot be made; with a folder that is there the scratch folder is not even asked for.
+    #[test]
+    fn the_panel_shell_falls_back_to_the_scratch_folder_not_home() {
+        let home = std::env::temp_dir().join(format!("manut-shell-fallback-{}", std::process::id()));
+        let dir = home.join("project");
+        let file = home.join("a-file");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&file, b"x").unwrap();
+        let scratch = home.join(".manut").join("scratch");
+        let made = || Some(scratch.to_string_lossy().into_owned());
+        for bad in [None, Some(""), Some("relative/dir"), Some(file.to_str().unwrap()), Some("/manut-no-such-dir-x9/deeper")] {
+            let at = shell_fallback(bad, made, &home);
+            assert_eq!(at, scratch, "{bad:?}");
+            assert_eq!(shell_cwd(bad, &at), scratch, "{bad:?}");
+            assert_eq!(shell_fallback(bad, || None, &home), home, "{bad:?}: home only when the scratch folder cannot be made");
+            assert_eq!(shell_fallback(bad, || Some("relative".into()), &home), home, "{bad:?}: a relative answer is not a folder");
+        }
+        let asked = || -> Option<String> { panic!("the scratch folder is asked for only when it is needed") };
+        assert_eq!(shell_cwd(Some(dir.to_str().unwrap()), &shell_fallback(Some(dir.to_str().unwrap()), asked, &home)), dir);
         let _ = std::fs::remove_dir_all(&home);
     }
 

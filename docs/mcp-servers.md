@@ -278,8 +278,11 @@ The folder rule's own limits:
   included, is held back. A chat nobody chose a folder for no longer starts there: it starts in `~/.manut/scratch`
   (0700, made by `scratch_folder`), so the home folder is noted only when a person picks it. A row held back by a noted
   folder names it, and "Forget this folder" (`mcp_servers_forget_folder`) takes it out of `folders.json`, so a program it
-  alone held back is handed again until a session starts there again. A folder of a lane or the project a lane was made
-  from is not in the file and has no such button (item 298c).
+  alone held back is handed again until a session starts there again. The bottom panel's login shell with no folder (or
+  a gone one) starts in the same scratch folder, and in the home folder only when the scratch folder cannot be made
+  (`shell_fallback`, item 298d). A folder of a lane or the project a lane was made from is not in the file and has no
+  such button, since it cannot be forgotten while the lane exists: the row names it (`held_by`, "A lane's folder holds
+  it back") so a person knows where the program must not live (item 298d).
 - What a program loads from elsewhere is not followed: the interpreter its first line names, a module it imports, a file
   it reads by a name of its own, or a path inside a longer argument (`-s<path>`, code given to `-e`).
 - A file an argument names inside such a folder is held back whether the program runs it or only reads it (a database
