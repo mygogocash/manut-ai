@@ -733,3 +733,31 @@ export async function wipeChatLinksTenant(storage: DurableObjectStorage, tenant:
     if (found === 0 && doomed.length === 0) return;
   }
 }
+
+/// Every shop's asks in this object share this prefix, so the alarm can sweep them without knowing a tenant.
+const ALL_ASKS_PREFIX = "chat-link-ask:";
+
+/// When the soonest ask will be past its kept time (expiry plus SHARE_ASK_KEPT_MS), or null with none stored. The tenant
+/// alarm sets itself for this, so an ask with its chat title does not outlast the one day the decision says, even when the
+/// owner opens no new ask (the only other place `sweepAsks` runs).
+export function nextAskSweepAt(kv: SyncKvStorage): number | null {
+  let soonest: number | null = null;
+  for (const [, ask] of kv.list<StoredAsk>({ prefix: ALL_ASKS_PREFIX })) {
+    const at = (ask.record.request.expiresAt ?? 0) + SHARE_ASK_KEPT_MS;
+    if (soonest === null || at < soonest) soonest = at;
+  }
+  return soonest;
+}
+
+/// Whether any ask is already past its kept time.
+export function asksExpired(kv: SyncKvStorage, nowMs: number): boolean {
+  const next = nextAskSweepAt(kv);
+  return next !== null && next <= nowMs;
+}
+
+/// Deletes each ask past its kept time. An ask still inside it stays, so a replayed decision still finds its record.
+export function sweepExpiredAsks(kv: SyncKvStorage, nowMs: number): void {
+  for (const [key, ask] of [...kv.list<StoredAsk>({ prefix: ALL_ASKS_PREFIX })]) {
+    if ((ask.record.request.expiresAt ?? 0) + SHARE_ASK_KEPT_MS <= nowMs) kv.delete(key);
+  }
+}

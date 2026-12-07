@@ -1,6 +1,6 @@
-import { createExecutionContext, runInDurableObject, waitOnExecutionContext } from "cloudflare:test";
+import { createExecutionContext, runDurableObjectAlarm, runInDurableObject, waitOnExecutionContext } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { EXPORT_SNAPSHOT_CHARS, HIDDEN, hideDetails, MAX_LIVE_CHAT_LINKS, MAX_SHARE_ASKS, SNAPSHOT_MESSAGES, wipeChatLinksTenant }
+import { EXPORT_SNAPSHOT_CHARS, HIDDEN, hideDetails, MAX_LIVE_CHAT_LINKS, MAX_SHARE_ASKS, SHARE_ASK_KEPT_MS, SHARE_ASK_MS, SNAPSHOT_MESSAGES, wipeChatLinksTenant }
   from "../src/chat-link-store";
 import { forgetChatLinkSwitch } from "../src/chat-links";
 import worker, { type Env } from "../src/index";
@@ -624,6 +624,34 @@ describe("the share ask (item 331f)", () => {
     const thread = await keep(shop, "Hi", "Hello");
     for (let i = 0; i < MAX_SHARE_ASKS; i++) expect((await ask(owner, thread)).status).toBe(200);
     expect(await ask(owner, thread)).toMatchObject({ status: 409, body: { error: "too_many_asks", max: MAX_SHARE_ASKS } });
+  });
+
+  it("sweeps an ask past its kept time by the shop's alarm, with no new ask, and keeps one still inside it", async () => {
+    const { shop, owner } = await ownedShop();
+    const thread = await keep(shop, "Hi", "Hello");
+    const stub = tenantStub(bindings, shop.tenant);
+    const before = Date.now();
+    const opened = (await ask(owner, thread)).body.request as Ask;
+    // The alarm is set for the ask's kept time, so it comes back without anyone opening another ask.
+    const armed = await runInDurableObject(stub, (_instance, state) => state.storage.getAlarm());
+    expect(armed).not.toBeNull();
+    expect(armed!).toBeGreaterThanOrEqual(before + SHARE_ASK_MS + SHARE_ASK_KEPT_MS);
+    const runAlarm = async () => {
+      await runInDurableObject(stub, (_instance, state) => state.storage.setAlarm(Date.now() + 60_000));
+      await runDurableObjectAlarm(stub);
+    };
+    // Expired but inside its kept time: a replayed decision still finds it.
+    await expireAsk(shop, opened.id);
+    await runAlarm();
+    expect(await storedAsk(shop, opened.id)).toBeDefined();
+    // Past it: gone, with its chat title.
+    await runInDurableObject(stub, async (_instance, state) => {
+      const key = [...(await state.storage.list({ prefix: "chat-link-ask:" })).keys()][0]!;
+      const stored = (await state.storage.get<{ record: { request: Record<string, unknown> } }>(key))!;
+      await state.storage.put(key, { ...stored, record: { ...stored.record, request: { ...stored.record.request, expiresAt: Date.now() - SHARE_ASK_KEPT_MS - 1 } } });
+    });
+    await runAlarm();
+    expect(await storedAsk(shop, opened.id)).toBeUndefined();
   });
 
   it("wipes the asks with the shop", async () => {

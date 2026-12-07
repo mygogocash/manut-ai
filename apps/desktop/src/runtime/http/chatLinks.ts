@@ -127,8 +127,12 @@ export function chatLinkHandlers(link: OwnerLink, target: Target, allowed: () =>
         throw new OpError("unavailable", t("shr.err.create"));
       }
       const same = detail.action === "chat.link.create" && detail.threadId === found.api && detail.includeDetails === plan.includeDetails;
-      const json = ok(await link.write(found.shop, DECISION_PATH, { approval: request.id, seenRevision: request.revision, approve: same }),
+      // The owner may have switched sharing off while the ask was on its way: that no is the owner's, so the ask is declined.
+      // The API holds no copy of the switch, so a change after this line and before it settles cannot be caught here.
+      const stillOn = allowed();
+      const json = ok(await link.write(found.shop, DECISION_PATH, { approval: request.id, seenRevision: request.revision, approve: same && stillOn }),
         found.shop, true);
+      if (!stillOn) throw chatLinkRefusal("switched_off");
       if (!same) throw chatLinkRefusal("not_settled");
       const made = isObj(json) && isObj(json.link) ? decodeChatLink(json.link) : null;
       const url = isObj(json) && isObj(json.link) && typeof json.link.url === "string" && /^https?:\/\//.test(json.link.url) ? json.link.url : null;

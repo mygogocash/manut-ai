@@ -6,7 +6,7 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 13, ready to build 22, waiting on another item 3, waiting on the owner 23, later 29, parked 4.
+In flight 13, ready to build 22, waiting on another item 3, waiting on the owner 23, later 30, parked 4.
 
 ## In flight (13)
 
@@ -93,7 +93,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 331e | Chat links need the owner (#550, #570): turn on `chatLinks` (`PUT /v1/admin/flags`) and set `WEB_ORIGIN` per environment, settle the words of use for sharing a chat and ... | the owner |
 | 332b | The operator console and what the API still sends (#485): four reads the console makes still answer with customers' names and words (`GET /v1/admin/pilot/actions` ... | the owner |
 
-## Later (29)
+## Later (30)
 
 | Item | What |
 | --- | --- |
@@ -124,6 +124,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 326c | The fourth text size, Largest at 125% (#547): decision 326 chose three sizes and made the fourth its own item. Size S |
 | 327b | My team, the rest (#483), each drawn but not built: the invite's approval card, a plan limit on Add, Add pre-filled from chat, a persistent "Needs LINE" line on a tile ... |
 | 329b | First run, the rest (#506): Manut asking the skipped questions in chat and keeping the answers (a runtime feature; the hello shows one line today), and a window closed ... |
+| 331g | The phone's share entry in a chat's row menu (#550): opens the same ask as the share sheet (`chatLinkAsk`, `chatLinkDecide` in `packages/mobile-ui`), from a row of the ... |
 | 334 | The Thai dictionary for the app, from `docs/design/redesign/flows/words.html` after the owner's read as a Thai speaker (redesign). |
 | 339b | Remove on a chat in More and the drawer (#513): no removal path exists (Mac chats have none, `/app/` lists no chats yet); it goes through the shared removal approval. ... |
 
@@ -136,7 +137,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 188 | LINE: the owner cards and the morning brief on `feat/owner-line-cards` (not reviewed or merged), and the dry run on dev with a test LINE Official Account ... |
 | 189 | Payments: the owner's billing page and anything new about payments, slips or refunds. Parked by the owner, 23 Nov |
 
-## Checks left on merged items (30)
+## Checks left on merged items (31)
 
 What a merged row says was not verified or is left, usually a real device, account or signed build.
 
@@ -171,5 +172,5 @@ What a merged row says was not verified or is left, usually a real device, accou
 | 300c | the shop templates' catalog (`packages/shop-templates`), the Rust fixtures, the helper-access labels ("See sales") (`docs/decisions/300c-general-samples.md`) |
 | 310b | the first-launch ChatGPT step of row 311 |
 | 311 | the first-launch ChatGPT import step waits for 310 |
-| 331f | the phone's share sheet and its row menu entry, which stay in 331d and 339b |
+| 331f | the phone's share sheet, which stays in 331d; its row-menu entry is 331g |
 | 348b | wiring debounced results and scope chips into the Search overlay (Screen 6) is not done here and stays with 340 (`docs/decisions/348b-mac-search.md`). |

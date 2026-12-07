@@ -4,7 +4,7 @@ import { artifactTenantRoute, wipeArtifactsTenant } from "./artifact-store";
 import { actorOr, auditPut, auditTenantRoute, wipeAuditTenant } from "./audit-log";
 import { readJsonBody } from "./body";
 import { chatTenantRoute, wipeChatTenant } from "./chat-store";
-import { chatLinkTenantRoute, wipeChatLinksTenant } from "./chat-link-store";
+import { asksExpired, chatLinkTenantRoute, nextAskSweepAt, sweepExpiredAsks, wipeChatLinksTenant } from "./chat-link-store";
 import { isValidTenant } from "./companies";
 import { FEED_CLOSE, ShopFeed } from "./feed";
 import type { AttentionItem } from "./inbound";
@@ -122,6 +122,15 @@ export class TenantObject extends DurableObject {
       nextAt: (kv) => nextSweepAt(kv),
       run: async (nowMs) => {
         sweepExpiredHolds(this.ctx.storage, nowMs);
+      },
+    },
+    {
+      // Share asks past their kept time (chat-link-store.ts), which no other path removes without a new ask.
+      name: "share-ask-sweep",
+      due: asksExpired,
+      nextAt: (kv) => nextAskSweepAt(kv),
+      run: async (nowMs) => {
+        sweepExpiredAsks(this.ctx.storage.kv, nowMs);
       },
     },
     {
@@ -320,7 +329,10 @@ export class TenantObject extends DurableObject {
     // The shop's chat links: read-only copies of its conversations, which anyone with the link can read for seven days, and
     // the public read's lookup (chat-link-store.ts). A link names this object by its own id, as an artifact link does.
     if (url.pathname === "/chat-links" || url.pathname.startsWith("/chat-links/")) {
-      return chatLinkTenantRoute(this.ctx.storage, request, url, this.ctx.id.toString());
+      const answer = await chatLinkTenantRoute(this.ctx.storage, request, url, this.ctx.id.toString());
+      // A new ask has a kept time the alarm must come back for (`share-ask-sweep`).
+      if (request.method === "POST") await this.arm().catch((error: unknown) => console.error("tenant alarm step failed", "arm", errorCode(error)));
+      return answer;
     }
     // Which task holds each of the shop's approval requests, and which may still be open (approval-index.ts).
     if (request.method === "POST" && url.pathname === "/approvals/backfill") {
