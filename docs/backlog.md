@@ -6,7 +6,7 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 18, ready to build 30, waiting on another item 6, waiting on the owner 24, later 32, parked 4.
+In flight 18, ready to build 29, waiting on another item 6, waiting on the owner 24, later 32, parked 4.
 
 ## In flight (18)
 
@@ -33,7 +33,7 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | 348 | `feat/search-api` | Full-text global search API (mobile redesign Phase 3): `POST /v1/search` and `POST /v1/web/search` (the words in a body, never a URL; rate-limited, tenant and role ... | Opus |
 | 349 | `feat/cloud-push` | Cloud shop push notifications and notification prefs (mobile redesign Phase 3): extend APNs and Web Push from `RelayObject` (Macs) to `TenantObject` shop events ... | Opus |
 
-## Ready to build (30)
+## Ready to build (29)
 
 Everything each depends on is done, and nothing waits on the owner.
 
@@ -49,7 +49,6 @@ Everything each depends on is done, and nothing waits on the owner.
 | 238h | A member's name and face (6): `POST /v1/team/name` (64 characters, one line, masked), `POST /v1/team/face` (PNG, JPEG or WebP by their first bytes, never SVG, 320 KiB) ... | Sonnet |
 | 238ic | The `/v1/web/chat/model` proxy for the phone and `/app/`, so the model menu with prices (238ib) reaches them (#626). Size S | Sonnet |
 | 238j2 | The gateway and the Anthropic provider carry one file (`docs/buddy-files.md`): `attachment` `{ measure, mediaType, data }` on the newest user message only, `sendable` ... | Sonnet |
-| 247 | What each runtime reports, drawn where the canvas puts it: the chat header's Answer, Used and Steps tabs and its cost line (row 85f, "Not built"), a lane's trace with ... | Opus |
 | 251p | GitLab's `detailed_merge_status` words in `code/ownerStep.ts` were mapped without reading GitLab's documentation (#404): read it and fix the mapping. Only `mergeable` ... | Sonnet |
 | 251q | The owner's view of a lane, the rest (#396): the lane's own window still draws 251b's snapshot with no activity line, and `e2e/lane-owner.spec.ts` gains a turn case and ... | Sonnet |
 | 271c | The workflow form, the rest (#408, #405): delete a workflow from the page, rename a workflow's file, and write ask, wait, if and level steps in the form (it writes ... | Sonnet |
