@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { setLang } from "../i18n";
 import type { JobStage, TraceStep } from "../runtime/mission";
-import { canvasSteps, canvasTag, foldSteps, FOLD_OVER, jobEnded, liveStep, SLOW_MS, stepSaid, type CanvasStep } from "./steps";
+import { canvasSteps, canvasTag, foldSteps, FOLD_OVER, jobEnded, liveStep, PLANNED_STEPS_MAX, replaySteps, SLOW_MS, stepSaid, type CanvasStep } from "./steps";
 
 const step = (found: string, more: Partial<TraceStep> = {}): TraceStep => ({ tool: "tool", found, ms: 1_000, costSatang: null, tokens: null, result: null, ...more });
 
@@ -116,5 +116,54 @@ describe("a long job", () => {
     const ended = many(15, 99);
     expect(foldSteps(ended, false)).toMatchObject({ folded: 14 });
     expect(foldSteps(ended, false).rest).toHaveLength(1);
+  });
+});
+
+describe("planned upcoming steps and replay steps (item 325b)", () => {
+  it("appends non-empty plannedSteps as hollow planned rows while going, caps at PLANNED_STEPS_MAX, and strikes them when cancelled", () => {
+    const working = canvasSteps({
+      stage: "working",
+      trace: [step("read"), step("drafting", { result: "running" })],
+      plannedSteps: ["  Send summary  ", "", "   ", "Check delivery"],
+    });
+    expect(working.map((s) => [s.words, s.state])).toEqual([
+      ["read", "done"],
+      ["drafting", "current"],
+      ["Send summary", "planned"],
+      ["Check delivery", "planned"],
+    ]);
+    expect(stepSaid(working[2])).toBe("Next: Send summary");
+    // Planned steps are never announced as live work and never folded into finished steps.
+    expect(liveStep(working)?.words).toBe("drafting");
+    expect(liveStep([working[0], working[2]])).toBeNull();
+    // Limit plus one caps planned rows at PLANNED_STEPS_MAX.
+    const capped = canvasSteps({
+      stage: "working",
+      trace: [],
+      plannedSteps: Array.from({ length: PLANNED_STEPS_MAX + 1 }, (_, i) => `later ${i}`),
+    });
+    expect(capped).toHaveLength(PLANNED_STEPS_MAX);
+    // Cancelled jobs strike remaining planned steps; finished jobs omit them.
+    expect(
+      canvasSteps({ stage: "cancelled", trace: [step("read")], plannedSteps: ["Send summary"] }).map((s) => [s.words, s.state]),
+    ).toEqual([
+      ["read", "done"],
+      ["Send summary", "stopped"],
+    ]);
+    expect(canvasSteps({ stage: "checked", trace: [step("read")], plannedSteps: ["Send summary"] })).toHaveLength(1);
+  });
+
+  it("shapes executed trace steps for the step-by-step Replay scrubber with optional saw snapshots", () => {
+    const rows = replaySteps({
+      stage: "checked",
+      trace: [
+        step("3 overdue invoices", { tool: "invoices.list", ms: 800, costSatang: null, tokens: null, saw: "Ploy, Mint, Tee" }),
+        step("drafted replies", { tool: "draft_reply", ms: 31_000, costSatang: 98, tokens: 1_412, result: "pass" }),
+      ],
+    });
+    expect(rows).toEqual([
+      { tool: "invoices.list", words: "3 overdue invoices", state: "done", time: "0.8 s", cost: null, tokens: null, saw: "Ploy, Mint, Tee" },
+      { tool: "draft_reply", words: "drafted replies", state: "done", time: "31 s", cost: "฿0.98", tokens: "1,412 tokens", saw: null },
+    ]);
   });
 });

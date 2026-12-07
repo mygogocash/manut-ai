@@ -6,10 +6,13 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLang } from "../i18n";
+import { OFFLINE_AFTER_MS } from "../app/connection";
 import type { Job } from "../runtime/mission";
 import { MockHost, MockRuntime } from "../runtime/mock";
 import { getStore } from "../state/store";
-import { JobCanvas } from "./JobCanvas";
+import { CanvasHost } from "./CanvasHost";
+import { ESC_STOP_MS, JobCanvas, STOP_RETRY_MS } from "./JobCanvas";
+import { queueStop, resetStopQueue } from "./stopQueue";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -25,18 +28,20 @@ describe("the job canvas, mounted", () => {
   let host: HTMLElement;
   let root: Root;
   const q = (testId: string) => host.querySelector<HTMLElement>(`[data-testid="${testId}"]`);
-  const press = (key: string, at: Element) =>
+  const press = (key: string, at: Element, init: KeyboardEventInit = {}) =>
     act(() => {
-      at.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+      at.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init }));
     });
   /** Lets the reads the canvas started settle. */
   const settle = () =>
     act(async () => {
-      for (let i = 0; i < 5; i++) await Promise.resolve();
+      for (let i = 0; i < 8; i++) await Promise.resolve();
     });
 
   beforeEach(() => {
     setLang("en");
+    resetStopQueue();
+    getStore().dispatch({ type: "conn", status: "open" });
     // the canvas's own box, as CanvasPane draws it
     host = document.createElement("aside");
     host.dataset.testid = "canvas";
@@ -47,6 +52,9 @@ describe("the job canvas, mounted", () => {
   afterEach(() => {
     act(() => root.unmount());
     host.remove();
+    resetStopQueue();
+    getStore().actions.closeCanvas();
+    getStore().dispatch({ type: "conn", status: "open" });
     vi.restoreAllMocks();
     vi.useRealTimers();
   });
@@ -285,5 +293,286 @@ describe("the job canvas, mounted", () => {
     fail(new Error("no reply"));
     await settle();
     expect(q("job-stop")!.getAttribute("aria-busy")).not.toBe("true");
+  });
+
+  it("opens the Replay step-by-step scrubber, steps through the trace without mutating the job, and closes on Esc back to Replay", async () => {
+    const job = await demoJob("late-parcels");
+    const replaySpy = vi.spyOn(getStore().actions, "missionReplay");
+    await mount(job);
+
+    act(() => q("canvas-replay")!.click());
+    expect(q("canvas-scrubber")).not.toBeNull();
+    expect(document.activeElement).toBe(q("canvas-scrubber-slider"));
+    expect(q("canvas-scrubber-count")!.textContent).toBe("Step 1 of 6");
+    expect(q("canvas-scrubber-slider")!.getAttribute("aria-valuetext")).toContain("Step 1 of 6:");
+    expect(q("canvas-scrubber-prev")!.hasAttribute("disabled")).toBe(true);
+
+    // Next button advances the scrubber and highlights step 2 in the ordered step list.
+    act(() => q("canvas-scrubber-next")!.click());
+    expect(q("canvas-scrubber-count")!.textContent).toBe("Step 2 of 6");
+    const stepItems = host.querySelectorAll<HTMLElement>('[data-testid="canvas-step"]');
+    expect(stepItems[1].dataset.scrub).toBe("current");
+    expect(stepItems[1].getAttribute("aria-current")).toBe("step");
+    expect(stepItems[0].dataset.scrub).toBe("past");
+    expect(stepItems[2].dataset.scrub).toBe("after");
+
+    // Clicking a step in the list jumps the scrubber straight to it.
+    act(() => stepItems[4].querySelector<HTMLButtonElement>("button")!.click());
+    expect(q("canvas-scrubber-count")!.textContent).toBe("Step 5 of 6");
+
+    // Esc inside the scrubber closes it and returns focus to Replay; Replay never called missionReplay.
+    q("canvas-scrubber-slider")!.focus();
+    press("Escape", q("canvas-scrubber-slider")!);
+    expect(q("canvas-scrubber")).toBeNull();
+    expect(document.activeElement).toBe(q("canvas-replay"));
+    expect(replaySpy).not.toHaveBeenCalled();
+  });
+
+  it("shows Trying again after a failed stop, retries once automatically, and offers Pause everyone if the retry also fails", async () => {
+    vi.useFakeTimers();
+    const working = await demoJob("weekend-replies");
+    const stopped: Job = { ...working, stage: "cancelled" };
+
+    // Case 1: first attempt fails, automatic retry succeeds.
+    const stopSpy = vi
+      .spyOn(getStore().actions, "missionStop")
+      .mockRejectedValueOnce(new Error("temporary blip"))
+      .mockResolvedValueOnce({ job: working.id, already: false });
+    vi.spyOn(getStore().actions, "missionJob")
+      .mockResolvedValueOnce(working)
+      .mockResolvedValueOnce(working)
+      .mockResolvedValue(stopped);
+    act(() => root.render(<JobCanvas canvas={{ kind: "job", job: working.id }} />));
+    await settle();
+
+    act(() => q("job-stop")!.click());
+    await settle();
+    expect(stopSpy).toHaveBeenCalledTimes(1);
+    expect(q("job-stop-retrying")!.textContent).toBe("Couldn't stop it. Trying again…");
+    expect(q("job-stop-error")).toBeNull();
+
+    await act(async () => {
+      vi.advanceTimersByTime(STOP_RETRY_MS);
+    });
+    await settle();
+    expect(stopSpy).toHaveBeenCalledTimes(2);
+    expect(q("job-stop-retrying")).toBeNull();
+    expect(q("job-stop-note")!.textContent).toBe("Stopped by you");
+    expect(q("canvas-tag")!.textContent).toBe("Stopped");
+
+    // Case 2: both initial stop and its one retry fail -> surfaces error and Pause everyone, with no third retry.
+    act(() => root.render(null));
+    vi.restoreAllMocks();
+    const stopFail = vi.spyOn(getStore().actions, "missionStop").mockRejectedValue(new Error("still down"));
+    vi.spyOn(getStore().actions, "missionJob").mockResolvedValue(working);
+    act(() => root.render(<JobCanvas canvas={{ kind: "job", job: working.id }} />));
+    await settle();
+
+    act(() => q("job-stop")!.click());
+    await settle();
+    expect(stopFail).toHaveBeenCalledTimes(1);
+    expect(q("job-stop-retrying")).not.toBeNull();
+
+    await act(async () => {
+      vi.advanceTimersByTime(STOP_RETRY_MS);
+    });
+    await settle();
+    expect(stopFail).toHaveBeenCalledTimes(2);
+    expect(q("job-stop-retrying")).toBeNull();
+    expect(q("job-stop-error")!.textContent).toContain("Couldn't stop it.");
+    expect(q("canvas-pause-all")).not.toBeNull();
+
+    // Waiting longer does not retry a third time automatically.
+    await act(async () => {
+      vi.advanceTimersByTime(STOP_RETRY_MS * 3);
+    });
+    await settle();
+    expect(stopFail).toHaveBeenCalledTimes(2);
+  });
+
+  it("queues Stop while offline, lets the user cancel it, sends once on reconnect, and never flushes another shop's queued stop", async () => {
+    vi.useFakeTimers();
+    const working = await demoJob("weekend-replies");
+    const stopped: Job = { ...working, stage: "cancelled" };
+    const stopSpy = vi.spyOn(getStore().actions, "missionStop").mockResolvedValue({ job: working.id, already: false });
+    vi.spyOn(getStore().actions, "missionJob")
+      .mockResolvedValueOnce(working)
+      .mockResolvedValue(stopped);
+
+    act(() => root.render(<JobCanvas canvas={{ kind: "job", job: working.id }} />));
+    await settle();
+
+    // Drop offline past OFFLINE_AFTER_MS so the offline banner and offline Stop queue activate.
+    act(() => getStore().dispatch({ type: "conn", status: "closed" }));
+    await act(async () => {
+      vi.advanceTimersByTime(OFFLINE_AFTER_MS);
+    });
+    expect(q("canvas-offline")).not.toBeNull();
+
+    // Clicking Stop while offline queues it without calling missionStop.
+    act(() => q("job-stop")!.click());
+    await settle();
+    expect(stopSpy).not.toHaveBeenCalled();
+    expect(q("job-stop-queued")!.textContent).toContain("Stop is kept and will be sent the moment you're back.");
+    expect(q("job-stop")!.hasAttribute("disabled")).toBe(true);
+
+    // Cancelling the queued stop clears it and restores focus to Stop.
+    act(() => q("canvas-stop-unqueue")!.click());
+    expect(q("job-stop-queued")).toBeNull();
+    expect(document.activeElement).toBe(q("job-stop"));
+
+    // Queue again, plus queue a stop for another workspace so we verify workspace isolation on reconnect.
+    queueStop("other-shop", "other-job");
+    act(() => q("job-stop")!.click());
+    expect(q("job-stop-queued")).not.toBeNull();
+
+    // Reconnecting sends only this workspace's queued stop once, even if the connection flaps again.
+    act(() => getStore().dispatch({ type: "conn", status: "open" }));
+    await settle();
+    expect(stopSpy).toHaveBeenCalledTimes(1);
+    expect(stopSpy).toHaveBeenCalledWith(working.id);
+    expect(q("job-stop-note")!.textContent).toBe("Stopped by you");
+    act(() => getStore().dispatch({ type: "conn", status: "closed" }));
+    act(() => getStore().dispatch({ type: "conn", status: "open" }));
+    await settle();
+    expect(stopSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops a working job on Esc twice, ignores key repeat and disarms after timeout or another key, while closing non-working jobs on one Esc", async () => {
+    vi.useFakeTimers();
+    const working = await demoJob("weekend-replies");
+    const done = await demoJob("late-parcels");
+    const stopSpy = vi.spyOn(getStore().actions, "missionStop").mockResolvedValue({ job: working.id, already: false });
+    vi.spyOn(getStore().actions, "missionJob").mockImplementation(async (jobId) => (jobId === working.id ? working : done));
+
+    const stage = document.createElement("div");
+    stage.dataset.testid = "stage";
+    document.body.append(stage);
+    const stageRoot = createRoot(stage);
+    try {
+      act(() => {
+        getStore().actions.openJob(working.id);
+        stageRoot.render(<CanvasHost />);
+      });
+      await settle();
+
+      const canvas = stage.querySelector<HTMLElement>('[data-testid="canvas"]')!;
+      // First Esc arms the prompt without closing the canvas or stopping the job.
+      press("Escape", canvas);
+      expect(stage.querySelector('[data-testid="canvas-esc-stop"]')?.textContent).toBe("Press Esc again to stop.");
+      expect(getStore().getState().ui.canvas).not.toBeNull();
+      expect(stopSpy).not.toHaveBeenCalled();
+
+      // Holding Esc (repeat) never triggers Stop.
+      press("Escape", canvas, { repeat: true });
+      expect(stopSpy).not.toHaveBeenCalled();
+
+      // Any non-Escape key disarms the prompt.
+      press("a", canvas);
+      expect(stage.querySelector('[data-testid="canvas-esc-stop"]')).toBeNull();
+
+      // Arming and waiting past ESC_STOP_MS disarms automatically without stopping.
+      press("Escape", canvas);
+      expect(stage.querySelector('[data-testid="canvas-esc-stop"]')).not.toBeNull();
+      await act(async () => {
+        vi.advanceTimersByTime(ESC_STOP_MS);
+      });
+      expect(stage.querySelector('[data-testid="canvas-esc-stop"]')).toBeNull();
+      expect(stopSpy).not.toHaveBeenCalled();
+
+      // Open Something was wrong on the working job: Esc closes that form first without arming Stop.
+      act(() => stage.querySelector<HTMLElement>('[data-testid="job-wrong"]')!.click());
+      const wrongField = stage.querySelector<HTMLElement>('[data-testid="job-wrong-text"]')!;
+      wrongField.focus();
+      press("Escape", wrongField);
+      expect(stage.querySelector('[data-testid="job-wrong-panel"]')).toBeNull();
+      expect(stage.querySelector('[data-testid="canvas-esc-stop"]')).toBeNull();
+
+      // Two distinct Esc presses within ESC_STOP_MS trigger Stop once.
+      press("Escape", canvas);
+      expect(stage.querySelector('[data-testid="canvas-esc-stop"]')).not.toBeNull();
+      press("Escape", canvas);
+      await settle();
+      expect(stopSpy).toHaveBeenCalledTimes(1);
+      expect(stopSpy).toHaveBeenCalledWith(working.id);
+      expect(stage.querySelector('[data-testid="canvas-esc-stop"]')).toBeNull();
+
+      // On a non-working job, the first Esc still closes the canvas immediately.
+      act(() => getStore().actions.openJob(done.id));
+      await settle();
+      const doneCanvas = stage.querySelector<HTMLElement>('[data-testid="canvas"]')!;
+      press("Escape", doneCanvas);
+      expect(getStore().getState().ui.canvas).toBeNull();
+    } finally {
+      act(() => stageRoot.unmount());
+      stage.remove();
+    }
+  });
+
+  it("shows WAI-ARIA tabs for two jobs in one chat with the working job first and arrow-key tab switching", async () => {
+    const done = await demoJob("late-parcels");
+    const working = await demoJob("weekend-replies");
+    vi.spyOn(getStore().actions, "missionJobs").mockResolvedValue({
+      jobs: [
+        { id: done.id, title: done.title, bot: done.bot, stage: done.stage, at: done.at },
+        { id: working.id, title: working.title, bot: working.bot, stage: working.stage, at: working.at },
+      ],
+    });
+    vi.spyOn(getStore().actions, "missionJob").mockImplementation(async (jobId) => (jobId === working.id ? working : done));
+
+    const store = getStore();
+    // Seed a chat referencing two jobs: finished job first in the chat, working job second.
+    act(() => {
+      store.dispatch({ type: "ui.page", page: "home" });
+      store.dispatch({
+        type: "chat.opened",
+        bot: "nam",
+        now: 2,
+        res: {
+          session_id: "s-nam",
+          running: false,
+          model: "",
+          provider: "",
+          reasoning: "",
+          messages: [
+            { id: "m1", role: "assistant", text: "Finished invoices", ts: 1, job: { id: done.id, draft: false } },
+            { id: "m2", role: "assistant", text: "Working on dates", ts: 2, job: { id: working.id, draft: false } },
+          ],
+        },
+      });
+      store.dispatch({ type: "select", bot: "nam" });
+      store.actions.openJob(done.id);
+    });
+
+    const stage = document.createElement("div");
+    stage.dataset.testid = "stage";
+    document.body.append(stage);
+    const stageRoot = createRoot(stage);
+    try {
+      act(() => stageRoot.render(<CanvasHost />));
+      await settle();
+
+      const tablist = stage.querySelector<HTMLElement>('[data-testid="canvas-tabs"]')!;
+      expect(tablist.getAttribute("role")).toBe("tablist");
+      const tabs = [...tablist.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+      expect(tabs).toHaveLength(2);
+      // Working job sorts first even though the finished job appeared earlier in the chat.
+      expect(tabs[0].dataset.testid).toBe(`canvas-tab-${working.id}`);
+      expect(tabs[1].dataset.testid).toBe(`canvas-tab-${done.id}`);
+      expect(tabs[1].getAttribute("aria-selected")).toBe("true");
+      expect(tabs[1].tabIndex).toBe(0);
+      expect(tabs[0].tabIndex).toBe(-1);
+
+      // ArrowLeft moves selection and focus from the second tab to the working first tab.
+      tabs[1].focus();
+      press("ArrowLeft", tabs[1]);
+      await settle();
+      expect(store.getState().ui.canvas).toEqual({ kind: "job", job: working.id });
+      expect(document.activeElement).toBe(tabs[0]);
+      expect(tabs[0].getAttribute("aria-selected")).toBe("true");
+    } finally {
+      act(() => stageRoot.unmount());
+      stage.remove();
+    }
   });
 });

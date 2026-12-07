@@ -227,4 +227,28 @@ describe("the canvas pane", () => {
     close();
     expect(onOver).toHaveBeenLastCalledWith(false);
   });
+
+  it("lets onEscape consume Esc before closing, and calls onOtherKey on non-Escape keys outside composition", () => {
+    const onClose = vi.fn();
+    const onEscape = vi.fn().mockReturnValueOnce(true).mockReturnValueOnce(false);
+    const onOtherKey = vi.fn();
+    act(() =>
+      root.render(
+        <div data-testid="stage">
+          <CanvasPane label="Job, beside the chat" onClose={onClose} onEscape={onEscape} onOtherKey={onOtherKey}>
+            <input data-testid="inner" />
+          </CanvasPane>
+        </div>,
+      ),
+    );
+    const first = press("Escape", q("canvas"));
+    expect(first.defaultPrevented).toBe(true);
+    expect(onClose).not.toHaveBeenCalled();
+    press("a", q("inner"));
+    expect(onOtherKey).toHaveBeenCalledTimes(1);
+    press("a", q("inner"), { isComposing: true });
+    expect(onOtherKey).toHaveBeenCalledTimes(1);
+    press("Escape", q("canvas"));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
 });

@@ -576,3 +576,64 @@ describe("a draft on the canvas", () => {
     expect(draw({ load: { kind: "ready", value: await demoJob("late-parcels") } })).not.toContain('data-testid="canvas-see-draft"');
   });
 });
+
+describe("the canvas's remaining features (item 325b)", () => {
+  it("renders planned upcoming steps hollow with dashed rules and Next screen-reader state", async () => {
+    const job = { ...(await demoJob("weekend-replies")), plannedSteps: ["Send follow-up", "Verify delivery"] };
+    const html = draw({ load: { kind: "ready", value: job } });
+    expect(html).toContain('data-state="planned"');
+    expect(html).toContain('class="cv-steph cv-step-planned"');
+    expect(words(html)).toContain("Next: Send follow-up");
+    expect(words(html)).toContain("Next: Verify delivery");
+    const css = readFileSync(new URL("./canvas.css", import.meta.url), "utf8");
+    expect(css).toMatch(/\.cv-step\[data-state="planned"\]\s*\{[^}]*border-style:\s*dashed/);
+    expect(css).toMatch(/\.cv-step\[data-state="planned"\]\s+\.cv-mark\s*\{[^}]*background:\s*transparent/);
+  });
+
+  it("renders the Replay step-by-step scrubber with step names in aria-valuetext and optional saw snapshot", async () => {
+    const base = await demoJob("late-parcels");
+    const value: Job = {
+      ...base,
+      trace: base.trace.map((step, i) => (i === 1 ? { ...step, saw: "Checked 3 client calendars for Friday." } : step)),
+    };
+    const html = draw({ load: { kind: "ready", value }, scrubber: 1, onScrubber: noop });
+    expect(html).toContain('data-testid="canvas-scrubber"');
+    expect(words(after(html, "canvas-scrubber-note"))).toMatch(/^Replay changes nothing\./);
+    expect(words(after(html, "canvas-scrubber-count"))).toMatch(/^Step 2 of 6/);
+    const slider = tagOf(html, "canvas-scrubber-slider");
+    expect(slider).toContain('type="range"');
+    expect(slider).toContain('aria-valuemin="1"');
+    expect(slider).toContain('aria-valuemax="6"');
+    expect(slider).toContain('aria-valuenow="2"');
+    expect(slider).toContain('aria-valuetext="Step 2 of 6: new due day: Friday"');
+    expect(words(after(html, "canvas-scrubber-saw"))).toMatch(/^Checked 3 client calendars for Friday\./);
+    expect(html).toContain('data-scrub="current"');
+    expect(html).toContain('aria-current="step"');
+    expect(html).toContain('data-scrub="after"');
+  });
+
+  it("renders queued offline Stop, Trying again retrying banner, and Esc twice prompt", async () => {
+    const working = await demoJob("weekend-replies");
+    const queued = draw({
+      load: { kind: "ready", value: working },
+      offline: true,
+      stop: { onStop: noop, stopping: false, note: null, error: null, queued: true, onUnqueue: noop },
+    });
+    expect(words(after(queued, "job-stop-queued"))).toMatch(/^ *Stop is kept and will be sent the moment you're back\./);
+    expect(tagOf(queued, "job-stop")).toContain("disabled");
+    expect(queued).toContain('data-testid="canvas-stop-unqueue"');
+
+    const retrying = draw({
+      load: { kind: "ready", value: working },
+      stop: { onStop: noop, stopping: false, note: null, error: "old error hidden while retrying", retrying: true },
+    });
+    expect(words(after(retrying, "job-stop-retrying"))).toMatch(/^Couldn't stop it\. Trying again…/);
+    expect(retrying).not.toContain('data-testid="job-stop-error"');
+
+    const armed = draw({
+      load: { kind: "ready", value: working },
+      stop: { onStop: noop, stopping: false, note: null, error: null, escArmed: true },
+    });
+    expect(words(after(armed, "canvas-esc-stop"))).toMatch(/^Press Esc again to stop\./);
+  });
+});
