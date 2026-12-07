@@ -225,6 +225,19 @@ export function OwnerApp({ cloud: transport }: {
   const [briefTick, setBriefTick] = useState(0);
   const briefFeed = useBriefFeed(api, shops, online, briefTick);
 
+  /// Clears every piece of private state held in memory when a read, decision, or thread call learns the session ended.
+  function sessionEnded(): void {
+    readSeq.current += 1;
+    sessionSeq.current += 1;
+    setReading(false);
+    setNeeds(null);
+    setReadAt(null);
+    setAnswered(new Map());
+    setBusy(null);
+    flow.reset(s.signedOutBody);
+    setPhase({ name: "signIn" });
+  }
+
   async function read(): Promise<void> {
     if (!shops) return;
     const seq = ++readSeq.current;
@@ -233,12 +246,7 @@ export function OwnerApp({ cloud: transport }: {
       const next = await readNeeds(api, shops);
       if (seq !== readSeq.current) return;
       if (!next.ok && next.why === "signed_out") {
-        flow.reset(s.signedOutBody);
-        // What the last read held belongs to the session that has just ended.
-        setNeeds(null);
-        sessionSeq.current += 1;
-        setAnswered(new Map());
-        setPhase({ name: "signIn" });
+        sessionEnded();
         return;
       }
       if (!next.ok) {
@@ -300,7 +308,7 @@ export function OwnerApp({ cloud: transport }: {
     setBusy({ ask: id, effect });
     let outcome: Outcome;
     try {
-      outcome = await decideAsk(api, ask, effect);
+      outcome = await decideAsk(api, ask, effect, () => session === sessionSeq.current);
       // An answer that was out when a sign-in ended is dropped whole, so it neither puts its card back nor reads again.
       if (session !== sessionSeq.current) return;
       const words = outcomeWords(s, outcome, ask, Date.now(), mode === "fake");
@@ -494,6 +502,7 @@ export function OwnerApp({ cloud: transport }: {
               live: online && !offline,
               onAnswer: (ask, effect) => void answer(ask, effect),
               onPassedOn: () => void read(),
+              onSessionEnded: sessionEnded,
             } : null}
             linkedChat={chatPath}
             mode={mode}

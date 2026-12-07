@@ -8,14 +8,20 @@ import { describe, expect, it, vi } from "vitest";
 import {
   appEn,
   appStringsFrom,
+  AskCard,
   cloudClient,
+  companionApi,
+  decideAsk,
   decodeApprovals,
   ManutThread,
   manutThreadApi,
   offlineErasing,
   PASS_ON_MAX_CHARS,
   PhoneManutThread,
+  readInFull,
+  readNeeds,
   scopedAskKey,
+  timelineOf,
   useCloudNeeds,
   type Ask,
   type CloudReply,
@@ -32,11 +38,21 @@ const iso = (ms: number) => new Date(ms).toISOString();
 const WS_A: CloudWorkspace = { id: "t_a", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-a", ready: true };
 const WS_B: CloudWorkspace = { id: "t_b", name: "Khao Soi", ownerName: "Lek", role: "helper", you: "h-b", ready: true };
 
-function approval(id = "action-1", over: { kind?: string; revision?: number; createdAt?: number; text?: string; standing?: Record<string, unknown> } = {}) {
+function approval(
+  id = "action-1",
+  over: {
+    kind?: string;
+    revision?: number;
+    createdAt?: number;
+    text?: string;
+    standing?: Record<string, unknown>;
+    options?: { id: string; label: string; effect: "approve" | "decline" }[];
+  } = {},
+) {
   const request = {
     id,
     kind: over.kind ?? "reply",
-    options: [
+    options: over.options ?? [
       { id: "approve", label: "Approve", effect: "approve" },
       { id: "decline", label: "Decline", effect: "decline" },
     ],
@@ -132,6 +148,132 @@ describe("useCloudNeeds safety and race invariants", () => {
     expect(decided[0]!.body).toEqual({ shop: "t_a", optionId: "approve", seenRevision: 1 });
     expect(hook.result.current.answered.has(scopedAskKey(askA!))).toBe(true);
     expect(hook.result.current.answered.has(scopedAskKey(askB!))).toBe(false);
+    // Now submit workspace B's approval with the identical request id: it dispatches independently for workspace B only.
+    await act(async () => {
+      await hook.result.current.answer(askB!, "decline");
+    });
+    expect(decided).toHaveLength(2);
+    expect(decided[1]!.body).toEqual({ shop: "t_b", optionId: "decline", seenRevision: 1 });
+    expect(hook.result.current.answered.has(scopedAskKey(askB!))).toBe(true);
+  });
+
+  it("hides workspace A's approvals immediately on switching to B and never lets a stale decision release a newer lock", async () => {
+    let finishDecisionA: (reply: CloudReply) => void = () => undefined;
+    let finishDecisionB: (reply: CloudReply) => void = () => undefined;
+    let finishReadB: (reply: CloudReply) => void = () => undefined;
+    let holdReadB = true;
+    const decisions: CloudRequest[] = [];
+    const { client } = makeClient(async (r) => {
+      if (r.path === "/v1/web/approvals") {
+        if (r.query?.shop === "t_a") {
+          return { status: 200, body: { state: r.query.state, approvals: r.query.state === "open" ? [approval("req-a")] : [] } };
+        }
+        if (r.query?.shop === "t_b" && r.query.state === "open") {
+          if (holdReadB) {
+            holdReadB = false;
+            return await new Promise<CloudReply>((resolve) => (finishReadB = resolve));
+          }
+          return { status: 200, body: { state: "open", approvals: [] } };
+        }
+        return { status: 200, body: { state: r.query?.state, approvals: [] } };
+      }
+      if (r.path.endsWith("/decision")) {
+        decisions.push(r);
+        if (decisions.length === 1) return await new Promise<CloudReply>((resolve) => (finishDecisionA = resolve));
+        return await new Promise<CloudReply>((resolve) => (finishDecisionB = resolve));
+      }
+      return { status: 200, body: {} };
+    });
+    const hook = renderHook(
+      ({ workspaces }: { workspaces: readonly CloudWorkspace[] }) =>
+        useCloudNeeds({
+          client,
+          workspaces,
+          live: true,
+          s: appEn,
+          ended: () => undefined,
+          offline: null,
+          keepWords: { you: "You", manut: "Manut" },
+          reason: "r",
+          clock: () => T0,
+        }),
+      { initialProps: { workspaces: [WS_A] as readonly CloudWorkspace[] } },
+    );
+    await waitFor(() => expect(hook.result.current.needs?.ok && hook.result.current.needs.asks.length).toBe(1));
+    const askA = hook.result.current.needs!.ok ? hook.result.current.needs!.asks[0]! : null;
+    // Start decision 1 on WS_A, sign out, switch to WS_B: WS_A's approvals vanish immediately before WS_B resolves.
+    let pendingA!: Promise<void>;
+    act(() => {
+      pendingA = hook.result.current.answer(askA!, "approve");
+    });
+    await waitFor(() => expect(decisions).toHaveLength(1));
+    hook.rerender({ workspaces: [] });
+    hook.rerender({ workspaces: [WS_B] });
+    expect(hook.result.current.needs).toBeNull();
+    await act(async () => {
+      finishReadB({ status: 200, body: { state: "open", approvals: [approval("req-b")] } });
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(hook.result.current.needs?.ok && hook.result.current.needs.asks[0]?.approval.record.request.id).toBe("req-b"));
+    const askB = hook.result.current.needs!.ok ? hook.result.current.needs!.asks[0]! : null;
+    // Start decision 2 on WS_B, then resolve stale decision 1: decision 2's lock and busy state must stay held!
+    let pendingB!: Promise<void>;
+    act(() => {
+      pendingB = hook.result.current.answer(askB!, "approve");
+    });
+    await waitFor(() => expect(decisions).toHaveLength(2));
+    await act(async () => {
+      finishDecisionA({ status: 200, body: { result: { ok: true }, action: "confirmed" } });
+      await pendingA;
+    });
+    expect(hook.result.current.busy).toEqual({ shop: "t_b", ask: "req-b@1", effect: "approve" });
+    // A second tap on askB while decision 2 is still in flight must NOT dispatch a duplicate decision.
+    await act(async () => {
+      await hook.result.current.answer(askB!, "approve");
+    });
+    expect(decisions).toHaveLength(2);
+    await act(async () => {
+      finishDecisionB({ status: 200, body: { result: { ok: true }, action: "confirmed" } });
+      await pendingB;
+    });
+    expect(hook.result.current.busy).toBeNull();
+  });
+
+  it("keeps open approvals when the recent listing fails while reporting the read incomplete, and refuses cross-account retries", async () => {
+    const read = await readNeeds(
+      {
+        approvals: async (_shop, state) =>
+          state === "open"
+            ? { status: 200, body: { state: "open", approvals: [approval("still-open", { text: "Keep visible." })] } }
+            : { status: 503, body: { error: "unavailable" } },
+        decide: async () => ({ status: 200, body: {} }),
+      },
+      [WS_A],
+    );
+    expect(read.ok).toBe(true);
+    if (read.ok) {
+      expect(read.asks.map((a) => a.approval.record.request.id)).toEqual(["still-open"]);
+      expect(read.problems).toEqual([{ shop: WS_A, why: "unavailable" }]);
+      expect(readInFull(read)).toBe(false);
+    }
+
+    // decideAsk must not retry after reopen() when a different account is now signed in for that workspace.
+    let decideCalls = 0;
+    const ask = decodedAsk(WS_A, "req-reopen");
+    const outcome = await decideAsk(
+      {
+        approvals: async () => ({ status: 200, body: { approvals: [] } }),
+        decide: async () => {
+          decideCalls += 1;
+          return { status: 401, body: { error: "session_ended" } };
+        },
+        reopen: async () => ({ signedIn: true, shops: [{ ...WS_A, you: "other-account" }] }),
+      },
+      ask,
+      "approve",
+    );
+    expect(outcome).toEqual({ kind: "session_ended" });
+    expect(decideCalls).toBe(1);
   });
 
   it("drops a late decision response that lands after sign-out and refuses answering while offline", async () => {
@@ -380,7 +522,7 @@ describe("shared ManutThread pass-on bounds, offline lock and keyboard focus", (
     expect(ended).toHaveBeenCalledTimes(1);
   });
 
-  it("returns keyboard focus to the + attach button when closing the attach sheet with Escape", async () => {
+  it("supports keyboard-only navigation in the attach sheet (Enter, Tab/Shift+Tab wrap, Escape) and focuses the composer after attaching", async () => {
     const { client } = makeClient(async (r) => {
       if (r.path === "/v1/web/chat/companion") return { status: 200, body: { current: { id: "cmp-1", segment: 1 }, earlier: [] } };
       if (r.path === "/v1/web/chat/threads/cmp-1") return { status: 200, body: { messages: [], next: null } };
@@ -404,13 +546,172 @@ describe("shared ManutThread pass-on bounds, offline lock and keyboard focus", (
       />,
     );
     const plus = await screen.findByTestId("chat-attach");
+    plus.focus();
+    fireEvent.keyDown(plus, { key: "Enter" });
     fireEvent.click(plus);
     const sheet = await screen.findByTestId("chat-attach-sheet");
-    const paste = within(sheet).getByTestId("chat-attach-text");
-    paste.focus();
-    fireEvent.keyDown(paste, { key: "Escape" });
+    const chooseBtn = within(sheet).getByTestId("chat-attach-file");
+    const cancelBtn = within(sheet).getByTestId("chat-attach-cancel");
+    expect(document.activeElement).toBe(chooseBtn);
+    // Shift+Tab from the first focusable wraps to the last enabled button (Cancel while textarea is empty).
+    fireEvent.keyDown(chooseBtn, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(cancelBtn);
+    // Tab from the last enabled button wraps back to the first focusable button.
+    fireEvent.keyDown(cancelBtn, { key: "Tab" });
+    expect(document.activeElement).toBe(chooseBtn);
+    // Escape closes the sheet and returns focus to the enabled + opener.
+    fireEvent.keyDown(chooseBtn, { key: "Escape" });
     expect(screen.queryByTestId("chat-attach-sheet")).toBeNull();
     expect(document.activeElement).toBe(plus);
+    // Re-open and attach pasted text: focus moves to the enabled composer textarea instead of the now-disabled + button.
+    fireEvent.click(plus);
+    const reopened = await screen.findByTestId("chat-attach-sheet");
+    fireEvent.change(within(reopened).getByTestId("chat-attach-text"), { target: { value: "rice,48" } });
+    fireEvent.click(within(reopened).getByTestId("chat-attach-add"));
+    expect((plus as HTMLButtonElement).disabled).toBe(true);
+    expect(document.activeElement).toBe(screen.getByLabelText(appS.companion.messageLabel));
+  });
+
+  it("treats unreadable send responses as unconfirmed, keeps retained unclear warnings settled, and renders approve-only cards without Decline", async () => {
+    const failedClient = cloudClient({
+      send: async () => ({ error: "failed" }),
+      forget: async () => true,
+    });
+    await expect(companionApi(failedClient).send({ shop: "t_a", text: "Hi" })).rejects.toThrow();
+
+    // Retained unclear warning absent from both open asks and recent list stays visible without Approve/Decline or Call pause.
+    const goneAsk = decodedAsk(WS_A, "req-gone", { text: "Send invoice." });
+    const answered = new Map([
+      [scopedAskKey(goneAsk), { ask: goneAsk, outcome: { kind: "unclear" as const }, tone: "warn" as const, text: appEn.unclear }],
+    ]);
+    const items = timelineOf([], { ok: true, asks: [], recent: [], problems: [], unreadable: 0, shops: null }, answered, true);
+    expect(items).toHaveLength(1);
+    expect("ask" in items[0]! && items[0]!.gone).toBe(true);
+    const { client: goneClient } = makeClient(async (r) => {
+      if (r.path === "/v1/web/chat/companion") return { status: 200, body: { current: { id: "cmp-g", segment: 1 }, earlier: [] } };
+      if (r.path === "/v1/web/chat/threads/cmp-g") return { status: 200, body: { messages: [], next: null } };
+      return { status: 200, body: {} };
+    });
+    const goneView = render(
+      <ManutThread
+        s={appEn}
+        api={manutThreadApi(goneClient)}
+        shops={[WS_A]}
+        needs={{ ok: true, asks: [], recent: [], problems: [], unreadable: 0, shops: null }}
+        answered={answered}
+        busy={null}
+        live
+        onAnswer={vi.fn()}
+        onPassedOn={vi.fn()}
+        now={T0}
+      />,
+    );
+    const goneCard = await within(goneView.container).findByTestId("companion-ask");
+    expect(goneCard.textContent).toContain(appEn.unclear);
+    expect(within(goneCard).queryByRole("button", { name: appEn.approve })).toBeNull();
+    expect(within(goneCard).queryByRole("button", { name: appEn.decline })).toBeNull();
+    goneView.unmount();
+
+    // Approve-only request renders Approve without Decline, and clicking Approve moves focus to the card before disabling.
+    const approveOnlyAsk = decodedAsk(WS_A, "req-approve-only", {
+      options: [{ id: "approve", label: "Approve", effect: "approve" }],
+    });
+    const onAnswer = vi.fn();
+    render(
+      <AskCard s={appEn} ask={approveOnlyAsk} outcome={null} busy={null} live onAnswer={onAnswer} now={T0} />,
+    );
+    const approveBtn = screen.getByRole("button", { name: appEn.approve });
+    expect(screen.queryByRole("button", { name: appEn.decline })).toBeNull();
+    approveBtn.focus();
+    fireEvent.click(approveBtn);
+    expect(onAnswer).toHaveBeenCalledWith("approve");
+    expect(document.activeElement).toBe(approveBtn.closest("article"));
+  });
+
+  it("never persists pre-Clear earlier pages on a later post-Clear send and shows approval-read failures with retry in Manut", async () => {
+    let finishOlder: (reply: CloudReply) => void = () => undefined;
+    const puts: OfflineEntry[][] = [];
+    const status = { ok: true as const, value: { on: true, bytes: 0 } };
+    const store: OfflineStore = {
+      status: async () => status,
+      turnOn: async () => status,
+      turnOff: async () => status,
+      clear: async () => status,
+      put: async (_scope, entries) => (puts.push([...entries]), status),
+      read: async () => ({ ok: true, value: null }),
+    };
+    const { client } = makeClient(async (r) => {
+      if (r.path === "/v1/web/chat/companion") {
+        return { status: 200, body: { current: { id: "cmp-2", segment: 2 }, earlier: [{ id: "cmp-1", segment: 1 }] } };
+      }
+      if (r.path === "/v1/web/chat/threads/cmp-2") {
+        // Fill a full first page (30 messages) so openCompanion finishes before the user asks for cmp-1.
+        const page = Array.from({ length: 29 }, (_, i) => ({
+          id: `fill-${i + 1}`,
+          from: "buddy" as const,
+          text: `History ${i + 1}`,
+          at: iso(T0 - (300 - i) * 1000),
+        }));
+        page.push({ id: "m2", from: "owner", text: "Pre-clear live", at: iso(T0 - 60_000) } as never);
+        return { status: 200, body: { messages: page, next: null } };
+      }
+      if (r.path === "/v1/web/chat/threads/cmp-1") {
+        return await new Promise<CloudReply>((resolve) => (finishOlder = resolve));
+      }
+      if (r.path === "/v1/web/chat/messages") {
+        return {
+          status: 200,
+          body: {
+            thread: { id: "cmp-2", segment: 2 },
+            message: { id: "m3", from: "owner", text: "Post-clear send", at: iso(T0) },
+            answer: { id: "m4", from: "buddy", text: "Post-clear reply", at: iso(T0 + 1000) },
+          },
+        };
+      }
+      return { status: 200, body: {} };
+    });
+    const retryNeeds = vi.fn(async () => undefined);
+    render(
+      <PhoneManutThread
+        s={appEn}
+        client={client}
+        workspaces={[WS_A]}
+        needsState={{ needs: { ok: false, why: "offline" }, answered: new Map(), busy: null, retry: retryNeeds, answer: async () => undefined }}
+        live
+        visible
+        now={T0}
+        briefs={[]}
+        offline={store}
+        keepWords={{ you: "You", manut: "Manut" }}
+        reason="r"
+        ended={() => undefined}
+      />,
+    );
+    await screen.findByText("Pre-clear live");
+    await waitFor(() => expect(puts).toHaveLength(1));
+    // Approval-read failure banner and retry button are visible right inside Manut.
+    fireEvent.click(screen.getByTestId("companion-needs-retry"));
+    expect(retryNeeds).toHaveBeenCalledTimes(1);
+    // Start loading an earlier page BEFORE Clear, then run Clear, then let the earlier page land.
+    fireEvent.click(screen.getByTestId("companion-earlier"));
+    offlineErasing(store);
+    await act(async () => {
+      finishOlder({ status: 200, body: { messages: [{ id: "m1", from: "owner", text: "Pre-clear older", at: iso(T0 - 120_000) }], next: null } });
+      await Promise.resolve();
+    });
+    await screen.findByText("Pre-clear older");
+    // Now send a post-Clear message: the offline write must contain ONLY post-Clear messages, never pre-Clear ones.
+    fireEvent.change(screen.getByLabelText(appEn.companion.messageLabel), { target: { value: "Post-clear send" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    });
+    await within(screen.getByTestId("companion-thread")).findByText("Post-clear reply");
+    await waitFor(() => expect(puts).toHaveLength(2));
+    const afterClear = puts[1]!;
+    expect(afterClear.some((e) => e.body.includes("Pre-clear older"))).toBe(false);
+    expect(afterClear.some((e) => e.body.includes("Pre-clear live"))).toBe(false);
+    expect(afterClear.some((e) => e.body.includes("Post-clear send"))).toBe(true);
+    expect(afterClear.some((e) => e.body.includes("Post-clear reply"))).toBe(true);
   });
 
   it("does not write companion messages to the offline copy when a committed send's reread reports session ended", async () => {

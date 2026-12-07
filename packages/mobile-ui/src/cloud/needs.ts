@@ -143,15 +143,20 @@ export async function readNeeds(api: NeedsApi, shops: readonly CloudWorkspace[])
     const problems: ShopProblem[] = shops.filter((shop) => !shop.ready).map((shop) => ({ shop, why: "unavailable" as const }));
     let unreadable = 0;
     for (const { shop, open, recent: answered } of reads) {
-      const failed = !open.ok ? open : !answered.ok ? answered : null;
-      if (failed) {
-        problems.push(failed.why === "left" ? { shop, why: "left", left: failed.left } : { shop, why: "unavailable" });
-        continue;
+      // Aggregate each listing independently so a recent-list failure never hides pending open approvals while still
+      // recording the workspace problem so `readInFull` stays false.
+      if (open.ok) {
+        unreadable += open.unreadable.length;
+        for (const approval of open.approvals) if (isAsk(approval)) asks.push({ shop, approval });
       }
-      if (!open.ok || !answered.ok) continue;
-      unreadable += open.unreadable.length + answered.unreadable.length;
-      for (const approval of open.approvals) if (isAsk(approval)) asks.push({ shop, approval });
-      for (const approval of answered.approvals) if (!isAsk(approval)) recent.push({ shop, approval });
+      if (answered.ok) {
+        unreadable += answered.unreadable.length;
+        for (const approval of answered.approvals) if (!isAsk(approval)) recent.push({ shop, approval });
+      }
+      if (!open.ok || !answered.ok) {
+        const left = !open.ok && open.why === "left" ? open.left : !answered.ok && answered.why === "left" ? answered.left : null;
+        problems.push(left ? { shop, why: "left", left } : { shop, why: "unavailable" });
+      }
     }
     const asked = (ask: Ask) => ask.approval.record.request.createdAt;
     asks.sort((a, b) => asked(a) - asked(b) || compare(a.approval.record.request.id, b.approval.record.request.id));
@@ -186,9 +191,15 @@ export function mayAnswer(ask: Ask): boolean {
 
 /** Sends the person's answer to one ask through that workspace's own session, choosing the option by what it does. A
  *  workspace that no longer holds the session for it answers 401 before it reads the body, so nothing was decided: when
- *  `api.reopen` is given, the workspace is opened again once and the same answer sent once more. No answer at all is
- *  `unclear`, never taken for an answer that arrived or one that did not. */
-export async function decideAsk(api: NeedsApi, ask: Ask, effect: OptionEffect): Promise<Outcome> {
+ *  `api.reopen` is given, the workspace is opened again once and the same answer sent once more only if the same session,
+ *  workspace, role and account still hold. No answer at all is `unclear`, never taken for an answer that arrived or one that
+ *  did not. */
+export async function decideAsk(
+  api: NeedsApi,
+  ask: Ask,
+  effect: OptionEffect,
+  stillCurrent?: () => boolean,
+): Promise<Outcome> {
   const request = answerable(ask.approval);
   const option = request ? optionFor(request, effect) : null;
   if (!request || !option) return { kind: "not_offered" };
@@ -203,7 +214,17 @@ export async function decideAsk(api: NeedsApi, ask: Ask, effect: OptionEffect): 
     if (outcome.kind !== "session_ended" || attempt > 0 || !api.reopen) return outcome;
     try {
       const session = await api.reopen();
+      if (stillCurrent && !stillCurrent()) return outcome;
       if (!session.signedIn) return outcome;
+      // Retry only when the reopened session still belongs to the exact workspace, role and account that began this decision.
+      const same = session.shops.find(
+        (shop) =>
+          shop.id === ask.shop.id &&
+          shop.ready &&
+          shop.role === ask.shop.role &&
+          shop.you === ask.shop.you,
+      );
+      if (!same) return outcome;
     } catch {
       return outcome;
     }

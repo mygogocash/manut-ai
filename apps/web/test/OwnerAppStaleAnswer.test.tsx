@@ -49,4 +49,28 @@ describe("an answer still out when the person signs out", () => {
     await act(async () => void (await new Promise((r) => setTimeout(r, 50))));
     expect(document.body.textContent).not.toContain(REPLY);
   });
+
+  it("clears private messages and approvals immediately when ManutThread reports signed_out", async () => {
+    const api = stubApi({
+      webShops: async () => ({ signedIn: true, shops: [OWNED] }),
+      webApprovals: async (_shop, state): Promise<WebAnswer> =>
+        state === "recent" ? listing("recent") : listing("open", approvalJson({ id: "bm-reply", createdAt: T0, detail: { actionId: "bm-reply",
+          operationType: "line.message.push", targetResourceId: "bot", recipient: "U-c", text: REPLY } })),
+      webCompanion: async () => ({ status: 200, body: { current: { id: "cmp-1", segment: 1 }, earlier: [] } }),
+      webChatThread: async () => ({
+        status: 200,
+        body: { messages: [{ id: "m1", from: "owner", text: "Private companion note", at: new Date(T0).toISOString() }], next: null },
+      }),
+      webCompanionSend: async () => ({ status: 401, body: { error: "signed_out" } }),
+    });
+    renderWithApi(<OwnerApp />, api);
+    await screen.findByText("Private companion note");
+    expect(document.body.textContent).toContain(REPLY);
+    fireEvent.change(screen.getByLabelText("Message Manut"), { target: { value: "Trigger signed_out" } });
+    fireEvent.click(screen.getByTestId("chat-send"));
+    // Explicit signed_out runs OwnerApp's sign-out cleanup so private messages and approvals vanish immediately.
+    await screen.findByLabelText("Email");
+    expect(document.body.textContent).not.toContain("Private companion note");
+    expect(document.body.textContent).not.toContain(REPLY);
+  });
 });

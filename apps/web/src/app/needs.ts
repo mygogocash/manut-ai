@@ -45,4 +45,9 @@ function routes(api: PilotApi): NeedsApi {
 
 export const readNeeds = (api: PilotApi, shops: readonly WebShop[]): Promise<NeedsRead> => readShared(routes(api), shops);
 
-export const decideAsk = (api: PilotApi, ask: Ask, effect: OptionEffect): Promise<Outcome> => decideShared(routes(api), ask, effect);
+export const decideAsk = (
+  api: PilotApi,
+  ask: Ask,
+  effect: OptionEffect,
+  stillCurrent?: () => boolean,
+): Promise<Outcome> => decideShared(routes(api), ask, effect, stillCurrent);

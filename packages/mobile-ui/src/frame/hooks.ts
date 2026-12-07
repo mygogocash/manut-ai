@@ -8,13 +8,23 @@ import { swipeOf } from "./model";
 export const CLOCK_MS = 30_000;
 
 /** Whether the device reports a network connection, updated on browser online/offline events. Offline is the one state a
- *  page knows before asking, so approval buttons and sends lock immediately instead of letting someone tap a stale ask. */
-export function useOnline(): boolean {
+ *  page knows before asking, so approval buttons and sends lock immediately instead of letting someone tap a stale ask.
+ *  When `beforeOffline` is given, it runs synchronously right before flipping offline so focused controls that are about
+ *  to unmount or disable can transfer focus cleanly first. */
+export function useOnline(beforeOffline?: () => void): boolean {
   const [online, setOnline] = useState(() => (typeof navigator === "undefined" ? true : navigator.onLine !== false));
+  const beforeRef = useRef(beforeOffline);
+  beforeRef.current = beforeOffline;
   useEffect(() => {
-    const update = () => setOnline(navigator.onLine !== false);
+    const update = () => {
+      const next = navigator.onLine !== false;
+      if (!next) beforeRef.current?.();
+      setOnline(next);
+    };
     window.addEventListener("online", update);
     window.addEventListener("offline", update);
+    // Re-sample immediately after attaching listeners so a drop between initial render and effect mount is never missed.
+    update();
     return () => {
       window.removeEventListener("online", update);
       window.removeEventListener("offline", update);

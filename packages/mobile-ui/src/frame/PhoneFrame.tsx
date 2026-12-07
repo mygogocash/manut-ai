@@ -12,7 +12,7 @@
 // The Your Mac page itself (pairing, the Macs and their controls) is the host's (host.tsx `YourMac`).
 import type { MacBackend, MacRemote } from "@manut/machine-client";
 import { BrandMark, Button, Skeleton, ToastShelf, useToasts } from "@manut/ui-kit";
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChatTitle } from "../chat/ChatTitle";
 import { CloudAccount, CloudSessionProvider, useCloudSession } from "../cloud/CloudAccount";
 import { cloudClient, type CloudWorkspace } from "../cloud/client";
@@ -188,7 +188,22 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   const knownWorkspaces = useKnownWorkspaces();
   const workspaces = useMemo(() => knownWorkspaces ?? [], [knownWorkspaces]);
   const workspace = workspaceOf(workspaces);
-  const online = useOnline();
+  const frame = useRef<HTMLDivElement>(null);
+  const title = useRef<HTMLHeadingElement>(null);
+  // Tracks the last focused element inside the frame so if a state change (such as offline or approval-read failure)
+  // removes a focused Call button or approval action, focus moves cleanly to a stable enabled target instead of body.
+  const lastFocused = useRef<HTMLElement | null>(null);
+  const handOffBeforeOffline = useCallback(() => {
+    const active = document.activeElement;
+    if (!(active instanceof HTMLElement)) return;
+    if (active.getAttribute("data-testid") === "chat-call" || active.getAttribute("data-testid") === "home-voice") {
+      title.current?.focus();
+      return;
+    }
+    const askCard = active.closest<HTMLElement>("[data-ask]");
+    if (askCard && active !== askCard) askCard.focus();
+  }, []);
+  const online = useOnline(handOffBeforeOffline);
   const appS = useMemo(() => appStringsFrom(s, f), [s, f]);
   const check = session?.account.check;
   const keepWords = useMemo(() => ({ you: m.you, manut: f["phone.manut"] }), [m.you, f]);
@@ -281,11 +296,18 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     putTop(null);
   };
   const shellHost = useMemo(() => (sw ? { ...host, onSearch: openSearch, onSettings: openSettings } : host), [host, sw, openSearch, openSettings]);
-  const frame = useRef<HTMLDivElement>(null);
-  const title = useRef<HTMLHeadingElement>(null);
   // Where the focus goes after the next render: the page's title when a page was opened (so a screen reader says where it
   // is), the menu button when the drawer was closed without going anywhere.
   const refocus = useRef<"title" | "menu" | null>(null);
+  useEffect(() => {
+    const root = frame.current;
+    if (!root) return;
+    const onFocusIn = (e: FocusEvent) => {
+      if (e.target instanceof HTMLElement) lastFocused.current = e.target;
+    };
+    root.addEventListener("focusin", onFocusIn);
+    return () => root.removeEventListener("focusin", onFocusIn);
+  }, []);
 
   const page = stack ? topOf(stack) : null;
   const ready = machines?.ready === true;
@@ -440,14 +462,35 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     voice != null &&
     cloudOn &&
     cloudLive &&
+    readInFull(cloudNeedsState.needs) &&
     companionWs !== null &&
     cloudCanSend !== null &&
     cloudCanSend.shop === companionWs.id &&
     cloudCanSend.can === true;
-  // End cloud voice mode if connectivity or chat availability drops while the Manut tab is active.
+  // End cloud voice mode if connectivity, approvals completeness, or chat availability drops while the Manut tab is active.
   useEffect(() => {
     if (cloudManut && (!cloudLive || !cloudMayTalk)) setCalling(false);
   }, [cloudManut, cloudLive, cloudMayTalk]);
+  // Safety net for non-browser-event transitions (such as an offline needs-read failure or canSend turning false) that
+  // remove Call or AskCard action buttons while keyboard focus was on them.
+  useLayoutEffect(() => {
+    const prev = lastFocused.current;
+    if (!prev || prev.isConnected) return;
+    if (document.activeElement !== document.body && document.activeElement !== null) return;
+    if (prev.getAttribute("data-testid") === "chat-call" || prev.getAttribute("data-testid") === "home-voice") {
+      title.current?.focus();
+      return;
+    }
+    const askIdAttr = prev.closest<HTMLElement>("[data-ask]")?.getAttribute("data-ask");
+    if (askIdAttr) {
+      const card = frame.current?.querySelector<HTMLElement>(`[data-ask="${CSS.escape ? CSS.escape(askIdAttr) : askIdAttr}"]`);
+      if (card) {
+        card.focus();
+        return;
+      }
+      title.current?.focus();
+    }
+  }, [cloudLive, cloudMayTalk]);
 
   const pill = practice ? (practiceNote ?? { note: f["phone.practiceNote"] }) : null;
   const barePractice = pill ? { words: shellWords, note: pill } : null;
@@ -714,7 +757,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
         </>
       }
     >
-      {cloudOn && session && (
+      {cloudOn && session && page !== null && (
         // Keeps the lifelong Manut thread mounted while signed in so switching to Home or More never drops an in-flight
         // send, failed retry, attached file, or earlier-message scroll position (item 342c). Sign-out unmounts it cleanly.
         <div style={{ display: cloudManut ? "contents" : "none" }} data-testid="companion-slot">

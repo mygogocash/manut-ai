@@ -102,6 +102,7 @@ export function PhoneManutThread({
       beforeRead={beforeRead}
       onMessages={onMessages}
       onSessionEnded={ended}
+      onRetryNeeds={() => void needsState.retry()}
     />
   );
 }

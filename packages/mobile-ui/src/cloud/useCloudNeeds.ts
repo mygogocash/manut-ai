@@ -56,19 +56,25 @@ export interface CloudNeedsInput {
 }
 
 export function useCloudNeeds({ client, workspaces, live, s, ended, offline, keepWords, reason, clock = Date.now }: CloudNeedsInput) {
-  const [needs, setNeeds] = useState<NeedsRead | null>(null);
+  // Stable key describing the workspace scope so switching workspaces hides the prior workspace's approvals immediately
+  // while a refresh within the same scope keeps the current list visible.
+  const wsKey = workspaces.map((w) => `${w.id}:${w.role}:${w.ready ? 1 : 0}:${w.you ?? ""}`).join("\n");
+  const [needsState, setNeedsState] = useState<{ scope: string; read: NeedsRead } | null>(null);
+  const needs = needsState !== null && needsState.scope === wsKey ? needsState.read : null;
   const [answered, setAnswered] = useState<Map<string, CloudAnswered>>(() => new Map());
   const [busy, setBusy] = useState<{ shop: string; ask: string; effect: OptionEffect } | null>(null);
 
   const mounted = useRef(true);
-  // Prevents a second click in the same render tick from dispatching a concurrent decision.
-  const inFlight = useRef(false);
+  // Unique token for the active decision attempt so a stale pre-sign-out completion can never release a newer attempt's lock.
+  const inFlight = useRef<symbol | null>(null);
   // Generation counter for reads; late answers from older loads are dropped.
   const readSeq = useRef(0);
   // Generation counter for sessions; sign-out invalidates every in-flight read and decision.
   const sessionSeq = useRef(0);
   const onlineNow = useRef(live);
   onlineNow.current = live;
+  const wsKeyNow = useRef(wsKey);
+  wsKeyNow.current = wsKey;
   const workspacesNow = useRef(workspaces);
   workspacesNow.current = workspaces;
   const answeredNow = useRef(answered);
@@ -86,35 +92,41 @@ export function useCloudNeeds({ client, workspaces, live, s, ended, offline, kee
     mounted.current = true;
     return () => {
       mounted.current = false;
-      inFlight.current = false;
+      inFlight.current = null;
     };
   }, []);
 
-  // Stable key describing the workspace list so unrelated object identities do not trigger redundant reads.
-  const wsKey = workspaces.map((w) => `${w.id}:${w.role}:${w.ready ? 1 : 0}:${w.you ?? ""}`).join("\n");
-
   const read = useCallback(async (): Promise<void> => {
     const list = workspacesNow.current;
-    if (list.length === 0) return;
+    const scopeKey = wsKeyNow.current;
+    if (list.length === 0 || scopeKey === "") return;
     const seq = ++readSeq.current;
     const session = sessionSeq.current;
     const since = offline ? offlineErasures(offline) : 0;
-    const api = cloudNeedsApi(client, { reopen: false, onSessionEnded: () => endedRef.current() });
+    const stillActive = () =>
+      mounted.current && seq === readSeq.current && session === sessionSeq.current && scopeKey === wsKeyNow.current;
+    const api = cloudNeedsApi(client, {
+      reopen: false,
+      // Only let the current read notify the account check so a superseded read's 401 never triggers after a switch.
+      onSessionEnded: () => {
+        if (stillActive()) endedRef.current();
+      },
+    });
     let next: NeedsRead;
     try {
       next = await readNeeds(api, list);
     } catch {
-      if (!mounted.current || seq !== readSeq.current || session !== sessionSeq.current) return;
-      setNeeds({ ok: false, why: "offline" });
+      if (!stillActive()) return;
+      setNeedsState({ scope: scopeKey, read: { ok: false, why: "offline" } });
       return;
     }
-    if (!mounted.current || seq !== readSeq.current || session !== sessionSeq.current) return;
+    if (!stillActive()) return;
     if (!next.ok) {
-      setNeeds(next);
+      setNeedsState({ scope: scopeKey, read: next });
       if (next.why === "signed_out") endedRef.current();
       return;
     }
-    setNeeds(next);
+    setNeedsState({ scope: scopeKey, read: next });
     if (readInFull(next)) {
       const listed = new Set(next.asks.map(scopedAskKey));
       setAnswered((current) => reconcileAnswered(current, listed));
@@ -130,8 +142,8 @@ export function useCloudNeeds({ client, workspaces, live, s, ended, offline, kee
     if (wsKey === "") {
       readSeq.current += 1;
       sessionSeq.current += 1;
-      inFlight.current = false;
-      setNeeds(null);
+      inFlight.current = null;
+      setNeedsState(null);
       setAnswered(new Map());
       setBusy(null);
       return;
@@ -162,26 +174,36 @@ export function useCloudNeeds({ client, workspaces, live, s, ended, offline, kee
 
   const answer = useCallback(
     async (ask: Ask, effect: OptionEffect): Promise<void> => {
-      if (inFlight.current || !onlineNow.current) return;
+      if (inFlight.current !== null || !onlineNow.current) return;
       if (!mayAnswer(ask)) return;
       const key = scopedAskKey(ask);
       // Settle strictly once: an ask already settled in memory is never dispatched a second time.
       if (outcomeSettles(answeredNow.current.get(key)?.outcome)) return;
       if (!workspacesNow.current.some((w) => w.id === ask.shop.id && w.ready)) return;
-      inFlight.current = true;
+      const token = Symbol("decision");
+      inFlight.current = token;
       const session = sessionSeq.current;
       const id = askId(ask.approval);
+      const stillCurrent = () =>
+        mounted.current &&
+        session === sessionSeq.current &&
+        workspacesNow.current.some(
+          (w) => w.id === ask.shop.id && w.ready && w.role === ask.shop.role && w.you === ask.shop.you,
+        );
       setBusy({ shop: ask.shop.id, ask: id, effect });
       let outcome: Outcome;
       try {
-        outcome = await decideAsk(cloudNeedsApi(client, { reopen: true }), ask, effect);
+        outcome = await decideAsk(cloudNeedsApi(client, { reopen: true }), ask, effect, stillCurrent);
         if (!mounted.current || session !== sessionSeq.current) return;
-        if (!workspacesNow.current.some((w) => w.id === ask.shop.id)) return;
+        if (!workspacesNow.current.some((w) => w.id === ask.shop.id && w.role === ask.shop.role && w.you === ask.shop.you)) return;
         const words = outcomeWords(stringsRef.current, outcome, ask, clockRef.current(), false);
         setAnswered((current) => new Map(current).set(key, { ask, outcome, ...words }));
       } finally {
-        inFlight.current = false;
-        if (mounted.current) setBusy(null);
+        // Release only the lock this attempt took; a newer decision after sign-out/re-sign-in may own it now.
+        if (inFlight.current === token) {
+          inFlight.current = null;
+          if (mounted.current) setBusy(null);
+        }
       }
       if (!mounted.current || session !== sessionSeq.current) return;
       if (outcome.kind === "left" || outcome.kind === "session_ended") {

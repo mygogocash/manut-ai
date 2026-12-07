@@ -629,9 +629,12 @@ describe("item 342c: shared Manut thread and inline approvals on the phone", () 
   it("renders inline approvals read-only when offline and never allows answering cached asks", async () => {
     const { api, kept } = show();
     const ask = await screen.findByTestId("companion-ask");
-    expect(within(ask).getByRole("button", { name: s.approve })).toBeTruthy();
+    const approveBtn = within(ask).getByRole("button", { name: s.approve });
+    expect(approveBtn).toBeTruthy();
     await waitFor(() => expect(kept.state.puts.flat().some((e) => e.id === "ask/action-1")).toBe(true));
-    // Going offline immediately removes Approve/Decline buttons and locks the composer.
+    // Going offline while Approve has keyboard focus moves focus to the card before removing the action buttons.
+    approveBtn.focus();
+    expect(document.activeElement).toBe(approveBtn);
     act(() => {
       Object.defineProperty(window.navigator, "onLine", { value: false, configurable: true });
       window.dispatchEvent(new Event("offline"));
@@ -639,6 +642,7 @@ describe("item 342c: shared Manut thread and inline approvals on the phone", () 
     expect(screen.getByTestId("phone-cloud-offline")).toBeTruthy();
     expect(within(ask).queryByRole("button", { name: s.approve })).toBeNull();
     expect(within(ask).queryByRole("button", { name: s.decline })).toBeNull();
+    expect(document.activeElement).toBe(ask.querySelector("[data-ask]"));
     expect(api.state.decided).toBe(0);
     // And what the offline copy kept renders read-only with zero answer buttons.
     const view = viewOf({ savedAt: T0, entries: kept.state.puts.flat() });

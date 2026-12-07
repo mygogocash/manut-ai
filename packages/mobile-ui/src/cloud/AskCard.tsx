@@ -8,7 +8,7 @@ import { whenText } from "@manut/format";
 import { OWNER_CARD as CARD, OWNER_TOUCH as TOUCH, Pulse } from "@manut/ui-kit";
 import type { ReactNode } from "react";
 import type { AppStrings } from "../strings/app";
-import { answerable, detailOf, outcomeSettles, type Outcome } from "./asks";
+import { answerable, detailOf, optionFor, outcomeSettles, type Outcome } from "./asks";
 import { whoDecided, type Ask, type NeedsRead } from "./needs";
 
 export type Tone = "ok" | "info" | "warn" | "err";
@@ -129,12 +129,15 @@ export function AskCard({
   // approval-core's own rule for the person's role there; a kind this build does not know is decided by nobody here.
   const known = !isUnknown(request.kind);
   const permitted = !isUnknown(request.kind) && mayDecide(ask.shop.role, request.kind);
-  const decides = permitted && answerable(ask.approval) !== null;
+  const usable = permitted ? answerable(ask.approval) : null;
+  const decides = usable !== null;
+  const hasApprove = usable !== null && optionFor(usable, "approve") !== null;
+  const hasDecline = usable !== null && optionFor(usable, "decline") !== null;
   const settled = outcomeSettles(outcome?.outcome);
-  const offers = decides && live && !settled && outcome?.outcome.kind !== "not_permitted";
+  const offers = decides && live && !settled && outcome?.outcome.kind !== "not_permitted" && (hasApprove || hasDecline);
   const titleId = `ask-${encodeURIComponent(ask.shop.id)}-${encodeURIComponent(request.id)}`;
   return (
-    <article className="box" style={CARD} aria-labelledby={titleId} data-ask={request.id}>
+    <article className="box" style={CARD} tabIndex={-1} aria-labelledby={titleId} data-ask={request.id}>
       <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
         <span className="tag">{parts.tag}</span>
         <span className="mut" style={{ fontSize: 13, minWidth: 0, overflowWrap: "anywhere" }}>
@@ -182,40 +185,52 @@ export function AskCard({
       )}
       {offers && (
         <div className="chips">
-          <button
-            type="button"
-            className="btn dark"
-            style={{ ...TOUCH, ...(busy === "approve" ? { opacity: 0.75 } : {}) }}
-            disabled={busy !== null || waiting}
-            aria-busy={busy === "approve" ? true : undefined}
-            onClick={() => onAnswer("approve")}
-          >
-            {busy === "approve" ? (
-              <>
-                <Pulse />
-                {s.approving}
-              </>
-            ) : (
-              s.approve
-            )}
-          </button>
-          <button
-            type="button"
-            className="btn"
-            style={{ ...TOUCH, ...(busy === "decline" ? { opacity: 0.75 } : {}) }}
-            disabled={busy !== null || waiting}
-            aria-busy={busy === "decline" ? true : undefined}
-            onClick={() => onAnswer("decline")}
-          >
-            {busy === "decline" ? (
-              <>
-                <Pulse />
-                {s.declining}
-              </>
-            ) : (
-              s.decline
-            )}
-          </button>
+          {hasApprove && (
+            <button
+              type="button"
+              className="btn dark"
+              style={{ ...TOUCH, ...(busy === "approve" ? { opacity: 0.75 } : {}) }}
+              disabled={busy !== null || waiting}
+              aria-busy={busy === "approve" ? true : undefined}
+              onClick={(e) => {
+                // Move focus to the card before disabling the button so keyboard focus never drops to document.body.
+                e.currentTarget.closest("article")?.focus();
+                onAnswer("approve");
+              }}
+            >
+              {busy === "approve" ? (
+                <>
+                  <Pulse />
+                  {s.approving}
+                </>
+              ) : (
+                s.approve
+              )}
+            </button>
+          )}
+          {hasDecline && (
+            <button
+              type="button"
+              className="btn"
+              style={{ ...TOUCH, ...(busy === "decline" ? { opacity: 0.75 } : {}) }}
+              disabled={busy !== null || waiting}
+              aria-busy={busy === "decline" ? true : undefined}
+              onClick={(e) => {
+                // Move focus to the card before disabling the button so keyboard focus never drops to document.body.
+                e.currentTarget.closest("article")?.focus();
+                onAnswer("decline");
+              }}
+            >
+              {busy === "decline" ? (
+                <>
+                  <Pulse />
+                  {s.declining}
+                </>
+              ) : (
+                s.decline
+              )}
+            </button>
+          )}
         </div>
       )}
       {!settled && extra}

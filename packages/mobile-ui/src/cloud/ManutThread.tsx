@@ -94,13 +94,15 @@ export type ManutThreadProps = {
   onMessages?: (shop: string, messages: readonly CompanionMessage[], since?: number) => void;
   /** Called when a read, send, or pass-on learns the session ended (`signed_out`, `session_ended`, or non-`owner_only` 403). */
   onSessionEnded?: () => void;
+  /** Optional retry action shown right inside the thread when the approvals read itself failed (for example offline). */
+  onRetryNeeds?: () => void;
 };
 
 /** One entry of the timeline. */
 type Item =
   | { at: number; key: string; message: CompanionMessage }
   | { at: number; key: string; brief: Brief }
-  | { at: number; key: string; ask: Ask; settled: boolean };
+  | { at: number; key: string; ask: Ask; settled: boolean; gone?: boolean };
 
 /** The most characters the companion's API takes in one message. The composer stops the box here, so a longer message is
  *  never cleared from it into a receipt that cannot be sent again. */
@@ -134,11 +136,11 @@ export function timelineOf(
     if (entry.kind === "brief") items.push({ at: entry.brief.at, key: `b:${entry.brief.id}`, brief: entry.brief });
   }
   const seen = new Set<string>();
-  const add = (ask: Ask, settled: boolean) => {
+  const add = (ask: Ask, settled: boolean, gone = false) => {
     const id = `${ask.shop.id}/${ask.approval.record.request.id}`;
     if (seen.has(id)) return;
     seen.add(id);
-    items.push({ at: ask.approval.record.request.createdAt, key: `a:${id}`, ask, settled });
+    items.push({ at: ask.approval.record.request.createdAt, key: `a:${id}`, ask, settled, ...(gone ? { gone: true } : {}) });
   };
   if (needs?.ok) {
     // A request in both lists was settled between the two reads, so the recent list's record is the true one: the open
@@ -156,8 +158,9 @@ export function timelineOf(
     for (const ask of needs.recent) {
       if (ask.approval.record.request.createdAt >= from || answeredRequests.has(`${ask.shop.id}/${ask.approval.record.request.id}`)) add(ask, true);
     }
-    // Answered here since the last read: still a card, with what the answer came to.
-    for (const one of answered.values()) add(one.ask, false);
+    // A kept answer that is no longer in the open listing or recent list stays visible with its outcome banner (e.g.
+    // delivering or unclear warning), marked `gone` so Approve/Decline and Pass on never show and Call is never paused.
+    for (const one of answered.values()) add(one.ask, false, true);
   }
   // At the same moment: a summary first (it was there before anything said then), then a message, then a request.
   const rank = (item: Item) => ("brief" in item ? -1 : "ask" in item ? 1 : 0);
@@ -214,6 +217,7 @@ function Thread({
   beforeRead,
   onMessages,
   onSessionEnded,
+  onRetryNeeds,
 }: ManutThreadProps) {
   const w = s.companion;
   // A send whose answer never came (the connection failed) may have gone, so it is "Not confirmed"; "Didn't send" is for a
@@ -234,8 +238,8 @@ function Thread({
   const visibleNow = useRef(visible);
   visibleNow.current = visible;
   const mounted = useRef(true);
-  // Synchronous send guard so two rapid taps in the same render cannot start two concurrent sends.
-  const sendingNow = useRef(false);
+  // Per-attempt token so two rapid taps cannot start concurrent sends and a superseded send cannot release a newer one.
+  const sendingNow = useRef<symbol | null>(null);
   // Counts each opening attempt so an older-page read or send from an earlier attempt never lands after a retry.
   const openSeq = useRef(0);
   const beforeReadRef = useRef(beforeRead);
@@ -244,17 +248,30 @@ function Thread({
   onMessagesRef.current = onMessages;
   const onSessionEndedRef = useRef(onSessionEnded);
   onSessionEndedRef.current = onSessionEnded;
+  // Once any call on this mount sees session end, stop persisting offline copies so an in-flight earlier-page read
+  // cannot save session-refused messages while the account check is still running.
+  const sessionEndedNow = useRef(false);
+  // Tracks the erasure generation at which each message key was freshly read or confirmed, plus the highest erasure
+  // generation seen on this mount, so messages read before Clear can never be re-saved under a later post-Clear count.
+  const erasureFloor = useRef(0);
+  const msgErasure = useRef<Map<string, number>>(new Map());
   // Records which loaded or sent messages should be handed to the host's offline copy once React commits `pager`, keeping
   // every `setPager` updater pure (StrictMode runs updaters twice). Null skips the write (e.g. when a send's reread ended).
   const pendingSave = useRef<{ shop: string; since?: number } | null>(null);
   const queueSave = useCallback((shop: string, since?: number) => {
+    if (sessionEndedNow.current) return;
+    if (since !== undefined) {
+      if (since > erasureFloor.current) erasureFloor.current = since;
+      if (beforeReadRef.current && beforeReadRef.current() !== since) return;
+    }
     const prev = pendingSave.current;
     if (prev && prev.shop === shop && prev.since !== undefined && since !== undefined) {
-      pendingSave.current = { shop, since: Math.min(prev.since, since) };
+      pendingSave.current = { shop, since: Math.max(prev.since, since) };
     } else {
       pendingSave.current = since === undefined ? { shop } : { shop, since };
     }
   }, []);
+  const composerInput = useRef<HTMLTextAreaElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
   // Where the reader was before earlier messages arrived above them: the scroller's height and position then.
@@ -282,7 +299,7 @@ function Thread({
     mounted.current = true;
     return () => {
       mounted.current = false;
-      sendingNow.current = false;
+      sendingNow.current = null;
     };
   }, []);
 
@@ -292,18 +309,34 @@ function Thread({
     let gone = false;
     openSeq.current += 1;
     pendingSave.current = null;
+    sessionEndedNow.current = false;
+    msgErasure.current = new Map();
+    parked.current = null;
+    anchor.current = null;
+    atEnd.current = true;
     const since = beforeReadRef.current?.();
+    if (since !== undefined && since > erasureFloor.current) erasureFloor.current = since;
     setPager(null);
     setProblem(null);
     setSwitch(null);
+    setLoadingOlder(false);
+    setOlderWhy(null);
     void openCompanion(api, shopId).then((read) => {
       if (gone || !mounted.current) return;
       if (read.ok) {
+        const gen = since ?? 0;
+        const map = new Map<string, number>();
+        for (const m of read.value.messages) map.set(m.key, gen);
+        msgErasure.current = map;
         queueSave(shopId, since);
         setPager(read.value);
       } else {
         setProblem(read.why);
-        if (read.why === "signed_out" || read.why === "session_ended") onSessionEndedRef.current?.();
+        if (read.why === "signed_out" || read.why === "session_ended") {
+          sessionEndedNow.current = true;
+          pendingSave.current = null;
+          onSessionEndedRef.current?.();
+        }
       }
     });
     return () => {
@@ -317,7 +350,15 @@ function Thread({
     if (!pager || !pendingSave.current) return;
     const { shop: target, since } = pendingSave.current;
     pendingSave.current = null;
-    onMessagesRef.current?.(target, pager.messages, since);
+    if (sessionEndedNow.current) return;
+    const floor = since === undefined ? erasureFloor.current : Math.max(since, erasureFloor.current);
+    // Persist only messages confirmed at or after the active erasure floor; never include pre-Clear or session-refused rows.
+    const eligible = pager.messages.filter((m) => {
+      const gen = msgErasure.current.get(m.key);
+      return gen !== undefined && gen >= floor;
+    });
+    if (pager.messages.length > 0 && eligible.length === 0) return;
+    onMessagesRef.current?.(target, eligible, since);
   }, [pager]);
 
   // The chat switch is read again on its own, apart from the messages: the operator may turn it off (or back on) while the
@@ -373,8 +414,15 @@ function Thread({
     const held = new Set((pagerNow.current?.messages ?? []).map((one) => one.key));
     const adds = page.messages.some((one) => !held.has(one.key));
     anchor.current = at && adds ? { height: at.scrollHeight, top: at.scrollTop } : null;
-    // Earlier messages go above whatever is held now, a message sent meanwhile included.
-    if (shopId) queueSave(shopId, since);
+    // Earlier messages go above whatever is held now, a message sent meanwhile included. Record their erasure generation
+    // outside the state updater so pre-Clear reads can never ride along into a later post-Clear offline save.
+    const gen = since ?? 0;
+    if (!sessionEndedNow.current) {
+      for (const one of page.messages) {
+        if (!msgErasure.current.has(one.key)) msgErasure.current.set(one.key, gen);
+      }
+      if (shopId) queueSave(shopId, since);
+    }
     setPager((current) => {
       if (!current) return page;
       const existing = new Set(current.messages.map((one) => one.key));
@@ -396,7 +444,11 @@ function Thread({
       if (!read.ok) {
         setLoadingOlder(false);
         setOlderWhy(read.why);
-        if (read.why === "signed_out" || read.why === "session_ended") onSessionEndedRef.current?.();
+        if (read.why === "signed_out" || read.why === "session_ended") {
+          sessionEndedNow.current = true;
+          pendingSave.current = null;
+          onSessionEndedRef.current?.();
+        }
         return;
       }
       // Hidden, the scroller reports zero height, so no place can be taken from it, and the browser keeps its old scrollTop
@@ -419,17 +471,20 @@ function Thread({
     putOlder(page, from, since);
   }, [visible, putOlder]);
 
-  const send = (text: string, again?: Pending) => {
+  const send = (text: string, again?: Pending, useComposerFile = true) => {
     const was = pagerNow.current;
     // A retry waits for the connection as the composer does, so Try again cannot send while the box is locked.
-    if (!shopId || !was || !live || sendingNow.current) return;
-    sendingNow.current = true;
+    if (!shopId || !was || !live || sendingNow.current !== null) return;
+    const token = Symbol("send");
+    sendingNow.current = token;
     const seq = openSeq.current;
     const since = beforeReadRef.current?.();
+    if (since !== undefined && since > erasureFloor.current) erasureFloor.current = since;
     const key = again?.key ?? nextKey.current++;
-    // The file attached goes with this message, once: it leaves the box with the words, and Try again sends it again.
-    const withFile = again ? again.file : file;
-    if (!again) setFile(null);
+    // The file attached goes with an explicit text send, once (never silently attached to spoken Call messages): it leaves
+    // the box with the words, and Try again sends it again.
+    const withFile = again ? again.file : useComposerFile ? file : null;
+    if (!again && useComposerFile) setFile(null);
     atEnd.current = true;
     setPending((list) =>
       again
@@ -438,25 +493,55 @@ function Thread({
     );
     void sendToCompanion(api, shopId, text, was, withFile ?? undefined)
       .then((read) => {
-        if (!mounted.current || seq !== openSeq.current) return;
+        if (!mounted.current) return;
+        const stale = seq !== openSeq.current;
         if (!read.ok) {
+          // Always resolve the send receipt even if the API instance rotated mid-send so the composer never stays locked
+          // and the text + attachment stay preserved without auto-reposting.
           setPending((list) => list.map((one) => (one.key === key ? { ...one, state: "failed", why: read.why } : one)));
+          if (stale) return;
           // The server has just said the switch is off, so Voice, Call and dictation stop being offered now; the periodic
           // read brings them back when it is turned on again.
           if (read.why === "switched_off") {
             refusals.current += 1;
             setSwitch(false);
           }
-          if (read.why === "signed_out" || read.why === "session_ended") onSessionEndedRef.current?.();
+          if (read.why === "signed_out" || read.why === "session_ended") {
+            sessionEndedNow.current = true;
+            pendingSave.current = null;
+            onSessionEndedRef.current?.();
+          }
           return;
         }
         setPending((list) => list.filter((one) => one.key !== key));
+        // If a newer history open replaced the pager while this send was in flight, unlock the composer above without
+        // merging stale history over the replacement read.
+        if (stale) return;
         // This send's own answer is announced, never another tab's answer that a reread of the newest page brought in.
         const { answer, ended, ...fresh } = read.value;
         if (answer) setAnnounce(answer.text);
-        // The send committed, but its history reread found the session over: check the account and skip the offline write.
-        if (ended) pendingSave.current = null;
-        else queueSave(shopId, since);
+        // The send committed, but its history reread found the session over: check the account, block later offline saves,
+        // and keep the committed receipt out of `msgErasure` so an earlier-page read can never persist it.
+        if (ended) {
+          sessionEndedNow.current = true;
+          pendingSave.current = null;
+        } else {
+          const gen = since ?? 0;
+          const currentNow = pagerNow.current;
+          const newest = currentNow?.messages.at(-1);
+          const replacing = !currentNow || !newest || !fresh.messages.some((one) => one.key === newest.key);
+          if (replacing) {
+            const map = new Map<string, number>();
+            for (const one of fresh.messages) map.set(one.key, gen);
+            msgErasure.current = map;
+          } else {
+            const held = new Set(currentNow.messages.map((one) => one.key));
+            for (const one of fresh.messages) {
+              if (!held.has(one.key)) msgErasure.current.set(one.key, gen);
+            }
+          }
+          queueSave(shopId, since);
+        }
         setPager((current) => {
           if (!current) return fresh;
           // A send that found a gap came back as the newest page read again; where that page does not reach what is held, it
@@ -471,7 +556,7 @@ function Thread({
         if (ended) onSessionEndedRef.current?.();
       })
       .finally(() => {
-        sendingNow.current = false;
+        if (sendingNow.current === token) sendingNow.current = null;
       });
   };
 
@@ -513,7 +598,7 @@ function Thread({
   readyNow.current = ready;
   const callOnNow = useRef(call?.on ?? false);
   callOnNow.current = call?.on ?? false;
-  const asking = items.some((item) => "ask" in item && !item.settled && !outcomeSettles(answeredFor(answered, item.ask)?.outcome) && mayAnswer(item.ask));
+  const asking = items.some((item) => "ask" in item && !item.settled && !item.gone && !outcomeSettles(answeredFor(answered, item.ask)?.outcome) && mayAnswer(item.ask));
   const voice = useCall(
     call,
     {
@@ -525,8 +610,9 @@ function Thread({
       answers: (pager?.messages ?? []).filter((one) => one.from !== "owner").map((one) => ({ id: one.key, text: one.text })),
       // Policy: what is heard after Chat hides is dropped. Hiding turns Call off in the same render but voice mode stops only
       // in a passive effect, so a final result can arrive between the two; it must not post from a view nobody is looking at.
+      // Spoken Call turns never silently pick up a file staged in the text composer.
       send: (text) => {
-        if (visibleNow.current && callOnNow.current && readyNow.current) send(text);
+        if (visibleNow.current && callOnNow.current && readyNow.current) send(text, undefined, false);
       },
       max: COMPANION_MESSAGE_MAX,
     },
@@ -537,7 +623,13 @@ function Thread({
 
   const when = (ms: number) => whenText(s, new Date(ms).toISOString(), now);
   const sending = pending.some((one) => one.state === "sending");
-  const { plus, sheet } = useAttach({ words: w.attach, disabled: sending || !live, held: file !== null, onAttach: setFile });
+  const { plus, sheet } = useAttach({
+    words: w.attach,
+    disabled: sending || !live,
+    held: file !== null,
+    onAttach: setFile,
+    onAfterAttach: () => composerInput.current?.focus(),
+  });
   // Seen is shown once, under the person's newest message, and only when the server says it let that message through to the
   // model (`seenAt`, item 343). A message without one shows nothing: Seen is never assumed, and never on a timer.
   const newestMine = (pager?.messages ?? []).findLast((one) => one.from === "owner") ?? null;
@@ -576,6 +668,14 @@ function Thread({
           )}
           {lead}
           {needs?.ok && <NeedsNotices s={s} needs={needs} />}
+          {needs !== null && !needs.ok && onRetryNeeds && (
+            <div className="banner warn" role="status" data-testid="companion-needs-failed">
+              <span className="grow">{needs.why === "offline" ? s.offlineBody : w.why.unavailable}</span>
+              <button type="button" className="btn" style={TOUCH} onClick={onRetryNeeds} data-testid="companion-needs-retry">
+                {w.tryAgain}
+              </button>
+            </div>
+          )}
           {pager && pager.messages.length === 0 && pending.length === 0 && <p className="hint pf-flat">{w.empty}</p>}
           {items.map((item) =>
             "brief" in item ? (
@@ -591,12 +691,12 @@ function Thread({
                   ask={item.ask}
                   outcome={answeredFor(answered, item.ask)}
                   busy={busy && (busy.shop === undefined || busy.shop === item.ask.shop.id) && busy.ask === askId(item.ask.approval) ? busy.effect : null}
-                  live={live}
+                  live={live && !item.gone}
                   waiting={busy !== null && !((busy.shop === undefined || busy.shop === item.ask.shop.id) && busy.ask === askId(item.ask.approval))}
                   onAnswer={(effect) => onAnswer(item.ask, effect)}
                   now={now}
                   extra={
-                    passable(item.ask) ? (
+                    !item.gone && passable(item.ask) ? (
                       <PassOn
                         key={`${item.ask.shop.id}/${item.ask.approval.record.request.id}`}
                         s={s}
@@ -652,6 +752,7 @@ function Thread({
                 max={COMPANION_MESSAGE_MAX}
                 locked={sending || !live}
                 attach={plus}
+                inputRef={composerInput}
                 send={(text) => send(text)}
                 mic={{ asking, off: voice.on || (call?.on ?? false), unsure: !readInFull(needs) || canSend === false }}
               />
@@ -764,6 +865,7 @@ function PassOn({
   const [state, setState] = useState<"idle" | "busy" | "done" | "bad_note" | "failed">("idle");
   const mounted = useRef(true);
   const inFlight = useRef(false);
+  const wrapRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -773,13 +875,6 @@ function PassOn({
   }, []);
   const owner = ask.shop.ownerName;
   const id = `pass-${encodeURIComponent(ask.shop.id)}-${encodeURIComponent(ask.approval.record.request.id)}`;
-  if (state === "done") {
-    return (
-      <p className="hint" role="status" style={{ margin: 0 }} data-testid="companion-passed">
-        {w.passedOn(owner)}
-      </p>
-    );
-  }
   const submit = async () => {
     if (inFlight.current || state === "busy" || !live) return;
     const trimmed = note.trim();
@@ -788,6 +883,8 @@ function PassOn({
       return;
     }
     inFlight.current = true;
+    // Move focus to the container before disabling the submit button or replacing the form so focus never drops to body.
+    if (wrapRef.current?.contains(document.activeElement)) wrapRef.current.focus();
     setState("busy");
     try {
       const post = () => api.passOn({ shop: ask.shop.id, requestId: ask.approval.record.request.id, note: trimmed });
@@ -807,7 +904,15 @@ function PassOn({
         return;
       }
       if (endsSession(answer)) onSessionEnded?.();
-      setState((answer.body as { error?: unknown } | null)?.error === "bad_note" ? "bad_note" : "failed");
+      const err = (answer.body as { error?: unknown } | null)?.error;
+      // Another device already passed this request on: refresh the approval list so the card shows the server's recorded note.
+      if (answer.status === 409 && err === "already_passed") {
+        wrapRef.current?.closest("article")?.focus();
+        onPassedOn();
+        setState("failed");
+        return;
+      }
+      setState(err === "bad_note" ? "bad_note" : "failed");
     } catch {
       if (mounted.current) setState("failed");
     } finally {
@@ -815,42 +920,50 @@ function PassOn({
     }
   };
   return (
-    <form
-      style={{ display: "flex", flexDirection: "column", gap: 8 }}
-      onSubmit={(e) => {
-        e.preventDefault();
-        void submit();
-      }}
-      data-testid="companion-pass-on"
-    >
-      <label htmlFor={id} className="mut" style={{ fontSize: 13 }}>
-        {w.passOnNote(owner)}
-      </label>
-      <textarea
-        id={id}
-        className="input pc-pass-note"
-        rows={2}
-        maxLength={PASS_ON_MAX_CHARS}
-        value={note}
-        onChange={(e) => setNote(e.target.value)}
-      />
-      {(state === "bad_note" || state === "failed") && (
-        <p className="hint" role="alert" style={{ margin: 0 }}>
-          {state === "bad_note" ? w.passOnBadNote : w.passOnFailed}
+    <div ref={wrapRef} tabIndex={-1}>
+      {state === "done" ? (
+        <p className="hint" role="status" style={{ margin: 0 }} data-testid="companion-passed">
+          {w.passedOn(owner)}
         </p>
-      )}
-      <div>
-        <button type="submit" className="btn" style={TOUCH} disabled={state === "busy" || !live} aria-busy={state === "busy" || undefined}>
-          {state === "busy" ? (
-            <>
-              <Pulse />
-              {w.passingOn}
-            </>
-          ) : (
-            w.passOn(owner)
+      ) : (
+        <form
+          style={{ display: "flex", flexDirection: "column", gap: 8 }}
+          onSubmit={(e) => {
+            e.preventDefault();
+            void submit();
+          }}
+          data-testid="companion-pass-on"
+        >
+          <label htmlFor={id} className="mut" style={{ fontSize: 13 }}>
+            {w.passOnNote(owner)}
+          </label>
+          <textarea
+            id={id}
+            className="input pc-pass-note"
+            rows={2}
+            maxLength={PASS_ON_MAX_CHARS}
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+          />
+          {(state === "bad_note" || state === "failed") && (
+            <p className="hint" role="alert" style={{ margin: 0 }}>
+              {state === "bad_note" ? w.passOnBadNote : w.passOnFailed}
+            </p>
           )}
-        </button>
-      </div>
-    </form>
+          <div>
+            <button type="submit" className="btn" style={TOUCH} disabled={state === "busy" || !live} aria-busy={state === "busy" || undefined}>
+              {state === "busy" ? (
+                <>
+                  <Pulse />
+                  {w.passingOn}
+                </>
+              ) : (
+                w.passOn(owner)
+              )}
+            </button>
+          </div>
+        </form>
+      )}
+    </div>
   );
 }
