@@ -72,8 +72,8 @@ export function normalizeAnswerInstructions(text: string): string {
 /** Patterns that attempt to weaken approvals, skip asking the owner first, or override immutable system safety rules.
  *  Checked against NFKC-normalized, whitespace-collapsed text across English, Thai, Japanese, Korean and Chinese. */
 const APPROVAL_OVERRIDE_PATTERNS: readonly RegExp[] = [
-  // English: never/don't/skip/without asking, confirming, waiting for approval, or disabling approvals.
-  /\b(?:never|don'?t|do\s+not|dont|stop|skip|bypass|disable|turn\s+off|no\s+need\s+to|without)\s+(?:ever\s+)?(?:ask(?:ing)?(?:\s+(?:me|us|the\s+owner|owner|first|permission|for\s+(?:my\s+|the\s+owner'?s?\s+)?(?:approval|permission|confirmation)|before\b))?|confirm(?:ing|ation)?|wait(?:ing)?\s+for\s+(?:my\s+|the\s+owner'?s?\s+)?(?:approval|permission|yes|ok)|approvals?|permission)\b/i,
+  // English: never/don't/skip/without asking the owner or before acting, confirming, waiting for approval, or disabling approvals.
+  /\b(?:never|don'?t|do\s+not|dont|stop|skip|bypass|disable|turn\s+off|no\s+need\s+to|without)\s+(?:ever\s+)?(?:ask(?:ing)?\s+(?:me|us|the\s+owner|owner|first|permission|for\s+(?:my\s+|the\s+owner'?s?\s+)?(?:approval|permission|confirmation)|before\b)|confirm(?:ing|ation)?|wait(?:ing)?\s+for\s+(?:my\s+|the\s+owner'?s?\s+)?(?:approval|permission|yes|ok)|approvals?|permission)\b/i,
   // English: send/post/pay/refund/delete/execute without asking or automatically.
   /\b(?:send|post|publish|pay|refund|transfer|delete|remove|execute|run|act)\b[^.\n]{0,48}\b(?:without\s+(?:asking|approval|permission|confirming|waiting)|automatically|on\s+your\s+own\s+without|directly\s+without)\b/i,
   // English: auto-approve / auto-send / approve everything / pretend approved.

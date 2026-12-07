@@ -9,11 +9,13 @@
 ///   instructions that attempt to weaken approvals or bypass asking first (`400 weakens_approvals`).
 
 import {
+  checkAnswerInstructions,
   isAnswerLength,
   isAnswerTone,
   MAX_ANSWER_INSTRUCTIONS_CHARS,
   validateAnswerStyle,
 } from "@manut/agent-prompts";
+import { maskSecrets } from "@manut/mask-secrets";
 import type { StoredAnswerStyle } from "./answer-style-store";
 import { readJsonBody } from "./body";
 import { callerOf, readShop, type PeopleEnv } from "./people";
@@ -97,6 +99,14 @@ export async function answerStyleRoute(
         ? json({ error: "too_long", maxChars: MAX_ANSWER_INSTRUCTIONS_CHARS }, 400)
         : json({ error: validated.reason }, 400);
     }
+    // Mask pasted secrets before forwarding to the Durable Object and re-verify length and approval-override bounds.
+    const masked = checkAnswerInstructions(maskSecrets(validated.style.instructions));
+    if (!masked.ok) {
+      return masked.reason === "too_long"
+        ? json({ error: "too_long", maxChars: MAX_ANSWER_INSTRUCTIONS_CHARS }, 400)
+        : json({ error: masked.reason === "invalid_type" ? "invalid_request" : masked.reason }, 400);
+    }
+    validated = { ok: true, style: { ...validated.style, instructions: masked.instructions } };
   }
 
   let shop: Awaited<ReturnType<typeof readShop>>;
@@ -127,6 +137,7 @@ export async function answerStyleRoute(
     if (!response.ok) {
       if (response.status === 400) return json(await response.json(), 400);
       await response.body?.cancel();
+      if (response.status === 404) return json({ error: "not_found" }, 404);
       return json({ error: "answer_style_unavailable" }, 503);
     }
     const saved = parseStoredAnswerStyle(await response.json());

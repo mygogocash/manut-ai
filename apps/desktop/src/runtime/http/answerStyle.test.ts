@@ -182,4 +182,20 @@ describe("Connected runtime Settings › How Manut answers (item 237x)", () => {
     });
     expect(api.calls.filter((c) => c.method === "PUT" && c.path === ANSWER_STYLE_PATH)).toHaveLength(putsBefore);
   });
+
+  it("masks pasted secrets client-side before PUT so credentials never leave the client", async () => {
+    const { api, ask } = await open();
+    const secret = `ghp_${"A1b2C3d4E5".repeat(3)}abcdef`;
+    const saved = await ask("answers.set", {
+      shop: SHOP_A.id,
+      tone: "plain",
+      length: "short",
+      instructions: `Greet warmly. Token ${secret}.`,
+    });
+    expect(saved.instructions).toContain("Greet warmly.");
+    expect(saved.instructions).not.toContain(secret);
+    const put = api.calls.find((c) => c.method === "PUT" && c.path === ANSWER_STYLE_PATH);
+    expect(put).toBeDefined();
+    expect(JSON.stringify(put!.body)).not.toContain(secret);
+  });
 });

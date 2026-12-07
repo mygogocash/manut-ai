@@ -349,4 +349,153 @@ describe("Settings › How Manut answers (item 237x)", () => {
     });
     expect(onSave).not.toHaveBeenCalled();
   });
+
+  it("preserves newer typing while an earlier Mod+Enter save resolves", async () => {
+    let resolveSave!: () => void;
+    const onSave = vi.fn(() => new Promise<void>((resolve) => {
+      resolveSave = resolve;
+    }));
+    const renderWith = (instructions: string) =>
+      root.render(
+        <HowAnswersView
+          shop="pilot:shop-a"
+          style={{ tone: "friendly", length: "normal", instructions }}
+          editable
+          offline={false}
+          loadError={null}
+          onTone={() => {}}
+          onLength={() => {}}
+          onInstructions={onSave}
+        />,
+      );
+    act(() => renderWith(""));
+    const ta = host.querySelector<HTMLTextAreaElement>('[data-testid="ans-instructions"]')!;
+    act(() => setNativeValue(ta, "Hello"));
+    act(() => {
+      ta.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true, cancelable: true }));
+    });
+    expect(onSave).toHaveBeenCalledWith("Hello");
+
+    // User keeps typing before the save response updates `saved`.
+    act(() => setNativeValue(ta, "Hello again"));
+    await act(async () => {
+      resolveSave();
+      renderWith("Hello");
+    });
+    expect(ta.value).toBe("Hello again");
+  });
+
+  it("evicts a failed queued write so a subsequent successful write never re-displays the failed choice", async () => {
+    const { createRuntime } = await import("../runtime");
+    const rt = createRuntime();
+    await rt.connect();
+    let call = 0;
+    const resolvers: Array<() => void> = [];
+    const spy = vi.spyOn(rt, "request").mockImplementation((op, params) => {
+      if (op === "answers.read") {
+        return Promise.resolve({ shop: OWN_SHOP, tone: "friendly", length: "normal", instructions: "", editable: true, at: null } as never);
+      }
+      if (op === "answers.set") {
+        const index = ++call;
+        const p = params as { shop: string; tone: string; length: string; instructions: string };
+        return new Promise((resolve, reject) => {
+          resolvers.push(() => {
+            if (index === 1 || index === 3) reject(new Error(`fail-${index}`));
+            else resolve({ ...p, editable: true, at: 200 } as never);
+          });
+        }) as never;
+      }
+      return Promise.resolve({} as never);
+    });
+    try {
+      act(() => root.render(<HowAnswersPage client={rt} />));
+      await flush();
+
+      const formalBtn = [...host.querySelectorAll<HTMLButtonElement>('[data-testid="ans-tone"] button')].find(
+        (b) => b.textContent === t("ans.tone.formal"),
+      )!;
+      const shortBtn = [...host.querySelectorAll<HTMLButtonElement>('[data-testid="ans-length"] button')].find(
+        (b) => b.textContent === t("ans.length.short"),
+      )!;
+      const ta = host.querySelector<HTMLTextAreaElement>('[data-testid="ans-instructions"]')!;
+
+      // Queue tone (will fail), length (will succeed), and instructions (will fail).
+      act(() => {
+        formalBtn.click();
+        shortBtn.click();
+        setNativeValue(ta, "Draft note");
+        ta.focus();
+        ta.blur();
+      });
+      await flush();
+      expect(resolvers).toHaveLength(1);
+      // Settle #1 (tone fails): tone reverts to friendly while queued length stays short.
+      await act(async () => resolvers[0]!());
+      await flush();
+      expect(host.querySelector('[data-testid="ans-tone-sample"]')?.textContent).toBe(t("ans.tone.sample.friendly"));
+      expect(host.querySelector('[data-testid="ans-length-sample"]')?.textContent).toBe(t("ans.length.sample.short"));
+
+      // Settle #2 (length succeeds): tone must STILL be friendly (never re-displaying failed formal).
+      await act(async () => resolvers[1]!());
+      await flush();
+      expect(host.querySelector('[data-testid="ans-tone-sample"]')?.textContent).toBe(t("ans.tone.sample.friendly"));
+      expect(host.querySelector('[data-testid="ans-length-sample"]')?.textContent).toBe(t("ans.length.sample.short"));
+
+      // Settle #3 (instructions fails): tone stays friendly and length stays short.
+      await act(async () => resolvers[2]!());
+      await flush();
+      expect(host.querySelector('[data-testid="ans-tone-sample"]')?.textContent).toBe(t("ans.tone.sample.friendly"));
+      expect(host.querySelector('[data-testid="ans-length-sample"]')?.textContent).toBe(t("ans.length.sample.short"));
+    } finally {
+      spy.mockRestore();
+      rt.close();
+    }
+  });
+
+  it("retries after a transient load failure and preserves keyboard focus when a save transitions to Offline", async () => {
+    const { createRuntime } = await import("../runtime");
+    const rt = createRuntime();
+    await rt.connect();
+    let reads = 0;
+    const spy = vi.spyOn(rt, "request").mockImplementation((op) => {
+      if (op === "answers.read") {
+        reads += 1;
+        if (reads === 1) return Promise.reject({ code: "unavailable", message: "Temporary hiccup" });
+        return Promise.resolve({ shop: OWN_SHOP, tone: "friendly", length: "normal", instructions: "", editable: true, at: null } as never);
+      }
+      if (op === "answers.set") {
+        return Promise.reject({ code: "offline", message: t("rt.offline") });
+      }
+      return Promise.resolve({} as never);
+    });
+    try {
+      act(() => root.render(<HowAnswersPage client={rt} />));
+      await flush();
+      expect(host.querySelector('[data-testid="ans-load-error"]')?.textContent).toContain("Temporary hiccup");
+      const retryBtn = host.querySelector<HTMLButtonElement>('[data-testid="ans-retry"]')!;
+      await act(async () => {
+        retryBtn.click();
+      });
+      await flush();
+      expect(host.querySelector('[data-testid="ans-load-error"]')).toBeNull();
+
+      // Focus a radio button and trigger a save that rejects with offline: focus moves to the page container, not body.
+      const formalBtn = [...host.querySelectorAll<HTMLButtonElement>('[data-testid="ans-tone"] button')].find(
+        (b) => b.textContent === t("ans.tone.formal"),
+      )!;
+      act(() => {
+        formalBtn.focus();
+      });
+      expect(document.activeElement).toBe(formalBtn);
+      await act(async () => {
+        formalBtn.click();
+      });
+      await flush();
+      expect(host.querySelectorAll('[data-testid="row-offline"]')).toHaveLength(3);
+      expect(document.activeElement).toBe(host.querySelector('[data-testid="how-answers-page"]'));
+    } finally {
+      spy.mockRestore();
+      rt.close();
+    }
+  });
 });

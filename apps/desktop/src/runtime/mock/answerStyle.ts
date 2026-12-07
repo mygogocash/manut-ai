@@ -6,8 +6,10 @@
 // storage surfaces "Couldn't save" rather than silently dropping changes. Ephemeral Practice workspaces (`practice:made-*`)
 // stay in memory for the session, and Noi Photography (`HELPED_SHOP`) exposes Noi's read-only workspace style while
 // refusing writes with `owner_only`.
+import { maskSecrets } from "@manut/mask-secrets";
 import { t } from "../../i18n";
 import {
+  checkAnswerInstructions,
   DEFAULT_ANSWER_STYLE,
   isAnswerLength,
   isAnswerTone,
@@ -86,14 +88,16 @@ export class PracticeAnswerStyle {
     return this.injectedStorage === undefined ? browserStorage() : this.injectedStorage;
   }
 
-  private persists(shop: string): boolean {
-    return shop === this.ownShop && !shop.startsWith(MADE_SHOP) && this.activeStorage() !== null;
+  /** Whether `shop` is a durable Practice workspace whose saves must persist to storage (unless storage was explicitly
+   *  disabled via `null` in memory-only tests). */
+  private isDurable(shop: string): boolean {
+    return shop === this.ownShop && !shop.startsWith(MADE_SHOP) && this.injectedStorage !== null;
   }
 
   /** Reads `shop`'s answer style, refreshing durable storage when present so external/reloaded writes or cleared storage are reflected. */
   read(shop: string, editable: boolean): WorkspaceAnswerStyle {
     const store = this.activeStorage();
-    if (this.persists(shop) && store) {
+    if (this.isDurable(shop) && store) {
       const stored = readStoredPracticeAnswerStyle(shop, store);
       if (stored) this.kept.set(shop, stored);
       else this.kept.delete(shop);
@@ -102,7 +106,8 @@ export class PracticeAnswerStyle {
     return { shop, tone: entry.tone, length: entry.length, instructions: entry.instructions, editable, at: entry.at };
   }
 
-  /** Validates and saves `input` for `shop`, checking storage read-back for durable workspaces so refused writes throw. */
+  /** Validates, masks secrets, and saves `input` for `shop`, requiring durable storage read-back so unavailable or
+   *  refused storage throws `storage_refused` instead of silently succeeding in memory alone. */
   set(shop: string, input: { tone: unknown; length: unknown; instructions: unknown }, now: number): WorkspaceAnswerStyle {
     if (shop === this.helpedShop) throw new OpError("owner_only", t("ans.err.ownerOnly"));
     const checked = validateAnswerStyle(input);
@@ -115,9 +120,21 @@ export class PracticeAnswerStyle {
       }
       throw new OpError("invalid_request", t("rt.change.refused"));
     }
-    const next: StoredEntry = { ...checked.style, at: now };
-    const store = this.activeStorage();
-    if (this.persists(shop) && store) {
+    // Mask pasted secrets before saving to localStorage or memory so credentials are never persisted verbatim.
+    const masked = checkAnswerInstructions(maskSecrets(checked.style.instructions));
+    if (!masked.ok) {
+      if (masked.reason === "too_long") {
+        throw new OpError("too_long", t("ans.err.tooLong", { max: MAX_ANSWER_INSTRUCTIONS_CHARS }));
+      }
+      if (masked.reason === "weakens_approvals") {
+        throw new OpError("weakens_approvals", t("ans.err.weakensApprovals"));
+      }
+      throw new OpError("invalid_request", t("rt.change.refused"));
+    }
+    const next: StoredEntry = { ...checked.style, instructions: masked.instructions, at: now };
+    if (this.isDurable(shop)) {
+      const store = this.activeStorage();
+      if (!store) throw new OpError("storage_refused", t("set.saveNotKept"));
       const storageKey = `${ANSWER_STYLE_STORAGE_PREFIX}${shop}`;
       const serialized = JSON.stringify(next);
       try {

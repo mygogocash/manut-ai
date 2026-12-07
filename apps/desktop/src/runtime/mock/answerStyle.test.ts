@@ -125,6 +125,24 @@ describe("Practice per-workspace answer style (item 237x)", () => {
     const refusing = new PracticeAnswerStyle(OWN_SHOP, HELPED_SHOP, T0, memoryStorage(true));
     expect(() => refusing.set(OWN_SHOP, { tone: "formal", length: "short", instructions: "" }, T0)).toThrow();
     expect(refusing.read(OWN_SHOP, true).tone).toBe("friendly");
+
+    // When accessing localStorage itself throws (e.g. restricted storage), durable OWN_SHOP saves refuse with storage_refused.
+    const prev = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      get() {
+        throw new DOMException("Access denied", "SecurityError");
+      },
+    });
+    try {
+      const locked = new PracticeAnswerStyle(OWN_SHOP, HELPED_SHOP, T0);
+      expect(() => locked.set(OWN_SHOP, { tone: "formal", length: "short", instructions: "" }, T0)).toThrow(
+        expect.objectContaining({ code: "storage_refused" }),
+      );
+      expect(locked.read(OWN_SHOP, true).tone).toBe("friendly");
+    } finally {
+      if (prev) Object.defineProperty(globalThis, "localStorage", prev);
+    }
   });
 
   it("passes saved workspace answer style into buddyPrompt with secret masking and intact approval rules", async () => {
@@ -155,12 +173,16 @@ describe("Practice per-workspace answer style (item 237x)", () => {
     await rt.connect();
 
     const secret = `ghp_${"A1b2C3d4E5".repeat(3)}abcdef`;
-    await rt.request("answers.set", {
+    const savedWithSecret = await rt.request("answers.set", {
       shop: OWN_SHOP,
       tone: "plain",
       length: "short",
       instructions: `Greet by first name. Secret ${secret}.`,
     });
+    // Secret is masked before localStorage persistence and in read-back, not only inside the prompt.
+    expect(savedWithSecret.instructions).not.toContain(secret);
+    expect(localStorage.getItem(`${ANSWER_STYLE_STORAGE_PREFIX}${OWN_SHOP}`)).not.toContain(secret);
+    expect((await rt.request("answers.read", {})).instructions).not.toContain(secret);
     await rt.request("chat.send", { bot: "buddy", text: "Hello" });
 
     expect(prompts).toHaveLength(1);

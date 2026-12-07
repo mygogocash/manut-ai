@@ -7,10 +7,12 @@
 /// and validate tone, length, character cap and approval-override rules inside the store before persisting.
 
 import {
+  checkAnswerInstructions,
   DEFAULT_ANSWER_STYLE,
   validateAnswerStyle,
   type AnswerStyle,
 } from "@manut/agent-prompts";
+import { maskSecrets } from "@manut/mask-secrets";
 import { readJsonBody } from "./body";
 import { isValidTenant } from "./companies";
 
@@ -20,6 +22,7 @@ export type StoredAnswerStyle = AnswerStyle & {
 
 const MAX_BODY_BYTES = 4 * 1024;
 const key = (tenant: string) => `answer-style:${encodeURIComponent(tenant)}`;
+const tombKey = (tenant: string) => `tomb:${tenant}`;
 
 function json(data: unknown, status = 200): Response {
   return Response.json(data, { status, headers: { "cache-control": "no-store" } });
@@ -37,8 +40,9 @@ export function readAnswerStyle(kv: SyncKvStorage, tenant: string): StoredAnswer
 /// `/answer-style` on a TenantObject:
 /// - `GET /answer-style?tenant=`: returns the stored answer style (or defaults when unset). Used by chat, workers,
 ///   owner/helper reads and tenant export.
-/// - `POST /answer-style` with `x-answer-style: 1` and `{ tenant, tone, length, instructions }`: validates and stores
-///   the workspace's answer style atomically.
+/// - `POST /answer-style` with `x-answer-style: 1` and `{ tenant, tone, length, instructions }`: masks any pasted
+///   secrets, re-validates length and approval-override rules, refuses deleted/tombstoned tenants (`404 not_found`),
+///   and stores the workspace's answer style atomically.
 export async function answerStyleTenantRoute(
   storage: DurableObjectStorage,
   request: Request,
@@ -61,22 +65,31 @@ export async function answerStyleTenantRoute(
   if (!isRecord(body) || !isValidTenant(body.tenant)) return json({ error: "invalid_request" }, 400);
   const checked = validateAnswerStyle(body);
   if (!checked.ok) return json({ error: checked.reason }, 400);
+  // Mask any pasted credentials before persistence so secrets are never stored in DO storage or returned to helpers.
+  const masked = checkAnswerInstructions(maskSecrets(checked.style.instructions));
+  if (!masked.ok) {
+    return json({ error: masked.reason === "invalid_type" ? "invalid_request" : masked.reason }, 400);
+  }
   const tenant = body.tenant;
   const style = checked.style;
-  const record = storage.transactionSync((): StoredAnswerStyle => {
+  const record = storage.transactionSync((): StoredAnswerStyle | null => {
+    // Refuse writes once a tenant wipe has tombstoned the workspace so an in-flight PUT cannot outlive deletion.
+    if (storage.kv.get(tombKey(tenant)) !== undefined) return null;
     const next: StoredAnswerStyle = {
       tone: style.tone,
       length: style.length,
-      instructions: style.instructions,
+      instructions: masked.instructions,
       updatedAt: new Date().toISOString(),
     };
     storage.kv.put(key(tenant), next);
     return next;
   });
+  if (!record) return json({ error: "not_found" }, 404);
   return json(record);
 }
 
-/// Part of the TenantObject's tenant wipe: removes the workspace's stored answer style.
-export async function wipeAnswerStyleTenant(storage: DurableObjectStorage, tenant: string): Promise<void> {
-  await storage.delete(key(tenant));
+/// Part of the TenantObject's tenant wipe: removes the workspace's stored answer style synchronously inside the
+/// wipe's tombstone transaction so no concurrent write can commit after deletion.
+export function wipeAnswerStyleTenant(storage: DurableObjectStorage, tenant: string): void {
+  storage.kv.delete(key(tenant));
 }

@@ -9,9 +9,11 @@
 // - Invalid tones/lengths, instructions over 500 code points (`too_long`) and approval-weakening instructions
 //   (`weakens_approvals`) are refused client-side before sending and mapped cleanly if returned by the API.
 // - While showing a cached offline read (`link.live()`), both read and write fail closed with `offline`.
+import { maskSecrets } from "@manut/mask-secrets";
 import { t } from "../../i18n";
 import { isObj } from "../../lib/guards";
 import {
+  checkAnswerInstructions,
   isAnswerLength,
   isAnswerTone,
   MAX_ANSWER_INSTRUCTIONS_CHARS,
@@ -86,10 +88,13 @@ export function answerStyleHandlers(link: OwnerLink): Handlers {
       const shop = targetOwner(p.shop);
       const checked = validateAnswerStyle({ tone: p.tone, length: p.length, instructions: p.instructions });
       if (!checked.ok) throw refusal(checked.reason, true);
+      // Mask any pasted secrets client-side before PUT so credentials never leave the device and match stored text.
+      const masked = checkAnswerInstructions(maskSecrets(checked.style.instructions));
+      if (!masked.ok) throw refusal(masked.reason === "invalid_type" ? "invalid_request" : masked.reason, true);
       const payload = {
         tone: checked.style.tone,
         length: checked.style.length,
-        instructions: checked.style.instructions,
+        instructions: masked.instructions,
       };
       const decoded = decodeAnswerStyle(ok(await link.put(shop, ANSWER_STYLE_PATH, payload), shop, true));
       if (

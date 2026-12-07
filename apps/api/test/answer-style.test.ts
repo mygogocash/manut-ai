@@ -2,8 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ANSWER_INSTRUCTIONS_CLOSE, ANSWER_INSTRUCTIONS_OPEN, MAX_ANSWER_INSTRUCTIONS_CHARS } from "@manut/agent-prompts";
 import { answerStyleRoute } from "../src/answer-style";
 import { chatRoute } from "../src/chat";
-import type { ChatRequest, ModelProvider } from "../src/model-provider";
+import { standInProvider, type ChatRequest, type ModelProvider } from "../src/model-provider";
 import { tenantCall } from "../src/tenant-data";
+import { runWorker } from "../src/workers";
 import { tenantSession } from "./authenticated-fixtures";
 import { admin, asSession, bindings, joinHelper, setFlags, setupShop, stubLine, type Shop } from "./people-fixtures";
 
@@ -80,6 +81,20 @@ describe("GET and PUT /v1/answers/style (item 237x)", () => {
     expect(helperWrite.status).toBe(403);
     expect(helperWrite.body).toEqual({ error: "owner_only" });
     expect((await readStyle(a.owner)).body).toEqual(saved.body);
+
+    // Pasted secrets are masked before storage so neither the owner response nor a helper's GET exposes credentials.
+    const withSecret = await putStyle(a.owner, {
+      tone: "formal",
+      length: "short",
+      instructions: `Greet politely. Never share ${KEY}.`,
+    });
+    expect(withSecret.status).toBe(200);
+    expect(withSecret.body.instructions).not.toContain(KEY);
+    expect(withSecret.body.instructions).toContain("Greet politely.");
+    const helperAfterSecret = await readStyle(helper.headers);
+    expect(helperAfterSecret.status).toBe(200);
+    expect(helperAfterSecret.body.instructions).toBe(withSecret.body.instructions);
+    expect(helperAfterSecret.body.instructions).not.toContain(KEY);
   });
 
   it("enforces auth, method, exact keys, length bounds, and approval-override refusal", async () => {
@@ -143,6 +158,17 @@ describe("GET and PUT /v1/answers/style (item 237x)", () => {
       body: JSON.stringify({ tenant: shop.tenant, tone: "formal", length: "short", instructions: "" }),
     });
     expect(direct.status).toBe(403);
+
+    // An in-flight write arriving after tenant wipe is refused 404 not_found by the tombstone check and cannot resurrect data.
+    const postWipeWrite = await tenantCall(bindings, shop.tenant, "/answer-style", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-answer-style": "1" },
+      body: JSON.stringify({ tenant: shop.tenant, tone: "formal", length: "short", instructions: "Should not survive wipe." }),
+    });
+    expect(postWipeWrite.status).toBe(404);
+    expect(await postWipeWrite.json()).toEqual({ error: "not_found" });
+    const stillWiped = await tenantCall(bindings, shop.tenant, `/answer-style?tenant=${enc(shop.tenant)}`);
+    expect(await stillWiped.json()).toEqual({ tone: "friendly", length: "normal", instructions: "", updatedAt: null });
   });
 
   it("forwards saved workspace answerStyle into Manut chat prompts with secret masking and intact approval rules", async () => {
@@ -190,5 +216,75 @@ describe("GET and PUT /v1/answers/style (item 237x)", () => {
     expect(system).toContain(ANSWER_INSTRUCTIONS_CLOSE);
     expect(system).toContain("Address customers as Khun.");
     expect(system).not.toContain(KEY);
+  });
+
+  it("forwards saved answerStyle into runWorker prompts and fails closed when style storage is unavailable", async () => {
+    const { shop, owner } = await ownedShop();
+    expect((await asSession(owner, "PUT", "/v1/consent/cloud", { enabled: true })).status).toBe(200);
+    expect(
+      (
+        await putStyle(owner, {
+          tone: "plain",
+          length: "detailed",
+          instructions: `Include pickup window. Token ${KEY}.`,
+        })
+      ).status,
+    ).toBe(200);
+
+    const seen: ChatRequest[] = [];
+    const inner = standInProvider();
+    const recordingProvider: ModelProvider = {
+      id: inner.id,
+      missing: inner.missing,
+      async complete(request) {
+        seen.push(structuredClone(request));
+        return inner.complete(request);
+      },
+    };
+    const flags = async () => ({ officeCloud: true, officeExternalWrites: true });
+    const startedBy = { kind: "operator" as const, email: "ops@manut.test" };
+    const result = await runWorker(
+      bindings,
+      { tenant: shop.tenant, member: "pim", job: { kind: "post", topic: "New seasonal menu" }, startedBy },
+      { flags, provider: recordingProvider },
+    );
+    expect(result.ok).toBe(true);
+    expect(seen).toHaveLength(1);
+    const sys = seen[0]!.system ?? "";
+    expect(sys).toContain("Everything you write is a draft.");
+    expect(sys).toContain("Answer tone: plain, direct and matter-of-fact");
+    expect(sys).toContain("Answer length: thorough");
+    expect(sys).toContain(ANSWER_INSTRUCTIONS_OPEN);
+    expect(sys).toContain("Include pickup window.");
+    expect(sys).not.toContain(KEY);
+
+    // If TenantObject fails on /answer-style, runWorker fails closed with answer_style_unavailable and never calls the model.
+    const modelCallsAfterFailure = seen.length;
+    const brokenTenant = {
+      idFromName: (name: string) => bindings.TENANT.idFromName(name),
+      get: (id: DurableObjectId) => {
+        const real = bindings.TENANT.get(id);
+        return {
+          fetch: (input: RequestInfo | URL, init?: RequestInit) => {
+            const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+            if (url.includes("/answer-style")) return Promise.resolve(new Response("boom", { status: 500 }));
+            return real.fetch(input as Request, init);
+          },
+        } as unknown as DurableObjectStub;
+      },
+    } as unknown as DurableObjectNamespace;
+    const failed = await runWorker(
+      { ...bindings, TENANT: brokenTenant },
+      { tenant: shop.tenant, member: "pim", job: { kind: "post", topic: "New seasonal menu" }, startedBy },
+      { flags, provider: recordingProvider },
+    );
+    expect(failed.ok).toBe(true);
+    if (failed.ok) {
+      expect(failed.outcome).toBe("failed");
+      if (failed.outcome === "failed") {
+        expect(failed.reason).toBe("answer_style_unavailable");
+      }
+    }
+    expect(seen).toHaveLength(modelCallsAfterFailure);
   });
 });

@@ -4,7 +4,7 @@
 // `HowAnswersView` renders any given state purely (for unit tests and SSR); `HowAnswersPage` syncs with the active
 // workspace through the runtime (`answers.read` / `answers.set`), serializes writes per workspace so rapid changes never
 // land out of order, ignores stale responses after switching workspaces, and enforces read-only presentation for helpers.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import "./howAnswers.css";
 import { t, type Key } from "../i18n";
 import { composing } from "../lib/ime";
@@ -61,6 +61,10 @@ export interface HowAnswersViewProps {
   offline: boolean;
   /** Non-null when loading the workspace's settings failed for a reason other than offline. */
   loadError: string | null;
+  /** Optional container ref used to preserve keyboard focus when controls swap to Offline. */
+  pageRef?: RefObject<HTMLDivElement | null>;
+  /** Retries loading the workspace's answer style after a transient error. */
+  onRetry?: () => void;
   onTone: (tone: AnswerTone) => Promise<void> | void;
   onLength: (length: AnswerLength) => Promise<void> | void;
   onInstructions: (instructions: string) => Promise<void> | void;
@@ -68,7 +72,7 @@ export interface HowAnswersViewProps {
 
 /** Free-text workspace instructions field inside a `SavedRow`: saves on blur or Mod+Enter (guarded against IME
  *  composition), restores saved text on Escape without closing the Settings window, shows a live code-point counter,
- *  and refuses overlong or approval-weakening text before persisting. */
+ *  preserves edits typed while an earlier save is in flight, and refuses overlong or approval-weakening text. */
 function InstructionsField({
   saved,
   onSave,
@@ -80,12 +84,19 @@ function InstructionsField({
   const [draft, setDraft] = useState(saved);
   const [seenSaved, setSeenSaved] = useState(saved);
   const [rejected, setRejected] = useState(false);
+  const submittedRef = useRef<string | null>(null);
 
-  // Sync draft when switching workspaces or receiving a fresh server value.
+  // Sync draft to incoming saved text unless the user already typed newer edits after submitting.
   if (seenSaved !== saved) {
+    const canSync = draft === seenSaved || draft === submittedRef.current;
     setSeenSaved(saved);
-    setDraft(saved);
-    setRejected(false);
+    if (canSync) {
+      setDraft(saved);
+      setRejected(false);
+    }
+    if (submittedRef.current === saved || canSync) {
+      submittedRef.current = null;
+    }
   }
 
   const count = instructionCharCount(draft);
@@ -106,11 +117,13 @@ function InstructionsField({
     }
     if (checked.instructions === saved) {
       setRejected(false);
+      submittedRef.current = null;
       if (draft !== saved) setDraft(saved);
       run(() => NO_CHANGE);
       return;
     }
     setRejected(false);
+    submittedRef.current = checked.instructions;
     setDraft(checked.instructions);
     run(
       () => onSave(checked.instructions),
@@ -171,6 +184,8 @@ export function HowAnswersView({
   editable,
   offline,
   loadError,
+  pageRef,
+  onRetry,
   onTone,
   onLength,
   onInstructions,
@@ -179,7 +194,7 @@ export function HowAnswersView({
   const lengthOptions = ANSWER_LENGTHS.map((value) => ({ value, label: t(LENGTH_LABEL[value]) }));
 
   return (
-    <div className="st-page" data-testid="how-answers-page">
+    <div ref={pageRef} tabIndex={-1} className="st-page" data-testid="how-answers-page">
       <div className="st-gh st-gh0 st-gh-title">{t("ans.page")}</div>
       <div className="st-note">{t("ans.intro")}</div>
       {!editable && !offline && (
@@ -189,7 +204,15 @@ export function HowAnswersView({
       )}
       {loadError && !offline && (
         <div className="st-note" role="alert" data-testid="ans-load-error">
-          {loadError}
+          <span>{loadError}</span>
+          {onRetry && (
+            <>
+              {" "}
+              <button type="button" className="st-btn" onClick={onRetry} data-testid="ans-retry">
+                {t("ans.tryAgain")}
+              </button>
+            </>
+          )}
         </div>
       )}
       <div className="st-grp">
@@ -274,16 +297,26 @@ async function ensureOpen(client: RuntimeAdapter): Promise<void> {
   await client.connect().catch(() => undefined);
 }
 
+/** Applies only still-pending writes in submission order onto `base` so failed or settled writes never linger. */
+function mergePending(base: AnswerStyle, pending: Map<number, Partial<AnswerStyle>>): AnswerStyle {
+  const merged: AnswerStyle = { ...base };
+  for (const patch of pending.values()) Object.assign(merged, patch);
+  return merged;
+}
+
 export function HowAnswersPage({ client: injectedClient }: { client?: RuntimeAdapter } = {}) {
   const s = useStore();
   const currentShop = s.shops.current;
+  const conn = s.conn;
   const role = s.shops.list.find((r) => r.id === currentShop)?.role ?? null;
   const [style, setStyle] = useState<AnswerStyle>(() => initialStyleFor(currentShop));
   const [loadedShop, setLoadedShop] = useState<string | null>(currentShop);
   const [editable, setEditable] = useState<boolean>(() => role !== "helper");
   const [offline, setOffline] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [reloadTick, setReloadTick] = useState(0);
 
+  const pageRef = useRef<HTMLDivElement | null>(null);
   const clientRef = useRef<RuntimeAdapter | null>(injectedClient ?? null);
   // Committed tracks the last confirmed server/storage value so rapid or failed writes always merge and revert safely.
   const committedRef = useRef<AnswerStyle>(style);
@@ -291,10 +324,23 @@ export function HowAnswersPage({ client: injectedClient }: { client?: RuntimeAda
   const editableRef = useRef<boolean>(role !== "helper");
   // Holds the initial read promise for the active workspace so early clicks never overwrite unloaded server fields.
   const loadRef = useRef<Promise<boolean>>(Promise.resolve(false));
-  const pendingPatchRef = useRef<Partial<AnswerStyle>>({});
-  const pendingCountRef = useRef(0);
+  const loadFailedRef = useRef(false);
+  const prevConnRef = useRef(conn);
+  // Ordered map of outstanding writes keyed by write id so each failure/settle evicts only its own patch.
+  const pendingWritesRef = useRef<Map<number, Partial<AnswerStyle>>>(new Map());
+  const writeIdRef = useRef(0);
   const genRef = useRef(0);
   const queueRef = useRef<Promise<void>>(Promise.resolve());
+
+  // Move keyboard focus onto the page container before swapping focused controls to static Offline labels.
+  const enterOffline = () => {
+    const box = pageRef.current;
+    const active = document.activeElement;
+    if (box && active && active !== box && box.contains(active)) {
+      box.focus();
+    }
+    setOffline(true);
+  };
 
   useEffect(() => {
     if (injectedClient) {
@@ -309,6 +355,15 @@ export function HowAnswersPage({ client: injectedClient }: { client?: RuntimeAda
     };
   }, [injectedClient]);
 
+  // Recover automatically when the runtime transitions back to open after an offline or failed load.
+  useEffect(() => {
+    const prev = prevConnRef.current;
+    prevConnRef.current = conn;
+    if (prev !== "open" && conn === "open" && loadFailedRef.current) {
+      setReloadTick((n) => n + 1);
+    }
+  }, [conn]);
+
   useEffect(() => {
     const gen = ++genRef.current;
     const isMock = runtimeKind() === "mock";
@@ -316,8 +371,8 @@ export function HowAnswersPage({ client: injectedClient }: { client?: RuntimeAda
     committedRef.current = seed;
     targetShopRef.current = currentShop;
     editableRef.current = role !== "helper";
-    pendingPatchRef.current = {};
-    pendingCountRef.current = 0;
+    loadFailedRef.current = false;
+    pendingWritesRef.current.clear();
     setStyle(seed);
     setLoadedShop(currentShop);
     setEditable(role !== "helper");
@@ -336,8 +391,9 @@ export function HowAnswersPage({ client: injectedClient }: { client?: RuntimeAda
         committedRef.current = next;
         targetShopRef.current = res.shop;
         editableRef.current = res.editable;
+        loadFailedRef.current = false;
         // Preserve any in-flight optimistic edits queued before the read finished, unless the workspace is read-only.
-        setStyle(res.editable && pendingCountRef.current > 0 ? { ...next, ...pendingPatchRef.current } : next);
+        setStyle(res.editable ? mergePending(next, pendingWritesRef.current) : next);
         setLoadedShop(res.shop);
         setEditable(res.editable);
         setOffline(false);
@@ -345,9 +401,10 @@ export function HowAnswersPage({ client: injectedClient }: { client?: RuntimeAda
         return true;
       } catch (error: unknown) {
         if (!live || gen !== genRef.current) return false;
+        loadFailedRef.current = true;
         const err = error as { code?: string; message?: string };
         if (err?.code === "offline" || (!isMock && err?.code === "disconnected")) {
-          setOffline(true);
+          enterOffline();
           setLoadError(null);
         } else if (err?.code === "no_shop") {
           editableRef.current = false;
@@ -365,32 +422,28 @@ export function HowAnswersPage({ client: injectedClient }: { client?: RuntimeAda
       // Bump generation on cleanup so in-flight reads and writes never touch state after unmount or workspace switch.
       genRef.current += 1;
     };
-  }, [currentShop, role, injectedClient]);
+  }, [currentShop, role, injectedClient, reloadTick]);
 
-  const saveField = (patch: Partial<AnswerStyle>, rollback: () => void): Promise<void> => {
+  const saveField = (patch: Partial<AnswerStyle>): Promise<void> => {
     const gen = genRef.current;
-    pendingCountRef.current += 1;
-    pendingPatchRef.current = { ...pendingPatchRef.current, ...patch };
+    const id = ++writeIdRef.current;
+    pendingWritesRef.current.set(id, patch);
     const runWrite = async () => {
       try {
         const loaded = await loadRef.current;
         if (gen !== genRef.current) return;
         if (!loaded) {
-          rollback();
           throw new Error(t("ans.err.unavailable"));
         }
         if (!editableRef.current) {
-          rollback();
           throw new Error(t("ans.err.ownerOnly"));
         }
         const shop = targetShopRef.current ?? loadedShop;
         if (!shop) {
-          rollback();
           throw new Error(t("ans.err.noShop"));
         }
         const own = clientRef.current;
         if (!own) {
-          rollback();
           throw new Error(t("ans.err.unavailable"));
         }
         const payload: AnswerStyle = { ...committedRef.current, ...patch };
@@ -401,22 +454,22 @@ export function HowAnswersPage({ client: injectedClient }: { client?: RuntimeAda
           const next: AnswerStyle = { tone: res.tone, length: res.length, instructions: res.instructions };
           committedRef.current = next;
           editableRef.current = res.editable;
-          // Keep newer queued optimistic selections visible until the tail of the write queue settles.
-          setStyle(pendingCountRef.current > 1 ? { ...next, ...pendingPatchRef.current } : next);
           setEditable(res.editable);
           setOffline(false);
         } catch (error: unknown) {
           if (gen === genRef.current) {
-            rollback();
             const code = (error as { code?: string })?.code;
-            if (code === "offline") setOffline(true);
+            if (code === "offline") {
+              loadFailedRef.current = true;
+              enterOffline();
+            }
           }
           throw error;
         }
       } finally {
         if (gen === genRef.current) {
-          pendingCountRef.current = Math.max(0, pendingCountRef.current - 1);
-          if (pendingCountRef.current === 0) pendingPatchRef.current = {};
+          pendingWritesRef.current.delete(id);
+          setStyle(mergePending(committedRef.current, pendingWritesRef.current));
         }
       }
     };
@@ -427,16 +480,19 @@ export function HowAnswersPage({ client: injectedClient }: { client?: RuntimeAda
 
   const handleTone = (tone: AnswerTone) => {
     setStyle((prev) => ({ ...prev, tone }));
-    return saveField({ tone }, () => setStyle((prev) => ({ ...prev, tone: committedRef.current.tone })));
+    return saveField({ tone });
   };
 
   const handleLength = (length: AnswerLength) => {
     setStyle((prev) => ({ ...prev, length }));
-    return saveField({ length }, () => setStyle((prev) => ({ ...prev, length: committedRef.current.length })));
+    return saveField({ length });
   };
 
-  const handleInstructions = (instructions: string) =>
-    saveField({ instructions }, () => setStyle((prev) => ({ ...prev, instructions: committedRef.current.instructions })));
+  const handleInstructions = (instructions: string) => saveField({ instructions });
+
+  const handleRetry = () => {
+    setReloadTick((n) => n + 1);
+  };
 
   return (
     <HowAnswersView
@@ -445,6 +501,8 @@ export function HowAnswersPage({ client: injectedClient }: { client?: RuntimeAda
       editable={editable}
       offline={offline}
       loadError={loadError}
+      pageRef={pageRef}
+      onRetry={handleRetry}
       onTone={handleTone}
       onLength={handleLength}
       onInstructions={handleInstructions}

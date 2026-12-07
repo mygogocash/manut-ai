@@ -619,9 +619,13 @@ export class TenantObject extends DurableObject {
     wipeNotifyTenant(this.ctx.storage, body.tenant);
     await wipeUpdatesTenant(this.ctx.storage, body.tenant);
     await wipeSummaryTenant(this.ctx.storage, body.tenant);
-    await wipeAnswerStyleTenant(this.ctx.storage, body.tenant);
+    const wipedTenant = body.tenant;
     const tombstone = { deletedAt: new Date().toISOString(), tasksWiped: ids.length };
-    await this.ctx.storage.put(`tomb:${body.tenant}`, tombstone);
+    // Persist the tombstone and delete the answer style atomically so no concurrent style PUT can commit after wipe.
+    this.ctx.storage.transactionSync(() => {
+      this.ctx.storage.kv.put(`tomb:${wipedTenant}`, tombstone);
+      wipeAnswerStyleTenant(this.ctx.storage, wipedTenant);
+    });
     // The shop is gone, and so is every session that followed it: its sockets close, and each desktop learns why from
     // its next read.
     this.feed.closeAll(FEED_CLOSE.shopDeleted, "shop_deleted");
