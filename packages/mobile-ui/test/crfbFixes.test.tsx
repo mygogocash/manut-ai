@@ -11,6 +11,7 @@ import { Composer } from "../src/chat/Composer";
 import { CloudAsk } from "../src/cloud/CloudPages";
 import { refusalOf } from "../src/cloud/companion";
 import { PhoneFrame } from "../src/frame";
+import { eraseWhenSettled, keepRead, keptCopyOf, otherWriteOn, sameCopy } from "../src/offline/model";
 import { Drawer } from "../src/frame/Drawer";
 import type { PhoneChat } from "../src/frame/model";
 import { cloudReadsEn } from "../src/strings/cloudReads";
@@ -261,10 +262,11 @@ describe("Home on a signed-in phone (#571)", () => {
 });
 
 describe("the offline copy's owner after overlapping writes (CodeRabbit on #766)", () => {
-  const WS_A: CloudWorkspace = { ...OWNER, id: "t_a", you: "o-1" };
-  const WS_B: CloudWorkspace = { ...OWNER, id: "t_b", you: "o-1" };
+  const SCOPE_A = { person: "o-1", workspace: "t_a" };
+  const SCOPE_B = { person: "o-1", workspace: "t_b" };
+  const READ = { threads: [{ id: "cht-1", title: "Order", at: 1 }], messages: [], feed: [] } as never;
 
-  /** A store whose puts settle only when the test says, so two writes can answer out of the order they began in. */
+  /** A store whose puts settle only when the test says, and which says when each put begins. */
   function gatedStore() {
     const puts: Array<{ workspace: string; settle: (ok: boolean) => void }> = [];
     const store = {
@@ -275,40 +277,44 @@ describe("the offline copy's owner after overlapping writes (CodeRabbit on #766)
     };
     return { store: store as never, puts };
   }
+  const keep = (store: never, scope: typeof SCOPE_A) => keepRead(store, scope, READ, 1, "r", 0);
 
-  const thread = { id: "cht-1", title: "Order", updatedAt: "2026-12-07T01:00:00Z" };
-  const { client } = routes((r) => (r.path === "/v1/web/chat/threads" ? { status: 200, body: { threads: [thread] } } : undefined));
-  const hookFor = (offline: never) =>
-    renderHook(({ workspace }: { workspace: CloudWorkspace }) =>
-      useWorkspaceReads({ client, workspace, ended: () => {}, offline, keepWords: { you: "You", manut: "Manut" }, feedWords: null, reason: "r" }),
-    { initialProps: { workspace: WS_A } });
-
-  /** Both workspaces read and writing, nothing settled: the hook, and each workspace's pending puts. */
-  async function overlapping() {
+  it("makes writes in the order they were asked, so the copy on the disk is the last one asked", async () => {
     const { store, puts } = gatedStore();
-    const hook = hookFor(store);
-    await waitFor(() => expect(puts.some((p) => p.workspace === "t_a")).toBe(true));
-    hook.rerender({ workspace: WS_B });
-    await waitFor(() => expect(puts.some((p) => p.workspace === "t_b")).toBe(true));
-    return { hook, of: (workspace: string) => puts.filter((p) => p.workspace === workspace) };
-  }
-
-  it("names the workspace whose write began last, not the one that settled last", async () => {
-    const { hook, of } = await overlapping();
-    // The store committed A's writes and then B's, but B's answers reach the page first and A's last.
-    await act(async () => { for (const p of of("t_b")) p.settle(true); });
-    await act(async () => { for (const p of of("t_a")) p.settle(true); });
-    expect(hook.result.current.keptFor.current).toBe("t_b");
+    const first = keep(store, SCOPE_A);
+    const second = keep(store, SCOPE_B);
+    await waitFor(() => expect(puts.map((p) => p.workspace)).toEqual(["t_a"]));
+    // B's put has not begun while A's is open, so the store can never commit B before A.
+    await act(async () => puts[0]!.settle(true));
+    await waitFor(() => expect(puts.map((p) => p.workspace)).toEqual(["t_a", "t_b"]));
+    expect(keptCopyOf(store)).toEqual(SCOPE_A);
+    await act(async () => puts[1]!.settle(true));
+    await Promise.all([first, second]);
+    expect(keptCopyOf(store)).toEqual(SCOPE_B);
   });
 
-  it("holds a deferred erase until every write has settled, so a success for the deleted workspace's own write does not drop it", async () => {
-    const { hook, of } = await overlapping();
-    const erased = vi.fn();
-    hook.result.current.owedClear.current = erased;
-    // A's writes succeed first, as the deleted workspace's own; the erase is still owed while B's are on their way.
-    await act(async () => { for (const p of of("t_a")) p.settle(true); });
-    expect(erased).not.toHaveBeenCalled();
-    await act(async () => { for (const p of of("t_b")) p.settle(false); });
-    expect(erased).toHaveBeenCalledTimes(1);
+  it("counts a write from any producer of the copy, and keeps one owed erasure for each workspace", async () => {
+    const { store, puts } = gatedStore();
+    const writing = keep(store, SCOPE_A);
+    await waitFor(() => expect(puts).toHaveLength(1));
+    expect(otherWriteOn(store, "o-1", "t_b")).toBe(true);
+    expect(otherWriteOn(store, "o-1", "t_a")).toBe(false);
+    const erasedB = vi.fn();
+    const erasedC = vi.fn();
+    eraseWhenSettled(store, "o-1", "t_b", erasedB);
+    eraseWhenSettled(store, "o-1", "t_c", erasedC);
+    expect(erasedB).not.toHaveBeenCalled();
+    await act(async () => puts[0]!.settle(false));
+    await writing;
+    // The second removal did not replace the first: both run once the write has settled.
+    expect(erasedB).toHaveBeenCalledTimes(1);
+    expect(erasedC).toHaveBeenCalledTimes(1);
+  });
+
+  it("tells another person's copy of the same workspace from this one's", () => {
+    expect(sameCopy({ person: "o-2", workspace: "t_a" }, "o-1", "t_a")).toBe(false);
+    expect(sameCopy({ person: "o-1", workspace: "t_a" }, "o-1", "t_a")).toBe(true);
+    // A deletion that knows no person is matched by the workspace alone.
+    expect(sameCopy({ person: "o-2", workspace: "t_a" }, null, "t_a")).toBe(true);
   });
 });

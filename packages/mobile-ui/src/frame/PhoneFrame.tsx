@@ -23,7 +23,7 @@ import { detailOf } from "../cloud/asks";
 import { offlineEn } from "../strings/offline";
 import { cloudReadsEn } from "../strings/cloudReads";
 import { OfflineStorage } from "../offline/OfflineStorage";
-import { offlineErasing } from "../offline/model";
+import { eraseWhenSettled, keptCopyOf, offlineErasing, otherWriteOn, sameCopy } from "../offline/model";
 import { CustomizePage, DataPage, ScheduledPage, SitesPage } from "../controls";
 import { isCompanion } from "../chat/model";
 import { MobileHostProvider, useMobileHost } from "../host";
@@ -275,15 +275,10 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   // After Data controls deletes a chat on the server (or fails ambiguously post-dispatch), wipe the sealed offline copy first
   // so deleted messages never stay on disk (surfacing an honest warning if native erase fails), then refresh the drawer's cloud
   // thread list only if the same workspace is still active so a concurrent A -> B switch never loads A's threads over B.
-  const keptForRef = reads.keptFor;
-  const keepingRef = reads.keeping;
-  const owedClearRef = reads.owedClear;
-  const onChatRemoved = useCallback((_chatId: string, forWorkspace: string) => {
-    // The deletion's own workspace, not the one active when its answer arrives. A copy kept since for another workspace
-    // holds none of this chat, so wiping it would cost that workspace its offline data for nothing.
-    const kept = keptForRef.current;
-    const writing = [...keepingRef.current.keys()].some((other) => other !== forWorkspace);
-    const copyIsOurs = (kept === null || kept === forWorkspace) && !writing;
+  const onChatRemoved = useCallback((_chatId: string, forWorkspace: string, person: string | null) => {
+    // The deletion's own person and workspace, not the ones active when its answer arrives. A copy kept since for another
+    // workspace, or by another person who signed in to this one, holds none of this chat, so wiping it would cost them
+    // their offline data for nothing. The ledger is the store's own, so every writer of the copy is counted (CodeRabbit, #766).
     const refreshIfSame = () => {
       if (forWorkspace !== null && activeWorkspaceRef.current === forWorkspace) {
         void retryThreadsRef.current();
@@ -308,21 +303,25 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
         )
         .finally(refreshIfSame);
     };
-    if (copy && copyIsOurs) {
-      wipe();
+    if (!copy) {
+      refreshIfSame();
       return;
     }
-    // Another workspace's write is still on its way: if it fails, this workspace's copy is still on the disk and goes then.
-    // It runs once every write has settled, and only if the copy on disk is not another workspace's by then.
-    if (copy && writing) {
-      owedClearRef.current = () => {
-        const now = keptForRef.current;
-        if (now === null || now === forWorkspace) wipe();
-        else refreshIfSame();
-      };
+    // The copy on disk is the scope whose write committed last (writes are made in the order asked), and it is wiped unless
+    // it is another's. Another's write still on its way is waited for: if it fails, this copy is still on the disk. Each
+    // deletion keeps its own wait, so two removals never replace one another's.
+    const decide = () => {
+      const kept = keptCopyOf(copy);
+      if (kept === null || sameCopy(kept, person, forWorkspace)) wipe();
+      else refreshIfSame();
+    };
+    if (otherWriteOn(copy, person, forWorkspace)) {
+      eraseWhenSettled(copy, person, forWorkspace, decide);
+      refreshIfSame();
+      return;
     }
-    refreshIfSame();
-  }, [copy, sayToast, haptics, keptForRef, keepingRef, owedClearRef]);
+    decide();
+  }, [copy, sayToast, haptics]);
   const controls = usePhoneControls({
     factory: host.controls,
     session,
@@ -654,7 +653,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     );
   } else if (page.kind === "cloud") {
     content =
-      cloudOn && session && workspace && (page.workspace === undefined || page.workspace === workspace.id) ? (
+      showReads && session && workspace && (page.workspace === undefined || page.workspace === workspace.id) ? (
         <CloudChatPage
           key={`${workspace.id}\n${page.thread}`}
           client={session.client}

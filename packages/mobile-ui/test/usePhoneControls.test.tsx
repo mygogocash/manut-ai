@@ -141,3 +141,27 @@ describe("the budget Settings shows (CodeRabbit on #766)", () => {
     expect(seen.every((budget) => budget === undefined)).toBe(true);
   });
 });
+
+describe("an export's frame and a signed-out answer (CodeRabbit on #766)", () => {
+  it("stops handing an export over once the frame has unmounted", () => {
+    const t = setup();
+    const hook = renderHook((p: UsePhoneControlsInput) => usePhoneControls(p), { initialProps: t.props({ session: t.session, known: [OWNER] }) });
+    const input = t.inputs[0]!;
+    expect(input.isStillActive?.()).toBe(true);
+    hook.unmount();
+    expect(input.isStillActive?.()).toBe(false);
+  });
+
+  it("applies a confirmed signed-out answer once, to the session that asked, and not to a later one", () => {
+    const t = setup();
+    const hook = renderHook((p: UsePhoneControlsInput) => usePhoneControls(p), { initialProps: t.props({ session: t.session, known: [OWNER] }) });
+    const first = t.inputs[0]!;
+    first.onSessionOver?.();
+    expect(t.account.accountDeleted).toHaveBeenCalledTimes(1);
+    expect(t.onAccountDeleted).toHaveBeenCalledTimes(1);
+    hook.rerender(t.props({ session: null, known: null }));
+    hook.rerender(t.props({ session: t.session, known: [{ ...OWNER, id: "t_b" }] }));
+    first.onSessionOver?.();
+    expect(t.account.accountDeleted).toHaveBeenCalledTimes(1);
+  });
+});

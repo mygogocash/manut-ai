@@ -53,7 +53,7 @@ export interface UsePhoneControlsInput {
   readonly openData: () => void;
   readonly onEnded: () => void;
   readonly onAccountDeleted: () => void;
-  readonly onChatRemoved?: (chatId: string, workspace: string) => void;
+  readonly onChatRemoved?: (chatId: string, workspace: string, person: string | null) => void;
   readonly clock: () => number;
 }
 
@@ -136,6 +136,14 @@ export function usePhoneControls(input: UsePhoneControlsInput): PhoneControlsSta
     lastSignedIn.current = signedIn;
     sessionEpoch.current += 1;
   }
+  // False once the frame has gone (a locked or cancelled vault read replaces it): its export has nowhere to be handed over.
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const hadSession = useRef(signedIn);
   const explicitSignOut = useRef(false);
   const signOutBusy = session?.account.busy === "signOut";
@@ -168,8 +176,8 @@ export function usePhoneControls(input: UsePhoneControlsInput): PhoneControlsSta
   const handleEnded = useCallback(() => {
     endedRef.current();
   }, []);
-  const handleChatRemoved = useCallback((chatId: string, forWorkspace: string) => {
-    chatRemovedRef.current?.(chatId, forWorkspace);
+  const handleChatRemoved = useCallback((chatId: string, forWorkspace: string, person: string | null) => {
+    chatRemovedRef.current?.(chatId, forWorkspace, person);
   }, []);
   const stableNow = useCallback(() => clockRef.current(), []);
 
@@ -178,6 +186,13 @@ export function usePhoneControls(input: UsePhoneControlsInput): PhoneControlsSta
   const deletedEpoch = useRef<number | null>(null);
   const handleDeleted = useCallback(() => {
     deletedEpoch.current = sessionEpoch.current;
+    updatePrefsRef.current({ activeWorkspace: null });
+    deletedRef.current();
+    void accountRef.current?.accountDeleted();
+  }, []);
+  // A check after a lost deletion answer found the session over: the signed-out screen and the wipe of what the session
+  // read happen now, once, for the session that asked. The deletion itself stays unconfirmed and is held to be finished.
+  const handleSessionOver = useCallback(() => {
     updatePrefsRef.current({ activeWorkspace: null });
     deletedRef.current();
     void accountRef.current?.accountDeleted();
@@ -214,6 +229,9 @@ export function usePhoneControls(input: UsePhoneControlsInput): PhoneControlsSta
       onDeleted: () => {
         if (sameSession()) handleDeleted();
       },
+      onSessionOver: () => {
+        if (sameSession()) handleSessionOver();
+      },
       onJarCleanupFailed: () => {
         // The deletion signs the account out first, which advances the epoch once; only a newer sign-in replaces the session.
         const endedByDeletion =
@@ -222,11 +240,11 @@ export function usePhoneControls(input: UsePhoneControlsInput): PhoneControlsSta
       },
       onChatRemoved: handleChatRemoved,
       // The same session, not only a signed-in one: another person's sign-in to the same workspace is not this export's.
-      isStillActive: () => sameSession() && activeSessionRef.current.signedIn && activeSessionRef.current.workspaceId === forWorkspaceId,
+      isStillActive: () => mounted.current && sameSession() && activeSessionRef.current.signedIn && activeSessionRef.current.workspaceId === forWorkspaceId,
     });
     // `needsAccountOnly` rebuilds the bundle when a stopped deletion enters or leaves account-only recovery.
     // oxlint-disable-next-line react/exhaustive-deps
-  }, [factory, client, signedIn, workspace, workspaces, sourceOwner, sourceLearned, stableNow, handleEnded, handleDeleted, handleJarCleanupFailed, handleChatRemoved, needsAccountOnly]);
+  }, [factory, client, signedIn, workspace, workspaces, sourceOwner, sourceLearned, stableNow, handleEnded, handleDeleted, handleSessionOver, handleJarCleanupFailed, handleChatRemoved, needsAccountOnly]);
 
   // Read budget when Settings opens or the active workspace changes while open; tag each read with its workspace id so a
   // workspace switch never flashes the previous workspace's spend for even one render frame.

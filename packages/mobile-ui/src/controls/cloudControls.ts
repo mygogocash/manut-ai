@@ -722,10 +722,13 @@ const needsTap = (error: unknown): boolean => error instanceof Error && error.me
 export interface CloudDataOptions extends CloudControlOptions {
   /** Called once, as soon as `POST /v1/web/account/deletion` returns 200 `{ deleted: true }` and before any local cleanup. */
   readonly onDeleted: () => void;
+  /** Called when a check after a lost deletion answer confirmed the session is over: the signed-out result of that one check
+   *  is applied as it stands, and the deletion itself stays unconfirmed (held for Finish deleting, never posted again). */
+  readonly onSessionOver?: () => void;
   /** Called after `onDeleted` when this device's session jar could not be cleared, so the card can say what is left to do. */
   readonly onJarCleanupFailed?: () => void;
   /** Called when `POST /v1/web/chat/threads/remove` succeeds or fails ambiguously post-dispatch so the host wipes offline copies. */
-  readonly onChatRemoved?: (chatId: string, workspace: string) => void;
+  readonly onChatRemoved?: (chatId: string, workspace: string, person: string | null) => void;
   /** The signed-in session this adapter belongs to, kept with a held account deletion to tell who it belongs to. */
   readonly epoch?: number;
   /** Optional check verified immediately before saving an export so a workspace switch mid-export skips delivering the old file. */
@@ -746,6 +749,8 @@ export function cloudDataApi(
   const held = new Map<string, HeldAsk>();
   let deleting = false;
   const epoch = options.epoch ?? null;
+  // The person's membership id in this workspace, which says whose offline copy a chat removal may erase.
+  const person = workspaces.find((one) => one.id === shop)?.you ?? null;
   const owned: OwnedConfirmation = workspaces.filter((one) => one.role === "owner").map((one) => ({ shop: one.id, name: one.name }));
   // The export read and serialised but not yet handed over, kept only for the second tap. It lives outside the adapter,
   // under this session and workspace, so a rebuild for an unrelated workspace's new name does not lose it; one export is
@@ -755,9 +760,10 @@ export function cloudDataApi(
   const setPrepared = (next: { readonly name: string; readonly body: string } | null) => {
     preparedExport = next ? { slot, ...next } : null;
   };
-  const failedDelivery = (error: unknown): Done<string> => {
+  const failedDelivery = (error: unknown, only?: object): Done<string> => {
     if (needsTap(error)) return { ok: false, code: "export_ready" };
-    setPrepared(null);
+    // When `only` is given, the failure is that file's and clears it only while it is still the one held.
+    if (only === undefined || getPrepared() === only) setPrepared(null);
     return { ok: false, code: "save_failed" };
   };
 
@@ -779,10 +785,11 @@ export function cloudDataApi(
       }
       return handedOver.then(
         (): Done<string> => {
-          setPrepared(null);
+          // Only the file this call handed over: a newer export staged meanwhile (here, for the same workspace) stays.
+          if (getPrepared() === ready) setPrepared(null);
           return { ok: true, value: ready.name };
         },
-        (error: unknown) => failedDelivery(error),
+        (error: unknown) => failedDelivery(error, ready),
       );
     },
     async exportData() {
@@ -901,13 +908,13 @@ export function cloudDataApi(
           if (!retryableUnspent) {
             mine.spent = true;
             held.delete(ask.id);
-            options.onChatRemoved?.(chat.id, shop);
+            options.onChatRemoved?.(chat.id, shop, person);
           }
           return done;
         }
         mine.spent = true;
         held.delete(ask.id);
-        options.onChatRemoved?.(chat.id, shop);
+        options.onChatRemoved?.(chat.id, shop, person);
         return { ok: true, value: null };
       } finally {
         mine.spending = false;
@@ -949,7 +956,7 @@ export function cloudDataApi(
           // (never the deletion itself): a session that is over leaves the signed-in screens at once.
           hold();
           const check = await client.workspaces();
-          if (check.ok && !check.value.signedIn) options.onEnded?.();
+          if (check.ok && !check.value.signedIn) (options.onSessionOver ?? options.onEnded)?.();
           return { ok: false, code: "network" };
         }
         const answer = result.value;
@@ -1008,7 +1015,8 @@ export interface CloudControlsInput {
   readonly onEnded: () => void;
   readonly onDeleted: () => void;
   readonly onJarCleanupFailed?: () => void;
-  readonly onChatRemoved?: (chatId: string, workspace: string) => void;
+  readonly onSessionOver?: () => void;
+  readonly onChatRemoved?: (chatId: string, workspace: string, person: string | null) => void;
   readonly epoch?: number;
   readonly isStillActive?: () => boolean;
 }
@@ -1034,7 +1042,7 @@ export interface CloudControlsFactoryOptions {
 /** Builds a `CloudControlsFactory` enforcing owner vs helper scoping identically to `/app/` (344a, 344b, 344d). */
 export function createCloudControlsFactory(factoryOptions: CloudControlsFactoryOptions = {}): CloudControlsFactory {
   return (input) => {
-    const { client, workspace, workspaces, words, now, onEnded, onDeleted, onJarCleanupFailed, onChatRemoved, isStillActive, epoch } = input;
+    const { client, workspace, workspaces, words, now, onEnded, onDeleted, onJarCleanupFailed, onSessionOver, onChatRemoved, isStillActive, epoch } = input;
     const base: CloudControlOptions = {
       now,
       onEnded,
@@ -1046,6 +1054,7 @@ export function createCloudControlsFactory(factoryOptions: CloudControlsFactoryO
       ...base,
       onDeleted,
       ...(onJarCleanupFailed ? { onJarCleanupFailed } : {}),
+      ...(onSessionOver ? { onSessionOver } : {}),
       ...(onChatRemoved ? { onChatRemoved } : {}),
       ...(epoch !== undefined ? { epoch } : {}),
       ...(isStillActive ? { isStillActive } : {}),

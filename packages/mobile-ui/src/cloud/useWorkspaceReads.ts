@@ -177,46 +177,11 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
   // The erasure count when a read begins, handed to `keep` when it ends, so an erase (sign-out) that came while it was on its
   // way, even one that came before `keep` was called, stops the write (CodeRabbit, #575; coderabbit-standard, stale async result).
   const erasedNow = useCallback(() => (offline ? offlineErasures(offline) : 0), [offline]);
-  // The workspace the offline copy was last kept for (the store holds one scope's copy), so a deletion that finishes late
-  // wipes the copy only when it is the copy of the workspace the deletion was in.
-  const keptFor = useRef<string | null>(null);
-  // The workspace whose write to the store has left but not answered. The store may commit it before `keptFor` learns, so a
-  // deletion for another workspace must not wipe the copy while one is on its way; it leaves that wipe in `owedClear`,
-  // which runs only if the write then fails and the deleted workspace's own copy is therefore still on the disk.
-  // A count per workspace, since several reads of one workspace keep their copies at once and one settling is not all.
-  const keeping = useRef(new Map<string, number>());
-  const owedClear = useRef<(() => void) | null>(null);
-  // The store commits writes one at a time in the order they begin, so the copy on disk is the newest ticket that was kept,
-  // not the write that happened to settle last. Each keep takes a ticket as it begins and `keptFor` follows the highest.
-  const keepTicket = useRef(0);
-  const keptTicket = useRef(0);
+  // The offline store's own ledger (`keepRead`) records which scope's copy is on the disk and which writes are on their way,
+  // for this hook's reads and an open chat's alike, so a deletion that finishes late reads one record and not this hook's.
   const keep = useCallback(
     (read: Parameters<typeof offlineReadOf>[1], since: number) => {
-      const forShop = scope?.workspace ?? null;
-      const writes = keeping.current;
-      if (forShop !== null) writes.set(forShop, (writes.get(forShop) ?? 0) + 1);
-      const ticket = ++keepTicket.current;
-      void keepRead(offline, scope, offlineReadOf(keepWords, read), clock(), reason, since)
-        .catch(() => false)
-        .then((kept) => {
-          if (kept && ticket > keptTicket.current) {
-            keptTicket.current = ticket;
-            keptFor.current = forShop;
-          }
-          if (forShop !== null) {
-            const left = (writes.get(forShop) ?? 1) - 1;
-            if (left > 0) writes.set(forShop, left);
-            else writes.delete(forShop);
-          }
-          // A deferred erase waits for every competing write to settle, since a success for the deleted workspace's own
-          // chat list merges entries and does not remove the deleted one. It then runs unless the copy on disk now belongs
-          // to another workspace, whose data the erase would cost for nothing.
-          const owed = owedClear.current;
-          if (owed && writes.size === 0) {
-            owedClear.current = null;
-            owed();
-          }
-        });
+      void keepRead(offline, scope, offlineReadOf(keepWords, read), clock(), reason, since).catch(() => false);
     },
     // The scope is two strings of the workspace; the rest are the host's and stay as they are.
     // oxlint-disable-next-line react/exhaustive-deps
@@ -439,7 +404,6 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
     sendError,
     outcomes: fresh ? outcomes : (EMPTY_OUTCOMES as ReadonlyMap<string, Outcome>),
     deciding,
-    keptFor, keeping, owedClear,
     retry: load, retryThreads, retryAsks, readEarlier, send, decide,
   };
 }

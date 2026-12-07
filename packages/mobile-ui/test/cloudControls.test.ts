@@ -240,6 +240,35 @@ describe("CloudClient.webShop and accountDeletion transport rules", () => {
     expect(order).toEqual(["/v1/web/account/deletion", "signed-out", "forget", "/v1/web/sign-in"]);
   });
 
+  it("keeps a sign-in waiting for the first deletion when a second one is refused at once (CodeRabbit on #766)", async () => {
+    const first = deferred<CloudReply>();
+    const order: string[] = [];
+    let deletions = 0;
+    const transport: CloudTransport = {
+      send: (request) => {
+        order.push(request.path);
+        if (request.path !== "/v1/web/account/deletion") return Promise.resolve({ status: 200, body: { signedIn: true } });
+        deletions += 1;
+        return deletions === 1 ? first.promise : Promise.resolve({ status: 409, body: { error: "deletion_running" } });
+      },
+      forget: async () => true,
+    };
+    const client = cloudClient(transport);
+    // A read first, so the client is warm and the second deletion is not queued behind the first by the cold-start gate.
+    await client.approvals(SHOP, "open");
+    const one = client.accountDeletion([{ shop: SHOP, name: "Baan Mali" }]);
+    await vi.waitFor(() => expect(deletions).toBe(1));
+    // The second call is answered and finished first; it must not release the barrier the first still holds.
+    await client.accountDeletion([{ shop: SHOP, name: "Baan Mali" }]);
+    const signing = client.signIn("a@b.co", "123456");
+    for (let i = 0; i < 6; i += 1) await Promise.resolve();
+    expect(order).not.toContain("/v1/web/sign-in");
+    first.resolve({ status: 200, body: { deleted: true } });
+    await one;
+    expect((await signing).ok).toBe(true);
+    expect(order.indexOf("/v1/web/sign-in")).toBeGreaterThan(order.lastIndexOf("/v1/web/account/deletion"));
+  });
+
   it("does not spend a sign-in code while a pending jar clear still fails, and signs in once it clears (CodeRabbit on #766)", async () => {
     const sent: CloudRequest[] = [];
     let jarWorks = false;
@@ -1147,6 +1176,18 @@ describe("a held account deletion belongs to the person and the deletion that ma
     expect(await api.deleteAccount(conf)).toEqual({ ok: false, code: "network" });
     expect(ended).toBe(1);
     expect(sent.filter((r) => r.path === "/v1/web/account/deletion")).toHaveLength(1);
+    // The signed-out answer of that one check is applied as it stands, not asked for again (a second check could fail
+    // offline and leave the previous workspace on screen), and the deletion stays unconfirmed and held.
+    let over = 0;
+    let appliedEnded = 0;
+    const applied = cloudDataApi(client, "ws_x", [X], { onDeleted: () => {}, onEnded: () => (appliedEnded += 1), onSessionOver: () => (over += 1), epoch: 1 });
+    const sentBefore = sent.length;
+    expect(await applied.deleteAccount(conf)).toEqual({ ok: false, code: "network" });
+    expect(over).toBe(1);
+    expect(appliedEnded).toBe(0);
+    // One deletion request that was lost and one session check, nothing else (no second check).
+    expect(sent.length - sentBefore).toBe(2);
+    expect(applied.pending()).toEqual(conf);
     // Still signed in: nothing ends, and the confirmation stays for Finish deleting.
     signedIn = true;
     expect(await api.deleteAccount(conf)).toEqual({ ok: false, code: "network" });
@@ -1185,19 +1226,60 @@ describe("a held account deletion belongs to the person and the deletion that ma
     const { client } = makeTransport(() => ({ status: 200, body: { tenant: "ws_x" } }));
     let active = true;
     const gate = deferred<void>();
+    const saveStarted = deferred<void>();
     const api = cloudDataApi(client, "ws_x", [X], {
       onDeleted: () => {},
       epoch: 1,
       now: () => NOW,
       isStillActive: () => active,
-      save: () => gate.promise.then(() => { throw new Error("share_needs_tap"); }),
+      save: () => {
+        saveStarted.resolve();
+        return gate.promise.then(() => { throw new Error("share_needs_tap"); });
+      },
     });
     const exporting = api.exportData();
-    await vi.waitFor(() => expect(active).toBe(true));
+    // The switch comes only once the save is pending, so the guard that is tested is the one after the save.
+    await saveStarted.promise;
     active = false;
     gate.resolve();
     expect(await exporting).toEqual({ ok: false, code: "workspace_changed" });
     expect(await api.finishExport!()).toEqual({ ok: false, code: "save_failed" });
+  });
+
+  it("clears only the export that finished sharing, not a newer one staged while it was handed over", async () => {
+    forgetPreparedExport();
+    const { client } = makeTransport(() => ({ status: 200, body: { tenant: "ws_x" } }));
+    const gate = deferred<void>();
+    const saveStarted = deferred<void>();
+    let calls = 0;
+    const api = cloudDataApi(client, "ws_x", [X], {
+      onDeleted: () => {},
+      epoch: 1,
+      now: () => NOW,
+      save: () => {
+        calls += 1;
+        // The first call asks for a tap and stages the file; the second (A's finish) waits; the third is the newer finish.
+        if (calls === 1) throw new Error("share_needs_tap");
+        if (calls === 2) { saveStarted.resolve(); return gate.promise; }
+        return undefined;
+      },
+    });
+    expect(await api.exportData()).toEqual({ ok: false, code: "export_ready" });
+    const finishing = api.finishExport!();
+    await saveStarted.promise;
+    // A newer export is staged for the same workspace while the first is still being handed over.
+    const staged = cloudDataApi(client, "ws_x", [X], {
+      onDeleted: () => {},
+      epoch: 1,
+      now: () => NOW + 1000,
+      save: () => { throw new Error("share_needs_tap"); },
+    });
+    expect(await staged.exportData()).toEqual({ ok: false, code: "export_ready" });
+    gate.resolve();
+    expect((await finishing).ok).toBe(true);
+    // The first one's completion left the newer file where it was, so its tap still has something to hand over.
+    expect((await api.finishExport!()).ok).toBe(true);
+    expect(calls).toBe(3);
   });
 
   it("forgets the held confirmation on name_mismatch, so the person types a new name", async () => {

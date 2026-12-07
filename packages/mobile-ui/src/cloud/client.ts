@@ -380,7 +380,9 @@ export function cloudClient(transport: CloudTransport): CloudClient {
   // The clear a confirmed account deletion is running now. A sign-in waits for it: the native jar refuses (or wipes) the
   // answer of a request that began before a clear, which would spend the single-use code and leave the phone signed out.
   let deletionClear: Promise<void> | null = null;
-  let deletionRunning: Promise<void> | null = null;
+  // Every account deletion on its way, not the newest alone: a second call that is refused at once must not release the
+  // sign-in barrier the first still holds.
+  const deletionsRunning = new Set<Promise<void>>();
 
   // The one retry in flight. A workspace check and a sign-in that overlap share it, so the native clear (which runs in its
   // own task on the phone) is never started twice and a sign-in request never begins while a clear is still pending.
@@ -457,7 +459,7 @@ export function cloudClient(transport: CloudTransport): CloudClient {
       // would be cleared by the next pending clear and the person would be told they are signed out after signing in.
       // An account deletion still on its way is waited for first: its answer's Set-Cookie clears would otherwise apply to
       // the session this sign-in creates, and the single-use code would be spent on a session that is then ended.
-      if (deletionRunning) await deletionRunning;
+      while (deletionsRunning.size > 0) await Promise.all([...deletionsRunning]);
       if (deletionClear) await deletionClear;
       if (!(await retryPendingJarForget())) return no({ kind: "failed" });
       warm = false;
@@ -617,10 +619,8 @@ export function cloudClient(transport: CloudTransport): CloudClient {
       })();
       // Tracked until it settles, so a sign-in waits for this answer's cookie clears before it starts its own session.
       const mark = running.then(() => undefined, () => undefined);
-      deletionRunning = mark;
-      void mark.then(() => {
-        if (deletionRunning === mark) deletionRunning = null;
-      });
+      deletionsRunning.add(mark);
+      void mark.then(() => deletionsRunning.delete(mark));
       return running;
     },
     chatLinks: (workspace) =>
