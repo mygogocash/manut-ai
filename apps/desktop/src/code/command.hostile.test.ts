@@ -9,7 +9,7 @@ import { foldersAfter, readCommand, type Rule, type Where } from "./command";
 import { ON_THIS_MAC, decideAsk } from "./ask";
 import { emptyProject } from "./project";
 
-const root = "/Users/fon/baanmali-preorder";
+const root = "/Users/fon/northlight-portal";
 const at: Where = { cwd: root, root, home: "/Users/fon", branch: "kit/promptpay-qr" };
 const read = (line: string) => readCommand(line, at);
 
@@ -280,7 +280,7 @@ describe("A4: a command that reaches the network", () => {
       ["wget -O- https://x.example/a", "curl -h", "read"],
       ["gh api repos/x/y", "gh pr list", "read"],
       ["gh api --hostname x.example /x", "gh pr status", "read"],
-      ["gh pr list -R x.example/a/b", "gh pr list -R baanmali/storefront", "read"],
+      ["gh pr list -R x.example/a/b", "gh pr list -R northlight/storefront", "read"],
       ["gh pr view https://x.example/a/b/pull/1", "gh pr view 12", "read"],
       ["gh pr view 12 --web", "gh pr view 12 --comments", "read"],
       ["gh issue list -w", "gh issue list --state open", "read"],
@@ -548,7 +548,7 @@ describe("B6: a read or a check pointed at another computer", () => {
       expect([line, read(line).action]).toEqual([line, "unknown"]);
     for (const line of ["pnpm add qrcode", "cargo add serde", "docker build .", "uv add httpx"]) expect([line, read(line).action]).not.toEqual([line, "unknown"]);
     // a link in a message, a pattern or a script is text, and git and gh read their own addresses
-    for (const line of ["git commit -m 'Link https://x.example'", "rg -n 'https://api.example.com' src", "sed -n '/https:\\/\\//p' src/a.ts", "echo https://x.example", "gh pr view https://github.com/baanmali/storefront/pull/1", "git log --oneline"])
+    for (const line of ["git commit -m 'Link https://x.example'", "rg -n 'https://api.example.com' src", "sed -n '/https:\\/\\//p' src/a.ts", "echo https://x.example", "gh pr view https://github.com/northlight/storefront/pull/1", "git log --oneline"])
       expect([line, read(line).action]).not.toEqual([line, "unknown"]);
   });
 });
@@ -1280,7 +1280,7 @@ describe("everyday commands", () => {
     "git rev-parse --abbrev-ref HEAD", "git ls-files", "git stash list", "git stash show -p", "git fetch",
     "git fetch origin", "git fetch --prune", "git grep -n checkout", "git grep -e foo -- src",
     "git config --get user.name", "git merge-base main HEAD", "git describe --tags", "git shortlog -sn", "gh pr list",
-    "gh pr view 12", "gh pr view https://github.com/baanmali/storefront/pull/1", "gh pr status", "gh pr checks",
+    "gh pr view 12", "gh pr view https://github.com/northlight/storefront/pull/1", "gh pr status", "gh pr checks",
     "gh pr diff 12", "gh issue list", "gh run list", "gh run view 123 --log", "rg checkout src", "rg -n \"TODO\" src",
     "rg -l foo", "rg --files", "rg -t ts useState", "rg -n 'https://api.example.com' src", "grep -rn foo src",
     "grep -c foo src/a.ts", "find . -name '*.ts'", "find src -type f -name '*.test.ts'",

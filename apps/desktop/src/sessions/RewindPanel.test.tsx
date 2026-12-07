@@ -10,7 +10,7 @@ import { withoutTags } from "../withoutTags";
 const turns = [
   { id: "local-s3", title: "Thai date format" },
   { id: "local-s2", title: "PromptPay QR at checkout" },
-  { id: "local-s1", title: "Fix stock sync with Shopee" },
+  { id: "local-s1", title: "Fix invoice sync with Xero" },
 ];
 
 function props(over: Partial<RewindPanelProps> = {}): RewindPanelProps {
@@ -48,7 +48,7 @@ describe("the Rewind panel", () => {
   it("draws the canvas's panel: the turns to rewind to before, newest first, the one picked, and the promise", () => {
     const p = props();
     const radios = byId(p, "rewind-turn");
-    expect(radios.map((r) => r.props.title)).toEqual(["Thai date format", "PromptPay QR at checkout", "Fix stock sync with Shopee"]);
+    expect(radios.map((r) => r.props.title)).toEqual(["Thai date format", "PromptPay QR at checkout", "Fix invoice sync with Xero"]);
     expect(radios.map((r) => r.props["aria-checked"])).toEqual([true, false, false]);
     expect(radios.every((r) => r.props.role === "radio")).toBe(true);
     const page = text(html(p));

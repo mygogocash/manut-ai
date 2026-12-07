@@ -141,7 +141,7 @@ test("the empty section's New session row opens a New session chat, then gives w
   await expect.poll(async () => (await calls(page)).find((c) => c.op === "chat.start")).toMatchObject({ agent: "claude", cwd: "/home/you/.manut/lanes/manut/hello" });
 });
 
-test("an approval card in a session: Deny first, answered with Allow for session, the row waits", async ({ page }) => {
+test("an approval card in a session: Deny first, answered with Allow for the rest of this chat, the row waits", async ({ page }) => {
   await open(page);
   await draft(page, "claude");
   await page.getByTestId("composer").fill("/approve");
@@ -151,7 +151,7 @@ test("an approval card in a session: Deny first, answered with Allow for session
   await expect(card).toContainText("Run this command?");
   await expect(card.locator(".card-cmd")).toHaveText("rm -rf ./build");
   await expect(card.getByTestId("card-risk")).toContainText("Deletes files");
-  expect(await card.locator(".card-btn").allInnerTexts()).toEqual(["Deny", "Allow once", "Allow for session"]);
+  expect(await card.locator(".card-btn").allInnerTexts()).toEqual(["Not now", "Approve", "Allow for the rest of this chat"]);
   const row = page.locator("[data-testid=session-list] .ss-row").first();
   await expect(row).toHaveAttribute("data-needs-you", "true");
   // one amber signal pair in the row ("waiting" and the dot): the line under the name stays the gray agent name
@@ -164,8 +164,8 @@ test("an approval card in a session: Deny first, answered with Allow for session
   // the activity line waits with the card
   await expect(page.getByTestId("activity-text")).toContainText("Needs you");
 
-  await card.getByRole("button", { name: "Allow for session" }).click();
-  await expect(page.getByTestId("card-line")).toContainText("Allowed for session");
+  await card.getByRole("button", { name: "Allow for the rest of this chat" }).click();
+  await expect(page.getByTestId("card-line")).toContainText("Approved for the rest of this chat");
   await expect(page.getByTestId("bubble-bot").last()).toHaveText("Cleaned the build folder (allowed for this session).");
   await expect(row).not.toHaveAttribute("data-needs-you", "true");
   const approve = (await calls(page)).find((c) => c.op === "chat.input" && c.input?.kind === "approve")!;
@@ -370,7 +370,7 @@ test("the approval card says which folder the command runs in", async ({ page })
   const card = page.getByTestId("card-approval");
   await expect(card.locator(".card-cmd")).toHaveText("rm -rf ./build");
   await expect(card.getByTestId("card-cwd")).toHaveText("in /home/you/code/web-app");
-  await expect(card.getByRole("button")).toHaveText(["Deny", "Allow once", "Allow for session"]);
+  await expect(card.getByRole("button")).toHaveText(["Not now", "Approve", "Allow for the rest of this chat"]);
 });
 
 test("screenshots: a chat session with an approval, dark and light", async ({ page }) => {
@@ -396,7 +396,7 @@ test("screenshots: a chat session with an approval, dark and light", async ({ pa
   });
   await settle(page);
   await page.screenshot({ path: join(SHOTS, "T14-chat-light.png") });
-  await page.getByTestId("card-approval").getByRole("button", { name: "Allow once" }).click();
+  await page.getByTestId("card-approval").getByRole("button", { name: "Approve" }).click();
   await expect(page.getByTestId("card-line")).toBeVisible();
   await page.getByTestId("model-pill").click();
   await page.waitForTimeout(250);

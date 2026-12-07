@@ -23,6 +23,11 @@
 # 47293651935 spent the re-run on jobs that had been cancelled): the entry gets a fresh run instead, and keeps its re-run.
 # Exits after IDLE_MIN minutes (default 180) with nothing queued.
 #
+# Stacked pull requests (item 299f, 6 Dec 2026): an entry whose pull request is based on another item's branch, not alpha,
+# waits in the queue (not held; the entries behind it go first) until that base's pull request has merged and its own base
+# is alpha. Right after each merge it pushes, the queue changes the base of every open pull request stacked on the merged
+# branch to alpha, before anything deletes that branch, so the child then goes through CI on alpha as any entry does.
+#
 # Since item 299b (4 Dec 2026) a push of a helper's branch starts no CI run (ci.yml runs on pushes of main and alpha
 # alone), so the queue starts the runs it merges on by `gh workflow run`, once per head (merge-dispatched.txt), and once
 # more for each run of it that was cancelled. Only an entry within the lookahead gets one. A green run the helper
@@ -42,6 +47,9 @@ lw="${LEAD_WORKTREE:-$T/lead}"   # the worktree it merges in, on alpha (the fork
 scripts="$lw/.claude/skills/lead-merge/scripts"
 # The scripts beside this one, for merge-disjoint.sh: the lead's copy when it has one, as finish-item.sh is taken.
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# pr_based_on and pr_retarget, for the pull requests stacked on a branch the queue merged (item 299f).
+# shellcheck source=item-pr.sh
+. "$here/item-pr.sh"
 [ -x "$scripts/merge-disjoint.sh" ] || scripts=$here
 qd=${MERGE_QUEUE_DIR:-/tmp/lead-cc}
 q=$qd/merge-queue.txt; held=$qd/merge-held.txt; lock=$qd/merge-queue.lock
@@ -68,6 +76,11 @@ said=""; said_alpha=""
 note() { case "$said" in *"|$1|"*) return 0 ;; esac; said="$said|$1|"; log "$1"; }
 locked() { local i; for i in $(seq 1 100); do mkdir "$lock" 2>/dev/null && { "$@"; local r=$?; rmdir "$lock"; return $r; }; sleep 0.2; done; log "queue lock stuck"; return 1; }
 drop() { grep -vxF -- "$1" "$q" > "$q.tmp"; mv "$q.tmp" "$q"; }
+# gh 2.106 (25 Nov 2026) writes a "hint: ... gh event listen" block to stderr after every read of a pull request: a
+# "hint:" line and the indented lines under it. A script's output read into a log line or a hold's reason would show
+# only that block, as the queue's log did on 6 Dec ("not merged without a run (hint: if you need to wait ..."), so the
+# block is dropped there. Any other line is kept.
+unhinted() { awk '/^hint: /{skip=1; next} skip && /^[[:space:]]/{next} {skip=0; print}'; }
 hold() { locked drop "$1"; printf '%s\t%s\n' "$1" "$2" >> "$held"; log "HELD #$(cut -d: -f2 <<<"$1"): $2"; }
 
 # The newest CI run (push or workflow_dispatch, as ci-wait.sh counts them) of <branch> at <sha>: "<state> <id> <attempt>",
@@ -127,14 +140,65 @@ alpha_health() {
   alpha_red="alpha red after $pr (run $id): gh run view $id --repo $repo --log-failed"
 }
 
-# "merged" or "closed" when GitHub shows pull request <pr> so, else "" (open, or GitHub could not be read, when the entry
-# is worked on as before). The lead sometimes merges an entry by hand, or one is contained in another and closed, while it
-# is still queued; the queue then took alpha into a branch that was already done with, or held it on a conflict (item 299e).
-pr_done() {
-  case "$(gh pr view "$1" --repo "$repo" --json state --jq .state 2>/dev/null)" in
-    MERGED) echo merged ;;
-    CLOSED) echo closed ;;
+# "<state> <base>" of pull request <pr>: state "merged" or "closed" when GitHub shows it so, "open" when it does, and
+# "unknown" (base "-") when GitHub could not be read. The lead sometimes merges an entry by hand, or one is contained in
+# another and closed, while it is still queued; the queue then took alpha into a branch that was already done with, or
+# held it on a conflict (item 299e). The base is read in the same call, so a stacked entry costs no more reads (item
+# 299f). An unread entry is left queued and looked at again next pass: guessed "open" with no base, a stacked child would
+# be taken for an ordinary entry, refused by finish-item.sh and moved to merge-held.txt (CodeRabbit on #606).
+pr_state() {
+  local st base
+  read -r st base <<<"$(gh pr view "$1" --repo "$repo" --json state,baseRefName --jq '"\(.state) \(.baseRefName)"' 2>/dev/null)"
+  case "${st:-}" in
+    MERGED) st=merged ;;
+    CLOSED) st=closed ;;
+    OPEN) st=open ;;
+    *) st=unknown; base=- ;;
   esac
+  echo "$st ${base:--}"
+}
+
+# 0 when entry <e>, pull request <pr>, is not to be worked on this pass: it is merged or closed on GitHub (dropped from
+# the queue), its state could not be read (left queued), or it is stacked on another item's branch (it waits, saying so
+# once). 1 when it is an ordinary open entry. Called before anything that can hold an entry, CI handling included, so a
+# stacked child is never held for a red run on a base that is about to change (CodeRabbit on #606).
+entry_skipped() {
+  local e=$1 pr=$2 st base_of
+  read -r st base_of <<<"$(pr_state "$pr")"
+  case "$st" in
+    merged|closed) locked drop "$e"; log "#$pr is already $st on GitHub: dropped"; return 0 ;;
+    unknown) note "#$pr waits: GitHub cannot say what state it is in or what it is based on"; return 0 ;;
+  esac
+  stacked_wait "$pr" "$base_of"
+}
+
+# 0 when <base>, the branch entry #<pr> is based on, is another item's (a stacked pull request, item 299f): the entry waits
+# for its parent to merge and for its own base to become alpha, saying so once while alpha stays where it is. Merged
+# before, it would carry the parent's unmerged commits into alpha, and finish-item.sh would refuse it anyway.
+stacked_wait() {
+  local pr=$1 base=$2
+  # Only another item's branch: alpha is no stack, and a pull request into main or a pilot/ branch goes on to finish-item.sh,
+  # which holds it with the reason.
+  { [ "$base" != - ] && pr_item_branch "$base"; } || return 1
+  note "#$pr waits: stacked on $base, it merges once that branch's pull request has merged and its base is alpha"
+  return 0
+}
+
+# Right after the queue pushed a merge of <branch>: every open pull request stacked on it is based on alpha from now on,
+# before GitHub or delete-merged.sh deletes the branch, which would close them unmerged. GitHub also does this itself
+# when it deletes a merged branch; doing it here covers a branch it keeps, and says so in the log. A child then takes
+# alpha in and gets its CI run as any entry does. A failure is logged and changes nothing else: the child waits on.
+retarget_children() {
+  local br=$1 kids c
+  kids=$(pr_based_on "$br" 2>/dev/null) || { log "could not read which pull requests are stacked on $br: change their base to alpha by hand"; return 0; }
+  for c in $kids; do
+    if pr_retarget "$c" 2>/dev/null; then
+      log "#$c was stacked on $br: its base is now alpha; it takes alpha in and runs CI as any entry"
+    else
+      log "#$c is stacked on $br, and GitHub would not change its base to alpha: change it by hand (gh api -X PATCH repos/$repo/pulls/$c -f base=alpha)"
+    fi
+  done
+  return 0
 }
 
 # 0 when the current alpha may take a merge that has no CI run of its own: its head was not itself such a merge, or that
@@ -187,7 +251,7 @@ entry_ci() {
       # Green on an older alpha: the front may merge with no new run (merge-disjoint.sh decides); one behind it waits
       # for its turn rather than spend a run that may not be needed.
       green) if [ "$front" = 1 ]; then ready="$e"; ready_how=disjoint; else inflight="#$pr"; fi ;;
-      pending) inflight="#$pr" ;;
+      pending) inflight="#$pr"; unstick "$pr" "$id" ;;
       # No run, a cancelled one, or a red one on an older alpha: take alpha in and run it there, where a red counts.
       *) [ "$window" = 1 ] && want_refresh=1 ;;
     esac
@@ -205,9 +269,22 @@ entry_ci() {
     # Behind the lookahead nothing is started: by the time it is near the front, alpha has moved.
     cancelled) [ "$window" = 1 ] && dispatch_once "$pr" "$br" "$head" "$head after $id" "run $id was cancelled, not failed" ;;
     none) [ "$window" = 1 ] && dispatch_once "$pr" "$br" "$head" "$head" "no run on ${head:0:8}" ;;
-    *) inflight="#$pr" ;;   # pending: a run on the current alpha is going
+    *) inflight="#$pr"; unstick "$pr" "$id" ;;   # pending: a run on the current alpha is going
   esac
   return 0
+}
+
+# Force-cancels run <id> when one of its jobs has waited for a runner longer than STUCK_MIN minutes (default 30), and
+# says so; the next pass then sees a cancelled run and starts a fresh one. On 6 Dec a run's last job sat queued on a
+# Depot runner for seven and a half hours with every other job done, and the queue waited on it all night; a plain
+# `gh run cancel` did not land on a job no runner had taken, so this uses force-cancel.
+unstick() {
+  local pr=$1 id=$2 n
+  n=$(gh run view "$id" --repo "$repo" --json jobs \
+    --jq "[.jobs[] | select(.status == \"queued\" and .startedAt != null and (now - (.startedAt | fromdateiso8601)) > ${STUCK_MIN:-30} * 60)] | length" 2>/dev/null) || return 0
+  [ "${n:-0}" -gt 0 ] 2>/dev/null || return 0
+  gh api -X POST "repos/$repo/actions/runs/$id/force-cancel" > /dev/null 2>&1 &&
+    log "#$pr: run $id had a job waiting for a runner over ${STUCK_MIN:-30} minutes; force-cancelled it, a fresh run follows"
 }
 
 # Fast-forward worktree <dir> on <branch> to GitHub's copy. Fails only when the two have diverged.
@@ -317,20 +394,25 @@ merged_as() {
   echo "$sha $ready_pr $how" >> "$merged_log"
   locked drop "$ready"; merged=$((merged+1)); merged_now=1
   log "#$ready_pr merged; alpha now ${sha:0:8}"
+  retarget_children "$ready_br"
 }
 
-# 0 when CodeRabbit's review of the ready entry is clean, read with cr-state.sh beside this script. requeue.sh puts held
+# 0 when CodeRabbit's review of the ready entry is clean, read with cr-state.sh beside this script. Both ways of merging
+# are then given the head this pass picked (EXPECT_HEAD) and refuse any other, so a push after the check never merges
+# unreviewed (CodeRabbit on #605). requeue.sh puts held
 # entries back without asking it, and CodeRabbit posts new findings on the heads the queue makes by taking alpha in, so
 # an entry can reach the front with findings open (item 299e). Findings open: it goes back to cr-wait.txt, where
 # cr-sweep.sh hands it on when they are settled. Anything else (still reviewing, not reviewed, GitHub not readable): it
-# stays queued, and nothing merges this pass.
+# stays queued, and nothing merges this pass. A real commit CodeRabbit has not reviewed reads "none", and --ask asks it
+# once a head with "@coderabbitai review": with its automatic review of each push turned off, to save its hourly
+# allowance, nothing else would, and the entry would wait at the front for ever.
 to_cr_wait() { drop "$1"; printf '%s\n' "$1" >> "$cr_wait"; }
 cr_clear() {
   local st
   # CR_GATE=off (the owner, 6 Dec 2026: "for pending pr if ci pass merge it"): green CI alone merges; CodeRabbit's
   # findings are still fixed afterwards, in follow-up pull requests.
   [ "${CR_GATE:-on}" = off ] && return 0
-  st=$(bash "$here/cr-state.sh" "$ready_pr" 2>/dev/null) || st=""
+  st=$(bash "$here/cr-state.sh" "$ready_pr" --ask 2>/dev/null) || st=""
   case "$st" in
     clean) return 0 ;;
     "open "*)
@@ -346,9 +428,9 @@ merge_checked() {
   cr_clear || return 0
   msg=$(msg_for "$ready_pr" "$ready_item" "$ready_title" checked)
   log "merging #$ready_pr ($ready_item): green on the current alpha"
-  if ! (cd "$lw" && LEAD_WORKTREE="$lw" bash "$scripts/finish-item.sh" --ci "$ready_d" "$msg" > "$qd/finish-$ready_pr.log" 2>&1); then
+  if ! (cd "$lw" && LEAD_WORKTREE="$lw" EXPECT_HEAD="$ready_head" bash "$scripts/finish-item.sh" --ci "$ready_d" "$msg" > "$qd/finish-$ready_pr.log" 2>&1); then
     [ "$(git -C "$lw" rev-parse HEAD)" = "$(git -C "$lw" rev-parse origin/alpha)" ] || { log "the merge worktree moved off alpha after #$ready_pr was refused: stop"; return 2; }
-    hold "$ready" "not merged: $(tail -3 "$qd/finish-$ready_pr.log" | tr '\n' ' ')"; return 0
+    hold "$ready" "not merged: $(unhinted < "$qd/finish-$ready_pr.log" | tail -3 | tr '\n' ' ')"; return 0
   fi
   git -C "$lw" push -q origin HEAD:alpha || { log "push of alpha failed after #$ready_pr: stop"; return 2; }
   merged_as checked
@@ -359,10 +441,10 @@ merge_checked() {
 merge_disjoint() {
   local msg out first
   msg=$(msg_for "$ready_pr" "$ready_item" "$ready_title" disjoint)
-  if ! out=$(cd "$lw" && LEAD_WORKTREE="$lw" MERGE_QUEUE_DIR="$qd" bash "$scripts/merge-disjoint.sh" "$ready_br" "$ready_pr" "$msg" 2>&1); then
+  if ! out=$(cd "$lw" && LEAD_WORKTREE="$lw" MERGE_QUEUE_DIR="$qd" EXPECT_HEAD="$ready_head" bash "$scripts/merge-disjoint.sh" "$ready_br" "$ready_pr" "$msg" 2>&1); then
     [ "$(git -C "$lw" rev-parse HEAD)" = "$(git -C "$lw" rev-parse origin/alpha)" ] && [ -z "$(git -C "$lw" status --porcelain)" ] \
       || { log "the merge worktree is not clean on alpha after #$ready_pr was not merged: stop"; return 2; }
-    first=$(printf '%s\n' "$out" | tr '\n' ' ' | tr -s ' ' | cut -c1-300)
+    first=$(printf '%s\n' "$out" | unhinted | tr '\n' ' ' | tr -s ' ' | cut -c1-300)
     log "#$ready_pr: green on its head ${ready_head:0:8} but not merged without a run (${first% }); taking alpha in"
     return 1
   fi
@@ -387,7 +469,7 @@ merge_disjoint() {
 
 # One pass of the queue. Returns 2 when the queue must stop; sets merged_now=1 when it merged an entry.
 pass() {
-  local snap e wt pr item title d br head n window onalpha front i r
+  local snap e wt pr item title d br head n window onalpha front i r asked base_of
   merged_now=0
   git -C "$lw" fetch -q origin alpha
   if [ "$(git -C "$lw" rev-parse HEAD)" != "$(git -C "$lw" rev-parse origin/alpha)" ]; then
@@ -404,6 +486,14 @@ pass() {
     return 0
   fi
   if [ -s "$alpha_note" ]; then log "alpha is green again at ${alpha:0:8}: merging goes on"; rm -f "$alpha_note"; fi
+  # A merge train (merge-train.sh, item mtrain): with TRAIN above 1 (3 by default) the front entries green on their own
+  # heads are tested together on one run and merged on its green, each through its own pull request. It merged: the pass
+  # is done. 2: stop. Anything else (no train, or nothing merged): the pass goes on as before, one entry at a time.
+  if [ "${TRAIN:-3}" != 1 ]; then
+    bash "$here/merge-train.sh"; r=$?
+    [ "$r" = 2 ] && return 2
+    if [ "$r" = 0 ]; then merged_now=1; return 0; fi
+  fi
 
   snap=$(mktemp); cp "$q" "$snap"
   ready=""; ready_how=""; inflight=""; n=0
@@ -413,9 +503,11 @@ pass() {
     IFS=: read -r wt pr item title <<<"$e"
     # An entry GitHub shows merged or closed leaves the queue before anything is done to its worktree (item 299e). Only
     # those that would enter the lookahead are asked about, once each pass, so a long queue costs three reads a minute.
+    # The same read gives its base: a stacked entry waits without taking a place in the lookahead, so the entries behind
+    # it go first (item 299f).
+    asked=0
     if [ $((n+1)) -le "$LOOKAHEAD" ]; then
-      done_as=$(pr_done "$pr")
-      if [ -n "$done_as" ]; then locked drop "$e"; log "#$pr is already $done_as on GitHub: dropped"; continue; fi
+      asked=1; entry_skipped "$e" "$pr" && continue
     fi
     d="$T/$wt"; br=$(git -C "$d" branch --show-current 2>/dev/null)
     [ -n "$br" ] || { hold "$e" "no worktree or branch at $d"; continue; }
@@ -430,6 +522,10 @@ pass() {
     # Behind the lookahead and not on alpha: nothing to do until it moves up.
     [ "$onalpha" = 1 ] || [ "$window" = 1 ] || continue
     want_refresh=0
+    # One behind the lookahead is read here, before entry_ci, which can hold it on a red run: a stacked head holds alpha
+    # whenever its parent does, and would merge green too. Read only when it is on alpha, so a long queue still costs
+    # the lookahead's reads a pass.
+    if [ "$asked" = 0 ]; then entry_skipped "$e" "$pr" && continue; fi
     entry_ci "$e" "$pr" "$br" "$head" "$window" "$onalpha" "$front"
     if [ "$want_refresh" = 1 ]; then refresh_e+=("$e"); refresh_d+=("$d"); refresh_br+=("$br"); refresh_pr+=("$pr"); refresh_item+=("$item"); fi
     if [ -n "$ready" ]; then

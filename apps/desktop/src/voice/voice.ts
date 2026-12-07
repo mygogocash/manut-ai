@@ -15,6 +15,7 @@ export {
   readPrefs,
   readStoredPrefs,
   refusalOf,
+  restorePrefs,
   savePrefs,
   speakable,
   SPOKEN,

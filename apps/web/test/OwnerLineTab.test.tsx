@@ -39,7 +39,7 @@ describe("the console's owner on LINE", () => {
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     const api = fakeApi();
     renderWithApi(<OpsConsole />, api);
-    const panel = await openOwnerTab("Sabai Tea");
+    const panel = await openOwnerTab("Willow Tutoring");
     expect(screen.getByText("Owner not linked on LINE")).toBeTruthy();
     await within(panel).findByText("Dao is not linked yet.");
 
@@ -66,7 +66,7 @@ describe("the console's owner on LINE", () => {
 
   it("says why a code would get no answer while owner messages are off, and offers none", async () => {
     renderWithApi(<OpsConsole />, fakeApi({ ownerLineEnabled: false }));
-    const panel = await openOwnerTab("Sabai Tea");
+    const panel = await openOwnerTab("Willow Tutoring");
     await within(panel).findByText(
       "Owner messages on LINE are turned off. Codes get no answer and nothing is sent until they are turned on.");
     expect((within(panel).getByRole("button", { name: "Get a link code" }) as HTMLButtonElement).disabled).toBe(true);
@@ -76,7 +76,7 @@ describe("the console's owner on LINE", () => {
     const api = fakeApi();
     const unlink = vi.spyOn(api, "unlinkOwnerLine");
     renderWithApi(<OpsConsole />, api);
-    const panel = await openOwnerTab("Baan Mali");
+    const panel = await openOwnerTab("Northlight Studio");
     await within(panel).findByText("Fon linked on LINE on 20 November at 10:00.");
 
     fireEvent.click(within(panel).getByRole("button", { name: "Unlink" }));
@@ -98,7 +98,7 @@ describe("the console's owner on LINE", () => {
     const api = fakeApi();
     const retry = vi.spyOn(api, "retryOwnerCard");
     renderWithApi(<OpsConsole />, api);
-    const panel = await openOwnerTab("Baan Mali");
+    const panel = await openOwnerTab("Northlight Studio");
     await within(panel).findByText("Fon linked on LINE on 20 November at 10:00.");
     expect(screen.queryByRole("list", { name: "Replies" })).toBeNull();
     expect(screen.queryByRole("button", { name: /^Send the card/ })).toBeNull();
