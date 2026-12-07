@@ -144,6 +144,37 @@ describe("Perf #10: web chunking and ops/words split invariants", () => {
     }
   });
 
+  it("reloads the page on Retry after a failed chunk fetch, since the browser caches that failure", () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    let reloads = 0;
+    let retries = 0;
+    function GoneTab(): never {
+      throw new TypeError("Failed to fetch dynamically imported module: /assets/MacTab-abc.js");
+    }
+    try {
+      render(
+        createElement(MacTabBoundary, {
+          title: "Could not open",
+          body: "Try again.",
+          retryLabel: "Retry",
+          onRetry: () => {
+            retries += 1;
+          },
+          reload: () => {
+            reloads += 1;
+          },
+          children: createElement(GoneTab),
+        }),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+      expect(reloads).toBe(1);
+      expect(retries).toBe(0);
+      expect(screen.getByText("Could not open")).toBeTruthy();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it("moves focus to a stable control before Retry removes its own button", () => {
     const spy = vi.spyOn(console, "error").mockImplementation(() => {});
     let shouldThrow = true;

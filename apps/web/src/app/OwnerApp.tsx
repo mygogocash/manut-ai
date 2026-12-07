@@ -94,6 +94,13 @@ function makeLazyMacTab() {
 }
 let LazyMacTab = makeLazyMacTab();
 
+/// True when an error is the browser failing to fetch a dynamic import (Chromium, Firefox, Safari and bundler wordings).
+/// A browser keeps that failure in its module map for the document, so only a new document can fetch the URL again.
+export function isChunkLoadError(error: unknown): boolean {
+  const text = error instanceof Error ? `${error.name} ${error.message}` : String(error);
+  return /dynamically imported module|importing a module script failed|ChunkLoadError|Loading chunk .* failed/i.test(text);
+}
+
 /** Tab-level error boundary isolating dynamic `MacTab` chunk load failures from the running `/app/` session. Replaces the
  *  cached rejected `lazy()` wrapper on Retry or unmount so retrying or returning to Your Mac fetches a fresh chunk. */
 export class MacTabBoundary extends Component<
@@ -104,14 +111,16 @@ export class MacTabBoundary extends Component<
     readonly onRetry?: () => void;
     /** A control that outlives the failure notice, to take focus before Retry's button is removed. */
     readonly focusTarget?: () => HTMLElement | null;
+    /** Reloads the document; replaceable so a test can observe it. */
+    readonly reload?: () => void;
     readonly children: ReactNode;
   },
-  { readonly failed: boolean }
+  { readonly failed: boolean; readonly chunkFailed: boolean }
 > {
-  override state = { failed: false };
+  override state = { failed: false, chunkFailed: false };
 
-  static getDerivedStateFromError(): { failed: boolean } {
-    return { failed: true };
+  static getDerivedStateFromError(error: unknown): { failed: boolean; chunkFailed: boolean } {
+    return { failed: true, chunkFailed: isChunkLoadError(error) };
   }
 
   override componentWillUnmount(): void {
@@ -119,11 +128,17 @@ export class MacTabBoundary extends Component<
   }
 
   private readonly retry = () => {
+    // A failed chunk fetch is cached by the browser for this document, so a fresh `lazy()` would reject again without a new
+    // request. Only a reload makes the browser ask for the asset once it is back. The sign-in is a cookie and survives it.
+    if (this.state.chunkFailed) {
+      (this.props.reload ?? (() => window.location.reload()))();
+      return;
+    }
     // The focused Retry button is about to leave the page, so focus moves first (a keyboard user would otherwise land on body).
     this.props.focusTarget?.()?.focus();
     LazyMacTab = makeLazyMacTab();
     this.props.onRetry?.();
-    this.setState({ failed: false });
+    this.setState({ failed: false, chunkFailed: false });
   };
 
   override render(): ReactNode {
