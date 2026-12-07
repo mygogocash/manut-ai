@@ -41,6 +41,9 @@ describe("matchAddFromChat", () => {
     expect(matchAddFromChat("メンバーを追加しません")).toBeNull();
     expect(matchAddFromChat("メンバーを追加したくない")).toBeNull();
     expect(matchAddFromChat("メンバーを追加せず、このまま続けます")).toBeNull();
+    expect(matchAddFromChat("不用创建成员")).toBeNull();
+    expect(matchAddFromChat("别创建成员")).toBeNull();
+    expect(matchAddFromChat("创建成员")).toEqual({ template: null });
     expect(matchAddFromChat("メンバーを追加して")).toEqual({ template: null });
     expect(matchAddFromChat("Invite a helper to approve messages")).toBeNull();
     expect(matchAddFromChat(`Add a team member ${"x".repeat(500)}`)).toBeNull();
