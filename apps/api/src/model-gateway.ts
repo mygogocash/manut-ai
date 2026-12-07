@@ -29,7 +29,6 @@ import {
   bangkokMonth,
   ceilSatang,
   costMillisatang,
-  effectiveCap,
   floorSatang,
   gatewaySettings,
   isMonth,
@@ -47,6 +46,7 @@ import {
   type ModelProvider,
 } from "./model-provider";
 import { operatorIdentity } from "./pilot";
+import { freeCapOrOff, shownCap, type SelfServeCapEnv } from "./self-serve-cap";
 import { authCall, tenantCall, type TenantDataEnv } from "./tenant-data";
 
 export type ModelGatewayEnv = Pick<TenantDataEnv, "TENANT"> & {
@@ -61,7 +61,7 @@ export type ModelGatewayEnv = Pick<TenantDataEnv, "TENANT"> & {
   MODEL_DEFAULT_CAP_SATANG?: string | number;
   /// `stand-in` for local runs; Anthropic when unset.
   MODEL_PROVIDER?: string;
-};
+} & SelfServeCapEnv;
 
 /// Output tokens one call may ask for. The provider waits for the whole answer
 /// rather than streaming it, and Anthropic's guidance keeps such requests near
@@ -97,6 +97,8 @@ export type ModelCallResult =
       spentSatang: number;
       heldSatang: number;
       neededSatang: number;
+      /// Present when a waiting team reached its self-serve free cap (self-serve-cap.ts), not a counted-in month's cap.
+      freeCap?: true;
     }
   | { ok: false; status: 503; error: "not_configured"; setting: string }
   /// A shop its owner made, which no operator has counted in yet (shop-waits.ts): nothing is held or sent.
@@ -199,6 +201,9 @@ export async function callModel(
       model: request.model,
       worstMillisatang: worst,
       defaultCapSatang,
+      // The waiting team's free cap (self-serve-cap.ts), off unless the owner sets the var. The meter decides with it in
+      // the transaction that holds, from the team's record read there.
+      freeCapSatang: freeCapOrOff(env),
       nowMs: now(),
     });
   } catch {
@@ -210,6 +215,7 @@ export async function callModel(
       capSatang: number;
       spentMillisatang: number;
       heldMillisatang: number;
+      freeCap?: unknown;
     };
     return {
       ok: false,
@@ -220,6 +226,7 @@ export async function callModel(
       spentSatang: ceilSatang(refusal.spentMillisatang),
       heldSatang: ceilSatang(refusal.heldMillisatang),
       neededSatang: ceilSatang(worst),
+      ...(refusal.freeCap === true ? { freeCap: true as const } : {}),
     };
   }
   if (reserved.status === 403) {
@@ -295,7 +302,8 @@ async function readMonth(env: ModelGatewayEnv, url: URL): Promise<Response> {
   const response = await tenantCall(env, tenant, `/model/usage?tenant=${encodeURIComponent(tenant)}&month=${month}`);
   if (!response.ok) return json({ error: "meter_unavailable" }, 503);
   const state = (await response.json()) as UsageState;
-  const cap = effectiveCap(state.capOverride, settings.settings.defaultCapSatang);
+  // The cap the meter holds this team to, the free cap for a waiting team when it is on (self-serve-cap.ts).
+  const cap = shownCap(env, settings.settings.defaultCapSatang, state);
   const spent = state.totals.spentMillisatang;
   const held = state.holds.reduce((sum, hold) => sum + hold.worstMillisatang, 0);
   const left = cap.capSatang * MILLISATANG_PER_SATANG - spent - held;
@@ -306,6 +314,7 @@ async function readMonth(env: ModelGatewayEnv, url: URL): Promise<Response> {
     capSatang: cap.capSatang,
     capSource: cap.source,
     capOverride: state.capOverride,
+    ...(cap.freeCap ? { freeCap: true } : {}),
     spentSatang: ceilSatang(spent),
     spentMillisatang: spent,
     heldSatang: ceilSatang(held),
@@ -349,12 +358,14 @@ async function writeCap(request: Request, env: ModelGatewayEnv, ctx: ExecutionCo
     capSatang: cap,
     setBy: await operatorIdentity(ctx),
     defaultCapSatang: settings.settings.defaultCapSatang,
+    freeCapSatang: freeCapOrOff(env),
     nowMs: Date.now(),
   });
   if (!written.ok) return json({ error: "meter_unavailable" }, 503);
-  const { capOverride } = (await written.json()) as { capOverride: CapOverride | null };
-  const effective = effectiveCap(capOverride, settings.settings.defaultCapSatang);
-  return json({ tenant: body.tenant, capSatang: effective.capSatang, capSource: effective.source, capOverride });
+  const { capOverride, teamWaits } = (await written.json()) as { capOverride: CapOverride | null; teamWaits?: true };
+  const effective = shownCap(env, settings.settings.defaultCapSatang, { capOverride, ...(teamWaits ? { teamWaits } : {}) });
+  return json({ tenant: body.tenant, capSatang: effective.capSatang, capSource: effective.source, capOverride,
+    ...(effective.freeCap ? { freeCap: true } : {}) });
 }
 
 /// `GET /v1/admin/model/alerts`: the shops whose charged model spend has reached 80% or 100% of their cap this Bangkok
