@@ -8,7 +8,7 @@ import { createHttpApi } from "../src/api/client";
 import { createFakeApi, PRACTICE_SIGN_IN_CODE } from "../src/api/fake";
 import { PRACTICE_SHOPS } from "../src/api/practiceOwner";
 import { customizeApi, readBudget, scheduledApi } from "../src/app/controls";
-import { en } from "../src/app/strings";
+import { appEn as en } from "@manut/mobile-ui";
 
 const OWNER = PRACTICE_SHOPS[0]!.id;
 const HELPER = PRACTICE_SHOPS[1]!.id;

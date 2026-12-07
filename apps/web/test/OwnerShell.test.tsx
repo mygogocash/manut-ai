@@ -8,12 +8,11 @@ import { createFakeApi, PRACTICE_SIGN_IN_CODE } from "../src/api/fake";
 import { PRACTICE_SHOPS } from "../src/api/practiceOwner";
 import { readNeeds } from "../src/app/needs";
 import { stubApi } from "./helpers";
-import { practiceBackend } from "../src/app/mac/practice";
+import { practiceBackend, appEn as s } from "@manut/mobile-ui";
 import { shellViewOf, tabOf } from "../src/app/OwnerApp";
 import { go, OwnerShell, tabOfView, type ShellView } from "../src/app/OwnerShell";
 import { MOBILE_SHELL } from "../src/app/shellSwitch";
 import { forgetHeldDeletion, dataApi } from "../src/app/sites";
-import { en as s } from "../src/app/strings";
 
 function draw(view: ShellView, signedIn = true, mode: "fake" | "live" = "live") {
   const pretend = practiceBackend();

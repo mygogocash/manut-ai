@@ -27,7 +27,7 @@ import {
   type Pager,
 } from "./companion";
 import { mayAnswer, readInFull, type Ask, type NeedsRead } from "./needs";
-import type { AppStrings } from "./strings";
+import type { AppStrings } from "@manut/mobile-ui";
 
 /// The Manut tab on `/app/` with the mobile shell (item 342, Gate G4): the shop's one lifelong conversation with Manut, and
 /// in it, at the time each was asked, the requests that wait for the person across their workspaces.
