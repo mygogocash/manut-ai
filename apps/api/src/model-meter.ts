@@ -103,6 +103,10 @@ type MonthTotals = {
   /// measures as a write would. Absent on a month kept before the meter
   /// remembered caps, which notes nothing until its next reservation.
   capSatang?: number;
+  /// True when `capSatang` is a waiting team's free cap (item 305c). An operator's count-in ends that cap without a write
+  /// here, so crossings are not measured against it once the team no longer waits: the next reservation or cap write
+  /// reseeds the month with the counted-in cap and measures then.
+  capFree?: true;
   /// The thresholds the month's charged spend has reached, lowest first.
   crossings?: CapCrossing[];
 };
@@ -220,6 +224,8 @@ function checkCrossings(kv: SyncKvStorage, tenant: string, month: string, nowMs:
   const totals = readTotals(kv, tenant, month);
   const capSatang = totals.capSatang;
   if (capSatang === undefined || capSatang === 0) return;
+  // A free cap the team has since been counted out of is stale (see `MonthTotals.capFree`): measure nothing against it.
+  if (totals.capFree === true && !teamWaits(kv, tenant)) return;
   const before = totals.crossings ?? [];
   const after: CapCrossing[] = [];
   for (const percent of CAP_THRESHOLDS) {
@@ -248,10 +254,11 @@ function checkCrossings(kv: SyncKvStorage, tenant: string, month: string, nowMs:
 
 /// Records the effective cap the month is now measured against, and measures
 /// it, when it differs from the one the month last saw.
-function seeCap(kv: SyncKvStorage, tenant: string, month: string, capSatang: number, nowMs: number): void {
+function seeCap(kv: SyncKvStorage, tenant: string, month: string, capSatang: number, nowMs: number, freeCap: boolean): void {
   const totals = readTotals(kv, tenant, month);
-  if (totals.capSatang === capSatang) return;
-  kv.put(keys.month(tenant, month), { ...totals, capSatang } satisfies MonthTotals);
+  if (totals.capSatang === capSatang && (totals.capFree === true) === freeCap) return;
+  const { capFree: _was, ...rest } = totals;
+  kv.put(keys.month(tenant, month), { ...rest, capSatang, ...(freeCap ? { capFree: true as const } : {}) } satisfies MonthTotals);
   checkCrossings(kv, tenant, month, nowMs);
 }
 
@@ -393,7 +400,7 @@ function reserve(storage: DurableObjectStorage, tenant: string, body: Record<str
     const month = bangkokMonth(nowMs);
     const { capSatang } = cap;
     // The month keeps the cap it is measured against, for the sweep and for crossings (`checkCrossings`).
-    seeCap(kv, tenant, month, capSatang, nowMs);
+    seeCap(kv, tenant, month, capSatang, nowMs, cap.freeCap);
     const totals = readTotals(kv, tenant, month);
     const heldMillisatang = readHolds(kv, tenant)
       .filter((hold) => hold.month === month)
@@ -517,8 +524,8 @@ function setCap(storage: DurableObjectStorage, tenant: string, body: Record<stri
         // The cap the reserve would now hold the team to (self-serve-cap.ts): a waiting team's free cap when it has one.
         // A waiting team with the free cap off spends nothing, and keeps the counted-in cap as its month's, as before.
         const cap = teamCap({ teamWaits: teamWaits(kv, tenant), capOverride: override, defaultCapSatang, freeCapSatang }) ??
-          effectiveCap(override, defaultCapSatang);
-        seeCap(kv, tenant, month, cap.capSatang, at);
+          { ...effectiveCap(override, defaultCapSatang), freeCap: false };
+        seeCap(kv, tenant, month, cap.capSatang, at, cap.freeCap);
       }
     }
     // Whether the team waits, from the same transaction, so the Worker answers the operator with the cap the reserve

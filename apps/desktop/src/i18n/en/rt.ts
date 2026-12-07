@@ -146,7 +146,7 @@ export const rt = {
   "rt.chat.disabled": "Manut's chat is not on for this workspace yet.",
   "rt.chat.notConfigured": "Manut cannot answer yet: the team's model is not set up.",
   "rt.chat.budget": "The workspace's spending limit for this month is reached, so Manut cannot answer until next month.",
-  "rt.chat.budgetFree": "The workspace's free AI allowance for this month is used up. Manut can answer again next month, or sooner once the Manut AI team adds the workspace.",
+  "rt.chat.budgetFree": "This would pass the workspace's free AI allowance for this month. Manut can answer again once there is room, such as next month, or sooner once the Manut AI team adds the workspace to the pilot.",
   "rt.chat.notCountedIn": "Manut cannot answer at this workspace yet: the Manut AI team has not added it to the pilot.",
   "rt.chat.ownerOnly": "Only {owner} can chat with Manut at {shop}: each answer is paid from the workspace's monthly limit.",
   "rt.chat.consent": "Manut cannot answer until this workspace allows cloud work: your message and what the team knows go to the model.",

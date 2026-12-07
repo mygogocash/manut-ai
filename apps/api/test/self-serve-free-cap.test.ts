@@ -30,7 +30,22 @@ const withCap = (value: string | number | undefined): Env => {
   return target;
 };
 
+/// The one clock every test here reads, set before any fixture: a run that starts near a Bangkok month's end would
+/// otherwise reserve in one month and read in the next. Only `Date` is faked, so timers and the pool's own waits run.
+const BANGKOK_OFFSET_MS = 7 * 3600 * 1000;
+const NEAR_MONTH_END_DAY = 28;
+function freezeClock(): void {
+  const real = Date.now();
+  const bangkok = new Date(real + BANGKOK_OFFSET_MS);
+  // Within the last days of a month the clock moves to its fifteenth, noon, Bangkok time, so no step can cross the end.
+  const frozen = bangkok.getUTCDate() >= NEAR_MONTH_END_DAY
+    ? Date.UTC(bangkok.getUTCFullYear(), bangkok.getUTCMonth(), 15, 12) - BANGKOK_OFFSET_MS
+    : real;
+  vi.useFakeTimers({ toFake: ["Date"], now: frozen });
+}
+
 beforeEach(async () => {
+  freezeClock();
   await forgetTodaysMakes();
   // Nothing leaves the Worker: a call that tried would fail its test.
   vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
@@ -38,6 +53,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -189,6 +205,28 @@ describe("with the free cap on", () => {
     const more = await reserve(team.tenant, 1, FREE);
     expect(more.status).toBe(200);
     expect(more.body).not.toHaveProperty("freeCap");
+  });
+
+  it("measures no threshold against a free cap once the team is counted in, and notes the counted-in cap's on its next call", async () => {
+    const team = await waitingTeam();
+    const month = bangkokMonth(Date.now());
+    const crossings = async () => {
+      const response = await tenantCall(bindings, team.tenant, `/model/usage?tenant=${enc(team.tenant)}&month=${month}`);
+      return ((await response.json()) as { totals: { crossings?: unknown[] } }).totals.crossings ?? [];
+    };
+    const settle = async (callId: unknown, satang: number) => expect((await tenantCall(bindings, team.tenant, "/model/settle",
+      { method: "POST", headers: { "content-type": "application/json", "x-model": "1" }, body: JSON.stringify({ tenant: team.tenant,
+        callId, inputTokens: 1, outputTokens: 1, millisatang: satang * MILLISATANG_PER_SATANG, nowMs: Date.now() }) })).status).toBe(200);
+    const first = await reserve(team.tenant, 1_500 * MILLISATANG_PER_SATANG, FREE);
+    await settle(first.body.callId, 1_500);
+    const second = await reserve(team.tenant, 200 * MILLISATANG_PER_SATANG, FREE);
+    await countIn(team.tenant);
+    // 1,700 satang is 85% of the free cap that was remembered, and 8.5% of the cap now in effect: no 80% note is true.
+    await settle(second.body.callId, 200);
+    expect(await crossings()).toEqual([]);
+    // The next reservation reseeds the month with the counted-in cap, which 1,700 satang is far under.
+    expect((await reserve(team.tenant, 1, FREE)).status).toBe(200);
+    expect(await crossings()).toEqual([]);
   });
 
   it("refuses a free cap the meter cannot read, before anything is held", async () => {

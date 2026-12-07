@@ -13,7 +13,7 @@ import { createRoot } from "react-dom/client";
 import { phone as ja } from "../../desktop/src/i18n/ja/phone";
 import { phone as ko } from "../../desktop/src/i18n/ko/phone";
 import { phone as zh } from "../../desktop/src/i18n/zh/phone";
-import { en } from "../src/app/strings";
+import { appEn as en } from "@manut/mobile-ui";
 
 const params = new URLSearchParams(location.search);
 const free = params.get("free") === "1";
