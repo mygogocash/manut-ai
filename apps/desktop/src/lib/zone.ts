@@ -27,11 +27,33 @@ export function computerZone(): string | null {
 }
 
 const MONTH = 30 * 86_400_000;
+/** Cap cached timezone formatters so arbitrary or invalid zone strings cannot grow memory without bound. */
+export const MAX_ZONE_FORMATTERS = 64;
+const zoneFormatters = new Map<string, Intl.DateTimeFormat | null>();
+
+function getZoneFormatter(zone: string, timeZoneName: "longOffset" | "shortOffset"): Intl.DateTimeFormat | null {
+  const key = `${timeZoneName}\0${zone}`;
+  if (zoneFormatters.has(key)) return zoneFormatters.get(key) ?? null;
+  let fmt: Intl.DateTimeFormat | null;
+  try {
+    fmt = new Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName });
+  } catch {
+    fmt = null;
+  }
+  if (zoneFormatters.size >= MAX_ZONE_FORMATTERS) {
+    const oldest = zoneFormatters.keys().next().value;
+    if (oldest !== undefined) zoneFormatters.delete(oldest);
+  }
+  zoneFormatters.set(key, fmt);
+  return fmt;
+}
 
 /** The zone's offset from UTC at an instant as the platform spells it ("GMT+07:00"), or null for a name it does not know. */
 function offsetAt(zone: string, ms: number): string | null {
+  const fmt = getZoneFormatter(zone, "longOffset");
+  if (!fmt) return null;
   try {
-    const parts = new Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName: "longOffset" }).formatToParts(new Date(ms));
+    const parts = fmt.formatToParts(new Date(ms));
     return parts.find((p) => p.type === "timeZoneName")?.value ?? null;
   } catch {
     return null;
@@ -57,8 +79,10 @@ export function zoneName(zone: string, nowMs = Date.now()): string {
   const city = rest.length > 0 && area !== "Etc" ? rest[rest.length - 1]!.replace(/_/g, " ") : "";
   if (city) return t("zone.city", { place: city });
   if (zone.toUpperCase() === "UTC") return "UTC";
+  const fmt = getZoneFormatter(zone, "shortOffset");
+  if (!fmt) return zone;
   try {
-    return new Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName: "shortOffset" }).formatToParts(new Date(nowMs)).find((p) => p.type === "timeZoneName")?.value ?? zone;
+    return fmt.formatToParts(new Date(nowMs)).find((p) => p.type === "timeZoneName")?.value ?? zone;
   } catch {
     return zone;
   }

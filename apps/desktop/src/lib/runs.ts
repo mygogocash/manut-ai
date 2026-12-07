@@ -121,14 +121,30 @@ export function layerOf(nodes: Pick<RunNode, "id" | "deps">[]): Record<string, n
   return memo;
 }
 
+/** Precomputes the ids of failed or blocked nodes whose repair nodes have all finished in one linear pass. */
+export function repairedNodeIds(nodes: readonly RunNode[]): Set<string> {
+  const stats = new Map<string, boolean>();
+  for (const m of nodes) {
+    if (!m.repairOf) continue;
+    const allDone = stats.get(m.repairOf) ?? true;
+    stats.set(m.repairOf, allDone && m.state === "done");
+  }
+  const repaired = new Set<string>();
+  for (const n of nodes) {
+    if ((n.state === "failed" || n.state === "blocked") && stats.get(n.id) === true) repaired.add(n.id);
+  }
+  return repaired;
+}
+
 export function countsOf(run: Pick<AgentRun, "nodes">): RunCounts {
   const c: RunCounts = { nodes: run.nodes.length, done: 0, running: 0, failed: 0 };
+  const repaired = repairedNodeIds(run.nodes);
   let fixed = 0;
   for (const n of run.nodes) {
     if (n.state === "done") c.done++;
     else if (n.state === "running") c.running++;
     else if (n.state === "failed" || n.state === "blocked") {
-      if (isRepaired(n, run.nodes)) fixed++;
+      if (repaired.has(n.id)) fixed++;
       else c.failed++;
     }
   }
@@ -472,9 +488,16 @@ export function attachDelegations(run: AgentRun, delegs: Delegation[]): AgentRun
   const tasks = delegs
     .flatMap((d) => d.tasks.filter((t) => t.dag?.run === name && d.started >= run.started - 60).map((t) => ({ t, d })))
     .sort((a, b) => (a.t.started ?? a.d.started) - (b.t.started ?? b.d.started));
+  const tasksByNode = new Map<string, typeof tasks>();
+  for (const entry of tasks) {
+    const key = entry.t.dag!.node;
+    const list = tasksByNode.get(key);
+    if (list) list.push(entry);
+    else tasksByNode.set(key, [entry]);
+  }
   for (const node of run.nodes) {
-    const mine = tasks.filter(({ t }) => t.dag!.node === node.id);
-    if (!mine.length) continue;
+    const mine = tasksByNode.get(node.id);
+    if (!mine?.length) continue;
     const used = new Set<number>();
     let last: (typeof mine)[number] | null = null;
     for (const att of node.attempts) {

@@ -1,0 +1,56 @@
+// Locale date formatters in app/time.ts: cached Intl.DateTimeFormat instances must match
+// toLocaleDateString across every supported language and switch immediately when setLang changes.
+import { afterEach, describe, expect, it } from "vitest";
+import { LANGS, lang, locale, setLang } from "../i18n";
+import { MAX_TIME_FORMATTERS, dayLabel, dayText, dayTime, longDay, monthDay, shortTime, weekdayName } from "./time";
+
+const NOW = new Date(2026, 10, 22, 14, 30, 0).getTime();
+
+afterEach(() => setLang("en"));
+
+describe("cached locale date formatters", () => {
+  it("matches Date.prototype.toLocaleDateString across every supported language", () => {
+    const sample = new Date(2026, 10, 19, 9, 15, 0);
+    const prevYear = new Date(2025, 2, 5, 9, 15, 0);
+    for (const l of LANGS) {
+      setLang(l);
+      const loc = locale();
+      const dayLoc = lang() === "en" ? "en-GB" : loc;
+      expect(weekdayName(sample, false)).toBe(sample.toLocaleDateString(loc, { weekday: "short" }));
+      expect(weekdayName(sample, true)).toBe(sample.toLocaleDateString(loc, { weekday: "long" }));
+      expect(monthDay(sample)).toBe(sample.toLocaleDateString(loc, { month: "short", day: "numeric" }));
+      expect(longDay(sample.getTime())).toBe(sample.toLocaleDateString(loc, { weekday: "long", month: "long", day: "numeric" }));
+      expect(dayText(Math.floor(sample.getTime() / 1000), NOW)).toBe(sample.toLocaleDateString(dayLoc, { day: "numeric", month: "long" }));
+      expect(dayText(Math.floor(prevYear.getTime() / 1000), NOW)).toBe(prevYear.toLocaleDateString(dayLoc, { day: "numeric", month: "long", year: "numeric" }));
+    }
+  });
+
+  it("switches output immediately when the app language changes repeatedly", () => {
+    const sample = new Date(2026, 10, 19, 9, 15, 0);
+    setLang("en");
+    const enDay = weekdayName(sample, true);
+    setLang("ja");
+    const jaDay = weekdayName(sample, true);
+    setLang("ko");
+    const koDay = weekdayName(sample, true);
+    setLang("zh");
+    const zhDay = weekdayName(sample, true);
+    setLang("en");
+    expect(weekdayName(sample, true)).toBe(enDay);
+    expect(new Set([enDay, jaDay, koDay, zhDay]).size).toBe(4);
+    expect(MAX_TIME_FORMATTERS).toBeGreaterThanOrEqual(LANGS.length * 6);
+  });
+
+  it("formats shortTime, dayLabel, and dayTime across today, this week, and older dates", () => {
+    setLang("en");
+    const nowSec = Math.floor(NOW / 1000);
+    const threeDaysAgo = new Date(2026, 10, 19, 8, 5, 0);
+    const oldDate = new Date(2026, 7, 3, 8, 5, 0);
+    expect(shortTime(nowSec - 10, NOW)).toBe("now");
+    expect(shortTime(Math.floor(threeDaysAgo.getTime() / 1000), NOW)).toBe(weekdayName(threeDaysAgo));
+    expect(shortTime(Math.floor(oldDate.getTime() / 1000), NOW)).toBe(monthDay(oldDate));
+    expect(dayLabel(Math.floor(threeDaysAgo.getTime() / 1000), NOW)).toBe(weekdayName(threeDaysAgo, true));
+    expect(dayLabel(Math.floor(oldDate.getTime() / 1000), NOW)).toBe(monthDay(oldDate));
+    expect(dayTime(oldDate.getTime(), NOW)).toContain("08:05");
+  });
+});

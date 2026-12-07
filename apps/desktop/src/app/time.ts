@@ -3,12 +3,38 @@
 import { lang, locale, t } from "../i18n";
 import { pad } from "../lib/pad";
 
+/** Cap cached locale date formatters so dynamic locales cannot grow memory without bound. */
+export const MAX_TIME_FORMATTERS = 32;
+type DateFormatKind = "wd-short" | "wd-long" | "md" | "long-day" | "day-cur" | "day-year";
+const DATE_FORMAT_OPTIONS: Record<DateFormatKind, Intl.DateTimeFormatOptions> = {
+  "wd-short": { weekday: "short" },
+  "wd-long": { weekday: "long" },
+  md: { month: "short", day: "numeric" },
+  "long-day": { weekday: "long", month: "long", day: "numeric" },
+  "day-cur": { day: "numeric", month: "long" },
+  "day-year": { day: "numeric", month: "long", year: "numeric" },
+};
+const dateFormatters = new Map<string, Intl.DateTimeFormat>();
+
+function dateFormatter(loc: string, kind: DateFormatKind): Intl.DateTimeFormat {
+  const key = `${loc}\0${kind}`;
+  const cached = dateFormatters.get(key);
+  if (cached) return cached;
+  const fmt = new Intl.DateTimeFormat(loc, DATE_FORMAT_OPTIONS[kind]);
+  if (dateFormatters.size >= MAX_TIME_FORMATTERS) {
+    const oldest = dateFormatters.keys().next().value;
+    if (oldest !== undefined) dateFormatters.delete(oldest);
+  }
+  dateFormatters.set(key, fmt);
+  return fmt;
+}
+
 export const hhmm = (d: Date) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
 /** "Mon" / "周一"; "Monday" / "星期一" with `long`. */
-export const weekdayName = (d: Date, long = false) => d.toLocaleDateString(locale(), { weekday: long ? "long" : "short" });
+export const weekdayName = (d: Date, long = false) => dateFormatter(locale(), long ? "wd-long" : "wd-short").format(d);
 /** "Nov 2" / "11月2日". */
-export const monthDay = (d: Date) => d.toLocaleDateString(locale(), { month: "short", day: "numeric" });
+export const monthDay = (d: Date) => dateFormatter(locale(), "md").format(d);
 
 /** Sidebar time: "now" (<1 min), "14:02" (today), "Mon" (this week), "Nov 2" (older). */
 export function shortTime(ts: number, nowMs = Date.now()): string {
@@ -40,7 +66,7 @@ export function dayTime(atMs: number, nowMs = Date.now()): string {
 }
 
 /** A day in full: "Sunday, November 22" / "11月22日星期日". `atMs` in ms. */
-export const longDay = (atMs: number) => new Date(atMs).toLocaleDateString(locale(), { weekday: "long", month: "long", day: "numeric" });
+export const longDay = (atMs: number) => dateFormatter(locale(), "long-day").format(new Date(atMs));
 
 /** "38s", "2m 41s", "1h 4m". */
 export function elapsed(ms: number): string {
@@ -57,5 +83,5 @@ export function elapsed(ms: number): string {
 export function dayText(sec: number, nowMs: number): string {
   const at = new Date(sec * 1000);
   const thisYear = at.getFullYear() === new Date(nowMs).getFullYear();
-  return at.toLocaleDateString(lang() === "en" ? "en-GB" : locale(), { day: "numeric", month: "long", ...(thisYear ? {} : { year: "numeric" }) });
+  return dateFormatter(lang() === "en" ? "en-GB" : locale(), thisYear ? "day-cur" : "day-year").format(at);
 }
