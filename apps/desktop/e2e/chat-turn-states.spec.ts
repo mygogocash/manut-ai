@@ -116,7 +116,7 @@ test("Stop says how many actions were approved and that they may already have go
   await expect(line).toHaveAttribute("data-allowed", "1");
   await expect(line).not.toContainText("Nothing was sent");
   // the sent item is still shown: the card, settled, is the one grey line it is everywhere, and the stop line comes after it
-  await expect(tl(page).getByText("Allowed once · line.post sale")).toBeVisible();
+  await expect(tl(page).getByText("Approved · line.post sale")).toBeVisible();
 });
 
 test("a message typed while the turn runs does not hide an approval: Stop still counts the approved action that came after it", async ({ page }) => {

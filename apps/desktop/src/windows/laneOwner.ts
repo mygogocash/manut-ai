@@ -19,6 +19,9 @@ export interface Keep {
 export interface LaneAccess {
   /** Names the runtime and shop the lane is read under; a change of it ends this binding's right to publish or act. */
   scope(): string;
+  /** False while the shop part of `scope` is not known yet, because the shops list has not loaded: a carried lane is not back before
+   *  then, and its scope must not be compared with the one the window was moved under. Absent means always known. */
+  scopeKnown?(): boolean;
   read(target: LaneTarget): LanePresentation | null;
   subscribe(wake: () => void): () => void;
   draft(target: LaneTarget, text: string): void;
@@ -123,6 +126,11 @@ export async function bindLaneOwner(assigned: Generation, bridge: WindowBridge, 
   let runningEnd: Promise<void> | null = null;
   let abandoned = false;
   let abandoning = false;
+  // Settles once the first words are out, or the first pass ended without them. The bind waits for this and not for the whole first pass:
+  // that pass can go on to carry out a request the window made after the first snapshot, and a slow effect must never make a window that
+  // is already showing the lane look as if it had not come up (CodeRabbit, PR 428).
+  let firstOut!: () => void;
+  const firstWords = new Promise<void>((resolve) => (firstOut = resolve));
   const finished: number[] = [];
   let releaseThrough: number | null = null;
   let soon: ReturnType<typeof setTimeout> | undefined;
@@ -444,6 +452,7 @@ export async function bindLaneOwner(assigned: Generation, bridge: WindowBridge, 
         const first = await publish();
         if (!first.ok || stopped) return;
       }
+      firstOut();
       // A request is taken before any newer words are published. The shell judges it against the snapshot it holds, which is what the
       // person saw; publishing first would make every request made while an answer streams look stale. The shell hands out one
       // operation at a time, so nothing is asked of it while an unknown outcome is held.
@@ -488,6 +497,7 @@ export async function bindLaneOwner(assigned: Generation, bridge: WindowBridge, 
         } while (dirty && !stopped);
       } finally {
         busy = null;
+        firstOut();
       }
     })());
   }
@@ -534,7 +544,8 @@ export async function bindLaneOwner(assigned: Generation, bridge: WindowBridge, 
     unsubscribe = access.subscribe(wakeSoon);
     unsubscribePane = pane?.subscribe(wakeSoon);
     timer = setInterval(wake, POLL_MS);
-    await resync();
+    const firstPass = resync();
+    await Promise.race([firstPass, firstWords]);
     return {
       resync,
       /** Takes no further request from the shell and publishes no more, ends the pass that is running (an effect already begun is

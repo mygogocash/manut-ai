@@ -12,13 +12,13 @@ function renderOpen(token: string) {
 }
 
 describe("the hand-off page", () => {
-  it("says it is opening Manut AI with a ring, and offers the browser at once, naming what is opening in the tab", () => {
+  it("says it is opening Manut AI with a ring, and offers the browser at once, saying a chat is opening in the tab", () => {
     renderOpen(DEMO_OPEN_TOKENS.chat);
     const card = screen.getByRole("article", { name: "Opening Manut AI…" });
     expect(card.querySelector(".lc-ring")?.getAttribute("aria-hidden")).toBe("true");
     expect(within(card).getByText("If nothing happens:")).toBeTruthy();
     expect(screen.getByRole("link", { name: "Use the browser instead" }).getAttribute("href")).toBe("/app/");
-    expect(document.title).toBe("Opening December client update");
+    expect(document.title).toBe("Opening a chat in Manut AI");
     expect(screen.getByRole("note").textContent).toBe("Practice mode. This page uses sample data and opens nothing.");
   });
 

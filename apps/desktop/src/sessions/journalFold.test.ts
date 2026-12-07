@@ -63,8 +63,26 @@ describe("a journal folded into a chat", () => {
       { event: "message", id: "pi-m1", text: "second run" },
       { event: "turn.end", outcome: "done" },
     ]));
-    expect(got.map((m) => [m.id, m.text])).toEqual([["pi-m1#1", "first run, updated"], ["pi-m1", "second run"]]);
+    expect(got.map((m) => [m.id, m.text])).toEqual([["pi-m1#4", "first run, updated"], ["pi-m1", "second run"]]);
     expect(olderThan(got, ["pi-m1"]).map((m) => m.text)).toEqual(["first run, updated"]);
+  });
+
+  it("keeps an earlier answer's id when a cut takes its first chunk, so a snapshot's anchor is still found", () => {
+    const all = entries([
+      { event: "turn.start" },
+      { event: "message", id: "pi-m1", text: "first run, part one" },
+      { event: "message", id: "pi-m1", text: "first run, updated" },
+      { event: "turn.end", outcome: "done" },
+      { event: "exit", code: 0 },
+      { event: "turn.start" },
+      { event: "message", id: "pi-m1", text: "second run" },
+      { event: "turn.end", outcome: "done" },
+    ]);
+    const whole = foldJournal(all);
+    // compaction removes by sequence: the first chunk goes, the second stays
+    const cut = foldJournal(all.filter((e) => e.seq !== 2));
+    expect(cut.map((m) => m.id)).toEqual(whole.map((m) => m.id));
+    expect(olderThan(cut, journalHeldIds(["r-pi-m1#4", "r-pi-m1"])).map((m) => m.id)).toEqual([]);
   });
 
   it("leaves out asks of a run that is over, the exit and the session's notes, and a person's message with no id", () => {
@@ -147,5 +165,47 @@ describe("newerThan", () => {
     expect(newerThan(folded, ["a", "b", "c"]).map((m) => m.id)).toEqual(["d"]);
     expect(newerThan(folded, ["a", "b", "c", "d"])).toEqual([]);
     expect(newerThan(folded, [])).toEqual([]);
+  });
+});
+
+describe("compaction and the suffix of a renamed answer", () => {
+  const run = (text: string) => [
+    { event: "turn.start" },
+    { event: "message", id: "acp-m1", text },
+    { event: "turn.end", outcome: "done" },
+  ];
+  const all = entries([...run("one"), ...run("two"), ...run("three")]);
+
+  it("keeps the id of a middle run when compaction drops the run before it", () => {
+    const ids = foldJournal(all).map((m) => m.id);
+    const middle = ids[1]!;
+    expect(ids[2]).toBe("acp-m1");
+    // the first run is compacted away; entries keep the sequence they were journalled with
+    const after = foldJournal(all.slice(3)).map((m) => m.id);
+    expect(after).toEqual([middle, "acp-m1"]);
+  });
+
+  it("draws the journal below a chat that holds nothing of it, once compaction removed every message the chat held", () => {
+    const folded = foldJournal(entries([{ event: "user.message", id: "x", text: "1" }, { event: "message", id: "y", text: "2" }]));
+    expect(newerThan(folded, ["gone-1", "gone-2"]).map((m) => m.id)).toEqual(["x", "y"]);
+    expect(olderThan(folded, ["gone-1", "gone-2"])).toEqual([]);
+  });
+
+  it("draws nothing below a chat from a journal older than it, and what was kept after the chat's newest message", () => {
+    // journal appends failed while snapshot saves went on: the journal holds only messages older than the snapshot's
+    const folded = foldJournal(entries([{ event: "user.message", id: "x", text: "1" }, { event: "message", id: "y", text: "2" }]));
+    expect(newerThan(folded, ["s-1", "s-2"], T0 / 1000 + 10)).toEqual([]);
+    // a journal that was compacted past the snapshot holds newer messages only, and all of them go below
+    expect(newerThan(folded, ["s-1", "s-2"], T0 / 1000).map((m) => m.id)).toEqual(["x", "y"]);
+    // an anchor found settles it, whatever the boundary says
+    expect(newerThan(folded, ["x"], T0 / 1000 + 10).map((m) => m.id)).toEqual(["y"]);
+  });
+});
+
+describe("journalHeldIds and a recovered prompt's suffix", () => {
+  it("strips the time suffix a recovered prompt's repeated id carries, so the next restore still finds its anchor", () => {
+    expect(journalHeldIds(["r-local-s1~1800000001000", "r-m3"])).toEqual(["local-s1", "m3"]);
+    // message times are seconds with a fraction, and the writer uses them as they are
+    expect(journalHeldIds(["r-local-s1~1800000001.5", "r-m3"])).toEqual(["local-s1", "m3"]);
   });
 });

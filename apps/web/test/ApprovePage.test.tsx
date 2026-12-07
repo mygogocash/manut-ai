@@ -11,7 +11,7 @@ function approveButton() {
 }
 
 function noButton() {
-  return screen.getByRole("button", { name: "No" });
+  return screen.getByRole("button", { name: "Not now" });
 }
 
 describe("the owner's page", () => {
@@ -20,10 +20,10 @@ describe("the owner's page", () => {
     const getApproval = vi.fn(() => Promise.resolve(view));
     renderWithApi(<ApprovePage token={TOKEN} />, stubApi({ getApproval }));
 
-    expect(await screen.findByText("Nam, sales chat")).toBeTruthy();
+    expect(await screen.findByText("Nam, customer messages")).toBeTruthy();
     expect(getApproval).toHaveBeenCalledWith(TOKEN);
-    expect(screen.getByText("Sends a reply to Khun Ploy on LINE. It can't be unsent.")).toBeTruthy();
-    expect(screen.getByText("Khun Ploy wrote")).toBeTruthy();
+    expect(screen.getByText("Sends a reply to Ploy on LINE. It can't be unsent.")).toBeTruthy();
+    expect(screen.getByText("Ploy wrote")).toBeTruthy();
     expect(screen.getByText(view.customerMessage).getAttribute("lang")).toBe("th");
     expect(screen.getByTestId("reply-text").textContent).toBe(view.replyText);
     expect(approveButton().hasAttribute("disabled")).toBe(false);
@@ -38,13 +38,13 @@ describe("the owner's page", () => {
     renderWithApi(<ApprovePage token={TOKEN} />, stubApi({ getApproval, giveConsent, decide }));
 
     fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
-    expect(screen.getByRole("heading", { name: "Allow Manut AI to send messages for Baan Mali on LINE" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Allow Manut AI to send messages for Northlight Studio on LINE" })).toBeTruthy();
     expect(screen.getByText(/needs your permission to send messages from your LINE account/)).toBeTruthy();
     expect(giveConsent).not.toHaveBeenCalled();
     expect(decide).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole("button", { name: "Allow and send this reply" }));
-    expect(await screen.findByText("Approved. Sending the reply to Khun Ploy.")).toBeTruthy();
+    expect(await screen.findByText("Approved. Sending the reply to Ploy.")).toBeTruthy();
     expect(giveConsent).toHaveBeenCalledWith(TOKEN);
     expect(decide).toHaveBeenCalledWith(TOKEN, true);
     expect(giveConsent.mock.invocationCallOrder[0]!).toBeLessThan(decide.mock.invocationCallOrder[0]!);
@@ -83,7 +83,7 @@ describe("the owner's page", () => {
     expect(no.hasAttribute("disabled")).toBe(true);
 
     await act(async () => pending.resolve(sampleView({ state: "dispatching" })));
-    expect(screen.getByText("Approved. Sending the reply to Khun Ploy.")).toBeTruthy();
+    expect(screen.getByText("Approved. Sending the reply to Ploy.")).toBeTruthy();
     expect(decide).toHaveBeenCalledTimes(1);
   });
 
@@ -104,7 +104,7 @@ describe("the owner's page", () => {
     await flush(0);
     fireEvent.click(approveButton());
     await flush(0);
-    expect(screen.getByText("Approved. Sending the reply to Khun Ploy.")).toBeTruthy();
+    expect(screen.getByText("Approved. Sending the reply to Ploy.")).toBeTruthy();
     expect(getApproval).toHaveBeenCalledTimes(1);
 
     await flush(1999);
@@ -115,7 +115,7 @@ describe("the owner's page", () => {
 
     await flush(2000);
     expect(getApproval).toHaveBeenCalledTimes(3);
-    expect(screen.getByText("Approved. Nam sent the reply to Khun Ploy.")).toBeTruthy();
+    expect(screen.getByText("Approved. Nam sent the reply to Ploy.")).toBeTruthy();
     expect(screen.getByText("Answered at 14:05.")).toBeTruthy();
 
     await flush(10000);
@@ -132,7 +132,7 @@ describe("the owner's page", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
     // The failure is the card's one heading, with the red status word beside the brand.
     expect(await screen.findByRole("heading", {
-      name: "You approved, but LINE did not accept the reply. Nothing was sent to Khun Ploy.",
+      name: "You approved, but LINE did not accept the reply. Nothing was sent to Ploy.",
     })).toBeTruthy();
     expect(screen.getByText("Failed")).toBeTruthy();
     expect(screen.getByText("Nam can see that it failed.")).toBeTruthy();
@@ -156,8 +156,8 @@ describe("the owner's page", () => {
   it("shows a declined request with nothing sent", async () => {
     const decide = vi.fn(() => Promise.resolve(sampleView({ state: "rejected", decidedAt: "2026-11-23T07:05:00Z" })));
     renderWithApi(<ApprovePage token={TOKEN} />, stubApi({ getApproval: () => Promise.resolve(sampleView({ needsConsent: true })), decide }));
-    fireEvent.click(await screen.findByRole("button", { name: "No" }));
-    expect(await screen.findByText("You said no. Nothing was sent to Khun Ploy.")).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "Not now" }));
+    expect(await screen.findByText("You said no. Nothing was sent to Ploy.")).toBeTruthy();
     expect(decide).toHaveBeenCalledWith(TOKEN, false);
     expect(screen.getByText("Declined")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
@@ -173,7 +173,7 @@ describe("the owner's page", () => {
     expect(status.textContent).toBe(
       "This request was already answered at 19:42, so your answer was not used. Nothing was sent twice.",
     );
-    expect(screen.getByText("Approved. Nam sent the reply to Khun Ploy.")).toBeTruthy();
+    expect(screen.getByText("Approved. Nam sent the reply to Ploy.")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
   });
 
@@ -198,9 +198,9 @@ describe("the owner's page", () => {
       ),
     );
     renderWithApi(<ApprovePage token={TOKEN} pollMs={1} />, stubApi({ getApproval }));
-    expect(await screen.findByText("Approved. Sending the reply to Khun Ploy.")).toBeTruthy();
+    expect(await screen.findByText("Approved. Sending the reply to Ploy.")).toBeTruthy();
     expect(screen.getByText("Approved by Mint at 19:42.")).toBeTruthy();
-    expect(await screen.findByText("Approved. Nam sent the reply to Khun Ploy.")).toBeTruthy();
+    expect(await screen.findByText("Approved. Nam sent the reply to Ploy.")).toBeTruthy();
     expect(screen.getByText("Approved by Mint at 19:42.")).toBeTruthy();
   });
 
@@ -212,9 +212,9 @@ describe("the owner's page", () => {
           Promise.resolve(sampleView({ state: "rejected", decidedAt: "2026-11-23T12:42:00Z", decidedByHelper: "Beam" })),
       }),
     );
-    expect(await screen.findByText("Beam said no. Nothing was sent to Khun Ploy.")).toBeTruthy();
+    expect(await screen.findByText("Beam said no. Nothing was sent to Ploy.")).toBeTruthy();
     expect(screen.getByText("Declined by Beam at 19:42.")).toBeTruthy();
-    expect(screen.queryByText("You said no. Nothing was sent to Khun Ploy.")).toBeNull();
+    expect(screen.queryByText("You said no. Nothing was sent to Ploy.")).toBeNull();
     expect(screen.queryByText("Nam can see your answer.")).toBeNull();
   });
 
@@ -224,7 +224,7 @@ describe("the owner's page", () => {
       stubApi({ getApproval: () => Promise.resolve(sampleView({ state: "failed", decidedByHelper: "Mint" })) }),
     );
     expect(await screen.findByRole("heading", {
-      name: "Mint approved, but LINE did not accept the reply. Nothing was sent to Khun Ploy.",
+      name: "Mint approved, but LINE did not accept the reply. Nothing was sent to Ploy.",
     })).toBeTruthy();
   });
 
@@ -235,7 +235,7 @@ describe("the owner's page", () => {
         getApproval: () => Promise.resolve(sampleView({ state: "rejected", decidedAt: "2026-11-23T12:42:00Z", decidedByHelper: " " })),
       }),
     );
-    expect(await screen.findByText("You said no. Nothing was sent to Khun Ploy.")).toBeTruthy();
+    expect(await screen.findByText("You said no. Nothing was sent to Ploy.")).toBeTruthy();
     expect(screen.getByText("Answered at 19:42.")).toBeTruthy();
   });
 
@@ -244,7 +244,7 @@ describe("the owner's page", () => {
       <ApprovePage token={TOKEN} />,
       stubApi({ getApproval: () => Promise.resolve(sampleView({ state: "confirmed", decidedAt: "2026-11-23T07:05:00Z" })) }),
     );
-    expect(await screen.findByText("Approved. Nam sent the reply to Khun Ploy.")).toBeTruthy();
+    expect(await screen.findByText("Approved. Nam sent the reply to Ploy.")).toBeTruthy();
     expect(screen.getByText("What was sent")).toBeTruthy();
     expect(screen.queryByRole("button")).toBeNull();
   });
@@ -252,7 +252,7 @@ describe("the owner's page", () => {
   it("explains a request nobody answered in time", async () => {
     renderWithApi(<ApprovePage token={TOKEN} />, stubApi({ getApproval: () => Promise.resolve(sampleView({ state: "expired" })) }));
     expect(
-      await screen.findByText("Nam asked to send a reply to Khun Ploy. Nobody answered in 24 hours, so nothing was sent."),
+      await screen.findByText("Nam asked to send a reply to Ploy. Nobody answered in 24 hours, so nothing was sent."),
     ).toBeTruthy();
   });
 
@@ -359,7 +359,7 @@ describe("the owner's page", () => {
     expect(status.textContent).toBe(
       "This request was already answered at 19:42, so your answer was not used. Nothing was sent twice.",
     );
-    expect(screen.getByText("Approved. Nam sent the reply to Khun Ploy.")).toBeTruthy();
+    expect(screen.getByText("Approved. Nam sent the reply to Ploy.")).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
     // Both presses went through the one decision call, and the second sent nothing of its own.
@@ -372,7 +372,7 @@ describe("the owner's page", () => {
     const decide = vi.fn(() => Promise.reject(new ApiError(403, "consent_required")));
     renderWithApi(<ApprovePage token={TOKEN} />, stubApi({ getApproval: () => Promise.resolve(sampleView()), decide }));
     fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
-    const step = await screen.findByRole("article", { name: "Allow Manut AI to send messages for Baan Mali on LINE" });
+    const step = await screen.findByRole("article", { name: "Allow Manut AI to send messages for Northlight Studio on LINE" });
     expect(within(step).getByRole("alert").textContent).toBe(
       "Manut AI needs your permission before it can send this reply.",
     );
@@ -429,7 +429,7 @@ describe("the owner's page, offline", () => {
   it("opens offline with the answers already off", async () => {
     Object.defineProperty(navigator, "onLine", { configurable: true, get: () => false });
     renderWithApi(<ApprovePage token={TOKEN} />, stubApi({ getApproval: () => Promise.resolve(sampleView()) }));
-    await screen.findByText("Sends a reply to Khun Ploy on LINE. It can't be unsent.");
+    await screen.findByText("Sends a reply to Ploy on LINE. It can't be unsent.");
     expect(screen.getByText("You're offline. Connect to answer.")).toBeTruthy();
     expect((approveButton() as HTMLButtonElement).disabled).toBe(true);
   });
@@ -468,17 +468,17 @@ describe("the owner's page as single cards", () => {
     expect(card.textContent).toContain("Manut AI");
     await waitFor(() => expect(document.title).toBe(tabTitle));
     // A tab's title is kept in the browser's history, so it names no customer, and no shop.
-    expect(document.title).not.toMatch(/Ploy|Baan Mali|Nam/);
+    expect(document.title).not.toMatch(/Ploy|Northlight Studio|Nam/);
   }
 
   const DECIDED = "2026-11-23T07:05:00Z";
   const states: [Partial<ApprovalView>, string, string][] = [
-    [{}, "Sends a reply to Khun Ploy on LINE. It can't be unsent.", "Approve a reply"],
-    [{ state: "dispatching", decidedAt: DECIDED }, "Approved. Sending the reply to Khun Ploy.", "Sending the reply"],
-    [{ state: "confirmed", decidedAt: DECIDED }, "Approved. Nam sent the reply to Khun Ploy.", "Reply sent"],
-    [{ state: "rejected", decidedAt: DECIDED }, "You said no. Nothing was sent to Khun Ploy.", "Reply declined"],
-    [{ state: "expired" }, "Nam asked to send a reply to Khun Ploy. Nobody answered in 24 hours, so nothing was sent.", "Request expired"],
-    [{ state: "failed", decidedAt: DECIDED }, "You approved, but LINE did not accept the reply. Nothing was sent to Khun Ploy.", "Reply not sent"],
+    [{}, "Sends a reply to Ploy on LINE. It can't be unsent.", "Approve a reply"],
+    [{ state: "dispatching", decidedAt: DECIDED }, "Approved. Sending the reply to Ploy.", "Sending the reply"],
+    [{ state: "confirmed", decidedAt: DECIDED }, "Approved. Nam sent the reply to Ploy.", "Reply sent"],
+    [{ state: "rejected", decidedAt: DECIDED }, "You said no. Nothing was sent to Ploy.", "Reply declined"],
+    [{ state: "expired" }, "Nam asked to send a reply to Ploy. Nobody answered in 24 hours, so nothing was sent.", "Request expired"],
+    [{ state: "failed", decidedAt: DECIDED }, "You approved, but LINE did not accept the reply. Nothing was sent to Ploy.", "Reply not sent"],
     [{ state: "unknown", decidedAt: DECIDED }, "We are not sure it was sent. Do not send it again; we will check.", "Not sure it was sent"],
   ];
   for (const [overrides, heading, tab] of states) {
@@ -495,7 +495,7 @@ describe("the owner's page as single cards", () => {
     renderWithApi(<ApprovePage token={TOKEN} />, stubApi({ getApproval: () => Promise.resolve(sampleView()) }));
     await screen.findByRole("article");
     const brand = document.querySelector(".lc-brand") as HTMLElement;
-    expect(brand.textContent).toBe("Baan MaliManut AI");
+    expect(brand.textContent).toBe("Northlight StudioManut AI");
   });
 
   it("gives the consent step, the loading skeleton and each broken link a card and a tab of their own", async () => {
@@ -508,8 +508,8 @@ describe("the owner's page as single cards", () => {
 
     renderWithApi(<ApprovePage token={TOKEN} />, stubApi({ getApproval: () => Promise.resolve(sampleView({ needsConsent: true })) }));
     fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
-    await screen.findByRole("heading", { name: "Allow Manut AI to send messages for Baan Mali on LINE" });
-    await expectOneCard("Allow Manut AI to send messages for Baan Mali on LINE", "Allow Manut AI to send");
+    await screen.findByRole("heading", { name: "Allow Manut AI to send messages for Northlight Studio on LINE" });
+    await expectOneCard("Allow Manut AI to send messages for Northlight Studio on LINE", "Allow Manut AI to send");
   });
 
   for (const [error, heading] of [

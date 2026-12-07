@@ -1,6 +1,6 @@
 // An ask a coding session raised, read as one of Kit's steps, then decided by Kit's dial for the project: first by
 // what the shell names from the agent's own message (`tool`, src-tauri/src/ask_tool.rs), and an ask without it by the
-// words the shell writes on it (agent_chat.rs and acp_chat.rs). The project is the canvas's baanmali-preorder.
+// words the shell writes on it (agent_chat.rs and acp_chat.rs). The project is the canvas's northlight-portal.
 import { describe, expect, it } from "vitest";
 import { decideAsk, readAsk, type AskWords } from "./ask";
 import { addRule, allowFolder, emptyProject, projectOf, setLevel, type KitProject } from "./project";
@@ -8,7 +8,7 @@ import type { Where } from "./command";
 import type { AskTool } from "../lib/protocol";
 import replays from "../state/__fixtures__/real-agent-replay.json";
 
-const root = "/Users/fon/baanmali-preorder";
+const root = "/Users/fon/northlight-portal";
 const where: Where = { cwd: root, root, home: "/Users/fon", branch: "kit/promptpay-qr" };
 const run = (command: string) => ({ title: "Run this command?", command, cwd: root });
 const at = (level: KitProject["level"]): KitProject => ({ ...emptyProject(), level });

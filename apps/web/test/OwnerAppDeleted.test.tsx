@@ -26,7 +26,7 @@ describe("a read still out when the account is deleted", () => {
     fireEvent.click(await screen.findByTestId("shell-tab-more"));
     fireEvent.click(await screen.findByTestId("more-settings"));
     fireEvent.click(await screen.findByTestId("settings-data"));
-    const field = await screen.findByLabelText("Type Baan Mali");
+    const field = await screen.findByLabelText("Type Northlight Studio");
     // What the practice world would have answered before the deletion, kept to hand to the read that is still out.
     const session = await api.webShops();
     if (!session.signedIn) throw new Error("the practice person is signed in");
@@ -49,7 +49,7 @@ describe("a read still out when the account is deleted", () => {
     await act(async () => {
       document.dispatchEvent(new Event("visibilitychange"));
     });
-    fireEvent.change(field, { target: { value: "Baan Mali" } });
+    fireEvent.change(field, { target: { value: "Northlight Studio" } });
     fireEvent.click(screen.getByTestId("account-delete"));
     expect(await screen.findByLabelText("Email", {}, { timeout: 5000 })).toBeTruthy();
     await act(async () => {

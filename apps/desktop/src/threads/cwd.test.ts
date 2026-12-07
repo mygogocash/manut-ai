@@ -37,3 +37,29 @@ describe("a restored thread's folder", () => {
     expect(st.getState().threads.kami[0].cwd).toBe("/work/listed");
   });
 });
+
+describe("opening a chat the runtime reports missing", () => {
+  // The failed read marks the chat loaded, so a repeat open must not take the loaded shortcut and say it worked: a followed chat link
+  // relies on the false to offer the browser.
+  it("returns false again on a repeat open, and true once the chat is readable", async () => {
+    let gone = true;
+    const bridge = {
+      connect() {},
+      onAny: () => () => {},
+      onStatus: () => () => {},
+      async request(op: string) {
+        if (op === "thread.open") {
+          if (gone) throw Object.assign(new Error("thread_not_found"), { code: "thread_not_found" });
+          return { thread: "t1", session_id: "t1", title: "back", cwd: "", messages: [], running: false, model: "m", provider: "p", reasoning: "high" };
+        }
+        throw new Error(`unexpected ${op}`);
+      },
+    } as unknown as BridgeLike;
+    const st = createStore(bridge);
+    expect(await st.actions.openThread("kami", "t1")).toBe(false);
+    expect(await st.actions.openThread("kami", "t1")).toBe(false);
+    gone = false;
+    expect(await st.actions.openThread("kami", "t1")).toBe(true);
+    expect(await st.actions.openThread("kami", "t1")).toBe(true);
+  });
+});

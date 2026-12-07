@@ -3,7 +3,7 @@
 // words in the box, and an answer made fit to read aloud. The refusals' words stay in the desktop's own test, with its
 // dictionaries (apps/desktop/src/voice/voice.test.ts).
 import { describe, expect, it, vi } from "vitest";
-import { chunks, decide, DEFAULT_PREFS, onPrefs, readPrefs, readStoredPrefs, refusalOf, REFUSALS, savePrefs, speakable, SPOKEN, withHeard, type HearStatus } from "../src/rules";
+import { chunks, decide, DEFAULT_PREFS, onPrefs, readPrefs, readStoredPrefs, refusalOf, REFUSALS, restorePrefs, savePrefs, speakable, SPOKEN, withHeard, type HearStatus } from "../src/rules";
 
 const memory = () => {
   const m = new Map<string, string>();
@@ -50,6 +50,21 @@ describe("the person's voice choices", () => {
     expect(readStoredPrefs(refusing)).toEqual(DEFAULT_PREFS);
     // another store is not touched by it
     expect(readPrefs({ getItem: () => null, setItem: () => undefined })).toEqual(DEFAULT_PREFS);
+  });
+
+  it("puts back what was in force when a settings change the storage refused is rolled back (CodeRabbit on #512)", () => {
+    const refusing = { getItem: () => null, setItem: () => { throw new Error("full"); } };
+    const before = readPrefs(refusing);
+    savePrefs({ where: "apple" }, refusing);
+    expect(readPrefs(refusing).where).toBe("apple");
+    restorePrefs(before, refusing);
+    expect(readPrefs(refusing)).toEqual(DEFAULT_PREFS);
+    // A consent held from before the change stays in force: only the refused change goes.
+    savePrefs({ where: "apple" }, refusing);
+    const consent = readPrefs(refusing);
+    savePrefs({ lang: "en-US" }, refusing);
+    restorePrefs(consent, refusing);
+    expect(readPrefs(refusing)).toMatchObject({ lang: "th-TH", where: "apple" });
   });
 });
 

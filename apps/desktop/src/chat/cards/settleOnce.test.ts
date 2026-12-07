@@ -62,7 +62,7 @@ describe("two choices raced on one ask", () => {
     const card = settleApprovalOutcome(store, bot, item, "deny", undefined, { from: "card" });
     const phone = settleApprovalOutcome(store, bot, item, "once", PHONE, { from: "phone" });
     expect(await card).toEqual({ kind: "accepted", choice: "deny" });
-    expect(await phone).toMatchObject({ kind: "elsewhere", how: "decided", choice: "deny", words: "Denied" });
+    expect(await phone).toMatchObject({ kind: "elsewhere", how: "decided", choice: "deny", words: "Not approved" });
     expect(reached).toHaveBeenCalledTimes(1);
     expect(reached).toHaveBeenCalledWith(item.request_id, "deny", bot);
     expect((store.getState().chats[bot].items.find((i) => i.id === item.id) as ApprovalItem).resolved).toBe("deny");
@@ -96,7 +96,7 @@ describe("two choices raced on one ask", () => {
       (["card", "home", "notification", "phone"] as const).map((from) => settleApproval(store, bot, item, "once", from === "phone" ? PHONE : undefined, { from })),
     );
     expect(lines.filter((l) => l === null)).toHaveLength(1);
-    expect(lines.filter((l) => l === "Allowed once")).toHaveLength(3);
+    expect(lines.filter((l) => l === "Approved")).toHaveLength(3);
     expect(reached).toHaveBeenCalledTimes(1);
   });
 
@@ -153,7 +153,7 @@ describe("two choices raced on one ask", () => {
 describe("what is judged before anything is sent", () => {
   it("reports an ask someone else already settled, with who and what, and sends nothing", async () => {
     const t = standIn({ resolved: "session", decidedBy: PHONE });
-    expect(await settleApprovalOutcome(t.store, "buddy", t.item, "once")).toMatchObject({ kind: "elsewhere", how: "decided", choice: "session", by: PHONE, words: "Allowed for session" });
+    expect(await settleApprovalOutcome(t.store, "buddy", t.item, "once")).toMatchObject({ kind: "elsewhere", how: "decided", choice: "session", by: PHONE, words: "Approved for the rest of this chat" });
     expect(t.calls).toEqual([]);
   });
 
@@ -292,7 +292,7 @@ describe("what an answer came to", () => {
     const ok = settleApproval(t.store, "buddy", t.item, "once");
     t.answer();
     expect(await ok).toBeNull();
-    expect(await settleApproval(t.store, "buddy", t.item, "once")).toBe("Allowed once");
+    expect(await settleApproval(t.store, "buddy", t.item, "once")).toBe("Approved");
   });
 
   it("takes a stand-in store that answers nothing as before: taken when the card shows this choice, otherwise not taken", async () => {
@@ -346,5 +346,35 @@ describe("no second way round", () => {
     expect(holding(/"core_answer"/)).toEqual(["sessions/host.tauri.ts"]);
     expect(holding(/\.coreAnswer\(/)).toEqual(["sessions/coreAnswer.ts"]);
     expect(holding(/\banswerInCore\(/).sort()).toEqual(["sessions/coreAnswer.ts", "sessions/sessions.ts"]);
+  });
+});
+
+// CodeRabbit, PR 428 (coderabbit-standard, "key by every part of an identity"): a reopened ask has a new generation, so a press on it
+// never waits on the reservation of the generation it replaced.
+describe("a reopened ask's generations", () => {
+  it("sends the new generation's choice while the old generation's answer is still pending", async () => {
+    const { store, state, calls, edit, item, answer } = standIn({ ask_gen: 1 });
+    const one = settleApprovalOutcome(store, "buddy", item, "once");
+    edit({ ask_gen: 2 });
+    const two = settleApprovalOutcome(store, "buddy", { ...item, ask_gen: 2 }, "deny");
+    await flush();
+    expect(calls.map((c) => [c[1], c[4]])).toEqual([["once", 1], ["deny", 2]]);
+    // the old generation's answer is the runtime's to refuse, and the new one still settles on its own
+    answer({ ok: false, code: "stale_gen" });
+    answer({ ok: true });
+    expect((await one).kind).not.toBe("accepted");
+    expect(await two).toEqual({ kind: "accepted", choice: "deny" });
+    expect((state.chats.buddy.items[0] as ApprovalItem).resolved).toBe("deny");
+  });
+
+  it("still shares one reservation between presses on the same generation", async () => {
+    const { store, calls, item, answer } = standIn({ ask_gen: 2 });
+    const a = settleApprovalOutcome(store, "buddy", item, "once");
+    const b = settleApprovalOutcome(store, "buddy", item, "deny");
+    await flush();
+    expect(calls).toHaveLength(1);
+    answer({ ok: true });
+    expect(await a).toEqual({ kind: "accepted", choice: "once" });
+    expect(await b).toMatchObject({ kind: "elsewhere", how: "decided" });
   });
 });

@@ -85,7 +85,7 @@ test("a row shows a summary of the first message, and the folder moves to line 2
   // a slash command names nothing
   await page.getByTestId("composer").fill("/approve");
   await page.keyboard.press("Enter");
-  await page.getByTestId("card-approval").getByRole("button", { name: "Deny" }).click();
+  await page.getByTestId("card-approval").getByRole("button", { name: "Not now" }).click();
   await expect(page.getByTestId("session-status")).toHaveText("Ready");
   await expect(row.getByTestId("session-name")).toHaveText("web-app");
 

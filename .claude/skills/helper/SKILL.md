@@ -10,7 +10,10 @@ and report. The lead reviews and merges. Work only in your worktree.
 
 ## Before you write
 
-1. Read `CLAUDE.md` (the project's rules), then the docs your brief names, then the code they point at.
+1. Read `CLAUDE.md` (the project's rules), then the docs your brief names, then the code they point at. Write to the
+   rules in `.claude/rules/coderabbit-*.md`. They load by themselves, and CodeRabbit reviews by the same files. They are
+   the mistakes CodeRabbit found most often here, and a pull request had a median of three review rounds with findings
+   before them (the `coderabbit-standard` skill).
 2. Reuse first: lift from what is here, and from GoSpark, Oh My Hermes, Orca and T3 Code (all ours or MIT), before
    writing new code. Clone another project read-only into `mktemp -d`, never run its scripts, and credit it in
    `README.md`'s Credits with the commit you read.
@@ -95,12 +98,29 @@ list names only.
   `mktemp -d` and use `git commit -F <file>`.
 - End each message with `Co-Authored-By:` and the model you are, for example
   `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>`.
+- Before the first push, meet CodeRabbit's standard. The owner said on 6 Dec 2026 to use it to the full and to save
+  CodeRabbit's reviews.
+  1. Run `python3 .claude/skills/coderabbit-standard/scripts/cr-prepush.py` and fix every failure it prints.
+  2. Read each rule file it names, and check your diff against every rule. Fix every case, not only the first.
+  3. Write the tests the rules name for what you built: the failure path, a late answer, the limit plus one, two
+     workspaces, a second delivery, and a keyboard-only pass of a new dialog.
+  4. Push when the item is done, not on the way. Every pull request here shares about ten CodeRabbit reviews an hour, and
+     a push can spend one.
+  5. Name in your report the rules that applied and what you did for each.
 - When those checks are green, merge the lead's branch in (`git fetch origin && git merge --no-edit origin/alpha`,
   since the lead pushes each merge to alpha, the working branch since 2 Dec 2026, unless your brief names another), so
-  CI checks the very commit the lead will merge, and run your tests again if the merge brought anything in. Then push
+  CI checks the very commit the lead will merge, and run your tests again if the merge brought anything in. If the
+  merge needed conflicts settled, run `cr-prepush.py` again and check the settled lines against the rules too. Then push
   your branch: `git push -u origin <your branch>`. CI runs on every push of a `feat/`, `fix/`, `refactor/`, `test/`,
   `docs/`, `ci/` or `chore/` branch, measured from your branch's last green commit, or on its first push from the newest
   commit CI passed on `main` or a `pilot/` branch that it holds (`alpha`'s too once row 195 changes `changed-areas.mjs`).
+- A stacked item (your brief names a parent branch, and your worktree started from it; the `lead-merge` skill, "Stacked
+  pull requests") commits on its own branch only, merges `origin/<parent>` where the step above says `origin/alpha`
+  (also whenever the parent changes), never merges or pushes the parent's branch itself, and opens its pull request with
+  the parent as a fifth argument to `open-pr.sh`. The merge queue moves it onto alpha once the parent merges.
+  Keep the parent argument only while the parent is unmerged: once it has merged (`gh pr view <parent's number>`), the
+  queue has retargeted your pull request to `alpha` and may have deleted the parent's branch, so merge `origin/alpha`
+  instead and run `open-pr.sh` again, if you must, without a fifth argument.
 - Then open your item's pull request, once, from your worktree:
   `.claude/skills/lead-merge/scripts/open-pr.sh <your branch> <issue number> "<title>" <body file>`. The owner asked on
   2 Dec 2026 for one pull request per ticket ("1 pr should match with 1 ticket"), and the lead merges an item only

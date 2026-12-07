@@ -274,7 +274,7 @@ test("the terminal keeps its own find: the bottom panel's bar opens there and th
 });
 
 test("the pane beside a lane keeps the key: with the keyboard in it, Cmd+F opens nothing; from the lane's chat box it opens the lane chat's bar", async ({ page }) => {
-  const ROOT = "/home/you/code/baanmali-preorder";
+  const ROOT = "/home/you/code/northlight-portal";
   await mock("mock.reset");
   await usePlatform(page);
   await page.addInitScript((root) => {
