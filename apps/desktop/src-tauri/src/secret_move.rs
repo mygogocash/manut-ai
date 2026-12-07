@@ -147,12 +147,22 @@ pub fn find(path: &Path, text: &str) -> Result<Found, String> {
 /// opens or closes a string only as its own kind, so a different kind inside one is text.
 fn imports_os_before(head: &str) -> bool {
     let mut open: Option<u8> = None;
+    // The quote of a one-line string whose line ended in a backslash: Python continues it onto the next line, so that line's
+    // start is still inside it and a quote there is text.
+    let mut continued: Option<u8> = None;
     for line in head.lines() {
-        if open.is_none() && line.trim_end() == "import os" {
+        if open.is_none() && continued.is_none() && line.trim_end() == "import os" {
             return true;
         }
         let b = line.as_bytes();
         let mut i = 0;
+        if let Some(c) = continued.take() {
+            let (end, again) = skip_one_line_string(b, 0, c);
+            i = end;
+            if again {
+                continued = Some(c);
+            }
+        }
         while i < b.len() {
             match open {
                 Some(q) => {
@@ -175,11 +185,11 @@ fn imports_os_before(head: &str) -> bool {
                             i += 3;
                         } else {
                             // a one-line string: to its closing quote, or to the line's end when it has none
-                            i += 1;
-                            while i < b.len() && b[i] != c {
-                                i += if b[i] == b'\\' { 2 } else { 1 };
+                            let (end, again) = skip_one_line_string(b, i + 1, c);
+                            i = end;
+                            if again {
+                                continued = Some(c);
                             }
-                            i += 1;
                         }
                     } else {
                         i += 1;
@@ -189,6 +199,18 @@ fn imports_os_before(head: &str) -> bool {
         }
     }
     false
+}
+
+/// Skips a one-line string's body from `i` to just past its closing `c`, or to the line's end. The flag is true when the line
+/// ended on a backslash, which continues the string onto the next line.
+fn skip_one_line_string(b: &[u8], mut i: usize, c: u8) -> (usize, bool) {
+    while i < b.len() && b[i] != c {
+        if b[i] == b'\\' && i + 1 == b.len() {
+            return (b.len(), true);
+        }
+        i += if b[i] == b'\\' { 2 } else { 1 };
+    }
+    (i + 1, false)
 }
 
 /// The quoted string of `line` (by `"` or `'`, quotes included) that holds the bytes `s..e`, read from the line's start so a
@@ -880,6 +902,13 @@ mod tests {
         assert!(find(Path::new("a.py"), &trailing).is_ok());
         let after = format!("API_KEY = '{KEY}'\nimport os\n");
         assert_eq!(find(Path::new("a.py"), &after).unwrap_err(), "unsupported");
+        // a backslash at a line's end continues its one-line string, so the next line's quote closes it and the `"""` after it
+        // opens a docstring that holds the `import os`
+        let continued = format!("x = 'a\\\nb'; s = \"\"\"\nimport os\n\"\"\"\nAPI_KEY = '{KEY}'\n");
+        assert_eq!(find(Path::new("a.py"), &continued).unwrap_err(), "unsupported");
+        // an escaped backslash at the end does not continue the string
+        let escaped = format!("x = 'a\\\\'\nimport os\nAPI_KEY = '{KEY}'\n");
+        assert!(find(Path::new("a.py"), &escaped).is_ok());
         let both = format!("\"\"\"doc\"\"\"\nimport os\nAPI_KEY = '{KEY}'\n");
         assert!(find(Path::new("a.py"), &both).is_ok());
     }
