@@ -2,8 +2,9 @@
 
 The owner's rule (item 300): never say "shop" on screen. Plan row 300d was numbered twice, so this row is 300e. Item 300b
 searched every string literal in `apps/api/src` and found one sentence; this item repeats that search over everything
-the API can send to a person, in every language it sends (it sends English only; a search for ร้าน, 店, 가게 and 상점
-found none), and over the packages whose words it relays.
+the API can send to a person, in every language it sends (its own strings are English; a search of those for ร้าน, 店, 가게 and 상점
+found none, but the daily summaries the API asks the model for in Thai, Japanese, Korean and Chinese are model-written
+text that no search of the source can cover), and over the packages whose words it relays.
 
 | Date | Decision | Why | By | Undo by |
 | --- | --- | --- | --- | --- |
