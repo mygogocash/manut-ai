@@ -191,4 +191,40 @@ describe("NotifyStatus live focus recovery", () => {
 
     act(() => root.unmount());
   });
+
+  it("returns focus to Allow when the permission sheet is dismissed without an answer", async () => {
+    let settle!: (v: "default") => void;
+    const FakeNotification = {
+      permission: "default" as const,
+      requestPermission: () =>
+        new Promise<"default">((resolve) => {
+          settle = resolve;
+        }),
+    };
+    vi.stubGlobal("Notification", FakeNotification);
+    localStorage.clear();
+    resetNotifyPermissionForTest();
+
+    const mount = document.createElement("div");
+    document.body.appendChild(mount);
+    const root = createRoot(mount);
+    await act(async () => {
+      root.render(<NotifyStatus />);
+    });
+    const allow = mount.querySelector<HTMLButtonElement>('[data-testid="notify-allow"]')!;
+    allow.focus();
+    act(() => {
+      allow.click();
+    });
+    expect(document.activeElement).toBe(mount.querySelector('[role="status"]'));
+    await act(async () => {
+      settle("default");
+    });
+    const allowAgain = mount.querySelector<HTMLButtonElement>('[data-testid="notify-allow"]')!;
+    expect(allowAgain.disabled).toBe(false);
+    expect(document.activeElement).toBe(allowAgain);
+
+    act(() => root.unmount());
+    mount.remove();
+  });
 });

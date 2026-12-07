@@ -149,11 +149,15 @@ export function NotifyStatus() {
     }
     void requestNotifyPermission().then((result) => {
       if (typeof document === "undefined") return;
-      if (result !== "granted" && result !== "denied" && result !== "unsupported") return;
       // Only move focus if it stayed inside this prompt or dropped to document.body while the sheet was open.
       const wrap = document.querySelector<HTMLElement>('[data-testid="notify-status"]');
       const active = document.activeElement;
       if (active && active !== document.body && !wrap?.contains(active)) return;
+      if (result === "prompt") {
+        // The sheet was dismissed without an answer, so Allow is enabled again and focus returns to it rather than staying on the empty status line.
+        wrap?.querySelector<HTMLElement>('[data-testid="notify-allow"]')?.focus();
+        return;
+      }
       if (result === "granted") {
         document.querySelector<HTMLElement>('[data-testid="notify-seg"]')?.focus();
       } else {
