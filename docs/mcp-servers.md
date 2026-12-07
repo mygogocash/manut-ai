@@ -283,8 +283,11 @@ The folder rule's own limits:
   (`shell_fallback`, item 298d). A folder of a lane or the project a lane was made from has no such button, since it
   cannot be forgotten while the lane exists, unless a session started in that same folder has also noted it in
   `folders.json`: then the row has the button, and forgetting it takes only that note out while the lane record still
-  holds the program back, so the row stays held back until the lane is gone. The row names the lane (`held_by`, "A lane's
-  folder holds it back") so a person knows where the program must not live (item 298d).
+  holds the program's current location back. The row stays held back until the lane is gone, or until the person moves
+  the program outside the agent folders and saves its new path. When a noted folder holds the server back, the row shows
+  that folder (`held_in`) and no `held_by`. When only a lane's folder or the project it was made from does, `held_by`
+  holds that folder's path, the project's or the shared lanes folder, not a lane's identity, and the row says "A lane's
+  folder holds it back" so a person knows where the program must not live (item 298d).
 - What a program loads from elsewhere is not followed: the interpreter its first line names, a module it imports, a file
   it reads by a name of its own, or a path inside a longer argument (`-s<path>`, code given to `-e`).
 - A file an argument names inside such a folder is held back whether the program runs it or only reads it (a database
