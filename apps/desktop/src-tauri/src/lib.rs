@@ -2153,7 +2153,7 @@ async fn preview_start(shell: State<'_, Shell>, cwd: String, argv: Vec<String>, 
 async fn preview_secret_save(root: String, name: String, value: String) -> Result<(), String> {
     let value = zeroize::Zeroizing::new(value);
     let home = user_home()?;
-    tauri::async_runtime::spawn_blocking(move || preview_secrets::save(&home, &root, &name, &value)).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || preview_secrets::exclusive(|| preview_secrets::save(&home, &root, &name, &value))).await.map_err(|e| e.to_string())?
 }
 
 /// Remove secret `name` of the project at `root` (or the project a lane's folder was made from) from the keychain: its previews
@@ -2161,7 +2161,7 @@ async fn preview_secret_save(root: String, name: String, value: String) -> Resul
 #[tauri::command]
 async fn preview_secret_remove(root: String, name: String) -> Result<(), String> {
     let home = user_home()?;
-    tauri::async_runtime::spawn_blocking(move || preview_secrets::remove(&home, &root, &name)).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || preview_secrets::exclusive(|| preview_secrets::remove(&home, &root, &name))).await.map_err(|e| e.to_string())?
 }
 
 /// Which of `names` the project at `root` (or the project a lane's folder was made from) keeps in the keychain, without reading
@@ -2209,7 +2209,9 @@ async fn secret_move_ask(moves: State<'_, Arc<secret_move::Moves>>, root: String
 async fn secret_move_settle(moves: State<'_, Arc<secret_move::Moves>>, id: String, yes: bool) -> Result<Option<secret_move::MoveDone>, String> {
     let home = user_home()?;
     let m = Arc::clone(&moves);
-    tauri::async_runtime::spawn_blocking(move || {
+    // Held across the keep, the write and any take-back, so a plain save of the same name cannot land between them and then be
+    // deleted by the take-back (the commands above take the same lock).
+    tauri::async_runtime::spawn_blocking(move || preview_secrets::exclusive(|| {
         m.settle(&id, yes, |root, name, value| {
             // read again at the moment of the write: a value kept since the ask is never replaced without the person seeing it
             if preview_secrets::kept(&home, root, &[name.to_string()])?.iter().any(|k| k == name) {
@@ -2220,7 +2222,7 @@ async fn secret_move_settle(moves: State<'_, Arc<secret_move::Moves>>, id: Strin
             // the file was not written, so the value this move just kept is taken back
             let _ = preview_secrets::remove(&home, root, name);
         })
-    })
+    }))
     .await
     .map_err(|e| e.to_string())?
 }

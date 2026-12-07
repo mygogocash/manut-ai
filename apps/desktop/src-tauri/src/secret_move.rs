@@ -142,22 +142,50 @@ pub fn find(path: &Path, text: &str) -> Result<Found, String> {
 
 /// Whether `head`, the Python text before the key, has a real module-level `import os`: a line that is exactly that and is not
 /// inside a triple-quoted string (a docstring can hold the same line without running it, and the edit would then raise
-/// `NameError`). Each triple quote of either kind toggles the string it opens or closes; a mix of the two kinds is read as
-/// the first one that opened, which errs towards refusing.
+/// `NameError`). Each line is read left to right: a `#` outside a string starts a comment, whose quotes open nothing; a
+/// one-line string (`"..."`, `'...'`) is skipped whole, so a triple quote inside it opens nothing either; and a triple quote
+/// opens or closes a string only as its own kind, so a different kind inside one is text.
 fn imports_os_before(head: &str) -> bool {
-    let mut open: Option<&str> = None;
+    let mut open: Option<u8> = None;
     for line in head.lines() {
         if open.is_none() && line.trim_end() == "import os" {
             return true;
         }
-        let mut rest = line;
-        while let Some((i, q)) = ["\"\"\"", "'''"].iter().filter_map(|q| rest.find(q).map(|i| (i, *q))).min_by_key(|(i, _)| *i) {
+        let b = line.as_bytes();
+        let mut i = 0;
+        while i < b.len() {
             match open {
-                None => open = Some(q),
-                Some(o) if o == q => open = None,
-                Some(_) => {}
+                Some(q) => {
+                    if b[i] == b'\\' {
+                        i += 2;
+                    } else if b[i..].starts_with(&[q, q, q]) {
+                        open = None;
+                        i += 3;
+                    } else {
+                        i += 1;
+                    }
+                }
+                None => {
+                    let c = b[i];
+                    if c == b'#' {
+                        break;
+                    } else if c == b'"' || c == b'\'' {
+                        if b[i..].starts_with(&[c, c, c]) {
+                            open = Some(c);
+                            i += 3;
+                        } else {
+                            // a one-line string: to its closing quote, or to the line's end when it has none
+                            i += 1;
+                            while i < b.len() && b[i] != c {
+                                i += if b[i] == b'\\' { 2 } else { 1 };
+                            }
+                            i += 1;
+                        }
+                    } else {
+                        i += 1;
+                    }
+                }
             }
-            rest = &rest[i + 3..];
         }
     }
     false
@@ -841,6 +869,15 @@ mod tests {
         assert!(find(Path::new("a.py"), &real).is_ok());
         let docstring = format!("\"\"\"\nimport os\n\"\"\"\nAPI_KEY = '{KEY}'\n");
         assert_eq!(find(Path::new("a.py"), &docstring).unwrap_err(), "unsupported");
+        // a `#` comment holding a triple quote opens no string: the real import after it is seen
+        let comment = format!("# Recognize \"\"\" delimiters.\nimport os\nAPI_KEY = '{KEY}'\n");
+        assert!(find(Path::new("a.py"), &comment).is_ok());
+        // ...and does not pair with a docstring's opening quotes, so the docstring's import is still refused
+        let paired = format!("# Note: \"\"\"\n\"\"\"\nimport os\n\"\"\"\nAPI_KEY = '{KEY}'\n");
+        assert_eq!(find(Path::new("a.py"), &paired).unwrap_err(), "unsupported");
+        // a trailing comment, and a one-line string holding a triple quote, are the same
+        let trailing = format!("x = 1  # \"\"\"\nimport os\ny = '\"\"\"'\nAPI_KEY = '{KEY}'\n");
+        assert!(find(Path::new("a.py"), &trailing).is_ok());
         let after = format!("API_KEY = '{KEY}'\nimport os\n");
         assert_eq!(find(Path::new("a.py"), &after).unwrap_err(), "unsupported");
         let both = format!("\"\"\"doc\"\"\"\nimport os\nAPI_KEY = '{KEY}'\n");
