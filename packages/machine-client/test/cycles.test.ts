@@ -20,7 +20,10 @@ interface Token {
 
 const REGEX_AFTER_KEYWORDS = new Set([
   "await",
+  "break",
   "case",
+  "continue",
+  "debugger",
   "default",
   "delete",
   "do",
@@ -29,7 +32,8 @@ const REGEX_AFTER_KEYWORDS = new Set([
   "in",
   "instanceof",
   "new",
-  "of",
+  // `of` is deliberately absent: it is a regex-enabling keyword only inside a `for (... of ...)` header, which the
+  // tokenizer decides by position (`parenIsForHeader`), because elsewhere it is an ordinary identifier and `/` divides.
   "return",
   "throw",
   "typeof",
@@ -53,6 +57,8 @@ function tokenize(source: string): Token[] {
   // Track whether each open `(` belongs to a control-statement header (`if`, `while`, `for`, `for await`, `with`) so its
   // matching `)` permits a regex literal while an expression `)` preserves division scanning.
   const parenAllowsRegexAfter: boolean[] = [];
+  // Parallel to the stack above: whether each open `(` is a `for` header, the only place `of` takes a regex operand.
+  const parenIsForHeader: boolean[] = [];
   let i = 0;
   let canStartRegex = true;
 
@@ -155,7 +161,10 @@ function tokenize(source: string): Token[] {
       while (i < n && isIdentPart(source[i]!)) i++;
       const value = source.slice(start, i);
       tokens.push({ kind: "ident", value });
-      canStartRegex = REGEX_AFTER_KEYWORDS.has(value);
+      const prevTok = tokens[tokens.length - 2];
+      canStartRegex =
+        !isPropertyDot(prevTok) &&
+        (REGEX_AFTER_KEYWORDS.has(value) || (value === "of" && parenIsForHeader[parenIsForHeader.length - 1] === true));
       continue;
     }
     if (/[0-9]/.test(ch)) {
@@ -206,6 +215,10 @@ function tokenize(source: string): Token[] {
         (prev?.kind === "ident" && CONTROL_PAREN_KEYWORDS.has(prev.value) && !isPropertyDot(prevPrev)) ||
         (prev?.kind === "ident" && prev.value === "await" && prevPrev?.kind === "ident" && prevPrev.value === "for" && !isPropertyDot(prevPrevPrev));
       parenAllowsRegexAfter.push(isControlHeader);
+      parenIsForHeader.push(
+        (prev?.kind === "ident" && prev.value === "for" && !isPropertyDot(prevPrev)) ||
+          (prev?.kind === "ident" && prev.value === "await" && prevPrev?.kind === "ident" && prevPrev.value === "for" && !isPropertyDot(prevPrevPrev)),
+      );
       tokens.push({ kind: "punct", value: "(" });
       i++;
       canStartRegex = true;
@@ -213,6 +226,7 @@ function tokenize(source: string): Token[] {
     }
     if (ch === ")") {
       const allowsRegex = parenAllowsRegexAfter.pop() ?? false;
+      parenIsForHeader.pop();
       tokens.push({ kind: "punct", value: ")" });
       i++;
       canStartRegex = allowsRegex;
@@ -320,7 +334,9 @@ function resolveRelative(from: string, spec: string, known: ReadonlySet<string>)
   }
   const base = parts.join("/");
   const stripped = base.endsWith(".js") ? base.slice(0, -3) : base;
-  for (const candidate of [base, `${stripped}.ts`, `${stripped}/index.ts`]) {
+  // At the source root `base` is empty, so the directory index is `index.ts`, not `/index.ts`.
+  const indexCandidate = stripped === "" ? "index.ts" : `${stripped}/index.ts`;
+  for (const candidate of [base, `${stripped}.ts`, indexCandidate]) {
     if (known.has(candidate)) return candidate;
   }
   return null;
@@ -450,6 +466,33 @@ describe("import extractor and cycle detector", () => {
       "./after-division",
     ]);
     expect(resolveRelative("move.ts", "../outside", new Set(["move.ts", "outside.ts"]))).toBeNull();
+  });
+
+  it("starts a regex after break, continue and debugger on the next line, and keeps extracting real imports after it", () => {
+    for (const keyword of ["break", "continue", "debugger"]) {
+      const sample = `if (stop) ${keyword}\n/import(".")/.test(text);\nimport "./real";\n`;
+      expect(extractModuleSpecifiers(sample)).toEqual(["./real"]);
+    }
+  });
+
+  it("treats `of` as an identifier outside a for header, so a following slash divides and the import is kept", () => {
+    expect(
+      extractModuleSpecifiers('const of = 8; export const ratio = of / 2; import type { MacRemote } from "./remote";'),
+    ).toEqual(["./remote"]);
+    expect(extractModuleSpecifiers('const of = 8; const half = of / 2; import("./remote");')).toEqual(["./remote"]);
+    expect(extractModuleSpecifiers('const x = y.of / 2; import "./after-property";')).toEqual(["./after-property"]);
+  });
+
+  it("still starts a regex after `of` inside a real for header", () => {
+    expect(extractModuleSpecifiers('for (const x of /import(".")/.source) {}\nimport "./real";')).toEqual(["./real"]);
+    expect(extractModuleSpecifiers('async function f() { for await (const x of /import(".")/.source) {} }\nimport "./real";')).toEqual([
+      "./real",
+    ]);
+  });
+
+  it("resolves a root-level directory import to index.ts without a leading slash", () => {
+    expect(resolveRelative("move.ts", "./", new Set(["move.ts", "index.ts"]))).toBe("index.ts");
+    expect(resolveRelative("a/b.ts", "./", new Set(["a/b.ts", "a/index.ts"]))).toBe("a/index.ts");
   });
 
   it("reports 2-node, 3-node, self, type-only, and template dynamic-import cycles while accepting an acyclic diamond", () => {
