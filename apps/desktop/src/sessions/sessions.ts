@@ -756,6 +756,34 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     if (ev.event === "session.kept") proc.reconnectReplay = ev.reconnecting === true || (proc.reconnectReplay === true && ev.history_missing !== true);
     if (ev.event === "session.live") proc.reconnectReplay = false;
   };
+  /** The one daemon ordinal rule for the live path and the refused-close drain: an event at or below the process's mark is "seen" and
+   *  skipped, one above it advances the mark ("unseen"), and the first replayed event of a process puts the saved messages of a
+   *  restored chat back before anything is applied, so a drain that records the ordinal cannot leave a later reconnect to skip the
+   *  event that would have reset the chat (CodeRabbit on #726). An event with no valid ordinal is "none". */
+  const admitDaemonEvent = (id: string, ev: ChatEvent): "seen" | "unseen" | "none" => {
+    const ordinal = daemonOrdinal(ev);
+    if (!ordinal) return "none";
+    if (ordinal.n <= (daemonEventHigh.get(ordinal.process) ?? 0)) return "seen";
+    daemonEventHigh.set(ordinal.process, ordinal.n);
+    if (ev.replay === true && !daemonReplayStarted.has(ordinal.process)) {
+      daemonReplayStarted.add(ordinal.process);
+      const messages = daemonSavedMessages.get(id);
+      if (messages) {
+        // A kept process reuses its native message ids. Ordinary Resume still prefixes the saved ids because
+        // its fresh process starts its counters again. Replaying cannot duplicate an already saved answer.
+        const key = keys.get(id);
+        if (key) {
+          // `chat.forget` drops the whole record, the Land and Report to Kit card of a restored lead among it (CodeRabbit on #422)
+          const restart = store().getState().chats[key]?.items.find((item) => item.kind === "helpersRestart");
+          store().dispatch({ type: "chat.forget", bot: key });
+          openChat(id, rec(id)?.model, messages);
+          if (restart) store().dispatch({ type: "helpers.restart", bot: key, item: restart });
+        }
+        daemonSavedMessages.delete(id);
+      }
+    }
+    return "unseen";
+  };
   const onAgentEvent = (id: string, proc: ChatProc) => {
     const handle = handleAgentEvent(id, proc, new Map());
     return (ev: ChatEvent) => {
@@ -764,32 +792,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       // `session.live` or at a `session.kept` that says the reconnect failed.
       if (current) trackReconnect(proc, ev);
       let unseen = false;
-      if (current && typeof ev.daemon_event === "string") {
-        const split = ev.daemon_event.lastIndexOf(":");
-        const process = ev.daemon_event.slice(0, split);
-        const ordinal = Number(ev.daemon_event.slice(split + 1));
-        if (split > 0 && Number.isSafeInteger(ordinal) && ordinal > 0) {
-          if (ordinal <= (daemonEventHigh.get(process) ?? 0)) return;
-          daemonEventHigh.set(process, ordinal);
-          unseen = true;
-          if (ev.replay === true && !daemonReplayStarted.has(process)) {
-            daemonReplayStarted.add(process);
-            const messages = daemonSavedMessages.get(id);
-            if (messages) {
-              // A kept process reuses its native message ids. Ordinary Resume still prefixes the saved ids because
-              // its fresh process starts its counters again. Replaying cannot duplicate an already saved answer.
-              const key = keys.get(id);
-              if (key) {
-                // `chat.forget` drops the whole record, the Land and Report to Kit card of a restored lead among it (CodeRabbit on #422)
-                const restart = store().getState().chats[key]?.items.find((item) => item.kind === "helpersRestart");
-                store().dispatch({ type: "chat.forget", bot: key });
-                openChat(id, rec(id)?.model, messages);
-                if (restart) store().dispatch({ type: "helpers.restart", bot: key, item: restart });
-              }
-              daemonSavedMessages.delete(id);
-            }
-          }
-        }
+      if (current) {
+        const admitted = admitDaemonEvent(id, ev);
+        if (admitted === "seen") return;
+        unseen = admitted === "unseen";
       }
       handle(ev);
       // A replayed event is history, except in a reconnect's replay one this page never saw: a turn that ended or an ask that came
@@ -2853,11 +2859,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         if (procs.get(id) !== p) break;
         // The same ordinal rule as `onAgentEvent`: a reconnect's replay can hand back events the page has just applied from this list, and
         // an event at or below the process's high-water mark is one it has seen (CodeRabbit on #615).
-        const ordinal = daemonOrdinal(ev);
-        if (ordinal) {
-          if (ordinal.n <= (daemonEventHigh.get(ordinal.process) ?? 0)) continue;
-          daemonEventHigh.set(ordinal.process, ordinal.n);
-        }
+        const admitted = admitDaemonEvent(id, ev);
+        if (admitted === "seen") continue;
+        const ordinal = admitted === "unseen";
         trackReconnect(p, ev);
         handle(ev);
         // Recording the ordinal makes a later replay of this event skip as seen, so this drain is the only chance the consumers (a
