@@ -89,7 +89,7 @@ export async function jobsRedoRoute(request: Request, url: URL, env: JobsRedoEnv
     return json({ error: "running" }, 409);
   }
   // Ton's append calls no model and its rows are the shop's own, so a note has nothing to change: the owner asks for the month
-  // again. A reply whose task never kept the message it answers cannot be rebuilt, so it is not done again either.
+  // again. A reply made before its task kept the message id (item 238g2) and that failed before any draft cannot be rebuilt, so it is not done again either.
   if (entry.job === "books_sheet" || job === null || job.kind === "books_sheet") {
     return json({ error: "not_redoable" }, 409);
   }

@@ -26,6 +26,7 @@ import { canvas } from "./ko/canvas";
 import { card } from "./ko/card";
 import { carry } from "./ko/carry";
 import { chat } from "./ko/chat";
+import { clink } from "./ko/clink";
 import { cmp } from "./ko/cmp";
 import { cn } from "./ko/cn";
 import { codevisit } from "./ko/codevisit";
@@ -148,6 +149,7 @@ import { set } from "./ko/set";
 import { setfind } from "./ko/setfind";
 import { several } from "./ko/several";
 import { shops } from "./ko/shops";
+import { shr } from "./ko/shr";
 import { side } from "./ko/side";
 import { signin } from "./ko/signin";
 import { signup } from "./ko/signup";
@@ -224,6 +226,7 @@ export const ko: Record<Key, string> = {
   ...card,
   ...carry,
   ...chat,
+  ...clink,
   ...cmp,
   ...cn,
   ...codevisit,
@@ -346,6 +349,7 @@ export const ko: Record<Key, string> = {
   ...setfind,
   ...several,
   ...shops,
+  ...shr,
   ...side,
   ...signin,
   ...signup,

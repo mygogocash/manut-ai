@@ -443,6 +443,18 @@ describe("review fixes for the store's first write (item 335c, CodeRabbit round 
     expect(parseMobilePrefs(state.stored)).toMatchObject({ theme: "dark", tabLabels: true, textSize: "large" });
   });
 
+  it("does not replay a patch the retry write already saved, when a later choice is loaded (CodeRabbit on #493)", async () => {
+    const { backing, state } = asyncBacking(serializeMobilePrefs(DEFAULT_MOBILE_PREFS), 1);
+    const store = createMobilePrefsStore(backing);
+    await store.update({ theme: "light" });
+    await store.update({ theme: "dark" });
+    expect(parseMobilePrefs(state.stored).theme).toBe("dark");
+    await store.load();
+    expect(store.get().theme).toBe("dark");
+    await store.update({ textSize: "large" });
+    expect(parseMobilePrefs(state.stored)).toMatchObject({ theme: "dark", textSize: "large" });
+  });
+
   it("holds the write back while every read fails, so storage keeps what it had", async () => {
     const saved = serializeMobilePrefs({ ...DEFAULT_MOBILE_PREFS, theme: "dark" });
     const { backing, state } = asyncBacking(saved, 5);

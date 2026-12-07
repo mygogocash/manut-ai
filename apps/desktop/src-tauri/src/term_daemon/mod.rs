@@ -19,6 +19,8 @@ pub mod settings;
 pub(crate) mod terminals;
 
 pub mod frame;
+pub mod mask_screen;
+pub mod mask_stream;
 pub mod messages;
 pub mod modes;
 pub mod proof;

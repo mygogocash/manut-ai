@@ -24,7 +24,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::Mutex;
 
 /// The most effects one session holds. A page takes a turn's effects as the turn ends, so more wait only when many turns end
@@ -36,6 +36,9 @@ pub const TOTAL_EFFECTS: usize = 4096;
 const RECEIPTS: usize = 512;
 /// The longest command id kept for a receipt; a longer one is refused before it reaches the cache.
 const COMMAND_ID_MAX: usize = 128;
+/// How many completed effects' ids are remembered, so a turn end heard again (a daemon replay after the effects were done) does
+/// not raise them a second time.
+const COMPLETED: usize = 4096;
 
 /// One piece of a turn's end work.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -156,6 +159,10 @@ struct Inner {
     next: u64,
     receipts: HashMap<String, Receipt>,
     receipt_order: VecDeque<String>,
+    /// The ids of effects a page finished, oldest first. `done` removes an effect, so without this a replayed end would find
+    /// nothing held and raise its work again.
+    completed: HashSet<String>,
+    completed_order: VecDeque<String>,
 }
 
 /// The outbox. One per app, shared by every chat's recorder and the page's commands.
@@ -195,7 +202,7 @@ impl Outbox {
 
     fn put(g: &mut Inner, session: &str, turn: u64, kind: Kind, outcome: &str, payload: Option<Value>) -> String {
         let id = effect_id(session, turn, kind);
-        if !g.items.contains_key(&id) {
+        if !g.items.contains_key(&id) && !g.completed.contains(&id) {
             g.next += 1;
             let order = g.next;
             g.items.insert(id.clone(), Item { session: session.to_string(), turn, kind, outcome: outcome.to_string(), payload, held: Held::Waiting, order });
@@ -224,6 +231,17 @@ impl Outbox {
     /// a card settled and not carried out by a page that went is handed over as uncertain. An effect this page already holds is
     /// not handed over again, so a page that asks twice runs nothing twice.
     pub fn take(&self, page: &str, session: &str) -> Vec<Effect> {
+        self.take_with(page, session, false)
+    }
+
+    /// `take` for a page whose last take got no answer: it cannot know whether the core marked effects taken before the reply was
+    /// lost, so what only reads and this page already holds is handed over again. Such work is safe to run twice (it reads or
+    /// records what is already so); what acts is never handed over again here, since a second run could act twice.
+    pub fn retake(&self, page: &str, session: &str) -> Vec<Effect> {
+        self.take_with(page, session, true)
+    }
+
+    fn take_with(&self, page: &str, session: &str, again: bool) -> Vec<Effect> {
         let mut g = self.lock();
         let mut out = Vec::new();
         for (id, item) in g.items.iter_mut().filter(|(_, i)| i.session == session) {
@@ -239,6 +257,7 @@ impl Outbox {
                 }
                 Held::Uncertain => State::Uncertain,
                 Held::Decided(_, None) => State::Uncertain,
+                Held::Taken(p) if again && p == page && !card && item.kind.class() == Class::Reads => State::Taken,
                 Held::Taken(_) | Held::Shown(_) | Held::Decided(_, Some(_)) => continue,
             };
             let answer = match &item.held {
@@ -266,6 +285,14 @@ impl Outbox {
             };
             if finished {
                 g.items.remove(id);
+                if g.completed.insert(id.clone()) {
+                    g.completed_order.push_back(id.clone());
+                    while g.completed_order.len() > COMPLETED {
+                        if let Some(old) = g.completed_order.pop_front() {
+                            g.completed.remove(&old);
+                        }
+                    }
+                }
                 n += 1;
             }
         }
@@ -329,7 +356,12 @@ impl Outbox {
 
     /// Forget the effects of every session but those in `keep`: the page no longer lists their rows (with `journal_prune`).
     pub fn prune(&self, keep: &[String]) {
-        self.lock().items.retain(|_, i| keep.contains(&i.session));
+        let mut g = self.lock();
+        g.items.retain(|_, i| keep.contains(&i.session));
+        // an id is `<session>:<turn>:<kind>` and a session id has no colon, so the session is what precedes the first one
+        let kept = |id: &String| id.split(':').next().is_some_and(|s| keep.iter().any(|k| k == s));
+        g.completed.retain(|id| kept(id));
+        g.completed_order.retain(|id| kept(id));
     }
 }
 
@@ -342,6 +374,19 @@ mod tests {
 
     fn kinds(v: &[Effect]) -> Vec<Kind> {
         v.iter().map(|e| e.kind).collect()
+    }
+
+    #[test]
+    fn a_page_whose_take_was_lost_gets_its_reading_work_again_and_never_acting_work() {
+        let o = Outbox::default();
+        o.raise("s1", 4, "done", &BASE);
+        let first = o.take("main", "s1");
+        assert!(!first.is_empty());
+        assert!(o.take("main", "s1").is_empty(), "a plain second take still hands nothing over");
+        let again = o.retake("main", "s1");
+        let reads: Vec<Kind> = first.iter().filter(|e| e.class == Class::Reads).map(|e| e.kind).collect();
+        assert_eq!(kinds(&again), reads, "what only reads comes back for the page that held it");
+        assert!(o.retake("second", "s1").is_empty(), "another page is handed nothing");
     }
 
     #[test]
@@ -366,6 +411,20 @@ mod tests {
         o.take("main", "s1");
         o.raise("s1", 4, "done", &BASE);
         assert!(o.take("main", "s1").is_empty(), "a taken effect is not raised again as waiting");
+    }
+
+    #[test]
+    fn an_end_heard_again_after_its_effects_were_done_raises_nothing() {
+        let o = Outbox::default();
+        let ids = o.raise("s1", 3, "done", &BASE);
+        o.take("main", "s1");
+        assert_eq!(o.done("main", &ids), 4);
+        // the same turn end replayed once the entries are gone
+        assert_eq!(o.raise("s1", 3, "done", &BASE), ids, "the ids still come back for the end to carry");
+        assert!(o.take("main", "s1").is_empty(), "work the page finished is not handed over again");
+        // a turn end the core has not seen is still raised
+        o.raise("s1", 2, "done", &BASE);
+        assert_eq!(o.take("main", "s1").len(), 4);
     }
 
     #[test]

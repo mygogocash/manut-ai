@@ -11,7 +11,7 @@ import { renderWithApi, stubApi } from "./helpers";
 // console shows, never the bot's id, which the API asks LINE for; the webhook URL back, with what to do with it; and the
 // API's refusals in words, nothing stored for any of them.
 
-const SHOP: Shop = { tenant: "pilot:sabai", name: "Sabai Tea", ownerName: "Dao", consent: false };
+const SHOP: Shop = { tenant: "pilot:sabai", name: "Willow Tutoring", ownerName: "Dao", consent: false };
 const WEBHOOK = "https://dev.manut.test/v1/inbound/line/conn-1";
 
 function fill(channelId: string, secret: string, token: string) {
@@ -98,7 +98,7 @@ describe("connecting a workspace's LINE account", () => {
     renderWithApi(<OpsConsole />, api);
     // The console opens on the Shops table, so the shop's own page is opened from the side menu, on its LINE account.
     const menu = await screen.findByRole("navigation", { name: "Console" });
-    fireEvent.click(await within(menu).findByRole("button", { name: "Sabai Tea" }));
+    fireEvent.click(await within(menu).findByRole("button", { name: "Willow Tutoring" }));
     expect(screen.getByRole("tab", { name: "LINE account" }).getAttribute("aria-selected")).toBe("true");
     await screen.findByText("LINE not connected");
     fill("2000000002", "practice-secret", "practice-token");

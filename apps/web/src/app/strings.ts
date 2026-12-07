@@ -201,6 +201,27 @@ export type AppStrings = {
 
   /// The Your Mac tab (src/app/mac/, docs/remote-access.md).
   mac: MacStrings;
+
+  /// The page for one chat a link opens (item 331b, src/app/OneChat.tsx). A chat that is not there and one the person may
+  /// not see share `refusedBody`, so nothing leaks.
+  oneChat: {
+    back: string;
+    loading: string;
+    copyLink: string;
+    copied: string;
+    copyFailed: string;
+    refusedTitle: string;
+    refusedBody: string;
+    goToChats: string;
+    failedTitle: string;
+    failedBody: string;
+    offlineBody: string;
+    you: string;
+    manut: string;
+    messages: string;
+    cut: string;
+    earlier: string;
+  };
 };
 
 // The Your Mac tab's words and their type live in @manut/mobile-ui (item 335b), which the iPhone app's frame reads too.
@@ -707,6 +728,25 @@ export const en: AppStrings = {
   backOnline: "Back online. Reading what waits for you again.",
 
   mac: macEn,
+
+  oneChat: {
+    back: "Back",
+    loading: "Opening the chat",
+    copyLink: "Copy link",
+    copied: "Link copied. It opens this chat only for people who can already see it.",
+    copyFailed: "Couldn't copy. Copy the link from here:",
+    refusedTitle: "Can't open this",
+    refusedBody: "This chat doesn't exist or you can't see it.",
+    goToChats: "Go to my chats",
+    failedTitle: "Couldn't open the chat",
+    failedBody: "Something went wrong reading it. Try again in a moment.",
+    offlineBody: "You're offline. Check your connection, then press Try again.",
+    you: "You",
+    manut: "Manut",
+    messages: "Messages",
+    cut: "This answer was cut short.",
+    earlier: "Show earlier messages",
+  },
 };
 
 export function appStrings(): AppStrings {

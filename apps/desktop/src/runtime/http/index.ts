@@ -28,9 +28,9 @@ export { ApiSession } from "./session";
 
 /** What the connected runtime offers beyond chat: the shop's schedules and its team's routines on the Automations page
  *  (an owner pauses and resumes a team routine there; the rest is read-only). The other groups belong to a runtime on
- *  this computer (Hermes' places, plugins, restarts, coding-CLI logins). A member is not renamed from here yet (host.ts
- *  answers `bots.rename` with `rt.notYet`). */
-export const HTTP_CAPABILITIES: RuntimeCapabilities = { elsewhere: false, automations: true, plugins: false, restart: false, accounts: false, models: false, rename: false };
+ *  this computer (Hermes' places, plugins, restarts, coding-CLI logins). A member is renamed from here (item 238h: host.ts
+ *  sends `bots.rename` to `POST /v1/team/name`), so the Look editor's name can be changed. */
+export const HTTP_CAPABILITIES: RuntimeCapabilities = { elsewhere: false, automations: true, plugins: false, restart: false, accounts: false, models: false, rename: true };
 
 const REFUSAL: Record<Exclude<LinkState, "open">, () => BridgeError> = {
   connecting: () => ({ code: "disconnected", message: t("bot.offline") }),

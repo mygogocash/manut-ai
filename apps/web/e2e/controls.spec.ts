@@ -4,7 +4,7 @@ import { findProblems, percent, setTextScale, TEXT_SCALES } from "./layout";
 
 // The live More and Settings controls of the owner's web app in the mobile shell (item 344a), with its switch on (`?shell=1`, read
 // only by the dev server these specs run), against the web's own fake API (practice mode: no backend). The practice person owns
-// Baan Mali and helps at Khao Soi Nimman, so the one sign-in covers both roles. On every phone project, in light and dark:
+// Northlight Studio and helps at Noi Photography, so the one sign-in covers both roles. On every phone project, in light and dark:
 // Scheduled and Customize hold at every text size and reach no further than 360 or 375 points; a routine pauses, the night reply
 // allowance asks with its sentence before it turns on, and Remove asks first; a fact is remembered and forgotten in three steps; the
 // budget shows in satang; and a helper's workspace has none of it, not even greyed. `MANUT_CONTROLS_SHOTS=<folder>` saves a picture
@@ -136,9 +136,9 @@ for (const scheme of ["light", "dark"] as const) {
       await page.getByTestId("more-settings").tap();
       await expect(page.getByTestId("settings-budget-used")).toContainText("฿187.25");
       await expect(page.getByTestId("settings-budget-limit")).toContainText("฿500");
-      await page.getByTestId("settings-workspaces").getByText("Khao Soi Nimman").tap();
+      await page.getByTestId("settings-workspaces").getByText("Noi Photography").tap();
       await expect(page.getByTestId("settings-budget-used")).toHaveCount(0);
-      await expect(page.getByTestId("settings-workspace")).toContainText("Khao Soi Nimman");
+      await expect(page.getByTestId("settings-workspace")).toContainText("Noi Photography");
       await page.getByTestId("settings-close").tap();
       await expect(page.getByTestId("more-tile-scheduled")).toHaveCount(0);
       await expect(page.getByTestId("more-tile-customize")).toHaveCount(0);

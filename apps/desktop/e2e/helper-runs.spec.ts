@@ -13,7 +13,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { openCode } from "./start";
 import { MOCK_PORT } from "./mockPort";
 
-const ROOT = "/home/you/code/baanmali-preorder";
+const ROOT = "/home/you/code/northlight-portal";
 const MOCK = MOCK_PORT;
 
 /** The mock bridge's own reset: an account a spec before this one limited (ask-several's Codex) would keep a helper lane from

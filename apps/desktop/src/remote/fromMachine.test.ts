@@ -281,3 +281,45 @@ it("hands a phone's text file to the chat's lane masked, after the level is chec
   s.routeFile.mockResolvedValueOnce("not_taken");
   expect(await s.work.sendFile!("agent:s1", "Read this", file, () => null)).toBe("not_taken");
 });
+
+// Changing the role from afar (item 278g): the server checks the level, the passkey and the request's shape (work.test.ts); this keeps the role
+// with the names this machine lists, never names from the wire, and keeps nothing for a project gone or a connection narrowed meanwhile.
+function withKeep(s: ReturnType<typeof setup>, keeps = true) {
+  const keep = vi.fn((_role: MachineRole) => keeps);
+  s.d.keepRole = keep;
+  return { work: fromMachine(s.d, s.image), keep };
+}
+
+it("keeps a role from afar with this machine's own names for its projects", async () => {
+  const s = setup();
+  const { work, keep } = withKeep(s);
+  const id = (await s.work.projects())[0]!.id;
+  expect(await work.checkRole!({ kind: "projects", projects: [id] })).toBeNull();
+  expect(await work.setRole!({ kind: "projects", projects: [id] }, () => null)).toBeNull();
+  expect(keep).toHaveBeenLastCalledWith({ kind: "projects", projects: [{ id, name: "till" }] });
+  for (const kind of ["any", "named"] as const) {
+    expect(await work.setRole!({ kind }, () => null)).toBeNull();
+    expect(keep).toHaveBeenLastCalledWith({ kind });
+  }
+  // A list with none is a role Settings can hold too: every start from afar refused.
+  expect(await work.setRole!({ kind: "projects", projects: [] }, () => null)).toBeNull();
+  expect(keep).toHaveBeenLastCalledWith({ kind: "projects", projects: [] });
+});
+
+it("keeps nothing for a project this machine does not list, a connection narrowed meanwhile, or a role that could not be kept", async () => {
+  const s = setup();
+  const { work, keep } = withKeep(s);
+  const id = (await s.work.projects())[0]!.id;
+  expect(await work.checkRole!({ kind: "projects", projects: [id, "gone-id"] })).toBe("no_project");
+  expect(await work.setRole!({ kind: "projects", projects: [id, "gone-id"] }, () => null)).toBe("no_project");
+  expect(await work.setRole!({ kind: "named" }, () => "level")).toBe("level");
+  expect(keep).not.toHaveBeenCalled();
+  const failing = withKeep(s, false);
+  expect(await failing.work.setRole!({ kind: "named" }, () => null)).toBe("not_taken");
+});
+
+it("offers no role change from afar on a machine that cannot keep one", () => {
+  const s = setup();
+  expect(s.work.setRole).toBeUndefined();
+  expect(s.work.checkRole).toBeUndefined();
+});

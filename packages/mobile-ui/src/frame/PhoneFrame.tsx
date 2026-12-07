@@ -437,7 +437,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
       ? {
           where: cloudReadsEn.inCloud,
           chats: cloudChats,
-          ...(threadsFailed ? { failed: { text: threadsFailed.offline ? cloudReadsEn.offline : cloudReadsEn.failed, retryLabel: cloudReadsEn.retry, retry: () => void reads.retry() } } : {}),
+          ...(threadsFailed ? { failed: { text: threadsFailed.offline ? cloudReadsEn.offline : cloudReadsEn.failed, retryLabel: cloudReadsEn.retry, retry: () => void reads.retryThreads() } } : {}),
         }
       : null;
   const markWhere = multi || cloudList !== null;
@@ -496,14 +496,37 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
           clock={clock}
         />
       ) : (
-        <div className="pf-scroll" />
+        // The session ended under this chat (a read answered 401 and the account check found it signed out): say so, and
+        // Back or the tabs lead on, rather than a blank page with no title (CodeRabbit on #571).
+        <div className="pf-scroll">
+          <div className="pf-page">
+            <p className="hint" role="status" data-testid="cloud-signed-out">
+              {cloudReadsEn.signedOutChat}
+            </p>
+          </div>
+        </div>
       );
   } else if (page.kind === "home") {
     const feed = cloudOn && words.feed ? <FeedCard feed={reads.feed} words={words.feed} w={cloudReadsEn} s={s} now={now} retry={() => void reads.retry()} /> : null;
     const waiting = cloudOn && reads.asks.state === "ok" ? reads.asks.value : [];
     const first = waiting[0] ? (detailOf(waiting[0].record.request).text ?? cloudReadsEn.waiting) : "";
     const cloudNeeds = waiting.length > 0 ? { count: waiting.length, title: first, open: () => go({ kind: "manut" }) } : null;
-    content = <PhoneHome s={s} words={f} machines={machines} chats={chats} multi={multi} settled={settled} now={now} go={go} feed={feed} cloudNeeds={cloudNeeds} />;
+    // A request list that failed or is still being read is not an empty one: Home says so, with the way to read it again, and
+    // promises all clear only after a read that came back empty (CodeRabbit on #571).
+    const asksUnread = cloudOn && reads.asks.state !== "ok";
+    const asksFailed = cloudOn && reads.asks.state === "failed" ? reads.asks : null;
+    const unread = asksFailed ? (
+      <div className="pf-flat" data-testid="cloud-asks-failed">
+        <p className="hint" role="status">{asksFailed.offline ? cloudReadsEn.offline : cloudReadsEn.failed}</p>
+        <Button kind="secondary" onClick={() => void reads.retryAsks()}>
+          {cloudReadsEn.retry}
+        </Button>
+      </div>
+    ) : null;
+    content = (
+      <PhoneHome s={s} words={f} machines={machines} chats={chats} multi={multi} settled={settled} now={now} go={go}
+        feed={unread ? <>{unread}{feed}</> : feed} cloudNeeds={cloudNeeds} cloudUnread={asksUnread} />
+    );
   } else if (page.kind === "needs") {
     content = <NeedsPage s={s} words={f} machines={machines} chats={chats} multi={multi} settled={settled} now={now} go={go} />;
   } else if (page.kind === "more") {
