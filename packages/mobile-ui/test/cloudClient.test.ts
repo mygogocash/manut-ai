@@ -200,6 +200,10 @@ describe.each(shapes)("the cloud client over %s's transport", (_name, shape) => 
     const replay = shape(() => ({ status: 409, body: { error: "already_decided", linkId: "chl-1" } }));
     expect(await cloudClient(replay.transport).chatLinkDecide({ workspace: "t_1", approval: "a1", seenRevision: 1, approve: true }))
       .toEqual({ ok: false, refusal: { kind: "refused", status: 409, code: "already_decided", linkId: "chl-1" } });
+    // Item 331g: the chat changed after the ask, so the yes shared nothing. A refusal, not a lost answer: ask again.
+    const changed = shape(() => ({ status: 409, body: { error: "thread_changed" } }));
+    expect(await cloudClient(changed.transport).chatLinkDecide({ workspace: "t_1", approval: "a1", seenRevision: 1, approve: true }))
+      .toEqual({ ok: false, refusal: { kind: "refused", status: 409, code: "thread_changed" } });
     const helper = shape(() => ({ status: 403, body: { error: "not_yours" } }));
     expect(await cloudClient(helper.transport).chatLinkAsk("t_1", "cht-1", false))
       .toEqual({ ok: false, refusal: { kind: "refused", status: 403, code: "not_yours" } });

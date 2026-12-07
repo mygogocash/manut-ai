@@ -171,8 +171,10 @@ export interface CloudClient {
   chatLinkAsk(workspace: string, thread: string, includeDetails: boolean): Promise<CloudResult<CloudShareAsk>>;
   /** `POST /v1/web/chat-links/ask/decision` with exactly `{ shop, approval, seenRevision, approve }`: the person's answer, settled
    *  once; a yes makes the link. Refusals: 409 `already_decided` (with `linkId` when that earlier yes made one), 410
-   *  `approval_expired`, 403 `approval_owner_mismatch`, 409 `changed`, 404 `thread_not_found`, 409 `too_many`. An answer
-   *  that is lost (`offline`, `failed`) is not known to have made nothing: read `chatLinks` before asking again. */
+   *  `approval_expired`, 403 `approval_owner_mismatch`, 409 `changed`, 404 `thread_not_found`, 409 `thread_changed` (the
+   *  chat's title or number of messages is no longer what the ask named, so nothing was shared and the ask is still
+   *  waiting: ask again to share the chat as it is now; item 331g), 409 `too_many`. An answer that is lost (`offline`,
+   *  `failed`) is not known to have made nothing: read `chatLinks` before asking again. */
   chatLinkDecide(input: { workspace: string; approval: string; seenRevision: number; approve: boolean }):
     Promise<CloudResult<CloudShareDecision>>;
   /** `POST /v1/web/chat-links/stop` with exactly `{ shop, id }`: the link says it was switched off from then on. */

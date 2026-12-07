@@ -83,9 +83,15 @@ export const SHARE_ASK_MS = 10 * 60 * 1000;
 /// How long an ask's record stays after its own expiry, settled or not, so a replayed decision is refused as already
 /// decided (naming the link it made) rather than as an ask that never was. Then it goes.
 export const SHARE_ASK_KEPT_MS = 24 * 60 * 60 * 1000;
-/// The most share asks one shop keeps at a time, waiting and kept together. Past it a new ask is refused 409
-/// `too_many_asks` until older ones age out; nothing kept is dropped early, so no replay protection is lost.
+/// The most share asks one shop has waiting at a time (undecided and not yet expired). Past it a new ask is refused 409
+/// `too_many_asks` until one is answered or expires. Settled and expired asks do not count (item 331g): they are kept
+/// apart, under MAX_KEPT_SHARE_ASKS, only so a replayed decision is answered `already_decided` with its link.
 export const MAX_SHARE_ASKS = 50;
+/// The most share asks one shop keeps, waiting and settled together. Opening an ask past it drops the settled or expired
+/// ones that would expire first; a waiting ask is never dropped, and MAX_SHARE_ASKS is far below this, so there is always
+/// room. A replay of a dropped ask is refused 404 `approval_not_found`, which still makes nothing: only the link id an
+/// `already_decided` answer would name is lost.
+export const MAX_KEPT_SHARE_ASKS = 500;
 /// The two answers a share ask offers, and the only ones a decision can choose.
 const SHARE_YES = "share";
 const SHARE_NO = "keep";
@@ -136,7 +142,8 @@ const keys = {
 
 /// What a share ask names, all that its yes allows: this conversation of this shop, by its id, with the title the link
 /// will show and the size it has now, with or without details, open to anyone who has the link, read-only, for
-/// `linkLastsMs`, copying at most `copiesNewest` of its newest messages as they are when the yes is given.
+/// `linkLastsMs`, copying at most `copiesNewest` of its newest messages. A yes copies them only while the conversation still
+/// holds exactly `messages` and shows exactly `title`, so what is shared is what the ask named (item 331g).
 export type ShareAskDetail = {
   action: "chat.link.create";
   tenant: string;
@@ -377,26 +384,41 @@ function asOwner(kv: SyncKvStorage, tenant: string, owner: { id: string; session
   return step(now);
 }
 
-/// The shop's asks that are still kept, after those past SHARE_ASK_KEPT_MS beyond their expiry went.
-function sweepAsks(kv: SyncKvStorage, tenant: string, now: number): number {
-  let kept = 0;
+/// An ask the owner can still answer: undecided and not expired.
+const isWaiting = (ask: StoredAsk, now: number) => ask.record.status === "pending" && (ask.record.request.expiresAt ?? 0) > now;
+
+/// The shop's kept asks, after those past SHARE_ASK_KEPT_MS beyond their expiry went: how many are waiting, and the
+/// settled or expired ones, soonest to expire first, which `makeRoomForAsk` may drop.
+function sweepAsks(kv: SyncKvStorage, tenant: string, now: number): { waiting: number; done: [string, StoredAsk][] } {
+  let waiting = 0;
+  const done: [string, StoredAsk][] = [];
   for (const [key, ask] of [...kv.list<StoredAsk>({ prefix: keys.asks(tenant) })]) {
     if ((ask.record.request.expiresAt ?? 0) + SHARE_ASK_KEPT_MS <= now) kv.delete(key);
-    else kept += 1;
+    else if (isWaiting(ask, now)) waiting += 1;
+    else done.push([key, ask]);
   }
-  return kept;
+  done.sort(([, a], [, b]) => (a.record.request.expiresAt ?? 0) - (b.record.request.expiresAt ?? 0));
+  return { waiting, done };
+}
+
+/// Drops the settled or expired asks that would expire first until one more fits under MAX_KEPT_SHARE_ASKS. Called only
+/// once the new ask will be written, so a refused ask drops nothing.
+function makeRoomForAsk(kv: SyncKvStorage, swept: { waiting: number; done: [string, StoredAsk][] }): void {
+  const over = swept.waiting + swept.done.length + 1 - MAX_KEPT_SHARE_ASKS;
+  for (const [key] of swept.done.slice(0, Math.max(0, over))) kv.delete(key);
 }
 
 /// Opens the ask to share `thread`, naming exactly what a yes makes. Refused 404 `thread_not_found` for a conversation the
 /// shop does not have, 409 `too_many` while the shop already has MAX_LIVE_CHAT_LINKS open (a yes could make nothing), and
-/// 409 `too_many_asks` past MAX_SHARE_ASKS. Answers approval-core's request, which the device shows as it is.
+/// 409 `too_many_asks` while MAX_SHARE_ASKS are waiting. Answers approval-core's request, which the device shows as it is.
 function openAsk(kv: SyncKvStorage, tenant: string, owner: string, thread: string, details: boolean, shopName: string,
   now: number): Answer {
   const links = sweep(kv, tenant, now);
   if (links.filter((link) => isLive(link, now)).length >= MAX_LIVE_CHAT_LINKS) {
     return refused(409, "too_many", { max: MAX_LIVE_CHAT_LINKS });
   }
-  if (sweepAsks(kv, tenant, now) >= MAX_SHARE_ASKS) return refused(409, "too_many_asks", { max: MAX_SHARE_ASKS });
+  const swept = sweepAsks(kv, tenant, now);
+  if (swept.waiting >= MAX_SHARE_ASKS) return refused(409, "too_many_asks", { max: MAX_SHARE_ASKS });
   const snapshot = threadSnapshot(kv, tenant, thread, 1);
   if (!snapshot) return refused(404, "thread_not_found");
   const id = crypto.randomUUID();
@@ -408,14 +430,15 @@ function openAsk(kv: SyncKvStorage, tenant: string, owner: string, thread: strin
     options: [{ id: SHARE_YES, label: "Share link", effect: "approve" }, { id: SHARE_NO, label: "Cancel", effect: "decline" }],
   }, now);
   if (!result.ok || !next) return refused(500, "chat_links_unavailable");
+  makeRoomForAsk(kv, swept);
   kv.put(keys.ask(tenant, id), { owner, record: next } satisfies StoredAsk);
   return { status: 200, body: { request: result.request } };
 }
 
-/// Settles ask `approval` with the owner's press, once, by approval-core's rules. A no is written and answered. A yes makes
+/// Settles ask `approval` with the owner's press, once, by approval-core's rules. A no is written, audited and answered. A yes makes
 /// the link the ask names in the same transaction that writes the decision, so a yes is never written without its link
-/// and a link is never made without its yes. When the link cannot be made (the conversation is gone or its title changed,
-/// the shop has MAX_LIVE_CHAT_LINKS open) nothing is written and the ask is left waiting, so the owner can try again once
+/// and a link is never made without its yes. When the link cannot be made (the conversation is gone, or its title or its
+/// number of messages changed, the shop has MAX_LIVE_CHAT_LINKS open) nothing is written and the ask is left waiting, so the owner can try again once
 /// a link is stopped. A second decision is refused 409 `already_decided`, with the id of the link the first one made, so
 /// a device whose answer was lost learns that a link exists (its secret is not kept anywhere, so it cannot be shown again)
 /// and can stop it.
@@ -445,6 +468,10 @@ async function decideAsk(storage: DurableObjectStorage, tenant: string, owner: {
     if (!next) return refused(500, "chat_links_unavailable");
     if (!approve) {
       kv.put(keys.ask(tenant, approval), { ...stored, record: next } satisfies StoredAsk);
+      // A no is audited as a yes is (item 331g), in the same transaction as the decision, naming the ask and its
+      // conversation by their ids only. A yes is the link it made, `chat.link_created`.
+      auditPutSync(kv, tenant, actor ? { actor, action: "approval.decided",
+        subject: { requestId: approval, threadId: detail.threadId }, outcome: "declined" } : null, "approval.decided");
       return { status: 200, body: { decision: result.decision } };
     }
     const made = makeLink(kv, tenant, detail, owner.id, actor, linkHash, now);
@@ -457,7 +484,7 @@ async function decideAsk(storage: DurableObjectStorage, tenant: string, owner: {
 
 /// A new link to a copy of the asked conversation as it is now, inside the decision's transaction, and only from there.
 /// Refused 404 `thread_not_found` for a conversation the shop no longer has, 409 `thread_changed` when the title the ask
-/// named is no longer the one the link would show, and 409 `too_many` once the shop has MAX_LIVE_CHAT_LINKS open. Nothing
+/// named is no longer the one the link would show or the conversation no longer holds the number of messages it named, and 409 `too_many` once the shop has MAX_LIVE_CHAT_LINKS open. Nothing
 /// is written before a refusal but what time has already done (`sweep`).
 function makeLink(kv: SyncKvStorage, tenant: string, asked: ShareAskDetail, by: string, actor: AuditActor | undefined,
   linkHash: string, nowMs: number): { ok: true; link: StoredChatLink } | { ok: false; answer: Answer } {
@@ -469,7 +496,11 @@ function makeLink(kv: SyncKvStorage, tenant: string, asked: ShareAskDetail, by: 
   const snapshot = threadSnapshot(kv, tenant, thread, SNAPSHOT_MESSAGES);
   if (!snapshot) return { ok: false, answer: refused(404, "thread_not_found") };
   const title = shownTitle(snapshot.title, details);
-  if (title !== asked.title) return { ok: false, answer: refused(409, "thread_changed") };
+  // The yes covers the conversation as the ask named it: its title and its size. A message added or taken away since
+  // would be shared without the owner having seen it named, so the yes is refused and the ask stays waiting.
+  if (title !== asked.title || snapshot.count !== asked.messages) {
+    return { ok: false, answer: refused(409, "thread_changed") };
+  }
   // Room for one more record: the oldest ended ones go first. They are tombstones only, so nothing that opens is lost.
   for (const old of links.filter((link) => !isLive(link, nowMs))) {
     if (links.length < MAX_KEPT) break;
@@ -566,7 +597,7 @@ export async function wipeChatLinksTenant(storage: DurableObjectStorage, tenant:
         kv.delete(key);
         kv.delete(keys.link(record.linkHash));
       }
-      // The share asks go too: they name conversations, and at most MAX_SHARE_ASKS are kept, so one pass takes them all.
+      // The share asks go too: they name conversations, and at most MAX_KEPT_SHARE_ASKS are kept, so one pass takes them all.
       const asks = [...kv.list({ prefix: keys.asks(tenant) })];
       for (const [key] of asks) kv.delete(key);
       return records.length + asks.length;

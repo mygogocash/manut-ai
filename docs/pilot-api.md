@@ -4296,8 +4296,10 @@ default, and while it is off the desktop sends nothing, a read included.
 - `POST /v1/chat-links/ask` with exactly `{ thread, includeDetails }`: `thread` a `cht-…` id of the shop's chat. A helper
   session answers 403 `not_yours`, since Buddy's chats are the owner's. Then 403 `{ error: "feature_disabled", feature:
   "chatLinks" }`, 503 `web_origin_not_configured`, 404 `thread_not_found`, 409 `{ error: "too_many", max: 50 }` while the shop
-  has 50 live links, and 409 `{ error: "too_many_asks", max: 50 }` while it keeps 50 asks (each is kept until a day after its
-  own expiry). Answers `{ request }`, approval-core's request with `cache-control: no-store`: `kind: "public_post"`,
+  has 50 live links, and 409 `{ error: "too_many_asks", max: 50 }` while 50 of its asks are waiting (undecided and not expired). Settled
+  and expired asks do not count: they are kept until a day after their own expiry, at most 500 per shop, so a replayed
+  decision is answered `already_decided`; past 500 the ones that expire first go, and a replay of one of those is 404
+  `approval_not_found`, which makes nothing. Answers `{ request }`, approval-core's request with `cache-control: no-store`: `kind: "public_post"`,
   `revision: 1`, `expiresAt` ten minutes on, the options `share` (approve) and `keep` (decline), and `detail` naming exactly
   what a yes makes: `{ action: "chat.link.create", tenant, shopName, threadId, title, messages, includeDetails, access:
   "anyone_with_link", readOnly: true, linkLastsMs: 604800000, copiesNewest: 200 }`. `title` is the title the link will show
@@ -4307,11 +4309,13 @@ default, and while it is off the desktop sends nothing, a read included.
   rules, for the owner who opened it. The shop's object checks that owner again inside the transaction (the shop's own
   session, or a linked owner whose session still works), so another owner, the shop's own session for an account's ask, or
   an owner unlinked while the request was on its way is refused 403 `approval_owner_mismatch`. A helper is refused 403
-  `not_yours` and the switch and origin are checked first, as for the ask. A no answers `{ decision }`. A yes makes the link
+  `not_yours` and the switch and origin are checked first, as for the ask. A no answers `{ decision }` and is audited `approval.decided`, outcome `declined`, naming the ask (`requestId`) and the
+  chat (`threadId`) by id. A yes makes the link
   in the same transaction that writes the decision and answers `{ decision, link }`, `link` as listed plus `url`,
   `<WEB_ORIGIN>/shared/<key>`, with `cache-control: no-store`. The URL is answered this once: only the SHA-256 of its secret
   is kept, with the link and not with the ask, so it can never be shown again. When the yes cannot make the link (404
-  `thread_not_found`, 409 `thread_changed` when the title the ask named is no longer the one the link would show, 409
+  `thread_not_found`, 409 `thread_changed` when the title the ask named is no longer the one the link would show or the chat no longer
+  holds the number of messages the ask named (`messages`), so a message added after the ask is never shared unseen, 409
   `too_many`), nothing is written and the ask stays waiting. Other refusals: 404 `approval_not_found`, 410 `approval_expired`,
   409 `changed` for a revision the owner did not see, and 409 `already_decided` for a second answer, with `linkId` when the
   first was a yes, so a device whose answer was lost learns a link exists and can stop it. Deleting the chat takes its title
