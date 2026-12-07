@@ -38,7 +38,7 @@ import { canGoOn, type RunRec } from "./history";
 import { getWorkflowsHost, type WriteWhy } from "./host";
 import { getHost } from "../sessions/host";
 import { standingOf, type Allowances, type Standing } from "./allow";
-import { getWorkflows, useWorkflows, type HookRefusal, type LiveRun, type RunRefusal, type WorkflowsState, type WorkflowsStore } from "./runner";
+import { getWorkflows, useWorkflows, type HookRefusal, type HookStopped, type LiveRun, type RunRefusal, type WorkflowsState, type WorkflowsStore } from "./runner";
 import { bindingOf, hookAddress, hookKind, stripeSecretOk, type HookBinding, type HookBindings, type HookRoad } from "./hooks";
 import { acceptHooksOnlyAndTurnOn, remoteMac, turnHooksOnlyOff, useRemote } from "../remote/state";
 import { readRuntimeSetting } from "../runtime/setting";
@@ -51,6 +51,10 @@ const HISTORY_SHOWN = 10;
 
 /** Item 109c: the keep that gave a new GitHub secret, by address and version, which the panel confirms once it has shown it. */
 export type HookShown = { id: string; ask: string };
+
+/** Item 271d: the words for a delete or a rename by what became of the file's webhook address: none (the base key), stopped,
+ *  or forgotten here with the relay not reached. */
+export const moveKey = (base: "wfform.deleted" | "wfform.renamed", h: HookStopped) => (h === "none" ? base : h === "stopped" ? `${base}.hook` : `${base}.hookLate`) as Key;
 
 /** What a card's webhook panel says now (item 109): GitHub's secret to show once (with the keep that gave it, for a new
  *  secret: item 109c), why a press did not work, or a press under way. */
@@ -860,13 +864,16 @@ export function WorkflowsPage() {
   const [moved, setMoved] = useState<string | null>(null);
   /** The end of a delete or a rename of `w`: the folder is read again either way. A form open on that file is closed, since its
    *  baseline is a file that is gone or has another name; the page says what happened only once the shell said it was done. */
-  const settleMove = async (w: Workflow, why: WriteWhy | null, said: string): Promise<WriteWhy | null> => {
+  const settleMove = async (w: Workflow, why: WriteWhy | null, said: (hook: HookStopped) => string): Promise<WriteWhy | null> => {
+    // item 271d: only once the shell said the file moved, the address made for its old name is stopped through the one road
+    // "Stop this address" takes, even when this page has closed since, so no address is left pointing at a file that is gone
+    const hook = why === null ? getWorkflows().stopHookOfFile(w.file, road()) : "none";
     await getWorkflows().refresh();
     if (!mounted.current) return why;
     if (why === null) {
       if (form?.editing?.file === w.file) closeForm();
       setSavedFile(null);
-      setMoved(said);
+      setMoved(said(hook));
       // the card the person pressed on is gone; the page's first button takes the focus
       document.querySelector<HTMLElement>('[data-testid="workflows-new"]')?.focus();
     }
@@ -952,10 +959,10 @@ export function WorkflowsPage() {
       note={moved}
       onDeleteWorkflow={(w) =>
         // the folder is read again whatever the answer: a refusal such as `changed` or `missing` says the list is stale
-        saveRemove(w, getWorkflowsHost()).then((r) => settleMove(w, r.ok ? null : r.why, t("wfform.deleted", { file: w.file })))
+        saveRemove(w, getWorkflowsHost()).then((r) => settleMove(w, r.ok ? null : r.why, (h) => t(moveKey("wfform.deleted", h), { file: w.file })))
       }
       onRenameWorkflow={(w, to) =>
-        saveRename({ ok: true, file: to }, w, getWorkflowsHost()).then((r) => settleMove(w, r.ok ? null : r.why, t("wfform.renamed", { from: w.file, to })))
+        saveRename({ ok: true, file: to }, w, getWorkflowsHost()).then((r) => settleMove(w, r.ok ? null : r.why, (h) => t(moveKey("wfform.renamed", h), { from: w.file, to })))
       }
       form={
         form ? (

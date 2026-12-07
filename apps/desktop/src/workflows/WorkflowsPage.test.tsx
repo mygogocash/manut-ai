@@ -6,7 +6,7 @@ import { LANGS, setLang, t } from "../i18n";
 import { pinComputerZone } from "../lib/zone";
 import { readFolder } from "./file";
 import { WORKFLOW_DEFAULTS } from "./settings";
-import { askNewSecret, HandedSecrets, HooksOnlySheet, keptOf, WorkflowsView, type HookNote, type WorkflowsViewProps } from "./WorkflowsPage";
+import { askNewSecret, HandedSecrets, HooksOnlySheet, keptOf, moveKey, WorkflowsView, type HookNote, type WorkflowsViewProps } from "./WorkflowsPage";
 import { runLine, whenWords } from "./words";
 import type { RunRec } from "./history";
 import type { HookRoad } from "./hooks";
@@ -112,6 +112,12 @@ describe("Settings › Workflows", () => {
     expect(draw()).not.toContain("workflows-note");
     expect(words(draw({ note: t("wfform.renamed", { from: "a.json", to: "b.json" }) }))).toContain("Renamed a.json to b.json. Read its steps and allow it to run again.");
     expect(words(draw({ note: t("wfform.deleted", { file: "a.json" }) }))).toContain("Deleted a.json.");
+    // item 271d: what became of the address is said in plain words, and a relay that could not be reached is never hidden
+    expect(t(moveKey("wfform.deleted", "none"), { file: "a.json" })).toBe("Deleted a.json.");
+    expect(t(moveKey("wfform.deleted", "stopped"), { file: "a.json" })).toContain("webhook address was stopped");
+    expect(t(moveKey("wfform.deleted", "relay_unreached"), { file: "a.json" })).toContain("relay could not be reached");
+    expect(t(moveKey("wfform.renamed", "relay_unreached"), { from: "a.json", to: "b.json" })).toContain("relay could not be reached");
+    expect(t(moveKey("wfform.renamed", "stopped"), { from: "a.json", to: "b.json" })).toContain("old name was stopped");
   });
 
   it("has every delete and rename word in every language, and ja, ko and zh are not the English (item 271c)", () => {
@@ -568,7 +574,7 @@ describe("Settings › Workflows", () => {
       const reverted: [string, string][] = [];
       const road: HookRoad = {
         keep: async () => "kept",
-        drop: noop,
+        drop: () => true,
         confirm: (id, ask) => void confirmed.push([id, ask]),
         revert: (id, ask) => void reverted.push([id, ask]),
       };

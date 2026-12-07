@@ -1,0 +1,7 @@
+# Item 271d: stop a workflow's webhook address when its file is deleted or renamed
+
+| Date | Decision | Why | By | Undo by |
+| --- | --- | --- | --- | --- |
+| 7 Dec 2026 | `HookRoad.drop`, the relay link's `dropHook` and the host's `dropHook` now say whether the unhook was sent. The Stop button, Delete and Rename all stop an address through the one `stopHook`; `stopHookOfFile` only finds the address by file name first. | A second way round would let a delete skip what Stop does. Saying "sent" is the only way to tell a relay that was told from one that was not. | Claude | `stopHook` and `stopHookOfFile` in `runner.ts` |
+| 7 Dec 2026 | The address is stopped only after the shell says the delete or rename is done, never on a refusal, and a link that is down still forgets the address here. The note then says the relay could not be reached and that it stops there when this Mac next connects. | A refused delete leaves the file, so its address must keep working. A down link must not leave the address listed here as if live, and the relay lets it go at its next `ready`. | Claude | `settleMove` in `WorkflowsPage.tsx` |
+| 7 Dec 2026 | Three notes for each of Delete and Rename (no address, stopped, relay not reached), and the Rename and Delete notes no longer say the address is listed for the person to stop. | Say only what is known: "stopped" is shown only when the unhook was sent. | Claude | `wfform.deleted*`, `wfform.renamed*` in the four dictionaries |

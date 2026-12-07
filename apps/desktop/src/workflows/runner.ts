@@ -134,6 +134,10 @@ export type AllowRefusal = AllowWhy;
 /** Why the card could not make or change a webhook address (item 109): the relay's answer, or the page's own reason. */
 export type HookRefusal = Exclude<HookAnswer, "kept"> | "not_allowed" | "no_webhook" | "exists" | "bad_secret" | "gone" | "binding_save_failed";
 
+/** What stopping an address came to (item 271d): it had none, the relay was told, or it was forgotten here and the relay
+ *  could not be reached, so it lets the address go at its next ready. */
+export type HookStopped = "none" | "stopped" | "relay_unreached";
+
 /** What making an address, or a new secret for one, came to. `secret` is GitHub's, to show once; a Stripe address has none
  *  yet, and waits for the person to paste Stripe's. `ask`, for a new secret only, is the version it was kept under, which
  *  the page that shows it confirms (item 109b). */
@@ -794,6 +798,16 @@ export function createWorkflows(deps: WorkflowDeps) {
   let timer: ReturnType<typeof setInterval> | null = null;
   const offs: (() => void)[] = [];
 
+  /** "Stop this address": forgotten here at once, and at the server now while the relay link is up, else at its next ready.
+   *  Says which (item 271d), so a delete or a rename can say when the relay could not be reached. */
+  const stopHook = (id: string, road: HookRoad): HookStopped => {
+    const bindings = readHookBindings();
+    if (!bindings[id]) return "none";
+    delete bindings[id];
+    saveHooks(bindings);
+    return road.drop(id) ? "stopped" : "relay_unreached";
+  };
+
   return {
     getState: () => state,
     subscribe(fn: () => void) {
@@ -989,12 +1003,13 @@ export function createWorkflows(deps: WorkflowDeps) {
       return null;
     },
     /** "Stop this address": forgotten here at once, and at the server now while the relay link is up, else at its next ready. */
-    stopHook(id: string, road: HookRoad) {
-      const bindings = readHookBindings();
-      if (!bindings[id]) return;
-      delete bindings[id];
-      saveHooks(bindings);
-      road.drop(id);
+    stopHook,
+    /** Item 271d: a workflow's file was deleted or renamed, so the address made for it is stopped through `stopHook`, the one
+     *  road "Stop this address" takes. "none": it had no address. "relay_unreached": forgotten here, but the relay was not
+     *  told now (the link is down), so it lets the address go at its next ready; the page says so. */
+    stopHookOfFile(file: string, road: HookRoad): HookStopped {
+      const hit = bindingOf(readHookBindings(), file);
+      return hit ? stopHook(hit.id, road) : "none";
     },
     /** Settings › Workflows' "Skipped runs kept": the history is bounded again at once. */
     setSkippedKept(n: number) {

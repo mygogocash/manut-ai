@@ -1553,7 +1553,7 @@ describe("a run a webhook's delivery starts (item 109)", () => {
 describe("a workflow's webhook address (item 109)", () => {
   const PR = "github.pull_request.opened" as const;
   const PAY = "stripe.payment_intent.succeeded" as const;
-  function road(answer: HookAnswer = "kept") {
+  function road(answer: HookAnswer = "kept", reached = true) {
     const kept: [string, string, string][] = [];
     /** The version each keep named, in order (item 109b). */
     const asks: (string | undefined)[] = [];
@@ -1567,7 +1567,7 @@ describe("a workflow's webhook address (item 109)", () => {
         asks.push(ask);
         return answer;
       },
-      drop: (id) => void dropped.push(id),
+      drop: (id) => (dropped.push(id), reached),
       confirm: (id, ask) => void confirmed.push([id, ask]),
       revert: (id, ask) => void reverted.push([id, ask]),
     };
@@ -1644,6 +1644,41 @@ describe("a workflow's webhook address (item 109)", () => {
     expect(r.dropped).toEqual([made.id]);
     expect(t.wf.getState().hooks).toEqual({});
     expect(t.wf.hookDesk.wanted().has(made.id)).toBe(false);
+  });
+
+  describe("a deleted or renamed file's address is stopped through the one road Stop takes (item 271d)", () => {
+    it("forgets the address here and tells the relay, and leaves another workflow's address alone", async () => {
+      const t = await setup({ files: [{ name: "nightly.json", text: text({ webhook: PR }) }, { name: "other.json", text: text({ name: "Other", webhook: PR }) }] });
+      const r = road();
+      const gone = await t.wf.makeHook("nightly.json", r.road);
+      const kept = await t.wf.makeHook("other.json", r.road);
+      if (!gone.ok || !kept.ok) throw new Error(`not made ${JSON.stringify([gone, kept])}`);
+      expect(t.wf.stopHookOfFile("nightly.json", r.road)).toBe("stopped");
+      expect(r.dropped).toEqual([gone.id]);
+      expect(Object.keys(t.wf.getState().hooks)).toEqual([kept.id]);
+      expect(t.wf.hookDesk.wanted().has(gone.id)).toBe(false);
+    });
+
+    it("says the relay was not reached when its link is down, and still forgets the address here so the next ready lets it go", async () => {
+      const t = await setup({ files: [{ name: "nightly.json", text: text({ webhook: PR }) }] });
+      const r = road("kept", false);
+      const made = await t.wf.makeHook("nightly.json", r.road);
+      if (!made.ok) throw new Error("not made");
+      expect(t.wf.stopHookOfFile("nightly.json", r.road)).toBe("relay_unreached");
+      expect(t.wf.getState().hooks).toEqual({});
+      expect(t.wf.hookDesk.wanted().has(made.id)).toBe(false);
+    });
+
+    it("does nothing for a file with no address, and a second stop of the same file is none, with no second drop", async () => {
+      const t = await setup({ files: [{ name: "nightly.json", text: text({ webhook: PR }) }] });
+      const r = road();
+      expect(t.wf.stopHookOfFile("nightly.json", r.road)).toBe("none");
+      const made = await t.wf.makeHook("nightly.json", r.road);
+      if (!made.ok) throw new Error("not made");
+      expect(t.wf.stopHookOfFile("nightly.json", r.road)).toBe("stopped");
+      expect(t.wf.stopHookOfFile("nightly.json", r.road)).toBe("none");
+      expect(r.dropped).toEqual([made.id]);
+    });
   });
 
   it("leaves the confirm of a new secret to the page that shows it, and confirms Stripe's once the relay kept it (item 109b)", async () => {
