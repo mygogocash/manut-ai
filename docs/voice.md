@@ -133,13 +133,18 @@ shows only where the host has an engine and the person may send (`docs/decisions
 - The one question before audio leaves the device is a card over the box, asked before the first listen and kept once
   answered yes.
 - **An ask is never answered by voice.** The screen feeds the chat's `asking` to voice mode and the microphone on every
-  render: an ask that opens stops listening and reading in that commit, says the one sentence, and nothing heard is sent. That
-  holds once listening has started. A native `listen` still waiting for its answer cannot be cancelled until it returns, so for
-  that short window the phone's microphone may keep capturing though the screen shows it off; whatever it hears is discarded and
-  never sent. Closing that window needs a Swift change that is not in this slice (`docs/decisions/346b-voice-wire.md`). Voice
-  cannot start while an ask waits (Call says why, in its line and aloud). Tests: `packages/mobile-ui/test/voiceWire.test.tsx`
-  (the microphone, Home's pill, voice mode at each phase, Call on a chat), `apps/phone/test/PhoneVoice.test.tsx`,
-  `apps/web/test/OwnerShellVoice.test.tsx` and `apps/web/e2e/voice.spec.ts` (the shell switch on, Web Speech stubbed).
+  render: an ask that opens stops listening and reading in that commit, says the one sentence, and nothing heard is sent.
+  On the iPhone (`manut-voice`, closed in item 346c, `docs/decisions/346c-voice-pending-listen.md`) and on the web
+  (`webSpeech.ts`), that also covers a `listen` still starting: `phoneEars` sends a caller start token with `listen` and
+  invokes `stop` with that token synchronously on abort, and `VoicePlugin.swift` (`ListenCoordinator` and `AbortMailbox`
+  in `VoiceCore`) aborts the pending start before audio capture begins or tears down a newly started engine before the
+  IPC reply returns, bounded by a 64-token early-cancel cap (the remaining physical floor is an `AVAudioSession` or
+  `AVAudioEngine` call already blocking on the main queue, which aborts at the immediate next checkpoint before creating
+  a recognition task or publishing live capture). Voice cannot start while an ask waits (Call says why, in its line and
+  aloud). Tests: `packages/mobile-ui/test/voiceWire.test.tsx` (the microphone, Home's pill, voice mode at each phase,
+  Call on a chat), `apps/phone/test/voice.test.ts`, `apps/phone/test/PhoneVoicePending.test.tsx`,
+  `apps/phone/test/PhoneVoice.test.tsx`, `apps/web/test/OwnerShellVoice.test.tsx` and `apps/web/e2e/voice.spec.ts` (the
+  shell switch on, Web Speech stubbed).
 
 
 - **The iPhone** (`apps/phone/src-tauri/voice`, `apps/phone/src/voice.ts`): the `manut-voice` plugin listens with
@@ -180,10 +185,13 @@ shows only where the host has an engine and the person may send (`docs/decisions
   cases pass a sound engine and catch a microphone or a voice that keeps going), `consent.test.ts`, `words.test.ts`,
   `engine.test.ts` (the page's reading aloud) and `boundary.test.ts` (no app imported, nothing logged, three choices
   kept). The desktop's `voice.test.ts` keeps the refusals' words in every language.
-- The iPhone: `apps/phone/test/voice.test.ts` (the plugin's commands, the channel, refusals as codes, reading aloud, and
-  the ask rule over this engine), `swift test` in `apps/phone/src-tauri/voice/core` (languages, permissions, route,
-  turns, the channel's shapes, and the plugin read for no recorder or log), and `cargo test` in `apps/phone/src-tauri`
-  (the plugin registered and allowed, its six commands, the usage lines).
+- The iPhone: `apps/phone/test/voice.test.ts` (the plugin's commands, the channel, refusals as codes, reading aloud,
+  pending-listen abort and generation isolation, and the ask rule over this engine),
+  `apps/phone/test/PhoneVoicePending.test.tsx` (opening an approval ask in the shared voice UI while native `listen` is
+  still pending), `swift test` in `apps/phone/src-tauri/voice/core` (languages, permissions, route, turns, pending-listen
+  cancellation across every startup checkpoint, generation isolation, bounded 64-token caps, the channel's shapes, and
+  the plugin read for no recorder or log), and `cargo test` in `apps/phone/src-tauri` (the plugin registered and allowed,
+  its six commands, the usage lines).
 - The web: `packages/mobile-ui/test/webSpeech.test.ts` (absent without recognition, the yes first, the words, the
   browser's errors as refusals, nothing after a cancel, and the ask rule over this engine).
 - `voice.test.tsx`, `VoicePage.test.tsx`: the buttons, the card, the line over the box and Settings › Voice, in every

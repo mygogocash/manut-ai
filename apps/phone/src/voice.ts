@@ -5,15 +5,18 @@
 //
 // The words of each recognition come on a channel this page makes for it and gives `listen`, as on the Mac (item 163n):
 // only this page hears them. Every call to the plugin is made at once, not after an import, so a cancel stops the
-// microphone in the same turn as the ask that caused it (@manut/voice's ask rule, test/voice.test.ts). That holds once the
-// recognition has started: a `listen` still waiting for its first answer cannot be cancelled until the plugin returns it (an open
-// Swift change, docs/decisions/346b-voice-wire.md), so in that window the microphone may capture while the screen shows it off,
-// and what it hears is discarded and never sent.
+// microphone in the same turn as the ask that caused it (@manut/voice's ask rule, test/voice.test.ts). Each `listen`
+// carries a fresh caller token so an abort arriving before the plugin answers with an id still calls `stop` in that same
+// turn and cancels the pending start before capture begins (item 346c, docs/decisions/346c-voice-pending-listen.md).
 import { chunks, type Ears, type HearStatus, type MacVoice, type Mouth, type Route, type VoiceEngines } from "@manut/voice";
 import { Channel, invoke } from "@tauri-apps/api/core";
 
 /** How long the page waits for the end after `stop` before it calls the recognition over itself. */
 const STOP_GRACE_MS = 4_000;
+
+/** Fresh per page load so start tokens never collide across a web view reload. */
+const tokenPrefix = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function" ? crypto.randomUUID() : Math.random().toString(36).slice(2);
+let nextListenToken = 0;
 
 const call = <T>(command: string, args?: Record<string, unknown>) => invoke<T>(`plugin:manut-voice|${command}`, args);
 
@@ -38,15 +41,20 @@ export function phoneEars(): Ears {
         throw new Error(codeOf(e), { cause: e });
       }
     },
-    async listen(lang, apple, on) {
+    listen(lang, apple, on, signal) {
+      if (signal?.aborted) return Promise.reject(new Error("aborted"));
+      const token = `${tokenPrefix}:${++nextListenToken}`;
       let id: number | null = null;
       let over = false;
+      let settled = false;
       let grace: ReturnType<typeof setTimeout> | null = null;
       const early: Said[] = [];
       const said = new Channel<Said>();
       const finish = () => {
         over = true;
+        early.length = 0;
         if (grace) clearTimeout(grace);
+        grace = null;
         said.onmessage = () => {};
       };
       const take = (s: Said) => {
@@ -57,34 +65,71 @@ export function phoneEars(): Ears {
           on.ended(s.error ?? undefined);
         }
       };
-      // set before the channel goes to the plugin: a message that comes before a handler is set is not replayed
+      // Set before the channel goes to the plugin: a message that comes before a handler is set is not replayed.
       said.onmessage = (s) => (id === null ? early.push(s) : take(s));
-      let started: { id: number; route: Route };
-      try {
-        started = await call<{ id: number; route: Route }>("listen", { lang, apple, onSaid: said });
-      } catch (e) {
-        finish();
-        throw new Error(codeOf(e), { cause: e });
-      }
-      id = started.id;
-      for (const s of early) take(s);
-      return {
-        route: started.route,
-        stop() {
-          if (over) return;
-          void call("stop", { id, keep: true }).catch(() => undefined);
-          grace ??= setTimeout(() => {
-            if (over) return;
-            finish();
-            on.ended();
-          }, STOP_GRACE_MS);
-        },
-        cancel() {
-          if (over) return;
+
+      return new Promise((resolve, reject) => {
+        const onAbort = () => {
+          if (over || settled) return;
+          settled = true;
           finish();
-          void call("stop", { id, keep: false }).catch(() => undefined);
-        },
-      };
+          // Reach the Swift plugin in the same turn, before `listen` returns an id, so pending capture aborts at once.
+          void call("stop", { token, keep: false }).catch(() => undefined);
+          reject(new Error("aborted"));
+        };
+        signal?.addEventListener("abort", onAbort, { once: true });
+
+        let pending: Promise<{ id: number; route: Route }>;
+        try {
+          pending = call<{ id: number; route: Route }>("listen", { lang, apple, onSaid: said, token });
+        } catch (e) {
+          signal?.removeEventListener("abort", onAbort);
+          if (settled) return;
+          settled = true;
+          finish();
+          reject(new Error(codeOf(e), { cause: e }));
+          return;
+        }
+
+        pending.then(
+          (started) => {
+            signal?.removeEventListener("abort", onAbort);
+            if (settled || over) {
+              // `Started` was already in flight across IPC when the abort fired: stop by id too in case capture began.
+              void call("stop", { id: started.id, keep: false }).catch(() => undefined);
+              return;
+            }
+            settled = true;
+            id = started.id;
+            const buffered = early.splice(0);
+            for (const s of buffered) take(s);
+            resolve({
+              route: started.route,
+              stop() {
+                if (over) return;
+                void call("stop", { id, keep: true }).catch(() => undefined);
+                grace ??= setTimeout(() => {
+                  if (over) return;
+                  finish();
+                  on.ended();
+                }, STOP_GRACE_MS);
+              },
+              cancel() {
+                if (over) return;
+                finish();
+                void call("stop", { id, keep: false }).catch(() => undefined);
+              },
+            });
+          },
+          (e) => {
+            signal?.removeEventListener("abort", onAbort);
+            if (settled) return;
+            settled = true;
+            finish();
+            reject(new Error(codeOf(e), { cause: e }));
+          },
+        );
+      });
     },
   };
 }
