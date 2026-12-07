@@ -322,6 +322,30 @@ it("returns focus to Open when a machine switch drops a pending opening and the 
   expect(document.activeElement).toBe(screen.getByTestId("machine-editor-open"));
 });
 
+it("keeps a focus recovery already pending when the machine switches before busy clears", async () => {
+  const first = stand(["vscode", "zed"], { projects: PROJECTS });
+  const second = stand(["vscode", "zed"], { projects: PROJECTS });
+  const view = (s: typeof first, name: string) => <MachineEditorPanel m={m} remote={s.remote as unknown as MacRemote} name={name} />;
+  const { rerender } = render(view(first, "First Mac"));
+  fireEvent.change(screen.getByTestId("machine-editor-project"), { target: { value: "p-till" } });
+  const button = screen.getByTestId("machine-editor-open") as HTMLButtonElement;
+  button.focus();
+  fireEvent.submit(button.closest("form")!);
+  expect(document.activeElement).toBe(screen.getByTestId("machine-editor"));
+  // The project is removed while busy holds: the opening is dropped and recovery is scheduled.
+  first.state.busy = true;
+  first.state.projects = [PROJECTS[0]!];
+  rerender(view(first, "First Mac"));
+  // The machine switches before busy clears, with no opening pending: the scheduled recovery must survive.
+  second.state.busy = true;
+  rerender(view(second, "Second Mac"));
+  second.state.busy = false;
+  rerender(view(second, "Second Mac"));
+  expect(document.activeElement).toBe(screen.getByTestId("machine-editor-open"));
+  await act(async () => first.pending[0]!.resolve({ t: "done" }));
+  expect(screen.queryByTestId("machine-editor-opened")).toBeNull();
+});
+
 it("drops a late answer when switching machines without remounting or unmounting, and resets picks to the new machine", async () => {
   const first = stand(["vscode", "zed"], { projects: PROJECTS });
   const second = stand(["cursor"], { projects: [{ id: "p-other", name: "Other project", identity: null }] });

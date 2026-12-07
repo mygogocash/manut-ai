@@ -49,7 +49,8 @@ export function MachineEditorPanel({ m, remote, name, chat }: { m: MacStrings; r
   // if focus is on the card or lost, and it clears the flag at once when the card is not shown.
   useLayoutEffect(() => {
     setOpened(null);
-    returnFocus.current = droppedOpening.current;
+    // Keep a recovery the invalidation effect already scheduled: a machine switch with no opening pending must not clear it.
+    returnFocus.current = returnFocus.current || droppedOpening.current;
     droppedOpening.current = false;
     inFlight.current = null;
     return () => {
