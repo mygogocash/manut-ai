@@ -232,9 +232,20 @@ function tokenize(source: string): Token[] {
       canStartRegex = allowsRegex;
       continue;
     }
+    // A `!` straight after an operand is a postfix non-null assertion, so a slash after it divides; a prefix `!`
+    // (after an operator, an opening bracket or a keyword such as `return`) still lets a regex literal follow.
+    const prevForBang = tokens[tokens.length - 1];
+    const isPostfixBang =
+      ch === "!" &&
+      source[i + 1] !== "=" &&
+      prevForBang !== undefined &&
+      (prevForBang.kind === "string" ||
+        prevForBang.kind === "other" ||
+        (prevForBang.kind === "ident" && !REGEX_AFTER_KEYWORDS.has(prevForBang.value)) ||
+        (prevForBang.kind === "punct" && (prevForBang.value === ")" || prevForBang.value === "]")));
     tokens.push({ kind: "punct", value: ch });
     i++;
-    canStartRegex = ch !== "]";
+    canStartRegex = ch !== "]" && !isPostfixBang;
   }
   return tokens;
 }
@@ -336,7 +347,9 @@ function resolveRelative(from: string, spec: string, known: ReadonlySet<string>)
   const stripped = base.endsWith(".js") ? base.slice(0, -3) : base;
   // At the source root `base` is empty, so the directory index is `index.ts`, not `/index.ts`.
   const indexCandidate = stripped === "" ? "index.ts" : `${stripped}/index.ts`;
-  for (const candidate of [base, `${stripped}.ts`, indexCandidate]) {
+  const indexDeclCandidate = stripped === "" ? "index.d.ts" : `${stripped}/index.d.ts`;
+  // Compiler order: a `.ts` file wins over a `.d.ts` beside it, and a file wins over a directory index.
+  for (const candidate of [base, `${stripped}.ts`, `${stripped}.d.ts`, indexCandidate, indexDeclCandidate]) {
     if (known.has(candidate)) return candidate;
   }
   return null;
@@ -488,6 +501,19 @@ describe("import extractor and cycle detector", () => {
     expect(extractModuleSpecifiers('async function f() { for await (const x of /import(".")/.source) {} }\nimport "./real";')).toEqual([
       "./real",
     ]);
+  });
+
+  it("keeps division after a postfix non-null assertion out of regex mode, and a prefix `!` still starts a regex", () => {
+    expect(extractModuleSpecifiers('const n = maybe! / 2; import("./remote");')).toEqual(["./remote"]);
+    expect(extractModuleSpecifiers('const n = a[0]! / 2; const m = (b)! / 3; import("./remote");')).toEqual(["./remote"]);
+    expect(extractModuleSpecifiers('const ok = !/import(".")/.test(text);\nimport "./real";')).toEqual(["./real"]);
+    expect(extractModuleSpecifiers('function f() { return !/import(".")/.test(text); }\nimport "./real";')).toEqual(["./real"]);
+  });
+
+  it("resolves an extensionless import to a declaration file, preferring .ts when both exist", () => {
+    expect(resolveRelative("a.ts", "./decl", new Set(["a.ts", "decl.d.ts"]))).toBe("decl.d.ts");
+    expect(resolveRelative("a.ts", "./decl", new Set(["a.ts", "decl.ts", "decl.d.ts"]))).toBe("decl.ts");
+    expect(resolveRelative("a.ts", "./dir", new Set(["a.ts", "dir/index.d.ts"]))).toBe("dir/index.d.ts");
   });
 
   it("resolves a root-level directory import to index.ts without a leading slash", () => {
