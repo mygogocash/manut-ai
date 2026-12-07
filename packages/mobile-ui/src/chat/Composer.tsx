@@ -1,5 +1,6 @@
 // The chat's composer (item 338): the shell's pill, 48 points tall, with its send button at 48 (item 335d found the Mac
-// message form's held at 44 by an inline `OWNER_TAP` style; this one is the stylesheet's alone). It is drawn only where the
+// message form's held at 44 by an inline `OWNER_TAP` style; item 335e raised that form's own button to 48, and this one is
+// the stylesheet's alone). It is drawn only where the
 // person may send now, and it sends nothing itself: `send` hands the words to the page, which sends them through the chat's
 // `MacRemote` and keeps their receipt (ChatPage.tsx, chat/model.ts).
 //
