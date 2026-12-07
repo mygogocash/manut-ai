@@ -25,7 +25,7 @@
 import { MAX_FACTS, MAX_TEXT } from "@manut/shop-memory";
 import { t } from "../../i18n";
 import { factIdOk, factTextRefusal, type MemoryFact, type MemoryOps, type MemorySource } from "../memory";
-import { OpError } from "../mock/host";
+import { OpError } from "../opError";
 import type { OwnerLink } from "./connections";
 import type { ShopAnswer } from "./shops";
 import { RemovalRequests } from "./removal";

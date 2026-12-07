@@ -39,13 +39,22 @@ describe("records", () => {
     const { phone, mac } = await openSession(K);
     const [first] = await phone.seal(text("approve nothing"));
     const [second] = await phone.seal(text("next"));
-    // Every bit position of the frame: the header byte, the ciphertext and the tag.
+    // Every bit position of the frame: the header byte, the ciphertext and the tag. Each bit flip uses its own fresh
+    // session, so running them concurrently lets Web Crypto execute the handshakes and AES-GCM openings in parallel.
+    const bitChecks: Array<Promise<{ index: number; mask: number; reason: string }>> = [];
     for (let index = 0; index < first!.length; index++) {
       for (const mask of [0x01, 0x80]) {
-        const { phone: p, mac: m } = await openSession(K);
-        const [frame] = await p.seal(text("approve nothing"));
-        expect(await refusal(() => m.open(flipBit(frame!, index, mask))), `byte ${index} bit ${mask}`).not.toBe("none");
+        bitChecks.push(
+          openSession(K).then(async ({ phone: p, mac: m }) => {
+            const [frame] = await p.seal(text("approve nothing"));
+            const reason = await refusal(() => m.open(flipBit(frame!, index, mask)));
+            return { index, mask, reason };
+          }),
+        );
       }
+    }
+    for (const { index, mask, reason } of await Promise.all(bitChecks)) {
+      expect(reason, `byte ${index} bit ${mask}`).not.toBe("none");
     }
     expect(await refusal(() => mac.open(flipBit(first!, 10)))).toBe("unauthenticated");
     expect(mac.isClosed).toBe(true);

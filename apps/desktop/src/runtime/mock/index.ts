@@ -2,9 +2,10 @@
 // come straight back, with no socket, no port and no other process. This is what the app runs on until a real
 // runtime exists, and what `pnpm dev` and the unit tests use.
 import type { BridgeError, BridgeEvent, EventName, EventOf, Op, OpParams, OpResult } from "../../lib/protocol";
-import { NO_CAPABILITIES, type RuntimeAdapter, type RuntimeCapabilities, type RuntimeStatus } from "../adapter";
+import { MOCK_CAPABILITIES, type RuntimeAdapter, type RuntimeStatus } from "../adapter";
 import { MockHost, OpError, sharedHost, type MockEvent } from "./host";
 
+export { MOCK_CAPABILITIES } from "../adapter";
 export { MockHost } from "./host";
 
 const DISCONNECTED: BridgeError = { code: "disconnected", message: "the runtime is not connected" };
@@ -29,10 +30,6 @@ function refusal(e: unknown): BridgeError {
   if (e && typeof e === "object" && "code" in e && "message" in e) return e as BridgeError;
   return { code: "internal", message: String(e) };
 }
-
-/** What the demo runtime can do beyond chat: none of the optional feature groups (it answers their reads empty), but it
- *  names models for its members and renames them (host.ts `bots.rename`), as a runtime on this computer does. */
-export const MOCK_CAPABILITIES: RuntimeCapabilities = { ...NO_CAPABILITIES, models: true, rename: true };
 
 export class MockRuntime implements RuntimeAdapter {
   readonly kind = "mock" as const;
