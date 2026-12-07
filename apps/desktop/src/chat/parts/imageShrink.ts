@@ -71,8 +71,10 @@ export async function shrinkImage(file: File, encode: Encode, failed: string): P
   const type = shrinkType(file.name);
   let scale = firstScale(file.size);
   for (let i = 0; i < SHRINK_TRIES; i++) {
-    const out = await encode(file, scale, type);
-    if (!out) break;
+    // a decode or canvas failure is translated like every other way of failing here, never the browser's own words
+    const out = await encode(file, scale, type).catch(() => null);
+    // a browser that cannot write `type` hands back a png: bytes that would be saved under the wrong extension, so it is a failure
+    if (!out || out.type !== type) break;
     if (out.size <= IMAGE_SHRINK_BYTES) return out;
     scale *= 0.7;
   }

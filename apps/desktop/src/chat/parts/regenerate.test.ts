@@ -66,3 +66,9 @@ describe("the one way round approvals (item 302)", () => {
     expect(mine).not.toMatch(/approv\w*\(|bridge|request\(/);
   });
 });
+
+describe("regenerateTarget and clarification notes (item 324b, #710)", () => {
+  it("offers nothing when the last assistant row is a clarification note", () => {
+    expect(regenerateTarget([user("u1", "go"), bot("a1", "one"), user("u2", "go"), bot("clarify-note-r1", "context")])).toBeNull();
+  });
+});

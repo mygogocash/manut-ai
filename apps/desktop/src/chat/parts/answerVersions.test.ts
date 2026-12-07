@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TimelineItem } from "../../state/store";
-import { MAX_REGENS, flipTo, noteRegen, previousShown, shownVersion, versionsOf } from "./answerVersions";
+import { MAX_REGENS, flipTo, handoverTo, noteRegen, previousShown, shownVersion, versionsOf } from "./answerVersions";
 
 const user = (id: string, text: string) => ({ kind: "user", id, text }) as unknown as TimelineItem;
 const bot = (id: string, text = id) => ({ kind: "assistant", id, text }) as unknown as TimelineItem;
@@ -90,5 +90,29 @@ describe("previousShown", () => {
     expect(previousShown(items, 3, new Set())?.id).toBe("u2");
     expect(previousShown(items, 0, hidden)).toBeUndefined();
     expect(previousShown(items, 2, new Set(["u1", "a1"]))).toBeUndefined();
+  });
+});
+
+describe("review fixes (item 324b, #710)", () => {
+  it("never takes a clarification note as the answer a press replaced", () => {
+    const note = bot("clarify-note-r1", "context");
+    const items = [user("u1", "hi"), bot("a1"), user("u2", "hi"), note, user("u3", "hi"), bot("a3")];
+    const v = versionsOf(items, [{ from: "a1", text: "hi" }, { from: "clarify-note-r1", text: "hi" }]);
+    expect(v.byAnswer.get("a3")).toEqual(["a1", "a3"]);
+    expect(v.hidden.has("clarify-note-r1")).toBe(false);
+  });
+
+  it("does not match a resend that failed, so an unrelated answer is not folded in", () => {
+    const failed = { kind: "user", id: "u2", text: "hi", error: "offline" } as unknown as TimelineItem;
+    const v = versionsOf([user("u1", "hi"), bot("a1"), failed, user("u3", "other"), bot("a3")], [{ from: "a1", text: "hi" }]);
+    expect(v.hidden.size).toBe(0);
+    expect(v.byAnswer.size).toBe(0);
+  });
+
+  it("says which answer takes the focus of a row that is no longer drawn", () => {
+    const v = versionsOf([user("u1", "hi"), bot("a1"), user("u2", "hi"), bot("a2")], [{ from: "a1", text: "hi" }]);
+    expect(handoverTo(v, "a1")).toBe("a2");
+    expect(handoverTo(v, "a2")).toBeNull();
+    expect(handoverTo(v, "zzz")).toBeNull();
   });
 });

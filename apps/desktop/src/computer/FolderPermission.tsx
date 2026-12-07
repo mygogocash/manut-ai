@@ -1,7 +1,7 @@
 // The system's folder-permission page (item 324b, the flow's "macOS asked for a folder and was refused"): a sentence that names the
 // folder and a button that opens Files and Folders in System Settings. Opening the pane grants nothing; only the person can turn the
 // folder on there, and the app never asks macOS from here.
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { t } from "../i18n";
 import { getComputerShell, type ComputerShell } from "./computer";
 
@@ -26,9 +26,14 @@ export async function openFolders(shell: ComputerShell): Promise<boolean> {
 export function FolderPermission({ folder, shell }: { folder: string; shell?: ComputerShell }) {
   // The pane's opening can fail: that is said in one line and the button stays for another try.
   const [failed, setFailed] = useState(false);
+  // Presses are not ordered by when they settle, so only the latest press's result is shown.
+  const latest = useRef(0);
   const open = () => {
+    const attempt = ++latest.current;
     setFailed(false);
-    void openFolders(shell ?? getComputerShell()).then((ok) => setFailed(!ok));
+    void openFolders(shell ?? getComputerShell()).then((ok) => {
+      if (attempt === latest.current) setFailed(!ok);
+    });
   };
   return (
     <div className="line sys" role="status" data-testid="folder-permission">

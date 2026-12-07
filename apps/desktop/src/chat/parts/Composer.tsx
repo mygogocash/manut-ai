@@ -4,7 +4,7 @@ import type { Bot, Skill } from "../../lib/protocol";
 import { useStore, type OutFile, type ReplyChip } from "../../state/store";
 import type { PluginRow } from "../../lib/protocol";
 import { ArrowUp, CloseIcon, SourceIcon, StopIcon } from "../../ui";
-import { AttachButton, Chips, chipsFor, pluginName, useDropZone, type Chip } from "./Attach";
+import { AttachButton, Chips, chipsFor, dropSmallerIfAnimated, pluginName, useDropZone, withoutSmaller, type Chip } from "./Attach";
 import { MAX_FILES, holdsPictureOrPdf, leftAfter, takeFiles } from "./attachFiles";
 import "./attach.css";
 import { CommandPicker, SkillPicker, mirrorText } from "./Skills";
@@ -759,6 +759,11 @@ export function Composer({
         const made = chipsFor(fresh, kept.filter((c) => !c.reason).length);
         latest.current = [...kept, ...made];
         setChips((cur) => [...cur.filter((c) => !gone.has(c.id)), ...made]);
+        dropSmallerIfAnimated(made, fresh, (id) => {
+          const drop = (c: Chip) => (c.id === id ? withoutSmaller(c) : c);
+          latest.current = latest.current.map(drop);
+          setChips((cur) => cur.map(drop));
+        });
       }
       ref.current?.focus();
     },

@@ -11,7 +11,7 @@ import { ChevronDown, PlusIcon } from "../../ui";
 import { isHeicFile, heicToJpegBase64 } from "./heic";
 import { COLLAPSE_AT, attachKind, badgeFor, chipKey, fileSig, limitReason, previewKind } from "./attachFiles";
 import { fileSize } from "./mediaLines";
-import { browserEncode, goesSmaller, shrinkImage } from "./imageShrink";
+import { browserEncode, goesSmaller, isAnimated, shrinkImage } from "./imageShrink";
 import { FileRow, gridOf, ImageTile } from "./Media";
 import { t } from "../../i18n";
 import { Icon } from "../../ui/icons";
@@ -40,6 +40,22 @@ function readBase64(file: Blob): Promise<string> {
     r.onload = () => resolve(String(r.result).replace(/^data:[^,]*,/, ""));
     r.onerror = () => reject(r.error ?? new Error(t("att.readFailed")));
     r.readAsDataURL(file);
+  });
+}
+
+/** The chip without its "Sent smaller" claim: an animated png or webp is sent whole (`shrinkImage`), and only a read of its first bytes
+ *  finds that out, so the chip says it was going smaller until `dropSmallerIfAnimated` has looked. */
+export function withoutSmaller(c: Chip): Chip {
+  const { smaller: _s, readOriginal: _r, ...rest } = c;
+  return rest;
+}
+
+/** Finds out whether the `smaller` chips made for `files` are animated, and hands each one that is to `onAnimated` (its id), so its
+ *  chip stops saying "Sent smaller". A file that cannot be read keeps its claim: the send's own read says what went wrong. */
+export function dropSmallerIfAnimated(made: readonly Chip[], files: readonly File[], onAnimated: (id: string) => void): void {
+  made.forEach((c, i) => {
+    const f = files[i];
+    if (c.smaller && f) void isAnimated(f).then((anim) => anim && onAnimated(c.id), () => undefined);
   });
 }
 

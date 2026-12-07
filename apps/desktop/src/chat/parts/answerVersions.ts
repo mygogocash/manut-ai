@@ -41,8 +41,9 @@ export function versionsOf(items: readonly TimelineItem[], marks: readonly Regen
   const byAnswer = new Map<string, readonly string[]>();
   for (const mark of marks) {
     const at = items.findIndex((i) => i.kind === "assistant" && i.id === mark.from);
-    if (at < 0 || hidden.has(mark.from)) continue;
-    const sent = items.findIndex((i, n) => n > at && i.kind === "user" && i.text.trim() === mark.text.trim() && !hidden.has(i.id));
+    // a clarification note is context, never an answer, so a press recorded against one marks nothing
+    if (at < 0 || hidden.has(mark.from) || mark.from.startsWith(CLARIFY_NOTE)) continue;
+    const sent = items.findIndex((i, n) => n > at && i.kind === "user" && !i.error && i.text.trim() === mark.text.trim() && !hidden.has(i.id));
     if (sent < 0) continue;
     // A question the regenerated turn asks first leaves its context as an assistant row (`clarify-note-*`, state/reducer.ts): it stays
     // in the column and is not the answer, so the answer is the first assistant row that is not one.
@@ -55,6 +56,13 @@ export function versionsOf(items: readonly TimelineItem[], marks: readonly Regen
     hidden.add(items[sent]!.id);
   }
   return { hidden, byAnswer };
+}
+
+/** The answer that now stands for the hidden row `id`, which focus is handed to when it was inside that row; null when `id` is drawn. */
+export function handoverTo(v: Versions, id: string): string | null {
+  if (!v.hidden.has(id)) return null;
+  for (const [shown, chain] of v.byAnswer) if (chain.includes(id)) return shown;
+  return null;
 }
 
 /** The version a flip shows: `pick` (0-based, from the person's flips) kept inside what there is, the newest when none was picked. */

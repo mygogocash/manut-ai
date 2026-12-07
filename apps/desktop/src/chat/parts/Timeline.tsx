@@ -20,7 +20,7 @@ export interface SessionQueue {
 import { quoteFor } from "./answers";
 import { lastAnswerOf, startWatch, watchAnswers } from "./answered";
 import { sayWorking, startWorkingSay } from "./workingSay";
-import { flipTo, noteRegen, previousShown, shownVersion, versionsOf, type Regen } from "./answerVersions";
+import { flipTo, handoverTo, noteRegen, previousShown, shownVersion, versionsOf, type Regen } from "./answerVersions";
 import { TurnEndLine } from "./TurnEndLine";
 import { endWords, hearEnds, replayTarget, startHeard, turnEnds } from "./turnEnd";
 import { silentSince } from "./slow";
@@ -138,6 +138,19 @@ export function Timeline({
   const [picks, setPicks] = useState<{ chat: string; at: Record<string, number> }>({ chat: bot.name, at: {} });
   const flips = picks.chat === bot.name ? picks.at : {};
   const versions = useMemo(() => versionsOf(items, regens.chat === bot.name ? regens.marks : []), [items, regens, bot.name]);
+  // The row the focus is in, kept so that a row the column stops drawing (a replaced answer) hands its focus on instead of dropping it to
+  // the page: React cannot move focus before a derived removal, so the handover happens right after it, while the page still holds none.
+  const focusRow = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const id = focusRow.current;
+    if (!id || !versions.hidden.has(id)) return;
+    focusRow.current = null;
+    const active = document.activeElement;
+    // the person already moved elsewhere (the box, another row): leave the focus where they put it
+    if (active && active !== document.body) return;
+    const shown = handoverTo(versions, id);
+    if (shown) ref.current?.querySelector<HTMLElement>(`[data-row="${CSS.escape(shown)}"] button:not(:disabled)`)?.focus();
+  }, [versions]);
   // the one press of Regenerate: remembered for the flip, then the very send a typed message takes (the handler given by the chat)
   const regenerateAnswer = (r: { answer: string; text: string }) => {
     setRegens((cur) => ({ chat: bot.name, marks: noteRegen(cur.chat === bot.name ? cur.marks : [], { from: r.answer, text: r.text }) }));
@@ -404,6 +417,13 @@ export function Timeline({
       data-testid="timeline"
       // focusable by a click, so End / ⌘↓ (Ctrl+End off macOS) can take the view back to the bottom
       tabIndex={-1}
+      onFocus={(e) => {
+        focusRow.current = (e.target as HTMLElement).closest<HTMLElement>("[data-row]")?.dataset.row ?? null;
+      }}
+      // focus that went to another control is not lost; a null destination is a removal or the window's own blur, which the effect tells apart
+      onBlur={(e) => {
+        if (e.relatedTarget) focusRow.current = null;
+      }}
       onKeyDown={(e) => {
         const tgt = e.target as HTMLElement;
         if (tgt.closest("input, textarea, select, [contenteditable]")) return;

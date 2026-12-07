@@ -8,7 +8,7 @@ const bytes = (...parts: (string | number[])[]) => Uint8Array.from(parts.flatMap
 const chunk = (type: string, len: number) => [0, 0, 0, len, ...bytes(type), ...Array.from({ length: len + 4 }, () => 0)];
 const PNG = [0x89, ...bytes("PNG"), 13, 10, 26, 10];
 const ihdr = chunk("IHDR", 13);
-const blob = (size: number) => ({ size }) as Blob;
+const blob = (size: number, type = "image/png") => ({ size, type }) as Blob;
 
 describe("which pictures go smaller", () => {
   it("only a raster picture over 20 MB, at the limit plus one", () => {
@@ -46,9 +46,19 @@ describe("shrinkImage", () => {
   });
 
   it("succeeds on a later try", async () => {
-    const encode = vi.fn().mockResolvedValueOnce(blob(IMAGE_SHRINK_BYTES + 1)).mockResolvedValueOnce(blob(IMAGE_SHRINK_BYTES));
+    const encode = vi.fn().mockResolvedValueOnce(blob(IMAGE_SHRINK_BYTES + 1, "image/jpeg")).mockResolvedValueOnce(blob(IMAGE_SHRINK_BYTES, "image/jpeg"));
     expect((await shrinkImage(big("a.jpg"), encode, "failed")).size).toBe(IMAGE_SHRINK_BYTES);
     expect(encode).toHaveBeenCalledTimes(2);
+  });
+
+  it("turns a rejected conversion into the translated failure", async () => {
+    await expect(shrinkImage(big("a.png"), async () => Promise.reject(new Error("The source image could not be decoded.")), "failed")).rejects.toThrow("failed");
+  });
+
+  it("refuses a result of another type than the one asked for (a browser that cannot write webp hands back png)", async () => {
+    const encode = vi.fn().mockResolvedValue({ size: 10, type: "image/png" });
+    await expect(shrinkImage(big("a.webp"), encode, "failed")).rejects.toThrow("failed");
+    expect(encode).toHaveBeenCalledTimes(1);
   });
 
   it("fails when the browser cannot draw it", async () => {
