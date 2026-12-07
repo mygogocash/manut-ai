@@ -95,7 +95,7 @@ describe("the shell", () => {
     const h = new Bridged((cmd, args) => {
       if (cmd === "preview_list") {
         return [
-          { id: 3, folder: "/lanes/a/b", label: "pnpm run dev", since: 100, sessionKey: "agent:s1", exited: false },
+          { id: 3, folder: "/private/lanes/a/b", matchedFolder: "/lanes/a/b", label: "pnpm run dev", since: 100, sessionKey: "agent:s1", exited: false },
           { id: -1, folder: "/lanes/bad", label: "x", since: 1 },
           "not-an-object",
         ];
@@ -115,9 +115,10 @@ describe("the shell", () => {
       }
       return 9;
     });
-    expect(await h.list()).toEqual([
-      { id: 3, folder: "/lanes/a/b", label: "pnpm run dev", since: 100, sessionKey: "agent:s1", exited: false },
+    expect(await h.list(["/lanes/a/b"])).toEqual([
+      { id: 3, folder: "/private/lanes/a/b", matchedFolder: "/lanes/a/b", label: "pnpm run dev", since: 100, sessionKey: "agent:s1", exited: false },
     ]);
+    expect(h.calls[0]).toEqual({ cmd: "preview_list", args: { folders: ["/lanes/a/b"] } });
     const got: PreviewEvent[] = [];
     const adopted = await h.adopt(3, (ev) => got.push(ev));
     expect(adopted).toMatchObject({ id: 3, folder: "/lanes/a/b", urlLines: ["Local: http://localhost:5173/"], exit: null });

@@ -2172,16 +2172,19 @@ async fn preview_start(
 }
 
 /// Lists detached previews kept by the shell across a webview reload whose lane folders still exist (item 269b).
-/// Returns metadata only, never environment variables or secrets.
+/// Accepts optional caller lane folder spellings so symlinked paths match canonicalized shell paths identically to
+/// `preview_close_all`. Returns metadata only, never environment variables or secrets.
 #[tauri::command]
-async fn preview_list(shell: State<'_, Shell>) -> Result<Vec<preview::ListedPreview>, String> {
+async fn preview_list(shell: State<'_, Shell>, folders: Option<Vec<String>>) -> Result<Vec<preview::ListedPreview>, String> {
     let home = user_home()?;
     let previews = shell.previews.clone();
-    tauri::async_runtime::spawn_blocking(move || previews.list_detached(&home)).await.map_err(|e| e.to_string())
+    let dirs: Vec<std::path::PathBuf> = folders.unwrap_or_default().into_iter().map(std::path::PathBuf::from).collect();
+    tauri::async_runtime::spawn_blocking(move || previews.list_detached_for(&home, &dirs)).await.map_err(|e| e.to_string())
 }
 
-/// Reattaches a reloaded page's channel to detached preview `id`, returning its buffered early URL lines, recent output
-/// tail, and exit status if it ended while detached (item 269b).
+/// Reattaches a reloaded page's channel to detached preview `id`, returning its buffered URL marker, masked recent
+/// output tail, and exit status if it ended while detached (item 269b). Captures `page_gen` synchronously before
+/// dispatching blocking work so an outgoing page's queued adoption cannot attach across a newer reload.
 #[tauri::command]
 async fn preview_adopt(
     shell: State<'_, Shell>,
@@ -2189,9 +2192,10 @@ async fn preview_adopt(
     on_event: Channel<serde_json::Value>,
 ) -> Result<preview::AdoptedPreview, String> {
     let home = user_home()?;
+    let expected_gen = shell.previews.page_gen();
     let previews = shell.previews.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        previews.adopt(&home, id, move |out| {
+        previews.adopt_for_page(&home, id, expected_gen, move |out| {
             let _ = on_event.send(match out {
                 preview::PreviewOut::Lines(lines) => serde_json::json!({"event": "lines", "lines": lines}),
                 preview::PreviewOut::Exit { code, stopped } => serde_json::json!({"event": "exit", "code": code, "stopped": stopped}),

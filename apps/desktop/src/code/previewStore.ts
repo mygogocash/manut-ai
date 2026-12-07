@@ -32,6 +32,8 @@ import { observeLaneScripts, requestLaneScripts } from "./laneScripts";
 export interface PreviewRecord {
   /** The lane's own folder it reads and runs in. */
   dir: string;
+  /** The shell's canonicalized lane folder returned on adoption, used alongside `dir` for port matching when symlinked. */
+  canonicalDir?: string | null;
   /** A read of the folder is under way. */
   reading: boolean;
   /** What the folder held when it was last read, and the command chosen from it. */
@@ -66,6 +68,10 @@ export const previewKeyFor = (sessionId: string, chatKey: string | null | undefi
 
 const records = new Map<string, PreviewRecord>();
 const waits = new Map<string, unknown>();
+/** Per-lane monotonic read counter so closing or switching a pane cancels stale in-flight project reads. */
+const readSeq = new Map<string, number>();
+/** Per-lane in-flight reload adoption promise so clicking Start while adopting waits instead of stopping the live preview. */
+const adopting = new Map<string, Promise<void>>();
 const listeners = changes();
 let version = 0;
 let tokens = 0;
@@ -100,19 +106,29 @@ function setRun(key: string, run: PreviewRun) {
   if (!isLive(run)) clearWait(key);
 }
 
+/** Invalidates any in-flight `readPreview` for `key` (called when a preview pane closes or switches lanes) so a stale
+ *  response cannot overwrite a newer project read or hide a newly added dev script. */
+export function cancelPreviewRead(key: string): void {
+  readSeq.set(key, (readSeq.get(key) ?? 0) + 1);
+  const currentRec = records.get(key);
+  if (currentRec?.reading) patch(key, { reading: false });
+}
+
 /** Read what the lane's own folder `dir` holds and choose the command from it. The project, or null when it could not be read
- *  (the record then says why) or the lane was forgotten meanwhile. */
+ *  (the record then says why), the read was cancelled/superseded, or the lane was forgotten meanwhile. */
 export async function readPreview(key: string, dir: string): Promise<PreviewProject | null> {
+  const seq = (readSeq.get(key) ?? 0) + 1;
+  readSeq.set(key, seq);
   const before = records.get(key);
-  patch(key, { dir, reading: true, ...(before && before.dir !== dir ? { project: null, plan: null, readWhy: null } : {}) });
+  patch(key, { dir, reading: true, ...(before && before.dir !== dir ? { canonicalDir: null, project: null, plan: null, readWhy: null } : {}) });
   try {
     const project = await host().read(dir);
-    if (records.get(key)?.dir !== dir) return null;
+    if (readSeq.get(key) !== seq || records.get(key)?.dir !== dir) return null;
     if (project.laneScripts) observeLaneScripts(project.laneScripts.worktree ?? dir, project.laneScripts);
     patch(key, { reading: false, project, plan: planOf(project), readWhy: null });
     return project;
   } catch (e) {
-    if (records.get(key)?.dir !== dir) return null;
+    if (readSeq.get(key) !== seq || records.get(key)?.dir !== dir) return null;
     patch(key, { reading: false, project: null, plan: null, readWhy: word(e) });
     return null;
   }
@@ -122,9 +138,14 @@ export async function readPreview(key: string, dir: string): Promise<PreviewProj
  *  from what it holds now (the shell runs it only while package.json is still that text), and it runs with `needs`, the secrets
  *  Kit's changes read, and the secrets the folder's `.env.example` names, each on its sample (`previewSecrets`). */
 export async function startPreview(key: string, dir: string, needs: readonly Need[]): Promise<void> {
+  // Wait for any in-flight reload adoption for this lane so pressing Start never replaces and stops the live preview.
+  const pending = adopting.get(key);
+  if (pending) await pending;
   if (isLive(runOf(key))) return;
   const shown = records.get(key)?.plan;
   const project = await readPreview(key, dir);
+  const pendingAfterRead = adopting.get(key);
+  if (pendingAfterRead) await pendingAfterRead;
   const plan = records.get(key)?.plan;
   if (!project || !plan || "none" in plan || (!plan.scriptHash && project.packageJson === null) || isLive(runOf(key))) return;
   if (plan.scriptHash && plan.scriptWorktree) {
@@ -218,8 +239,16 @@ export function previewDisplayRun(record: PreviewRecord): PreviewRun {
 /** Session kind, shell id and folder must all match. Another lane or a terminal supplies no frame address. */
 export function applyPreviewPorts(rows: readonly PortRow[]): void {
   for (const [key, record] of records) {
+    const dirKey = pathKey(record.dir);
+    const canonKey = record.canonicalDir ? pathKey(record.canonicalDir) : null;
     const row = isLive(record.run) && record.run.id !== null
-      ? rows.find(r => r.kind === "preview" && r.session === record.run.id && pathKey(r.folder) === pathKey(record.dir)) : null;
+      ? rows.find(
+          (r) =>
+            r.kind === "preview" &&
+            r.session === record.run.id &&
+            (pathKey(r.folder) === dirKey || (canonKey !== null && pathKey(r.folder) === canonKey)),
+        )
+      : null;
     const detectedUrl = row?.url ?? null;
     if (record.detectedUrl !== detectedUrl) patch(key, { detectedUrl });
   }
@@ -238,100 +267,115 @@ export async function adoptPreviews(lanes: () => readonly AdoptableLane[]): Prom
   const h = host();
   if (!h.list || !h.adopt) return;
   const epoch = ++adoptEpoch;
-  const listed = await h.list().catch(() => [] as ListedPreview[]);
+  const initialLanes = lanes();
+  const listed = await h.list(initialLanes.map((l) => l.dir)).catch(() => [] as ListedPreview[]);
   if (epoch !== adoptEpoch || listed.length === 0) return;
 
   const open = lanes();
   const claimed = new Set<string>();
+  const sameFolder = (item: ListedPreview, dir: string): boolean => {
+    const candidate = pathKey(dir);
+    return candidate === pathKey(item.folder) || (!!item.matchedFolder && candidate === pathKey(item.matchedFolder));
+  };
   const matchFor = (item: ListedPreview): AdoptableLane | null => {
-    const folder = pathKey(item.folder);
     if (item.sessionKey) {
-      const exact = open.find((l) => l.key === item.sessionKey && pathKey(l.dir) === folder && !claimed.has(l.key) && !isLive(runOf(l.key)));
+      const exact = open.find((l) => l.key === item.sessionKey && sameFolder(item, l.dir) && !claimed.has(l.key) && !isLive(runOf(l.key)));
       if (exact) return exact;
     }
-    return open.find((l) => pathKey(l.dir) === folder && !claimed.has(l.key) && !isLive(runOf(l.key))) ?? null;
+    return open.find((l) => sameFolder(item, l.dir) && !claimed.has(l.key) && !isLive(runOf(l.key))) ?? null;
   };
 
   await Promise.all(
-    listed.map(async (item) => {
+    listed.map((item) => {
       const lane = matchFor(item);
       if (!lane) {
         // No open lane owns this preview any longer: stop it if still running so it never leaks unseen.
         if (!item.exited) void h.stop(item.id).catch(() => undefined);
-        return;
+        return Promise.resolve();
       }
       claimed.add(lane.key);
       const { key, dir } = lane;
-      const token = ++tokens;
-      patch(key, { dir, token, openFailed: false, detectedUrl: null });
-      clearWait(key);
+      const runAdopt = (async () => {
+        const token = ++tokens;
+        patch(key, { dir, canonicalDir: item.folder, token, openFailed: false, detectedUrl: null });
+        clearWait(key);
 
-      const buffered: PreviewEvent[] = [];
-      let attached = false;
-      const readHint = createPortHintReader(() => portHints.emit());
-      const deliver = (ev: PreviewEvent) => {
-        if (!current(key, token)) return;
-        const run = runOf(key);
-        setRun(key, ev.event === "lines" ? linesRun(run, ev.lines) : exitRun(run, ev.code, ev.stopped));
-        if (ev.event === "lines") readHint(ev.lines.join("\n") + "\n");
-      };
-      const onEvent = (ev: PreviewEvent) => {
-        if (!current(key, token)) return;
-        if (!attached) {
-          if (buffered.length < MAX_BUFFERED_ADOPT_EVENTS) buffered.push(ev);
-          return;
-        }
-        deliver(ev);
-      };
+        const bufferedLines: Extract<PreviewEvent, { event: "lines" }>[] = [];
+        let bufferedExit: Extract<PreviewEvent, { event: "exit" }> | null = null;
+        let attached = false;
+        const readHint = createPortHintReader(() => portHints.emit());
+        const deliver = (ev: PreviewEvent) => {
+          if (!current(key, token)) return;
+          const run = runOf(key);
+          setRun(key, ev.event === "lines" ? linesRun(run, ev.lines) : exitRun(run, ev.code, ev.stopped));
+          if (ev.event === "lines") readHint(ev.lines.join("\n") + "\n");
+        };
+        const onEvent = (ev: PreviewEvent) => {
+          if (!current(key, token)) return;
+          if (!attached) {
+            // Preserve any exit event independently of the bounded line buffer so a flood of lines never hides process exit.
+            if (ev.event === "exit") bufferedExit = ev;
+            else if (bufferedLines.length < MAX_BUFFERED_ADOPT_EVENTS) bufferedLines.push(ev);
+            return;
+          }
+          deliver(ev);
+        };
 
-      try {
-        const adopted = await h.adopt!(item.id, onEvent);
-        const stillOpen = epoch === adoptEpoch && current(key, token) && lanes().some((l) => l.key === key && pathKey(l.dir) === pathKey(dir));
-        if (!stillOpen) {
-          if (!adopted.exit) void h.stop(adopted.id).catch(() => undefined);
-          return;
+        try {
+          const adopted = await h.adopt!(item.id, onEvent);
+          const stillOpen = epoch === adoptEpoch && current(key, token) && lanes().some((l) => l.key === key && sameFolder(item, l.dir));
+          if (!stillOpen) {
+            if (!adopted.exit) void h.stop(adopted.id).catch(() => undefined);
+            return;
+          }
+          const wait = h.startWait;
+          const rebuilt = adoptedRun({
+            id: adopted.id,
+            label: adopted.label,
+            since: adopted.since,
+            urlLines: adopted.urlLines,
+            lines: adopted.lines,
+            exit: adopted.exit,
+            now: clock.now(),
+            wait,
+          });
+          patch(key, { dir, canonicalDir: adopted.folder, run: rebuilt, openFailed: false, detectedUrl: null });
+          attached = true;
+          for (const ev of bufferedLines) deliver(ev);
+          if (bufferedExit) deliver(bufferedExit);
+          const after = runOf(key);
+          if (after.phase === "starting" && after.id !== null) {
+            const remaining = Math.max(0, wait - (clock.now() - after.since));
+            waits.set(
+              key,
+              clock.setTimer(() => {
+                if (current(key, token)) setRun(key, waitedRun(runOf(key), clock.now(), wait));
+              }, remaining),
+            );
+          }
+          portHints.emit();
+          // Refresh package.json and .env.example in the background so sample secret names and Start again stay accurate.
+          void readPreview(key, dir);
+        } catch (e) {
+          const why = word(e);
+          // A stale adoption belongs to a newer page load; attached already has a listener; gone is already ended.
+          if (why === "stale" || why === "attached" || why === "gone") return;
+          // Any other refusal (such as not_a_lane after worktree removal) leaves the preview unadoptable: stop it now.
+          if (!item.exited) void h.stop(item.id).catch(() => undefined);
         }
-        const wait = h.startWait;
-        const rebuilt = adoptedRun({
-          id: adopted.id,
-          label: adopted.label,
-          since: adopted.since,
-          urlLines: adopted.urlLines,
-          lines: adopted.lines,
-          exit: adopted.exit,
-          now: clock.now(),
-          wait,
-        });
-        patch(key, { dir, run: rebuilt, openFailed: false, detectedUrl: null });
-        attached = true;
-        for (const ev of buffered) deliver(ev);
-        const after = runOf(key);
-        if (after.phase === "starting" && after.id !== null) {
-          const remaining = Math.max(0, wait - (clock.now() - after.since));
-          waits.set(
-            key,
-            clock.setTimer(() => {
-              if (current(key, token)) setRun(key, waitedRun(runOf(key), clock.now(), wait));
-            }, remaining),
-          );
-        }
-        portHints.emit();
-        // Refresh package.json and .env.example in the background so sample secret names and Start again stay accurate.
-        void readPreview(key, dir);
-      } catch (e) {
-        const why = word(e);
-        // A stale adoption belongs to a newer page load; an attached preview already has a live listener.
-        if (why === "stale" || why === "attached") return;
-        if (!item.exited && !lanes().some((l) => l.key === key && pathKey(l.dir) === pathKey(dir))) {
-          void h.stop(item.id).catch(() => undefined);
-        }
-      }
+      })();
+      adopting.set(key, runAdopt);
+      return runAdopt.finally(() => {
+        if (adopting.get(key) === runAdopt) adopting.delete(key);
+      });
     }),
   );
 }
 
 /** The lane's session closed: its preview stops, and what was kept of it goes. */
 export function forgetPreview(key: string): void {
+  readSeq.delete(key);
+  adopting.delete(key);
   const r = records.get(key);
   if (!r) return;
   clearWait(key);
@@ -377,6 +421,8 @@ export function setPreviewTestHooks(o: { host?: PreviewHost | null; clock?: Prev
 }
 export function resetPreviewRuns(): void {
   adoptEpoch++;
+  readSeq.clear();
+  adopting.clear();
   for (const k of [...waits.keys()]) clearWait(k);
   records.clear();
   changed();

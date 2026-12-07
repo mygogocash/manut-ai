@@ -79,9 +79,6 @@ const GRACE: Duration = Duration::from_millis(1_500);
 const GRACE_ALL: Duration = Duration::from_millis(400);
 /// How many recent output lines are retained in memory so a reloaded page recovers the preview's tail (`previewRun.ts` TAIL).
 pub const HISTORY_LINES: usize = 200;
-/// How many early URL-bearing lines are retained apart from the tail so a dev server's printed address (or a refused
-/// address blocking listener fallback) still survives after more than `HISTORY_LINES` later log lines.
-const EARLY_URL_LINES: usize = 4;
 /// Maximum number of exited-while-detached preview records kept waiting for a reloaded page before evicting the oldest.
 const MAX_DETACHED_EXITED: usize = 32;
 /// Maximum UTF-8 byte length of an optional page session key (`agent:s1` or `term:s1`).
@@ -124,6 +121,10 @@ pub struct PreviewExit {
 pub struct ListedPreview {
     pub id: u32,
     pub folder: String,
+    /// When the caller passed its open lane folder spellings (possibly symlinked), the caller's spelling that resolved
+    /// through [`lane_folder`] to this preview's canonical `folder`, so the page matches symlinks identically to reset.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub matched_folder: Option<String>,
     pub label: String,
     pub since: u64,
     pub session_key: Option<String>,
@@ -165,9 +166,148 @@ fn sanitize_label(raw: &str) -> String {
     masked[..end].to_string()
 }
 
-/// Whether `line` contains a URL scheme marker (`://`) and should be preserved in `early_url_lines`.
-fn has_url_scheme(line: &str) -> bool {
-    line.contains("://")
+/// Strips ANSI terminal escape sequences (OSC, CSI, and two-byte escapes) matching `packages/dev-url/src/index.ts`.
+fn strip_ansi_escapes(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == 0x1b && i + 1 < bytes.len() {
+            match bytes[i + 1] {
+                b']' => {
+                    i += 2;
+                    while i < bytes.len() {
+                        if bytes[i] == 0x07 {
+                            i += 1;
+                            break;
+                        }
+                        if bytes[i] == 0x1b && i + 1 < bytes.len() && bytes[i + 1] == b'\\' {
+                            i += 2;
+                            break;
+                        }
+                        i += 1;
+                    }
+                    continue;
+                }
+                b'[' => {
+                    i += 2;
+                    while i < bytes.len() && (0x30..=0x3f).contains(&bytes[i]) {
+                        i += 1;
+                    }
+                    while i < bytes.len() && (0x20..=0x2f).contains(&bytes[i]) {
+                        i += 1;
+                    }
+                    if i < bytes.len() && (0x40..=0x7e).contains(&bytes[i]) {
+                        i += 1;
+                    }
+                    continue;
+                }
+                b if (b'@'..=b'Z').contains(&b) || b == b'\\' || b == b'-' || b == b'_' => {
+                    i += 2;
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        let ch = text[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+/// Extracts the first usable loopback dev-server URL from `line` (matching `packages/dev-url/src/index.ts` `findDevUrl`),
+/// emitting only normalized `{scheme}://{host}[:{port}]/` with zero userinfo, path, query, or secrets.
+fn extract_loopback_dev_url(line: &str) -> Option<String> {
+    let plain = strip_ansi_escapes(line);
+    let lower = plain.to_ascii_lowercase();
+    let mut pos = 0;
+    while let Some(rel) = lower[pos..].find("://") {
+        let sep = pos + rel;
+        let (scheme, start) = if sep >= 5 && &lower[sep - 5..sep] == "https" {
+            ("https", sep - 5)
+        } else if sep >= 4 && &lower[sep - 4..sep] == "http" {
+            ("http", sep - 4)
+        } else {
+            pos = sep + 3;
+            continue;
+        };
+        // Enforce a word boundary before `http(s)` as `\bhttps?://` does.
+        if start > 0 && plain[..start].chars().next_back().is_some_and(|c| c.is_ascii_alphanumeric() || c == '_') {
+            pos = sep + 3;
+            continue;
+        }
+        let rest = &plain[sep + 3..];
+        let end = rest.find(|c: char| c.is_whitespace() || matches!(c, '/' | '?' | '#' | ')' | '"' | '\'' | '<' | '>')).unwrap_or(rest.len());
+        let authority = rest[..end].trim_end_matches(|c| matches!(c, '.' | ',' | ';' | ':'));
+        if !authority.is_empty() && !authority.contains('@') {
+            let parsed = if authority.starts_with('[') {
+                authority.find(']').and_then(|close| {
+                    let host = &authority[..=close];
+                    let tail = &authority[close + 1..];
+                    if tail.is_empty() {
+                        Some((host, None))
+                    } else {
+                        tail.strip_prefix(':').map(|p| (host, Some(p)))
+                    }
+                })
+            } else {
+                match authority.find(':') {
+                    Some(colon) => Some((&authority[..colon], Some(&authority[colon + 1..]))),
+                    None => Some((authority, None)),
+                }
+            };
+            if let Some((host_raw, port_raw)) = parsed {
+                let host = host_raw.to_ascii_lowercase();
+                if matches!(host.as_str(), "localhost" | "127.0.0.1" | "[::1]" | "0.0.0.0" | "[::]") {
+                    let port_ok = match port_raw {
+                        None => Some((if scheme == "https" { 443u16 } else { 80u16 }, false)),
+                        Some(p) if !p.is_empty() && p.len() <= 5 && p.bytes().all(|b| b.is_ascii_digit()) => {
+                            p.parse::<u16>().ok().filter(|&n| n >= 1).map(|n| (n, true))
+                        }
+                        Some(_) => None,
+                    };
+                    if let Some((port, explicit_port)) = port_ok {
+                        let shown = if host == "[::1]" { "[::1]" } else { "localhost" };
+                        let is_default = (scheme == "https" && port == 443) || (scheme == "http" && port == 80);
+                        return Some(if is_default && !explicit_port {
+                            format!("{scheme}://{shown}/")
+                        } else {
+                            format!("{scheme}://{shown}:{port}/")
+                        });
+                    }
+                }
+            }
+        }
+        pos = sep + 3;
+    }
+    None
+}
+
+/// Whether `line` contains a URI scheme followed by a non-whitespace body (`\b[a-z][a-z0-9+.-]*://\S+`), matching
+/// `previewRun.ts`'s `printedAddress` rule that blocks listener fallback when a server printed a non-loopback address.
+fn has_printed_address(line: &str) -> bool {
+    let plain = strip_ansi_escapes(line);
+    let bytes = plain.as_bytes();
+    let mut pos = 0;
+    while let Some(rel) = plain[pos..].find("://") {
+        let sep = pos + rel;
+        let after = sep + 3;
+        if after < bytes.len() && !plain[after..].chars().next().is_some_and(char::is_whitespace) {
+            let mut start = sep;
+            while start > 0 && matches!(bytes[start - 1], b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'+' | b'.' | b'-') {
+                start -= 1;
+            }
+            if start < sep
+                && bytes[start].is_ascii_alphabetic()
+                && (start == 0 || !plain[..start].chars().next_back().is_some_and(|c| c.is_ascii_alphanumeric() || c == '_'))
+            {
+                return true;
+            }
+        }
+        pos = sep + 3;
+    }
+    false
 }
 
 /// Current wall-clock timestamp in milliseconds since the Unix epoch, used for `PreviewRun.since`.
@@ -476,10 +616,17 @@ type Sink = Box<dyn FnMut(PreviewOut) + Send>;
 struct StreamState {
     /// Active page listener; `None` while detached across a webview reload.
     sink: Option<Sink>,
-    /// Bounded tail of recent output lines so a reloaded page recovers what the preview printed.
+    /// Reset generation at which `sink` was attached (spawn or adopt), so an older preempted `close_except` never
+    /// clears a newer page's adopted listener.
+    attached_reset: u64,
+    /// Bounded tail of recent masked output lines so a reloaded page recovers what the preview printed without raw secrets.
     lines: VecDeque<String>,
-    /// First URL-bearing lines retained apart from `lines` so printed addresses survive past `HISTORY_LINES` log lines.
-    early_url_lines: Vec<String>,
+    /// First usable loopback dev-server URL seen anywhere in the run, tracked independently of generic `://` lines so
+    /// early docs or dependency URLs can never crowd out the preview address past `HISTORY_LINES`.
+    first_loopback_url: Option<String>,
+    /// First masked printed-address marker seen anywhere in the run, preserving `printedAddress` (which blocks listener
+    /// fallback for non-loopback servers) even if more than `HISTORY_LINES` lines follow and no loopback URL ever prints.
+    first_address_line: Option<String>,
     /// Exit status recorded once the process finishes.
     exit: Option<PreviewExit>,
     /// True once exit has been delivered to a page or the entry has been reaped.
@@ -487,11 +634,13 @@ struct StreamState {
 }
 
 impl StreamState {
-    fn new(sink: Sink) -> Self {
+    fn new(sink: Sink, attached_reset: u64) -> Self {
         Self {
             sink: Some(sink),
+            attached_reset,
             lines: VecDeque::new(),
-            early_url_lines: Vec::new(),
+            first_loopback_url: None,
+            first_address_line: None,
             exit: None,
             closed: false,
         }
@@ -499,13 +648,30 @@ impl StreamState {
 
     fn record_lines(&mut self, batch: &[String]) {
         for line in batch {
-            if self.early_url_lines.len() < EARLY_URL_LINES && has_url_scheme(line) {
-                self.early_url_lines.push(line.clone());
+            if self.first_loopback_url.is_none() {
+                if let Some(url) = extract_loopback_dev_url(line) {
+                    self.first_loopback_url = Some(url);
+                }
+            }
+            let masked = crate::mask::mask_secrets(line);
+            if self.first_address_line.is_none() && has_printed_address(line) {
+                // Keep a redacted scheme marker if secret masking removed the URI itself so listener fallback stays blocked.
+                self.first_address_line = Some(if has_printed_address(&masked) { masked.clone() } else { "redacted://address".to_string() });
             }
             if self.lines.len() >= HISTORY_LINES {
                 self.lines.pop_front();
             }
-            self.lines.push_back(line.clone());
+            self.lines.push_back(masked);
+        }
+    }
+
+    fn url_lines(&self) -> Vec<String> {
+        if let Some(ref url) = self.first_loopback_url {
+            vec![url.clone()]
+        } else if let Some(ref line) = self.first_address_line {
+            vec![line.clone()]
+        } else {
+            Vec::new()
         }
     }
 }
@@ -723,9 +889,9 @@ impl Previews {
         let child = Arc::new(Mutex::new(child));
         let exited = Arc::new(AtomicBool::new(false));
         let stopped = Arc::new(AtomicBool::new(false));
-        let stream = Arc::new(Mutex::new(StreamState::new(Box::new(sink))));
-        let output_done = Arc::new(AtomicBool::new(false));
         let born_reset = self.resets.load(Ordering::SeqCst);
+        let stream = Arc::new(Mutex::new(StreamState::new(Box::new(sink), born_reset)));
+        let output_done = Arc::new(AtomicBool::new(false));
         let clean_label = sanitize_label(label);
         let clean_key = session_key.filter(|k| valid_session_key(k)).map(str::to_owned);
         let since = now_millis();
@@ -826,6 +992,12 @@ impl Previews {
         Ok(id)
     }
 
+    /// Current page-reload generation, captured synchronously by `preview_adopt` before dispatching blocking work so an
+    /// outgoing page's queued adoption cannot attach to a newer reload generation.
+    pub fn page_gen(&self) -> u64 {
+        self.page_gen.load(Ordering::SeqCst)
+    }
+
     /// Drops the outgoing page's channel sinks on main webview reload while keeping live preview processes running in
     /// the shell so the reloaded page can re-adopt them (item 269b).
     pub fn detach_pages(&self) {
@@ -841,6 +1013,19 @@ impl Previews {
     /// Lists every detached preview whose lane folder still exists and passes [`lane_folder`] so a reloaded page can
     /// adopt matching previews and reap any orphans. Never returns environment variables or secrets.
     pub fn list_detached(&self, home: &Path) -> Vec<ListedPreview> {
+        self.list_detached_for(home, &[])
+    }
+
+    /// [`Previews::list_detached`] with the caller's open lane folder spellings: resolves each through [`lane_folder`]
+    /// so symlinked paths (for example `/var/...` vs `/private/var/...`) match the canonical `folder` identically to
+    /// [`Previews::close_except`].
+    pub fn list_detached_for(&self, home: &Path, folders: &[PathBuf]) -> Vec<ListedPreview> {
+        let mut requested_by_canonical: HashMap<PathBuf, String> = HashMap::new();
+        for raw in folders {
+            if let Ok(canon) = lane_folder(home, raw) {
+                requested_by_canonical.entry(canon).or_insert_with(|| raw.to_string_lossy().into_owned());
+            }
+        }
         let snapshot: Vec<(u32, PathBuf, String, u64, Option<String>, Arc<Mutex<StreamState>>)> = self
             .live
             .lock()
@@ -855,9 +1040,11 @@ impl Previews {
             }
             let st = stream.lock().unwrap_or_else(|e| e.into_inner());
             if st.sink.is_none() && !st.closed {
+                let matched_folder = requested_by_canonical.get(&folder).cloned();
                 out.push(ListedPreview {
                     id,
                     folder: folder.to_string_lossy().into_owned(),
+                    matched_folder,
                     label,
                     since,
                     session_key,
@@ -869,14 +1056,26 @@ impl Previews {
         out
     }
 
-    /// Reattaches `sink` to detached preview `id`, returning its buffered early URL lines, recent output tail, and
-    /// exit status (if it ended while detached). Refuses with `not_a_lane` if the worktree vanished, `stale` if a newer
-    /// reload began, `attached` if another listener already owns it, or `gone` if unknown or already reaped.
+    /// Reattaches `sink` to detached preview `id` for the current page generation.
+    #[cfg(test)]
     pub fn adopt<F>(&self, home: &Path, id: u32, sink: F) -> Result<AdoptedPreview, String>
     where
         F: FnMut(PreviewOut) + Send + 'static,
     {
-        let expected_gen = self.page_gen.load(Ordering::SeqCst);
+        self.adopt_for_page(home, id, self.page_gen(), sink)
+    }
+
+    /// Reattaches `sink` to detached preview `id` bound to `expected_gen` (captured before dispatching worker threads),
+    /// returning its preserved loopback/address URL marker, masked output tail, and exit status if it ended while
+    /// detached. Refuses with `not_a_lane` if the worktree vanished, `stale` if a newer reload began, `attached` if
+    /// another listener already owns it, or `gone` if unknown or already reaped.
+    pub fn adopt_for_page<F>(&self, home: &Path, id: u32, expected_gen: u64, sink: F) -> Result<AdoptedPreview, String>
+    where
+        F: FnMut(PreviewOut) + Send + 'static,
+    {
+        if self.page_gen.load(Ordering::SeqCst) != expected_gen {
+            return Err("stale".into());
+        }
         let found = self.live.lock().unwrap_or_else(|e| e.into_inner()).get(&id).map(|l| {
             (l.folder.clone(), l.label.clone(), l.since, l.session_key.clone(), l.stream.clone())
         });
@@ -895,12 +1094,13 @@ impl Previews {
             if st.sink.is_some() {
                 return Err("attached".into());
             }
-            let url_lines = st.early_url_lines.clone();
+            let url_lines = st.url_lines();
             let lines: Vec<String> = st.lines.iter().cloned().collect();
             let exit = st.exit;
             if exit.is_some() {
                 st.closed = true;
             } else {
+                st.attached_reset = self.resets.load(Ordering::SeqCst);
                 st.sink = Some(Box::new(sink));
             }
             (url_lines, lines, exit)
@@ -958,6 +1158,7 @@ impl Previews {
             return;
         }
         let ticket = self.resets.fetch_add(1, Ordering::SeqCst) + 1;
+        let page_gen = self.page_gen.load(Ordering::SeqCst);
         let kept: HashSet<PathBuf> = keep.iter().filter_map(|p| lane_folder(home, p).ok()).collect();
         let all: Vec<(u32, PathBuf, u64, u32, Arc<Mutex<Child>>, Arc<Option<ProcessTree>>, Arc<AtomicBool>, Arc<AtomicBool>, Arc<Mutex<StreamState>>)> = self
             .live
@@ -973,11 +1174,20 @@ impl Previews {
             if self.resets.load(Ordering::SeqCst) != ticket {
                 break;
             }
+            // Never detach or stop a preview started by or after this reset generation.
+            if born_reset >= ticket {
+                continue;
+            }
             let keep_it = kept.contains(&folder) && lane_folder(home, &folder).is_ok();
             if keep_it {
-                // Detach any stale sink left by an earlier page load while never detaching a preview started after this reset.
-                if born_reset < ticket {
-                    stream.lock().unwrap_or_else(|e| e.into_inner()).sink = None;
+                // Re-check reset and page generations under the stream lock so a preempted reset never clears a newer
+                // page's adopted listener.
+                let mut st = stream.lock().unwrap_or_else(|e| e.into_inner());
+                if self.resets.load(Ordering::SeqCst) == ticket
+                    && self.page_gen.load(Ordering::SeqCst) == page_gen
+                    && st.attached_reset < ticket
+                {
+                    st.sink = None;
                 }
                 continue;
             }
@@ -1063,7 +1273,9 @@ fn prune_detached_exited(map: &mut HashMap<u32, Live>) {
     dead.sort_unstable();
     let drop_count = dead.len() - MAX_DETACHED_EXITED;
     for id in dead.into_iter().take(drop_count) {
-        map.remove(&id);
+        if let Some(removed) = map.remove(&id) {
+            removed.stream.lock().unwrap_or_else(|e| e.into_inner()).closed = true;
+        }
     }
 }
 
@@ -1739,17 +1951,127 @@ mod tests {
     }
 
     #[test]
-    fn detached_exited_cap_evicts_oldest_past_limit() {
-        // Exercise the exact eviction boundary (MAX_DETACHED_EXITED + 1) using StreamState and prune_detached_exited.
-        let mut state = StreamState::new(Box::new(|_| {}));
-        let many: Vec<String> = (0..=HISTORY_LINES).map(|i| format!("line-{i}")).collect();
-        state.record_lines(&many);
+    fn stream_state_preserves_loopback_url_past_early_urls_and_masks_secrets() {
+        // Assemble the synthetic fixture at runtime so secret-scanning never mistakes a test token for a real key.
+        let fake_secret = ["sk", "_live_", "51AbCdEfGhIjKlMnOpQrStUvWxYz123456"].concat();
+        let secret_prefix = &fake_secret[..16];
+        let mut state = StreamState::new(Box::new(|_| {}), 0);
+        // Six early documentation/dependency URLs must not crowd out a later loopback preview address.
+        let mut lines: Vec<String> = (1..=6).map(|i| format!("docs: https://docs.example.com/guide/{i}")).collect();
+        lines.push("  \x1b[32m➜\x1b[39m  Local:   \x1b[36mhttp://localhost:\x1b[1m5173\x1b[22m/\x1b[39m".to_string());
+        lines.push(format!("leaked key: {fake_secret}"));
+        lines.extend((0..=HISTORY_LINES).map(|i| format!("tail-line-{i}")));
+        state.record_lines(&lines);
+
         assert_eq!(state.lines.len(), HISTORY_LINES);
-        assert_eq!(state.lines.front().map(String::as_str), Some("line-1"));
-        assert_eq!(state.lines.back().map(String::as_str), Some("line-200"));
-        let urls: Vec<String> = (0..=EARLY_URL_LINES).map(|i| format!("http://localhost:517{i}/")).collect();
-        state.record_lines(&urls);
-        assert_eq!(state.early_url_lines.len(), EARLY_URL_LINES);
-        assert_eq!(state.early_url_lines[0], "http://localhost:5170/");
+        assert_eq!(state.lines.front().map(String::as_str), Some("tail-line-1"));
+        assert_eq!(state.lines.back().map(String::as_str), Some("tail-line-200"));
+        assert_eq!(state.url_lines(), vec!["http://localhost:5173/".to_string()]);
+        assert!(!state.lines.iter().any(|l| l.contains(secret_prefix)));
+
+        // A server that prints only a non-loopback address (plus a secret) retains a masked address marker past 200 lines.
+        let mut non_local = StreamState::new(Box::new(|_| {}), 0);
+        let mut remote_lines = vec![format!("Network: http://192.168.1.5:5173/ token={fake_secret}")];
+        remote_lines.extend((0..=HISTORY_LINES).map(|i| format!("noise-{i}")));
+        non_local.record_lines(&remote_lines);
+        let urls = non_local.url_lines();
+        assert_eq!(urls.len(), 1);
+        assert!(urls[0].contains("http://192.168.1.5:5173/"), "{urls:?}");
+        assert!(!urls[0].contains(secret_prefix), "{urls:?}");
+
+        // Secrets in the live tail itself are masked before entering StreamState.
+        let mut tail_secret = StreamState::new(Box::new(|_| {}), 0);
+        tail_secret.record_lines(&[format!("STRIPE_SECRET_KEY={fake_secret}")]);
+        assert_eq!(tail_secret.lines.len(), 1);
+        assert!(!tail_secret.lines[0].contains(secret_prefix), "{:?}", tail_secret.lines);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn detached_exited_cap_evicts_oldest_past_limit() {
+        let mut map = HashMap::new();
+        let mut streams = Vec::new();
+        for id in 1..=(MAX_DETACHED_EXITED as u32 + 1) {
+            let mut child = Command::new("/bin/sh")
+                .args(["-c", "exit 0"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap();
+            let pid = child.id();
+            let _ = child.wait();
+            let stream = Arc::new(Mutex::new(StreamState::new(Box::new(|_| {}), 0)));
+            {
+                let mut st = stream.lock().unwrap();
+                st.sink = None;
+                st.exit = Some(PreviewExit { code: Some(0), stopped: false });
+            }
+            streams.push((id, stream.clone()));
+            map.insert(
+                id,
+                Live {
+                    pid,
+                    started: None,
+                    folder: PathBuf::from(format!("/tmp/lane-{id}")),
+                    label: "pnpm run dev".into(),
+                    since: id as u64,
+                    session_key: None,
+                    born_reset: 0,
+                    child: Arc::new(Mutex::new(child)),
+                    tree: Arc::new(None),
+                    exited: Arc::new(AtomicBool::new(true)),
+                    stopped: Arc::new(AtomicBool::new(false)),
+                    stream,
+                },
+            );
+        }
+
+        prune_detached_exited(&mut map);
+        assert_eq!(map.len(), MAX_DETACHED_EXITED);
+        assert!(!map.contains_key(&1), "oldest detached exited preview should be evicted");
+        assert!(streams[0].1.lock().unwrap().closed, "evicted stream should be marked closed");
+        for id in 2..=(MAX_DETACHED_EXITED as u32 + 1) {
+            assert!(map.contains_key(&id), "newer exited preview {id} should remain");
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn adopt_for_page_refuses_stale_gen_and_list_detached_for_matches_symlinked_folder() {
+        let (home, lane_a, _) = home_with_lane("adopt-symlink");
+        fs::write(lane_a.join("package.json"), PACKAGE).unwrap();
+        let link_home = home.parent().unwrap().join(format!("link-{}", home.file_name().unwrap().to_string_lossy()));
+        let _ = fs::remove_file(&link_home);
+        std::os::unix::fs::symlink(&home, &link_home).unwrap();
+        let symlinked_lane = link_home.join(".manut").join("lanes").join("web-app").join("promptpay-qr");
+
+        let prog = manager(&home, "echo 'Local: http://localhost:5173/'\n/bin/sleep 300");
+        let previews = Previews::default();
+        let got = Got::default();
+        let id = previews
+            .start_with_meta(&lane_a, &prog, "dev", "/usr/bin:/bin".into(), PACKAGE, &[], "pnpm run dev", Some("agent:s1"), got.sink())
+            .unwrap();
+        got.wait("url", |g| g.lines().iter().any(|l| l.contains("5173")));
+
+        let old_gen = previews.page_gen();
+        previews.detach_pages();
+        // A queued adopt from the outgoing page (carrying old_gen) is refused as stale without touching the live preview.
+        assert_eq!(previews.adopt_for_page(&home, id, old_gen, |_| {}), Err("stale".to_string()));
+
+        // Listing with a symlinked lane spelling returns matched_folder so the page matches canonical paths identically to reset.
+        let listed = previews.list_detached_for(&home, &[symlinked_lane.clone()]);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, id);
+        assert_eq!(listed[0].matched_folder.as_deref(), Some(symlinked_lane.to_string_lossy().as_ref()));
+
+        // Adopting with the current generation succeeds.
+        let cur_gen = previews.page_gen();
+        let snap = previews.adopt_for_page(&home, id, cur_gen, |_| {}).unwrap();
+        assert_eq!(snap.id, id);
+
+        previews.close_all();
+        let _ = fs::remove_file(&link_home);
+        let _ = fs::remove_dir_all(&home);
     }
 }

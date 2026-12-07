@@ -11,10 +11,13 @@ import { NOT_STARTED, startingRun, startedRun, linesRun } from "./previewRun";
 import type { PreviewRecord } from "./previewStore";
 import {
   TerminalPreviewPaneView,
+  TerminalPreviewToggle,
   terminalLanePreview,
   terminalOwnerPreviewKey,
   type TerminalPreviewPaneViewProps,
 } from "./TerminalPreviewPane";
+import { PreviewSampleFor } from "./PreviewSample";
+import type { VaultState } from "./previewVault";
 import {
   forgetTermPreview,
   isTermPreviewOpen,
@@ -182,6 +185,73 @@ describe("TerminalPreviewPaneView", () => {
         closeBtn.click();
       });
       expect(onClose).toHaveBeenCalledTimes(1);
+    } finally {
+      act(() => {
+        root.unmount();
+      });
+      host.remove();
+      (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = prevAct;
+    }
+  });
+
+  it("keeps TerminalPreviewToggle aria-expanded false and disabled when away is true", () => {
+    setTermPreviewOpen("agent:s9", true);
+    const html = renderToStaticMarkup(createElement(TerminalPreviewToggle, { previewKey: "agent:s9", away: true }));
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).toContain("disabled");
+  });
+
+  it("restores focus in PreviewSampleFor on Cancel and Save", async () => {
+    const prevAct = (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    const need = { name: "PROMPTPAY_ID", kind: "shop_id" as const };
+    let kept: string[] = [];
+    const vault = (): VaultState => ({
+      ready: true,
+      kept,
+      failed: null,
+      save: async (name) => {
+        kept = [...kept, name];
+        return true;
+      },
+      remove: async (name) => {
+        kept = kept.filter((k) => k !== name);
+      },
+    });
+    try {
+      act(() => {
+        root.render(createElement(PreviewSampleFor, { vault: vault(), all: [need], bare: true }));
+      });
+      const addBtn = host.querySelector<HTMLButtonElement>('[data-testid="kit-sample-add"]')!;
+      act(() => {
+        addBtn.click();
+      });
+      const cancelBtn = host.querySelector<HTMLButtonElement>('[data-testid="kit-sample-cancel"]')!;
+      cancelBtn.focus();
+      act(() => {
+        cancelBtn.click();
+      });
+      expect(document.activeElement).toBe(addBtn);
+
+      // Re-open and save: the Add button is replaced by Remove, which receives focus instead of dropping to body.
+      act(() => {
+        addBtn.click();
+      });
+      const input = host.querySelector<HTMLInputElement>('[data-testid="kit-sample-input"]')!;
+      input.value = "0812345678";
+      const form = host.querySelector<HTMLFormElement>('[data-testid="kit-sample-form"]')!;
+      await act(async () => {
+        form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+        await Promise.resolve();
+      });
+      act(() => {
+        root.render(createElement(PreviewSampleFor, { vault: vault(), all: [need], bare: true }));
+      });
+      const removeBtn = host.querySelector<HTMLButtonElement>('[data-testid="kit-sample-remove"]')!;
+      expect(document.activeElement).toBe(removeBtn);
     } finally {
       act(() => {
         root.unmount();

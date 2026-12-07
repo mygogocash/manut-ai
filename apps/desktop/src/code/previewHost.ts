@@ -19,6 +19,8 @@ export type PreviewEvent = { event: "lines"; lines: string[] } | { event: "exit"
 export interface ListedPreview {
   id: number;
   folder: string;
+  /** Caller lane folder spelling that resolved through `lane_folder` to `folder` when paths were passed to `preview_list`. */
+  matchedFolder?: string;
   label: string;
   since: number;
   sessionKey: string | null;
@@ -49,7 +51,7 @@ export interface PreviewHost {
   start(dir: string, argv: string[], packageJson: string, env: [string, string][], onEvent: (ev: PreviewEvent) => void, sessionKey?: string): Promise<number>;
   startScripts?(dir: string, hash: string, env: [string, string][], onEvent: (ev: PreviewEvent) => void, sessionKey?: string): Promise<number>;
   /** Previews kept by the shell whose page detached on reload, ready to be adopted or reaped. */
-  list?(): Promise<ListedPreview[]>;
+  list?(folders?: readonly string[]): Promise<ListedPreview[]>;
   /** Reattach to shell-owned preview `id`, returning its buffered snapshot and streaming subsequent events to `onEvent`. */
   adopt?(id: number, onEvent: (ev: PreviewEvent) => void): Promise<AdoptedPreview>;
   /** `stopping`, or `gone` when it had ended already. */
@@ -68,9 +70,11 @@ export function readListedPreviews(raw: unknown): ListedPreview[] {
     if (typeof o.id !== "number" || !Number.isInteger(o.id) || o.id <= 0) continue;
     if (typeof o.folder !== "string" || o.folder === "" || typeof o.label !== "string") continue;
     if (typeof o.since !== "number" || !Number.isFinite(o.since) || o.since < 0) continue;
+    const matchedFolder = typeof o.matchedFolder === "string" && o.matchedFolder !== "" ? o.matchedFolder : undefined;
     out.push({
       id: o.id,
       folder: o.folder,
+      ...(matchedFolder ? { matchedFolder } : {}),
       label: o.label,
       since: o.since,
       sessionKey: typeof o.sessionKey === "string" && o.sessionKey !== "" ? o.sessionKey : null,
@@ -161,10 +165,11 @@ export class TauriPreviewHost implements PreviewHost {
       throw new Error(word(e), { cause: e });
     }
   }
-  async list() {
+  async list(folders?: readonly string[]) {
     const { invoke } = await this.core();
     try {
-      return readListedPreviews(await invoke<unknown>("preview_list"));
+      const raw = folders?.length ? await invoke<unknown>("preview_list", { folders: [...folders] }) : await invoke<unknown>("preview_list");
+      return readListedPreviews(raw);
     } catch {
       // A shell older than item 269b has no preview_list command, so nothing detached can be adopted.
       return [];

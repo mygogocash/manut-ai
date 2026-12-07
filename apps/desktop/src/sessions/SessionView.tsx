@@ -1071,6 +1071,7 @@ export function SessionView() {
             {termPreview && (
               <TerminalPreviewToggle
                 previewKey={termPreview.key}
+                away={termAway}
                 buttonRef={(el) => {
                   termPreviewToggleRef.current = el;
                 }}

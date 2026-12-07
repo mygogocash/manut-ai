@@ -14,7 +14,7 @@ import { usePreviewVault } from "./previewVault";
 import { needsOfChat, onSample, usePreviewVersion, type Need } from "./preview";
 import { frameHere } from "./previewFrame";
 import { isLive, previewSecrets } from "./previewRun";
-import { openPreview, previewDisplayRun, previewKeyFor, readPreview, startPreview, stopPreview, usePreviewRecord } from "./previewStore";
+import { cancelPreviewRead, openPreview, previewDisplayRun, previewKeyFor, readPreview, startPreview, stopPreview, usePreviewRecord } from "./previewStore";
 import { isTermPreviewOpen, setTermPreviewOpen, toggleTermPreview, useTermPreviewState } from "./termPreviewPane";
 import { showsCode, type CodeView } from "./viewChoice";
 import { PaneEdge } from "./PaneEdge";
@@ -98,18 +98,21 @@ export function TerminalPreviewPaneView({ width = null, preview, needs, asked, o
 /** Header button toggling the preview pane beside a lane running in its own terminal, showing a live dot while running. */
 export function TerminalPreviewToggle({
   previewKey,
+  away = false,
   buttonRef,
 }: {
   previewKey: string;
+  away?: boolean;
   buttonRef?: (el: HTMLButtonElement | null) => void;
 }) {
   useTermPreviewState();
   const record = usePreviewRecord(previewKey);
   const display = previewDisplayRun(record);
   const live = isLive(display);
-  // Keep the pane auto-opened for any non-idle run (live, adopted-exited, or just stopped) until explicitly hidden.
+  // Keep the pane auto-opened for any non-idle run (live, adopted-exited, or just stopped) until explicitly hidden,
+  // while keeping aria-expanded false and the button disabled when the terminal is shown in another window (`away`).
   const hasRun = display.phase !== "idle";
-  const open = isTermPreviewOpen(previewKey, hasRun);
+  const open = !away && isTermPreviewOpen(previewKey, hasRun);
   const label = t(open ? "lane.preview.hidePane" : "lane.preview.showPane");
   return (
     <button
@@ -119,7 +122,10 @@ export function TerminalPreviewToggle({
       aria-label={label}
       title={label}
       aria-expanded={open}
-      onClick={() => toggleTermPreview(previewKey, hasRun)}
+      disabled={away}
+      onClick={() => {
+        if (!away) toggleTermPreview(previewKey, hasRun);
+      }}
       data-testid="terminal-preview-toggle"
     >
       <Icon name="eye" />
@@ -147,9 +153,11 @@ export function TerminalPreviewPane({
   const here = useMemo(() => frameHere(), []);
   const record = usePreviewRecord(previewKey);
   const live = isLive(record.run);
-  // Read the lane's folder when the pane mounts or becomes idle so the command shown reflects the current package.json.
+  // Read the lane's folder when the pane mounts or becomes idle, cancelling stale reads when the pane closes or switches.
   useEffect(() => {
-    if (laneDir && !live) void readPreview(previewKey, laneDir);
+    if (!laneDir || live) return;
+    void readPreview(previewKey, laneDir);
+    return () => cancelPreviewRead(previewKey);
   }, [laneDir, previewKey, live]);
   const all = needsOfChat(previewKey);
   const secretNames = previewSecrets(all, record.project?.envExample ?? null).map(([name]) => name);

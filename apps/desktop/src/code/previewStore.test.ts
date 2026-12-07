@@ -9,6 +9,7 @@ import { TAIL, type PreviewProject } from "./previewRun";
 import {
   adoptPreviews,
   applyPreviewPorts,
+  cancelPreviewRead,
   chatOfPreview,
   forgetPreview,
   openPreview,
@@ -519,5 +520,133 @@ describe("re-adopting shell-owned previews across a reload (item 269b)", () => {
     await p;
     expect(host.calls.filter((c) => c.op === "stop")).toEqual([{ op: "stop", id: 31 }]);
     expect(run().phase).toBe("idle");
+  });
+
+  it("retains an exit event arriving after the adoption line buffer fills past 500 events", async () => {
+    let releaseAdopt!: () => void;
+    let adoptEmit: ((ev: PreviewEvent) => void) | null = null;
+    const h: PreviewHost = {
+      kind: "mock",
+      startWait: 60_000,
+      read: (dir) => host.read(dir),
+      start: (dir, argv, pkg, env, onEvent) => host.start(dir, argv, pkg, env, onEvent),
+      stop: (id) => host.stop(id),
+      open: (url) => host.open(url),
+      list: async () => [{ id: 41, folder: DIR, label: "pnpm run dev", since: 1_000, sessionKey: KEY, exited: false }],
+      adopt: async (id, onEvent) => {
+        adoptEmit = onEvent;
+        await new Promise<void>((r) => (releaseAdopt = r));
+        return { id, folder: DIR, label: "pnpm run dev", since: 1_000, sessionKey: KEY, urlLines: ["http://localhost:5173/"], lines: ["boot"], exit: null };
+      },
+    };
+    setPreviewTestHooks({ host: h, clock });
+    const p = adoptPreviews(() => [{ key: KEY, dir: DIR }]);
+    await settle();
+    for (let i = 0; i < 505; i++) adoptEmit!({ event: "lines", lines: [`flood-${i}`] });
+    adoptEmit!({ event: "exit", code: 2, stopped: false });
+    releaseAdopt();
+    await p;
+    expect(run()).toMatchObject({ phase: "ended", code: 2, id: null });
+  });
+
+  it("matches symlinked lane folders through matchedFolder returned by preview_list and ports", async () => {
+    const symlinkDir = "/var/home/you/.manut/lanes/northlight-portal/promptpay-qr";
+    const canonicalDir = "/private/var/home/you/.manut/lanes/northlight-portal/promptpay-qr";
+    let listedArg: readonly string[] | undefined;
+    const h: PreviewHost = {
+      kind: "mock",
+      startWait: 60_000,
+      read: (dir) => host.read(dir),
+      start: (dir, argv, pkg, env, onEvent) => host.start(dir, argv, pkg, env, onEvent),
+      stop: (id) => host.stop(id),
+      open: (url) => host.open(url),
+      list: async (folders) => {
+        listedArg = folders;
+        return [{ id: 51, folder: canonicalDir, matchedFolder: symlinkDir, label: "pnpm run dev", since: 1_000, sessionKey: KEY, exited: false }];
+      },
+      adopt: async (id) => ({ id, folder: canonicalDir, label: "pnpm run dev", since: 1_000, sessionKey: KEY, urlLines: [], lines: ["ready"], exit: null }),
+    };
+    setPreviewTestHooks({ host: h, clock });
+    await adoptPreviews(() => [{ key: KEY, dir: symlinkDir }]);
+    expect(listedArg).toEqual([symlinkDir]);
+    expect(host.calls.filter((c) => c.op === "stop")).toEqual([]);
+    expect(run()).toMatchObject({ phase: "starting", id: 51 });
+    applyPreviewPorts([{ kind: "preview", session: 51, folder: canonicalDir, ports: [5173], config: null, url: "http://localhost:5173/" }]);
+    expect(previewDisplayRun(previewRecord(KEY))).toMatchObject({ phase: "running", url: "http://localhost:5173/" });
+  });
+
+  it("gates Start behind an in-flight adoption so pressing Start never kills the live preview being adopted", async () => {
+    let releaseAdopt!: () => void;
+    const h: PreviewHost = {
+      kind: "mock",
+      startWait: 60_000,
+      read: (dir) => host.read(dir),
+      start: (dir, argv, pkg, env, onEvent) => host.start(dir, argv, pkg, env, onEvent),
+      stop: (id) => host.stop(id),
+      open: (url) => host.open(url),
+      list: async () => [{ id: 61, folder: DIR, label: "pnpm run dev", since: 1_000, sessionKey: KEY, exited: false }],
+      adopt: async (id) => {
+        await new Promise<void>((r) => (releaseAdopt = r));
+        return { id, folder: DIR, label: "pnpm run dev", since: 1_000, sessionKey: KEY, urlLines: ["http://localhost:5173/"], lines: ["boot"], exit: null };
+      },
+    };
+    setPreviewTestHooks({ host: h, clock });
+    const adoptingP = adoptPreviews(() => [{ key: KEY, dir: DIR }]);
+    await settle();
+    const startP = startPreview(KEY, DIR, []);
+    releaseAdopt();
+    await Promise.all([adoptingP, startP]);
+    expect(host.calls.filter((c) => c.op === "start")).toEqual([]);
+    expect(host.calls.filter((c) => c.op === "stop")).toEqual([]);
+    expect(run()).toMatchObject({ phase: "running", id: 61, url: "http://localhost:5173/" });
+  });
+
+  it("stops a non-exited preview when adoption is refused with not_a_lane even while the lane stays open", async () => {
+    const h: PreviewHost = {
+      kind: "mock",
+      startWait: 60_000,
+      read: (dir) => host.read(dir),
+      start: (dir, argv, pkg, env, onEvent) => host.start(dir, argv, pkg, env, onEvent),
+      stop: (id) => host.stop(id),
+      open: (url) => host.open(url),
+      list: async () => [{ id: 71, folder: DIR, label: "pnpm run dev", since: 1_000, sessionKey: KEY, exited: false }],
+      adopt: async () => {
+        throw new Error("not_a_lane");
+      },
+    };
+    setPreviewTestHooks({ host: h, clock });
+    await adoptPreviews(() => [{ key: KEY, dir: DIR }]);
+    expect(host.calls.filter((c) => c.op === "stop")).toEqual([{ op: "stop", id: 71 }]);
+  });
+
+  it("invalidates stale readPreview responses when cancelled on pane close", async () => {
+    let resolveFirst!: (p: PreviewProject) => void;
+    let callCount = 0;
+    const h: PreviewHost = {
+      kind: "mock",
+      startWait: 60_000,
+      read: async () => {
+        callCount += 1;
+        if (callCount === 1) {
+          return new Promise<PreviewProject>((r) => {
+            resolveFirst = r;
+          });
+        }
+        return { packageJson: JSON.stringify({ scripts: { dev: "vite" } }), files: ["package.json", "pnpm-lock.yaml"], envExample: null };
+      },
+      start: (dir, argv, pkg, env, onEvent) => host.start(dir, argv, pkg, env, onEvent),
+      stop: (id) => host.stop(id),
+      open: (url) => host.open(url),
+    };
+    setPreviewTestHooks({ host: h, clock });
+    const first = readPreview(KEY, DIR);
+    cancelPreviewRead(KEY);
+    const second = readPreview(KEY, DIR);
+    await second;
+    expect(previewRecord(KEY).plan).toMatchObject({ label: "pnpm run dev" });
+    // First (stale, no-script) response resolves late and must not overwrite the newer command.
+    resolveFirst({ packageJson: JSON.stringify({ scripts: { build: "vite build" } }), files: ["package.json"], envExample: null });
+    await first;
+    expect(previewRecord(KEY).plan).toMatchObject({ label: "pnpm run dev" });
   });
 });
