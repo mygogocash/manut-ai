@@ -10,6 +10,7 @@ import { MachineTerminals } from "../../desktop/src/remote/terminals";
 import { MachineViews } from "../../desktop/src/remote/views";
 import type { MachineSimulators } from "../../desktop/src/remote/simulators";
 import type { MachineFiles } from "../../desktop/src/remote/files";
+import type { MachineEditors } from "../../desktop/src/remote/editors";
 import { newGitHubSecret, newHookId, type HookDelivery, type HookDesk } from "../../desktop/src/workflows/hooks";
 
 /// The Mac's side of reaching it from a phone (item 78b, apps/desktop/src/remote/), run against the REAL relay object in
@@ -93,7 +94,7 @@ const toB64Url = (bytes: Uint8Array) => {
 };
 
 /// A Mac on the real relay, switched on and through its hello.
-async function macOnRelay(carried: Carried[] = [], terminals?: MachineTerminals, views?: MachineViews, simulators?: MachineSimulators, hooks?: HookDesk, files?: MachineFiles) {
+async function macOnRelay(carried: Carried[] = [], terminals?: MachineTerminals, views?: MachineViews, simulators?: MachineSimulators, hooks?: HookDesk, files?: MachineFiles, editors?: MachineEditors) {
   const keyring = memoryKeyring();
   const chats = new FakeChats();
   const remote = new RemoteMac({
@@ -108,6 +109,7 @@ async function macOnRelay(carried: Carried[] = [], terminals?: MachineTerminals,
     ...(simulators ? { simulators } : {}),
     ...(hooks ? { hooks } : {}),
     ...(files ? { files } : {}),
+    ...(editors ? { editors } : {}),
     now: () => Date.now(),
   });
   await remote.turnOn();
@@ -445,6 +447,67 @@ describe("the Mac and a phone through the real relay", () => {
     for (const { data } of carried) {
       const frame = typeof data === "string" ? new TextEncoder().encode(data) : data;
       for (const marker of ["private-path-marker", "private-file-marker", "private-save-marker"]) {
+        const raw = new TextEncoder().encode(marker);
+        for (const form of [raw, new TextEncoder().encode(toB64Url(raw)), new TextEncoder().encode(toHex(raw))]) expect(contains(frame, form), marker).toBe(false);
+      }
+    }
+  });
+
+  it("an opening in an editor on the machine crosses only sealed, and only with Work, Terminal and its passkey (item 278o)", async () => {
+    const carried: Carried[] = [];
+    const LANE = "agent:private-editor-marker";
+    const opened: unknown[] = [];
+    // The machine's editors as the server sees them (editors.ts's MachineEditors): one lane, two editors. The launcher itself
+    // (editorsHost.ts, the shell's folder_open.rs) has its own tests; what this checks is what of the request crosses the relay.
+    const editors: MachineEditors = {
+      installed: async () => ["vscode", "zed"],
+      check: async (target, editor) => ("chat" in target && target.chat !== LANE ? "no_lane" : editor === "vscode" || editor === "zed" ? null : "no_editor"),
+      open: async (target, editor, may) => {
+        const denied = may();
+        if (denied) return denied;
+        opened.push({ target, editor });
+        return null;
+      },
+    };
+    const { remote } = await macOnRelay(carried, undefined, undefined, undefined, undefined, undefined, editors);
+    const phone = new TestPhone({ name: "Somchai's iPhone", connect: (hostId) => socketTo(`/relay/v1/hosts/${hostId}/phone`, "phone", carried) });
+    expect(await remote.startPairing()).toBe(true);
+    const code = remote.snapshot().pairing;
+    if (code.phase !== "showing") throw new Error("no code");
+    expect(await phone.pair(code.link, (digits) => remote.typeCode(digits), { rp: RP })).toBe("paired");
+    const id = phone.deviceId!;
+    const session = await phone.connect();
+    await vi.waitFor(() => expect(remote.snapshot().phones[0]?.connected).toBe(true), { timeout: 5_000 });
+
+    const ask = { t: "editor_open", chat: LANE, editor: "vscode" };
+    // Below Work, and at Work without Terminal, the opening is refused whole, before any passkey is asked for.
+    expect(await session.request(ask)).toMatchObject({ t: "refused", reason: "level" });
+    await remote.setLevel(id, "work");
+    expect(await session.request(ask)).toMatchObject({ t: "refused", reason: "level" });
+    await remote.setTerminal(id, true);
+    // A chat that is no lane, and an editor outside the list, are refused before any passkey too, and nothing opens.
+    expect(await session.request({ ...ask, chat: "buddy" })).toMatchObject({ t: "refused", reason: "no_lane" });
+    expect(await session.request({ ...ask, editor: "/usr/bin/private-editor-marker" })).toMatchObject({ t: "refused", reason: "malformed" });
+    expect(opened).toEqual([]);
+
+    // With Work and Terminal it opens only after the passkey for exactly that chat and editor, and asks again each time.
+    for (let round = 0; round < 2; round += 1) {
+      const challenge = await session.request(ask);
+      expect(challenge.t).toBe("challenge");
+      const bytes = await decisionChallenge(fromBase64Url(String(challenge.nonce)), { deviceId: id, requestId: String(challenge.binding), revision: 1, optionId: String(challenge.option) });
+      const proof = await phone.authenticator.get(RP, bytes);
+      expect(await session.request({ ...ask, passkey: { challengeId: challenge.nonce, credentialId: toB64Url(proof.credentialId), clientDataJSON: toB64Url(proof.clientDataJSON),
+        authenticatorData: toB64Url(proof.authenticatorData), signature: toB64Url(proof.signature) } })).toMatchObject({ t: "done" });
+    }
+    expect(opened).toEqual([{ target: { chat: LANE }, editor: "vscode" }, { target: { chat: LANE }, editor: "vscode" }]);
+    session.close();
+    remote.turnOff();
+
+    // Neither the chat nor the refused editor's text crossed the relay readable, as sent or as base64url or hex of it.
+    expect(carried.length).toBeGreaterThan(10);
+    for (const { data } of carried) {
+      const frame = typeof data === "string" ? new TextEncoder().encode(data) : data;
+      for (const marker of ["private-editor-marker", LANE]) {
         const raw = new TextEncoder().encode(marker);
         for (const form of [raw, new TextEncoder().encode(toB64Url(raw)), new TextEncoder().encode(toHex(raw))]) expect(contains(frame, form), marker).toBe(false);
       }
