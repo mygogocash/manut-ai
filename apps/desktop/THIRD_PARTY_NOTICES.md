@@ -351,9 +351,10 @@ SOFTWARE.
 
 ## Terminal font
 
-The terminal's default font, as Otty draws its terminal: JetBrains Mono for text and Symbols Nerd Font Mono for the
-icon glyphs prompts draw. Both are bundled unmodified in `src/assets/fonts/` (the font files with their licence
-files beside them), taken from the projects' own releases, not from another app.
+The terminal's default font, as Otty draws its terminal: JetBrains Mono for text (bundled unmodified) and Symbols Nerd
+Font Mono for the icon glyphs prompts draw (subset to terminal and prompt glyphs with `fontTools`, preserving its name
+and licence metadata). Both sit in `src/assets/fonts/` with their licence files beside them, taken from the projects'
+own releases, not from another app.
 
 ### JetBrains Mono 2.304
 
@@ -459,8 +460,10 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 ### Symbols Nerd Font Mono (Nerd Fonts 3.5.1)
 
 Source: <https://github.com/ryanoasis/nerd-fonts/releases/tag/v3.5.1> (`NerdFontsSymbolsOnly.zip`,
-`SymbolsNerdFontMono-Regular.ttf`), converted to WOFF2 with fontTools without changing its glyphs. The icon sets inside
-it keep their own licences, listed in that release's `README.md` (MIT, CC BY 4.0, Apache 2.0, OFL 1.1).
+`SymbolsNerdFontMono-Regular.ttf`), subset to terminal and prompt glyphs and compressed to WOFF2 with fontTools
+(`scripts/subset-nerd-font.py`, manifest in `src/assets/fonts/SymbolsNerdFontSubset.json`), keeping all OpenType `name`
+records intact. The icon sets inside it keep their own licences, listed in that release's `README.md` (MIT, CC BY 4.0,
+Apache 2.0, OFL 1.1).
 
 ```
 The MIT License (MIT)
