@@ -104,10 +104,12 @@ export function defaultWorkspace(shops: readonly WebShop[]): WebShop | undefined
 }
 
 /// The tab a view belongs to: a view the person pinned is its own tab on the bar.
-export function tabOfView(view: ShellView, pinned: ReadonlySet<string> = new Set()): TabId {
+export function tabOfView(view: ShellView, pinned: ReadonlySet<string> = new Set()): TabId | null {
   const pin = PIN_OF[view];
   if (pin && pinned.has(pin)) return pinTab(pin);
-  return view === "today" || view === "needs" ? "home" : view === "chat" ? "manut" : "more";
+  // Needs you, not pinned, is not one of the tabs, so no tab is highlighted (qafix3).
+  if (view === "needs") return null;
+  return view === "today" ? "home" : view === "chat" ? "manut" : "more";
 }
 
 /// Opens a view. From a chat's own address (`/app/chat/...`) the path has to change too: the hash alone leaves the chat path
@@ -434,7 +436,7 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
   };
   const tab = tabOfView(view, pinnedViews);
   // A pinned view is a root of its own: no Back.
-  const parent = tab.startsWith("pin:") ? undefined : via?.view === view ? via.from : PARENT[view];
+  const parent = tab?.startsWith("pin:") ? undefined : via?.view === view ? via.from : PARENT[view];
   const onTab = (to: TabId) => {
     setVia(null);
     go(to === "home" ? "today" : to === "manut" ? "chat" : to === "more" ? "more" : (PINNABLE[to.slice(4)] ?? "more"));
