@@ -5,7 +5,7 @@ import { useStore, type OutFile, type ReplyChip } from "../../state/store";
 import type { PluginRow } from "../../lib/protocol";
 import { ArrowUp, CloseIcon, SourceIcon, StopIcon } from "../../ui";
 import { AttachButton, Chips, chipsFor, pluginName, useDropZone, type Chip } from "./Attach";
-import { leftAfter, takeFiles } from "./attachFiles";
+import { MAX_FILES, leftAfter, takeFiles } from "./attachFiles";
 import "./attach.css";
 import { CommandPicker, SkillPicker, mirrorText } from "./Skills";
 import { SIGIL, findTokens, fragmentAt, leadRow, matchSkills } from "./skillTokens";
@@ -32,7 +32,8 @@ import { keysCaption, sendKey, stashKey, useFollowUp, whileRunning, type BoxKind
 import { filesOf, stashDraft, takeHanded, takeLoose } from "../../app/stash";
 import { BoxDraftContext } from "../box/boxDraft";
 import type { Away } from "../../app/connection";
-import { lengthOf, refusesInsert, wordsAsFile } from "./length";
+import { runtimeKind } from "../../runtime";
+import { asFileRefusal, lengthOf, refusesInsert, wordsAsFile } from "./length";
 import { listenInBox } from "./boxNotes";
 import { frontAfter, handSpent, handWords, leaveWords, listenForSpent, listenForWords, releaseWords, typedAfter } from "./boxWords";
 
@@ -1278,13 +1279,13 @@ export function Composer({
     if (sending) return;
     // The files already in the box are counted from `latest`, which `add` keeps ahead of the render: a file added in the task before this
     // press has not drawn yet, and counted from the last draw the box would make a twenty-first.
-    const [chip] = chipsFor([new File([text], "message.txt", { type: "text/plain" })], latest.current.filter((c) => !c.reason).length);
-    // A box that already holds its twenty files turns the new one away, and a file that is turned away goes with no message. The words
-    // made into it would go nowhere, and Send, no longer held back by the limit, would send what is left without them. So nothing is
-    // made: the words stay in the box, past the limit as before, and the reason is said where a refused file's is. Taking a file out
-    // makes room, and the same button then makes the file.
-    if (chip.reason) {
-      setErr(chip.reason);
+    const going = latest.current.filter((c) => !c.reason).length;
+    const [chip] = chipsFor([new File([text], "message.txt", { type: "text/plain" })], going);
+    // A refusal is said in a sentence that says why and what to do (item 324b), not in the chip's two words. On Connected a message takes
+    // one file of at most 20,000 characters, so a box that holds a file already, or words longer than that, makes nothing there either.
+    const refusal = asFileRefusal(runtimeKind(), { redReason: chip.reason, others: going, chars: [...text.trim()].length }, MAX_FILES);
+    if (refusal) {
+      setErr(t(refusal.key, refusal.vars));
       ref.current?.focus();
       return;
     }

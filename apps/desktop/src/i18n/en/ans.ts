@@ -20,4 +20,8 @@ export const ans = {
   "ans.failHalfPlain": "This answer stopped halfway.",
   "ans.failNone": "No answer came: {why}",
   "ans.failNonePlain": "No answer came.",
+  "ans.working": "{name} is working: {line}",
+  "ans.versionOf": "Answer {n} of {m}",
+  "ans.versionPrev": "Earlier answer",
+  "ans.versionNext": "Later answer",
 };

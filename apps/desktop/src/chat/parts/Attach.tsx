@@ -10,6 +10,7 @@ import { Spinner } from "@manut/ui-kit";
 import { ChevronDown, PlusIcon } from "../../ui";
 import { COLLAPSE_AT, attachKind, badgeFor, chipKey, fileSig, limitReason, previewKind } from "./attachFiles";
 import { fileSize } from "./mediaLines";
+import { browserEncode, goesSmaller, shrinkImage } from "./imageShrink";
 import { FileRow, gridOf, ImageTile } from "./Media";
 import { t } from "../../i18n";
 import { Icon } from "../../ui/icons";
@@ -26,11 +27,13 @@ export interface Chip extends OutFile {
   /** Whether the file can still be read, found out by reading one byte, so a file gone from the disk is known before anything is
    *  sent and without holding the whole file in memory. A chip with none (a draft's file) is taken as readable. */
   probe?: () => Promise<boolean>;
+  /** A picture over 20 MB: `read` gives it drawn smaller, and its chip says "Sent smaller" (item 324b). The file on the disk is never changed. */
+  smaller?: true;
 }
 
 let chipSeq = 0;
 
-function readBase64(file: File): Promise<string> {
+function readBase64(file: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const r = new FileReader();
     r.onload = () => resolve(String(r.result).replace(/^data:[^,]*,/, ""));
@@ -44,6 +47,7 @@ export function chipsFor(files: File[], have: number): Chip[] {
   return files.map((f, i) => {
     const kind = previewKind(f.name, f.type);
     const reason = limitReason(f.size, have + i);
+    const smaller = !reason && goesSmaller(f.name, f.size);
     return {
       id: `chip-${++chipSeq}`,
       sig: fileSig(f),
@@ -53,7 +57,8 @@ export function chipsFor(files: File[], have: number): Chip[] {
       kind,
       attach: attachKind(f.name, f.type),
       url: !reason && kind !== "file" ? URL.createObjectURL(f) : null,
-      read: () => readBase64(f),
+      read: () => (smaller ? shrinkImage(f, browserEncode).then(readBase64) : readBase64(f)),
+      ...(smaller ? { smaller: true as const } : {}),
       probe: () => f.slice(0, 1).arrayBuffer().then(() => true, () => false),
       reason,
     };
@@ -475,7 +480,7 @@ export function Chips({ chips, onRemove, onEmpty, reading = false }: { chips: Ch
       )}
       {shown && chips.map((c) => {
         const tile = !c.reason && !!c.url && (c.kind === "image" || c.kind === "video");
-        const note = c.reason ?? fileSize(c.size);
+        const note = c.reason ?? (c.smaller ? `${fileSize(c.size)} · ${t("att.smaller")}` : fileSize(c.size));
         const label = `${c.name} · ${note}`;
         return (
           <div

@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { RestartAction, RestartLine } from "../../sidebar/RestartLine";
 import type { Bot } from "../../lib/protocol";
-import { answerSlot, answerSoFar, askOpen, getStore, selectTimeline, turnHasActivity, useStore, type TimelineItem } from "../../state/store";
+import { answerSlot, answerSoFar, askOpen, getStore, liveLabel, selectTimeline, turnHasActivity, useStore, type TimelineItem } from "../../state/store";
 import { getDraft } from "../../app/drafts";
 import { editBack } from "../../state/queue";
 import { slots } from "../../features";
@@ -19,6 +19,8 @@ export interface SessionQueue {
 }
 import { quoteFor } from "./answers";
 import { lastAnswerOf, startWatch, watchAnswers } from "./answered";
+import { sayWorking, startWorkingSay } from "./workingSay";
+import { flipTo, noteRegen, shownVersion, versionsOf, type Regen } from "./answerVersions";
 import { TurnEndLine } from "./TurnEndLine";
 import { endWords, hearEnds, replayTarget, startHeard, turnEnds } from "./turnEnd";
 import { silentSince } from "./slow";
@@ -129,6 +131,18 @@ export function Timeline({
   const lastBot = useRef<string | null>(null);
   // the person's last message, when the chat can take it back (a SESSIONS agent's own rewind)
   const lastUser = onEditLast ? [...items].reverse().find((i) => i.kind === "user") : undefined;
+  // The answers a regenerated answer replaced, one flip away ("1 / 2", answerVersions.ts). Each press of Regenerate is remembered here, for
+  // this chat and this window; another chat starts with none, and a chat's marks are dropped with its row. `pick` is the version the
+  // person flipped to, by the shown answer's id; a flip is a look and sends nothing.
+  const [regens, setRegens] = useState<{ chat: string; marks: Regen[] }>({ chat: bot.name, marks: [] });
+  const [picks, setPicks] = useState<{ chat: string; at: Record<string, number> }>({ chat: bot.name, at: {} });
+  const flips = picks.chat === bot.name ? picks.at : {};
+  const versions = useMemo(() => versionsOf(items, regens.chat === bot.name ? regens.marks : []), [items, regens, bot.name]);
+  // the one press of Regenerate: remembered for the flip, then the very send a typed message takes (the handler given by the chat)
+  const regenerateAnswer = (r: { answer: string; text: string }) => {
+    setRegens((cur) => ({ chat: bot.name, marks: noteRegen(cur.chat === bot.name ? cur.marks : [], { from: r.answer, text: r.text }) }));
+    onRegenerate?.(r.text);
+  };
   // the answer that carries Regenerate, or Try again when it was cut short (regenerate.ts); not one whose turn was lost from view
   const regen = onRegenerate ? replayTarget(items) : null;
   // the chat's last answer: its row of Copy, Regenerate and the cost stays shown (item 324), the cost only under an answer to
@@ -151,6 +165,25 @@ export function Timeline({
     if (next.say === "answered") setSaid(t("ans.answered", { name: bot.display_name }));
     else if (next.say === "quiet") setSaid("");
   }, [bot.name, bot.display_name, sayable, working]);
+  // The working line is said politely too, at most every 5 seconds (workingSay.ts): the line changes with each tool, and a screen reader
+  // that spoke every change would talk over the person. The line is the one the screen shows (`liveLabel`), and only once the turn has
+  // an activity line at all, since before that the typing dots stand alone. The timer is cleared with the effect, so a late tick of a
+  // turn that ended or a chat left says nothing.
+  const turn = chat?.turn;
+  const live = turn && turnHasActivity(turn) ? liveLabel(turn) : null;
+  const workLine = live ? [live.verb.replace(/…$/, ""), live.code].filter(Boolean).join(" ") : "";
+  const saidWork = useRef(startWorkingSay(bot.name));
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const run = () => {
+      const next = sayWorking(saidWork.current, bot.name, workLine, Date.now());
+      saidWork.current = next.state;
+      if (next.say !== null) setSaid(t("ans.working", { name: bot.display_name, line: next.say }));
+      if (next.wait > 0) timer = setTimeout(run, next.wait);
+    };
+    run();
+    return () => clearTimeout(timer);
+  }, [bot.name, bot.display_name, workLine]);
   // a turn that ends stopped or failed while the person is here is said once, politely, in the same region: what the line says. A
   // turn already ended when the chat opened is history and is never said, and neither is one in the history that arrives after it
   // opened (`chat.loaded`): the endings there when it arrives are marked as heard, not said, and nothing is said while it is read.
@@ -260,7 +293,7 @@ export function Timeline({
           />
         );
       }
-      case "assistant":
+      case "assistant": {
         // the face shows on the first bot bubble after something else (the user, a day line, a card); an automation's
         // answer has its "Watch · <name>" line above it
         if (it.watch)
@@ -271,7 +304,13 @@ export function Timeline({
             </>
           );
         // a finished answer's html and svg blocks offer a drawing by this chat's member or agent (src/chat/drawing/)
-        return <Bubble item={it} bot={bot.name} face={!botSpoke(prev)} faceEl={face} quote={quoteFor(items, at)} onQuote={showMessage} drawingsBy={bot.display_name} who={bot.display_name} last={it.id === lastAnswer} cost={it.id === lastAnswer && costShown} onRegenerate={regen?.answer === it.id ? () => onRegenerate?.(regen.text) : undefined} onStop={regen?.answer === it.id && chat?.turn ? onStop : undefined} />;
+        const chain = versions.byAnswer.get(it.id);
+        const at1 = chain ? shownVersion(chain.length, flips[it.id]) : 0;
+        // an answer that replaced others shows the version the person flipped to (the newest at first), in the same bubble
+        const body = chain ? (items.find((x) => x.id === chain[at1]) as MessageItem | undefined) ?? it : it;
+        const flip = chain && chain.length > 1 ? { n: at1 + 1, m: chain.length, onPrev: () => setPicks((cur) => ({ chat: bot.name, at: { ...(cur.chat === bot.name ? cur.at : {}), [it.id]: flipTo(chain.length, at1, -1) } })), onNext: () => setPicks((cur) => ({ chat: bot.name, at: { ...(cur.chat === bot.name ? cur.at : {}), [it.id]: flipTo(chain.length, at1, 1) } })) } : undefined;
+        return <Bubble item={body} flip={flip} bot={bot.name} face={!botSpoke(prev)} faceEl={face} quote={quoteFor(items, at)} onQuote={showMessage} drawingsBy={bot.display_name} who={bot.display_name} last={it.id === lastAnswer} cost={it.id === lastAnswer && costShown} onRegenerate={regen?.answer === it.id ? () => regenerateAnswer(regen) : undefined} onStop={regen?.answer === it.id && chat?.turn ? onStop : undefined} />;
+      }
       case "activity": {
         const C = slots.activity ?? ActivityFallback;
         return <C bot={bot.name} item={it} live={chat?.turn?.id === it.turn.id} waiting={waits && chat?.turn?.id === it.turn.id} />;
@@ -418,6 +457,8 @@ export function Timeline({
             <TurnEndLine end={end} member={member} onRetry={end.retry !== undefined && onRegenerate ? () => onRegenerate(end.retry as string) : undefined} />
           </div>
         );
+        // a replaced answer and the message sent again for it are not drawn: the answer that replaced it carries both (answerVersions.ts)
+        if (versions.hidden.has(it.id)) return endLine ? <Fragment key={it.id}>{endLine}</Fragment> : null;
         // the live activity line with nothing to say yet: the typing bubble below stands in for it
         if (it.kind === "activity" && chat?.turn?.id === it.turn.id && !turnHasActivity(it.turn)) return endLine ? <Fragment key={it.id}>{endLine}</Fragment> : null;
         if (hideOpenAsks && (it.kind === "approval" || it.kind === "clarify") && askOpen(chat?.items ?? [], it)) return endLine ? <Fragment key={it.id}>{endLine}</Fragment> : null;

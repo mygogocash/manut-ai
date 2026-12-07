@@ -49,7 +49,9 @@ describe("the one way round approvals (item 302)", () => {
     expect(main).toContain("onSend={(text, how) => void s.send(text, how)}");
     expect(main).toContain("onRegenerate={(text) => void s.sendAway(bot.name, text)}");
     // the answer row's Regenerate and a failed turn's Try again are one handler, so neither can take the chip alone
-    expect(timeline).toContain("onRegenerate={regen?.answer === it.id ? () => onRegenerate?.(regen.text) : undefined}");
+    expect(timeline).toContain("onRegenerate={regen?.answer === it.id ? () => regenerateAnswer(regen) : undefined}");
+    // the press is remembered for the "1 / 2" flip and then goes through that same handler, with nothing sent of its own
+    expect(timeline).toMatch(/const regenerateAnswer = [^]*?onRegenerate\?\.\(r\.text\);/);
     expect(timeline).toContain("onRetry={end.retry !== undefined && onRegenerate ? () => onRegenerate(end.retry as string) : undefined}");
     const store = readFileSync(new URL("../../state/createStore.ts", import.meta.url), "utf8");
     expect(store).toContain("send: (text, how) => sendIn(state.selectedBot, text, how),");

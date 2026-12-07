@@ -1,0 +1,62 @@
+// "1 / 2": the answers a regenerated answer replaced (item 324b, the flow's "Regenerate keeps the earlier answer one flip away"). Regenerate
+// sends the person's last message again as a new turn (regenerate.ts), so the store holds the first answer and the second as two whole
+// turns, and nothing in it says the second replaced the first. The chat remembers that itself, in memory: each press of Regenerate records
+// the answer it replaced and the words sent (`Regen`), and once the new answer is in, the two are one answer in the column, the newest,
+// with a flip to the ones before it. Nothing here sends, edits or deletes anything: the store keeps every turn as it was, and a reload
+// shows them as the two turns they are, since the flip is kept for this window only.
+import type { TimelineItem } from "../../state/store";
+
+/** One press of Regenerate: the answer it replaced, and the words that were sent again. */
+export interface Regen {
+  from: string;
+  text: string;
+}
+
+/** The most presses a chat remembers: the oldest are dropped past it, and their turns show as the two turns they are. */
+export const MAX_REGENS = 50;
+
+/** The marks after one more press, bounded. The same answer is never marked twice (a double press sends two turns, but the first is the
+ *  one the second would replace, and it is marked when that answer lands). */
+export function noteRegen(marks: readonly Regen[], mark: Regen): Regen[] {
+  if (marks.some((m) => m.from === mark.from)) return [...marks];
+  return [...marks, mark].slice(-MAX_REGENS);
+}
+
+export interface Versions {
+  /** the rows the column does not draw: each replaced answer, and the message that was sent again for it */
+  hidden: ReadonlySet<string>;
+  /** the answers each shown answer stands for, oldest first and itself last: more than one only where a flip is drawn */
+  byAnswer: ReadonlyMap<string, readonly string[]>;
+}
+
+/** Applies `marks` to the rows. A mark applies once its new answer is there: the first answer after the first message of the same words
+ *  that follows the replaced one. Until then nothing is hidden, so the column never loses an answer to one that has not come. A mark
+ *  whose answer is gone from the rows, or whose words were changed, applies to nothing. Marks apply in order, so a regenerated answer
+ *  that was itself regenerated gathers all its versions under the newest. */
+export function versionsOf(items: readonly TimelineItem[], marks: readonly Regen[]): Versions {
+  const hidden = new Set<string>();
+  const byAnswer = new Map<string, readonly string[]>();
+  for (const mark of marks) {
+    const at = items.findIndex((i) => i.kind === "assistant" && i.id === mark.from);
+    if (at < 0 || hidden.has(mark.from)) continue;
+    const sent = items.findIndex((i, n) => n > at && i.kind === "user" && i.text.trim() === mark.text.trim() && !hidden.has(i.id));
+    if (sent < 0) continue;
+    const to = items.findIndex((i, n) => n > sent && i.kind === "assistant");
+    if (to < 0) continue;
+    const chain = byAnswer.get(mark.from) ?? [mark.from];
+    byAnswer.delete(mark.from);
+    byAnswer.set(items[to]!.id, [...chain, items[to]!.id]);
+    hidden.add(mark.from);
+    hidden.add(items[sent]!.id);
+  }
+  return { hidden, byAnswer };
+}
+
+/** The version a flip shows: `pick` (0-based, from the person's flips) kept inside what there is, the newest when none was picked. */
+export function shownVersion(count: number, pick: number | undefined): number {
+  if (count <= 0) return 0;
+  return pick === undefined ? count - 1 : Math.min(Math.max(pick, 0), count - 1);
+}
+
+/** The flip's next place: a step in `dir`, stopping at either end (the flow's flip does not wrap). */
+export const flipTo = (count: number, at: number, dir: -1 | 1): number => Math.min(Math.max(at + dir, 0), count - 1);

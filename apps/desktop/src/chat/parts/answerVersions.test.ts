@@ -1,0 +1,73 @@
+import { describe, expect, it } from "vitest";
+import type { TimelineItem } from "../../state/store";
+import { MAX_REGENS, flipTo, noteRegen, shownVersion, versionsOf } from "./answerVersions";
+
+const user = (id: string, text: string) => ({ kind: "user", id, text }) as unknown as TimelineItem;
+const bot = (id: string, text = id) => ({ kind: "assistant", id, text }) as unknown as TimelineItem;
+
+describe("versionsOf", () => {
+  it("is nothing before the new answer has come: the old answer and the message sent again stay", () => {
+    const items = [user("u1", "hi"), bot("a1"), user("u2", "hi")];
+    const v = versionsOf(items, [{ from: "a1", text: "hi" }]);
+    expect(v.hidden.size).toBe(0);
+    expect(v.byAnswer.size).toBe(0);
+  });
+
+  it("folds the two turns into the newest answer, hiding the replaced answer and the repeated message", () => {
+    const items = [user("u1", "hi"), bot("a1"), user("u2", "hi"), bot("a2")];
+    const v = versionsOf(items, [{ from: "a1", text: "hi" }]);
+    expect([...v.hidden].sort()).toEqual(["a1", "u2"]);
+    expect(v.byAnswer.get("a2")).toEqual(["a1", "a2"]);
+  });
+
+  it("gathers every version of an answer regenerated twice under the newest", () => {
+    const items = [user("u1", "hi"), bot("a1"), user("u2", "hi"), bot("a2"), user("u3", "hi"), bot("a3")];
+    const v = versionsOf(items, [{ from: "a1", text: "hi" }, { from: "a2", text: "hi" }]);
+    expect(v.byAnswer.get("a3")).toEqual(["a1", "a2", "a3"]);
+    expect(v.byAnswer.has("a2")).toBe(false);
+    expect([...v.hidden].sort()).toEqual(["a1", "a2", "u2", "u3"]);
+  });
+
+  it("a person's own later message of other words, or a mark for an answer that is gone, changes nothing", () => {
+    const items = [user("u1", "hi"), bot("a1"), user("u2", "something else"), bot("a2")];
+    expect(versionsOf(items, [{ from: "a1", text: "hi" }]).hidden.size).toBe(0);
+    expect(versionsOf(items, [{ from: "gone", text: "hi" }]).hidden.size).toBe(0);
+  });
+
+  it("matches the words as the person sent them, without the space around them", () => {
+    const items = [user("u1", " hi "), bot("a1"), user("u2", "hi"), bot("a2")];
+    expect(versionsOf(items, [{ from: "a1", text: " hi " }]).byAnswer.get("a2")).toEqual(["a1", "a2"]);
+  });
+
+  it("a stopped new answer still counts as the answer, as it is the one the column shows", () => {
+    const items = [user("u1", "hi"), bot("a1"), user("u2", "hi"), ({ kind: "assistant", id: "a2", text: "half", partial: true }) as unknown as TimelineItem];
+    expect(versionsOf(items, [{ from: "a1", text: "hi" }]).byAnswer.get("a2")).toEqual(["a1", "a2"]);
+  });
+});
+
+describe("noteRegen", () => {
+  it("never marks one answer twice, and keeps the newest MAX_REGENS", () => {
+    const one = noteRegen([], { from: "a1", text: "x" });
+    expect(noteRegen(one, { from: "a1", text: "x" })).toEqual(one);
+    let marks = one;
+    for (let i = 0; i < MAX_REGENS + 1; i++) marks = noteRegen(marks, { from: `b${i}`, text: "x" });
+    expect(marks).toHaveLength(MAX_REGENS);
+    expect(marks[0]!.from).toBe("b1");
+  });
+});
+
+describe("the flip", () => {
+  it("shows the newest until a flip, and keeps a pick inside what there is", () => {
+    expect(shownVersion(3, undefined)).toBe(2);
+    expect(shownVersion(3, 0)).toBe(0);
+    expect(shownVersion(3, 9)).toBe(2);
+    expect(shownVersion(3, -4)).toBe(0);
+  });
+
+  it("stops at either end and does not wrap", () => {
+    expect(flipTo(2, 0, -1)).toBe(0);
+    expect(flipTo(2, 0, 1)).toBe(1);
+    expect(flipTo(2, 1, 1)).toBe(1);
+    expect(flipTo(2, 1, -1)).toBe(0);
+  });
+});

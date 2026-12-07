@@ -47,6 +47,7 @@ export const Bubble = memo(function Bubble({
   onQuote,
   drawingsBy,
   onRegenerate,
+  flip,
   onStop,
   who,
   onRetry,
@@ -89,6 +90,8 @@ export const Bubble = memo(function Bubble({
   drawingsBy?: string;
   /** The chat's last answer (regenerate.ts): Regenerate beside Copy, which is Stop while the new answer is being written. */
   onRegenerate?: () => void;
+  /** The "1 / 2" flip between this answer and the ones it replaced (answerVersions.ts): `n` is the one shown, 1-based, of `m`. */
+  flip?: { n: number; m: number; onPrev: () => void; onNext: () => void };
   /** Stops the answer being written; the control is Stop in place of Regenerate while it is given and one is. */
   onStop?: () => void;
   /** An answer: the member who said it, by the name the team uses. The answer is an article named so (item 324). */
@@ -236,6 +239,19 @@ export const Bubble = memo(function Bubble({
     <div className={`msg-acts${last ? " last" : ""}`} role="group" aria-label={t("ans.acts")} data-testid="answer-acts">
       {/* "Copied" on the button for 2 seconds and in the box's toast for 4 (the flow's Copy); a copy the system blocked says only on
           the button, in its own words */}
+      {flip && flip.m > 1 && (
+        <span className="msg-flip" role="group" aria-label={t("ans.versionOf", { n: flip.n, m: flip.m })} data-testid="answer-flip">
+          <button type="button" className="msg-act" onClick={flip.onPrev} disabled={flip.n <= 1} aria-label={t("ans.versionPrev")} data-testid="answer-flip-prev">
+            <Icon name="chevron-left" />
+          </button>
+          <span aria-hidden="true" data-testid="answer-flip-at">
+            {flip.n} / {flip.m}
+          </span>
+          <button type="button" className="msg-act" onClick={flip.onNext} disabled={flip.n >= flip.m} aria-label={t("ans.versionNext")} data-testid="answer-flip-next">
+            <Icon name="chevron-right" />
+          </button>
+        </span>
+      )}
       {shown.trim() && <CopyButton className="msg-act" words text={() => shown} testId="copy-answer" onDone={bot ? () => sayInBox(bot, t("copy.done")) : undefined} />}
       {onRegenerate && (
         <button

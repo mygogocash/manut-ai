@@ -53,6 +53,7 @@ import { failed } from "./ko/failed";
 import { fb } from "./ko/fb";
 import { files } from "./ko/files";
 import { find } from "./ko/find";
+import { folderPerm } from "./ko/folderPerm";
 import { gate } from "./ko/gate";
 import { gathered } from "./ko/gathered";
 import { google } from "./ko/google";
@@ -253,6 +254,7 @@ export const ko: Record<Key, string> = {
   ...fb,
   ...files,
   ...find,
+  ...folderPerm,
   ...gate,
   ...gathered,
   ...google,

@@ -5,7 +5,8 @@
 // the spaces around them, so Thai counts as any other script and an emoji as one.
 import { runtimeKind } from "../../runtime";
 import type { RuntimeKind } from "../../runtime/adapter";
-import { MAX_CHAT_TEXT } from "../../runtime/http/chat";
+import { MAX_CHAT_TEXT, MAX_FILE_CHARS } from "../../runtime/http/chat";
+import type { Key } from "../../i18n";
 
 /** The flow's limit, for every runtime but Connected. */
 export const BOX_MAX_CHARS = 20_000;
@@ -15,10 +16,23 @@ export function boxLimit(kind: RuntimeKind = runtimeKind()): number {
   return kind === "http" ? MAX_CHAT_TEXT : BOX_MAX_CHARS;
 }
 
-/** Whether a message's words can go as a file instead (Attach as file): not on Connected, whose chat takes no files yet
- *  (runtime/http/host.ts, `chat.attach`). */
-export function wordsAsFile(kind: RuntimeKind = runtimeKind()): boolean {
-  return kind !== "http";
+/** Whether a message's words can go as a file instead (Attach as file). Every runtime takes one now: Connected holds one text file a
+ *  message (item 238d, runtime/http/chat.ts `attach`), so there the button is shown too and `asFileRefusal` says when it cannot. */
+export function wordsAsFile(_kind: RuntimeKind = runtimeKind()): boolean {
+  return true;
+}
+
+/** Why Attach as file cannot make a file now, as a whole sentence's key and its fields, or null when it can (item 324b). A refused press
+ *  makes nothing and leaves the words in the box, and the box says why in this sentence, not in the chip's two words.
+ *  - `redReason`: the file the words would become was turned away for the count (the box already holds its twenty files);
+ *  - `others`: how many files the box holds that will go;
+ *  - `chars`: the words' length as the API counts it. On Connected a message takes one file of at most `MAX_FILE_CHARS` characters. */
+export function asFileRefusal(kind: RuntimeKind, f: { redReason: string | null; others: number; chars: number }, maxFiles: number): { key: Key; vars: Record<string, string | number> } | null {
+  if (f.redReason) return { key: "cmp.asFileRoom", vars: { n: maxFiles } };
+  if (kind !== "http") return null;
+  if (f.others > 0) return { key: "cmp.asFileOne", vars: {} };
+  if (f.chars > MAX_FILE_CHARS) return { key: "cmp.asFileLong", vars: { max: MAX_FILE_CHARS } };
+  return null;
 }
 
 export interface Length {

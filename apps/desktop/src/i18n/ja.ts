@@ -53,6 +53,7 @@ import { failed } from "./ja/failed";
 import { fb } from "./ja/fb";
 import { files } from "./ja/files";
 import { find } from "./ja/find";
+import { folderPerm } from "./ja/folderPerm";
 import { gate } from "./ja/gate";
 import { gathered } from "./ja/gathered";
 import { google } from "./ja/google";
@@ -253,6 +254,7 @@ export const ja: Record<Key, string> = {
   ...fb,
   ...files,
   ...find,
+  ...folderPerm,
   ...gate,
   ...gathered,
   ...google,
