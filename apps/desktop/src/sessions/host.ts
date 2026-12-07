@@ -526,7 +526,12 @@ export { TauriHost } from "./host.tauri";
 export { MockHost } from "./host.mock";
 export type { MockCall, LaneStart, MockGlobals, MockDaemon } from "./host.mock";
 
+// Build-time flag from vite.config.ts: true in dev, Playwright, Vitest and opt-in browser builds (`MANUT_INCLUDE_MOCKS=1`),
+// false in shipped Tauri desktop builds where `inTauri()` is always true and `host.mock.ts` is stripped out.
+declare const __MANUT_MOCKS__: boolean | undefined;
+const INCLUDE_MOCKS = typeof __MANUT_MOCKS__ === "boolean" ? __MANUT_MOCKS__ : true;
+
 let host: (SessionHost & BuddyHost & OwnKeyHost) | null = null;
 export function getHost(): SessionHost & BuddyHost & OwnKeyHost {
-  return (host ??= inTauri() ? new TauriHost() : new MockHost());
+  return (host ??= !INCLUDE_MOCKS || inTauri() ? new TauriHost() : new MockHost());
 }

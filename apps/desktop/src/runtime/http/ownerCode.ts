@@ -13,7 +13,7 @@
 // - While only a kept read of the shop is shown (the API cannot be reached), nothing is sent.
 import { t } from "../../i18n";
 import { isObj } from "../../lib/guards";
-import { OpError } from "../mock/host";
+import { OpError } from "../opError";
 import { OWNER_CODE_SHAPE, type OwnerCodeOps, type OwnerCodeRefusal } from "../ownerCode";
 import type { OwnerLink } from "./connections";
 

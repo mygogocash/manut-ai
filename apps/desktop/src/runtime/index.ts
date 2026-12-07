@@ -11,13 +11,120 @@
 // The choice is read once, when the page starts: the store is built around one runtime and keeps it, so the rest of
 // the app (which features `can` show) must read the same choice until the next start.
 import { BridgeClient, bridgeUrlConfigured } from "../lib/bridge";
-import { ALL_CAPABILITIES, type RuntimeAdapter, type RuntimeCapabilities, type RuntimeFeature, type RuntimeKind } from "./adapter";
+import type { BridgeError, BridgeEvent, EventName, EventOf, Op, OpParams, OpResult } from "../lib/protocol";
+import { ALL_CAPABILITIES, MOCK_CAPABILITIES, type RuntimeAdapter, type RuntimeCapabilities, type RuntimeFeature, type RuntimeKind, type RuntimeStatus } from "./adapter";
 import { HTTP_CAPABILITIES, HttpRuntime, sharedHttpHost } from "./http";
-import { MOCK_CAPABILITIES, MockRuntime } from "./mock";
-import { MADE_SHOP } from "./mock/shops";
-import { readRuntimeSetting, type RuntimeSetting } from "./setting";
+import { MADE_SHOP, readRuntimeSetting, type RuntimeSetting } from "./setting";
 
 export type { RuntimeAdapter, RuntimeCapabilities, RuntimeFeature, RuntimeKind } from "./adapter";
+
+const PRACTICE_DISCONNECTED: BridgeError = { code: "disconnected", message: "the runtime is not connected" };
+
+let practiceMod: Promise<typeof import("./mock")> | null = null;
+
+/** Loads the Practice runtime chunk on first connect; drops a rejected promise so a later retry can succeed. */
+function loadPracticeRuntime(): Promise<typeof import("./mock")> {
+  return (practiceMod ??= import("./mock").catch((e) => {
+    practiceMod = null;
+    throw e;
+  }));
+}
+
+/** Lazy adapter around `MockRuntime` so Connected builds never parse Practice mode (`./mock/*`) during first load,
+ *  while Practice mode still runs identically in production, dev and tests. */
+export class PracticeRuntime implements RuntimeAdapter {
+  readonly kind = "mock" as const;
+  readonly capabilities = MOCK_CAPABILITIES;
+  status: RuntimeStatus = "closed";
+  private inner: RuntimeAdapter | null = null;
+  private opening: Promise<void> | null = null;
+  private listeners = new Map<string, Map<(ev: never) => void, (() => void) | null>>();
+  private statusHandlers = new Set<(s: RuntimeStatus) => void>();
+  /** Incremented on every `close()` so an in-flight chunk load or inner `connect()` knows this attempt was cancelled. */
+  private gen = 0;
+
+  connect(): Promise<void> {
+    if (this.status === "open") return Promise.resolve();
+    if (this.opening) return this.opening;
+    const attempt = ++this.gen;
+    this.setStatus("connecting");
+    let run!: Promise<void>;
+    run = (async () => {
+      try {
+        if (!this.inner) {
+          const { MockRuntime } = await loadPracticeRuntime();
+          if (this.gen !== attempt) throw PRACTICE_DISCONNECTED;
+          const inner = new MockRuntime();
+          this.inner = inner;
+          inner.onStatus((s) => {
+            if (this.inner === inner) this.setStatus(s);
+          });
+          for (const [event, map] of this.listeners) {
+            for (const handler of map.keys()) {
+              map.set(handler, inner.on(event as EventName, handler as (ev: EventOf<EventName>) => void));
+            }
+          }
+        }
+        await this.inner.connect();
+        // `close()` already closed the old connection; never close `this.inner` here because a replacement `connect()`
+        // may already own it.
+        if (this.gen !== attempt) throw PRACTICE_DISCONNECTED;
+        this.setStatus(this.inner.status);
+      } catch (e) {
+        if (this.gen === attempt && this.status === "connecting") this.setStatus("closed");
+        throw e;
+      } finally {
+        if (this.opening === run) this.opening = null;
+      }
+    })();
+    this.opening = run;
+    return run;
+  }
+
+  close(): void {
+    this.gen += 1;
+    this.opening = null;
+    this.inner?.close();
+    this.setStatus("closed");
+  }
+
+  request<K extends Op>(op: K, params?: OpParams<K>): Promise<OpResult<K>> {
+    if (this.status !== "open" || !this.inner) return Promise.reject<OpResult<K>>(PRACTICE_DISCONNECTED);
+    return this.inner.request(op, params);
+  }
+
+  on<K extends EventName>(event: K, handler: (ev: EventOf<K>) => void): () => void {
+    let map = this.listeners.get(event);
+    if (!map) this.listeners.set(event, (map = new Map()));
+    const fn = handler as (ev: never) => void;
+    if (!map.has(fn)) {
+      map.set(fn, this.inner ? this.inner.on(event, handler) : null);
+    }
+    return () => {
+      const active = this.listeners.get(event);
+      if (!active || !active.has(fn)) return;
+      const off = active.get(fn);
+      active.delete(fn);
+      if (active.size === 0) this.listeners.delete(event);
+      off?.();
+    };
+  }
+
+  onAny(handler: (ev: BridgeEvent) => void): () => void {
+    return this.on("*" as EventName, handler as (ev: EventOf<EventName>) => void);
+  }
+
+  onStatus(handler: (s: RuntimeStatus) => void): () => void {
+    this.statusHandlers.add(handler);
+    return () => this.statusHandlers.delete(handler);
+  }
+
+  private setStatus(s: RuntimeStatus): void {
+    if (this.status === s) return;
+    this.status = s;
+    for (const h of [...this.statusHandlers]) h(s);
+  }
+}
 
 let started: RuntimeSetting | null = null;
 
@@ -57,7 +164,7 @@ export function createRuntime(setting: RuntimeSetting = startedRuntime()): Runti
   const kind = runtimeKind(setting);
   if (kind === "websocket") return new BridgeClient();
   if (kind === "http" && setting.mode === "connected") return new HttpRuntime(sharedHttpHost(setting.origin));
-  return new MockRuntime();
+  return new PracticeRuntime();
 }
 
 export function runtimeCapabilities(setting: RuntimeSetting = startedRuntime()): RuntimeCapabilities {
