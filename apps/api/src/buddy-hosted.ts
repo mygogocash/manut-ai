@@ -28,7 +28,6 @@ import type { UsageState } from "./model-meter";
 import {
   bangkokMonth,
   ceilSatang,
-  effectiveCap,
   gatewaySettings,
   MILLISATANG_PER_SATANG,
   priceOf,
@@ -37,6 +36,7 @@ import {
 } from "./model-price";
 import { modelProvider, type ChatRequest, type ModelProvider } from "./model-provider";
 import { callerOf, readShop, type PeopleEnv } from "./people";
+import { shownCap } from "./self-serve-cap";
 import { tenantCall } from "./tenant-data";
 
 export const BUDDY_HOSTED_PATH = "/v1/buddy/hosted";
@@ -132,7 +132,8 @@ async function readMonth(env: BuddyHostedEnv, shop: string, now: () => number): 
     }
     const state = (await response.json()) as UsageState;
     return {
-      capSatang: effectiveCap(state.capOverride, settings.settings.defaultCapSatang).capSatang,
+      // The same cap the reserve holds the team to and `GET /v1/budget` shows (self-serve-cap.ts).
+      capSatang: shownCap(env, settings.settings.defaultCapSatang, state).capSatang,
       spentMillisatang: state.totals.spentMillisatang,
       heldMillisatang: state.holds.reduce((sum, hold) => sum + hold.worstMillisatang, 0),
     };

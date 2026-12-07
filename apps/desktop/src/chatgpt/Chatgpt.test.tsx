@@ -8,7 +8,7 @@ import { setLang } from "../i18n";
 import { MockHost, MockRuntime } from "../runtime/mock";
 import { createStore } from "../state/store";
 import { HistoryView, historyDays, historyLanes } from "../pages/HistoryPage";
-import { ImportView, MemoryView, ReaderView, ChatgptRows, type ImportViewProps, type MemoryViewProps } from "./Chatgpt";
+import { ImportView, MemoryView, ReaderView, RemoveView, ChatgptRows, type ImportViewProps, type MemoryViewProps } from "./Chatgpt";
 import { toChat } from "./conversation";
 import { chatgptOpen, closeChatgpt } from "./open";
 import { importExport } from "./read";
@@ -173,5 +173,50 @@ describe("History's rows for the imported chats", () => {
     expect(found).toContain('data-testid="history-gpt-found-more"');
     expect(words(found)).toContain("Showing the first 200 chats from ChatGPT that match.");
     expect(html).not.toContain("history-gpt-found-more");
+  });
+});
+
+describe("removing an imported chat asks first (item 311b)", () => {
+  it("History's row has a Remove that opens the question naming that chat, and the row removes nothing itself", async () => {
+    setLang("en");
+    const mem = memoryChatStore();
+    setChatStoreForTests(mem);
+    await importExport(await exportZip(FIXTURE), mem, new Set());
+    await reloadHeads();
+    const store = createStore(new MockRuntime(new MockHost()), { firstRoster: "all", hiddenBots: () => [], resume: () => null });
+    await store.actions.init();
+    const rows = historyDays(store.getSnapshot(), "", Date.now()).flatMap((d) => d.rows);
+    const gpt = rows.filter((r) => r.kind === "chatgpt");
+    expect(gpt[1].gptRemove).toEqual({ id: "conv-tools", title: "Sales this week" });
+    expect(rows.filter((r) => r.kind !== "chatgpt").every((r) => !r.gptRemove)).toBe(true);
+    const html = renderToString(<HistoryView days={historyDays(store.getSnapshot(), "", Date.now())} query="" hasThreads onQuery={noop} />);
+    expect(html.split('data-testid="history-gpt-remove"').length - 1).toBe(3);
+    expect(html).toContain('aria-label="Remove Sales this week from this Mac"');
+    expect(await mem.get("conv-tools")).not.toBeNull();
+  });
+
+  it("names the chat, says it is this Mac's copy, and puts Cancel first with the focus", () => {
+    setLang("en");
+    const html = renderToString(<RemoveView name="Sales this week" busy={false} failed={false} onCancel={noop} onConfirm={noop} />);
+    expect(html).toMatch(/role="dialog"[^>]*aria-modal="true"/);
+    const w = words(html);
+    expect(w).toContain("Remove from this Mac?");
+    expect(w).toContain("Sales this week");
+    expect(w).toContain("Your chat in ChatGPT is not touched");
+    expect(html.indexOf("gpt-remove-cancel")).toBeLessThan(html.indexOf("gpt-remove-yes"));
+    expect(html).toMatch(/data-autofocus[^>]*data-testid="gpt-remove-cancel"/);
+    expect(html).not.toContain("gpt-remove-error");
+  });
+
+  it("while it works the buttons are aria-disabled, and a refusal says the chat is still there", () => {
+    setLang("en");
+    const busy = renderToString(<RemoveView name="x" busy failed={false} onCancel={noop} onConfirm={noop} />);
+    expect(busy).toContain('aria-busy="true"');
+    expect(words(busy)).toContain("Removing…");
+    const failed = renderToString(<RemoveView name="x" busy={false} failed onCancel={noop} onConfirm={noop} />);
+    expect(failed).not.toContain('role="alert"');
+    expect(failed).toMatch(/role="status"[^>]*data-testid="gpt-remove-status"><p[^>]*data-testid="gpt-remove-error"/);
+    expect(renderToString(<RemoveView name="x" busy={false} failed={false} onCancel={noop} onConfirm={noop} />)).toMatch(/role="status"[^>]*data-testid="gpt-remove-status"><\/div>/);
+    expect(words(failed)).toContain("It is still in History.");
   });
 });

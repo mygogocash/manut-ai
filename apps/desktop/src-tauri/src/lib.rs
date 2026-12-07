@@ -77,6 +77,7 @@ mod remote_door;
 mod local_door;
 mod local_socket;
 mod remote_keys;
+mod remote_channel;
 mod remote_gate;
 mod remote_passkey;
 #[cfg(all(test, unix))]
@@ -534,7 +535,8 @@ async fn session_start(
 }
 
 /// The bottom terminal panel's shell: the person's own login shell (`sessions::shell_argv`, decided by the shell,
-/// never by the page) in `cwd` when that is an existing folder, else home. An optional saved script checks the whole
+/// never by the page) in `cwd` when that is an existing folder, else the app's scratch folder (home only if that cannot be
+/// made, `sessions::shell_fallback`). An optional saved script checks the whole
 /// list before starting and refuses a missing folder instead of falling back. The session then uses the existing
 /// `session_*` writer, output credit, resize and close paths. `kept` is a TERMINALS Shell row's (helper when on, else
 /// local keep); `keep_local` is the bottom panel's ordinary shell (kept across a page load in this process only, never
@@ -568,6 +570,10 @@ async fn shell_start(
             Output::Data(b) => { let _ = on_data.send(InvokeResponseBody::Raw(b)); }
             Output::Exit(code) => { let _ = on_exit.send(code); }
         };
+        // With no folder (or a gone one) the shell starts in the app's scratch folder, not the home folder (item 298d). A script
+        // never falls back: it refuses a missing folder below, before this is used.
+        // It is asked for only at the final directory check, so a folder removed after an earlier check still reaches scratch.
+        let fallback = || sessions::shell_fallback(None, || mcp_servers::scratch_folder(&mcp_servers::Context::system(home.clone())), &home);
         let (id, at, missing) = if let Some(script) = script {
             terminal_scripts::start_with(&script, |typed| {
                 // A script must never silently run in home when its chosen folder has disappeared, and never outlives its page.
@@ -575,7 +581,7 @@ async fn shell_start(
                 if !std::path::Path::new(folder).is_absolute() || !std::path::Path::new(folder).is_dir() {
                     return Err("terminal_script_folder".into());
                 }
-                let started = sessions.start_shell_with(Some(folder), shell_id.as_deref(), &home, cols, rows, sessions::ShellKeep::None, sink)?;
+                let started = sessions.start_shell_with(Some(folder), shell_id.as_deref(), fallback, cols, rows, sessions::ShellKeep::None, sink)?;
                 if let Err(e) = sessions.write(started.0, typed.as_bytes()) {
                     sessions.close(started.0);
                     return Err(e);
@@ -583,7 +589,7 @@ async fn shell_start(
                 Ok(started)
             })?
         } else {
-            sessions.start_shell_with(cwd.as_deref(), shell_id.as_deref(), &home, cols, rows, keep, sink)?
+            sessions.start_shell_with(cwd.as_deref(), shell_id.as_deref(), fallback, cols, rows, keep, sink)?
         };
         watch_foreground(&sessions, &app, id);
         Ok(ShellStarted { id, cwd: at.to_string_lossy().into_owned(), missing })
@@ -778,6 +784,8 @@ fn remote_switch(on: bool) {
     // Work's grace never outlives the switch (item 206, remote_gate.rs): turned on again, every channel asks anew.
     if !on {
         remote_gate::reset();
+        // Nor does any session (item 206c): turned on again, every phone says its hello anew.
+        remote_channel::reset();
     }
 }
 
@@ -3394,6 +3402,12 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         remote_gate::remote_passkey_verify,
         remote_gate::remote_passkey_spend,
         remote_gate::remote_passkey_revoke,
+        remote_channel::remote_channel_hello,
+        remote_channel::remote_channel_finish,
+        remote_channel::remote_channel_open,
+        remote_channel::remote_channel_seal,
+        remote_channel::remote_channel_close,
+        remote_channel::remote_channel_reset,
         remote_pairing,
         remote_host_make,
         remote_host_sign,

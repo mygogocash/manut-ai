@@ -615,7 +615,7 @@ mod tests {
         let home = std::env::temp_dir().join(format!("manut-214b-panel-remote-{}", crate::terminal_status::new_key()));
         std::fs::create_dir_all(&home).unwrap();
         let s = remote();
-        let panel = s.start_shell_with(Some(home.to_str().unwrap()), None, &home, 80, 24, super::ShellKeep::Local, |_| {}).unwrap().0;
+        let panel = s.start_shell_with(Some(home.to_str().unwrap()), None, || home.clone(), 80, 24, super::ShellKeep::Local, |_| {}).unwrap().0;
         assert!(s.remote_session(panel).is_none(), "a panel shell never enters the helper");
         let name = s.local_name(panel).expect("the panel shell has a local keep name");
         s.close_unkept_keeping(&[name.clone()]);

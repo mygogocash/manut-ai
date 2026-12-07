@@ -985,6 +985,19 @@ pub fn shell_cwd(wanted: Option<&str>, home: &Path) -> PathBuf {
     }
 }
 
+/// The folder [`shell_cwd`] falls back to for the bottom panel's shell when no folder was asked for or it is gone: the app's own
+/// scratch folder (`mcp_servers::scratch_folder`, asked only when it is needed), and only when that cannot be made, `home`. A
+/// shell that started in the home folder would be one an agent can be started in, and the home folder holds every program of the
+/// app's own MCP list back once an agent works there (item 298d); the scratch folder holds none back.
+pub fn shell_fallback(wanted: Option<&str>, scratch: impl FnOnce() -> Option<String>, home: &Path) -> PathBuf {
+    // A folder that is there is used as it is by the caller; the fallback is asked for again at the caller's own final check
+    // (`Sessions::start_shell_with`), so a folder removed in between still reaches scratch.
+    if wanted.map(Path::new).is_some_and(|p| p.is_absolute() && p.is_dir()) {
+        return home.to_path_buf();
+    }
+    scratch().map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| home.to_path_buf())
+}
+
 // ---------------------------------------------------------------------------------------------
 // Live sessions
 // ---------------------------------------------------------------------------------------------
@@ -1476,22 +1489,27 @@ impl Sessions {
     where
         F: FnMut(Output) + Send + 'static,
     {
-        self.start_shell_with(cwd, shell, home, cols, rows, if kept { ShellKeep::Helper } else { ShellKeep::None }, sink)
+        self.start_shell_with(cwd, shell, || home.to_path_buf(), cols, rows, if kept { ShellKeep::Helper } else { ShellKeep::None }, sink)
     }
 
     /// Start the person's login shell with an explicit keeping policy (items 153f and 214b). A TERMINALS Shell row uses
     /// [`ShellKeep::Helper`] so the terminal helper keeps it across quits when on and this process keeps it across page loads
     /// otherwise. The bottom panel's shell uses [`ShellKeep::Local`] so a page load keeps it in this process without ever
     /// handing it to the helper, where a panel tab has no TERMINALS row to own it after a quit. One-shot lane scripts use
-    /// [`ShellKeep::None`] so they always end with the page that started them.
+    /// [`ShellKeep::None`] so they always end with the page that started them. The fallback folder is asked for only at the final
+    /// directory check, so a folder that goes away between an earlier check and this one still lands in the scratch folder and not
+    /// in a cached home (item 298d).
     #[allow(clippy::too_many_arguments)]
-    pub fn start_shell_with<F>(&self, cwd: Option<&str>, shell: Option<&str>, home: &Path, cols: u16, rows: u16, keep: ShellKeep, sink: F) -> Result<(u32, PathBuf, Option<String>), String>
+    pub fn start_shell_with<F>(&self, cwd: Option<&str>, shell: Option<&str>, fallback: impl FnOnce() -> PathBuf, cols: u16, rows: u16, keep: ShellKeep, sink: F) -> Result<(u32, PathBuf, Option<String>), String>
     where
         F: FnMut(Output) + Send + 'static,
     {
         let etc_shells = std::fs::read_to_string("/etc/shells").unwrap_or_default();
         let (argv, missing) = shell_argv_for(shell, &host_env, &etc_shells, is_program_file, Os::current())?;
-        let at = shell_cwd(cwd, home);
+        let at = match cwd.map(Path::new) {
+            Some(p) if p.is_absolute() && p.is_dir() => p.to_path_buf(),
+            _ => fallback(),
+        };
         let command = command_for(argv, &at, None, &[]);
         let id = match keep {
             ShellKeep::Helper => self.spawn_kept("shell", command, &at, &[], cols, rows, sink)?,
@@ -4064,6 +4082,29 @@ mod tests {
         let _ = std::fs::remove_dir_all(&home);
     }
 
+    /// Item 298d: the panel's shell with no folder (or a gone one) falls back to the app's scratch folder and never to home unless the
+    /// scratch folder cannot be made; with a folder that is there the scratch folder is not even asked for.
+    #[test]
+    fn the_panel_shell_falls_back_to_the_scratch_folder_not_home() {
+        let home = std::env::temp_dir().join(format!("manut-shell-fallback-{}", std::process::id()));
+        let dir = home.join("project");
+        let file = home.join("a-file");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&file, b"x").unwrap();
+        let scratch = home.join(".manut").join("scratch");
+        let made = || Some(scratch.to_string_lossy().into_owned());
+        for bad in [None, Some(""), Some("relative/dir"), Some(file.to_str().unwrap()), Some("/manut-no-such-dir-x9/deeper")] {
+            let at = shell_fallback(bad, made, &home);
+            assert_eq!(at, scratch, "{bad:?}");
+            assert_eq!(shell_cwd(bad, &at), scratch, "{bad:?}");
+            assert_eq!(shell_fallback(bad, || None, &home), home, "{bad:?}: home only when the scratch folder cannot be made");
+            assert_eq!(shell_fallback(bad, || Some("relative".into()), &home), home, "{bad:?}: a relative answer is not a folder");
+        }
+        let asked = || -> Option<String> { panic!("the scratch folder is asked for only when it is needed") };
+        assert_eq!(shell_cwd(Some(dir.to_str().unwrap()), &shell_fallback(Some(dir.to_str().unwrap()), asked, &home)), dir);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
     #[test]
     fn the_shell_is_not_an_agent_id_and_no_other_program_is_launchable() {
         // the panel's shell has its own start (`start_shell`) and is not on the agent allow-list
@@ -4104,6 +4145,28 @@ mod tests {
             s.close(id);
             assert_eq!(s.count(), 0);
         }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Item 298d: the fallback is asked for at the final directory check, so a folder that is gone by then (it was there when the
+    /// caller first looked) starts in the fallback, and a folder that is there never asks for it.
+    #[cfg(unix)]
+    #[test]
+    fn start_shell_with_asks_for_the_fallback_only_at_the_final_check() {
+        let base = std::env::temp_dir().join(format!("manut-shell-lazy-{}", std::process::id()));
+        let (scratch, dir) = (base.join("scratch"), base.join("work"));
+        std::fs::create_dir_all(&scratch).unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+        let s = Sessions::default();
+        let (id, at, _) = s
+            .start_shell_with(Some(dir.to_str().unwrap()), None, || panic!("a folder that is there needs no fallback"), 80, 24, ShellKeep::None, |_| {})
+            .unwrap();
+        assert_eq!(at, dir);
+        s.close(id);
+        std::fs::remove_dir_all(&dir).unwrap();
+        let (id, at, _) = s.start_shell_with(Some(dir.to_str().unwrap()), None, || scratch.clone(), 80, 24, ShellKeep::None, |_| {}).unwrap();
+        assert_eq!(at, scratch, "a folder removed after an earlier check lands in scratch, not home");
+        s.close(id);
         let _ = std::fs::remove_dir_all(&base);
     }
 }

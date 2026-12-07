@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { addTerminalTab, claimPaneAdopt, closePane, closeTerminalTab, getTermPanel, leafName, movePane, movePaneFocus, onPaneReturn, onPendingPanelClose, paneIn, parseSavedTabs, pickTerminalTab, resetTermPanel, returnPane, ringPane, savedPanelDaemons, setPaneAway, setPaneCwd, setPaneDaemon, setTerminalCwd, splitPane, TABS_KEY, toggleTerminal, zoomPane } from "./state";
+import { addTerminalTab, claimPaneAdopt, hasPanePendingAdopt, restorePaneAdopt, closePane, closeTerminalTab, getTermPanel, leafName, movePane, movePaneFocus, onPaneReturn, onPendingPanelClose, paneIn, parseSavedTabs, pickTerminalTab, resetTermPanel, returnPane, ringPane, savedPanelDaemons, setPaneAway, setPaneCwd, setPaneDaemon, setTerminalCwd, splitPane, TABS_KEY, toggleTerminal, zoomPane } from "./state";
 import { panesOf } from "./layout";
 import { clampPanelH, PANEL_H_DEFAULT, PANEL_H_MIN } from "./Panel";
 
@@ -380,5 +380,22 @@ describe("keeping bottom panel shells across a page load", () => {
     } finally {
       off();
     }
+  });
+
+  it("restorePaneAdopt after a claim marks the pane pending again and keeps its daemon through the save", () => {
+    const store = new Map<string, string>();
+    vi.stubGlobal("localStorage", { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) });
+    resetTermPanel(JSON.stringify({ tabs: [{ key: 1, cwd: "/srv/a", daemon: LOCAL_A }], active: 1 }));
+    expect(claimPaneAdopt(1)).toBe(LOCAL_A);
+    expect(hasPanePendingAdopt(1)).toBe(false);
+    restorePaneAdopt(1, LOCAL_A);
+    expect(hasPanePendingAdopt(1)).toBe(true);
+    // A helper-style name is refused, so a bad refusal path can never mark a pane pending.
+    restorePaneAdopt(1, "s1-0123456789abcdef");
+    expect(getTermPanel().tabs[0].panes[0].daemon).toBe(LOCAL_A);
+    expect(JSON.parse(store.get(TABS_KEY)!).tabs[0].daemon).toBe(LOCAL_A);
+    // The retry can claim it again exactly once.
+    expect(claimPaneAdopt(1)).toBe(LOCAL_A);
+    expect(claimPaneAdopt(1)).toBeUndefined();
   });
 });

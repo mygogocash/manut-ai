@@ -50,6 +50,7 @@ export function Composer({ label, sendLabel, locked, send, mic, max = MESSAGE_MA
   // typed and then restored the very words that were sent (CodeRabbit on #571).
   const edits = useRef(0);
   const id = useId();
+  const box = useRef<HTMLTextAreaElement>(null);
   const ready = (text.trim() !== "" || hasFile) && !locked;
   const hosted = useVoiceHost() !== null;
   const voice = useMic({
@@ -75,6 +76,8 @@ export function Composer({ label, sendLabel, locked, send, mic, max = MESSAGE_MA
     e?.preventDefault();
     if (!ready) return;
     // Sending ends the listening at once; what was heard is already in the box and goes with the message.
+    // A send whose page locks the box disables Send, so focus leaves it first and does not fall to the page (CodeRabbit rule: focus moves before the state change).
+    if (document.activeElement instanceof HTMLButtonElement && document.activeElement.form === box.current?.form) box.current?.focus();
     voice.cancel();
     const sent = text;
     const revision = edits.current;
@@ -107,6 +110,7 @@ export function Composer({ label, sendLabel, locked, send, mic, max = MESSAGE_MA
       </label>
       <textarea
         id={id}
+        ref={box}
         className="pc-input"
         rows={1}
         value={text}

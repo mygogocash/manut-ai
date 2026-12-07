@@ -1,0 +1,7 @@
+# Item 310c: the import offer reads the profile through parseShop
+
+| Date | Decision | Why | By | Undo by |
+| --- | --- | --- | --- | --- |
+| 7 Dec 2026 | `writesCode` in `importPast/offer.ts` reads the stored profile with `parseShop` from `onboarding/shop.ts` (under `SHOP_KEY`) and checks its `does` list for "coding". It replaces the row of 4 Dec 2026 in `310-less-too-early.md` that read the profile as plain JSON and did not import `onboarding/shop.ts` | The reader the account row and the setup use now lives on alpha (item 300), so the offer's answer and the chips' meaning come from one function. A hand-edited `does` entry with the wrong case or a stray value now reads the same in both places. Behaviour is unchanged for every shape the tests list | Claude | Restore the `JSON.parse` body of `writesCode` and drop the `parseShop` import; the `storedWritesCode` change below stays, so the key is still `SHOP_KEY` |
+| 7 Dec 2026 | `isOldProfile` (item 310b) keeps reading the raw JSON, not `parseShop` | `parseShop` always writes a `does` list, so the old profile, which has none, is only visible before cleaning | Claude | Switch it to `parseShop` only once the old profile is marked some other way (a version field) |
+| 7 Dec 2026 | `storedWritesCode` and `storedOldProfile` read `SHOP_KEY` from `onboarding/shop.ts` instead of a local copy of the key `manut.shop` | One name for the key in the code, and the import is pure apart from the dictionary | Claude | Put `const PROFILE_KEY = "manut.shop"` back in `offer.ts` and read it in both places |

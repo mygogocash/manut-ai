@@ -643,7 +643,7 @@ mod tests {
         std::fs::create_dir_all(&home).unwrap();
         let s = Sessions::default();
         let (rx, cb) = wait_sink("panel-kept-214b");
-        let (id, _at, _missing) = s.start_shell_with(Some(home.to_str().unwrap()), None, &home, 80, 24, super::super::ShellKeep::Local, cb).unwrap();
+        let (id, _at, _missing) = s.start_shell_with(Some(home.to_str().unwrap()), None, || home.clone(), 80, 24, super::super::ShellKeep::Local, cb).unwrap();
         let name = s.local_name(id).expect("a locally kept panel shell gets a local name");
         s.write(id, b"echo panel-kept-214b\n").unwrap();
         rx.recv_timeout(Duration::from_secs(10)).expect("the panel shell printed panel-kept-214b");
