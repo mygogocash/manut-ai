@@ -1280,6 +1280,62 @@ describe("the job canvas, mounted", () => {
       }
     });
 
+    it("hands the final error to the host when a foreground retry is rejected after a tab switch, with no third request", async () => {
+      vi.useFakeTimers();
+      const { working, done, stage, stageRoot } = await openHost();
+      try {
+        let reject!: (e: Error) => void;
+        const stop = vi
+          .spyOn(getStore().actions, "missionStop")
+          .mockRejectedValueOnce(new Error("blip"))
+          .mockImplementationOnce(() => new Promise((_, no) => (reject = no)));
+        act(() => getStore().actions.openJob(working.id));
+        await settle();
+        act(() => stage.querySelector<HTMLElement>('[data-testid="job-stop"]')!.click());
+        await settle();
+        await act(async () => {
+          vi.advanceTimersByTime(STOP_RETRY_MS);
+        });
+        // Attempt 1 is out from the mounted canvas; the person leaves before it answers.
+        expect(stop).toHaveBeenCalledTimes(2);
+        act(() => getStore().actions.openJob(done.id));
+        await settle();
+        reject(new Error("still down"));
+        await settle();
+        await act(async () => {
+          vi.advanceTimersByTime(STOP_RETRY_MS * 2);
+        });
+        expect(getStopStatus(null, working.id)?.kind).toBe("error");
+        expect(isStopQueued(null, working.id)).toBe(false);
+        expect(stop).toHaveBeenCalledTimes(2);
+      } finally {
+        act(() => stageRoot.unmount());
+        stage.remove();
+      }
+    });
+
+    it("keeps a foreground retry queued when the link has closed but is not yet shown offline", async () => {
+      vi.useFakeTimers();
+      const { working, stage, stageRoot } = await openHost();
+      try {
+        const stop = vi.spyOn(getStore().actions, "missionStop").mockRejectedValue(new Error("down"));
+        act(() => getStore().actions.openJob(working.id));
+        await settle();
+        act(() => stage.querySelector<HTMLElement>('[data-testid="job-stop"]')!.click());
+        await settle();
+        // `offline` lags a closed bridge by OFFLINE_AFTER_MS, so the timer fires in that gap.
+        act(() => getStore().dispatch({ type: "conn", status: "closed" }));
+        await act(async () => {
+          vi.advanceTimersByTime(STOP_RETRY_MS);
+        });
+        expect(stop).toHaveBeenCalledTimes(1);
+        expect(takeQueuedStopAttempt(null, working.id)).toBe(1);
+      } finally {
+        act(() => stageRoot.unmount());
+        stage.remove();
+      }
+    });
+
     it("drops a foreground Stop's failure after sign-out: no retry timer, no queue, no request", async () => {
       vi.useFakeTimers();
       const { working, stage, stageRoot } = await openHost();
@@ -1292,6 +1348,8 @@ describe("the job canvas, mounted", () => {
         act(() => resetStopQueue());
         reject(new Error("down"));
         await settle();
+        // Absent at once, not only after the clock moves: a lost epoch check would show "Trying again..." until its timer fired.
+        expect(stage.querySelector('[data-testid="job-stop-retrying"]')).toBeNull();
         await act(async () => {
           vi.advanceTimersByTime(STOP_RETRY_MS * 2);
         });

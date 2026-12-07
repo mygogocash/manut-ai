@@ -210,14 +210,14 @@ export function CanvasHost({ inert, onOver }: { inert?: boolean; onOver?: (over:
           return;
         }
         // A retry remains: when it cannot run now it is kept as the next attempt, never the one that just failed.
-        if (!canRunStopFor(forShop) || connRef.current.offline) {
+        if (!canRunStopFor(forShop) || !connRef.current.open || connRef.current.offline) {
           deferStop(forShop, jobId, attempt + 1);
           return;
         }
         setStopStatus(forShop, jobId, { kind: "retrying" });
         scheduleBackgroundStopTimer(forShop, jobId, STOP_RETRY_MS, () => {
           if (!isStopEpoch(epoch)) return;
-          if (!canRunStopFor(forShop) || connRef.current.offline) {
+          if (!canRunStopFor(forShop) || !connRef.current.open || connRef.current.offline) {
             deferStop(forShop, jobId, attempt + 1);
             return;
           }
@@ -240,7 +240,7 @@ export function CanvasHost({ inert, onOver }: { inert?: boolean; onOver?: (over:
       setStopStatus(forShop, jobId, { kind: "retrying" });
       scheduleBackgroundStopTimer(forShop, jobId, STOP_RETRY_MS, () => {
         if (!isStopEpoch(epoch)) return;
-        if (!canRunStopFor(forShop) || connRef.current.offline) {
+        if (!canRunStopFor(forShop) || !connRef.current.open || connRef.current.offline) {
           deferStop(forShop, jobId, STOP_MAX_RETRIES);
           return;
         }

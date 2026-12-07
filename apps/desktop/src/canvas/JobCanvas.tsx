@@ -1281,15 +1281,21 @@ export function JobCanvas({
             setStopRetrying(false);
             return;
           }
-          if (shopRef.current !== sentShop || shown.current !== jobId || !workingRef.current) {
+          if (shopRef.current !== sentShop || shown.current !== jobId) {
             setStopRetrying(false);
             return;
           }
-          // Offline, or a workspace switch under way (the runtime may already point at the other workspace while this one still
-          // reads as current): keep the retry for this workspace's return instead of sending through the wrong runtime.
-          if (connRef.current.offline || switchingRef.current) {
+          // Offline, a closed link (`offline` lags it by up to 1.5 s), or a workspace switch under way (the runtime may already
+          // point at the other workspace while this one still reads as current): keep the retry for this workspace's return
+          // instead of sending through the wrong runtime. This is checked before `working`, because a read refused during the
+          // switch clears the job, and that must not silently drop a Stop the person asked for.
+          if (!connRef.current.open || connRef.current.offline || switchingRef.current) {
             setStopRetrying(false);
             queueStop(sentShop, jobId, attempt + 1);
+            return;
+          }
+          if (!workingRef.current) {
+            setStopRetrying(false);
             return;
           }
           void sendStop(jobId, sentShop, attempt + 1);

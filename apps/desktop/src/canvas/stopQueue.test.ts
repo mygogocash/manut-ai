@@ -84,6 +84,11 @@ describe("offline stop queue (item 325b)", () => {
       setStopStatus("shop-a", "new-1", { kind: "error", message: "x" });
       expect(getStopStatus("shop-a", "note-job")).toBeNull();
       expect(getStopStatus("shop-a", "retry-job")).not.toBeNull();
+      // The first overflow after the note went removes an error, never the armed retry: it is still retrying and not queued.
+      setStopStatus("shop-a", "new-2", { kind: "error", message: "x" });
+      expect(getStopStatus("shop-a", "fill-0")).toBeNull();
+      expect(getStopStatus("shop-a", "retry-job")).toEqual({ kind: "retrying" });
+      expect(isStopQueued("shop-a", "retry-job")).toBe(false);
       // Errors go before an armed retry; with none left, the armed retry (its timer still pending) goes back to the queue.
       for (let i = 0; i < STOP_QUEUE_MAX; i++) setStopStatus("shop-a", `more-${i}`, { kind: "retrying" });
       expect(getStopStatus("shop-a", "retry-job")).toBeNull();
