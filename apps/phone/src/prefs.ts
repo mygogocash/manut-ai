@@ -14,6 +14,8 @@ import {
   type MobilePrefsStoreOptions,
 } from "@manut/mobile-ui/prefs";
 
+import { invoke } from "@tauri-apps/api/core";
+
 export * from "@manut/mobile-ui/prefs";
 
 export const PREFS_PLUGIN_NAME = "manut-prefs";
@@ -34,7 +36,6 @@ export function nativePrefsBacking(call?: PrefsPluginCall): MobilePrefsBacking {
     const full = `plugin:${PREFS_PLUGIN_NAME}|${command}`;
     if (call) return call(full, args);
     if (!isTauriRuntime()) throw new Error("The native preferences plugin is unavailable outside the Tauri shell.");
-    const { invoke } = await import("@tauri-apps/api/core");
     return invoke(full, args);
   };
   return {

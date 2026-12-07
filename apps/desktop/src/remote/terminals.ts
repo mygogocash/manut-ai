@@ -24,7 +24,8 @@ export interface TerminalShell {
   start(cwd: string | null, cols: number, rows: number, onData: (data: Uint8Array | string) => void, onExit: (code: number | null) => void): Promise<{ id: number }>;
   write(id: number, data: string): Promise<void>;
   resize(id: number, cols: number, rows: number): Promise<void>;
-  close(id: number): Promise<void>;
+  /** The answer (the app's shell says whether the exit was confirmed, item crfj) is not read here: a remote terminal's close starts nothing after it. */
+  close(id: number): Promise<unknown>;
   ack(id: number, bytes: number): void;
 }
 export interface TerminalOpen { project: string | null; cols: number; rows: number }
