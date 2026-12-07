@@ -708,13 +708,13 @@ export function approvalStoreContract(name: string, makeStore: StoreFactory): vo
         { name: "no stamps on the running side", setup: async () => {}, seenRevision: 1, running: {} },
         {
           name: "revised",
-          setup: async (s) => void (await s.revise("req", stampRequest({ options: [allow, deny] }, { turnId: "t1", attemptId: "a1" }))),
+          setup: async (s) => { await s.revise("req", stampRequest({ options: [allow, deny] }, { turnId: "t1", attemptId: "a1" })); },
           seenRevision: 1,
           running: { turnId: "t1", attemptId: "a1" },
         },
         { name: "another turn", setup: async () => {}, seenRevision: 1, running: { turnId: "t2", attemptId: "a1" } },
         { name: "another attempt", setup: async () => {}, seenRevision: 1, running: { turnId: "t1", attemptId: "a2" } },
-        { name: "withdrawn", setup: async (s) => void (await s.withdraw("req")), seenRevision: 1, running: { turnId: "t1" } },
+        { name: "withdrawn", setup: async (s) => { await s.withdraw("req"); }, seenRevision: 1, running: { turnId: "t1" } },
         {
           name: "expired",
           setup: async (_s, clock) => {
@@ -725,7 +725,7 @@ export function approvalStoreContract(name: string, makeStore: StoreFactory): vo
         },
         {
           name: "decided",
-          setup: async (s) => void (await s.decide(decision("req", "deny", 1, "owner@web"), { running: {} })),
+          setup: async (s) => { await s.decide(decision("req", "deny", 1, "owner@web"), { running: {} }); },
           seenRevision: 1,
           running: { turnId: "t1" },
         },
