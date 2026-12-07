@@ -372,16 +372,11 @@ describe("what comes by the local road (R9, R10)", () => {
     expect(kinds(await viaRelay.pushed(3)), "by the relay").toEqual([["buddy", "state"], ["buddy", "message"], ["kit", "state"]]);
     expect(kinds(await viaDoor.pushed(3)), "by the door").toEqual([["buddy", "state"], ["kit", "state"], ["kit", "message"]]);
     // Nothing else reached either: the other chat's message was held back from each.
-    // Let any in-flight encrypted frames arrive under real timers before advancing the 200 ms receive timeouts with fake timers.
-    await settle();
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
-    try {
-      const checks = [viaRelay, viaDoor].map((session) => session.pushed(1, 200).catch(() => []));
-      await vi.advanceTimersByTimeAsync(200);
-      expect(await Promise.all(checks)).toEqual([[], []]);
-    } finally {
-      vi.clearAllTimers();
-      vi.useRealTimers();
+    // A read-only list request on each stream queues behind every event from publish() on s.sending, so any leaked event
+    // is drained into the session's pushed buffer before the list reply arrives.
+    for (const session of [viaRelay, viaDoor]) {
+      await session.request({ t: "list" });
+      expect(await session.pushed(1, 1).catch(() => [])).toEqual([]);
     }
   });
 
