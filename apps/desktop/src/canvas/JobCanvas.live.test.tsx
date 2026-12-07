@@ -298,6 +298,31 @@ describe("the job canvas, mounted", () => {
     }
   });
 
+  it("does not close the canvas that replaced the one that asked, when the question's thread opens late (CodeRabbit on #726)", async () => {
+    const job = await demoJob("late-parcels");
+    vi.spyOn(getStore().actions, "missionJob").mockResolvedValue(job);
+    const thread = vi.spyOn(getStore().actions, "newThreadWith");
+    let open: (id: string | null) => void = () => {};
+    thread.mockImplementation(() => new Promise((yes) => (open = yes)));
+    refresh();
+    getStore().actions.openCanvas({ kind: "job", job: job.id });
+    act(() => root.render(<JobCanvas canvas={{ kind: "job", job: job.id }} covers={true} />));
+    await settle();
+    type(host.querySelector("textarea")!, "Why Tuesday?");
+    act(() => {
+      host.querySelector("textarea")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    });
+    // the asking canvas goes and another opens before the thread does
+    act(() => root.render(null));
+    getStore().actions.openCanvas({ kind: "job", job: job.id });
+    await act(async () => {
+      open("t1");
+      for (let i = 0; i < 5; i++) await Promise.resolve();
+    });
+    expect(getStore().getSnapshot().ui.canvas).not.toBeNull();
+    thread.mockReset();
+  });
+
   it("keeps the correction form and its focus when a routine save settles after Something was wrong was reopened", async () => {
     let finish: (v: unknown) => void = () => {};
     vi.spyOn(getStore().actions, "routineCreate").mockImplementation(() => new Promise((yes) => (finish = yes)) as never);

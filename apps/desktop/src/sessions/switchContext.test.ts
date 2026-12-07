@@ -119,13 +119,15 @@ test("what the refused close replays is held to the daemon's ordinals, so the sa
   s.sinks[0](turn);
   refuse(new Error("close refused"));
   await switching;
-  // the drain applied ordinal 5, so the reconnect handing it back is skipped, and an older one with it
+  // The drain delivered ordinal 5 to the consumers once (CodeRabbit on #726: the mark it records would otherwise make a reconnect's
+  // replay skip it, and a workflow step would never hear its turn end), so the reconnect handing it back is skipped, and an older one with it.
+  expect(heard).toEqual(["chat-9:5"]);
   s.sinks[0](turn);
   s.sinks[0]({ event: "turn.start", daemon_event: "chat-9:4" } as ChatEvent);
-  expect(heard).toEqual([]);
+  expect(heard).toEqual(["chat-9:5"]);
   // a later ordinal still applies
   s.sinks[0]({ event: "turn.start", daemon_event: "chat-9:6" } as ChatEvent);
-  expect(heard).toEqual(["chat-9:6"]);
+  expect(heard).toEqual(["chat-9:5", "chat-9:6"]);
 });
 
 test("an event heard while a close that then succeeds is pending is dropped, as before", async () => {

@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import type { MachinePreview, MacRemote } from "@manut/machine-client";
-import { OWNER_TAP as TAP } from "../../ui/owner";
-import type { MacStrings } from "../strings";
+import { OWNER_TAP as TAP } from "@manut/ui-kit";
+import type { MacStrings } from "../strings/mac";
 
 const COLUMN: CSSProperties = { display: "flex", flexDirection: "column", gap: 8 };
 

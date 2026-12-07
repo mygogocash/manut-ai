@@ -745,6 +745,11 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     const n = Number(ev.daemon_event.slice(split + 1));
     return split > 0 && Number.isSafeInteger(n) && n > 0 ? { process: ev.daemon_event.slice(0, split), n } : null;
   };
+  /** A helper lane's budget, its Stop and its end read its events once the chat has them (item 102h), and so do the chat's watchers. */
+  const deliverToConsumers = (id: string, ev: ChatEvent) => {
+    runs.event(id, ev);
+    for (const w of [...chatWatchers]) w(id, ev);
+  };
   const onAgentEvent = (id: string, proc: ChatProc) => {
     const handle = handleAgentEvent(id, proc, new Map());
     return (ev: ChatEvent) => {
@@ -786,11 +791,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       // while the connection was down, in this very run, which a workflow step (its item 272 `asked` marker) or a helper run's end
       // and budget still wait for (267b review). Its notification stays the replay's to skip, as `handleAgentEvent` decides.
       const gap = ev.replay === true && proc.reconnectReplay === true && unseen;
-      const deliver = (one: ChatEvent) => {
-        // a helper lane's budget, its Stop and its end read its events once the chat has them (item 102h)
-        runs.event(id, one);
-        for (const w of [...chatWatchers]) w(id, one);
-      };
+      const deliver = (one: ChatEvent) => deliverToConsumers(id, one);
       if (current && ev.event === "session.live") {
         // The lane takes input now (`handle` cleared `replaying`), so what the replay held may send its next step or interrupt.
         const held = proc.gapHeld ?? [];
@@ -2842,6 +2843,12 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
           daemonEventHigh.set(ordinal.process, ordinal.n);
         }
         handle(ev);
+        // Recording the ordinal makes a later replay of this event skip as seen, so this drain is the only chance the consumers (a
+        // helper run, a workflow step) have of it: a turn end that came during the refused close must still end the step. A replayed
+        // event waits for `session.live` like `onAgentEvent`'s, and one of an old history is not delivered (CodeRabbit on #726).
+        if (ev.replay === true) {
+          if (p.reconnectReplay === true && p.replaying && ordinal) (p.gapHeld ??= []).push(ev);
+        } else if (ev.event !== "session.kept" && ev.event !== "session.live") deliverToConsumers(id, ev);
       }
       return false;
     }

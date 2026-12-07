@@ -5,7 +5,7 @@ type Doc = { visibilityState: "visible" | "hidden"; addEventListener: (t: string
 
 async function withDoc() {
   const listeners: (() => void)[] = [];
-  const doc: Doc = { visibilityState: "visible", addEventListener: (t, f) => void (t === "visibilitychange" && listeners.push(f)) };
+  const doc: Doc = { visibilityState: "visible", addEventListener: (t, f) => { if (t === "visibilitychange") listeners.push(f); } };
   (globalThis as { document?: unknown }).document = doc;
   vi.resetModules();
   const clock = await import("./clock");

@@ -7,19 +7,44 @@
 // The form only makes the file. Allowing it to run stays on the card (item 91): a saved workflow is a new file the person has
 // not allowed, and the form never writes an allowance.
 import { isHookEvent, type HookEvent } from "./hooks";
-import { readWorkflow, STEPS_MAX, type Workflow, type WorkflowFile, type WorkflowWhy } from "./file";
+import { readWorkflow, STEPS_MAX, type Step, type Workflow, type WorkflowFile, type WorkflowWhy } from "./file";
 import { isWorkflowLevel, type WorkflowLevel } from "./level";
-import type { WorkflowsHost, WriteWhy } from "./host";
+import type { RemoveResult, WorkflowsHost, WriteWhy } from "./host";
 
 export type ScheduleKind = "none" | "daily" | "weekly" | "monthly";
+
+/** The four kinds of step the form writes (item 271c; item 273 made the file take them). */
+export type StepKind = Step["kind"];
+export const STEP_KINDS: readonly StepKind[] = ["say", "ask", "wait", "if"];
+
+/** One step as it is typed (item 271c). Every field is text, as an input gives it, and a kind keeps the fields of the others, so
+ *  changing a step's kind and back loses nothing the person typed. Only the fields of its own kind are written. */
+export interface StepDraft {
+  kind: StepKind;
+  /** a message (`say`) or a question for the person (`ask`) */
+  text: string;
+  /** a wait's minutes, as typed */
+  minutes: string;
+  /** an `if` step's words to look for in the agent's last answer */
+  has: string;
+  /** an `if` step's jumps: a step's number as the form shows it, or "end" */
+  yes: string;
+  no: string;
+}
+
+/** A blank step of `kind`; an `if` step starts by ending the run on both answers, which is always a jump the file takes. */
+export const blankStep = (kind: StepKind = "say"): StepDraft => ({ kind, text: "", minutes: "", has: "", yes: "end", no: "end" });
+/** A message step holding `text`. */
+export const say = (text: string): StepDraft => ({ ...blankStep("say"), text });
 
 /** What the form holds while it is typed. Every field is text or a plain choice, as an input gives it. */
 export interface Draft {
   name: string;
   project: string;
   agent: string;
-  /** One text per step; a blank one is left out of the file. */
-  steps: string[];
+  /** In the order they run. A blank message or question is left out of the file, and the jumps of the `if` steps are written
+   *  as the numbers of the steps that are written (see `draftText`). */
+  steps: StepDraft[];
   schedule: ScheduleKind;
   /** 24-hour HH:MM */
   at: string;
@@ -35,13 +60,37 @@ export interface Draft {
   level: WorkflowLevel | "";
 }
 
-export const emptyDraft = (): Draft => ({ name: "", project: "", agent: "", steps: [""], schedule: "none", at: "09:00", weekdays: [1, 2, 3, 4, 5], day: "1", timeZone: "", webhook: "", level: "" });
+export const emptyDraft = (): Draft => ({ name: "", project: "", agent: "", steps: [blankStep()], schedule: "none", at: "09:00", weekdays: [1, 2, 3, 4, 5], day: "1", timeZone: "", webhook: "", level: "" });
+
+/** Whether a step is written: a blank message or question is left out, as it always was; a wait or an `if` is always written, so
+ *  one the person has not finished is refused by the reader for its own reason instead of vanishing. */
+const written = (s: StepDraft): boolean => (s.kind === "say" || s.kind === "ask" ? s.text.trim() !== "" : true);
+
+/** A jump as the file has it: "end", or the number the step has in the written list. The form numbers its steps as it shows
+ *  them, blanks included, and a blank one is not written, so the number is moved past the blanks before it. A jump that is
+ *  neither "end" nor a whole number is written as typed, for the reader to refuse. */
+const jumpOut = (v: string, steps: readonly StepDraft[]): string | number => {
+  const j = v.trim();
+  if (!/^\d{1,3}$/.test(j)) return j;
+  const n = Number(j);
+  // the steps written before the target, then the target itself (or the next one written, when the target is blank)
+  return steps.slice(0, Math.max(0, n - 1)).filter(written).length + 1;
+};
+
+/** One step as the file writes it: a message is a plain string, the others the objects item 273 describes. */
+function stepOut(s: StepDraft, all: readonly StepDraft[]): unknown {
+  if (s.kind === "say") return s.text.trim();
+  if (s.kind === "ask") return { ask: s.text.trim() };
+  // a wait that is not a whole number of minutes is written as typed, so the reader refuses it
+  if (s.kind === "wait") return { wait: /^\d{1,6}$/.test(s.minutes.trim()) ? Number(s.minutes.trim()) : s.minutes.trim() };
+  return { if: s.has.trim(), yes: jumpOut(s.yes, all), no: jumpOut(s.no, all) };
+}
 
 /** The draft as the file's text: the same fields in the same order as the example in file.ts, two-space indented, ending in a
  *  newline. A blank step is left out and a text is trimmed, as the reader trims it, so the digest the person allows is that of
  *  a tidy file. */
 export function draftText(d: Draft): string {
-  const o: Record<string, unknown> = { name: d.name.trim(), project: d.project.trim(), agent: d.agent.trim(), steps: d.steps.map((s) => s.trim()).filter(Boolean) };
+  const o: Record<string, unknown> = { name: d.name.trim(), project: d.project.trim(), agent: d.agent.trim(), steps: d.steps.filter(written).map((s) => stepOut(s, d.steps)) };
   if (d.schedule === "daily") o.schedule = { kind: "daily", at: d.at.trim() };
   if (d.schedule === "weekly") o.schedule = { kind: "weekly", at: d.at.trim(), weekdays: [...new Set(d.weekdays)].sort((a, b) => a - b) };
   if (d.schedule === "monthly") o.schedule = { kind: "monthly", at: d.at.trim(), day: d.day.trim() === "last" ? "last" : /^\d{1,2}$/.test(d.day.trim()) ? Number(d.day.trim()) : d.day.trim() };
@@ -51,10 +100,17 @@ export function draftText(d: Draft): string {
   return `${JSON.stringify(o, null, 2)}\n`;
 }
 
+/** A step of a workflow as the form holds it (item 271c). A file's jumps are already the numbers of its steps, as the form shows. */
+function stepDraftOf(s: Step): StepDraft {
+  if (s.kind === "say" || s.kind === "ask") return { ...blankStep(s.kind), text: s.text };
+  if (s.kind === "wait") return { ...blankStep("wait"), minutes: String(s.minutes) };
+  return { ...blankStep("if"), has: s.has, yes: String(s.yes), no: String(s.no) };
+}
+
 /** The draft an existing workflow opens the form on (item 271b), so an edit starts from what the file says and writes back the
  *  same fields. A time the file has is shown whatever its kind; a schedule none leaves the form's own defaults. */
 export function draftOf(wf: Workflow): Draft {
-  const d: Draft = { ...emptyDraft(), name: wf.name, project: wf.project, agent: wf.agent, steps: wf.steps.map((s) => (s.kind === "say" ? s.text : "")), timeZone: wf.timeZone ?? "", webhook: wf.webhook ?? "", level: wf.level ?? "" };
+  const d: Draft = { ...emptyDraft(), name: wf.name, project: wf.project, agent: wf.agent, steps: wf.steps.map(stepDraftOf), timeZone: wf.timeZone ?? "", webhook: wf.webhook ?? "", level: wf.level ?? "" };
   const s = wf.schedule;
   if (s?.kind === "daily") return { ...d, schedule: "daily", at: s.at };
   if (s?.kind === "weekly") return { ...d, schedule: "weekly", at: s.at, weekdays: [...s.weekdays] };
@@ -94,17 +150,27 @@ export function checkDraft(d: Draft, existing: readonly WorkflowFile[], editing?
 /** Whether the person has typed anything yet, so a fresh form does not open on a list of reasons. */
 export const touched = (d: Draft): boolean => JSON.stringify(d) !== JSON.stringify(emptyDraft());
 
-/** The draft with step `i` set to `text`. */
-export const withStep = (d: Draft, i: number, text: string): Draft => ({ ...d, steps: d.steps.map((s, j) => (j === i ? text : s)) });
+/** The draft with step `i` changed by `patch`. The first step stays a message: the lane's first message is always one, and the
+ *  reader refuses a file that starts with anything else. */
+export const withStep = (d: Draft, i: number, patch: Partial<StepDraft>): Draft => ({
+  ...d,
+  steps: d.steps.map((s, j) => (j === i ? { ...s, ...patch, ...(i === 0 ? { kind: "say" as const } : {}) } : s)),
+});
 
-/** The draft with a blank step added at the end, up to the file's cap. */
-export const withNewStep = (d: Draft): Draft => (d.steps.length >= STEPS_MAX ? d : { ...d, steps: [...d.steps, ""] });
+/** The draft with a blank step of `kind` added at the end, up to the file's cap. */
+export const withNewStep = (d: Draft, kind: StepKind = "say"): Draft => (d.steps.length >= STEPS_MAX ? d : { ...d, steps: [...d.steps, blankStep(kind)] });
 
-/** The draft without step `i`; the form always keeps one step to type in. */
+/** The draft without step `i`; the form always keeps one step to type in. A jump to a step after it follows that step to its new
+ *  number, so removing a step never moves an `if` to a different step. A jump to the removed step now lands on the one that
+ *  followed it, which is the nearest step that is still there. */
 export const withoutStep = (d: Draft, i: number): Draft => {
-  const steps = d.steps.filter((_, j) => j !== i);
-  return { ...d, steps: steps.length ? steps : [""] };
+  const shift = (v: string): string => (/^\d{1,3}$/.test(v.trim()) && Number(v.trim()) > i + 1 ? String(Number(v.trim()) - 1) : v);
+  const steps = d.steps.filter((_, j) => j !== i).map((s) => (s.kind === "if" ? { ...s, yes: shift(s.yes), no: shift(s.no) } : s));
+  return { ...d, steps: steps.length ? steps : [blankStep()] };
 };
+
+/** The draft with the lane's level set; "" for none. */
+export const withLevel = (d: Draft, level: WorkflowLevel | ""): Draft => ({ ...d, level });
 
 /** The draft with weekday `day` on or off. */
 export const withDay = (d: Draft, day: number, on: boolean): Draft => ({ ...d, weekdays: on ? [...new Set([...d.weekdays, day])].sort((a, b) => a - b) : d.weekdays.filter((x) => x !== day) });
@@ -141,6 +207,38 @@ export async function saveChecked(
   return wrote.ok ? { ok: true, file: checked.file } : { ok: false, why: wrote.why };
 }
 
-/** Whether the form can edit `wf` without losing anything (item 273): the form holds plain messages only, so a workflow with an
- *  ask, a wait or an if step is edited in its file, as it was written, and the form never flattens it into messages. */
-export const formCanEdit = (wf: Workflow): boolean => wf.steps.every((s) => s.kind === "say");
+/** The longest file name the shell takes, in bytes (workflows.rs `NAME_MAX`). */
+export const FILE_NAME_MAX = 100;
+
+export type RenameCheck = { ok: true; file: string } | { ok: false; why: "name" | "same" | "exists" };
+
+/** The file name typed for a rename (item 271c) as the shell would take it: `.json` is added when it was left off, and it must
+ *  be a plain name (a letter or digit first, then letters, digits, `.`, `_` and `-`), not the file's own name and not one the
+ *  folder lists already, whatever its case, a file that is not a workflow included. The shell checks each again at the move. */
+export function checkRename(typed: string, current: string, existing: readonly WorkflowFile[]): RenameCheck {
+  const t = typed.trim();
+  const file = /\.json$/i.test(t) ? t : `${t}.json`;
+  if (file.length > FILE_NAME_MAX || !/^[A-Za-z0-9][A-Za-z0-9._-]*\.json$/.test(file)) return { ok: false, why: "name" };
+  if (file === current) return { ok: false, why: "same" };
+  if (existing.some((f) => f.file.toLowerCase() === file.toLowerCase())) return { ok: false, why: "exists" };
+  return { ok: true, file };
+}
+
+/** Deletes the workflow the card was drawn from (item 271c): the shell removes the file only while its text still has the digest
+ *  the card showed, and drops its allowance with it. Nothing else is touched: a webhook address made for the file is listed on
+ *  the page as one with no workflow, for the person to stop. */
+export function saveRemove(was: Pick<Workflow, "file" | "digest">, host: Pick<WorkflowsHost, "remove">): Promise<RemoveResult> {
+  return host.remove(was.file, was.digest);
+}
+
+/** Renames the workflow the card was drawn from (item 271c) to the checked name. The text is not changed, and the shell moves
+ *  the file only while it still has the digest the card showed; the allowance is kept by file name, so the person allows the
+ *  workflow again under its new name. */
+export async function saveRename(
+  to: Extract<RenameCheck, { ok: true }>,
+  was: Pick<Workflow, "file" | "digest">,
+  host: Pick<WorkflowsHost, "rename">,
+): Promise<{ ok: true; file: string } | { ok: false; why: WriteWhy }> {
+  const moved = await host.rename(was.file, to.file, was.digest);
+  return moved.ok ? { ok: true, file: to.file } : { ok: false, why: moved.why };
+}

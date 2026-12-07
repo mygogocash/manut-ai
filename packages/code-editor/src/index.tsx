@@ -2,17 +2,15 @@
 // lane's file with the very same editor and the same pinned versions). The host gives the editor's spoken label and, where its
 // stylesheet names colours differently, the names of the variables to read; nothing here knows a dictionary or a theme.
 import { useEffect, useLayoutEffect, useRef } from "react";
-import { EditorState, type Extension } from "@codemirror/state";
+import { Compartment, EditorState, type Extension } from "@codemirror/state";
 import { EditorView, drawSelection, keymap, lineNumbers } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { HighlightStyle, defaultHighlightStyle, syntaxHighlighting } from "@codemirror/language";
-import { javascript } from "@codemirror/lang-javascript";
-import { json } from "@codemirror/lang-json";
-import { html } from "@codemirror/lang-html";
-import { css } from "@codemirror/lang-css";
-import { markdown } from "@codemirror/lang-markdown";
-import { python } from "@codemirror/lang-python";
-import { rust } from "@codemirror/lang-rust";
+import { loadLanguage, loadedLanguage } from "./languages";
+
+// What the hosts' tests need to look into a mounted editor and to steer the pack loads, without each host depending on CodeMirror.
+export { EditorView };
+export { languageLoadersForTest, languagePackFor, loadLanguage, loadedLanguage, resetLanguagesForTest } from "./languages";
 
 /** The CSS variables the editor reads, each a full `var(...)` expression. The defaults are the desktop's names. */
 export interface EditorPalette {
@@ -39,22 +37,14 @@ function highlight(p: EditorPalette): HighlightStyle {
   } : {}) })));
 }
 
-function fileLanguage(path: string): Extension {
-  const ext = path.split(".").at(-1)?.toLowerCase();
-  if (ext && ["js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts"].includes(ext)) return javascript({ typescript: ["ts", "tsx", "mts", "cts"].includes(ext), jsx: ext === "jsx" || ext === "tsx" });
-  if (ext === "json") return json();
-  if (ext === "html" || ext === "htm") return html();
-  if (ext === "css") return css();
-  if (ext === "md" || ext === "markdown") return markdown();
-  if (ext === "py") return python();
-  if (ext === "rs") return rust();
-  return [];
-}
+// The language sits in a compartment so a pack that arrives late is swapped in with one reconfigure, which leaves the document,
+// the selection, the undo history and the scroll untouched. Until then (or for good, if the pack fails to load) the text is plain.
+const language = new Compartment();
 export function sourceState(path: string, text: string, extensions: Extension[] = []): EditorState {
   return EditorState.create({ doc: text, extensions: [
     // Use the file's line endings when serializing, so an unchanged CRLF file stays byte-for-byte unchanged.
     EditorState.lineSeparator.of(text.includes("\r\n") ? "\r\n" : text.includes("\r") && !text.includes("\n") ? "\r" : "\n"),
-    fileLanguage(path), ...extensions,
+    language.of(loadedLanguage(path) ?? []), ...extensions,
   ] });
 }
 export interface CodeEditorProps {
@@ -88,7 +78,15 @@ export default function CodeMirrorFile({ path, text, busy, label, onChange, onSa
     const editor = new EditorView({ parent: parent.current, state: rebuild.current(initial.current) });
     view.current = editor;
     editor.focus();
-    return () => { view.current = null; editor.destroy(); };
+    // The pack loads after the first paint. A late answer is dropped unless this very editor is still the live one (a path change,
+    // a label change or an unmount destroys it), and a failed load is left as plain text: the file stays readable and editable.
+    let live = true;
+    if (!loadedLanguage(path)) {
+      loadLanguage(path).then((ext) => {
+        if (live && ext && view.current === editor) editor.dispatch({ effects: language.reconfigure(ext) });
+      }).catch(() => undefined);
+    }
+    return () => { live = false; view.current = null; editor.destroy(); };
     // The editor belongs to this file. External reloads replace its document below without remounting it per keystroke.
   }, [path, label, palette]);
   useEffect(() => {

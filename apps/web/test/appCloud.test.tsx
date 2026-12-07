@@ -2,13 +2,12 @@
 // and signs out through @manut/mobile-ui's `webTransport` on the browser's fetch, with this origin's cookies and the
 // app's header and no credential of its own; in practice mode and the tests, `pilotTransport` answers those calls from
 // the `PilotApi` as the API would, refusals included, so the app reads both alike.
-import { cloudClient, webTransport } from "@manut/mobile-ui";
+import { cloudClient, webTransport, appEn as s } from "@manut/mobile-ui";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ApiError } from "../src/api";
 import { apiErrorOf, pilotTransport } from "../src/app/cloud";
 import { OwnerApp } from "../src/app/OwnerApp";
-import { en as s } from "../src/app/strings";
 import { OWNED } from "./appKit";
 import { renderWithApi, stubApi } from "./helpers";
 

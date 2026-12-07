@@ -10,6 +10,7 @@
 /// Only the Worker reaches these paths: a write also needs the `x-summary` header, as `x-updates` and `x-people` are.
 
 import { readJsonBody } from "./body";
+import { actorOr, auditPutSync } from "./audit-log";
 import { isValidTenant } from "./companies";
 
 /// When a summary posts unless the owner says otherwise: eight in the morning, in the shop's time zone.
@@ -87,18 +88,36 @@ export async function summaryTenantRoute(storage: DurableObjectStorage, request:
   // A field the body leaves out keeps the value the store holds at this very moment. The read and the put below have no await
   // between them, so no other write can come in between: a request that read the record earlier and paused can never put a
   // stale switch back over a turn-off another device completed meanwhile.
-  const held = readSwitch(storage.kv, body.tenant);
-  // A write that names `ifUpdatedAt` (the rollback of a turn-on whose clock could not be made) lands only while the record is
-  // still the very one the caller wrote. The compare and the put share this synchronous stretch, so a newer save from another
-  // device is never turned off by a rollback that read the record before it. The held record comes back with 409 for the caller.
-  if (body.ifUpdatedAt !== undefined && held.updatedAt !== body.ifUpdatedAt) return json(held, 409);
-  // The stamp is the revision token, so it must differ from the one held even for two saves in one millisecond.
-  let stamp = new Date().toISOString();
-  if (stamp === held.updatedAt) stamp = new Date(Date.parse(stamp) + 1).toISOString();
-  const record: SummarySwitch = { on: body.on ?? held.on, hour: body.hour ?? held.hour, minute: body.minute ?? held.minute,
-    timeZone: body.timeZone ?? held.timeZone, language: body.language ?? held.language, updatedAt: stamp };
-  storage.kv.put(key(body.tenant), record);
-  return json(record);
+  // The owner the Worker checked is named for the audit entry; a body naming an actor the log cannot keep is refused whole.
+  const actor = actorOr(body.actor, { kind: "owner" });
+  if (!actor) return json({ error: "invalid_request" }, 400);
+  const tenant = body.tenant;
+  const ifUpdatedAt = body.ifUpdatedAt;
+  // Narrowed here, since a closure below would lose what the checks above proved about the body.
+  const { on, hour, minute, timeZone, language } = body as { on?: boolean; hour?: number; minute?: number; timeZone?: string;
+    language?: SummaryLanguage };
+  // The switch and its audit entry are one write, so an entry exists exactly when the change does. Only a change of `on` is
+  // logged: an edit of the hour or language, or the same value again, writes none.
+  const result = storage.transactionSync((): { record: SummarySwitch; stale: boolean } => {
+    const held = readSwitch(storage.kv, tenant);
+    // A write that names `ifUpdatedAt` (the rollback of a turn-on whose clock could not be made) lands only while the record's
+    // stamp is still the very one the caller wrote, so a newer save from another device is never turned off by a rollback that
+    // read the record before it. The held record comes back with 409 for the caller.
+    if (ifUpdatedAt !== undefined && held.updatedAt !== ifUpdatedAt) return { record: held, stale: true };
+    // The stamp is the revision token, so it must be strictly later than the one held: the later of now and one millisecond past
+    // the held stamp. Reusing a stamp for a third save in the same millisecond would let an older rollback match a newer save.
+    const heldMs = held.updatedAt === null ? Number.NaN : Date.parse(held.updatedAt);
+    const stampMs = Number.isNaN(heldMs) ? Date.now() : Math.max(Date.now(), heldMs + 1);
+    const next: SummarySwitch = { on: on ?? held.on, hour: hour ?? held.hour, minute: minute ?? held.minute,
+      timeZone: timeZone ?? held.timeZone, language: language ?? held.language, updatedAt: new Date(stampMs).toISOString() };
+    storage.kv.put(key(tenant), next);
+    if (next.on !== held.on) {
+      const action = next.on ? "summary.turned_on" : "summary.turned_off";
+      auditPutSync(storage.kv, tenant, { actor, action, subject: {}, outcome: "ok" }, action);
+    }
+    return { record: next, stale: false };
+  });
+  return result.stale ? json(result.record, 409) : json(result.record);
 }
 
 /// Part of the TenantObject's tenant wipe: the switch.

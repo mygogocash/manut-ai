@@ -50,4 +50,15 @@ describe("the mock's new and cloned projects", () => {
     expect(g.__manutFolders["/home/you/code/given"]).toBe("empty");
     expect(g.__manutBranches?.["/home/you/code/given"]).toBe("trunk");
   });
+
+  it("keeps the fixture repository's own default branch when a clone into its folder is refused with the branch map unset", async () => {
+    const host = new MockHost({ __manutMockAgents: ["claude"] });
+    const g = (host as unknown as { g: { __manutCloneFails?: string[]; __manutBranches?: Record<string, string>; __manutFolders?: Record<string, string> } }).g;
+    g.__manutCloneFails = ["acme/gone"];
+    g.__manutFolders = { "/home/you/code/manut": "empty" };
+    expect(g.__manutBranches).toBeUndefined();
+    await expect(host.projectClone("acme/gone", "/home/you/code/manut")).rejects.toThrow(/clone_failed/);
+    expect(g.__manutBranches?.["/home/you/code/manut"]).toBe("feat/session-controls");
+    await expect(host.laneWorktree("/home/you/code/manut", ["manut/one"])).resolves.toMatchObject({ branch: "manut/one" });
+  });
 });

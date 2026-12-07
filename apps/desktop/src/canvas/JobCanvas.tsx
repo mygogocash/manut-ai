@@ -850,13 +850,17 @@ export function JobCanvas({ canvas, covers = false }: { canvas: CanvasRef; cover
     store.dispatch({ type: "error", message: null });
     // A new conversation with whoever the runtime says takes questions about the job: the member, or Manut on Connected,
     // where a member has no conversations (item 238g's `askTo`).
+    // The canvas that sent the question is the only one its answer may close: one that went (unmounted, or another job shown) must not
+    // close the canvas that replaced it (CodeRabbit on #726).
+    const current = guard.ticket();
+    const jobAsked = job.id;
     const sent = await sendAsk(s, { to: "thread", bot: job.askTo ?? job.bot }, jobQuestion(job.title, words));
     asking.current = false;
     if (!sent) setAskError(store.getState().lastError || t("card.notTaken"));
     // The question's thread opens behind a canvas that covers the page, where its answer and its send error could not be seen, so the
     // canvas gives the page back, as a page opened from it does; beside the chat it stays, and a thread that was not made keeps it open
     // (CodeRabbit on #527).
-    else if (coversNow.current && sent.to === "thread") s.closeCanvas();
+    else if (coversNow.current && sent.to === "thread" && current() && shown.current === jobAsked) s.closeCanvas();
     return !!sent;
   };
 

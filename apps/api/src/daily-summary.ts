@@ -27,7 +27,7 @@ import type { UsageState } from "./model-meter";
 import { bangkokMonth, ceilSatang, costMillisatang, effectiveCap, gatewaySettings, MILLISATANG_PER_SATANG, priceOf,
   worstCaseMillisatang, type GatewaySettingsEnv } from "./model-price";
 import type { ChatRequest, ModelProvider } from "./model-provider";
-import { callerOf, readShop, type PeopleEnv } from "./people";
+import { callerOf, ownerActor, readShop, type PeopleEnv } from "./people";
 import { isHour, isLanguage, isMinute, isTimeZone, type SummaryLanguage, type SummarySwitch } from "./summary-store";
 import { authCall, scheduleStub, tenantCall, type TenantDataEnv } from "./tenant-data";
 import { MAX_SUMMARY_CHARS, postUpdate, UPDATE_KINDS, type DayCounts } from "./update-store";
@@ -112,7 +112,7 @@ export async function summaryRoute(request: Request, url: URL, env: SummaryEnv):
     // stops even if the clock cannot be told now.
     if (next.on && !(await setClock(env, shop.tenant, next))) return json({ error: "summary_unavailable" }, 503);
     const written = await tenantCall(env, shop.tenant, "/summary", { method: "POST",
-      headers: { "content-type": "application/json", "x-summary": "1" }, body: JSON.stringify({ tenant: shop.tenant, ...change }) }).catch(() => null);
+      headers: { "content-type": "application/json", "x-summary": "1" }, body: JSON.stringify({ tenant: shop.tenant, ...change, actor: ownerActor(caller) }) }).catch(() => null);
     if (!written?.ok) {
       await written?.body?.cancel();
       if (next.on) {

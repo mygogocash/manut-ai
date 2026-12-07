@@ -1442,7 +1442,9 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
     // branch this attempt made goes (CodeRabbit on #615).
     const key = path.replace(/\/+$/, "");
     const folderWas = this.g.__manutFolders?.[key];
-    const branchWas = this.g.__manutBranches?.[key];
+    // The fixture's own repository counts as having its branch even while the map is unset, as `branch()` and `laneWorktree()` read it.
+    const branchWas = this.g.__manutBranches ? this.g.__manutBranches[key]
+      : key === "/home/you/code/manut" ? "feat/session-controls" : undefined;
     const made = await this.projectNew(path);
     const g = this.g as unknown as { __manutCloneFails?: string[]; __manutCloneHold?: Promise<void> };
     if (g.__manutCloneHold) await g.__manutCloneHold;
@@ -2596,7 +2598,7 @@ class MockChat {
       this.at(60, () => this.emit({ event: "tool.start", tool_id: `t${this.seq}`, name: "read_file", detail: "README.md" }));
       this.at(300, () => this.emit({ event: "tool.end", tool_id: `t${this.seq}`, name: "", ok: true, ms: 240 }));
       const pics = i.images?.length ? ` (${i.images.length} picture${i.images.length > 1 ? "s" : ""})` : "";
-      this.say(`(mock ${agentDef(this.agent).label}) You said: ${text}${pics}`, 360);
+      this.say(`(${agentDef(this.agent).label}, Practice) You said: ${text}${pics}`, 360);
       this.at(800, () => this.end("done"));
     } else if (i.kind === "rewind") {
       if (!MOCK_REWINDS.includes(this.agent)) throw new Error(`${agentDef(this.agent).label} cannot take a message back here`);

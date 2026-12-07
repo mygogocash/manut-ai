@@ -675,7 +675,7 @@ export function TermNote({ text }: { text: string | null | undefined }) {
   if (!text) return null;
   return (
     <div className="ss-ended" role="status" data-testid="session-term-note">
-      <span className="ss-ended-t">{text}</span>
+      <span className="ss-ended-t ss-ended-wrap">{text}</span>
     </div>
   );
 }
