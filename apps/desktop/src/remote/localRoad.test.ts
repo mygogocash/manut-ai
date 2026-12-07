@@ -226,7 +226,7 @@ describe("the choice and its consent are kept by the page (R9)", () => {
     localStorage.setItem(LOCAL_KEY, JSON.stringify({ on: true, consent: { at: NOW, version: LOCAL_CONSENT_VERSION } }));
     writeChoice({ on: true, consent: { at: NOW, version: CONSENT_VERSION } });
     resumeRemote();
-    await vi.waitFor(() => expect(door.calls[0]).toBe("on"));
+    await waitFor(() => door.calls[0] === "on");
     // with the main switch off at launch, nothing starts at all
     turnOff();
     door.calls.length = 0;

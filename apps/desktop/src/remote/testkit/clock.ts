@@ -40,7 +40,13 @@ export class ManualClock implements Timers {
   }
 }
 
+/** Yields one event-loop turn via setImmediate when available so in-memory promise drains avoid Node's 1 ms setTimeout clamp. */
+const nextTurn = (): Promise<void> =>
+  typeof setImmediate === "function"
+    ? new Promise<void>((resolve) => setImmediate(resolve))
+    : new Promise<void>((resolve) => setTimeout(resolve, 0));
+
 /** Lets every promise and microtask that is ready run. */
 export async function settle(rounds = 20): Promise<void> {
-  for (let i = 0; i < rounds; i++) await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  for (let i = 0; i < rounds; i++) await nextTurn();
 }

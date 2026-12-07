@@ -22,10 +22,18 @@ export const ORIGIN = "https://dev.manut.xyz";
 export const RP: RelyingParty = { id: "dev.manut.xyz", origin: ORIGIN };
 
 export async function waitFor(check: () => boolean, rounds = 400): Promise<void> {
+  // Drain ready microtasks/callbacks with setImmediate first, then fall back to 1 ms timers up to a wall-clock deadline so
+  // off-thread WebCrypto operations never trip an early timeout on a loaded runner.
+  const deadline = Date.now() + Math.max(rounds * 5, 2_000);
   for (let i = 0; i < rounds; i++) {
     if (check()) return;
-    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    await settle(1);
   }
+  while (Date.now() < deadline) {
+    if (check()) return;
+    await new Promise<void>((resolve) => setTimeout(resolve, 1));
+  }
+  if (check()) return;
   throw new Error("waited too long");
 }
 

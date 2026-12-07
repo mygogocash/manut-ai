@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { DESKTOP_NAME } from "@manut/machine-client";
 import { toBase64Url } from "@manut/remote-channel";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PLAIN } from "./chats";
 import { settle } from "./clock";
 import { type Harness, macHarness, RP, turnOn } from "./harness";
@@ -276,14 +276,39 @@ function silentAndCounted(heard: number) {
   return { wrap, shut: () => shut };
 }
 
+/** Drives a promise whose connect timeout runs after async WebCrypto hello work, advancing fake timers only once a timer is armed. */
+async function settleWithFakeTimers<T>(promise: Promise<T>, stepMs = 20, maxSteps = 2_000): Promise<T> {
+  let done = false;
+  const wrapped = promise.finally(() => {
+    done = true;
+  });
+  // Attach a catch handler so a fast rejection during timer stepping never triggers an unhandledRejection warning.
+  wrapped.catch(() => undefined);
+  for (let steps = 0; !done && steps < maxSteps; steps++) {
+    await settle(1);
+    if (!done && vi.getTimerCount() > 0) await vi.advanceTimersByTimeAsync(stepMs);
+  }
+  if (!done) throw new Error("timed out waiting for fake timers to settle");
+  return wrapped;
+}
+
 describe("the wait for a session to open", () => {
+  // Fake only setTimeout/Date/performance so setImmediate and WebCrypto in rig() still run live while connect() timeouts settle immediately.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
+  });
+  afterEach(() => {
+    vi.clearAllTimers();
+    vi.useRealTimers();
+  });
+
   it("gives the door's ready and the Mac's welcome the wait it is told, and not the five seconds it gives itself", async () => {
     // first the Mac says nothing at all, then it says ready and no more
     for (const heard of [0, 1]) {
       const { phone, use } = await rig(silentAfter(heard));
       use("local");
       const began = Date.now();
-      await expect(phone.connect(60)).rejects.toThrow("no message");
+      await expect(settleWithFakeTimers(phone.connect(60))).rejects.toThrow("no message");
       expect(Date.now() - began).toBeLessThan(2_000);
     }
   });
@@ -302,7 +327,7 @@ describe("the wait for a session to open", () => {
     const { phone, use } = await rig(silentAfter(1));
     use("local");
     const began = Date.now();
-    const rows = await new StandInPhone({ phone, open: (ms) => phone.connect(ms), timing: clockBy().timing, answerMs: 60 }).visit(15);
+    const rows = await settleWithFakeTimers(new StandInPhone({ phone, open: (ms) => phone.connect(ms), timing: clockBy().timing, answerMs: 60 }).visit(15));
     expect(Date.now() - began).toBeLessThan(2_000);
     expect(rows.map((r) => [r.move, r.ms, r.note])).toEqual([
       ["connect", null, "no answer in 60 ms"],
@@ -320,7 +345,7 @@ describe("the wait for a session to open", () => {
       const watched = silentAndCounted(heard);
       const { phone, use } = await rig(watched.wrap);
       use("local");
-      await expect(phone.connect(60)).rejects.toThrow(why);
+      await expect(settleWithFakeTimers(phone.connect(60))).rejects.toThrow(why);
       expect(watched.shut(), `after ${heard} thing heard`).toBe(1);
     }
   });
@@ -343,7 +368,7 @@ describe("the wait for a session to open", () => {
     const watched = silentAndCounted(1);
     const { phone, use } = await rig(watched.wrap);
     use("local");
-    const rows = await new StandInPhone({ phone, open: (ms) => phone.connect(ms), timing: clockBy().timing, answerMs: 40 }).sweep([1, 15, 60]);
+    const rows = await settleWithFakeTimers(new StandInPhone({ phone, open: (ms) => phone.connect(ms), timing: clockBy().timing, answerMs: 40 }).sweep([1, 15, 60]));
     expect(rows.filter((r) => r.move === "connect").map((r) => r.note)).toEqual(Array(3).fill("no answer in 40 ms"));
     expect(watched.shut()).toBe(3);
   });
@@ -358,6 +383,14 @@ describe("the wait for a session to open", () => {
 });
 
 describe("a request's wait", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
+  });
+  afterEach(() => {
+    vi.clearAllTimers();
+    vi.useRealTimers();
+  });
+
   it("ends at the wait it was given however many events the Mac pushes while it waits", async () => {
     const session = new PhoneSession({ send() {}, close() {}, onmessage: null, onclose: null }, {} as never, {} as never);
     let pushed = 0;
@@ -369,7 +402,9 @@ describe("a request's wait", () => {
       pushed++;
       return pushed > 300 ? null : { t: "event", n: pushed };
     };
-    await expect(session.request({ t: "catchup" }, 100)).rejects.toThrow("no message");
+    const attempt = expect(session.request({ t: "catchup" }, 100)).rejects.toThrow("no message");
+    await vi.advanceTimersByTimeAsync(110);
+    await attempt;
     // a wait that began again at each event would have gone on for as long as the events came
     expect(pushed).toBeLessThan(30);
     // and what the Mac pushed meanwhile is kept for the phone to read
@@ -407,6 +442,14 @@ describe("a request's wait", () => {
 });
 
 describe("a receive's wait", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
+  });
+  afterEach(() => {
+    vi.clearAllTimers();
+    vi.useRealTimers();
+  });
+
   /** A session whose inbox gives a frame every 10 ms and throws when it is given less time than that, as the real one throws when its
    *  time is up, and whose channel opens every frame to nothing but the last: a message of several chunks. `frames` counts what came. */
   function chunked(opening: (n: number) => Uint8Array | null, stopAfter: number) {
@@ -426,7 +469,9 @@ describe("a receive's wait", () => {
   it("ends at the wait it was given however many chunks of one message arrive while it waits", async () => {
     // the message's last chunk never comes, so the chunks keep coming for as long as the inbox is asked
     const { seen, session } = chunked(() => null, 60);
-    await expect(session.receive(100)).rejects.toThrow("no message");
+    const attempt = expect(session.receive(100)).rejects.toThrow("no message");
+    await vi.advanceTimersByTimeAsync(110);
+    await attempt;
     // a wait that began again at each chunk would have taken all sixty and then found the socket closed
     expect(seen.frames).toBeLessThan(30);
   });
@@ -442,14 +487,18 @@ describe("a receive's wait", () => {
       },
     };
     const session = new PhoneSession({ send() {}, close() {}, onmessage: null, onclose: null }, inbox as never, { open: async () => null } as never);
-    await expect(session.receive(100)).rejects.toThrow("no message");
+    const attempt = expect(session.receive(100)).rejects.toThrow("no message");
+    await vi.advanceTimersByTimeAsync(110);
+    await attempt;
     expect(frames).toBeLessThan(30);
   });
 
   it("still returns a message whose chunks come in time and fit the wait as a whole", async () => {
     const whole = new TextEncoder().encode(JSON.stringify({ t: "events", n: 3 }));
     const { seen, session } = chunked((n) => (n < 3 ? null : whole), 10);
-    expect(await session.receive(1_000)).toEqual({ t: "events", n: 3 });
+    const pending = session.receive(1_000);
+    await vi.advanceTimersByTimeAsync(30);
+    expect(await pending).toEqual({ t: "events", n: 3 });
     expect(seen.frames).toBe(3);
   });
 });
