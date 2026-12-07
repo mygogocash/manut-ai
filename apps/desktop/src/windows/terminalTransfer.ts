@@ -33,7 +33,7 @@ export class TerminalTransfer extends TermOwner {
         told: null,
         reflowed: false,
         settle: null,
-        io: { write: async () => undefined, ack: () => undefined, close: async () => undefined, resize: async (_id, cols, rows) => effects.resize(cols, rows) },
+        io: { write: async () => undefined, ack: () => undefined, close: async () => false, resize: async (_id, cols, rows) => effects.resize(cols, rows) },
       },
       { input: (data, origin) => effects.input(data, origin) },
     );
