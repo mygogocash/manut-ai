@@ -149,8 +149,14 @@ const AMOUNT = new RegExp(
   "giu");
 /// The people a thing goes to, as far as their words show it: an email address, a phone number (Thai, or any with a `+`
 /// country code) and a LINE id or handle written with `@`.
+/// An address starts only where a run of the characters an address's local part is made of starts, so a long run with no `@`
+/// after it is read once and not again from each of its places (it was read from every place after a digit, which made a
+/// run like `1.1.1.…` quadratic). Where an earlier detail ends inside such a run (`USD 500.orders@example.com`), the rest of
+/// the run is read once more by `hideDetails`, so the address after it is still hidden.
+const LOCAL_PART = "[\\p{L}\\p{N}._%+-]";
+const DOMAIN = "@[\\p{L}\\p{N}.-]+\\.[\\p{L}]{2,}";
 const PEOPLE = new RegExp(
-  "(?<![\\p{L}._%+-])[\\p{L}\\p{N}._%+-]+@[\\p{L}\\p{N}.-]+\\.[\\p{L}]{2,}" +
+  "(?<!" + LOCAL_PART + ")" + LOCAL_PART + "+" + DOMAIN +
   // Phone digits are any decimal digits (`๐๘๑ ๒๓๔ ๕๖๗๘`, `０８１`), and their edges are lookarounds because `\b` does not see a Thai digit.
   "|\\+" + D + "{1,3}[\\s-]?" + D + "{1,4}(?:[\\s-]?" + D + "{2,4}){2,3}" +
   "|(?<![\\p{L}\\p{N}])\\([0๐０]" + D + "{1,2}\\)[\\s-]?" + D + "{3}[\\s-]?" + D + "{3,4}(?![\\w\\p{Nd}])" +
@@ -166,12 +172,49 @@ const DIGITS = "(?<!\\p{Nd})" + D + "(?:-?" + D + "){7,}(?!\\p{Nd})";
 /// one place (an address with an amount-like piece inside it), then an amount, then a bare digit run. An amount that
 /// starts earlier (`USD 12345678.90`) is read whole and not cut by a recipient pattern first.
 const DETAILS = new RegExp(`${PEOPLE.source}|${AMOUNT.source}|${DIGITS}`, "giu");
+/// The place right after a local-part character, at a local-part character or an `@`: a detail that ends here ends inside a
+/// run an address may take. These three are sticky, so each is tried at the one place `hideDetails` sets and nowhere after.
+const INSIDE_RUN = new RegExp("(?<=" + LOCAL_PART + ")(?=" + LOCAL_PART + "|@)", "uy");
+const RUN_REST = new RegExp(LOCAL_PART + "*", "uy");
+const DOMAIN_AT = new RegExp(DOMAIN, "uy");
 
 /// The words with amounts of money and the people things go to taken out, each replaced by `HIDDEN`: what a copy keeps of a
 /// message when "Include details" is not ticked. It reads the words, not a record, so a name with nothing around it to
 /// mark it as one (a customer called by name alone) stays; docs/decisions/gap-share-chat.md says so.
+///
+/// Since an address starts only at the start of a run, a detail that ends inside a run would leave the rest of that run's
+/// address showing (`USD 500` of `USD 500.orders@example.com`, or `฿500` of `฿500@example.com`). So after each such detail the
+/// rest of its run is read once: when an address's domain follows it, the rest is hidden as well, from the end of the detail
+/// (docs/decisions/maskline-mask-linear.md). A run that has no domain after it is remembered, so its rest is not read again
+/// after the next detail in it (`12345678.12345678.…`), and the whole pass stays linear in the length of the words.
 export function hideDetails(text: string): string {
-  return text.replace(DETAILS, HIDDEN);
+  let out = "";
+  let from = 0;
+  // The end of the last run whose rest was read and had no domain after it: a detail ending before it needs no second read.
+  let noDomainBefore = -1;
+  // The shared global pattern is safe to drive by hand: the loop runs to its end with no await, and starts it at 0.
+  const details = DETAILS;
+  details.lastIndex = 0;
+  for (let found = details.exec(text); found !== null; found = details.exec(text)) {
+    let end = found.index + found[0].length;
+    out += text.slice(from, found.index) + HIDDEN;
+    INSIDE_RUN.lastIndex = end;
+    if (end >= noDomainBefore && INSIDE_RUN.test(text)) {
+      RUN_REST.lastIndex = end;
+      RUN_REST.test(text);
+      const runEnd = RUN_REST.lastIndex;
+      DOMAIN_AT.lastIndex = runEnd;
+      if (DOMAIN_AT.test(text)) {
+        out += HIDDEN;
+        end = DOMAIN_AT.lastIndex;
+      } else {
+        noDomainBefore = runEnd + 1;
+      }
+    }
+    from = end;
+    details.lastIndex = end;
+  }
+  return out + text.slice(from);
 }
 
 /// A title for a copy without details. The title is the first message cut at a length, so its currency word may be cut away

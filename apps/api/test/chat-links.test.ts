@@ -163,12 +163,30 @@ describe("hiding details", () => {
     // A sign between the currency and the number does not keep the amount out of the mask.
     // A recipient right after an amount is still masked, and a long dotted run with no currency is read in linear time.
     expect(hideDetails("Send USD 500orders@example.com")).toBe(`Send ${HIDDEN}${HIDDEN}`);
+    // An address only starts where its run starts, so the rest of a run an amount ends inside is read again for an address,
+    // in every digit script (docs/decisions/maskline-mask-linear.md).
+    expect(hideDetails("Send USD 500.orders@example.com")).toBe(`Send ${HIDDEN}${HIDDEN}`);
+    expect(hideDetails("Send ฿๕๐๐.orders@example.com")).toBe(`Send ${HIDDEN}${HIDDEN}`);
+    expect(hideDetails("Send ￥５００.orders@example.com")).toBe(`Send ${HIDDEN}${HIDDEN}`);
+    expect(hideDetails("Send to ref1.orders@example.com")).toBe(`Send to ${HIDDEN}`);
+    // Digits glued to the front of an address are part of its local part and go with it.
+    expect(hideDetails("Send to 12345678.orders@example.com")).toBe(`Send to ${HIDDEN}`);
+    expect(hideDetails("Send to ๑๒๓.orders@example.com")).toBe(`Send to ${HIDDEN}`);
+    // Three shapes the old pattern left showing are hidden now: an address straight after an amount's digits, after its
+    // currency word, and glued to the end of another address.
+    expect(hideDetails("Send ฿500@example.com")).toBe(`Send ${HIDDEN}${HIDDEN}`);
+    expect(hideDetails("Send 500 USDx.y@example.com")).toBe(`Send ${HIDDEN}${HIDDEN}`);
+    expect(hideDetails("Send a@b.com-x@c.com")).toBe(`Send ${HIDDEN}${HIDDEN}`);
+    // A run with no domain after it keeps its words, and the next detail inside it is still hidden.
+    expect(hideDetails("Ref USD 5.x12345678.y done")).toBe(`Ref ${HIDDEN}.x${HIDDEN}.y done`);
     expect(hideDetails("Pay 1.250,50 EUR now")).toBe(`Pay ${HIDDEN} now`);
     expect(hideDetails("See.500 baht")).toBe(`See.${HIDDEN}`);
-    // Known: a run of digits and dots is read in quadratic time, because the address pattern's lookbehind does not stop a start
-    // at a dot that follows a digit (docs/decisions/flake2-chat-links-flake.md). This holds the line at quadratic: growth of about 16
-    // for four times the input passes, cubic (about 64) or an exponential backtrack does not.
-    expectGrowthBelow(40, (n) => hideDetails("1.".repeat(n)));
+    // A run with no `@` after it is read once, not again from each place after a digit (docs/decisions/maskline-mask-linear.md):
+    // growth stays near 4 for four times the input, and quadratic (about 16) fails. Each shape is one the old pattern read in
+    // quadratic time: dots after digits, letters after digits, and long digit runs inside one run.
+    expectGrowthBelow(10, (n) => hideDetails("1.".repeat(n)), 20);
+    expectGrowthBelow(10, (n) => hideDetails("a1".repeat(n)), 20);
+    expectGrowthBelow(10, (n) => hideDetails("12345678.".repeat(n / 4)), 20);
     expect(hideDetails("Balance THB +500")).toBe(`Balance ${HIDDEN}`);
     expect(hideDetails("Balance THB -500")).toBe(`Balance ${HIDDEN}`);
     expect(hideDetails("Balance THB −500")).toBe(`Balance ${HIDDEN}`);
