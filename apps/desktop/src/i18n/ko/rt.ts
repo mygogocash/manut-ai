@@ -152,7 +152,7 @@ export const rt: Record<keyof typeof en, string> = {
   "rt.chat.consent": "이 워크스페이스가 클라우드 작업을 허용할 때까지 Manut는 답할 수 없어요. 내 메시지와 팀이 아는 내용이 모델로 전달돼요.",
   "rt.chat.rateLimited": "Manut takes at most {perHour} messages an hour. Try again at {time}.",
   "rt.chat.threadFull": "This conversation holds {max} messages, the most it can. Start a new conversation to go on.",
-  "rt.chat.threadsFull": "워크스페이스에는 Manut와의 대화를 최대 {max}개까지 둘 수 있어요. 하나를 지우고 새로 시작하세요.",
+  "rt.chat.threadsFull": "워크스페이스에는 Manut와의 채팅을 최대 {max}개까지 둘 수 있어요. 하나를 지우고 새로 시작하세요.",
   "rt.chat.tooLong": "A message to Manut can be at most {max} characters.",
   "rt.chat.fileNotText": "Manut은 텍스트 파일, PNG·JPEG·WebP 그림, PDF를 읽을 수 있어요. {name}은(는) 읽을 수 없어 아무것도 보내지 않았어요.",
   "rt.chat.fileEmpty": "{name} has no words in it, so nothing was sent.",

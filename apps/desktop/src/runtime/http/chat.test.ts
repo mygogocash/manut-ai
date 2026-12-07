@@ -1232,7 +1232,7 @@ describe("a text file to Manut (item 238d)", () => {
       shops.chatRefusal = answer;
       expect(await refusal(req("chat.send", { bot: "buddy", text: "Hi", files: [held.id] })), code).toEqual({ code, message: words() });
     }
-    expect(t("rt.chat.filesFull", { max: 10 })).toBe("This conversation already has 10 files: start a new one.");
+    expect(t("rt.chat.filesFull", { max: 10 })).toBe("This chat already has 10 files: start a new one.");
   });
 
   it("goes through the app's own store: the person's words in text, the file as the message's file, and its name under the message", async () => {
