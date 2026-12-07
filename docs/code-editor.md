@@ -4833,7 +4833,7 @@ Built on 4 Dec 2026, with its calls in `docs/decisions/251c-kit-note.md`. It sta
 - **The box.** `boxChips(view, lane)` (`code/ownerLane.tsx`) says which chips a lane's box draws. The owner's view drops the agent's chip,
   the model with its effort and the agent's own modes. It keeps Add files, the microphone, Send and Rewind, and the approval button says
   Kit's dial as its level's words ("Asks every time", "Edits alone"), with the dial in its menu.
-- **Left.** The lane's own window still draws its snapshot as 251b made it.
+- **Left.** The lane's own window still drew its snapshot as 251b made it; row 251q added its line (`docs/decisions/251q-lane-window-line.md`).
 - **Tests.** `chat/activity/kitNote.test.tsx` (a turn with steps, a diff, thinking and a plan drawn in both views, a failed and a stopped
   turn, a turn waiting on an ask, the card's bytes the same in both views, a chat that is not a lane) and `code/kitBox.test.tsx` (the
   chips of each view, and the box reading them).
