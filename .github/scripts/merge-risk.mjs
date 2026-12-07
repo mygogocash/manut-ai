@@ -378,7 +378,7 @@ const TEST_FILE = [/\.(test|spec)\.[cm]?[tj]sx?$/, /(^|\/)(tests?|__tests__|e2e)
 
 /** Why a refactor may not touch this path, or "". */
 function refactorForbids(path) {
-  if (/(^|\/)i18n\//.test(path) || /(^|\/)strings\.[tj]sx?$/.test(path) || /(^|\/)(locales?|dictionar(y|ies))\//.test(path)) return "a dictionary or its words";
+  if (/(^|\/)i18n\//.test(path) || /(^|\/)strings\.[tj]sx?$/.test(path) || /^packages\/mobile-ui\/src\/strings\//.test(path) || /(^|\/)(locales?|dictionar(y|ies))\//.test(path)) return "a dictionary or its words";
   if (/\.(css|scss|sass|less|pcss|styl)$/.test(path)) return "a stylesheet";
   if (/(^|\/)e2e\//.test(path) || /\.spec\.[cm]?[tj]sx?$/.test(path)) return "an e2e spec";
   if (/(^|\/)src-tauri\/capabilities\//.test(path) || /\.entitlements$/.test(path) || /(^|\/)Info[^/]*\.plist$/.test(path) ||

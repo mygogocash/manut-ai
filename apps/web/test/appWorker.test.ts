@@ -7,7 +7,7 @@ import manifestText from "../public/app/manifest.webmanifest?raw";
 import offlinePage from "../public/app/offline.html?raw";
 import { WORKER } from "../src/app/register";
 import workerSource from "../src/app/sw.ts?raw";
-import { en } from "../src/app/strings";
+import { appEn as en } from "@manut/mobile-ui";
 import { MAC_URL, noticeFor, PUSH_TITLE, pushNotice, urlForTag, windowToOpen, WORKSPACE_TAG, WORKSPACE_TITLE, WORKSPACE_URL,
   workspaceBody, workspaceCount } from "../src/app/swPush";
 import {

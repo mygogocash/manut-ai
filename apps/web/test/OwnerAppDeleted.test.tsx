@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { WebAnswer } from "../src/api";
 import { createFakeApi, PRACTICE_SIGN_IN_CODE } from "../src/api/fake";
 import { OwnerApp } from "../src/app/OwnerApp";
-import { en } from "../src/app/strings";
+import { appEn as en } from "@manut/mobile-ui";
 import { renderWithApi } from "./helpers";
 
 vi.hoisted(() => {

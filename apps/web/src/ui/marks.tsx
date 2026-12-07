@@ -1,10 +1,9 @@
-import { useEffect, useState } from "react";
 import { MarkIcon as Icon } from "@manut/ui-kit";
 
 // The brand mark and the icons the shared mobile views draw too (check, broken link, cloud off) live in @manut/ui-kit
 // (item 335b), so this app's link pages and @manut/mobile-ui read one copy. They keep their names here, beside the icons
 // only this app draws.
-export { BrandMark, BrokenLinkIcon, CheckIcon, CloudOffIcon } from "@manut/ui-kit";
+export { BrandMark, BrokenLinkIcon, CheckIcon, CloudOffIcon, QrIcon, useColorScheme } from "@manut/ui-kit";
 
 export const ClockIcon = () => (
   <Icon>
@@ -15,14 +14,6 @@ export const ClockIcon = () => (
 export const ChatIcon = () => (
   <Icon>
     <path d="M3 4.5A1.5 1.5 0 014.5 3h7A1.5 1.5 0 0113 4.5v5a1.5 1.5 0 01-1.5 1.5H7l-3 2.5V11h.5" />
-  </Icon>
-);
-export const QrIcon = () => (
-  <Icon>
-    <rect x="2.5" y="2.5" width="4" height="4" rx="0.5" />
-    <rect x="9.5" y="2.5" width="4" height="4" rx="0.5" />
-    <rect x="2.5" y="9.5" width="4" height="4" rx="0.5" />
-    <path d="M9.5 9.5h1.5v1.5M13.5 9.5v1M9.5 13.5h4" />
   </Icon>
 );
 export const StoreIcon = () => (
@@ -105,24 +96,3 @@ export const SpendIcon = () => (
     <path d="M6.75 5v6M6.75 5h1.75a1.5 1.5 0 010 3H6.75M6.75 8h2a1.5 1.5 0 010 3H6.75" />
   </Icon>
 );
-
-/// The viewer's light or dark setting, kept current while the page is open.
-export function useColorScheme(): "light" | "dark" {
-  const query = "(prefers-color-scheme: dark)";
-  const read = () =>
-    typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia(query).matches
-      ? "dark"
-      : "light";
-  const [scheme, setScheme] = useState<"light" | "dark">(read);
-  useEffect(() => {
-    if (typeof window.matchMedia !== "function") return;
-    const media = window.matchMedia(query);
-    const update = () => setScheme(media.matches ? "dark" : "light");
-    media.addEventListener("change", update);
-    return () => media.removeEventListener("change", update);
-  }, []);
-  useEffect(() => {
-    document.documentElement.setAttribute("data-t", scheme);
-  }, [scheme]);
-  return scheme;
-}

@@ -6,7 +6,7 @@ import { PRACTICE_CHAT, PRACTICE_HELPED_CHAT } from "../src/api/practiceChatLink
 import { chatReadOf } from "../src/app/OneChat";
 import { OneChat } from "../src/app/OneChat";
 import { OwnerApp, shellViewFor } from "../src/app/OwnerApp";
-import { en as s } from "../src/app/strings";
+import { appEn as s } from "@manut/mobile-ui";
 import { appPath, openPath } from "../src/open/chatLink";
 import { approvalJson, listing, OWNED, T0 } from "./appKit";
 import { renderWithApi, stubApi } from "./helpers";

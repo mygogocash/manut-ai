@@ -2,7 +2,7 @@
 // phone can try it with no Mac: waiting asks first, then newest first, and a query the Mac would refuse refused here too.
 import { readFound } from "@manut/machine-client";
 import { describe, expect, it } from "vitest";
-import { practiceBackend } from "../src/app/mac/practice";
+import { practiceBackend } from "@manut/mobile-ui";
 
 /// Practice's waits, made immediate.
 const quick = { set: (run: () => void) => setTimeout(run, 0), clear: (h: unknown) => clearTimeout(h as ReturnType<typeof setTimeout>) };

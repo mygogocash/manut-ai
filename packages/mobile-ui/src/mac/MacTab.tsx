@@ -9,35 +9,27 @@ import {
   type MessageView,
   type OpenChat,
 } from "@manut/machine-client";
-import {
-  ApprovalCard,
-  MachineActions,
-  NewThread,
-  NoteBanner,
-  Notify,
-  OperationNote,
-  Picture,
-  QuestionCard,
-  SendMessage,
-  SettledAsk,
-  useMachines,
-} from "@manut/mobile-ui";
+import { BrokenLinkIcon, CheckIcon, CloudOffIcon, Loading, Notice, QrIcon, OWNER_CARD as CARD, OWNER_TAP as TAP, OWNER_TOUCH as TOUCH, Pulse } from "@manut/ui-kit";
+import { whenText } from "@manut/format";
+import { answerOf, ApprovalCard, CommandBox, NoteBanner, QuestionCard, SettledAsk } from "../asks/AskCards";
+import type { AppStrings } from "../strings/app";
+import type { MacStrings } from "../strings/mac";
+import { MachineActions, NewThread, OperationNote, Picture, SendMessage } from "./MachineWork";
+import { Notify } from "./Notify";
+import { useMachines } from "./useMachines";
 import { MachineTelemetry, MachineManagement, UpdateAll } from "./Management";
 import { MachinePreviewPanel } from "./Preview";
 import { MachineTerminalPanel } from "./Terminal";
 import { MachineSimulatorsPanel } from "./Simulators";
 import { MachineDrafts, MachineFilesPanel } from "./Files";
 import "./machines.css";
-import { BrokenLinkIcon, CheckIcon, CloudOffIcon, QrIcon } from "../../ui/marks";
-import { Loading, Notice, OWNER_CARD as CARD, OWNER_TAP as TAP, OWNER_TOUCH as TOUCH, Pulse, whenText } from "../../ui/owner";
-import type { AppStrings, MacStrings } from "../strings";
 import type { PracticeBackend } from "./practice";
 import { browserScanner, type Scanner } from "./scan";
-import type { OpenedLink } from "./setup";
+import type { OpenedLink } from "./opened";
 
 // The ask cards, the command box, the notifications switch and the one list of Macs are shared with the iPhone app's frame
-// and live in @manut/mobile-ui (item 335b). They keep their names here, for what imports them from this file.
-export { answerOf, ApprovalCard, CommandBox, NoteBanner, Notify, QuestionCard, SettledAsk, useMachines } from "@manut/mobile-ui";
+// and live beside this file (item 335b). They keep their names here, for what imports them from this file.
+export { answerOf, ApprovalCard, CommandBox, NoteBanner, Notify, QuestionCard, SettledAsk, useMachines };
 
 /// The Your Mac tab (docs/remote-access.md, "What a person does", steps 3 to 5): pair this phone with the person's Mac
 /// by its code and the four digits, then watch the Mac's chats and answer their asks. It is drawn from `MacRemote`'s

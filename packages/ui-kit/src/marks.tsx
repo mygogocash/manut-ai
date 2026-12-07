@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 // The brand mark and the few line icons that the owner's web pages, the web's link pages and the shared mobile views
 // (@manut/mobile-ui) all draw. They came from apps/web/src/ui/marks.tsx (item 335b) so that each of those reads one copy
@@ -41,6 +41,16 @@ export function MarkIcon({ children }: { children: ReactNode }) {
   );
 }
 
+/// A square of three finder marks and a corner: the Mac's pairing code.
+export const QrIcon = () => (
+  <MarkIcon>
+    <rect x="2.5" y="2.5" width="4" height="4" rx="0.5" />
+    <rect x="9.5" y="2.5" width="4" height="4" rx="0.5" />
+    <rect x="2.5" y="9.5" width="4" height="4" rx="0.5" />
+    <path d="M9.5 9.5h1.5v1.5M13.5 9.5v1M9.5 13.5h4" />
+  </MarkIcon>
+);
+
 export const CheckIcon = () => (
   <MarkIcon>
     <path d="M3.5 8.5l3 3 6-7" />
@@ -56,3 +66,24 @@ export const CloudOffIcon = () => (
     <path d="M4.5 12.5h7a2.5 2.5 0 00.4-5A4 4 0 004.2 6.6 3 3 0 004.5 12.5zM2.5 2.5l11 11" />
   </MarkIcon>
 );
+
+/// The viewer's light or dark setting, kept current while the page is open.
+export function useColorScheme(): "light" | "dark" {
+  const query = "(prefers-color-scheme: dark)";
+  const read = () =>
+    typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia(query).matches
+      ? "dark"
+      : "light";
+  const [scheme, setScheme] = useState<"light" | "dark">(read);
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return;
+    const media = window.matchMedia(query);
+    const update = () => setScheme(media.matches ? "dark" : "light");
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
+  useEffect(() => {
+    document.documentElement.setAttribute("data-t", scheme);
+  }, [scheme]);
+  return scheme;
+}

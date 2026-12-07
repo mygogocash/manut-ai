@@ -133,7 +133,7 @@ async function opened(approvals: unknown[]) {
   vi.stubGlobal("window", { __TAURI_INTERNALS__: {}, addEventListener: () => {} });
   vi.stubGlobal("navigator", { platform: "MacIntel" });
   const data: Record<string, string> = {};
-  vi.stubGlobal("localStorage", { getItem: (k: string) => (k in data ? data[k] : null), setItem: (k: string, v: string) => void (data[k] = v), removeItem: (k: string) => void delete data[k] });
+  vi.stubGlobal("localStorage", { getItem: (k: string) => (k in data ? data[k] : null), setItem: (k: string, v: string) => { data[k] = v; }, removeItem: (k: string) => { delete data[k]; } });
   const kit = await import("./testkit");
   const { createStore, notifySessionEvent, selectAsks } = await import("../../state/store");
   const { HttpHost } = await import("./host");

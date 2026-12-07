@@ -60,7 +60,7 @@ test("an OpenCode chat: a turn with its model, then an approval card with Deny a
   await page.getByTestId("session-choose").click();
   await page.getByTestId("composer").fill("Add a dark mode toggle");
   await page.keyboard.press("Enter");
-  await expect(page.getByTestId("bubble-bot").last()).toContainText("(mock OpenCode) You said: Add a dark mode toggle");
+  await expect(page.getByTestId("bubble-bot").last()).toContainText("(OpenCode, Practice) You said: Add a dark mode toggle");
   await expect(page.getByTestId("session-status")).toHaveText("Ready");
   await expect(page.getByTestId("model-pill")).toContainText("OpenCode/Big Pickle");
   const start = (await calls(page)).find((c) => c.op === "chat.start")!;
