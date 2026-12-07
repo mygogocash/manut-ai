@@ -1,7 +1,9 @@
 import { decodeRecord, encodeRecord, encodeStanding, InMemoryApprovalStore, requestStanding, type ApprovalKind, type ApprovalOption, type DecideResult, type Role } from "@manut/approval-core";
+import { foldQuery, readLimit, SEARCH_QUERY_CHARS, snippetOf } from "@manut/machine-client";
+import { maskSecrets } from "@manut/mask-secrets";
 import { practiceCompanion, type PracticeCompanion } from "./practiceCompanion";
 import { practiceControls } from "./practiceControls";
-import type { WebAnswer, WebApprovalsState, WebDecision, WebPassOn, WebShop, WebShopCall } from "./types";
+import type { WebAnswer, WebApprovalsState, WebDecision, WebPassOn, WebSearchInput, WebSearchScope, WebShop, WebShopCall } from "./types";
 
 /// The owner's web app in practice mode (src/app; docs/web-app.md): the shops a practice sign-in is in, and each shop's
 /// requests as approval-core records in approval-core's own in-memory store, so a decision here is settled or refused by
@@ -133,6 +135,8 @@ export type PracticeOwner = {
   /// Manut's updates for a shop, as `GET /v1/web/feed` answers them (item 350a): the owned shop's has this morning's daily
   /// summary, written two hours before the sign-in, which says it is practice; a helper's has none, as on the API.
   feed(shop: string): Promise<WebAnswer>;
+  /// Full-text search over the practice world, matching `POST /v1/web/search`'s role rules, masking and ordering (item 348c).
+  search(input: WebSearchInput): Promise<WebAnswer>;
 };
 
 /// The account deletion's check of `{ owned }` against the workspaces a person owns (docs/pilot-api.md, "Deleting your own account").
@@ -187,6 +191,8 @@ export async function practiceOwner(now: () => number): Promise<PracticeOwner> {
   function sampleOf(shop: string, id: string): Sample | undefined {
     return SAMPLES[shop]?.find((sample) => sample.id === id);
   }
+
+  const companion = practiceCompanion(now, PRACTICE_SHOPS);
 
   return {
     async approvals(shop, state) {
@@ -258,7 +264,7 @@ export async function practiceOwner(now: () => number): Promise<PracticeOwner> {
       return { status: 200, body: { passedOn: { requestId: input.requestId, kind: record.request.kind, by: shop.you, note, at } } };
     },
 
-    companion: practiceCompanion(now, PRACTICE_SHOPS),
+    companion,
 
     feed: async (shop) => {
       const one = PRACTICE_SHOPS.find((known) => known.id === shop);
@@ -277,7 +283,154 @@ export async function practiceOwner(now: () => number): Promise<PracticeOwner> {
       }
       return { status: 200, body: { posts, next: null } };
     },
+
+    async search(input) {
+      const shop = PRACTICE_SHOPS.find((one) => one.id === input.shop);
+      const store = stores.get(input.shop);
+      if (!shop?.you || !store) return { status: 401, body: { error: "session_ended", shop: input.shop } };
+      if (typeof input.q !== "string") return { status: 400, body: { error: "invalid_request" } };
+      const trimmed = input.q.trim();
+      if ([...trimmed].length > SEARCH_QUERY_CHARS) return { status: 400, body: { error: "query_too_long", maxChars: SEARCH_QUERY_CHARS } };
+      const needle = foldQuery(trimmed);
+      if (needle === "") return { status: 400, body: { error: "invalid_query" } };
+      const scopeValue = input.scope ?? "all";
+      if (!PRACTICE_SEARCH_SCOPES.includes(scopeValue)) return { status: 400, body: { error: "invalid_scope" } };
+      const scope: WebSearchScope = scopeValue;
+      const limit = readLimit(input.limit);
+      if (limit === null) return { status: 400, body: { error: "invalid_limit" } };
+      if (shop.role === "helper" && scope !== "all" && scope !== "approvals") return { status: 403, body: { error: "owner_only" } };
+
+      const wants = (one: WebSearchScope) => scope === "all" || scope === one;
+      const owner = shop.role === "owner";
+      type FoundHit = { kind: "approval" | "thread" | "message" | "routine" | "fact"; id: string; opens: Record<string, unknown>; atMs: number; snippet: string };
+      const approvalHits: FoundHit[] = [];
+      const restHits: FoundHit[] = [];
+
+      if (wants("approvals")) {
+        for (const sample of SAMPLES[shop.id] ?? []) {
+          const record = await store.get(sample.id);
+          if (!record) continue;
+          const standing = requestStanding(record, { seenRevision: record.request.revision, running: {}, now: clock() });
+          if (standing.state !== "open") continue;
+          const note = passed.get(`${shop.id}/${sample.id}`)?.note;
+          const words = [...practiceDetailWords(record.request.detail), ...(note ? [note] : [])];
+          const snippet = firstPracticeSnippet(words, needle);
+          if (snippet === null) continue;
+          approvalHits.push({
+            kind: "approval",
+            id: record.request.id,
+            opens: { kind: "approval", taskId: `practice-task-${shop.id}`, requestId: record.request.id },
+            atMs: record.request.createdAt,
+            snippet,
+          });
+        }
+      }
+
+      if (owner && wants("chat")) {
+        for (const segment of companion.entries(shop.id)) {
+          const titleSnippet = snippetOf(segment.title, needle, maskSecrets);
+          if (titleSnippet !== null) {
+            restHits.push({
+              kind: "thread",
+              id: segment.id,
+              opens: { kind: "thread", threadId: segment.id },
+              atMs: segment.updatedAt,
+              snippet: titleSnippet,
+            });
+          }
+          for (const msg of segment.messages) {
+            const snippet = firstPracticeSnippet(msg.fileName ? [msg.text, msg.fileName] : [msg.text], needle);
+            if (snippet === null) continue;
+            restHits.push({
+              kind: "message",
+              id: `${segment.id}/${msg.id}`,
+              opens: { kind: "thread", threadId: segment.id, messageId: msg.id },
+              atMs: msg.at,
+              snippet,
+            });
+          }
+        }
+      }
+
+      if (owner && wants("routines")) {
+        const res = await controls({ shop: shop.id, route: "GET /v1/web/routines" });
+        const list = res.status === 200 && typeof res.body === "object" && res.body !== null && Array.isArray((res.body as { routines?: unknown }).routines)
+          ? ((res.body as { routines: { id: string; name: string; createdAt: string }[] }).routines)
+          : [];
+        for (const routine of list) {
+          const snippet = snippetOf(routine.name, needle, maskSecrets);
+          if (snippet === null) continue;
+          const atMs = Date.parse(routine.createdAt);
+          restHits.push({
+            kind: "routine",
+            id: routine.id,
+            opens: { kind: "routine", routineId: routine.id },
+            atMs: Number.isFinite(atMs) ? atMs : 0,
+            snippet,
+          });
+        }
+      }
+
+      if (owner && wants("memory")) {
+        const res = await controls({ shop: shop.id, route: "GET /v1/web/memory" });
+        const list = res.status === 200 && typeof res.body === "object" && res.body !== null && Array.isArray((res.body as { facts?: unknown }).facts)
+          ? ((res.body as { facts: { id: string; text: string; updatedAt: number }[] }).facts)
+          : [];
+        for (const fact of list) {
+          const snippet = snippetOf(fact.text, needle, maskSecrets);
+          if (snippet === null) continue;
+          restHits.push({
+            kind: "fact",
+            id: fact.id,
+            opens: { kind: "fact", factId: fact.id },
+            atMs: fact.updatedAt,
+            snippet,
+          });
+        }
+      }
+
+      const newest = (a: FoundHit, b: FoundHit) => b.atMs - a.atMs || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+      const hits = [...approvalHits.sort(newest), ...restHits.sort(newest)]
+        .slice(0, limit)
+        .map(({ atMs, ...hit }) => ({ ...hit, at: new Date(atMs).toISOString() }));
+      return { status: 200, body: { hits, partial: false } };
+    },
   };
+}
+
+const PRACTICE_SEARCH_SCOPES: readonly WebSearchScope[] = ["all", "approvals", "chat", "routines", "memory"];
+const OPAQUE_DETAIL_FIELD = /(?:^id$|Id$|^hash$|Hash$|^operationType$|^recipient$|^url$)/;
+const PRACTICE_DETAIL_FIELDS = 64;
+const PRACTICE_DETAIL_CHARS = 8_000;
+
+/// Extracts non-opaque string fields from an approval detail, masking each field whole before applying the character budget
+/// so a key cut through its middle can never survive unmasked (matching `apps/api/src/search.ts`).
+function practiceDetailWords(detail: unknown): string[] {
+  const words: string[] = [];
+  let chars = 0;
+  const walk = (value: unknown, key: string, depth: number) => {
+    if (words.length >= PRACTICE_DETAIL_FIELDS || chars >= PRACTICE_DETAIL_CHARS || depth > 6) return;
+    if (typeof value === "string") {
+      if (OPAQUE_DETAIL_FIELD.test(key) || value.trim() === "") return;
+      const kept = maskSecrets(value).slice(0, PRACTICE_DETAIL_CHARS - chars);
+      words.push(kept);
+      chars += kept.length;
+    } else if (Array.isArray(value)) {
+      for (const item of value) walk(item, key, depth + 1);
+    } else if (typeof value === "object" && value !== null) {
+      for (const [name, item] of Object.entries(value)) walk(item, name, depth + 1);
+    }
+  };
+  walk(detail, "", 0);
+  return words;
+}
+
+function firstPracticeSnippet(words: readonly string[], needle: string): string | null {
+  for (const text of words) {
+    const snippet = snippetOf(text, needle, maskSecrets);
+    if (snippet !== null) return snippet;
+  }
+  return null;
 }
 
 function order(entry: unknown): number {

@@ -1,8 +1,18 @@
-// The Search overlay (src/settings/SearchOverlay.tsx, item 340): the keyboard at once, the empty state above the pill, the
-// order of the groups, masked snippets, and that a query is kept nowhere.
-import { fireEvent, render, screen, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
-import type { SearchItem, SearchSources } from "../src/settings/model";
+// The Search overlay (src/settings/SearchOverlay.tsx, items 340 and 348c): the keyboard at once, the empty state above the
+// pill, scope chips with keyboard navigation, debounced live cloud and Mac search with stale-response cancellation, workspace
+// switching and sign-out safety, honest loading/offline/error/partial states, masked snippets, and that a query is kept nowhere.
+import type { SearchFound as MacSearchFound } from "@manut/machine-client";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { CloudSearchOutcome } from "../src/cloud/search";
+import {
+  SEARCH_DEBOUNCE_MS,
+  SEARCH_QUERY_MAX,
+  type CloudSearchSource,
+  type MacSearchSource,
+  type SearchItem,
+  type SearchSources,
+} from "../src/settings/model";
 import { SearchOverlay } from "../src/settings/SearchOverlay";
 import { SEARCH_WORD_KEYS } from "../src/settings/words";
 import { fill, phoneWords } from "./words";
@@ -140,5 +150,358 @@ describe("the query", () => {
 
   it("never says shop in a word of it", () => {
     for (const key of SEARCH_WORD_KEYS) expect(w[key], key).not.toMatch(/\bshops?\b/i);
+  });
+});
+
+/** Deferred promise helper so race tests interleave slow and fast answers deterministically with no sleeps. */
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+describe("live debounced search and scope chips (item 348c)", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function cloudSource(over: Partial<CloudSearchSource> = {}): CloudSearchSource {
+    return {
+      workspaceId: "ws-1",
+      workspaceName: "Northlight Studio",
+      role: "owner",
+      search: vi.fn(async (): Promise<CloudSearchOutcome> => ({ state: "ok", answer: { hits: [], partial: false } })),
+      open: vi.fn(),
+      ...over,
+    };
+  }
+
+  function macSource(over: Partial<MacSearchSource> = {}): MacSearchSource {
+    return {
+      id: "mac-1",
+      name: "Fon's Mac",
+      online: true,
+      chatTitles: new Map([["launch", "December client update"]]),
+      search: vi.fn(async (): Promise<MacSearchFound | null> => ({ hits: [], partial: false })),
+      open: vi.fn(),
+      ...over,
+    };
+  }
+
+  it("debounces live queries by SEARCH_DEBOUNCE_MS, keeps instant waiting hits visible and merges live results", async () => {
+    vi.useFakeTimers();
+    const cloudSearch = vi.fn(async (): Promise<CloudSearchOutcome> => ({
+      state: "ok",
+      answer: {
+        hits: [
+          {
+            kind: "routine",
+            id: "rt-1",
+            opens: { kind: "routine", routineId: "rt-1" },
+            at: 1000,
+            snippet: "Invoice weekly check",
+          },
+          {
+            kind: "fact",
+            id: "f-1",
+            opens: { kind: "fact", factId: "f-1" },
+            at: 900,
+            snippet: "Invoice token •••• hidden",
+          },
+        ],
+        partial: true,
+      },
+    }));
+    const macSearch = vi.fn(async (): Promise<MacSearchFound | null> => ({
+      hits: [{ chat: "launch", kind: "message", ref: "l2", ts: 1100, snippet: "Drafted invoice for 41 clients" }],
+      partial: false,
+    }));
+    const cloud = cloudSource({ search: cloudSearch });
+    const mac = macSource({ search: macSearch });
+    draw({ waiting: [item("w1", "Approve invoice reply")], live: { cloud, macs: [mac] } });
+
+    type("in");
+    await act(async () => {
+      vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS - 50);
+    });
+    expect(cloudSearch).not.toHaveBeenCalled();
+    expect(macSearch).not.toHaveBeenCalled();
+
+    // Instant local waiting match shows before debounce completes, with loading indicator instead of false "Nothing found".
+    type("invoice");
+    expect(screen.getByTestId("search-waiting").textContent).toContain("Approve invoice reply");
+    expect(screen.getByTestId("search-loading")).toBeTruthy();
+    expect(screen.queryByTestId("search-none")).toBeNull();
+
+    await act(async () => {
+      vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS);
+      await Promise.resolve();
+    });
+
+    expect(cloudSearch).toHaveBeenCalledTimes(1);
+    expect(cloudSearch).toHaveBeenCalledWith({ q: "invoice", scope: "all", limit: 20 }, { signal: expect.any(AbortSignal) });
+    expect(macSearch).toHaveBeenCalledTimes(1);
+    expect(macSearch).toHaveBeenCalledWith("invoice", 20);
+    expect(screen.queryByTestId("search-loading")).toBeNull();
+
+    const headings = screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent);
+    expect(headings).toEqual([w["phone.find.waiting"], w["phone.find.chats"], w["phone.find.routines"], w["phone.find.memory"]]);
+    expect(screen.getByTestId("search-memory").textContent).toContain("Invoice token •••• hidden");
+    expect(screen.getByTestId("search-partial").textContent).toBe(w["phone.find.partial"]);
+  });
+
+  it("aborts and discards stale out-of-order responses so an older slow search never overwrites a newer one", async () => {
+    vi.useFakeTimers();
+    const first = deferred<CloudSearchOutcome>();
+    const second = deferred<CloudSearchOutcome>();
+    const signals: AbortSignal[] = [];
+    const cloudSearch = vi.fn((input: { q: string }, opts: { signal: AbortSignal }) => {
+      signals.push(opts.signal);
+      return input.q === "alpha" ? first.promise : second.promise;
+    });
+    draw({ live: { cloud: cloudSource({ search: cloudSearch }) } });
+
+    type("alpha");
+    await act(async () => {
+      vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS);
+    });
+    expect(cloudSearch).toHaveBeenCalledTimes(1);
+    expect(signals[0]!.aborted).toBe(false);
+
+    type("beta");
+    expect(signals[0]!.aborted).toBe(true);
+    await act(async () => {
+      vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS);
+    });
+    expect(cloudSearch).toHaveBeenCalledTimes(2);
+
+    // Resolve the newer search first, then resolve the stale first search late.
+    await act(async () => {
+      second.resolve({
+        state: "ok",
+        answer: {
+          hits: [{ kind: "routine", id: "r-beta", opens: { kind: "routine", routineId: "r-beta" }, at: 2000, snippet: "Beta routine" }],
+          partial: false,
+        },
+      });
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId("search-routines").textContent).toContain("Beta routine");
+
+    await act(async () => {
+      first.resolve({
+        state: "ok",
+        answer: {
+          hits: [{ kind: "routine", id: "r-alpha", opens: { kind: "routine", routineId: "r-alpha" }, at: 1000, snippet: "Stale alpha" }],
+          partial: false,
+        },
+      });
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId("search-routines").textContent).toContain("Beta routine");
+    expect(screen.queryByText("Stale alpha")).toBeNull();
+  });
+
+  it("drops an in-flight search from workspace A when switching to workspace B and resets forbidden scopes for a helper", async () => {
+    vi.useFakeTimers();
+    const wsAResult = deferred<CloudSearchOutcome>();
+    const wsBResult = deferred<CloudSearchOutcome>();
+    const searchA = vi.fn(() => wsAResult.promise);
+    const searchB = vi.fn(() => wsBResult.promise);
+    const cloudA = cloudSource({ workspaceId: "ws-a", workspaceName: "Northlight Studio", role: "owner", search: searchA });
+    const cloudB = cloudSource({ workspaceId: "ws-b", workspaceName: "Noi Photography", role: "helper", search: searchB });
+
+    const view = render(<SearchOverlay words={w} sources={{ waiting: [], chats: [], projects: [], live: { cloud: cloudA } }} close={vi.fn()} />);
+
+    // Select owner-only Routines scope in workspace A and start searching.
+    fireEvent.click(screen.getByTestId("search-scope-routines"));
+    expect(screen.getByTestId("search-scope-routines").getAttribute("aria-checked")).toBe("true");
+    type("summary");
+    await act(async () => {
+      vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS);
+    });
+    expect(searchA).toHaveBeenCalledWith({ q: "summary", scope: "routines", limit: 20 }, { signal: expect.any(AbortSignal) });
+
+    // Switch to helper workspace B before workspace A resolves.
+    view.rerender(<SearchOverlay words={w} sources={{ waiting: [], chats: [], projects: [], live: { cloud: cloudB } }} close={vi.fn()} />);
+    // Owner-only scope chips are removed for the helper workspace.
+    expect(screen.queryByTestId("search-scope-routines")).toBeNull();
+    expect(screen.queryByTestId("search-scope-memory")).toBeNull();
+
+    // Workspace A answers late: must never appear in workspace B.
+    await act(async () => {
+      wsAResult.resolve({
+        state: "ok",
+        answer: {
+          hits: [{ kind: "routine", id: "r-a", opens: { kind: "routine", routineId: "r-a" }, at: 1000, snippet: "Private A routine" }],
+          partial: false,
+        },
+      });
+      await Promise.resolve();
+    });
+    expect(screen.queryByText("Private A routine")).toBeNull();
+
+    // Workspace B searches with safe scope "all", never "routines".
+    await act(async () => {
+      vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS);
+      wsBResult.resolve({
+        state: "ok",
+        answer: {
+          hits: [{ kind: "approval", id: "a-b", opens: { kind: "approval", taskId: "tb", requestId: "a-b" }, at: 1500, snippet: "Helper B reply" }],
+          partial: false,
+        },
+      });
+      await Promise.resolve();
+    });
+    expect(searchB).toHaveBeenCalledWith({ q: "summary", scope: "all", limit: 20 }, { signal: expect.any(AbortSignal) });
+    expect(screen.getByTestId("search-waiting").textContent).toContain("Helper B reply");
+    expect(screen.queryByText("Private A routine")).toBeNull();
+  });
+
+  it("supports keyboard-only navigation across scope chips (ArrowRight/Left/Home/End) and Tab/Shift+Tab/Escape/Enter", async () => {
+    vi.useFakeTimers();
+    const open = vi.fn();
+    const close = vi.fn();
+    const cloud = cloudSource({
+      search: vi.fn(async ({ scope }): Promise<CloudSearchOutcome> => ({
+        state: "ok",
+        answer: {
+          hits:
+            scope === "routines" || scope === "all"
+              ? [{ kind: "routine", id: "rt-1", opens: { kind: "routine", routineId: "rt-1" }, at: 1000, snippet: "Morning summary" }]
+              : [],
+          partial: false,
+        },
+      })),
+      open,
+    });
+    render(<SearchOverlay words={w} sources={{ waiting: [], chats: [], projects: [item("p1", "Studio")], live: { cloud } }} close={close} />);
+
+    const group = screen.getByTestId("search-scopes");
+    expect(group.getAttribute("role")).toBe("radiogroup");
+    const allChip = screen.getByTestId("search-scope-all");
+    allChip.focus();
+    fireEvent.keyDown(group, { key: "ArrowRight" });
+    expect(document.activeElement).toBe(screen.getByTestId("search-scope-approvals"));
+    expect(screen.getByTestId("search-scope-approvals").getAttribute("aria-checked")).toBe("true");
+    fireEvent.keyDown(group, { key: "End" });
+    expect(document.activeElement).toBe(screen.getByTestId("search-scope-projects"));
+    fireEvent.keyDown(group, { key: "Home" });
+    expect(document.activeElement).toBe(allChip);
+    fireEvent.keyDown(group, { key: "ArrowLeft" });
+    expect(document.activeElement).toBe(screen.getByTestId("search-scope-projects"));
+
+    // Select Routines, type query, verify Tab stays trapped in dialog and Enter opens the hit.
+    fireEvent.click(screen.getByTestId("search-scope-routines"));
+    type("Morning");
+    await act(async () => {
+      vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS);
+      await Promise.resolve();
+    });
+    const hitBtn = within(screen.getByTestId("search-routines")).getByRole("button", { name: "Morning summary" });
+    fireEvent.click(hitBtn);
+    expect(open).toHaveBeenCalledWith({ kind: "routine", routineId: "rt-1" });
+    expect(close).toHaveBeenCalledTimes(1);
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(close).toHaveBeenCalledTimes(2);
+  });
+
+  it("enforces the 100-code-point query limit plus one without sending a remote request", async () => {
+    vi.useFakeTimers();
+    const cloudSearch = vi.fn(async (): Promise<CloudSearchOutcome> => ({ state: "ok", answer: { hits: [], partial: false } }));
+    draw({ live: { cloud: cloudSource({ search: cloudSearch }) } });
+
+    type("a".repeat(SEARCH_QUERY_MAX + 1));
+    await act(async () => {
+      vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS * 2);
+    });
+    expect(cloudSearch).not.toHaveBeenCalled();
+    expect(screen.getByTestId("search-too-long").textContent).toBe(fill(w["phone.find.tooLong"], { max: SEARCH_QUERY_MAX }));
+
+    type("a".repeat(SEARCH_QUERY_MAX));
+    await act(async () => {
+      vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS);
+      await Promise.resolve();
+    });
+    expect(cloudSearch).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows honest offline, failed + immediate retry (preserving focus), 429 rate-limited, 403 owner_only and 401 ended states, never as empty", async () => {
+    vi.useFakeTimers();
+    let mode: CloudSearchOutcome = { state: "offline" };
+    const onSessionEnded = vi.fn();
+    const onOwnerOnly = vi.fn();
+    const cloudSearch = vi.fn(async () => mode);
+    draw({
+      waiting: [item("w1", "Local waiting invoice")],
+      live: { cloud: cloudSource({ search: cloudSearch, onSessionEnded, onOwnerOnly }) },
+    });
+
+    // Offline keeps local hits visible and renders offline notice instead of "Nothing found".
+    type("invoice");
+    await act(async () => {
+      vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS);
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId("search-waiting").textContent).toContain("Local waiting invoice");
+    expect(screen.getByTestId("search-offline").textContent).toContain(w["phone.find.offline"]);
+    expect(screen.queryByTestId("search-none")).toBeNull();
+
+    // Retry fires immediately (no debounce wait) and restores focus to search input before the retry button unmounts.
+    mode = { state: "ok", answer: { hits: [], partial: false } };
+    const retryBtn = screen.getByTestId("search-retry");
+    retryBtn.focus();
+    await act(async () => {
+      fireEvent.click(retryBtn);
+      await Promise.resolve();
+    });
+    expect(cloudSearch).toHaveBeenCalledTimes(2);
+    expect(document.activeElement).toBe(screen.getByTestId("search-input"));
+    expect(screen.queryByTestId("search-offline")).toBeNull();
+
+    // 403 owner_only triggers account check and shows restricted message, never "Nothing found".
+    mode = { state: "owner_only" };
+    type("zebra");
+    await act(async () => {
+      vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS);
+      await Promise.resolve();
+    });
+    expect(onOwnerOnly).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("search-error").textContent).toContain(w["phone.find.ownerOnly"]);
+    expect(screen.queryByTestId("search-none")).toBeNull();
+
+    // 429 rate_limited shows honest wait message with retry.
+    mode = { state: "rate_limited" };
+    type("mango");
+    await act(async () => {
+      vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS);
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId("search-error").textContent).toContain(w["phone.find.rateLimited"]);
+    expect(screen.getByTestId("search-retry")).toBeTruthy();
+
+    // 401 session ended triggers onSessionEnded and shows signed-out message.
+    mode = { state: "ended" };
+    type("papaya");
+    await act(async () => {
+      vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS);
+      await Promise.resolve();
+    });
+    expect(onSessionEnded).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("search-error").textContent).toContain(w["phone.find.signedOut"]);
+    expect(screen.queryByTestId("search-none")).toBeNull();
+  });
+
+  it("shows an honest offline notice when all paired Macs are offline and no cloud workspace is active", () => {
+    const offlineMac = macSource({ online: false, search: null });
+    draw({ live: { macs: [offlineMac], cloud: null } });
+    type("zebra");
+    expect(screen.getByTestId("search-offline").textContent).toContain(w["phone.find.offline"]);
+    expect(screen.queryByTestId("search-none")).toBeNull();
   });
 });

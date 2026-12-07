@@ -1,0 +1,301 @@
+// Live Search overlay, HTTP API client and Practice search tests for `/app/` (item 348c):
+// - `createHttpApi.webSearch` sends search words strictly in the POST JSON body with zero query string, `x-manut-web: 1`, and `cache: "no-store"`.
+// - `createFakeApi` Practice search runs in memory with zero network calls, enforces helper `owner_only` rules, masks secrets, and respects limits.
+// - `OwnerShell` live Search merges local waiting requests, live Cloud search (`POST /v1/web/search`) and paired Mac `search` RPC, handles scope chips,
+//   switches cleanly between owner and helper workspaces, and opens hits to `#needs`, `#chat`, `/app/chat/...`, `#scheduled`, `#customize` and `#mac`.
+import { appStrings, practiceBackend } from "@manut/mobile-ui";
+import { SEARCH_DEBOUNCE_MS, type SearchScope } from "@manut/mobile-ui/shell";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createHttpApi } from "../src/api/client";
+import { createFakeApi, PRACTICE_SIGN_IN_CODE } from "../src/api/fake";
+import { PRACTICE_SHOPS } from "../src/api/practiceOwner";
+import { OwnerShell, type ShellView } from "../src/app/OwnerShell";
+import { PRACTICE_CHAT } from "../src/api/practiceChatLink";
+import { stubApi } from "./helpers";
+
+const s = appStrings();
+
+async function signedInPracticeApi() {
+  const api = createFakeApi({ pagePath: () => "/app/", pageSearch: () => "" });
+  await api.requestEmailCode("fon@northlight.example");
+  await api.webSignIn({ email: "fon@northlight.example", code: PRACTICE_SIGN_IN_CODE });
+  return api;
+}
+
+beforeEach(() => {
+  window.history.replaceState(null, "", "/app/#more");
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("createHttpApi.webSearch (POST body-only security invariant)", () => {
+  it("sends search words strictly in the POST JSON body with zero URL query string, x-manut-web header and no-store cache", async () => {
+    const calls: { url: string; init: RequestInit | undefined }[] = [];
+    const api = createHttpApi({
+      origin: "https://dev.manut.xyz",
+      operatorKey: () => null,
+      fetch: async (input, init) => {
+        calls.push({ url: String(input), init });
+        return new Response(JSON.stringify({ hits: [], partial: false }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      },
+    });
+    const controller = new AbortController();
+    const res = await api.webSearch(
+      { shop: "shop_1", q: "confidential salary", scope: "memory", limit: 10 },
+      { signal: controller.signal },
+    );
+    expect(res.status).toBe(200);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.url).toBe("https://dev.manut.xyz/v1/web/search");
+    expect(calls[0]!.url).not.toContain("?");
+    expect(calls[0]!.url).not.toContain("confidential");
+    expect(calls[0]!.init?.method).toBe("POST");
+    expect(calls[0]!.init?.cache).toBe("no-store");
+    expect(calls[0]!.init?.credentials).toBe("same-origin");
+    const headers = calls[0]!.init?.headers as Record<string, string> | undefined;
+    expect(headers?.["x-manut-web"]).toBe("1");
+    expect(JSON.parse(String(calls[0]!.init?.body))).toEqual({
+      shop: "shop_1",
+      q: "confidential salary",
+      scope: "memory",
+      limit: 10,
+    });
+  });
+});
+
+describe("Practice mode Cloud search (createFakeApi.webSearch)", () => {
+  it("searches waiting approvals, companion chats, routines and memory facts in memory with waiting approvals first", async () => {
+    const api = await signedInPracticeApi();
+    const ownerShop = PRACTICE_SHOPS[0]!.id;
+
+    // "books" matches both a waiting approval ("Append the books for 2026-10...") and a routine ("Monthly books").
+    const allRes = await api.webSearch({ shop: ownerShop, q: "books", scope: "all" });
+    expect(allRes.status).toBe(200);
+    const hits = (allRes.body as { hits: { kind: string; snippet: string }[]; partial: boolean }).hits;
+    expect(hits.length).toBeGreaterThanOrEqual(2);
+    expect(hits[0]!.kind).toBe("approval");
+    expect(hits.some((h) => h.kind === "routine" && h.snippet.includes("Monthly books"))).toBe(true);
+
+    // Scope filtering returns only that kind.
+    const routinesOnly = await api.webSearch({ shop: ownerShop, q: "Morning", scope: "routines" });
+    expect((routinesOnly.body as { hits: { kind: string }[] }).hits.every((h) => h.kind === "routine")).toBe(true);
+
+    const memoryOnly = await api.webSearch({ shop: ownerShop, q: "Chiang Mai", scope: "memory" });
+    expect((memoryOnly.body as { hits: { kind: string; snippet: string }[] }).hits).toEqual([
+      expect.objectContaining({ kind: "fact", snippet: expect.stringContaining("Chiang Mai") }),
+    ]);
+
+    // Companion chat search matches Thai words without spaces.
+    const chatOnly = await api.webSearch({ shop: ownerShop, q: "ยอดขาย", scope: "chat" });
+    expect((chatOnly.body as { hits: { kind: string }[] }).hits.length).toBeGreaterThan(0);
+
+    // Query length limit + 1 is refused with 400 query_too_long.
+    const tooLong = await api.webSearch({ shop: ownerShop, q: "a".repeat(101) });
+    expect(tooLong.status).toBe(400);
+    expect((tooLong.body as { error: string }).error).toBe("query_too_long");
+  });
+
+  it("enforces helper scope rules: all returns waiting approvals only, and owner-only scopes answer 403 owner_only", async () => {
+    const api = await signedInPracticeApi();
+    const helperShop = PRACTICE_SHOPS[1]!.id;
+
+    const ok = await api.webSearch({ shop: helperShop, q: "สตูดิโอ", scope: "all" });
+    expect(ok.status).toBe(200);
+    const hits = (ok.body as { hits: { kind: string }[] }).hits;
+    expect(hits.length).toBeGreaterThan(0);
+    expect(hits.every((h) => h.kind === "approval")).toBe(true);
+
+    for (const forbidden of ["chat", "routines", "memory"] as const) {
+      const denied = await api.webSearch({ shop: helperShop, q: "test", scope: forbidden });
+      expect(denied.status, forbidden).toBe(403);
+      expect((denied.body as { error: string }).error).toBe("owner_only");
+    }
+  });
+
+  it("masks secrets before matching in Practice mode so keys cannot be read or discovered by searching", async () => {
+    const api = await signedInPracticeApi();
+    const ownerShop = PRACTICE_SHOPS[0]!.id;
+    const secret = "sk-live-0123456789abcdefghijklmnopqrstuv";
+    await api.webCompanionSend({ shop: ownerShop, text: `deployment key token=${secret} for billing` });
+
+    const byWord = await api.webSearch({ shop: ownerShop, q: "for billing", scope: "chat" });
+    expect(byWord.status).toBe(200);
+    const hits = (byWord.body as { hits: { snippet: string }[] }).hits;
+    expect(hits.length).toBeGreaterThan(0);
+    expect(hits[0]!.snippet).toContain("••••");
+    expect(hits[0]!.snippet).not.toContain(secret);
+
+    const byKey = await api.webSearch({ shop: ownerShop, q: "0123456789abcdef", scope: "chat" });
+    expect((byKey.body as { hits: unknown[] }).hits).toEqual([]);
+  });
+});
+
+describe("OwnerShell live Search overlay (item 348c)", () => {
+  async function drawShell(opts: {
+    who?: "owner" | "helper";
+    paired?: boolean;
+    view?: ShellView;
+    api?: ReturnType<typeof stubApi>;
+  } = {}) {
+    const api = opts.api ?? (await signedInPracticeApi());
+    const shops = opts.who === "helper" ? [PRACTICE_SHOPS[1]!] : [...PRACTICE_SHOPS];
+    const pretend = practiceBackend({ paired: opts.paired ?? false });
+    const rendered = render(
+      <OwnerShell
+        s={s}
+        view={opts.view ?? "more"}
+        signedIn
+        waiting={0}
+        practice={s.practiceMode}
+        mode="fake"
+        body={<p data-testid="view-body">the view</p>}
+        mac={{ backend: pretend, practice: pretend }}
+        account={{ name: "Fon", workspace: shops[0]!.name }}
+        workspaces={{ shops, api }}
+      />,
+    );
+    return { api, pretend, ...rendered };
+  }
+
+  it("merges Practice cloud search and paired Practice Mac search, filters with scope chips, and opens hits cleanly", async () => {
+    await drawShell({ who: "owner", paired: true });
+    fireEvent.click(screen.getByTestId("more-search"));
+    await screen.findByTestId("search-overlay");
+
+    // Owner workspace shows All, Waiting, Chats, Routines and Memory chips.
+    for (const scope of ["all", "approvals", "chat", "routines", "memory"] as SearchScope[]) {
+      expect(screen.getByTestId(`search-scope-${scope}`)).toBeTruthy();
+    }
+
+    // "Monday" matches a Practice memory fact ("first Monday of every month") AND a paired Practice Mac chat message ("every day but Monday").
+    fireEvent.change(screen.getByTestId("search-input"), { target: { value: "Monday" } });
+    await waitFor(
+      () => {
+        expect(screen.getByTestId("search-memory").textContent).toContain("first Monday");
+        expect(screen.getByTestId("search-chats").textContent).toContain("every day but Monday");
+      },
+      { timeout: SEARCH_DEBOUNCE_MS + 2000 },
+    );
+
+    // Filter to Memory: Mac chats hide, memory fact stays, and clicking it opens #customize.
+    fireEvent.click(screen.getByTestId("search-scope-memory"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("search-chats")).toBeNull();
+      expect(screen.getByTestId("search-memory").textContent).toContain("first Monday");
+    });
+    fireEvent.click(within(screen.getByTestId("search-memory")).getByRole("button", { name: /first Monday/ }));
+    await waitFor(() => expect(screen.queryByTestId("search-overlay")).toBeNull());
+    expect(window.location.hash).toBe("#customize");
+  });
+
+  it("opens cloud routine hits to #scheduled, approval hits to #needs, and linked thread hits to /app/chat/<ws>/<id>", async () => {
+    const api = stubApi({
+      webSearch: vi.fn(async () => ({
+        status: 200,
+        body: {
+          hits: [
+            {
+              kind: "approval",
+              id: "req-1",
+              opens: { kind: "approval", taskId: "t1", requestId: "req-1" },
+              at: "2026-12-07T08:00:00.000Z",
+              snippet: "Reply about invoice ••••",
+            },
+            {
+              kind: "thread",
+              id: PRACTICE_CHAT.chat,
+              opens: { kind: "thread", threadId: PRACTICE_CHAT.chat },
+              at: "2026-12-07T07:00:00.000Z",
+              snippet: "Invoice follow-up chat",
+            },
+            {
+              kind: "routine",
+              id: "rt-1",
+              opens: { kind: "routine", routineId: "rt-1" },
+              at: "2026-12-07T06:00:00.000Z",
+              snippet: "Invoice weekly check",
+            },
+          ],
+          partial: false,
+        },
+      })),
+    });
+    await drawShell({ who: "owner", api });
+
+    // Open routine hit -> #scheduled
+    fireEvent.click(screen.getByTestId("more-search"));
+    fireEvent.change(await screen.findByTestId("search-input"), { target: { value: "invoice" } });
+    await waitFor(() => expect(screen.getByTestId("search-routines")).toBeTruthy(), { timeout: SEARCH_DEBOUNCE_MS + 1500 });
+    fireEvent.click(within(screen.getByTestId("search-routines")).getByRole("button", { name: /Invoice weekly check/ }));
+    await waitFor(() => expect(screen.queryByTestId("search-overlay")).toBeNull());
+    expect(window.location.hash).toBe("#scheduled");
+
+    // Open approval hit -> #needs
+    fireEvent.click(screen.getByTestId("more-search"));
+    fireEvent.change(await screen.findByTestId("search-input"), { target: { value: "invoice" } });
+    await waitFor(() => expect(screen.getByTestId("search-waiting")).toBeTruthy(), { timeout: SEARCH_DEBOUNCE_MS + 1500 });
+    fireEvent.click(within(screen.getByTestId("search-waiting")).getByRole("button", { name: /Reply about invoice/ }));
+    await waitFor(() => expect(screen.queryByTestId("search-overlay")).toBeNull());
+    expect(window.location.hash).toBe("#needs");
+
+    // Open linked thread hit -> /app/chat/<workspace>/<threadId>
+    fireEvent.click(screen.getByTestId("more-search"));
+    fireEvent.change(await screen.findByTestId("search-input"), { target: { value: "invoice" } });
+    await waitFor(() => expect(screen.getByTestId("search-chats")).toBeTruthy(), { timeout: SEARCH_DEBOUNCE_MS + 1500 });
+    fireEvent.click(within(screen.getByTestId("search-chats")).getByRole("button", { name: /Invoice follow-up chat/ }));
+    await waitFor(() => expect(screen.queryByTestId("search-overlay")).toBeNull());
+    expect(window.location.pathname).toBe(`/app/chat/${PRACTICE_SHOPS[0]!.id}/${PRACTICE_CHAT.chat}`);
+  });
+
+  it("hides owner-only scope chips on a helper workspace and writes nothing to storage", async () => {
+    const set = vi.spyOn(Storage.prototype, "setItem");
+    await drawShell({ who: "helper", paired: false });
+    fireEvent.click(screen.getByTestId("more-search"));
+    await screen.findByTestId("search-overlay");
+    expect(screen.queryByTestId("search-scope-routines")).toBeNull();
+    expect(screen.queryByTestId("search-scope-memory")).toBeNull();
+    expect(screen.queryByTestId("search-scope-chat")).toBeNull();
+
+    fireEvent.change(screen.getByTestId("search-input"), { target: { value: "สตูดิโอ" } });
+    await waitFor(
+      () => {
+        expect(screen.getByTestId("search-waiting").textContent).toContain("สตูดิโอ");
+      },
+      { timeout: SEARCH_DEBOUNCE_MS + 1500 },
+    );
+    expect(set).not.toHaveBeenCalled();
+  });
+
+  it("reopens an expired workspace cookie once via webShops on a 401 before giving up", async () => {
+    let calls = 0;
+    const webShops = vi.fn(async () => ({ signedIn: true as const, shops: [...PRACTICE_SHOPS] }));
+    const webSearch = vi.fn(async () => {
+      calls += 1;
+      if (calls === 1) return { status: 401, body: { error: "session_ended" } };
+      return {
+        status: 200,
+        body: {
+          hits: [{ kind: "routine", id: "rt-renewed", opens: { kind: "routine", routineId: "rt-renewed" }, at: "2026-12-07T08:00:00.000Z", snippet: "Renewed routine hit" }],
+          partial: false,
+        },
+      };
+    });
+    const api = stubApi({ webSearch, webShops });
+    await drawShell({ who: "owner", api });
+    fireEvent.click(screen.getByTestId("more-search"));
+    fireEvent.change(await screen.findByTestId("search-input"), { target: { value: "Renewed" } });
+    await waitFor(
+      () => {
+        expect(screen.getByTestId("search-routines").textContent).toContain("Renewed routine hit");
+      },
+      { timeout: SEARCH_DEBOUNCE_MS + 1500 },
+    );
+    expect(webShops).toHaveBeenCalledTimes(1);
+    expect(webSearch).toHaveBeenCalledTimes(2);
+  });
+});

@@ -5,7 +5,7 @@ import "@manut/ui-kit/controls.css";
 import { Button } from "@manut/ui-kit";
 import type { MacBackend } from "@manut/machine-client";
 import { webSpeechVoice } from "@manut/mobile-ui/voice";
-import { MobileHostProvider, useMachines, useMobileHost, type HostSettings, type MobileHost, type MobilePrefsStore, type PinnedTab, type YourMacProps, type AppStrings, MacTab, type PracticeBackend } from "@manut/mobile-ui";
+import { MobileHostProvider, readCloudSearchAnswer, useMachines, useMobileHost, type CloudSearchOpens, type CloudSearchOutcome, type HostSettings, type MobileHost, type MobilePrefsStore, type PinnedTab, type YourMacProps, type AppStrings, MacTab, type PracticeBackend } from "@manut/mobile-ui";
 import {
   CallIcon,
   ChatTitle,
@@ -49,9 +49,12 @@ import {
   type BriefSource,
   type BriefStorage,
   voiceWords,
+  type CloudSearchSource,
   type DrawerRow,
   type HomeCard,
+  type MacSearchSource,
   type MoreTile,
+  type SearchItem,
   type SearchSources,
   type TabId,
 } from "@manut/mobile-ui/shell";
@@ -59,14 +62,14 @@ import { whenText } from "../ui/owner";
 import { useBriefClock } from "./brief";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { companionShopOf, ManutThread, type ManutThreadProps } from "./ManutThread";
-import type { ApiMode, PilotApi, WebShop } from "../api";
+import { ApiError, type ApiMode, type PilotApi, type WebShop } from "../api";
 import { detailOf } from "./asks";
 import { customizeApi, readBudget, scheduledApi } from "./controls";
 import { accountOnlyDataApi, dataApi, hasHeldDeletion, sitesApi } from "./sites";
 import type { Ask } from "./needs";
 import { createActiveWorkspaceStore, type ActiveWorkspaceStore } from "./activeWorkspace";
 import { createWebPrefsStore } from "./prefs";
-import { isAppChatPath } from "../open/chatLink";
+import { appPath, isAppChatPath, isChatRef } from "../open/chatLink";
 import { isUnknown } from "@manut/approval-core";
 
 /// The owner's web app in the mobile shell (item 336, Gate G3), loaded only with its switch on (src/app/shellSwitch.ts).
@@ -198,19 +201,143 @@ function WebSettings({ s, host, mac, close, budget }: { s: AppStrings; host: Hos
   return <SettingsSheet words={s.settings} m={s.mac} host={{ ...host, prefs, ...(spend ? { budget: spend } : {}) }} machines={machines} close={close} />;
 }
 
-/// What Search looks through on the web: the requests that wait. The web has no chat list or project list of its own yet
-/// (the Manut chat is item 338), so those groups are empty here, never faked.
+/// What Search looks through on the web: instant local waiting requests, paired Macs' loaded chats and projects, plus live
+/// debounced search over `POST /v1/web/search` (348a) and paired Macs' `search` RPC (348b).
 function webSources(s: AppStrings, asks: readonly Ask[], open: () => void): SearchSources {
   return {
     waiting: asks.map((ask) => {
       const request = ask.approval.record.request;
       const kind = isUnknown(request.kind) ? request.kind.raw : request.kind;
       const detail = detailOf(request);
-      return { id: `${ask.shop.id}\n${request.id}`, title: s.kindTag(kind, detail.operationType), ...(detail.text === undefined ? {} : { text: detail.text }), meta: ask.shop.name, open };
+      return {
+        id: `${ask.shop.id}\n${request.id}`,
+        title: s.kindTag(kind, detail.operationType),
+        ...(detail.text === undefined ? {} : { text: detail.text }),
+        meta: ask.shop.name,
+        dedupeKey: `approval:${ask.shop.id}/${request.id}`,
+        open,
+      };
     }),
     chats: [],
     projects: [],
   };
+}
+
+/// Live Search overlay on `/app/` (item 348c): mounts `useMachines` only while Search is open (mirroring `WebSettings`) so
+/// Mac sessions are not held open otherwise, and pairs them with `POST /v1/web/search` for the active workspace.
+function WebSearch({
+  s,
+  asks,
+  mac,
+  active,
+  api,
+  signedIn,
+  close,
+}: {
+  s: AppStrings;
+  asks: readonly Ask[];
+  mac: OwnerShellProps["mac"];
+  active: WebShop | undefined;
+  api: PilotApi | undefined;
+  signedIn: boolean;
+  close: () => void;
+}) {
+  const machines = useMachines(mac.backend);
+  // Read live from `machines` on each render without memoizing on `machines`: `useMachines` mutates the same instance and
+  // triggers redraws as paired Macs load, connect and report `search`. `SearchOverlay` keys its debounce on primitive keys.
+  const base = webSources(s, asks, () => go("needs"));
+  const entries = machines?.entries ?? [];
+  const multi = entries.length > 1;
+  const openMac = () => go("mac");
+  const macWaiting: SearchItem[] = [];
+  const macChats: SearchItem[] = [];
+  const macProjects: SearchItem[] = [];
+  const liveMacs: MacSearchSource[] = [];
+
+  for (const entry of entries) {
+    const view = entry.remote.view;
+    const paired = view.phase === "paired" ? view : null;
+    const machineName = paired?.machine?.status.name;
+    const chatTitles = new Map<string, string>();
+    for (const row of paired?.chats ?? []) {
+      chatTitles.set(row.chat, row.title);
+      const openText = paired?.open && paired.open.view.chat === row.chat ? paired.open.view.messages.map((m) => m.text).join("\n") : undefined;
+      const isWaiting = row.state === "needs_you";
+      const item: SearchItem = {
+        id: `mac:${entry.id}\n${row.chat}`,
+        title: row.title,
+        ...(openText === undefined ? {} : { text: openText }),
+        ...(multi && machineName ? { meta: machineName } : {}),
+        dedupeKey: `${isWaiting ? "mac-waiting" : "mac-chat"}:${entry.id}\n${row.chat}`,
+        open: openMac,
+      };
+      if (isWaiting) macWaiting.push(item);
+      else macChats.push(item);
+    }
+    if (paired?.open) chatTitles.set(paired.open.view.chat, paired.open.view.title);
+    for (const project of paired?.projects ?? []) {
+      macProjects.push({
+        id: `mac:${entry.id}\n${project.id}`,
+        title: project.name,
+        ...(multi && machineName ? { meta: machineName } : {}),
+        open: openMac,
+      });
+    }
+    liveMacs.push({
+      id: entry.id,
+      ...(machineName ? { name: machineName } : {}),
+      online: paired !== null && paired.link === "live",
+      chatTitles,
+      search: entry.remote.may("search") ? (q, limit) => entry.remote.search(q, { limit }) : null,
+      open: openMac,
+    });
+  }
+
+  const openCloud = (opens: CloudSearchOpens) => {
+    if (opens.kind === "approval") go("needs");
+    else if (opens.kind === "routine") go("scheduled");
+    else if (opens.kind === "fact") go("customize");
+    else if (active && isChatRef(active.id, opens.threadId)) {
+      window.history.pushState(null, "", appPath({ workspace: active.id, chat: opens.threadId }));
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    } else {
+      go("chat");
+    }
+  };
+
+  const cloud: CloudSearchSource | null =
+    signedIn && api && active && active.ready
+      ? {
+          workspaceId: active.id,
+          workspaceName: active.name,
+          role: active.role,
+          search: async ({ q, scope, limit }, { signal }): Promise<CloudSearchOutcome> => {
+            try {
+              let answer = await api.webSearch({ shop: active.id, q, scope, limit }, { signal });
+              if (answer.status === 401 && !signal.aborted) {
+                // A single 401 can come from an expired cookie racing another refresh; reopen once via webShops as OneChat does.
+                const session = await api.webShops();
+                if (signal.aborted) return { state: "offline" };
+                if (!session.signedIn) return { state: "ended" };
+                answer = await api.webSearch({ shop: active.id, q, scope, limit }, { signal });
+              }
+              return readCloudSearchAnswer(answer);
+            } catch (err) {
+              return { state: err instanceof ApiError && err.status === 0 ? "offline" : "failed" };
+            }
+          },
+          open: openCloud,
+        }
+      : null;
+
+  const sources: SearchSources = {
+    waiting: [...base.waiting, ...macWaiting],
+    chats: macChats,
+    projects: macProjects,
+    live: { macs: liveMacs, cloud },
+  };
+
+  return <SearchOverlay words={s.settings} sources={sources} close={close} />;
 }
 
 /// The app's version, for Settings: the number the phone app's own settings show (apps/phone/src/version.ts).
@@ -621,7 +748,7 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
         overlay={
           <>
             {top === "settings" && <WebSettings s={s} host={hostSettings} mac={mac} close={() => setTop(null)} budget={budget} />}
-            {top === "search" && <SearchOverlay words={s.settings} sources={webSources(s, asks, () => go("needs"))} close={() => setTop(null)} />}
+            {top === "search" && <WebSearch s={s} asks={asks} mac={mac} active={active} api={api} signedIn={signedIn} close={() => setTop(null)} />}
           </>
         }
       >

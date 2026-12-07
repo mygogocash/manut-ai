@@ -188,6 +188,52 @@
   background: var(--main);
   color: var(--ink);
 }
+.pm-scopes {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  padding: max(12px, env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) 8px max(16px, env(safe-area-inset-left, 0px));
+}
+.pm-scopes + .pm-results {
+  padding-top: 8px;
+}
+.pm-chip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-pill);
+  background: var(--bg);
+  color: var(--ink);
+  font-size: var(--fs-13);
+  font-weight: 500;
+  line-height: 1.45;
+  white-space: nowrap;
+  transition: background-color var(--tr-hover);
+}
+.pm-chip:active {
+  background: var(--hov);
+}
+@media (hover: hover) {
+  .pm-chip[aria-checked="false"]:hover {
+    background: var(--hov);
+  }
+}
+.pm-chip:focus-visible {
+  outline: 2px solid var(--aui-focus);
+  outline-offset: 2px;
+}
+.pm-chip[aria-checked="true"] {
+  background: var(--ink);
+  color: var(--main);
+  border-color: var(--ink);
+}
 .pm-results {
   flex: 1 1 auto;
   min-height: 0;
@@ -227,6 +273,64 @@
   flex-direction: column;
   gap: 2px;
   min-width: 0;
+}
+.pm-hit-meta {
+  color: var(--mut);
+  font-size: var(--fs-12-5);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.pm-status-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-lg);
+  background: var(--bg);
+  color: var(--mut);
+  font-size: var(--fs-13);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.pm-status-card p {
+  margin: 0;
+}
+.pm-retry {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-pill);
+  background: var(--main);
+  color: var(--ink);
+  font-size: var(--fs-14);
+  font-weight: 500;
+  line-height: 1.45;
+  transition: background-color var(--tr-hover);
+}
+.pm-retry:active {
+  background: var(--hov);
+}
+@media (hover: hover) {
+  .pm-retry:hover {
+    background: var(--hov);
+  }
+}
+.pm-retry:focus-visible {
+  outline: 2px solid var(--aui-focus);
+  outline-offset: 2px;
+}
+.pm-partial {
+  margin: 0;
+  padding: 0 14px;
+  color: var(--mut);
+  font-size: var(--fs-12-5);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 /* The pill and its close button sit 10px (model.ts DOCK_GAP_PX) over the keyboard; with none up, over the Home indicator. */
 .pm-dock {
@@ -278,7 +382,9 @@
 @media (prefers-reduced-motion: reduce) {
   .pf-modal-sheet,
   .pf-modal-scrim,
-  .pm-press {
+  .pm-press,
+  .pm-chip,
+  .pm-retry {
     transition: none;
   }
 }

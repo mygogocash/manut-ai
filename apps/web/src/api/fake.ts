@@ -2172,6 +2172,11 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
       await quiet(() => undefined);
       return webSession ? webSession.world.feed(shop) : { status: 401, body: { error: "session_ended", shop } };
     },
+    webSearch: async (input, options) => {
+      await quiet(() => undefined);
+      if (options?.signal?.aborted) throw new ApiError(0, "network");
+      return webSession ? webSession.world.search(input) : { status: 401, body: { error: "session_ended", shop: input.shop } };
+    },
     webSignOut: async () => {
       await quiet(() => {
         webSession = null;

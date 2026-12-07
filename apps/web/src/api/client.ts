@@ -700,6 +700,23 @@ export function createHttpApi(options: HttpApiOptions): PilotApi {
       answerOf(send({ method: "POST", path: "/v1/web/chat/threads/pin", body: { shop: input.shop, id: input.id, pinned: input.pinned }, web: true })),
     webFeed: (shop, page) =>
       answerOf(send({ method: "GET", path: "/v1/web/feed", query: { shop, ...(page?.before === undefined ? {} : { before: page.before }) }, web: true })),
+    webSearch: (input, options) =>
+      answerOf(
+        send({
+          method: "POST",
+          path: "/v1/web/search",
+          // Search words always travel in the JSON body and never in a URL query string because request logs keep URLs.
+          body: {
+            shop: input.shop,
+            q: input.q,
+            ...(input.scope === undefined ? {} : { scope: input.scope }),
+            ...(input.limit === undefined ? {} : { limit: input.limit }),
+          },
+          web: true,
+          noStore: true,
+          ...(options?.signal ? { signal: options.signal } : {}),
+        }),
+      ),
     webSignOut: async () => {
       await request<unknown>({ method: "POST", path: "/v1/web/sign-out", body: {}, web: true });
     },
