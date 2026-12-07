@@ -307,6 +307,48 @@ describe("the first run in the store", () => {
     expect(ok).toMatchObject({ ok: true, remembered: true });
   });
 
+  it("keeps the first workspace's id when a save finishes after a switch and leaves the second workspace's state alone", async () => {
+    memoryStorage({
+      "manut.onboarded": "1",
+      "manut.shop": JSON.stringify({ ...EMPTY_SHOP, shop: "Northlight Studio" }),
+      [FIRST_RUN_ASK_KEY]: "pending",
+    });
+    const rt = new MockRuntime(new MockHost());
+    let releaseRemember!: () => void;
+    const origRequest = rt.request.bind(rt);
+    const rememberSpy = vi.fn();
+    rt.request = ((op: string, params: unknown) => {
+      if (op === "memory.remember") {
+        rememberSpy(params);
+        return new Promise((resolve) => {
+          releaseRemember = () => resolve(origRequest("memory.remember", params as { shop: string | null; text: string }));
+        });
+      }
+      return origRequest(op as never, params as never);
+    }) as typeof rt.request;
+    const store = createStore(rt, { firstRoster: "all", hiddenBots: () => [], resume: () => null });
+    await store.actions.init();
+    expect(store.getState().shops.current).toBe(OWN_SHOP);
+
+    const pending = store.actions.answerFirstRunAsk({ does: ["coding"], places: [] });
+    expect(rememberSpy).toHaveBeenCalledTimes(1);
+    // Switch to the second workspace while the first one's memory.remember is still in flight.
+    await store.actions.switchShop(HELPED_SHOP);
+    const before = store.getState();
+    releaseRemember();
+    const res = await pending;
+
+    expect(res).toMatchObject({ ok: true, remembered: true });
+    // The request was bound to the workspace that was current when the save began.
+    expect(rememberSpy).toHaveBeenCalledWith(expect.objectContaining({ shop: OWN_SHOP }));
+    // The late completion changed nothing in the second workspace.
+    const after = store.getState();
+    expect(after.shops.current).toBe(HELPED_SHOP);
+    expect(after.ui.firstRunAsk).toBe(before.ui.firstRunAsk);
+    expect(after.ui.shop).toEqual(before.ui.shop);
+    expect(after.ui.hello).toEqual(before.ui.hello);
+  });
+
   it("guards against concurrent saves, skips memory.remember in a helped shop, and dismisses permanently on Skip", async () => {
     const saved = memoryStorage({
       "manut.onboarded": "1",
