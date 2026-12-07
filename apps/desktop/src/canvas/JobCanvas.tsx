@@ -709,6 +709,15 @@ export function JobView(p: JobViewProps) {
           <h2>{t("job.unavailable")}</h2>
           <p>{p.load.message}</p>
         </div>
+        {/* A Stop sent with no job loaded can fail and the read after it fail too; the person still needs to see that Stop did not go through, and Pause everyone. */}
+        {p.stop?.error && !p.stop?.retrying && (
+          <div className="cv-banner err" role="alert" data-testid="job-stop-error">
+            <span>{t("canvas.stopFailed", { error: p.stop.error })}</span>
+            <Button kind="secondary" onClick={p.onPauseAll} testId="canvas-pause-all">
+              {t("canvas.pauseAll")}
+            </Button>
+          </div>
+        )}
       </div>,
     );
 

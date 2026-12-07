@@ -317,6 +317,16 @@ describe("a job that is still going, and ones that sent nothing", () => {
 describe("Stop on a job that is running", () => {
   const stop = (over: Partial<StopProps> = {}): StopProps => ({ onStop: noop, stopping: false, note: null, error: null, ...over });
 
+  it("shows a failed Stop and Pause everyone even when the job cannot be shown, but not while a retry is armed", () => {
+    const load = { kind: "unavailable", code: "not_found", message: "gone" } as const;
+    const failed = draw({ load, stop: stop({ error: "down" }) });
+    expect(failed).toContain('data-testid="job-stop-error"');
+    expect(failed).toContain('data-testid="canvas-pause-all"');
+    const retrying = draw({ load, stop: stop({ error: "down", retrying: true }) });
+    expect(retrying).not.toContain('data-testid="job-stop-error"');
+    expect(draw({ load })).not.toContain('data-testid="job-stop-error"');
+  });
+
   it("draws Stop beside the job's actions while it works, for an owner, and nothing for a job that is done", async () => {
     const running = draw({ load: { kind: "ready", value: await demoJob("weekend-replies") }, stop: stop() });
     expect(tagOf(running, "job-stop")).toMatch(/^<button/);
