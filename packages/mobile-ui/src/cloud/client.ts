@@ -7,7 +7,8 @@
 // approvals' two calls (`approvals`, `decide`) and the workspace's reads (`threads`, `thread`, `companion`,
 // `companionSend`, `feed`, item 341e): their answers are passed on whole, as `CloudAnswer`, because every answer to them is
 // one to show; a caller reads what it needs from that body field by field (asks.ts, companion.ts, reads.ts) and never
-// renders it unread.
+// renders it unread. The chat links' calls (item 331f) are read field by field here, since one answer carries a link's address,
+// which is shown once and must never be passed on unread.
 //
 // Answers and refusals are typed the same on both platforms. Item 341c moved `/app/`'s sign-in, sign-out and list of
 // workspaces onto it; later items move the rest of `/app/`'s calls, and add the other `/v1/web/*` routes as they need them.
@@ -57,6 +58,9 @@ export type CloudRefusal =
       readonly triesLeft?: number;
       /** Whole seconds before asking again (`too_many_codes`, `rate_limited`). */
       readonly retryAfter?: number;
+      /** The link an earlier yes to the same share ask made (`already_decided` on `chatLinkDecide`, item 331f): a link
+       *  exists, though its address cannot be shown again, so the person can stop it and share again. */
+      readonly linkId?: string;
     };
 
 export type CloudResult<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly refusal: CloudRefusal };
@@ -90,6 +94,45 @@ export interface CloudAnswer {
   readonly status: number;
   readonly body: unknown;
 }
+
+/** One open chat link as `GET /v1/web/chat-links` lists it, times in milliseconds. The address is never listed: it is shown
+ *  once, when the link is made. */
+export interface CloudChatLink {
+  readonly id: string;
+  readonly thread: string;
+  readonly title: string;
+  readonly includeDetails: boolean;
+  readonly createdAt: number;
+  readonly expiresAt: number;
+  readonly opens: number;
+  readonly messages: number;
+}
+
+/** Whether making a link is open now: on, switched off by the operator, or with no web address for links. */
+export type CloudChatPublishing = "on" | "feature_disabled" | "web_origin_not_configured";
+
+/** The server-held ask to share one conversation (item 331f, `POST /v1/web/chat-links/ask`): everything its yes allows, for the
+ *  phone to show before the person answers, and the id and revision the answer names. Times in milliseconds. */
+export interface CloudShareAsk {
+  readonly id: string;
+  readonly revision: number;
+  /** When the ask stops taking an answer. */
+  readonly expiresAt: number;
+  readonly thread: string;
+  /** The title the link will show (with amounts and people hidden unless details are included). */
+  readonly title: string;
+  /** How many messages the conversation holds now; the link copies at most `copiesNewest` of the newest. */
+  readonly messages: number;
+  readonly copiesNewest: number;
+  readonly includeDetails: boolean;
+  /** How long the link opens once made. */
+  readonly linkLastsMs: number;
+}
+
+/** What settling a share ask did: a yes made `link`, whose `url` is shown this once; a no made nothing. */
+export type CloudShareDecision =
+  | { readonly shared: true; readonly link: CloudChatLink; readonly url: string }
+  | { readonly shared: false };
 
 export interface CloudClient {
   /** `POST /v1/auth/email/code` with exactly `{ email }`. Refusals: 429 `too_many_codes` (with `retryAfter`), 429
@@ -127,6 +170,21 @@ export interface CloudClient {
   chatSend(workspace: string, thread: string, text: string): Promise<CloudResult<CloudAnswer>>;
   /** `GET /v1/web/feed?shop=[&before=]`: Manut's updates (item 333a), a helper's as the owner's switches allow, as `approvals`. */
   feed(workspace: string, before?: string): Promise<CloudResult<CloudAnswer>>;
+  /** `GET /v1/web/chat-links?shop=`: the workspace's open chat links (only the person's own for a helper), and whether making
+   *  one is open. An answer with any link this build cannot read whole is `failed`, never a shorter list. Item 331f. */
+  chatLinks(workspace: string): Promise<CloudResult<{ publishing: CloudChatPublishing; links: CloudChatLink[] }>>;
+  /** `POST /v1/web/chat-links/ask` with exactly `{ shop, thread, includeDetails }` (owner only): opens the server-held ask to
+   *  share that conversation as a read-only link. Nothing is shared until `chatLinkDecide` says yes to it. Refusals: 403
+   *  `not_yours`, 403 `feature_disabled`, 404 `thread_not_found`, 409 `too_many`, 409 `too_many_asks`. */
+  chatLinkAsk(workspace: string, thread: string, includeDetails: boolean): Promise<CloudResult<CloudShareAsk>>;
+  /** `POST /v1/web/chat-links/ask/decision` with exactly `{ shop, approval, seenRevision, approve }`: the person's answer, settled
+   *  once; a yes makes the link. Refusals: 409 `already_decided` (with `linkId` when that earlier yes made one), 410
+   *  `approval_expired`, 403 `approval_owner_mismatch`, 409 `changed`, 404 `thread_not_found`, 409 `too_many`. An answer
+   *  that is lost (`offline`, `failed`) is not known to have made nothing: read `chatLinks` before asking again. */
+  chatLinkDecide(input: { workspace: string; approval: string; seenRevision: number; approve: boolean }):
+    Promise<CloudResult<CloudShareDecision>>;
+  /** `POST /v1/web/chat-links/stop` with exactly `{ shop, id }`: the link says it was switched off from then on. */
+  chatLinkStop(workspace: string, id: string): Promise<CloudResult<{ id: string }>>;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -148,16 +206,58 @@ function refusalOf(reply: { status: number; body: unknown; retryAfter?: number }
   const code = typeof body.error === "string" && body.error ? body.error : `http_${reply.status}`;
   const triesLeft = whole(body.triesLeft);
   const retryAfter = whole(body.retryAfter) ?? whole(reply.retryAfter);
+  const linkId = typeof body.linkId === "string" && body.linkId ? body.linkId : undefined;
   return {
     kind: "refused",
     status: reply.status,
     code,
     ...(triesLeft !== undefined ? { triesLeft } : {}),
     ...(retryAfter !== undefined ? { retryAfter } : {}),
+    ...(linkId !== undefined ? { linkId } : {}),
   };
 }
 
 const good = (status: number) => status >= 200 && status < 300;
+
+const PUBLISHING: readonly CloudChatPublishing[] = ["on", "feature_disabled", "web_origin_not_configured"];
+/** A count or a time in milliseconds, as the chat links' answers carry them. */
+const count = (value: unknown): number | null => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
+
+/** One chat link of an answer, read field by field, or null when this build cannot read it whole. */
+export function chatLinkOf(value: unknown): CloudChatLink | null {
+  if (!isRecord(value)) return null;
+  const { id, thread, title, includeDetails } = value;
+  const [createdAt, expiresAt, opens, messages] = [count(value.createdAt), count(value.expiresAt), count(value.opens), count(value.messages)];
+  if (typeof id !== "string" || !id || typeof thread !== "string" || typeof title !== "string" || typeof includeDetails !== "boolean") return null;
+  if (createdAt === null || expiresAt === null || opens === null || messages === null) return null;
+  return { id, thread, title, includeDetails, createdAt, expiresAt, opens, messages };
+}
+
+/** The share ask of an answer, read field by field: only an ask of kind `public_post` for a chat link, whose detail is whole. */
+export function shareAskOf(body: unknown): CloudShareAsk | null {
+  const request = isRecord(body) && isRecord(body.request) ? body.request : null;
+  const detail = request && isRecord(request.detail) ? request.detail : null;
+  if (!request || !detail || request.kind !== "public_post" || detail.action !== "chat.link.create") return null;
+  const { id } = request;
+  const [revision, expiresAt, messages, copiesNewest, linkLastsMs] = [count(request.revision), count(request.expiresAt),
+    count(detail.messages), count(detail.copiesNewest), count(detail.linkLastsMs)];
+  if (typeof id !== "string" || !id || revision === null || revision < 1 || expiresAt === null) return null;
+  if (typeof detail.threadId !== "string" || typeof detail.title !== "string" || typeof detail.includeDetails !== "boolean") return null;
+  if (messages === null || copiesNewest === null || linkLastsMs === null) return null;
+  return { id, revision, expiresAt, thread: detail.threadId, title: detail.title, messages, copiesNewest,
+    includeDetails: detail.includeDetails, linkLastsMs };
+}
+
+/** A link's address as the API makes it: on the web app's origin, under `/shared/`. Anything else is not shown. */
+const linkUrl = (value: unknown): string | null => {
+  if (typeof value !== "string") return null;
+  try {
+    const url = new URL(value);
+    return (url.protocol === "https:" || url.protocol === "http:") && url.pathname.startsWith("/shared/") ? value : null;
+  } catch {
+    return null;
+  }
+};
 
 /** The workspaces of an answer, read field by field: an entry this build cannot read (a role it does not know above all)
  *  is left out, as is a second entry with the same id, and nothing else an entry held is kept. */
@@ -240,6 +340,15 @@ export function cloudClient(transport: CloudTransport): CloudClient {
     if (request.method !== "GET" || !signedOut(first)) return first;
     warm = false;
     return gated(request);
+  }
+
+  /** A call through `answer` whose good answer is read by `read`, typed like `call`'s. */
+  async function typed<T>(request: CloudRequest, read: (body: unknown) => T | null): Promise<CloudResult<T>> {
+    const result = await answer(request);
+    if (!result.ok) return result;
+    if (!good(result.value.status)) return no(refusalOf(result.value));
+    const value = read(result.value.body);
+    return value === null ? no({ kind: "failed" }) : ok(value);
   }
 
   return {
@@ -364,6 +473,35 @@ export function cloudClient(transport: CloudTransport): CloudClient {
 
     feed: (workspace, before) =>
       answer({ method: "GET", path: "/v1/web/feed", query: { shop: workspace, ...(before === undefined ? {} : { before }) } }),
+
+    chatLinks: (workspace) =>
+      typed({ method: "GET", path: "/v1/web/chat-links", query: { shop: workspace } }, (body) => {
+        if (!isRecord(body) || !PUBLISHING.includes(body.publishing as CloudChatPublishing) || !Array.isArray(body.links)) return null;
+        const links = body.links.map(chatLinkOf);
+        return links.every((link): link is CloudChatLink => link !== null)
+          ? { publishing: body.publishing as CloudChatPublishing, links } : null;
+      }),
+
+    chatLinkAsk: (workspace, thread, includeDetails) =>
+      typed({ method: "POST", path: "/v1/web/chat-links/ask", body: { shop: workspace, thread, includeDetails } }, (body) => {
+        const asked = shareAskOf(body);
+        // The ask must name the conversation and the details choice this call asked for, or it is not one to answer.
+        return asked && asked.thread === thread && asked.includeDetails === includeDetails ? asked : null;
+      }),
+
+    chatLinkDecide: (input) =>
+      typed({ method: "POST", path: "/v1/web/chat-links/ask/decision",
+        body: { shop: input.workspace, approval: input.approval, seenRevision: input.seenRevision, approve: input.approve } }, (body) => {
+        if (!isRecord(body) || !isRecord(body.decision)) return null;
+        if (!input.approve) return body.link === undefined ? { shared: false as const } : null;
+        const link = isRecord(body.link) ? chatLinkOf(body.link) : null;
+        const url = isRecord(body.link) ? linkUrl(body.link.url) : null;
+        return link && url ? { shared: true as const, link, url } : null;
+      }),
+
+    chatLinkStop: (workspace, id) =>
+      typed({ method: "POST", path: "/v1/web/chat-links/stop", body: { shop: workspace, id } }, (body) =>
+        isRecord(body) && body.id === id ? { id } : null),
   };
 }
 
