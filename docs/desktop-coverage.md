@@ -902,7 +902,7 @@ project, pictures of a preview), and `:126` (Report a problem, 105). `:73` is st
 | The App Store edition | owner | `docs/app-store.md` | `src-tauri/src/app_store.rs`, `src/appStore.ts` | 119, 123, 124 | the owner's steps (`docs/app-store.md:151-158`) |
 | A macOS desktop app | done | `docs/paradev-parity.md:71` | `src-tauri/Info.plist`, `src-tauri/Entitlements.plist` | none |  |
 | A nightly channel | done | `docs/releasing.md:71` | `.github/workflows/nightly-desktop.yml` builds alpha (`BRANCH: alpha`) | 111d, 195 | `docs/releasing.md:71`, `:79` and `:178` still name pilot/week-1 |
-| Five tones from the Android Open Source Project, shipped with notices | done | `docs/sounds.md:29-34` | `src/assets/sounds/` (5 WAV and `AndroidSoundSources.json`), `THIRD_PARTY_NOTICES.md`, `CREDITS.md` | 131 |  |
+| Five tones from the Android Open Source Project, shipped with notices | done | `docs/sounds.md:29-34` | `src/assets/sounds/` (5 AAC `.m4a` and `AndroidSoundSources.json`), `THIRD_PARTY_NOTICES.md`, `CREDITS.md` | 131 |  |
 | Open source, on the person's own agents and plans | done | `docs/paradev-parity.md:70` | `LICENSE` (repo root, MIT), `THIRD_PARTY_NOTICES.md` | 111a |  |
 | The licence | done | row 111a | `LICENSE` (MIT) | 111a | `README.md:139` says there is none; the owner confirms the legal name |
 | The microphone and speech usage lines and the audio-input entitlement | done | `docs/voice.md:77-80` | `src-tauri/Info.plist`, `src-tauri/Entitlements.plist` | 81 |  |

@@ -24,11 +24,22 @@ interface TaskLabel {
   color: string;
 }
 
+export type CheckState = "passed" | "failed" | "pending" | "skipped";
+
+/** One named check carried on a pull request's list summary so a lane's row can name failing and passing checks
+ *  without a second host read per request (item 237r). */
+export interface NamedCheck {
+  name: string;
+  state: CheckState;
+}
+
 export interface TaskChecks {
   passed: number;
   failed: number;
   pending: number;
   total: number;
+  /** Bounded, failing-first check names from the list read (absent on count-only hosts such as GitLab). */
+  items?: readonly NamedCheck[];
 }
 
 export interface TaskItem {
@@ -59,7 +70,7 @@ interface TaskComment {
 
 interface TaskCheck {
   name: string;
-  state: "passed" | "failed" | "pending" | "skipped";
+  state: CheckState;
   url: string;
 }
 

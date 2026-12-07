@@ -11,7 +11,9 @@ import { t } from "../i18n";
 import { runtimeKind } from "../runtime";
 import { RemovalIntent } from "../runtime/removalIntent";
 import { formLife, removalAsk } from "./automationRemoval";
-import { RoutineFormView } from "./CustomizePage";
+import { deliverParts } from "./automationDeliver";
+import { RoutineFormView } from "./RoutineFormView";
+export { deliverParts };
 import { FORM_START, formProblem, ROUTINES_START, routineCallsFor, routineDo, routinesReduce, type RoutinesAction } from "./routines";
 import { RunOnce } from "./RunOnce";
 import { holdImeEnter } from "../lib/ime";
@@ -36,29 +38,6 @@ const keyOf = (a: Automation) => `${a.bot}:${a.id}`;
 const firstLine = (s: string) => s.split("\n").find((l) => l.trim())?.trim() ?? "";
 /** What the job does, in a line: its prompt, or for a script job (no prompt, no model) the script it runs. */
 const whatOf = (a: Pick<Automation, "prompt" | "script">) => a.prompt.trim() || (a.script ? t("auto.script", { script: a.script }) : "");
-const PLATFORM: Record<string, string> = { discord: "Discord", slack: "Slack", telegram: "Telegram", whatsapp: "WhatsApp", signal: "Signal" };
-
-/** Where a job's result goes, as one or more `{icon, text}` parts (Hermes' `deliver` may combine targets). */
-export function deliverParts(a: Automation, bots: Bot[]): { source: string | null; bot: string | null; text: string }[] {
-  const nameOf = (n: string) => memberName(bots, n);
-  return (a.deliver || "local").split(",").map((raw) => {
-    const d = raw.trim();
-    const low = d.toLowerCase();
-    if (low === "bot-chat" || low.startsWith("bot-chat:")) {
-      const who = d.slice(9).trim() || a.bot;
-      return { source: null, bot: who, text: t("auto.dl.chat", { bot: nameOf(who) }) };
-    }
-    if (low === "local" || !low) return { source: null, bot: null, text: t("auto.dl.local") };
-    if (low === "all") return { source: null, bot: null, text: t("auto.dl.all") };
-    if (low === "origin") {
-      if (!a.origin) return { source: null, bot: null, text: t("auto.dl.origin") };
-      const p = a.origin.platform;
-      return { source: p, bot: null, text: t("auto.dl.place", { platform: PLATFORM[p] ?? p, place: a.origin.place }).trim() };
-    }
-    const p = low.split(":")[0];
-    return { source: p, bot: null, text: PLATFORM[p] ?? p };
-  });
-}
 
 export function AutomationsPage() {
   const s = useStore();

@@ -6,6 +6,7 @@
 //
 // The form only makes the file. Allowing it to run stays on the card (item 91): a saved workflow is a new file the person has
 // not allowed, and the form never writes an allowance.
+import { trimChars, trimEndChars } from "../lib/linearText";
 import { isHookEvent, type HookEvent } from "./hooks";
 import { readWorkflow, STEPS_MAX, type Step, type Workflow, type WorkflowFile, type WorkflowWhy } from "./file";
 import { isWorkflowLevel, type WorkflowLevel } from "./level";
@@ -122,7 +123,7 @@ export function draftOf(wf: Workflow): Draft {
  *  when the name has none (a name in Thai or Japanese). One already in `taken` gets `-2`, `-3`, ... so a save never meets a file
  *  of the person's own. The shell's own name rule (workflows.rs `plain_name`) is the one this keeps. */
 export function fileNameFor(name: string, taken: readonly string[]): string {
-  const base = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60).replace(/-+$/g, "") || "workflow";
+  const base = trimEndChars(trimChars(name.toLowerCase().replace(/[^a-z0-9]+/g, "-"), "-").slice(0, 60), "-") || "workflow";
   const used = new Set(taken.map((t) => t.toLowerCase()));
   let file = `${base}.json`;
   for (let n = 2; used.has(file); n++) file = `${base}-${n}.json`;

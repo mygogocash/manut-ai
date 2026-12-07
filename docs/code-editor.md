@@ -4029,8 +4029,13 @@ and the old removed after, so a failure leaves the file under its old name, or u
 asks first, with Keep it holding the focus, and says that it cannot be undone there. Both drop the old name's allowance, which is kept
 by file name, so a renamed workflow is allowed again under its new name (item 91), and a file written under a deleted name later is
 never allowed by it. If the allowance record cannot be changed, the file's move or removal still stands and the answer is still done:
-an allowance for a file that is not there runs nothing. A webhook address made for the old name is not touched: it is listed with the
-addresses that have no workflow, for the person to stop. After a refusal or a failure the card's list is read again, so what it
+an allowance for a file that is not there runs nothing. Once the shell says the move is done (never on a refusal), the webhook address made for the old name is stopped through `stopHook`,
+the one road "Stop this address" takes (item 271d): forgotten on this Mac at once and told to the relay now while its link is up, except
+that if storage still holds the binding after the write (`unsaved`) the address is neither forgotten nor told to the relay, stays listed,
+and needs another Stop. With the link down the note says the relay could not be reached and that the address stops there the next time
+this Mac connects: the Mac then asks the relay to drop it, only when webhook addresses are enabled at the relay and its `ready` supplies
+the hooks list (the relay's `ready` lists what the Mac no longer keeps), and that is a request, not a confirmed removal. The note never says the address was stopped at the relay unless the unhook was sent. An address
+that had no file to start (made before this) is still listed for the person to stop. After a refusal or a failure the card's list is read again, so what it
 shows is what the folder holds; a result the shell could not confirm is said as that and never as "nothing changed".
 
 **Started by a webhook (item 109).** A workflow whose file names a `webhook` says under Steps and project what starts it ("Starts

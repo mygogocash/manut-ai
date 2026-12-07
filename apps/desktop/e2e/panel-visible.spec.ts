@@ -33,6 +33,7 @@ const isOpen = async (page: Page) => /\bpanel-open\b/.test((await page.getByTest
 const runsListCalls = async () => ((await mock("mock.calls")).calls as { op: string }[]).filter((c) => c.op === "runs.list").length;
 
 async function load(page: Page, bot = "kami") {
+  await page.clock.install();
   await page.goto("/");
   await chatOpen(page);
   if (bot !== "kami") await openChat(page, bot);
@@ -140,6 +141,7 @@ test("Plans re-reads by itself while a run is live: a node's change shows within
   const node = box.locator('[data-testid="run-node"][data-state="running"]').first();
   const id = (await node.getAttribute("data-node"))!;
   await mock("mock.runNode", { bot: "kami", run: LIVE, node: id, state: "done" });
+  await page.clock.runFor(5_100);
   await expect(box.locator(`[data-testid="run-node"][data-node="${id}"]`)).toHaveAttribute("data-state", "done", { timeout: 5000 });
 });
 
@@ -153,9 +155,9 @@ test("the reads stop while the window is hidden and pick up when it shows again"
       document.dispatchEvent(new Event("visibilitychange"));
     }, v);
   await hide("hidden");
-  await page.waitForTimeout(300);
+  await page.clock.runFor(300);
   const before = await runsListCalls();
-  await page.waitForTimeout(7000);
+  await page.clock.runFor(7000);
   expect(await runsListCalls()).toBe(before);
   await hide("visible");
   await expect.poll(runsListCalls).toBeGreaterThan(before);
@@ -185,7 +187,9 @@ test("a delegate_task opens the panel on Plans once per turn, and a close during
       { event: "tool.start", bot: "friren", tool_id: "d2", name: "delegate_task", detail: "Again", dag: [{ run: "codex-coexist-live", node: "t5-verify" }] },
     ],
   });
-  await page.waitForTimeout(500);
+  // Wait for the second delegate_task event to reach the activity row before checking the panel stayed closed.
+  await expect(page.getByTestId("activity").last()).toContainText("Again");
+  await page.clock.runFor(500);
   expect(await isOpen(page)).toBe(false);
   // the next turn opens it again
   await mock("mock.emit", {
@@ -208,7 +212,7 @@ test("narrower than 1100px a delegate_task leaves the panel closed (it would cov
     ],
   });
   await expect(page.getByTestId("activity")).toHaveCount(1);
-  await page.waitForTimeout(500);
+  await page.clock.runFor(500);
   expect(await isOpen(page)).toBe(false);
 });
 

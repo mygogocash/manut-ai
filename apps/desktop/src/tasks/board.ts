@@ -16,9 +16,10 @@
 // A project on Azure DevOps, or on a Gitea or Forgejo server (item 100b), is listed too, read only, when its host's CLI is here: the
 // shell reads the folder's remote and the list (src-tauri/src/pulls_other.rs); a host whose CLI is not here gives nothing.
 import { t, type Key } from "../i18n";
+import { maskSecrets } from "../lib/secrets";
 import type { TaskHost } from "./host";
 import { notePulls, remoteOf } from "./pulls";
-import type { CliSource, OtherHost, OtherRemote, PullRow, TaskChecks } from "./types";
+import type { CliSource, NamedCheck, OtherHost, OtherRemote, PullRow, TaskChecks } from "./types";
 
 export type Readiness = "ready" | "checks" | "review" | "changes" | "failing" | "conflict" | "draft";
 /** The order the list shows them in. */
@@ -35,13 +36,137 @@ export function readiness(p: Pick<PullRow, "state" | "conflict" | "review" | "ch
   return "ready";
 }
 
+const MAX_CHECK_NAME = 80;
+
+/** Removes control characters, masks token-like text, collapses whitespace, and caps length on a code-point boundary
+ *  so untrusted host check names stay safe and bounded on one row. */
+function cleanCheckName(raw: string): string {
+  let noCtrl = "";
+  for (const ch of raw) {
+    const code = ch.charCodeAt(0);
+    noCtrl += code < 0x20 || code === 0x7f ? " " : ch;
+  }
+  const clean = maskSecrets(noCtrl).replace(/\s+/g, " ").trim();
+  if (!clean) return "";
+  const chars = [...clean];
+  return chars.length > MAX_CHECK_NAME ? `${chars.slice(0, MAX_CHECK_NAME).join("")}…` : clean;
+}
+
+/** Distinct, sanitized check names matching `state`, keeping arrival order while collapsing case-insensitive duplicates. */
+function distinctNames(items: readonly NamedCheck[] | undefined, state: NamedCheck["state"]): string[] {
+  if (!items || items.length === 0) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of items) {
+    if (item.state !== state) continue;
+    const name = cleanCheckName(item.name);
+    if (!name) continue;
+    const key = name.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(name);
+  }
+  return out;
+}
+
+const CHECK_KEYS = {
+  failed: {
+    namedOne: "prs.checks.namedOne.failed",
+    namedTwo: "prs.checks.namedTwo.failed",
+    namedOneMore: "prs.checks.namedOneMore.failed",
+    namedTwoMore: "prs.checks.namedTwoMore.failed",
+    countOne: "prs.checks.countOne.failed",
+    countMany: "prs.checks.countMany.failed",
+  },
+  running: {
+    namedOne: "prs.checks.namedOne.running",
+    namedTwo: "prs.checks.namedTwo.running",
+    namedOneMore: "prs.checks.namedOneMore.running",
+    namedTwoMore: "prs.checks.namedTwoMore.running",
+    countOne: "prs.checks.countOne.running",
+    countMany: "prs.checks.countMany.running",
+  },
+  passed: {
+    namedOne: "prs.checks.namedOne.passed",
+    namedTwo: "prs.checks.namedTwo.passed",
+    countOne: "prs.checks.countOne.passed",
+    countMany: "prs.checks.countMany.passed",
+  },
+} as const;
+
+function activeClause(kind: "failed" | "running", count: number, names: readonly string[], allowMore: boolean): string {
+  if (count <= 0) return "";
+  const keys = CHECK_KEYS[kind];
+  if (names.length === 0) return count === 1 ? t(keys.countOne) : t(keys.countMany, { n: count });
+  if (count === 1) return t(keys.namedOne, { name: names[0] });
+  if (count === 2 && names.length >= 2) return t(keys.namedTwo, { a: names[0], b: names[1] });
+  if (!allowMore) return t(keys.countMany, { n: count });
+  // Keep at least one remaining check behind "and N more" when duplicate or unnamed checks make distinct names shorter than count.
+  const shown = names.slice(0, Math.min(2, count - 1));
+  const rest = count - shown.length;
+  return shown.length === 1
+    ? t(keys.namedOneMore, { name: shown[0], n: rest })
+    : t(keys.namedTwoMore, { a: shown[0], b: shown[1], n: rest });
+}
+
+function passedClause(count: number, names: readonly string[]): string {
+  if (count <= 0) return "";
+  if (count === 1 && names.length >= 1) return t(CHECK_KEYS.passed.namedOne, { name: names[0] });
+  if (count === 2 && names.length >= 2) return t(CHECK_KEYS.passed.namedTwo, { a: names[0], b: names[1] });
+  return count === 1 ? t(CHECK_KEYS.passed.countOne) : t(CHECK_KEYS.passed.countMany, { n: count });
+}
+
 /** The checks of a request in words, and the meaning its colour carries: a row of the list, and the lane's top bar beside its Merge
- *  (item 167e), say them alike. */
+ *  (item 167e), say them alike. Names the failing check when the list read carried check names (item 237r), falling back to a count
+ *  when the host did not. */
 export function checksWord(p: { checks?: TaskChecks | null }): { text: string; tone: "ok" | "fail" | "run" | "none" } {
   const c = p.checks;
   if (!c || c.total === 0) return { text: t("prs.checks.none"), tone: "none" };
-  if (c.failed > 0) return { text: t("prs.checks.failing", { n: c.failed }), tone: "fail" };
+  if (c.failed > 0) {
+    const failed = distinctNames(c.items, "failed");
+    if (failed.length > 0) {
+      const text =
+        c.failed === 1
+          ? t("prs.checks.namedFailedShort", { name: failed[0] })
+          : t("prs.checks.namedFailedMoreShort", { name: failed[0], n: c.failed - 1 });
+      return { text, tone: "fail" };
+    }
+    return { text: t("prs.checks.failing", { n: c.failed }), tone: "fail" };
+  }
   if (c.pending > 0) return { text: t("prs.checks.running", { n: c.pending }), tone: "run" };
+  return { text: t("prs.checks.passed"), tone: "ok" };
+}
+
+/** The named checks summary drawn on a lane's row beside its pull request link (item 237r, e.g.
+ *  "lint failed. Tests passed."). Falls back to the count-only wording on hosts without check names,
+ *  and returns null when checks are unknown or empty so the row stays uncluttered. */
+export function checksLine(checks: TaskChecks | null | undefined): { text: string; tone: "ok" | "fail" | "run" } | null {
+  if (!checks || checks.total === 0) return null;
+  const failed = distinctNames(checks.items, "failed");
+  const pending = distinctNames(checks.items, "pending");
+  const passed = distinctNames(checks.items, "passed");
+  const hasNames = failed.length > 0 || pending.length > 0 || passed.length > 0;
+  if (!hasNames) {
+    const word = checksWord({ checks });
+    return word.tone === "none" ? null : { text: word.text, tone: word.tone };
+  }
+  if (checks.failed > 0) {
+    const parts = [
+      activeClause("failed", checks.failed, failed, true),
+      activeClause("running", checks.pending, pending, false),
+      passedClause(checks.passed, passed),
+    ].filter(Boolean);
+    return { text: parts.join(" "), tone: "fail" };
+  }
+  if (checks.pending > 0) {
+    const parts = [
+      activeClause("running", checks.pending, pending, true),
+      passedClause(checks.passed, passed),
+    ].filter(Boolean);
+    return { text: parts.join(" "), tone: "run" };
+  }
+  if (checks.passed === 1 && passed.length >= 1) return { text: t(CHECK_KEYS.passed.namedOne, { name: passed[0] }), tone: "ok" };
+  if (checks.passed === 2 && passed.length >= 2) return { text: t(CHECK_KEYS.passed.namedTwo, { a: passed[0], b: passed[1] }), tone: "ok" };
   return { text: t("prs.checks.passed"), tone: "ok" };
 }
 

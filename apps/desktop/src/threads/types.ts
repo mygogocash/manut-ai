@@ -1,6 +1,8 @@
 // Bridge ops and events of threads under a bot (bridge `thread.*`). Kept here, not in lib/protocol.ts, so this lane
 // merges cleanly beside the others; the shapes are the bridge's (manut_bridge.py op_thread_*).
 
+import { parseFenceLine } from "../lib/linearText";
+
 /** One thread as `thread.list` / `thread.create` give it. `thread` is Hermes' stored session id (stable across
  *  restarts); its events arrive tagged `session: <thread>` and land in the store under `fold:<bot>:<thread>`. */
 export interface ThreadRow {
@@ -94,7 +96,6 @@ export function threadEvent(ev: { event: string }): ThreadEvent | null {
 // bridge's `split_blocks`: only a top-level fence counts (not in a `>` quote, not inside another fence such as a
 // ```` or ~~~ fence quoting one as an example); a block still open at the end is hidden while it streams.
 const SPLIT_KINDS = new Set(["manut-thread", "manut-thread-route"]);
-const SPLIT_FENCE = /^( {0,3})(`{3,}|~{3,})[ \t]*([^\s`]*)[ \t]*(.*?)\s*$/;
 const SPLIT_CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
 const SPLIT_INLINE = /^ {0,3}(`{3,})(manut-thread|manut-thread-route)[ \t]+(\{.*\})[ \t]*\1[ \t]*$/;
 const closes = (line: string | undefined, fence: string) => {
@@ -115,13 +116,13 @@ export function hideSplitBlocks(text: string): string {
       i += 1;
       continue;
     }
-    const m = SPLIT_FENCE.exec(line);
+    const m = parseFenceLine(line);
     if (!m || line.trimStart().startsWith(">")) {
       keep.push(lines[i]);
       i += 1;
       continue;
     }
-    const [, , fence, info, rest] = m;
+    const { fence, info, rest } = m;
     const kind = SPLIT_KINDS.has(info);
     // the JSON on the opening fence line, closed on the very next line, or the last line so far (still streaming)
     const oneLine = kind && rest.startsWith("{") && (closes(lines[i + 1], fence) || streamingClose(lines.slice(i + 1)));
