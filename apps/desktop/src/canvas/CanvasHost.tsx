@@ -1,23 +1,36 @@
 // The canvas the store says is open (`ui.canvas`, item 325), beside the place shown. One job canvas per job: opening another
 // job starts it afresh, while switching the same job between its steps and its draft keeps what was typed and opened.
 // When the active chat references two or more jobs, the canvas header shows WAI-ARIA tabs with working jobs first (item 325b).
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { Button } from "@manut/ui-kit";
 import { t } from "../i18n";
 import { useConnection } from "../app/connection";
+import { isBridgeError } from "../lib/protocol";
 import { canStopJobs } from "../lib/shops";
 import { runtimeKind } from "../runtime";
 import type { Job } from "../runtime/mission";
 import { getStore, useStore } from "../state/store";
 import { threadKey } from "../threads/types";
 import { CanvasPane } from "./CanvasPane";
-import { JobCanvas, type CanvasEscapeControl } from "./JobCanvas";
+import { JobCanvas, STOP_MAX_RETRIES, STOP_RETRY_MS, type CanvasEscapeControl } from "./JobCanvas";
 import { canvasTag } from "./steps";
-import { queuedStopsForShop, takeQueuedStop, unqueueStop } from "./stopQueue";
+import {
+  clearStopStatus,
+  queuedStopsForShop,
+  queueStop,
+  scheduleBackgroundStopTimer,
+  setStopStatus,
+  stopStatusesForShop,
+  takeQueuedStop,
+  useStopQueueVersion,
+} from "./stopQueue";
 import { chatJobRefs, nextTabIndex, orderCanvasTabs, type CanvasTabMeta } from "./tabs";
 
 export function CanvasHost({ inert, onOver }: { inert?: boolean; onOver?: (over: boolean) => void }) {
   const s = useStore();
   const conn = useConnection();
+  const connRef = useRef(conn);
+  connRef.current = conn;
   // Whether the canvas covers the page, so what it opens (Needs you, Team) is not left hidden beneath it.
   const [over, setOver] = useState(false);
   // Stable, because CanvasPane tells the page it is free again whenever this changes.
@@ -53,34 +66,65 @@ export function CanvasHost({ inert, onOver }: { inert?: boolean; onOver?: (over:
   // Cached job titles and stages per workspace so tabs show real titles and sort working jobs first.
   const [tabMeta, setTabMeta] = useState<Record<string, CanvasTabMeta>>({});
   const tabMetaGen = useRef(0);
+  // Monotonic sequence so fresh missionJobs() responses update stale background tabs without clobbering newer onJobLoaded reads.
+  const metaSeq = useRef(0);
+  const loadedSeqRef = useRef<Record<string, number>>({});
   const tabButtons = useRef<Record<string, HTMLButtonElement | null>>({});
+  const tabsHadFocus = useRef(false);
+  const tabsCanvasRef = useRef<HTMLElement | null>(null);
 
   // Clear cached tab metadata whenever the workspace changes, even when tabs are currently hidden.
   useEffect(() => {
     setTabMeta({});
+    loadedSeqRef.current = {};
   }, [shop]);
 
   useEffect(() => {
     if (!showTabs || switchingShop) return;
     const gen = ++tabMetaGen.current;
+    const startedSeq = ++metaSeq.current;
     const forShop = shop;
     void getStore()
       .actions.missionJobs()
       .then((res) => {
         if (tabMetaGen.current !== gen || getStore().getState().shops.current !== forShop) return;
-        const next: Record<string, CanvasTabMeta> = {};
-        for (const row of res.jobs) next[row.id] = { title: row.title, stage: row.stage };
-        setTabMeta((prev) => ({ ...next, ...prev }));
+        setTabMeta((prev) => {
+          const merged: Record<string, CanvasTabMeta> = { ...prev };
+          for (const row of res.jobs) {
+            // Preserve an onJobLoaded observation only when it landed after this missionJobs() request started.
+            if ((loadedSeqRef.current[row.id] ?? 0) > startedSeq && prev[row.id]) continue;
+            merged[row.id] = { title: row.title, stage: row.stage };
+          }
+          return merged;
+        });
       })
       .catch(() => {
         /* tab labels fall back cleanly when the list read fails */
       });
+    // Increment generation on cleanup so switching A -> B -> A while tabs are hidden never applies a stale A response.
+    return () => {
+      tabMetaGen.current += 1;
+    };
   }, [showTabs, refsKey, shop, switchingShop]);
+
+  // If the tablist unmounts while holding keyboard focus (without changing CanvasPane's `shows`), return focus to its canvas pane.
+  useLayoutEffect(() => {
+    if (!showTabs && tabsHadFocus.current) {
+      tabsHadFocus.current = false;
+      const active = document.activeElement;
+      if (!active || active === document.body) {
+        const target = tabsCanvasRef.current?.isConnected ? tabsCanvasRef.current : document.querySelector<HTMLElement>('[data-testid="canvas"]');
+        target?.focus();
+      }
+      tabsCanvasRef.current = null;
+    }
+  }, [showTabs]);
 
   // Keep the open job's tab title and live working status fresh as JobCanvas loads or polls it, dropping any answer from
   // a workspace the person already switched away from.
   const onJobLoaded = useCallback((job: Job, forShop: string | null) => {
     if (getStore().getState().shops.current !== forShop) return;
+    loadedSeqRef.current[job.id] = ++metaSeq.current;
     setTabMeta((prev) => {
       const existing = prev[job.id];
       if (existing && existing.title === job.title && existing.stage === job.stage) return prev;
@@ -88,29 +132,80 @@ export function CanvasHost({ inert, onOver }: { inert?: boolean; onOver?: (over:
     });
   }, []);
 
+  // Executes a background Stop (for a non-active queued job or a retry handed off when JobCanvas unmounts) with the same
+  // single bounded retry and workspace-scoped error/Pause everyone surface as an active JobCanvas.
+  const runBackgroundStop = useCallback(async (forShop: string | null, jobId: string, attempt: number) => {
+    if (getStore().getState().shops.current !== forShop) return;
+    try {
+      const r = await getStore().actions.missionStop(jobId);
+      if (getStore().getState().shops.current !== forShop) return;
+      setStopStatus(forShop, jobId, { kind: "note", note: r.already ? "already" : "stopped" });
+    } catch (e) {
+      if (getStore().getState().shops.current !== forShop) return;
+      if (connRef.current.offline) {
+        clearStopStatus(forShop, jobId);
+        queueStop(forShop, jobId);
+        return;
+      }
+      if (attempt < STOP_MAX_RETRIES) {
+        setStopStatus(forShop, jobId, { kind: "retrying" });
+        scheduleBackgroundStopTimer(forShop, jobId, STOP_RETRY_MS, () => {
+          if (getStore().getState().shops.current !== forShop) return;
+          if (connRef.current.offline) {
+            clearStopStatus(forShop, jobId);
+            queueStop(forShop, jobId);
+            return;
+          }
+          void runBackgroundStop(forShop, jobId, attempt + 1);
+        });
+      } else {
+        const message = isBridgeError(e) && typeof e.message === "string" && e.message ? e.message : t("rt.change.noReply");
+        setStopStatus(forShop, jobId, { kind: "error", message });
+      }
+    }
+  }, []);
+
+  // Receives an already-armed retry timer from JobCanvas when the person switches tabs or closes the canvas mid-retry.
+  const onHandoffStopRetry = useCallback(
+    (forShop: string | null, jobId: string) => {
+      if (getStore().getState().shops.current !== forShop) return;
+      setStopStatus(forShop, jobId, { kind: "retrying" });
+      scheduleBackgroundStopTimer(forShop, jobId, STOP_RETRY_MS, () => {
+        if (getStore().getState().shops.current !== forShop) return;
+        if (connRef.current.offline) {
+          clearStopStatus(forShop, jobId);
+          queueStop(forShop, jobId);
+          return;
+        }
+        void runBackgroundStop(forShop, jobId, STOP_MAX_RETRIES);
+      });
+    },
+    [runBackgroundStop],
+  );
+
   // Flush stops queued while offline for jobs in this workspace that are not currently mounted in JobCanvas (for example,
-  // when the person queued Stop on Tab 1 and switched to Tab 2 before reconnecting). Jobs already known to be non-working
-  // are unqueued rather than sent, and the active job's own JobCanvas flushes itself so it updates its stop note and refresh.
+  // when the person queued Stop on Tab 1 and switched to Tab 2 before reconnecting). Cached tabMeta is not trusted to drop
+  // a queued Stop because a job may have resumed while offline and missionStop handles ended jobs idempotently via `already`.
   const mayStop = canStopJobs(s.shops, runtimeKind() === "http");
   const activeJobId = canvas?.job ?? null;
+  const stopQueueVer = useStopQueueVersion();
   useEffect(() => {
-    if (switchingShop) return;
+    if (!conn.open || conn.offline || switchingShop || !mayStop) return;
     const forShop = shop;
-    for (const jobId of queuedStopsForShop(forShop)) {
-      const known = tabMeta[jobId];
-      if (known && known.stage !== "working") unqueueStop(forShop, jobId);
-    }
-    if (!conn.open || conn.offline || !mayStop) return;
     for (const jobId of queuedStopsForShop(forShop)) {
       if (jobId === activeJobId) continue;
       if (!takeQueuedStop(forShop, jobId)) continue;
-      void getStore().actions.missionStop(jobId).catch(() => {
-        /* background stop failed; opening that job lets the person see its live state and stop again */
-      });
+      void runBackgroundStop(forShop, jobId, 0);
     }
-  }, [conn.open, conn.offline, switchingShop, mayStop, shop, activeJobId, tabMeta]);
+  }, [conn.open, conn.offline, switchingShop, mayStop, shop, activeJobId, stopQueueVer, runBackgroundStop]);
 
   const tabs = useMemo(() => (showTabs ? orderCanvasTabs(chatRefs, tabMeta) : []), [showTabs, chatRefs, tabMeta]);
+  const bgAlerts = useMemo(
+    () => stopStatusesForShop(shop).filter((entry) => entry.jobId !== activeJobId && (entry.status.kind === "retrying" || entry.status.kind === "error")),
+    // stopQueueVer bumps whenever any workspace-scoped background stop status updates.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [shop, activeJobId, stopQueueVer],
+  );
 
   if (!canvas) return null;
 
@@ -121,6 +216,39 @@ export function CanvasHost({ inert, onOver }: { inert?: boolean; onOver?: (over:
     s.openCanvas({ kind: target.kind, job: target.id });
     if (moveFocus) tabButtons.current[target.id]?.focus();
   };
+
+  const bgBanners = bgAlerts.map((entry) =>
+    entry.status.kind === "retrying" ? (
+      <p key={entry.jobId} className="cv-banner" role="status" data-testid="canvas-bg-stop-retrying">
+        {t("canvas.stopRetrying")}
+      </p>
+    ) : entry.status.kind === "error" ? (
+      <div key={entry.jobId} className="cv-banner err" role="alert" data-testid="canvas-bg-stop-error">
+        <span>{t("canvas.stopFailed", { error: entry.status.message })}</span>
+        <Button
+          kind="secondary"
+          onClick={() => {
+            s.openPage("team");
+            if (over) s.closeCanvas();
+          }}
+          testId="canvas-bg-pause-all"
+        >
+          {t("canvas.pauseAll")}
+        </Button>
+      </div>
+    ) : null,
+  );
+
+  const jobCanvasEl = (
+    <JobCanvas
+      key={`${shop ?? ""}:${canvas.job}`}
+      canvas={canvas}
+      covers={over}
+      registerEscape={registerEscape}
+      onJobLoaded={onJobLoaded}
+      onHandoffStopRetry={onHandoffStopRetry}
+    />
+  );
 
   return (
     <CanvasPane
@@ -133,7 +261,22 @@ export function CanvasHost({ inert, onOver }: { inert?: boolean; onOver?: (over:
       onOtherKey={onOtherKey}
     >
       {showTabs && (
-        <div className="cv-tabs" role="tablist" aria-label={t("canvas.tabs")} data-testid="canvas-tabs">
+        <div
+          className="cv-tabs"
+          role="tablist"
+          aria-label={t("canvas.tabs")}
+          data-testid="canvas-tabs"
+          onFocus={(e) => {
+            tabsHadFocus.current = true;
+            tabsCanvasRef.current = e.currentTarget.closest<HTMLElement>('[data-testid="canvas"]');
+          }}
+          onBlur={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+              tabsHadFocus.current = false;
+              tabsCanvasRef.current = null;
+            }
+          }}
+        >
           {tabs.map((tab, i) => {
             const selected = tab.id === canvas.job;
             const working = tab.stage === "working" || tab.stage === "approved";
@@ -170,12 +313,13 @@ export function CanvasHost({ inert, onOver }: { inert?: boolean; onOver?: (over:
           })}
         </div>
       )}
+      {bgBanners}
       {showTabs ? (
         <div className="cv-panel" role="tabpanel" id="cv-tabpanel" aria-labelledby={activeTabId}>
-          <JobCanvas key={`${shop ?? ""}:${canvas.job}`} canvas={canvas} covers={over} registerEscape={registerEscape} onJobLoaded={onJobLoaded} />
+          {jobCanvasEl}
         </div>
       ) : (
-        <JobCanvas key={`${shop ?? ""}:${canvas.job}`} canvas={canvas} covers={over} registerEscape={registerEscape} onJobLoaded={onJobLoaded} />
+        jobCanvasEl
       )}
     </CanvasPane>
   );

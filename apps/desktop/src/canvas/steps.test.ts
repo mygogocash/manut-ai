@@ -151,6 +151,14 @@ describe("planned upcoming steps and replay steps (item 325b)", () => {
       ["Send summary", "stopped"],
     ]);
     expect(canvasSteps({ stage: "checked", trace: [step("read")], plannedSteps: ["Send summary"] })).toHaveLength(1);
+    // A proposed job with upcoming plannedSteps places the explicit approval wait row at trace.length followed by planned rows.
+    const proposed = canvasSteps({
+      stage: "proposed",
+      trace: [step("read"), step("drafting", { result: "running" })],
+      plannedSteps: ["Send once approved"],
+    });
+    expect(proposed.map((s) => s.state)).toEqual(["done", "waiting", "waiting", "planned"]);
+    expect(proposed[2].words).toBe("Waiting for your yes");
   });
 
   it("shapes executed trace steps for the step-by-step Replay scrubber with optional saw snapshots", () => {
