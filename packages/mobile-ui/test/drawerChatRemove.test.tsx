@@ -1107,6 +1107,87 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
     expect(within(refreshedRows[0]!).getByText("Confirm Friday shift")).toBeTruthy();
   });
 
+  it.each([
+    { name: "erases the offline copy when the refresh confirms the chat is gone", serverDeletes: true, cleared: 1 },
+    { name: "keeps the offline copy when the refresh still lists the chat", serverDeletes: false, cleared: 0 },
+  ])("after an uncertain Step 3 it $name", async ({ serverDeletes, cleared }) => {
+    stubMedia(false);
+    const base = frameCloud();
+    const transport: CloudTransport = {
+      ...base,
+      send: async (r) => {
+        if (r.path === "/v1/web/chat/threads/remove") {
+          if (serverDeletes) await base.send(r);
+          throw new Error("connection reset");
+        }
+        return base.send(r);
+      },
+    };
+    const clear = vi.fn(async () => ({ ok: true as const, value: { on: true, bytes: 0 } }));
+    const okStatus = async () => ({ ok: true as const, value: { on: true, bytes: 100 } });
+    const offline: OfflineStore = { status: okStatus, turnOn: okStatus, turnOff: okStatus, put: okStatus, read: async () => ({ ok: true, value: null }), clear };
+    renderFrame(transport, offline);
+
+    fireEvent.click(await screen.findByTestId("phone-menu"));
+    const drawer = await screen.findByRole("dialog", { name: f["phone.menu"] });
+    const rows = await within(drawer).findAllByTestId("phone-cloud-chat");
+    fireEvent.click(within(rows[0]!).getByRole("button", { name: /Actions for Restock jasmine rice/ }));
+    fireEvent.click(within(rows[0]!).getByTestId("phone-chat-remove"));
+    fireEvent.click(await screen.findByTestId("phone-remove-confirm"));
+    expect((await screen.findByTestId("phone-remove-error")).textContent).toBe(removeChatEn.uncertain);
+
+    if (cleared > 0) await waitFor(() => expect(clear).toHaveBeenCalledTimes(cleared));
+    else {
+      // Let the refresh settle before asserting that nothing was erased.
+      await waitFor(() => expect(within(drawer).getAllByTestId("phone-cloud-chat")).toHaveLength(2));
+      expect(clear).not.toHaveBeenCalled();
+    }
+  });
+
+  it("chooses the focus target after a removal from the layout at the time it finishes, not when it began", async () => {
+    const listeners = new Set<() => void>();
+    let wideNow = false;
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      get matches() {
+        return query.includes("min-width") ? wideNow : false;
+      },
+      media: query,
+      onchange: null,
+      addEventListener: (_: string, fn: () => void) => listeners.add(fn),
+      removeEventListener: (_: string, fn: () => void) => listeners.delete(fn),
+      addListener: () => undefined,
+      removeListener: () => undefined,
+      dispatchEvent: () => false,
+    }));
+    const base = frameCloud();
+    const gate = deferred<void>();
+    const transport: CloudTransport = {
+      ...base,
+      send: async (r) => {
+        if (r.path === "/v1/web/chat/threads/remove") await gate.promise;
+        return base.send(r);
+      },
+    };
+    renderFrame(transport);
+
+    fireEvent.click(await screen.findByTestId("phone-menu"));
+    const drawer = await screen.findByRole("dialog", { name: f["phone.menu"] });
+    const rows = await within(drawer).findAllByTestId("phone-cloud-chat");
+    fireEvent.click(within(rows[0]!).getByRole("button", { name: /Actions for Restock jasmine rice/ }));
+    fireEvent.click(within(rows[0]!).getByTestId("phone-chat-remove"));
+    fireEvent.click(await screen.findByTestId("phone-remove-confirm"));
+
+    act(() => {
+      wideNow = true;
+      for (const fn of [...listeners]) fn();
+    });
+    await act(async () => {
+      gate.resolve();
+    });
+    await waitFor(() => expect(screen.queryByTestId("phone-remove-sheet")).toBeNull());
+    await waitFor(() => expect(document.activeElement?.getAttribute("data-cloud")).toBe("cht-2"));
+  });
+
   it("surfaces a warning toast when clearing the offline copy fails after chat removal", async () => {
     stubMedia(true);
     const transport = frameCloud();

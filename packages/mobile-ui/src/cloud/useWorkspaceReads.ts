@@ -206,22 +206,25 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
   }, [client, keep, over, erasedNow]);
 
   /** The chats the workspace keeps, read for one workspace; the same read as the load's. */
-  const readThreads = useCallback(async (shop: string, mine: number, since: number = erasedNow()): Promise<void> => {
+  const readThreads = useCallback(async (shop: string, mine: number, since: number = erasedNow()): Promise<CloudThread[] | null> => {
     setThreads({ state: "loading" });
     const result = await client.threads(shop);
-    if (!live.current || mine !== generation.current) return;
+    if (!live.current || mine !== generation.current) return null;
     const read = readAnswer(result, taskThreadsOf);
     if (!read.ok && read.why === "ended") over();
     setThreads(read.ok ? { state: "ok", value: read.value } : failedOf(read));
     if (read.ok) keep({ threads: read.value }, since);
+    // The list is returned only when this very read succeeded and is still the latest, so a caller can tell "the server no
+    // longer has it" from "the read failed" or "the read was superseded".
+    return read.ok ? read.value : null;
   }, [client, keep, over, erasedNow]);
 
   /** Reads only the chat list again (the drawer's Try again). The conversation and the box's unsent words are left alone,
    *  as the requests' retry leaves them (CodeRabbit on #571). */
-  const retryThreads = useCallback(async () => {
-    if (!workspace || !owner) return;
+  const retryThreads = useCallback(async (): Promise<CloudThread[] | null> => {
+    if (!workspace || !owner) return null;
     endedOnce.current = false;
-    await readThreads(workspace.id, generation.current);
+    return readThreads(workspace.id, generation.current);
   }, [workspace, owner, readThreads]);
 
   /** Reads only the requests again (Try again, Check again). The conversation's send and earlier page are the person's own
@@ -272,7 +275,7 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
       setThreads({ state: "loading" });
       setCompanion({ state: "loading" });
       reads.push(
-        readThreads(shop, mine, since),
+        readThreads(shop, mine, since).then(() => undefined),
         openCompanion(companionApi(client), shop).then((read) => {
           if (!still()) return;
           if (!read.ok) {

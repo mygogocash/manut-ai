@@ -176,6 +176,9 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   const lookPrefs = useSettingsPrefs();
   const { prefs } = usePrefs();
   const wide = useWide();
+  // A removal's answer can arrive after a resize, so its focus target reads the layout now, not the one it started under.
+  const wideNow = useRef(wide);
+  wideNow.current = wide;
   const online = useOnline();
   const keyboard = useKeyboardInset();
   const now = useNow(clock);
@@ -201,6 +204,8 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   });
   const cloudOn = session !== null && workspace !== null;
   const workspaceId = workspace?.id ?? null;
+  const workspaceNow = useRef(workspaceId);
+  workspaceNow.current = workspaceId;
   // The morning brief (item 350a): the newest daily summary in the feed just read, for the owner (the API gives a summary to
   // no one else), unless it was dismissed on this device. Dismissing tells no one: it is kept in this device's storage.
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(() => dismissedBriefs());
@@ -500,6 +505,25 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     // Choose the post-close focus target from the current layout (wide vs modal) so resizing while the sheet is open never drops focus.
     refocus.current = wide ? { sidebar: targetId } : "menu";
   };
+  // Clear the sealed offline copy after a chat is deleted so its messages cannot linger on disk; report if the clear fails.
+  const eraseOfflineCopy = () => {
+    if (!copy) return;
+    offlineErasing(copy);
+    const failed = () => {
+      if (!frameMounted.current) return;
+      haptics?.notification("warning");
+      toasts.say(removeChatEn.offlineClearFailed);
+    };
+    void copy.clear().then((res) => {
+      if (!res.ok) failed();
+    }, failed);
+  };
+  // After an unconfirmed step 3 the server may or may not have deleted the chat. Only a successful, still-current read of the
+  // same workspace that no longer lists it confirms the deletion, and then its offline copy goes as it does on a confirmed one.
+  const reconcileUncertain = async (shop: string, id: string) => {
+    const list = await reads.retryThreads();
+    if (list && frameMounted.current && workspaceNow.current === shop && !list.some((t) => t.id === id)) eraseOfflineCopy();
+  };
   const handleChatRemoved = (id: string) => {
     const shop = removing?.workspace ?? workspaceId;
     removeReturnChat.current = null;
@@ -513,33 +537,16 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
         return next;
       });
     }
-    // Clear the sealed offline copy after deleting a chat so its messages cannot linger on disk; report if the clear fails.
-    if (copy) {
-      offlineErasing(copy);
-      void copy.clear().then(
-        (res) => {
-          if (!res.ok && frameMounted.current) {
-            haptics?.notification("warning");
-            toasts.say(removeChatEn.offlineClearFailed);
-          }
-        },
-        () => {
-          if (frameMounted.current) {
-            haptics?.notification("warning");
-            toasts.say(removeChatEn.offlineClearFailed);
-          }
-        },
-      );
-    }
+    eraseOfflineCopy();
     haptics?.notification("success");
     toasts.say(removeChatEn.removed);
     if (page?.kind === "cloud" && page.thread === id) {
       moveTo(rootOf<Page>({ kind: "manut" }));
     } else {
-      refocus.current = wide ? { sidebar: null } : "menu";
+      refocus.current = wideNow.current ? { sidebar: null } : "menu";
     }
   };
-  const retryCloudThreads = () => {
+  const retryCloudThreads = (confirm?: { shop: string; id: string }) => {
     if (workspaceId !== null) {
       setRemovedThreads((was) => {
         if (!was.has(workspaceId)) return was;
@@ -548,7 +555,8 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
         return next;
       });
     }
-    void reads.retryThreads();
+    if (confirm) void reconcileUncertain(confirm.shop, confirm.id);
+    else void reads.retryThreads();
   };
   const cloudList =
     cloudOn && (cloudChats.length > 0 || threadsFailed)
@@ -556,7 +564,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
           where: cloudReadsEn.inCloud,
           chats: cloudChats,
           ...(reads.owner && removalApi ? { remove: requestRemoveChat, offline: !online } : {}),
-          ...(threadsFailed ? { failed: { text: threadsFailed.offline ? cloudReadsEn.offline : cloudReadsEn.failed, retryLabel: cloudReadsEn.retry, retry: retryCloudThreads } } : {}),
+          ...(threadsFailed ? { failed: { text: threadsFailed.offline ? cloudReadsEn.offline : cloudReadsEn.failed, retryLabel: cloudReadsEn.retry, retry: () => retryCloudThreads() } } : {}),
         }
       : null;
   const markWhere = multi || cloudList !== null;
@@ -758,7 +766,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
               api={removalApi}
               online={online}
               onRemoved={handleChatRemoved}
-              onUncertain={retryCloudThreads}
+              onUncertain={() => retryCloudThreads({ shop: removing.workspace, id: removing.chat.id })}
               onSessionEnded={ended}
               close={closeRemove}
             />
