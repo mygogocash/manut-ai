@@ -144,6 +144,7 @@ export const wf = {
   "wf.why.withdrawn": "Its webhook address was stopped before the run began.",
   "wf.why.swapped": "Its project folder was replaced by a link while its lane was being made, so nothing ran. Check that the folder is the one you allowed.",
   "wf.hook.err.save": "This Mac could not keep the address. Try again.",
+  "wf.hook.err.stopSave": "This Mac could not save that the address was stopped, so it is still live. Press Stop again.",
   "wf.hook.mismatch": "This address was made for another webhook than the one this file names now. Stop it and make a new one.",
   // item 109b: an address whose secret the server can no longer open
   "wf.hook.unreadable.github": "The server can no longer read this address's secret, so it turns every delivery away. Press New secret and paste the new one into the webhook on GitHub.",

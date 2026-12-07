@@ -337,7 +337,7 @@ describe("the relay link", () => {
     expect(t.link.keepHook(ID, "github", "test-only-secret-0123456789", ASK)).toBe(true);
     expect(t.link.keepHook("short", "github", "test-only-secret-0123456789", ASK)).toBe(false);
     expect(t.link.keepHook(ID, "github", "test-only-secret-0123456789", "not a version")).toBe(false);
-    t.link.dropHook(ID);
+    expect(t.link.dropHook(ID)).toBe(true);
     t.link.taken(ID, "evt_1");
     expect(t.last().texts().slice(-3)).toEqual([
       { t: "hook", v: 1, id: ID, kind: "github", secret: "test-only-secret-0123456789", ask: ASK },
@@ -370,7 +370,7 @@ describe("the relay link", () => {
     expect(t.events).toContain("hooks none");
     t.last().drop(1006);
     const before = t.last().sent.length;
-    t.link.dropHook("A".repeat(42) + "w");
+    expect(t.link.dropHook("A".repeat(42) + "w")).toBe(false);
     t.link.taken("A".repeat(42) + "w", "evt_1");
     expect(t.link.confirmHook("A".repeat(42) + "w", "Q".repeat(21) + "w")).toBe(false);
     expect(t.link.revertHook("A".repeat(42) + "w", "Q".repeat(21) + "w")).toBe(false);

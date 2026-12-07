@@ -865,7 +865,7 @@ describe("webhook addresses (item 109)", () => {
     h.relay.unreadable = [A, B];
     await turnOn(h);
     await waitFor(() => h.remote.snapshot().unreadableHooks?.length === 2);
-    h.remote.dropHook(A);
+    expect(h.remote.dropHook(A)).toBe(true);
     const ask = newHookAsk();
     expect(await h.remote.keepHook(B, "github", SECRET, ask)).toBe("kept");
     h.remote.hookRoad().confirm(B, ask);
