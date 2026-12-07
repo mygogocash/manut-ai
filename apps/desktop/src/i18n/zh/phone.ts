@@ -115,4 +115,8 @@ export const phone: Record<keyof typeof en, string> = {
   "phone.search": "搜索",
   "phone.settings": "设置",
   "phone.account": "账户",
+  // the morning brief (item 350a)
+  "phone.brief": "晨间简报",
+  "phone.briefDismiss": "关闭晨间简报",
+  "phone.briefMark": "每日摘要",
 };

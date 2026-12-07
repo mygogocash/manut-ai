@@ -211,12 +211,12 @@ export type Action =
   | { type: "turn.reasonMoved"; bot: string; error: string }
   /** A page of older messages read for a conversation (Show older, item 102l-6): its rows go above everything the chat holds, the
    *  ones it already holds skipped, and `older` is the cursor of the page before them (null: these reach the first message). */
-  | { type: "chat.older"; bot: string; messages: { id: string; role: "user" | "assistant"; text: string; ts: number }[]; older: string | null }
+  | { type: "chat.older"; bot: string; messages: { id: string; role: "user" | "assistant"; text: string; ts: number; files?: { name: string; chars: number }[] }[]; older: string | null }
   /** Messages the journal kept after the last one a chat shows, put at its end (only where the chat could not be taken up live). */
   | {
       type: "chat.newer";
       bot: string;
-      messages: { id: string; role: "user" | "assistant"; text: string; ts: number }[];
+      messages: { id: string; role: "user" | "assistant"; text: string; ts: number; files?: { name: string; chars: number }[] }[];
       /** The ids the chat showed before this fill began. A tail message is dropped only when one of these has its id, and not because
        *  the same fill's `chat.older` put a message with that id above (page ids such as `local-s1` start over with each run). */
       known?: readonly string[];
@@ -302,6 +302,9 @@ function askingShare(t: Turn): Turn {
 /** The longest a `turn.start` may say its work began before it (`since`): well past the longest a model call is waited for. */
 const SINCE_MAX_MS = 10 * 60_000;
 
+/** One kind of bridge event, by its name. */
+type Ev<K extends BridgeEvent["event"]> = Extract<BridgeEvent, { event: K }>;
+
 function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
   if (ev.session && ev.event !== "folder.closed") {
     if (ev.event === "bot.status") return state; // a folder chat's turn never moves the bot's own status
@@ -313,83 +316,24 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
     // running turn and is dropped without one: an agent's own status after its turn ended (OmO's setStatus after
     // agent_end) must not start a turn that nothing ends.
     case "turn.start":
-      return touchChat(state, bot, (c) => {
-        const early = c.early && now - c.early.at <= EARLY_STATUS_MS ? c.early.text : "";
-        // its turn started: the bot has the person's last sent message
-        const got = markRead(c, lastSent(c)?.id, now);
-        const started = newTurn(endTurn(got, now, "done"), bot, now, early)[0];
-        // a lead lane's turn with Helpers on: its helper blocks are hidden and read by the app (item 102e)
-        // a coding chat's turn with chats on its "Kit may reach" list: its reach blocks likewise (item 102k)
-        // and one while sharing a file is offered there: its share block likewise (item 246)
-        const marks = {
-          ...(ev.helpers === true ? { helpers: true as const } : {}),
-          ...(ev.reach === true ? { reach: true as const } : {}),
-          ...(ev.share === true ? { share: true as const } : {}),
-        };
-        const marked = marks.helpers || marks.reach || marks.share ? patchTurn(started, (t) => ({ ...t, ...marks })) : started;
-        // the work began before the runtime could say a turn had (`since`): the line counts from then. Only a time just
-        // behind this one is taken, so a wrong clock can never show a turn that ran for a day or one that ends before it began.
-        const since = typeof ev.since === "number" && ev.since < now && now - ev.since <= SINCE_MAX_MS ? ev.since : null;
-        const turn = since === null ? marked : patchTurn(marked, (t) => ({ ...t, startedAt: since }));
-        return { ...turn, early: null, pendingTurn: null, steeredUnread: undefined, steerAck: null };
-      });
+      return onTurnStart(state, ev, now);
     case "status": {
       // the agent's own retry of this turn: the line says which try, in the person's language
       const text = ev.retry ? tr("live.retrying", { n: ev.retry.attempt, max: ev.retry.max }) : ev.text;
       return touchChat(state, bot, (c) => (c.turn ? patchTurn(c, (t) => ({ ...t, status: text })) : { ...c, early: { text, at: now } }));
     }
     case "thinking":
-      return touchChat(state, bot, (c) => {
-        if (!c.turn) return c;
-        const text = typeof ev.text === "string" ? ev.text : "";
-        const had = c.turn.thinking ?? "";
-        const kept = text && had.length < THINKING_MAX ? (had + text).slice(0, THINKING_MAX) : had;
-        if (c.turn.status && kept === had) return c;
-        return patchTurn(c, (t) => ({ ...t, ...(t.status ? {} : { status: THINKING }), ...(kept ? { thinking: kept } : {}) }));
-      });
-    case "tool.diff": {
-      const files = Array.isArray(ev.files) ? ev.files.filter((f) => f && typeof f.path === "string" && Array.isArray(f.lines)) : [];
-      if (!files.length) return state;
-      // the step's line says the same counts as its change (`calc.py +4`, `a.ts +3 -1, b.ts +1`)
-      const detail = files.map((f) => `${f.path}${f.added ? ` +${f.added}` : ""}${f.removed ? ` -${f.removed}` : ""}`).join(", ");
-      return touchChat(state, bot, (c) =>
-        patchTurn(c, (t) => ({ ...t, steps: t.steps.map((s) => (s.id === ev.tool_id ? { ...s, diff: files, detail } : s)) })),
-      );
-    }
+      return onThinking(state, ev);
+    case "tool.diff":
+      return onToolDiff(state, ev);
     case "plan":
       return touchChat(state, bot, (c) => patchTurn(c, (t) => ({ ...t, plan: parsePlan(ev.items) })));
     case "rewound":
       return touchChat(state, bot, (c) => rewind(c, ev.id));
     case "tool.start":
-      return touchChat(state, bot, (c0) => {
-        // the note written before this call is the bot's first word on a steer it read
-        const c = c0.steerAck && c0.turn ? ackSteer(c0, c0.turn.streaming.slice(c0.steerAck.from)) : c0;
-        // an ask is a tool call too, and the words just before it are what the person has to read to answer:
-        // keep them before the cut takes them (they show right above the card, see clarify.request)
-        const ask = ev.name === "clarify";
-        return patchTurn(c, (t) => ({
-          ...t,
-          status: activityText(ev.name, ev.detail),
-          ...(ask ? { askNote: shownText(t, t.streaming.slice(t.cut ?? 0).trim()) } : {}),
-          // what was written before this call was commentary on it, not the answer
-          cut: t.streaming.length,
-          steps: [
-            ...t.steps,
-            { id: ev.tool_id, name: ev.name, detail: ev.detail, startedAt: now, ...(ev.dag?.length ? { dag: ev.dag } : {}) },
-          ],
-        }));
-      });
+      return onToolStart(state, ev, now);
     case "tool.end":
-      // a tool step ended: Hermes hands what was steered in to the model with its result
-      return touchChat(state, bot, (c0) => {
-        const c = c0.steeredUnread ? consumeSteers({ ...c0, steeredUnread: undefined }, c0.steeredUnread) : c0;
-        return c.turn?.steps.some((s) => s.id === ev.tool_id)
-          ? patchTurn(c, (t) => ({
-              ...t,
-              steps: t.steps.map((s) => (s.id === ev.tool_id ? { ...s, endedAt: now, ok: ev.ok } : s)),
-            }))
-          : lateStepEnd(c, ev, now);
-      });
+      return onToolEnd(state, ev, now);
     case "subagent": {
       const c = state.chats[bot];
       const next = c && withSubagent(c, ev, now);
@@ -401,161 +345,16 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
       );
     case "delta":
       return touchChat(state, bot, (c) => patchTurn(c, (t) => askingShare(askingReach(askingHelpers({ ...t, streaming: t.streaming + ev.text })))));
-    case "message": {
-      // an answer that was only blocks the app reads itself, a lead lane's helper blocks (item 102e), a coding chat's reach blocks
-      // (item 102k) or its share block (item 246): nothing to show, and nothing unread
-      const live = state.chats[bot]?.turn;
-      const onlyBlocks = !!(live?.helpers || live?.reach || live?.share) && !ownBlocksHidden(live, ev.text);
-      const next = touchChat(state, bot, (c) => {
-        // the answer came: a steer Hermes took by now runs in this turn or right after it (never dropped by a Stop)
-        const read = c.steeredUnread ? consumeSteers(c, c.steeredUnread) : c;
-        // a steer read before this answer, with no note since: the answer is the bot's first word on it
-        const acked = read.steerAck ? ackSteer(read, ev.text) : read;
-        const cleared = patchTurn({ ...acked, steeredUnread: undefined, steerAck: null }, (t) => ({ ...t, streaming: "", cut: undefined }));
-        // a lead lane's helper blocks never stay in the answer kept (item 102e): the app has read them for its card. An answer that
-        // was only blocks leaves no bubble.
-        const text = ownBlocksHidden(c.turn, ev.text);
-        const exists = cleared.items.some((i) => i.kind === "assistant" && i.id === ev.id);
-        if (onlyBlocks && !exists) return cleared;
-        const msg: MessageItem = { kind: "assistant", id: ev.id, ts: now / 1000, text, ...(ev.watch ? { watch: ev.watch } : {}) };
-        const slot = answerSlot(cleared);
-        const items = exists
-          ? cleared.items.map((i) => (i.kind === "assistant" && i.id === ev.id ? { ...i, text } : i))
-          : [...cleared.items.slice(0, slot), msg, ...cleared.items.slice(slot)];
-        return withItems(cleared, items);
-      });
-      const existed = state.chats[bot]?.items.some((i) => i.kind === "assistant" && i.id === ev.id);
-      return existed || onlyBlocks ? next : bumpUnread(next, bot);
-    }
+    case "message":
+      return onMessage(state, ev, now);
     case "approval.request":
-      return touchChat(state, bot, (c) => {
-        // chat.open replays asks that are still waiting; the card is already there. An ask of one of several shops that
-        // comes again says how it shows now (a note passed on since, a role that moved), which its open card takes.
-        const known = c.items.find((i): i is ApprovalItem => i.kind === "approval" && i.request_id === ev.request_id);
-        // An ask the core opened again under a request id this page already shows, with another stamp, is a new ask: its card takes the
-        // new content and the new stamp together, in place, so a press on it is never sent with the old ask's stamp (and the core
-        // refuses it as superseded). The same stamp, or none, is the replay of the card already there.
-        const reopened = known && typeof ev.ask_gen === "number" && ev.ask_gen !== known.ask_gen;
-        if (known && !reopened) return ev.shop && !known.resolved && !known.expired ? withItems(c, c.items.map((i) => (i === known ? shopAskFields(known, ev) : i))) : c;
-        // A shop's request is no turn's: it does not make a running turn wait, and no turn's end closes it.
-        const base = ev.shop ? c : patchTurn(c, (t) => ({ ...t, status: tr("live.waitApproval") }));
-        const asked = typeof ev.asked_at === "number" && Number.isFinite(ev.asked_at) && ev.asked_at > 0 ? ev.asked_at : null;
-        const item: ApprovalItem = shopAskFields(
-          {
-            kind: "approval",
-            id: `approval-${ev.request_id}`,
-            ts: asked ?? now / 1000,
-            request_id: ev.request_id,
-            title: ev.title,
-            command: ev.command,
-            ...(ev.whole ? { whole: true } : {}),
-            choices: ev.choices,
-            ...(ev.cwd ? { cwd: ev.cwd } : {}),
-            ...(typeof ev.plan === "string" && ev.plan.trim() ? { plan: ev.plan } : {}),
-            // kept as it came, a broken one too: the dial reads an ask by its words only when it named nothing
-            ...(ev.tool !== undefined ? { tool: ev.tool } : {}),
-            ...(ev.subagent?.id ? { subagent: ev.subagent } : {}),
-            ...(c.turn || !bot.startsWith("agent:") ? {} : { outside: true }),
-            ...(ev.outdated ? { outdated: true } : {}),
-            ...(typeof ev.ask_gen === "number" ? { ask_gen: ev.ask_gen } : {}),
-          },
-          ev,
-        );
-        return withItems(base, reopened ? base.items.map((i) => (i === known ? item : i)) : [...base.items, item]);
-      });
+      return onApprovalRequest(state, ev, now);
     case "clarify.request":
-      return touchChat(state, bot, (c) => {
-        // chat.open replays questions that are still waiting; the card is already there. A question that comes again in other words
-        // (one of several shops, told with its shop's name now that the person has a second shop, or without it once they are down to
-        // one) is read by its open card as it says now, so a card never names a shop the others do not. A card already answered or
-        // over keeps what it said when it was, and an interview keeps its questions.
-        const known = c.items.find((i): i is ClarifyItem => i.kind === "clarify" && i.request_id === ev.request_id);
-        // As for an approval: another stamp is a new ask, and its card is replaced whole so content and stamp never disagree.
-        const reopened = known && typeof ev.ask_gen === "number" && ev.ask_gen !== known.ask_gen;
-        if (known && !reopened) {
-          const reworded = ev.question.trim() !== "" && ev.question !== known.question && known.answer === undefined && !known.expired && !known.questions;
-          return reworded ? withItems(c, c.items.map((i) => (i === known ? { ...known, question: ev.question } : i))) : c;
-        }
-        // The words written right before the question are its context. Hermes asks through a tool call, and the
-        // commentary beside a tool call is dropped (`cut`, see tool.start), so the card used to arrive alone with
-        // the explanation the person was supposed to read gone. Keep that commentary as a row above the card.
-        const note = c.turn?.askNote ?? "";
-        const asked = patchTurn(c, (t) => ({ ...t, status: tr("live.waitAnswer") }));
-        const qs = (ev.questions ?? []).filter((q) => q && typeof q.question === "string" && q.question.trim());
-        const item: ClarifyItem = {
-          kind: "clarify",
-          id: `clarify-${ev.request_id}`,
-          ts: now / 1000,
-          request_id: ev.request_id,
-          question: ev.question || qs[0]?.question || "",
-          choices: ev.choices,
-          ...(ev.multi_select ? { multi: true } : {}),
-          ...(typeof ev.ask_gen === "number" ? { ask_gen: ev.ask_gen } : {}),
-          ...(qs.length > 1 ? { questions: qs } : {}),
-          ...(ev.subagent?.id ? { subagent: ev.subagent } : {}),
-          ...(c.turn || !bot.startsWith("agent:") ? {} : { outside: true }),
-        };
-        const noted: MessageItem = { kind: "assistant", id: `clarify-note-${ev.request_id}`, ts: now / 1000, text: note };
-        // A reopened question keeps the context it is asked with now: its earlier context row takes the new words, or, with none, the
-        // row goes in just before the card, so the replacement never sits beside the old question's context (CodeRabbit, PR 428).
-        const withNote = !note
-          ? reopened ? withItems(asked, asked.items.filter((i) => i.id !== noted.id)) : asked
-          : !reopened
-            ? withItems(asked, [...asked.items, noted])
-            : asked.items.some((i) => i.id === noted.id)
-              ? withItems(asked, asked.items.map((i) => (i.id === noted.id ? { ...i, text: note } : i)))
-              : withItems(asked, asked.items.flatMap((i) => (i === known ? [noted, i] : [i])));
-        const base = withItems(withNote, reopened ? withNote.items.map((i) => (i === known ? item : i)) : [...withNote.items, item]);
-        // the note now lives in its own row: it is not the answer still being written
-        return note ? patchTurn(base, (t) => ({ ...t, streaming: "", cut: undefined, askNote: undefined })) : base;
-      });
-    case "prompt.expired": {
-      // An undelivered expiry names the generation of the press that failed: an adapter may have opened a new ask under the same
-      // request id since, and that one stays open (CodeRabbit, PR 428). An expiry with no generation closes by id, as before.
-      const gen = typeof ev.ask_gen === "number" ? ev.ask_gen : undefined;
-      const mine = (i: { ask_gen?: number }) => gen === undefined || i.ask_gen === gen;
-      return touchChat(state, bot, (c) =>
-        withItems(
-          c,
-          c.items.map((i) => {
-            if (i.kind === "approval" && i.request_id === ev.request_id && !i.resolved && mine(i)) return { ...i, expired: ev.reason, ...(ev.note ? { expiredNote: ev.note } : {}) };
-            if (i.kind === "clarify" && i.request_id === ev.request_id && i.answer === undefined && mine(i)) return { ...i, expired: ev.reason };
-            return i;
-          }),
-        ),
-      );
-    }
+      return onClarifyRequest(state, ev, now);
+    case "prompt.expired":
+      return onPromptExpired(state, ev);
     case "turn.end":
-      return touchChat(state, bot, (c) => {
-        let base = c;
-        // A done turn that streamed text but never sent the final message: keep what was said.
-        // Only what came after the latest tool call: the text before it was commentary on that call, not the answer.
-        // A turn that was stopped or failed halfway keeps what the person watched being written, marked `partial` (item 324, the
-        // flow's "Stopped answers keep what was written" and "the answer keeps what arrived"): whole lines, as `answerSoFar` showed
-        // them, so a line that was still being typed or a code block left open is never put in front of them as if it had been
-        // said. A session that simply ended (`ended`) has no answer to keep.
-        const said = c.turn ? shownText(c.turn, c.turn.streaming.slice(c.turn.cut ?? 0).trim()) : "";
-        const halfway = ev.outcome === "interrupted" || ev.outcome === "error";
-        const kept = !c.turn ? "" : ev.outcome === "done" ? said : halfway ? answerSoFar(c.turn) : "";
-        if (c.turn && kept) {
-          const slot = answerSlot(c);
-          // cut short with a reason of its own (the runtime says why) is not the person's stop: it reads as failed, as turnEnd.ts says
-          const partial = halfway ? { partial: ev.outcome === "interrupted" && !ev.error?.trim() ? ("stopped" as const) : ("failed" as const) } : {};
-          base = withItems(c, [...c.items.slice(0, slot), { kind: "assistant", id: `${c.turn.id}-a`, ts: now / 1000, text: kept, ...partial }, ...c.items.slice(slot)]);
-          base = patchTurn(base, (t) => ({ ...t, streaming: "", cut: undefined }));
-        }
-        // a steer read with no note before the end: what the turn said last is the bot's word on it
-        if (ev.outcome === "done" && c.turn && c.steerAck) base = ackSteer(base, c.turn.streaming.slice(c.steerAck.from));
-        // stopped before the turn read what was steered in: Hermes dropped it, so it says so and waits for Send / Delete
-        if (ev.outcome === "interrupted" && c.steeredUnread?.length) base = unsteer(base, c.steeredUnread);
-        // what the turn used, when its runtime said (item 247): kept on the turn for its activity line, and added to the chat's
-        // tally for the header's cost line; a turn that reported nothing adds nothing, and is never counted as free
-        const usage = c.turn ? readUsage(ev.usage) : null;
-        // A replayed turn (a chat taken up after a reload) keeps its usage on its line but is not added to the tally: the header
-        // calls that tally "since opened", and what was used before the reload is not that.
-        if (usage) base = { ...patchTurn(base, (t) => ({ ...t, usage })), ...(ev.replay === true ? {} : { spent: addUsage(base.spent, usage) }) };
-        return { ...endTurn(base, now, ev.outcome, ev.error), early: null, pendingTurn: null, steeredUnread: undefined, steerAck: null };
-      });
+      return onTurnEnd(state, ev, now);
     case "turn.usage": {
       const usage = readUsage(ev.usage);
       return usage && state.chats[bot] ? touchChat(state, bot, (c) => lateUsage(c, usage, ev.replay !== true)) : state;
@@ -571,264 +370,371 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
     case "bot.restarted":
     case "accounts.update":
       return state; // the store refetches; nothing to change here
-    case "routine.added": {
-      const id = `routine-added-${ev.routine_id}`;
-      if (state.chats[bot]?.items.some((i) => i.id === id)) return state;
-      const item: RoutineAddedItem = {
-        kind: "routineAdded",
-        id,
-        ts: ev.ts || now / 1000,
-        routine_id: ev.routine_id,
-        name: ev.name,
-        schedule: ev.schedule,
-        next_run_at: ev.next_run_at,
-        deliver: ev.deliver,
-        origin: ev.origin,
-      };
-      return bumpUnread(touchChat(state, bot, (c) => withItems(c, [...c.items, item])), bot);
-    }
-    case "brief.ready": {
-      // once per bot on this computer: the line never comes back after it was shown
-      if (briefNoticed().includes(bot) || state.chats[bot]?.items.some((i) => i.kind === "briefNotice")) return state;
-      saveBriefNoticed([...briefNoticed(), bot]);
-      const item: BriefNoticeItem = { kind: "briefNotice", id: `brief-notice-${bot}`, ts: now / 1000, bot };
-      return touchChat(state, bot, (c) => withItems(c, [...c.items, item]));
-    }
-    case "plugin.added": {
-      const id = `plugin-added-${ev.name}-${ev.ts}`;
-      if (state.chats[bot]?.items.some((i) => i.id === id)) return state;
-      const item: PluginAddedItem = { kind: "pluginAdded", id, ts: ev.ts || now / 1000, name: ev.name, title: ev.title, tools: ev.tools, hooks: ev.hooks };
-      return bumpUnread(touchChat(state, bot, (c) => withItems(c, [...c.items, item])), bot);
-    }
-    case "routine.ran": {
-      // a delivered bot-chat run: its answer comes as that chat's message, which is the line and the unread
-      if (ev.delivered) return state;
-      // a run that went fine says nothing in the chat (a 30-minute job would fill it); Automations shows its last run.
-      // Only a failed run draws a line and an unread.
-      if (!FAILED_ROUTINE.has(String(ev.status ?? "").trim().toLowerCase())) return state;
-      // the same routine failing again with nothing between: one line counts the runs (×12 · 03:56–09:37), no new
-      // unread; the first failure drew the unread already
-      const tail = state.chats[bot]?.items.at(-1);
-      if (tail?.kind === "routine" && tail.routine_id === ev.routine_id) {
-        if (ev.ts <= tail.ts) return state;
-        return touchChat(state, bot, (c) =>
-          withItems(c, [
-            ...c.items.slice(0, -1),
-            { ...tail, ts: ev.ts, status: ev.status, count: (tail.count ?? 1) + 1, since: tail.since ?? tail.ts },
-          ]),
-        );
-      }
-      const next = touchChat(state, bot, (c) =>
-        withItems(c, [
-          ...c.items,
-          {
-            kind: "routine",
-            id: `routine-${ev.routine_id}-${ev.ts}`,
-            ts: ev.ts,
-            routine_id: ev.routine_id,
-            name: ev.name,
-            status: ev.status,
-          },
-        ]),
-      );
-      return bumpUnread(next, bot);
-    }
+    case "routine.added":
+      return onRoutineAdded(state, ev, now);
+    case "brief.ready":
+      return onBriefReady(state, ev, now);
+    case "plugin.added":
+      return onPluginAdded(state, ev, now);
+    case "routine.ran":
+      return onRoutineRan(state, ev);
     // a message sent while a turn ran (a SESSIONS chat): waiting until the agent takes it, or thrown away by Stop
     case "message.queued":
     case "message.taken":
-    case "message.dropped": {
-      const id = (ev as { id?: unknown }).id;
-      if (typeof id !== "string" || !state.chats[bot]?.items.some((i) => i.kind === "user" && i.id === id)) return state;
-      const wait = ev.event === "message.queued" ? ("queued" as const) : ev.event === "message.dropped" ? ("dropped" as const) : undefined;
-      return touchChat(state, bot, (c) =>
-        withItems(
-          c,
-          c.items.map((i) => {
-            if (i.kind !== "user" || i.id !== id) return i;
-            const { wait: old, ...rest } = i;
-            if (wait) return { ...rest, wait };
-            // The agent took from its own queue a message it had said it queued: its session has it now, and this is when (item
-            // 343b, the read acknowledgement a paired phone shows as Seen). Only after its own `message.queued`, since the app's
-            // steer queue also says `message.taken` when it hands a held message over, which the agent has not read yet; that
-            // one is marked by the turn it starts.
-            // A handover is marked `handover` by the steer queue itself, so it clears the wait and nothing more (CodeRabbit, PR 537).
-            return old === "queued" && rest.readAt === undefined && !(ev as { handover?: unknown }).handover ? { ...rest, readAt: now } : rest;
-          }),
-        ),
-      );
-    }
+    case "message.dropped":
+      return onMessageQueue(state, ev, now);
     default:
       return state;
   }
 }
 
+function onTurnStart(state: AppState, ev: Ev<"turn.start">, now: number): AppState {
+  return touchChat(state, ev.bot, (c) => {
+    const early = c.early && now - c.early.at <= EARLY_STATUS_MS ? c.early.text : "";
+    // its turn started: the bot has the person's last sent message
+    const got = markRead(c, lastSent(c)?.id, now);
+    const started = newTurn(endTurn(got, now, "done"), ev.bot, now, early)[0];
+    // a lead lane's turn with Helpers on: its helper blocks are hidden and read by the app (item 102e)
+    // a coding chat's turn with chats on its "Kit may reach" list: its reach blocks likewise (item 102k)
+    // and one while sharing a file is offered there: its share block likewise (item 246)
+    const marks = {
+      ...(ev.helpers === true ? { helpers: true as const } : {}),
+      ...(ev.reach === true ? { reach: true as const } : {}),
+      ...(ev.share === true ? { share: true as const } : {}),
+    };
+    const marked = marks.helpers || marks.reach || marks.share ? patchTurn(started, (t) => ({ ...t, ...marks })) : started;
+    // the work began before the runtime could say a turn had (`since`): the line counts from then. Only a time just
+    // behind this one is taken, so a wrong clock can never show a turn that ran for a day or one that ends before it began.
+    const since = typeof ev.since === "number" && ev.since < now && now - ev.since <= SINCE_MAX_MS ? ev.since : null;
+    const turn = since === null ? marked : patchTurn(marked, (t) => ({ ...t, startedAt: since }));
+    return { ...turn, early: null, pendingTurn: null, steeredUnread: undefined, steerAck: null };
+  });
+}
+
+function onThinking(state: AppState, ev: Ev<"thinking">): AppState {
+  return touchChat(state, ev.bot, (c) => {
+    if (!c.turn) return c;
+    const text = typeof ev.text === "string" ? ev.text : "";
+    const had = c.turn.thinking ?? "";
+    const kept = text && had.length < THINKING_MAX ? (had + text).slice(0, THINKING_MAX) : had;
+    if (c.turn.status && kept === had) return c;
+    return patchTurn(c, (t) => ({ ...t, ...(t.status ? {} : { status: THINKING }), ...(kept ? { thinking: kept } : {}) }));
+  });
+}
+
+function onToolDiff(state: AppState, ev: Ev<"tool.diff">): AppState {
+  const files = Array.isArray(ev.files) ? ev.files.filter((f) => f && typeof f.path === "string" && Array.isArray(f.lines)) : [];
+  if (!files.length) return state;
+  // the step's line says the same counts as its change (`calc.py +4`, `a.ts +3 -1, b.ts +1`)
+  const detail = files.map((f) => `${f.path}${f.added ? ` +${f.added}` : ""}${f.removed ? ` -${f.removed}` : ""}`).join(", ");
+  return touchChat(state, ev.bot, (c) =>
+    patchTurn(c, (t) => ({ ...t, steps: t.steps.map((s) => (s.id === ev.tool_id ? { ...s, diff: files, detail } : s)) })),
+  );
+}
+
+function onToolStart(state: AppState, ev: Ev<"tool.start">, now: number): AppState {
+  return touchChat(state, ev.bot, (c0) => {
+    // the note written before this call is the bot's first word on a steer it read
+    const c = c0.steerAck && c0.turn ? ackSteer(c0, c0.turn.streaming.slice(c0.steerAck.from)) : c0;
+    // an ask is a tool call too, and the words just before it are what the person has to read to answer:
+    // keep them before the cut takes them (they show right above the card, see clarify.request)
+    const ask = ev.name === "clarify";
+    return patchTurn(c, (t) => ({
+      ...t,
+      status: activityText(ev.name, ev.detail),
+      ...(ask ? { askNote: shownText(t, t.streaming.slice(t.cut ?? 0).trim()) } : {}),
+      // what was written before this call was commentary on it, not the answer
+      cut: t.streaming.length,
+      steps: [
+        ...t.steps,
+        { id: ev.tool_id, name: ev.name, detail: ev.detail, startedAt: now, ...(ev.dag?.length ? { dag: ev.dag } : {}) },
+      ],
+    }));
+  });
+}
+
+function onToolEnd(state: AppState, ev: Ev<"tool.end">, now: number): AppState {
+  // a tool step ended: Hermes hands what was steered in to the model with its result
+  return touchChat(state, ev.bot, (c0) => {
+    const c = c0.steeredUnread ? consumeSteers({ ...c0, steeredUnread: undefined }, c0.steeredUnread) : c0;
+    return c.turn?.steps.some((s) => s.id === ev.tool_id)
+      ? patchTurn(c, (t) => ({
+          ...t,
+          steps: t.steps.map((s) => (s.id === ev.tool_id ? { ...s, endedAt: now, ok: ev.ok } : s)),
+        }))
+      : lateStepEnd(c, ev, now);
+  });
+}
+
+function onMessage(state: AppState, ev: Ev<"message">, now: number): AppState {
+  const bot = ev.bot;
+  // an answer that was only blocks the app reads itself, a lead lane's helper blocks (item 102e), a coding chat's reach blocks
+  // (item 102k) or its share block (item 246): nothing to show, and nothing unread
+  const live = state.chats[bot]?.turn;
+  const onlyBlocks = !!(live?.helpers || live?.reach || live?.share) && !ownBlocksHidden(live, ev.text);
+  const next = touchChat(state, bot, (c) => {
+    // the answer came: a steer Hermes took by now runs in this turn or right after it (never dropped by a Stop)
+    const read = c.steeredUnread ? consumeSteers(c, c.steeredUnread) : c;
+    // a steer read before this answer, with no note since: the answer is the bot's first word on it
+    const acked = read.steerAck ? ackSteer(read, ev.text) : read;
+    const cleared = patchTurn({ ...acked, steeredUnread: undefined, steerAck: null }, (t) => ({ ...t, streaming: "", cut: undefined }));
+    // a lead lane's helper blocks never stay in the answer kept (item 102e): the app has read them for its card. An answer that
+    // was only blocks leaves no bubble.
+    const text = ownBlocksHidden(c.turn, ev.text);
+    const exists = cleared.items.some((i) => i.kind === "assistant" && i.id === ev.id);
+    if (onlyBlocks && !exists) return cleared;
+    const msg: MessageItem = { kind: "assistant", id: ev.id, ts: now / 1000, text, ...(ev.watch ? { watch: ev.watch } : {}) };
+    const slot = answerSlot(cleared);
+    const items = exists
+      ? cleared.items.map((i) => (i.kind === "assistant" && i.id === ev.id ? { ...i, text } : i))
+      : [...cleared.items.slice(0, slot), msg, ...cleared.items.slice(slot)];
+    return withItems(cleared, items);
+  });
+  const existed = state.chats[bot]?.items.some((i) => i.kind === "assistant" && i.id === ev.id);
+  return existed || onlyBlocks ? next : bumpUnread(next, bot);
+}
+
+function onApprovalRequest(state: AppState, ev: Ev<"approval.request">, now: number): AppState {
+  const bot = ev.bot;
+  return touchChat(state, bot, (c) => {
+    // chat.open replays asks that are still waiting; the card is already there. An ask of one of several shops that
+    // comes again says how it shows now (a note passed on since, a role that moved), which its open card takes.
+    const known = c.items.find((i): i is ApprovalItem => i.kind === "approval" && i.request_id === ev.request_id);
+    // An ask the core opened again under a request id this page already shows, with another stamp, is a new ask: its card takes the
+    // new content and the new stamp together, in place, so a press on it is never sent with the old ask's stamp (and the core
+    // refuses it as superseded). The same stamp, or none, is the replay of the card already there.
+    const reopened = known && typeof ev.ask_gen === "number" && ev.ask_gen !== known.ask_gen;
+    if (known && !reopened) return ev.shop && !known.resolved && !known.expired ? withItems(c, c.items.map((i) => (i === known ? shopAskFields(known, ev) : i))) : c;
+    // A shop's request is no turn's: it does not make a running turn wait, and no turn's end closes it.
+    const base = ev.shop ? c : patchTurn(c, (t) => ({ ...t, status: tr("live.waitApproval") }));
+    const asked = typeof ev.asked_at === "number" && Number.isFinite(ev.asked_at) && ev.asked_at > 0 ? ev.asked_at : null;
+    const item: ApprovalItem = shopAskFields(
+      {
+        kind: "approval",
+        id: `approval-${ev.request_id}`,
+        ts: asked ?? now / 1000,
+        request_id: ev.request_id,
+        title: ev.title,
+        command: ev.command,
+        ...(ev.whole ? { whole: true } : {}),
+        choices: ev.choices,
+        ...(ev.cwd ? { cwd: ev.cwd } : {}),
+        ...(typeof ev.plan === "string" && ev.plan.trim() ? { plan: ev.plan } : {}),
+        // kept as it came, a broken one too: the dial reads an ask by its words only when it named nothing
+        ...(ev.tool !== undefined ? { tool: ev.tool } : {}),
+        ...(ev.subagent?.id ? { subagent: ev.subagent } : {}),
+        ...(c.turn || !bot.startsWith("agent:") ? {} : { outside: true }),
+        ...(ev.outdated ? { outdated: true } : {}),
+        ...(typeof ev.ask_gen === "number" ? { ask_gen: ev.ask_gen } : {}),
+      },
+      ev,
+    );
+    return withItems(base, reopened ? base.items.map((i) => (i === known ? item : i)) : [...base.items, item]);
+  });
+}
+
+function onClarifyRequest(state: AppState, ev: Ev<"clarify.request">, now: number): AppState {
+  const bot = ev.bot;
+  return touchChat(state, bot, (c) => {
+    // chat.open replays questions that are still waiting; the card is already there. A question that comes again in other words
+    // (one of several shops, told with its shop's name now that the person has a second shop, or without it once they are down to
+    // one) is read by its open card as it says now, so a card never names a shop the others do not. A card already answered or
+    // over keeps what it said when it was, and an interview keeps its questions.
+    const known = c.items.find((i): i is ClarifyItem => i.kind === "clarify" && i.request_id === ev.request_id);
+    // As for an approval: another stamp is a new ask, and its card is replaced whole so content and stamp never disagree.
+    const reopened = known && typeof ev.ask_gen === "number" && ev.ask_gen !== known.ask_gen;
+    if (known && !reopened) {
+      const reworded = ev.question.trim() !== "" && ev.question !== known.question && known.answer === undefined && !known.expired && !known.questions;
+      return reworded ? withItems(c, c.items.map((i) => (i === known ? { ...known, question: ev.question } : i))) : c;
+    }
+    // The words written right before the question are its context. Hermes asks through a tool call, and the
+    // commentary beside a tool call is dropped (`cut`, see tool.start), so the card used to arrive alone with
+    // the explanation the person was supposed to read gone. Keep that commentary as a row above the card.
+    const note = c.turn?.askNote ?? "";
+    const asked = patchTurn(c, (t) => ({ ...t, status: tr("live.waitAnswer") }));
+    const qs = (ev.questions ?? []).filter((q) => q && typeof q.question === "string" && q.question.trim());
+    const item: ClarifyItem = {
+      kind: "clarify",
+      id: `clarify-${ev.request_id}`,
+      ts: now / 1000,
+      request_id: ev.request_id,
+      question: ev.question || qs[0]?.question || "",
+      choices: ev.choices,
+      ...(ev.multi_select ? { multi: true } : {}),
+      ...(typeof ev.ask_gen === "number" ? { ask_gen: ev.ask_gen } : {}),
+      ...(qs.length > 1 ? { questions: qs } : {}),
+      ...(ev.subagent?.id ? { subagent: ev.subagent } : {}),
+      ...(c.turn || !bot.startsWith("agent:") ? {} : { outside: true }),
+    };
+    const noted: MessageItem = { kind: "assistant", id: `clarify-note-${ev.request_id}`, ts: now / 1000, text: note };
+    // A reopened question keeps the context it is asked with now: its earlier context row takes the new words, or, with none, the
+    // row goes in just before the card, so the replacement never sits beside the old question's context (CodeRabbit, PR 428).
+    const withNote = !note
+      ? reopened ? withItems(asked, asked.items.filter((i) => i.id !== noted.id)) : asked
+      : !reopened
+        ? withItems(asked, [...asked.items, noted])
+        : asked.items.some((i) => i.id === noted.id)
+          ? withItems(asked, asked.items.map((i) => (i.id === noted.id ? { ...i, text: note } : i)))
+          : withItems(asked, asked.items.flatMap((i) => (i === known ? [noted, i] : [i])));
+    const base = withItems(withNote, reopened ? withNote.items.map((i) => (i === known ? item : i)) : [...withNote.items, item]);
+    // the note now lives in its own row: it is not the answer still being written
+    return note ? patchTurn(base, (t) => ({ ...t, streaming: "", cut: undefined, askNote: undefined })) : base;
+  });
+}
+
+function onPromptExpired(state: AppState, ev: Ev<"prompt.expired">): AppState {
+  // An undelivered expiry names the generation of the press that failed: an adapter may have opened a new ask under the same
+  // request id since, and that one stays open (CodeRabbit, PR 428). An expiry with no generation closes by id, as before.
+  const gen = typeof ev.ask_gen === "number" ? ev.ask_gen : undefined;
+  const mine = (i: { ask_gen?: number }) => gen === undefined || i.ask_gen === gen;
+  return touchChat(state, ev.bot, (c) =>
+    withItems(
+      c,
+      c.items.map((i) => {
+        if (i.kind === "approval" && i.request_id === ev.request_id && !i.resolved && mine(i)) return { ...i, expired: ev.reason, ...(ev.note ? { expiredNote: ev.note } : {}) };
+        if (i.kind === "clarify" && i.request_id === ev.request_id && i.answer === undefined && mine(i)) return { ...i, expired: ev.reason };
+        return i;
+      }),
+    ),
+  );
+}
+
+function onTurnEnd(state: AppState, ev: Ev<"turn.end">, now: number): AppState {
+  return touchChat(state, ev.bot, (c) => {
+    let base = c;
+    // A done turn that streamed text but never sent the final message: keep what was said.
+    // Only what came after the latest tool call: the text before it was commentary on that call, not the answer.
+    // A turn that was stopped or failed halfway keeps what the person watched being written, marked `partial` (item 324, the
+    // flow's "Stopped answers keep what was written" and "the answer keeps what arrived"): whole lines, as `answerSoFar` showed
+    // them, so a line that was still being typed or a code block left open is never put in front of them as if it had been
+    // said. A session that simply ended (`ended`) has no answer to keep.
+    const said = c.turn ? shownText(c.turn, c.turn.streaming.slice(c.turn.cut ?? 0).trim()) : "";
+    const halfway = ev.outcome === "interrupted" || ev.outcome === "error";
+    const kept = !c.turn ? "" : ev.outcome === "done" ? said : halfway ? answerSoFar(c.turn) : "";
+    if (c.turn && kept) {
+      const slot = answerSlot(c);
+      // cut short with a reason of its own (the runtime says why) is not the person's stop: it reads as failed, as turnEnd.ts says
+      const partial = halfway ? { partial: ev.outcome === "interrupted" && !ev.error?.trim() ? ("stopped" as const) : ("failed" as const) } : {};
+      base = withItems(c, [...c.items.slice(0, slot), { kind: "assistant", id: `${c.turn.id}-a`, ts: now / 1000, text: kept, ...partial }, ...c.items.slice(slot)]);
+      base = patchTurn(base, (t) => ({ ...t, streaming: "", cut: undefined }));
+    }
+    // a steer read with no note before the end: what the turn said last is the bot's word on it
+    if (ev.outcome === "done" && c.turn && c.steerAck) base = ackSteer(base, c.turn.streaming.slice(c.steerAck.from));
+    // stopped before the turn read what was steered in: Hermes dropped it, so it says so and waits for Send / Delete
+    if (ev.outcome === "interrupted" && c.steeredUnread?.length) base = unsteer(base, c.steeredUnread);
+    // what the turn used, when its runtime said (item 247): kept on the turn for its activity line, and added to the chat's
+    // tally for the header's cost line; a turn that reported nothing adds nothing, and is never counted as free
+    const usage = c.turn ? readUsage(ev.usage) : null;
+    // A replayed turn (a chat taken up after a reload) keeps its usage on its line but is not added to the tally: the header
+    // calls that tally "since opened", and what was used before the reload is not that.
+    if (usage) base = { ...patchTurn(base, (t) => ({ ...t, usage })), ...(ev.replay === true ? {} : { spent: addUsage(base.spent, usage) }) };
+    return { ...endTurn(base, now, ev.outcome, ev.error), early: null, pendingTurn: null, steeredUnread: undefined, steerAck: null };
+  });
+}
+
+function onRoutineAdded(state: AppState, ev: Ev<"routine.added">, now: number): AppState {
+  const bot = ev.bot;
+  const id = `routine-added-${ev.routine_id}`;
+  if (state.chats[bot]?.items.some((i) => i.id === id)) return state;
+  const item: RoutineAddedItem = {
+    kind: "routineAdded",
+    id,
+    ts: ev.ts || now / 1000,
+    routine_id: ev.routine_id,
+    name: ev.name,
+    schedule: ev.schedule,
+    next_run_at: ev.next_run_at,
+    deliver: ev.deliver,
+    origin: ev.origin,
+  };
+  return bumpUnread(touchChat(state, bot, (c) => withItems(c, [...c.items, item])), bot);
+}
+
+function onBriefReady(state: AppState, ev: Ev<"brief.ready">, now: number): AppState {
+  const bot = ev.bot;
+  // once per bot on this computer: the line never comes back after it was shown
+  if (briefNoticed().includes(bot) || state.chats[bot]?.items.some((i) => i.kind === "briefNotice")) return state;
+  saveBriefNoticed([...briefNoticed(), bot]);
+  const item: BriefNoticeItem = { kind: "briefNotice", id: `brief-notice-${bot}`, ts: now / 1000, bot };
+  return touchChat(state, bot, (c) => withItems(c, [...c.items, item]));
+}
+
+function onPluginAdded(state: AppState, ev: Ev<"plugin.added">, now: number): AppState {
+  const bot = ev.bot;
+  const id = `plugin-added-${ev.name}-${ev.ts}`;
+  if (state.chats[bot]?.items.some((i) => i.id === id)) return state;
+  const item: PluginAddedItem = { kind: "pluginAdded", id, ts: ev.ts || now / 1000, name: ev.name, title: ev.title, tools: ev.tools, hooks: ev.hooks };
+  return bumpUnread(touchChat(state, bot, (c) => withItems(c, [...c.items, item])), bot);
+}
+
+function onRoutineRan(state: AppState, ev: Ev<"routine.ran">): AppState {
+  const bot = ev.bot;
+  // a delivered bot-chat run: its answer comes as that chat's message, which is the line and the unread
+  if (ev.delivered) return state;
+  // a run that went fine says nothing in the chat (a 30-minute job would fill it); Automations shows its last run.
+  // Only a failed run draws a line and an unread.
+  if (!FAILED_ROUTINE.has(String(ev.status ?? "").trim().toLowerCase())) return state;
+  // the same routine failing again with nothing between: one line counts the runs (×12 · 03:56–09:37), no new
+  // unread; the first failure drew the unread already
+  const tail = state.chats[bot]?.items.at(-1);
+  if (tail?.kind === "routine" && tail.routine_id === ev.routine_id) {
+    if (ev.ts <= tail.ts) return state;
+    return touchChat(state, bot, (c) =>
+      withItems(c, [
+        ...c.items.slice(0, -1),
+        { ...tail, ts: ev.ts, status: ev.status, count: (tail.count ?? 1) + 1, since: tail.since ?? tail.ts },
+      ]),
+    );
+  }
+  const next = touchChat(state, bot, (c) =>
+    withItems(c, [
+      ...c.items,
+      {
+        kind: "routine",
+        id: `routine-${ev.routine_id}-${ev.ts}`,
+        ts: ev.ts,
+        routine_id: ev.routine_id,
+        name: ev.name,
+        status: ev.status,
+      },
+    ]),
+  );
+  return bumpUnread(next, bot);
+}
+
+function onMessageQueue(state: AppState, ev: Ev<"message.queued" | "message.taken" | "message.dropped">, now: number): AppState {
+  const bot = ev.bot;
+  const id = (ev as { id?: unknown }).id;
+  if (typeof id !== "string" || !state.chats[bot]?.items.some((i) => i.kind === "user" && i.id === id)) return state;
+  const wait = ev.event === "message.queued" ? ("queued" as const) : ev.event === "message.dropped" ? ("dropped" as const) : undefined;
+  return touchChat(state, bot, (c) =>
+    withItems(
+      c,
+      c.items.map((i) => {
+        if (i.kind !== "user" || i.id !== id) return i;
+        const { wait: old, ...rest } = i;
+        if (wait) return { ...rest, wait };
+        // The agent took from its own queue a message it had said it queued: its session has it now, and this is when (item
+        // 343b, the read acknowledgement a paired phone shows as Seen). Only after its own `message.queued`, since the app's
+        // steer queue also says `message.taken` when it hands a held message over, which the agent has not read yet; that
+        // one is marked by the turn it starts.
+        // A handover is marked `handover` by the steer queue itself, so it clears the wait and nothing more (CodeRabbit, PR 537).
+        return old === "queued" && rest.readAt === undefined && !(ev as { handover?: unknown }).handover ? { ...rest, readAt: now } : rest;
+      }),
+    ),
+  );
+}
+
+/** The reducer is one switch in five parts, each a family of actions: a part returns `undefined` for an action that is
+ *  not its own, and the next part is asked. No action is in two parts, so the order only decides how soon a common one
+ *  is found, and an action no part knows leaves the state as it was. */
 export function reduce(state: AppState, a: Action): AppState {
+  return reduceSend(state, a) ?? reduceCards(state, a) ?? reduceThreads(state, a) ?? reduceApp(state, a) ?? reduceUi(state, a) ?? state;
+}
+
+/** What is sent, queued and heard: the person's own messages, the steer queue and the bridge's events. */
+function reduceSend(state: AppState, a: Action): AppState | undefined {
   switch (a.type) {
-    case "conn": {
-      if (a.status === "open" || a.status === state.conn) return { ...state, conn: a.status };
-      // The bridge went away: whatever was running is no longer observed. End live turns as interrupted
-      // now, so the activity line and Stop do not stay up for the whole outage (a later chat.open with
-      // running:false must not turn them into "done").
-      const t = a.now ?? Date.now();
-      const chats: AppState["chats"] = {};
-      // agent:<id> chats run in the desktop shell, not through Hermes: a bridge outage does not touch them
-      for (const [b, c] of Object.entries(state.chats)) {
-        const ended = c.turn && !b.startsWith("agent:") ? endTurn(c, t, "interrupted", tr("live.lost")) : c;
-        // what Hermes runs is not known until the chat is read again: the steer queue waits for that
-        chats[b] = isSessionChat(b) ? ended : { ...ended, stale: true, pendingTurn: null, steeredUnread: undefined, steerAck: null };
-      }
-      return { ...state, conn: a.status, chats };
-    }
-    case "chat.failed":
-      // read again (or tried): the steer queue no longer waits on a re-read that is not coming
-      return touchChat(state, a.bot, (c) => ({ ...c, loaded: true, openError: a.message, stale: false }));
-    case "hello":
-      return { ...state, hello: a.hello };
-    case "error":
-      return { ...state, lastError: a.message };
-    case "bots":
-      return { ...state, bots: a.bots };
-    case "select":
-      // `behind`: the member is chosen behind the page shown, which stays (the app starting while the person already opened one)
-      return a.behind
-        ? { ...state, selectedBot: a.bot }
-        : { ...state, selectedBot: a.bot, unread: { ...state.unread, [a.bot]: 0 }, ui: { ...state.ui, view: "chat", thread: null } };
-    case "ui.thread":
-      return {
-        ...state,
-        selectedBot: a.bot,
-        unread: a.thread ? state.unread : { ...state.unread, [a.bot]: 0 },
-        ui: { ...state.ui, view: "chat", thread: a.thread },
-      };
-    case "threads": {
-      const had = new Map((state.threads[a.bot] ?? []).map((r) => [r.thread, r]));
-      const rows = a.threads.map((r) => {
-        const old = had.get(r.thread);
-        // a re-list keeps what the app already learned: the name, the last activity, and the folder thread.open gave
-        return old ? { ...r, title: r.title || old.title, cwd: r.cwd || old.cwd, last: Math.max(old.last ?? 0, r.last ?? 0) || undefined } : r;
-      });
-      return { ...state, threads: { ...state.threads, [a.bot]: rows } };
-    }
-    case "threads.loading":
-      // the same state back when nothing changes, so the sidebar is not drawn again for the end of a read that was not begun
-      return state.threadsLoading === a.on ? state : { ...state, threadsLoading: a.on };
-    case "thread.upsert": {
-      const list = state.threads[a.bot] ?? [];
-      const i = list.findIndex((r) => r.thread === a.row.thread);
-      const rows = i < 0 ? [a.row, ...list] : list.map((r, j) => (j === i ? { ...r, ...a.row, title: a.row.title || r.title } : r));
-      return { ...state, threads: { ...state.threads, [a.bot]: rows } };
-    }
-    case "thread.note":
-      return touchChat(state, a.bot, (c) => {
-        if (c.items.some((i) => i.id === a.item.id)) return c;
-        // right under the answer and the lines already under it; at the end when that answer is not here
-        let at = c.items.findIndex((i) => i.id === a.message);
-        if (at < 0) at = c.items.length;
-        else {
-          at += 1;
-          while (at < c.items.length && (c.items[at].kind === "threadLink" || c.items[at].kind === "threadRoute")) at += 1;
-        }
-        return withItems(c, [...c.items.slice(0, at), a.item, ...c.items.slice(at)]);
-      });
-    case "helpers.ask":
-      // a lead lane's Start helpers card, after the answer that asked (item 102e)
-      return touchChat(state, a.bot, (c) => (c.items.some((i) => i.id === a.item.id) ? c : withItems(c, [...c.items, a.item])));
-    case "helpers.restart":
-      // a lead's helper rounds put back after a restart, with their two presses (item 102j-2)
-      return touchChat(state, a.bot, (c) => (c.items.some((i) => i.id === a.item.id) ? c : withItems(c, [...c.items, a.item])));
-    case "helpers.done":
-      return touchChat(state, a.bot, (c) =>
-        withItems(
-          c,
-          c.items.map((i) => (i.kind === "helpersAsk" && i.id === a.id && !i.done ? { ...i, done: a.done } : i)),
-        ),
-      );
-    case "reach.ask":
-      // a reach card, after the answer that asked (item 102k)
-      return touchChat(state, a.bot, (c) => (c.items.some((i) => i.id === a.item.id) ? c : withItems(c, [...c.items, a.item])));
-    case "reach.done":
-      return touchChat(state, a.bot, (c) =>
-        withItems(
-          c,
-          // an open card takes what became of it; a card already pressed yes takes only what its press then did (the lane or, on
-          // Connected, the conversation it opened, or what went wrong)
-          c.items.map((i) =>
-            i.kind === "reachAsk" && i.id === a.id && (!i.done || (i.done === "yes" && a.done === "yes"))
-              ? { ...i, done: a.done, ...(a.lane ? { lane: a.lane } : {}), ...(a.thread ? { thread: a.thread } : {}), ...(a.error ? { error: a.error } : {}) }
-              : i,
-          ),
-        ),
-      );
-    case "share.ask":
-      // a share card, after the answer that asked (item 246)
-      return touchChat(state, a.bot, (c) => (c.items.some((i) => i.id === a.item.id) ? c : withItems(c, [...c.items, a.item])));
-    case "share.done":
-      return touchChat(state, a.bot, (c) =>
-        withItems(
-          c,
-          // only an open card takes what became of it: its ask settles once, so a card never says two things
-          c.items.map((i) =>
-            i.kind === "shareAsk" && i.id === a.id && !i.done
-              ? { ...i, done: a.done, ...(a.why ? { why: a.why } : {}), ...(a.url !== undefined ? { url: a.url } : {}), ...(a.error ? { error: a.error } : {}) }
-              : i,
-          ),
-        ),
-      );
-    case "thread.routed":
-      return touchChat(state, a.bot, (c) =>
-        withItems(
-          c,
-          c.items.map((i) => (i.kind === "threadRoute" && i.id === a.id ? { ...i, done: a.done, error: a.error } : i)),
-        ),
-      );
-    case "chat.older":
-      // a page that lands after its chat was removed or forgotten brings no chat back
-      if (!state.chats[a.bot]) return state;
-      return touchChat(state, a.bot, (c) => {
-        const have = new Set(c.items.map((i) => i.id));
-        const rows: MessageItem[] = a.messages.filter((m) => !have.has(m.id)).map((m) => ({ kind: m.role, id: m.id, ts: m.ts, text: m.text }));
-        const { older: _older, ...rest } = withItems(c, [...rows, ...c.items]);
-        return a.older === null ? rest : { ...rest, older: a.older };
-      });
-    case "chat.newer":
-      // the same rules as `chat.older`, at the other end: messages the journal kept after the snapshot was saved
-      if (!state.chats[a.bot]) return state;
-      return touchChat(state, a.bot, (c) => {
-        const have = new Set(a.known ?? c.items.map((i) => i.id));
-        // A message the chat did not show before the fill but whose id a row now holds (the fill's older half put one there) is a
-        // different message that the page numbered the same way. Both stay, and the later one takes its time as a suffix, as the
-        // page's own fill does, so no two rows share a React key or a `data-row` (CodeRabbit, PR 428).
-        const taken = new Set(c.items.map((i) => i.id));
-        const rows: MessageItem[] = [];
-        for (const m of a.messages) {
-          if (have.has(m.id)) continue;
-          let id = taken.has(m.id) ? `${m.id}~${m.ts}` : m.id;
-          while (taken.has(id)) id = `${id}~`;
-          taken.add(id);
-          rows.push({ kind: m.role, id, ts: m.ts, text: m.text });
-        }
-        return withItems(c, [...c.items, ...rows]);
-      });
-    case "thread.gone": {
-      const list = state.threads[a.bot];
-      const key = threadKey(a.bot, a.thread);
-      if (!list?.some((r) => r.thread === a.thread) && !state.chats[key] && state.ui.thread !== a.thread) return state;
-      const chats = { ...state.chats };
-      delete chats[key];
-      const open = state.selectedBot === a.bot && state.ui.thread === a.thread;
-      return {
-        ...state,
-        chats,
-        threads: { ...state.threads, [a.bot]: (list ?? []).filter((r) => r.thread !== a.thread) },
-        ui: open ? { ...state.ui, thread: null } : state.ui,
-      };
-    }
-    case "watch.missed":
-      return a.count > 0 && a.bot !== state.selectedBot
-        ? { ...state, unread: { ...state.unread, [a.bot]: (state.unread[a.bot] ?? 0) + a.count } }
-        : state;
-    case "chat.opened":
-      return touchChat(state, a.bot, (c) => ({ ...applyOpened(c, a.res, a.now, a.bot, a.since), openError: null }));
     case "local.user":
       return touchChat(state, a.bot, (c0) => {
         // the running turn's answer stays above this message (answerSlot) when it is held (it goes out after the
@@ -881,6 +787,58 @@ export function reduce(state: AppState, a: Action): AppState {
       return state.chats[a.bot] ? touchChat(state, a.bot, (c) => reduceQueue(c, a)) : state;
     case "event":
       return reduceEvent(state, a.ev, a.now);
+    default:
+      return undefined;
+  }
+}
+
+/** The cards in a chat and what became of them: the helper, reach, share, approval and question cards, and a system note. */
+function reduceCards(state: AppState, a: Action): AppState | undefined {
+  switch (a.type) {
+    case "helpers.ask":
+      // a lead lane's Start helpers card, after the answer that asked (item 102e)
+      return touchChat(state, a.bot, (c) => (c.items.some((i) => i.id === a.item.id) ? c : withItems(c, [...c.items, a.item])));
+    case "helpers.restart":
+      // a lead's helper rounds put back after a restart, with their two presses (item 102j-2)
+      return touchChat(state, a.bot, (c) => (c.items.some((i) => i.id === a.item.id) ? c : withItems(c, [...c.items, a.item])));
+    case "helpers.done":
+      return touchChat(state, a.bot, (c) =>
+        withItems(
+          c,
+          c.items.map((i) => (i.kind === "helpersAsk" && i.id === a.id && !i.done ? { ...i, done: a.done } : i)),
+        ),
+      );
+    case "reach.ask":
+      // a reach card, after the answer that asked (item 102k)
+      return touchChat(state, a.bot, (c) => (c.items.some((i) => i.id === a.item.id) ? c : withItems(c, [...c.items, a.item])));
+    case "reach.done":
+      return touchChat(state, a.bot, (c) =>
+        withItems(
+          c,
+          // an open card takes what became of it; a card already pressed yes takes only what its press then did (the lane or, on
+          // Connected, the conversation it opened, or what went wrong)
+          c.items.map((i) =>
+            i.kind === "reachAsk" && i.id === a.id && (!i.done || (i.done === "yes" && a.done === "yes"))
+              ? { ...i, done: a.done, ...(a.lane ? { lane: a.lane } : {}), ...(a.thread ? { thread: a.thread } : {}), ...(a.error ? { error: a.error } : {}) }
+              : i,
+          ),
+        ),
+      );
+    case "share.ask":
+      // a share card, after the answer that asked (item 246)
+      return touchChat(state, a.bot, (c) => (c.items.some((i) => i.id === a.item.id) ? c : withItems(c, [...c.items, a.item])));
+    case "share.done":
+      return touchChat(state, a.bot, (c) =>
+        withItems(
+          c,
+          // only an open card takes what became of it: its ask settles once, so a card never says two things
+          c.items.map((i) =>
+            i.kind === "shareAsk" && i.id === a.id && !i.done
+              ? { ...i, done: a.done, ...(a.why ? { why: a.why } : {}), ...(a.url !== undefined ? { url: a.url } : {}), ...(a.error ? { error: a.error } : {}) }
+              : i,
+          ),
+        ),
+      );
     case "approval.passed":
       return touchChat(state, a.bot, (c) =>
         withItems(
@@ -892,22 +850,6 @@ export function reduce(state: AppState, a: Action): AppState {
           }),
         ),
       );
-    case "shops":
-      return { ...state, shops: { ...state.shops, list: a.list, current: a.current, left: a.left, loaded: true } };
-    case "shops.dismiss":
-      return state.shops.dismissed.includes(a.id) ? state : { ...state, shops: { ...state.shops, dismissed: [...state.shops.dismissed, a.id] } };
-    case "shops.switching":
-      return state.shops.switching === a.to ? state : { ...state, shops: { ...state.shops, switching: a.to } };
-    case "shop.switched": {
-      // Every page shows another shop now: what the last one's pages showed goes (its chats, threads, schedules, places),
-      // and is read again for the new one. Every shop's asks stay, since Needs you is one across the shops.
-      const chats = Object.fromEntries(
-        Object.entries(state.chats).map(([k, c]) => [k, withItems(emptyChat(), c.items.filter((i) => i.kind === "approval" && !!i.shop))]),
-      );
-      // A job of the last shop is not one of this shop's, so its canvas closes.
-      const ui = { ...state.ui, thread: null, canvas: null };
-      return { ...state, chats, threads: {}, routines: {}, automations: null, elsewhere: {}, peeks: {}, unread: {}, replyTo: {}, ui };
-    }
     case "approval.resolved":
       return touchChat(state, a.bot, (c) =>
         doneWaiting(
@@ -932,6 +874,175 @@ export function reduce(state: AppState, a: Action): AppState {
           ),
         ),
       );
+    case "system.note":
+      return touchChat(state, a.bot, (c) =>
+        withItems(c, [...c.items, { kind: "system", id: `system-${a.now}-${c.items.length}`, ts: a.now / 1000, text: a.text, ...(a.detail ? { detail: a.detail } : {}) }]),
+      );
+    default:
+      return undefined;
+  }
+}
+
+/** A chat's threads and its history: the lists, the notes under an answer, the older and newer pages, and opening and forgetting a chat. */
+function reduceThreads(state: AppState, a: Action): AppState | undefined {
+  switch (a.type) {
+    case "chat.failed":
+      // read again (or tried): the steer queue no longer waits on a re-read that is not coming
+      return touchChat(state, a.bot, (c) => ({ ...c, loaded: true, openError: a.message, stale: false }));
+    case "ui.thread":
+      return {
+        ...state,
+        selectedBot: a.bot,
+        unread: a.thread ? state.unread : { ...state.unread, [a.bot]: 0 },
+        ui: { ...state.ui, view: "chat", thread: a.thread },
+      };
+    case "threads": {
+      const had = new Map((state.threads[a.bot] ?? []).map((r) => [r.thread, r]));
+      const rows = a.threads.map((r) => {
+        const old = had.get(r.thread);
+        // a re-list keeps what the app already learned: the name, the last activity, and the folder thread.open gave
+        return old ? { ...r, title: r.title || old.title, cwd: r.cwd || old.cwd, last: Math.max(old.last ?? 0, r.last ?? 0) || undefined } : r;
+      });
+      return { ...state, threads: { ...state.threads, [a.bot]: rows } };
+    }
+    case "threads.loading":
+      // the same state back when nothing changes, so the sidebar is not drawn again for the end of a read that was not begun
+      return state.threadsLoading === a.on ? state : { ...state, threadsLoading: a.on };
+    case "thread.upsert": {
+      const list = state.threads[a.bot] ?? [];
+      const i = list.findIndex((r) => r.thread === a.row.thread);
+      const rows = i < 0 ? [a.row, ...list] : list.map((r, j) => (j === i ? { ...r, ...a.row, title: a.row.title || r.title } : r));
+      return { ...state, threads: { ...state.threads, [a.bot]: rows } };
+    }
+    case "thread.note":
+      return touchChat(state, a.bot, (c) => {
+        if (c.items.some((i) => i.id === a.item.id)) return c;
+        // right under the answer and the lines already under it; at the end when that answer is not here
+        let at = c.items.findIndex((i) => i.id === a.message);
+        if (at < 0) at = c.items.length;
+        else {
+          at += 1;
+          while (at < c.items.length && (c.items[at].kind === "threadLink" || c.items[at].kind === "threadRoute")) at += 1;
+        }
+        return withItems(c, [...c.items.slice(0, at), a.item, ...c.items.slice(at)]);
+      });
+    case "thread.routed":
+      return touchChat(state, a.bot, (c) =>
+        withItems(
+          c,
+          c.items.map((i) => (i.kind === "threadRoute" && i.id === a.id ? { ...i, done: a.done, error: a.error } : i)),
+        ),
+      );
+    case "chat.older":
+      // a page that lands after its chat was removed or forgotten brings no chat back
+      if (!state.chats[a.bot]) return state;
+      return touchChat(state, a.bot, (c) => {
+        const have = new Set(c.items.map((i) => i.id));
+        const rows: MessageItem[] = a.messages.filter((m) => !have.has(m.id)).map((m) => ({ kind: m.role, id: m.id, ts: m.ts, text: m.text, ...(m.role === "user" && m.files?.length ? { kept: m.files } : {}) }));
+        const { older: _older, ...rest } = withItems(c, [...rows, ...c.items]);
+        return a.older === null ? rest : { ...rest, older: a.older };
+      });
+    case "chat.newer":
+      // the same rules as `chat.older`, at the other end: messages the journal kept after the snapshot was saved
+      if (!state.chats[a.bot]) return state;
+      return touchChat(state, a.bot, (c) => {
+        const have = new Set(a.known ?? c.items.map((i) => i.id));
+        // A message the chat did not show before the fill but whose id a row now holds (the fill's older half put one there) is a
+        // different message that the page numbered the same way. Both stay, and the later one takes its time as a suffix, as the
+        // page's own fill does, so no two rows share a React key or a `data-row` (CodeRabbit, PR 428).
+        const taken = new Set(c.items.map((i) => i.id));
+        const rows: MessageItem[] = [];
+        for (const m of a.messages) {
+          if (have.has(m.id)) continue;
+          let id = taken.has(m.id) ? `${m.id}~${m.ts}` : m.id;
+          while (taken.has(id)) id = `${id}~`;
+          taken.add(id);
+          rows.push({ kind: m.role, id, ts: m.ts, text: m.text, ...(m.role === "user" && m.files?.length ? { kept: m.files } : {}) });
+        }
+        return withItems(c, [...c.items, ...rows]);
+      });
+    case "thread.gone": {
+      const list = state.threads[a.bot];
+      const key = threadKey(a.bot, a.thread);
+      if (!list?.some((r) => r.thread === a.thread) && !state.chats[key] && state.ui.thread !== a.thread) return state;
+      const chats = { ...state.chats };
+      delete chats[key];
+      const open = state.selectedBot === a.bot && state.ui.thread === a.thread;
+      return {
+        ...state,
+        chats,
+        threads: { ...state.threads, [a.bot]: (list ?? []).filter((r) => r.thread !== a.thread) },
+        ui: open ? { ...state.ui, thread: null } : state.ui,
+      };
+    }
+    case "watch.missed":
+      return a.count > 0 && a.bot !== state.selectedBot
+        ? { ...state, unread: { ...state.unread, [a.bot]: (state.unread[a.bot] ?? 0) + a.count } }
+        : state;
+    case "chat.opened":
+      return touchChat(state, a.bot, (c) => ({ ...applyOpened(c, a.res, a.now, a.bot, a.since), openError: null }));
+    case "turn.reasonMoved": {
+      const c = state.chats[a.bot];
+      const last = c?.lastTurn;
+      if (!c || !last || last.outcome !== "error" || last.error?.trim() !== a.error.trim()) return state;
+      return { ...state, chats: { ...state.chats, [a.bot]: patchTurnById(c, last.id, ({ error: _, ...t }) => t) } };
+    }
+    case "chat.forget": {
+      if (!state.chats[a.bot]) return state;
+      const chats = { ...state.chats };
+      delete chats[a.bot];
+      return { ...state, chats };
+    }
+    default:
+      return undefined;
+  }
+}
+
+/** What the app holds beside its chats: the connection, the team, the shops, the models, the peeks, the routines. */
+function reduceApp(state: AppState, a: Action): AppState | undefined {
+  switch (a.type) {
+    case "conn": {
+      if (a.status === "open" || a.status === state.conn) return { ...state, conn: a.status };
+      // The bridge went away: whatever was running is no longer observed. End live turns as interrupted
+      // now, so the activity line and Stop do not stay up for the whole outage (a later chat.open with
+      // running:false must not turn them into "done").
+      const t = a.now ?? Date.now();
+      const chats: AppState["chats"] = {};
+      // agent:<id> chats run in the desktop shell, not through Hermes: a bridge outage does not touch them
+      for (const [b, c] of Object.entries(state.chats)) {
+        const ended = c.turn && !b.startsWith("agent:") ? endTurn(c, t, "interrupted", tr("live.lost")) : c;
+        // what Hermes runs is not known until the chat is read again: the steer queue waits for that
+        chats[b] = isSessionChat(b) ? ended : { ...ended, stale: true, pendingTurn: null, steeredUnread: undefined, steerAck: null };
+      }
+      return { ...state, conn: a.status, chats };
+    }
+    case "hello":
+      return { ...state, hello: a.hello };
+    case "error":
+      return { ...state, lastError: a.message };
+    case "bots":
+      return { ...state, bots: a.bots };
+    case "select":
+      // `behind`: the member is chosen behind the page shown, which stays (the app starting while the person already opened one)
+      return a.behind
+        ? { ...state, selectedBot: a.bot }
+        : { ...state, selectedBot: a.bot, unread: { ...state.unread, [a.bot]: 0 }, ui: { ...state.ui, view: "chat", thread: null } };
+    case "shops":
+      return { ...state, shops: { ...state.shops, list: a.list, current: a.current, left: a.left, loaded: true } };
+    case "shops.dismiss":
+      return state.shops.dismissed.includes(a.id) ? state : { ...state, shops: { ...state.shops, dismissed: [...state.shops.dismissed, a.id] } };
+    case "shops.switching":
+      return state.shops.switching === a.to ? state : { ...state, shops: { ...state.shops, switching: a.to } };
+    case "shop.switched": {
+      // Every page shows another shop now: what the last one's pages showed goes (its chats, threads, schedules, places),
+      // and is read again for the new one. Every shop's asks stay, since Needs you is one across the shops.
+      const chats = Object.fromEntries(
+        Object.entries(state.chats).map(([k, c]) => [k, withItems(emptyChat(), c.items.filter((i) => i.kind === "approval" && !!i.shop))]),
+      );
+      // A job of the last shop is not one of this shop's, so its canvas closes.
+      const ui = { ...state.ui, thread: null, canvas: null };
+      return { ...state, chats, threads: {}, routines: {}, automations: null, elsewhere: {}, peeks: {}, unread: {}, replyTo: {}, ui };
+    }
     case "elsewhere":
       return {
         ...state,
@@ -959,6 +1070,35 @@ export function reduce(state: AppState, a: Action): AppState {
       return { ...state, routines: { ...state.routines, [a.bot]: a.routines } };
     case "automations":
       return { ...state, automations: a.automations };
+    case "models":
+      return { ...state, models: { ...state.models, [a.bot]: a.options } };
+    case "agentBox":
+      return { ...state, agentBox: { ...state.agentBox, [a.key]: a.box } };
+    case "model.set": {
+      const next = touchChat(state, a.bot, (c) => ({
+        ...c,
+        model: a.current.model,
+        provider: a.current.provider,
+        reasoning: a.current.reasoning,
+      }));
+      return {
+        ...next,
+        bots: next.bots.map((b) =>
+          b.name === a.bot ? { ...b, model: a.current.model, provider: a.current.provider } : b,
+        ),
+        models: next.models[a.bot]
+          ? { ...next.models, [a.bot]: { ...next.models[a.bot], current: a.current } }
+          : next.models,
+      };
+    }
+    default:
+      return undefined;
+  }
+}
+
+/** What the person sees around the chat: the pages, the panel, the canvas, Settings, the look and the roster. */
+function reduceUi(state: AppState, a: Action): AppState | undefined {
+  switch (a.type) {
     case "ui.automations":
       return { ...state, ui: { ...state.ui, view: "automations", back: backOf(state.ui), ...(a.job !== undefined ? { automation: a.job } : {}) } };
     case "ui.plugins":
@@ -987,27 +1127,6 @@ export function reduce(state: AppState, a: Action): AppState {
       return { ...state, ui: { ...state.ui, firstRun: a.flow } };
     case "ui.hello":
       return { ...state, ui: { ...state.ui, hello: a.hello } };
-    case "models":
-      return { ...state, models: { ...state.models, [a.bot]: a.options } };
-    case "agentBox":
-      return { ...state, agentBox: { ...state.agentBox, [a.key]: a.box } };
-    case "model.set": {
-      const next = touchChat(state, a.bot, (c) => ({
-        ...c,
-        model: a.current.model,
-        provider: a.current.provider,
-        reasoning: a.current.reasoning,
-      }));
-      return {
-        ...next,
-        bots: next.bots.map((b) =>
-          b.name === a.bot ? { ...b, model: a.current.model, provider: a.current.provider } : b,
-        ),
-        models: next.models[a.bot]
-          ? { ...next.models, [a.bot]: { ...next.models[a.bot], current: a.current } }
-          : next.models,
-      };
-    }
     case "ui.panel": {
       const open = a.open ?? !state.ui.panelOpen;
       // closing the panel also restores it: it opens again at its own width
@@ -1042,10 +1161,6 @@ export function reduce(state: AppState, a: Action): AppState {
       // Back to the menu page or the session the page was opened from (a session only while it is still open),
       // otherwise to the chat.
       return { ...state, ui: { ...state.ui, view: state.ui.back === "session" && !state.ui.session ? "chat" : state.ui.back, back: "chat" } };
-    case "system.note":
-      return touchChat(state, a.bot, (c) =>
-        withItems(c, [...c.items, { kind: "system", id: `system-${a.now}-${c.items.length}`, ts: a.now / 1000, text: a.text, ...(a.detail ? { detail: a.detail } : {}) }]),
-      );
     case "ui.restore": {
       const { session, runsFull, ...rest } = a.ui;
       // the snapshot's `runsFull` carries the maximised panel
@@ -1074,19 +1189,7 @@ export function reduce(state: AppState, a: Action): AppState {
       return { ...state, ui: { ...state.ui, pinned: a.pinned, roster: a.roster } };
     case "ui.focusAsk":
       return { ...state, ui: { ...state.ui, focusAsk: { bot: a.bot, id: a.id, seq: (state.ui.focusAsk?.seq ?? 0) + 1 } } };
-    case "turn.reasonMoved": {
-      const c = state.chats[a.bot];
-      const last = c?.lastTurn;
-      if (!c || !last || last.outcome !== "error" || last.error?.trim() !== a.error.trim()) return state;
-      return { ...state, chats: { ...state.chats, [a.bot]: patchTurnById(c, last.id, ({ error: _, ...t }) => t) } };
-    }
-    case "chat.forget": {
-      if (!state.chats[a.bot]) return state;
-      const chats = { ...state.chats };
-      delete chats[a.bot];
-      return { ...state, chats };
-    }
     default:
-      return state;
+      return undefined;
   }
 }

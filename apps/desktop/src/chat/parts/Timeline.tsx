@@ -254,7 +254,7 @@ export function Timeline({
     if (!el) return;
     el.scrollIntoView({ block: "center", behavior: "smooth" });
     el.classList.remove("lit");
-    void el.offsetWidth;
+    el.getBoundingClientRect();
     el.classList.add("lit");
     window.setTimeout(() => el.classList.remove("lit"), 1400);
   }, []);
@@ -269,7 +269,7 @@ export function Timeline({
     pinned.current = false;
     el.scrollIntoView({ block: "center" });
     el.classList.remove("lit");
-    void el.offsetWidth;
+    el.getBoundingClientRect();
     el.classList.add("lit");
     window.setTimeout(() => el.classList.remove("lit"), 1400);
   }, [bot.name, items]);

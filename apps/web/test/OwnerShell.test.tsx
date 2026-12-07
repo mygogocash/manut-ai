@@ -2,18 +2,17 @@
 // test run (src/app/shellSwitch.ts), so OwnerApp.test.tsx keeps checking `/app/` exactly as it is without the shell. Here the
 // app's views sit in the shell's places: Today and Needs you under Home, Chat under Manut, Workspaces and Your machines
 // under More, with Back from a view opened from another, and the words name a workspace, never a shop.
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { createFakeApi, PRACTICE_SIGN_IN_CODE } from "../src/api/fake";
 import { PRACTICE_SHOPS } from "../src/api/practiceOwner";
 import { readNeeds } from "../src/app/needs";
 import { stubApi } from "./helpers";
-import { practiceBackend } from "../src/app/mac/practice";
+import { practiceBackend, appEn as s } from "@manut/mobile-ui";
 import { shellViewOf, tabOf } from "../src/app/OwnerApp";
 import { go, OwnerShell, tabOfView, type ShellView } from "../src/app/OwnerShell";
 import { MOBILE_SHELL } from "../src/app/shellSwitch";
 import { forgetHeldDeletion, dataApi } from "../src/app/sites";
-import { en as s } from "../src/app/strings";
 
 function draw(view: ShellView, signedIn = true, mode: "fake" | "live" = "live") {
   const pretend = practiceBackend();
@@ -157,6 +156,26 @@ describe("the shell's places", () => {
     expect(screen.getByTestId("search-overlay")).toBeTruthy();
     expect(screen.getByTestId("shell-drawer").hasAttribute("inert")).toBe(true);
     expect(within(screen.getByTestId("shell-row-needs")).getByText("3")).toBeTruthy();
+  });
+});
+
+describe("QA lows of 7 Dec: icons and names", () => {
+  it("gives Workspaces, Your machines and More each their own icon in the drawer", () => {
+    draw("today");
+    const icon = (id: string) => screen.getByTestId(`shell-row-${id}`).querySelector("svg")?.innerHTML ?? "";
+    const three = [icon("shops"), icon("mac"), icon("more")];
+    expect(three.every((one) => one !== "")).toBe(true);
+    expect(new Set(three).size).toBe(3);
+  });
+
+  it("names the Needs you tile once, with the count and no repeated verb", () => {
+    draw("more");
+    const tile = screen.getByTestId("more-tile-needs");
+    const named = [tile, ...tile.querySelectorAll("[aria-label]")].map((el) => el.getAttribute("aria-label")).filter(Boolean);
+    expect(named).toContain("Needs you, 3 waiting");
+    expect(named.join("|")).not.toMatch(/need you,? \d+ need you|\d+ need you/i);
+    // The tab bar and the drawer name it the same way.
+    expect(screen.getByTestId("shell-row-needs").textContent).not.toMatch(/need you.*need you/i);
   });
 });
 
@@ -310,8 +329,8 @@ describe("Settings and Search in the shell (item 340)", () => {
 describe("the live controls (item 344a)", () => {
   async function drawIn(view: ShellView, who: "owner" | "helper" = "owner") {
     const api = createFakeApi({ pagePath: () => "/app/", pageSearch: () => "" });
-    await api.requestEmailCode("fon@baanmali.example");
-    await api.webSignIn({ email: "fon@baanmali.example", code: PRACTICE_SIGN_IN_CODE });
+    await api.requestEmailCode("fon@northlight.example");
+    await api.webSignIn({ email: "fon@northlight.example", code: PRACTICE_SIGN_IN_CODE });
     const shops = who === "owner" ? [...PRACTICE_SHOPS] : [PRACTICE_SHOPS[1]!];
     const pretend = practiceBackend();
     const view$ = render(
@@ -393,8 +412,8 @@ describe("the live controls (item 344a)", () => {
 describe("Sites and Data controls (item 344b)", () => {
   async function drawIn(view: ShellView, who: "owner" | "helper" = "owner", onAccountDeleted = () => {}) {
     const api = createFakeApi({ pagePath: () => "/app/", pageSearch: () => "" });
-    await api.requestEmailCode("fon@baanmali.example");
-    await api.webSignIn({ email: "fon@baanmali.example", code: PRACTICE_SIGN_IN_CODE });
+    await api.requestEmailCode("fon@northlight.example");
+    await api.webSignIn({ email: "fon@northlight.example", code: PRACTICE_SIGN_IN_CODE });
     const shops = who === "owner" ? [...PRACTICE_SHOPS] : [PRACTICE_SHOPS[1]!];
     const pretend = practiceBackend();
     const view$ = render(
@@ -461,8 +480,8 @@ describe("Sites and Data controls (item 344b)", () => {
 
   it("keeps an open chat-removal question answerable through an unrelated redraw that hands over a new workspaces object", async () => {
     const api = createFakeApi({ pagePath: () => "/app/", pageSearch: () => "" });
-    await api.requestEmailCode("fon@baanmali.example");
-    await api.webSignIn({ email: "fon@baanmali.example", code: PRACTICE_SIGN_IN_CODE });
+    await api.requestEmailCode("fon@northlight.example");
+    await api.webSignIn({ email: "fon@northlight.example", code: PRACTICE_SIGN_IN_CODE });
     const shops = [...PRACTICE_SHOPS];
     const pretend = practiceBackend();
     const element = () => (
@@ -619,6 +638,81 @@ describe("the Manut tab's conversation across tabs", () => {
     rerender(at("chat"));
     expect(screen.getByTestId("companion-slot").style.display).toBe("contents");
     expect((await screen.findByTestId("companion-receipt")).textContent).toContain(s.companion.notSent);
+  });
+});
+
+describe("the morning brief on /app/'s mobile shell (item 350a)", () => {
+  const BRIEF = "Yesterday Nam answered 12 questions and Pim posted twice.";
+  const summary = (id: string, at: number) => ({ id, kind: "summary", at, text: BRIEF });
+  const memory = () => {
+    const data = new Map<string, string>();
+    return { data, getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => void data.set(k, v) };
+  };
+  const home = { name: null, waiting: 0, oldest: null, read: true };
+
+  function drawHome(feed: { id: string; kind: string; at: number; text?: string }[], storage = memory()) {
+    const pretend = practiceBackend();
+    const view = render(
+      <OwnerShell s={s} view="today" signedIn waiting={0} practice={null} body={null} home={home} mac={{ backend: pretend, practice: pretend }} feed={feed} briefStorage={storage} />,
+    );
+    return { storage, view };
+  }
+
+  it("is Home's first card with its words and time, and opens the Manut tab, where it sits in the conversation", () => {
+    window.location.hash = "";
+    drawHome([summary("s-1", Date.now() - 2 * 3600_000)]);
+    const cards = within(screen.getByTestId("home-deck")).getAllByRole("listitem");
+    expect(cards).toHaveLength(1);
+    expect(cards[0]!.textContent).toContain(s.shell.brief);
+    expect(cards[0]!.textContent).toContain(BRIEF);
+    expect(cards[0]!.querySelector(".pf-card-when")?.textContent).toBeTruthy();
+    fireEvent.click(within(cards[0]!).getByText(BRIEF));
+    expect(window.location.hash).toBe("#chat");
+  });
+
+  it("has no deck, and no card saying the brief is not on, when there is no summary or the day was skipped", () => {
+    drawHome([]);
+    expect(screen.queryByTestId("home-deck")).toBeNull();
+    expect(screen.queryByText(s.briefWaits)).toBeNull();
+    cleanup();
+    drawHome([{ id: "k-1", kind: "summary.skipped", at: Date.now() - 3600_000 }]);
+    expect(screen.queryByTestId("home-deck")).toBeNull();
+  });
+
+  it("is dismissed on this device, kept in its storage, and stays dismissed when Home is drawn again", () => {
+    const { storage } = drawHome([summary("s-1", Date.now() - 2 * 3600_000)]);
+    fireEvent.click(screen.getByRole("button", { name: s.shell.briefDismiss }));
+    expect(screen.queryByTestId("home-deck")).toBeNull();
+    expect(JSON.parse(storage.data.get("manut.brief.dismissed")!)).toEqual(["s-1"]);
+    cleanup();
+    drawHome([summary("s-1", Date.now() - 2 * 3600_000)], storage);
+    expect(screen.queryByTestId("home-deck")).toBeNull();
+  });
+
+  it("shows in the Manut tab once at its time, marked as the daily summary, with nothing to answer", async () => {
+    const pretend = practiceBackend();
+    const T = Date.parse("2026-12-06T01:00:00Z");
+    const iso = (ms: number) => new Date(ms).toISOString();
+    const api = stubApi({
+      webApprovals: async () => ({ status: 200, body: { asks: [] } }),
+      webCompanion: async () => ({ status: 200, body: { current: { id: "cht-1", segment: 1 }, earlier: [] } }),
+      webChatThread: async () => ({
+        status: 200,
+        body: { messages: [{ id: "m1", from: "owner", text: "Morning", at: iso(T) }, { id: "m2", from: "buddy", text: "Hello", at: iso(T + 120_000) }], next: null },
+      }),
+    });
+    const needs = await readNeeds(api, PRACTICE_SHOPS);
+    const thread = { api, shops: PRACTICE_SHOPS, needs, answered: new Map(), busy: null, live: true, onAnswer: () => undefined, onPassedOn: () => undefined };
+    render(
+      <OwnerShell s={s} view="chat" signedIn waiting={0} practice={null} body={null} mac={{ backend: pretend, practice: pretend }} thread={thread} feed={[summary("s-1", T + 60_000), summary("s-1", T + 60_000)]} briefStorage={memory()} />,
+    );
+    const brief = await screen.findByTestId("companion-brief");
+    expect(screen.getAllByTestId("companion-brief")).toHaveLength(1);
+    expect(within(brief).getByText(s.shell.briefMark)).toBeTruthy();
+    expect(within(brief).getByText(BRIEF)).toBeTruthy();
+    expect(within(brief).queryByRole("button")).toBeNull();
+    const order = [...screen.getByTestId("companion-thread").querySelectorAll("[data-message], [data-brief]")].map((el) => el.getAttribute("data-brief") ?? el.textContent);
+    expect(order).toEqual(["Morning", "s-1", "Hello"]);
   });
 });
 

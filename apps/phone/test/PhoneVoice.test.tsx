@@ -4,7 +4,7 @@
 import type { MacBackend, MacLink, Message } from "@manut/machine-client";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { practiceBackend } from "../../web/src/app/mac/practice";
+import { practiceBackend } from "@manut/mobile-ui";
 import { standIn } from "../../../packages/mobile-ui/test/voiceStandIn";
 import { PHONE_MOST, grantFloor } from "../src/grantFloor";
 import { PhoneFrame } from "../src/host";

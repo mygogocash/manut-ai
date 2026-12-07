@@ -5,7 +5,7 @@ import { LiveFace } from "./Typing";
 import { Markdown } from "./Markdown";
 import { MediaList } from "./Media";
 import { splitMedia } from "./mediaLines";
-import { SentFiles } from "./Attach";
+import { KeptFiles, SentFiles } from "./Attach";
 import { SkillText } from "./Skills";
 import { CopyButton } from "./Copy";
 import { sayInBox } from "./boxNotes";
@@ -54,7 +54,7 @@ export const Bubble = memo(function Bubble({
   cost,
   queuedFor,
 }: {
-  item: Pick<MessageItem, "kind" | "text" | "error" | "reply" | "files" | "skills" | "wait" | "held" | "steered" | "readAt" | "steerReply" | "steerUnknown" | "steerUnused" | "autoSteer" | "partial"> & Partial<Pick<MessageItem, "job">>;
+  item: Pick<MessageItem, "kind" | "text" | "error" | "reply" | "files" | "kept" | "skills" | "wait" | "held" | "steered" | "readAt" | "steerReply" | "steerUnknown" | "steerUnused" | "autoSteer" | "partial"> & Partial<Pick<MessageItem, "job">>;
   streaming?: boolean;
   /** The bot whose face sits beside its bubble; `face` false keeps the indent without repeating it. */
   bot?: string;
@@ -171,7 +171,7 @@ export const Bubble = memo(function Bubble({
             {t("sq.queued", { name: queuedFor })}
           </div>
         )}
-        {item.files?.length ? <SentFiles files={item.files} /> : null}
+        {item.files?.length ? <SentFiles files={item.files} /> : item.kept?.length ? <KeptFiles files={item.kept} /> : null}
         {item.reply && (
           <div className="msg-reply" data-testid="bubble-reply">
             {t("bub.replyTarget")} <SourceIcon source={item.reply.source} size={11} /> {item.reply.label}

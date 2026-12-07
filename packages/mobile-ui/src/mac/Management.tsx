@@ -2,9 +2,9 @@
 import { useEffect, useId, useState } from "react";
 import { ROLE_PROJECTS_MAX, roleView, updatePlan, type MachineInfo, type MachineRoleStatus, type Machines, type MacRemote, type RoleView } from "@manut/machine-client";
 import { within, type Grant, type Preference } from "@manut/remote-channel";
-import type { MacStrings } from "../strings";
+import type { MacStrings } from "../strings/mac";
 import { OperationNote } from "./MachineWork";
-import { OWNER_TAP as TAP } from "../../ui/owner";
+import { OWNER_TAP as TAP } from "@manut/ui-kit";
 type Key = keyof MacStrings["management"];
 function words(m: MacStrings) { return (key: Key, slots: Record<string, string | number> = {}) => m.management[key].replace(/\{(\w+)\}/g, (all, slot: string) => String(slots[slot] ?? all)); }
 

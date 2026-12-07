@@ -356,7 +356,7 @@ describe("who may see or change the people", () => {
     served!.ended[SHOP_A.id] = { error: "unlinked", at: iso(NOW - 60_000) };
     const out = await refusal(ask("people.list", {}));
     expect(out?.code).toBe("unlinked");
-    expect(out?.message).toContain("Baan Mali");
+    expect(out?.message).toContain("Northlight Studio");
     // the shop is dropped from the person's list, and said to have left it
     const { shops, left } = await ask("shops.list", {});
     expect(shops.some((s) => s.id === SHOP_A.id)).toBe(false);

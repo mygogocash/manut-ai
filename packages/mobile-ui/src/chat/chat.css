@@ -286,3 +286,11 @@
     background: var(--aui-overlay);
   }
 }
+/* A daily summary in the lifelong conversation (item 350a): Manut's bubble with its mark above the words, read-only. Here rather than
+   in cloud.css, so `/app/`, which draws the chat but not the phone's cloud pages, has it too. */
+.pc-brief .pc-bubble {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
