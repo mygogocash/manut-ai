@@ -20,7 +20,7 @@ import type { ShellView } from "./OwnerShell";
 import { MOBILE_SHELL } from "./shellSwitch";
 import { OneChat } from "./OneChat";
 import { appRefOf, isAppChatPath } from "../open/chatLink";
-import { usePathname } from "../router";
+import { returnPathOf, usePathname } from "../router";
 import { appStrings, type AppStrings } from "./strings";
 
 /// The owner's web app (`/app/`, docs/web-app.md): what a shop owner, or one of their helpers, adds to their phone's home
@@ -221,6 +221,12 @@ export function OwnerApp({ cloud: transport }: {
   }, [online, start]);
 
   const shops = phase.name === "in" ? phase.shops : null;
+  // A link page that sent the visitor here to sign in (`?next=`, router.tsx `returnPathOf`) is where they go once they are in.
+  const signedIn = phase.name === "in";
+  useEffect(() => {
+    const back = signedIn ? returnPathOf(window.location.search) : null;
+    if (back) window.location.replace(back);
+  }, [signedIn]);
 
   async function read(): Promise<void> {
     if (!shops) return;
