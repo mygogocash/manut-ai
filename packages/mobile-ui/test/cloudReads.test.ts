@@ -101,7 +101,7 @@ describe("reading the answers", () => {
       ],
       next: null,
     });
-    expect(feed?.posts).toEqual([{ id: "u2", kind: "night.replied", member: "pim", at: Date.parse("2026-12-05T02:00:00Z"), count: 3, hours: null, percent: null }]);
+    expect(feed?.posts).toEqual([{ id: "u2", kind: "night.replied", member: "pim", at: Date.parse("2026-12-05T02:00:00Z"), count: 3, hours: null, percent: null, opens: "routine" }]);
     expect(feedSentence(WORDS, feed!.posts[0]!)).toBe("Pim answered 3 order questions overnight.");
   });
 

@@ -117,6 +117,8 @@ export interface CloudClient {
   companion(workspace: string): Promise<CloudResult<CloudAnswer>>;
   /** `POST /v1/web/chat/messages` with exactly `{ shop, thread: "companion", text }` (owner only), as `approvals`. */
   companionSend(workspace: string, text: string): Promise<CloudResult<CloudAnswer>>;
+  /** `POST /v1/web/chat/messages` with exactly `{ shop, thread, text }` (owner only), the reply to a task chat (item 341g), as `approvals`. */
+  chatSend(workspace: string, thread: string, text: string): Promise<CloudResult<CloudAnswer>>;
   /** `GET /v1/web/feed?shop=[&before=]`: Manut's updates (item 333a), a helper's as the owner's switches allow, as `approvals`. */
   feed(workspace: string, before?: string): Promise<CloudResult<CloudAnswer>>;
 }
@@ -321,6 +323,8 @@ export function cloudClient(transport: CloudTransport): CloudClient {
 
     companionSend: (workspace, text) =>
       answer({ method: "POST", path: "/v1/web/chat/messages", body: { shop: workspace, thread: "companion", text } }),
+
+    chatSend: (workspace, thread, text) => answer({ method: "POST", path: "/v1/web/chat/messages", body: { shop: workspace, thread, text } }),
 
     feed: (workspace, before) =>
       answer({ method: "GET", path: "/v1/web/feed", query: { shop: workspace, ...(before === undefined ? {} : { before }) } }),

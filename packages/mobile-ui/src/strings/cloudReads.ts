@@ -3,7 +3,7 @@
 // the owner put language last (5 Dec 2026), and a later item moves them into the four dictionaries with the frame's. The
 // feed's sentences are not here: they are the desktop's own `mfeed` words (item 333a), which the host hands over. No word
 // here says "shop": the person's places are workspaces on every screen (item 300).
-import type { CompanionRefusal } from "../cloud/companion";
+import type { TaskReplyRefusal } from "../cloud/reads";
 
 export const cloudReadsEn = {
   /** Where a chat lives, beside a Mac's "On {machine}". */
@@ -21,6 +21,16 @@ export const cloudReadsEn = {
   sending: "Sending",
   /** A helper reads the requests here; the conversation itself is the owner's. */
   helperNote: "Requests that wait for you show here. The conversation with Manut is the workspace owner's.",
+  /** The box under a task chat, and what is said when a reply's answer never came (it may have been written). */
+  replyLabel: "Reply in this chat",
+  replyUnknown: "We couldn't confirm this was sent. Check the chat before you send it again.",
+  showEarlierUpdates: "Show earlier updates",
+  readingEarlierUpdates: "Reading earlier updates",
+  earlierUpdatesFailed: "Earlier updates couldn't be read.",
+  /** A post that opens a place says so to a screen reader, by the sentence it already shows and where it goes. */
+  opensManut: "Opens Manut",
+  opensMore: "Opens More",
+  opensSettings: "Opens Settings",
   noChat: "This chat has no messages.",
   waiting: "Waiting for you",
   waitsForOwner: "This waits for the workspace's owner.",
@@ -43,10 +53,10 @@ export const cloudReadsEn = {
   signedOutChat: "You're signed out of your workspace, so this chat can't be shown.",
   notAllowed: "You can't answer this one.",
   update: "Update Manut AI to answer this request.",
-  sendFailed: (why: CompanionRefusal): string => SEND_FAILED[why],
+  sendFailed: (why: TaskReplyRefusal): string => SEND_FAILED[why],
 };
 
-const SEND_FAILED: Readonly<Record<CompanionRefusal, string>> = {
+const SEND_FAILED: Readonly<Record<TaskReplyRefusal, string>> = {
   offline: "Didn't send: you're offline.",
   signed_out: "Didn't send: you're signed out.",
   session_ended: "Didn't send: the workspace needs opening again. Try again.",
@@ -60,6 +70,8 @@ const SEND_FAILED: Readonly<Record<CompanionRefusal, string>> = {
   too_long: "Didn't send: that message is too long.",
   bad_file: "Didn't send: that file can't be sent.",
   unavailable: "Didn't send. Try again in a moment.",
+  thread_full: "Didn't send: this chat is full. Start a new one.",
+  thread_gone: "Didn't send: this chat is no longer in your workspace.",
 };
 
 export type CloudReadsWords = typeof cloudReadsEn;

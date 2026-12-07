@@ -99,6 +99,10 @@ function companionWhy(why: CompanionRefusal): "offline" | "ended" | "failed" {
 
 const failedOf = <T,>(read: Exclude<ReadOf<unknown>, { ok: true }>): Part<T> => ({ state: "failed", offline: read.why === "offline" });
 
+/** The most posts the phone holds of the feed: the API keeps the newest 200 a workspace (docs/pilot-api.md, "Manut's
+ *  updates"), so a page beyond it could only repeat them. At the limit Show earlier updates is no longer offered. */
+export const FEED_HOLD_MAX = 200;
+
 export interface WorkspaceReadsInput {
   client: CloudClient;
   /** The workspace to read, or null while there is none (signed out, or none ready): nothing is read. */
@@ -119,6 +123,9 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
   const [threads, setThreads] = useState<Part<CloudThread[]>>({ state: "none" });
   const [companion, setCompanion] = useState<Part<Pager>>({ state: "none" });
   const [feed, setFeed] = useState<Part<FeedPost[]>>({ state: "none" });
+  // Where the feed's next (older) page starts, and how reading it is going; both reset with every load.
+  const [feedNext, setFeedNext] = useState<string | null>(null);
+  const [feedMore, setFeedMore] = useState<"idle" | "busy" | "failed">("idle");
   const [asks, setAsks] = useState<Part<ShopApproval[]>>({ state: "none" });
   const [older, setOlder] = useState<"idle" | "busy" | "failed">("idle");
   const [sending, setSending] = useState(false);
@@ -212,6 +219,7 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
     // messages and the composer are free again; an uncertain answer's receipt goes, since this read says whether the
     // request is still open and so whether the buttons come back (the answer itself is never sent again by itself).
     setOlder("idle");
+    setFeedMore("idle");
     setSending(false);
     setSendError(null);
     setOutcomes((was) => {
@@ -224,6 +232,7 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
       setThreads({ state: "none" });
       setCompanion({ state: "none" });
       setFeed({ state: "none" });
+      setFeedNext(null);
       setAsks({ state: "none" });
       setOutcomes(new Map());
       return;
@@ -260,6 +269,7 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
           const read = readAnswer(result, feedOf);
           if (!read.ok && read.why === "ended") over();
           setFeed(read.ok ? { state: "ok", value: read.value.posts } : failedOf(read));
+          setFeedNext(read.ok ? read.value.next : null);
           if (read.ok) keep({ feed: { words: feedWords, posts: read.value.posts } });
         }),
       );
@@ -291,6 +301,32 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
     setCompanion({ state: "ok", value: read.value });
     keep({ companion: read.value.messages });
   }, [client, workspace, companion, older, sending, keep, over]);
+
+  /** The feed's next older page. One at a time; a page that answers after a load, a workspace change or the screen going is
+   *  dropped; posts already held are not added twice; and the hold stops at FEED_HOLD_MAX. A failure leaves the posts held
+   *  as they were, with the cursor, so the same page is asked again by hand. */
+  const readEarlierFeed = useCallback(async () => {
+    if (!workspace || feed.state !== "ok" || feedNext === null || feedMore === "busy" || !feedWords) return;
+    const mine = generation.current;
+    const shop = workspace.id;
+    endedOnce.current = false;
+    setFeedMore("busy");
+    const result = await client.feed(shop, feedNext);
+    if (!live.current || mine !== generation.current) return;
+    const read = readAnswer(result, feedOf);
+    if (!read.ok) {
+      if (read.why === "ended") over();
+      setFeedMore("failed");
+      return;
+    }
+    const held = new Set(feed.value.map((p) => p.id));
+    const posts = [...feed.value, ...read.value.posts.filter((p) => !held.has(p.id))].slice(0, FEED_HOLD_MAX);
+    setFeedMore("idle");
+    setFeed({ state: "ok", value: posts });
+    // A page with nothing new, or the limit, ends the walk, so a cursor that only repeats cannot loop.
+    setFeedNext(posts.length >= FEED_HOLD_MAX || posts.length === feed.value.length ? null : read.value.next);
+    keep({ feed: { words: feedWords, posts } });
+  }, [client, workspace, feed, feedNext, feedMore, feedWords, keep, over]);
 
   /** The owner's words to Manut, one at a time; the answer arrives with them. */
   const send = useCallback(async (text: string): Promise<boolean> => {
@@ -338,7 +374,7 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
     if (outcome.kind === "left" || outcome.kind === "session_ended") over();
   }, [client, workspace, deciding, outcomes, over]);
 
-  return { owner, threads, companion, feed, asks, older, sending, sendError, outcomes, deciding, retry: load, retryThreads, retryAsks, readEarlier, send, decide };
+  return { owner, threads, companion, feed, feedNext, feedMore, readEarlierFeed, asks, older, sending, sendError, outcomes, deciding, retry: load, retryThreads, retryAsks, readEarlier, send, decide };
 }
 
 export type WorkspaceReads = ReturnType<typeof useWorkspaceReads>;

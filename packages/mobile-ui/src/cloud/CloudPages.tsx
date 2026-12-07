@@ -16,8 +16,12 @@ import type { MobileStrings } from "../strings/frame";
 import type { CloudReadsWords } from "../strings/cloudReads";
 import { choicesOf, detailOf, type Outcome, type ShopApproval } from "./asks";
 import type { CloudClient, CloudWorkspace } from "./client";
-import { feedSentence, readAnswer, threadPageOf, type CloudMessage, type FeedPost, type FeedWords } from "./reads";
+import { destinationOf, feedSentence, readAnswer, replyEndsSession, replyToTask, threadPageOf, type CloudMessage, type FeedPlace, type FeedPost, type FeedWords, type TaskReplyRefusal } from "./reads";
 import { askKey, mayAnswerHere, offlineReadOf, type KeepWords, type Part, type WorkspaceReads } from "./useWorkspaceReads";
+
+/** How many posts the feed card shows at first, and how many more each Show earlier updates adds. */
+const FEED_SHOWN = 5;
+const PLACE_WORD = (w: CloudReadsWords, place: FeedPlace): string => (place === "manut" ? w.opensManut : place === "more" ? w.opensMore : w.opensSettings);
 
 const iso = (ms: number) => new Date(ms).toISOString();
 
@@ -259,6 +263,9 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
 }) {
   const [part, setPart] = useState<Part<{ messages: CloudMessage[]; next: string | null }>>({ state: "loading" });
   const [older, setOlder] = useState<"idle" | "busy" | "failed">("idle");
+  const [sending, setSending] = useState(false);
+  // Why the last reply was not taken, or "unknown" when no answer came; the box keeps the words either way.
+  const [replyError, setReplyError] = useState<TaskReplyRefusal | "unknown" | null>(null);
   const live = useRef(true);
   // Which workspace and chat a read was made for: each load starts a new one, so an answer to the previous workspace's or
   // chat's request that finishes last is dropped and never shown or kept under the current ones.
@@ -280,6 +287,8 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
     const mine = ++reading.current;
     setPart({ state: "loading" });
     setOlder("idle");
+    setSending(false);
+    setReplyError(null);
     const read = readAnswer(await client.thread(workspace.id, thread, { limit: 50 }), threadPageOf);
     if (!live.current || mine !== reading.current) return;
     if (!read.ok) {
@@ -293,7 +302,8 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
   // oxlint-disable-next-line react/exhaustive-deps
   useEffect(() => void load(), [client, workspace.id, thread]);
   const earlier = async () => {
-    if (part.state !== "ok" || part.value.next === null || older === "busy") return;
+    // Not while a reply is on its way: each ends by replacing the messages held, so one would erase the other's result.
+    if (part.state !== "ok" || part.value.next === null || older === "busy" || sending) return;
     const mine = reading.current;
     setOlder("busy");
     const read = readAnswer(await client.thread(workspace.id, thread, { before: part.value.next, limit: 50 }), threadPageOf);
@@ -309,6 +319,37 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
     setPart({ state: "ok", value: { messages, next: read.value.next } });
     keep(messages);
   };
+  /** One reply, once. It is never sent again by itself: a refusal keeps the words in the box with its reason, and an answer
+   *  that never came is said as unknown and the chat is read again, so the person sees whether it was written. */
+  const reply = async (text: string): Promise<boolean> => {
+    if (part.state !== "ok" || sending || older === "busy") return false;
+    const mine = reading.current;
+    setSending(true);
+    setReplyError(null);
+    const result = await replyToTask(client, workspace.id, thread, text);
+    if (!live.current || mine !== reading.current) return false;
+    setSending(false);
+    if (!result.ok) {
+      if (result.kind === "unknown") {
+        setReplyError("unknown");
+        return false;
+      }
+      if (replyEndsSession(result.why)) ended();
+      setReplyError(result.why);
+      return false;
+    }
+    // The words are written. What the server wrote is added by id; a answer naming another chat, or none that can be read,
+    // is not trusted and the chat is read again instead.
+    if (result.thread !== thread || result.written.length === 0) {
+      void load();
+      return true;
+    }
+    const held = new Set(part.value.messages.map((m) => m.id));
+    const messages = [...part.value.messages, ...result.written.filter((m) => !held.has(m.id))];
+    setPart({ state: "ok", value: { messages, next: part.value.next } });
+    keep(messages);
+    return true;
+  };
   let body: ReactNode;
   if (part.state === "ok") {
     body = (
@@ -316,7 +357,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
         {part.value.next !== null && (
           <div className="pc-earlier">
             {older === "failed" && <p role="alert">{w.earlierFailed}</p>}
-            <Button kind="quiet" busy={older === "busy"} busyLabel={w.readingEarlier} onClick={() => void earlier()} testId="cloud-earlier">
+            <Button kind="quiet" busy={older === "busy"} busyLabel={w.readingEarlier} disabled={sending} onClick={() => void earlier()} testId="cloud-earlier">
               {w.showEarlier}
             </Button>
           </div>
@@ -333,41 +374,99 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
     body = <Skeleton label={w.loading} lines={["100%", "72%", "48%"]} />;
   }
   return (
-    <div className="pf-scroll pc-scroll">
-      <div className="pf-thread" data-style="flat" data-testid="cloud-chat">
-        {body}
+    <>
+      <div className="pf-scroll pc-scroll">
+        <div className="pf-thread" data-style="flat" data-testid="cloud-chat">
+          {body}
+        </div>
       </div>
-    </div>
+      {workspace.role === "owner" && part.state === "ok" && (
+        <footer className="pf-foot">
+          {replyError && (
+            <p className="pc-receipt" role="alert" data-testid="cloud-reply-error">
+              {replyError === "unknown" ? w.replyUnknown : w.sendFailed(replyError)}
+            </p>
+          )}
+          <div className="pf-box">
+            <div className="pf-send">
+              <Composer label={w.replyLabel} sendLabel={w.send} locked={sending} send={reply} />
+            </div>
+          </div>
+        </footer>
+      )}
+    </>
   );
 }
 
 /** Home's feed card: Manut's updates for the workspace, newest first, each its one sentence and when. */
-export function FeedCard({ feed, words, w, s, now, retry }: {
+export function FeedCard({ feed, words, w, s, now, retry, more, open }: {
   feed: Part<FeedPost[]>;
+  /** Older posts: the cursor the API gave (null at the end), how reading the next page is going, and the read. */
+  more?: { next: string | null; state: "idle" | "busy" | "failed"; read: () => void };
+  /** Where a post goes, by what it opens; a post whose place the host has not is read only. */
+  open?: { has: { settings: boolean }; go: (place: FeedPlace) => void };
   words: FeedWords;
   w: CloudReadsWords;
   s: MobileStrings;
   now: number;
   retry: () => void;
 }) {
+  const [shown, setShown] = useState(FEED_SHOWN);
   if (feed.state === "none") return null;
   let body: ReactNode;
   if (feed.state === "loading") body = <Skeleton label={words["mfeed.loading"]} lines={["100%", "72%"]} />;
   else if (feed.state === "failed") body = <ReadError w={w} offline={feed.offline} retry={retry} testId="feed-error" />;
   else if (feed.value.length === 0) body = <p className="hint">{words["mfeed.empty"]}</p>;
   else {
+    const held = feed.value.length;
+    const canMore = held > shown || more?.next != null;
+    const showMore = () => {
+      // Posts already held are shown first; the next page is read only when they are all on screen.
+      if (held > shown) setShown(shown + FEED_SHOWN);
+      else if (more) {
+        more.read();
+        setShown(shown + FEED_SHOWN);
+      }
+    };
     body = (
-      <ul className="pf-feed" data-testid="feed-list">
-        {feed.value.slice(0, 5).map((post) => (
-          <li key={post.id} className="pf-feed-post" data-kind={post.kind}>
-            <MemberFace member={post.member} size={24} />
-            <span className="pf-feed-text">
-              <span>{feedSentence(words, post)}</span>
-              <span className="pf-card-when">{whenText(s, iso(post.at), now)}</span>
-            </span>
-          </li>
-        ))}
-      </ul>
+      <>
+        <ul className="pf-feed" data-testid="feed-list">
+          {feed.value.slice(0, shown).map((post) => {
+            const place = open ? destinationOf(post.opens, open.has) : null;
+            const inner = (
+              <>
+                <MemberFace member={post.member} size={24} />
+                <span className="pf-feed-text">
+                  <span>{feedSentence(words, post)}</span>
+                  <span className="pf-card-when">{whenText(s, iso(post.at), now)}</span>
+                </span>
+              </>
+            );
+            return (
+              <li key={post.id} className="pf-feed-post" data-kind={post.kind}>
+                {place && open ? (
+                  <button type="button" className="pf-feed-open" data-testid="feed-open" data-place={place} onClick={() => open.go(place)}>
+                    {inner}
+                    <span className="sr-only">{PLACE_WORD(w, place)}</span>
+                  </button>
+                ) : (
+                  inner
+                )}
+              </li>
+            );
+          })}
+        </ul>
+        {more?.state === "failed" && (
+          <p role="alert" data-testid="feed-more-error">
+            {w.earlierUpdatesFailed}
+          </p>
+        )}
+        {canMore && (
+          <Button kind="quiet" busy={more?.state === "busy"} busyLabel={w.readingEarlierUpdates} onClick={showMore} testId="feed-more">
+            {w.showEarlierUpdates}
+          </Button>
+        )}
+      </>
     );
   }
   return (
