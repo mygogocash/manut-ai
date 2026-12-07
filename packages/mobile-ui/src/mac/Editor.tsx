@@ -6,7 +6,7 @@
 //
 // A refusal and a closed sheet are the operation's, which the page already shows (`NoteBanner`); this card says only where it
 // opened, and says it only for the opening whose answer is the latest.
-import { useRef, useState, type CSSProperties } from "react";
+import { useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { REMOTE_EDITOR_NAMES, type RemoteEditorId } from "@manut/remote-channel";
 import type { MacRemote } from "@manut/machine-client";
 import { OWNER_CARD, OWNER_TAP as TAP } from "@manut/ui-kit";
@@ -21,15 +21,38 @@ export function MachineEditorPanel({ m, remote, name, chat }: { m: MacStrings; r
   const turn = useRef(0);
   const card = useRef<HTMLElement>(null);
   const openButton = useRef<HTMLButtonElement>(null);
+  // Where the card sits and whether focus was inside it, so that when the machine's list empties (or the pairing ends) and the
+  // card goes, focus moves to an enabled control beside it and not to the page's top.
+  const home = useRef<HTMLElement | null>(null);
+  const hadFocus = useRef(false);
   const view = remote.view;
   const editors = remote.editors();
-  if (view.phase !== "paired" || !editors.length) return null;
+  const shown = view.phase === "paired" && editors.length > 0;
+  useLayoutEffect(() => {
+    if (shown) {
+      home.current = card.current?.parentElement ?? null;
+      return;
+    }
+    if (!hadFocus.current) return;
+    hadFocus.current = false;
+    const parent = home.current;
+    const active = document.activeElement;
+    if (!parent || (active && active !== document.body && active.isConnected)) return;
+    const next = parent.querySelector<HTMLElement>("button:not(:disabled), textarea:not(:disabled), input:not(:disabled), select:not(:disabled), a[href]");
+    if (next) next.focus();
+    else {
+      parent.tabIndex = -1;
+      parent.focus();
+    }
+  });
+  if (!shown) return null;
   // The person's pick while the machine still has it; otherwise the first it names, in 107's order.
   const chosen = editor !== "" && editors.includes(editor) ? editor : editors[0]!;
   const busy = view.operation.busy || !!view.operation.confirm;
   const title = m.editor.title(name);
   return (
-    <section ref={card} tabIndex={-1} className="box" style={{ ...OWNER_CARD, outline: "none" }} aria-label={title} data-testid="machine-editor">
+    <section ref={card} tabIndex={-1} className="box" style={{ ...OWNER_CARD, outline: "none" }} aria-label={title} data-testid="machine-editor"
+      onFocus={() => { hadFocus.current = true; }} onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null) && e.relatedTarget) hadFocus.current = false; }}>
       <h2 style={{ margin: 0, fontSize: 17 }}>{title}</h2>
       <p className="hint" style={{ margin: 0 }}>{m.editor.help(name)}</p>
       <form style={COLUMN} onSubmit={(e) => {

@@ -90,6 +90,18 @@ it("moves focus to the card before the operation disables the button, and back a
   expect(document.activeElement).toBe(button);
 });
 
+it("moves focus to an enabled control beside the card when the list empties under the focused select", () => {
+  const s = stand();
+  const { rerender } = render(<div><button type="button" data-testid="beside">Beside</button>{s.panel()}</div>);
+  const select = screen.getByTestId("machine-editor-pick") as HTMLSelectElement;
+  select.focus();
+  expect(document.activeElement).toBe(select);
+  s.state.editors = [];
+  rerender(<div><button type="button" data-testid="beside">Beside</button>{s.panel()}</div>);
+  expect(screen.queryByTestId("machine-editor")).toBeNull();
+  expect(document.activeElement).toBe(screen.getByTestId("beside"));
+});
+
 it("announces nothing itself: the page's one status region says Done", async () => {
   const s = stand();
   render(s.panel());
