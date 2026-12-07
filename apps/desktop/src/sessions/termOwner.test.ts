@@ -177,6 +177,24 @@ describe("a display of the terminal", () => {
     expect(h.t.closed).toBe(true);
   });
 
+  // CodeRabbit on #526: a chat that takes a conversation back from the terminal must wait until the program is really closed.
+  it("closeProgram says whether the program is closed, and a refused close leaves the terminal holding it", async () => {
+    const h = setup();
+    const port = h.begin();
+    h.bind(port, 7);
+    const real = h.pty.io.close;
+    h.pty.io.close = async () => { throw new Error("refused"); };
+    expect(await h.owner.closeProgram()).toBe(false);
+    expect(h.t.closed).toBe(false);
+    h.pty.io.close = real;
+    expect(await h.owner.closeProgram()).toBe(true);
+    expect(h.t.closed).toBe(true);
+    // closed once: a second ask, or the disposal after it, closes nothing more
+    expect(await h.owner.closeProgram()).toBe(true);
+    h.owner.stopProgram();
+    expect(h.pty.closes).toEqual([7]);
+  });
+
   it("replays passively: its bell, its clipboard, its links and its replies are the terminal's own, once", async () => {
     const h = setup();
     const port = h.begin();

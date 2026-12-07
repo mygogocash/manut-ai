@@ -308,8 +308,16 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
       setSendError(read.why);
       return false;
     }
-    setCompanion({ state: "ok", value: read.value });
-    keep({ companion: read.value.messages });
+    // The answer's identity is for a caller that announces it; the pager kept is the history alone.
+    const { answer: _answer, ended, ...pager } = read.value;
+    setCompanion({ state: "ok", value: pager });
+    // The send committed, but its history reread found the session over: the account is checked as for any other read, and
+    // nothing read under the old session goes to the offline copy.
+    if (ended) {
+      over();
+      return true;
+    }
+    keep({ companion: pager.messages });
     return true;
   }, [client, workspace, owner, companion, sending, older, keep, over]);
 

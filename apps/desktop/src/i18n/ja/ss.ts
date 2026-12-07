@@ -162,4 +162,5 @@ export const ss: Record<keyof typeof en, string> = {
   "ss.projectFiles": "このフォルダーには {agent} 用の独自の設定（{what}）があり、何も確認されないうちにプログラムを実行したりツールを動かしたりできるため、起動しませんでした。それらを使うには、このフォルダーを {agent} のターミナルセッションで開いてください（そこでは独自に確認します）。使わない場合は、必要なものをご自身の {agent} の設定に移して {what} を削除し、もう一度チャットを始めてください。",
   "ss.shellReturn": "Press {key} in the terminal to start a new shell.",
   "ss.plan": "Your {agent} plan",
+  "ss.termCloseRefused": "ターミナルのプログラムを閉じられなかったため、ターミナル表示のままです。ターミナルで終了してから、チャットに戻ってください。",
 };

@@ -1,4 +1,4 @@
-import type { OptionEffect } from "@manut/approval-core";
+import { isUnknown, mayDecide, type OptionEffect } from "@manut/approval-core";
 import { AttachedChip, Composer, useAttach, useCall, type Attachment, type Call } from "@manut/mobile-ui/shell";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { PilotApi, WebShop } from "../api";
@@ -149,7 +149,7 @@ function Thread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassed
   /// Where the reader was before earlier messages arrived above them: the scroller's height and position then.
   const anchor = useRef<{ height: number; top: number } | null>(null);
   /// A page of earlier messages that arrived while the thread was hidden, held until it shows.
-  const parked = useRef<Pager | null>(null);
+  const parked = useRef<{ page: Pager; from: Pager } | null>(null);
   const nextKey = useRef(0);
   const shopId = shop?.id ?? null;
   /// Counts the person's tries to open the conversation again after it failed, so a try runs the opening effect once more.
@@ -224,7 +224,12 @@ function Thread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassed
 
   /// Puts a page of earlier messages above what is held. The reader's place is taken now, as the page goes in, not when it was
   /// asked for: they may have scrolled while it came.
-  const putOlder = useCallback((page: Pager) => {
+  const putOlder = useCallback((page: Pager, from: Pager) => {
+    // A read that began on a pager since replaced (a send found a gap and took the newest page again) carries pagination
+    // that belongs to the old one: its cursor could end the history early and hide the messages between. It is dropped, and
+    // Earlier reads again from the pager held.
+    const now = pagerNow.current;
+    if (now && (now.done !== from.done || JSON.stringify(now.cursor) !== JSON.stringify(from.cursor))) return;
     const at = scroller.current;
     // A place is kept only when the page adds messages above the held ones. An empty page (every segment left was removed)
     // changes no dependency of the layout effect, so a place kept for it would be used by the next send and move the
@@ -255,26 +260,27 @@ function Thread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassed
       // Hidden, the scroller reports zero height, so no place can be taken from it, and the browser keeps its old scrollTop
       // across the toggle while the page would push the content down. The page waits and goes in when the thread shows.
       if (!visibleNow.current) {
-        parked.current = read.value;
+        parked.current = { page: read.value, from: was };
         return;
       }
       setLoadingOlder(false);
-      putOlder(read.value);
+      putOlder(read.value, was);
     });
   }, [api, shopId, loadingOlder, putOlder]);
 
   // A page that arrived while the thread was hidden goes in now, with the reader's place taken just before it does.
   useEffect(() => {
     if (!visible || !parked.current) return;
-    const page = parked.current;
+    const { page, from } = parked.current;
     parked.current = null;
     setLoadingOlder(false);
-    putOlder(page);
+    putOlder(page, from);
   }, [visible, putOlder]);
 
   const send = (text: string, again?: Pending) => {
     const was = pagerNow.current;
-    if (!shopId || !was) return;
+    // A retry waits for the connection as the composer does, so Try again cannot send while the box is locked.
+    if (!shopId || !was || !live) return;
     const key = again?.key ?? nextKey.current++;
     // The file attached goes with this message, once: it leaves the box with the words, and Try again sends it again.
     const withFile = again ? again.file : file;
@@ -293,14 +299,18 @@ function Thread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassed
         return;
       }
       setPending((list) => list.filter((one) => one.key !== key));
-      const before = new Set(was.messages.map((one) => one.key));
-      const answer = read.value.messages.findLast((one) => one.from !== "owner" && !before.has(one.key));
+      // This send's own answer is announced, never another tab's answer that a reread of the newest page brought in.
+      const { answer, ...fresh } = read.value;
       if (answer) setAnnounce(answer.text);
       setPager((current) => {
-        if (!current) return read.value;
+        if (!current) return fresh;
+        // A send that found a gap came back as the newest page read again; where that page does not reach what is held, it
+        // replaces the pager, so no hole is left that nothing would offer to fill.
+        const newest = current.messages.at(-1);
+        if (!newest || !read.value.messages.some((one) => one.key === newest.key)) return fresh;
         const held = new Set(current.messages.map((one) => one.key));
-        const added = read.value.messages.filter((one) => !held.has(one.key));
-        return { ...current, messages: [...current.messages, ...added], live: read.value.live };
+        const added = fresh.messages.filter((one) => !held.has(one.key));
+        return { ...current, messages: [...current.messages, ...added], live: fresh.live };
       });
     });
   };
@@ -435,7 +445,7 @@ function Thread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassed
                 {one.why ? <span className="pc-why">{`. ${w.why[one.why]}`}</span> : null}
               </p>
               {one.state === "failed" && one.why !== null && !finalCompanionRefusal(one.why) && (
-                <button type="button" className="btn pc-again" style={TOUCH} disabled={sending} onClick={() => send(one.text, one)} data-testid="companion-again">
+                <button type="button" className="btn pc-again" style={TOUCH} disabled={sending || !live} onClick={() => send(one.text, one)} data-testid="companion-again">
                   {w.tryAgain}
                 </button>
               )}
@@ -468,8 +478,11 @@ function Thread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassed
 
 /// Whether the person may pass `ask` on: a helper, on a request approval-core keeps for the owner, still waiting and not
 /// passed on already.
-function passable(ask: Ask): boolean {
-  return ask.shop.role === "helper" && !mayAnswer(ask) && ask.approval.passedOn === null && ask.approval.standing.state === "open";
+export function passable(ask: Ask): boolean {
+  const kind = ask.approval.record.request.kind;
+  // Only a kind the route accepts from a helper: one a helper may decide (a message or a reply) is refused there with
+  // `decide_yourself`, whatever its options, so offering Pass on would be a button that can never work.
+  return ask.shop.role === "helper" && !mayAnswer(ask) && !isUnknown(kind) && !mayDecide("helper", kind) && ask.approval.passedOn === null && ask.approval.standing.state === "open";
 }
 
 /// The file that went with a message, by name and length: its words are the server's, and are not drawn here.
