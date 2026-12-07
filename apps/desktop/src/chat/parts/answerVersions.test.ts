@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TimelineItem } from "../../state/store";
-import { MAX_CHATS_REMEMBERED, MAX_REGENS, flipTo, forgetAllChats, handoverTo, lastUserShown, noteRegen, previousShown, recallChat, rememberChat, sentMark, shownVersion, versionsOf } from "./answerVersions";
+import { MAX_CHATS_REMEMBERED, MAX_REGENS, drawnItems, flipTo, forgetAllChats, handoverTo, lastUserShown, noteRegen, previousShown, recallChat, rememberChat, sentMark, shownVersion, versionsOf } from "./answerVersions";
 
 const user = (id: string, text: string) => ({ kind: "user", id, text }) as unknown as TimelineItem;
 const bot = (id: string, text = id) => ({ kind: "assistant", id, text }) as unknown as TimelineItem;
@@ -196,5 +196,17 @@ describe("the chat memory outlives one chat's column", () => {
     expect(recallChat("c1").marks).toHaveLength(1);
     expect(recallChat(`c${MAX_CHATS_REMEMBERED}`).marks).toHaveLength(1);
     forgetAllChats();
+  });
+});
+
+describe("drawnItems", () => {
+  it("leaves out the replaced answer and the resent message, so the pinned prompt is the drawn one", () => {
+    const items = [user("u1", "hi"), bot("a1"), user("u2", "hi"), bot("a2")];
+    const v = versionsOf(items, [{ from: "a1", text: "hi" }]);
+    const drawn = drawnItems(items, v.hidden);
+    expect(drawn.map((i) => i.id)).not.toContain("u2");
+    expect(lastUserShown(drawn, new Set())?.id).toBe("u1");
+    // the request history keeps every item
+    expect(items).toHaveLength(4);
   });
 });

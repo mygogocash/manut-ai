@@ -114,6 +114,10 @@ export function previousShown(items: readonly TimelineItem[], at: number, hidden
   return undefined;
 }
 
+/** The rows the column draws: what the pinned prompt and the "Jump to latest" count are read from, since a hidden row has no element to
+ *  measure. The underlying items stay whole for the request history. */
+export const drawnItems = (items: readonly TimelineItem[], hidden: ReadonlySet<string>): TimelineItem[] => items.filter((i) => !hidden.has(i.id));
+
 /** The person's last message the column draws. A message sent again for a regeneration is hidden (`Versions.hidden`), so the one that
  *  carries Edit is the last one still drawn: the earlier of the two with the same words. */
 export function lastUserShown(items: readonly TimelineItem[], hidden: ReadonlySet<string>): TimelineItem | undefined {

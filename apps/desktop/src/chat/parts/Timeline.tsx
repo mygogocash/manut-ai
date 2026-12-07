@@ -20,7 +20,7 @@ export interface SessionQueue {
 import { quoteFor } from "./answers";
 import { lastAnswerOf, startWatch, watchAnswers } from "./answered";
 import { sayWorking, startWorkingSay } from "./workingSay";
-import { flipTo, handoverTo, lastUserShown, noteRegen, previousShown, recallChat, rememberChat, sentMark, shownVersion, versionsOf, type ChatMemory } from "./answerVersions";
+import { drawnItems, flipTo, handoverTo, lastUserShown, noteRegen, previousShown, recallChat, rememberChat, sentMark, shownVersion, versionsOf, type ChatMemory } from "./answerVersions";
 import { TurnEndLine } from "./TurnEndLine";
 import { endWords, hearEnds, replayTarget, startHeard, turnEnds } from "./turnEnd";
 import { silentSince } from "./slow";
@@ -219,7 +219,10 @@ export function Timeline({
   const sent = sentMark(items, versions.hidden);
   const lastSent = sent.id;
   // the way back: the Jump to latest pill and the pinned own message (TimelineJump.tsx)
-  const nav = useTimelineNav(ref, items, bot.name, pinned);
+  // It is handed the rows that are drawn: a message sent again for a regeneration is hidden, and as the "latest own message" it would
+  // have no row to measure, so the pinned prompt and its way back would vanish while the regenerated answer is read.
+  const drawn = useMemo(() => drawnItems(items, versions.hidden), [items, versions.hidden]);
+  const nav = useTimelineNav(ref, drawn, bot.name, pinned);
   const { measure } = nav;
   const keptFiles =
     lastUserAt >= 0 && items.slice(lastUserAt + 1).some((i) => i.kind === "activity" && i.turn.steps.some((st) => st.diff?.length));
