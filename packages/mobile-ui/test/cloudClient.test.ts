@@ -144,6 +144,67 @@ describe.each(shapes)("the cloud client over %s's transport", (_name, shape) => 
     expect(seen).toEqual([{ method: "POST", path: "/v1/web/sign-out", body: {} }]);
   });
 
+  it("shares a chat only through the server-held ask: exact bodies, answers read field by field (item 331f)", async () => {
+    const thread = "cht-000000001-000-0000abcd";
+    const link = { id: "chl-000000001-000-0000abcd", thread, title: "Our prices", includeDetails: false, by: "acct", createdAt: 1, expiresAt: 2,
+      opens: 0, messages: 4 };
+    const url = `https://web.manut.test/shared/${"S".repeat(43)}.${"k".repeat(32)}`;
+    const request = { id: "6f1c2d3e-4a5b-4c6d-8e7f-001122334455", kind: "public_post", revision: 1, expiresAt: 600_000, extra: "x",
+      detail: { action: "chat.link.create", threadId: thread, title: "Our prices", messages: 4, copiesNewest: 200,
+        includeDetails: false, linkLastsMs: 604_800_000, tenant: "t_1" } };
+    const seen: CloudRequest[] = [];
+    const s = shape((r) => {
+      seen.push(r);
+      if (r.path === "/v1/web/chat-links/ask") return { status: 200, body: { request } };
+      if (r.path === "/v1/web/chat-links/stop") return { status: 200, body: { id: link.id } };
+      if (r.path === "/v1/web/chat-links") return { status: 200, body: { publishing: "on", links: [link] } };
+      return { status: 200, body: { decision: { optionId: "share" }, link: { ...link, url } } };
+    });
+    const client = cloudClient(s.transport);
+    expect(await client.chatLinkAsk("t_1", thread, false)).toEqual({ ok: true, value: { id: request.id, revision: 1, expiresAt: 600_000,
+      thread, title: "Our prices", messages: 4, copiesNewest: 200, includeDetails: false, linkLastsMs: 604_800_000 } });
+    const made = await client.chatLinkDecide({ workspace: "t_1", approval: request.id, seenRevision: 1, approve: true });
+    expect(made).toEqual({ ok: true, value: { shared: true, url, link: { id: link.id, thread, title: "Our prices", includeDetails: false,
+      createdAt: 1, expiresAt: 2, opens: 0, messages: 4 } } });
+    expect(await client.chatLinks("t_1")).toMatchObject({ ok: true, value: { publishing: "on", links: [{ id: link.id }] } });
+    expect(await client.chatLinkStop("t_1", link.id)).toEqual({ ok: true, value: { id: link.id } });
+    expect(seen).toEqual([
+      { method: "POST", path: "/v1/web/chat-links/ask", body: { shop: "t_1", thread, includeDetails: false } },
+      { method: "POST", path: "/v1/web/chat-links/ask/decision", body: { shop: "t_1", approval: request.id, seenRevision: 1, approve: true } },
+      { method: "GET", path: "/v1/web/chat-links", query: { shop: "t_1" } },
+      { method: "POST", path: "/v1/web/chat-links/stop", body: { shop: "t_1", id: link.id } },
+    ]);
+  });
+
+  it("refuses a share ask for another conversation or details choice, a link address off /shared/, and a list it cannot read whole", async () => {
+    const thread = "cht-000000001-000-0000abcd";
+    const request = { id: "a1", kind: "public_post", revision: 1, expiresAt: 1, detail: { action: "chat.link.create", threadId: thread,
+      title: "T", messages: 1, copiesNewest: 200, includeDetails: true, linkLastsMs: 1 } };
+    const asked = shape(() => ({ status: 200, body: { request } }));
+    expect(await cloudClient(asked.transport).chatLinkAsk("t_1", thread, false)).toEqual({ ok: false, refusal: { kind: "failed" } });
+    expect(await cloudClient(asked.transport).chatLinkAsk("t_1", "cht-other", true)).toEqual({ ok: false, refusal: { kind: "failed" } });
+    const other = shape(() => ({ status: 200, body: { request: { ...request, kind: "command" } } }));
+    expect(await cloudClient(other.transport).chatLinkAsk("t_1", thread, true)).toEqual({ ok: false, refusal: { kind: "failed" } });
+    const link = { id: "l", thread, title: "T", includeDetails: false, createdAt: 1, expiresAt: 2, opens: 0, messages: 1 };
+    const odd = shape(() => ({ status: 200, body: { decision: {}, link: { ...link, url: "javascript:alert(1)" } } }));
+    expect(await cloudClient(odd.transport).chatLinkDecide({ workspace: "t_1", approval: "a1", seenRevision: 1, approve: true }))
+      .toEqual({ ok: false, refusal: { kind: "failed" } });
+    const half = shape(() => ({ status: 200, body: { publishing: "on", links: [link, { ...link, opens: "1" }] } }));
+    expect(await cloudClient(half.transport).chatLinks("t_1")).toEqual({ ok: false, refusal: { kind: "failed" } });
+  });
+
+  it("says a no made nothing, and a replayed answer names the link an earlier yes made", async () => {
+    const kept = shape(() => ({ status: 200, body: { decision: { optionId: "keep" } } }));
+    expect(await cloudClient(kept.transport).chatLinkDecide({ workspace: "t_1", approval: "a1", seenRevision: 1, approve: false }))
+      .toEqual({ ok: true, value: { shared: false } });
+    const replay = shape(() => ({ status: 409, body: { error: "already_decided", linkId: "chl-1" } }));
+    expect(await cloudClient(replay.transport).chatLinkDecide({ workspace: "t_1", approval: "a1", seenRevision: 1, approve: true }))
+      .toEqual({ ok: false, refusal: { kind: "refused", status: 409, code: "already_decided", linkId: "chl-1" } });
+    const helper = shape(() => ({ status: 403, body: { error: "not_yours" } }));
+    expect(await cloudClient(helper.transport).chatLinkAsk("t_1", "cht-1", false))
+      .toEqual({ ok: false, refusal: { kind: "refused", status: 403, code: "not_yours" } });
+  });
+
   it("passes the approvals' answers on as they came, with the workspace as the contract's `shop`", async () => {
     const seen: CloudRequest[] = [];
     const s = shape((request) => {

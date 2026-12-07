@@ -155,7 +155,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 188 | LINE: the owner cards and the morning brief on `feat/owner-line-cards` (not reviewed or merged), and the dry run on dev with a test LINE Official Account ... |
 | 189 | Payments: the owner's billing page and anything new about payments, slips or refunds. Parked by the owner, 23 Nov |
 
-## Checks left on merged items (27)
+## Checks left on merged items (28)
 
 What a merged row says was not verified or is left, usually a real device, account or signed build.
 
@@ -187,4 +187,5 @@ What a merged row says was not verified or is left, usually a real device, accou
 | 299c | the lead restarts the queue so it runs the merged `pipeline-q.sh` |
 | 310b | the first-launch ChatGPT step of row 311 |
 | 311 | the first-launch ChatGPT import step waits for 310 |
+| 331f | the phone's share sheet and its row menu entry, which stay in 331d and 339b |
 | 348b | wiring debounced results and scope chips into the Search overlay (Screen 6) is not done here and stays with 340 (`docs/decisions/348b-mac-search.md`). |

@@ -5,6 +5,7 @@ import { testOutbox } from "../src/email-sender";
 import worker, { type Env } from "../src/index";
 import { proposeFact } from "../src/memory";
 import { tenantCall } from "../src/tenant-data";
+import { forgetChatLinkSwitch } from "../src/chat-links";
 import { ACCESS_COOKIE, SHOP_COOKIE_PREFIX, SIGN_IN_COOKIE, shopCookieName } from "../src/web-session";
 import { callbackPath, googleEnv, installGoogle, lastMonth, world } from "./google-fixtures";
 import {
@@ -204,6 +205,10 @@ describe("CSRF, origin, method, headers and rate limits across all new mobile ro
     ["POST", "/v1/web/chat/threads/removal/decision", { shop: sampleShop, approval: "ap-1", seenRevision: 1, approve: true }],
     ["POST", "/v1/web/chat/threads/remove", { shop: sampleShop, id: "th-1", approval: "ap-1" }],
     ["POST", "/v1/web/chat/threads/pin", { shop: sampleShop, id: "th-1", pinned: true }],
+    ["GET", `/v1/web/chat-links?shop=${encodeURIComponent(sampleShop)}`],
+    ["POST", "/v1/web/chat-links/ask", { shop: sampleShop, thread: "cht-1", includeDetails: false }],
+    ["POST", "/v1/web/chat-links/ask/decision", { shop: sampleShop, approval: "ap-1", seenRevision: 1, approve: true }],
+    ["POST", "/v1/web/chat-links/stop", { shop: sampleShop, id: "chl-1" }],
     ["GET", `/v1/web/routines?shop=${encodeURIComponent(sampleShop)}`],
     ["POST", "/v1/web/routines", { shop: sampleShop, name: "Morning", action: "brief", trigger: { kind: "daily", at: "08:00" } }],
     ["GET", `/v1/web/schedules?shop=${encodeURIComponent(sampleShop)}`],
@@ -1484,5 +1489,53 @@ describe("workspace notifications from the web app (item 349)", () => {
     expect(await kept()).toHaveLength(1);
     expect((await browser.send("POST", "/v1/web/sign-out", {})).status).toBe(200);
     expect(await kept()).toHaveLength(0);
+  });
+});
+
+describe("sharing a chat from a device with no desktop runtime (item 331f)", () => {
+  beforeEach(async () => {
+    expect((await setFlags({ chatLinks: true })).status).toBe(200);
+    forgetChatLinkSwitch();
+  });
+  afterEach(async () => {
+    expect((await setFlags({ chatLinks: false })).status).toBe(200);
+    forgetChatLinkSwitch();
+  });
+
+  it("asks, settles once and makes the link only through the server-held ask, and refuses a helper and every other way", async () => {
+    const { owned, helped, browser } = await ownerAndHelper();
+    await shopConsents(owned.tenant);
+    const sent = await browser.send("POST", "/v1/web/chat/messages", { shop: owned.tenant, text: "Our prices" }, { env: standInEnv });
+    expect(sent.status).toBe(200);
+    const thread = (sent.body.thread as { id: string }).id;
+
+    // Exactly the ask's fields beside `shop`; there is no web route that makes a link on the conversation alone.
+    expect((await browser.send("POST", "/v1/web/chat-links/ask", { shop: owned.tenant, thread })).status).toBe(400);
+    expect((await browser.send("POST", "/v1/web/chat-links/ask",
+      { shop: owned.tenant, thread, includeDetails: false, approval: "x" })).status).toBe(400);
+    expect((await browser.send("POST", "/v1/web/chat-links", { shop: owned.tenant, thread, includeDetails: false })).status).toBe(405);
+
+    const opened = await browser.send("POST", "/v1/web/chat-links/ask", { shop: owned.tenant, thread, includeDetails: false });
+    expect(opened.status).toBe(200);
+    const request = opened.body.request as { id: string; kind: string; revision: number; detail: { threadId: string } };
+    expect(request).toMatchObject({ kind: "public_post", revision: 1, detail: { threadId: thread } });
+    const listPath = `/v1/web/chat-links?shop=${encodeURIComponent(owned.tenant)}`;
+    expect((await browser.send("GET", listPath)).body).toMatchObject({ publishing: "on", links: [] });
+
+    const decision = { shop: owned.tenant, approval: request.id, seenRevision: request.revision, approve: true };
+    const made = await browser.send("POST", "/v1/web/chat-links/ask/decision", decision);
+    expect(made.status).toBe(200);
+    const link = made.body.link as { id: string; url: string };
+    expect(link.url).toMatch(/\/shared\/[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{32}$/);
+    expect(made.text).not.toMatch(SHOP_TOKEN);
+    // A replay of the same press makes nothing more, and names the link the first one made.
+    expect(await browser.send("POST", "/v1/web/chat-links/ask/decision", decision))
+      .toMatchObject({ status: 409, body: { error: "already_decided", linkId: link.id } });
+    expect(((await browser.send("GET", listPath)).body.links as { id: string }[]).map((one) => one.id)).toEqual([link.id]);
+    expect((await browser.send("POST", "/v1/web/chat-links/stop", { shop: owned.tenant, id: link.id })).body).toEqual({ id: link.id });
+
+    // Where the person only helps, they can share none of the owner's conversations.
+    expect(await browser.send("POST", "/v1/web/chat-links/ask", { shop: helped.tenant, thread, includeDetails: false }))
+      .toMatchObject({ status: 403, body: { error: "not_yours" } });
   });
 });
