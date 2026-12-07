@@ -4,10 +4,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Machines } from "@manut/machine-client";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { answerOf, MacTab } from "../src/app/mac/MacTab";
-import { PRACTICE_DIGITS, practiceBackend } from "../src/app/mac/practice";
-import type { Scanner } from "../src/app/mac/scan";
-import { en as s } from "../src/app/strings";
+import { answerOf, MacTab, PRACTICE_DIGITS, practiceBackend, type Scanner, appEn as s } from "@manut/mobile-ui";
 import { whenText } from "../src/ui/owner";
 
 const m = s.mac;

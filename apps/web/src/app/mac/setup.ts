@@ -7,14 +7,11 @@ import type { ApiMode } from "../../api";
 import { browserConnect, healthOf, liveBackend, preferenceStore, type MacBackend, phoneName } from "@manut/machine-client";
 import { browserPush } from "./notify";
 import { browserPasskeys } from "./passkeys";
-import { PRACTICE_MAC_OFF, practiceBackend, type PracticeBackend } from "./practice";
+import { PRACTICE_MAC_OFF, practiceBackend, type OpenedLink, type PracticeBackend } from "@manut/mobile-ui";
 import { indexedDbVault, memoryVault } from "./vault";
 
 export type MacSetup = { readonly backend: MacBackend; readonly practice: PracticeBackend | null };
 
-/// The pairing link a page was opened with (`/app/#pair=…`), taken out of the address at once so the code's secret stays
-/// in no history entry, and whether the page runs as the installed app.
-export type OpenedLink = { readonly link: string; readonly installed: boolean };
 
 /// Whether this page runs as the app on the Home Screen. On an iPhone a link opened from the camera or a message lands
 /// in Safari, whose storage the installed app does not share, so a pairing made there would be lost to it.

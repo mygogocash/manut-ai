@@ -143,6 +143,28 @@ describe("what a lane shows a second window", () => {
     expect(texts(value(projectLane(identity(), lane([activity(turn("")), activity(turn("no newline yet"))]))))).toEqual([]);
   });
 
+  it("says what an ended turn did in one line, the words the lane's owner-view line says, and nothing for a turn still working (item 251q)", () => {
+    const steps = [{ id: "a", name: "bash" }, { id: "b", name: "edit" }] as Turn["steps"];
+    const worked = turn("", { startedAt: 1_000, endedAt: 1_000 + 161_000, outcome: "done", steps });
+    const stopped = turn("", { startedAt: 1_000, endedAt: 1_000 + 5_000, outcome: "interrupted" });
+    const failed = turn("", { startedAt: 1_000, endedAt: 1_000 + 5_000, outcome: "error", error: `bad key ${KEY}` });
+    const live = turn("", { startedAt: 1_000, steps });
+    const rows = texts(value(projectLane(identity(), lane([activity(worked), activity(stopped), activity(failed), activity(live)]))));
+    expect(rows[0]).toBe(t("act.worked", { t: "2m 41s", n: 2 }));
+    expect(rows[1]).toBe(t("act.stopped", { t: "5s" }));
+    // the failure's reason is masked as every row's words are
+    expect(rows[2]).toContain(t("act.failedAfter", { t: "5s" }));
+    expect(rows[2]).not.toContain(KEY);
+    // a working turn has no line: the window cannot tick
+    expect(rows).toHaveLength(3);
+  });
+
+  it("puts the line before an ended turn's own answer, in one row", () => {
+    const t1 = turn("Done.\n", { startedAt: 1_000, endedAt: 3_000, outcome: "done" });
+    const [row] = texts(value(projectLane(identity(), lane([activity(t1)]))));
+    expect(row).toBe(`${t("act.worked0", { t: "2s" })}\nDone.`);
+  });
+
   it("leaves out an ask of another shop, and every kind of row it has no words for", () => {
     const here = approval({ shop: { id: "shop-a", name: "A", owner: "x", role: "owner" }, title: "Here" });
     const there = approval({ shop: { id: "shop-b", name: "B", owner: "y", role: "owner" }, title: "There", command: "rm -rf /" });

@@ -33,7 +33,6 @@ let wake: () => void;
 let draftOf: string;
 let items: ChatItem[];
 let requested: number;
-let binding: Awaited<ReturnType<typeof bindLaneOwner>>;
 const flush = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
 /** Runs the fake clock until `work` has settled, as a person's wait would: an action reads its receipt on a timer. */
 async function drive<T>(work: Promise<T>, limit = 120_000): Promise<T> {
@@ -104,7 +103,7 @@ async function rig(options: Options = {}, wrap: (bridge: WindowBridge) => Window
     },
     requestReturn: () => void (requested += 1),
   };
-  binding = await bindLaneOwner(shell.assigned, shell.bridgeFor("main"), access);
+  await bindLaneOwner(shell.assigned, shell.bridgeFor("main"), access);
   await flush();
   const bridge = wrap(shell.bridgeFor("secondary"));
   const client = createViewClient(shell.assigned, bridge);
@@ -621,6 +620,5 @@ describe("every action is one operation of its own", () => {
     expect(effects).toEqual([]);
     const fake: Result<Receipt> = { ok: false, reason: "not_available" };
     expect(fake.ok).toBe(false);
-    void binding;
   });
 });
