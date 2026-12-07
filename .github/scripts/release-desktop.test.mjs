@@ -178,7 +178,8 @@ describe("Release desktop: secrets", () => {
   // Item 305: a release carries the production API address from a repository variable, unset until the owner sets it.
   it("gives every build the API address from the repository variable, and nothing else", () => {
     const uses = [...code.matchAll(/^\s+MANUT_API_ORIGIN:\s*(.*)$/gm)].map((m) => m[1]);
-    assert.deepEqual(uses, Array(4).fill("${{ vars.MANUT_API_ORIGIN }}"));
+    // the four tauri-action steps plus the three checks (item 305b; api-origin.test.mjs)
+    assert.deepEqual(uses, Array(7).fill("${{ vars.MANUT_API_ORIGIN }}"));
   });
 
   it("falls back to an unsigned build and says so in the summary, so a missing secret does not fail the run", () => {
