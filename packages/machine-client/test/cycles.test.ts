@@ -1,0 +1,486 @@
+// Circular-import regression guard for `@manut/machine-client`, plus structural contract checks for `MoveRemote`
+// (docs/decisions/rf-machine-client-cycle.md). Checks the full TypeScript import graph under `src/`, including
+// `import type`, `export ... from`, and dynamic `import()`, so neither a runtime cycle nor a type-only back-edge
+// between `remote.ts` and `move.ts` (or any other modules in this package) can return silently.
+import { describe, expect, expectTypeOf, it } from "vitest";
+import { mayMove, moveRoadOf, remoteSource, remoteTarget, type MoveRemote } from "../src/move";
+import type { MacRemote } from "../src/remote";
+import type { Message } from "../src/session";
+
+declare global {
+  interface ImportMeta {
+    glob(pattern: string, options: { query: "?raw"; import: "default"; eager: true }): Record<string, string>;
+  }
+}
+
+interface Token {
+  readonly kind: "ident" | "string" | "punct" | "other";
+  readonly value: string;
+}
+
+const REGEX_AFTER_KEYWORDS = new Set([
+  "await",
+  "case",
+  "default",
+  "delete",
+  "do",
+  "else",
+  "export",
+  "in",
+  "instanceof",
+  "new",
+  "of",
+  "return",
+  "throw",
+  "typeof",
+  "void",
+  "yield",
+]);
+
+const isIdentStart = (ch: string): boolean => /[A-Za-z_$]/.test(ch);
+const isIdentPart = (ch: string): boolean => /[A-Za-z0-9_$]/.test(ch);
+
+/** Tokenizes TypeScript source while skipping comments, strings, template literals (scanning `${...}` expressions),
+ *  and regex literals so module specifiers are read only from real import/export syntax. */
+function tokenize(source: string): Token[] {
+  const tokens: Token[] = [];
+  const n = source.length;
+  // Track brace depth inside template literal `${...}` interpolations so closing `}` resumes scanning the template.
+  const templateBraceDepths: number[] = [];
+  let i = 0;
+  let canStartRegex = true;
+
+  const scanTemplateChunk = (): void => {
+    while (i < n) {
+      const ch = source[i]!;
+      if (ch === "\\") {
+        i += 2;
+        continue;
+      }
+      if (ch === "`") {
+        i++;
+        tokens.push({ kind: "other", value: "`" });
+        canStartRegex = false;
+        return;
+      }
+      if (ch === "$" && source[i + 1] === "{") {
+        i += 2;
+        templateBraceDepths.push(0);
+        canStartRegex = true;
+        return;
+      }
+      i++;
+    }
+  };
+
+  while (i < n) {
+    const ch = source[i]!;
+    if (/\s/.test(ch)) {
+      i++;
+      continue;
+    }
+    if (ch === "/" && source[i + 1] === "/") {
+      i += 2;
+      while (i < n && source[i] !== "\n") i++;
+      continue;
+    }
+    if (ch === "/" && source[i + 1] === "*") {
+      i += 2;
+      while (i < n && !(source[i] === "*" && source[i + 1] === "/")) i++;
+      i += 2;
+      continue;
+    }
+    if (ch === "'" || ch === "\"") {
+      const quote = ch;
+      i++;
+      let value = "";
+      while (i < n && source[i] !== quote) {
+        if (source[i] === "\\" && i + 1 < n) {
+          value += source[i + 1]!;
+          i += 2;
+        } else {
+          value += source[i]!;
+          i++;
+        }
+      }
+      i++;
+      tokens.push({ kind: "string", value });
+      canStartRegex = false;
+      continue;
+    }
+    if (ch === "`") {
+      i++;
+      scanTemplateChunk();
+      continue;
+    }
+    if (ch === "/" && canStartRegex) {
+      i++;
+      let inClass = false;
+      while (i < n) {
+        const rc = source[i]!;
+        if (rc === "\\") {
+          i += 2;
+          continue;
+        }
+        if (rc === "[") inClass = true;
+        else if (rc === "]") inClass = false;
+        else if (rc === "/" && !inClass) {
+          i++;
+          while (i < n && /[a-z]/i.test(source[i]!)) i++;
+          break;
+        } else if (rc === "\n") {
+          break;
+        }
+        i++;
+      }
+      tokens.push({ kind: "other", value: "/" });
+      canStartRegex = false;
+      continue;
+    }
+    if (isIdentStart(ch)) {
+      const start = i;
+      i++;
+      while (i < n && isIdentPart(source[i]!)) i++;
+      const value = source.slice(start, i);
+      tokens.push({ kind: "ident", value });
+      canStartRegex = REGEX_AFTER_KEYWORDS.has(value);
+      continue;
+    }
+    if (/[0-9]/.test(ch)) {
+      i++;
+      while (i < n && /[0-9a-zA-Z._]/.test(source[i]!)) i++;
+      tokens.push({ kind: "other", value: "0" });
+      canStartRegex = false;
+      continue;
+    }
+    if (ch === "{" && templateBraceDepths.length > 0) {
+      templateBraceDepths[templateBraceDepths.length - 1]!++;
+      tokens.push({ kind: "punct", value: "{" });
+      i++;
+      canStartRegex = true;
+      continue;
+    }
+    if (ch === "}" && templateBraceDepths.length > 0) {
+      const top = templateBraceDepths[templateBraceDepths.length - 1]!;
+      if (top === 0) {
+        templateBraceDepths.pop();
+        i++;
+        scanTemplateChunk();
+        continue;
+      }
+      templateBraceDepths[templateBraceDepths.length - 1] = top - 1;
+      tokens.push({ kind: "punct", value: "}" });
+      i++;
+      canStartRegex = true;
+      continue;
+    }
+    if ((ch === "+" && source[i + 1] === "+") || (ch === "-" && source[i + 1] === "-")) {
+      tokens.push({ kind: "punct", value: ch + ch });
+      i += 2;
+      canStartRegex = false;
+      continue;
+    }
+    if (ch === "?" && source[i + 1] === ".") {
+      tokens.push({ kind: "punct", value: "?." });
+      i += 2;
+      canStartRegex = true;
+      continue;
+    }
+    tokens.push({ kind: "punct", value: ch });
+    i++;
+    canStartRegex = ch !== ")" && ch !== "]";
+  }
+  return tokens;
+}
+
+/** Extracts every module specifier named by static `import`, `import type`, `export ... from`, or dynamic `import(...)`. */
+function extractModuleSpecifiers(source: string): string[] {
+  const tokens = tokenize(source);
+  const specifiers: string[] = [];
+
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i]!;
+    const prev = i > 0 ? tokens[i - 1] : undefined;
+    const isPropertyAccess = prev?.kind === "punct" && (prev.value === "." || prev.value === "?.");
+    if (isPropertyAccess || tok.kind !== "ident") continue;
+
+    if (tok.value === "import") {
+      const next = tokens[i + 1];
+      if (!next) continue;
+      // Ignore `import.meta` property expressions and object/type member keys like `{ import: ... }`.
+      if (next.kind === "punct" && (next.value === "." || next.value === ":")) continue;
+      // Dynamic `import("./x")` or TypeScript `import("./x").Foo` type query.
+      if (next.kind === "punct" && next.value === "(") {
+        const arg = tokens[i + 2];
+        const after = tokens[i + 3];
+        if (arg?.kind === "string" && after?.kind === "punct" && (after.value === ")" || after.value === ",")) {
+          specifiers.push(arg.value);
+          i += 3;
+        }
+        continue;
+      }
+      // Side-effect `import "./x"`.
+      if (next.kind === "string") {
+        specifiers.push(next.value);
+        i += 1;
+        continue;
+      }
+      // Static `import ... from "./x"` (including `import type` and multiline import clauses).
+      let depth = 0;
+      for (let j = i + 1; j < tokens.length; j++) {
+        const cur = tokens[j]!;
+        if (cur.kind === "punct" && cur.value === "{") {
+          depth++;
+        } else if (cur.kind === "punct" && cur.value === "}") {
+          depth = Math.max(0, depth - 1);
+        } else if (depth === 0 && cur.kind === "punct" && (cur.value === ";" || cur.value === "=")) {
+          break;
+        } else if (depth === 0 && cur.kind === "ident" && cur.value === "from" && tokens[j + 1]?.kind === "string") {
+          specifiers.push(tokens[j + 1]!.value);
+          i = j + 1;
+          break;
+        }
+      }
+      continue;
+    }
+
+    if (tok.value === "export") {
+      let j = i + 1;
+      if (tokens[j]?.kind === "ident" && tokens[j]?.value === "type") j++;
+      const cur = tokens[j];
+      if (!cur || cur.kind !== "punct") continue;
+      if (cur.value === "*") {
+        j++;
+        if (tokens[j]?.kind === "ident" && tokens[j]?.value === "as" && tokens[j + 1]?.kind === "ident") j += 2;
+        if (tokens[j]?.kind === "ident" && tokens[j]?.value === "from" && tokens[j + 1]?.kind === "string") {
+          specifiers.push(tokens[j + 1]!.value);
+          i = j + 1;
+        }
+      } else if (cur.value === "{") {
+        let depth = 1;
+        j++;
+        while (j < tokens.length && depth > 0) {
+          if (tokens[j]?.kind === "punct" && tokens[j]?.value === "{") depth++;
+          else if (tokens[j]?.kind === "punct" && tokens[j]?.value === "}") depth--;
+          j++;
+        }
+        if (tokens[j]?.kind === "ident" && tokens[j]?.value === "from" && tokens[j + 1]?.kind === "string") {
+          specifiers.push(tokens[j + 1]!.value);
+          i = j + 1;
+        }
+      }
+    }
+  }
+  return specifiers;
+}
+
+/** Resolves a relative specifier from a POSIX path under `src/` against the set of known source files, returning `null` if it escapes `src/` or does not match a file. */
+function resolveRelative(from: string, spec: string, known: ReadonlySet<string>): string | null {
+  const parts = from.split("/").slice(0, -1);
+  for (const seg of spec.split("/")) {
+    if (seg === "" || seg === ".") continue;
+    if (seg === "..") {
+      if (parts.length === 0) return null;
+      parts.pop();
+    } else {
+      parts.push(seg);
+    }
+  }
+  const base = parts.join("/");
+  const stripped = base.endsWith(".js") ? base.slice(0, -3) : base;
+  for (const candidate of [base, `${stripped}.ts`, `${stripped}/index.ts`]) {
+    if (known.has(candidate)) return candidate;
+  }
+  return null;
+}
+
+/** Detects circular dependencies via DFS back-edges; returns an empty list if and only if the graph is acyclic. */
+function findCycles(graph: ReadonlyMap<string, readonly string[]>): string[][] {
+  const color = new Map<string, "visiting" | "done">();
+  const stack: string[] = [];
+  const seen = new Set<string>();
+  const cycles: string[][] = [];
+
+  const nodes = [...graph.keys()].sort();
+  const visit = (node: string): void => {
+    color.set(node, "visiting");
+    stack.push(node);
+    for (const next of [...(graph.get(node) ?? [])].sort()) {
+      const state = color.get(next);
+      if (state === "visiting") {
+        const at = stack.indexOf(next);
+        const ring = stack.slice(at);
+        // Rotate the cycle to start at its lexicographically smallest file so equivalent rings deduplicate deterministically.
+        let minIdx = 0;
+        for (let k = 1; k < ring.length; k++) {
+          if (ring[k]! < ring[minIdx]!) minIdx = k;
+        }
+        const canonical = [...ring.slice(minIdx), ...ring.slice(0, minIdx)];
+        const key = canonical.join(" -> ");
+        if (!seen.has(key)) {
+          seen.add(key);
+          cycles.push(canonical);
+        }
+      } else if (!state && graph.has(next)) {
+        visit(next);
+      }
+    }
+    stack.pop();
+    color.set(node, "done");
+  };
+
+  for (const node of nodes) {
+    if (!color.has(node)) visit(node);
+  }
+  return cycles;
+}
+
+/** Collects every node reachable from `start` via directed edges in `graph`. */
+function reachableFrom(graph: ReadonlyMap<string, readonly string[]>, start: string): Set<string> {
+  const visited = new Set<string>();
+  const queue = [...(graph.get(start) ?? [])];
+  while (queue.length > 0) {
+    const cur = queue.pop()!;
+    if (visited.has(cur)) continue;
+    visited.add(cur);
+    for (const next of graph.get(cur) ?? []) queue.push(next);
+  }
+  return visited;
+}
+
+const RAW_SOURCES = import.meta.glob("../src/**/*.ts", { query: "?raw", import: "default", eager: true });
+
+function loadSourceGraph(): { graph: Map<string, string[]>; unresolved: string[] } {
+  const sources = new Map<string, string>();
+  for (const [key, content] of Object.entries(RAW_SOURCES)) {
+    const rel = key.replace(/^\.\.\/src\//, "");
+    sources.set(rel, content);
+  }
+  const known = new Set(sources.keys());
+  const graph = new Map<string, string[]>();
+  const unresolved: string[] = [];
+
+  for (const [file, content] of sources) {
+    const edges = new Set<string>();
+    for (const spec of extractModuleSpecifiers(content)) {
+      if (!spec.startsWith(".")) continue;
+      const target = resolveRelative(file, spec, known);
+      if (!target) unresolved.push(`${file}: ${spec}`);
+      else edges.add(target);
+    }
+    graph.set(file, [...edges].sort());
+  }
+  return { graph, unresolved };
+}
+
+describe("import extractor and cycle detector", () => {
+  it("extracts static, type-only, re-export, and dynamic specifiers while ignoring comments, strings, templates, and regexes", () => {
+    const sample = [
+      'import a from "./a";',
+      'import type {\n  B,\n} from "./b";',
+      'import "./c";',
+      'export * from "./d";',
+      'export * as ns from "./e";',
+      'export type { F } from "./f";',
+      'const g = await import("./g");',
+      'type H = import("./h").H;',
+      'const interpolated = `${await import("./i")}`;',
+      '// import x from "./comment-line";',
+      '/* import y from "./comment-block"; */',
+      'const str1 = "import z from \'./in-double-string\'";',
+      "const str2 = 'export * from \"./in-single-string\"';",
+      'const tpl = `import w from "./in-template"`;',
+      'const re = /["\']import\\s+from/;',
+      'const obj = { import: (s: string) => s }; obj.import("./method-call");',
+      'export const from = "./not-a-reexport";',
+      'const meta = import.meta.url;',
+    ].join("\n");
+    expect(extractModuleSpecifiers(sample)).toEqual(["./a", "./b", "./c", "./d", "./e", "./f", "./g", "./h", "./i"]);
+    expect(resolveRelative("move.ts", "../outside", new Set(["move.ts", "outside.ts"]))).toBeNull();
+  });
+
+  it("reports 2-node, 3-node, self, and type-only back-edge cycles while accepting an acyclic diamond", () => {
+    const twoNode = new Map([["remote.ts", ["move.ts"]], ["move.ts", ["remote.ts"]]]);
+    expect(findCycles(twoNode)).toEqual([["move.ts", "remote.ts"]]);
+
+    const threeNode = new Map([["a.ts", ["b.ts"]], ["b.ts", ["c.ts"]], ["c.ts", ["a.ts"]]]);
+    expect(findCycles(threeNode)).toEqual([["a.ts", "b.ts", "c.ts"]]);
+
+    const selfLoop = new Map([["self.ts", ["self.ts"]]]);
+    expect(findCycles(selfLoop)).toEqual([["self.ts"]]);
+
+    const diamond = new Map([["a.ts", ["b.ts", "c.ts"]], ["b.ts", ["d.ts"]], ["c.ts", ["d.ts"]], ["d.ts", []]]);
+    expect(findCycles(diamond)).toEqual([]);
+
+    // Verify a type-only back-edge like the former `move.ts -> remote.ts` edge is caught by the full extractor.
+    const syntheticSources = new Map([
+      ["remote.ts", 'import { MOVE_REQUESTS } from "./move";'],
+      ["move.ts", 'import type { MacRemote } from "./remote";'],
+    ]);
+    const known = new Set(syntheticSources.keys());
+    const syntheticGraph = new Map<string, string[]>();
+    for (const [file, code] of syntheticSources) {
+      syntheticGraph.set(file, extractModuleSpecifiers(code).map((s) => resolveRelative(file, s, known)!));
+    }
+    expect(findCycles(syntheticGraph)).toEqual([["move.ts", "remote.ts"]]);
+  });
+});
+
+describe("@manut/machine-client module graph", () => {
+  const { graph, unresolved } = loadSourceGraph();
+
+  it("loads every source file and resolves every relative import under src/", () => {
+    expect(graph.size).toBeGreaterThanOrEqual(20);
+    expect(graph.has("move.ts")).toBe(true);
+    expect(graph.has("remote.ts")).toBe(true);
+    expect(graph.has("index.ts")).toBe(true);
+    expect(unresolved).toEqual([]);
+  });
+
+  it("has zero circular dependencies across the full TypeScript import graph", () => {
+    expect(findCycles(graph)).toEqual([]);
+  });
+
+  it("keeps the edge between remote.ts and move.ts strictly one-way (remote.ts -> move.ts)", () => {
+    expect(graph.get("remote.ts")).toContain("move.ts");
+    expect(reachableFrom(graph, "move.ts").has("remote.ts")).toBe(false);
+  });
+});
+
+describe("MoveRemote structural contract", () => {
+  it("is satisfied structurally by MacRemote at compile time", () => {
+    expectTypeOf<MacRemote>().toExtend<MoveRemote>();
+  });
+
+  it("drives moveRoadOf, mayMove, remoteSource, and remoteTarget from a minimal MoveRemote without importing remote.ts", async () => {
+    const asked: Message[] = [];
+    const opened: { name: "move_out" | "move_in"; payload: Message }[] = [];
+    const stub = (view: MoveRemote["view"], answer: Message | null = null): MoveRemote => ({
+      view,
+      may: (name) => name === "move_out",
+      moveOpen: async (name, payload) => {
+        opened.push({ name, payload });
+        return answer;
+      },
+      moveAsk: async (message) => {
+        asked.push(message);
+        return answer;
+      },
+    });
+
+    expect(moveRoadOf(stub({ phase: "checking" }))).toBe("relay");
+    expect(moveRoadOf(stub({ phase: "paired", road: "relay" }))).toBe("relay");
+    expect(moveRoadOf(stub({ phase: "paired", road: "tailnet" }))).toBe("door");
+    expect(moveRoadOf(stub({ phase: "paired", road: "local" }))).toBe("door");
+    expect(mayMove(stub({ phase: "paired" }))).toEqual({ out: true, in: false });
+
+    // Missing `operation` or non-error notes fall back to `no_answer`, while a concrete operation note surfaces as the refusal reason.
+    expect(await remoteSource(stub({ phase: "paired" })).list("p1", undefined)).toEqual({ ok: false, why: "no_answer" });
+    expect(await remoteSource(stub({ phase: "paired", operation: { note: "done" } })).list("p1", undefined)).toEqual({ ok: false, why: "no_answer" });
+    expect(await remoteSource(stub({ phase: "paired", operation: { note: "confirm" } })).list("p1", undefined)).toEqual({ ok: false, why: "no_answer" });
+    expect(await remoteTarget(stub({ phase: "paired", operation: { note: "level" } })).open("a".repeat(64), "~/copy")).toEqual({ ok: false, why: "level" });
+    expect(asked).toHaveLength(3);
+    expect(opened).toHaveLength(1);
+    expect(opened[0]!.name).toBe("move_in");
+  });
+});
