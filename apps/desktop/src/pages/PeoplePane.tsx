@@ -807,12 +807,14 @@ export function usePeople(shop: string | null, row: ShopRow | null, shopName: st
   const mineEdits = useRef(0);
   /** Holds an unsettled invite approval so cancel, workspace switch, or unmount settles it declined cleanly. */
   const openApproval = useRef<{ shop: string; approval: InviteApproval } | null>(null);
+  /** Approval id whose owner Approve is currently in flight, so a workspace switch or unmount never races a Decline against it. */
+  const approvingApproval = useRef<string | null>(null);
   /** Tracks whether the hook is still mounted so an in-flight approval resolving after unmount is declined before closing. */
   const mounted = useRef(true);
-  /** Tracks an in-flight `openInviteApproval` call so unmount waits briefly to decline it before closing the client. */
-  const openingApproval = useRef<Promise<void> | null>(null);
-  /** Synchronous in-flight guard preventing double-clicks before React commits `ui.busy`. */
-  const inFlight = useRef(false);
+  /** Tracks all active `openInviteApproval` promises across visits so unmount waits briefly to decline them and a slow earlier visit never clears a newer one. */
+  const openingApprovals = useRef<Set<Promise<void>>>(new Set());
+  /** Synchronous per-visit in-flight guard preventing double-clicks before React commits `ui.busy` without blocking actions after a workspace switch. */
+  const inFlightVisit = useRef<number | null>(null);
   const again = useRef<() => void>(() => undefined);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [state, setState] = useState<Load<ShopPeople>>(LOADING);
@@ -827,24 +829,26 @@ export function usePeople(shop: string | null, row: ShopRow | null, shopName: st
     mounted.current = true;
     const own = createRuntime();
     client.current = own;
+    const opens = openingApprovals.current;
     return () => {
       mounted.current = false;
       client.current = null;
       const pending = openApproval.current;
       openApproval.current = null;
-      const inFlightOpen = openingApproval.current;
-      if (!pending && !inFlightOpen) {
+      const shouldDeclinePending = pending !== null && approvingApproval.current !== pending.approval.id;
+      const inFlightOpens = [...opens];
+      if (!shouldDeclinePending && inFlightOpens.length === 0) {
         own.close();
         return;
       }
       // Wait briefly for any open or in-flight invite approval decline to settle before closing `own`, so runtimes such as
       // MockRuntime record the decline cleanly instead of rejecting after `close()`.
       const finish = async () => {
-        if (pending) {
+        if (shouldDeclinePending && pending) {
           await own.request("people.inviteApprovalDecision", { shop: pending.shop, approval: pending.approval, approve: false }).catch(() => undefined);
         }
-        if (inFlightOpen) {
-          await inFlightOpen.catch(() => undefined);
+        if (inFlightOpens.length > 0) {
+          await Promise.allSettled(inFlightOpens);
         }
       };
       void Promise.race([finish(), new Promise<void>((resolve) => setTimeout(resolve, 1500))]).finally(() => own.close());
@@ -891,7 +895,9 @@ export function usePeople(shop: string | null, row: ShopRow | null, shopName: st
     if (openApproval.current) {
       const pending = openApproval.current;
       openApproval.current = null;
-      void ask("people.inviteApprovalDecision", { shop: pending.shop, approval: pending.approval, approve: false }).catch(() => undefined);
+      if (approvingApproval.current !== pending.approval.id) {
+        void ask("people.inviteApprovalDecision", { shop: pending.shop, approval: pending.approval, approve: false }).catch(() => undefined);
+      }
     }
     visits.current += 1;
     setState(LOADING);
@@ -1005,18 +1011,23 @@ export function usePeople(shop: string | null, row: ShopRow | null, shopName: st
   };
 
   const run = async (todo: PeopleDo, at: "who" | "cover") => {
-    if (state.kind !== "ready" || inFlight.current) return;
-    inFlight.current = true;
-    const data = state.value;
     const visit = visits.current;
+    if (state.kind !== "ready" || inFlightVisit.current === visit) return;
+    inFlightVisit.current = visit;
+    const data = state.value;
     const ownAtStart = client.current;
     changes.current += 1;
     dispatch({ type: "begin", at });
+    let openingPromise: Promise<void> | null = null;
     let finishOpening: (() => void) | null = null;
     if (todo.what === "openInviteApproval") {
-      openingApproval.current = new Promise<void>((resolve) => {
+      openingPromise = new Promise<void>((resolve) => {
         finishOpening = resolve;
       });
+      openingApprovals.current.add(openingPromise);
+    }
+    if (todo.what === "approveInvite") {
+      approvingApproval.current = todo.approval.id;
     }
     try {
       const step = await peopleDo(calls, data, todo);
@@ -1041,11 +1052,16 @@ export function usePeople(shop: string | null, row: ShopRow | null, shopName: st
       dispatch(step.action);
       if (step.reread) void refresh();
     } finally {
-      if (finishOpening) {
-        openingApproval.current = null;
-        (finishOpening as () => void)();
+      if (todo.what === "approveInvite" && approvingApproval.current === todo.approval.id) {
+        approvingApproval.current = null;
       }
-      inFlight.current = false;
+      if (openingPromise) {
+        openingApprovals.current.delete(openingPromise);
+        (finishOpening as (() => void) | null)?.();
+      }
+      if (inFlightVisit.current === visit) {
+        inFlightVisit.current = null;
+      }
     }
   };
 

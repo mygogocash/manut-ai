@@ -194,4 +194,69 @@ describe("invite approval unmount, revisit, and in-flight races (item 327b)", ()
     await act(async () => decline.resolve({}));
     expect(page.ui.ask).toBeNull();
   });
+
+  it("does not send a Decline on workspace switch or unmount while owner Approve is already in flight", async () => {
+    await act(async () => root.render(<Probe row={OWNER_A} />));
+    await act(async () => take("people.list").resolve(readyPeople("pilot:a")));
+    await act(async () => page.dispatch({ type: "openInvite" }));
+    await act(async () => page.dispatch({ type: "name", text: "Tum" }));
+    await act(async () => page.dispatch({ type: "contact", text: "tum@example.com" }));
+    await act(async () => page.onInvite());
+    await act(async () => take("people.inviteApproval").resolve({ approval: { id: "ap-approve", revision: 1 } }));
+
+    // Owner presses Approve, then switches workspace while Approve is still in flight.
+    await act(async () => page.onApproveInvite!());
+    const approveReq = take("people.inviteApprovalDecision");
+    expect(approveReq.params).toEqual({ shop: "pilot:a", approval: { id: "ap-approve", revision: 1 }, approve: true });
+
+    fixture.events.length = 0;
+    await act(async () => root.render(<Probe row={OWNER_B} />));
+    // Only Shop B's people.list fires; no competing Decline decision is sent for ap-approve.
+    expect(fixture.events).toEqual(["people.list"]);
+    expect((fixture.pending as Pending[]).filter((p) => p.op === "people.inviteApprovalDecision")).toHaveLength(0);
+
+    // Unmounting while Approve is still in flight also sends no competing Decline.
+    await act(async () => root.unmount());
+    expect((fixture.pending as Pending[]).filter((p) => p.op === "people.inviteApprovalDecision")).toHaveLength(0);
+    await act(async () => approveReq.resolve({}));
+  });
+
+  it("scopes the in-flight guard and opening tracker per visit so a slow Shop A request never blocks Shop B or clears Shop B's tracker", async () => {
+    await act(async () => root.render(<Probe row={OWNER_A} />));
+    await act(async () => take("people.list").resolve(readyPeople("pilot:a")));
+    await act(async () => page.dispatch({ type: "openInvite" }));
+    await act(async () => page.dispatch({ type: "name", text: "Tum" }));
+    await act(async () => page.dispatch({ type: "contact", text: "tum@example.com" }));
+    await act(async () => page.onInvite());
+    const slowA = take("people.inviteApproval");
+
+    // Switch to Shop B while Shop A's openInviteApproval is still in flight.
+    await act(async () => root.render(<Probe row={OWNER_B} />));
+    await act(async () => take("people.list").resolve(readyPeople("pilot:b")));
+
+    // Shop B must NOT be blocked by Shop A's in-flight request.
+    await act(async () => page.dispatch({ type: "openInvite" }));
+    await act(async () => page.dispatch({ type: "name", text: "May" }));
+    await act(async () => page.dispatch({ type: "contact", text: "may@example.com" }));
+    await act(async () => page.onInvite());
+    const openB = take("people.inviteApproval");
+    expect(openB.params).toMatchObject({ shop: "pilot:b", name: "May" });
+
+    // Shop A resolves first and cleans up its stale approval without clearing Shop B's opening tracker.
+    await act(async () => slowA.resolve({ approval: { id: "ap-a-slow", revision: 1 } }));
+    const declineA = take("people.inviteApprovalDecision");
+    expect(declineA.params).toEqual({ shop: "pilot:a", approval: { id: "ap-a-slow", revision: 1 }, approve: false });
+    await act(async () => declineA.resolve({}));
+
+    // Unmount while Shop B's openInviteApproval is still in flight: runtime stays open until Shop B's late approval declines.
+    fixture.events.length = 0;
+    await act(async () => root.unmount());
+    expect(fixture.events).toEqual([]);
+    await act(async () => openB.resolve({ approval: { id: "ap-b-late", revision: 1 } }));
+    const declineB = take("people.inviteApprovalDecision");
+    expect(declineB.params).toEqual({ shop: "pilot:b", approval: { id: "ap-b-late", revision: 1 }, approve: false });
+    await act(async () => declineB.resolve({}));
+    await Promise.resolve();
+    expect(fixture.events).toEqual(["people.inviteApprovalDecision", "close"]);
+  });
 });

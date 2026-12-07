@@ -51,6 +51,22 @@ export function nameProblem(name: string, onTeam: readonly string[]): "empty" | 
   return onTeam.some((n) => nameKey(n) === key) ? "taken" : null;
 }
 
+/** Names on the team belonging to members other than the one being retried: drops at most one occurrence matching `ownName`
+ *  (by `nameKey`) so an uncertain retry of a member that already joined can keep its own name while still rejecting a name
+ *  held by another member. */
+export function otherMemberNames(onTeam: readonly string[], ownName: string | null | undefined): string[] {
+  if (!ownName) return [...onTeam];
+  const key = nameKey(ownName);
+  let dropped = false;
+  return onTeam.filter((n) => {
+    if (!dropped && nameKey(n) === key) {
+      dropped = true;
+      return false;
+    }
+    return true;
+  });
+}
+
 /** One power as the dialog's second step shows it: what it is in words, what the member does with it today (`standing`), and
  *  which answers the rules would allow, since a write can never be Allowed. */
 export interface PowerRow {

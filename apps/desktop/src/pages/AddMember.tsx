@@ -21,7 +21,7 @@ import { AddRaced, AddUnsure } from "../state/teamAdd";
 import { useDialogFocus } from "../ui/ConfirmDialog";
 import { Avatar } from "../ui";
 import { Icon } from "../ui/icons";
-import { addFailureText, addsAt, addTeamMember, afterAdd, finalName, focusStart, heldRole, makeAddId, MAX_MEMBER_NAME, nameProblem, needsSignIn, powerRows, stepsFor, typedName, type AddMemberOffer, type AddRole, type AddStep } from "./addMemberRules";
+import { addFailureText, addsAt, addTeamMember, afterAdd, finalName, focusStart, heldRole, makeAddId, MAX_MEMBER_NAME, nameProblem, needsSignIn, otherMemberNames, powerRows, stepsFor, typedName, type AddMemberOffer, type AddRole, type AddStep } from "./addMemberRules";
 export { addMemberOffer, type AddMemberOffer } from "./addMemberRules";
 
 export interface AddMemberProps {
@@ -97,8 +97,25 @@ export function AddMemberCard({ offer, first, onClose, onTeam, onAdded }: AddMem
   };
   useDialogFocus(box, startFocus, close);
 
-  // A role no longer offered is on the team under the name it took there, so its name is not checked against the team: it would be "taken" by itself.
-  const problem = chosen && !gone ? (offer.renames ? nameProblem(name, offer.names) : null) : null;
+  const racedText = raced && chosen && raced === chosen.name ? t("addm.raced", { name: chosen.displayName }) : null;
+  const goneText = gone && chosen ? t("addm.gone", { name: chosen.displayName }) : null;
+  const retryingUnsure =
+    step !== "role" &&
+    !!chosen &&
+    unsureRole === chosen.name &&
+    attemptRef.current?.role === chosen.name &&
+    !racedText;
+  // A role no longer offered is on the team under its own name, so normally its name is not checked against the team. During an
+  // uncertain retry (`retryingUnsure`), keep checking the typed name against every OTHER member (dropping only this member's own
+  // current display name if already in `s.bots`), so a retry can keep its own name without ever colliding with another member's name
+  // or submitting an empty / overlong name.
+  const ownOnTeam = gone && chosen ? (s.bots.find((b) => b.name === chosen.name)?.display_name ?? null) : null;
+  const problem =
+    chosen && (!gone || retryingUnsure)
+      ? offer.renames
+        ? nameProblem(name, gone ? otherMemberNames(offer.names, ownOnTeam) : offer.names)
+        : null
+      : null;
   const shown = offer.renames ? finalName(name) : (chosen?.displayName ?? "");
   // A name over the limit is said in the kit's own words, which the field's line shows by itself, so the button's reason is the same sentence
   // and the dialog never says one problem two ways.
@@ -111,14 +128,6 @@ export function AddMemberCard({ offer, first, onClose, onTeam, onAdded }: AddMem
   // while the dialog is open: a name that becomes another member's after the person has moved on would otherwise be added, refused as a
   // rename, and lost, with nothing said (CodeRabbit, 5 Dec 2026).
   // A role that has left the offer comes first: the runtime would refuse it whatever the name, and the name it has may now be the member's own.
-  const racedText = raced && chosen && raced === chosen.name ? t("addm.raced", { name: chosen.displayName }) : null;
-  const goneText = gone && chosen ? t("addm.gone", { name: chosen.displayName }) : null;
-  const retryingUnsure =
-    step !== "role" &&
-    !!chosen &&
-    unsureRole === chosen.name &&
-    attemptRef.current?.role === chosen.name &&
-    !racedText;
   // When retrying an uncertain add with the same `addId`, allow confirming even if a refresh removed the role from `offer.roles`
   // or filled `memberLimit` (our own lost-reply add may have succeeded), while still honoring offline and name checks.
   const offerWhy = retryingUnsure && offer.atLimit && s.conn === "open" ? null : offer.why;
@@ -139,9 +148,10 @@ export function AddMemberCard({ offer, first, onClose, onTeam, onAdded }: AddMem
   const back = () => {
     setFailed(null);
     setRaced(null);
-    setUnsureRole(null);
-    // A role that is no longer offered has nothing left to name or connect, so Back goes to the roles from either step.
-    setStep(step === "connect" && !gone && !racedText ? "name" : "role");
+    // Keep `unsureRole` when stepping back from Connect to Name to fix a taken name on an uncertain retry; clear it when returning to Role.
+    const toName = step === "connect" && (!gone || retryingUnsure) && !racedText;
+    if (!toName) setUnsureRole(null);
+    setStep(toName ? "name" : "role");
   };
   /** Adds the member from its template. `connect` is the step's Connect: the member is added, and the sign-ins open after. */
   const add = async (connect: boolean) => {

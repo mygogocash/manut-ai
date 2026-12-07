@@ -623,9 +623,14 @@ function ShopTeam({ shop }: { shop: string | null }) {
         if (!live || connReads.current !== gen) return;
         if (shop === null || res.shop === shop || res.shop === null) {
           setSignIns(res.signIns);
+        } else {
+          setSignIns(null);
         }
       } catch {
-        // Silent fallback: never claim a member needs a sign-in when connections could not be read.
+        // Clear any earlier read so a failed refresh falls back to unknown instead of showing stale sign-in coverage.
+        if (live && connReads.current === gen) {
+          setSignIns(null);
+        }
       } finally {
         own.close();
       }

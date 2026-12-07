@@ -18,13 +18,21 @@ describe("matchAddFromChat", () => {
 
   it("opens on the role picker when add intent has no specific role or mentions multiple roles", () => {
     expect(matchAddFromChat("Add a new team member")).toEqual({ template: null });
+    expect(matchAddFromChat("Add one more team member")).toEqual({ template: null });
+    expect(matchAddFromChat("Add one more teammate for LINE")).toEqual({ template: "nam" });
     expect(matchAddFromChat("Add a teammate for LINE replies and accounting")).toEqual({ template: null });
   });
 
-  it("ignores ordinary chat, negated requests, human-helper invites, and huge pastes", () => {
+  it("ignores ordinary chat, negated requests, bare 'add one' sentences, human-helper invites, and huge pastes", () => {
     expect(matchAddFromChat("How many orders came in today?")).toBeNull();
+    expect(matchAddFromChat("Add one more order to the report")).toBeNull();
+    expect(matchAddFromChat("Add one more post for tomorrow")).toBeNull();
+    expect(matchAddFromChat("Add another one to the invoice")).toBeNull();
     expect(matchAddFromChat("Please don't add a new team member yet")).toBeNull();
     expect(matchAddFromChat("Don\u2019t add Nam")).toBeNull();
+    expect(matchAddFromChat("I don't need a teammate for accounting.")).toBeNull();
+    expect(matchAddFromChat("Don\u2019t want a new assistant for Instagram")).toBeNull();
+    expect(matchAddFromChat("I do not need a team member for LINE")).toBeNull();
     expect(matchAddFromChat("ไม่ต้องเพิ่มสมาชิกตอนนี้")).toBeNull();
     expect(matchAddFromChat("メンバーを追加しないで")).toBeNull();
     expect(matchAddFromChat("Invite a helper to approve messages")).toBeNull();

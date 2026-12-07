@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { setLang } from "../i18n";
 import { AddRaced, AddUnsure } from "../state/teamAdd";
 import { MEMBER_TEMPLATES } from "../runtime/mission";
-import { addFailureText, addMemberOffer, addsAt, addTeamMember, afterAdd, finalName, focusStart, heldRole, makeAddId, MAX_MEMBER_NAME, memberNeedsSignIn, nameLength, nameProblem, needsSignIn, powerRows, stepsFor, typedName, undoKey, undoRemoval } from "./addMemberRules";
+import { addFailureText, addMemberOffer, addsAt, addTeamMember, afterAdd, finalName, focusStart, heldRole, makeAddId, MAX_MEMBER_NAME, memberNeedsSignIn, nameLength, nameProblem, needsSignIn, otherMemberNames, powerRows, stepsFor, typedName, undoKey, undoRemoval } from "./addMemberRules";
 
 afterEach(() => setLang("en"));
 
@@ -533,5 +533,18 @@ describe("Item 327b rules (plan limit, Needs LINE, makeAddId, AddRaced)", () => 
       },
     });
     expect(undone).toEqual({ kind: "restored", team });
+  });
+
+  it("keeps other members' names blocked during an uncertain retry while allowing the member's own name", () => {
+    const others = otherMemberNames(["Manut", "Nam", "Pim"], "Nam");
+    expect(others).toEqual(["Manut", "Pim"]);
+    expect(nameProblem("Nam", others)).toBeNull();
+    expect(nameProblem("Pim", others)).toBe("taken");
+    expect(nameProblem("pim", others)).toBe("taken");
+    expect(nameProblem("", others)).toBe("empty");
+    expect(nameProblem("a".repeat(MAX_MEMBER_NAME + 1), others)).toBe("long");
+    // Drops at most one occurrence matching ownName (case/NFC-insensitive), and keeps every name when ownName is absent.
+    expect(otherMemberNames(["Manut", "nam", "Nam"], "Nam")).toEqual(["Manut", "Nam"]);
+    expect(otherMemberNames(["Manut", "Nam"], null)).toEqual(["Manut", "Nam"]);
   });
 });

@@ -863,6 +863,11 @@ describe("usual hours and the Security page (item 237k)", () => {
       await ask("people.inviteApprovalDecision", { shop: SHOP_A.id, approval: fastAsk.approval, approve: true });
       const fastMade = await ask("people.invite", { shop: SHOP_A.id, name: "Clock", identity: { kind: "email", address: "clock@example.com" }, approval: fastAsk.approval.id });
       expect(fastMade.invite.name).toBe("Clock");
+      expect(api.to("POST", INVITE_PATH).at(-1)?.body).toEqual({
+        name: "Clock",
+        identity: { kind: "email", address: "clock@example.com" },
+        approval: fastAsk.approval.id,
+      });
     } finally {
       fastClockSpy.mockRestore();
     }
@@ -908,5 +913,121 @@ describe("usual hours and the Security page (item 237k)", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect((await ask("people.list", {})).shop).toBe(SHOP_A.id);
     expect((await refusal(ask("people.inviteApprovalDecision", { shop: SHOP_A.id, approval, approve: true })))?.code).toBe("approval_required");
+  });
+
+  it("withholds the invite link and drops in-flight approval replies the moment sign-out begins (before revocation finishes)", async () => {
+    const { api, ask, session } = await setup({ shops: true });
+    let seq = 0;
+    const records = new Map<string, ApprovalRecord>();
+    api.on("POST", INVITE_APPROVAL_PATH, (req) => {
+      const id = `inv-chain-${++seq}`;
+      const body = req.body as { name: string; identity: unknown };
+      const opened = openTransition(
+        undefined,
+        {
+          id,
+          kind: "message",
+          expiresAt: NOW + 600_000,
+          detail: { action: "people.invite", tenant: SHOP_A.id, shopName: SHOP_A.name, name: body.name, identity: body.identity },
+          options: [
+            { id: "approve", label: "Approve invite", effect: "approve" },
+            { id: "decline", label: "Cancel", effect: "decline" },
+          ],
+        },
+        NOW,
+      );
+      if (!opened.result.ok || !opened.next) throw new Error("openTransition failed");
+      records.set(id, opened.next);
+      return { status: 200, json: { request: opened.result.request } };
+    });
+    api.on("POST", INVITE_APPROVAL_DECISION_PATH, (req) => {
+      const body = req.body as { approval: string; seenRevision: number; approve: boolean };
+      const rec = records.get(body.approval);
+      if (!rec) return { status: 404, json: { error: "approval_not_found" } };
+      const decided = decideTransition(
+        rec,
+        { requestId: body.approval, seenRevision: body.seenRevision, optionId: body.approve ? "approve" : "decline", decidedBy: "owner", role: "owner" },
+        { now: NOW, running: {} },
+      );
+      if (!decided.result.ok) return { status: 409, json: { error: decided.result.refused } };
+      if (decided.next) records.set(body.approval, decided.next);
+      return { status: 200, json: { decision: decided.result.decision } };
+    });
+    api.on("DELETE", "/v1/auth/session", { status: 200, json: { revoked: true } });
+
+    const email = { kind: "email" as const, address: "secret@example.com" };
+    const { approval } = await ask("people.inviteApproval", { shop: SHOP_A.id, name: "Secret", identity: email });
+    await ask("people.inviteApprovalDecision", { shop: SHOP_A.id, approval, approve: true });
+
+    // Hold both POST /v1/people/invites and DELETE /v1/auth/session so sign-out is mid-flight (letGo bumped signInChain, revocation still pending).
+    const inviteGate = api.hold("POST", INVITE_PATH);
+    const revokeGate = api.hold("DELETE", "/v1/auth/session");
+    const inFlightInvite = ask("people.invite", { shop: SHOP_A.id, name: "Secret", identity: email, approval: approval.id });
+    await vi.waitFor(() => expect(api.to("POST", INVITE_PATH)).toHaveLength(1));
+
+    const signingOut = session.signOut();
+    await vi.waitFor(() => expect(api.to("DELETE", "/v1/auth/session")).toHaveLength(1));
+    // Release the 200 invite response containing the secret inviteUrl BEFORE signOut finishes: caller must get signed_out, never the link.
+    inviteGate.release();
+    expect((await refusal(inFlightInvite))?.code).toBe("signed_out");
+    revokeGate.release();
+    await signingOut;
+  });
+
+  it("serializes concurrent Approve and Decline so a late Decline never detaches an approved invite (item 327b)", async () => {
+    const { api, ask } = await setup({ shops: true });
+    let seq = 0;
+    const records = new Map<string, ApprovalRecord>();
+    api.on("POST", INVITE_APPROVAL_PATH, (req) => {
+      const id = `inv-race-${++seq}`;
+      const body = req.body as { name: string; identity: unknown };
+      const opened = openTransition(
+        undefined,
+        {
+          id,
+          kind: "message",
+          expiresAt: NOW + 600_000,
+          detail: { action: "people.invite", tenant: SHOP_A.id, shopName: SHOP_A.name, name: body.name, identity: body.identity },
+          options: [
+            { id: "approve", label: "Approve invite", effect: "approve" },
+            { id: "decline", label: "Cancel", effect: "decline" },
+          ],
+        },
+        NOW,
+      );
+      if (!opened.result.ok || !opened.next) throw new Error("openTransition failed");
+      records.set(id, opened.next);
+      return { status: 200, json: { request: opened.result.request } };
+    });
+    api.on("POST", INVITE_APPROVAL_DECISION_PATH, (req) => {
+      const body = req.body as { approval: string; seenRevision: number; approve: boolean };
+      const rec = records.get(body.approval);
+      if (!rec) return { status: 404, json: { error: "approval_not_found" } };
+      const decided = decideTransition(
+        rec,
+        { requestId: body.approval, seenRevision: body.seenRevision, optionId: body.approve ? "approve" : "decline", decidedBy: "owner", role: "owner" },
+        { now: NOW, running: {} },
+      );
+      if (!decided.result.ok) return { status: 409, json: { error: decided.result.refused } };
+      if (decided.next) records.set(body.approval, decided.next);
+      return { status: 200, json: { decision: decided.result.decision } };
+    });
+
+    const email = { kind: "email" as const, address: "race@example.com" };
+    const { approval } = await ask("people.inviteApproval", { shop: SHOP_A.id, name: "Race", identity: email });
+    const decisionGate = api.hold("POST", INVITE_APPROVAL_DECISION_PATH);
+    const approveCall = ask("people.inviteApprovalDecision", { shop: SHOP_A.id, approval, approve: true });
+    await vi.waitFor(() => expect(api.to("POST", INVITE_APPROVAL_DECISION_PATH)).toHaveLength(1));
+    // Start a competing Decline while Approve is still in flight.
+    const declineCall = ask("people.inviteApprovalDecision", { shop: SHOP_A.id, approval, approve: false });
+
+    decisionGate.release();
+    await expect(approveCall).resolves.toEqual({});
+    expect((await refusal(declineCall))?.code).toBe("already_decided");
+    // Only the owner's Approve hit the API; the late Decline did not send a second POST or detach the approved entry.
+    expect(api.to("POST", INVITE_APPROVAL_DECISION_PATH)).toHaveLength(1);
+    const made = await ask("people.invite", { shop: SHOP_A.id, name: "Race", identity: email, approval: approval.id });
+    expect(made.invite.name).toBe("Race");
+    expect(api.to("POST", INVITE_PATH).at(-1)?.body).toEqual({ name: "Race", identity: email, approval: approval.id });
   });
 });

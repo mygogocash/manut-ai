@@ -2202,6 +2202,7 @@ export class HttpHost {
       // Settings › People: who can use Manut AI for the shop, invites, removal and cover, with the owner's session (people.ts).
       ...peopleHandlers(this.ownerLink(), {
         generation: () => this.forgotten,
+        chain: () => this.session.signInChain,
         onForget: (clear) => this.onForget.push(clear),
       }),
       // Settings › Permission: the shop's consent to cloud work, read, given and withdrawn with the owner's session (consent.ts).

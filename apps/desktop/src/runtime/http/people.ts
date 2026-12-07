@@ -207,6 +207,8 @@ type Handlers = { [K in keyof PeopleOps]: (p: PeopleOps[K]["params"]) => Promise
 /** Optional lifecycle hook so `HttpHost` clears held invite approvals on sign-out / stop and rejects stale in-flight replies. */
 export interface PeopleSessionLifecycle {
   generation: () => number;
+  /** Synchronously bumped in `ApiSession.letGo()` the moment sign-out, account deletion, or session expiry begins, before async revocation finishes. */
+  chain?: () => number;
   onForget?: (clear: () => void) => void;
 }
 
@@ -237,9 +239,19 @@ export function peopleHandlers(link: OwnerLink, session?: PeopleSessionLifecycle
     return v;
   };
   // Live invite approvals held in memory only (never cached offline), keyed by approval id. Cleared on sign-out / stop.
-  const inviteApprovals = new Map<string, { shop: string; name: string; identity: PersonIdentity; request: ApprovalRequest; approved: boolean; gen: number }>();
-  session?.onForget?.(() => inviteApprovals.clear());
+  const inviteApprovals = new Map<
+    string,
+    { shop: string; name: string; identity: PersonIdentity; request: ApprovalRequest; approved: boolean; gen: number; chain: number }
+  >();
+  // Serializes concurrent decisions for the same approval id so a late workspace-switch/unmount Decline cannot race or detach an in-flight Approve.
+  const decisionLocks = new Map<string, Promise<void>>();
+  session?.onForget?.(() => {
+    inviteApprovals.clear();
+    decisionLocks.clear();
+  });
   const sessionGen = () => session?.generation() ?? 0;
+  const sessionChain = () => session?.chain?.() ?? 0;
+  const sessionChanged = (gen: number, chain: number) => sessionGen() !== gen || sessionChain() !== chain;
   const pruneInviteApprovals = () => {
     // Bound in-memory approvals strictly by FIFO count; expiry is enforced by the server clock so fast client clocks never reject fresh asks.
     while (inviteApprovals.size >= MAX_HELD_INVITE_APPROVALS) {
@@ -276,8 +288,9 @@ export function peopleHandlers(link: OwnerLink, session?: PeopleSessionLifecycle
       const identity = identityOk(p.identity);
       if (!identity) throw refusal("bad_identity");
       const gen = sessionGen();
+      const chain = sessionChain();
       const json = ok(await link.write(shop, INVITE_APPROVAL_PATH, { name, identity }), shop, true);
-      if (sessionGen() !== gen) throw new OpError("signed_out", t("rt.signedOut"));
+      if (sessionChanged(gen, chain)) throw new OpError("signed_out", t("rt.signedOut"));
       let request: ApprovalRequest | undefined;
       try {
         request = isObj(json) ? toKnownRequest(decodeRequest(json.request)) : undefined;
@@ -304,7 +317,7 @@ export function peopleHandlers(link: OwnerLink, session?: PeopleSessionLifecycle
         throw unreadable();
       }
       pruneInviteApprovals();
-      inviteApprovals.set(request.id, { shop, name, identity, request, approved: false, gen });
+      inviteApprovals.set(request.id, { shop, name, identity, request, approved: false, gen, chain });
       const approval: InviteApproval = { id: request.id, revision: request.revision };
       return { approval };
     },
@@ -313,38 +326,69 @@ export function peopleHandlers(link: OwnerLink, session?: PeopleSessionLifecycle
       link.live();
       const shop = target(p.shop);
       const approval = p.approval;
+      const approvalId = isObj(approval) && typeof approval.id === "string" ? approval.id : null;
+      if (!approvalId) throw refusal("approval_required");
       const gen = sessionGen();
-      const held = isObj(approval) && typeof approval.id === "string" ? inviteApprovals.get(approval.id) : null;
-      if (!held || held.gen !== gen || held.shop !== shop || held.request.revision !== approval.revision) throw refusal("approval_required");
-      let json: unknown;
+      const chain = sessionChain();
+      const prev = decisionLocks.get(approvalId);
+      let release!: () => void;
+      const mine = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const tail = (prev ?? Promise.resolve()).then(() => mine);
+      decisionLocks.set(approvalId, tail);
       try {
-        json = ok(
-          await link.write(shop, INVITE_APPROVAL_DECISION_PATH, { approval: approval.id, seenRevision: approval.revision, approve: p.approve }),
-          shop,
-          true,
-        );
-      } catch (e) {
-        if (e instanceof OpError && TERMINAL_APPROVAL_CODES.has(e.code)) inviteApprovals.delete(approval.id);
-        throw e;
+        if (prev) await prev;
+        if (sessionChanged(gen, chain)) throw new OpError("signed_out", t("rt.signedOut"));
+        const held = inviteApprovals.get(approvalId);
+        if (!held || held.gen !== gen || held.chain !== chain || held.shop !== shop || held.request.revision !== approval.revision) {
+          throw refusal("approval_required");
+        }
+        // Once approved, a late decline from a workspace switch or unmount must never hit the API or detach the approved entry.
+        if (!p.approve && held.approved) {
+          throw refusal("already_decided");
+        }
+        let json: unknown;
+        try {
+          json = ok(
+            await link.write(shop, INVITE_APPROVAL_DECISION_PATH, { approval: approval.id, seenRevision: approval.revision, approve: p.approve }),
+            shop,
+            true,
+          );
+        } catch (e) {
+          if (sessionChanged(gen, chain)) throw new OpError("signed_out", t("rt.signedOut"));
+          // Never delete an already-approved entry on a decline's `already_decided` so the owner's approved invite still proceeds.
+          if (
+            e instanceof OpError &&
+            TERMINAL_APPROVAL_CODES.has(e.code) &&
+            !(e.code === "already_decided" && !p.approve && inviteApprovals.get(approvalId)?.approved)
+          ) {
+            inviteApprovals.delete(approvalId);
+          }
+          throw e;
+        }
+        if (sessionChanged(gen, chain)) throw new OpError("signed_out", t("rt.signedOut"));
+        let decided = false;
+        try {
+          const decision = isObj(json) ? decodeDecision(json.decision) : null;
+          decided =
+            !!decision &&
+            decision.requestId === approval.id &&
+            decision.seenRevision === held.request.revision &&
+            decision.role === "owner" &&
+            Boolean(decision.decidedBy) &&
+            decision.optionId === (p.approve ? "approve" : "decline");
+        } catch {
+          decided = false;
+        }
+        if (!decided) throw unreadable();
+        if (p.approve) held.approved = true;
+        else inviteApprovals.delete(approvalId);
+        return {};
+      } finally {
+        release();
+        if (decisionLocks.get(approvalId) === tail) decisionLocks.delete(approvalId);
       }
-      if (sessionGen() !== gen) throw new OpError("signed_out", t("rt.signedOut"));
-      let decided = false;
-      try {
-        const decision = isObj(json) ? decodeDecision(json.decision) : null;
-        decided =
-          !!decision &&
-          decision.requestId === approval.id &&
-          decision.seenRevision === held.request.revision &&
-          decision.role === "owner" &&
-          Boolean(decision.decidedBy) &&
-          decision.optionId === (p.approve ? "approve" : "decline");
-      } catch {
-        decided = false;
-      }
-      if (!decided) throw unreadable();
-      if (p.approve) held.approved = true;
-      else inviteApprovals.delete(approval.id);
-      return {};
     },
 
     "people.invite": async (p) => {
@@ -355,10 +399,11 @@ export function peopleHandlers(link: OwnerLink, session?: PeopleSessionLifecycle
       const identity = identityOk(p.identity);
       if (!identity) throw refusal("bad_identity");
       const gen = sessionGen();
+      const chain = sessionChain();
       const body: Record<string, unknown> = { name, identity };
       if (p.approval !== undefined) {
         const held = typeof p.approval === "string" ? inviteApprovals.get(p.approval) : null;
-        if (!held || held.gen !== gen || held.shop !== shop || !held.approved || held.name !== name || !sameIdentity(held.identity, identity)) {
+        if (!held || held.gen !== gen || held.chain !== chain || held.shop !== shop || !held.approved || held.name !== name || !sameIdentity(held.identity, identity)) {
           throw refusal("approval_required");
         }
         body.approval = p.approval;
@@ -368,10 +413,19 @@ export function peopleHandlers(link: OwnerLink, session?: PeopleSessionLifecycle
       try {
         json = ok(await link.write(shop, INVITE_PATH, body), shop, true);
       } catch (e) {
+        if (sessionChanged(gen, chain)) {
+          if (typeof p.approval === "string") inviteApprovals.delete(p.approval);
+          throw new OpError("signed_out", t("rt.signedOut"));
+        }
         if (typeof p.approval === "string" && e instanceof OpError && TERMINAL_APPROVAL_CODES.has(e.code)) {
           inviteApprovals.delete(p.approval);
         }
         throw e;
+      }
+      // Withhold the returned one-time join URL if sign-out, account deletion, or host stop began while the request was in flight.
+      if (sessionChanged(gen, chain)) {
+        if (typeof p.approval === "string") inviteApprovals.delete(p.approval);
+        throw new OpError("signed_out", t("rt.signedOut"));
       }
       if (typeof p.approval === "string") inviteApprovals.delete(p.approval);
       const made = isObj(json) ? decodeInvite(json.invite) : null;

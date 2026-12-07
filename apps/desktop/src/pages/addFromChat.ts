@@ -15,13 +15,13 @@ const READY_TEMPLATES: readonly ReadyTemplate[] = ["nam", "pim", "ton"];
 
 /** Negations and human-helper invite requests that must never suggest adding an AI team member. */
 const NEGATED =
-  /\b(?:don['\u2019]?t|do\s+not|never|no\s+need\s+to|not\s+going\s+to|stop)\s+(?:add|create|hire|set\s+up|setup|get|bring\s+on)\b|(?:ไม่|อย่า)[^.,!?\n]{0,16}(?:เพิ่ม|สร้าง)|追加し(?:ない|なくて)|不要|추가하지|추가\s*안|필요\s*없|不要(?:添加|新增|增加)|不用(?:添加|新增|增加)|别(?:添加|新增|增加)/i;
+  /\b(?:don['\u2019]?t|do\s+not|never|no\s+need\s+to|not\s+going\s+to|stop)\s+(?:add|create|hire|set\s+up|setup|get|bring\s+on|need|want)\b|(?:ไม่|อย่า)[^.,!?\n]{0,16}(?:เพิ่ม|สร้าง)|追加し(?:ない|なくて)|不要|추가하지|추가\s*안|필요\s*없|不要(?:添加|新增|增加)|不用(?:添加|新增|增加)|别(?:添加|新增|增加)/i;
 
 const HUMAN_INVITE = /\binvite\s+(?:a\s+|my\s+)?(?:helper|person|staff|someone|teammate)\b|เชิญผู้ช่วย|ヘルパーを招待|도우미.*초대|邀请助手/i;
 
 /** Explicit intent to add a team member (EN, TH, JA, KO, ZH). */
 const ADD_INTENT =
-  /\b(?:add|create|hire|set\s+up|setup|bring\s+on)\s+(?:(?:a|an|another|one\s+more)\s+)?(?:new\s+)?(?:team\s*member|member|teammate|assistant|bot|agent|someone|one)\b|\b(?:add|set\s+up|setup|hire|bring\s+on)\s+(?:nam|pim|ton)\b|\b(?:need|want)\s+(?:(?:a|an|another)\s+)?(?:new\s+)?(?:team\s*member|member|teammate|assistant|bot|someone)\s+(?:to|for)\b|(?:เพิ่ม|สร้าง|เอา)(?:สมาชิก|ทีมงาน|ผู้ช่วย|บอท|น้อง|คนช่วย|น้ำ|พิมพ์|ต้น)|(?:メンバー|チームメンバー|アシスタント|担当).{0,10}(?:追加|入れ|雇|作成)|(?:追加|作成).{0,6}(?:メンバー|アシスタント)|(?:멤버|팀원|어시스턴트|담당자).{0,10}(?:추가|만들|고용)|(?:添加|新增|增加|创建|招聘).{0,10}(?:成员|团队成员|助手|机器人)/i;
+  /\b(?:add|create|hire|set\s+up|setup|bring\s+on)\s+(?:(?:a|an|another|one\s+more)\s+)?(?:new\s+)?(?:team\s*member|member|teammate|assistant|bot|agent|someone)\b|\b(?:add|set\s+up|setup|hire|bring\s+on)\s+(?:nam|pim|ton)\b|\b(?:need|want)\s+(?:(?:a|an|another)\s+)?(?:new\s+)?(?:team\s*member|member|teammate|assistant|bot|someone)\s+(?:to|for)\b|(?:เพิ่ม|สร้าง|เอา)(?:สมาชิก|ทีมงาน|ผู้ช่วย|บอท|น้อง|คนช่วย|น้ำ|พิมพ์|ต้น)|(?:メンバー|チームメンバー|アシスタント|担当).{0,10}(?:追加|入れ|雇|作成)|(?:追加|作成).{0,6}(?:メンバー|アシスタント)|(?:멤버|팀원|어시스턴트|담당자).{0,10}(?:추가|만들|고용)|(?:添加|新增|增加|创建|招聘).{0,10}(?:成员|团队成员|助手|机器人)/i;
 
 /** Role-specific hints mapping cleanly to the three ready templates. */
 const ROLE_HINTS: readonly { template: ReadyTemplate; pattern: RegExp }[] = [

@@ -1,0 +1,131 @@
+// @vitest-environment jsdom
+// Live ShopTeam connections.list refresh behavior (item 327b): when a reconnect refresh fails, stale sign-in coverage is cleared
+// back to unknown (null) instead of keeping an outdated "Needs LINE" prompt on the tile.
+import { act, useSyncExternalStore } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { setLang } from "../i18n";
+import type { TeamState } from "../runtime/mission";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const fixture = vi.hoisted(() => {
+  const st = {
+    conn: "open" as "open" | "offline",
+    hello: { capabilities: ["rename"] },
+    shops: { current: "pilot:a" as string | null, switching: null as string | null, list: [{ id: "pilot:a", name: "Shop A", owner: "Fon", role: "owner" as const }] },
+    bots: [
+      { name: "buddy", display_name: "Manut", description: "Lead", status: "idle", running: false, paused: false, busy: false, jobs: 0, skills: [] },
+      { name: "nam", display_name: "Nam", description: "Replies", status: "idle", running: false, paused: false, busy: false, jobs: 0, skills: [] },
+    ],
+    chats: {} as Record<string, unknown>,
+    ui: { addMemberDraft: null, pinned: [] as string[], roster: ["buddy", "nam"] as string[] },
+  };
+  const listeners = new Set<() => void>();
+  const team: TeamState = { paused: false, since: null, members: ["nam"], routines: 0, running: [], holds: "team", templates: ["pim", "ton"] };
+  return {
+    st,
+    listeners,
+    team,
+    connHandler: vi.fn<() => Promise<{ shop: string | null; signIns: { members: string[]; state: "working" | "broken" }[] }>>(),
+  };
+});
+
+vi.mock("../state/store", async (original) => {
+  const actual = await original<typeof import("../state/store")>();
+  return {
+    ...actual,
+    useStore: () => {
+      const snap = useSyncExternalStore(
+        (l) => (fixture.listeners.add(l), () => fixture.listeners.delete(l)),
+        () => JSON.stringify(fixture.st),
+      );
+      return {
+        ...JSON.parse(snap),
+        openPage: vi.fn(),
+        reloadBots: vi.fn(async () => undefined),
+        clearAddMemberDraft: vi.fn(),
+        openBot: vi.fn(),
+        teamPause: vi.fn(async () => fixture.team),
+        teamResume: vi.fn(async () => fixture.team),
+        teamPauseMember: vi.fn(async () => fixture.team),
+        teamResumeMember: vi.fn(async () => fixture.team),
+        teamAdd: vi.fn(async () => fixture.team),
+        teamRename: vi.fn(async () => ({})),
+        teamRemoval: vi.fn(),
+        teamRemovalDecision: vi.fn(),
+        teamRemove: vi.fn(async () => fixture.team),
+      };
+    },
+    getStore: () => ({
+      getState: () => fixture.st,
+      actions: { teamState: vi.fn(async () => fixture.team), teamAdd: vi.fn(async () => fixture.team) },
+    }),
+    can: () => true,
+  };
+});
+vi.mock("../runtime", async (original) => ({
+  ...(await original<typeof import("../runtime")>()),
+  runtimeKind: () => "http",
+  createRuntime: () => ({
+    status: "open",
+    connect: async () => undefined,
+    close: () => undefined,
+    onAny: () => () => undefined,
+    request: (op: string) => {
+      if (op === "connections.list") return fixture.connHandler();
+      return Promise.resolve({});
+    },
+  }),
+}));
+vi.mock("../ui", async (original) => ({ ...(await original<typeof import("../ui")>()), Avatar: () => null }));
+vi.mock("./TeamPeople", () => ({ TeamPeople: () => null }));
+vi.mock("../jobs/useJobs", () => ({ useJobs: () => [] }));
+vi.mock("../palette/place", () => ({ usePlace: () => undefined }));
+
+const { TeamPage } = await import("./TeamPage");
+
+const emit = () => {
+  for (const l of fixture.listeners) l();
+};
+
+describe("TeamPage connections.list refresh failure (item 327b)", () => {
+  let host: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    setLang("en");
+    fixture.st.conn = "open";
+    fixture.connHandler.mockReset();
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    host.remove();
+  });
+
+  it("clears stale Needs LINE coverage back to unknown when a reconnect refresh fails", async () => {
+    fixture.connHandler
+      .mockResolvedValueOnce({ shop: "pilot:a", signIns: [] })
+      .mockRejectedValueOnce(new Error("unavailable"));
+
+    await act(async () => root.render(<TeamPage />));
+    await vi.waitFor(() => expect(host.querySelector('[data-testid="team-needs-signin-nam"]')).not.toBeNull());
+    expect(host.querySelector('[data-testid="team-needs-signin-nam"]')?.textContent).toContain("Needs LINE");
+
+    // Drop offline and reconnect: the refresh fails, so stale signIns is cleared to null and Needs LINE disappears.
+    await act(async () => {
+      fixture.st.conn = "offline";
+      emit();
+    });
+    await act(async () => {
+      fixture.st.conn = "open";
+      emit();
+    });
+    await vi.waitFor(() => expect(fixture.connHandler).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(host.querySelector('[data-testid="team-needs-signin-nam"]')).toBeNull());
+  });
+});
