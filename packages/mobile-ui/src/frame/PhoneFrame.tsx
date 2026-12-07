@@ -611,7 +611,8 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
         </div>
       );
   } else if (page.kind === "home") {
-    const feed = cloudOn && words.feed ? <FeedCard feed={reads.feed} words={words.feed} w={cloudReadsEn} s={s} now={now} retry={() => void reads.retry()} pinned={brief?.id} partial={reads.feedPartial} /> : null;
+    const feed = cloudOn && words.feed ? <FeedCard feed={reads.feed} words={words.feed} w={cloudReadsEn} s={s} now={now} retry={() => void reads.retry()} pinned={brief?.id} partial={reads.feedPartial}
+      open={{ has: { settings: sw != null }, go: (place) => (place === "settings" ? openSettings() : go({ kind: place })) }} /> : null;
     const waiting = cloudOn && cloudNeedsState.needs?.ok ? cloudNeedsState.needs.asks : [];
     const first = waiting[0] ? (detailOf(waiting[0].approval.record.request).text ?? cloudReadsEn.waiting) : "";
     const cloudNeeds = waiting.length > 0 ? { count: waiting.length, title: first, open: () => go({ kind: "manut" }) } : null;
