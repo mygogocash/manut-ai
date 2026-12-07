@@ -103,8 +103,8 @@ gives these roads tools, each tool call goes through approval-core's ask as the 
 ## Left
 
 1. Item 304c: where the allowance answers in Connected (the owner's call, above), and streaming, which needs the gateway to
-   stream with its hold and settle intact. Settings reads the allowance once when it opens, so a workspace switched while the
-   page stays open shows the earlier workspace's use until it is opened again.
+   stream with its hold and settle intact. Settings reads the allowance when it opens and again when the workspace switches,
+   dropping the earlier workspace's use at once; it does not poll, so use by another device shows only on the next open or switch.
 2. A model menu for the own-key road, and more providers (Gemini, OpenRouter).
 3. A keychain on Windows and Linux: there the keys row says this computer cannot keep a key yet.
 4. Tools on the own-key and hosted roads, each through approval-core.
