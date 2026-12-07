@@ -44,8 +44,11 @@ const REGEX_AFTER_KEYWORDS = new Set([
 /** Control-statement keywords whose `(...)` header can be immediately followed by a statement starting with a regex literal. */
 const CONTROL_PAREN_KEYWORDS = new Set(["for", "if", "while", "with"]);
 
-const isIdentStart = (ch: string): boolean => /[A-Za-z_$]/.test(ch);
-const isIdentPart = (ch: string): boolean => /[A-Za-z0-9_$]/.test(ch);
+// Identifiers follow ECMAScript's ID_Start and ID_Continue so a name such as `π` or an astral letter is one identifier
+// and a following `/` divides. The callers pass whole code points, never single UTF-16 units of a surrogate pair.
+const isIdentStart = (ch: string): boolean => /[\p{ID_Start}_$]/u.test(ch);
+const isIdentPart = (ch: string): boolean => /[\p{ID_Continue}$\u200C\u200D]/u.test(ch);
+const codePointAt = (text: string, at: number): string => String.fromCodePoint(text.codePointAt(at)!);
 
 /** Tokenizes TypeScript source while skipping comments, strings, template literals (scanning `${...}` expressions),
  *  and regex literals so module specifiers are read only from real import/export syntax. */
@@ -61,6 +64,8 @@ function tokenize(source: string): Token[] {
   const parenIsForHeader: boolean[] = [];
   let i = 0;
   let canStartRegex = true;
+  // Index of the last token that was a postfix `!`, so a second `!` straight after it is also postfix (`a!! / 2`).
+  let postfixBangAt = -1;
 
   const isPropertyDot = (tok: Token | undefined): boolean => tok?.kind === "punct" && (tok.value === "." || tok.value === "?.");
 
@@ -155,10 +160,10 @@ function tokenize(source: string): Token[] {
       canStartRegex = false;
       continue;
     }
-    if (isIdentStart(ch)) {
+    if (isIdentStart(codePointAt(source, i))) {
       const start = i;
-      i++;
-      while (i < n && isIdentPart(source[i]!)) i++;
+      i += codePointAt(source, i).length;
+      while (i < n && isIdentPart(codePointAt(source, i))) i += codePointAt(source, i).length;
       const value = source.slice(start, i);
       tokens.push({ kind: "ident", value });
       const prevTok = tokens[tokens.length - 2];
@@ -242,7 +247,9 @@ function tokenize(source: string): Token[] {
       (prevForBang.kind === "string" ||
         prevForBang.kind === "other" ||
         (prevForBang.kind === "ident" && !REGEX_AFTER_KEYWORDS.has(prevForBang.value)) ||
-        (prevForBang.kind === "punct" && (prevForBang.value === ")" || prevForBang.value === "]")));
+        (prevForBang.kind === "punct" && (prevForBang.value === ")" || prevForBang.value === "]")) ||
+        (prevForBang.kind === "punct" && prevForBang.value === "!" && postfixBangAt === tokens.length - 1));
+    if (isPostfixBang) postfixBangAt = tokens.length;
     tokens.push({ kind: "punct", value: ch });
     i++;
     canStartRegex = ch !== "]" && !isPostfixBang;
@@ -306,7 +313,21 @@ function extractModuleSpecifiers(source: string): string[] {
           depth++;
         } else if (cur.kind === "punct" && cur.value === "}") {
           depth = Math.max(0, depth - 1);
-        } else if (depth === 0 && cur.kind === "punct" && (cur.value === ";" || cur.value === "=")) {
+        } else if (depth === 0 && cur.kind === "punct" && cur.value === "=") {
+          // `import R = require("./x")` and `import type R = require("./x")` name a module without `from`.
+          const req = tokens[j + 1];
+          const open = tokens[j + 2];
+          const arg = tokens[j + 3];
+          const close = tokens[j + 4];
+          if (
+            req?.kind === "ident" && req.value === "require" && open?.kind === "punct" && open.value === "(" &&
+            arg?.kind === "string" && close?.kind === "punct" && close.value === ")"
+          ) {
+            specifiers.push(arg.value);
+            i = j + 4;
+          }
+          break;
+        } else if (depth === 0 && cur.kind === "punct" && cur.value === ";") {
           break;
         } else if (depth === 0 && cur.kind === "ident" && cur.value === "from" && tokens[j + 1]?.kind === "string") {
           specifiers.push(tokens[j + 1]!.value);
@@ -572,6 +593,24 @@ describe("import extractor and cycle detector", () => {
     expect(extractModuleSpecifiers('const n = a[0]! / 2; const m = (b)! / 3; import("./remote");')).toEqual(["./remote"]);
     expect(extractModuleSpecifiers('const ok = !/import(".")/.test(text);\nimport "./real";')).toEqual(["./real"]);
     expect(extractModuleSpecifiers('function f() { return !/import(".")/.test(text); }\nimport "./real";')).toEqual(["./real"]);
+  });
+
+  it("keeps division after repeated postfix assertions out of regex mode", () => {
+    expect(extractModuleSpecifiers('const n = maybe!! / 2; import("./remote");')).toEqual(["./remote"]);
+    expect(extractModuleSpecifiers('const n = maybe!!! / 2; import("./remote");')).toEqual(["./remote"]);
+    expect(extractModuleSpecifiers('const ok = !!/import(".")/.test(text);\nimport "./real";')).toEqual(["./real"]);
+  });
+
+  it("reads non-ASCII and astral identifiers as identifiers, so a following slash divides", () => {
+    expect(extractModuleSpecifiers('const π = 8; const half = π / 2; import("./remote");')).toEqual(["./remote"]);
+    expect(extractModuleSpecifiers('const \u{1D4D0} = 8; const h = \u{1D4D0} / 2; import("./remote");')).toEqual(["./remote"]);
+  });
+
+  it("records external import assignments, with or without `type`, and ignores ordinary require calls", () => {
+    expect(extractModuleSpecifiers('import type R = require("./remote"); export type Ref = R.MacRemote;')).toEqual(["./remote"]);
+    expect(extractModuleSpecifiers('import R = require("./remote");')).toEqual(["./remote"]);
+    expect(extractModuleSpecifiers('const R = require("./remote");')).toEqual([]);
+    expect(extractModuleSpecifiers('import A = B.C; import "./real";')).toEqual(["./real"]);
   });
 
   it("resolves an extensionless import to a declaration file, preferring .ts when both exist", () => {
