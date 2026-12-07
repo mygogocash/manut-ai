@@ -41,6 +41,18 @@ describe("matchAddFromChat", () => {
     expect(matchAddFromChat("メンバーを追加しません")).toBeNull();
     expect(matchAddFromChat("メンバーを追加したくない")).toBeNull();
     expect(matchAddFromChat("メンバーを追加せず、このまま続けます")).toBeNull();
+    // Negative forms of the other accepted add verbs (作成, 雇, 入れ, 만들, 고용, เอา) must refuse too.
+    expect(matchAddFromChat("アシスタントを作成しないで")).toBeNull();
+    expect(matchAddFromChat("アシスタントを作成せず")).toBeNull();
+    expect(matchAddFromChat("メンバーを雇わないで")).toBeNull();
+    expect(matchAddFromChat("メンバーを入れないで")).toBeNull();
+    expect(matchAddFromChat("회계 담당자를 만들지 마세요")).toBeNull();
+    expect(matchAddFromChat("회계 담당자를 만들지 말고")).toBeNull();
+    expect(matchAddFromChat("담당자를 고용하지 마세요")).toBeNull();
+    expect(matchAddFromChat("อย่าเอาผู้ช่วยตอนนี้")).toBeNull();
+    // Positive forms stay eligible.
+    expect(matchAddFromChat("アシスタントを作成して")).toEqual({ template: null });
+    expect(matchAddFromChat("회계 담당자를 만들어 주세요")).toEqual({ template: "ton" });
     expect(matchAddFromChat("不用创建成员")).toBeNull();
     expect(matchAddFromChat("别创建成员")).toBeNull();
     // "分别创建" means "create separately", so its 别 is not a negation.
