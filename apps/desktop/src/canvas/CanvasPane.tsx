@@ -64,7 +64,9 @@ export function CanvasPane({ label, onClose, inert, shows, onOver, children }: C
   // The room the chat and the canvas share is the stage around them: its width says how wide the canvas may be, and whether
   // both fit at all.
   useLayoutEffect(() => {
-    const room = pane.current?.parentElement;
+    // The nearest `.stage`, not the parent: App puts an inert `display: contents` slot between them, and an element with
+    // no box measures zero wide, which would leave the canvas never covering and never sized.
+    const room = pane.current?.closest<HTMLElement>(".stage") ?? pane.current?.parentElement;
     if (!room) return;
     const read = () => setRoomW(room.getBoundingClientRect().width);
     read();

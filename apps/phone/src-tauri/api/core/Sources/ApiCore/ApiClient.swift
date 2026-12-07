@@ -174,12 +174,13 @@ public final class ApiClient: NSObject, URLSessionDataDelegate, @unchecked Senda
     return http.value(forHTTPHeaderField: "Set-Cookie")
   }
 
-  /// What a finished task means for the page. A redirect, an answer over the cap or an answer that is not HTTP is
-  /// `failed`; an error the network caused is `offline`; anything else is `failed`.
+  /// What a finished task means for the page. An answer over the cap is `tooLarge` so large exports can direct the owner
+  /// to the web app without loosening the cap; a redirect or non-HTTP answer is `failed`; a network error is `offline`.
   static func outcome(
     response: URLResponse?, error: Error?, redirected: Bool, tooLarge: Bool, data: Data
   ) -> Result<(HTTPURLResponse, Data), ApiRefusal> {
-    if tooLarge || redirected { return .failure(.failed) }
+    if tooLarge { return .failure(.tooLarge) }
+    if redirected { return .failure(.failed) }
     if let error { return .failure(refusal(error)) }
     guard let http = response as? HTTPURLResponse else { return .failure(.failed) }
     if (300..<400).contains(http.statusCode) { return .failure(.failed) }

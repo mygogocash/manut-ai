@@ -7,6 +7,7 @@
 // No badge, progress bar, chips or section box. A run nobody has started says so ("Starts in 0:10" when it carries
 // a start time) and offers Start now / Edit as text; like "Ask in chat" they only put a request in the message box.
 import type { ReactNode } from "react";
+import { trimEndChars } from "../lib/linearText";
 import type { Bot } from "../lib/protocol";
 import { cliName, isRepaired, lengthOf, span, type AgentRun, type AgentRunSummary } from "../lib/runs";
 import { getStore, asksIn, useStore } from "../state/store";
@@ -15,7 +16,7 @@ import { AgentIcon, ModelIcon } from "../ui";
 import { modelName, runName } from "./format";
 
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
-const folder = (cwd: string) => cwd.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? cwd;
+const folder = (cwd: string) => trimEndChars(cwd, "/\\").split(/[\\/]/).pop() ?? cwd;
 
 export function PlanHeader({
   summary,

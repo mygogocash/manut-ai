@@ -18,13 +18,27 @@ const SOURCE = /\.(ts|tsx|mts|js|jsx|css)$/;
 /** Every source file under `dir`, leaving out installed packages and build output. */
 function filesUnder(dir: string): string[] {
   const out: string[] = [];
-  for (const name of readdirSync(dir)) {
+  // Reading directory entries with types avoids a separate stat syscall for every regular file and folder.
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const name = entry.name;
     if (name === "node_modules" || name === "dist" || name === "target" || name === "gen" || name.startsWith(".")) continue;
     const path = join(dir, name);
-    if (statSync(path).isDirectory()) out.push(...filesUnder(path));
+    const isDir = entry.isDirectory() || (entry.isSymbolicLink() && statSync(path).isDirectory());
+    if (isDir) out.push(...filesUnder(path));
     else if (SOURCE.test(name)) out.push(path);
   }
   return out;
+}
+
+const fileTextCache = new Map<string, string>();
+/** Reads each source file once per test run so repeated boundary checks share the same text. */
+function readSource(path: string): string {
+  let text = fileTextCache.get(path);
+  if (text === undefined) {
+    text = readFileSync(path, "utf8");
+    fileTextCache.set(path, text);
+  }
+  return text;
 }
 
 /** Every module a file names: `import ... from "x"`, `import "x"`, `export ... from "x"`, `import("x")`, and a stylesheet's
@@ -80,7 +94,7 @@ describe("@manut/mobile-ui's own code", () => {
   it("imports only React, its declared @manut packages and its own files", () => {
     const outside: string[] = [];
     for (const file of sources) {
-      for (const spec of importsOf(readFileSync(file, "utf8"))) {
+      for (const spec of importsOf(readSource(file))) {
         const where = `${relative(ROOT, file)}: ${spec}`;
         if (spec.startsWith(".")) {
           const to = resolve(dirname(file), spec);
@@ -103,7 +117,7 @@ describe("@manut/mobile-ui's own code", () => {
   });
 
   it("loads no fonts.css", () => {
-    const fonts = sources.flatMap((file) => importsOf(readFileSync(file, "utf8")).filter((spec) => /(^|\/)fonts\.css$/.test(spec)).map((spec) => `${relative(ROOT, file)}: ${spec}`));
+    const fonts = sources.flatMap((file) => importsOf(readSource(file)).filter((spec) => /(^|\/)fonts\.css$/.test(spec)).map((spec) => `${relative(ROOT, file)}: ${spec}`));
     expect(fonts).toEqual([]);
   });
 });
@@ -126,7 +140,7 @@ function graphOf(entries: readonly string[]): { files: Set<string>; bare: Map<st
     const file = todo.pop()!;
     if (files.has(file)) continue;
     files.add(file);
-    for (const spec of importsOf(readFileSync(file, "utf8"))) {
+    for (const spec of importsOf(readSource(file))) {
       if (spec.startsWith(".")) {
         const next = resolveLocal(file, spec);
         if (next && SOURCE.test(next)) todo.push(next);
@@ -163,7 +177,11 @@ describe("the desktop app", () => {
     const dirs = ["src", "e2e"].map((d) => join(desktop, d)).filter(existsSync);
     const reach: string[] = [];
     for (const file of dirs.flatMap(filesUnder)) {
-      for (const spec of importsOf(readFileSync(file, "utf8"))) {
+      const raw = readSource(file);
+      // Every match below names `@manut/mobile-ui` or a relative path entering `packages/mobile-ui`, so any desktop file
+      // without the substring `mobile-ui` (case-insensitively) cannot match and skips the six full-file regex scans.
+      if (!/mobile-ui/i.test(raw)) continue;
+      for (const spec of importsOf(raw)) {
         const toPackage = spec.startsWith(".") && resolve(dirname(file), spec).startsWith(PACKAGE);
         if (spec === "@manut/mobile-ui" || spec.startsWith("@manut/mobile-ui/") || toPackage) reach.push(`${relative(ROOT, file)}: ${spec}`);
       }
@@ -186,7 +204,7 @@ describe("the iPhone app", () => {
     const phone = join(ROOT, "apps/phone");
     const reach: string[] = [];
     for (const file of [...filesUnder(join(phone, "src")), ...filesUnder(join(phone, "test"))]) {
-      for (const spec of importsOf(readFileSync(file, "utf8"))) {
+      for (const spec of importsOf(readSource(file))) {
         if (!spec.startsWith(".")) continue;
         const to = resolve(dirname(file), spec);
         if (to.startsWith(join(ROOT, "apps/web") + sep)) reach.push(`${relative(phone, file)}: ${spec}`);
@@ -195,7 +213,7 @@ describe("the iPhone app", () => {
     expect(reach).toEqual([]);
     const outside: string[] = [];
     for (const file of filesUnder(join(phone, "src"))) {
-      for (const spec of importsOf(readFileSync(file, "utf8"))) {
+      for (const spec of importsOf(readSource(file))) {
         if (!spec.startsWith(".")) continue;
         const to = resolve(dirname(file), spec);
         if (!to.startsWith(phone + sep)) outside.push(`${relative(phone, file)}: ${spec}`);
@@ -208,7 +226,7 @@ describe("the iPhone app", () => {
     const apps = join(ROOT, "apps") + sep;
     const reach: string[] = [];
     for (const file of filesUnder(join(PACKAGE, "src"))) {
-      for (const spec of importsOf(readFileSync(file, "utf8"))) {
+      for (const spec of importsOf(readSource(file))) {
         if (spec.startsWith(".") && resolve(dirname(file), spec).startsWith(apps)) reach.push(`${relative(PACKAGE, file)}: ${spec}`);
       }
     }

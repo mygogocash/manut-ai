@@ -763,9 +763,13 @@ installed iPhone web app opens the socket, what Android Chrome asks, and how fas
   and hands it each message to send and is handed the frames. The handshake and the records are `session.ts`,
   `keys.ts` and `channel.ts`, ported step for step with the same limits (frames of 65,532 bytes, messages of 4 MiB,
   2^24 records a direction), and `remote_channel_vector.json`, written from the package, holds both sides to the same
-  bytes. A session has an id the shell draws, never a road's stream number. The shell keeps at most 32 at once
-  (`busy` past it), refuses a hello while the switch is off, and ends a phone's sessions when the record no longer
-  keeps it or keeps it with another K; every session ends with the switch and with each new server. Pairing still
+  bytes. A session has an id the shell draws, never a road's stream number. The shell keeps at most 32 at once and at
+  most 4 for one device, handshakes included (`busy` past either), refuses the finish of a handshake after 10 seconds (`closed`) and drops it from its table when the next hello or finish
+  arrives, refuses a hello that names another device than the one the road opened
+  its stream for (`unauthenticated`), refuses a hello while the switch is off (read under the table's lock), and ends
+  a phone's sessions when the record no longer keeps it or keeps it with another K; every session ends with the
+  switch, when the page's host stops, and with each new server (item 206e). The device id travels in clear in every
+  hello, so the per-device limit is what keeps someone who saw one from taking every other phone's places. Pairing still
   makes K in the page, which hands it to the shell to keep, and the roads (the relay's socket in the page, the doors'
   events over a Tauri channel), the API origin and the simulator acts are still the page's, so a session does not yet
   survive the page reloading (row 206d). The web build's preview answers with the package itself, as before.

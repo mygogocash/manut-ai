@@ -2221,8 +2221,11 @@ Reading only: no `file_save`, `editor_open` or CodeMirror, which are 278i, 278k 
 #### What 278k built (4 Dec 2026)
 
 Open on that machine, on the machine and in the desktop. The browser page did not offer it then; it knew the two new
-refusal words, and item 278o added its card (`apps/web/src/app/mac/Editor.tsx`, for an open coding chat's lane only, not a
-project). Decisions in `docs/decisions/278k-editor-open.md`.
+refusal words. Item 278o added its card (`packages/mobile-ui/src/mac/Editor.tsx`, originally for an open coding chat's lane
+only), and item 278p extended that same card to take a project from the machine's `projects` list on the machine overview in
+`packages/mobile-ui/src/mac/MacTab.tsx` (when no chat is open, sitting above `OperationNote`, and hidden when the machine
+lists no projects or no editors). Decisions in `docs/decisions/278k-editor-open.md`, `docs/decisions/278o-editor-web.md`,
+and `docs/decisions/278p-editor-web-project.md`.
 
 - `editor_open` is a row of `REQUEST_TABLE` (Work and Terminal, a passkey each time, as `term_open`), with its cells in
   `levels.test.ts`. Its fields are `chat` or `project`, exactly one, `editor` and `passkey`; the passkey binds the target and

@@ -34,7 +34,7 @@ export interface ScheduledApi {
   list(): Promise<Done<readonly RoutineItem[]>>;
   pause(id: string): Promise<Done<RoutineItem>>;
   resume(id: string): Promise<Done<RoutineItem>>;
-  /** Turns the night reply allowance on, only for a routine whose `allowable` is true. The host sends exactly `{ routineId, scope }`. */
+  /** Turns the night reply allowance on, only for a routine whose `allowable` is true. The host sends `{ routineId, scope }` and the window the owner was shown (`from`, `to`). */
   allow(id: string): Promise<Done<RoutineItem>>;
   /** Takes the allowance back. */
   stop(id: string): Promise<Done<RoutineItem>>;
@@ -164,6 +164,8 @@ export interface SitesApi {
   disconnect(): Promise<Done<null>>;
   /** Asks Ton to send a month (`YYYY-MM`) of the books; the append itself asks the owner first, in Needs you. */
   books(month: string): Promise<Done<BooksRun>>;
+  /** Optional external browser seam for opening verified Google OAuth URLs outside the WebView (item 344d). */
+  openExternal?: (url: string) => void;
 }
 
 /** One chat as Data controls lists it for deleting. */
@@ -185,6 +187,10 @@ export type OwnedConfirmation = readonly { readonly shop: string; readonly name:
 export interface DataApi {
   /** Saves everything kept for the workspace as a file the person keeps; answers the file's name. */
   exportData(): Promise<Done<string>>;
+  /** Delivers an export that `exportData` prepared but could not hand over because the system wanted a fresh tap (iOS
+   *  Web Share needs the page's user activation, and a slow export outlives it). Call it straight from a tap handler,
+   *  with nothing awaited first. Answers `save_failed` when nothing is prepared. */
+  finishExport?(): Promise<Done<string>>;
   chats(): Promise<Done<readonly ChatItem[]>>;
   /** Step 1: opens the ask naming this chat and its exact title. Opening deletes nothing. */
   openChatRemoval(chat: ChatItem): Promise<Done<RemovalAsk>>;

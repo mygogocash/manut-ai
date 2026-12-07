@@ -269,7 +269,7 @@ fn result_usage(v: &Value) -> Option<Value> {
     if let Some(w) = wrote {
         out.insert("output_tokens".into(), json!(w));
     }
-    (!out.is_empty()).then(|| Value::Object(out))
+    (!out.is_empty()).then_some(Value::Object(out))
 }
 
 /// A subagent's answer from Claude Code's hand-back: the text blocks of `tool_use_result.content` without the

@@ -17,12 +17,14 @@ import { ChatTitle } from "../chat/ChatTitle";
 import { CloudAccount, CloudSessionProvider, useCloudSession } from "../cloud/CloudAccount";
 import { cloudClient, type CloudWorkspace } from "../cloud/client";
 import { CloudChatPage, CloudManutPage, FeedCard } from "../cloud/CloudPages";
-import { useWorkspaceReads, workspaceOf } from "../cloud/useWorkspaceReads";
+import { useWorkspaceReads } from "../cloud/useWorkspaceReads";
 import { briefCardOf, dismissBrief, dismissedBriefs } from "../cloud/brief";
 import { detailOf } from "../cloud/asks";
 import { offlineEn } from "../strings/offline";
 import { cloudReadsEn } from "../strings/cloudReads";
 import { OfflineStorage } from "../offline/OfflineStorage";
+import { eraseWhenSettled, keptCopyOf, offlineErasing, otherWriteOn, sameCopy } from "../offline/model";
+import { CustomizePage, DataPage, ScheduledPage, SitesPage } from "../controls";
 import { isCompanion } from "../chat/model";
 import { MobileHostProvider, useMobileHost } from "../host";
 import { useMachines } from "../mac/useMachines";
@@ -39,7 +41,7 @@ import { ChatPage } from "./ChatPage";
 import { Drawer, placeOf, type Page } from "./Drawer";
 import { useBackOnline, useKeyboardInset, useNow, useSwipe, useWide } from "./hooks";
 import { voiceWords } from "../voiceui/words";
-import { CallIcon, MacIcon, NeedsIcon, NewChatIcon, VoiceIcon } from "./icons";
+import { CallIcon, CustomizeIcon, LockIcon, MacIcon, NeedsIcon, NewChatIcon, ScheduledIcon, VoiceIcon } from "./icons";
 import {
   EDGE_PX,
   chatLive,
@@ -59,15 +61,22 @@ import { ManutPage, MorePage, NeedsPage, NewPage } from "./Pages";
 import { searchSourcesOf } from "./searchSources";
 import { HomeComposer, composerState } from "../screens/home";
 import { PhoneHome } from "../screens/home/PhoneHome";
+import { pickActiveWorkspace, rememberWorkspace, usePhoneControls } from "./usePhoneControls";
 import "./frame.css";
 
 /** How long the app waits for every Mac's chats before it opens on what it has: a Mac that is slow to answer does not keep a
  *  person from the chat another has already sent. */
 export const SETTLE_MS = 4000;
 
-/** The pinned tabs this frame can open (MobileHost `pinnedTabs`, or the preferences store's `pinnedTabs`): Needs you, the tile Gate
- *  G2 names, and Your Mac. Each is also a tile of More (item 339). */
-const PINNABLE: Readonly<Record<string, Page>> = { needs: { kind: "needs" }, machines: { kind: "mac" } };
+/** The pinned tabs this frame can open (MobileHost `pinnedTabs`, or the preferences store's `pinnedTabs`): Needs you,
+ *  Your Mac, and for a signed-in owner with live controls, Scheduled and Customize (items 339, 344a, 344d). */
+const PINNABLE: Readonly<Record<string, Page>> = {
+  needs: { kind: "needs" },
+  machines: { kind: "mac" },
+  scheduled: { kind: "scheduled" },
+  customize: { kind: "customize" },
+};
+const OWNER_PINS: ReadonlySet<string> = new Set(["scheduled", "customize"]);
 
 export interface FrameProps {
   s: MobileStrings;
@@ -114,8 +123,14 @@ function tabOf(root: Page, pinned: ReadonlySet<string>): TabId {
       return pinned.has("needs") ? pinTab("needs") : "home";
     case "mac":
       return pinned.has("machines") ? pinTab("machines") : "more";
+    case "scheduled":
+      return pinned.has("scheduled") ? pinTab("scheduled") : "more";
+    case "customize":
+      return pinned.has("customize") ? pinTab("customize") : "more";
     case "more":
     case "new":
+    case "sites":
+    case "data":
       return "more";
     default:
       return "manut";
@@ -170,7 +185,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   const { YourMac, haptics, pinnedTabs: hostPins, start, onSearch, settings, voice } = host;
   const sw = words.settings;
   const lookPrefs = useSettingsPrefs();
-  const { prefs } = usePrefs();
+  const { prefs, update: updatePrefs } = usePrefs();
   const wide = useWide();
   const keyboard = useKeyboardInset();
   const now = useNow(clock);
@@ -180,7 +195,16 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   // feed and its requests, through the shared cloud client. None in practice, with no API, or signed out.
   const session = useCloudSession();
   const { offline: copy } = useMobileHost();
-  const workspace = workspaceOf(useKnownWorkspaces() ?? []);
+  const knownWorkspaces = useKnownWorkspaces();
+  const phaseName = session?.account.phase.name ?? null;
+  // On the render where the phase turns signed out the cached list is still known (it is dropped by an effect after it), so
+  // what the workspace's reads hold is not drawn then: its chat titles must not show for even one render after the session
+  // ends. `checking` and `unreachable` keep it, as the session has not been confirmed over.
+  const sessionOver = phaseName === "out" || phaseName === "off" || phaseName === "email" || phaseName === "code";
+  const workspace = useMemo(
+    () => (session && knownWorkspaces ? pickActiveWorkspace(knownWorkspaces, host.controls ? prefs.activeWorkspace : null) : null),
+    [session, knownWorkspaces, host.controls, prefs.activeWorkspace],
+  );
   const check = session?.account.check;
   const keepWords = useMemo(() => ({ you: m.you, manut: f["phone.manut"] }), [m.you, f]);
   const ended = useMemo(() => () => void check?.(), [check]);
@@ -195,11 +219,13 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     clock,
   });
   const cloudOn = session !== null && workspace !== null;
+  // What the reads hold is drawn only while the session is not known to be over (see `sessionOver`).
+  const showReads = cloudOn && !sessionOver;
   // The morning brief (item 350a): the newest daily summary in the feed just read, for the owner (the API gives a summary to
   // no one else), unless it was dismissed on this device. Dismissing tells no one: it is kept in this device's storage.
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(() => dismissedBriefs());
-  const brief = cloudOn && reads.owner && reads.feed.state === "ok" ? briefCardOf(reads.feed.value, now, dismissed) : null;
-  const cloudChats = reads.threads.state === "ok" ? reads.threads.value : [];
+  const brief = showReads && reads.owner && reads.feed.state === "ok" ? briefCardOf(reads.feed.value, now, dismissed) : null;
+  const cloudChats = showReads && reads.threads.state === "ok" ? reads.threads.value : [];
   const [stack, setStack] = useState<Stack<Page> | null>(null);
   const [menu, setMenu] = useState(false);
   const menuOpen = useRef(false);
@@ -220,6 +246,102 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     topNow.current = next;
     setTop(next);
   }, []);
+  // Where the focus goes after the next render: the page's title when a page was opened or a control page was removed (so
+  // a screen reader says where it is), the menu button when the drawer was closed without going anywhere.
+  const refocus = useRef<"title" | "menu" | null>(null);
+  // Live More and Settings cloud controls (item 344d): workspace switcher, Budget, Scheduled, Customize, Sites and Data
+  // controls wired through the host's cloud controls seam once signed in, with owner vs helper scoping matching `/app/`.
+  const moveRef = useRef<((next: Stack<Page>) => void) | null>(null);
+  const openData = useCallback(() => {
+    moveRef.current?.(pushOnto(rootOf<Page>({ kind: "more" }), { kind: "data" }));
+  }, []);
+  const onAccountDeleted = useCallback(() => {
+    putTop(null);
+    setMenu(false);
+    setStack((was) => {
+      if (was && (topOf(was).kind === "data" || topOf(was).kind === "scheduled" || topOf(was).kind === "customize" || topOf(was).kind === "sites")) {
+        refocus.current = "title";
+        return rootOf<Page>({ kind: "more" });
+      }
+      return was;
+    });
+  }, [putTop]);
+  const { retryThreads } = reads;
+  const retryThreadsRef = useRef(retryThreads);
+  retryThreadsRef.current = retryThreads;
+  const activeWorkspaceRef = useRef<string | null>(workspace?.id ?? null);
+  activeWorkspaceRef.current = workspace?.id ?? null;
+  const sayToast = toasts.say;
+  // After Data controls deletes a chat on the server (or fails ambiguously post-dispatch), wipe the sealed offline copy first
+  // so deleted messages never stay on disk (surfacing an honest warning if native erase fails), then refresh the drawer's cloud
+  // thread list only if the same workspace is still active so a concurrent A -> B switch never loads A's threads over B.
+  const onChatRemoved = useCallback((_chatId: string, forWorkspace: string, person: string | null) => {
+    // The deletion's own person and workspace, not the ones active when its answer arrives. A copy kept since for another
+    // workspace, or by another person who signed in to this one, holds none of this chat, so wiping it would cost them
+    // their offline data for nothing. The ledger is the store's own, so every writer of the copy is counted (CodeRabbit, #766).
+    const refreshIfSame = () => {
+      if (forWorkspace !== null && activeWorkspaceRef.current === forWorkspace) {
+        void retryThreadsRef.current();
+      }
+    };
+    const wipe = () => {
+      if (!copy) return;
+      offlineErasing(copy);
+      void copy
+        .clear()
+        .then(
+          (cleared) => {
+            if (!cleared.ok) {
+              sayToast(offlineEn.failed);
+              haptics?.notification("warning");
+            }
+          },
+          () => {
+            sayToast(offlineEn.failed);
+            haptics?.notification("warning");
+          },
+        )
+        .finally(refreshIfSame);
+    };
+    if (!copy) {
+      refreshIfSame();
+      return;
+    }
+    // The copy on disk is the scope whose write committed last (writes are made in the order asked), and it is wiped unless
+    // it is another's. Another's write still on its way is waited for: if it fails, this copy is still on the disk. Each
+    // deletion keeps its own wait, so two removals never replace one another's.
+    const decide = () => {
+      const kept = keptCopyOf(copy);
+      if (kept === null || sameCopy(kept, person, forWorkspace)) wipe();
+      else refreshIfSame();
+    };
+    if (otherWriteOn(copy, person, forWorkspace)) {
+      eraseWhenSettled(copy, person, forWorkspace, decide);
+      refreshIfSame();
+      return;
+    }
+    decide();
+  }, [copy, sayToast, haptics]);
+  const controls = usePhoneControls({
+    factory: host.controls,
+    session,
+    knownWorkspaces,
+    workspace,
+    prefs,
+    updatePrefs,
+    baseSettings: settings,
+    lookPrefs,
+    settingsOpen: top === "settings",
+    controlsWords: s.controls,
+    dataLabel: s.data?.data,
+    openData,
+    onEnded: ended,
+    onAccountDeleted,
+    onChatRemoved,
+    clock,
+  });
+  const canPinControls = controls.owns && s.controls !== undefined;
+  const hasCloudSurface = cloudOn || (session !== null && knownWorkspaces !== null && controls.hasPendingDeletion);
   // The host a screen under the shell sees: this frame draws Settings and Search itself (they need its Macs and chats), so it
   // gives More and the drawer the two ways in. With no words for them, none is given and nothing is drawn dead.
   // When either opens from the drawer, its close hands the focus to the menu button: the drawer is shut and inert by then, so
@@ -244,9 +366,6 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   const shellHost = useMemo(() => (sw ? { ...host, onSearch: openSearch, onSettings: openSettings } : host), [host, sw, openSearch, openSettings]);
   const frame = useRef<HTMLDivElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
-  // Where the focus goes after the next render: the page's title when a page was opened (so a screen reader says where it
-  // is), the menu button when the drawer was closed without going anywhere.
-  const refocus = useRef<"title" | "menu" | null>(null);
 
   const page = stack ? topOf(stack) : null;
   const ready = machines?.ready === true;
@@ -260,13 +379,18 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   const modal = !wide;
   const waitingCount = chats.filter((c) => c.row.state === "needs_you").length;
   // The tabs pinned beside the three: the host's own list where it gives one, else what the person pinned on More, kept in the
-  // preferences store. Each is named in the frame's words.
+  // preferences store. Owner-only pins (Scheduled, Customize) stay hidden while the active workspace is not owned.
+  const canOpenPin = (id: string): boolean => Object.hasOwn(PINNABLE, id) && (!OWNER_PINS.has(id) || canPinControls);
   const labelOf = (id: string): PinnedTab =>
     id === "needs"
       ? { id, label: f["phone.needsYou"], ...(waitingCount > 0 ? { badge: waitingCount } : {}) }
-      : { id, label: f["phone.yourMac"] };
-  const pinnedTabs: readonly PinnedTab[] = hostPins ?? prefs.pinnedTabs.filter((id) => Object.hasOwn(PINNABLE, id)).map(labelOf);
-  const pinnedIds = new Set(pinnedTabs.map((t) => t.id).filter((id) => Object.hasOwn(PINNABLE, id)));
+      : id === "scheduled" && s.controls
+        ? { id, label: s.controls.scheduled }
+        : id === "customize" && s.controls
+          ? { id, label: s.controls.customize }
+          : { id, label: f["phone.yourMac"] };
+  const pinnedTabs: readonly PinnedTab[] = (hostPins ?? prefs.pinnedTabs.map(labelOf)).filter((t) => canOpenPin(t.id));
+  const pinnedIds = new Set(pinnedTabs.map((t) => t.id));
 
   useBackOnline(machines, () => toasts.say(f["phone.backOnline"]));
   // The chat on screen is where an answer is pressed, on its card or on its sheet: a haptic once the Mac settles or refuses it.
@@ -282,8 +406,8 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   }, [ready, entries.length, stack]);
   const startHost = start && entries.some((e) => e.id === start.host) ? start.host : null;
   const startChat = startHost !== null ? (start?.chat ?? null) : null;
-  // A signed-in phone with no Mac opens at once on the Manut tab, its workspace's lifelong conversation (item 341e).
-  const opening = stack === null && ready && ((entries.length > 0 && (startChat !== null || settled || patient)) || (entries.length === 0 && cloudOn));
+  // A signed-in phone with no Mac opens at once on the Manut tab (or More if only finishing a stopped account deletion).
+  const opening = stack === null && ready && ((entries.length > 0 && (startChat !== null || settled || patient)) || (entries.length === 0 && hasCloudSurface));
   const opensOn = opening && startChat === null ? firstChat(chats) : null;
   const opensHost = opensOn?.host, opensChat = opensOn?.row.chat;
   useEffect(() => {
@@ -294,8 +418,12 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
       setStack(pushOnto(rootOf<Page>({ kind: "home" }), { kind: "chat", place: at }));
       return;
     }
+    if (entries.length === 0 && !cloudOn && controls.hasPendingDeletion) {
+      setStack(rootOf<Page>({ kind: "more" }));
+      return;
+    }
     setStack(rootOf<Page>(opensHost !== undefined && opensChat !== undefined ? { kind: "chat", place: { host: opensHost, chat: opensChat } } : { kind: "manut" }));
-  }, [opening, opensHost, opensChat, startHost, startChat]);
+  }, [opening, opensHost, opensChat, startHost, startChat, entries.length, cloudOn, controls.hasPendingDeletion]);
 
   // The chat on screen is the one its Mac has open: ask for it when the page is a chat, and again if the Mac comes up late.
   const paired = view?.phase === "paired";
@@ -361,17 +489,50 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     setMenu(false);
     putTop(null);
   };
+  moveRef.current = moveTo;
+  // Leave an owner-only control view cleanly when the active workspace switches to a helper role or signs out,
+  // and leave an open cloud thread from a previous workspace when switching to a different workspace.
+  const controlUnavailable =
+    (page?.kind === "scheduled" && !controls.bundle?.scheduled) ||
+    (page?.kind === "customize" && !controls.bundle?.customize) ||
+    (page?.kind === "sites" && !controls.bundle?.sites) ||
+    (page?.kind === "data" && !controls.bundle?.data);
+  useEffect(() => {
+    if (!controlUnavailable) return;
+    refocus.current = "title";
+    setStack(rootOf<Page>({ kind: "more" }));
+  }, [controlUnavailable]);
+  const activeWsId = workspace?.id ?? null;
+  // The last workspace that was active, kept through a signed-out gap: an open thread belongs to it, so signing out and
+  // then into another account must not mount that thread ID under the new workspace (CodeRabbit on #766).
+  const prevWsId = useRef<string | null>(activeWsId);
+  useEffect(() => {
+    const { last, changed } = rememberWorkspace(prevWsId.current, activeWsId);
+    prevWsId.current = last;
+    if (changed) {
+      setStack((was) => {
+        if (was && topOf(was).kind === "cloud") {
+          refocus.current = "title";
+          return rootOf<Page>({ kind: "manut" });
+        }
+        return was;
+      });
+    }
+  }, [activeWsId]);
   /** A drawer row and a page's link open a root; a card (`again`) opens its chat on top of the page it is on, with Back, and
    *  puts the chat's waiting approval up again even if it was closed before. */
-  const go = (next: Page, again = false) => {
+  const go = (opened: Page, again = false) => {
+    // A thread opens under the workspace that is active now and keeps that tag for as long as it is on a stack.
+    const next: Page = opened.kind === "cloud" && opened.workspace === undefined && activeWsId !== null ? { ...opened, workspace: activeWsId } : opened;
     moveTo(again && stack ? pushOnto(stack, next) : rootOf(next));
     // After moveTo, which remembers a sheet that was up: the card's chat puts its approval up again all the same.
     if (again && next.kind === "chat") setShown((was) => forgetSheets(was, next.place));
   };
   const back = stack && stack.length > 1 ? () => moveTo(popOff(stack)) : null;
   const onTab = (tab: TabId) => {
+    const pinId = tab.startsWith("pin:") ? tab.slice(4) : null;
     const target: Page | undefined =
-      tab === "home" ? { kind: "home" } : tab === "more" ? { kind: "more" } : tab === "manut" ? manutPage(chats, cloudOn) : PINNABLE[tab.slice(4)];
+      tab === "home" ? { kind: "home" } : tab === "more" ? { kind: "more" } : tab === "manut" ? manutPage(chats, cloudOn) : pinId && canOpenPin(pinId) ? PINNABLE[pinId] : undefined;
     if (!target) return;
     // The tab the person is on takes them back to its root, as a tab bar does; the root itself is left as it is. The tab is read
     // from the root, not by resolving Manut's page again: a chat that arrived since would otherwise look like another page and
@@ -404,7 +565,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
       </BareFrame>
     );
   }
-  if (entries.length === 0 && !cloudOn) {
+  if (entries.length === 0 && !hasCloudSurface) {
     return (
       <BareFrame {...(bar ? { bar } : {})} practice={barePractice}>
         <YourMac machines={machines} now={clock} />
@@ -449,6 +610,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   // The Manut tab on a signed-in phone is a chat too: the lifelong conversation, under the floating title (item 341e).
   const cloudManut = cloudOn && page?.kind === "manut";
   const chatLike = page?.kind === "chat" || page?.kind === "cloud" || cloudManut;
+  const controlPage = page?.kind === "scheduled" || page?.kind === "customize" || page?.kind === "sites" || page?.kind === "data";
   const heading =
     page?.kind === "chat"
       ? ((view?.phase === "paired" && view.open?.view.chat === page.place.chat ? view.open.view.title : "") || row?.row.title || "")
@@ -460,6 +622,14 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
           ? f["phone.more"]
           : page?.kind === "mac"
             ? f["phone.yourMac"]
+          : page?.kind === "scheduled"
+            ? (s.controls?.scheduled ?? "")
+          : page?.kind === "customize"
+            ? (s.controls?.customize ?? "")
+          : page?.kind === "sites"
+            ? (s.sites?.sites ?? "")
+          : page?.kind === "data"
+            ? (s.data?.data ?? "")
           : page?.kind === "new"
             ? f["phone.newChat"]
             : page?.kind === "home"
@@ -483,9 +653,9 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     );
   } else if (page.kind === "cloud") {
     content =
-      cloudOn && session && workspace ? (
+      showReads && session && workspace && (page.workspace === undefined || page.workspace === workspace.id) ? (
         <CloudChatPage
-          key={page.thread}
+          key={`${workspace.id}\n${page.thread}`}
           client={session.client}
           workspace={workspace}
           thread={page.thread}
@@ -512,9 +682,9 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
         </div>
       );
   } else if (page.kind === "home") {
-    const feed = cloudOn && words.feed ? <FeedCard feed={reads.feed} words={words.feed} w={cloudReadsEn} s={s} now={now} retry={() => void reads.retry()} pinned={brief?.id} partial={reads.feedPartial}
+    const feed = showReads && words.feed ? <FeedCard feed={reads.feed} words={words.feed} w={cloudReadsEn} s={s} now={now} retry={() => void reads.retry()} pinned={brief?.id} partial={reads.feedPartial}
       open={{ has: { settings: sw != null }, go: (place) => (place === "settings" ? openSettings() : go({ kind: place })) }} /> : null;
-    const waiting = cloudOn && reads.asks.state === "ok" ? reads.asks.value : [];
+    const waiting = showReads && reads.asks.state === "ok" ? reads.asks.value : [];
     const first = waiting[0] ? (detailOf(waiting[0].record.request).text ?? cloudReadsEn.waiting) : "";
     const cloudNeeds = waiting.length > 0 ? { count: waiting.length, title: first, open: () => go({ kind: "manut" }) } : null;
     // The brief's card goes to Manut's updates under the deck, where it is the newest line among the rest.
@@ -543,8 +713,8 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   } else if (page.kind === "needs") {
     content = <NeedsPage s={s} words={f} machines={machines} chats={chats} multi={multi} settled={settled} now={now} go={go} />;
   } else if (page.kind === "more") {
-    // What exists now, and nothing that does not: Needs you (with its count) and Your Mac. A tile opens its page on top of More,
-    // so Back returns here.
+    // What exists now, and nothing that does not: Needs you, owner-only live controls when signed in as owner, and Your Mac.
+    // A tile the person may not use (helper workspace, signed out, Practice) is left out, never greyed.
     const tiles: MoreTile[] = [
       {
         id: "needs",
@@ -554,9 +724,50 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
         ...(waitingCount > 0 ? { badge: waitingCount, name: fill(f["phone.needsYouCount"], { count: waitingCount }) } : {}),
         open: () => go({ kind: "needs" }, true),
       },
+      ...(controls.owns && controls.bundle?.scheduled && s.controls
+        ? ([{ id: "scheduled", title: s.controls.scheduled, hue: "mali", icon: <ScheduledIcon />, open: () => go({ kind: "scheduled" }, true) }] satisfies MoreTile[])
+        : []),
+      ...(controls.owns && controls.bundle?.customize && s.controls
+        ? ([{ id: "customize", title: s.controls.customize, hue: "ploy", icon: <CustomizeIcon />, open: () => go({ kind: "customize" }, true) }] satisfies MoreTile[])
+        : []),
+      ...(controls.owns && controls.bundle?.sites && s.sites
+        ? ([{ id: "sites", title: s.sites.sites, hue: "t1", icon: <LockIcon />, open: () => go({ kind: "sites" }, true) }] satisfies MoreTile[])
+        : []),
       { id: "machines", title: f["phone.yourMac"], hue: "kit", icon: <MacIcon />, open: () => go({ kind: "mac" }, true) },
     ];
     content = <MoreHub words={moreWordsOf(f)} tiles={tiles} />;
+  } else if (page.kind === "scheduled" && controls.bundle?.scheduled && s.controls) {
+    content = (
+      <div className="pf-scroll">
+        <div className="pf-page" style={{ overflowWrap: "anywhere" }}>
+          <ScheduledPage key={workspace?.id} words={s.controls} api={controls.bundle.scheduled} />
+        </div>
+      </div>
+    );
+  } else if (page.kind === "customize" && controls.bundle?.customize && s.controls) {
+    content = (
+      <div className="pf-scroll">
+        <div className="pf-page" style={{ overflowWrap: "anywhere" }}>
+          <CustomizePage key={workspace?.id} words={s.controls} api={controls.bundle.customize} />
+        </div>
+      </div>
+    );
+  } else if (page.kind === "sites" && controls.bundle?.sites && s.sites) {
+    content = (
+      <div className="pf-scroll">
+        <div className="pf-page" style={{ overflowWrap: "anywhere" }}>
+          <SitesPage key={workspace?.id} words={s.sites} api={controls.bundle.sites} now={clock} />
+        </div>
+      </div>
+    );
+  } else if (page.kind === "data" && controls.bundle?.data && s.data) {
+    content = (
+      <div className="pf-scroll">
+        <div className="pf-page" style={{ overflowWrap: "anywhere" }}>
+          <DataPage key={workspace?.id ?? "account-only"} words={s.data} api={controls.bundle.data} />
+        </div>
+      </div>
+    );
   } else if (page.kind === "mac") {
     content = <MorePage machines={machines} now={clock} />;
   } else if (page.kind === "new") {
@@ -575,7 +786,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
       words={shellWords}
       tab={stack ? tabOf(stack[0], pinnedIds) : null}
       onTab={onTab}
-      pinnable={(id) => Object.hasOwn(PINNABLE, id)}
+      pinnable={canOpenPin}
       // A chat has no bar: its name floats at the top centre over the one blur the thread scrolls under (item 338).
       title={
         page?.kind === "chat" ? (
@@ -603,7 +814,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
           </Button>
         ) : page?.kind === "more" ? (
           <MoreAction words={moreWordsOf(f)} />
-        ) : canStart && !chatLike ? (
+        ) : canStart && !chatLike && !controlPage ? (
           <Button kind="icon" label={f["phone.newChat"]} className="ps-round" onClick={() => go({ kind: "new" })} testId="phone-new">
             <NewChatIcon />
           </Button>
@@ -636,7 +847,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
               close={closeSheet}
             />
           )}
-          {sw && top === "settings" && <SettingsSheet words={sw} m={m} host={{ ...(settings ?? { version: "" }), prefs: lookPrefs }} machines={machines} practice={practice ? { exit: practiceNote?.exit } : null} close={closeTop} />}
+          {sw && top === "settings" && <SettingsSheet words={sw} m={m} host={controls.settingsHost} machines={machines} practice={practice ? { exit: practiceNote?.exit } : null} close={closeTop} />}
           {sw && top === "search" && <SearchOverlay words={sw} sources={searchSourcesOf(machines, chats, { multi, canStart, go })} close={closeTop} />}
           <ToastShelf notes={toasts.notes} onGone={toasts.gone} />
         </>
