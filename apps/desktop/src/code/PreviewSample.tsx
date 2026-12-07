@@ -126,6 +126,17 @@ export function PreviewSampleFor({ vault, all, bare = false }: { vault: VaultSta
     else map.delete(name);
   };
 
+  // A keychain read that is no longer answered (a new secret name appeared while a form was open) hides every row, the open form
+  // too. That is a close: `asked` is cleared so the form does not reopen on the old name when the answer arrives, and the
+  // restoration below then moves focus to a control that remains in the pane instead of leaving it on the body.
+  const unchecked = vault.ready && !vault.checked;
+  useLayoutEffect(() => {
+    if (unchecked && asked !== null) {
+      pendingSaved.current = null;
+      setAsked(null);
+    }
+  }, [unchecked, asked]);
+
   // Restore focus to the opening Add button (or the newly mounted Remove button / next enabled button / enclosing pane
   // control after Save, even when `vault.kept` updates on a subsequent render) so keyboard focus never drops to body.
   useLayoutEffect(() => {

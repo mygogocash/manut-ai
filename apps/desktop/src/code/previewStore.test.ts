@@ -495,6 +495,56 @@ describe("re-adopting shell-owned previews across a reload (item 269b)", () => {
     expect(host.calls.filter((c) => c.op === "start")).toEqual([]);
   });
 
+  it("does not launch when the listing is still unconfirmed at Start, and says it could not confirm", async () => {
+    let lists = 0;
+    const h: PreviewHost = {
+      kind: "mock",
+      startWait: 60_000,
+      read: (dir) => host.read(dir),
+      start: (dir, argv, pkg, env, onEvent) => host.start(dir, argv, pkg, env, onEvent),
+      stop: (id) => host.stop(id),
+      open: (url) => host.open(url),
+      list: async () => {
+        lists++;
+        throw new Error("ipc closed");
+      },
+      adopt: async (id): Promise<AdoptedPreview> => ({ id, folder: DIR, label: "x", since: 1_000, sessionKey: KEY, urlLines: [], lines: [], exit: null }),
+    };
+    setPreviewTestHooks({ host: h, clock });
+    await adoptPreviews(() => [{ key: KEY, dir: DIR }]);
+    await startPreview(KEY, DIR, []);
+    expect(lists).toBe(6);
+    expect(host.calls.filter((c) => c.op === "start")).toEqual([]);
+    expect(run()).toMatchObject({ phase: "failed", why: "unconfirmed" });
+  });
+
+  it("keeps an orphan whose stop failed as unknown, and lists again before Start or another stop", async () => {
+    let lists = 0;
+    const h: PreviewHost = {
+      kind: "mock",
+      startWait: 60_000,
+      read: (dir) => host.read(dir),
+      start: (dir, argv, pkg, env, onEvent) => host.start(dir, argv, pkg, env, onEvent),
+      stop: (id) => host.stop(id),
+      open: (url) => host.open(url),
+      list: async () => {
+        lists++;
+        return [{ id: 77, folder: "/home/you/.manut/lanes/other", label: "pnpm run dev", since: 1_000, sessionKey: "agent:other", exited: false }];
+      },
+      adopt: async (id): Promise<AdoptedPreview> => ({ id, folder: DIR, label: "x", since: 1_000, sessionKey: KEY, urlLines: [], lines: [], exit: null }),
+    };
+    setPreviewTestHooks({ host: h, clock });
+    host.stopAnswer = new Error("ipc closed");
+    await adoptPreviews(() => [{ key: KEY, dir: DIR }]);
+    expect(host.calls.filter((c) => c.op === "stop")).toEqual([{ op: "stop", id: 77 }]);
+    host.stopAnswer = "stopping";
+    await startPreview(KEY, DIR, []);
+    // Start asked the shell again, so the orphan is stopped once more and the listing is confirmed before it launches.
+    expect(lists).toBe(2);
+    expect(host.calls.filter((c) => c.op === "stop")).toHaveLength(2);
+    expect(host.calls.filter((c) => c.op === "start")).toHaveLength(1);
+  });
+
   it("buffers live events arriving before adopt resolves, stops orphans, and keeps stale or attached previews untouched", async () => {
     const listed: ListedPreview[] = [
       { id: 21, folder: DIR, label: "pnpm run dev", since: 1_000, sessionKey: KEY, exited: false },

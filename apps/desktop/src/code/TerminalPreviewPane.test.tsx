@@ -19,7 +19,7 @@ import {
   type TerminalPreviewPaneViewProps,
 } from "./TerminalPreviewPane";
 import { PreviewSampleFor } from "./PreviewSample";
-import { resetPreviewRuns, setPreviewTestHooks } from "./previewStore";
+import { adoptPreviews, resetPreviewRuns, setPreviewTestHooks } from "./previewStore";
 import type { PreviewHost } from "./previewHost";
 import { answerMoveAsk, getSecretMover, openMoveAsk, resetSecretMoves, setSecretMover } from "./secretMove";
 import type { VaultState } from "./previewVault";
@@ -280,6 +280,30 @@ describe("TerminalPreviewPaneView", () => {
     }
   });
 
+  it("closes an open form and keeps focus in the pane when the keychain read stops being answered, and does not reopen it", () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    const need = { name: "PROMPTPAY_ID", kind: "shop_id" as const };
+    const vault = (checked: boolean): VaultState => ({ ready: true, checked, kept: [], failed: null, save: async () => true, remove: async () => undefined });
+    const draw = (checked: boolean) =>
+      createElement("div", { className: "kit" }, createElement("button", { "data-testid": "survivor" }), createElement(PreviewSampleFor, { vault: vault(checked), all: [need], bare: true }));
+    try {
+      act(() => root.render(draw(true)));
+      act(() => host.querySelector<HTMLButtonElement>('[data-testid="kit-sample-add"]')!.click());
+      host.querySelector<HTMLInputElement>('[data-testid="kit-sample-input"]')!.focus();
+      act(() => root.render(draw(false)));
+      expect(host.querySelector('[data-testid="kit-sample-form"]')).toBeNull();
+      expect(document.activeElement).toBe(host.querySelector('[data-testid="survivor"]'));
+      act(() => root.render(draw(true)));
+      expect(host.querySelector('[data-testid="kit-sample-form"]')).toBeNull();
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+    }
+  });
+
   it("restores focus once after Save when the kept read is late, and never takes it back from a control the person chose", async () => {
     const prevAct = (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -377,6 +401,38 @@ describe("TerminalPreviewPane wired to the store (item 269b review)", () => {
     }
   });
 
+  it("names the samples a preview started on, and claims none for a preview it did not start", async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const host: PreviewHost = {
+      kind: "mock",
+      startWait: 60_000,
+      read: async () => ({ packageJson: JSON.stringify({ scripts: { dev: "vite" } }), files: ["package.json"], envExample: "STRIPE_SECRET_KEY=sk_test_x\n" }),
+      start: async () => 1,
+      stop: async () => "stopping",
+      open: async () => undefined,
+      list: async () => [{ id: 9, folder: DIR, label: "pnpm run dev", since: 5_000, sessionKey: "term:s6", exited: false }],
+      adopt: async (id) => ({ id, folder: DIR, label: "pnpm run dev", since: 5_000, sessionKey: "term:s6", urlLines: [], lines: [], exit: null }),
+    };
+    setPreviewTestHooks({ host });
+    const el = document.createElement("div");
+    document.body.appendChild(el);
+    const root = createRoot(el);
+    const notice = () => el.querySelector('[data-testid="lane-preview-samples"]')?.textContent ?? null;
+    try {
+      await act(async () => {
+        root.render(createElement(TerminalPreviewPane, { previewKey: "term:s6", laneDir: DIR, onClose: () => undefined }));
+      });
+      // A preview this pane did not start (adopted after a reload) says nothing about its own environment.
+      await act(async () => {
+        await adoptPreviews(() => [{ key: "term:s6", dir: DIR }]);
+      });
+      expect(el.querySelector('[data-testid="lane-preview-stop"]')).not.toBeNull();
+      expect(notice()).toBeNull();
+    } finally {
+      act(() => root.unmount());
+    }
+  });
+
   it("starts with the names the fresh .env.example holds, not ones only the displayed project listed", async () => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     const started: { env: [string, string][] }[] = [];
@@ -432,12 +488,12 @@ describe("TerminalLaneSplit when the terminal moves to another window", () => {
   it("moves focus to an enabled control before the pane that held it goes", () => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     setTermPreviewOpen("term:s3", true);
-    const onAwayFocus = vi.fn();
+    const onAwayFocus = vi.fn(() => document.querySelector<HTMLButtonElement>('[data-testid="term-survivor"]')!.focus());
     const host = document.createElement("div");
     document.body.appendChild(host);
     const root = createRoot(host);
     const draw = (away: boolean) =>
-      <TerminalLaneSplit previewKey="term:s3" laneDir={null} away={away} onRestoreFocus={() => undefined} onAwayFocus={onAwayFocus}>{createElement("div")}</TerminalLaneSplit>;
+      <TerminalLaneSplit previewKey="term:s3" laneDir={null} away={away} onRestoreFocus={() => undefined} onAwayFocus={onAwayFocus}>{createElement("button", { "data-testid": "term-survivor" })}</TerminalLaneSplit>;
     try {
       act(() => root.render(draw(false)));
       const close = host.querySelector<HTMLButtonElement>('[data-testid="terminal-preview-close"]')!;
@@ -446,6 +502,7 @@ describe("TerminalLaneSplit when the terminal moves to another window", () => {
       act(() => root.render(draw(true)));
       expect(host.querySelector('[data-testid="terminal-preview-pane"]')).toBeNull();
       expect(onAwayFocus).toHaveBeenCalledTimes(1);
+      expect(document.activeElement).toBe(document.querySelector('[data-testid="term-survivor"]'));
     } finally {
       act(() => root.unmount());
       host.remove();
@@ -455,12 +512,12 @@ describe("TerminalLaneSplit when the terminal moves to another window", () => {
   it("moves focus on when the resize separator held it as the pane went", () => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     setTermPreviewOpen("term:s5", true);
-    const onAwayFocus = vi.fn();
+    const onAwayFocus = vi.fn(() => document.querySelector<HTMLButtonElement>('[data-testid="term-survivor"]')!.focus());
     const host = document.createElement("div");
     document.body.appendChild(host);
     const root = createRoot(host);
     const draw = (away: boolean) =>
-      <TerminalLaneSplit previewKey="term:s5" laneDir={null} away={away} onRestoreFocus={() => undefined} onAwayFocus={onAwayFocus}>{createElement("div")}</TerminalLaneSplit>;
+      <TerminalLaneSplit previewKey="term:s5" laneDir={null} away={away} onRestoreFocus={() => undefined} onAwayFocus={onAwayFocus}>{createElement("button", { "data-testid": "term-survivor" })}</TerminalLaneSplit>;
     try {
       act(() => root.render(draw(false)));
       const edge = host.querySelector<HTMLElement>('[data-testid="lane-pane-resizer"]')!;
@@ -469,6 +526,7 @@ describe("TerminalLaneSplit when the terminal moves to another window", () => {
       act(() => root.render(draw(true)));
       expect(host.querySelector('[data-testid="lane-pane-resizer"]')).toBeNull();
       expect(onAwayFocus).toHaveBeenCalledTimes(1);
+      expect(document.activeElement).toBe(document.querySelector('[data-testid="term-survivor"]'));
     } finally {
       act(() => root.unmount());
       host.remove();

@@ -24,6 +24,7 @@ import { SessionRunning } from "../running/SessionRunning";
 import { CostLine } from "../chat/parts/Header";
 import "./lanepane.css";
 import { LaneFiles } from "./LaneFiles";
+import { useRunSamples } from "./useRunSamples";
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { keyedProps, keyShown, useKeys } from "../app/keyHints";
 import { currentKeys, isMacHere, type Keys } from "../app/keys";
@@ -346,13 +347,16 @@ export function LanePane({ chatKey, chat, laneDir = null, worktree = null, own =
   const vault = usePreviewVault(laneDir, previewSecrets(all, record.project?.envExample ?? null).map(([name]) => name));
   // The page starts the preview with every secret on its sample; the shell puts a value the project keeps in this Mac's keychain over
   // its sample as the process starts (item 293, preview_secrets.rs), so the page never holds a real one.
+  const sampleNow = vault.ready && !vault.checked ? [] : previewSecrets(all, record.project?.envExample ?? null).map(([name]) => name).filter((name) => !vault.kept.includes(name));
+  const { samples: runSamples, pressStart } = useRunSamples(record.run, sampleNow);
   const preview: LanePreviewProps = {
     dir: laneDir,
     record,
     // a secret the project keeps in the keychain runs with its real value, so it is not named as a sample
     // while the folder's keychain read has not answered, nothing is known to be missing, so no sample is claimed
-    samples: vault.ready && !vault.checked ? [] : previewSecrets(all, record.project?.envExample ?? null).map(([name]) => name).filter((name) => !vault.kept.includes(name)),
+    samples: runSamples,
     onStart: () => {
+      pressStart();
       if (laneDir) void startPreview(chatKey, laneDir, all);
     },
     onStop: () => void stopPreview(chatKey),

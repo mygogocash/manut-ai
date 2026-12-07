@@ -11,6 +11,7 @@ import { isLaneChat } from "./laneStore";
 import { LanePreviewView, type LanePreviewProps } from "./LanePreview";
 import { PreviewSampleFor, PreviewSampleView } from "./PreviewSample";
 import { usePreviewVault } from "./previewVault";
+import { useRunSamples } from "./useRunSamples";
 import { kindOf, needsOfChat, onSample, usePreviewVersion, type Need } from "./preview";
 import { useMovedVersion, withMoved } from "./secretMove";
 import { frameHere } from "./previewFrame";
@@ -171,12 +172,15 @@ export function TerminalPreviewPane({
   const known = new Set(chatNeeds.map((n) => n.name));
   const all: Need[] = [...chatNeeds, ...secretNames.filter((name) => !known.has(name)).map((name): Need => ({ name, kind: kindOf(name) ?? "key" }))];
   const vault = usePreviewVault(laneDir, secretNames);
+  const sampleNow = vault.ready && !vault.checked ? [] : secretNames.filter((name) => !vault.kept.includes(name));
+  const { samples: runSamples, pressStart } = useRunSamples(record.run, sampleNow);
   const preview: LanePreviewProps = {
     dir: laneDir,
     record,
     // No claim while the folder's keychain read has not answered: a kept secret would be listed as a sample.
-    samples: vault.ready && !vault.checked ? [] : secretNames.filter((name) => !vault.kept.includes(name)),
+    samples: runSamples,
     onStart: () => {
+      pressStart();
       // Not `all`: it holds names the displayed project's `.env.example` listed, which may have changed since. Start reads the
       // folder again and adds the names its fresh `.env.example` holds, as Start from Chat view does.
       if (laneDir) void startPreview(previewKey, laneDir, chatNeeds);

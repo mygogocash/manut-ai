@@ -161,6 +161,7 @@ export const lane: Record<keyof typeof en, string> = {
   "lane.preview.why.bad_env": "秘密の値の名前を設定できませんでした。",
   "lane.preview.why.changed": "読んだあとで package.json が変わりました。コマンドをもう一度確かめて、開始を押してください。",
   "lane.preview.why.running": "このレーンのプレビューはもう実行中です。",
+  "lane.preview.why.unconfirmed": "このフォルダのプレビューがすでに実行中か確認できませんでした。もう一度「開始」を押してください。",
   "lane.preview.why.unsupported": "プレビューは今のところ macOS と Linux でだけ動きます。",
   "lane.preview.why.missing": "このコンピューターには {manager} がインストールされていません。",
   "lane.preview.why.other": "{words}",

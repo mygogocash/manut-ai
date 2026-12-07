@@ -161,6 +161,7 @@ export const lane = {
   "lane.preview.why.bad_env": "a secret's name could not be set.",
   "lane.preview.why.changed": "package.json changed after it was read. Look at the command again and press Start.",
   "lane.preview.why.running": "a preview of this lane is running already.",
+  "lane.preview.why.unconfirmed": "we could not confirm whether a preview of this folder is already running. Press Start to try again.",
   "lane.preview.why.unsupported": "the preview runs on macOS and Linux for now.",
   "lane.preview.why.missing": "{manager} is not installed on this computer.",
   "lane.preview.why.other": "{words}",

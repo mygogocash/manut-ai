@@ -161,6 +161,7 @@ export const lane: Record<keyof typeof en, string> = {
   "lane.preview.why.bad_env": "비밀 값의 이름을 설정할 수 없었어요.",
   "lane.preview.why.changed": "읽은 뒤에 package.json이 바뀌었어요. 명령을 다시 확인하고 시작을 누르세요.",
   "lane.preview.why.running": "이 레인의 미리보기가 이미 실행 중이에요.",
+  "lane.preview.why.unconfirmed": "이 폴더의 미리보기가 이미 실행 중인지 확인하지 못했어요. 시작을 다시 눌러 주세요.",
   "lane.preview.why.unsupported": "미리보기는 지금은 macOS와 Linux에서만 실행돼요.",
   "lane.preview.why.missing": "이 컴퓨터에 {manager}가 설치되어 있지 않아요.",
   "lane.preview.why.other": "{words}",

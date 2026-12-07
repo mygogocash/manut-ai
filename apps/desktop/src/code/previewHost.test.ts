@@ -101,6 +101,8 @@ describe("the shell", () => {
         ];
       }
       if (cmd === "preview_adopt") {
+        // The shell looks the preview up by this id, so a missing or wrong one must fail here as it would there.
+        if (args?.id !== 3) throw new Error(`preview_adopt asked for id ${String(args?.id)}`);
         channel = args?.onEvent as never;
         return {
           id: 3,

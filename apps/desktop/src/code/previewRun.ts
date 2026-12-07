@@ -238,6 +238,7 @@ export function whyWords(why: string): { key: Key; vars?: Record<string, string>
     changed: "lane.preview.why.changed",
     running: "lane.preview.why.running",
     unsupported: "lane.preview.why.unsupported",
+    unconfirmed: "lane.preview.why.unconfirmed",
   };
   if (Object.prototype.hasOwnProperty.call(codes, why)) return { key: codes[why] };
   const missing = /^missing:(pnpm|yarn|bun|npm)$/.exec(why);

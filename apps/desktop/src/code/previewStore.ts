@@ -212,6 +212,12 @@ export async function startPreview(key: string, dir: string, needs: readonly Nee
   // Wait for the reload adoption (the listing too) so pressing Start never replaces and stops the live preview.
   await adoptionsSettled(key);
   if (lifeOf(key) !== life || isLive(runOf(key))) return;
+  // The listing failed again: whether the shell retains a preview of this folder is unknown, so nothing is launched (it could
+  // answer "running" and leave a preview with no Stop). The person is told and can press Start to ask again.
+  if (unconfirmedLanes) {
+    patch(key, { dir, run: refusedRun(runOf(key), "unconfirmed") });
+    return;
+  }
   const shown = records.get(key)?.plan;
   const project = await readPreview(key, dir, undefined, true);
   if (lifeOf(key) !== life) return;
@@ -390,9 +396,16 @@ async function adoptAll(lanes: () => readonly AdoptableLane[]): Promise<void> {
     listed.map((item) => {
       const lane = matchFor(item);
       if (!lane) {
-        // No open lane owns this preview any longer: stop it if still running so it never leaks unseen.
-        if (!item.exited) void h.stop(item.id).catch(() => undefined);
-        return Promise.resolve();
+        // No open lane owns this preview any longer: stop it if still running so it never leaks unseen. A stop whose answer is
+        // lost leaves the outcome unknown, so the listing is marked unconfirmed: the next Start lists again (and so checks the
+        // preview is still unowned) before it stops this one again or launches anything.
+        if (item.exited) return Promise.resolve();
+        return h.stop(item.id).then(
+          () => undefined,
+          () => {
+            if (epoch === adoptEpoch) unconfirmedLanes = lanes;
+          },
+        );
       }
       claimed.add(lane.key);
       const { key, dir } = lane;
