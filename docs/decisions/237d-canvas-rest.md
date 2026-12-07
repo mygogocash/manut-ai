@@ -37,7 +37,8 @@ they start with `src/`.
 | 237v | StatesSystem (server trouble), StatesOutside (asking before macOS does), StatesStress (99+), Activity (the saved line) | M, Sonnet |
 | 237w | StatesSafety (two facts that disagree, a source that changed) | M, Opus |
 | 237x | KitForms ("Reply language") and BrandVoice (the voice the owner picks), as the redesign's How Manut answers | M, Sonnet |
-| 237y | Every board below under "Canvas fixes" | M, Sonnet |
+| 237y | Every board below under "Canvas fixes", but not the Thai boards | M, Sonnet |
+| 237ya | MainTH and ApprovalsTH (waits for 334) | S, Sonnet |
 | 237z | The To review boards no row builds (the first decision above) | owner |
 
 ## Board by board
@@ -63,7 +64,7 @@ redesign's words, items 300 and 320; 237y). Those two are not repeated below.
 - **History**: matches (`src/pages/HistoryPage.tsx`), apart from History leaving the menu for ⌘K (237y).
 - **Brain (Customize: memory and routines)**: memory and night replies match (237f, 237j); Budget and plan is 237g; "Say a new one in your own words" answers "Not yet: this needs a model" (`src/pages/CustomizePage.tsx:539-541`), 237t.
 - **Connections**: beyond 237c, the AI models block is the chat box's model menu with prices (238ib) and "Plans you already pay for" and GitHub are Settings › Providers (237y); the channels are 188 and the platforms' own applications; the cloud outpost is 187.
-- **Money**: 237g; the redesign moves it to Settings › Budget and makes raising the limit an approval (`flows/account.md:269-309`, `:282`), 237y; the plan's prices are 189; the growth brief is 237z.
+- **Money**: 237g; the redesign moves it to Settings › Budget and makes raising the limit an approval (`flows/account.md:269-309`, `:282`), 237g (the approval's one owner; 237y redraws the boards); the plan's prices are 189; the growth brief is 237z.
 - **Settings**: Lively, Calm and Still are the Faces move switch (`src/i18n/en/look.ts:81`); "Playful status words" are gone (`flows/chat.md:153`); the brief switches are routines and Notify me; the profile is not drawn in the redesign; "Signed in with LINE" (237y). Delete the workspace, export first, and rename it: 237u.
 - **Plan** and **Billing**: payments, 189. When 189 starts: the owner's 2 Dec decision is one plan paid on Stripe's own page, so the in-app card form goes (`docs/decisions/2026-12-02-stripe-subscription-payments.md`).
 - **Help**: Report a problem stays on this Mac with Copy, "Ask my coding agent to fix it" and "Draft an issue" (`src/report/ReportPage.tsx:1-12`), 237y; articles, people answering and support channels, 237z.
@@ -118,7 +119,7 @@ redesign's words, items 300 and 320; 237y). Those two are not repeated below.
 - **BrandColour** and **BrandContrast**: the team pastels are the `face-*` tokens (322); Checked text is #16783A and the filled danger button's darker red has no row (321). 237y.
 - **BrandType**: the system font is the default and Geist a choice (`docs/decisions/99e-fonts.md`); the Thai sample's particles; no 11px initials (322). 237y.
 - **BrandShape**: corners and sizes match `packages/ui-kit/tokens.json`; "seven rows" and the Chat, Team and Code switch, 237y.
-- **BrandMotion**: no Capsule, Arrive, Leave or Spin row (`docs/motion.md:47-58`); a waiting face no longer moves (`:17-18`); made-up working words; the open-source kits section. 237y.
+- **BrandMotion**: no Capsule, Arrive, Leave or Spin row (`docs/motion.md:47-58`); a waiting face no longer moves (`:17-18`); made-up working words; the open-source kits section. 237y (checklist items 3 and 26).
 - **BrandVoice** and **BrandWords**: "best friend with a PhD", Automations not Routines (323), no particle, Manut not Buddy, the real step instead of playful words (decision 168). 237y.
 - **BrandIcons**: the tray for Needs you, a pencil for New chat, a grid for More (`src/sidebar/menuIcons.tsx`), and the icons the app draws beyond the board (`src/ui/icons.tsx`, `DRAWN`). 237y.
 - **BrandAccess**: ⌘Y and ⌘Return do not exist; ⌘, for Settings, the mode switch's arrows, `aria-modal` and the stronger hairline are built (`src/app/keys.ts:88`, `src/ui/ConfirmDialog.tsx:82`, `src/theme/contrast.css`); the approval card's 1, 2 and 3 keys are missing (`src/app/keys.ts:14`). 237y.
@@ -134,7 +135,7 @@ redesign's words, items 300 and 320; 237y). Those two are not repeated below.
 
 ### Later (Thai, parked)
 
-- **MainTH** and **ApprovalsTH**: they still draw what 237c took off the English boards (three modes, Approve on the cards). 237y, when 334 starts; the words are 334's.
+- **MainTH** and **ApprovalsTH**: they still draw what 237c took off the English boards (three modes, Approve on the cards). 237ya, which waits for 334; the words are 334's.
 
 ## Canvas fixes (row 237y)
 
@@ -164,4 +165,5 @@ Back up each board first, to `~/Developer/manut-ai-artifacts/app-screens/backup-
 22. Handoff, HandoffMap, Tokens and AUTHORING.md without shadcn or affectUI, the kit boards pointing to `flows/states.html` and ui-kit's classes.
 23. Map, ChecklistReview and ScenarioReview's out-of-date entries.
 24. StatesTeamMore's status words and Remove with Undo; Hire as the Add dialog.
-25. MainTH and ApprovalsTH as 237c's Main and Approvals, when 334 starts.
+25. Moved to row 237ya (it waits for 334), so 237y can be marked done without losing it.
+26. BrandMotion's Arrive, Leave and Spin rows (`docs/motion.md:47-58`) and its open-source kits section, with the capsule row of item 3.
