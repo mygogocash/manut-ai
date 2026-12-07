@@ -401,7 +401,9 @@ export function ChatPage({ s, words, remote, place, now, companion = false, call
   }
 
   const canSend = !!open && place.chat.startsWith("agent:") && remote.may("send");
-  const canStop = !!open && state !== null && state !== "done" && live && remote.may("stop");
+  // Stop belongs to a turn that is running. A chat that waits for the person has nothing streaming to stop, and beside a locked
+  // composer (Practice, a phone that only watches) a lone Stop looked broken (qaios2).
+  const canStop = !!open && state === "working" && live && remote.may("stop");
   return (
     <>
       <div

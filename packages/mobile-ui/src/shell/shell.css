@@ -69,10 +69,32 @@
   backdrop-filter: blur(16px) saturate(1.4);
 }
 
-/* On a tablet the Practice pill shares the title's row, after the title, instead of taking a row of its own. */
+/* The Practice pill shares the title's row, after the title, on a tablet and on a phone, instead of taking a row of its
+   own: the second row cost about 150 px of header on a phone and cut a card under the fade (qaios2, 7 Dec 2026). */
 .ps-slot-practice {
   align-items: center;
   min-width: 0;
+}
+/* The title gives way first: it shortens with an ellipsis before the pill or a round button is squeezed. */
+.ps-row .ps-title {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.pf-shell[data-float] .ps-row .ps-title {
+  overflow: hidden;
+}
+/* A task chat's long title shares the row with the pill, so it is held to two lines with an ellipsis rather than growing the
+   header to four (the full title stays in the heading for a screen reader, and in the drawer). */
+.ps-row:has(.ps-slot-practice) .pc-head-pill {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+/* No page button and Practice showing: the end slot is only a spacer, so it is dropped and the title keeps its width. */
+.ps-slot-end[data-empty] {
+  display: none;
 }
 
 /* ---- Practice: one compact pill ------------------------------------------------------------------------------------ */

@@ -429,9 +429,9 @@ describe("Stop", () => {
     expect(stop).toHaveBeenCalledTimes(1);
   });
 
-  it("is offered to a chat that is waiting for the person too", () => {
+  it("is not offered to a chat that is waiting for the person: nothing is streaming", () => {
     show(viewOf({ open: openChat({ state: "needs_you" }) }));
-    expect(screen.getByTestId("phone-stop")).toBeTruthy();
+    expect(screen.queryByTestId("phone-stop")).toBeNull();
   });
 
   it("says it is stopping, and is busy, while the stop is on its way", () => {
