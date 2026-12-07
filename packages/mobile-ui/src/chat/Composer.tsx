@@ -112,9 +112,12 @@ export function Composer({ label, sendLabel, locked, send, mic, max = MESSAGE_MA
         {label}
       </label>
       <textarea
-        ref={inputRef}
         id={id}
-        ref={box}
+        ref={(node) => {
+          // The box is read here for focus, and the page that asked for inputRef reads it too.
+          box.current = node;
+          if (inputRef) inputRef.current = node;
+        }}
         className="pc-input"
         rows={1}
         value={text}
