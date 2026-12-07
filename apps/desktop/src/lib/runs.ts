@@ -125,7 +125,9 @@ export function layerOf(nodes: Pick<RunNode, "id" | "deps">[]): Record<string, n
 export function repairedNodeIds(nodes: readonly RunNode[]): Set<string> {
   const stats = new Map<string, boolean>();
   for (const m of nodes) {
-    if (!m.repairOf) continue;
+    // An empty string is a real id (fromDag can produce one), so only a missing repairOf means "repairs nothing",
+    // matching isRepaired's `m.repairOf === n.id`.
+    if (m.repairOf === undefined) continue;
     const allDone = stats.get(m.repairOf) ?? true;
     stats.set(m.repairOf, allDone && m.state === "done");
   }

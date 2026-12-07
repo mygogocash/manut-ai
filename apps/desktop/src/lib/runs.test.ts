@@ -268,6 +268,11 @@ describe("repairedNodeIds and grouped attachDelegations", () => {
     ];
     expect([...repairedNodeIds(nodes)].sort()).toEqual(["b-ok", "f-ok"]);
     expect(countsOf({ nodes })).toEqual({ nodes: 11, done: 6, running: 1, failed: 2, repaired: 2 });
+
+    // Empty-string node ids are valid targets in fromDag and must match isRepaired.
+    const emptyTarget = [mk("", "failed"), mk("fix-empty", "done", "")];
+    expect([...repairedNodeIds(emptyTarget)]).toEqual([""]);
+    expect(countsOf({ nodes: emptyTarget })).toEqual({ nodes: 2, done: 1, running: 0, failed: 0, repaired: 1 });
   });
 
   it("pairs attempts across multiple nodes when delegations arrive unsorted", () => {

@@ -53,4 +53,20 @@ describe("cached locale date formatters", () => {
     expect(dayLabel(Math.floor(oldDate.getTime() / 1000), NOW)).toBe(monthDay(oldDate));
     expect(dayTime(oldDate.getTime(), NOW)).toContain("08:05");
   });
+
+  it("follows live local calendar fields rather than freezing a cached system timezone", () => {
+    setLang("en");
+    // Prime the cached formatters first on a known local date (Sunday, November 22, 2026).
+    const first = new Date(2026, 10, 22, 12, 0, 0);
+    expect(weekdayName(first, true)).toBe("Sunday");
+    expect(monthDay(first)).toBe("Nov 22");
+
+    // Simulate a timezone jump where the same Date's live local Y/M/D getters roll forward to Monday, November 23, 2026.
+    const shifted = new Date(first.getTime());
+    shifted.getFullYear = () => 2026;
+    shifted.getMonth = () => 10;
+    shifted.getDate = () => 23;
+    expect(weekdayName(shifted, true)).toBe("Monday");
+    expect(monthDay(shifted)).toBe("Nov 23");
+  });
 });
