@@ -38,7 +38,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 99 | The person's own keys, and settings for one project (`docs/t3code-parity.md`, the owner's list of 26 Nov): a page to set every shortcut, kept on this Mac; more of ... | Sonnet |
 | 205f | What 205c (#585) and 205d (#590) left (`docs/decisions/205f-leftovers.md`): on the alternate screen a run drawn straight after masked cells, and a row ending in them ... | Opus |
 | 206b-f | The passkey review's fixes (the lead's security review of #643): the docs say plainly that only Work's grace is out of the page's reach, and that Allow and answers still ... | Opus |
-| 206c | The channel and simulator acts in the desktop's Rust core (after 206b, #643): the handshake, K, frames and roads, the API origin the passkey check binds to, and the ... | Opus |
+| 206d | The phone's roads, the API origin and the simulator acts in the desktop's Rust core (after 206c): the relay's socket (its hello signed by the relay key the shell already ... | Opus |
 | 237l | A team member's own page, and Add a member from ⌘K (237d; the canvas's Member and Search boards, `docs/design/redesign/flows/team.md:16`): a tile on the Team page opens ... | Sonnet |
 | 237m | A member's power set to Never, and back to Asks first (237d; the canvas's Member board, `docs/design/redesign/flows/team.md:61`): the other answers are drawn and cannot ... | Opus |
 | 237n | The approval card's Change and Ask again (237d; the canvas's StatesApproval, `docs/design/redesign/flows/approvals.md:61`, `:145`): Change edits the words of a waiting ... | Opus |
@@ -57,14 +57,14 @@ Everything each depends on is done, and nothing waits on the owner.
 | 247b | What #382 (item 247) left: the side menu's budget pill on Connected (`budget.read` over `GET /v1/budget`, item 237i's shop-session route, with the session of the shop ... | Opus |
 | 271d | Stop a workflow's webhook address when its file is deleted or renamed (item 271c leaves it listed with the addresses that have no workflow, for the person to stop): the ... | Sonnet |
 | 278p | What 278o left: the browser page's Open on that machine for a project the machine lists, not only an open chat's lane (the shared client's `openInEditor({ project })` ... | Sonnet |
+| 293b | What item 293 (#632) left, Kit needing a secret and a key moved out of the code, designed first (`docs/code-editor.md`, "Kit needing a secret, and a key moved out of the ... | Opus |
 | 302b | History search over past Claude Code and Codex conversations and jobs, which are searched by title only (#437), and the time to read 3,000 chats from a real runtime ... | Sonnet |
-| 304b | Buddy's hosted road in the desktop (#441): `pick()` never takes hosted yet (`runtime/ownKey.ts`), so ask `GET /v1/buddy/hosted` in Connected, send Buddy's messages ... | Opus |
+| 304c | The rest of Buddy's roads (304b): where the allowance answers in Connected, whose Buddy chat is the workspace's kept conversation on `/v1/chat/messages` (the owner's ... | Opus |
 | 308d | One vocabulary, the outposts page (after 308c): the `outposts.*` page still says outposts beside 308c's "Work computers" box, and `vault.*` says vault; rename both in ... | Haiku |
-| 311b | Bring over from ChatGPT, the rest (#467): search inside every message of an imported chat (302's index covers runtime threads only) and remove imported chats through a ... | Sonnet |
+| 311c | An imported chat opens at the message a search found (311b's History row shows the matching line, but the read-only reader opens at the top): scroll the reader to that ... | Sonnet |
 | 324b | The chat column's states the flows draw and the code lacks (#479): the "1 / 2" flip between a regenerated answer and the one before it (the store keeps no earlier ... | Sonnet |
-| 331c | Web link pages, the rest (#474, #570): real routes for a payment's receipt and the hand-off (`apps/api/scripts/one-origin-contract.mjs` extended with them), and the ... | Sonnet |
 | 331d | Share a chat as a read-only link, the rest (#550): the phone's share sheet, and a helper sharing a chat they made (Buddy's chats are all the owner's, so a helper is ... | Sonnet |
-| 341g | The phone reads the workspace, the rest (#571): replying to a task chat from the phone, what a feed post opens and older pages of the feed. Size M | Sonnet |
+| 331f | A live receipt read (what 331c left): an API route that reads a payment back for the receipt page, and the page drawn for `mode === "live"` instead of sample data only ... | Sonnet |
 
 ## Waiting on another item (3)
 
@@ -147,7 +147,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 188 | LINE: the owner cards and the morning brief on `feat/owner-line-cards` (not reviewed or merged), and the dry run on dev with a test LINE Official Account ... |
 | 189 | Payments: the owner's billing page and anything new about payments, slips or refunds. Parked by the owner, 23 Nov |
 
-## Checks left on merged items (30)
+## Checks left on merged items (32)
 
 What a merged row says was not verified or is left, usually a real device, account or signed build.
 
@@ -167,6 +167,7 @@ What a merged row says was not verified or is left, usually a real device, accou
 | 203 | a comment in `secrets.test.ts` and two sentences of its decisions file lost their escape text |
 | 206 | the passkey check, channel, device control and simulator acts move into the shell (row 206b) |
 | 206b | the channel and simulator acts (row 206c) |
+| 206c | the roads, the API origin and the simulator acts (row 206d) |
 | 211 | `no-unnecessary-type-assertion` (968 casts) |
 | 233 | Kimi Code, Copilot CLI, Cline and Antigravity project files, Grok's project allow rules, DeepSeek Harness and a person's own agent, one slice each, and each tried with a real sign-in (item 184, the ... |
 | 258 | OpenCode, Grok and Gemini still start a fresh terminal view when switching (`docs/decisions/258-start-sessions.md`) |
@@ -182,4 +183,5 @@ What a merged row says was not verified or is left, usually a real device, accou
 | 300c | the shop templates' catalog (`packages/shop-templates`), the Rust fixtures, the helper-access labels ("See sales") (`docs/decisions/300c-general-samples.md`) |
 | 310b | the first-launch ChatGPT step of row 311 |
 | 311 | the first-launch ChatGPT import step waits for 310 |
+| 311b | opening a found chat does not scroll to the message that matched (311c) |
 | 348b | wiring debounced results and scope chips into the Search overlay (Screen 6) is not done here and stays with 340 (`docs/decisions/348b-mac-search.md`). |
