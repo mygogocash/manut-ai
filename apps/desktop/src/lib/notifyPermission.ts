@@ -123,7 +123,8 @@ export async function checkSystemPermission(): Promise<SystemPermission> {
     if (isTauri()) {
       const n = await loadPlugin();
       if (await n.isPermissionGranted()) return "granted";
-      return readAsked() === "asked" ? "denied" : "prompt";
+      // Retain an in-memory refusal within this session even when storage rejected writing manut.notify.asked.
+      return readAsked() === "asked" || state.asked === "asked" ? "denied" : "prompt";
     }
     return readBrowserPermissionSync() ?? "unsupported";
   } catch {
@@ -217,10 +218,11 @@ export function requestNotifyPermission(): Promise<SystemPermission> {
         emit({ ...state, requesting: false, checked: true });
       }
       return state.system;
-    } finally {
-      inFlightRequest = null;
     }
-  })();
+  })().finally(() => {
+    // Clear in a microtask after assignment so an already-granted sync path never leaves inFlightRequest latched.
+    if (inFlightRequest === run) inFlightRequest = null;
+  });
   inFlightRequest = run;
   return run;
 }

@@ -405,17 +405,17 @@ describe("the Date filter (item 307)", () => {
 });
 
 describe("Downloaded confirmation after CSV save (item 237v)", () => {
-  it("keeps a polite status live region mounted before save and announces Downloaded with the filename once saved", async () => {
+  it("keeps a polite status live region mounted before save and announces Downloaded once saved", async () => {
     const log = await demoLog();
     const before = draw({ load: { kind: "ready", value: log } });
     expect(before).toMatch(/<p class="vh" role="status" aria-live="polite" data-testid="act-export-saved"><\/p>/);
 
     const afterSave = draw({
       load: { kind: "ready", value: log },
-      exporting: { ...EXPORT_START, savedName: "manut-activity-2026-11-22.csv" },
+      exporting: { ...EXPORT_START, saved: true },
     });
-    expect(afterSave).toMatch(/<p class="act-saved" role="status" aria-live="polite" data-testid="act-export-saved">Downloaded manut-activity-2026-11-22\.csv<\/p>/);
-    // Never claim a fixed Downloads folder because the person picks the destination in the save dialog.
+    expect(afterSave).toMatch(/<p class="act-saved" role="status" aria-live="polite" data-testid="act-export-saved">Downloaded<\/p>/);
+    // Never claim a fixed Downloads folder or unverified filename because the person picks both in the save dialog.
     expect(words(afterSave)).not.toContain("Downloads folder");
     expect(words(afterSave)).not.toContain("in your Downloads");
   });
@@ -423,10 +423,10 @@ describe("Downloaded confirmation after CSV save (item 237v)", () => {
   it("announces Downloaded in every language the app supports", async () => {
     const log = await demoLog();
     for (const [lang, expected] of [
-      ["en", "Downloaded manut-activity-2026-11-22.csv"],
-      ["ja", "manut-activity-2026-11-22.csv をダウンロードしました"],
-      ["ko", "manut-activity-2026-11-22.csv 다운로드됨"],
-      ["zh", "已下载 manut-activity-2026-11-22.csv"],
+      ["en", "Downloaded"],
+      ["ja", "ダウンロードしました"],
+      ["ko", "다운로드됨"],
+      ["zh", "已下载"],
     ] as const) {
       setLang(lang);
       const html = renderToString(
@@ -443,7 +443,7 @@ describe("Downloaded confirmation after CSV save (item 237v)", () => {
           shown={new Set()}
           onShow={() => {}}
           onHide={() => {}}
-          exporting={{ ...EXPORT_START, savedName: "manut-activity-2026-11-22.csv" }}
+          exporting={{ ...EXPORT_START, saved: true }}
           onExport={() => {}}
           onDownload={() => {}}
           onBack={() => {}}

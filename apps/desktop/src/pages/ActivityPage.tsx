@@ -550,9 +550,9 @@ export function ActivityView(p: ActivityViewProps) {
               {t("act.clear")}
             </button>
           )}
-          {/* Keep the polite live region mounted so screen readers announce "Downloaded <file>" as soon as a save finishes (item 237v). */}
-          <p className={p.exporting.savedName ? "act-saved" : "vh"} role="status" aria-live="polite" data-testid="act-export-saved">
-            {p.exporting.savedName ? t("act.exp.downloaded", { name: p.exporting.savedName }) : ""}
+          {/* Keep the polite live region mounted so screen readers announce "Downloaded" as soon as a save finishes (item 237v). */}
+          <p className={p.exporting.saved ? "act-saved" : "vh"} role="status" aria-live="polite" data-testid="act-export-saved">
+            {p.exporting.saved ? t("act.exp.downloaded") : ""}
           </p>
           {/* A runtime that keeps no fixed span says null, and the page then claims none. */}
           {log.keptMonths !== null && <span className="mut kept">{t("act.kept", { n: log.keptMonths })}</span>}
@@ -710,9 +710,7 @@ export function ActivityPage() {
         if (state.kind !== "ready" || saving.current) return;
         saving.current = true;
         const gen = scopeGen.current;
-        const now = Date.now();
-        const name = csvName(now);
-        void downloadCsv(state.value.events, exporting, now, activityWords(nameOf))
+        void downloadCsv(state.value.events, exporting, Date.now(), activityWords(nameOf))
           .then((r) => {
             if (scopeGen.current !== gen) return;
             if (r === "not_yet") onExport(SAVE_NOT_YET);
@@ -725,7 +723,7 @@ export function ActivityPage() {
                   document.querySelector<HTMLElement>('[data-testid="act-export"]')?.focus();
                 }
               }
-              onExport({ type: "saved", name });
+              onExport({ type: "saved" });
             }
           })
           .finally(() => {

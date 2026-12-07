@@ -268,13 +268,13 @@ describe("Home's ask box is the chat's own box (item 248)", () => {
     expect(drawBox()).not.toContain("composer-away");
   });
 
-  it("server trouble, still keeps the draft and names trouble rather than offline in its chip (item 237v)", () => {
+  it("server trouble, still keeps the draft and names trouble rather than offline in its chip without duplicating status announcements (item 237v)", () => {
     setDraft(HOME_BOX, "Reply to waiting customers");
     const html = drawBox({ away: "trouble" });
     expect(html).toContain(">Reply to waiting customers</textarea>");
     expect(tagOf(html, "composer")).not.toContain("disabled");
     expect(tagOf(html, "send")).toContain('disabled=""');
-    expect(html).toMatch(/<span class="bx-away" role="status" data-testid="composer-away">Manut AI is having trouble · kept as a draft<\/span>/);
+    expect(html).toMatch(/<span class="bx-away" data-testid="composer-away">Manut AI is having trouble · kept as a draft<\/span>/);
   });
 
   it("counts from 18,000 of the flow's 20,000 characters beside Send, and says the count in words with the field (item 324)", () => {

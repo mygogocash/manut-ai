@@ -34,16 +34,17 @@ export function Chat() {
     const none = s.conn === "open" && s.bots.length === 0;
     return (
       <div className="chat-empty" data-testid="chat-empty">
-        {none ? (
-          <span>{t("chat.noBotsHint")}</span>
-        ) : s.conn === "open" ? (
-          t("chat.pick")
-        ) : conn.trouble ? (
+        {conn.trouble ? (
+          // Check trouble before open-state empty branches so a cached unavailable connection still shows server trouble.
           <div className="chat-banner">
             <Banner tone="warn" icon={<Icon name="circle-alert" />} say={t("states.trouble.say")} testId="chat-trouble">
               {t("states.trouble")}
             </Banner>
           </div>
+        ) : none ? (
+          <span>{t("chat.noBotsHint")}</span>
+        ) : s.conn === "open" ? (
+          t("chat.pick")
         ) : stuck ? (
           // After about 8 seconds the wait is a plain banner with Try again (docs/design-audit.md, system states), never a forever spinner.
           <div className="chat-stuck" role="alert" data-testid="chat-stuck">

@@ -133,6 +133,19 @@ describe("Tauri notification permission flow (item 237v)", () => {
     expect(perm.notifySettingsMode(true, perm.getNotifyPermissionState())).toBe("hidden");
   });
 
+  it("retains a denied Tauri answer in memory even when storage rejects writing manut.notify.asked", async () => {
+    vi.stubGlobal("localStorage", fakeStorage({}, true));
+    h.requestAnswer = "denied";
+    const { perm } = await load();
+    expect(await perm.requestNotifyPermission()).toBe("denied");
+    expect(perm.getNotifyPermissionState()).toMatchObject({ system: "denied", asked: "asked" });
+    // Silent refresh still reports denied rather than regressing to prompt when storage refused writes.
+    expect(await perm.refreshNotifyPermission()).toBe("denied");
+    // Granting in System Settings remains authoritative.
+    h.granted = true;
+    expect(await perm.refreshNotifyPermission()).toBe("granted");
+  });
+
   it("records Not now without calling OS requestPermission(), and reports storage refusal honestly", async () => {
     const storage = fakeStorage();
     vi.stubGlobal("localStorage", storage);
@@ -210,6 +223,23 @@ describe("browser Notification permission flow and Settings mode rules", () => {
     expect(await perm.requestNotifyPermission()).toBe("prompt");
     expect(storage.data["manut.notify.asked"]).toBeUndefined();
     expect(perm.notifySettingsMode(true, perm.getNotifyPermissionState())).toBe("preprompt");
+  });
+
+  it("clears inFlightRequest after a synchronous already-granted browser check so later revocations are observed", async () => {
+    const FakeNotification = {
+      permission: "granted" as "default" | "granted" | "denied",
+      requestPermission: async () => FakeNotification.permission,
+    };
+    vi.stubGlobal("window", { focus: () => {}, addEventListener: () => {}, removeEventListener: () => {} });
+    vi.stubGlobal("Notification", FakeNotification);
+    vi.stubGlobal("localStorage", fakeStorage());
+
+    const { perm } = await load();
+    expect(await perm.requestNotifyPermission()).toBe("granted");
+    // Revoke permission afterward: refreshNotifyPermission must not stay latched on the prior promise.
+    FakeNotification.permission = "denied";
+    expect(await perm.refreshNotifyPermission()).toBe("denied");
+    expect(perm.notifySettingsMode(true, perm.getNotifyPermissionState())).toBe("denied");
   });
 
   it("picks the right Settings status mode for every app-toggle and system-permission combination", async () => {

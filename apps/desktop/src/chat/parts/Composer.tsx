@@ -1300,10 +1300,10 @@ export function Composer({
     ref.current?.focus();
   };
   // the flow's Offline and Server trouble chips, once there is something to keep: the box's words stay as this chat's draft,
-  // and Send waits until the connection or server recovers. A chat's box is also `offline` while the connection is away (it
-  // takes no new words then, its behaviour before item 324), and the chip still tells why what it holds does not go.
+  // and Send waits until the connection or server recovers. Omit role="status" for server trouble so the screen's top Banner
+  // remains the single polite live announcement when a draft is present.
   const awayEl = (away === "offline" || away === "trouble") && has && (
-    <span className="bx-away" role="status" data-testid="composer-away">
+    <span className="bx-away" role={away === "offline" ? "status" : undefined} data-testid="composer-away">
       {t(away === "trouble" ? "cmp.trouble" : "cmp.away")}
     </span>
   );

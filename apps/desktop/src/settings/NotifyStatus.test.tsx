@@ -128,14 +128,17 @@ describe("NotifyStatus live focus recovery", () => {
     resetNotifyPermissionForTest();
   });
 
-  it("returns focus to the status line when Allow notifications is denied and to notify-seg when granted", async () => {
-    let answer: "granted" | "denied" = "denied";
+  it("moves focus off the disabled Allow button while pending, then lands on status when denied or notify-seg when granted", async () => {
+    let settle!: (v: "granted" | "denied") => void;
     const FakeNotification = {
       permission: "default" as "default" | "granted" | "denied",
-      requestPermission: async () => {
-        FakeNotification.permission = answer;
-        return answer;
-      },
+      requestPermission: () =>
+        new Promise<"granted" | "denied">((resolve) => {
+          settle = (v) => {
+            FakeNotification.permission = v;
+            resolve(v);
+          };
+        }),
     };
     vi.stubGlobal("Notification", FakeNotification);
     localStorage.clear();
@@ -155,13 +158,20 @@ describe("NotifyStatus live focus recovery", () => {
     });
     const allowDenied = mount.querySelector<HTMLButtonElement>('[data-testid="notify-allow"]')!;
     allowDenied.focus();
-    await act(async () => {
+    act(() => {
       allowDenied.click();
+    });
+    // While the OS sheet is pending, Allow is disabled and focus has already moved to the persistent status element.
+    expect(allowDenied.disabled).toBe(true);
+    expect(document.activeElement).toBe(mount.querySelector('[role="status"]'));
+    expect(document.activeElement).not.toBe(document.body);
+
+    await act(async () => {
+      settle("denied");
     });
     expect(document.activeElement).toBe(mount.querySelector('[data-testid="notify-status-denied"]'));
 
-    // Reset to prompt and verify granting returns focus to the adjacent Notify me toggle.
-    answer = "granted";
+    // Reset to prompt and verify granting keeps focus off body while pending and lands on notify-seg once granted.
     FakeNotification.permission = "default";
     localStorage.clear();
     await act(async () => {
@@ -169,8 +179,13 @@ describe("NotifyStatus live focus recovery", () => {
     });
     const allowGrant = mount.querySelector<HTMLButtonElement>('[data-testid="notify-allow"]')!;
     allowGrant.focus();
-    await act(async () => {
+    act(() => {
       allowGrant.click();
+    });
+    expect(allowGrant.disabled).toBe(true);
+    expect(document.activeElement).toBe(mount.querySelector('[role="status"]'));
+    await act(async () => {
+      settle("granted");
     });
     expect(document.activeElement).toBe(seg);
 

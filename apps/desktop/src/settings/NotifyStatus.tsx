@@ -140,10 +140,17 @@ export function NotifyStatus() {
   const mac = isMacPlatform();
 
   const onAllow = () => {
+    if (typeof document !== "undefined") {
+      // Move focus to the persistent status element before requesting disables the focused Allow button.
+      const wrap = document.querySelector<HTMLElement>('[data-testid="notify-status"]');
+      if (wrap?.contains(document.activeElement)) {
+        wrap.querySelector<HTMLElement>('[role="status"]')?.focus();
+      }
+    }
     void requestNotifyPermission().then((result) => {
       if (typeof document === "undefined") return;
       if (result !== "granted" && result !== "denied" && result !== "unsupported") return;
-      // Only move focus if it was still inside this prompt or dropped to document.body when the button unmounted.
+      // Only move focus if it stayed inside this prompt or dropped to document.body while the sheet was open.
       const wrap = document.querySelector<HTMLElement>('[data-testid="notify-status"]');
       const active = document.activeElement;
       if (active && active !== document.body && !wrap?.contains(active)) return;
@@ -232,6 +239,8 @@ export function HomeNotifyPrompt() {
       mac={mac}
       requesting={perm.requesting}
       onAllow={() => {
+        // Move focus before requesting synchronously disables the Allow button inside the Home prompt.
+        moveFocusToHome(false);
         void requestNotifyPermission().then(() => moveFocusToHome(true));
       }}
       onNotNow={() => {

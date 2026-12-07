@@ -121,7 +121,7 @@ test.describe("Download CSV in the desktop app", () => {
     await expect(savedLine).toBeVisible();
     await expect(savedLine).toHaveAttribute("role", "status");
     await expect(savedLine).toHaveAttribute("aria-live", "polite");
-    await expect(savedLine).toHaveText("Downloaded manut-activity-2026-11-24.csv");
+    await expect(savedLine).toHaveText("Downloaded");
     // Focus returns to Export CSV rather than falling to document.body when the dialog closes.
     await expect(page.getByTestId("act-export")).toBeFocused();
     const [saved] = await saves(page);
