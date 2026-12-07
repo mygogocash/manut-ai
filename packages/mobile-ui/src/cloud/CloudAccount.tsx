@@ -143,6 +143,8 @@ export function useCloudAccount(client: CloudClient, w: CloudWords, clock: () =>
     const mine = ++seq.current;
     setPhase({ name: "checking" });
     if (wipePending.current) await signedOut();
+    // A sign-out the server ended but this device could not forget is finished here, before the session is read.
+    await client.retryForget();
     const result = await client.workspaces();
     // A newer check owns the answer; an old one must not wipe a copy the newer one may find signed in.
     if (mine !== seq.current) return;
@@ -239,6 +241,9 @@ export function useCloudAccount(client: CloudClient, w: CloudWords, clock: () =>
     return once("signIn", async () => {
       setCodeError(null);
       setNotice(null);
+      // The old session is forgotten first: after the sign-in it would forget the new one.
+      await client.retryForget();
+      if (!live.current) return;
       const result = await client.signIn(address, typed);
       if (!live.current) return;
       if (!result.ok) {
