@@ -536,8 +536,9 @@ async fn session_start(
 /// The bottom terminal panel's shell: the person's own login shell (`sessions::shell_argv`, decided by the shell,
 /// never by the page) in `cwd` when that is an existing folder, else home. An optional saved script checks the whole
 /// list before starting and refuses a missing folder instead of falling back. The session then uses the existing
-/// `session_*` writer, output credit, resize and close paths. `kept` is a TERMINALS Shell row's: only its shell may run in
-/// the terminal helper, which a later page takes up again; the panel's runs in the app (`Sessions::start_shell_as`).
+/// `session_*` writer, output credit, resize and close paths. `kept` is a TERMINALS Shell row's (helper when on, else
+/// local keep); `keep_local` is the bottom panel's ordinary shell (kept across a page load in this process only, never
+/// in the terminal helper, item 214b). One-shot scripts always use `ShellKeep::None` so they end with the page.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 async fn shell_start(
@@ -547,13 +548,20 @@ async fn shell_start(
     shell_id: Option<String>,
     script: Option<terminal_scripts::Launch>,
     kept: Option<bool>,
+    keep_local: Option<bool>,
     cols: u16,
     rows: u16,
     on_data: Channel<InvokeResponseBody>,
     on_exit: Channel<Option<u32>>,
 ) -> Result<ShellStarted, String> {
     let sessions = shell.sessions.clone();
-    let kept = kept.unwrap_or(false);
+    let keep = if kept.unwrap_or(false) {
+        sessions::ShellKeep::Helper
+    } else if keep_local.unwrap_or(false) {
+        sessions::ShellKeep::Local
+    } else {
+        sessions::ShellKeep::None
+    };
     tauri::async_runtime::spawn_blocking(move || {
         let home = user_home()?;
         let sink = move |ev| match ev {
@@ -562,12 +570,12 @@ async fn shell_start(
         };
         let (id, at, missing) = if let Some(script) = script {
             terminal_scripts::start_with(&script, |typed| {
-                // A script must never silently run in home when its chosen folder has disappeared.
+                // A script must never silently run in home when its chosen folder has disappeared, and never outlives its page.
                 let folder = cwd.as_deref().ok_or("terminal_script_folder")?;
                 if !std::path::Path::new(folder).is_absolute() || !std::path::Path::new(folder).is_dir() {
                     return Err("terminal_script_folder".into());
                 }
-                let started = sessions.start_shell_as(Some(folder), shell_id.as_deref(), &home, cols, rows, kept, sink)?;
+                let started = sessions.start_shell_with(Some(folder), shell_id.as_deref(), &home, cols, rows, sessions::ShellKeep::None, sink)?;
                 if let Err(e) = sessions.write(started.0, typed.as_bytes()) {
                     sessions.close(started.0);
                     return Err(e);
@@ -575,7 +583,7 @@ async fn shell_start(
                 Ok(started)
             })?
         } else {
-            sessions.start_shell_as(cwd.as_deref(), shell_id.as_deref(), &home, cols, rows, kept, sink)?
+            sessions.start_shell_with(cwd.as_deref(), shell_id.as_deref(), &home, cols, rows, keep, sink)?
         };
         watch_foreground(&sessions, &app, id);
         Ok(ShellStarted { id, cwd: at.to_string_lossy().into_owned(), missing })

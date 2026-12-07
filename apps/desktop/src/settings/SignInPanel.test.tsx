@@ -99,7 +99,7 @@ describe("with no API to sign in to", () => {
     const html = draw({ restart: true });
     expect(html).not.toContain("signin-noapi");
     expect(html).toMatch(/data-testid="dev-restart"[^>]*>Restart to apply</);
-    expect(words(html)).toContain("Restarting stops the bottom panel's terminals and other agents' chats; the terminals in Terminals carry on, and Claude Code and Codex chats can too, except a helper's; one that cannot is paused.");
+    expect(words(html)).toContain("Restarting stops lane scripts and other agents' chats; your terminals and the bottom panel's shells carry on, and Claude Code and Codex chats can too, except a helper's; one that cannot is paused.");
   });
 
   it("offers that restart as opening the person's workspace when signing in at the build's API saved it (item 305)", () => {

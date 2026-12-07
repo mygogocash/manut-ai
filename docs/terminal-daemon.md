@@ -904,12 +904,15 @@ had ended is its tombstone: its last screen, then its exit. The answer says whet
 ended program no size, and `Sessions::resize` of an ended terminal does nothing. (The helper refused such a size, which ended the
 connection, until train 18; it now drops it.)
 
-**Terminals the helper does not hold (item 214).** A TERMINALS row's terminal that runs in the app itself (the helper off, the App
-Store edition, a start the helper could not take) is kept through a page load by the app: `sessions/keep.rs` keeps its output in a
-`TerminalRing` with its modes, and `session_close_all` with `keep` (the names of the terminals the page's rows will take up) lets go
-of those and ends the rest. The page learns the name `local-` plus the run's mark and the session's number from `session_local_name`,
-saves it in the row's `daemon` field and takes the terminal up through `daemon_adopt`, the one path the helper's terminals use. This
-survives a page load only: a quit, an update or a restart of the app still ends the terminal, which is what the helper is for.
+**Terminals the helper does not hold (items 214 and 214b).** A TERMINALS row's terminal that runs in the app itself (the helper off, the App
+Store edition, a start the helper could not take) and an ordinary shell in the bottom terminal panel (`ShellKeep::Local`, never handed to the
+helper) are kept through a page load by the app: `sessions/keep.rs` keeps each output in a `TerminalRing` with its modes, and
+`session_close_all` with `keep` (the names of the TERMINALS rows and restored bottom-panel tabs the page will take up) lets go of those and
+ends the rest (including one-shot lane scripts and GitHub sign-in terminals). The page learns the name `local-` plus the run's mark and the
+session's number from `session_local_name`, saves it on the row or saved tab and takes the terminal up through `daemon_adopt`, the one path
+the helper's terminals use. Closing a row or panel tab before its adoption finishes stops that kept terminal immediately rather than waiting
+for the next load. This survives a page load only: a quit, an update or a restart of the app still ends local-only terminals, which is what
+the helper is for.
 
 **The page.** `reset()` calls the same three commands as before, and `session_close_all` now spares the helper's terminals, so a
 reloaded page ends nothing the helper keeps. The resume snapshot saves `daemon` for a terminal row that runs and that the helper

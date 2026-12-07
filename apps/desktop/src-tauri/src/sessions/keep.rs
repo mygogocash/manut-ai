@@ -599,4 +599,44 @@ mod tests {
         assert_eq!(meta["fg"], "claude");
         s.close_all();
     }
+
+    #[test]
+    fn a_detached_kept_terminal_closed_before_adoption_ends_immediately_when_adopted_and_closed() {
+        let s = Sessions::default();
+        let h = Arc::new(Heard::default());
+        let id = start(&s, "echo ready; sleep 30", &h, true);
+        assert!(wait_for(|| String::from_utf8_lossy(&h.bytes.lock().unwrap()).contains("ready")));
+        let name = s.local_name(id).unwrap();
+        // A page load detached the terminal because its row was still saved, then the person closed that row before adoption ran.
+        s.close_unkept_keeping(&[name.clone()]);
+        assert!(s.live.lock().unwrap().contains_key(&id));
+        let (adopted_id, _taken) = s.adopt_local(&name, s.resets(), |_| {}).unwrap();
+        assert_eq!(adopted_id, id);
+        s.close(adopted_id);
+        assert!(!s.live.lock().unwrap().contains_key(&id), "the terminal left live at once without waiting for another load");
+        assert_eq!(s.adopt_local(&name, s.resets(), |_| {}).err().as_deref(), Some(GONE));
+    }
+
+    #[test]
+    fn a_panel_shell_with_local_keep_survives_a_page_load_and_ends_on_quit_or_unkept_load() {
+        let home = std::env::temp_dir().join(format!("manut-214b-panel-{}", crate::terminal_status::new_key()));
+        std::fs::create_dir_all(&home).unwrap();
+        let s = Sessions::default();
+        let h = Arc::new(Heard::default());
+        let (id, _at, _missing) = s.start_shell_with(Some(home.to_str().unwrap()), None, &home, 80, 24, super::super::ShellKeep::Local, sink(&h)).unwrap();
+        let name = s.local_name(id).expect("a locally kept panel shell gets a local name");
+        s.write(id, b"echo panel-kept-214b\n").unwrap();
+        assert!(wait_for(|| String::from_utf8_lossy(&h.bytes.lock().unwrap()).contains("panel-kept-214b")));
+        s.close_unkept_keeping(&[name.clone()]);
+        assert!(s.live.lock().unwrap().contains_key(&id), "a load that names the panel shell keeps it running");
+        let after = Arc::new(Heard::default());
+        let (adopted_id, taken) = s.adopt_local(&name, s.resets(), sink(&after)).unwrap();
+        assert_eq!(adopted_id, id);
+        assert!(taken.running);
+        assert!(String::from_utf8_lossy(&taken.replay).contains("panel-kept-214b"));
+        // Quit with Keep still ends local-only panel shells, because they are never handed to the helper.
+        s.quit(true);
+        assert!(s.live.lock().unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&home);
+    }
 }

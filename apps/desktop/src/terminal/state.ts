@@ -11,6 +11,7 @@
 import type { ScriptLaunch, ScriptMode } from "./scriptTypes";
 import { useSyncExternalStore } from "react";
 import { windowWatched } from "../lib/notify";
+import { isDaemonId } from "../sessions/term/daemon";
 import { MAX_PANES, equalize, neighbor, panesOf, removePane, setRatioAt, splitLayout, stepPane, swapPanes, type FocusDir, type Layout } from "./layout";
 
 /** One pane of a tab: one login shell. */
@@ -36,6 +37,10 @@ export interface TermPane {
    *  shell keeps running here and its terminal is kept for the page's life. Set and cleared by `setPaneAway` and never kept across a
    *  restart, since no second window is restored. */
   away?: boolean;
+  /** The app-local name (`local-...`) of this pane's shell for page-reload adoption (item 214b). Never a helper name. */
+  daemon?: string;
+  /** Restored from a reload with a kept local shell that this page has not begun adopting yet. */
+  pendingAdopt?: boolean;
 }
 
 export interface TermTab {
@@ -93,7 +98,9 @@ export function parseSavedTabs(raw: string | null): { tabs: TermTab[]; active: n
     const cwd = (t as { cwd?: unknown })?.cwd;
     if (typeof key !== "number" || !Number.isInteger(key) || key < 1 || key > 999_999_999 || tabs.some((x) => x.key === key)) continue;
     const want = typeof cwd === "string" && cwd.startsWith("/") && cwd.length <= 4096 ? cwd : typeof cwd === "string" && /^[A-Za-z]:[\\/]/.test(cwd) && cwd.length <= 4096 ? cwd : null;
-    tabs.push({ key, want, cwd: null, layout: { pane: key }, panes: [{ id: key, want, cwd: null, restored: true }], focus: key });
+    const rawDaemon = (t as { daemon?: unknown })?.daemon;
+    const daemon = typeof rawDaemon === "string" && rawDaemon.startsWith("local-") && isDaemonId(rawDaemon) ? rawDaemon : undefined;
+    tabs.push({ key, want, cwd: null, layout: { pane: key }, panes: [{ id: key, want, cwd: null, restored: true, ...(daemon ? { daemon, pendingAdopt: true } : {}) }], focus: key });
     if (tabs.length >= MAX_TABS) break;
   }
   const active = typeof o.active === "number" && tabs.some((t) => t.key === o.active) ? o.active : (tabs[0]?.key ?? null);
@@ -116,7 +123,18 @@ function save(): void {
       const front = state.tabs.find((t) => t.key === state.active)?.focus ?? null;
       // a gh sign-in tab is not a shell to bring back
       const kept = state.tabs.filter((t) => !t.panes.some((p) => p.gh));
-      localStorage.setItem(TABS_KEY, JSON.stringify({ tabs: kept.map((t) => ({ key: t.focus, cwd: t.cwd ?? t.want })), active: kept.some((t) => t.focus === front) ? front : (kept[0]?.focus ?? null) }));
+      localStorage.setItem(
+        TABS_KEY,
+        JSON.stringify({
+          tabs: kept.map((t) => {
+            const focused = t.panes.find((p) => p.id === t.focus) ?? t.panes[0];
+            // Only the focused pane is restored per tab, so only its app-local keep name is saved; any split sibling ends on reload.
+            const daemon = focused && !focused.gh && !focused.script && focused.daemon?.startsWith("local-") ? focused.daemon : undefined;
+            return { key: t.focus, cwd: t.cwd ?? t.want, ...(daemon ? { daemon } : {}) };
+          }),
+          active: kept.some((t) => t.focus === front) ? front : (kept[0]?.focus ?? null),
+        }),
+      );
     }
   } catch {
     /* no storage */
@@ -147,6 +165,60 @@ function set(patch: Partial<TermPanelState>): void {
 
 /** The history keys of the panes put back at load (`panel-<n>`): their kept text survives the startup prune. */
 export const savedPanelKeys = (): string[] => state.tabs.flatMap((t) => t.panes.filter((p) => p.restored).map((p) => `panel-${p.id}`));
+
+/** The app-local names (`local-...`) of bottom panel shells restored on load, so `session_close_all` detaches instead of ending them (item 214b). */
+export const savedPanelDaemons = (): string[] =>
+  state.tabs.flatMap((t) => t.panes.filter((p) => p.pendingAdopt && p.daemon?.startsWith("local-")).map((p) => p.daemon!));
+
+let pendingPanelClose: ((daemon: string) => void) | null = null;
+/** Register who stops a restored panel shell when its tab or pane is closed before adoption runs (installed by `getSessions`). */
+export function onPendingPanelClose(handler: (daemon: string) => void): () => void {
+  pendingPanelClose = handler;
+  return () => {
+    if (pendingPanelClose === handler) pendingPanelClose = null;
+  };
+}
+
+let panelReadyWaiter: (() => Promise<unknown>) | null = null;
+/** Register the page-load reset promise that panel adoption waits on before calling `daemon_adopt` (installed by `getSessions`). */
+export function onPanelReady(waiter: () => Promise<unknown>): () => void {
+  panelReadyWaiter = waiter;
+  return () => {
+    if (panelReadyWaiter === waiter) panelReadyWaiter = null;
+  };
+}
+
+/** Wait until the page-load reset (`session_close_all`) has detached kept terminals, or resolve immediately when no sessions store is attached. */
+export function waitPanelReady(): Promise<unknown> {
+  return panelReadyWaiter ? panelReadyWaiter() : Promise.resolve();
+}
+
+/** Claim pane `id`'s restored app-local keep name once when adoption starts, keeping `pane.daemon` saved in case another reload happens first. */
+export function claimPaneAdopt(id: number): string | undefined {
+  const tab = tabOfPane(id);
+  const pane = tab?.panes.find((p) => p.id === id);
+  if (!tab || !pane?.pendingAdopt || !pane.daemon) return undefined;
+  const daemon = pane.daemon;
+  putTab({ ...tab, panes: tab.panes.map((p) => (p.id === id ? { ...p, pendingAdopt: false } : p)) });
+  return daemon;
+}
+
+/** Record or clear pane `id`'s app-local keep name (`local-...`) so the next page load takes up its running shell. */
+export function setPaneDaemon(id: number, daemon: string | undefined): void {
+  const tab = tabOfPane(id);
+  const pane = tab?.panes.find((p) => p.id === id);
+  if (!tab || !pane) return;
+  const clean = daemon && daemon.startsWith("local-") && isDaemonId(daemon) ? daemon : undefined;
+  if (pane.daemon === clean && !pane.pendingAdopt) return;
+  putTab({
+    ...tab,
+    panes: tab.panes.map((p) => {
+      if (p.id !== id) return p;
+      const { daemon: _old, pendingAdopt: _pending, ...rest } = p;
+      return clean ? { ...rest, daemon: clean } : rest;
+    }),
+  });
+}
 
 export const getTermPanel = (): TermPanelState => state;
 
@@ -297,9 +369,14 @@ export const GH_LOGIN_ENDED = "manut:gh-login-ended";
 export function closeTerminalTab(key: number): void {
   const at = state.tabs.findIndex((t) => t.key === key);
   if (at < 0) return;
+  const closing = state.tabs[at];
   const tabs = state.tabs.filter((t) => t.key !== key);
   const active = state.active !== key ? state.active : (tabs[Math.min(at, tabs.length - 1)]?.key ?? null);
   set({ tabs: clearRing(tabs, active), active, open: tabs.length ? state.open : false, focus: state.focus + 1 });
+  // Any pane whose kept shell was not adopted yet is stopped immediately rather than waiting for the next page load (item 214b).
+  for (const pane of closing.panes) {
+    if (pane.pendingAdopt && pane.daemon) pendingPanelClose?.(pane.daemon);
+  }
 }
 
 /** The tab in front is seen: its ring goes. */
@@ -330,11 +407,13 @@ export function closePane(id: number): void {
   const tab = tabOfPane(id);
   if (!tab) return;
   if (tab.panes.length === 1) return closeTerminalTab(tab.key);
+  const closing = tab.panes.find((p) => p.id === id);
   const { layout, heir } = removePane(tab.layout, id);
   if (!layout) return closeTerminalTab(tab.key);
   const panes = tab.panes.filter((p) => p.id !== id);
   const focus = tab.focus === id ? (heir ?? panesOf(layout)[0]) : tab.focus;
   putTab({ ...tab, layout, panes, focus, zoom: panes.length > 1 && tab.zoom }, { focus: state.focus + 1 });
+  if (closing?.pendingAdopt && closing.daemon) pendingPanelClose?.(closing.daemon);
 }
 
 /** Pane `id` has the keyboard (the person clicked in it). `take`: and give it the keyboard now (a focus key). */
@@ -453,11 +532,12 @@ export function leafName(path: string | null): string {
   return parts[parts.length - 1] || path;
 }
 
-/** Tests: start from nothing. */
-export function resetTermPanel(): void {
-  state = { open: false, mounted: false, tabs: [], active: null, cwd: null, focus: 0 };
-  nextKey = 0;
-  nextPane = 0;
-  save();
+/** Tests: start from nothing, or from a saved `TABS_KEY` payload to test reload adoption without resetting modules. */
+export function resetTermPanel(savedRaw?: string | null): void {
+  const back = savedRaw === undefined ? { tabs: [], active: null } : parseSavedTabs(savedRaw);
+  state = { open: false, mounted: false, tabs: back.tabs, active: back.active, cwd: null, focus: 0 };
+  nextKey = back.tabs.reduce((m, t) => Math.max(m, t.key), 0);
+  nextPane = nextKey;
+  if (savedRaw === undefined) save();
   for (const fn of listeners) fn();
 }

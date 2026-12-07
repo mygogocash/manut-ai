@@ -26,7 +26,7 @@ import { beginMachineInput, machineUpdateHeld } from "../remote/updateGate";
 import { useSyncExternalStore } from "react";
 import { readTermSettings } from "./term/settings";
 import { forgetHistory, pruneHistory, watchHistorySetting } from "./term/history";
-import { savedPanelKeys } from "../terminal/state";
+import { onPanelReady, onPendingPanelClose, savedPanelDaemons, savedPanelKeys } from "../terminal/state";
 import { LINK_COPIED_EVENT, newLinkId, termLinkUrl } from "./termLink";
 import { acpRow, agentDef, agentLabel, asksFirst, continues, draftAgent, draftFolder, draftOpen, hermesOnly, installLine, isAgentId, isBuiltin, isGone, isShell, isTerminalRec, OPEN_KEY, opensAs, pushRecent, savedOpen, RECENT_KEY, registerAcp, SHELL, sessionMode, folderName, type AgentId, type OpenAs, type Unseen, type SessionRec } from "./agents";
 import { clearSuggestion, noteSuggestion } from "../chat/suggestion";
@@ -2398,6 +2398,25 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     return id;
   };
 
+  /** Stop a kept terminal whose row or panel tab was closed before this page adopted it (item 214b). Waiting for `ready()`
+   *  first ensures `session_close_all` has detached the terminal before we adopt and close it, avoiding a race with reload. */
+  const stopPendingKept = (daemonId: string): void => {
+    if (!host.daemonAdopt) return;
+    closingKept.set(daemonId, Date.now());
+    if (!resetDone && daemonId.startsWith("local-")) {
+      adoptTerms = adoptTerms.filter((name) => name !== daemonId);
+      return;
+    }
+    void ready().then(async () => {
+      try {
+        const a = await host.daemonAdopt!(daemonId, () => undefined, () => undefined);
+        await host.close(a.id);
+      } catch {
+        /* already gone, superseded by a newer page load, or helper unreachable */
+      }
+    });
+  };
+
   /** Stop a kept program the page has no row for: only ever a press. It is taken up for a moment and then closed, as any
    *  terminal is, so the helper hangs it up and then kills it after a grace period. False when the helper no longer has it. */
   const stopKept = async (held: DaemonHeld): Promise<boolean> => {
@@ -3007,7 +3026,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   const restore = (saved: SavedSession[], manual = false, closedAt?: number, listKnown = true) => {
     if (restored || state.list.length > 0) return;
     restored = true;
+    // Bottom panel shells kept locally across a page load are named to `session_close_all` even when SESSIONS has no rows (item 214b).
+    const panelKeep = manual ? [] : savedPanelDaemons();
     if (!saved.length) {
+      adoptTerms = panelKeep;
       // The core's list could not be read, so an empty one is not known to be empty: what its sessions saved stays until a boot that
       // reads the list can say which are gone (CodeRabbit on #422).
       if (!listKnown) return;
@@ -3208,9 +3230,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     }
     // named before the first `ready()` below, so the reset that runs then stops every chat but these
     adoptKeep = [...takeUps];
-    // the app's own terminals the rows below will take up (their saved name starts as the shell's names for them do, `local-`); the
-    // helper's names are not named here, since the helper keeps those whatever a page load does
-    adoptTerms = [...adopts.values()].map((a) => a.daemon).filter((name) => name.startsWith("local-"));
+    // the app's own terminals the rows and bottom panel below will take up (`local-...`); the helper's names are not named here
+    adoptTerms = [...new Set([...[...adopts.values()].map((a) => a.daemon).filter((name) => name.startsWith("local-")), ...panelKeep])];
     // each keeps its link (a session saved before links existed, or a clash, gets a fresh one)
     const taken = new Set(state.list.map((r) => r.linkId).filter((x): x is string => !!x));
     for (const [i, r] of list.entries()) {
@@ -3495,6 +3516,12 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     histOf.delete(id);
     histBack.delete(id);
     termAgain.delete(id);
+    // A kept terminal whose row closes before adoption finishes must end on this page instead of waiting for the next load (item 214b).
+    const pending = adopts.get(id);
+    if (pending) {
+      adopts.delete(id);
+      stopPendingKept(pending.daemon);
+    }
     if (r && isTerminalRec(state.agents, { ...r, status: "exited" })) forgetHistory(host, id);
     disposeTerm(id);
     // the lane's folder goes once its agent has stopped, when nothing in it would be lost
@@ -3549,6 +3576,11 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         picked.delete(r.id);
         patchRec(r.id, { agent: draftAgent(state.recent, (state.agents ?? []).filter((a) => a.id !== agent)) });
         continue;
+      }
+      const pending = adopts.get(r.id);
+      if (pending) {
+        adopts.delete(r.id);
+        stopPendingKept(pending.daemon);
       }
       disposeTerm(r.id);
       if (procs.has(r.id)) await stopChat(r.id);
@@ -3719,6 +3751,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     keptIds,
     openKept,
     stopKept,
+    /** Stop a kept terminal whose row or bottom panel tab closed before adoption ran (item 214b). */
+    stopPendingKept,
+    /** Resolves once the page-load reset (`session_close_all`) has detached kept terminals. */
+    whenReady: ready,
     setSessionFg,
     /** The pty id session `id`'s terminal runs on (the `session-fg` event's id), null before it started. */
     ptyOf: (id: string): number | null => terms.get(id)?.hostId ?? null,
@@ -3933,6 +3969,8 @@ export function getSessions(): SessionsStore {
     watchOpenFolder(getStore(), s);
     s.setNotify((ev) => notifySessionEvent(ev, getStore().getState()));
     s.setNotifyState((id, n) => notifySessionNote(id, n, getStore().getState()));
+    onPanelReady(() => s.whenReady());
+    onPendingPanelClose((daemon) => s.stopPendingKept(daemon));
   }
   return singleton;
 }

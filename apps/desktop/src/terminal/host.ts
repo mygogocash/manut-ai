@@ -5,6 +5,7 @@
 
 import type { ScriptLaunch, ScriptMode } from "./scriptTypes";
 import { mockPtyOut, nextMockPty } from "../sessions/fg";
+import { closeLocalKeep, exitLocalKeep, registerLocalKeep, type LocalKeepGlobals } from "../sessions/localKeepMock";
 import { setThisHost } from "../sessions/term/engine-marks";
 import { inTauri } from "../lib/tauri";
 
@@ -52,9 +53,10 @@ export interface ShellHost {
   readonly kind: "tauri" | "mock";
   /** Start a shell in `cwd` (null: home): `shell`, an id from `shells()`, else the login shell. Only a folder, a size
    *  and that id go to the shell, with the full one-shot script when requested. The shell checks it before starting. */
-  /** `kept`: a TERMINALS Shell row's shell, which the terminal helper may keep for a later page to take up (item 153f). The bottom
-   *  panel's shell is not: it runs in the app and ends with the page, as it always has, until panel tabs can be taken up too. */
-  start(cwd: string | null, cols: number, rows: number, onData: (d: Uint8Array | string) => void, onExit: (code: number | null) => void, shell?: string, script?: ScriptLaunch, kept?: boolean): Promise<ShellStarted>;
+  /** `kept`: `true` is a TERMINALS Shell row's shell (kept by the terminal helper when on, else locally across a reload);
+   *  `"local"` is the bottom panel's ordinary shell (kept locally in this app across a reload only, never in the helper, item 214b).
+   *  Scripts and sign-in omit `kept` so they always end with the page that started them. */
+  start(cwd: string | null, cols: number, rows: number, onData: (d: Uint8Array | string) => void, onExit: (code: number | null) => void, shell?: string, script?: ScriptLaunch, kept?: boolean | "local"): Promise<ShellStarted>;
   checkScript(commands: string[], mode: ScriptMode): Promise<void>;
   /** gh's own sign-in for one more GitHub account (`gh auth login`, `--hostname <host>` when set) in a pseudo-terminal
    *  in the home folder: Settings › Accounts › GitHub. Only the host and a size go to the shell. */
@@ -74,14 +76,14 @@ export interface ShellHost {
 class TauriShellHost implements ShellHost {
   readonly kind = "tauri" as const;
   private core = () => import("@tauri-apps/api/core");
-  async start(cwd: string | null, cols: number, rows: number, onData: (d: Uint8Array) => void, onExit: (c: number | null) => void, shell?: string, script?: ScriptLaunch, kept?: boolean) {
+  async start(cwd: string | null, cols: number, rows: number, onData: (d: Uint8Array) => void, onExit: (c: number | null) => void, shell?: string, script?: ScriptLaunch, kept?: boolean | "local") {
     const { invoke, Channel } = await this.core();
     const data = new Channel<ArrayBuffer>();
     data.onmessage = (b) => onData(new Uint8Array(b));
     const exit = new Channel<number | null>();
     exit.onmessage = (c) => onExit(c);
     await learnThisHost();
-    return invoke<ShellStarted>("shell_start", { cwd, shellId: shell || null, script: script ?? null, kept: kept === true, cols, rows, onData: data, onExit: exit });
+    return invoke<ShellStarted>("shell_start", { cwd, shellId: shell || null, script: script ?? null, kept: kept === true, keepLocal: kept === "local", cols, rows, onData: data, onExit: exit });
   }
   async checkScript(commands: string[], mode: ScriptMode) {
     const { invoke } = await this.core();
@@ -134,7 +136,7 @@ class TauriShellHost implements ShellHost {
 // ---- Mock -----------------------------------------------------------------------------------
 
 export type MockShellCall =
-  | { op: "start"; id: number; cwd: string | null; at: string; cols: number; rows: number; shell?: string; kept?: true }
+  | { op: "start"; id: number; cwd: string | null; at: string; cols: number; rows: number; shell?: string; kept?: true | "local" }
   | { op: "gh-login"; id: number; host: string | null }
   | { op: "write"; id: number; data: string }
   | { op: "resize"; id: number; cols: number; rows: number }
@@ -142,7 +144,7 @@ export type MockShellCall =
 
 /** `__manutShellDie` (e2e): the next shells cannot start (`error`: start fails with it) or end at once with `code`,
  *  as a broken login shell does. */
-type MockGlobals = {
+type MockGlobals = LocalKeepGlobals & {
   __manutShellCalls?: MockShellCall[];
   __manutShellHome?: string;
   __manutShellFolders?: string[];
@@ -205,7 +207,7 @@ export class MockShellHost implements ShellHost {
     setTimeout(() => onData(`\x1b[2m(mock) gh auth login${host ? ` --hostname ${host}` : ""}\x1b[0m\r\n? Where do you use GitHub? `), 20);
     return { id, cwd: home };
   }
-  async start(cwd: string | null, cols: number, rows: number, onData: (d: string) => void, onExit: (c: number | null) => void, shell?: string, script?: ScriptLaunch, kept?: boolean) {
+  async start(cwd: string | null, cols: number, rows: number, onData: (d: string) => void, onExit: (c: number | null) => void, shell?: string, script?: ScriptLaunch, kept?: boolean | "local") {
     if (script) {
       await this.checkScript(script.commands, script.mode);
       if (!cwd || (this.g.__manutShellFolders && !this.g.__manutShellFolders.includes(cwd))) throw new Error("terminal_script_folder");
@@ -224,18 +226,25 @@ export class MockShellHost implements ShellHost {
     const at = ok ? cwd! : home;
     const die = this.g.__manutShellDie;
     if (die?.error) throw new Error(die.error);
-    this.log({ op: "start", id, cwd, at, cols, rows, ...(shell ? { shell } : {}), ...(kept === true ? { kept: true as const } : {}) });
-    this.live.set(id, { line: "", cwd: at, out: onData, exit: onExit });
-    mockPtyOut(id, onData);
+    this.log({ op: "start", id, cwd, at, cols, rows, ...(shell ? { shell } : {}), ...(kept === true || kept === "local" ? { kept } : {}) });
+    // Mirror Rust `ShellKeep`: a panel shell (`"local"`) and a Shell row when the helper is off keep output locally for reload adoption.
+    const keepLocally = !script && (kept === "local" || (kept === true && !this.g.__manutMockDaemon?.on));
+    const out = keepLocally ? registerLocalKeep(this.g, id, "shell", at, cols, rows, onData) : onData;
+    const exit = (c: number | null) => {
+      if (keepLocally) exitLocalKeep(this.g, id, c);
+      onExit(c);
+    };
+    this.live.set(id, { line: "", cwd: at, out, exit });
+    mockPtyOut(id, out);
     if (typeof die?.code === "number") {
       setTimeout(() => {
-        onData(`\x1b[31m(mock) the login shell could not read its profile\x1b[0m\r\n`);
+        out(`\x1b[31m(mock) the login shell could not read its profile\x1b[0m\r\n`);
         this.live.delete(id);
-        onExit(die.code!);
+        exit(die.code!);
       }, 20);
       return { id, cwd: at };
     }
-    setTimeout(() => onData(`\x1b[2m(mock) ${name}login shell in ${at}\x1b[0m\r\n${this.prompt(at)}`), 20);
+    setTimeout(() => out(`\x1b[2m(mock) ${name}login shell in ${at}\x1b[0m\r\n${this.prompt(at)}`), 20);
     if (script) {
       const commands = script.mode === "sequence" ? script.commands : [script.commands[script.index]];
       await this.write(id, `${commands.join("\r")}\r`);
@@ -289,6 +298,7 @@ export class MockShellHost implements ShellHost {
   async close(id: number) {
     this.log({ op: "close", id });
     this.live.delete(id);
+    closeLocalKeep(this.g, id);
   }
 }
 
