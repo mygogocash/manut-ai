@@ -235,7 +235,7 @@ export type AppStrings = {
 
 // The Your Mac tab's words and their type live in ./mac (item 335b), which the iPhone app's frame reads too.
 // They keep their names here for what imports them from this file.
-export { fileWords, machineManagementWords, macEn, previewWords, simWords, type MacStrings } from "./mac";
+export { editorWords, fileWords, machineManagementWords, macEn, previewWords, simWords, type MacStrings } from "./mac";
 
 /// Who decided, as the app can tell: the person, the shop's owner (from the LINE link or another way), a helper whose
 /// name the app is not told, or someone in a role this build does not know.
