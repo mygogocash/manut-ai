@@ -204,6 +204,8 @@ describe("CSRF, origin, method, headers and rate limits across all new mobile ro
     ["POST", "/v1/web/chat/threads/removal/decision", { shop: sampleShop, approval: "ap-1", seenRevision: 1, approve: true }],
     ["POST", "/v1/web/chat/threads/remove", { shop: sampleShop, id: "th-1", approval: "ap-1" }],
     ["POST", "/v1/web/chat/threads/pin", { shop: sampleShop, id: "th-1", pinned: true }],
+    ["GET", `/v1/web/chat/model?shop=${encodeURIComponent(sampleShop)}`],
+    ["POST", "/v1/web/chat/model", { shop: sampleShop, model: "claude-haiku-5-5" }],
     ["GET", `/v1/web/routines?shop=${encodeURIComponent(sampleShop)}`],
     ["POST", "/v1/web/routines", { shop: sampleShop, name: "Morning", action: "brief", trigger: { kind: "daily", at: "08:00" } }],
     ["GET", `/v1/web/schedules?shop=${encodeURIComponent(sampleShop)}`],
@@ -281,6 +283,7 @@ describe("CSRF, origin, method, headers and rate limits across all new mobile ro
       ["GET", "/v1/web/chat/threads/removal/decision?shop=pilot%3Ax"],
       ["GET", "/v1/web/chat/threads/remove?shop=pilot%3Ax"],
       ["GET", "/v1/web/chat/threads/pin?shop=pilot%3Ax"],
+      ["DELETE", "/v1/web/chat/model", { shop: sampleShop }],
       ["DELETE", "/v1/web/routines", { shop: sampleShop }],
       ["POST", "/v1/web/schedules", { shop: sampleShop }],
       ["POST", "/v1/web/budget", { shop: sampleShop }],
@@ -636,6 +639,45 @@ describe("chat and three-step thread deletion through approval-core", () => {
     ] as [string, string, unknown?][]) {
       const refused = await browser.send(method, path, body, { env: standInEnv });
       expect([method, path, refused.status, refused.body]).toEqual([method, path, 403, { error: "owner_only" }]);
+    }
+  });
+
+  // The model menu with prices (items 238i and 238ic) through the web route: the owner reads the same menu the desktop
+  // does and picks with exactly `model`, a helper is refused, and nothing but `shop` and `model` reaches the chat route.
+  it("reads the model menu with prices, picks a model with exactly model, and refuses a helper", async () => {
+    const { owned, helped, browser } = await ownerAndHelper();
+    const shop = encodeURIComponent(owned.tenant);
+    const path = "/v1/web/chat/model";
+
+    const menu = await browser.send("GET", `${path}?shop=${shop}`, undefined, { env: standInEnv });
+    expect(menu.status).toBe(200);
+    const models = menu.body.models as { id: string; inputSatangPerMillion: number; outputSatangPerMillion: number }[];
+    expect(models.length).toBeGreaterThan(0);
+    for (const one of models) {
+      expect(Number.isInteger(one.inputSatangPerMillion)).toBe(true);
+      expect(Number.isInteger(one.outputSatangPerMillion)).toBe(true);
+    }
+    const dearer = models.find((one) => one.id !== menu.body.model)!;
+
+    // Anything beside `model` or an unpriced model is refused before a write, and the choice stays as it was.
+    expect((await browser.send("POST", path, { shop: owned.tenant }, { env: standInEnv })).status).toBe(400);
+    expect((await browser.send("POST", path, { shop: owned.tenant, model: dearer.id, extra: 1 }, { env: standInEnv })).status).toBe(400);
+    const unknown = await browser.send("POST", path, { shop: owned.tenant, model: "no-such-model" }, { env: standInEnv });
+    expect([unknown.status, unknown.body]).toEqual([400, { error: "unknown_model" }]);
+    expect((await browser.send("GET", `${path}?shop=${shop}`, undefined, { env: standInEnv })).body.model).toBe(menu.body.model);
+    // A query the route does not read is refused rather than passed on.
+    expect((await browser.send("GET", `${path}?shop=${shop}&model=${dearer.id}`, undefined, { env: standInEnv })).status).toBe(400);
+
+    const picked = await browser.send("POST", path, { shop: owned.tenant, model: dearer.id }, { env: standInEnv });
+    expect([picked.status, picked.body]).toEqual([200, { model: dearer.id }]);
+    expect((await browser.send("GET", `${path}?shop=${shop}`, undefined, { env: standInEnv })).body.model).toBe(dearer.id);
+
+    for (const [method, route, body] of [
+      ["GET", `${path}?shop=${encodeURIComponent(helped.tenant)}`],
+      ["POST", path, { shop: helped.tenant, model: dearer.id }],
+    ] as [string, string, unknown?][]) {
+      const refused = await browser.send(method, route, body, { env: standInEnv });
+      expect([method, refused.status, refused.body]).toEqual([method, 403, { error: "owner_only" }]);
     }
   });
 });
