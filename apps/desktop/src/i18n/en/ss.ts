@@ -51,6 +51,9 @@ export const ss = {
   "ss.couldNotStartWhy": "{agent} could not start · {error}",
   "ss.noRules": "OpenCode did not start because Manut AI could not confirm it would keep your own OpenCode permission rules.",
   "ss.signedOut": "{agent} is not signed in. Run {cmd} in a terminal and sign in.",
+  // item 293: a job stops at the plan's limit and never moves to the AI budget (the owner, 6 Dec 2026)
+  "ss.planLimit": "Your plan is at its limit, so this job stopped. It uses nothing from the AI budget. Send it again when your plan resets.",
+  "ss.planLimitUntil": "Your plan is at its limit until {time}, so this job stopped. It uses nothing from the AI budget. Send it again then.",
   "ss.moreAgents": "More agents",
   // the + menu's two ways for each coding agent (owner, 25 Nov 2026, item 66): a chat with Kit, which is a lane,
   // or its own terminal (src/sessions/SessionsSection.tsx, ChatWay)
@@ -161,4 +164,5 @@ export const ss = {
   "ss.projectFiles": "{agent} did not start because this folder holds its own settings for it ({what}), which could run a program or let a tool run before anything asks you. To use them, open this folder in a terminal session of {agent}, which asks its own questions; otherwise move what you need into your own {agent} settings, remove {what}, then start the chat again.",
   "ss.shellReturn": "Press {key} in the terminal to start a new shell.",
   "ss.plan": "Your {agent} plan",
+  "ss.termCloseRefused": "The terminal's program could not be closed, so this stays in the terminal. Close it there, then go back to the chat.",
 };

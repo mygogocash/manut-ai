@@ -217,6 +217,62 @@ describe("the tablet", () => {
     expect(document.querySelector(".ps-side")).toBeNull();
   });
 
+  // Item crfd (CodeRabbit on #569).
+  const crossing = (wide: boolean, over: Partial<Parameters<typeof MobileShell>[0]> = {}, page: ReactNode = <p>page</p>) => (
+    <MobileHostProvider host={host()}>
+      <MobileShell
+        words={words}
+        tab="home"
+        onTab={() => undefined}
+        title="Home"
+        keyboard={0}
+        wide={wide}
+        modal={false}
+        menu={null}
+        practice={{ note: "Practice only.", exit: () => undefined }}
+        sidebar={<nav data-testid="the-side">side</nav>}
+        {...over}
+      >
+        {page}
+      </MobileShell>
+    </MobileHostProvider>
+  );
+
+  it("treats an empty array, true and an empty string as no sidebar, so a wide shell keeps its tab bar", () => {
+    for (const sidebar of [[], true, ""] as const) {
+      const { unmount } = render(crossing(true, { sidebar }));
+      expect(screen.getByTestId("shell-tabs"), String(sidebar)).toBeTruthy();
+      expect(document.querySelector(".ps-side")).toBeNull();
+      unmount();
+    }
+  });
+
+  it("keeps the focus on Exit when the Practice pill moves as the screen crosses the tablet width", () => {
+    const { rerender } = render(crossing(false));
+    screen.getByTestId("phone-leave-practice").focus();
+    expect(document.activeElement).toBe(screen.getByTestId("phone-leave-practice"));
+    rerender(crossing(true));
+    expect(document.activeElement).toBe(screen.getByTestId("phone-leave-practice"));
+    rerender(crossing(false));
+    expect(document.activeElement).toBe(screen.getByTestId("phone-leave-practice"));
+  });
+
+  it("hands the focus to the page's title when the focused tab's bar is taken away", () => {
+    const { rerender } = render(crossing(false));
+    screen.getByTestId("shell-tab-manut").focus();
+    rerender(crossing(true));
+    expect(screen.queryByTestId("shell-tabs")).toBeNull();
+    expect(document.activeElement).toBe(screen.getByTestId("phone-title"));
+  });
+
+  it("leaves the focus alone when it was somewhere else as the layout changes", () => {
+    const inPage = <button type="button" data-testid="in-page">page</button>;
+    const { rerender } = render(crossing(false, {}, inPage));
+    screen.getByTestId("in-page").focus();
+    rerender(crossing(true, {}, inPage));
+    expect(document.activeElement).toBe(screen.getByTestId("in-page"));
+  });
+
   it("puts the Practice pill in the title's row beside the sidebar", () => {
     render(<Tablet sheet={false} practice />);
     const row = screen.getByTestId("phone-title").closest(".ps-row");

@@ -74,6 +74,22 @@ export async function measureChatFile(bytes: Uint8Array, declared: string): Prom
   };
 }
 
+/// The longest base64 a file of MAX_CHAT_FILE_BYTES comes to: four characters for every three bytes, the last group padded.
+export const MAX_CHAT_FILE_BASE64_CHARS = Math.ceil(MAX_CHAT_FILE_BYTES / 3) * 4;
+
+const STANDARD_BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+
+/// A file's bytes from standard base64 with its padding (row 238j2; the route's `data`, row 238j3), or null for an empty
+/// string, one past the size limit, or anything that is not exactly that alphabet in whole groups of four. The length is
+/// checked before a character is read, so a long string costs nothing but its length.
+export function chatFileBytes(data: string): Uint8Array | null {
+  if (data.length === 0 || data.length > MAX_CHAT_FILE_BASE64_CHARS || !STANDARD_BASE64.test(data)) return null;
+  const binary = atob(data);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 
 function startsWith(bytes: Uint8Array, prefix: readonly number[], at = 0): boolean {

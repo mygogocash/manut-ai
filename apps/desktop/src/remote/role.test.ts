@@ -155,3 +155,20 @@ it("ticks and unticks a listed project, drops one the machine no longer lists, a
   expect(full.kind === "projects" && full.projects).toHaveLength(ROLE_PROJECTS_MAX);
   expect(full.kind === "projects" && full.projects.some((p) => p.id === "extra-id")).toBe(false);
 });
+
+// A role asked for from afar (item 278g): read strictly, since a passkey binds it, and given this machine's own names.
+it("reads a role from afar whole or not at all, and gives its projects this machine's own names", async () => {
+  const { readRoleWanted, roleFromAfar } = await import("./role");
+  expect(readRoleWanted({ kind: "any" })).toEqual({ kind: "any" });
+  expect(readRoleWanted({ kind: "named" })).toEqual({ kind: "named" });
+  expect(readRoleWanted({ kind: "projects", projects: [] })).toEqual({ kind: "projects", projects: [] });
+  const twenty = Array.from({ length: ROLE_PROJECTS_MAX }, (_, n) => id(n));
+  expect(readRoleWanted({ kind: "projects", projects: twenty })).toEqual({ kind: "projects", projects: twenty });
+  for (const odd of [null, [], "any", { kind: "any", projects: [] }, { kind: "projects" }, { kind: "projects", projects: [shop] }, { kind: "projects", projects: ["a", "a"] },
+    { kind: "projects", projects: [...twenty, "one-more"] }, { kind: "projects", projects: [""] }, { kind: "projects", projects: ["a"], extra: true }]) {
+    expect(readRoleWanted(odd), JSON.stringify(odd)).toBeNull();
+  }
+  expect(roleFromAfar({ kind: "projects", projects: [till.id, shop.id] }, [shop, till])).toEqual(only(till, shop));
+  expect(roleFromAfar({ kind: "projects", projects: [shop.id, "gone-id"] }, [shop, till])).toBeNull();
+  expect(roleFromAfar({ kind: "named" }, [])).toEqual({ kind: "named" });
+});

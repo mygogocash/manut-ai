@@ -46,7 +46,8 @@ describe("the owner's deletion page", () => {
     expect(keepButton().className).toBe("btn ghost");
     expect(within(card).getByText(/^If you do not answer by \d\d:\d\d (today|tomorrow), nothing is deleted\.$/))
       .toBeTruthy();
-    expect(document.title).toBe("Delete your workspace's data");
+    // The title is set in a passive effect, which can run just after the content is in the page.
+    await waitFor(() => expect(document.title).toBe("Delete your workspace's data"));
   });
 
   it("names only what the workspace has, one at a time", async () => {
@@ -339,7 +340,7 @@ describe("the deletion page's typed name", () => {
 
   it("turns Delete forever on at an exact match, and off again when the match is lost", async () => {
     const { field } = await ask();
-    typeName("Baan Mal");
+    typeName("Northlight Studi");
     expect((deleteButton() as HTMLButtonElement).disabled).toBe(true);
     typeName("Northlight Studio");
     expect((deleteButton() as HTMLButtonElement).disabled).toBe(false);
@@ -356,9 +357,9 @@ describe("the deletion page's typed name", () => {
     for (const [typed, on] of [
       ["  Northlight Studio  ", true],
       ["\tNorthlight Studio\n", true],
-      ["baan mali", false],
-      ["BAAN MALI", false],
-      ["Baan  Mali", false],
+      ["northlight studio", false],
+      ["NORTHLIGHT STUDIO", false],
+      ["Northlight  Studio", false],
       ["northlight", false],
       ["Northlight Studio.", false],
       ["", false],

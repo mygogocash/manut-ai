@@ -38,6 +38,29 @@ describe("overlapping member operations", () => {
     expect(sharedPause.settleMember(paused, A, sharedPause.issueMember(A))).toBe(true);
   });
 
+  // CodeRabbit on #546: the barrier was the member operations issued by the time a whole-team answer ARRIVED, not by the time its request
+  // was SENT, so a member's Pause sent after Resume everyone but answered after it was dropped.
+  it("keeps a member answer whose operation was sent after Resume everyone, though it answers after it", () => {
+    const resumed = { ...paused, paused: false, since: null, pausedMembers: {} } as TeamState;
+    const nam = { ...paused, paused: false, pausedMembers: { nam: 1 } } as TeamState;
+    const resume = sharedPause.issue(A);
+    const member = sharedPause.issue(A);
+    expect(sharedPause.settle(resumed, A, resume)).toBe(true);
+    expect(sharedPause.settleMember(nam, A, member)).toBe(true);
+    expect(sharedPause.get(A)).toBe(nam);
+  });
+
+  it("drops a whole-team answer that arrives after the answer of a member operation sent later", () => {
+    const resumed = { ...paused, paused: false, since: null, pausedMembers: {} } as TeamState;
+    const nam = { ...paused, paused: false, pausedMembers: { nam: 1 } } as TeamState;
+    const resume = sharedPause.issue(A);
+    const member = sharedPause.issue(A);
+    expect(sharedPause.settleMember(nam, A, member)).toBe(true);
+    // the delayed Resume everyone would put Nam's hold back out of the team's state
+    expect(sharedPause.settle(resumed, A, resume)).toBe(false);
+    expect(sharedPause.get(A)).toBe(nam);
+  });
+
   it("settles answers that arrive in order, and orders each shop on its own", () => {
     const a = sharedPause.issueMember(A);
     const b = sharedPause.issueMember(B);

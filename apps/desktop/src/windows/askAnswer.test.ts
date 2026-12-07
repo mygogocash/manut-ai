@@ -160,7 +160,7 @@ describe("an ask in a lane's view", () => {
     const items = [
       ask({ outdated: true, choices: [] }),
       ask({ passOn: true }),
-      ask({ shop: { id: "s", name: "Baan Mali", owner: "Noi", role: "helper" } }),
+      ask({ shop: { id: "s", name: "Northlight Studio", owner: "Noi", role: "helper" } }),
       ask({ choices: [] }),
       ask({ expired: "timeout" }),
     ];

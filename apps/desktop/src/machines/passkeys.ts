@@ -10,7 +10,7 @@
 // The page never holds the key. It names the machine's credential and what the person is being asked to approve; the
 // shell finds the key, builds the client data from the origin it kept at pairing, and signs. A closed sheet is
 // `PasskeyCancelled`, so the person can press again, as the browser's closed prompt is.
-import { type Assertion, PasskeyCancelled, PasskeyFailed, type PasskeyGet, type PasskeyPurpose, type Passkeys, type Registration } from "@manut/machine-client";
+import { type Assertion, PasskeyCancelled, PasskeyFailed, type PasskeyGet, type PasskeyPurpose, type PasskeyRole, type Passkeys, type Registration } from "@manut/machine-client";
 import { fromBase64Url, toBase64Url } from "@manut/remote-channel";
 import { type Key, t } from "../i18n";
 import { type Keyring, refusalOf } from "./keys";
@@ -32,6 +32,7 @@ const REASONS: Record<PasskeyPurpose | "pair", Key> = {
   pair_code: "machines.touch.pair_code",
   pair_allow: "machines.touch.pair_allow",
   set_level: "machines.touch.set_level",
+  set_role: "machines.touch.set_role",
   file_read: "machines.touch.file_read",
   editor_open: "machines.touch.editor_open",
   file_save: "machines.touch.file_save",
@@ -46,9 +47,15 @@ export interface ShellPasskeysOptions {
   nameOf?(credentialId: Uint8Array): string;
 }
 
-/** The words of the sheet for one act. */
-function reasonFor(purpose: PasskeyPurpose | "pair", machine: string): string {
-  return t(REASONS[purpose], { machine: machine || t("machines.aMachine") });
+/** The words of the sheet for one act. A role's change names the new role (item 278g; the owner's yes to question 10 on 6 Dec 2026): the
+ *  machine binds its challenge to that exact role, so the person's touch is asked for what the sheet says and nothing else. */
+function reasonFor(purpose: PasskeyPurpose | "pair", machine: string, role?: PasskeyRole): string {
+  const name = machine || t("machines.aMachine");
+  if (purpose === "set_role" && role) {
+    if (role.kind !== "projects") return t(role.kind === "any" ? "machines.touch.set_role.any" : "machines.touch.set_role.named", { machine: name });
+    return role.names.length ? t("machines.touch.set_role.projects", { machine: name, names: role.names.join(", ") }) : t("machines.touch.set_role.none", { machine: name });
+  }
+  return t(REASONS[purpose], { machine: name });
 }
 
 export function shellPasskeys(keyring: Keyring, options: ShellPasskeysOptions): Passkeys {
@@ -71,7 +78,7 @@ export function shellPasskeys(keyring: Keyring, options: ShellPasskeysOptions): 
           credential: toBase64Url(request.credentialId),
           rpId: request.rpId,
           challenge: toBase64Url(request.challenge),
-          reason: reasonFor(request.purpose ?? "allow", options.nameOf?.(request.credentialId) ?? ""),
+          reason: reasonFor(request.purpose ?? "allow", options.nameOf?.(request.credentialId) ?? "", request.role),
         });
         return {
           credentialId: fromBase64Url(answer.credentialId),

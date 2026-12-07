@@ -86,7 +86,22 @@ export const machineManagementWords = {
   "machines.manage.pair.code": "Type the new device’s four digits",
   "machines.manage.pair.finishing": "Waiting for the new device’s passkey",
   "machines.manage.pair.paired": "Device paired",
-  "machines.manage.pair.failed": "Pairing ended; request a new code"
+  "machines.manage.pair.failed": "Pairing ended; request a new code",
+  // What the machine is kept for, changed from afar (item 278g). The browser's own passkey prompt names nothing of what it signs, so the new
+  // role is said here, on the page, right before the button that asks for the passkey.
+  "machines.manage.role": "What this machine is for",
+  "machines.manage.role.now": "Now: {role}",
+  "machines.manage.role.any": "Anything",
+  "machines.manage.role.projects": "These projects only",
+  "machines.manage.role.named": "Only when picked by name",
+  "machines.manage.role.say.any": "Takes any project",
+  "machines.manage.role.say.named": "Only when picked by name",
+  "machines.manage.role.say.projects": "Kept for {names}",
+  "machines.manage.role.say.none": "Kept for projects it does not list now",
+  "machines.manage.role.next": "Your passkey is asked to change it to: {role}",
+  "machines.manage.role.max": "At most {n} projects. Untick one to choose another.",
+  "machines.manage.role.apply": "Change what it is for",
+  "machines.manage.role.done": "Changed. Every device that reaches this machine now sees the new choice."
 };
 
 // The preview from a machine (item 108g). The machine's own window title is the desktop's words, in its language, so none of
@@ -135,11 +150,12 @@ export const simWords = {
   "openFailed": "The simulator's screen could not open. Check that it is on, then try again."
 };
 
-/// A remote lane's files, read only (item 278h, docs/multi-machine.md, part 15): listed with Work, and a file opened with the
-/// session's passkey. Saving one is item 278i's, so nothing here writes.
+/// A remote lane's files (item 278h, docs/multi-machine.md, part 15): listed with Work, and a file opened with the session's
+/// passkey. With Terminal as well a whole text file opens in the editor (item 278j), whose words below are the desktop's own,
+/// letter for letter (`apps/desktop/src/i18n/en/files.ts` and `machines.ts`; `apps/web/test/files.test.tsx` holds them to it).
 export const fileWords = {
   "title": "Files",
-  "help": "This lane's files on the machine, read only. Opening a file may ask for your passkey first.",
+  "help": "This lane's files on the machine. Opening or saving a file may ask for your passkey first.",
   "open": "Show files",
   "close": "Hide files",
   "refresh": "List again",
@@ -153,7 +169,29 @@ export const fileWords = {
   "back": "Back to the files",
   "readOnly": "Read only",
   "fileCut": "This file was cut short. The rest is only on the machine.",
-  "binary": "This file is not text or a picture, so it is not shown here."
+  "binary": "This file is not text or a picture, so it is not shown here.",
+  "editSource": "File source",
+  "save": "Save",
+  "saving": "Saving…",
+  "keepEditing": "Keep editing",
+  "overwrite": "Overwrite",
+  "discard": "Discard changes",
+  "notEditable": "Edit is available for complete, unmasked text files up to 256 KiB. Open other files in your editor.",
+  "loadingEditor": "Loading editor…",
+  "copy": "Copy",
+  "lookAgain": "Look again",
+  "looking": "Looking at the file again...",
+  "draftsHelp": "Your edits stay here until you save, copy or discard them, or forget this machine.",
+  "needsTerminal": (machine: string) => `Saving on ${machine} needs Terminal for this device. Change it at the machine or from a device with Manage.`,
+  "notSaved": (machine: string) => `Not saved on ${machine}`,
+  "load": (machine: string) => `Load from ${machine}`,
+  "unknown": (machine: string) => `Not known whether this was saved on ${machine}. Look again when it is back.`,
+  "foundEdits": (machine: string) => `${machine} has your edits.`,
+  "foundOpened": (machine: string) => `Your edits are not on ${machine}.`,
+  "foundChanged": (machine: string) => `This file changed on ${machine} since you opened it. Your edits are still here. Keep editing, load the file from ${machine} (replacing your edits), or overwrite it.`,
+  "conflict": (machine: string) => `This file changed on ${machine} since you opened it. Your edits are still here. Keep editing, load the file from ${machine} (replacing your edits), or overwrite the version just checked.`,
+  "laneGone": (machine: string) => `That lane is no longer on ${machine}. Your edits are still here to copy.`,
+  "drafts": (machine: string) => `Edits not saved on ${machine}`
 };
 
 /// The + sheet's words (item 343, chat/Attach.tsx), one table for every chat that takes a text file: the workspace's chat with

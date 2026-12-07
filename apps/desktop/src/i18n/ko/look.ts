@@ -82,4 +82,10 @@ export const look: Record<keyof typeof en, string> = {
   "look.faces": "얼굴 움직임",
   "look.facesHint": "멤버가 일하는 동안 얼굴이 움직이고, 합류하면 손을 흔듭니다",
   "look.facesReduced": "컴퓨터에서 동작 줄이기가 켜져 있어 꺼져 있습니다",
+  // the interface font (item 99e); the two names stay as the fonts are called
+  "look.font": "글꼴",
+  "look.fontHint": "컴퓨터 기본 글꼴 또는 앱에 포함된 글꼴",
+  "look.fontSystem": "시스템",
+  "look.fontGeist": "Geist",
+  "look.fontSerif": "Source Serif",
 };

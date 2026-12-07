@@ -24,14 +24,14 @@ const words: AttachWords = {
 };
 
 /** A page that holds what is attached, as ManutThread does, and what it sent. */
-function Page({ sent }: { sent: { text: string; file: Attachment | null }[] }) {
+function Page({ sent, wordless = false }: { sent: { text: string; file: Attachment | null }[]; wordless?: boolean }) {
   const [file, setFile] = useState<Attachment | null>(null);
   const { plus, sheet } = useAttach({ words, disabled: false, held: file !== null, onAttach: setFile });
   return (
     <footer>
       {sheet}
       {file && <AttachedChip words={words} file={file} onRemove={() => setFile(null)} />}
-      <Composer label="Message Manut" sendLabel="Send" locked={false} attach={plus} send={(text) => (sent.push({ text, file }), setFile(null))} />
+      <Composer label="Message Manut" sendLabel="Send" locked={false} attach={plus} hasFile={wordless && file !== null} send={(text) => (sent.push({ text, file }), setFile(null))} />
     </footer>
   );
 }
@@ -123,5 +123,36 @@ describe("the + sheet", () => {
   it("is not there in a composer given no +, as a Mac chat's is not", () => {
     render(<Composer label="Message" sendLabel="Send" locked={false} send={() => undefined} />);
     expect(screen.queryByTestId("chat-attach")).toBeNull();
+  });
+});
+
+describe("a file with no words (item 343c)", () => {
+  it("makes Send ready once a file is held, sends empty words, and is not ready again after it left", () => {
+    const sent: { text: string; file: Attachment | null }[] = [];
+    render(<Page sent={sent} wordless />);
+    const send = screen.getByTestId("chat-send") as HTMLButtonElement;
+    expect(send.disabled).toBe(true);
+    fireEvent.click(screen.getByTestId("chat-attach"));
+    fireEvent.change(screen.getByTestId("chat-attach-text"), { target: { value: "rice,48" } });
+    fireEvent.click(screen.getByTestId("chat-attach-add"));
+    expect(send.disabled).toBe(false);
+    fireEvent.click(send);
+    expect(sent).toEqual([{ text: "", file: { name: expect.any(String), text: "rice,48" } }]);
+    expect(send.disabled).toBe(true);
+  });
+
+  it("with spaces only and a file, sends the words as typed and not before a file is held", () => {
+    const sent: { text: string; file: Attachment | null }[] = [];
+    render(<Page sent={sent} wordless />);
+    fireEvent.change(screen.getByRole("textbox", { name: "Message Manut" }), { target: { value: "   " } });
+    expect((screen.getByTestId("chat-send") as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("stays as it was for a page that does not take a file with no words", () => {
+    render(<Page sent={[]} />);
+    fireEvent.click(screen.getByTestId("chat-attach"));
+    fireEvent.change(screen.getByTestId("chat-attach-text"), { target: { value: "rice,48" } });
+    fireEvent.click(screen.getByTestId("chat-attach-add"));
+    expect((screen.getByTestId("chat-send") as HTMLButtonElement).disabled).toBe(true);
   });
 });

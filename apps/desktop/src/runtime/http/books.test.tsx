@@ -23,14 +23,14 @@ function ownerDetail(over: Record<string, unknown> = {}) {
   return {
     actionId: "append-1",
     operationType: SHEETS_APPEND,
-    sheet: { id: "sheet1", title: "Manut AI books: Baan Mali", tab: "Books" },
+    sheet: { id: "sheet1", title: "Manut AI books: Northlight Studio", tab: "Books" },
     month: "2026-10",
     rows: 41,
     totals: { sales: "฿12,300", salesCount: 30, refunds: "฿0", refundsCount: 0, expenses: "฿0", expensesCount: 0, net: "฿12,300" },
     flags: 0,
     earlier: null,
     lines: [{ date: "2026-10-10", ref: "SP-2291", kind: "sale", channelOrCategory: "line", amountSatang: 129033, beforeVatSatang: null, vatSatang: null }],
-    text: "Append the books for 2026-10 to the Google Sheet \"Manut AI books: Baan Mali\", tab \"Books\": a header row, then 41 rows. Sales ฿12,300 (30 entries), refunds ฿0 (0), expenses ฿0 (0), net sales ฿12,300.",
+    text: "Append the books for 2026-10 to the Google Sheet \"Manut AI books: Northlight Studio\", tab \"Books\": a header row, then 41 rows. Sales ฿12,300 (30 entries), refunds ฿0 (0), expenses ฿0 (0), net sales ฿12,300.",
     payloadHash: "hash-1",
     ...over,
   };
@@ -41,20 +41,20 @@ const helperDetail = () => ({
   actionId: "append-1",
   operationType: SHEETS_APPEND,
   month: "2026-10",
-  sheet: { title: "Manut AI books: Baan Mali" },
+  sheet: { title: "Manut AI books: Northlight Studio" },
   ownerOnly: true,
   text: "Ton asks to append the books for 2026-10 to the owner's Google Sheet. Only the owner sees the books and can approve it.",
 });
 
 const append = (detail: unknown = ownerDetail()) => approvalJson({ id: "append-1", kind: "command", detail });
-const owner = { id: "pilot:a", name: "Baan Mali", owner: "Fon", role: "owner" as const };
+const owner = { id: "pilot:a", name: "Northlight Studio", owner: "Fon", role: "owner" as const };
 const helper = { id: "pilot:b", name: "Ran Pa Noi", owner: "Noi", role: "helper" as const };
 
 const snap = (over: Partial<ShopSnapshot> = {}): ShopSnapshot => ({ tasks: [], approvals: [], schedules: [], attention: [], attentionOff: false, unreadable: [], readAt: 0, ...over });
 const asksAt = (role: typeof owner | typeof helper, detail: unknown) => pendingAsks(snap({ shops: [{ shop: role, approvals: decodeApprovals({ approvals: [append(detail)] }, []) }] }));
 
 const EN = [
-  "Add the books for October 2026 to the Google Sheet “Manut AI books: Baan Mali”, tab “Books”.",
+  "Add the books for October 2026 to the Google Sheet “Manut AI books: Northlight Studio”, tab “Books”.",
   "41 rows, after the header row.",
   "Sales ฿12,300 (30)",
   "Refunds ฿0 (0)",
@@ -102,7 +102,7 @@ describe("the owner's ask", () => {
       const [ask] = asksAt(owner, ownerDetail({ earlier: sent }));
       const [open, close] = lang === "ja" ? ["「", "」"] : ["“", "”"];
       expect(ask!.command, lang).toContain("฿12,300");
-      expect(ask!.command, lang).toContain(`${open}Manut AI books: Baan Mali${close}`);
+      expect(ask!.command, lang).toContain(`${open}Manut AI books: Northlight Studio${close}`);
       expect(ask!.command, lang).toContain(monthLabel("2026-10"));
       expect(ask!.command, lang).toBe(booksText(decodeBooksDetail(ownerDetail({ earlier: sent }))!));
       if (lang !== "en") {
@@ -184,7 +184,7 @@ describe("what is kept of it", () => {
     expect(detail.books).toEqual({
       operationType: SHEETS_APPEND,
       month: "2026-10",
-      sheet: { title: "Manut AI books: Baan Mali", tab: "Books" },
+      sheet: { title: "Manut AI books: Northlight Studio", tab: "Books" },
       rows: 41,
       totals: ownerDetail().totals,
       flags: 0,

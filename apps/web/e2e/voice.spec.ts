@@ -93,6 +93,9 @@ async function settleMine(page: Page) {
   // waits for this person, so wait until none of its cards offers Approve.
   await page.getByTestId("companion-thread").waitFor();
   await expect(page.getByTestId("companion-thread").getByRole("button", { name: "Approve", exact: true })).toHaveCount(0);
+  // A decision still on its way shows "Approving", which the check above does not match, and the thread counts it as waiting for
+  // this person: Call pressed then is turned off again. Wait until no card is mid-decision.
+  await expect(page.getByTestId("companion-thread").getByRole("button", { name: /^Approving/ })).toHaveCount(0);
 }
 
 const scaleText = async (page: Page, factor: number) => {

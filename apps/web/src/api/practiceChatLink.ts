@@ -2,7 +2,7 @@ import type { WebAnswer, WebShop } from "./types";
 
 /// A chat link's read in practice mode (item 331b): `GET /v1/web/chat/link` answered as the API answers it
 /// (apps/api/src/web-session.ts, `chatByLink`) for the practice sign-in's two workspaces (practiceOwner.ts). The person owns
-/// Baan Mali, so its chat reads; they help at Khao Soi Nimman, and a helper reads no chat with Manut, so its chat answers
+/// Northlight Studio, so its chat reads; they help at Noi Photography, and a helper reads no chat with Manut, so its chat answers
 /// exactly as a chat that is not there does: 404 `chat_not_found`.
 
 /// The practice chat the person can read, in the workspace they own.

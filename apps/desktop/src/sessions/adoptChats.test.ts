@@ -411,6 +411,23 @@ test("an adopted lead keeps its helper restart card when the replay draws its ch
   expect(t.store.getState().chats["agent:s1"]!.items.filter((i) => i.kind === "helpersRestart")).toHaveLength(1);
 });
 
+// CodeRabbit on #526: switching a restored issue lane to Terminal closes its chat and ends its turn in the store, which the queue does
+// not watch, so the place the lane held stayed counted against the Mac's limit until the person stopped or closed it.
+test("switching a restored issue lane to its terminal gives its held place back, and a refused close keeps it", async () => {
+  const t = await rig({ saved: [saved({ placeHeld: true })], replay: marked([{ event: "turn.start" }]) });
+  const room = () => t.sessions.taskLaneCounts(100).now;
+  const withPlace = room();
+  const close = t.host.chatClose.bind(t.host);
+  t.host.chatClose = async () => { throw new Error("close refused"); };
+  await t.sessions.setView("s1", "terminal");
+  expect(t.sessions.getState().list.find((r) => r.id === "s1")?.view).toBe("chat");
+  expect(room()).toBe(withPlace);
+  t.host.chatClose = close;
+  await t.sessions.setView("s1", "terminal");
+  expect(t.sessions.getState().list.find((r) => r.id === "s1")?.view).toBe("terminal");
+  expect(room()).toBe(withPlace + 1);
+});
+
 // CodeRabbit on #428: a take that failed is tried again, and says so, since the core may have marked work taken before the reply was lost.
 test("an outbox take that fails stays pending and is tried again, asking for what the lost reply may have claimed", async () => {
   const t = await rig();
