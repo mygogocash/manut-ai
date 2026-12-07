@@ -222,6 +222,26 @@ describe("the merge train (item mtrain)", () => {
     assert.equal(l.file("merge-held.txt"), "");
   });
 
+  it("takes two entries that meet only in docs/plan.md, settling the plan row by row", () => {
+    const l = lane("plan-rows");
+    const plan = (rows) => `# Plan\n\n| Status | Item |\n| --- | --- |\n${rows.join("\n")}\n`;
+    mkdirSync(join(l.lead, "docs"), { recursive: true });
+    writeFileSync(join(l.lead, "docs", "plan.md"), plan(["| next | 1. one |", "| next | 2. two |"]));
+    l.git("add", "docs/plan.md");
+    l.git("commit", "-q", "-m", "plan");
+    l.git("push", "-q", "origin", "HEAD:alpha");
+    l.item(1, { "docs/plan.md": plan(["| next | 1. one |", "| done | 2. two |", "| next | 3. three |"]) });
+    l.item(2, { "docs/plan.md": plan(["| next | 1. one |", "| next | 2. two |", "| next | 4. four |"]) });
+    l.queue(1, 2);
+    const r = l.run();
+    assert.equal(r.status, 0, r.log + r.err);
+    assert.match(r.log, /: #41 #42 on alpha/);
+    l.git("fetch", "-q", "origin");
+    assert.equal(l.git("show", "origin/alpha:docs/plan.md") + "\n",
+      plan(["| next | 1. one |", "| done | 2. two |", "| next | 3. three |", "| next | 4. four |"]));
+    assert.equal(l.file("merge-held.txt"), "");
+  });
+
   it("drops the train and builds it again on the new alpha when alpha moves during its run", () => {
     const l = lane("moved");
     const before = l.remote("alpha");
