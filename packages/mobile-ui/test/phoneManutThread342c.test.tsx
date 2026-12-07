@@ -860,4 +860,78 @@ describe("shared ManutThread pass-on bounds, offline lock and keyboard focus", (
     await waitFor(() => expect(screen.queryByTestId("companion-recheck")).toBeNull());
     expect(document.activeElement).toBe(box);
   });
+
+  it("moves focus to the box before a second refusal removes the focused account-check Try again", async () => {
+    let sentOnce = false;
+    const { client } = makeClient(async (r) => {
+      if (r.path === "/v1/web/chat/companion") {
+        if (sentOnce) return { status: 401, body: { error: "signed_out" } };
+        return { status: 200, body: { current: { id: "cmp-1", segment: 1 }, earlier: [] } };
+      }
+      if (r.path === "/v1/web/chat/threads/cmp-1") {
+        if (sentOnce) return { status: 401, body: { error: "signed_out" } };
+        return { status: 200, body: { messages: [{ id: "m1", from: "owner", text: "Initial", at: iso(T0 - 60_000) }], next: null } };
+      }
+      if (r.path === "/v1/web/chat/messages") {
+        sentOnce = true;
+        return {
+          status: 200,
+          body: {
+            thread: { id: "cmp-1", segment: 1 },
+            message: { id: "m4", from: "owner", text: "After gap", at: iso(T0) },
+            answer: { id: "m5", from: "buddy", text: "Reply", at: iso(T0 + 1000) },
+          },
+        };
+      }
+      return { status: 200, body: {} };
+    });
+    // Every account check is unconfirmed, so Try again stays on screen until a refusal removes it.
+    const ended = vi.fn().mockResolvedValue(false);
+    // The switch poll's own callback is taken from the interval, so the test fires it by hand rather than sleeping.
+    const timers: Array<() => void> = [];
+    const realSetInterval: (...a: unknown[]) => unknown = globalThis.setInterval as unknown as (...a: unknown[]) => unknown;
+    const spy = vi.spyOn(globalThis, "setInterval").mockImplementation(((fn: () => void, ms?: number, ...rest: unknown[]) => {
+      if (ms === 30_000) {
+        timers.push(fn);
+        return 0 as unknown as ReturnType<typeof setInterval>;
+      }
+      return realSetInterval(fn, ms, ...rest) as ReturnType<typeof setInterval>;
+    }) as typeof setInterval);
+    try {
+      render(
+        <PhoneManutThread
+          s={appEn}
+          client={client}
+          workspaces={[WS_A]}
+          needsState={{ needs: { ok: true, asks: [], recent: [], settledIds: [], recentRead: [], problems: [], unreadable: 0, shops: null }, answered: new Map(), busy: null, retry: async () => undefined, answer: async () => undefined }}
+          live
+          visible
+          now={T0}
+          briefs={[]}
+          offline={null}
+          keepWords={{ you: "You", manut: "Manut" }}
+          reason="r"
+          ended={ended}
+        />,
+      );
+      await screen.findByText("Initial");
+      const box = screen.getByLabelText(appEn.companion.messageLabel) as HTMLTextAreaElement;
+      fireEvent.change(box, { target: { value: "After gap" } });
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+      });
+      const again = await screen.findByTestId("companion-recheck");
+      again.focus();
+      expect(document.activeElement).toBe(again);
+      const calls = ended.mock.calls.length;
+      // The poll sees the ended session a second time while Try again holds focus.
+      await act(async () => {
+        for (const tick of timers) tick();
+      });
+      await waitFor(() => expect(ended.mock.calls.length).toBeGreaterThan(calls));
+      expect(document.activeElement).toBe(box);
+    } finally {
+      spy.mockRestore();
+    }
+  });
 });

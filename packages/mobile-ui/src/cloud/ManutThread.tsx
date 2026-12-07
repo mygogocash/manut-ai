@@ -296,7 +296,7 @@ function Thread({
     // Focus moves to the composer box before the lock disables Send or a receipt's Try again, so a keyboard user whose focus was
     // on one of them is not left on a disabled control (the screens rule: move focus first, then change the state).
     const active = document.activeElement;
-    if (active instanceof HTMLElement && active !== composerInput.current && active.closest(".pf-box, .pc-out")) {
+    if (active instanceof HTMLElement && active !== composerInput.current && active.closest(".pf-box, .pc-out, .pc-again")) {
       composerInput.current?.focus();
     }
     setSessionOver(true);
