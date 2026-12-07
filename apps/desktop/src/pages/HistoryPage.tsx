@@ -529,15 +529,17 @@ export function HistoryView({
               </ul>
             </section>
           ))
-        ) : hasThreads ? (
-          <p className="none" role="status" data-testid="history-none">
-            {t("history.none", { q: query.trim() })}
-          </p>
-        ) : (
+        ) : hasThreads ? null : (
           <Empty icon={<MenuIcon row="history" />} title={t("history.emptyTitle")} text={t("history.emptyText")} testId="history-empty" />
         )}
-        {/* One polite region that stays mounted, so the move from "reading" to "partial" is announced once. */}
+        {/* One polite region that stays mounted, so the move from "reading" to "partial" to "no match" is announced
+            once, and a search with no match and a partial note never uses two live regions. */}
         <div role="status" aria-live="polite" data-testid="history-search-status">
+          {!days.length && hasThreads && (
+            <p className="none" data-testid="history-none">
+              {t("history.none", { q: query.trim() })}
+            </p>
+          )}
           {reading && (
             <p className="none" data-testid="history-reading">
               {t("history.reading")}

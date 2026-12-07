@@ -132,6 +132,14 @@ describe("the page", () => {
     expect(html.match(/role="status"/g)?.length).toBe(1);
   });
 
+  it("puts the no-match line in the same single polite region as the partial note", () => {
+    const html = renderToString(<HistoryView days={[]} query="zzz" hasThreads onQuery={() => {}} pastMore="partial" />);
+    const region = html.slice(html.indexOf('data-testid="history-search-status"'));
+    expect(region.indexOf("history-none")).toBeGreaterThan(0);
+    expect(region.indexOf("history-past-more")).toBeGreaterThan(region.indexOf("history-none"));
+    expect(html.match(/role="status"/g)?.length).toBe(1);
+  });
+
   it("names its search box for every message, in all four languages", () => {
     const ph = (lang: "en" | "ja" | "ko" | "zh") => {
       setLang(lang);
