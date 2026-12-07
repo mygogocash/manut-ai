@@ -223,7 +223,11 @@ export function ScheduledPage({ words: w, api }: ScheduledPageProps) {
                 </Button>
                 <Button
                   kind="quiet"
-                  disabled={busy !== null}
+                  // The pressed row's own button stays focusable while its request runs (busy, a press does nothing), because
+                  // a browser drops focus off a button that becomes disabled and dropRow could then not hand focus on.
+                  busy={mine}
+                  busyLabel="…"
+                  disabled={busy !== null && !mine}
                   aria-label={fill(w.removeNamed, { name: r.name })}
                   onClick={() => void openRemoval(r)}
                   testId="routine-remove"

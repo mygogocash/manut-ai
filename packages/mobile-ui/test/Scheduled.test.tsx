@@ -219,6 +219,23 @@ describe("Remove", () => {
     expect(document.activeElement).toBe(within(row("r3")).getByTestId("routine-pause"));
   });
 
+  it("keeps the pressed Remove button focusable while its request runs, and disables only the other rows' (crfh, CodeRabbit on #723)", async () => {
+    const api = host();
+    let settle!: (d: Done<RoutineAsk>) => void;
+    api.openRemoval.mockImplementationOnce(() => new Promise<Done<RoutineAsk>>((res) => (settle = res)));
+    await draw(api);
+    const remove = within(row("r2")).getByTestId("routine-remove");
+    remove.focus();
+    fireEvent.click(remove);
+    // A browser moves focus off a disabled button, so the pressed one must not be disabled while it waits.
+    await waitFor(() => expect(remove.getAttribute("aria-busy")).toBe("true"));
+    expect((remove as HTMLButtonElement).disabled).toBe(false);
+    expect((within(row("r1")).getByTestId("routine-remove") as HTMLButtonElement).disabled).toBe(true);
+    settle({ ok: false, code: "not_found" });
+    await waitFor(() => expect(row("r2")).toBeNull());
+    expect(document.activeElement).toBe(within(row("r3")).getByTestId("routine-pause"));
+  });
+
   it("puts focus on the page when the last routine goes (crfh)", async () => {
     const api = host([books]);
     api.openRemoval.mockResolvedValueOnce({ ok: false, code: "not_found" });
