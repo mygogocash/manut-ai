@@ -191,24 +191,16 @@ describe("the web's transport", () => {
   });
 
   it("strips trailing slashes in linear time without regex backtracking (CodeQL #69)", async () => {
-    const makeFetch = (record: (url: string) => void) =>
-      vi.fn(async (input: RequestInfo | URL) => {
-        record(String(input));
+    const capture = async (origin: string): Promise<string> => {
+      let seenUrl = "";
+      const fetch = vi.fn(async (input: RequestInfo | URL) => {
+        seenUrl = String(input);
         return new Response(JSON.stringify({ sent: true, expiresIn: 600, resendIn: 60 }), {
           status: 200,
           headers: { "content-type": "application/json" },
         });
       });
-    const capture = async (origin: string): Promise<string> => {
-      let seenUrl = "";
-      await cloudClient(
-        webTransport({
-          origin,
-          fetch: makeFetch((url) => {
-            seenUrl = url;
-          }),
-        }),
-      ).requestCode("fon@example.com");
+      await cloudClient(webTransport({ origin, fetch })).requestCode("fon@example.com");
       return seenUrl;
     };
 
@@ -220,29 +212,34 @@ describe("the web's transport", () => {
     expect(await capture(`${ORIGIN}///`)).toBe(`${ORIGIN}/v1/auth/email/code`);
     expect(await capture(`${ORIGIN}/base//`)).toBe(`${ORIGIN}/base/v1/auth/email/code`);
 
-    // Adversarial inputs with 50,000 slashes (both trailing and non-trailing backtracking trigger) must stay O(n).
-    const trailingSlashes = `${ORIGIN}${"/".repeat(50_000)}`;
-    const nonTrailingSlashes = `${ORIGIN}/${"/".repeat(50_000)}x`;
-    let trailingUrl = "";
-    let nonTrailingUrl = "";
-    const trailingFetch = makeFetch((url) => {
-      trailingUrl = url;
-    });
-    const nonTrailingFetch = makeFetch((url) => {
-      nonTrailingUrl = url;
-    });
+    // Compare interleaved 12,500-slash vs 50,000-slash rounds (4x size) so linear work grows ~4x while quadratic `/\/+$/`
+    // backtracking grows ~16x without relying on a load-sensitive absolute millisecond gate.
+    const smallN = 12_500;
+    const largeN = smallN * 4;
+    const smallTrailing = `${ORIGIN}${"/".repeat(smallN)}`;
+    const smallNonTrailing = `${ORIGIN}/${"/".repeat(smallN)}x`;
+    const largeTrailing = `${ORIGIN}${"/".repeat(largeN)}`;
+    const largeNonTrailing = `${ORIGIN}/${"/".repeat(largeN)}x`;
+    const noopFetch = vi.fn();
+    const timePair = (trailing: string, nonTrailing: string): number => {
+      const started = performance.now();
+      webTransport({ origin: trailing, fetch: noopFetch });
+      webTransport({ origin: nonTrailing, fetch: noopFetch });
+      return performance.now() - started;
+    };
 
-    const started = performance.now();
-    const trailingTransport = webTransport({ origin: trailingSlashes, fetch: trailingFetch });
-    const nonTrailingTransport = webTransport({ origin: nonTrailingSlashes, fetch: nonTrailingFetch });
-    const elapsed = performance.now() - started;
+    timePair(smallTrailing, smallNonTrailing);
+    let small = Infinity;
+    let large = Infinity;
+    for (let round = 0; round < 5; round += 1) {
+      small = Math.min(small, timePair(smallTrailing, smallNonTrailing));
+      large = Math.min(large, timePair(largeTrailing, largeNonTrailing));
+    }
 
-    await cloudClient(trailingTransport).requestCode("fon@example.com");
-    await cloudClient(nonTrailingTransport).requestCode("fon@example.com");
-
-    expect(trailingUrl).toBe(`${ORIGIN}/v1/auth/email/code`);
-    expect(nonTrailingUrl).toBe(`${nonTrailingSlashes}/v1/auth/email/code`);
-    expect(elapsed).toBeLessThan(50);
+    // Clamp `small` to 1 ms so sub-millisecond clock readings do not inflate the ratio on fast machines.
+    expect(large / Math.max(small, 1)).toBeLessThan(10);
+    expect(await capture(largeTrailing)).toBe(`${ORIGIN}/v1/auth/email/code`);
+    expect(await capture(largeNonTrailing)).toBe(`${largeNonTrailing}/v1/auth/email/code`);
   });
 });
 
