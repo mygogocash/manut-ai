@@ -82,16 +82,42 @@ function ghWait(status: string): OwnerWait {
   return "unknown";
 }
 
-/** What GitLab's `detailed_merge_status` waits for, when it is not `mergeable`. A word the app has no case for is unknown. */
-function glWait(status: string): OwnerWait {
-  if (status === "conflict") return "conflict";
-  if (status === "need_rebase") return "behind";
-  if (status === "ci_still_running" || status === "ci_must_pass" || status === "checking") return "checks";
-  if (status === "not_approved" || status === "requested_changes") return status === "not_approved" ? "review" : "changes";
-  if (status === "draft_status") return "draft";
-  if (status === "not_open") return "closed";
-  if (status === "discussions_not_resolved" || status === "blocked_status" || status === "jira_association_missing" || status === "external_status_checks") return "blocked";
-  return "unknown";
+/** What each of GitLab's `detailed_merge_status` values waits for. Source: GitLab's merge requests API page, "Merge status"
+ *  (docs.gitlab.com/api/merge_requests/, read 7 Dec 2026), which lists 24 values; `mergeable` is the one that offers Merge and has no
+ *  wait, so 23 are here. The older `merge_status` field is deprecated since GitLab 15.6 and is not read. Values GitLab says while it is
+ *  still working something out (`approvals_syncing`, `checking`, `preparing`, `unchecked`) are "unknown", whose line says the host has
+ *  not yet said it is ready; a pipeline or status check that must pass is "checks"; every other rule the project sets (discussions,
+ *  Jira, a blocking request, a merge time, locks, a title pattern, policies, an absent source branch) is "blocked". */
+const GL_WAIT: Readonly<Record<string, OwnerWait>> = {
+  approvals_syncing: "unknown",
+  checking: "unknown",
+  ci_must_pass: "checks",
+  ci_still_running: "checks",
+  commits_status: "blocked",
+  conflict: "conflict",
+  discussions_not_resolved: "blocked",
+  draft_status: "draft",
+  jira_association_missing: "blocked",
+  locked_lfs_files: "blocked",
+  locked_paths: "blocked",
+  merge_request_blocked: "blocked",
+  merge_time: "blocked",
+  need_rebase: "behind",
+  not_approved: "review",
+  not_open: "closed",
+  preparing: "unknown",
+  requested_changes: "changes",
+  security_policy_pipeline_check: "checks",
+  security_policy_violations: "blocked",
+  status_checks_must_pass: "checks",
+  title_regex: "blocked",
+  unchecked: "unknown",
+};
+
+/** What GitLab's `detailed_merge_status` waits for, when it is not `mergeable`. A word the table has no case for (a value GitLab adds
+ *  later) is unknown, and an own-property check keeps `constructor` and its kin from reading the prototype. */
+export function glWait(status: string): OwnerWait {
+  return Object.hasOwn(GL_WAIT, status) ? GL_WAIT[status]! : "unknown";
 }
 
 /** The owner's step: `nextStep`'s button, with its Merge only where the host said lately that the request is ready (the rule under
