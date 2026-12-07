@@ -42,7 +42,7 @@ export {
   type AskDetail, type Left, type Listing, type Outcome, type ShopApproval,
 } from "./cloud/asks";
 export {
-  companionApi, endsSession, FEED_KINDS, feedOf, feedSentence, readAnswer, taskThreadsOf, threadPageOf,
+  companionApi, endsSession, FEED_KINDS, feedOf, feedSentence, readAnswer, taskThreadsOf, threadPageOf, threadsWhole,
   type CloudMessage, type CloudThread, type FeedKind, type FeedPost, type FeedWords, type ReadOf, type ThreadPage,
 } from "./cloud/reads";
 export {

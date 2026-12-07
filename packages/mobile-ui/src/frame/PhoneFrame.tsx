@@ -231,12 +231,17 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     };
   }, []);
   // Signing out or switching workspaces closes any open removal sheet and clears removed-thread state from memory.
+  const pendingRemoval = useRef<{ shop: string; id: string } | null>(null);
   useEffect(() => {
     if (!cloudOn) setRemovedThreads((was) => (was.size === 0 ? was : new Map()));
   }, [cloudOn]);
   useEffect(() => {
     if (removing && (!cloudOn || !reads.owner || workspaceId !== removing.workspace)) setRemoving(null);
   }, [removing, cloudOn, reads.owner, workspaceId]);
+  // A sign-out or a workspace switch ends any doubt about a removal in the workspace left behind.
+  useEffect(() => {
+    if (!cloudOn || pendingRemoval.current?.shop !== workspaceId) pendingRemoval.current = null;
+  }, [cloudOn, workspaceId]);
   const [stack, setStack] = useState<Stack<Page> | null>(null);
   const [menu, setMenu] = useState(false);
   const menuOpen = useRef(false);
@@ -286,6 +291,9 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   const refocus = useRef<"title" | "menu" | { sidebar: string | null } | null>(null);
 
   const page = stack ? topOf(stack) : null;
+  // The page now, for a read that answers later and must leave a chat the owner has moved away from alone.
+  const pageNow = useRef(page);
+  pageNow.current = page;
   const ready = machines?.ready === true;
   const entries = machines?.entries ?? [];
   const chats = machines ? chatsOf(machines) : [];
@@ -518,11 +526,22 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
       if (!res.ok) failed();
     }, failed);
   };
-  // After an unconfirmed step 3 the server may or may not have deleted the chat. Only a successful, still-current read of the
-  // same workspace that no longer lists it confirms the deletion, and then its offline copy goes as it does on a confirmed one.
-  const reconcileUncertain = async (shop: string, id: string) => {
+  // After an unconfirmed step 3 the server may or may not have deleted the chat. The workspace and chat stay pending across
+  // failed reads, so a later Try again in the drawer reconciles them too. Only a successful, whole, still-current read of the
+  // same workspace that no longer lists the chat confirms the deletion; then the offline copy goes as it does on a confirmed
+  // one, and a chat still open on the screen is left as confirmed step 3 leaves it. A read that still lists the chat ends the
+  // doubt without erasing; one that fails keeps it.
+  const reconcileUncertain = async (pending: { shop: string; id: string }) => {
+    pendingRemoval.current = pending;
     const list = await reads.retryThreads();
-    if (list && frameMounted.current && workspaceNow.current === shop && !list.some((t) => t.id === id)) eraseOfflineCopy();
+    const still = pendingRemoval.current;
+    if (!list || !frameMounted.current || workspaceNow.current !== pending.shop || still?.shop !== pending.shop || still.id !== pending.id) return;
+    pendingRemoval.current = null;
+    if (list.some((t) => t.id === pending.id)) return;
+    // Erasing clears the whole offline copy (the store keeps one for the account), as a confirmed removal does.
+    eraseOfflineCopy();
+    const open = pageNow.current;
+    if (open?.kind === "cloud" && open.thread === pending.id) moveTo(rootOf<Page>({ kind: "manut" }));
   };
   const handleChatRemoved = (id: string) => {
     const shop = removing?.workspace ?? workspaceId;
@@ -555,7 +574,8 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
         return next;
       });
     }
-    if (confirm) void reconcileUncertain(confirm.shop, confirm.id);
+    const pending = confirm ?? (pendingRemoval.current?.shop === workspaceId ? pendingRemoval.current : null);
+    if (pending) void reconcileUncertain(pending);
     else void reads.retryThreads();
   };
   const cloudList =

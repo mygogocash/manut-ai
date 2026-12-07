@@ -12,7 +12,7 @@ import { keepRead, offlineErasures, type OfflineFeedItem, type OfflineMessage, t
 import { answerable, detailOf, isAsk, optionFor, readDecision, readListing, type Outcome, type ShopApproval } from "./asks";
 import type { CloudClient, CloudWorkspace } from "./client";
 import { openCompanion, readOlder, sendToCompanion, type CompanionMessage, type CompanionRefusal, type Pager } from "./companion";
-import { companionApi, endsSession, feedOf, feedSentence, readAnswer, taskThreadsOf, type CloudMessage, type CloudThread, type FeedPost, type FeedWords, type ReadOf } from "./reads";
+import { companionApi, endsSession, feedOf, feedSentence, readAnswer, taskThreadsOf, threadsWhole, type CloudMessage, type CloudThread, type FeedPost, type FeedWords, type ReadOf } from "./reads";
 
 /** One read's state: not asked (a helper is never asked an owner's read), on its way, read, or why it failed. */
 export type Part<T> = { state: "none" } | { state: "loading" } | { state: "ok"; value: T } | { state: "failed"; offline: boolean };
@@ -205,18 +205,24 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
     keep({ asks: waiting }, since);
   }, [client, keep, over, erasedNow]);
 
+  /** The newest chat-list read of the hook, so a read that a newer one overtook (two Try agains, or one beside the load's)
+   *  publishes nothing and is never returned as current, whichever caller started it. */
+  const threadsSeq = useRef(0);
   /** The chats the workspace keeps, read for one workspace; the same read as the load's. */
   const readThreads = useCallback(async (shop: string, mine: number, since: number = erasedNow()): Promise<CloudThread[] | null> => {
+    const seq = ++threadsSeq.current;
     setThreads({ state: "loading" });
     const result = await client.threads(shop);
-    if (!live.current || mine !== generation.current) return null;
+    if (!live.current || mine !== generation.current || seq !== threadsSeq.current) return null;
     const read = readAnswer(result, taskThreadsOf);
     if (!read.ok && read.why === "ended") over();
     setThreads(read.ok ? { state: "ok", value: read.value } : failedOf(read));
     if (read.ok) keep({ threads: read.value }, since);
-    // The list is returned only when this very read succeeded and is still the latest, so a caller can tell "the server no
-    // longer has it" from "the read failed" or "the read was superseded".
-    return read.ok ? read.value : null;
+    // The list is returned only when this very read succeeded, was whole and is still the latest, so a caller can tell "the
+    // server no longer has it" from "the read failed", "the read was superseded" or "an entry could not be read": the display
+    // list leaves a malformed entry out, which is not evidence that the chat it stood for is gone.
+    if (!read.ok) return null;
+    return result.ok && threadsWhole(result.value.body) ? read.value : null;
   }, [client, keep, over, erasedNow]);
 
   /** Reads only the chat list again (the drawer's Try again). The conversation and the box's unsent words are left alone,

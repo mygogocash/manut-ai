@@ -1211,4 +1211,101 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
     await waitFor(() => expect(screen.queryByTestId("phone-remove-sheet")).toBeNull());
     expect((await screen.findAllByText(removeChatEn.offlineClearFailed)).length).toBeGreaterThan(0);
   });
+
+  // Round on #760 (item 339b). Each drops the step 3 reply; `after` says what the reads that follow answer.
+  function droppedStep3(opts: { serverDeletes: boolean; after?: (r: CloudRequest, n: number, base: CloudTransport) => ReturnType<CloudTransport["send"]> | null }) {
+    const base = frameCloud();
+    let dropped = false;
+    let reads = 0;
+    const transport: CloudTransport = {
+      ...base,
+      send: async (r) => {
+        if (r.path === "/v1/web/chat/threads/remove") {
+          if (opts.serverDeletes) await base.send(r);
+          dropped = true;
+          throw new Error("connection reset");
+        }
+        if (dropped && r.method === "GET" && r.path === "/v1/web/chat/threads") {
+          reads += 1;
+          const own = opts.after?.(r, reads, base);
+          if (own) return own;
+        }
+        return base.send(r);
+      },
+    };
+    const clear = vi.fn(async () => ({ ok: true as const, value: { on: true, bytes: 0 } }));
+    const okStatus = async () => ({ ok: true as const, value: { on: true, bytes: 100 } });
+    const offline: OfflineStore = { status: okStatus, turnOn: okStatus, turnOff: okStatus, put: okStatus, read: async () => ({ ok: true, value: null }), clear };
+    return { transport, offline, clear };
+  }
+  async function removeFirstInSidebar(expectUncertain = true) {
+    const side = await screen.findByRole("navigation", { name: f["phone.menu"] });
+    const rows = await within(side).findAllByTestId("phone-cloud-chat");
+    fireEvent.click(within(rows[0]!).getByRole("button", { name: /Actions for Restock jasmine rice/ }));
+    fireEvent.click(within(rows[0]!).getByTestId("phone-chat-remove"));
+    fireEvent.click(await screen.findByTestId("phone-remove-confirm"));
+    // A refresh that confirms the open chat is gone leaves it at once, closing the sheet before its words can be read.
+    if (expectUncertain) expect((await screen.findByTestId("phone-remove-error")).textContent).toBe(removeChatEn.uncertain);
+    return side;
+  }
+
+  it("keeps the offline copy when the refresh answers 200 with an entry that cannot be read", async () => {
+    stubMedia(true);
+    const { transport, offline, clear } = droppedStep3({ serverDeletes: true, after: () => Promise.resolve({ status: 200, body: { threads: [null] } }) });
+    renderFrame(transport, offline);
+    await removeFirstInSidebar();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(clear).not.toHaveBeenCalled();
+  });
+
+  it("leaves the open chat when the refresh confirms it is gone,", async () => {
+    stubMedia(true);
+    const { transport, offline, clear } = droppedStep3({ serverDeletes: true });
+    renderFrame(transport, offline);
+    const side = await screen.findByRole("navigation", { name: f["phone.menu"] });
+    const rows = await within(side).findAllByTestId("phone-cloud-chat");
+    fireEvent.click(within(rows[0]!).getByText("Restock jasmine rice"));
+    await waitFor(() => expect(screen.getByTestId("phone-title").textContent).toContain("Restock jasmine rice"));
+    await removeFirstInSidebar(false);
+    await waitFor(() => expect(clear).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.getByTestId("phone-title").textContent).toContain(f["phone.manut"]));
+  });
+
+  it("keeps the doubt across a failed refresh and settles it on the drawer's Try again", async () => {
+    stubMedia(true);
+    const { transport, offline, clear } = droppedStep3({
+      serverDeletes: true,
+      after: (_r, n) => (n === 1 ? Promise.reject(new Error("offline")) : null),
+    });
+    renderFrame(transport, offline);
+    const side = await removeFirstInSidebar();
+    const retry = await within(side).findByTestId("phone-cloud-chats-retry");
+    expect(clear).not.toHaveBeenCalled();
+    fireEvent.click(retry);
+    await waitFor(() => expect(clear).toHaveBeenCalledTimes(1));
+  });
+
+  it("clears what the owner saw when the removal answers 401, not only the sheet", async () => {
+    stubMedia(true);
+    const base = frameCloud();
+    let over = false;
+    const transport: CloudTransport = {
+      ...base,
+      send: async (r) => {
+        if (r.path === "/v1/web/chat/threads/removal") {
+          over = true;
+          return { status: 401, body: { error: "session_ended" } };
+        }
+        if (over && r.method === "POST" && r.path === "/v1/web/shops") return { status: 401, body: { error: "signed_out" } };
+        return base.send(r);
+      },
+    };
+    renderFrame(transport);
+    const side = await screen.findByRole("navigation", { name: f["phone.menu"] });
+    const rows = await within(side).findAllByTestId("phone-cloud-chat");
+    fireEvent.click(within(rows[0]!).getByRole("button", { name: /Actions for Restock jasmine rice/ }));
+    fireEvent.click(within(rows[0]!).getByTestId("phone-chat-remove"));
+    await waitFor(() => expect(screen.queryByTestId("phone-remove-sheet")).toBeNull());
+    await waitFor(() => expect(screen.queryAllByTestId("phone-cloud-chat")).toHaveLength(0));
+  });
 });
