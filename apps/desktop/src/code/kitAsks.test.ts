@@ -15,7 +15,7 @@ import { KEEP, KEEP_PER_CHAT, askReachedWithoutDial, personAnswered, resetDial }
 import { setMeasures, type DialVerdict } from "../measures/shell";
 
 const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
-const ROOT = "/w/baanmali-preorder";
+const ROOT = "/w/northlight-portal";
 const FAKE_KEY = "sk-FAKE0000000000000000TEST";
 
 /** What the stand-in shell's read of the session's folder finds in what a commit or a push would save (`SessionHost.laneKeys`). */
@@ -172,7 +172,7 @@ describe("Kit's dial on a coding session's asks", () => {
     const card = await s.ask("r5", "Allow Read?", "/w/Documents/tax-2026.xlsx");
     expect(card.resolved).toBe("deny");
     expect(s.answers()).toEqual([{ kind: "approve", request_id: "r5", choice: "deny" }]);
-    expect(kitAnswered(s.key, "r5")).toEqual({ by: "blocked", project: "baanmali-preorder" });
+    expect(kitAnswered(s.key, "r5")).toEqual({ by: "blocked", project: "northlight-portal" });
     expect(projectOf(kitProjects(), ROOT).blocked).toMatchObject([{ what: "read", path: "/w/Documents/tax-2026.xlsx", folder: "/w/Documents" }]);
   });
 
@@ -272,7 +272,7 @@ describe("Kit's dial on what the shell names of an ask", () => {
     const paths = [...Array.from({ length: 12 }, (_, i) => `${ROOT}/src/f${i}.ts`), "/w/elsewhere/z.ts"];
     const card = await s.ask("t3", "Allow Codex to change src/f0.ts, src/f1.ts, src/f2.ts, src/f3.ts, src/f4.ts, src/f5.ts, src/f6.ts, s…?", "", { kind: "edit", paths, cwd: ROOT });
     expect(card.resolved).toBe("deny");
-    expect(kitAnswered(s.key, "t3")).toEqual({ by: "blocked", project: "baanmali-preorder" });
+    expect(kitAnswered(s.key, "t3")).toEqual({ by: "blocked", project: "northlight-portal" });
     expect(projectOf(kitProjects(), ROOT).blocked).toMatchObject([{ what: "edit", path: "/w/elsewhere/z.ts", folder: "/w/elsewhere" }]);
   });
 
@@ -585,7 +585,7 @@ describe("Kit's dial on a tag the session made, pushed in a later ask (item 120)
 });
 
 describe("Kit's dial for a lane in a folder of its own", () => {
-  const LANE = "/w/.manut/lanes/baanmali-preorder/promptpay-qr";
+  const LANE = "/w/.manut/lanes/northlight-portal/promptpay-qr";
   const ctx = { chat: "agent:s9", root: LANE, project: ROOT, home: "/w" };
   const edit = (request_id: string, path: string, cwd = LANE) =>
     ({ event: "approval.request", bot: "", request_id, title: `Allow Edit to change ${path}?`, command: "", cwd, choices: ["deny", "once", "session"], tool: { kind: "edit", name: "Edit", paths: [path], cwd } }) as EventOf<"approval.request">;
@@ -606,10 +606,10 @@ describe("Kit's dial for a lane in a folder of its own", () => {
 
   it("stops a change in the developer's own folder, and lists it under the project as the lane's", () => {
     updateKitProjects((p) => setLevel(p, ROOT, "everything_in_project"));
-    expect(kitAnswer(edit("r2", `${ROOT}/src/checkout.tsx`), ctx)).toEqual({ choice: "deny", answer: { by: "blocked", project: "baanmali-preorder" } });
+    expect(kitAnswer(edit("r2", `${ROOT}/src/checkout.tsx`), ctx)).toEqual({ choice: "deny", answer: { by: "blocked", project: "northlight-portal" } });
     expect(projectOf(kitProjects(), ROOT).blocked).toMatchObject([{ what: "edit", path: `${ROOT}/src/checkout.tsx`, lane: true }]);
     // another lane's folder is outside it too
-    expect(kitAnswer(edit("r3", "/w/.manut/lanes/baanmali-preorder/thai-date/src/a.ts"), ctx)?.choice).toBe("deny");
+    expect(kitAnswer(edit("r3", "/w/.manut/lanes/northlight-portal/thai-date/src/a.ts"), ctx)?.choice).toBe("deny");
     // a session with no folder of its own is not a lane: what it stops is the project's own words
     expect(kitAnswer(edit("r4", "/w/Documents/a.ts", ROOT), { chat: "agent:s8", root: ROOT, home: "/w" })?.choice).toBe("deny");
     expect(projectOf(kitProjects(), ROOT).blocked.find((b) => b.path === "/w/Documents/a.ts")?.lane).toBeUndefined();

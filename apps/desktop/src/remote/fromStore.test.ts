@@ -61,7 +61,7 @@ describe("the store as a phone sees it", () => {
     const phone = storeActions(store).allowOnce(ask.bot, item.request_id, PHONE);
     expect(await card).toBeNull();
     // not null: its answer was not taken, and the words are the ask's own, with who won
-    expect(await phone).toBe("Denied");
+    expect(await phone).toBe("Not approved");
     expect(reached).toHaveBeenCalledTimes(1);
     expect(store.getState().chats[ask.bot]!.items.find((i) => i.id === item.id)).toMatchObject({ resolved: "deny" });
     expect((store.getState().chats[ask.bot]!.items.find((i) => i.id === item.id) as ApprovalItem).decidedBy).toBeUndefined();

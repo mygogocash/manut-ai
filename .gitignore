@@ -11,3 +11,4 @@ coverage/
 .paradev/config.local.toml
 # A Paradev workspace's own ports (.paradev/ports.sh writes it), different in every worktree.
 .paradev/ports.env
+__pycache__/

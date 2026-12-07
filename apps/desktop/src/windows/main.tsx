@@ -5,6 +5,7 @@ import { App } from "../app/App";
 import { getSessions } from "../sessions/sessions";
 import { bootResume } from "../app/resumeBoot";
 import { startTermLinks } from "../sessions/termLinkOpen";
+import { startChatLinks } from "../chat/chatLinkOpen";
 import { startTermShare } from "../sessions/termShare";
 import { startSnapshots } from "../computer/snapshot";
 import { resolveTheme } from "../app/theme";
@@ -57,6 +58,8 @@ export function startMain(): void {
 function afterResume(): void {
   // manut://terminal/<id> links opened from outside: the ones waiting, then each new one (after the list is back)
   startTermLinks();
+  // manut://chat/<workspace>/<chat> links (item 331b): opened once the workspaces are read, or said to be not in this app
+  startChatLinks();
   // the status files bots holding a terminal link read, and the requests they leave (shown as cards, typed only on Allow)
   startTermShare();
   // a snapshot of any app (item 104): what the key the person set took opens in a new chat's box, never sent from here

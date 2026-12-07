@@ -3,9 +3,10 @@
 
 The mutants are the ways the Rust port could quietly mask less than the package: a pattern dropped, a mask that keeps
 the key's end, a step of the JavaScript reading undone, and the file view or found line sent unmasked. Run from anywhere:
-    CARGO_TARGET_DIR="$HOME/Library/Caches/manut-ai-cargo-target-<item>" python3 apps/desktop/scripts/check-mask-mutations.py
+    CARGO_TARGET_DIR="$HOME/Library/Caches/manut-ai-cargo-target-<item>" python3 apps/desktop/scripts/check-mask-mutations.py [mutant ...]
 """
 import os
+import sys
 from pathlib import Path
 import shutil
 import subprocess
@@ -18,6 +19,13 @@ TABLE = "mask::tests::the_shared_masker_table"
 READING = "mask::tests::a_pattern_means_what_it_means_in_javascript"
 BOUNDARY = "lane_files::tests::a_file_read_or_found_through_the_core_reaches_the_page_masked"
 CONTEXT = "lane_files::tests::search_never_sends_a_private_key_body_without_its_masking_context"
+STREAM = ROOT / "src/term_daemon/mask_stream.rs"
+SPANS = "mask::tests::mask_spans_are_mask_secrets_exactly"
+SPLIT = "term_daemon::mask_stream::tests::a_key_split_at_every_byte_or_coloured_anywhere_is_never_shown"
+FLUSH = "term_daemon::mask_stream::tests::a_flush_never_lets_a_held_part_of_a_key_out"
+SCREEN = ROOT / "src/term_daemon/mask_screen.rs"
+ONE_READ = "term_daemon::mask_screen::tests::a_key_drawn_in_one_read_never_reaches_the_page_and_the_rest_is_drawn"
+ORDER = "term_daemon::mask_screen::tests::a_key_drawn_out_of_order_by_cursor_moves_is_never_shown"
 B = "\\"
 # The last four characters of a capture group, as a mutant that keeps the key's end shows them.
 END = "[{g}.char_indices().rev().nth(3).map_or(0, |(i, _)| i)..]"
@@ -27,7 +35,7 @@ MUTANTS = [
     ("drop-first-kept-pattern", MASK, 'kept: entries("kept").iter().map(compiled).collect(),', 'kept: entries("kept").iter().skip(1).map(compiled).collect(),', 1, TABLE),
     ("drop-the-yaml-kept-pattern", MASK, 'kept: entries("kept").iter().map(compiled).collect(),', 'kept: entries("kept").iter().enumerate().filter(|(i, _)| *i != 2).map(|(_, e)| compiled(e)).collect(),', 1, BOUNDARY),
     ("drop-first-whole-pattern", MASK, 'whole: entries("whole").iter().map(', 'whole: entries("whole").iter().skip(1).map(', 1, TABLE),
-    ("drop-the-tokens-pass", MASK, "t = mask_tokens(s, &s.tokens, t, false);", "let _ = &s.tokens;", 1, TABLE),
+    ("drop-the-tokens-pass", MASK, "mask_tokens(s, &s.tokens, &mut tr, false);", "let _ = &s.tokens;", 1, TABLE),
     ("kept-mask-keeps-the-end", MASK, 'format!("{}{}{}", &c[1], s.mask, &c[3])', 'format!("{}{}{}{}", &c[1], s.mask, &c[2]' + END.format(g="c[2]") + ", &c[3])", 1, TABLE),
     ("whole-mask-keeps-the-end", MASK, "{ c[0].to_string() } else { s.mask.clone() }", '{ c[0].to_string() } else { format!("{}{}", s.mask, &c[0]' + END.format(g="c[0]") + ") }", 1, TABLE),
     ("rust-white-space", MASK, ("line", "const JS_SPACE: &str = "), 'const JS_SPACE: &str = r"' + B + 's";', 1, TABLE),
@@ -48,6 +56,18 @@ MUTANTS = [
     ("unicode-digits", MASK, "'d' => (\"[0-9]\".into(), false),", "'d' => (r\"" + B + "d\".into(), false),", 1, READING),
     ("file-view-sent-unmasked", LANE, "let masked = mask_secrets(text);", "let masked = text.to_string();", 1, BOUNDARY),
     ("found-lines-of-a-key-file-sent", LANE, "mask_secrets(source) != source", "false", 1, CONTEXT),
+    # Item 205b: mask_spans' replacements not narrowed to what they changed, and the terminal's stream masker skipped,
+    # holding nothing back, treating a colour as a breaking control, or flushing only what the patterns already find.
+    ("spans-not-narrowed", MASK, "let mut p = common_prefix(was, with);", "let mut p = 0;", 1, SPANS),
+    ("stream-masker-skipped", STREAM, "self.byte(b, &mut out);", "out.push(b);", 1, SPLIT),
+    ("stream-holds-nothing-back", STREAM, "let end = self.hold_from(&spans);", "let end = self.line.len();", 1, SPLIT),
+    ("colour-treated-as-breaking", STREAM, "[ControlSequence::Csi(_, b'm')] => true,", "[ControlSequence::Csi(_, b'm')] => false,", 1, SPLIT),
+    ("flush-narrowed", STREAM, "all.extend(probed(&self.line).into_iter()", "all.extend(Vec::<Range<usize>>::new().into_iter()", 1, FLUSH),
+    # Item 205d: the alternate screen drawn from its shadow with no cell masked, a row read without the continuations
+    # that find a key's head before its tail is drawn, and the drawing sent at once rather than held for a tail drawn first.
+    ("screen-cells-not-masked", SCREEN, "let cells = self.masked_cells();", "let cells: Vec<(u16, u16)> = Vec::new();", 1, ONE_READ),
+    ("screen-heads-not-probed", SCREEN, "mask_stream::probed(&text[from..end])", "Vec::<Range<usize>>::new()", 1, ORDER),
+    ("screen-holds-nothing-back", SCREEN, "if self.since.is_some_and(|t| t + HOLD_TIME <= now) {", "if self.since.is_some() {", 1, ORDER),
 ]
 
 
@@ -62,9 +82,18 @@ def anchored(source, text):
 def main():
     if os.name != "posix":
         raise SystemExit("The lane file tests require Unix.")
-    originals = {path: path.read_bytes() for path in {MASK, LANE}}
+    # Mutants named on the command line run alone (item 205b), so a change to one part of the masker checks its own
+    # mutants without rebuilding the core for every other; with none named, all run.
+    chosen = set(sys.argv[1:])
+    unknown = chosen - {name for name, *_ in MUTANTS}
+    if unknown:
+        raise SystemExit(f"No such mutant: {', '.join(sorted(unknown))}")
+    mutants = [m for m in MUTANTS if not chosen or m[0] in chosen]
+    # Only the files the chosen mutants change are read, and only their anchors are checked, so a moved line in an
+    # unrelated mutant's file does not stop a named run.
+    originals = {m[1]: m[1].read_bytes() for m in mutants}
     # Every anchor is checked before anything is changed, so a moved line fails here and never half-way.
-    for name, path, before, _after, count, _test in MUTANTS:
+    for name, path, before, _after, count, _test in mutants:
         if anchored(originals[path].decode(), before)[1] != count:
             raise RuntimeError(f"{name}: mutation anchor changed")
     env = dict(os.environ)
@@ -83,11 +112,11 @@ def main():
             raise RuntimeError(f"{label}: missing expected assertion result; inspect {log}")
         print(f"{label}: {'CAUGHT' if mutated else 'PASS'}", flush=True)
 
-    targets = sorted({test for *_, test in MUTANTS})
+    targets = sorted({test for *_, test in mutants})
     try:
         for test in targets:
             run(f"baseline-{test.rsplit('::', 1)[1]}", test)
-        for name, path, before, after, _count, test in MUTANTS:
+        for name, path, before, after, _count, test in mutants:
             source = originals[path].decode()
             text, _ = anchored(source, before)
             try:
@@ -100,7 +129,7 @@ def main():
     finally:
         for path, original in originals.items():
             path.write_bytes(original)
-    print(f"{len(MUTANTS)}/{len(MUTANTS)} mutants caught; sources restored.", flush=True)
+    print(f"{len(mutants)}/{len(mutants)} mutants caught; sources restored.", flush=True)
     # The logs hold the table's made-up keys as the failing tests printed them, so they are kept only when a run went wrong.
     shutil.rmtree(logs, ignore_errors=True)
 

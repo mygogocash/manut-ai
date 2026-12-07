@@ -60,10 +60,10 @@ export const routines: Record<keyof typeof en, string> = {
   "routines.err.full": "チームのルーティンはすでに {max} 件あり、これ以上は持てません。先にどれかを削除してください。",
   "routines.night.label": "夜間は確認なしで返信",
   "routines.night.says":
-    "{from}から{to}までは、お客様の注文の状況を伝えるだけの返信を、あなたに確認せずに送ります。お金、返金、見つからない注文に関することは、これまでどおり先に確認します。",
+    "{from}から{to}までは、お客様のプロジェクトの状況を伝えるだけの返信を、あなたに確認せずに送ります。お金、返金、見つからないプロジェクトに関することは、これまでどおり先に確認します。",
   "routines.night.turnOn": "オンにする",
   "routines.night.cancel": "キャンセル",
-  "routines.night.isOn": "{from}から{to}までは、注文状況の返信を自動で送ります。それ以外は先に確認します。",
+  "routines.night.isOn": "{from}から{to}までは、プロジェクト状況の返信を自動で送ります。それ以外は先に確認します。",
   "routines.night.turnOff": "オフにする",
   "routines.night.err.notReply": "夜間の自動返信は、お客様に返信するルーティンだけで使えます。",
   "routines.night.err.notNight": "夜間の自動返信は、21:00から08:00のように日付をまたぐ時間帯で動くルーティンだけで使えます。",

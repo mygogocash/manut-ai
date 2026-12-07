@@ -28,8 +28,54 @@ export interface ShopHelper {
   joinedAt: number;
   /** how many devices have them signed in now */
   devices: number;
+  /** the usual hours they wrote for themselves, words only; null when none (item 237k) */
+  hours: UsualHours | null;
+  /** whether the owner let them write their usual hours, which is off until the owner turns it on (item 237k) */
+  mayHours: boolean;
   /** What the owner lets them see beyond the requests that wait (item 237i): each switch off until the owner turns it on. */
   sees: HelperSees;
+}
+
+/** A helper's usual hours, as times of day in the shop's own time ("18:00" to "22:00"). `to` before `from` runs past midnight.
+ *  Words the People page shows, never read to route, wait or decide anything (item 237k). */
+export interface UsualHours {
+  from: string;
+  to: string;
+}
+
+const CLOCK = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+/** Hours as the shop's record keeps them (`keptHours` in apps/api/src/people-store.ts): two different times of day and nothing
+ *  else. Null for anything else. */
+export function hoursOk(v: unknown): UsualHours | null {
+  if (typeof v !== "object" || v === null || Array.isArray(v) || Object.keys(v).length !== 2) return null;
+  const { from, to } = v as Record<string, unknown>;
+  return typeof from === "string" && typeof to === "string" && CLOCK.test(from) && CLOCK.test(to) && from !== to ? { from, to } : null;
+}
+
+/** The kind of device a helper session was opened on, as the API reads it from the request (`DEVICE_KINDS` in
+ *  apps/api/src/people-store.ts). A label to recognise a device by; null for a session opened before the API kept it. */
+export type HelperDeviceKind = "app" | "mac" | "windows" | "linux" | "iphone" | "ipad" | "android" | "other";
+
+/** One device a helper is signed in on now, for the owner's Security page. Its id names the session and is no credential. */
+export interface HelperDevice {
+  id: string;
+  kind: HelperDeviceKind | null;
+  signedInAt: number;
+  lastSeenAt: number;
+}
+
+/** The owner's Security page: the shop it was read for, and each helper with the devices they are signed in on, last seen first. */
+export interface ShopSecurity {
+  shop: string;
+  helpers: { id: string; name: string; devices: HelperDevice[] }[];
+}
+
+/** What a helper reads of their own place at a shop they help at: their usual hours, and whether the owner let them write them. */
+export interface HelperPlace {
+  shop: string;
+  hours: UsualHours | null;
+  mayHours: boolean;
 }
 
 /** The two switches the owner sets per helper (`HELPER_ACCESS` in @manut/people-rules): `sales` is "See sales, the AI budget and
@@ -146,6 +192,17 @@ export interface PeopleOps {
   "people.setAway": { params: { shop: string; helper: string; until: number }; result: { away: ShopAway } };
   /** Ends the cover, whoever it was for. */
   "people.clearAway": { params: { shop: string }; result: { away: null } };
+  /** Turns on or off whether `helper` may write their own usual hours. The owner's alone. Refused `not_a_helper`. */
+  "people.allowHours": { params: { shop: string; helper: string; allowed: boolean }; result: { helper: string; mayHours: boolean } };
+  /** Each helper's devices, for the owner's Security page, of the shop the switcher shows. Refused `owner_only` for a helper. */
+  "people.security": { params: Record<string, never>; result: ShopSecurity };
+  /** Signs one of `helper`'s devices out, as that device's own sign-out would. Refused `unknown_device`. */
+  "people.signOutDevice": { params: { shop: string; helper: string; device: string }; result: { helper: string; device: string } };
+  /** The person's own usual hours at the shop the switcher shows, which they help at. Refused `helper_only` at a shop they own. */
+  "people.mine": { params: Record<string, never>; result: HelperPlace };
+  /** Writes (or, with null, clears) the person's own usual hours at `shop`, which they help at. Refused `owner_only` when its owner
+   *  has not let them, and `bad_hours`. */
+  "people.setHours": { params: { shop: string; hours: UsualHours | null }; result: { hours: UsualHours | null } };
   /** Sets what one helper of `shop` may see: both switches every time. Answers what the API now holds. Refused `not_a_helper`. */
   "people.setAccess": { params: { shop: string; helper: string; access: HelperAccess; on: boolean }; result: { helper: string; sees: HelperSees } };
 }

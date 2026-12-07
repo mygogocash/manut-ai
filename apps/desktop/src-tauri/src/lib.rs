@@ -104,6 +104,8 @@ mod term_history;
 pub mod term_daemon;
 mod term_import;
 mod term_link;
+// manut://chat/<workspace>/<chat> links: open a chat of the workspace this Mac is signed in to (item 331b)
+mod chat_link;
 mod term_share;
 mod this_host;
 mod threads_mcp;
@@ -2842,6 +2844,8 @@ pub fn run() {
             }
             // manut://terminal/<id> links: the one manut was opened with, and each one after
             app.manage(term_link::TermLinks::default());
+            // and manut://chat/<workspace>/<chat> links, each taken by its own module, which keeps only its own shape (item 331b)
+            app.manage(chat_link::ChatLinks::default());
             {
                 use tauri_plugin_deep_link::DeepLinkExt;
                 // Windows and Linux: an installed build registers the scheme itself; a portable run (AppImage) does it here
@@ -2850,11 +2854,13 @@ pub fn run() {
                 if let Ok(Some(urls)) = app.deep_link().get_current() {
                     let urls: Vec<String> = urls.iter().map(|u| u.to_string()).collect();
                     term_link::arrived(app.handle(), &urls);
+                    chat_link::arrived(app.handle(), &urls);
                 }
                 let handle = app.handle().clone();
                 app.deep_link().on_open_url(move |event| {
                     let urls: Vec<String> = event.urls().iter().map(|u| u.to_string()).collect();
                     term_link::arrived(&handle, &urls);
+                    chat_link::arrived(&handle, &urls);
                 });
             }
             // computer use (computer/hub.rs): the socket the chats' MCP servers reach and the skill Claude Code is handed.
@@ -3335,6 +3341,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         machine_keys_remove,
         machine_keys_spend,
         term_link::term_link_take,
+        chat_link::chat_link_take,
         disk::disk_watch,
         turn_files::turn_files_take,
         turn_files::turn_files_end,

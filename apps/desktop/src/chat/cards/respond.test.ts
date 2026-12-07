@@ -43,7 +43,7 @@ describe("settling an approval", () => {
     const { store, ask, item } = await waitingApproval();
     expect(await settleApproval(store, ask.bot, item, "once")).toBeNull();
     // the entry stops it before the runtime and says the ask was settled: not an error, and not this caller's answer
-    expect(await settleApproval(store, ask.bot, item, "deny")).toBe("Allowed once");
+    expect(await settleApproval(store, ask.bot, item, "deny")).toBe("Approved");
     const after = store.getState().chats.nam.items.find((i) => i.id === item.id) as ApprovalItem;
     expect(after.resolved).toBe("once");
     expect(store.getState().lastError).toBeNull();

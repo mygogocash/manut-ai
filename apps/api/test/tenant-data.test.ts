@@ -254,7 +254,7 @@ describe("tenant export fan-out", () => {
     // The shop's artifact links: each page with its text, never the link itself.
     expect(body.artifacts).toEqual([{ id: "art-1", title: "Menu", kind: "html", bytes: 12, createdAt: 1, text: "<h1>Menu</h1>" }]);
     // Buddy's chat with the owner: every thread with every message.
-    expect(body.chat).toEqual({ threads: [{ id: "cht-1", title: "Sales", messages: [{ id: "m1", from: "owner",
+    expect(body.chat).toEqual({ model: null, threads: [{ id: "cht-1", title: "Sales", messages: [{ id: "m1", from: "owner",
       text: "How did sales go?" }] }] });
     // The chats shared by link (gap-share-chat): each link's record with its copy, never its key.
     expect(body.chatLinks).toEqual([{ id: "chl-1", thread: "cht-1", title: "Sales", includeDetails: false,

@@ -8,8 +8,8 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 
-const ROOT = "/home/you/code/baanmali-preorder";
-const REPO = "you/baanmali-preorder";
+const ROOT = "/home/you/code/northlight-portal";
+const REPO = "you/northlight-portal";
 const BRANCH = "kit/add-promptpay-qr-checkout";
 const SHOTS = process.env.MANUT_SHOTS || "";
 
@@ -68,7 +68,7 @@ async function laneOpen(page: Page) {
   return id;
 }
 
-/** The project is a clone of `you/baanmali-preorder`, whose open pull requests are `pulls`, drawn in `view` (item 251a's choice; the
+/** The project is a clone of `you/northlight-portal`, whose open pull requests are `pulls`, drawn in `view` (item 251a's choice; the
  *  developer's unless a test says otherwise). `ready` is what the host says of request #12 when it is read by number (item 251g). */
 async function setup(page: Page, pulls: unknown[], view: "owner" | "developer" = "developer", ready: unknown = null) {
   await page.addInitScript(
@@ -316,7 +316,7 @@ test("pictures in dark and light: Put up for review, its draft and ask, Merge wi
   const pulls = await page.evaluate(async (pull) => {
     (window as any).__manutTasks.boards[Object.keys((window as any).__manutTasks.boards)[0]] = [pull];
     const m = (await import(/* @vite-ignore */ "/src/tasks/pulls.ts" as string)) as { notePulls: (...a: unknown[]) => void };
-    m.notePulls("github", "you/baanmali-preorder", [pull], Date.now(), true);
+    m.notePulls("github", "you/northlight-portal", [pull], Date.now(), true);
     return true;
   }, PULL());
   expect(pulls).toBe(true);
