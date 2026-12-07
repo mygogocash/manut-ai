@@ -900,7 +900,7 @@ export type BridgeEvent =
     })
   /** An approval or question is no longer waiting (timed out, withdrawn, or answered somewhere else). `note`, when the
    *  runtime knows more than the reason, says it in words ("Already decided by Mint at 19:42"). */
-  | (EventBase & { event: "prompt.expired"; request_id: string; reason: "timeout" | "cancelled" | "resolved"; note?: string })
+  | (EventBase & { event: "prompt.expired"; request_id: string; reason: "timeout" | "cancelled" | "resolved"; note?: string; ask_gen?: number })
   /** `ended`: a SESSIONS agent exited cleanly (code 0) in the middle of a turn. `usage`: what the turn's model calls used, when the
    *  runtime knows (item 247); absent when it does not, which is never read as nothing used. */
   | (EventBase & { event: "turn.end"; outcome: "done" | "interrupted" | "ended" | "error"; error?: string; usage?: TurnUsage })

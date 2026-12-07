@@ -2308,9 +2308,10 @@ async fn chat_adopt(webview: tauri::Webview, shell: State<'_, Shell>, id: u32, s
 /// waits, marked taken by this page before it is handed over, each uncertain one to offer, and each card the person has not
 /// settled to show. It replaces row 213's `chat_ack`.
 #[tauri::command]
-fn core_outbox_take(webview: tauri::Webview, shell: State<'_, Shell>, session: String) -> Result<Vec<session_core::outbox::Effect>, String> {
+fn core_outbox_take(webview: tauri::Webview, shell: State<'_, Shell>, session: String, again: Option<bool>) -> Result<Vec<session_core::outbox::Effect>, String> {
     main_only(&webview)?;
-    Ok(shell.outbox.take(webview.label(), &session))
+    // `again`: the page's last take got no answer, so reading work it may already hold is handed over once more (`Outbox::retake`)
+    Ok(if again == Some(true) { shell.outbox.retake(webview.label(), &session) } else { shell.outbox.take(webview.label(), &session) })
 }
 
 /// Main's page ran (or the person dismissed) the effects `ids`; the outbox forgets them. Returns how many went.
@@ -3084,6 +3085,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         windows::windows_open_secondary,
         windows::windows_close_secondary,
         windows::windows_display,
+        windows::windows_take_carried,
         windows::focus::windows_menu_take,
         windows::focus::windows_focus_target,
         windows::focus::windows_focus_main,
@@ -3758,7 +3760,7 @@ mod tests {
         // two that give the display back and read it, and item 163l the two that bring a window forward)
         // and, since item 163p, the two that hand main's page a program's call and a snapshot on a channel it made, and since the lead's
         // review of 163n the one that hands it dictation's words on one
-        for owner_only in ["windows_open_secondary", "windows_close_secondary", "windows_display", "windows_focus_target", "windows_focus_main", "threads_mcp_listen", "snapshot_listen", "voice_listen"] {
+        for owner_only in ["windows_open_secondary", "windows_close_secondary", "windows_display", "windows_take_carried", "windows_focus_target", "windows_focus_main", "threads_mcp_listen", "snapshot_listen", "voice_listen"] {
             assert!(command_names().iter().any(|n| n == owner_only), "{owner_only} is not wired");
             assert!(!super::windows::BRIDGE_COMMANDS.contains(&owner_only), "{owner_only} is on the bridge");
         }

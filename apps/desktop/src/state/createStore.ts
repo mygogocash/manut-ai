@@ -119,7 +119,7 @@ export interface Actions {
   /** `by`: who decided, when it is not the person at this Mac (a paired phone's device id); kept on the card. It never throws: what
    *  it came to is what it answers, so the one entry that reports a settlement (chat/cards/respond.ts) can tell a taken answer from a
    *  refused one and from one whose reply never came. */
-  respondApproval(requestId: string, choice: ApprovalChoice, bot?: string, by?: string): Promise<AnswerRun>;
+  respondApproval(requestId: string, choice: ApprovalChoice, bot?: string, by?: string, askGen?: number): Promise<AnswerRun>;
   /** A helper passes an ask of their shop on to its owner with a note (`approval.pass_on`); the card shows the note once
    *  the runtime took it. */
   passOnApproval(requestId: string, note: string, bot?: string): Promise<void>;
@@ -128,7 +128,7 @@ export interface Actions {
   /** Hides the notice about a shop the person's place in ended. */
   dismissShopNotice(id: string): void;
   /** A text answer for one question, or every answer of an interview at once (one `clarify.respond`). */
-  respondClarify(requestId: string, answer: string | ClarifyAnswers, bot?: string): Promise<void>;
+  respondClarify(requestId: string, answer: string | ClarifyAnswers, bot?: string, askGen?: number): Promise<void>;
   loadElsewhere(bot?: string): Promise<void>;
   loadRoutines(bot?: string): Promise<void>;
   /** Re-read every bot's automations (files only; no gateway). */
@@ -1355,15 +1355,15 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         fail(e);
       }
     },
-    async respondApproval(requestId, choice, bot, by) {
+    async respondApproval(requestId, choice, bot, by, askGen) {
       const b = botArg(bot);
       if (!b) return { ok: false };
       try {
         const route = chatRoute(b);
-        if (route) await (by ? route.approve(requestId, choice, by) : route.approve(requestId, choice));
+        if (route) await (askGen !== undefined ? route.approve(requestId, choice, by, askGen) : by ? route.approve(requestId, choice, by) : route.approve(requestId, choice));
         else if (isSessionChat(b)) throw new Error(tr("ask.sessionEnded"));
         else await bridge.request("approval.respond", { bot: b, request_id: requestId, choice });
-        dispatch({ type: "approval.resolved", bot: b, request_id: requestId, choice, ...(by ? { by } : {}) });
+        dispatch({ type: "approval.resolved", bot: b, request_id: requestId, choice, ...(by ? { by } : {}), ...(askGen !== undefined ? { ask_gen: askGen } : {}) });
         return { ok: true };
       } catch (e) {
         fail(e);
@@ -1414,26 +1414,26 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     dismissShopNotice(id) {
       dispatch({ type: "shops.dismiss", id });
     },
-    async respondClarify(requestId, answer, bot) {
+    async respondClarify(requestId, answer, bot, askGen) {
       const b = botArg(bot);
       if (!b) return;
       try {
         const route = chatRoute(b);
         const say = (x: string | ClarifyAnswers) =>
           route
-            ? route.clarify(requestId, x)
+            ? (askGen !== undefined ? route.clarify(requestId, x, askGen) : route.clarify(requestId, x))
             : isSessionChat(b)
               ? Promise.reject(new Error(tr("ask.sessionEnded")))
               : bridge.request("clarify.respond", typeof x === "string" ? { bot: b, request_id: requestId, answer: x } : { bot: b, request_id: requestId, answers: x });
         await say(answer);
         if (typeof answer === "string") {
-          dispatch({ type: "clarify.resolved", bot: b, request_id: requestId, answer });
+          dispatch({ type: "clarify.resolved", bot: b, request_id: requestId, answer, ...(askGen !== undefined ? { ask_gen: askGen } : {}) });
           return;
         }
         const given = Object.values(answer).filter((v) => v !== null).length;
         const total = Object.keys(answer).length;
         const summary = `${given} of ${total}`;
-        dispatch({ type: "clarify.resolved", bot: b, request_id: requestId, answer: summary, answers: answer });
+        dispatch({ type: "clarify.resolved", bot: b, request_id: requestId, answer: summary, answers: answer, ...(askGen !== undefined ? { ask_gen: askGen } : {}) });
       } catch (e) {
         fail(e);
       }
