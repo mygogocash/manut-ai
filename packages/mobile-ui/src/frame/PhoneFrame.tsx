@@ -157,6 +157,9 @@ function useKnownWorkspaces(): readonly CloudWorkspace[] | null {
 }
 
 /** The frame, with the one cloud session its screens share where the host has a cloud (item 341e). */
+/** How many whole reads may still list a chat whose removal went unconfirmed before the frame decides the server kept it. */
+const MAX_STILL_LISTED_READS = 3;
+
 export function PhoneFrame(props: FrameProps) {
   return (
     <CloudSessionProvider {...(props.clock ? { clock: props.clock } : {})}>
@@ -231,7 +234,12 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     };
   }, []);
   // Signing out or switching workspaces closes any open removal sheet and clears removed-thread state from memory.
-  const pendingRemoval = useRef<{ shop: string; id: string } | null>(null);
+  // Every chat of one workspace whose step 3 went unconfirmed, with how many whole reads have still listed it. A chat
+  // stays tracked until a whole read omits it (then its copy is erased) or the count reaches MAX_STILL_LISTED_READS (the
+  // server evidently kept it), so a second doubt never replaces the first and a list that still shows a chat while the
+  // server finishes deleting it does not end the doubt. `hasPending` mirrors "any tracked" so the drawer can offer a retry.
+  const pendingRemoval = useRef<{ shop: string; ids: Map<string, number> } | null>(null);
+  const [hasPending, setHasPending] = useState(false);
   useEffect(() => {
     if (!cloudOn) setRemovedThreads((was) => (was.size === 0 ? was : new Map()));
   }, [cloudOn]);
@@ -240,7 +248,10 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   }, [removing, cloudOn, reads.owner, workspaceId]);
   // A sign-out or a workspace switch ends any doubt about a removal in the workspace left behind.
   useEffect(() => {
-    if (!cloudOn || pendingRemoval.current?.shop !== workspaceId) pendingRemoval.current = null;
+    if (!cloudOn || pendingRemoval.current?.shop !== workspaceId) {
+      pendingRemoval.current = null;
+      setHasPending(false);
+    }
   }, [cloudOn, workspaceId]);
   const [stack, setStack] = useState<Stack<Page> | null>(null);
   const [menu, setMenu] = useState(false);
@@ -529,19 +540,30 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   // After an unconfirmed step 3 the server may or may not have deleted the chat. The workspace and chat stay pending across
   // failed reads, so a later Try again in the drawer reconciles them too. Only a successful, whole, still-current read of the
   // same workspace that no longer lists the chat confirms the deletion; then the offline copy goes as it does on a confirmed
-  // one, and a chat still open on the screen is left as confirmed step 3 leaves it. A read that still lists the chat ends the
-  // doubt without erasing; one that fails keeps it.
+  // one, and a chat still open on the screen is left as confirmed step 3 leaves it. A read that fails keeps the doubt, and
+  // so does one that still lists the chat (the server may still be applying the deletion), up to MAX_STILL_LISTED_READS.
   const reconcileUncertain = async (pending: { shop: string; id: string }) => {
-    pendingRemoval.current = pending;
+    if (pendingRemoval.current?.shop !== pending.shop) pendingRemoval.current = { shop: pending.shop, ids: new Map() };
+    const tracked = pendingRemoval.current;
+    if (!tracked.ids.has(pending.id)) tracked.ids.set(pending.id, 0);
+    setHasPending(true);
     const list = await reads.retryThreads();
-    const still = pendingRemoval.current;
-    if (!list || !frameMounted.current || workspaceNow.current !== pending.shop || still?.shop !== pending.shop || still.id !== pending.id) return;
-    pendingRemoval.current = null;
-    if (list.some((t) => t.id === pending.id)) return;
-    // Erasing clears the whole offline copy (the store keeps one for the account), as a confirmed removal does.
+    if (!list || !frameMounted.current || workspaceNow.current !== pending.shop || pendingRemoval.current !== tracked || tracked.ids.size === 0) return;
+    const listed = new Set(list.map((t) => t.id));
+    const gone: string[] = [];
+    for (const [id, seen] of [...tracked.ids]) {
+      if (!listed.has(id)) {
+        tracked.ids.delete(id);
+        gone.push(id);
+      } else if (seen + 1 >= MAX_STILL_LISTED_READS) tracked.ids.delete(id);
+      else tracked.ids.set(id, seen + 1);
+    }
+    setHasPending(tracked.ids.size > 0);
+    if (gone.length === 0) return;
+    // Erasing clears the whole offline copy (the store keeps one for the account), as a confirmed removal does, once.
     eraseOfflineCopy();
     const open = pageNow.current;
-    if (open?.kind === "cloud" && open.thread === pending.id) moveTo(rootOf<Page>({ kind: "manut" }));
+    if (open?.kind === "cloud" && gone.includes(open.thread)) moveTo(rootOf<Page>({ kind: "manut" }));
   };
   const handleChatRemoved = (id: string) => {
     const shop = removing?.workspace ?? workspaceId;
@@ -574,17 +596,19 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
         return next;
       });
     }
-    const pending = confirm ?? (pendingRemoval.current?.shop === workspaceId ? pendingRemoval.current : null);
-    if (pending) void reconcileUncertain(pending);
+    const tracked = pendingRemoval.current?.shop === workspaceId ? pendingRemoval.current : null;
+    const first = confirm ?? (tracked && workspaceId !== null ? { shop: workspaceId, id: [...tracked.ids.keys()][0] ?? "" } : null);
+    if (first && first.id !== "") void reconcileUncertain(first);
     else void reads.retryThreads();
   };
+  const pendingHere = hasPending && pendingRemoval.current?.shop === workspaceId;
   const cloudList =
-    cloudOn && (cloudChats.length > 0 || threadsFailed)
+    cloudOn && (cloudChats.length > 0 || threadsFailed || pendingHere)
       ? {
           where: cloudReadsEn.inCloud,
           chats: cloudChats,
           ...(reads.owner && removalApi ? { remove: requestRemoveChat, offline: !online } : {}),
-          ...(threadsFailed ? { failed: { text: threadsFailed.offline ? cloudReadsEn.offline : cloudReadsEn.failed, retryLabel: cloudReadsEn.retry, retry: () => retryCloudThreads() } } : {}),
+          ...(threadsFailed ? { failed: { text: threadsFailed.offline ? cloudReadsEn.offline : cloudReadsEn.failed, retryLabel: cloudReadsEn.retry, retry: () => retryCloudThreads() } } : pendingHere ? { failed: { text: cloudReadsEn.removalUnsettled, retryLabel: cloudReadsEn.retry, retry: () => retryCloudThreads() } } : {}),
         }
       : null;
   const markWhere = multi || cloudList !== null;
