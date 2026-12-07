@@ -100,7 +100,9 @@ export function usePhoneControls(input: UsePhoneControlsInput): PhoneControlsSta
 
   const knownWorkspaces = useStableByContent(knownIn);
   const workspace = useStableByContent(workspaceIn);
-  const signedIn = session !== null && knownWorkspaces !== null;
+  // The cached list outlives the session for one render after a sign-out, so a phase that says the session ended is not signed in.
+  const ended = session !== null && ["out", "off", "email", "code"].includes(session.account.phase.name);
+  const signedIn = session !== null && knownWorkspaces !== null && !ended;
   const workspaces = knownWorkspaces ?? NO_WORKSPACES;
   const readyWorkspaces = useMemo(() => workspaces.filter((one) => one.ready), [workspaces]);
 
@@ -219,7 +221,8 @@ export function usePhoneControls(input: UsePhoneControlsInput): PhoneControlsSta
         if (sameSession() || endedByDeletion) handleJarCleanupFailed();
       },
       onChatRemoved: handleChatRemoved,
-      isStillActive: () => activeSessionRef.current.signedIn && activeSessionRef.current.workspaceId === forWorkspaceId,
+      // The same session, not only a signed-in one: another person's sign-in to the same workspace is not this export's.
+      isStillActive: () => sameSession() && activeSessionRef.current.signedIn && activeSessionRef.current.workspaceId === forWorkspaceId,
     });
     // `needsAccountOnly` rebuilds the bundle when a stopped deletion enters or leaves account-only recovery.
     // oxlint-disable-next-line react/exhaustive-deps

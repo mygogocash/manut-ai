@@ -291,7 +291,8 @@ describe("cloudScheduledApi approval-core rules", () => {
     expect(sent[1]).toEqual({
       method: "POST",
       path: "/v1/web/routines/allowance",
-      body: { routineId: "rt-night", scope: "order_status_reply", shop: SHOP },
+      // The window the owner was shown travels with the grant, so a changed window is refused by the server.
+      body: { routineId: "rt-night", scope: "order_status_reply", from: "21:00", to: "08:00", shop: SHOP },
     });
   });
 
@@ -967,6 +968,40 @@ describe("cloudSitesApi and cloudDataApi security and offline rules", () => {
   });
 });
 
+describe("overlapping jar cleanup retries share one clear (CodeRabbit on #766)", () => {
+  it("starts one native clear for a workspace check and a sign-in, and sends the sign-in only after it", async () => {
+    const clearing = deferred<boolean>();
+    let forgets = 0;
+    const order: string[] = [];
+    const t: CloudTransport = {
+      send: async (req) => {
+        order.push(req.path);
+        if (req.path === "/v1/web/account/deletion") return { status: 200, body: { deleted: true } };
+        return { status: 200, body: {} };
+      },
+      forget: () => {
+        forgets += 1;
+        // The deletion's own clear fails; the retry is the one held open.
+        return forgets === 1 ? Promise.resolve(false) : clearing.promise;
+      },
+    };
+    const client = cloudClient(t);
+    await client.accountDeletion([{ shop: SHOP, name: "A" }]);
+    expect(forgets).toBe(1);
+    const check = client.workspaces();
+    const signing = client.signIn("a@b.co", "123456");
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(forgets).toBe(2);
+    expect(order).toEqual(["/v1/web/account/deletion"]);
+    clearing.resolve(true);
+    await check;
+    expect(await signing).toEqual({ ok: true, value: true });
+    expect(forgets).toBe(2);
+    expect(order.indexOf("/v1/web/sign-in")).toBeGreaterThan(0);
+  });
+});
+
 describe("a held account deletion belongs to the person and the deletion that made it (CodeRabbit on #766)", () => {
   const ws = (id: string, you: string | null, role: "owner" | "helper" = "owner"): CloudWorkspace => ({ id, name: id, ownerName: "Fon", role, you, ready: true });
   const X = ws("ws_x", "m-x");
@@ -985,6 +1020,40 @@ describe("a held account deletion belongs to the person and the deletion that ma
     expect(cloudDataApi(client, "ws_y", [Y], { onDeleted: () => {}, epoch: 1 }).pending()).toEqual(conf);
     // Another person, with other membership ids, is not offered it.
     expect(hasHeldCloudDeletion([ws("ws_z", "m-z")], 2)).toBe(false);
+  });
+
+  it("copies no membership ids from another account's held record, and keeps the same account's (CodeRabbit on #766)", async () => {
+    const { client } = makeTransport(() => ({ status: 500, body: { error: "deletion_incomplete" } }));
+    await cloudDataApi(client, "ws_x", [X], { onDeleted: () => {}, epoch: 1 }).deleteAccount(conf);
+    // B, a different account in a later session, stops part way: A's id m-x must not join B's record.
+    const B = ws("ws_b", "m-b");
+    await cloudDataApi(client, "ws_b", [B], { onDeleted: () => {}, epoch: 2 }).deleteAccount([{ shop: "ws_b", name: "B" }]);
+    expect(hasHeldCloudDeletion([ws("ws_a2", "m-x")], 3)).toBe(false);
+    expect(hasHeldCloudDeletion([B], 3)).toBe(true);
+  });
+
+  it("an empty release does not void another deletion's hold", async () => {
+    const late = deferred<CloudReply>();
+    const first = makeTransport(() => late.promise);
+    const second = makeTransport(() => ({ status: 500, body: { error: "deletion_incomplete" } }));
+    forgetHeldCloudDeletion();
+    const running = cloudDataApi(first.client, "ws_x", [X], { onDeleted: () => {}, epoch: 1 }).deleteAccount(conf);
+    const other = ws("ws_b", "m-b");
+    const stopped = cloudDataApi(second.client, "ws_b", [other], { onDeleted: () => {}, epoch: 2 });
+    const secondRun = stopped.deleteAccount([{ shop: "ws_b", name: "B" }]);
+    // A's 200 lands while B's deletion is still on its way; with no record held it must write nothing.
+    late.resolve({ status: 200, body: { deleted: true } });
+    await running;
+    await secondRun;
+    expect(hasHeldCloudDeletion([other], 2)).toBe(true);
+  });
+
+  it("the account-only adapter keeps the membership context, so a surviving workspace still finds the hold", async () => {
+    const { client } = makeTransport(() => ({ status: 500, body: { error: "deletion_incomplete" } }));
+    const H = ws("ws_h", "m-x", "helper");
+    await cloudDataApi(client, "ws_x", [X, H], { onDeleted: () => {}, epoch: 1 }).deleteAccount(conf);
+    expect(cloudAccountOnlyDataApi(client, { onDeleted: () => {}, epoch: 9 }, [H]).pending()).toEqual(conf);
+    expect(cloudAccountOnlyDataApi(client, { onDeleted: () => {}, epoch: 9 }, [ws("ws_z", "m-z")]).pending()).toBeNull();
   });
 
   it("matches a person with no workspace only in the session that recorded it", async () => {

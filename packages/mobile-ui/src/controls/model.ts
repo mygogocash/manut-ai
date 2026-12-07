@@ -34,7 +34,7 @@ export interface ScheduledApi {
   list(): Promise<Done<readonly RoutineItem[]>>;
   pause(id: string): Promise<Done<RoutineItem>>;
   resume(id: string): Promise<Done<RoutineItem>>;
-  /** Turns the night reply allowance on, only for a routine whose `allowable` is true. The host sends exactly `{ routineId, scope }`. */
+  /** Turns the night reply allowance on, only for a routine whose `allowable` is true. The host sends `{ routineId, scope }` and the window the owner was shown (`from`, `to`). */
   allow(id: string): Promise<Done<RoutineItem>>;
   /** Takes the allowance back. */
   stop(id: string): Promise<Done<RoutineItem>>;

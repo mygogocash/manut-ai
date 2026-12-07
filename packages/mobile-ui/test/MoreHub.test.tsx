@@ -239,12 +239,13 @@ describe("a third pin", () => {
     expect(store.get().pinnedTabs).toEqual(["team", "needs"]);
   });
 
-  it("makes room from a hidden pin when both slots hold pins this host hides", () => {
+  it("leaves both hidden pins alone and says the slots are full (CodeRabbit on #766)", () => {
     const store = draw({ store: createMemoryPrefsStore({ pinnedTabs: ["team", "scheduled"] }) });
     fireEvent.click(screen.getByTestId("more-options-machines"));
     fireEvent.click(screen.getByTestId("more-pin-machines"));
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(store.get().pinnedTabs).toEqual(["machines", "scheduled"]);
+    expect(store.get().pinnedTabs).toEqual(["team", "scheduled"]);
+    expect(screen.getByTestId("more-said").textContent).toBe(words.pinsFull);
   });
 });
 

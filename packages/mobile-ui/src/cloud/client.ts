@@ -381,16 +381,28 @@ export function cloudClient(transport: CloudTransport): CloudClient {
   // answer of a request that began before a clear, which would spend the single-use code and leave the phone signed out.
   let deletionClear: Promise<void> | null = null;
 
-  async function retryPendingJarForget(): Promise<boolean> {
-    if (!pendingJarForget) return true;
-    let forgotten = false;
-    try {
-      forgotten = await transport.forget();
-    } catch {
-      forgotten = false;
-    }
-    if (forgotten) pendingJarForget = false;
-    return forgotten;
+  // The one retry in flight. A workspace check and a sign-in that overlap share it, so the native clear (which runs in its
+  // own task on the phone) is never started twice and a sign-in request never begins while a clear is still pending.
+  let retrying: Promise<boolean> | null = null;
+
+  function retryPendingJarForget(): Promise<boolean> {
+    if (!pendingJarForget) return Promise.resolve(true);
+    if (retrying) return retrying;
+    const run = (async (): Promise<boolean> => {
+      let forgotten = false;
+      try {
+        forgotten = await transport.forget();
+      } catch {
+        forgotten = false;
+      }
+      if (forgotten) pendingJarForget = false;
+      return forgotten;
+    })();
+    retrying = run;
+    void run.then(() => {
+      if (retrying === run) retrying = null;
+    });
+    return run;
   }
 
   const signedOut = (result: CloudResult<CloudAnswer>): boolean =>

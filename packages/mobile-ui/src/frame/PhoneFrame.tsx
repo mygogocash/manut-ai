@@ -269,17 +269,21 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   // so deleted messages never stay on disk (surfacing an honest warning if native erase fails), then refresh the drawer's cloud
   // thread list only if the same workspace is still active so a concurrent A -> B switch never loads A's threads over B.
   const keptForRef = reads.keptFor;
+  const keepingRef = reads.keeping;
+  const owedClearRef = reads.owedClear;
   const onChatRemoved = useCallback((_chatId: string, forWorkspace: string) => {
     // The deletion's own workspace, not the one active when its answer arrives. A copy kept since for another workspace
     // holds none of this chat, so wiping it would cost that workspace its offline data for nothing.
     const kept = keptForRef.current;
-    const copyIsOurs = kept === null || kept === forWorkspace;
+    const writing = [...keepingRef.current.keys()].some((other) => other !== forWorkspace);
+    const copyIsOurs = (kept === null || kept === forWorkspace) && !writing;
     const refreshIfSame = () => {
       if (forWorkspace !== null && activeWorkspaceRef.current === forWorkspace) {
         void retryThreadsRef.current();
       }
     };
-    if (copy && copyIsOurs) {
+    const wipe = () => {
+      if (!copy) return;
       offlineErasing(copy);
       void copy
         .clear()
@@ -296,10 +300,15 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
           },
         )
         .finally(refreshIfSame);
+    };
+    if (copy && copyIsOurs) {
+      wipe();
       return;
     }
+    // Another workspace's write is still on its way: if it fails, this workspace's copy is still on the disk and goes then.
+    if (copy && writing) owedClearRef.current = wipe;
     refreshIfSame();
-  }, [copy, sayToast, haptics, keptForRef]);
+  }, [copy, sayToast, haptics, keptForRef, keepingRef, owedClearRef]);
   const controls = usePhoneControls({
     factory: host.controls,
     session,

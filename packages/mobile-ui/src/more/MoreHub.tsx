@@ -64,12 +64,9 @@ export function MoreHub({ words, tiles }: { words: MoreWords; tiles: readonly Mo
     if (!isPinnableTab(tile.id)) return;
     const next = toggleTab(stored, tile.id);
     if (next.kind === "choose" && pinned.length === 0) {
-      // Both slots hold pins this host hides, so there is nothing visible to replace: the oldest hidden one makes room.
-      const out = stored[0];
-      if (out !== undefined) {
-        save(replaceTab(stored, out, tile.id));
-        setSaid(fill(words.pinned, { name: tile.title }));
-      }
+      // Both slots hold pins this host hides, so there is nothing visible to replace. The stored pins stay as they are (the
+      // owner's Scheduled comes back with the owned workspace) and the person is told why nothing changed.
+      setSaid(words.pinsFull);
       return;
     }
     if (next.kind === "choose") {

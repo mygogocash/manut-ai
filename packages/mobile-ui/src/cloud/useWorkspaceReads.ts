@@ -180,14 +180,30 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
   // The workspace the offline copy was last kept for (the store holds one scope's copy), so a deletion that finishes late
   // wipes the copy only when it is the copy of the workspace the deletion was in.
   const keptFor = useRef<string | null>(null);
+  // The workspace whose write to the store has left but not answered. The store may commit it before `keptFor` learns, so a
+  // deletion for another workspace must not wipe the copy while one is on its way; it leaves that wipe in `owedClear`,
+  // which runs only if the write then fails and the deleted workspace's own copy is therefore still on the disk.
+  // A count per workspace, since several reads of one workspace keep their copies at once and one settling is not all.
+  const keeping = useRef(new Map<string, number>());
+  const owedClear = useRef<(() => void) | null>(null);
   const keep = useCallback(
     (read: Parameters<typeof offlineReadOf>[1], since: number) => {
       const forShop = scope?.workspace ?? null;
+      const writes = keeping.current;
+      if (forShop !== null) writes.set(forShop, (writes.get(forShop) ?? 0) + 1);
       void keepRead(offline, scope, offlineReadOf(keepWords, read), clock(), reason, since)
+        .catch(() => false)
         .then((kept) => {
           if (kept) keptFor.current = forShop;
-        })
-        .catch(() => false);
+          if (forShop !== null) {
+            const left = (writes.get(forShop) ?? 1) - 1;
+            if (left > 0) writes.set(forShop, left);
+            else writes.delete(forShop);
+          }
+          const owed = owedClear.current;
+          owedClear.current = null;
+          if (!kept && owed) owed();
+        });
     },
     // The scope is two strings of the workspace; the rest are the host's and stay as they are.
     // oxlint-disable-next-line react/exhaustive-deps
@@ -315,6 +331,10 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
           if (read.ok) keep({ feed: { words: feedWords, posts: offlineFeedPosts(read.value.posts) } }, since);
         }),
       );
+    } else {
+      // This workspace reads no feed: the last one's posts must not be drawn as its own.
+      setFeed({ state: "none" });
+      setFeedPartial(false);
     }
     reads.push(readAsks(shop, mine, since));
     await Promise.all(reads);
@@ -406,7 +426,7 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
     sendError,
     outcomes: fresh ? outcomes : (EMPTY_OUTCOMES as ReadonlyMap<string, Outcome>),
     deciding,
-    keptFor,
+    keptFor, keeping, owedClear,
     retry: load, retryThreads, retryAsks, readEarlier, send, decide,
   };
 }

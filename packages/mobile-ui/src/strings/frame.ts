@@ -62,6 +62,7 @@ export const FRAME_WORD_KEYS = [
   "phone.cancel",
   "phone.pinnedNote",
   "phone.unpinnedNote",
+  "phone.tabPinsFull",
   "phone.pinned",
   "phone.seeAll",
   "phone.chats",
@@ -142,6 +143,8 @@ export interface MoreWords {
   /** "{name} is pinned to the tab bar.", said politely once it is. */
   pinned: string;
   unpinned: string;
+  /** Said when both slots hold pins this workspace hides, so nothing visible can be replaced and nothing is changed. */
+  pinsFull: string;
   search: string;
   settings: string;
 }
@@ -158,6 +161,7 @@ export function moreWordsOf(f: FrameWords): MoreWords {
     cancel: f["phone.cancel"],
     pinned: f["phone.pinnedNote"],
     unpinned: f["phone.unpinnedNote"],
+    pinsFull: f["phone.tabPinsFull"],
     search: f["phone.search"],
     settings: f["phone.settings"],
   };

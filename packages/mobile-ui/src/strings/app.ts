@@ -59,6 +59,7 @@ export type AppStrings = {
     cancel: string;
     pinned: string;
     unpinned: string;
+    pinsFull: string;
     search: string;
     settings: string;
     /// Home (item 337), under the keys the phone's dictionaries use (`phone.greetNamed` and the rest).
@@ -342,6 +343,7 @@ export const en: AppStrings = {
     cancel: "Cancel",
     pinned: "{name} is pinned to the tab bar.",
     unpinned: "{name} is no longer pinned.",
+    pinsFull: "The tab bar's two spots hold pins that are hidden in this workspace. Unpin one in the workspace where it shows, then pin this.",
     search: "Search",
     settings: "Settings",
     greetNamed: "{greeting}, {name}",

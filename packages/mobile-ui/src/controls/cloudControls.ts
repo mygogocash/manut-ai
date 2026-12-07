@@ -227,7 +227,9 @@ export function cloudScheduledApi(client: CloudClient, shop: string, options: Cl
       // Run approval-core's standing allowance rule locally first so ineligible routines never leave the phone.
       const checked = grantAllowance({ id: "check", routine: { id, ...rule }, role: "owner", grantedBy: "owner", now: now() });
       if (!checked.ok) return { ok: false, code: checked.refused };
-      return change("POST /v1/web/routines/allowance", id, { scope: ALLOWANCE_SCOPES[0] });
+      // The grant names the window the owner was shown, so the server refuses (409 `window_changed`) if it changed since.
+      const { from, to } = rule.trigger;
+      return change("POST /v1/web/routines/allowance", id, { scope: ALLOWANCE_SCOPES[0], ...(from !== undefined && to !== undefined ? { from, to } : {}) });
     },
     stop: (id) => change("POST /v1/web/routines/allowance/revoke", id),
 
@@ -907,12 +909,17 @@ export function cloudDataApi(
       // What the record holds only while no other write has come since this deletion began (a sign-out, another person's).
       const began = heldVersion;
       const mayWrite = () => heldVersion === began;
-      const people = new Set([...peopleOf(workspaces), ...(heldCloudDeletion?.people ?? [])]);
+      const mine = peopleOf(workspaces);
+      // Another account's held record is not ours to copy ids from: only a record this session made, or one whose people
+      // include someone in this account, passes its membership ids on (recovery after one workspace was removed).
+      const heldIsMine = heldCloudDeletion !== null && (heldCloudDeletion.epoch === epoch || [...mine].some((id) => heldCloudDeletion!.people.has(id)));
+      const people = new Set([...mine, ...(heldIsMine ? heldCloudDeletion!.people : [])]);
       const hold = () => {
         if (mayWrite()) setHeldCloudDeletion({ people, epoch, owned: confirmation });
       };
       const release = () => {
-        if (mayWrite()) setHeldCloudDeletion(null);
+        // Nothing held means nothing to clear: an empty write would still advance the version and void another deletion's hold.
+        if (heldCloudDeletion !== null && mayWrite()) setHeldCloudDeletion(null);
       };
       try {
         let confirmed = false;
@@ -957,10 +964,11 @@ export function cloudDataApi(
 }
 
 /** Account-only Data controls adapter for finishing a stopped account deletion when no owned workspaces remain. */
-export function cloudAccountOnlyDataApi(client: CloudClient, options: CloudDataOptions): DataApi {
+export function cloudAccountOnlyDataApi(client: CloudClient, options: CloudDataOptions, workspaces: readonly CloudWorkspace[] = []): DataApi {
   const refused = () => Promise.resolve({ ok: false as const, code: "no_workspace" });
   return {
-    ...cloudDataApi(client, "", [], options),
+    // The current membership context stays, so `pending()` still matches the hold through a workspace that survived.
+    ...cloudDataApi(client, "", workspaces, options),
     accountOnly: true,
     exportData: refused,
     chats: refused,
@@ -1035,7 +1043,7 @@ export function createCloudControlsFactory(factoryOptions: CloudControlsFactoryO
       data: owns && workspace
         ? cloudDataApi(client, workspace.id, workspaces, dataOptions)
         : pending
-          ? cloudAccountOnlyDataApi(client, dataOptions)
+          ? cloudAccountOnlyDataApi(client, dataOptions, input.workspaces)
           : null,
       // Budget is asked for both owners and helpers (helpers with a `sales` grant receive integer satang; others get `owner_only`).
       readBudget: workspace ? () => readCloudBudget(client, workspace.id, base) : null,

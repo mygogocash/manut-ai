@@ -14,7 +14,7 @@ const BUNDLE: CloudControlsBundle = { scheduled: null, customize: null, sites: n
 
 function setup() {
   const inputs: CloudControlsInput[] = [];
-  const account = { busy: null, signOutError: null, accountDeleted: vi.fn(async () => {}), deletionCleanupFailed: vi.fn() };
+  const account = { phase: { name: "in" }, busy: null, signOutError: null, accountDeleted: vi.fn(async () => {}), deletionCleanupFailed: vi.fn() };
   const session = { client: {}, account } as unknown as CloudSessionValue;
   const updatePrefs = vi.fn();
   const onAccountDeleted = vi.fn();
@@ -62,16 +62,32 @@ describe("usePhoneControls", () => {
     hook.rerender(t.props({ session: t.session, known: [{ ...OWNER, id: "t_b", name: "Noi Studio" }] }));
     const second = t.inputs[t.inputs.length - 1]!;
     expect(second).not.toBe(first);
+    t.updatePrefs.mockClear();
     first.onDeleted();
     first.onJarCleanupFailed?.();
+    // The old callback must not clear the saved workspace of the account signed in now.
+    expect(t.updatePrefs).not.toHaveBeenCalled();
     expect(t.account.accountDeleted).not.toHaveBeenCalled();
     expect(t.account.deletionCleanupFailed).not.toHaveBeenCalled();
     expect(t.onAccountDeleted).not.toHaveBeenCalled();
     second.onDeleted();
     second.onJarCleanupFailed?.();
+    expect(t.updatePrefs).toHaveBeenCalledWith({ activeWorkspace: null });
     expect(t.account.accountDeleted).toHaveBeenCalledTimes(1);
     expect(t.account.deletionCleanupFailed).toHaveBeenCalledTimes(1);
     expect(t.onAccountDeleted).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the first signed-out render (CodeRabbit on #766)", () => {
+  it("builds no controls while the phase says the session ended, though the old list is still known", () => {
+    const t = setup();
+    const out = { ...t.session, account: { ...t.account, phase: { name: "out" } } } as unknown as CloudSessionValue;
+    const hook = renderHook((p: UsePhoneControlsInput) => usePhoneControls(p), { initialProps: t.props({ session: t.session, known: [OWNER] }) });
+    expect(hook.result.current.bundle).not.toBeNull();
+    hook.rerender(t.props({ session: out, known: [OWNER] }));
+    expect(hook.result.current.bundle).toBeNull();
+    expect(hook.result.current.owns).toBe(false);
   });
 });
 

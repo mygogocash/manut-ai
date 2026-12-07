@@ -138,6 +138,9 @@ function makePhoneHarness(options: {
     exportTooLarge: false,
     offlineClearFails: false,
     offlineClearGate: null as null | Promise<void>,
+    removeGate: null as null | Promise<void>,
+    putGate: null as null | Promise<void>,
+    putScopes: [] as string[],
     apiCleared: 0,
     offlineCleared: 0,
     prefsDoc: options.initialPrefs ?? null,
@@ -322,6 +325,7 @@ function makePhoneHarness(options: {
     }
     if (method === "POST" && path === "/v1/web/chat/threads/remove") {
       if (body?.approval !== "ask-chat") return json(409, { error: "approval_required" });
+      if (state.removeGate) await state.removeGate;
       const id = String(body?.id);
       state.threads = state.threads.filter((t) => t.id !== id);
       return json(200, { id });
@@ -363,7 +367,11 @@ function makePhoneHarness(options: {
       if (state.offlineClearFails) return { ok: false as const, refusal: "failed" as const };
       return offlineStatus();
     },
-    put: async () => offlineStatus(),
+    put: async (scope) => {
+      state.putScopes.push(scope.workspace);
+      if (state.putGate) await state.putGate;
+      return offlineStatus();
+    },
     read: async () => ({ ok: true, value: null }),
   };
 
@@ -510,7 +518,7 @@ describe("signed-in owner live controls on the phone host (item 344d)", () => {
     fireEvent.click(within(nightItem).getByTestId("night-yes"));
     await waitFor(() => expect(within(nightItem).queryByTestId("night-ask")).toBeNull());
     const allowReq = h.requests.find((r) => r.path === "/v1/web/routines/allowance");
-    expect(allowReq?.body).toEqual({ routineId: "rt-night", scope: "order_status_reply", shop: OWNER_WS.id });
+    expect(allowReq?.body).toEqual({ routineId: "rt-night", scope: "order_status_reply", from: "21:00", to: "08:00", shop: OWNER_WS.id });
 
     // 3-step removal of Morning brief through approval-core.
     const briefItem = screen.getByText("Morning brief").closest("li")!;
@@ -785,6 +793,40 @@ describe("signed-in owner live controls on the phone host (item 344d)", () => {
     });
     expect(threadReads()).toEqual(readsBefore);
     h.view.unmount();
+
+    // 3b. A removal for A that answers while B's offline write is still on its way must not wipe B's copy (the store may have
+    //     committed it before its reply arrived), and the copy is erased only if that write then fails.
+    const raced = makePhoneHarness({ workspaces: [OWNER_WS, dottedOwner] });
+    await screen.findByTestId("cloud-manut");
+    await openMore();
+    fireEvent.click(screen.getByTestId("more-settings"));
+    fireEvent.click(await screen.findByTestId("settings-data"));
+    const racedChats = await screen.findByTestId("data-chats");
+    const racedCard = (await within(racedChats).findByText("Restock jasmine rice")).closest("li")!;
+    const removeGate = deferred<void>();
+    const putGate = deferred<void>();
+    raced.state.removeGate = removeGate.promise;
+    fireEvent.click(within(racedCard).getByTestId("chat-delete"));
+    fireEvent.click(await within(racedCard).findByTestId("chat-delete-yes"));
+    await waitFor(() => expect(raced.requests.some((r) => r.path === "/v1/web/chat/threads/remove")).toBe(true));
+    raced.state.putGate = putGate.promise;
+    fireEvent.click(screen.getByTestId("shell-back"));
+    await screen.findByTestId("more-grid");
+    fireEvent.click(screen.getByTestId("more-settings"));
+    fireEvent.click(within(await screen.findByTestId("settings-workspaces")).getByText("Legacy Shop"));
+    await waitFor(() => expect(raced.state.putScopes).toContain("legacy.one"));
+    const clearsBefore = raced.state.offlineCleared;
+    await act(async () => {
+      removeGate.resolve();
+      await new Promise((done) => setTimeout(done, 0));
+    });
+    expect(raced.state.offlineCleared).toBe(clearsBefore);
+    await act(async () => {
+      putGate.resolve();
+      await new Promise((done) => setTimeout(done, 0));
+    });
+    expect(raced.state.offlineCleared).toBe(clearsBefore);
+    raced.view.unmount();
 
     // 4. Account deletion with a paired Mac keeps the shell open and moves focus to More's page title.
     const paired = makePhoneHarness({ workspaces: [OWNER_WS], paired: true });
