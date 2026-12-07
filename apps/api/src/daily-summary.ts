@@ -24,10 +24,11 @@ import { readJsonBody } from "./body";
 import { CHAT_MODEL } from "./chat";
 import { callModel, type ModelGatewayEnv } from "./model-gateway";
 import type { UsageState } from "./model-meter";
-import { bangkokMonth, ceilSatang, costMillisatang, effectiveCap, gatewaySettings, MILLISATANG_PER_SATANG, priceOf,
+import { bangkokMonth, ceilSatang, costMillisatang, gatewaySettings, MILLISATANG_PER_SATANG, priceOf,
   worstCaseMillisatang, type GatewaySettingsEnv } from "./model-price";
 import type { ChatRequest, ModelProvider } from "./model-provider";
 import { callerOf, ownerActor, readShop, type PeopleEnv } from "./people";
+import { shownCap } from "./self-serve-cap";
 import { isHour, isLanguage, isMinute, isTimeZone, type SummaryLanguage, type SummarySwitch } from "./summary-store";
 import { authCall, scheduleStub, tenantCall, type TenantDataEnv } from "./tenant-data";
 import { MAX_SUMMARY_CHARS, postUpdate, UPDATE_KINDS, type DayCounts } from "./update-store";
@@ -283,7 +284,8 @@ async function budgetRoom(env: SummaryEnv, tenant: string, request: ChatRequest,
     return null;
   }
   const state = (await response.json()) as UsageState;
-  const cap = effectiveCap(state.capOverride, settings.settings.defaultCapSatang);
+  // The same cap the reserve holds the team to and `GET /v1/budget` shows (self-serve-cap.ts).
+  const cap = shownCap(env, settings.settings.defaultCapSatang, state);
   const held = state.holds.reduce((sum, hold) => sum + hold.worstMillisatang, 0);
   const left = cap.capSatang * MILLISATANG_PER_SATANG - state.totals.spentMillisatang - held;
   return left >= worstCaseMillisatang(price, request, settings.settings.satangPerUsd);
