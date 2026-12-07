@@ -10,6 +10,7 @@
 //
 // Everything here is pure but the record's store at the end, which only reads and writes this computer's storage.
 import { useSyncExternalStore } from "react";
+import { parseShop, SHOP_KEY } from "../onboarding/shop";
 import { addedFolders, addFolder, pathKey, type FolderPrefs } from "../sessions/folders";
 
 /** What the shell found (import_past.rs `Found`): the folders still on this Mac, newest first, and what it skipped. */
@@ -176,26 +177,18 @@ export function parseRecord(raw: string | null): ImportRecord {
   }
 }
 
-/** Where the first-run setup keeps what the person said about themselves (onboarding/shop.ts `SHOP_KEY`). It is named here
- *  rather than imported so that this file, which the Code page and History also use, does not depend on the setup. */
-const PROFILE_KEY = "manut.shop";
-
 /** Whether the person picked "Write code" on the first-run setup's "What you do" chips (item 310: the owner, 4 Dec 2026,
  *  wants Bring over to open on its own only for someone who writes code, not for everyone who uses ChatGPT for work). The
- *  stored copy is read as plain JSON and only its `does` list is looked at, so a copy of any version, or none, reads as no. */
+ *  stored copy is read by `parseShop`, the reader the account row and the setup use, so the chips mean the same thing in
+ *  every place that reads them: a copy of any version, or none, reads as no, and a `does` entry that is not a chip is dropped. */
 export function writesCode(raw: string | null): boolean {
-  try {
-    const v = JSON.parse(raw ?? "null") as { does?: unknown } | null;
-    return !!v && typeof v === "object" && Array.isArray(v.does) && v.does.includes("coding");
-  } catch {
-    return false;
-  }
+  return parseShop(raw).does.includes("coding");
 }
 
 /** `writesCode` of what this computer keeps; storage that cannot be read says no. */
 export function storedWritesCode(): boolean {
   try {
-    return writesCode(localStorage.getItem(PROFILE_KEY));
+    return writesCode(localStorage.getItem(SHOP_KEY));
   } catch {
     return false;
   }
@@ -217,7 +210,7 @@ export function isOldProfile(raw: string | null): boolean {
 /** `isOldProfile` of what this computer keeps; storage that cannot be read says no. */
 export function storedOldProfile(): boolean {
   try {
-    return isOldProfile(localStorage.getItem(PROFILE_KEY));
+    return isOldProfile(localStorage.getItem(SHOP_KEY));
   } catch {
     return false;
   }

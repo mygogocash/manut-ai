@@ -27,6 +27,9 @@ Nothing here changes the plan. The rows proposed at the end are for the lead to 
   Comparing its boards with this list is one of the proposed rows. Row 237 (4 Dec) compared the boards the documents
   and the code quote and added plan rows 237a to 237h (`docs/decisions/237-canvas-audit.md`); the boards no document
   quotes are row 237d's. Its two finds here were the job page and the activity log; row 237a (4 Dec) added the job page's three answers to "not yet" under Sessions and history, and the activity log is not in the tables yet.
+  Row 237d (7 Dec) read every board with the canvas open, against these tables, the code and the chat-first redesign:
+  its gaps are plan rows 237l to 237x, the canvas's own fixes are row 237y and the To review boards no row builds are
+  the owner's row 237z (`docs/decisions/237d-canvas-rest.md`). The tables' counts are not changed, as row 237 left them.
 
 ## How to read it
 
