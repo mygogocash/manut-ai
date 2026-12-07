@@ -69,10 +69,43 @@
   backdrop-filter: blur(16px) saturate(1.4);
 }
 
-/* On a tablet the Practice pill shares the title's row, after the title, instead of taking a row of its own. */
+/* The Practice pill shares the title's row, after the title, on a tablet and on a phone, instead of taking a row of its
+   own: the second row cost about 150 px of header on a phone and cut a card under the fade (qaios2, 7 Dec 2026). */
 .ps-slot-practice {
   align-items: center;
   min-width: 0;
+}
+/* The title gives way first: it shortens with an ellipsis before the pill or a round button is squeezed. */
+.ps-row .ps-title {
+  flex: 1 1 0;
+  min-width: 0;
+}
+/* The title in the shell's row, floating over its page or not, is a centred block that wraps onto a second line when the text
+   is large ("Data controls" at 150% text on 360 px is 7 px wider than its box). It is not tied to `data-float`, which only a
+   chat sets: Data controls is not a chat, so `.pf-title` (one line, ellipsis, clipped) would still apply there. Wrapping keeps
+   every word whole and visible: an ellipsis would still leave the full word drawn past the box in the layout check, and a clip
+   would cut it mid-letter. */
+.ps-row .ps-title {
+  display: block;
+  white-space: normal;
+  overflow: visible;
+  overflow-wrap: anywhere;
+}
+/* A task chat's long title shares the row with the pill, so it is held to two lines with an ellipsis rather than growing the
+   header to four (the full title stays in the heading for a screen reader, and in the drawer). Phone only: beside the iPad's
+   sidebar the row is wide and the title keeps wrapping whole, as it did before. */
+.pf-shell:not([data-wide]) .ps-row:has(.ps-slot-practice) .pc-head-pill {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  white-space: normal;
+  overflow: hidden;
+}
+/* No page button and Practice showing: the end slot is only a spacer, so it is dropped and the title keeps its width. Phone
+   only: the iPad's layout keeps the slot, so its centred title does not move. */
+.pf-shell:not([data-wide]) .ps-slot-end[data-empty] {
+  display: none;
 }
 
 /* ---- Practice: one compact pill ------------------------------------------------------------------------------------ */
