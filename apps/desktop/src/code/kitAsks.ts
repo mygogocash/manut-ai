@@ -11,6 +11,7 @@
 // the dial would otherwise let go alone also waits for a read of what it saves (the lane's own diff, `savedKeys`): a key there,
 // written by a command or anything else, or a read that could not be made whole and in time, makes it ask too.
 import { useSyncExternalStore } from "react";
+import { trimEndChars } from "../lib/linearText";
 import type { ApprovalChoice, DiffFile, EventOf } from "../lib/protocol";
 import { appSounds } from "../lib/sounds";
 import type { ApprovalItem } from "../state/store";
@@ -315,7 +316,7 @@ export interface KitCard {
 }
 
 /** `a` and `b` as one folder, a separator at the end aside. */
-const sameDir = (a: string, b: string) => a.replace(/[\\/]+$/, "") === b.replace(/[\\/]+$/, "");
+const sameDir = (a: string, b: string) => trimEndChars(a, "/\\") === trimEndChars(b, "/\\");
 
 /** Kit's reading of ask `ev` for its card. `packageJson` is the text of package.json in the folder the session works in
  *  (`ctx.root`), when the app has read it: a script run in that folder then shows what the script runs. */

@@ -13,6 +13,8 @@
 // Answers and refusals are typed the same on both platforms. Item 341c moved `/app/`'s sign-in, sign-out and list of
 // workspaces onto it; later items move the rest of `/app/`'s calls, and add the other `/v1/web/*` routes as they need them.
 
+import { isWorkspaceId } from "../prefsSchema";
+
 /** The methods the web app's routes take. The phone's plugin sends no others. */
 export type CloudMethod = "GET" | "POST" | "PUT";
 
@@ -26,11 +28,12 @@ export interface CloudRequest {
 }
 
 /** A transport's answer: a status with its body read as JSON (whatever the status), or why there is none. `offline` is
- *  no network or no reply; `failed` is everything else, an answer that is not JSON included. `retryAfter` is the
- *  `retry-after` header's whole seconds where the transport can read headers (the web's; the plugin hands the page none). */
+ *  no network or no reply; `too_large` is an answer over the phone's 16 MiB cap; `failed` is everything else, an answer
+ *  that is not JSON included. `retryAfter` is the `retry-after` header's whole seconds where the transport can read
+ *  headers (the web's; the plugin hands the page none). */
 export type CloudReply =
   | { readonly status: number; readonly body: unknown; readonly retryAfter?: number }
-  | { readonly error: "offline" | "failed" };
+  | { readonly error: "offline" | "failed" | "too_large" };
 
 /** What a platform gives the client. */
 export interface CloudTransport {
@@ -47,8 +50,9 @@ export interface CloudTransport {
 /** Why a call came to nothing: no network, no usable answer, or the API's own refusal with what the contract puts in it. */
 export type CloudRefusal =
   | { readonly kind: "offline" }
-  /** `sessionEnded` is set by a sign-out the server did end but whose device-side forgetting failed. */
-  | { readonly kind: "failed"; readonly sessionEnded?: true }
+  /** `sessionEnded` is set by a sign-out the server did end but whose device-side forgetting failed; `tooLarge` is set when
+   *  the phone's transport cancelled an answer above its 16 MiB response cap. */
+  | { readonly kind: "failed"; readonly sessionEnded?: true; readonly tooLarge?: true }
   | {
       readonly kind: "refused";
       readonly status: number;
@@ -85,7 +89,7 @@ export interface CloudWorkspace {
 /** Who the device's session is: signed in, with their workspaces; or signed out, with whether signing in by email is on. */
 export type CloudSession =
   | { readonly signedIn: true; readonly workspaces: readonly CloudWorkspace[] }
-  | { readonly signedIn: false; readonly emailSignIn: boolean };
+  | { readonly signedIn: false; readonly emailSignIn: boolean; readonly jarCleanupFailed?: true };
 
 /** A web route's answer passed on as it came, for the routes whose every answer is one to show (the approvals). This is
  *  the one place the client does not read field by field: `body` keeps any extra property the API sent, so a caller reads
@@ -93,8 +97,52 @@ export type CloudSession =
 export interface CloudAnswer {
   readonly status: number;
   readonly body: unknown;
+  /** True when a 200 account deletion confirmed server-side erasure but this device's Keychain jar could not be cleared yet. */
+  readonly jarCleanupFailed?: true;
 }
 
+/** The exact shop-scoped `/v1/web/*` control routes the shared cloud client may call (items 344a, 344b, 344d).
+ *  Anything outside this set is refused before leaving the device. */
+export const CLOUD_SHOP_ROUTES = [
+  "GET /v1/web/routines",
+  "POST /v1/web/routines/pause",
+  "POST /v1/web/routines/resume",
+  "POST /v1/web/routines/removal",
+  "POST /v1/web/routines/removal/decision",
+  "POST /v1/web/routines/remove",
+  "POST /v1/web/routines/allowance",
+  "POST /v1/web/routines/allowance/revoke",
+  "GET /v1/web/memory",
+  "POST /v1/web/memory/remember",
+  "POST /v1/web/memory/confirm",
+  "POST /v1/web/memory/correct",
+  "POST /v1/web/memory/removal",
+  "POST /v1/web/memory/removal/decision",
+  "POST /v1/web/memory/forget",
+  "GET /v1/web/budget",
+  "GET /v1/web/vault/sign-ins",
+  "POST /v1/web/vault/sign-ins",
+  "POST /v1/web/vault/sign-ins/password",
+  "POST /v1/web/vault/sign-ins/members",
+  "POST /v1/web/vault/sign-ins/rename",
+  "POST /v1/web/vault/sign-ins/change",
+  "POST /v1/web/vault/sign-ins/remove",
+  "GET /v1/web/vault/outposts",
+  "POST /v1/web/vault/outposts/rename",
+  "POST /v1/web/vault/outposts/remove",
+  "GET /v1/web/google",
+  "POST /v1/web/google/connect",
+  "POST /v1/web/google/disconnect",
+  "POST /v1/web/google/books",
+  "GET /v1/web/tenant/export",
+  "GET /v1/web/chat/threads",
+  "POST /v1/web/chat/threads/removal",
+  "POST /v1/web/chat/threads/removal/decision",
+  "POST /v1/web/chat/threads/remove",
+] as const;
+
+export type CloudShopRoute = (typeof CLOUD_SHOP_ROUTES)[number];
+const ALLOWED_SHOP_ROUTES: ReadonlySet<string> = new Set(CLOUD_SHOP_ROUTES);
 /** One open chat link as `GET /v1/web/chat-links` lists it, times in milliseconds. The address is never listed: it is shown
  *  once, when the link is made. */
 export interface CloudChatLink {
@@ -168,6 +216,17 @@ export interface CloudClient {
   chatSend(workspace: string, thread: string, text: string): Promise<CloudResult<CloudAnswer>>;
   /** `GET /v1/web/feed?shop=[&before=]`: Manut's updates (item 333a), a helper's as the owner's switches allow, as `approvals`. */
   feed(workspace: string, before?: string): Promise<CloudResult<CloudAnswer>>;
+  /** One allowlisted shop-scoped control call (items 344a, 344b, 344d): `shop` goes in the query on GET and in the body
+   *  on POST (never replaced by `fields.shop`). GET retries once on 401 through the refresh gate; POST never retries. */
+  webShop(input: { workspace: string; route: CloudShopRoute; fields?: Readonly<Record<string, unknown>> }): Promise<CloudResult<CloudAnswer>>;
+  /** `POST /v1/web/account/deletion` with exactly `{ owned: [{ shop, name }] }` (items 344b, 344d): never retries on 401.
+   *  On 200 `{ deleted: true }`, resets the refresh gate, calls `onConfirmed` at once (so the host can leave the signed-in
+   *  screens before any slow cleanup), then forgets this device's Keychain session jar, unless a new sign-in has replaced
+   *  the session in the meantime: that jar is then the new session's and is not ours to clear. */
+  accountDeletion(
+    owned: readonly { readonly shop: string; readonly name: string }[],
+    onConfirmed?: () => void,
+  ): Promise<CloudResult<CloudAnswer>>;
   /** `GET /v1/web/chat-links?shop=`: the workspace's open chat links (only the person's own for a helper), and whether making
    *  one is open. An answer with any link this build cannot read whole is `failed`, never a shorter list. Item 331f. */
   chatLinks(workspace: string): Promise<CloudResult<{ publishing: CloudChatPublishing; links: CloudChatLink[] }>>;
@@ -266,7 +325,7 @@ export function workspacesOf(body: unknown): CloudWorkspace[] {
   for (const entry of entries) {
     if (!isRecord(entry)) continue;
     const { id, name, ownerName, role, you, ready } = entry;
-    if (typeof id !== "string" || !id || seen.has(id) || typeof name !== "string" || typeof ownerName !== "string") continue;
+    if (!isWorkspaceId(id) || seen.has(id) || typeof name !== "string" || typeof ownerName !== "string") continue;
     if ((role !== "owner" && role !== "helper") || typeof ready !== "boolean") continue;
     seen.add(id);
     out.push({ id, name, ownerName, role, you: typeof you === "string" && you ? you : null, ready });
@@ -284,10 +343,13 @@ export function cloudClient(transport: CloudTransport): CloudClient {
     }
   }
 
+  const errorRefusal = (error: "offline" | "failed" | "too_large"): CloudRefusal =>
+    error === "too_large" ? { kind: "failed", tooLarge: true } : { kind: error };
+
   /** A call whose good answer is read by `read`; null from `read` is an answer the client cannot use. */
   async function call<T>(request: CloudRequest, read: (body: unknown) => T | null): Promise<CloudResult<T>> {
     const reply = await send(request);
-    if ("error" in reply) return no({ kind: reply.error });
+    if ("error" in reply) return no(errorRefusal(reply.error));
     if (!good(reply.status)) return no(refusalOf(reply));
     const value = read(reply.body);
     return value === null ? no({ kind: "failed" }) : ok(value);
@@ -296,7 +358,7 @@ export function cloudClient(transport: CloudTransport): CloudClient {
   /** One send whose every answer is passed on, whatever its status. */
   async function plain(request: CloudRequest): Promise<CloudResult<CloudAnswer>> {
     const reply = await send(request);
-    if ("error" in reply) return no({ kind: reply.error });
+    if ("error" in reply) return no(errorRefusal(reply.error));
     return ok({ status: reply.status, body: reply.body });
   }
 
@@ -312,6 +374,39 @@ export function cloudClient(transport: CloudTransport): CloudClient {
   // has replaced the session it was forgetting must not write `unforgotten`, or it would re-arm a forget against the new one.
   let session = 0;
   let leading: Promise<unknown> | null = null;
+  // Tracks a failed Keychain jar clear after a confirmed 200 account deletion so the next check retries only `forget()`
+  // without repeating the deletion POST or reusing dead cookies.
+  let pendingJarForget = false;
+  // The clear a confirmed account deletion is running now. A sign-in waits for it: the native jar refuses (or wipes) the
+  // answer of a request that began before a clear, which would spend the single-use code and leave the phone signed out.
+  let deletionClear: Promise<void> | null = null;
+  // Every account deletion on its way, not the newest alone: a second call that is refused at once must not release the
+  // sign-in barrier the first still holds.
+  const deletionsRunning = new Set<Promise<void>>();
+
+  // The one retry in flight. A workspace check and a sign-in that overlap share it, so the native clear (which runs in its
+  // own task on the phone) is never started twice and a sign-in request never begins while a clear is still pending.
+  let retrying: Promise<boolean> | null = null;
+
+  function retryPendingJarForget(): Promise<boolean> {
+    if (!pendingJarForget) return Promise.resolve(true);
+    if (retrying) return retrying;
+    const run = (async (): Promise<boolean> => {
+      let forgotten = false;
+      try {
+        forgotten = await transport.forget();
+      } catch {
+        forgotten = false;
+      }
+      if (forgotten) pendingJarForget = false;
+      return forgotten;
+    })();
+    retrying = run;
+    void run.then(() => {
+      if (retrying === run) retrying = null;
+    });
+    return run;
+  }
 
   const signedOut = (result: CloudResult<CloudAnswer>): boolean =>
     result.ok && result.value.status === 401 && isRecord(result.value.body) && result.value.body.error === "signed_out";
@@ -358,16 +453,29 @@ export function cloudClient(transport: CloudTransport): CloudClient {
         return expiresIn === undefined || resendIn === undefined ? null : { expiresIn, resendIn };
       }),
 
-    signIn: (email, code) => {
-      // A new sign-in is a new session: the first reads under it find out again whether it stands.
+    signIn: async (email, code) => {
+      // A new sign-in is a new session: retry any pending dead-jar clear first, then establish the fresh session.
+      // The code is single-use, so it is not spent while the dead jar still holds old cookies: the new session's cookies
+      // would be cleared by the next pending clear and the person would be told they are signed out after signing in.
+      // An account deletion still on its way is waited for first: its answer's Set-Cookie clears would otherwise apply to
+      // the session this sign-in creates, and the single-use code would be spent on a session that is then ended.
+      while (deletionsRunning.size > 0) await Promise.all([...deletionsRunning]);
+      if (deletionClear) await deletionClear;
+      if (!(await retryPendingJarForget())) return no({ kind: "failed" });
       warm = false;
       // Whatever an earlier sign-out left unforgotten is replaced by this session, so it is never forgotten later.
       unforgotten = false;
       session += 1;
-      return call({ method: "POST", path: "/v1/web/sign-in", body: { email, code } }, () => true as const);
+      const result = await call({ method: "POST", path: "/v1/web/sign-in", body: { email, code } }, () => true as const);
+      if (result.ok) pendingJarForget = false;
+      return result;
     },
 
     workspaces: async () => {
+      if (pendingJarForget) {
+        const cleared = await retryPendingJarForget();
+        if (!cleared) return ok({ signedIn: false, emailSignIn: true, jarCleanupFailed: true });
+      }
       if (transport.mayHaveSession) {
         let may = true;
         try {
@@ -379,7 +487,7 @@ export function cloudClient(transport: CloudTransport): CloudClient {
         if (!may) return ok({ signedIn: false, emailSignIn: true });
       }
       const reply = await send({ method: "POST", path: "/v1/web/shops", body: {} });
-      if ("error" in reply) return no({ kind: reply.error });
+      if ("error" in reply) return no(errorRefusal(reply.error));
       if (good(reply.status) && isRecord(reply.body) && Array.isArray(reply.body.shops)) {
         return ok({ signedIn: true, workspaces: workspacesOf(reply.body) });
       }
@@ -401,7 +509,7 @@ export function cloudClient(transport: CloudTransport): CloudClient {
     signOut: async () => {
       const mine = session;
       const reply = await send({ method: "POST", path: "/v1/web/sign-out", body: {} });
-      if ("error" in reply) return no({ kind: reply.error });
+      if ("error" in reply) return no(errorRefusal(reply.error));
       // An answer of signed out means the server holds no session for this device either, so it is forgotten as after a
       // sign-out that worked. Any other refusal keeps it: the person is told, and can try again.
       const ended = good(reply.status) || (reply.status === 401 && isRecord(reply.body) && reply.body.error === "signed_out");
@@ -465,6 +573,56 @@ export function cloudClient(transport: CloudTransport): CloudClient {
     feed: (workspace, before) =>
       answer({ method: "GET", path: "/v1/web/feed", query: { shop: workspace, ...(before === undefined ? {} : { before }) } }),
 
+    webShop: async (input) => {
+      if (!ALLOWED_SHOP_ROUTES.has(input.route)) return no({ kind: "failed" });
+      const [method, path] = input.route.split(" ") as ["GET" | "POST", string];
+      return answer(
+        method === "GET"
+          ? { method, path, query: { shop: input.workspace } }
+          : { method, path, body: { ...input.fields, shop: input.workspace } },
+      );
+    },
+
+    accountDeletion: (owned, onConfirmed) => {
+      const running: Promise<CloudResult<CloudAnswer>> = (async () => {
+      const mine = session;
+      // Exactly `{ owned: [{ shop, name }] }`: nothing else is copied in, and POST never retries on 401.
+      const result = await answer({
+        method: "POST",
+        path: "/v1/web/account/deletion",
+        body: { owned: owned.map(({ shop, name }) => ({ shop, name })) },
+      });
+      if (result.ok && result.value.status === 200 && isRecord(result.value.body) && result.value.body.deleted === true) {
+        // The server cleared every session cookie on 200; reset the refresh gate and attempt to wipe this device's Keychain jar.
+        // If `forget()` fails, keep the confirmed 200 outcome (never repeat the deletion POST) and track retryable jar cleanup.
+        warm = false;
+        // The signed-out screen comes first: private lists must not stay drawn while the Keychain erase is awaited.
+        onConfirmed?.();
+        // A sign-in that began while the deletion was on its way owns the jar now, so forgetting would end that session.
+        if (mine !== session) return result;
+        const clearing = (async (): Promise<boolean> => {
+          let forgotten = false;
+          try {
+            forgotten = await transport.forget();
+          } catch {
+            forgotten = false;
+          }
+          pendingJarForget = !forgotten;
+          return forgotten;
+        })();
+        deletionClear = clearing.then(() => undefined);
+        const cleared = await clearing;
+        deletionClear = null;
+        if (!cleared) return ok({ ...result.value, jarCleanupFailed: true });
+      }
+      return result;
+      })();
+      // Tracked until it settles, so a sign-in waits for this answer's cookie clears before it starts its own session.
+      const mark = running.then(() => undefined, () => undefined);
+      deletionsRunning.add(mark);
+      void mark.then(() => deletionsRunning.delete(mark));
+      return running;
+    },
     chatLinks: (workspace) =>
       typed({ method: "GET", path: "/v1/web/chat-links", query: { shop: workspace } }, (body) => {
         if (!isRecord(body) || !PUBLISHING.includes(body.publishing as CloudChatPublishing) || !Array.isArray(body.links)) return null;
@@ -512,7 +670,12 @@ export function webTransport(options: { origin: string; fetch?: typeof fetch }):
       const web = request.path.startsWith("/v1/web/");
       const headers: Record<string, string> = { accept: "application/json" };
       if (web) headers["x-manut-web"] = "1";
-      const init: RequestInit = { method: request.method, headers, credentials: web ? "same-origin" : "omit" };
+      const init: RequestInit = {
+        method: request.method,
+        headers,
+        credentials: web ? "same-origin" : "omit",
+        ...(request.path === "/v1/web/tenant/export" ? { cache: "no-store" as const } : {}),
+      };
       if (request.body !== undefined) {
         headers["content-type"] = "application/json";
         init.body = JSON.stringify(request.body);

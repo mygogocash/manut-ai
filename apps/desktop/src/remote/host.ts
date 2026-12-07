@@ -5,7 +5,8 @@
 //
 // The package's caller duties that are the Mac's are kept here (packages/remote-channel/README.md):
 // - A session's device is the one its handshake proved (`channel.deviceId`), and a hello naming a device the Mac does not
-//   hold is refused before anything is sent. The relay's `open` decides only which stream it is.
+//   hold is refused before anything is sent. The relay's `open` decides which stream it is, and a hello naming another
+//   device than the one the stream was opened for is refused too (item 206e).
 // - Any refusal on a stream closes its channel and the stream, and a stream the relay closes closes its channel.
 // - Unpair forgets the phone's K and passkey in the page before anything awaits, closes every stream of that phone on the
 //   Mac itself (open or still in its handshake), drops its waiting decision challenges (`DecisionChallenges.revoke`),
@@ -179,8 +180,8 @@ type StreamState =
 
 interface Stream {
   state: StreamState;
-  /** The device the relay's `open` named. Never who is speaking (that is the handshake's), only which streams to end at
-   *  that device's Unpair while its handshake is still under way. */
+  /** The device the relay's `open` named. Never who is speaking (that is the handshake's), but a hello must name it
+   *  (item 206e), and it says which streams to end at that device's Unpair while its handshake is still under way. */
   readonly claimed: string;
   /** Frames are read one at a time, in order, and each request is begun in that order and answered before the next is
    *  begun, but for those answered beside the line (`#read`). */
@@ -367,10 +368,11 @@ export class RemoteMac {
 
   /** Item 109: lets webhook address `id` go at the relay now while its link is up; otherwise its next `ready` does. Nothing
    *  of its secrets is left to finish (item 109c): the server forgets them with it. */
-  dropHook(id: string): void {
+  dropHook(id: string): boolean {
     this.#keptAsks.delete(id);
     this.#dropSettles(id, () => true);
-    this.#relay?.dropHook(id);
+    // item 271d: false says the link was down, so the relay lets the address go at its next `ready` instead
+    return this.#relay?.dropHook(id) ?? false;
   }
 
   /** Item 109b: the person was shown the new secret the relay kept for address `id` under version `ask`; see HookRoad
@@ -816,6 +818,9 @@ export class RemoteMac {
     this.#server?.clear();
     this.#server = null;
     this.#challenges = new DecisionChallenges();
+    // The shell's sessions end here too, not only when the next server begins (item 206e): a handshake the page has
+    // forgotten must not keep its place in the shell's table while the switch is off or the mode changes.
+    this.#sessions?.reset();
     this.#sessions = null;
     const link = this.#link;
     this.#link = null;
@@ -1193,7 +1198,7 @@ export class RemoteMac {
         s.state = { kind: "dead" };
         const sessions = this.#sessions;
         if (!sessions) throw new Error("off");
-        const { welcome, session } = await sessions.hello(payload);
+        const { welcome, session } = await sessions.hello(payload, s.claimed);
         if (this.#streams.get(stream) !== s) {
           session.close();
           return;

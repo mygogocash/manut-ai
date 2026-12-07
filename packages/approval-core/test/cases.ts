@@ -5,6 +5,7 @@ import {
   openTransition,
   reviseTransition,
   withdrawTransition,
+  type ApprovalOption,
   type ApprovalRecord,
   type ApprovalStore,
   type Decision,
@@ -160,6 +161,39 @@ export function runModelCase(rules: Rules, c: ModelCase): { result: unknown; nex
 /// settled request answers the same whatever is asked of it, so its class is its status and the
 /// answer. A rule that read anything else would be a new class, and a step of it would be missed
 /// here; the model check itself still walks every step in this package.
+const KNOWN_KINDS: ReadonlySet<string> = new Set<string>(APPROVAL_KINDS);
+const PLAIN_TOKEN = /^[A-Za-z0-9_-]*$/;
+const quoteJson = (value: string): string => (PLAIN_TOKEN.test(value) ? `"${value}"` : JSON.stringify(value));
+
+/// Formats the JSON shape of an options list without allocating intermediate tuple arrays for the common 0-2 option lists.
+function optionsClass(options: readonly ApprovalOption[]): string {
+  const n = options.length;
+  if (n === 0) return "[]";
+  if (n === 1) {
+    const o0 = options[0]!;
+    return `[[${quoteJson(o0.id)},${quoteJson(o0.effect)}]]`;
+  }
+  if (n === 2) {
+    const o0 = options[0]!;
+    const o1 = options[1]!;
+    return `[[${quoteJson(o0.id)},${quoteJson(o0.effect)}],[${quoteJson(o1.id)},${quoteJson(o1.effect)}]]`;
+  }
+  return JSON.stringify(options.map((option) => [option.id, option.effect]));
+}
+
+const presence = (value: unknown): string => (
+  value === undefined ? "missing"
+  : value === null ? "null"
+  : typeof value === "number" && !Number.isFinite(value) ? "nonfinite"
+  : "given"
+);
+
+const pair = (stamp: string | null | undefined, running: string | null | undefined): string =>
+  stamp == null || running == null ? "unknown" : stamp === running ? "same" : "different";
+
+const asked = (body: RequestRevision): string =>
+  `${optionsClass(body.options)}|turn:${presence(body.turnId)}|attempt:${presence(body.attemptId)}|expiry:${presence(body.expiresAt)}|detail:${presence(body.detail)}`;
+
 export function modelClass(world: World, op: Op, code: Step): string {
   const record = world.record;
   const answer = code.result.ok
@@ -169,66 +203,39 @@ export function modelClass(world: World, op: Op, code: Step): string {
       : code.result.refused === "invalid"
         ? `invalid:${code.result.problem}`
         : code.result.refused;
-  const head = [op.op, record?.status ?? "empty", answer];
+  const head = `${op.op}|${record?.status ?? "empty"}|${answer}`;
   // A second withdrawal keeps the first one's time, so whether now has moved on from it is part of the class.
-  if (op.op === "withdraw" && record?.status === "withdrawn") head.push(world.now === record.withdrawnAt ? "same-time" : "later");
-  if (record !== undefined && record.status !== "pending") return head.join("|");
-  const presence = (value: unknown): string => (value === undefined ? "missing" : value === null ? "null" : typeof value === "number" && !Number.isFinite(value) ? "nonfinite" : "given");
-  const asked = (body: RequestRevision): string[] => [
-    JSON.stringify(body.options.map((option) => [option.id, option.effect])),
-    `turn:${presence(body.turnId)}`,
-    `attempt:${presence(body.attemptId)}`,
-    `expiry:${presence(body.expiresAt)}`,
-    `detail:${presence(body.detail)}`,
-  ];
+  if (op.op === "withdraw" && record?.status === "withdrawn") {
+    return `${head}|${world.now === record.withdrawnAt ? "same-time" : "later"}`;
+  }
+  if (record !== undefined && record.status !== "pending") return head;
   switch (op.op) {
     case "tick":
-      return head.join("|");
     case "withdraw":
-      return head.join("|");
+      return head;
     case "open": {
       const id = op.input.id === "" ? "id:empty" : "id:given";
       // A refused open writes nothing and answers only a sentence, so its class is which of the
       // things `requestProblem` checks are wrong, and not the stamps it never reached.
       if (!code.result.ok) {
-        const options = JSON.stringify(op.input.options.map((option) => [option.id, option.effect]));
-        return [...head, id, `known:${(APPROVAL_KINDS as readonly string[]).includes(op.input.kind)}`, options, `expiry:${presence(op.input.expiresAt)}`].join("|");
+        return `${head}|${id}|known:${KNOWN_KINDS.has(op.input.kind)}|${optionsClass(op.input.options)}|expiry:${presence(op.input.expiresAt)}`;
       }
-      return [...head, id, `kind:${op.input.kind}`, ...asked(op.input)].join("|");
+      return `${head}|${id}|kind:${op.input.kind}|${asked(op.input)}`;
     }
     case "revise":
       // What the request carried before is in the class too: a revision replaces it, a missing
       // stamp included, and a port that kept an old stamp would differ only where there was one.
-      return [
-        ...head,
-        `revision:${record?.request.revision ?? 0}`,
-        `had-turn:${presence(record?.request.turnId)}`,
-        `had-attempt:${presence(record?.request.attemptId)}`,
-        `had-expiry:${presence(record?.request.expiresAt)}`,
-        ...asked(op.input),
-      ].join("|");
+      return `${head}|revision:${record?.request.revision ?? 0}|had-turn:${presence(record?.request.turnId)}|had-attempt:${presence(record?.request.attemptId)}|had-expiry:${presence(record?.request.expiresAt)}|${asked(op.input)}`;
     case "decide": {
-      if (record === undefined) return head.join("|");
+      if (record === undefined) return head;
       const request = record.request;
-      const pair = (stamp: string | null | undefined, running: string | null | undefined): string =>
-        stamp == null || running == null ? "unknown" : stamp === running ? "same" : "different";
+      const matched = request.options.find((option) => option.id === op.decision.optionId);
       const expiry =
         request.expiresAt === undefined ? "none"
         : world.now < request.expiresAt ? "before"
         : world.now === request.expiresAt ? "at"
         : "after";
-      return [
-        ...head,
-        `kind:${request.kind}`,
-        `role:${op.decision.role}`,
-        `named:${op.decision.requestId === request.id}`,
-        `offered:${request.options.some((option) => option.id === op.decision.optionId)}`,
-        `effect:${request.options.find((option) => option.id === op.decision.optionId)?.effect ?? "none"}`,
-        `seen:${Math.sign(op.decision.seenRevision - request.revision)}`,
-        `turn:${pair(request.turnId, op.running.turnId)}`,
-        `attempt:${pair(request.attemptId, op.running.attemptId)}`,
-        `expiry:${expiry}`,
-      ].join("|");
+      return `${head}|kind:${request.kind}|role:${op.decision.role}|named:${op.decision.requestId === request.id}|offered:${matched !== undefined}|effect:${matched?.effect ?? "none"}|seen:${Math.sign(op.decision.seenRevision - request.revision)}|turn:${pair(request.turnId, op.running.turnId)}|attempt:${pair(request.attemptId, op.running.attemptId)}|expiry:${expiry}`;
     }
   }
 }

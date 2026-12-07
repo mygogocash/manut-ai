@@ -1,10 +1,12 @@
 import Foundation
 
-/// What the page is told when a request did not get an answer: the network was not there, or anything else. Never
-/// URLSession's own words, which could carry an address or a reason the page has no use for.
+/// What the page is told when a request did not get an answer: the network was not there, the answer exceeded the
+/// phone's response cap, or anything else. Never URLSession's own words, which could carry an address or a reason the
+/// page has no use for.
 public enum ApiRefusal: String, Error, Equatable, Sendable {
   case offline
   case failed
+  case tooLarge = "too_large"
 }
 
 /// The one API this build reaches, fixed when the app was built (`VITE_API_ORIGIN`, checked again by the crate's

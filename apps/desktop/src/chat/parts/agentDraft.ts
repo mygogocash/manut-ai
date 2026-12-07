@@ -17,12 +17,70 @@ interface AgentDraft {
 /** A draft block found in a reply: the draft, or why it cannot be one (`ag.why.<code>`; `json`: not one JSON object). */
 export type DraftBlock = { draft: AgentDraft; why: null } | { draft: AgentDraft | null; why: CustomWhy };
 
-/** A ```manut-agent fence (or ~~~), from its opening line to its closing one. */
-const FENCE = /^ {0,3}(`{3,}|~{3,})[ \t]*manut-agent[ \t]*\r?\n([\s\S]*?)\r?\n {0,3}\1[ \t]*$/gm;
+const OPEN_LINE = /^ {0,3}(`{3,}|~{3,})[ \t]*manut-agent[ \t]*\r?$/;
+const CLOSE_LINE = /^ {0,3}(`{3,}|~{3,})[ \t]*\r?$/;
+
+/** Finds every closed `manut-agent` fenced block in O(n) without cross-line regex backtracking on unclosed openers. */
+function findDraftBlocks(text: string): { start: number; end: number; body: string }[] {
+  const lines: { start: number; end: number; line: string; hasNl: boolean }[] = [];
+  let pos = 0;
+  while (pos <= text.length) {
+    const nl = text.indexOf("\n", pos);
+    if (nl < 0) {
+      lines.push({ start: pos, end: text.length, line: text.slice(pos), hasNl: false });
+      break;
+    }
+    lines.push({ start: pos, end: nl, line: text.slice(pos, nl), hasNl: true });
+    pos = nl + 1;
+  }
+  const closers = new Map<string, number[]>();
+  for (let i = 0; i < lines.length; i += 1) {
+    const m = CLOSE_LINE.exec(lines[i].line);
+    if (m) {
+      let arr = closers.get(m[1]);
+      if (!arr) {
+        arr = [];
+        closers.set(m[1], arr);
+      }
+      arr.push(i);
+    }
+  }
+  const cursor = new Map<string, number>();
+  const blocks: { start: number; end: number; body: string }[] = [];
+  for (let i = 0; i < lines.length; ) {
+    const m = OPEN_LINE.exec(lines[i].line);
+    if (!m || !lines[i].hasNl) {
+      i += 1;
+      continue;
+    }
+    const fence = m[1];
+    const arr = closers.get(fence);
+    if (!arr) {
+      i += 1;
+      continue;
+    }
+    let c = cursor.get(fence) ?? 0;
+    while (c < arr.length && arr[c] < i + 2) c += 1;
+    cursor.set(fence, c);
+    if (c >= arr.length) {
+      i += 1;
+      continue;
+    }
+    const j = arr[c];
+    const bodyStart = lines[i].end + 1;
+    const prev = lines[j - 1];
+    const bodyEnd = prev.line.endsWith("\r") ? prev.end - 1 : prev.end;
+    const blockEnd = lines[j].line.endsWith("\r") ? lines[j].end - 1 : lines[j].end;
+    blocks.push({ start: lines[i].start, end: blockEnd, body: text.slice(bodyStart, bodyEnd) });
+    i = j + 1;
+  }
+  return blocks;
+}
 
 /** Each ```manut-agent block of `text`, in order, checked as the shell will check it again. */
 export function parseDrafts(text: string): DraftBlock[] {
-  return [...text.matchAll(FENCE)].map((m) => parseOne(m[2]));
+  if (!text.includes("manut-agent")) return [];
+  return findDraftBlocks(text).map((b) => parseOne(b.body));
 }
 
 function parseOne(body: string): DraftBlock {
@@ -45,15 +103,28 @@ function parseOne(body: string): DraftBlock {
   return why ? { draft, why } : { draft, why: null };
 }
 
-/** An `manut-agent` fence still being written (no closing line yet): hidden while the reply streams. */
-const OPEN = /^ {0,3}(`{3,}|~{3,})[ \t]*manut-agent[ \t]*(\r?\n[\s\S]*)?$/m;
-
 /** `text` without its manut-agent blocks: the Add agent chip under the reply stands for each one, and its card shows
  *  the exact command. `streaming` also drops a block whose closing fence has not arrived yet. */
 export function stripDrafts(text: string, streaming = false): string {
   if (!text.includes("manut-agent")) return text;
-  let out = text.replace(FENCE, "");
-  if (streaming) out = out.replace(OPEN, "");
+  const blocks = findDraftBlocks(text);
+  let out = "";
+  let last = 0;
+  for (const b of blocks) {
+    out += text.slice(last, b.start);
+    last = b.end;
+  }
+  out = last === 0 ? text : out + text.slice(last);
+  if (streaming) {
+    let offset = 0;
+    for (const line of out.split("\n")) {
+      if (OPEN_LINE.test(line)) {
+        out = out.slice(0, offset);
+        break;
+      }
+      offset += line.length + 1;
+    }
+  }
   return out.replace(/\n{3,}/g, "\n\n").trim();
 }
 

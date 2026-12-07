@@ -16,32 +16,16 @@
 import { useEffect, useRef, type FormEvent } from "react";
 import { Spinner } from "@manut/ui-kit";
 import "./onboarding.css";
-import { LANG_NAMES, LANG_TAG, LANGS, t, type Key, type Lang } from "../i18n";
+import { LANG_NAMES, LANG_TAG, LANGS, t, type Lang } from "../i18n";
 import { holdImeEnter } from "../lib/ime";
 import { useOnline } from "../lib/online";
 import { startedOrigin } from "../runtime/link";
 import { SignInPanel } from "../settings/SignInPanel";
 import { useStore } from "../state/store";
 import { BrandMark } from "../sidebar/menuIcons";
-import { CHANNELS, DOES, initialOf, NAME_LIMIT, type Channel, type Does } from "./shop";
+import { DOES_NAME, PLACE_NAME } from "../pages/firstHello";
+import { CHANNELS, DOES, initialOf, NAME_LIMIT } from "./shop";
 import { namePlace, problemsOf, type FlowEvent, type FlowState } from "./flow";
-
-const PLACE_WORDS: Record<Channel, Key> = {
-  line: "onb.ch.line",
-  facebook: "onb.ch.facebook",
-  instagram: "onb.ch.instagram",
-  shopee: "onb.ch.shopee",
-  lazada: "onb.ch.lazada",
-  inperson: "onb.ch.inperson",
-};
-const DOES_WORDS: Record<Does, Key> = {
-  products: "onb.does.products",
-  service: "onb.does.service",
-  food: "onb.does.food",
-  content: "onb.does.content",
-  coding: "onb.does.coding",
-  other: "onb.does.other",
-};
 
 export interface OnboardingViewProps {
   flow: FlowState;
@@ -186,7 +170,7 @@ function AboutStep({ flow, offline, onEvent, onMake }: { flow: FlowState; offlin
         <div className="fchips">
           {DOES.map((k) => (
             <button key={k} type="button" role="checkbox" className="fchip" aria-checked={d.does.includes(k)} disabled={busy} onClick={() => onEvent({ type: "does", kind: k })} data-testid={`frun-does-${k}`}>
-              {t(DOES_WORDS[k])}
+              {t(DOES_NAME[k])}
             </button>
           ))}
         </div>
@@ -198,7 +182,7 @@ function AboutStep({ flow, offline, onEvent, onMake }: { flow: FlowState; offlin
         <div className="fchips">
           {CHANNELS.map((c) => (
             <button key={c} type="button" role="checkbox" className="fchip" aria-checked={d.places.includes(c)} disabled={busy} onClick={() => onEvent({ type: "place", channel: c })} data-testid={`frun-place-${c}`}>
-              {t(PLACE_WORDS[c])}
+              {t(PLACE_NAME[c])}
             </button>
           ))}
         </div>

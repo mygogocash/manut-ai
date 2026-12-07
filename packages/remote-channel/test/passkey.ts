@@ -47,8 +47,25 @@ export async function newAuthenticator(credentialByte = 0xc1, signCount = 0): Pr
   return { keys, passkey: { credentialId: new Uint8Array(16).fill(credentialByte), publicKey, signCount } };
 }
 
+// SHA-256 of an rpId is pure and `cat` copies its bytes into a fresh buffer, so caching avoids redundant digests across property runs.
+const rpIdHashes = new Map<string, Promise<Uint8Array>>();
+function rpIdHashFor(rpId: string): Promise<Uint8Array> {
+  let cached = rpIdHashes.get(rpId);
+  if (cached === undefined) {
+    cached = crypto.subtle.digest("SHA-256", enc(rpId)).then(
+      (buf) => new Uint8Array(buf),
+      (err) => {
+        rpIdHashes.delete(rpId);
+        throw err;
+      },
+    );
+    rpIdHashes.set(rpId, cached);
+  }
+  return cached;
+}
+
 export async function authenticatorData(rpId: string, flags: number, signCount: number, extra: Uint8Array = new Uint8Array(0)): Promise<Bytes> {
-  const rpIdHash = new Uint8Array(await crypto.subtle.digest("SHA-256", enc(rpId)));
+  const rpIdHash = await rpIdHashFor(rpId);
   const count = new Uint8Array(4);
   new DataView(count.buffer).setUint32(0, signCount);
   return cat(rpIdHash, Uint8Array.of(flags), count, extra);
