@@ -143,7 +143,7 @@ export const replyEndsSession = (why: TaskReplyRefusal): boolean => why === "sig
 
 /** The kinds of Manut's updates (docs/pilot-api.md, "Manut's updates"). A kind this build does not know is left out, since
  *  it has no sentence to say it with. */
-export const FEED_KINDS = ["job.done", "job.failed", "routine.done", "routine.failed", "night.replied", "team.paused_long", "device.new", "budget.near"] as const;
+export const FEED_KINDS = ["job.done", "job.failed", "routine.done", "routine.failed", "night.replied", "team.paused_long", "device.new", "budget.near", "summary", "summary.skipped"] as const;
 export type FeedKind = (typeof FEED_KINDS)[number];
 const KINDS: ReadonlySet<string> = new Set(FEED_KINDS);
 
@@ -163,6 +163,8 @@ export interface FeedPost {
   /** What tapping the post opens, by kind alone: the ids it names are not kept, since the phone has no page of a job or a
    *  routine to open them on (item 341g, `destinationOf`). Null when the post names none this build knows. */
   readonly opens: FeedOpens | null;
+  /** A daily summary's words (item 333b), masked and capped by the API; null on every other kind, which has none. */
+  readonly text: string | null;
 }
 
 /** What a post opens, as the API names it (docs/pilot-api.md, "Manut's updates"). */
@@ -201,18 +203,23 @@ export function feedOf(body: Obj): { posts: FeedPost[]; next: string | null } | 
     if (typeof p.member !== "string" || !Object.hasOwn(MEMBERS, p.member)) continue;
     const at = msOf(p.at);
     if (at === null) continue;
+    // A summary is its words, so one without any has nothing to say and is left out (item 350a).
+    const text = p.kind === "summary" ? (typeof p.text === "string" && p.text.trim() !== "" ? p.text : null) : null;
+    if (p.kind === "summary" && text === null) continue;
     const params = isObj(p.params) ? p.params : {};
-    posts.push({ id: p.id, kind: p.kind as FeedKind, member: p.member as Member, at, count: count(params.count), hours: count(params.hours), percent: count(params.percent), opens: opensOf(p.opens) });
+    posts.push({ id: p.id, kind: p.kind as FeedKind, member: p.member as Member, at, count: count(params.count), hours: count(params.hours), percent: count(params.percent), opens: opensOf(p.opens), text });
   }
   return { posts, next: plainId(body.next) ? body.next : null };
 }
 
 /** The feed's words, by the desktop's `mfeed` keys (item 333a), so the phone says each kind as the desktop does. The host
  *  hands them over (apps/phone hands `apps/desktop/src/i18n/en/mfeed.ts`); a host with none shows no feed card. */
-export type FeedWords = Readonly<Record<`mfeed.kind.${FeedKind}` | "mfeed.title" | "mfeed.empty" | "mfeed.failed" | "mfeed.retry" | "mfeed.loading", string>>;
+export type FeedWords = Readonly<Record<`mfeed.kind.${Exclude<FeedKind, "summary">}` | "mfeed.title" | "mfeed.empty" | "mfeed.failed" | "mfeed.retry" | "mfeed.loading", string>>;
 
 /** A post's one sentence, its `{slot}`s filled from the post alone. */
 export function feedSentence(words: FeedWords, post: FeedPost): string {
+  // A summary says its own words; every other kind says its one sentence.
+  if (post.kind === "summary") return post.text ?? "";
   const slots: Record<string, string> = { who: MEMBERS[post.member] };
   if (post.count !== null) slots.count = String(post.count);
   if (post.hours !== null) slots.hours = String(post.hours);

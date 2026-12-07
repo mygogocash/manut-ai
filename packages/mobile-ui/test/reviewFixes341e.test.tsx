@@ -313,7 +313,7 @@ describe("a second round of review of pull request #571", () => {
     const { result } = reads(api.client, OWNER, () => void (asked += 1));
     await waitFor(() => expect(result.current.companion.state).toBe("ok"));
     const before = asked;
-    await act(async () => void (await result.current.send("Hello")));
+    await act(async () => { await result.current.send("Hello"); });
     expect(asked).toBe(before + 1);
     const shown = result.current.companion;
     expect(shown.state === "ok" && shown.value.messages.some((one) => one.text === "Hello")).toBe(true);

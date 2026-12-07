@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderToString } from "react-dom/server";
 import { DICT, LANGS, setLang, t, type Key } from "../i18n";
-import { checkDraft, emptyDraft, type Draft } from "./form";
+import { blankStep, checkDraft, emptyDraft, say, type Draft } from "./form";
 import { pickProject, WorkflowFormView, type WorkflowFormViewProps } from "./WorkflowForm";
 import { withoutTags } from "../withoutTags";
 
@@ -21,7 +21,7 @@ vi.mock("../sessions/host", () => ({
 const noop = () => {};
 const words = (html: string) => withoutTags(html).replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
 const agents = [{ id: "claude", label: "Claude Code", mode: "chat", path: "/bin/claude" }, { id: "codex", label: "Codex", mode: "chat", path: null }, { id: "pi", label: "Pi", path: "/bin/pi", off: true }] as never;
-const good: Draft = { ...emptyDraft(), name: "Nightly tests", project: "/Users/nam/code/shop-site", agent: "claude", steps: ["Run the tests."] };
+const good: Draft = { ...emptyDraft(), name: "Nightly tests", project: "/Users/nam/code/shop-site", agent: "claude", steps: [say("Run the tests.")] };
 
 function draw(draft: Draft, over: Partial<WorkflowFormViewProps> = {}) {
   return renderToString(<WorkflowFormView draft={draft} checked={checkDraft(draft, [])} agents={agents} failed={null} busy={false} onDraft={noop} onSave={noop} onCancel={noop} {...over} />);
@@ -122,6 +122,48 @@ describe("the workflow form", () => {
   it("says why an edit could not be saved", () => {
     expect(words(draw(good, { editing: true, failed: "changed" }))).toContain("changed somewhere else");
     expect(words(draw(good, { editing: true, failed: "missing" }))).toContain("no longer in the folder");
+  });
+
+  it("draws each kind of step with the fields of its kind, and the first step as a message that cannot change kind (item 271c)", () => {
+    const d: Draft = {
+      ...good,
+      steps: [say("Run the tests."), { ...blankStep("ask"), text: "Go on?" }, { ...blankStep("wait"), minutes: "30" }, { ...blankStep("if"), has: "ALL PASS", yes: "5", no: "end" }, say("Summary.")],
+    };
+    const html = draw(d);
+    expect(html).toMatch(/<select[^>]*disabled=""[^>]*data-testid="wfform-step-kind-0"/);
+    expect(html).not.toMatch(/disabled=""[^>]*data-testid="wfform-step-kind-1"/);
+    expect([...html.matchAll(/data-kind="(\w+)"/g)].map((m) => m[1])).toEqual(["say", "ask", "wait", "if", "say"]);
+    // a message and a question are text boxes, a wait is minutes, an if is words and two jumps
+    expect(html).toContain('data-testid="wfform-step-0"');
+    expect(html).toContain('data-testid="wfform-step-1"');
+    expect(html).not.toContain('data-testid="wfform-step-2"');
+    expect(html).toMatch(/data-testid="wfform-step-2-minutes"/);
+    expect(html).toMatch(/value="30"/);
+    expect(html).toMatch(/data-testid="wfform-step-3-has"/);
+    expect(words(html)).toContain("Minutes to wait, 1 to 1440");
+    // the jump offers the end and only steps after the if step: 5, not 1 to 4
+    const yes = html.split('data-testid="wfform-step-3-yes"')[1]!.split("</select>")[0]!;
+    expect([...yes.matchAll(/<option[^>]*value="([^"]*)"/g)].map((m) => m[1])).toEqual(["end", "5"]);
+    expect(yes).toMatch(/<option value="5" selected/);
+    // a jump that is no longer to a later step stays visible for the reader's reason to point at
+    const back = draw({ ...d, steps: d.steps.map((s) => (s.kind === "if" ? { ...s, yes: "2" } : s)) }).split('data-testid="wfform-step-3-yes"')[1]!.split("</select>")[0]!;
+    expect([...back.matchAll(/<option[^>]*value="([^"]*)"/g)].map((m) => m[1])).toEqual(["end", "5", "2"]);
+    expect(words(draw({ ...d, steps: d.steps.map((s) => (s.kind === "if" ? { ...s, yes: "2" } : s)) }))).toContain("Step 4 goes to a step that is not after it");
+    for (const k of ["ask", "wait", "if"]) expect(draw(good)).toContain(`data-testid="wfform-step-add-${k}"`);
+  });
+
+  it("offers the three lower levels and none, never the top one, and says the project's dial still bounds it (item 271c)", () => {
+    const html = draw(good);
+    expect(html).toContain('data-testid="wfform-level"');
+    expect(words(html)).toContain("Not named: it asks every time");
+    expect(words(html)).toContain("Asks every time");
+    expect(words(html)).toContain("Edits alone");
+    expect(words(html)).toContain("Edits and safe commands");
+    expect(html).not.toContain("everything_in_project");
+    expect(html).not.toContain("never more than this project");
+    const chosen = draw({ ...good, level: "edits_alone" });
+    expect(chosen).toMatch(/<option value="edits_alone" selected/);
+    expect(words(chosen)).toContain("never more than this project's own dial");
   });
 
   it("has every word in every language", () => {

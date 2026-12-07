@@ -21,8 +21,8 @@ use std::ops::Range;
 use std::time::Instant;
 
 use super::mask_stream::{self, StreamMasker, HOLD_TIME};
-use super::records::{Drawing, Size};
-use super::scanner::{ControlSequence, ControlSequenceScanner, State};
+use super::records::{self, Drawing, Size};
+use super::scanner::{ControlSequence, ControlSequenceScanner, ScannerSnapshot, State};
 use crate::mask;
 
 /// The most drawing-free controls kept for the next render before it is drawn at once, so a program that only sends
@@ -176,6 +176,42 @@ impl ScreenMasker {
         let top = if d.origin { margins.map_or(0, |(t, _)| t - 1) } else { 0 };
         self.shadow.process(format!("\x1b[{};{}H", row.saturating_sub(top) + 1, col + 1).as_bytes());
         self.drawing = Drawing { origin: d.origin, margins };
+    }
+
+    /// Where the program's bytes stand inside a control sequence, for a handover (item 205f); none in text. Only a CSI's
+    /// or an escape's parameters go with it, which hold no text; an OSC's or a device string's payload (a title, the
+    /// clipboard) stays here, and the successor drops the rest of that sequence. A character half read is not carried:
+    /// neither masker hands its start on, so the page never had it.
+    pub fn scanning(&self) -> Option<ScannerSnapshot> {
+        let s = self.scanner.snapshot();
+        let sequence = match s.state {
+            State::Ground => return None,
+            State::Csi | State::Escape if !self.overflow => s.sequence,
+            _ => None,
+        };
+        Some(ScannerSnapshot { state: s.state, sequence, utf8_remaining: 0, utf8_lead: 0 })
+    }
+
+    /// The predecessor's place inside a control sequence put back (item 205f), after [`Self::resumed`], so the rest of the
+    /// sequence is read as the rest of it, as the page reads it. On the normal screen the predecessor's flush handed the
+    /// sequence's start to the page, so the stream masker passes its rest on as it comes. On the alternate screen the start
+    /// never left the predecessor, so a CSI or an escape is rebuilt from its parameters and handed on whole when it ends
+    /// (or not at all, as any sequence that draws), and the rest of an OSC or a device string, whose payload did not
+    /// travel, is skipped to its end and dropped. A state that is not [`records::valid_scanning`] is ignored, and the
+    /// masker reads on from text, as before this item.
+    pub fn resume_scanning(&mut self, s: ScannerSnapshot) {
+        if !records::valid_scanning(&s) {
+            return;
+        }
+        self.scanner.restore(s.clone());
+        match (s.state, s.sequence.as_deref()) {
+            (State::Csi, Some(seq)) => self.run = [b"\x1b[", seq.as_bytes()].concat(),
+            (State::Escape, Some(seq)) => self.run = [b"\x1b", seq.as_bytes()].concat(),
+            _ => self.overflow = true,
+        }
+        if !self.alt {
+            self.stream.resume_scanning(s);
+        }
     }
 
     /// What the shadow holds beyond its cells, for a handover; none while it is the default or the program is on the
@@ -648,9 +684,12 @@ impl ScreenMasker {
                     s => text.push_str(s),
                 }
             }
-            let edge = |r: u16, c: u16| {
-                screen.cell(r, c).and_then(|x| x.contents().chars().next()).is_some_and(mask_stream::token_char)
-            };
+            let first = |r: u16, c: u16| screen.cell(r, c).and_then(|x| x.contents().chars().next());
+            let edge = |r: u16, c: u16| first(r, c).is_some_and(mask_stream::token_char);
+            // A row that ends in masked cells joins a next row that starts with a key's character, so a tail drawn on the
+            // next row after a handover is read beside the cells that stand for its head (item 205f).
+            let mark = mask::mask_mark().chars().next().unwrap_or('*');
+            let end_edge = |r: u16| edge(r, cols - 1) || first(r, cols - 1) == Some(mark);
             // A PEM boundary row (`-----BEGIN` or `-----END`) is read by itself: joined at the edge to the base64 row beside
             // it, the pair is read before the block's state is known and the body row is taken for ordinary text.
             let pem = |r: u16| {
@@ -658,7 +697,7 @@ impl ScreenMasker {
                 row.trim_start().starts_with("-----")
             };
             let joined = r + 1 < rows
-                && (screen.row_wrapped(r) || (edge(r, cols - 1) && edge(r + 1, 0) && !pem(r) && !pem(r + 1)));
+                && (screen.row_wrapped(r) || (end_edge(r) && edge(r + 1, 0) && !pem(r) && !pem(r + 1)));
             if !joined {
                 texts.push((std::mem::take(&mut text), std::mem::take(&mut at)));
             }
@@ -715,10 +754,19 @@ pub(super) fn row_spans(text: &str) -> Vec<Range<usize>> {
         return Vec::new();
     }
     let mut all = mask::mask_spans(text);
+    let mark = mask::mask_mark().chars().next().unwrap_or('*');
     let mut i = 0;
     while i < text.len() {
         let Some(start) = text[i..].find(mask_stream::token_char).map(|k| i + k) else { break };
         let end = text[start..].find(|c| !mask_stream::token_char(c)).map_or(text.len(), |k| start + k);
+        // A run drawn straight after masked cells is the rest of the key they stand for (item 205f). A successor's shadow
+        // is built from the masked ring, so a key whose head was drawn before a handover is cells there, and its tail drawn
+        // after would otherwise read as plain text, the patterns having nothing of the head to join it to. The stream
+        // masker reads a line that ends in cells the same way after a handover. A program's own `•` glued to a word masks
+        // that word too: hiding more, never less.
+        if text[..start].ends_with(mark) {
+            all.push(start..end);
+        }
         let from = window(text, start);
         all.extend(
             mask_stream::probed(&text[from..end])

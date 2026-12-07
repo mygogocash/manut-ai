@@ -25,8 +25,6 @@ export const cloudReadsEn = {
   replyLabel: "Reply in this chat",
   replyUnknown: "We couldn't confirm this was sent. Check the chat before you send it again.",
   showEarlierUpdates: "Show earlier updates",
-  readingEarlierUpdates: "Reading earlier updates",
-  earlierUpdatesFailed: "Earlier updates couldn't be read.",
   /** A post that opens a place says so to a screen reader, by the sentence it already shows and where it goes. */
   opensManut: "Opens Manut",
   opensMore: "Opens More",

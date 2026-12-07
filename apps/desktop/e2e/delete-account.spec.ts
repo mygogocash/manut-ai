@@ -36,7 +36,7 @@ test.beforeEach(async ({ page }) => {
 
 type Call = { cmd: string; method?: string; path?: string; bearer?: string | null; body?: unknown };
 
-/** The desktop shell stood in the page: someone signed in at dev.manut.xyz, in `role` at Baan Mali. The API answers the
+/** The desktop shell stood in the page: someone signed in at dev.manut.xyz, in `role` at Northlight Studio. The API answers the
  *  shop's reads with nothing, and `POST /v1/account/deletion` as apps/api does once it is done. Every shell command is kept
  *  on `window.__calls`. */
 async function stubShell(page: Page, role: "owner" | "helper") {
@@ -46,7 +46,7 @@ async function stubShell(page: Page, role: "owner" | "helper") {
     w.__calls = [];
     const now = Date.now();
     const reply = (status: number, json: unknown) => ({ status, body: JSON.stringify(json) });
-    const shop = { id: "pilot:shop-a", name: "Baan Mali", ownerName: "Fon", role: who };
+    const shop = { id: "pilot:shop-a", name: "Northlight Studio", ownerName: "Fon", role: who };
     let n = 0;
     let signedIn = true;
     (window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = {
@@ -135,7 +135,7 @@ test("an owner reads what goes, types the shop's name, deletes, and is signed ou
 
   const pageEl = page.getByTestId("delete-account");
   await expect(pageEl).toHaveAttribute("data-step", "what");
-  await expect(page.getByTestId("delete-goes")).toContainText("Baan Mali, the workspace you own: its customers' messages, the replies, the payments, the LINE connection, the team and what it remembers, and your helpers' access.");
+  await expect(page.getByTestId("delete-goes")).toContainText("Northlight Studio, the workspace you own: its customers' messages, the replies, the payments, the LINE connection, the team and what it remembers, and your helpers' access.");
   await expect(page.getByTestId("delete-stays")).toContainText("Nothing on this Mac is touched: your coding agents, your files and git stay as they are.");
   await expect(page.getByTestId("delete-stays")).toContainText("Practice mode is unaffected.");
   await expect(pageEl).toContainText("This cannot be undone.");
@@ -149,7 +149,7 @@ test("an owner reads what goes, types the shop's name, deletes, and is signed ou
 
   await page.getByTestId("delete-continue").click();
   await expect(pageEl).toHaveAttribute("data-step", "confirm");
-  await expect(page.getByTestId("delete-confirm-step")).toContainText("Delete Baan Mali and your account for good?");
+  await expect(page.getByTestId("delete-confirm-step")).toContainText("Delete Northlight Studio and your account for good?");
   const confirm = page.getByTestId("delete-confirm");
   const field = page.getByTestId("delete-name-0");
   // The name field takes the focus as the step opens; a name not typed as shown is said beside it, and nothing is sent.
@@ -164,7 +164,7 @@ test("an owner reads what goes, types the shop's name, deletes, and is signed ou
     await theme(page, t);
     await shot(page, `owner-step2-wrong-${t}`);
   }
-  await field.fill("Baan Mali");
+  await field.fill("Northlight Studio");
   await expect(page.getByTestId("delete-error")).toHaveCount(0);
   for (const t of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme: t });
@@ -177,7 +177,7 @@ test("an owner reads what goes, types the shop's name, deletes, and is signed ou
   await field.press("Enter");
   await expect(pageEl).toHaveAttribute("data-step", "done");
   await expect(page.getByTestId("delete-done")).toContainText("Your account is deleted.");
-  await expect(page.getByTestId("delete-done")).toContainText("Deleted with it: Baan Mali.");
+  await expect(page.getByTestId("delete-done")).toContainText("Deleted with it: Northlight Studio.");
   await expect(page.getByTestId("delete-apple")).toHaveText("Sign in with Apple no longer lets Manut AI in.");
   await expect(page.getByTestId("delete-done")).toContainText("This Mac goes back to Practice mode at the next start.");
   for (const t of ["light", "dark"] as const) {
@@ -188,7 +188,7 @@ test("an owner reads what goes, types the shop's name, deletes, and is signed ou
 
   const sent = await calls(page);
   expect(sent.filter((c) => c.path === "/v1/account/deletion")).toEqual([
-    { cmd: "api_request", method: "POST", path: "/v1/account/deletion", bearer: "access-1", body: { owned: [{ shop: "pilot:shop-a", name: "Baan Mali" }] } },
+    { cmd: "api_request", method: "POST", path: "/v1/account/deletion", bearer: "access-1", body: { owned: [{ shop: "pilot:shop-a", name: "Northlight Studio" }] } },
   ]);
   // Signed out here without calling the API back, and Practice saved for the next start.
   expect(sent.some((c) => c.cmd === "api_session_clear")).toBe(true);
@@ -203,7 +203,7 @@ test("a helper reads that only their account and access go, and presses the red 
   await stubShell(page, "helper");
   await openGeneral(page);
   await page.getByTestId("account-delete-open").click();
-  await expect(page.getByTestId("delete-goes")).toContainText("Your access to Baan Mali as a helper. The workspace and everything in it stay with its owner.");
+  await expect(page.getByTestId("delete-goes")).toContainText("Your access to Northlight Studio as a helper. The workspace and everything in it stay with its owner.");
   await expect(page.getByTestId("delete-goes")).not.toContainText("payments");
   await page.getByTestId("delete-continue").click();
   await expect(page.getByTestId("delete-confirm-step")).toContainText("Delete your account for good?");
@@ -216,7 +216,7 @@ test("a helper reads that only their account and access go, and presses the red 
     await shot(page, `helper-step2-${t}`);
   }
   await page.getByTestId("delete-confirm").click();
-  await expect(page.getByTestId("delete-done")).toContainText("You no longer help at Baan Mali.");
+  await expect(page.getByTestId("delete-done")).toContainText("You no longer help at Northlight Studio.");
   const sent = (await calls(page)).filter((c) => c.path === "/v1/account/deletion");
   expect(sent.map((c) => c.body)).toEqual([{ owned: [] }]);
 });

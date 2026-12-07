@@ -2,12 +2,11 @@
 // comes to, a refusal keeping the words, an answer that never came said as unknown, a late answer dropped), what a feed post
 // opens (read by kind alone, a place the host lacks is no tap) and older pages of the feed (merged by id, one at a time,
 // a late page dropped after a workspace change, a failure keeping what is held, a named limit).
-import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { cloudClient, feedOf, useWorkspaceReads, type CloudReply, type CloudRequest, type CloudWorkspace, type FeedWords } from "../src";
+import { cloudClient, feedOf, type CloudReply, type CloudRequest, type CloudWorkspace, type FeedWords } from "../src";
 import { CloudChatPage, FeedCard } from "../src/cloud/CloudPages";
 import { destinationOf, replyToTask } from "../src/cloud/reads";
-import { FEED_HOLD_MAX } from "../src/cloud/useWorkspaceReads";
 import { cloudReadsEn } from "../src/strings/cloudReads";
 import { phoneStrings } from "./words";
 
@@ -243,101 +242,13 @@ describe("what a feed post opens", () => {
   });
 });
 
-function feedReads(handler: (r: CloudRequest) => CloudReply | Promise<CloudReply>, workspace: CloudWorkspace) {
-  const { client, sent } = stand(handler);
-  const view = renderHook(({ ws }) => useWorkspaceReads({ client, workspace: ws, ended: () => undefined, offline: null, keepWords: { you: "You", manut: "Manut" }, feedWords: WORDS, reason: "r" }), { initialProps: { ws: workspace } });
-  return { ...view, sent };
-}
-const feedRoute = (pages: Record<string, { posts: unknown[]; next: string | null }>) => (r: CloudRequest): CloudReply =>
-  r.path === "/v1/web/feed" ? { status: 200, body: pages[r.query?.before ?? ""] ?? { posts: [], next: null } } : { status: 200, body: { threads: [], approvals: [], current: null, earlier: [], posts: [], next: null } };
-
-describe("older pages of the feed", () => {
-  it("reads the page after the cursor, adds only posts not held, and ends when the API does", async () => {
-    const { result, sent } = feedReads(feedRoute({ "": { posts: [post(3), post(2)], next: "u2" }, u2: { posts: [post(2), post(1)], next: null } }), OWNER);
-    await waitFor(() => expect(result.current.feed.state).toBe("ok"));
-    expect(result.current.feedNext).toBe("u2");
-    await act(async () => result.current.readEarlierFeed());
-    expect(result.current.feed.state === "ok" && result.current.feed.value.map((p) => p.id)).toEqual(["u3", "u2", "u1"]);
-    expect(result.current.feedNext).toBeNull();
-    expect(sent.filter((r) => r.path === "/v1/web/feed").map((r) => r.query)).toEqual([{ shop: "t_1" }, { shop: "t_1", before: "u2" }]);
-  });
-
-  it("keeps the posts and the cursor when a page fails, so the same page is asked again", async () => {
-    let fail = true;
-    const routes = feedRoute({ "": { posts: [post(2)], next: "u2" }, u2: { posts: [post(1)], next: null } });
-    const { result } = feedReads((r) => (fail && r.query?.before ? { status: 503, body: {} } : routes(r)), OWNER);
-    await waitFor(() => expect(result.current.feedNext).toBe("u2"));
-    await act(async () => result.current.readEarlierFeed());
-    expect(result.current.feedMore).toBe("failed");
-    expect(result.current.feedNext).toBe("u2");
-    expect(result.current.feed.state === "ok" && result.current.feed.value).toHaveLength(1);
-    fail = false;
-    await act(async () => result.current.readEarlierFeed());
-    expect(result.current.feed.state === "ok" && result.current.feed.value).toHaveLength(2);
-  });
-
-  it("does not run two page reads together", async () => {
-    let release: () => void = () => undefined;
-    const gate = new Promise<void>((go) => (release = go));
-    const routes = feedRoute({ "": { posts: [post(2)], next: "u2" }, u2: { posts: [post(1)], next: null } });
-    const { result, sent } = feedReads(async (r) => {
-      if (r.query?.before) await gate;
-      return routes(r);
-    }, OWNER);
-    await waitFor(() => expect(result.current.feedNext).toBe("u2"));
-    await act(async () => {
-      void result.current.readEarlierFeed();
-    });
-    await act(async () => result.current.readEarlierFeed());
-    expect(sent.filter((r) => r.query?.before)).toHaveLength(1);
-    await act(async () => release());
-    await waitFor(() => expect(result.current.feedMore).toBe("idle"));
-  });
-
-  it("drops a page that answers after the workspace changed", async () => {
-    let release: () => void = () => undefined;
-    const gate = new Promise<void>((go) => (release = go));
-    const routes = feedRoute({ "": { posts: [post(2)], next: "u2" }, u2: { posts: [post(1)], next: null } });
-    const { result, rerender } = feedReads(async (r) => {
-      if (r.query?.before) await gate;
-      return routes(r);
-    }, OWNER);
-    await waitFor(() => expect(result.current.feedNext).toBe("u2"));
-    await act(async () => {
-      void result.current.readEarlierFeed();
-    });
-    rerender({ ws: OTHER });
-    await waitFor(() => expect(result.current.feed.state).toBe("ok"));
-    await act(async () => release());
-    // Only the other workspace's own first page is on screen; the first workspace's older page was never added to it.
-    expect(result.current.feed.state === "ok" && result.current.feed.value.map((p) => p.id)).toEqual(["u2"]);
-    expect(result.current.feedMore).toBe("idle");
-  });
-
-  it(`holds at most ${FEED_HOLD_MAX} posts and offers no more past them`, async () => {
-    const first = Array.from({ length: FEED_HOLD_MAX - 1 }, (_, i) => post(1000 - i));
-    const { result } = feedReads(feedRoute({ "": { posts: first, next: "c" }, c: { posts: [post(1), post(2), post(3)], next: "d" } }), OWNER);
-    await waitFor(() => expect(result.current.feedNext).toBe("c"));
-    await act(async () => result.current.readEarlierFeed());
-    expect(result.current.feed.state === "ok" && result.current.feed.value).toHaveLength(FEED_HOLD_MAX);
-    expect(result.current.feedNext).toBeNull();
-  });
-
-  it("keeps Show earlier updates when the page held no post but the API has a cursor", () => {
-    render(<FeedCard feed={{ state: "ok", value: [] }} words={WORDS} w={cloudReadsEn} s={phoneStrings()} now={Date.UTC(2026, 11, 5, 4)} retry={() => undefined} more={{ next: "u1", state: "idle", read: () => undefined }} />);
-    expect(screen.getByTestId("feed-more")).toBeTruthy();
-    expect(screen.queryByText(WORDS["mfeed.empty"])).toBeNull();
-  });
-
-  it("shows more of what is held first, and reads a page only when all of it is shown", () => {
-    const posts = feedOf({ posts: Array.from({ length: 7 }, (_, i) => post(i + 1)), next: "u1" })!.posts;
-    let reads = 0;
-    render(<FeedCard feed={{ state: "ok", value: posts }} words={WORDS} w={cloudReadsEn} s={phoneStrings()} now={Date.UTC(2026, 11, 5, 4)} retry={() => undefined} more={{ next: "u1", state: "idle", read: () => void (reads += 1) }} />);
+describe("showing more of the posts held", () => {
+  it("shows five more of what is held at each press, and none when all are shown", () => {
+    const posts = feedOf({ posts: Array.from({ length: 7 }, (_, i) => post(i + 1)), next: null })!.posts;
+    render(<FeedCard feed={{ state: "ok", value: posts }} words={WORDS} w={cloudReadsEn} s={phoneStrings()} now={Date.UTC(2026, 11, 5, 4)} retry={() => undefined} />);
     expect(screen.getAllByRole("listitem")).toHaveLength(5);
     fireEvent.click(screen.getByTestId("feed-more"));
     expect(screen.getAllByRole("listitem")).toHaveLength(7);
-    expect(reads).toBe(0);
-    fireEvent.click(screen.getByTestId("feed-more"));
-    expect(reads).toBe(1);
+    expect(screen.queryByTestId("feed-more")).toBeNull();
   });
 });

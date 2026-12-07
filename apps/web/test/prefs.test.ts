@@ -561,3 +561,86 @@ describe("review fixes for unsaved mutations (item 339, CodeRabbit on #513)", ()
     expect(write).not.toHaveBeenCalled();
   });
 });
+
+// Item crfd: CodeRabbit's two findings on merged #513 about replay after a failure. A replay must save only what no newer
+// successful write has superseded, and a patch skipped because a newer write covers it must be kept until that write succeeds.
+describe("replay after a failure never brings back a superseded value (item crfd, CodeRabbit on #513)", () => {
+  function controllable(stored: string | null, failReads = 0) {
+    const control = { failReads, failWrites: 0 };
+    const state = { stored };
+    const backing: MobilePrefsBacking = {
+      read: async () => {
+        if (control.failReads > 0) {
+          control.failReads -= 1;
+          throw new Error("read failed");
+        }
+        return state.stored;
+      },
+      write: async (document) => {
+        if (control.failWrites > 0) {
+          control.failWrites -= 1;
+          throw new Error("write failed");
+        }
+        state.stored = document;
+      },
+      remove: async () => {
+        state.stored = null;
+      },
+    };
+    return { backing, state, control };
+  }
+  const light = () => serializeMobilePrefs({ ...DEFAULT_MOBILE_PREFS, theme: "light" });
+
+  it("does not replay an update held through a failed first load once a write has saved it and a newer one superseded it", async () => {
+    const { backing, state, control } = controllable(light(), 1);
+    const store = createMobilePrefsStore(backing, { onError: () => {} });
+    await store.load();
+    await store.update({ theme: "dark" });
+    await store.update({ theme: "light" });
+    control.failWrites = 1;
+    await store.update({ textSize: "large" });
+    await store.load();
+    expect(store.get()).toMatchObject({ theme: "light", textSize: "large" });
+    expect(parseMobilePrefs(state.stored)).toMatchObject({ theme: "light", textSize: "large" });
+  });
+
+  it("keeps a mutation made after the snapshot a write saved, while that write was in flight during a load", async () => {
+    const { backing, state } = controllable(null, 1);
+    const store = createMobilePrefsStore(backing, { onError: () => {} });
+    void store.load();
+    const first = store.update({ theme: "dark" });
+    const second = store.update({ textSize: "small" });
+    await Promise.all([first, second]);
+    await store.load();
+    expect(store.get()).toMatchObject({ theme: "dark", textSize: "small" });
+    expect(parseMobilePrefs(state.stored)).toMatchObject({ theme: "dark", textSize: "small" });
+  });
+
+  it("keeps patches whose writes were coalesced until the covering write succeeds, so a failure cannot restore an older value", async () => {
+    const { backing, state, control } = controllable(light());
+    const store = createMobilePrefsStore(backing, { onError: () => {} });
+    await store.load();
+    control.failWrites = 1;
+    await store.update({ theme: "dark" });
+    control.failWrites = 1;
+    const second = store.update({ theme: "light" });
+    const third = store.update({ textSize: "large" });
+    await Promise.all([second, third]);
+    await store.load();
+    expect(store.get()).toMatchObject({ theme: "light", textSize: "large" });
+    expect(parseMobilePrefs(state.stored)).toMatchObject({ theme: "light", textSize: "large" });
+  });
+
+  it("keeps a reset whose removal was coalesced behind a newer update that then failed", async () => {
+    const { backing, state, control } = controllable(serializeMobilePrefs({ ...DEFAULT_MOBILE_PREFS, theme: "dark" }));
+    const store = createMobilePrefsStore(backing, { onError: () => {} });
+    await store.load();
+    const reset = store.reset();
+    control.failWrites = 1;
+    const update = store.update({ textSize: "large" });
+    await Promise.all([reset, update]);
+    await store.load();
+    expect(store.get()).toMatchObject({ theme: "system", textSize: "large" });
+    expect(parseMobilePrefs(state.stored)).toMatchObject({ theme: "system", textSize: "large" });
+  });
+});

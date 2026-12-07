@@ -130,6 +130,9 @@ export type PracticeOwner = {
   passOn(input: WebPassOn): Promise<WebAnswer>;
   /// The owned shop's lifelong conversation with Manut (item 342; practiceCompanion.ts).
   companion: PracticeCompanion;
+  /// Manut's updates for a shop, as `GET /v1/web/feed` answers them (item 350a): the owned shop's has this morning's daily
+  /// summary, written two hours before the sign-in, which says it is practice; a helper's has none, as on the API.
+  feed(shop: string): Promise<WebAnswer>;
 };
 
 /// The account deletion's check of `{ owned }` against the workspaces a person owns (docs/pilot-api.md, "Deleting your own account").
@@ -256,6 +259,24 @@ export async function practiceOwner(now: () => number): Promise<PracticeOwner> {
     },
 
     companion: practiceCompanion(now, PRACTICE_SHOPS),
+
+    feed: async (shop) => {
+      const one = PRACTICE_SHOPS.find((known) => known.id === shop);
+      if (!one?.you) return { status: 403, body: { error: "not_a_member" } };
+      const at = (minutesAgo: number) => new Date(signedInAt - minutesAgo * MINUTE).toISOString();
+      const posts: Record<string, unknown>[] = [
+        { id: `practice-feed-${shop}-job`, kind: "job.done", member: "nam", at: at(40), opens: { task: "practice-task" }, params: { taskId: "practice-task" } },
+      ];
+      if (one.role === "owner") {
+        // The summary is older than the job, so it follows it: the feed is newest first.
+        posts.push({
+          id: `practice-feed-${shop}-summary`, kind: "summary", member: "manut", at: at(120), opens: { page: "team" },
+          params: { day: new Date(signedInAt - 24 * HOUR).toISOString().slice(0, 10) },
+          text: "Practice summary: yesterday Nam answered 6 customer questions and Pim drafted one post. Two requests wait for you.",
+        });
+      }
+      return { status: 200, body: { posts, next: null } };
+    },
   };
 }
 

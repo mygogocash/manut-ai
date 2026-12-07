@@ -16,6 +16,7 @@ import type { MobileStrings } from "../strings/frame";
 import type { CloudReadsWords } from "../strings/cloudReads";
 import { choicesOf, detailOf, type Outcome, type ShopApproval } from "./asks";
 import type { CloudClient, CloudWorkspace } from "./client";
+import { briefsOf, threadWithBriefs, type Brief } from "./brief";
 import { destinationOf, feedSentence, readAnswer, replyEndsSession, replyToTask, threadPageOf, type CloudMessage, type FeedPlace, type FeedPost, type FeedWords, type TaskReplyRefusal } from "./reads";
 import { askKey, mayAnswerHere, offlineReadOf, type KeepWords, type Part, type WorkspaceReads } from "./useWorkspaceReads";
 
@@ -70,6 +71,20 @@ function Message({ m, w, message, s, now, flat = false }: { m: MobileStrings["ma
     <article className="pf-reply pc-bubbled" aria-label={`${w.manut}, ${when}`} data-message={message.key} data-style="bubble">
       <div className="pc-bubble">
         <p className="pf-text">{message.text}</p>
+      </div>
+    </article>
+  );
+}
+
+/** Manut's daily summary in the lifelong conversation (item 350a): a message from Manut at its time, marked as the daily
+ *  summary, with nothing to answer. Its words are the API's, already masked and capped. */
+function BriefMessage({ brief, mark, manut, s, now }: { brief: Brief; mark: string; manut: string; s: MobileStrings; now: number }) {
+  const when = whenText(s, iso(brief.at), now);
+  return (
+    <article className="pf-reply pc-bubbled pc-brief" aria-label={`${mark}, ${manut}, ${when}`} data-brief={brief.id} data-style="bubble" data-testid="cloud-brief">
+      <div className="pc-bubble">
+        <Tag tone="idle">{mark}</Tag>
+        <p className="pf-text">{brief.text}</p>
       </div>
     </article>
   );
@@ -159,19 +174,28 @@ export function CloudAsk({ w, approval, role, outcome, busy, decide, refresh }: 
 /** The Manut tab on a signed-in phone: the lifelong conversation, newest at the foot, with Show earlier messages at the
  *  top, the requests that wait after it, and the composer for the owner. A helper reads the requests and writes nothing
  *  here: the conversation is the owner's on the API. */
-export function CloudManutPage({ reads, workspace, w, s, manut, now }: {
+export function CloudManutPage({ reads, workspace, w, s, manut, now, briefMark }: {
   reads: WorkspaceReads;
   workspace: CloudWorkspace;
   w: CloudReadsWords;
   s: MobileStrings;
   manut: string;
   now: number;
+  /** The mark on a daily summary drawn in the conversation (item 350a); with none, no summary is drawn. */
+  briefMark?: string;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   const { companion, asks } = reads;
+  // The daily summaries (item 350a) are the feed's `summary` posts, drawn among the messages at their times, each once. The
+  // conversation is the owner's alone, and so is a summary; a helper's page draws none of either.
+  const briefs = reads.owner && briefMark && reads.feed.state === "ok" ? briefsOf(reads.feed.value) : [];
   const count = companion.state === "ok" ? companion.value.messages.length : 0;
   // A new message at the foot is scrolled to; earlier ones arriving at the top keep the reader where they were.
-  const last = companion.state === "ok" ? companion.value.messages.at(-1)?.key : undefined;
+  // The foot is the last entry drawn, a summary too: one arriving after the last message (the feed answering after the
+  // conversation) is the new foot, while earlier history arriving at the top leaves it as it was.
+  const entries = companion.state === "ok" ? threadWithBriefs(companion.value.messages, briefs, companion.value.done) : [];
+  const lastEntry = entries.at(-1);
+  const last = lastEntry ? (lastEntry.kind === "brief" ? `brief/${lastEntry.brief.id}` : lastEntry.message.key) : undefined;
   useEffect(() => {
     const el = scroller.current;
     if (el && typeof el.scrollTo === "function") el.scrollTo({ top: el.scrollHeight });
@@ -195,7 +219,14 @@ export function CloudManutPage({ reads, workspace, w, s, manut, now }: {
         )}
         {pager && count === 0 && <p className="hint pf-flat">{w.empty}</p>}
         {!reads.owner && <p className="hint pf-flat">{w.helperNote}</p>}
-        {pager?.messages.map((message) => <Message key={message.key} m={s.mac} w={{ manut }} message={message} s={s} now={now} />)}
+        {pager &&
+          entries.map((entry) =>
+            entry.kind === "brief" ? (
+              <BriefMessage key={`brief/${entry.brief.id}`} brief={entry.brief} mark={briefMark ?? ""} manut={manut} s={s} now={now} />
+            ) : (
+              <Message key={entry.message.key} m={s.mac} w={{ manut }} message={entry.message} s={s} now={now} />
+            ),
+          )}
       </>
     );
   }
@@ -413,11 +444,20 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
   );
 }
 
+/** The newest posts that are shown, and the pinned one after them when it is older than those. */
+function shownPosts(posts: readonly FeedPost[], pinned: string | undefined, count: number): FeedPost[] {
+  const top = posts.slice(0, count);
+  const extra = pinned && !top.some((p) => p.id === pinned) ? posts.find((p) => p.id === pinned) : undefined;
+  return extra ? [...top, extra] : top;
+}
+
 /** Home's feed card: Manut's updates for the workspace, newest first, each its one sentence and when. */
-export function FeedCard({ feed, words, w, s, now, retry, more, open }: {
+export function FeedCard({ feed, words, w, s, now, retry, pinned, partial = false, open }: {
   feed: Part<FeedPost[]>;
-  /** Older posts: the cursor the API gave (null at the end), how reading the next page is going, and the read. */
-  more?: { next: string | null; state: "idle" | "busy" | "failed"; read: () => void };
+  /** A later page of the feed failed: the posts read are drawn, with Try again beneath them. */
+  partial?: boolean;
+  /** The post the brief card opens to: shown even when newer posts push it past the lines shown, so opening the card lands on it. */
+  pinned?: string | undefined;
   /** Where a post goes, by what it opens; a post whose place the host has not is read only. */
   open?: { has: { settings: boolean }; go: (place: FeedPlace) => void };
   words: FeedWords;
@@ -431,23 +471,13 @@ export function FeedCard({ feed, words, w, s, now, retry, more, open }: {
   let body: ReactNode;
   if (feed.state === "loading") body = <Skeleton label={words["mfeed.loading"]} lines={["100%", "72%"]} />;
   else if (feed.state === "failed") body = <ReadError w={w} offline={feed.offline} retry={retry} testId="feed-error" />;
-  // A page can hold a cursor and no post this phone can show; the control stays so the older posts can still be reached.
-  else if (feed.value.length === 0 && more?.next == null) body = <p className="hint">{words["mfeed.empty"]}</p>;
+  else if (feed.value.length === 0) body = <p className="hint">{words["mfeed.empty"]}</p>;
   else {
     const held = feed.value.length;
-    const canMore = held > shown || more?.next != null;
-    const showMore = () => {
-      // Posts already held are shown first; the next page is read only when they are all on screen.
-      if (held > shown) setShown(shown + FEED_SHOWN);
-      else if (more) {
-        more.read();
-        setShown(shown + FEED_SHOWN);
-      }
-    };
     body = (
       <>
         <ul className="pf-feed" data-testid="feed-list">
-          {feed.value.slice(0, shown).map((post) => {
+          {shownPosts(feed.value, pinned, shown).map((post) => {
             const place = open ? destinationOf(post.opens, open.has) : null;
             const inner = (
               <>
@@ -472,13 +502,8 @@ export function FeedCard({ feed, words, w, s, now, retry, more, open }: {
             );
           })}
         </ul>
-        {more?.state === "failed" && (
-          <p role="status" data-testid="feed-more-error">
-            {w.earlierUpdatesFailed}
-          </p>
-        )}
-        {canMore && (
-          <Button kind="quiet" busy={more?.state === "busy"} busyLabel={w.readingEarlierUpdates} onClick={showMore} testId="feed-more">
+        {held > shown && (
+          <Button kind="quiet" onClick={() => setShown(shown + FEED_SHOWN)} testId="feed-more">
             {w.showEarlierUpdates}
           </Button>
         )}
@@ -487,10 +512,12 @@ export function FeedCard({ feed, words, w, s, now, retry, more, open }: {
   }
   return (
     <section className="pf-card-box pf-feed-box" aria-labelledby="pf-feed-title" data-testid="home-feed">
-      <h3 id="pf-feed-title" className="pf-day">
+      {/* Focusable by script only, so the morning brief's card can bring the person here (item 350a). */}
+      <h3 id="pf-feed-title" className="pf-day" tabIndex={-1}>
         {words["mfeed.title"]}
       </h3>
       {body}
+      {partial && feed.state === "ok" ? <ReadError w={w} offline={false} retry={retry} testId="feed-partial" /> : null}
     </section>
   );
 }

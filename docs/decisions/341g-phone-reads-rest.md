@@ -1,6 +1,6 @@
 # Item 341g: the phone reads the workspace, the rest
 
-Row 341g of `docs/plan.md` (#571's leftovers): a reply in a task chat, what a feed post opens, and older pages of the feed.
+Row 341g of `docs/plan.md` (#571's leftovers): a reply in a task chat, what a feed post opens.
 The calls below were made while building it.
 
 | Date | Decision | Why, and what it costs | By | Undo by |
@@ -11,7 +11,5 @@ The calls below were made while building it.
 | 7 Dec 2026 | A reply and an earlier-page read of the same chat never run together | Each ends by replacing the messages held, as for the lifelong conversation (341e) | Claude | Merge results instead |
 | 7 Dec 2026 | Two refusals are added for a task chat: `thread_full` (409) and `thread_gone` (404 `thread_not_found`) | The lifelong conversation's `refusalOf` has no word for them, and `/app/`'s lifted rules stay as they were | Claude | Fold them into `unavailable` |
 | 7 Dec 2026 | A post opens by its kind: a job to the Manut tab, a routine to More, an app page to Settings; where the host has no Settings the post is read only | The phone has no page for one job or one routine, and the API's `opens` ids name a job or a routine, not a chat. Taking a job id for a chat id would open the wrong thing. The ids are not kept at all, only the kind. Cost: a tap does not land on the exact job | Claude | `destinationOf` in `cloud/reads.ts` |
-| 7 Dec 2026 | The feed card shows five posts, and Show earlier updates shows five more of those held, reading the next page only when all held are on screen | One page is 50 posts; showing them all at once would push Home's other cards off the screen | Claude | `FEED_SHOWN` in `CloudPages.tsx` |
-| 7 Dec 2026 | The phone holds at most 200 posts (`FEED_HOLD_MAX`), as many as the API keeps; a page with nothing new, or reaching the limit, ends the walk | A cursor that only repeats must not loop, and a page beyond what the API keeps has nothing to add | Claude | Remove the check in `readEarlierFeed` |
-| 7 Dec 2026 | An older feed page read is dropped if the workspace, load or screen changed, and one is read at a time; a failure keeps the posts and the cursor and says so | CodeRabbit's rules 1 and 2 | Claude | None |
 | 7 Dec 2026 | An unknown reply, a 503 `chat_unavailable` (the commit may have stored both messages) and a 200 with an unreadable body all read the chat again in place, with the box mounted and Send locked until the read ends; the box takes at most 8,000 units (`CLOUD_MESSAGE_MAX`) | CodeRabbit rules 2, 7 and 6 on #705: a repeated send must not add a second copy, and a newer draft must survive | Claude | Treat a 503 as unavailable and call `load()` |
+| 7 Dec 2026 | The feed card shows five posts, and Show earlier updates shows five more of those held; it reads no page itself, since the feed read follows `next` for up to ten pages (item 350a) | Alpha's eager walk (`readFeed`) made 341g's own page-by-page read redundant, and two readers of one cursor would race (CodeRabbit rule 1) | Claude | Re-add a page read behind the button, reading one page at a time |

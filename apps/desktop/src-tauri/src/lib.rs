@@ -78,6 +78,7 @@ mod local_door;
 mod local_socket;
 mod remote_keys;
 mod remote_gate;
+mod remote_passkey;
 #[cfg(all(test, unix))]
 mod pty_bench;
 mod pty_open;
@@ -1584,6 +1585,25 @@ async fn workflows_write(name: String, text: String) -> Result<String, String> {
 async fn workflows_replace(name: String, text: String, was: String) -> Result<String, String> {
     let home = user_home()?;
     tauri::async_runtime::spawn_blocking(move || workflows::replace(&home, &name, &text, &was).map(|p| p.to_string_lossy().into_owned()).map_err(str::to_string))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Settings › Workflows' Delete (item 271c): removes a workflow file only while it is still the text whose SHA-256 is `was`
+/// (workflows.rs `remove`), with its allowance. A short code on a refusal (`name`, `link`, `missing`, `changed`, `unwritable`).
+#[tauri::command]
+async fn workflows_remove(name: String, was: String) -> Result<(), String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || workflows::remove(&home, &name, &was).map_err(str::to_string)).await.map_err(|e| e.to_string())?
+}
+
+/// Settings › Workflows' Rename (item 271c): moves a workflow file to a new name, only while it is still the text whose SHA-256
+/// is `was`, and never onto a name that is taken (workflows.rs `rename`). Answers the new path, or a short code (`name`,
+/// `exists`, `link`, `missing`, `changed`, `unwritable`). The new name is not allowed to run: the person allows it again.
+#[tauri::command]
+async fn workflows_rename(from: String, to: String, was: String) -> Result<String, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || workflows::rename(&home, &from, &to, &was).map(|p| p.to_string_lossy().into_owned()).map_err(str::to_string))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -3209,6 +3229,8 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         workflows_folder,
         workflows_write,
         workflows_replace,
+        workflows_remove,
+        workflows_rename,
         workflows_project,
         workflows_allowed,
         workflows_allow,
@@ -3359,6 +3381,11 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         remote_gate::remote_gate_end,
         remote_gate::remote_gate_reset,
         remote_gate::remote_gate_file,
+        remote_gate::remote_passkey_begin,
+        remote_gate::remote_passkey_issue,
+        remote_gate::remote_passkey_verify,
+        remote_gate::remote_passkey_spend,
+        remote_gate::remote_passkey_revoke,
         remote_pairing,
         remote_host_make,
         remote_host_sign,

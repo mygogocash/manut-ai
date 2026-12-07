@@ -419,12 +419,22 @@ export function createMobilePrefsStore(
   // read failed). Every read replays them over what it found, and the next successful read saves them, so a later load
   // can neither drop a pin the person still sees nor leave it out of storage. Cleared only by a successful write.
   let unsaved: PendingOp[] = [];
+  // Mutations whose own write was skipped because a newer one is queued right behind and writes the final state. They are
+  // kept until that covering write succeeds: if it fails they join `unsaved` in order, so a later replay cannot restore an
+  // older value (item crfd, CodeRabbit on #513). Only the queue's tasks touch it, so it is never changed mid-write.
+  let skipped: PendingOp[] = [];
   let latestMutationId = 0;
   // The newest mutation id that was queued before a load. A mutation at or below it must still run: skipping it because a
   // newer one follows would let that load read storage without it and revert it in memory.
   let loadBarrierId = 0;
   // True once a read was made or is under way; a readSync backing counts as read at construction.
   let hydrationStarted = Boolean(backing?.readSync);
+
+  // A successful write or removal has saved these replay entries: they are dropped, by identity, so a later replay does not lay
+  // them over newer state. Entries recorded after the saved snapshot are not in the list and stay.
+  const saved = (entries: readonly PendingOp[]) => {
+    pendingDuringLoad = pendingDuringLoad.filter((op) => !entries.includes(op));
+  };
 
   const enqueue = <T>(work: () => Promise<T>): Promise<T> => {
     const next = ioQueue.then(work);
@@ -462,9 +472,13 @@ export function createMobilePrefsStore(
     if (!backing) return;
     try {
       const last = unsaved[unsaved.length - 1];
+      // What the document being saved already holds: the replay entries recorded so far. Those made while it is written stay.
+      const covered = [...pendingDuringLoad];
       if (last?.kind === "reset" && mobilePrefsEqual(current, DEFAULT_MOBILE_PREFS)) await backing.remove();
       else await backing.write(serializeMobilePrefs(current));
       unsaved = [];
+      skipped = [];
+      saved(covered);
     } catch (error) {
       report(error);
     }
@@ -519,24 +533,32 @@ export function createMobilePrefsStore(
         const opId = ++latestMutationId;
         // The write is queued before listeners run, so a subscriber that resets during notify queues its removal after it
         // and the replay keeps the order the person saw.
+        const op: PendingOp = { kind: "patch", patch: copyPatch(patch) };
         queued = enqueue(async () => {
-          // Coalesce rapid updates: a newer mutation or reset queued right behind this one will write the final state.
-          if (opId !== latestMutationId && opId > loadBarrierId) return current;
+          // Coalesce rapid updates: a newer mutation or reset queued right behind this one will write the final state. This
+          // one is kept until that write succeeds.
+          if (opId !== latestMutationId && opId > loadBarrierId) {
+            skipped.push(op);
+            return current;
+          }
           // Never write over storage that was not read: retry the read, and hold the write back if it still fails.
           if (!hydrated && !(await readAndReplay())) {
-            unsaved.push({ kind: "patch", patch: copyPatch(patch) });
+            unsaved.push(...skipped, op);
+            skipped = [];
             return current;
           }
           try {
+            // The document holds every mutation accepted so far, so the replay entries recorded up to now are saved by it and
+            // must not be replayed over newer state later; entries recorded while it is written are not in it and stay.
+            const covered = [...pendingDuringLoad];
             await backing.write(serializeMobilePrefs(current));
             unsaved = [];
-            // The document just written holds every patch recorded before the read recovered, so none is replayed again: a
-            // later load that read a newer choice would otherwise put the old one back (CodeRabbit on #493). While a load is
-            // in flight its own finally block retires them.
-            if (inFlightLoads === 0 && hydrated) pendingDuringLoad = [];
+            skipped = [];
+            saved(covered);
           } catch (error) {
             report(error);
-            unsaved.push({ kind: "patch", patch: copyPatch(patch) });
+            unsaved.push(...skipped, op);
+            skipped = [];
           }
           return current;
         });
@@ -550,6 +572,8 @@ export function createMobilePrefsStore(
       if (inFlightLoads > 0 || (backing !== null && !hydrated)) {
         pendingDuringLoad.push({ kind: "reset" });
       }
+      // A removal holds nothing made after it, so it saves only the replay entries recorded up to now, itself included.
+      const coveredByReset = [...pendingDuringLoad];
       if (!backing) {
         if (changed) notify();
         return Promise.resolve(current);
@@ -558,13 +582,19 @@ export function createMobilePrefsStore(
       // The removal is queued before listeners run, so a subscriber that updates during notify queues its write after it
       // and is not coalesced away by it.
       const removed = enqueue(async () => {
-        if (opId !== latestMutationId && opId > loadBarrierId) return current;
+        if (opId !== latestMutationId && opId > loadBarrierId) {
+          skipped.push({ kind: "reset" });
+          return current;
+        }
         try {
           await backing.remove();
           unsaved = [];
+          skipped = [];
+          saved(coveredByReset);
         } catch (error) {
           report(error);
-          unsaved.push({ kind: "reset" });
+          unsaved.push(...skipped, { kind: "reset" });
+          skipped = [];
         }
         return current;
       });

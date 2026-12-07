@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { threadCommand, threadFragment } from "./threadCommand";
+import { CHAT_COMMANDS, commandsFor, isWholeCommand, threadCommand, threadFragment } from "./threadCommand";
 
 describe("threadCommand", () => {
   it("reads ./thread alone as a new empty thread", () => {
@@ -48,5 +48,45 @@ describe("threadFragment", () => {
     expect(threadFragment("./thread x")).toBeNull();
     expect(threadFragment("see ./th")).toBeNull();
     expect(threadFragment("")).toBeNull();
+  });
+});
+
+describe("./chat and its old name ./thread (item 308b)", () => {
+  it("reads ./chat as the same command, with the same rest of the message", () => {
+    expect(threadCommand("./chat")).toEqual({ start: 0, end: 6, first: "" });
+    expect(threadCommand("  ./chat do X")).toEqual({ start: 2, end: 8, first: "do X" });
+    expect(threadCommand("./chat\nline one\nline two")?.first).toBe("line one\nline two");
+  });
+
+  it("opens the same page by either name: only the token's length differs", () => {
+    const a = threadCommand("./chat fix the 502");
+    const b = threadCommand("./thread fix the 502");
+    expect(a?.first).toBe(b?.first);
+    expect(a?.start).toBe(b?.start);
+  });
+
+  it("is the whole word for ./chat too", () => {
+    for (const text of ["./chats", "./chat.sh", "./chat-x", "./Chat x", "$chat x", "please ./chat do X", "`./chat` x"]) {
+      expect(threadCommand(text)).toBeNull();
+    }
+  });
+
+  it("lists the new name first and the old one after it", () => {
+    expect([...CHAT_COMMANDS]).toEqual(["./chat", "./thread"]);
+    expect(commandsFor("")).toEqual(["./chat", "./thread"]);
+    expect(commandsFor("c")).toEqual(["./chat"]);
+    expect(commandsFor("th")).toEqual(["./thread"]);
+    expect(commandsFor("x")).toEqual([]);
+  });
+
+  it("opens the picker on the beginning of either name and knows a finished one", () => {
+    expect(threadFragment("./c")).toBe("c");
+    expect(threadFragment("./chat")).toBe("chat");
+    expect(threadFragment("./chat x")).toBeNull();
+    expect(threadFragment("./chats")).toBeNull();
+    expect(isWholeCommand("chat")).toBe(true);
+    expect(isWholeCommand("thread")).toBe(true);
+    expect(isWholeCommand("th")).toBe(false);
+    expect(isWholeCommand("")).toBe(false);
   });
 });

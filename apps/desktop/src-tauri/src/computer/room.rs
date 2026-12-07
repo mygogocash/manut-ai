@@ -1919,7 +1919,7 @@ mod tests {
             include_str!("../../../../web/src/approve/strings.ts"),
             include_str!("../../../../web/src/delete/strings.ts"),
             include_str!("../../../../web/src/join/strings.ts"),
-            include_str!("../../../../web/src/app/strings.ts"),
+            include_str!("../../../../../packages/mobile-ui/src/strings/app.ts"),
         ] {
             titles.extend(src.lines().filter(|l| l.trim_start().starts_with("documentTitle: \"")).map(|l| l.split('"').nth(1).unwrap().to_string()));
         }

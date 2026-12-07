@@ -562,7 +562,7 @@ describe("a shop the person owns", () => {
     ...snapshot(),
     approvals: [],
     shops: [
-      { shop: { id: "pilot:a", name: "Baan Mali", owner: "Fon", role: "owner" }, approvals: [], work: work() },
+      { shop: { id: "pilot:a", name: "Northlight Studio", owner: "Fon", role: "owner" }, approvals: [], work: work() },
       { shop: { id: "pilot:b", name: "Ran Pa Noi", owner: "Noi", role: "helper" }, approvals: [] },
     ],
     viewing: "pilot:a",
