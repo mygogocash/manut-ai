@@ -66,8 +66,16 @@ export function versionsOf(items: readonly TimelineItem[], marks: readonly Regen
 /** The answer that now stands for the hidden row `id`, which focus is handed to when it was inside that row; null when `id` is drawn. */
 export function handoverTo(v: Versions, id: string): string | null {
   if (!v.hidden.has(id)) return null;
-  for (const [shown, chain] of v.byAnswer) if (chain.includes(id)) return shown;
-  return v.standsIn.get(id) ?? null;
+  const shownFor = (answer: string): string | null => {
+    for (const [shown, chain] of v.byAnswer) if (chain.includes(answer)) return shown;
+    return null;
+  };
+  const direct = shownFor(id);
+  if (direct) return direct;
+  // The answer a repeated message stood in for may itself have been regenerated since, so it is resolved through the chains to the
+  // answer that is drawn now, never left on a hidden intermediate.
+  const stood = v.standsIn.get(id);
+  return stood === undefined ? null : (shownFor(stood) ?? stood);
 }
 
 /** The version a flip shows: `pick` (0-based, from the person's flips) kept inside what there is, the newest when none was picked. */

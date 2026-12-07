@@ -118,4 +118,13 @@ describe("review fixes (item 324b, #710)", () => {
     expect(handoverTo(v, "u2")).toBe("a2");
     expect(handoverTo(v, "u1")).toBeNull();
   });
+
+  it("hands a repeated message of a twice-regenerated answer to the final drawn answer", () => {
+    const items = [user("u1", "hi"), bot("a1"), user("u2", "hi"), bot("a2"), user("u3", "hi"), bot("a3")];
+    const v = versionsOf(items, [{ from: "a1", text: "hi" }, { from: "a2", text: "hi" }]);
+    expect(v.hidden.has("a2")).toBe(true);
+    expect(handoverTo(v, "u2")).toBe("a3");
+    expect(handoverTo(v, "u3")).toBe("a3");
+    expect(handoverTo(v, "a1")).toBe("a3");
+  });
 });
