@@ -226,13 +226,16 @@ export function usePhoneControls(input: UsePhoneControlsInput): PhoneControlsSta
       now: stableNow,
       onEnded: handleEnded,
       // A deletion that began under an earlier session ends nothing of the account signed in now.
+      // Each of these three reaches the account hook and the offline store, so none runs once the frame has unmounted:
+      // the epoch stops changing then, and a replacement frame on the same store would lose its own offline copy.
       onDeleted: () => {
-        if (sameSession()) handleDeleted();
+        if (mounted.current && sameSession()) handleDeleted();
       },
       onSessionOver: () => {
-        if (sameSession()) handleSessionOver();
+        if (mounted.current && sameSession()) handleSessionOver();
       },
       onJarCleanupFailed: () => {
+        if (!mounted.current) return;
         // The deletion signs the account out first, which advances the epoch once; only a newer sign-in replaces the session.
         const endedByDeletion =
           deletedEpoch.current === forEpoch && sessionEpoch.current === forEpoch + 1 && !activeSessionRef.current.signedIn;

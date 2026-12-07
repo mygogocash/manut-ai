@@ -152,6 +152,21 @@ describe("an export's frame and a signed-out answer (CodeRabbit on #766)", () =>
     expect(input.isStillActive?.()).toBe(false);
   });
 
+  it("drops a late deletion, signed-out or jar-failure callback after the frame unmounted", () => {
+    const t = setup();
+    const hook = renderHook((p: UsePhoneControlsInput) => usePhoneControls(p), { initialProps: t.props({ session: t.session, known: [OWNER] }) });
+    const input = t.inputs[0]!;
+    t.updatePrefs.mockClear();
+    hook.unmount();
+    input.onSessionOver?.();
+    input.onDeleted();
+    input.onJarCleanupFailed?.();
+    expect(t.updatePrefs).not.toHaveBeenCalled();
+    expect(t.account.accountDeleted).not.toHaveBeenCalled();
+    expect(t.account.deletionCleanupFailed).not.toHaveBeenCalled();
+    expect(t.onAccountDeleted).not.toHaveBeenCalled();
+  });
+
   it("applies a confirmed signed-out answer once, to the session that asked, and not to a later one", () => {
     const t = setup();
     const hook = renderHook((p: UsePhoneControlsInput) => usePhoneControls(p), { initialProps: t.props({ session: t.session, known: [OWNER] }) });
