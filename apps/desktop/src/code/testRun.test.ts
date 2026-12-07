@@ -63,7 +63,7 @@ const PW_FAIL = text(
   "      6 |   });",
   '      7 |   test("shows the shop name", async () => { expect("Baan Mali").toContain("Mali"); });',
   '      8 |   test("reads the shop ID", async () => { expect(process.env.SHOP ?? "0000000000").toHaveLength(10); });',
-  "        at /Users/fon/baanmali-preorder/tests/promptpay.spec.ts:5:21",
+  "        at /Users/fon/northlight-portal/tests/promptpay.spec.ts:5:21",
   "",
   "    Error Context: test-results/promptpay-promptpay-locks-the-amount-into-the-QR/error-context.md",
   "",
@@ -119,7 +119,7 @@ const PW_FAIL_PROJECT = text(
 
 /** What `playwright test` says when it finds no test to run, and when a spec file has a syntax error (nothing runs at all). */
 const PW_NOTHING = text("Error: No tests found.", "Make sure that arguments are regular expressions matching test files.", "You may need to escape symbols like \"$\" or \"*\" and quote the arguments.", "");
-const PW_SYNTAX = text("SyntaxError: /Users/fon/baanmali-preorder/tests/broken.spec.ts: Unexpected token (3:0)", "", "   at broken.spec.ts:3", "", "  1 | import { test } from \"@playwright/test\";", "  2 | test(\"x\", async () => {", "> 3 |", "    | ^", "");
+const PW_SYNTAX = text("SyntaxError: /Users/fon/northlight-portal/tests/broken.spec.ts: Unexpected token (3:0)", "", "   at broken.spec.ts:3", "", "  1 | import { test } from \"@playwright/test\";", "  2 | test(\"x\", async () => {", "> 3 |", "    | ^", "");
 
 /** unittest (Python 3.9.6), the quiet form: five tests, all passed. */
 const UT_PASS = text(".....", "----------------------------------------------------------------------", "Ran 5 tests in 0.000s", "", "OK", "");
@@ -131,7 +131,7 @@ const UT_FAIL = text(
   "FAIL: test_locks_the_amount_into_the_qr (tests.test_promptpay.PromptPay)",
   "----------------------------------------------------------------------",
   "Traceback (most recent call last):",
-  '  File "/Users/fon/baanmali-preorder/tests/test_promptpay.py", line 6, in test_locks_the_amount_into_the_qr',
+  '  File "/Users/fon/northlight-portal/tests/test_promptpay.py", line 6, in test_locks_the_amount_into_the_qr',
   '    self.assertEqual("59.00", os.environ.get("WANT", "59.00"))',
   "AssertionError: '59.00' != '590.00'",
   "- 59.00",
@@ -153,15 +153,15 @@ const UT_MIXED = text(
   "ERROR: test_reads_the_shop_id (tests.test_promptpay.PromptPay)",
   "----------------------------------------------------------------------",
   "Traceback (most recent call last):",
-  '  File "/Users/fon/baanmali-preorder/tests/test_promptpay.py", line 11, in test_reads_the_shop_id',
-  '    raise ValueError("no PROMPTPAY_SHOP_ID")',
-  "ValueError: no PROMPTPAY_SHOP_ID",
+  '  File "/Users/fon/northlight-portal/tests/test_promptpay.py", line 11, in test_reads_the_shop_id',
+  '    raise ValueError("no PROMPTPAY_ID")',
+  "ValueError: no PROMPTPAY_ID",
   "",
   "======================================================================",
   "FAIL: test_locks_the_amount_into_the_qr (tests.test_promptpay.PromptPay)",
   "----------------------------------------------------------------------",
   "Traceback (most recent call last):",
-  '  File "/Users/fon/baanmali-preorder/tests/test_promptpay.py", line 6, in test_locks_the_amount_into_the_qr',
+  '  File "/Users/fon/northlight-portal/tests/test_promptpay.py", line 6, in test_locks_the_amount_into_the_qr',
   '    self.assertEqual("59.00", "590.00")',
   "AssertionError: '59.00' != '590.00'",
   "",
@@ -766,7 +766,7 @@ describe("a test run's output", () => {
 
     it("reads a hook that failed as the test it was for, and says nothing of tests when none ran or none were found", () => {
       const hook = 'promptpay > "before all" hook for "builds the payload"';
-      expect(read("mocha-hook-failed")).toEqual({ kind: "failed", failed: 1, total: 1, names: [hook], wrong: [{ name: hook, lines: ["Error: no PROMPTPAY_SHOP_ID"] }] });
+      expect(read("mocha-hook-failed")).toEqual({ kind: "failed", failed: 1, total: 1, names: [hook], wrong: [{ name: hook, lines: ["Error: no PROMPTPAY_ID"] }] });
       expect(read("mocha-pending")).toEqual({ kind: "unknown", why: "no_tests" });
       expect(read("mocha-empty")).toEqual({ kind: "unknown", why: "no_tests" });
       expect(read("mocha-no-files")).toEqual({ kind: "unknown", why: "no_summary" });
@@ -2084,7 +2084,7 @@ describe("the runner a command names", () => {
 });
 
 describe("where a command runs its tests, for a lane in a folder of its own", () => {
-  const LANE = "/Users/fon/.manut/lanes/baanmali-preorder/promptpay-qr";
+  const LANE = "/Users/fon/.manut/lanes/northlight-portal/promptpay-qr";
   const HOME = "/Users/fon";
   const outside = (line: string) => testsRunOutside(line, LANE, HOME);
 
@@ -2096,13 +2096,13 @@ describe("where a command runs its tests, for a lane in a folder of its own", ()
 
   it("runs them outside when the words send them to another folder: the developer's own, another lane's, up and out", () => {
     for (const line of [
-      "cd /Users/fon/work/baanmali-preorder && pnpm test",
-      "cd ~/work/baanmali-preorder && pnpm test",
+      "cd /Users/fon/work/northlight-portal && pnpm test",
+      "cd ~/work/northlight-portal && pnpm test",
       "cd ../other-lane && pnpm test",
       "pushd /tmp && vitest run",
-      "pnpm -C /Users/fon/work/baanmali-preorder test",
+      "pnpm -C /Users/fon/work/northlight-portal test",
       "pnpm --dir ../.. test",
-      "yarn --cwd=/Users/fon/work/baanmali-preorder test",
+      "yarn --cwd=/Users/fon/work/northlight-portal test",
       "cd && pnpm test",
     ]) {
       expect(outside(line), line).toBe(true);
@@ -2118,7 +2118,7 @@ describe("where a command runs its tests, for a lane in a folder of its own", ()
   });
 
   it("runs none outside when it runs no tests, wherever it goes", () => {
-    expect(outside("cd /Users/fon/work/baanmali-preorder && pnpm build")).toBe(false);
+    expect(outside("cd /Users/fon/work/northlight-portal && pnpm build")).toBe(false);
     // a quoted word is one word: no `cd` here
     expect(outside('git commit -m "cd /tmp && pnpm test"')).toBe(false);
   });

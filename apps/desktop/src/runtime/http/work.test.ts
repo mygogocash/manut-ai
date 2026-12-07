@@ -99,12 +99,12 @@ describe("the team's state", () => {
   it("is none for a read with no team, and counts the routines a pause would hold", () => {
     expect(teamStateOf(snap([]))).toBeNull();
     const routine = (id: string, paused: boolean): TeamRoutine => ({ id, name: id, action: "brief", member: "ton", when: "", timeZone: "Asia/Bangkok", asksFirst: false, paused, next: null, trigger: null, allowance: null, allowable: false });
-    const state = teamStateOf(snap([], { team: { paused: true, since: T - 60_000, members: ["ton"] }, routines: [routine("r1", false), routine("r2", true)] }));
+    const state = teamStateOf(snap([], { team: { paused: true, since: T - 60_000, members: ["ton"], names: {}, faceRevs: {} }, routines: [routine("r1", false), routine("r2", true)] }));
     expect(state).toEqual({ paused: true, since: (T - 60_000) / 1000, members: ["ton"], routines: 1, running: [], holds: "routines",
       // the members the owner can still add from their templates (item 237e)
       templates: ["nam", "pim"], pausedMembers: {} });
     // A member the owner paused alone, in seconds as `since` is.
-    expect(teamStateOf(snap([], { team: { paused: false, since: null, members: ["ton"], pausedMembers: { ton: T } } }))?.pausedMembers).toEqual({ ton: T / 1000 });
+    expect(teamStateOf(snap([], { team: { paused: false, since: null, members: ["ton"], names: {}, faceRevs: {}, pausedMembers: { ton: T } } }))?.pausedMembers).toEqual({ ton: T / 1000 });
   });
 });
 

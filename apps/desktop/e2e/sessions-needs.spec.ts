@@ -104,8 +104,8 @@ test("a Claude Code session's approval shows in the needs strip and is answered 
   const card = page.getByTestId("timeline").getByTestId("card-approval");
   await expect(card).toBeFocused();
   await expect(page.getByTestId("composer")).toHaveAttribute("placeholder", "Answer above, or type to reply");
-  await card.getByRole("button", { name: "Allow once" }).click();
-  await expect(page.getByTestId("card-line")).toContainText("Allowed once");
+  await card.getByRole("button", { name: "Approve" }).click();
+  await expect(page.getByTestId("card-line")).toContainText("Approved");
   await expect(strip).toHaveCount(0);
   await expect(row).not.toHaveAttribute("data-needs-you", "true");
   await expect(row.getByTestId("needs")).toHaveCount(0);
@@ -134,7 +134,7 @@ test("⌘J walks a bot's ask and a session's ask in age order", async ({ page })
   await expect(card.locator(".card-cmd")).toHaveText("rm -rf ./build");
   // the focused card's own keys answer it: 1 = Deny
   await page.keyboard.press("1");
-  await expect(page.getByTestId("card-line")).toContainText("Denied");
+  await expect(page.getByTestId("card-line")).toContainText("Not approved");
   await expect(page.getByTestId("needs-strip")).toContainText("1 needs you");
   // and ⌘J wraps back to the bot
   await page.keyboard.press(`${key}+j`);

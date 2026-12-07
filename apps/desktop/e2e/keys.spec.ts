@@ -252,7 +252,7 @@ test("the keys that stay fixed are listed with why, and have nothing to change (
   await page.keyboard.press(`${mod}+,`);
   await shortcutsPage(page);
   const card = page.getByTestId("fixed:key.cardKeys");
-  await expect(card).toContainText("Deny · Allow once · Allow for session (focused card)");
+  await expect(card).toContainText("Deny · Approve · Allow for the rest of this chat (focused card)");
   await expect(card).toContainText("An approval's keys stay where its card says they are, so nothing is allowed by a key you did not mean.");
   await expect(card.getByTestId("keys-now")).toHaveText("1 · 2 · 3");
   await expect(card.locator(".st-tag")).toHaveText("Fixed");

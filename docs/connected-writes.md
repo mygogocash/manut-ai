@@ -188,7 +188,8 @@ and faces, and Buddy's model, are settings an owner may never touch.
     oldest turns still go first and never the newest message. A message read back carries `file: { name, chars }`, not the
     words. The export carries the file with its message, and every wipe removes it.
   - Pictures and PDFs are not in this slice: the gateway would have to carry the provider's image and document blocks and
-    hold their cost against the cap before the call (row 238j).
+    hold their cost against the cap before the call. Their design is `docs/buddy-files.md` (item 238j, 6 Dec 2026), with
+    the cost hold built and rows 238j1 to 238j4 to build the rest.
 - **Approval: none.** The file is the owner's own, given to Buddy, who only talks. It reaches the model under the shop's
   consent to cloud work as the owner's words do (403 `consent_required` without it), costs one message's call inside the
   cap, and sends, posts, pays and deletes nothing.
@@ -283,8 +284,8 @@ and faces, and Buddy's model, are settings an owner may never touch.
 ### 6. Rename a member or change its face (`bots.rename`, `bots.set_avatar`)
 
 - **Where the owner meets it.** Settings, on a member's page: the picture and the display name
-  (`src/settings/BotIdentity.tsx`, which squares a picture to 256 pixels as PNG before it sends it). On Connected both answer
-  "not yet" (`host.ts:1453-1454`), and `bots.avatar` answers none (`host.ts:1372`).
+  (`src/settings/BotIdentity.tsx`, which squares a picture to 256 pixels as PNG before it sends it). Before item 238h Connected
+  answered both "not yet" and `bots.avatar` answered none; since it, Connected renames (`HTTP_CAPABILITIES.rename` is on).
 - **The API.** The team is `{ paused, since, members }` in the shop's routine state (`apps/api/src/routine-store.ts:69-75`),
   with no names and no faces. New, beside the team's other routes:
   - `POST /v1/team/name` with exactly `{ member, name }`: a member the shop has on, the name at most 64 characters on one line
@@ -304,7 +305,11 @@ and faces, and Buddy's model, are settings an owner may never touch.
 - **The desktop.** `bots.rename`, `bots.set_avatar` and `bots.avatar` through those routes, for a shop the person owns and the
   shop viewed; `team()` (`view.ts:119`) draws the API's names and face revisions. The kept read keeps the names (the cache's
   version moves) and no faces, which are read again once the API answers. A helper's session reads no team, so a helper sees
-  the roster's names.
+  the roster's names. A change is applied to what is shown only when it is the newest of that member sent and no newer revision is
+  held (two changes can answer in either order); a kept read shown after the link dropped shows no picture and reads none; a read of
+  a face that finds the shop left drops it as every read does; and the Avatar's picture cache is keyed by shop as well as member and
+  revision, forgets a read that gave none, and so asks again after a failure. The shell lets `POST /v1/team/face` carry a body of
+  about 428 KiB (a 320 KiB picture, base64) and every other route 256 KiB.
 - **What the owner sees.** The field waits while it is on its way, then shows what the API holds; a refusal in words ("Use a
   PNG, JPEG or WebP picture", "That picture is too large"); no answer: "No reply from the API. Checking whether it changed."
 - **Practice instead.** `bots.rename` keeps a name of up to 64 characters and `bots.set_avatar` a picture of up to 2 MB, in
@@ -319,7 +324,8 @@ and faces, and Buddy's model, are settings an owner may never touch.
   that names a `model` is refused. The gateway prices three (`MODEL_PRICES`, `apps/api/src/model-price.ts:32-39`): Sonnet costs
   twenty times what Haiku does a token, and Opus forty. New:
   - `GET /v1/chat/model` answers `{ model, models: { id, inputMicrosUsd, outputMicrosUsd }[] }`: the shop's choice, and the
-    table's models with their prices.
+    table's models with their prices (built in item 238i, with `inputSatangPerMillion` and `outputSatangPerMillion` added so the menu
+    never does money arithmetic; the desktop's half is row 238ib).
   - `POST /v1/chat/model` with exactly `{ model }`, one the table prices (400 `unknown_model` otherwise), answers
     `{ model }`. The choice is kept with the shop's chat records, in the export and gone with the wipe; the log has
     `chat.model_changed` naming the model.
@@ -339,6 +345,13 @@ and faces, and Buddy's model, are settings an owner may never touch.
   holds, with the reason; no answer: "No reply from the API. Checking whether it changed."
 - **Practice instead.** A member's model is the demo's list. Buddy's is the one his coding agent runs, chosen in the agent
   box (`agent.set`), and `chat.set_model` refuses a change for him (`mock/host.ts:1129-1147`).
+
+- **Built (item 238h, 4 Dec 2026).** The API half is `apps/api/src/team-face.ts` (the checks) with the routes in `routines.ts` and the
+  records in `routine-store.ts`, tested in `apps/api/test/team-face.test.ts` and, for "a name is in no prompt", `workers.test.ts`;
+  the desktop's is `src/runtime/http/identity.ts` with `renameMember`, `setFace` and `faceOf` in `host.ts`, tested in `identity.test.ts`.
+  Each choice where the build differs from what is written above is a row in `docs/decisions/238h-member-face.md`: a face's bytes sit
+  under their own key and only a revision is in the read, the cache file's version stays 6, and the log names a member by a new
+  subject key `memberId`.
 
 ## What stays not yet
 
@@ -366,7 +379,8 @@ holding its requests (`docs/runtime-adapter.md:538-542`, `:1315-1316`).
 2. **For the owner.** May a shop pick a dearer model for Buddy (238i)? Sonnet costs twenty times what Haiku does a token and
    Opus forty, inside the same monthly cap.
 3. **For the owner.** Pictures and PDFs to Buddy (238j): each costs more than words, and whether the consent to cloud work
-   should name attached files is a question of its terms.
+   should name attached files is a question of its terms. Answered 6 Dec 2026: yes, with the worst cost held first
+   (`docs/buddy-files.md`).
 4. **For the owner.** Should a helper see the names the owner gave the team? A helper's session reads no team today, and
    would need a read of the names alone.
 
@@ -383,6 +397,6 @@ holding its requests (`docs/runtime-adapter.md:538-542`, `:1315-1316`).
 | next | 238g. Steer is "Do it again" with a note (5): `POST /v1/jobs/redo` with exactly `{ taskId, note }` runs the job again as a new attempt of its member on the same task, the note the owner's words in the request, refused while it runs, for Ton's append, while paused; `jobs.redo` on the job view, `chat.steer` answering `rejected` on Connected, and "Ask about this job" opening a conversation with Buddy. Tests: the note masked and never fenced as a customer's, a customer's instruction still fenced, each refusal | 238e | Opus |
 | next | 238h. A member's name and face (6): `POST /v1/team/name` (64 characters, one line, masked), `POST /v1/team/face` (PNG, JPEG or WebP by their first bytes, never SVG, 320 KiB), `GET /v1/team/face`, and `names` and `faceRevs` in `GET /v1/routines`' team; `bots.rename`, `bots.set_avatar` and `bots.avatar` through them; names in the kept read, faces not. Tests: a name in no prompt, an SVG and a mislabelled picture refused, Buddy refused | 238 | Sonnet |
 | next | 238i. Buddy's model for each shop (7): `GET /v1/chat/model` and `POST /v1/chat/model` with exactly `{ model }`, a model the gateway prices; the chat calls the shop's model inside the cap; Connected's `models` capability for Buddy at a shop the person owns, the menu with each model's price | the owner's yes to dearer models | Sonnet |
-| next | 238j. Pictures and PDFs to Buddy (3): first a short design of the gateway carrying the provider's image and document blocks and holding their worst cost against the cap before the call, then rows | 238d; the owner's yes | Opus |
+| built | 238j. Pictures and PDFs to Buddy (3): the design in `docs/buddy-files.md` and the gateway's cost hold; rows 238j1 to 238j4 there | 238d; the owner's yes | Opus |
 
 Row 239 waits on 238e (Row 239, above).

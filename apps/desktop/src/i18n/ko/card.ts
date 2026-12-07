@@ -17,9 +17,9 @@ export const card: Record<keyof typeof en, string> = {
   "card.turnedOff": "껐어요",
 
   // chat: cards, model picker, composer, activity, links, media, notices (i18n 0.2.5)
-  "card.deny": "거부",
-  "card.allowOnce": "한 번 허용",
-  "card.allowSession": "이 세션 동안 허용",
+  "card.deny": "나중에",
+  "card.allowOnce": "승인",
+  "card.allowSession": "이 채팅이 끝날 때까지 허용",
   "card.approvalNeeded": "승인이 필요해요",
   "card.inCwd": "{cwd}에서",
   "card.command": "명령 전체",
@@ -46,10 +46,10 @@ export const card: Record<keyof typeof en, string> = {
   "card.subagentAsks": "서브에이전트 {name}의 요청",
 
   // resolved cards, errors, run prefills, link chip words (i18n 0.2.5)
-  "card.allowedOnce": "한 번 허용함",
-  "card.allowedSession": "이 세션 동안 허용함",
+  "card.allowedOnce": "승인함",
+  "card.allowedSession": "이 채팅이 끝날 때까지 허용함",
   "card.allowedAlways": "항상 허용함",
-  "card.denied": "거부함",
+  "card.denied": "승인하지 않음",
   "card.timedOut": "시간 초과",
   "card.answeredElsewhere": "다른 곳에서 답함",
   "card.notAnswered": "답하지 않음",
@@ -66,4 +66,20 @@ export const card: Record<keyof typeof en, string> = {
   "card.passSend": "{owner} 님에게 보내기",
   "card.passCancel": "취소",
   "card.heldElsewhere": "다른 창에서 답해 주세요",
+  // item 309: an approval card's one plain sentence (chat/cards/plain.ts), and the exact action under Details
+  "card.plain.run": "이 Mac에서 명령을 실행할까요?",
+  "card.plain.change": "{file} 파일을 바꿀까요?",
+  "card.plain.changeN": "파일 {n}개를 바꿀까요?",
+  "card.plain.changeAny": "이 Mac의 파일을 바꿀까요?",
+  "card.plain.delete": "{file} 파일을 삭제할까요?",
+  "card.plain.deleteN": "파일 {n}개를 삭제할까요?",
+  "card.plain.deleteAny": "이 Mac의 파일을 삭제할까요?",
+  "card.plain.read": "{file} 파일을 읽을까요?",
+  "card.plain.readN": "파일 {n}개를 읽을까요?",
+  "card.plain.readAny": "이 Mac의 파일을 읽을까요?",
+  "card.plain.fetch": "웹 페이지를 열까요?",
+  "card.plain.tool": "{tool} 도구를 사용할까요?",
+  "card.details": "자세히",
+  "card.askedAs": "에이전트의 말: {title}",
+  "card.files": "파일",
 };

@@ -8,7 +8,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { openCode } from "./start";
 
-const ROOT = "/home/you/code/baanmali-preorder";
+const ROOT = "/home/you/code/northlight-portal";
 
 /** A Claude Code session in the project, started with `first`, its view open. */
 async function startIn(page: Page, first: string): Promise<string> {
@@ -50,9 +50,9 @@ inBothViews("Kit asks before an install, says what it does, and Always allow let
   const card = page.getByTestId("card-approval");
   await expect(card.locator(".card-cmd")).toHaveText("pnpm add qrcode");
   await expect(page.getByTestId("card-kit-say")).toHaveText("Adds 1 package to the project.");
-  await expect(card.locator("button")).toHaveText(["No", "Allow once", "Always allow in this project"]);
+  await expect(card.locator("button")).toHaveText(["Not now", "Approve", "Always allow in this project"]);
   await card.locator('[data-choice="always"]').click();
-  await expect(page.getByTestId("card-line").last()).toContainText("Allowed once");
+  await expect(page.getByTestId("card-line").last()).toContainText("Approved");
   await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("manut.kit.projects") ?? "{}"))).toMatchObject({ [ROOT]: { rules: [{ words: ["pnpm", "add"] }] } });
 
   await send(page, id, "/kit install");
@@ -65,11 +65,11 @@ inBothViews("a read outside the project is stopped, shown on the Code page, and 
   const id = await startIn(page, "/kit test");
   await expect(page.getByTestId("card-line").last()).toContainText("Kit did it alone");
   await send(page, id, "/kit outside");
-  await expect(page.getByTestId("card-line").last()).toContainText("Blocked: outside baanmali-preorder");
+  await expect(page.getByTestId("card-line").last()).toContainText("Blocked: outside northlight-portal");
 
   await openCode(page);
   const panel = page.getByTestId("kit-panel");
-  await expect(panel.getByTestId("kit-blocked")).toContainText("Kit tried to read a file outside baanmali-preorder. It was stopped.");
+  await expect(panel.getByTestId("kit-blocked")).toContainText("Kit tried to read a file outside northlight-portal. It was stopped.");
   await expect(panel.getByTestId("kit-blocked")).toContainText("/home/you/Documents/tax-2026.xlsx");
   await panel.getByTestId("kit-allow-folder").click();
   await expect(panel.getByTestId("kit-blocked")).toHaveCount(0);
@@ -96,7 +96,7 @@ inBothViews("the dial's level changes what Kit does alone, and going live still 
   await expect(page.getByTestId("card-line").last()).toContainText("Kit did it alone · Everything in this project");
   await send(page, id, "/kit deploy");
   await expect(page.getByTestId("card-kit-say")).toHaveText("Puts it live. Customers can see it.");
-  await expect(page.getByTestId("card-approval").locator("button")).toHaveText(["No", "Allow once"]);
+  await expect(page.getByTestId("card-approval").locator("button")).toHaveText(["Not now", "Approve"]);
 });
 
 inBothViews("a script run by its name shows what the script runs, from the lane's package.json", async ({ page }) => {
@@ -110,7 +110,7 @@ inBothViews("a key typed into the code is never shown, and a commit then asks wi
   await expect(page.getByText("I put the PromptPay key in src/config.ts.")).toBeVisible();
   await send(page, id, "/kit commit");
   await expect(page.getByTestId("card-kit-key")).toHaveText("This change holds a key (src/config.ts). Move it out before it is saved.");
-  await expect(page.getByTestId("card-approval").locator("button")).toHaveText(["No", "Allow once"]);
+  await expect(page.getByTestId("card-approval").locator("button")).toHaveText(["Not now", "Approve"]);
   expect(await page.evaluate(() => document.body.innerText.includes("sk-FAKE0000000000000000TEST"))).toBe(false);
 
   await openCode(page);

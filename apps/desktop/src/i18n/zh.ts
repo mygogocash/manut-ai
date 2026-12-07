@@ -26,6 +26,7 @@ import { canvas } from "./zh/canvas";
 import { card } from "./zh/card";
 import { carry } from "./zh/carry";
 import { chat } from "./zh/chat";
+import { clink } from "./zh/clink";
 import { cmp } from "./zh/cmp";
 import { cn } from "./zh/cn";
 import { codevisit } from "./zh/codevisit";
@@ -225,6 +226,7 @@ export const zh: Record<Key, string> = {
   ...card,
   ...carry,
   ...chat,
+  ...clink,
   ...cmp,
   ...cn,
   ...codevisit,

@@ -60,7 +60,7 @@ import {
   type HistorySeed,
 } from "./seed";
 import { HELPED_INTRO, HELPED_REFUSAL, HELPED_SHOP, MADE_SHOP, OWN_SHOP, PRACTICE_OWNER_CODE, sampleAsks, sampleShops, SHOPS_SAID, type WaitingAsk } from "./shops";
-import { PracticePeople, type PeopleResult } from "./people";
+import { PracticeHelperPlace, PracticePeople, type PeopleResult } from "./people";
 import { PracticeGoogle, readPracticeGoogleStart, type GoogleResult } from "./google";
 import { PracticeConsent } from "./consent";
 import { isShopTemplateId, MADE_SHOPS_LIMIT, shopNameOf } from "../makeShop";
@@ -241,6 +241,8 @@ export class MockHost {
   private vault = new PracticeVault(0);
   /** The person's own shop's sample people, for Settings › People (people.ts). */
   private people = new PracticePeople(0);
+  /** The person's own usual hours at Ran Pa Noi, which they help at (item 237k). */
+  private helped = new PracticeHelperPlace();
   /** The person's own shop's sample Google Sheet, for Customize › Connections (google.ts). */
   private google = new PracticeGoogle(0);
   /** The consent to cloud work of the person's own shop and of the shops they made here, for Settings › Permission (consent.ts). */
@@ -332,6 +334,7 @@ export class MockHost {
     this.made = [];
     this.vault = new PracticeVault(boot);
     this.people = new PracticePeople(boot);
+    this.helped = new PracticeHelperPlace();
     this.google = new PracticeGoogle(boot, readPracticeGoogleStart());
     this.consent = new PracticeConsent(OWN_SHOP, boot);
     this.routines = ROUTINE_SEED.map((input) => {
@@ -1672,6 +1675,12 @@ export class MockHost {
       const done = this.people.clearAway();
       return done.ok ? { ok: true, value: { away: done.value } } : done;
     }),
+    "people.allowHours": (p) => this.atPeople(p.shop, () => this.people.allowHours(p.helper, p.allowed)),
+    "people.security": () => this.atPeople(this.shop, () => ({ ok: true, value: this.people.security(OWN_SHOP) })),
+    "people.signOutDevice": (p) => this.atPeople(p.shop, () => this.people.signOutDevice(p.helper, p.device)),
+    // The person's own usual hours: only at Ran Pa Noi, which they help at. At a shop of their own they are its owner, who has none.
+    "people.mine": () => this.atHelped(this.shop, () => ({ ok: true, value: this.helped.read(HELPED_SHOP) })),
+    "people.setHours": (p) => this.atHelped(p.shop, () => this.helped.set(p.hours)),
     "people.setAccess": (p) => this.atPeople(p.shop, () => this.people.setAccess(p.helper, p.access, p.on)),
 
     // ---- Settings › Permission: the shop's consent to cloud work, of the person's own shop and of each shop they made here. The
@@ -1745,6 +1754,16 @@ export class MockHost {
     if (shop === HELPED_SHOP) throw new OpError("owner_only", "Only Noi, the workspace's owner, sees or changes who can help at Noi Photography.");
     if (this.made.some((one) => one.id === shop)) throw new OpError("not_yet", MADE_IN_PRACTICE);
     if (shop !== OWN_SHOP) throw new OpError("not_found", "no such shop");
+    const done = run();
+    if (!done.ok) throw new OpError(done.code, done.message);
+    return done.value;
+  }
+
+  /** Runs a helper's own op on `shop`: only Ran Pa Noi, the sample shop they help at. A shop of their own is refused `helper_only`,
+   *  as the API refuses an owner's session; any other shop is not theirs. */
+  private atHelped<T>(shop: unknown, run: () => PeopleResult<T>): T {
+    if (shop === OWN_SHOP || this.made.some((one) => one.id === shop)) throw new OpError("helper_only", "Only a helper has usual hours here.");
+    if (shop !== HELPED_SHOP) throw new OpError("not_found", "no such shop");
     const done = run();
     if (!done.ok) throw new OpError(done.code, done.message);
     return done.value;

@@ -180,7 +180,7 @@ test.describe("the Appearance preview", () => {
 // A coding lane (Kit's chat) as the Code board draws it: the agent's answer is `.prose` there too, so the serif.
 test.describe("a coding lane", () => {
   test.skip(!SHOTS, "pictures only: CHAT_SHOTS=<dir>");
-  const ROOT = "/home/you/code/baanmali-preorder";
+  const ROOT = "/home/you/code/northlight-portal";
   for (const theme of ["light", "dark"] as const) {
     test(`a lane's answer (${theme})`, async ({ page }) => {
       await page.setViewportSize({ width: 1280, height: 820 });

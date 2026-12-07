@@ -14,9 +14,10 @@ export interface ChatRoute {
   send(text: string): Promise<void>;
   interrupt(): Promise<void>;
   /** `by`: who decided when it was not the person at this Mac (a paired phone's device id), for the record that settles it. */
-  approve(requestId: string, choice: ApprovalChoice, by?: string): Promise<void>;
+  approve(requestId: string, choice: ApprovalChoice, by?: string, askGen?: number): Promise<void>;
+  /** `askGen` (approve and clarify): the core's stamp on the ask the answering surface showed, never one read from the store later. */
   /** A text answer, or (Hermes folder chats) an interview's answers per question id. */
-  clarify(requestId: string, answer: string | ClarifyAnswers): Promise<void>;
+  clarify(requestId: string, answer: string | ClarifyAnswers, askGen?: number): Promise<void>;
   /** Name for notifications. */
   label: string;
   /** Show this chat (a notification was clicked). */

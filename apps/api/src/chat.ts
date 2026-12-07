@@ -60,6 +60,7 @@ import {
 } from "./chat-store";
 import { usableFacts } from "./memory";
 import { callModel, type ModelCallResult, type ModelGatewayEnv } from "./model-gateway";
+import { gatewaySettings, MODEL_PRICES, priceOf } from "./model-price";
 import type { ModelProvider } from "./model-provider";
 import { bearer, callerOf, hasExactly, ownerActor, OWNER_SESSION, queryNamesSession, readShop, type Caller, type PeopleEnv } from "./people";
 import { tenantCall } from "./tenant-data";
@@ -81,6 +82,7 @@ const CHAT_REMOVE_PATH = "/v1/chat/threads/remove";
 const CHAT_REMOVAL_PATH = "/v1/chat/threads/removal";
 const CHAT_REMOVAL_DECISION_PATH = `${CHAT_REMOVAL_PATH}/decision`;
 const CHAT_PIN_PATH = "/v1/chat/threads/pin";
+const CHAT_MODEL_PATH = "/v1/chat/model";
 const THREAD_PATH = /^\/v1\/chat\/threads\/([^/]+)$/;
 /// The removal steps' bodies are a few short fields: this is the limit they have always had.
 const MAX_BODY_BYTES = 64 * 1024;
@@ -197,10 +199,11 @@ export async function chatRoute(request: Request, url: URL, env: ChatEnv, flags:
   if (!isChatPath(url.pathname)) return null;
   const removing = [CHAT_REMOVE_PATH, CHAT_REMOVAL_PATH, CHAT_REMOVAL_DECISION_PATH].includes(url.pathname);
   const pinning = url.pathname === CHAT_PIN_PATH;
+  const modelChoice = url.pathname === CHAT_MODEL_PATH;
   // `/threads/pin` is a static path, so it is never read as a thread named "pin".
   const threadMatch = removing || pinning ? null : THREAD_PATH.exec(url.pathname);
   const reading = url.pathname === CHAT_THREADS_PATH || url.pathname === CHAT_COMPANION_PATH;
-  if (url.pathname !== CHAT_MESSAGES_PATH && !reading && !removing && !pinning && !threadMatch) {
+  if (url.pathname !== CHAT_MESSAGES_PATH && !reading && !removing && !pinning && !modelChoice && !threadMatch) {
     return json({ error: "not_found" }, 404);
   }
   const caller = await callerOf(request, env);
@@ -210,6 +213,7 @@ export async function chatRoute(request: Request, url: URL, env: ChatEnv, flags:
   if (reading) return listThreads(request, url, env, flags, caller.shop, url.pathname === CHAT_COMPANION_PATH ? "companion" : "threads");
   if (removing) return removeThread(request, url, env, caller);
   if (pinning) return pinThread(request, url, env, caller);
+  if (modelChoice) return chatModel(request, url, env, caller);
   return readThread(request, url, env, caller.shop, threadMatch![1]!);
 }
 
@@ -267,6 +271,9 @@ async function sendMessage(request: Request, url: URL, env: ChatEnv, flags: Chat
   const facts = await usableFacts(env, caller.shop);
   if (!facts.ok) return json({ error: "chat_unavailable" }, 503);
 
+  const model = await modelOf(env, caller.shop);
+  if (model === null) return json({ error: "chat_unavailable" }, 503);
+
   const now = options.now ?? Date.now;
   const sentAtMs = now();
   const admitted = await chatWrite(env, caller.shop, "/chat/admit",
@@ -292,7 +299,7 @@ async function sendMessage(request: Request, url: URL, env: ChatEnv, flags: Chat
     ...(sentOnFrom !== undefined ? { sentOnFrom } : {}),
     ...(file !== undefined ? { file } : {}),
     ...(body.note !== undefined ? { note: body.note } : {}),
-    model: CHAT_MODEL,
+    model,
     maxOutputTokens: CHAT_MAX_OUTPUT_TOKENS,
     mask: maskSecrets,
   });
@@ -325,6 +332,60 @@ async function sendMessage(request: Request, url: URL, env: ChatEnv, flags: Chat
   if (kept.status !== 200) return json({ ...((await kept.json()) as object), callId: answered.callId }, kept.status);
   const exchange = (await kept.json()) as { thread: ThreadView; message: MessageView; answer: MessageView };
   return json({ ...exchange, costSatang: answered.costSatang });
+}
+
+/// The model Buddy answers this shop with (item 238i): the owner's choice when it is one the gateway still prices, else the
+/// cheap default. A kept name the table no longer holds falls back rather than fail, since the gateway would refuse it as
+/// unpriced and the owner could not chat until they chose again. Null when the shop's object cannot be read.
+async function modelOf(env: ChatEnv, tenant: string): Promise<string | null> {
+  const response = await tenantCall(env, tenant, `/chat/model?tenant=${encodeURIComponent(tenant)}`).catch(() => null);
+  if (!response?.ok) {
+    await response?.body?.cancel();
+    return null;
+  }
+  const kept = ((await response.json().catch(() => null)) as { model?: unknown } | null)?.model;
+  return typeof kept === "string" && priceOf(kept) !== null ? kept : CHAT_MODEL;
+}
+
+/// `GET /v1/chat/model` answers `{ model, models: { id, inputMicrosUsd, outputMicrosUsd }[] }`: the shop's choice and the
+/// gateway's price table (docs/connected-writes.md, 7), each price in millionths of a US dollar per million tokens as the
+/// table holds it, whole numbers. `POST /v1/chat/model` with exactly `{ model }`, one the table prices (400 `unknown_model`
+/// otherwise), answers `{ model }`. Owner only, and open with the chat's switch off like the pin: choosing moves no money by
+/// itself, since every message is still held against the shop's monthly cap before it is made, so it asks nothing.
+async function chatModel(request: Request, url: URL, env: ChatEnv, caller: Owner): Promise<Response> {
+  if (request.method !== "GET" && request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
+  if (url.search !== "") return json({ error: "invalid_request" }, 400);
+  let model: unknown = null;
+  if (request.method === "POST") {
+    const parsed = await readJsonBody<unknown>(request, MAX_BODY_BYTES);
+    if (!parsed.ok) return json({ error: parsed.error }, parsed.status);
+    const body = parsed.value;
+    if (!isRecord(body) || !hasExactly(body, ["model"])) return json({ error: "invalid_request" }, 400);
+    if (typeof body.model !== "string" || priceOf(body.model) === null) return json({ error: "unknown_model" }, 400);
+    model = body.model;
+  }
+  const shop = await shopOf(env, caller.shop);
+  if (shop instanceof Response) return shop;
+  if (!shop) return json({ error: "not_found" }, 404);
+  if (request.method === "POST") {
+    const written = await chatWrite(env, caller.shop, "/chat/model", { model, actor: ownerActor(caller) }).catch(() => null);
+    if (!written || written.status !== 200) {
+      await written?.body?.cancel();
+      return json({ error: "chat_unavailable" }, 503);
+    }
+    await written.body?.cancel();
+    return json({ model });
+  }
+  const settings = gatewaySettings(env);
+  if (!settings.ok) return json({ error: "not_configured", setting: settings.setting }, 503);
+  const chosen = await modelOf(env, caller.shop);
+  if (chosen === null) return json({ error: "chat_unavailable" }, 503);
+  // The menu's price in satang per million tokens, rounded up so it never understates, from the same rate the meter uses. The
+  // product is at most about 10^14 (a price under 10^8 micros, a rate under 10^6), far inside a safe integer.
+  const perMillion = (micros: number) => Math.ceil((micros * settings.settings.satangPerUsd) / 1_000_000);
+  return json({ model: chosen, models: Object.entries(MODEL_PRICES).map(([id, price]) => ({ id,
+    inputMicrosUsd: price.inputMicrosUsd, outputMicrosUsd: price.outputMicrosUsd,
+    inputSatangPerMillion: perMillion(price.inputMicrosUsd), outputSatangPerMillion: perMillion(price.outputMicrosUsd) })) });
 }
 
 /// The gateway's own answer when it made no call, or the call failed, in the shapes it gives them

@@ -123,7 +123,7 @@ for (const scheme of ["light", "dark"] as const) {
       await page.getByTestId("search-input").fill("ขออภัย");
       const waiting = page.getByTestId("search-waiting");
       await expect(waiting).toBeVisible();
-      await expect(waiting).toContainText("ขออภัยที่พัสดุล่าช้า");
+      await expect(waiting).toContainText("ขออภัยที่ส่งงานล่าช้านะคะ");
       const screen = page.viewportSize()?.width ?? 0;
       await scaleText(page, 1);
       await scaleText(page, 1.5);

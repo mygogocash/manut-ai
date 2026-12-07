@@ -3,7 +3,7 @@
 import { expect, test } from "@playwright/test";
 import { openCode, openSettings } from "./start";
 
-const SHOP = "/home/you/code/baanmali-preorder";
+const SHOP = "/home/you/code/northlight-portal";
 const OTHER = "/home/you/code/other";
 
 test.beforeEach(async ({ page }) => {

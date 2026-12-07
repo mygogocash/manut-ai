@@ -9,7 +9,7 @@ export const key: Record<keyof typeof en, string> = {
   "key.nextAsk": "다음 승인이나 질문",
   "key.newSession": "새 코딩 세션 또는 터미널(코드 페이지)",
   "key.newChat": "Manut와 새 채팅",
-  "key.cardKeys": "거부 · 한 번 허용 · 이 세션 동안 허용 (선택한 카드)",
+  "key.cardKeys": "거부 · 승인 · 이 채팅이 끝날 때까지 허용 (선택한 카드)",
   "key.stop": "진행 중인 답변 멈추기",
   "key.stepPane": "다음 · 이전 터미널 창",
   "key.movePane": "터미널 창 옮기기",
