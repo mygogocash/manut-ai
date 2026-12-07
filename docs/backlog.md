@@ -6,7 +6,7 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 2, ready to build 24, waiting on another item 4, waiting on the owner 24, later 29, parked 4.
+In flight 2, ready to build 26, waiting on another item 4, waiting on the owner 23, later 29, parked 4.
 
 ## In flight (2)
 
@@ -17,7 +17,7 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | 263b | `feat/leftovers-263` | The ACP agents, what #555 left (row 263): Gemini CLI's `auto_edit` added to `acp_chat::SKIPS_ASKS`, so a person's own Gemini agent that opens in it is sent nothing ... | Sonnet |
 | 300d | `feat/samples-leftovers` | The last of the old sample world (the owner, 4 Dec; what 300c left): every on-screen or sample use of Baan Mali moves to Northlight Studio (the desktop's code-room spec ... | Sonnet |
 
-## Ready to build (24)
+## Ready to build (26)
 
 Everything each depends on is done, and nothing waits on the owner.
 
@@ -36,6 +36,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 302b | History search over past Claude Code and Codex conversations and jobs, which are searched by title only (#437), and the time to read 3,000 chats from a real runtime ... | Sonnet |
 | 304b | Buddy's hosted road in the desktop (#441): `pick()` never takes hosted yet (`runtime/ownKey.ts`), so ask `GET /v1/buddy/hosted` in Connected, send Buddy's messages ... | Opus |
 | 308c | One vocabulary, the rest (#464): add `conn`, `outpost`, `rt` and `reach` to `EVERYDAY` in `i18n/vocabulary.test.ts` and sweep the keys other branches held back ... | Haiku |
+| 309c | The Mac tab's plain approval titles (left by 309): the phone receives the ask over the relay (`remote/project.ts`) and draws the Mac's raw title with its own words ... | Opus |
 | 310c | `writesCode` in `importPast/offer.ts` reads `manut.shop` as JSON (#463): use `parseShop` now that 300 is on alpha. Size S | Haiku |
 | 311b | Bring over from ChatGPT, the rest (#467): search inside every message of an imported chat (302's index covers runtime threads only) and remove imported chats through a ... | Sonnet |
 | 311c | The first-launch ChatGPT import step (row 311's "Left"; 310 merged as #463 and 310b as #623): `importPast/offer.ts` offers Bring over on a first launch only for someone ... | Sonnet |
@@ -44,9 +45,10 @@ Everything each depends on is done, and nothing waits on the owner.
 | 331d | Share a chat as a read-only link, the rest (#550): the phone's share sheet, and a helper sharing a chat they made (Buddy's chats are all the owner's, so a helper is ... | Sonnet |
 | 341g | The phone reads the workspace, the rest (#571): replying to a task chat from the phone, what a feed post opens and older pages of the feed. Size M | Sonnet |
 | 342c | The lifelong Manut thread and the inline approvals on the phone's own Manut tab (342b's decisions left the phone's cloud wiring out until it could sign in, and 341c has ... | Opus |
+| 344d | The phone's own More and Settings controls (left by 344a and 344b, which wired them on `/app/` only): the phone host passes no workspace switcher, no budget settings and ... | Opus |
 | 346c | Close the pending-listen window (left by 346b, `docs/voice.md`): when an ask opens while the native `listen` is still starting, the phone's microphone may keep capturing ... | Sonnet |
 | 348c | The Search overlay's results (row 348b's "Left"; Screen 6, `packages/mobile-ui/src/settings/SearchOverlay.tsx`): debounced results and scope chips from `POST ... | Opus |
-| 686 | `hideDetails` in quadratic time (left by flake2, #678; `apps/api/src/chat-link-store.ts`): a long run of digits and dots takes 472 ms for 40,000 characters, because the ... | Sonnet |
+| 686b | The limit-plus-one boundary check for `hideDetails` (left by 686): a test at the input's limit and one past it, beside the growth checks in ... | Sonnet |
 
 ## Waiting on another item (4)
 
@@ -57,7 +59,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 279 | Manut AI's MCP server past threads (`docs/paradev-parity.md:200`, row 103): tools for terminals, tasks and hosts, each held to the same asks as the app's own buttons. ... | 285 | Opus |
 | 350 | Mobile roadmap convergence (mobile redesign Phase 3): wire proactive Morning Brief (333) into Home Card Deck and `Manut`; load approved Thai dictionary (334) and ... | 334, 243, 206c, 244 | Opus |
 
-## Waiting on the owner (24)
+## Waiting on the owner (23)
 
 | Item | What | Waits for |
 | --- | --- | --- |
@@ -84,7 +86,6 @@ Everything each depends on is done, and nothing waits on the owner.
 | 326b | Settings as one window, the owner's calls (#478): whether a restart from Settings comes back to the session behind it or stays as it is and says so in the confirm ... | the owner |
 | 331e | Chat links need the owner (#550, #570): turn on `chatLinks` (`PUT /v1/admin/flags`) and set `WEB_ORIGIN` per environment, settle the words of use for sharing a chat and ... | the owner |
 | 332b | The operator console and what the API still sends (#485): four reads the console makes still answer with customers' names and words (`GET /v1/admin/pilot/actions` ... | the owner |
-| 344d | The phone's own More and Settings controls (left by 344a and 344b, which wired them on `/app/` only): the phone host passes no workspace switcher, no budget settings and ... | 341c |
 
 ## Later (29)
 
