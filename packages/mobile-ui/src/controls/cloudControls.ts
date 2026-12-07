@@ -106,7 +106,9 @@ async function callShopDetailed<T>(
     if (answer.status === 401 || (revalidateOwnerOnly && answer.status === 403 && code === "owner_only")) {
       options.onEnded?.();
     }
-    return { done: { ok: false, code: code ?? "bad_response" }, retryableUnspent: answer.status === 429 };
+    // The owner check runs before any write, so a 403 `owner_only` (the role changed after the yes) is a refusal that
+    // changed nothing: the held approval stays usable and the offline copy is kept, as for a 429.
+    return { done: { ok: false, code: code ?? "bad_response" }, retryableUnspent: answer.status === 429 || (answer.status === 403 && code === "owner_only") };
   };
 
   const first = await client.webShop({ workspace, route, ...(fields ? { fields } : {}) });
@@ -465,7 +467,7 @@ export async function readCloudBudget(
   client: CloudClient,
   shop: string,
   options: CloudControlOptions = {},
-): Promise<{ spentSatang: number; capSatang: number } | null> {
+): Promise<{ spentSatang: number; capSatang: number; freeCap?: true } | null> {
   const got = await callShop(
     client,
     shop,
@@ -473,9 +475,12 @@ export async function readCloudBudget(
     undefined,
     (body) => {
       if (!isRecord(body)) return null;
-      const { spentSatang, capSatang } = body;
+      const { spentSatang, capSatang, freeCap } = body;
       const whole = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
-      return whole(spentSatang) && whole(capSatang) ? { spentSatang, capSatang } : null;
+      // `freeCap` is kept only when it is exactly `true`, as the web parser does, so Settings labels a free allowance honestly.
+      return whole(spentSatang) && whole(capSatang)
+        ? { spentSatang, capSatang, ...(freeCap === true ? { freeCap: true as const } : {}) }
+        : null;
     },
     options,
     // Helpers without a `sales` grant legitimately receive 403 `owner_only` on budget without being demoted.
@@ -644,15 +649,26 @@ type HeldCloudDeletion = {
 /** Exact confirmation held in memory for this session after an incomplete or unconfirmed account deletion so the retry
  *  resubmits it unchanged (docs/decisions/344b-sites-data.md). Bound to the person's membership ids and session, cleared on
  *  explicit sign-out, and never persisted to storage. */
-let heldCloudDeletion: HeldCloudDeletion | null = null;
-// Counts every write to the record. A deletion remembers the count it began under and writes only while it is unchanged,
-// so an older deletion's late answer never clears or replaces a record that another person's or session's made.
-let heldVersion = 0;
+// One record per account (several people can stop a deletion on one phone), so one account's answer never clears or
+// replaces another's. A deletion remembers its own account's record as it began and writes only while that same record
+// is still the one held, so an older deletion's late answer never replaces a newer attempt by the same account.
+let heldCloudDeletions: readonly HeldCloudDeletion[] = [];
 const heldDeletionListeners = new Set<() => void>();
 
-function setHeldCloudDeletion(next: HeldCloudDeletion | null): void {
-  heldCloudDeletion = next;
-  heldVersion += 1;
+/** Whether a record belongs to the person with these membership ids in this signed-in session: by ids when both sides
+ *  have some, and by the session when either has none (no workspace is left, or the server named no `you`). */
+function recordIsFor(held: HeldCloudDeletion, mine: ReadonlySet<string>, epoch: number | null): boolean {
+  if (mine.size > 0 && held.people.size > 0) return [...mine].some((id) => held.people.has(id));
+  return held.epoch === epoch;
+}
+
+function recordFor(mine: ReadonlySet<string>, epoch: number | null): HeldCloudDeletion | null {
+  return heldCloudDeletions.find((held) => recordIsFor(held, mine, epoch)) ?? null;
+}
+
+/** Replaces the account's record (`before`, or none) with `next`, or removes it when `next` is null. */
+function writeHeldCloudDeletion(before: HeldCloudDeletion | null, next: HeldCloudDeletion | null): void {
+  heldCloudDeletions = [...heldCloudDeletions.filter((held) => held !== before), ...(next ? [next] : [])];
   for (const listener of heldDeletionListeners) listener();
 }
 
@@ -665,15 +681,11 @@ function peopleOf(workspaces: readonly CloudWorkspace[]): Set<string> {
 }
 
 function heldDeletionFor(workspaces?: readonly CloudWorkspace[], epoch: number | null = null): OwnedConfirmation | null {
-  const held = heldCloudDeletion;
-  if (held === null) return null;
   // No workspace list asked about: the caller holds no identity to check (a unit's direct read).
-  if (!workspaces) return held.owned;
-  const mine = peopleOf(workspaces);
+  if (!workspaces) return heldCloudDeletions[heldCloudDeletions.length - 1]?.owned ?? null;
   // With ids to compare, only the person who recorded the deletion matches. With none (no workspace is left, or the
   // server named no `you`), only the same signed-in session does, so another person who signs in never inherits it.
-  if (mine.size > 0 && held.people.size > 0) return [...mine].some((id) => held.people.has(id)) ? held.owned : null;
-  return held.epoch === epoch ? held.owned : null;
+  return recordFor(peopleOf(workspaces), epoch)?.owned ?? null;
 }
 
 /** Whether a stopped account deletion is waiting to be finished for the active session's person. */
@@ -698,8 +710,9 @@ export function forgetPreparedExport(): void {
 
 /** Clears held deletion state (on explicit sign-out and in tests). */
 export function forgetHeldCloudDeletion(): void {
-  if (heldCloudDeletion === null) return;
-  setHeldCloudDeletion(null);
+  if (heldCloudDeletions.length === 0) return;
+  heldCloudDeletions = [];
+  for (const listener of heldDeletionListeners) listener();
 }
 
 /** What a `save` seam throws when the system needs a fresh tap to hand the file over (iOS Web Share without activation). */
@@ -782,6 +795,8 @@ export function cloudDataApi(
       try {
         await Promise.resolve(save(name, body));
       } catch (error) {
+        // A switch or a sign-out while the save was pending leaves the slot alone: the file belongs to the scope that read it.
+        if (options.isStillActive && !options.isStillActive()) return { ok: false, code: "workspace_changed" };
         if (needsTap(error)) setPrepared({ name, body });
         return failedDelivery(error);
       }
@@ -906,20 +921,20 @@ export function cloudDataApi(
       if (!online()) return { ok: false, code: "network" };
       if (deleting) return { ok: false, code: "deletion_running" };
       deleting = true;
-      // What the record holds only while no other write has come since this deletion began (a sign-out, another person's).
-      const began = heldVersion;
-      const mayWrite = () => heldVersion === began;
       const mine = peopleOf(workspaces);
-      // Another account's held record is not ours to copy ids from: only a record this session made, or one whose people
-      // include someone in this account, passes its membership ids on (recovery after one workspace was removed).
-      const heldIsMine = heldCloudDeletion !== null && (heldCloudDeletion.epoch === epoch || [...mine].some((id) => heldCloudDeletion!.people.has(id)));
-      const people = new Set([...mine, ...(heldIsMine ? heldCloudDeletion!.people : [])]);
+      // This account's own record as the deletion begins; another account's is never read, copied from or written.
+      const began = recordFor(mine, epoch);
+      // A record this account made passes its membership ids on (recovery after one workspace was removed).
+      const people = new Set([...mine, ...(began ? began.people : [])]);
+      // The account's record is written only while it is still the one this deletion began under, so a late answer never
+      // replaces or clears a newer attempt by the same account (nor, being keyed by account, another account's record).
+      const mayWrite = () => recordFor(mine, epoch) === began;
       const hold = () => {
-        if (mayWrite()) setHeldCloudDeletion({ people, epoch, owned: confirmation });
+        if (mayWrite()) writeHeldCloudDeletion(began, { people, epoch, owned: confirmation });
       };
       const release = () => {
-        // Nothing held means nothing to clear: an empty write would still advance the version and void another deletion's hold.
-        if (heldCloudDeletion !== null && mayWrite()) setHeldCloudDeletion(null);
+        // Nothing held means nothing to clear.
+        if (began !== null && mayWrite()) writeHeldCloudDeletion(began, null);
       };
       try {
         let confirmed = false;
@@ -929,8 +944,12 @@ export function cloudDataApi(
           options.onDeleted();
         });
         if (!result.ok) {
-          // The request left the device and its outcome is unknown, so hold the confirmation for Finish deleting.
+          // The request left the device and its outcome is unknown, so hold the confirmation for Finish deleting. The
+          // server may have deleted and cleared the cookies before the answer was lost, so the session is checked again
+          // (never the deletion itself): a session that is over leaves the signed-in screens at once.
           hold();
+          const check = await client.workspaces();
+          if (check.ok && !check.value.signedIn) options.onEnded?.();
           return { ok: false, code: "network" };
         }
         const answer = result.value;
@@ -999,7 +1018,7 @@ export interface CloudControlsBundle {
   readonly customize: CustomizeApi | null;
   readonly sites: SitesApi | null;
   readonly data: DataApi | null;
-  readonly readBudget: (() => Promise<{ spentSatang: number; capSatang: number } | null>) | null;
+  readonly readBudget: (() => Promise<{ spentSatang: number; capSatang: number; freeCap?: true } | null>) | null;
   readonly hasPendingDeletion: boolean;
 }
 

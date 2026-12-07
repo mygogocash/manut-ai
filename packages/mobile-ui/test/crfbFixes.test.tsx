@@ -259,3 +259,56 @@ describe("Home on a signed-in phone (#571)", () => {
     expect(screen.queryByTestId("cloud-asks-failed")).toBeNull();
   });
 });
+
+describe("the offline copy's owner after overlapping writes (CodeRabbit on #766)", () => {
+  const WS_A: CloudWorkspace = { ...OWNER, id: "t_a", you: "o-1" };
+  const WS_B: CloudWorkspace = { ...OWNER, id: "t_b", you: "o-1" };
+
+  /** A store whose puts settle only when the test says, so two writes can answer out of the order they began in. */
+  function gatedStore() {
+    const puts: Array<{ workspace: string; settle: (ok: boolean) => void }> = [];
+    const store = {
+      status: async () => ({ ok: true, value: { on: true, bytes: 0 } }),
+      put: (scope: { workspace: string }) => new Promise((resolve) => {
+        puts.push({ workspace: scope.workspace, settle: (ok) => resolve(ok ? { ok: true, value: { on: true, bytes: 0 } } : { ok: false, refusal: "failed" }) });
+      }),
+    };
+    return { store: store as never, puts };
+  }
+
+  const thread = { id: "cht-1", title: "Order", updatedAt: "2026-12-07T01:00:00Z" };
+  const { client } = routes((r) => (r.path === "/v1/web/chat/threads" ? { status: 200, body: { threads: [thread] } } : undefined));
+  const hookFor = (offline: never) =>
+    renderHook(({ workspace }: { workspace: CloudWorkspace }) =>
+      useWorkspaceReads({ client, workspace, ended: () => {}, offline, keepWords: { you: "You", manut: "Manut" }, feedWords: null, reason: "r" }),
+    { initialProps: { workspace: WS_A } });
+
+  /** Both workspaces read and writing, nothing settled: the hook, and each workspace's pending puts. */
+  async function overlapping() {
+    const { store, puts } = gatedStore();
+    const hook = hookFor(store);
+    await waitFor(() => expect(puts.some((p) => p.workspace === "t_a")).toBe(true));
+    hook.rerender({ workspace: WS_B });
+    await waitFor(() => expect(puts.some((p) => p.workspace === "t_b")).toBe(true));
+    return { hook, of: (workspace: string) => puts.filter((p) => p.workspace === workspace) };
+  }
+
+  it("names the workspace whose write began last, not the one that settled last", async () => {
+    const { hook, of } = await overlapping();
+    // The store committed A's writes and then B's, but B's answers reach the page first and A's last.
+    await act(async () => { for (const p of of("t_b")) p.settle(true); });
+    await act(async () => { for (const p of of("t_a")) p.settle(true); });
+    expect(hook.result.current.keptFor.current).toBe("t_b");
+  });
+
+  it("holds a deferred erase until every write has settled, so a success for the deleted workspace's own write does not drop it", async () => {
+    const { hook, of } = await overlapping();
+    const erased = vi.fn();
+    hook.result.current.owedClear.current = erased;
+    // A's writes succeed first, as the deleted workspace's own; the erase is still owed while B's are on their way.
+    await act(async () => { for (const p of of("t_a")) p.settle(true); });
+    expect(erased).not.toHaveBeenCalled();
+    await act(async () => { for (const p of of("t_b")) p.settle(false); });
+    expect(erased).toHaveBeenCalledTimes(1);
+  });
+});

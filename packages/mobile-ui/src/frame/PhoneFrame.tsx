@@ -196,6 +196,11 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   const session = useCloudSession();
   const { offline: copy } = useMobileHost();
   const knownWorkspaces = useKnownWorkspaces();
+  const phaseName = session?.account.phase.name ?? null;
+  // On the render where the phase turns signed out the cached list is still known (it is dropped by an effect after it), so
+  // what the workspace's reads hold is not drawn then: its chat titles must not show for even one render after the session
+  // ends. `checking` and `unreachable` keep it, as the session has not been confirmed over.
+  const sessionOver = phaseName === "out" || phaseName === "off" || phaseName === "email" || phaseName === "code";
   const workspace = useMemo(
     () => (session && knownWorkspaces ? pickActiveWorkspace(knownWorkspaces, host.controls ? prefs.activeWorkspace : null) : null),
     [session, knownWorkspaces, host.controls, prefs.activeWorkspace],
@@ -214,11 +219,13 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     clock,
   });
   const cloudOn = session !== null && workspace !== null;
+  // What the reads hold is drawn only while the session is not known to be over (see `sessionOver`).
+  const showReads = cloudOn && !sessionOver;
   // The morning brief (item 350a): the newest daily summary in the feed just read, for the owner (the API gives a summary to
   // no one else), unless it was dismissed on this device. Dismissing tells no one: it is kept in this device's storage.
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(() => dismissedBriefs());
-  const brief = cloudOn && reads.owner && reads.feed.state === "ok" ? briefCardOf(reads.feed.value, now, dismissed) : null;
-  const cloudChats = reads.threads.state === "ok" ? reads.threads.value : [];
+  const brief = showReads && reads.owner && reads.feed.state === "ok" ? briefCardOf(reads.feed.value, now, dismissed) : null;
+  const cloudChats = showReads && reads.threads.state === "ok" ? reads.threads.value : [];
   const [stack, setStack] = useState<Stack<Page> | null>(null);
   const [menu, setMenu] = useState(false);
   const menuOpen = useRef(false);
@@ -306,7 +313,14 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
       return;
     }
     // Another workspace's write is still on its way: if it fails, this workspace's copy is still on the disk and goes then.
-    if (copy && writing) owedClearRef.current = wipe;
+    // It runs once every write has settled, and only if the copy on disk is not another workspace's by then.
+    if (copy && writing) {
+      owedClearRef.current = () => {
+        const now = keptForRef.current;
+        if (now === null || now === forWorkspace) wipe();
+        else refreshIfSame();
+      };
+    }
     refreshIfSame();
   }, [copy, sayToast, haptics, keptForRef, keepingRef, owedClearRef]);
   const controls = usePhoneControls({
@@ -669,9 +683,9 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
         </div>
       );
   } else if (page.kind === "home") {
-    const feed = cloudOn && words.feed ? <FeedCard feed={reads.feed} words={words.feed} w={cloudReadsEn} s={s} now={now} retry={() => void reads.retry()} pinned={brief?.id} partial={reads.feedPartial}
+    const feed = showReads && words.feed ? <FeedCard feed={reads.feed} words={words.feed} w={cloudReadsEn} s={s} now={now} retry={() => void reads.retry()} pinned={brief?.id} partial={reads.feedPartial}
       open={{ has: { settings: sw != null }, go: (place) => (place === "settings" ? openSettings() : go({ kind: place })) }} /> : null;
-    const waiting = cloudOn && reads.asks.state === "ok" ? reads.asks.value : [];
+    const waiting = showReads && reads.asks.state === "ok" ? reads.asks.value : [];
     const first = waiting[0] ? (detailOf(waiting[0].record.request).text ?? cloudReadsEn.waiting) : "";
     const cloudNeeds = waiting.length > 0 ? { count: waiting.length, title: first, open: () => go({ kind: "manut" }) } : null;
     // The brief's card goes to Manut's updates under the deck, where it is the newest line among the rest.

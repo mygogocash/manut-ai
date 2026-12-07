@@ -165,21 +165,26 @@ describe("CloudClient.webShop and accountDeletion transport rules", () => {
     releaseForget();
     await pending;
 
-    // A second deletion whose answer arrives after another sign-in began does not touch the jar.
+    // A sign-in that starts while a deletion is still on its way waits for that answer, so the answer's cookie clears
+    // cannot land on the new session; its own POST is sent only after the deletion has settled.
     const gate = deferred<CloudReply>();
-    let slow = true;
+    const sentPaths: string[] = [];
     const transport2: CloudTransport = {
-      send: async (request) => (request.path === "/v1/web/account/deletion" && slow ? gate.promise : { status: 200, body: { signedIn: true } }),
+      send: async (request) => {
+        sentPaths.push(request.path);
+        return request.path === "/v1/web/account/deletion" ? gate.promise : { status: 200, body: { signedIn: true } };
+      },
       forget: async () => (forgets += 1, true),
     };
     const client2 = cloudClient(transport2);
     const late = client2.accountDeletion([{ shop: SHOP, name: "Baan Mali" }]);
-    slow = false;
-    await client2.signIn("b@b.co", "123456");
-    const before = forgets;
+    const signing = client2.signIn("b@b.co", "123456");
+    await vi.waitFor(() => expect(sentPaths).toEqual(["/v1/web/account/deletion"]));
+    expect(sentPaths).not.toContain("/v1/web/sign-in");
     gate.resolve({ status: 200, body: { deleted: true } });
     expect((await late).ok).toBe(true);
-    expect(forgets).toBe(before);
+    expect((await signing).ok).toBe(true);
+    expect(sentPaths).toEqual(["/v1/web/account/deletion", "/v1/web/sign-in"]);
   });
 
   it("keeps a prepared export for a second tap when the share seam needs one, and hands it over from finishExport (CodeRabbit on #766)", async () => {
@@ -407,7 +412,10 @@ describe("cloudCustomizeApi and readCloudBudget", () => {
   });
 
   it("reads budget strictly as non-negative integer satang and rejects floats, negatives, and owner_only", async () => {
-    const cases: Array<[CloudReply, { spentSatang: number; capSatang: number } | null]> = [
+    const cases: Array<[CloudReply, { spentSatang: number; capSatang: number; freeCap?: true } | null]> = [
+      // The free allowance flag is kept only when it is exactly `true`, as the web parser does.
+      [{ status: 200, body: { spentSatang: 5, capSatang: 100, freeCap: true } }, { spentSatang: 5, capSatang: 100, freeCap: true }],
+      [{ status: 200, body: { spentSatang: 5, capSatang: 100, freeCap: "true" } }, { spentSatang: 5, capSatang: 100 }],
       [{ status: 200, body: { spentSatang: 0, capSatang: 50_000 } }, { spentSatang: 0, capSatang: 50_000 }],
       [{ status: 200, body: { spentSatang: 18_725, capSatang: 50_000 } }, { spentSatang: 18_725, capSatang: 50_000 }],
       [{ status: 200, body: { spentSatang: 18.75, capSatang: 50_000 } }, null],
@@ -1028,22 +1036,29 @@ describe("a held account deletion belongs to the person and the deletion that ma
     // B, a different account in a later session, stops part way: A's id m-x must not join B's record.
     const B = ws("ws_b", "m-b");
     await cloudDataApi(client, "ws_b", [B], { onDeleted: () => {}, epoch: 2 }).deleteAccount([{ shop: "ws_b", name: "B" }]);
-    expect(hasHeldCloudDeletion([ws("ws_a2", "m-x")], 3)).toBe(false);
+    // Each account keeps its own record: B's did not replace A's, and each finds only its own confirmation.
+    expect(hasHeldCloudDeletion([ws("ws_a2", "m-x")], 3)).toBe(true);
     expect(hasHeldCloudDeletion([B], 3)).toBe(true);
+    expect(cloudDataApi(client, "ws_b", [B], { onDeleted: () => {}, epoch: 3 }).pending()).toEqual([{ shop: "ws_b", name: "B" }]);
+    expect(cloudDataApi(client, "ws_x", [ws("ws_a2", "m-x")], { onDeleted: () => {}, epoch: 3 }).pending()).toEqual(conf);
   });
 
   it("an empty release does not void another deletion's hold", async () => {
     const late = deferred<CloudReply>();
+    const lateB = deferred<CloudReply>();
     const first = makeTransport(() => late.promise);
-    const second = makeTransport(() => ({ status: 500, body: { error: "deletion_incomplete" } }));
+    const second = makeTransport(() => lateB.promise);
     forgetHeldCloudDeletion();
     const running = cloudDataApi(first.client, "ws_x", [X], { onDeleted: () => {}, epoch: 1 }).deleteAccount(conf);
     const other = ws("ws_b", "m-b");
     const stopped = cloudDataApi(second.client, "ws_b", [other], { onDeleted: () => {}, epoch: 2 });
     const secondRun = stopped.deleteAccount([{ shop: "ws_b", name: "B" }]);
-    // A's 200 lands while B's deletion is still on its way; with no record held it must write nothing.
+    // Both answers are gated: A's 200 lands and settles with nothing held while B's is still on its way, so only A's
+    // release can have run when B then stops and writes its hold.
     late.resolve({ status: 200, body: { deleted: true } });
     await running;
+    expect(hasHeldCloudDeletion([other], 2)).toBe(false);
+    lateB.resolve({ status: 500, body: { error: "deletion_incomplete" } });
     await secondRun;
     expect(hasHeldCloudDeletion([other], 2)).toBe(true);
   });
@@ -1109,10 +1124,86 @@ describe("a held account deletion belongs to the person and the deletion that ma
     forgetPreparedExport();
   });
 
+  it("keeps A's held record when B's deletion later succeeds, and B's when A's succeeds (one record per account)", async () => {
+    forgetHeldCloudDeletion();
+    const stop = makeTransport(() => ({ status: 500, body: { error: "deletion_incomplete" } }));
+    const done = makeTransport(() => ({ status: 200, body: { deleted: true } }));
+    const B = ws("ws_b", "m-b");
+    await cloudDataApi(stop.client, "ws_b", [B], { onDeleted: () => {}, epoch: 2 }).deleteAccount([{ shop: "ws_b", name: "B" }]);
+    await cloudDataApi(done.client, "ws_x", [X], { onDeleted: () => {}, epoch: 1 }).deleteAccount(conf);
+    expect(hasHeldCloudDeletion([B], 2)).toBe(true);
+    forgetHeldCloudDeletion();
+  });
+
+  it("checks the session after a deletion whose answer was lost, never sending the deletion again", async () => {
+    forgetHeldCloudDeletion();
+    let signedIn = false;
+    const { client, sent } = makeTransport((req) =>
+      req.path === "/v1/web/account/deletion"
+        ? { error: "failed" }
+        : signedIn ? { status: 200, body: { shops: [] } } : { status: 401, body: { error: "signed_out" } });
+    let ended = 0;
+    const api = cloudDataApi(client, "ws_x", [X], { onDeleted: () => {}, onEnded: () => (ended += 1), epoch: 1 });
+    expect(await api.deleteAccount(conf)).toEqual({ ok: false, code: "network" });
+    expect(ended).toBe(1);
+    expect(sent.filter((r) => r.path === "/v1/web/account/deletion")).toHaveLength(1);
+    // Still signed in: nothing ends, and the confirmation stays for Finish deleting.
+    signedIn = true;
+    expect(await api.deleteAccount(conf)).toEqual({ ok: false, code: "network" });
+    expect(ended).toBe(1);
+    expect(api.pending()).toEqual(conf);
+    forgetHeldCloudDeletion();
+  });
+
+  it("keeps the approval and the offline copy when the owner check refuses a chat removal before any write", async () => {
+    let refuse = true;
+    const { client } = makeTransport((req) => {
+      if (req.path === "/v1/web/chat/threads/removal") {
+        return { status: 200, body: { request: makeCommandRequest("ask-chat", { action: "chat.thread.remove", threadId: "ch-1", title: "Order", tenant: SHOP }) } };
+      }
+      if (req.path.endsWith("/decision")) {
+        const body = req.body as { approval: string; seenRevision: number };
+        return { status: 200, body: { decision: makeOwnerDecision(body.approval, "remove", body.seenRevision) } };
+      }
+      return refuse ? { status: 403, body: { error: "owner_only" } } : { status: 200, body: { id: "ch-1" } };
+    });
+    const removed: string[] = [];
+    const data = cloudDataApi(client, SHOP, [], { now: () => NOW, onDeleted: () => {}, onChatRemoved: (id) => removed.push(id) });
+    const chat = { id: "ch-1", title: "Order", messageCount: 2 };
+    const ask = await data.openChatRemoval(chat);
+    if (!ask.ok) throw new Error("expected ask");
+    await data.decideChatRemoval(ask.value, true);
+    expect(await data.removeChat(chat, ask.value)).toEqual({ ok: false, code: "owner_only" });
+    expect(removed).toEqual([]);
+    refuse = false;
+    expect(await data.removeChat(chat, ask.value)).toEqual({ ok: true, value: null });
+    expect(removed).toEqual(["ch-1"]);
+  });
+
+  it("leaves a prepared export alone when the scope changed while the save was pending", async () => {
+    forgetPreparedExport();
+    const { client } = makeTransport(() => ({ status: 200, body: { tenant: "ws_x" } }));
+    let active = true;
+    const gate = deferred<void>();
+    const api = cloudDataApi(client, "ws_x", [X], {
+      onDeleted: () => {},
+      epoch: 1,
+      now: () => NOW,
+      isStillActive: () => active,
+      save: () => gate.promise.then(() => { throw new Error("share_needs_tap"); }),
+    });
+    const exporting = api.exportData();
+    await vi.waitFor(() => expect(active).toBe(true));
+    active = false;
+    gate.resolve();
+    expect(await exporting).toEqual({ ok: false, code: "workspace_changed" });
+    expect(await api.finishExport!()).toEqual({ ok: false, code: "save_failed" });
+  });
+
   it("forgets the held confirmation on name_mismatch, so the person types a new name", async () => {
     const replies: CloudReply[] = [
       { status: 500, body: { error: "deletion_incomplete" } },
-      { status: 400, body: { error: "name_mismatch" } },
+      { status: 409, body: { error: "name_mismatch" } },
     ];
     const { client } = makeTransport(() => replies.shift()!);
     const api = cloudDataApi(client, "ws_x", [X], { onDeleted: () => {}, epoch: 1 });

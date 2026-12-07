@@ -1,7 +1,7 @@
 // The phone's controls hook (src/frame/usePhoneControls.ts, item 344d), on what CodeRabbit found on #766: a revalidation
 // that returns the same workspaces keeps the adapters (and the approvals they hold), and a deletion's completion that began
 // under an earlier signed-in session does nothing to the account signed in now.
-import { renderHook } from "@testing-library/react";
+import { renderHook, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { CloudSessionValue } from "../src/cloud/CloudAccount";
 import type { CloudWorkspace } from "../src/cloud/client";
@@ -118,5 +118,26 @@ describe("rememberWorkspace", () => {
     expect(gap).toEqual({ last: "a", changed: false });
     expect(rememberWorkspace(gap.last, "b")).toEqual({ last: "b", changed: true });
     expect(rememberWorkspace(gap.last, "a")).toEqual({ last: "a", changed: false });
+  });
+});
+
+describe("the budget Settings shows (CodeRabbit on #766)", () => {
+  it("keeps the free allowance flag, and hides the cached budget on the first signed-out render", async () => {
+    const t = setup();
+    const bundle: CloudControlsBundle = { ...BUNDLE, readBudget: async () => ({ spentSatang: 5, capSatang: 100, freeCap: true }) };
+    const props = (session: CloudSessionValue | null): UsePhoneControlsInput => ({ ...t.props({ session, known: [OWNER] }), settingsOpen: true, factory: () => bundle });
+    const out = { ...t.session, account: { ...t.account, phase: { name: "out" } } } as unknown as CloudSessionValue;
+    // Every render is recorded, since the effect that clears a stale budget runs only after the first signed-out one.
+    const seen: unknown[] = [];
+    const hook = renderHook((p: UsePhoneControlsInput) => {
+      const got = usePhoneControls(p);
+      seen.push(got.settingsHost.budget);
+      return got;
+    }, { initialProps: props(t.session) });
+    await waitFor(() => expect(hook.result.current.settingsHost.budget).toEqual({ spentSatang: 5, capSatang: 100, freeCap: true }));
+    seen.length = 0;
+    hook.rerender(props(out));
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.every((budget) => budget === undefined)).toBe(true);
   });
 });

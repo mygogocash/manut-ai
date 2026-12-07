@@ -186,23 +186,36 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
   // A count per workspace, since several reads of one workspace keep their copies at once and one settling is not all.
   const keeping = useRef(new Map<string, number>());
   const owedClear = useRef<(() => void) | null>(null);
+  // The store commits writes one at a time in the order they begin, so the copy on disk is the newest ticket that was kept,
+  // not the write that happened to settle last. Each keep takes a ticket as it begins and `keptFor` follows the highest.
+  const keepTicket = useRef(0);
+  const keptTicket = useRef(0);
   const keep = useCallback(
     (read: Parameters<typeof offlineReadOf>[1], since: number) => {
       const forShop = scope?.workspace ?? null;
       const writes = keeping.current;
       if (forShop !== null) writes.set(forShop, (writes.get(forShop) ?? 0) + 1);
+      const ticket = ++keepTicket.current;
       void keepRead(offline, scope, offlineReadOf(keepWords, read), clock(), reason, since)
         .catch(() => false)
         .then((kept) => {
-          if (kept) keptFor.current = forShop;
+          if (kept && ticket > keptTicket.current) {
+            keptTicket.current = ticket;
+            keptFor.current = forShop;
+          }
           if (forShop !== null) {
             const left = (writes.get(forShop) ?? 1) - 1;
             if (left > 0) writes.set(forShop, left);
             else writes.delete(forShop);
           }
+          // A deferred erase waits for every competing write to settle, since a success for the deleted workspace's own
+          // chat list merges entries and does not remove the deleted one. It then runs unless the copy on disk now belongs
+          // to another workspace, whose data the erase would cost for nothing.
           const owed = owedClear.current;
-          owedClear.current = null;
-          if (!kept && owed) owed();
+          if (owed && writes.size === 0) {
+            owedClear.current = null;
+            owed();
+          }
         });
     },
     // The scope is two strings of the workspace; the rest are the host's and stay as they are.

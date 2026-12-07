@@ -380,6 +380,7 @@ export function cloudClient(transport: CloudTransport): CloudClient {
   // The clear a confirmed account deletion is running now. A sign-in waits for it: the native jar refuses (or wipes) the
   // answer of a request that began before a clear, which would spend the single-use code and leave the phone signed out.
   let deletionClear: Promise<void> | null = null;
+  let deletionRunning: Promise<void> | null = null;
 
   // The one retry in flight. A workspace check and a sign-in that overlap share it, so the native clear (which runs in its
   // own task on the phone) is never started twice and a sign-in request never begins while a clear is still pending.
@@ -454,6 +455,9 @@ export function cloudClient(transport: CloudTransport): CloudClient {
       // A new sign-in is a new session: retry any pending dead-jar clear first, then establish the fresh session.
       // The code is single-use, so it is not spent while the dead jar still holds old cookies: the new session's cookies
       // would be cleared by the next pending clear and the person would be told they are signed out after signing in.
+      // An account deletion still on its way is waited for first: its answer's Set-Cookie clears would otherwise apply to
+      // the session this sign-in creates, and the single-use code would be spent on a session that is then ended.
+      if (deletionRunning) await deletionRunning;
       if (deletionClear) await deletionClear;
       if (!(await retryPendingJarForget())) return no({ kind: "failed" });
       warm = false;
@@ -577,7 +581,8 @@ export function cloudClient(transport: CloudTransport): CloudClient {
       );
     },
 
-    accountDeletion: async (owned, onConfirmed) => {
+    accountDeletion: (owned, onConfirmed) => {
+      const running: Promise<CloudResult<CloudAnswer>> = (async () => {
       const mine = session;
       // Exactly `{ owned: [{ shop, name }] }`: nothing else is copied in, and POST never retries on 401.
       const result = await answer({
@@ -609,6 +614,14 @@ export function cloudClient(transport: CloudTransport): CloudClient {
         if (!cleared) return ok({ ...result.value, jarCleanupFailed: true });
       }
       return result;
+      })();
+      // Tracked until it settles, so a sign-in waits for this answer's cookie clears before it starts its own session.
+      const mark = running.then(() => undefined, () => undefined);
+      deletionRunning = mark;
+      void mark.then(() => {
+        if (deletionRunning === mark) deletionRunning = null;
+      });
+      return running;
     },
     chatLinks: (workspace) =>
       typed({ method: "GET", path: "/v1/web/chat-links", query: { shop: workspace } }, (body) => {

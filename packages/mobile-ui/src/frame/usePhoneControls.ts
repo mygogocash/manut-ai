@@ -230,7 +230,7 @@ export function usePhoneControls(input: UsePhoneControlsInput): PhoneControlsSta
 
   // Read budget when Settings opens or the active workspace changes while open; tag each read with its workspace id so a
   // workspace switch never flashes the previous workspace's spend for even one render frame.
-  const [budget, setBudget] = useState<{ workspaceId: string; spentSatang: number; capSatang: number } | null>(null);
+  const [budget, setBudget] = useState<{ workspaceId: string; spentSatang: number; capSatang: number; freeCap?: true } | null>(null);
   const budgetSeq = useRef(0);
   const readBudget = bundle?.readBudget ?? null;
   const activeWorkspaceId = workspace?.id ?? null;
@@ -251,8 +251,10 @@ export function usePhoneControls(input: UsePhoneControlsInput): PhoneControlsSta
   const owns = bundle !== null && workspace !== null && workspace.role === "owner";
   const hasPendingDeletion = bundle !== null && (pendingDeletion || bundle.hasPendingDeletion === true);
   const scopedBudget =
-    budget !== null && activeWorkspaceId !== null && budget.workspaceId === activeWorkspaceId
-      ? { spentSatang: budget.spentSatang, capSatang: budget.capSatang }
+    // A cached budget is private: it is shown only while signed in, so the first `out` render after a sign-out or a
+    // deletion cannot hand the previous workspace's figures to Settings before the effect clears them.
+    signedIn && budget !== null && activeWorkspaceId !== null && budget.workspaceId === activeWorkspaceId
+      ? { spentSatang: budget.spentSatang, capSatang: budget.capSatang, ...(budget.freeCap === true ? { freeCap: true as const } : {}) }
       : null;
 
   const settingsHost: HostSettings = {
