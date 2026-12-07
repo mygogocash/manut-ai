@@ -180,6 +180,36 @@ export function waitedRun(run: PreviewRun, now: number, wait: number = START_WAI
   return run.phase === "starting" && run.id !== null && now - run.since >= wait ? { ...run, phase: "quiet" } : run;
 }
 
+/** How an adopted preview had already ended while no page listened. */
+export interface PreviewExit {
+  code: number | null;
+  stopped: boolean;
+}
+
+/** Rebuilds a lane's run from what the shell kept across a webview reload: early URL-bearing lines are scanned first so a
+ *  loopback address (or a refused address blocking listener fallback) survives past the 200-line tail, then the tail lines are
+ *  kept verbatim, and an exit that occurred while detached transitions the run to stopped or ended. */
+export function adoptedRun(input: {
+  id: number;
+  label: string;
+  since: number;
+  urlLines: readonly string[];
+  lines: readonly string[];
+  exit: PreviewExit | null;
+  now: number;
+  wait?: number;
+}): PreviewRun {
+  let run = startedRun(startingRun(input.label, input.since), input.id);
+  // Early URL lines recover the printed address or refused-address marker without displacing the newest tail lines.
+  if (input.urlLines.length > 0) {
+    const scanned = linesRun(run, input.urlLines);
+    run = { ...scanned, lines: [] };
+  }
+  if (input.lines.length > 0) run = linesRun(run, input.lines);
+  if (input.exit) return exitRun(run, input.exit.code, input.exit.stopped);
+  return waitedRun(run, input.now, input.wait ?? START_WAIT_MS);
+}
+
 /** The last lines the view shows, each with any key hidden by the app's one masker: a dev server can print anything. */
 export const lastLines = (run: PreviewRun, n: number = SHOWN): string[] => run.lines.slice(-n).map((l) => maskSecrets(l));
 

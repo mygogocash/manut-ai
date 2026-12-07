@@ -164,6 +164,8 @@ export const lane: Record<keyof typeof en, string> = {
   "lane.preview.why.unsupported": "미리보기는 지금은 macOS와 Linux에서만 실행돼요.",
   "lane.preview.why.missing": "이 컴퓨터에 {manager}가 설치되어 있지 않아요.",
   "lane.preview.why.other": "{words}",
+  "lane.preview.showPane": "미리보기 창 보기",
+  "lane.preview.hidePane": "미리보기 창 숨기기",
   "lane.away": "다시 알림과 보관됨 ({n})",
   "lane.pr": "풀 리퀘스트 #{n} ({state})",
   "lane.prTip": "작업에서 열기",

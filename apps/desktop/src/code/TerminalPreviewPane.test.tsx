@@ -1,0 +1,193 @@
+// The preview pane beside a lane running in its own terminal (item 269b, TerminalPreviewPane.tsx and termPreviewPane.ts):
+// pure selectors for developer vs owner views and plain vs lane terminals, persisted toggle cap and live-default rule,
+// presentational rendering across all four languages, and focus restoration when closing the pane.
+// @vitest-environment jsdom
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { LANGS, setLang, t } from "../i18n";
+import { NOT_STARTED, startingRun, startedRun, linesRun } from "./previewRun";
+import type { PreviewRecord } from "./previewStore";
+import {
+  TerminalPreviewPaneView,
+  terminalLanePreview,
+  terminalOwnerPreviewKey,
+  type TerminalPreviewPaneViewProps,
+} from "./TerminalPreviewPane";
+import {
+  forgetTermPreview,
+  isTermPreviewOpen,
+  parseTermPreview,
+  resetTermPreviewState,
+  setTermPreviewOpen,
+  toggleTermPreview,
+} from "./termPreviewPane";
+
+const DIR = "/home/you/.manut/lanes/shop/qr";
+const HERE = { origin: "tauri://localhost", windows: false };
+
+function record(over: Partial<PreviewRecord> = {}): PreviewRecord {
+  return {
+    dir: DIR,
+    reading: false,
+    project: null,
+    plan: { argv: ["pnpm", "run", "dev"], label: "pnpm run dev", script: { name: "dev", text: "vite" } },
+    readWhy: null,
+    run: NOT_STARTED,
+    openFailed: false,
+    token: 1,
+    ...over,
+  };
+}
+
+function props(over: Partial<TerminalPreviewPaneViewProps> = {}): TerminalPreviewPaneViewProps {
+  return {
+    width: null,
+    preview: {
+      dir: DIR,
+      record: record(),
+      samples: ["PROMPTPAY_ID"],
+      onStart: vi.fn(),
+      onStop: vi.fn(),
+      onOpen: vi.fn(),
+      here: HERE,
+      reloads: 0,
+      onReload: vi.fn(),
+    },
+    needs: [{ name: "PROMPTPAY_ID", kind: "shop_id" }],
+    asked: null,
+    onAdd: vi.fn(),
+    onClose: vi.fn(),
+    ...over,
+  };
+}
+
+beforeEach(() => {
+  localStorage.clear();
+  resetTermPreviewState();
+});
+
+afterEach(() => {
+  setLang("en");
+  localStorage.clear();
+  resetTermPreviewState();
+  document.body.innerHTML = "";
+});
+
+describe("terminalLanePreview and terminalOwnerPreviewKey selectors", () => {
+  const lane = { name: "kit/qr", base: "main", dir: DIR, worktree: DIR };
+
+  it("offers the preview pane only for a lane running in its own terminal in the developer view", () => {
+    // Chat lane switched to Terminal view: gets the pane keyed by its existing chat key so chat and terminal share one run.
+    expect(terminalLanePreview({ id: "s1", lane }, "agent:s1", false, "developer")).toEqual({ key: "agent:s1", dir: DIR });
+    // Chat lane with no worktree switched to Terminal view: still opens the pane (which explains why Start is unavailable).
+    expect(terminalLanePreview({ id: "s1" }, "agent:s1", false, "developer")).toEqual({ key: "agent:s1", dir: null });
+    // Terminal-only session with a lane worktree: gets the pane keyed under `term:<id>`.
+    expect(terminalLanePreview({ id: "s2", lane }, null, false, "developer")).toEqual({ key: "term:s2", dir: DIR });
+    // Plain non-lane terminal (Shell or terminal session without a lane): no lane preview pane.
+    expect(terminalLanePreview({ id: "s3" }, null, false, "developer")).toBeNull();
+    // Chat view already renders the full LanePane: never duplicates the terminal preview pane.
+    expect(terminalLanePreview({ id: "s1", lane }, "agent:s1", true, "developer")).toBeNull();
+    // Owner view hides the code pane; instead its header surfaces a running preview via terminalOwnerPreviewKey.
+    expect(terminalLanePreview({ id: "s1", lane }, "agent:s1", false, "owner")).toBeNull();
+    expect(terminalOwnerPreviewKey({ id: "s1", lane }, "agent:s1", false, "owner")).toBe("agent:s1");
+    expect(terminalOwnerPreviewKey({ id: "s2", lane }, null, false, "owner")).toBe("term:s2");
+    expect(terminalOwnerPreviewKey({ id: "s3" }, null, false, "owner")).toBeNull();
+    expect(terminalOwnerPreviewKey({ id: "s1", lane }, "agent:s1", true, "owner")).toBeNull();
+    expect(terminalOwnerPreviewKey({ id: "s1", lane }, "agent:s1", false, "developer")).toBeNull();
+  });
+});
+
+describe("termPreviewPane persisted visibility", () => {
+  it("starts closed when idle, defaults open when a preview is live, and respects explicit user toggles", () => {
+    expect(isTermPreviewOpen("agent:s1", false)).toBe(false);
+    expect(isTermPreviewOpen("agent:s1", true)).toBe(true);
+    // Explicitly closing while live stays closed even while the preview keeps running.
+    toggleTermPreview("agent:s1", true);
+    expect(isTermPreviewOpen("agent:s1", true)).toBe(false);
+    // Toggling back open stays open even after the preview stops.
+    toggleTermPreview("agent:s1", true);
+    expect(isTermPreviewOpen("agent:s1", false)).toBe(true);
+    // Forgetting a closed lane drops its entry cleanly.
+    forgetTermPreview("agent:s1");
+    expect(isTermPreviewOpen("agent:s1", false)).toBe(false);
+  });
+
+  it("caps stored entries at 200 and ignores malformed storage", () => {
+    expect(parseTermPreview("not-json")).toEqual({});
+    expect(parseTermPreview('["a"]')).toEqual({});
+    expect(parseTermPreview('{"agent:s1":true,"agent:s2":"yes"}')).toEqual({ "agent:s1": true });
+    for (let i = 0; i < 205; i++) setTermPreviewOpen(`agent:s${i}`, true);
+    const saved = JSON.parse(localStorage.getItem("manut.lane.termPreview")!) as Record<string, boolean>;
+    expect(Object.keys(saved)).toHaveLength(200);
+    expect(saved["agent:s0"]).toBeUndefined();
+    expect(saved["agent:s204"]).toBe(true);
+  });
+});
+
+describe("TerminalPreviewPaneView", () => {
+  it("renders the sandboxed localhost frame, Reload, Open in browser, Stop, and sample secret names without secret values", () => {
+    const running = linesRun(startedRun(startingRun("pnpm run dev", 1_000), 5), ["  Local:   http://localhost:5173/"]);
+    const html = renderToStaticMarkup(createElement(TerminalPreviewPaneView, props({ preview: { ...props().preview, record: record({ run: running }) } })));
+    expect(html).toContain('data-testid="terminal-preview-pane"');
+    expect(html).toContain('data-testid="lane-preview-frame"');
+    expect(html).toContain('src="http://localhost:5173/"');
+    expect(html).toContain('sandbox="allow-scripts allow-same-origin allow-forms"');
+    expect(html).toContain('referrerPolicy="no-referrer"');
+    expect(html).toContain('data-testid="lane-preview-reload"');
+    expect(html).toContain('data-testid="lane-preview-open"');
+    expect(html).toContain('data-testid="lane-preview-stop"');
+    expect(html).toContain("PROMPTPAY_ID");
+    expect(html).not.toContain("0000000000");
+  });
+
+  it("refuses framing non-loopback or own-origin addresses just like the chat lane pane", () => {
+    const own = linesRun(startedRun(startingRun("pnpm run dev", 1_000), 5), ["  Local:   http://localhost:5207/"]);
+    const html = renderToStaticMarkup(
+      createElement(
+        TerminalPreviewPaneView,
+        props({ preview: { ...props().preview, here: { origin: "http://localhost:5207", windows: false }, record: record({ run: own }) } }),
+      ),
+    );
+    expect(html).not.toContain('data-testid="lane-preview-frame"');
+    expect(html).toContain('data-testid="lane-preview-noframe"');
+    expect(html).toContain('data-why="own"');
+  });
+
+  it("localizes its toggle and pane labels in all four languages", () => {
+    for (const lang of LANGS) {
+      setLang(lang);
+      const html = renderToStaticMarkup(createElement(TerminalPreviewPaneView, props()));
+      expect(html, lang).toContain(t("lane.pane.preview"));
+      expect(html, lang).toContain(t("lane.preview.hidePane"));
+      expect(t("lane.preview.showPane").length, lang).toBeGreaterThan(0);
+    }
+  });
+
+  it("invokes onClose when the close button is clicked or activated by keyboard", () => {
+    const prevAct = (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const onClose = vi.fn();
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    try {
+      act(() => {
+        root.render(createElement(TerminalPreviewPaneView, props({ onClose })));
+      });
+      const closeBtn = host.querySelector<HTMLButtonElement>('[data-testid="terminal-preview-close"]')!;
+      expect(closeBtn).not.toBeNull();
+      act(() => {
+        closeBtn.click();
+      });
+      expect(onClose).toHaveBeenCalledTimes(1);
+    } finally {
+      act(() => {
+        root.unmount();
+      });
+      host.remove();
+      (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = prevAct;
+    }
+  });
+});

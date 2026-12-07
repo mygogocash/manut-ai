@@ -164,6 +164,8 @@ export const lane: Record<keyof typeof en, string> = {
   "lane.preview.why.unsupported": "プレビューは今のところ macOS と Linux でだけ動きます。",
   "lane.preview.why.missing": "このコンピューターには {manager} がインストールされていません。",
   "lane.preview.why.other": "{words}",
+  "lane.preview.showPane": "プレビューパネルを表示",
+  "lane.preview.hidePane": "プレビューパネルを隠す",
   "lane.away": "スヌーズ中とアーカイブ ({n})",
   "lane.pr": "プルリクエスト #{n}（{state}）",
   "lane.prTip": "タスクで開く",

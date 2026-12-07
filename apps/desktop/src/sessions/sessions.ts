@@ -61,7 +61,8 @@ import { startOf, worktreeSettings } from "../lib/worktrees";
 import { forgetLane, keptLanesChanged, noteKeptAtClose, noteLaneEvent } from "../code/laneStore";
 import { forgetChatPull, noteChatPull } from "../code/chatPull";
 import { taskHost, type TaskHost } from "../tasks/host";
-import { forgetPreview } from "../code/previewStore";
+import { adoptPreviews as adoptRunningPreviews, forgetPreview, previewKeyFor } from "../code/previewStore";
+import { forgetTermPreview } from "../code/termPreviewPane";
 import { requestLaneScripts, withdrawLaneSetup } from "../code/laneScripts";
 import { continuesItself, flushResume, MAX_QUEUED_FIRST, MAX_QUEUED_TOTAL, type SavedQueued, type SavedSession } from "../app/resume";
 import { accountGroups } from "../settings/accounts/useAccounts";
@@ -587,7 +588,18 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   let adoptKeep: string[] = [];
   /** The names of the app's own terminals this page takes up from the app's process (item 214), set beside `adoptKeep`. */
   let adoptTerms: string[] = [];
-  const ready = () => (resetDone ??= (adoptTerms.length ? host.reset(adoptKeep, adoptTerms) : adoptKeep.length ? host.reset(adoptKeep) : host.reset()).catch(() => undefined));
+  /** The lane folders whose live previews this page keeps across a webview reload to re-adopt (item 269b). */
+  let adoptPreviewDirs: string[] = [];
+  const ready = () =>
+    (resetDone ??= (
+      adoptPreviewDirs.length
+        ? host.reset(adoptKeep, adoptTerms, adoptPreviewDirs)
+        : adoptTerms.length
+          ? host.reset(adoptKeep, adoptTerms)
+          : adoptKeep.length
+            ? host.reset(adoptKeep)
+            : host.reset()
+    ).catch(() => undefined));
 
   const loadAgents = async () => {
     try {
@@ -3211,6 +3223,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     // the app's own terminals the rows below will take up (their saved name starts as the shell's names for them do, `local-`); the
     // helper's names are not named here, since the helper keeps those whatever a page load does
     adoptTerms = [...adopts.values()].map((a) => a.daemon).filter((name) => name.startsWith("local-"));
+    // Lane folders of restored sessions whose live previews survive a reload and are re-adopted once reset settles (item 269b).
+    adoptPreviewDirs = [...new Set(list.map((r) => r.lane?.dir).filter((d): d is string => !!d))];
     // each keeps its link (a session saved before links existed, or a clash, gets a fresh one)
     const taken = new Set(state.list.map((r) => r.linkId).filter((x): x is string => !!x));
     for (const [i, r] of list.entries()) {
@@ -3248,6 +3262,14 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     void ready().then(() => turns.prune(ids));
     // the kept history of terminals that are gone goes (the bottom panel's tabs keep theirs)
     void ready().then(() => pruneHistory(host, [...ids, ...savedPanelKeys()]));
+    // Re-adopt any live or detached-exited previews kept by the shell for restored lanes (item 269b).
+    if (adoptPreviewDirs.length) {
+      void ready().then(() =>
+        adoptRunningPreviews(() =>
+          state.list.flatMap((r) => (r.lane?.dir ? [{ key: previewKeyFor(r.id, keys.get(r.id) ?? null), dir: r.lane.dir }] : [])),
+        ),
+      );
+    }
     sentFiles.keepOnly(ids);
     // a lead's helper rounds open when the app closed come back held, with their card (item 102j-2)
     for (const s of saved) if (s.helperRounds && rec(s.id) && keys.has(s.id)) restoreHelperRounds(s.id, s.helperRounds, saved);
@@ -3521,6 +3543,12 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       forgetChatPull(key);
       // the lane's preview stops with its session, so no dev server of a closed lane runs on unseen
       forgetPreview(key);
+      forgetTermPreview(key);
+    } else {
+      // A lane that ran without a chat key still stops its preview and drops its toggle preference on close.
+      const termKey = previewKeyFor(id, null);
+      forgetPreview(termKey);
+      forgetTermPreview(termKey);
     }
     keys.delete(id);
     const was = state.list;

@@ -164,6 +164,8 @@ export const lane: Record<keyof typeof en, string> = {
   "lane.preview.why.unsupported": "预览目前只在 macOS 和 Linux 上运行。",
   "lane.preview.why.missing": "这台电脑上没有安装 {manager}。",
   "lane.preview.why.other": "{words}",
+  "lane.preview.showPane": "显示预览面板",
+  "lane.preview.hidePane": "隐藏预览面板",
   "lane.away": "已稍后提醒和已归档 ({n})",
   "lane.pr": "拉取请求 #{n}（{state}）",
   "lane.prTip": "在任务中打开",

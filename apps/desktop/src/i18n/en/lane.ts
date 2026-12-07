@@ -164,6 +164,8 @@ export const lane = {
   "lane.preview.why.unsupported": "the preview runs on macOS and Linux for now.",
   "lane.preview.why.missing": "{manager} is not installed on this computer.",
   "lane.preview.why.other": "{words}",
+  "lane.preview.showPane": "Show preview pane",
+  "lane.preview.hidePane": "Hide preview pane",
   "lane.away": "Snoozed and archived ({n})",
   "lane.pr": "Pull request #{n} ({state})",
   "lane.prTip": "Open it in Tasks",

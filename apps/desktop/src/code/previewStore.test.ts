@@ -4,9 +4,24 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { portHints } from "../running/portHints";
 import type { Need } from "./preview";
-import type { PreviewEvent, PreviewHost } from "./previewHost";
+import type { AdoptedPreview, ListedPreview, PreviewEvent, PreviewHost } from "./previewHost";
 import { TAIL, type PreviewProject } from "./previewRun";
-import { applyPreviewPorts, previewDisplayRun, chatOfPreview, forgetPreview, openPreview, previewRecord, readPreview, resetPreviewRuns, setPreviewTestHooks, startPreview, stopPreview, type PreviewClock } from "./previewStore";
+import {
+  adoptPreviews,
+  applyPreviewPorts,
+  chatOfPreview,
+  forgetPreview,
+  openPreview,
+  previewDisplayRun,
+  previewKeyFor,
+  previewRecord,
+  readPreview,
+  resetPreviewRuns,
+  setPreviewTestHooks,
+  startPreview,
+  stopPreview,
+  type PreviewClock,
+} from "./previewStore";
 import { answerScriptCard, getScriptHost, MockScriptHost, resetScriptCards, scriptCards, setScriptHost, subscribeScriptCards, type ScriptMockGlobals } from "./laneScripts";
 
 const KEY = "agent:s1";
@@ -424,5 +439,85 @@ describe("a lane whose session closes", () => {
   it("asks nothing when it had no preview", () => {
     forgetPreview("agent:none");
     expect(host.calls).toEqual([]);
+  });
+});
+
+describe("re-adopting shell-owned previews across a reload (item 269b)", () => {
+  it("buffers live events arriving before adopt resolves, stops orphans, and keeps stale or attached previews untouched", async () => {
+    const listed: ListedPreview[] = [
+      { id: 21, folder: DIR, label: "pnpm run dev", since: 1_000, sessionKey: KEY, exited: false },
+      { id: 22, folder: "/home/you/.manut/lanes/shop/orphan", label: "pnpm run dev", since: 1_000, sessionKey: "agent:s9", exited: false },
+      { id: 23, folder: "/home/you/.manut/lanes/shop/stale", label: "pnpm run dev", since: 1_000, sessionKey: "agent:s2", exited: false },
+    ];
+    let releaseAdopt!: () => void;
+    let adoptEmit: ((ev: PreviewEvent) => void) | null = null;
+    const h: PreviewHost = {
+      kind: "mock",
+      startWait: 60_000,
+      read: (dir) => host.read(dir),
+      start: (dir, argv, pkg, env, onEvent) => host.start(dir, argv, pkg, env, onEvent),
+      stop: (id) => host.stop(id),
+      open: (url) => host.open(url),
+      list: async () => listed,
+      adopt: async (id, onEvent): Promise<AdoptedPreview> => {
+        if (id === 23) throw new Error("stale");
+        adoptEmit = onEvent;
+        await new Promise<void>((r) => (releaseAdopt = r));
+        return {
+          id,
+          folder: DIR,
+          label: "pnpm run dev",
+          since: 1_000,
+          sessionKey: KEY,
+          urlLines: ["  Local:   http://localhost:5173/"],
+          lines: ["initial line"],
+          exit: null,
+        };
+      },
+    };
+    setPreviewTestHooks({ host: h, clock });
+    const lanes = [
+      { key: KEY, dir: DIR },
+      { key: "agent:s2", dir: "/home/you/.manut/lanes/shop/stale" },
+    ];
+    const p = adoptPreviews(() => lanes);
+    await settle();
+    // A live line arriving before adopt resolves is buffered and delivered after the snapshot, never dropped.
+    adoptEmit!({ event: "lines", lines: ["arrived mid-adopt"] });
+    releaseAdopt();
+    await p;
+    expect(run()).toMatchObject({ phase: "running", id: 21, url: "http://localhost:5173/" });
+    expect(run().lines).toEqual(["initial line", "arrived mid-adopt"]);
+    // Orphan id 22 was stopped; stale id 23 was NOT stopped because a newer page load owns it.
+    expect(host.calls.filter((c) => c.op === "stop")).toEqual([{ op: "stop", id: 22 }]);
+    expect(previewKeyFor("s4", null)).toBe("term:s4");
+    expect(previewKeyFor("s4", "agent:s4")).toBe("agent:s4");
+  });
+
+  it("stops an adopted preview immediately if its lane closed while adopt was in flight", async () => {
+    let open = true;
+    let releaseAdopt!: () => void;
+    const h: PreviewHost = {
+      kind: "mock",
+      startWait: 60_000,
+      read: (dir) => host.read(dir),
+      start: (dir, argv, pkg, env, onEvent) => host.start(dir, argv, pkg, env, onEvent),
+      stop: (id) => host.stop(id),
+      open: (url) => host.open(url),
+      list: async () => [{ id: 31, folder: DIR, label: "pnpm run dev", since: 1_000, sessionKey: KEY, exited: false }],
+      adopt: async (id) => {
+        await new Promise<void>((r) => (releaseAdopt = r));
+        return { id, folder: DIR, label: "pnpm run dev", since: 1_000, sessionKey: KEY, urlLines: [], lines: [], exit: null };
+      },
+    };
+    setPreviewTestHooks({ host: h, clock });
+    const p = adoptPreviews(() => (open ? [{ key: KEY, dir: DIR }] : []));
+    await settle();
+    open = false;
+    forgetPreview(KEY);
+    releaseAdopt();
+    await p;
+    expect(host.calls.filter((c) => c.op === "stop")).toEqual([{ op: "stop", id: 31 }]);
+    expect(run().phase).toBe("idle");
   });
 });

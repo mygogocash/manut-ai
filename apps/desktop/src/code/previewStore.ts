@@ -1,12 +1,13 @@
-// Each lane's preview while the app runs, by the lane's chat key (`agent:<id>`, laneStore.ts `isLaneChat`): what its folder holds
-// (read when its Preview is looked at, and again right before each Start, since Kit may have changed it), the command chosen from
-// that, and its run (previewRun.ts). Nothing is saved, and none of a preview's lines leave memory: the shell stops every preview
-// when the page loads again or the app quits, and a lane's preview goes when its session closes (sessions.ts `close` calls
-// `forgetPreview`). The run's words are LanePreview.tsx's.
+// Each lane's preview while the app runs, by the lane's preview key (`agent:<id>` for a chat lane, or `term:<id>` for a
+// terminal-only lane): what its folder holds (read when its Preview is looked at, and again right before each Start, since
+// Kit may have changed it), the command chosen from that, and its run (previewRun.ts). Live previews are owned by the Rust
+// shell (`src-tauri/src/preview.rs`) across a webview reload and re-adopted here (`adoptPreviews`) into matching lanes;
+// orphaned previews and previews whose session closes (`forgetPreview`) or when the app exits are stopped cleanly.
 import { useSyncExternalStore } from "react";
 import type { Need } from "./preview";
-import { getPreviewHost, type PreviewEvent, type PreviewHost } from "./previewHost";
+import { getPreviewHost, type ListedPreview, type PreviewEvent, type PreviewHost } from "./previewHost";
 import {
+  adoptedRun,
   exitRun,
   isLive,
   linesRun,
@@ -57,11 +58,18 @@ export interface PreviewClock {
 }
 const realClock: PreviewClock = { now: () => Date.now(), setTimer: (fn, ms) => setTimeout(fn, ms), clearTimer: (t) => clearTimeout(t as ReturnType<typeof setTimeout>) };
 
+/** The most live events buffered while an adoption call is in flight, before the snapshot lands. */
+const MAX_BUFFERED_ADOPT_EVENTS = 500;
+
+/** The preview store key for a session: its chat key (`agent:<id>`) when it has one, else `term:<id>` for a terminal-only lane. */
+export const previewKeyFor = (sessionId: string, chatKey: string | null | undefined): string => chatKey || `term:${sessionId}`;
+
 const records = new Map<string, PreviewRecord>();
 const waits = new Map<string, unknown>();
 const listeners = changes();
 let version = 0;
 let tokens = 0;
+let adoptEpoch = 0;
 let clock = realClock;
 let hostOverride: PreviewHost | null = null;
 const host = (): PreviewHost => hostOverride ?? getPreviewHost();
@@ -146,7 +154,9 @@ export async function startPreview(key: string, dir: string, needs: readonly Nee
     if (ev.event === "lines") readHint(ev.lines.join("\n") + "\n");
   };
   try {
-    const id = plan.scriptHash ? await host().startScripts!(dir, plan.scriptHash, env, onEvent) : await host().start(dir, plan.argv, project.packageJson!, env, onEvent);
+    const id = plan.scriptHash
+      ? await host().startScripts!(dir, plan.scriptHash, env, onEvent, key)
+      : await host().start(dir, plan.argv, project.packageJson!, env, onEvent, key);
     if (!current(key, token)) {
       // its session closed, or the lane was forgotten, while the shell started it: it stops at once, so nothing runs unseen
       void host().stop(id).catch(() => undefined);
@@ -215,6 +225,111 @@ export function applyPreviewPorts(rows: readonly PortRow[]): void {
   }
 }
 
+/** A lane currently open in the page that can adopt a shell-owned preview across a webview reload. */
+export interface AdoptableLane {
+  key: string;
+  dir: string;
+}
+
+/** Re-adopts live or recently exited previews kept by the shell across a webview reload into their matching open lanes.
+ *  Orphaned previews that match no open lane are stopped so nothing runs unseen; a stale adoption (`stale`, when a newer
+ *  webview reload has already begun) leaves the preview untouched for the newer page. */
+export async function adoptPreviews(lanes: () => readonly AdoptableLane[]): Promise<void> {
+  const h = host();
+  if (!h.list || !h.adopt) return;
+  const epoch = ++adoptEpoch;
+  const listed = await h.list().catch(() => [] as ListedPreview[]);
+  if (epoch !== adoptEpoch || listed.length === 0) return;
+
+  const open = lanes();
+  const claimed = new Set<string>();
+  const matchFor = (item: ListedPreview): AdoptableLane | null => {
+    const folder = pathKey(item.folder);
+    if (item.sessionKey) {
+      const exact = open.find((l) => l.key === item.sessionKey && pathKey(l.dir) === folder && !claimed.has(l.key) && !isLive(runOf(l.key)));
+      if (exact) return exact;
+    }
+    return open.find((l) => pathKey(l.dir) === folder && !claimed.has(l.key) && !isLive(runOf(l.key))) ?? null;
+  };
+
+  await Promise.all(
+    listed.map(async (item) => {
+      const lane = matchFor(item);
+      if (!lane) {
+        // No open lane owns this preview any longer: stop it if still running so it never leaks unseen.
+        if (!item.exited) void h.stop(item.id).catch(() => undefined);
+        return;
+      }
+      claimed.add(lane.key);
+      const { key, dir } = lane;
+      const token = ++tokens;
+      patch(key, { dir, token, openFailed: false, detectedUrl: null });
+      clearWait(key);
+
+      const buffered: PreviewEvent[] = [];
+      let attached = false;
+      const readHint = createPortHintReader(() => portHints.emit());
+      const deliver = (ev: PreviewEvent) => {
+        if (!current(key, token)) return;
+        const run = runOf(key);
+        setRun(key, ev.event === "lines" ? linesRun(run, ev.lines) : exitRun(run, ev.code, ev.stopped));
+        if (ev.event === "lines") readHint(ev.lines.join("\n") + "\n");
+      };
+      const onEvent = (ev: PreviewEvent) => {
+        if (!current(key, token)) return;
+        if (!attached) {
+          if (buffered.length < MAX_BUFFERED_ADOPT_EVENTS) buffered.push(ev);
+          return;
+        }
+        deliver(ev);
+      };
+
+      try {
+        const adopted = await h.adopt!(item.id, onEvent);
+        const stillOpen = epoch === adoptEpoch && current(key, token) && lanes().some((l) => l.key === key && pathKey(l.dir) === pathKey(dir));
+        if (!stillOpen) {
+          if (!adopted.exit) void h.stop(adopted.id).catch(() => undefined);
+          return;
+        }
+        const wait = h.startWait;
+        const rebuilt = adoptedRun({
+          id: adopted.id,
+          label: adopted.label,
+          since: adopted.since,
+          urlLines: adopted.urlLines,
+          lines: adopted.lines,
+          exit: adopted.exit,
+          now: clock.now(),
+          wait,
+        });
+        patch(key, { dir, run: rebuilt, openFailed: false, detectedUrl: null });
+        attached = true;
+        for (const ev of buffered) deliver(ev);
+        const after = runOf(key);
+        if (after.phase === "starting" && after.id !== null) {
+          const remaining = Math.max(0, wait - (clock.now() - after.since));
+          waits.set(
+            key,
+            clock.setTimer(() => {
+              if (current(key, token)) setRun(key, waitedRun(runOf(key), clock.now(), wait));
+            }, remaining),
+          );
+        }
+        portHints.emit();
+        // Refresh package.json and .env.example in the background so sample secret names and Start again stay accurate.
+        void readPreview(key, dir);
+      } catch (e) {
+        const why = word(e);
+        // A stale adoption belongs to a newer page load; an attached preview already has a live listener.
+        if (why === "stale" || why === "attached") return;
+        if (!item.exited && !lanes().some((l) => l.key === key && pathKey(l.dir) === pathKey(dir))) {
+          void h.stop(item.id).catch(() => undefined);
+        }
+      }
+    }),
+  );
+}
+
 /** The lane's session closed: its preview stops, and what was kept of it goes. */
 export function forgetPreview(key: string): void {
   const r = records.get(key);
@@ -261,6 +376,7 @@ export function setPreviewTestHooks(o: { host?: PreviewHost | null; clock?: Prev
   if (o.clock !== undefined) clock = o.clock ?? realClock;
 }
 export function resetPreviewRuns(): void {
+  adoptEpoch++;
   for (const k of [...waits.keys()]) clearWait(k);
   records.clear();
   changed();

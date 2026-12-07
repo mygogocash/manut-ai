@@ -184,7 +184,8 @@ function sessionOf(ss: SessionsState, r: Pick<RunningRow, "kind" | "session">): 
   const sessions = getSessions();
   if (r.kind === "preview") {
     const key = chatOfPreview(r.session);
-    return key ? (sessions.byKey(key) ?? undefined) : undefined;
+    if (!key) return undefined;
+    return sessions.byKey(key) ?? (key.startsWith("term:") ? ss.list.find((x) => x.id === key.slice(5)) : undefined);
   }
   return ss.list.find((x) => (r.kind === "pty" ? sessions.ptyOf(x.id) : sessions.chatIdOf(x.id)) === r.session);
 }
