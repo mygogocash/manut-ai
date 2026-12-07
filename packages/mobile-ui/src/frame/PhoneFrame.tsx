@@ -217,8 +217,14 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     [cloudOn, reads.owner, sessionClient, workspaceId, clock],
   );
   const [removing, setRemoving] = useState<{ workspace: string; chat: RemovalChat } | null>(null);
-  const removeFromDrawer = useRef(false);
   const removeReturnChat = useRef<string | null>(null);
+  const frameMounted = useRef(true);
+  useEffect(() => {
+    frameMounted.current = true;
+    return () => {
+      frameMounted.current = false;
+    };
+  }, []);
   // Signing out or switching workspaces closes any open removal sheet and clears removed-thread state from memory.
   useEffect(() => {
     if (!cloudOn) setRemovedThreads((was) => (was.size === 0 ? was : new Map()));
@@ -366,8 +372,8 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     const to = refocus.current;
     refocus.current = null;
     if (to === "title") title.current?.focus();
-    // A page with Back has no menu button, so the focus falls back to Back: shut, the drawer is inert and would drop it.
-    else if (to === "menu") frame.current?.querySelector<HTMLElement>("[data-menu], [data-testid=shell-back]")?.focus();
+    // A page with Back has no menu button, so the focus falls back to Back, then the page title so it never drops to body.
+    else if (to === "menu") (frame.current?.querySelector<HTMLElement>("[data-menu], [data-testid=shell-back]") ?? title.current)?.focus();
     else if (to && typeof to === "object") {
       const side = frame.current?.querySelector<HTMLElement>(".pf-drawer.side");
       const same = to.sidebar ? [...(side?.querySelectorAll<HTMLElement>("[data-cloud]") ?? [])].find((el) => el.getAttribute("data-cloud") === to.sidebar) : undefined;
@@ -376,7 +382,8 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
         side?.querySelector<HTMLElement>("[data-cloud]:not(:disabled)") ??
         side?.querySelector<HTMLElement>(".pf-chat:not(:disabled)") ??
         side?.querySelector<HTMLElement>(".pf-row:not(:disabled)") ??
-        frame.current?.querySelector<HTMLElement>("[data-menu], [data-testid=shell-back]");
+        frame.current?.querySelector<HTMLElement>("[data-menu], [data-testid=shell-back]") ??
+        title.current;
       target?.focus();
     }
   });
@@ -482,23 +489,19 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
       return;
     }
     if (!workspaceId || !reads.owner || !removalApi) return;
-    removeFromDrawer.current = menuOpen.current;
     removeReturnChat.current = chat.id;
     setMenu(false);
     setRemoving({ workspace: workspaceId, chat });
   };
   const closeRemove = () => {
-    const wasModal = removeFromDrawer.current;
     const targetId = removeReturnChat.current;
-    removeFromDrawer.current = false;
     removeReturnChat.current = null;
     setRemoving(null);
-    refocus.current = wasModal ? "menu" : { sidebar: targetId };
+    // Choose the post-close focus target from the current layout (wide vs modal) so resizing while the sheet is open never drops focus.
+    refocus.current = wide ? { sidebar: targetId } : "menu";
   };
   const handleChatRemoved = (id: string) => {
     const shop = removing?.workspace ?? workspaceId;
-    const wasModal = removeFromDrawer.current;
-    removeFromDrawer.current = false;
     removeReturnChat.current = null;
     setRemoving(null);
     if (shop !== null) {
@@ -510,17 +513,30 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
         return next;
       });
     }
-    // Clear the sealed offline copy after deleting a chat so its messages cannot linger on disk.
+    // Clear the sealed offline copy after deleting a chat so its messages cannot linger on disk; report if the clear fails.
     if (copy) {
       offlineErasing(copy);
-      void copy.clear().catch(() => undefined);
+      void copy.clear().then(
+        (res) => {
+          if (!res.ok && frameMounted.current) {
+            haptics?.notification("warning");
+            toasts.say(removeChatEn.offlineClearFailed);
+          }
+        },
+        () => {
+          if (frameMounted.current) {
+            haptics?.notification("warning");
+            toasts.say(removeChatEn.offlineClearFailed);
+          }
+        },
+      );
     }
     haptics?.notification("success");
     toasts.say(removeChatEn.removed);
     if (page?.kind === "cloud" && page.thread === id) {
       moveTo(rootOf<Page>({ kind: "manut" }));
     } else {
-      refocus.current = wasModal ? "menu" : { sidebar: null };
+      refocus.current = wide ? { sidebar: null } : "menu";
     }
   };
   const retryCloudThreads = () => {
@@ -741,6 +757,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
               api={removalApi}
               online={online}
               onRemoved={handleChatRemoved}
+              onUncertain={retryCloudThreads}
               onSessionEnded={ended}
               close={closeRemove}
             />

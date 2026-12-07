@@ -6,7 +6,7 @@
 // chat intact. Answer later, Escape, tapping the scrim and swiping down close the sheet without answering, except while a
 // decision or deletion is in flight.
 import { Button, Pulse } from "@manut/ui-kit";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import {
   isTerminalRemovalCode,
   type ChatRemovalApi,
@@ -42,6 +42,8 @@ export interface RemoveChatSheetProps {
   words?: RemoveChatWords;
   /** Called once step 3 succeeds and the chat is gone. */
   onRemoved: (id: string) => void;
+  /** Called when step 3 left the device with no clear answer so the host refreshes its chat list from the server. */
+  onUncertain?: () => void;
   /** Called when any step answers with a session-ending 401 or 403. */
   onSessionEnded?: () => void;
   /** Closes the sheet without removing the chat. */
@@ -55,6 +57,7 @@ export function RemoveChatSheet({
   online,
   words: w = removeChatEn,
   onRemoved,
+  onUncertain,
   onSessionEnded,
   close,
 }: RemoveChatSheetProps) {
@@ -74,8 +77,23 @@ export function RemoveChatSheet({
   onlineRef.current = online;
   const sessionEndedRef = useRef(onSessionEnded);
   sessionEndedRef.current = onSessionEnded;
+  const uncertainRef = useRef(onUncertain);
+  uncertainRef.current = onUncertain;
   const closeRef = useRef(close);
   closeRef.current = close;
+
+  // Keep focus on the dialog container before hiding or disabling a focused action button so focus never drops to body.
+  const keepFocusInSheet = () => {
+    if (box.current && document.activeElement instanceof Node && box.current.contains(document.activeElement)) {
+      box.current.focus();
+    }
+  };
+
+  useLayoutEffect(() => {
+    if (!online && phase.kind === "ready" && box.current && document.activeElement instanceof HTMLButtonElement && box.current.contains(document.activeElement) && document.activeElement.disabled) {
+      box.current.focus();
+    }
+  }, [online, phase.kind]);
 
   const sending = busy !== null;
   const shut = () => {
@@ -158,6 +176,7 @@ export function RemoveChatSheet({
             return;
           }
           if (isTerminalRemovalCode(decided.code)) {
+            keepFocusInSheet();
             setPhase({ kind: "failed", message: sayFailure(w, decided) });
             return;
           }
@@ -177,12 +196,15 @@ export function RemoveChatSheet({
           return;
         }
         if (removed.uncertain) {
-          // Once a delete request left the device with no clear answer, stop offering retry from this sheet so the person
-          // checks their chats first and never sees a contradictory "nothing was removed" message on a second try.
+          // Once a delete request left the device with no clear answer, refresh the chat list from the server and stop offering
+          // retry from this sheet so the person checks live server state and never sees a contradictory message.
+          keepFocusInSheet();
+          uncertainRef.current?.();
           setPhase({ kind: "failed", message: w.uncertain });
           return;
         }
         if (isTerminalRemovalCode(removed.code)) {
+          keepFocusInSheet();
           setPhase({ kind: "failed", message: sayFailure(w, removed) });
           return;
         }
@@ -192,8 +214,13 @@ export function RemoveChatSheet({
       onRemoved(chatId);
     } catch {
       if (!liveRef.current || genRef.current !== mine) return;
-      if (settledYes) setPhase({ kind: "failed", message: w.uncertain });
-      else setError(w.failed);
+      if (settledYes) {
+        keepFocusInSheet();
+        uncertainRef.current?.();
+        setPhase({ kind: "failed", message: w.uncertain });
+      } else {
+        setError(w.failed);
+      }
     } finally {
       if (liveRef.current && genRef.current === mine) {
         busyRef.current = null;
@@ -274,27 +301,30 @@ export function RemoveChatSheet({
               </p>
             </div>
           </div>
-          {phase.kind === "opening" && (
-            <p className="pf-status" role="status" data-testid="phone-remove-opening">
-              <Pulse />
-              {w.opening}
-            </p>
-          )}
-          {phase.kind === "failed" && (
-            <p className="pf-sheet-error" role="alert" data-testid="phone-remove-error">
-              {phase.message}
-            </p>
-          )}
-          {error && (
-            <p className="pf-sheet-error" role="alert" data-testid="phone-remove-error">
-              {error}
-            </p>
-          )}
-          {!online && phase.kind === "ready" && (
-            <p className="hint pf-flat" role="status" data-testid="phone-remove-offline">
-              {w.offline}
-            </p>
-          )}
+          {/* One polite live region announces opening, offline, and refusal updates without assertive alert interruptions. */}
+          <div role="status" aria-live="polite" aria-atomic="true">
+            {phase.kind === "opening" && (
+              <p className="pf-status" data-testid="phone-remove-opening">
+                <Pulse />
+                {w.opening}
+              </p>
+            )}
+            {phase.kind === "failed" && (
+              <p className="pf-sheet-error" data-testid="phone-remove-error">
+                {phase.message}
+              </p>
+            )}
+            {error && (
+              <p className="pf-sheet-error" data-testid="phone-remove-error">
+                {error}
+              </p>
+            )}
+            {!online && phase.kind === "ready" && (
+              <p className="hint pf-flat" data-testid="phone-remove-offline">
+                {w.offline}
+              </p>
+            )}
+          </div>
         </div>
         <div className="pf-sheet-buttons">
           {phase.kind === "ready" && (

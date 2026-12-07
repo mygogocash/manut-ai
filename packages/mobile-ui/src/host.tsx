@@ -9,6 +9,7 @@ import type { Platform, VoiceEngines } from "@manut/voice";
 import { createContext, useContext, useMemo, useState, type ComponentType, type ReactNode } from "react";
 import type { CloudTransport } from "./cloud/client";
 import type { OfflineStore } from "./offline/model";
+import type { RemoveChatWords } from "./strings/removeChat";
 import type { HostSettings } from "./settings/model";
 import { createMemoryPrefsStore, type MobilePrefsStore } from "./prefsSchema";
 import type { PinnedTab } from "./shell/model";
@@ -60,6 +61,8 @@ export interface WorkspaceChats {
   remove?: (chat: { readonly id: string; readonly title: string }) => void;
   /** True while offline: Remove stays disabled so no removal can start without a connection. */
   offline?: boolean;
+  /** Optional localized copy for the Remove action; defaults to `removeChatEn`. */
+  removeWords?: Pick<RemoveChatWords, "remove" | "removeNamed" | "offline">;
 }
 
 export interface MobileHost {

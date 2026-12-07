@@ -27,6 +27,8 @@ export const removeChatEn = {
   close: "Close",
   /** Polite confirmation after step 3 removes the chat. */
   removed: "Chat removed.",
+  /** Warning when the chat was removed in the cloud, but clearing the local offline copy failed. */
+  offlineClearFailed: "Chat removed, but the offline copy on this device couldn't be cleared. Clear it from Offline storage.",
   /** Shown when the device is offline and cannot open or settle a removal. */
   offline: "You're offline. Connect, then try again.",
   /** Shown when step 3's network reply was lost after step 2 already settled yes. */
@@ -46,6 +48,7 @@ export const removeChatEn = {
     approval_mismatch: "That question ran out, so nothing was removed. Press Remove to ask again.",
     approval_owner_mismatch: "Only the workspace's owner can remove a chat.",
     already_decided: "That question ran out, so nothing was removed. Press Remove to ask again.",
+    in_flight: "That answer is already on its way.",
     approval_declined: "That question was declined, so nothing was removed.",
     changed: "That question ran out, so nothing was removed. Press Remove to ask again.",
     rate_limited: "Too many tries. Wait a minute, then try again.",

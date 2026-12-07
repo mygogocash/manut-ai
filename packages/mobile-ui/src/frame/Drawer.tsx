@@ -24,7 +24,7 @@ import { PINNED_SHOWN, chatPinId, pinnedChatsOf, toggleChat } from "../more/pins
 import { usePrefs } from "../more/usePrefs";
 import type { MacStrings } from "../strings/mac";
 import { fill, type FrameWords } from "../strings/frame";
-import { removeChatEn } from "../strings/removeChat";
+import { removeChatEn, type RemoveChatWords } from "../strings/removeChat";
 import { keepTab } from "./AskSheet";
 import { MemberFace } from "./Face";
 import { useSwipe } from "./hooks";
@@ -104,6 +104,7 @@ function ChatItem({
   canPin,
   onRemove,
   removeOffline = false,
+  removeWords = removeChatEn,
   open,
   setOpen,
   go,
@@ -120,6 +121,7 @@ function ChatItem({
   /** Only passed for owner cloud chats; omitted on Mac chats and for helpers so no dead Remove control is ever drawn. */
   onRemove?: (() => void) | undefined;
   removeOffline?: boolean;
+  removeWords?: Pick<RemoveChatWords, "remove" | "removeNamed" | "offline">;
   open: boolean;
   setOpen: (open: boolean) => void;
   go: () => void;
@@ -186,24 +188,25 @@ function ChatItem({
               type="button"
               className="pf-act pf-act-danger"
               data-testid="phone-chat-remove"
-              aria-label={fill(removeChatEn.removeNamed, { title: chat.title })}
+              aria-label={fill(removeWords.removeNamed, { title: chat.title })}
               disabled={removeOffline}
-              title={removeOffline ? removeChatEn.offline : undefined}
+              title={removeOffline ? removeWords.offline : undefined}
               onClick={() => {
                 if (removeOffline) return;
                 closeActions();
                 onRemove();
               }}
             >
-              {removeChatEn.remove}
+              {removeWords.remove}
             </button>
           )}
         </div>
       )}
       <div
         className="pf-swipe-row"
-        // The row's own drag, so the drawer's (a swipe left closes it) does not also hear this finger.
+        // Stop propagation only when this row owns swipe actions so swiping left over read-only/helper rows still closes a modal drawer.
         onPointerDown={(e) => {
+          if (!hasActions) return;
           e.stopPropagation();
           swipe.onPointerDown(e);
         }}
@@ -255,6 +258,8 @@ export interface CloudChats {
   remove?: (chat: { readonly id: string; readonly title: string }) => void;
   /** True while offline: Remove stays visible on swipe but disabled so no removal can start offline. */
   offline?: boolean;
+  /** Optional localized copy for the Remove swipe action; defaults to `removeChatEn`. */
+  removeWords?: Pick<RemoveChatWords, "remove" | "removeNamed" | "offline">;
   /** The chats could not be read: the line to say so and the button that reads again. A failed read is not an empty list. */
   failed?: { readonly text: string; readonly retryLabel: string; readonly retry: () => void };
 }
@@ -347,6 +352,7 @@ export function Drawer({ m, words, chats, cloud = null, page, now, canStart, mul
           canPin
           onRemove={workspace?.remove ? () => workspace.remove!({ id: chat.id, title: chat.title }) : undefined}
           removeOffline={workspace?.offline ?? false}
+          {...(workspace?.removeWords ? { removeWords: workspace.removeWords } : {})}
           open={swiped === key}
           setOpen={(on) => setSwiped(on ? key : (was) => (was === key ? null : was))}
           go={() => {
@@ -468,6 +474,7 @@ export function Drawer({ m, words, chats, cloud = null, page, now, canStart, mul
                   canPin={false}
                   onRemove={cloud.remove ? () => cloud.remove!({ id: chat.id, title: chat.title }) : undefined}
                   removeOffline={cloud.offline ?? false}
+                  {...(cloud.removeWords ? { removeWords: cloud.removeWords } : {})}
                   open={swiped === key}
                   setOpen={(on) => setSwiped(on ? key : (was) => (was === key ? null : was))}
                   go={() => go({ kind: "cloud", thread: chat.id })}
