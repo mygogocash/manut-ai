@@ -63,8 +63,13 @@ for (const theme of ["light", "dark"] as const) {
     await expect.poll(() => style(secondary("pressed"), "scale")).toBe("0.97");
     await expect.poll(() => style(cell(page, "Send button", "pressed").locator("button"), "scale")).toBe("0.94");
     expect(await style(cell(page, "Chip", "pressed").locator("button"), "scale")).toBe("none");
-    // disabled: 45%; busy: full colour, and as wide as at rest
-    expect(await style(cell(page, "Primary button", "disabled").locator("button"), "opacity")).toBe("0.45");
+    // disabled: 45%, except the primary, which keeps full strength in the band's fill and the second-line words so it reads
+    // (QA of 7 Dec); busy: full colour, and as wide as at rest
+    expect(await style(cell(page, "Secondary button", "disabled").locator("button"), "opacity")).toBe("0.45");
+    const heldPrimary = cell(page, "Primary button", "disabled").locator("button");
+    expect(await style(heldPrimary, "opacity")).toBe("1");
+    expect(await style(heldPrimary, "background-color")).not.toBe(await style(cell(page, "Primary button", "default").locator("button"), "background-color"));
+    expect(await style(heldPrimary, "color")).not.toBe(await style(cell(page, "Primary button", "default").locator("button"), "color"));
     for (const row of ["Primary button", "Secondary button", "Quiet button", "Danger button"]) {
       const width = (s: string) => cell(page, row, s).locator("button").evaluate((e) => e.getBoundingClientRect().width);
       expect(await style(cell(page, row, "loading").locator("button"), "opacity"), row).toBe("1");

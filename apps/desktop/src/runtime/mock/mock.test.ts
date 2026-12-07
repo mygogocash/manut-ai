@@ -46,7 +46,14 @@ describe("the in-process runtime", () => {
     expect(rt.capabilities).toEqual({ elsewhere: false, automations: false, plugins: false, restart: false, accounts: false, models: true, rename: true });
     // it names models for a member, which is what the chat box's model menu lists
     expect((await rt.request("models.options", { bot: "buddy" })).providers.length).toBeGreaterThan(0);
-    expect(await rt.request("automations.list", {})).toEqual({ automations: [] });
+    // Automations lists the very routines Customize does (QA of 7 Dec), and pausing one there pauses it here.
+    const routines = (await rt.request("routine.list", {})).routines;
+    expect(routines.length).toBeGreaterThan(0);
+    const listed = (await rt.request("automations.list", {})).automations;
+    expect(listed.map((a) => a.name)).toEqual(routines.map((r) => r.name));
+    await rt.request("automations.pause", { bot: "buddy", job: routines[0]!.id });
+    expect((await rt.request("automations.list", {})).automations[0]!.paused).toBe(true);
+    expect((await rt.request("routine.list", {})).routines[0]!.enabled).toBe(false);
     expect(await rt.request("elsewhere.list", { bot: "buddy" })).toEqual({ sessions: [] });
     expect(await rt.request("plugins.list", { bot: "buddy" })).toEqual({ plugins: [] });
     expect(await rt.request("accounts.list", {})).toEqual({ groups: [] });
@@ -208,7 +215,7 @@ describe("the in-process runtime", () => {
     expect(await rt.request("bots.avatar", { bot: "ton" })).toEqual({ rev: avatar_rev, data: "data:image/png;base64,AAAA" });
     const opts = await rt.request("models.options", { bot: "ton" });
     expect(opts.providers).toHaveLength(1);
-    expect(await rt.request("chat.set_model", { bot: "ton", model: "demo-standard", reasoning: "low" })).toEqual({ model: "demo-standard", provider: "demo", reasoning: "low" });
+    expect(await rt.request("chat.set_model", { bot: "ton", model: "claude-sonnet-5-5", reasoning: "low" })).toEqual({ model: "claude-sonnet-5-5", provider: "anthropic", reasoning: "low" });
     await expect(rt.request("chat.set_model", { bot: "ton", provider: "nope" })).rejects.toMatchObject({ code: "bad_request" });
   });
 
