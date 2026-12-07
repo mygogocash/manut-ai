@@ -143,4 +143,37 @@ describe("Perf #10: web chunking and ops/words split invariants", () => {
       spy.mockRestore();
     }
   });
+
+  it("moves focus to a stable control before Retry removes its own button", () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    let shouldThrow = true;
+    function FlakyTab() {
+      if (shouldThrow) throw new Error("chunk failed");
+      return createElement("div", null, "Your Mac ready");
+    }
+    try {
+      render(
+        createElement(
+          "div",
+          null,
+          createElement("a", { href: "#mac", "data-testid": "mac-link" }, "Your Mac"),
+          createElement(MacTabBoundary, {
+            title: "Could not open",
+            body: "Try again.",
+            retryLabel: "Retry",
+            focusTarget: () => screen.getByTestId("mac-link"),
+            children: createElement(FlakyTab),
+          }),
+        ),
+      );
+      const retry = screen.getByRole("button", { name: "Retry" });
+      retry.focus();
+      expect(document.activeElement).toBe(retry);
+      shouldThrow = false;
+      fireEvent.click(retry);
+      expect(document.activeElement).toBe(screen.getByTestId("mac-link"));
+    } finally {
+      spy.mockRestore();
+    }
+  });
 });

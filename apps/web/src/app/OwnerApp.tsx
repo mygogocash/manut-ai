@@ -102,6 +102,8 @@ export class MacTabBoundary extends Component<
     readonly body: string;
     readonly retryLabel: string;
     readonly onRetry?: () => void;
+    /** A control that outlives the failure notice, to take focus before Retry's button is removed. */
+    readonly focusTarget?: () => HTMLElement | null;
     readonly children: ReactNode;
   },
   { readonly failed: boolean }
@@ -117,6 +119,8 @@ export class MacTabBoundary extends Component<
   }
 
   private readonly retry = () => {
+    // The focused Retry button is about to leave the page, so focus moves first (a keyboard user would otherwise land on body).
+    this.props.focusTarget?.()?.focus();
     LazyMacTab = makeLazyMacTab();
     this.props.onRetry?.();
     this.setState({ failed: false });
@@ -418,6 +422,7 @@ export function OwnerApp({ cloud: transport }: {
         body={s.startFailedBody}
         retryLabel={s.tryAgain}
         onRetry={() => setMacRetry((n) => n + 1)}
+        focusTarget={() => document.querySelector<HTMLElement>('a[href="#mac"]')}
       >
         <Suspense fallback={<Loading label={s.opening} />}>
           <LazyMacTab key={macRetry} s={s} backend={mac.backend} practice={mac.practice} opened={opened} />
