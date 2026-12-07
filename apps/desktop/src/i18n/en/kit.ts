@@ -7,7 +7,7 @@ export const kit = {
   "kit.level.edits_and_safe_commands": "Edits and safe commands",
   "kit.level.everything_in_project": "Everything in this project",
   "kit.line.asks_every_time": "Kit asks before it changes a file or runs a command that changes the project. Reading files and running the tests do not ask.",
-  "kit.line.edits_alone": "Kit edits files alone. Every command that changes the project asks first.",
+  "kit.line.edits_alone": "Kit edits files alone. Running the tests, and every command that changes the project, ask first.",
   "kit.line.edits_and_safe_commands": "Kit edits files and runs tests alone. Anything that installs, deletes or pushes asks first.",
   "kit.line.everything_in_project": "Kit edits, installs, deletes and pushes its own branch alone, inside this project. Anything outside it is stopped.",
   "kit.live": "Going live always asks, at every level.",

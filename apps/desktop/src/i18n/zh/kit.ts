@@ -8,7 +8,7 @@ export const kit: Record<keyof typeof en, string> = {
   "kit.level.edits_and_safe_commands": "独自编辑和运行安全命令",
   "kit.level.everything_in_project": "本项目内的一切",
   "kit.line.asks_every_time": "Kit 在修改文件或运行会改动项目的命令前会先询问。读取文件和运行测试不会询问。",
-  "kit.line.edits_alone": "Kit 独自编辑文件。任何会改动项目的命令都会先询问。",
+  "kit.line.edits_alone": "Kit 独自编辑文件。运行测试和任何会改动项目的命令都会先询问。",
   "kit.line.edits_and_safe_commands": "Kit 独自编辑文件和运行测试。安装、删除或推送都会先询问。",
   "kit.line.everything_in_project": "Kit 在本项目内独自编辑、安装、删除和推送自己的分支。项目之外的操作都会被拦下。",
   "kit.live": "上线在任何级别都会先询问。",
