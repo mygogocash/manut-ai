@@ -90,7 +90,7 @@ describe("FirstRunAskCardView", () => {
         onSkip={() => undefined}
       />,
     );
-    expect(errHtml).toMatch(/role="alert"[^>]*data-testid="first-run-ask-err"/);
+    expect(errHtml).toMatch(/role="status"[^>]*aria-live="polite"[^>]*data-testid="first-run-ask-err"/);
 
     const settledHtml = renderToString(
       <FirstRunAskCardView
@@ -290,10 +290,55 @@ describe("FirstRunAskCard on the desktop store", () => {
     });
     await flush();
 
-    // Hint disappears, settled line stays in place, and Home's starter cards switch to tailored picks.
+    // Hint disappears, settled line stays mounted in place with focus, and Home's starter cards switch to tailored picks.
     expect(host.querySelector('[data-testid="nc-hello-asks"]')).toBeNull();
-    expect(host.querySelector('[data-testid="first-run-ask-settled"]')?.textContent).toBe("Saved. Manut will remember this.");
+    const settled = host.querySelector<HTMLElement>('[data-testid="first-run-ask-settled"]');
+    expect(settled?.textContent).toBe("Saved. Manut will remember this.");
+    expect(document.activeElement).toBe(settled);
     expect(host.textContent).toContain("Help me answer customers who write to me on Instagram");
     expect(host.textContent).toContain("Draft a reply to someone asking about my prices");
+  });
+
+  it("stays mounted on Home while memory.remember is in flight after ui.firstRunAsk clears, then focuses settled confirmation", async () => {
+    const store = getStore();
+    let finishSave!: (res: { ok: true; shop: typeof EMPTY_SHOP; remembered: boolean }) => void;
+    const spy = vi.spyOn(store.actions, "answerFirstRunAsk").mockImplementation(() => {
+      // Mirrors createStore's synchronous store updates before `await bridge.request("memory.remember", ...)`.
+      const nextShop = { ...EMPTY_SHOP, shop: "Northlight Studio", does: ["food" as const], places: [] };
+      store.dispatch({ type: "ui.shop", shop: nextShop });
+      store.dispatch({ type: "ui.firstRunAsk", ask: null });
+      store.dispatch({ type: "ui.hello", hello: { asks: false } });
+      return new Promise((resolve) => {
+        finishSave = resolve;
+      });
+    });
+
+    act(() => {
+      root.render(<HomePage />);
+    });
+    act(() => {
+      host.querySelector<HTMLButtonElement>('[data-testid="fra-does-food"]')!.click();
+    });
+    const save = host.querySelector<HTMLButtonElement>('[data-testid="first-run-ask-save"]')!;
+    act(() => {
+      save.focus();
+      save.click();
+    });
+
+    // Even after ui.firstRunAsk and ui.hello.asks cleared mid-flight, the card stays mounted and busy without losing focus.
+    expect(store.getState().ui.firstRunAsk).toBeNull();
+    expect(host.querySelector('[data-testid="first-run-ask"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="first-run-ask-save"]')?.getAttribute("aria-busy")).toBe("true");
+    expect(document.activeElement).toBe(save);
+
+    act(() => {
+      finishSave({ ok: true, shop: { ...EMPTY_SHOP, shop: "Northlight Studio", does: ["food"], places: [] }, remembered: false });
+    });
+    await flush();
+    spy.mockRestore();
+
+    const settled = host.querySelector<HTMLElement>('[data-testid="first-run-ask-settled"]');
+    expect(settled?.textContent).toBe("Saved on this computer.");
+    expect(document.activeElement).toBe(settled);
   });
 });

@@ -130,7 +130,7 @@ export function FirstRunAskCardView({
         </div>
       </div>
       {error && (
-        <p className="fra-err" role="alert" data-testid="first-run-ask-err">
+        <p className="fra-err" role="status" aria-live="polite" data-testid="first-run-ask-err">
           {error}
         </p>
       )}
@@ -178,7 +178,7 @@ export function FirstRunAskCard({
   const shopKey = s.shops.current;
   const [does, setDoes] = useState<Does[]>([]);
   const [places, setPlaces] = useState<Channel[]>([]);
-  const [busy, setBusy] = useState(false);
+  const [busyScope, setBusyScope] = useState<{ scope: string | null } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [settled, setSettled] = useState<(FirstRunAskSettled & { scope: string | null }) | null>(null);
   const mountedRef = useRef(true);
@@ -199,12 +199,13 @@ export function FirstRunAskCard({
     genRef.current += 1;
     setDoes([]);
     setPlaces([]);
-    setBusy(false);
+    setBusyScope(null);
     setError(null);
     setSettled(null);
   }, [shopKey]);
 
-  // Only expose settled state for the workspace it was saved in so switching shops never leaks a 1-frame banner.
+  // Scope both in-flight saving and settled state to the workspace they started in so a shop switch never leaks a 1-frame view.
+  const busy = busyScope !== null && busyScope.scope === shopKey;
   const shownSettled = settled && settled.scope === shopKey ? settled : null;
 
   // Move focus to the settled confirmation line so keyboard focus never drops to document.body when the form closes.
@@ -213,7 +214,8 @@ export function FirstRunAskCard({
   }, [shownSettled]);
 
   if (helped) return null;
-  if (s.ui.firstRunAsk !== "pending" && !shownSettled) return null;
+  // Keep the card mounted while an in-flight save awaits `memory.remember` even after `ui.firstRunAsk` cleared synchronously.
+  if (s.ui.firstRunAsk !== "pending" && !busy && !shownSettled) return null;
 
   const onToggleDoes = (kind: Does) => {
     setError(null);
@@ -228,13 +230,13 @@ export function FirstRunAskCard({
     if (busy || (does.length === 0 && places.length === 0)) return;
     const gen = ++genRef.current;
     const scope = shopKey;
-    setBusy(true);
+    setBusyScope({ scope });
     setError(null);
     void getStore()
       .actions.answerFirstRunAsk({ does, places })
       .then((res) => {
         if (!mountedRef.current || genRef.current !== gen) return;
-        setBusy(false);
+        setBusyScope(null);
         if (res.ok) {
           setSettled({ shop: res.shop, remembered: res.remembered, scope });
           return;
@@ -246,7 +248,7 @@ export function FirstRunAskCard({
       })
       .catch(() => {
         if (!mountedRef.current || genRef.current !== gen) return;
-        setBusy(false);
+        setBusyScope(null);
         setError(t("onb.chatAsk.saveErr"));
         if (typeof document !== "undefined" && document.activeElement === document.body) saveRef.current?.focus();
       });

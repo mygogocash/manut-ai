@@ -449,7 +449,7 @@ export function HomePage() {
     <HomeView
       greeting={hello ? helloLine(s.ui.shop.shop) : greeting(hour, s.ui.shop.person)}
       hint={hello?.asks && !helped && s.ui.firstRunAsk === "pending" ? t("onb.hello.asks") : undefined}
-      firstRunAsk={hello?.asks && !helped ? <FirstRunAskCard where="home" showLead={false} /> : undefined}
+      firstRunAsk={hello && !helped ? <FirstRunAskCard where="home" showLead={false} /> : undefined}
       mode={mode}
       modes={modes}
       // The focus stays on the mode just chosen, so a keyboard can move on through the strip; a starter card, which puts words
