@@ -30,9 +30,9 @@ test.beforeEach(async ({ page }) => {
 
 test("a secret Kit's change reads is asked for in the chat, kept in the keychain, and never shown", async ({ page }) => {
   await startIn(page, "/kit shop");
-  await expect(page.getByText("The QR code reads the shop ID from PROMPTPAY_SHOP_ID.")).toBeVisible();
+  await expect(page.getByText("The QR code reads the merchant ID from PROMPTPAY_ID.")).toBeVisible();
   const card = page.getByTestId("secret-need");
-  await expect(card).toContainText("Kit's change reads PROMPTPAY_SHOP_ID. Add its value to keep it in this Mac's keychain.");
+  await expect(card).toContainText("Kit's change reads PROMPTPAY_ID. Add its value to keep it in this Mac's keychain.");
   await expect(card).toContainText("Kit never sees it, and nothing is sent to Kit.");
   const input = card.getByTestId("secret-need-input");
   await expect(input).toHaveAttribute("type", "password");
@@ -46,7 +46,7 @@ test("a secret Kit's change reads is asked for in the chat, kept in the keychain
   expect(await page.evaluate(() => document.body.innerText)).not.toContain("made-up-1234");
   // the Code page's row reads it as kept: one keychain item for the project
   await openCode(page);
-  await expect(page.getByTestId("kit-sample-kept")).toContainText("The preview runs with your value for PROMPTPAY_SHOP_ID, kept in this Mac's keychain.");
+  await expect(page.getByTestId("kit-sample-kept")).toContainText("The preview runs with your value for PROMPTPAY_ID, kept in this Mac's keychain.");
 });
 
 test("Not now puts the ask off in the chat, and the Code page still offers it", async ({ page }) => {
