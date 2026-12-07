@@ -2,6 +2,7 @@
 // for the shell's file (src-tauri/src/custom_agents.rs). The shell owns the real file: it reads and checks it, resolves
 // the command the confirm card shows, and writes only after the card's Add. This file holds the shapes it sends, the
 // Agents page's model, and, for a browser with no shell (dev, e2e), the same checks over an in-page list.
+import { trimChars, trimEndChars } from "../lib/linearText";
 import { AGENTS, type AgentInfo } from "./agents";
 import mockAcpAgents from "./mockAcpAgents.json";
 import { t, type Key } from "../i18n";
@@ -185,12 +186,10 @@ export function botRefusal(program: string): CustomWhy | null {
 /** An id from the name (else the program), free of the built-ins' and of the ids taken (custom_agents.rs `new_id`). */
 export function mockNewId(label: string, program: string, taken: string[]): string {
   const slug = (s: string) =>
-    s
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-+|-+$/g, "")
-      .slice(0, 28)
-      .replace(/-+$/, "");
+    trimEndChars(
+      trimChars(s.toLowerCase().replace(/[^a-z0-9]+/g, "-"), "-").slice(0, 28),
+      "-",
+    );
   let base = slug(label) || slug(program.split("/").pop() ?? "") || "agent";
   const free = (id: string) => ID.test(id) && !RESERVED.has(id) && !taken.includes(id);
   if (free(base)) return base;

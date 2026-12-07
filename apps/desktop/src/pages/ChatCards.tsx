@@ -9,8 +9,8 @@ import { useStore, type PluginAddedItem, type RoutineAddedItem } from "../state/
 import { t } from "../i18n";
 import { RunOnce } from "./RunOnce";
 import { Avatar, SourceIcon } from "../ui";
-import { deliverParts } from "./Automations";
-import { addsOf } from "./Plugins";
+import { deliverParts } from "./automationDeliver";
+import { addsOf } from "./pluginAdds";
 import { ClockIcon, PlugIcon } from "./icons";
 import { errorLine, nextWords, toSec } from "./kit";
 import { scheduleWords } from "./schedule";

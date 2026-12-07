@@ -5,6 +5,7 @@
 // are listed.
 import { elapsed } from "../app/time";
 import { t } from "../i18n";
+import { trimEndChars } from "../lib/linearText";
 import { maskSecrets } from "../lib/secrets";
 import { pathKey } from "../sessions/folders";
 import { duration } from "../sidebar/usageFormat";
@@ -48,7 +49,7 @@ const INLINE_CODE = new Set(["-e", "-p", "--eval", "--print", "-c"]);
 const RUNNER = /^(pnpm|npm|npx|yarn)(?:-cli|-[\d.]+)?\.(?:c|m)?js$/;
 const SCRIPT_FILE = /\.(?:c|m)?[jt]s$|\.(?:py|rb|sh|pl|php)$/;
 
-const base = (path: string): string => path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? path;
+const base = (path: string): string => trimEndChars(path, "/\\").split(/[\\/]/).pop() ?? path;
 /** A program's own name: a login shell's argv[0] has a dash in front of it, a Windows one an extension. */
 const programName = (word: string): string => base(word).replace(/^-/, "").replace(/\.exe$/i, "");
 const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
@@ -86,7 +87,7 @@ export function evalCommand(script: string): string | null {
 function shellScript(args: readonly string[]): string | null {
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
-    if (/^-[A-Za-z]*c[A-Za-z]*$/.test(a)) return args[i + 1] ?? "";
+    if (/^-[A-Za-bd-z]*c[A-Za-z]*$/.test(a)) return args[i + 1] ?? "";
     // the first word that is no option names a file, and what follows is its own
     if (!a.startsWith("-") && !a.startsWith("+")) return null;
     if (a === "-o" || a === "+o") i++;

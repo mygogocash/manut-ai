@@ -319,8 +319,14 @@ impl StreamMasker {
     fn line_end(&mut self, out: &mut Vec<u8>) {
         let body = self.block && block_body(&self.line);
         self.block &= body;
-        let spans = if body { vec![0..self.line.trim_end_matches(['\r', '\n']).len()] } else { self.line_spans() };
-        self.emit(&spans, self.line.len(), out);
+        // Pass a stack-backed single span for key-block body lines to avoid allocating a Vec per PTY line.
+        if body {
+            let span = 0..self.line.trim_end_matches(['\r', '\n']).len();
+            self.emit(std::slice::from_ref(&span), self.line.len(), out);
+        } else {
+            let spans = self.line_spans();
+            self.emit(&spans, self.line.len(), out);
+        }
         if !body && mask::opens_key_block(&self.line) {
             self.block = true;
         }
@@ -396,16 +402,17 @@ impl StreamMasker {
     /// The current line's text not yet handed on, masked as a flush masks it.
     fn flush_text(&mut self, out: &mut Vec<u8>) {
         let len = self.line.len();
-        let spans = if self.sent == len {
-            Vec::new()
+        if self.sent == len {
+            self.emit(&[], len, out);
         } else if self.block {
-            vec![self.sent..len]
+            let span = self.sent..len;
+            self.emit(std::slice::from_ref(&span), len, out);
         } else {
             let mut all = self.line_spans();
             all.extend(probed(&self.line).into_iter().filter(|s| s.start < len).map(|s| s.start..s.end.min(len)));
-            merged(all)
-        };
-        self.emit(&spans, len, out);
+            let spans = merged(all);
+            self.emit(&spans, len, out);
+        }
     }
 
     /// `line[sent..end]` handed on, with each part of `spans` in it written as cells, and the transparent controls up to
@@ -422,8 +429,9 @@ impl StreamMasker {
             }
             self.esc = quote_end(&self.line[self.sent + skip..end], self.quote, self.esc).1;
         }
-        let mut cell = [0; 4];
-        let cell = mask::mask_mark().chars().next().unwrap_or('*').encode_utf8(&mut cell).as_bytes().to_vec();
+        // Keep the encoded mask character on the stack so emitting PTY chunks never allocates a temporary Vec.
+        let mut cell_buf = [0u8; 4];
+        let cell = mask::mask_mark().chars().next().unwrap_or('*').encode_utf8(&mut cell_buf).as_bytes();
         let mut ctls = std::mem::take(&mut self.ctls).into_iter().peekable();
         let mut spans = spans.iter().filter(|s| s.end > self.sent && s.start < end && s.start < s.end).peekable();
         let mut i = self.sent;

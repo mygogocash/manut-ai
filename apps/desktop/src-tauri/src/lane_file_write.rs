@@ -401,12 +401,20 @@ mod disk {
         // and report what they wrote. Where the platform cannot exchange, fall back to a plain rename, which keeps
         // the check done just before it as the only guard.
         pub fn replace_if(self, expected: &str) -> Result<Option<String>, String> {
-            match self.swap() {
+            self.replace_if_using(expected, Self::swap)
+        }
+        // Separate the exchange call so tests can drive the unsupported-errno fallback without altering production dispatch.
+        pub(super) fn replace_if_using(
+            self,
+            expected: &str,
+            swap: impl FnOnce(&Self) -> Result<(), i32>,
+        ) -> Result<Option<String>, String> {
+            match swap(&self) {
                 Ok(()) => {}
                 // Only a kernel or volume that cannot exchange falls back. Any other failure (the file removed or
                 // renamed by a local writer, an interrupted call) must not turn into an unconditional rename that
                 // would discard that writer's change.
-                Err(e) if matches!(e, libc::ENOSYS | libc::EINVAL | libc::ENOTSUP | libc::EOPNOTSUPP) => {
+                Err(libc::ENOSYS | libc::EINVAL | libc::ENOTSUP | libc::EOPNOTSUPP) => {
                     return self.replace().map(|_| None);
                 }
                 Err(_) => return Err("unwritten".into()),
@@ -952,6 +960,46 @@ mod tests {
             fs::read_to_string(wt.join("new.txt")).unwrap(),
             "created underneath"
         );
+        fs::remove_dir_all(home).unwrap();
+    }
+    #[test]
+    fn item165_exchange_fallback_renames_only_on_unsupported_errnos() {
+        let (home, wt) = lane("edit-fallback");
+        let path = wt.join("a.txt");
+        let parent = disk::Parent::open(&wt, &path).unwrap();
+        let has_temp = || {
+            fs::read_dir(&wt).unwrap().any(|entry| {
+                entry
+                    .unwrap()
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(".manut-edit-")
+            })
+        };
+        for errno in [libc::ENOSYS, libc::EINVAL, libc::ENOTSUP, libc::EOPNOTSUPP] {
+            let before = format!("before-{errno}");
+            let draft = format!("fallback-draft-{errno}");
+            fs::write(&path, &before).unwrap();
+            let temp = parent.prepare(draft.as_bytes()).unwrap();
+            assert_eq!(
+                temp.replace_if_using(&hash(before.as_bytes()), |_| Err(errno))
+                    .unwrap(),
+                None
+            );
+            assert_eq!(fs::read_to_string(&path).unwrap(), draft);
+            assert!(!has_temp());
+        }
+        for errno in [libc::ENOENT, libc::EACCES, libc::EINTR] {
+            fs::write(&path, "keep-original").unwrap();
+            let temp = parent.prepare(b"must not overwrite").unwrap();
+            assert_eq!(
+                temp.replace_if_using(&hash(b"keep-original"), |_| Err(errno))
+                    .unwrap_err(),
+                "unwritten"
+            );
+            assert_eq!(fs::read_to_string(&path).unwrap(), "keep-original");
+            assert!(!has_temp());
+        }
         fs::remove_dir_all(home).unwrap();
     }
 }

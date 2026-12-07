@@ -18,6 +18,7 @@
 import { useSyncExternalStore } from "react";
 import type { AccountCli, AccountGroup } from "../../lib/protocol";
 import { changes } from "../../lib/changes";
+import { isSafeKey, ownOf } from "../../lib/safeKey";
 
 export const WAITING_KEY = "manut.box.waiting";
 /** A message whose reset passed longer ago than this is never sent without the person's yes. */
@@ -96,6 +97,7 @@ export function parseWaiting(raw: string | null): Record<string, Waiting> {
   if (!v || typeof v !== "object" || Array.isArray(v)) return {};
   const out: Record<string, Waiting> = {};
   for (const [key, x] of Object.entries(v as Record<string, unknown>)) {
+    if (!isSafeKey(key)) continue;
     const w = x as Partial<Waiting> | null;
     if (!w || typeof w.text !== "string" || !w.text.trim() || !isCli(w.cli) || typeof w.account !== "string") continue;
     if (typeof w.at !== "number" || !Number.isFinite(w.at) || typeof w.since !== "number") continue;
@@ -121,21 +123,21 @@ const subscribe = (l: () => void) => {
   return listeners.subscribe(l);
 };
 
-export const waitingIn = (key: string): Waiting | null => all[key] ?? null;
+export const waitingIn = (key: string): Waiting | null => ownOf(all, key) ?? null;
 export const allWaiting = (): Waiting[] => Object.values(all);
-export const useWaiting = (key: string): Waiting | null => useSyncExternalStore(subscribe, () => all[key] ?? null, () => all[key] ?? null);
+export const useWaiting = (key: string): Waiting | null => useSyncExternalStore(subscribe, () => waitingIn(key), () => waitingIn(key));
 export const useAllWaiting = (): Record<string, Waiting> => useSyncExternalStore(subscribe, () => all, () => all);
 
 /** Keep `text` to send to chat `key` when `limit` resets. False, keeping nothing, when a message already waits there. */
 export function waitFor(key: string, text: string, limit: Limit, nowMs = Date.now()): boolean {
-  if (all[key] || !text.trim()) return false;
+  if (!isSafeKey(key) || ownOf(all, key) || !text.trim()) return false;
   put({ ...all, [key]: { key, text, cli: limit.cli, account: limit.account, at: limit.until, since: nowMs } });
   return true;
 }
 
 /** Cancel the message waiting in chat `key`; its words are returned, to go back in the box. */
 export function cancelWait(key: string): string | null {
-  const w = all[key];
+  const w = waitingIn(key);
   if (!w) return null;
   const { [key]: _gone, ...rest } = all;
   put(rest);
@@ -149,7 +151,7 @@ const sending = new Set<string>();
  *  list before it is sent, so it goes out once, whatever happens next. When the chat cannot take it (it ended, the agent
  *  refused it before it went), it comes back, asking the person: never sent again by itself. */
 export async function sendWaiting(key: string, send: (key: string, text: string) => Promise<void>): Promise<boolean> {
-  const w = all[key];
+  const w = waitingIn(key);
   if (!w || sending.has(key)) return false;
   sending.add(key);
   try {
@@ -158,7 +160,7 @@ export async function sendWaiting(key: string, send: (key: string, text: string)
     await send(key, w.text);
     return true;
   } catch {
-    if (!all[key]) put({ ...all, [key]: { ...w, late: true } });
+    if (!ownOf(all, key)) put({ ...all, [key]: { ...w, late: true } });
     return false;
   } finally {
     sending.delete(key);

@@ -1,5 +1,5 @@
 import "./chat.css";
-import { asksIn, useStore } from "../state/store";
+import { asksIn, getStore, useStore } from "../state/store";
 import { Header } from "./parts/Header";
 import { Timeline } from "./parts/Timeline";
 import { Composer } from "./parts/Composer";
@@ -11,8 +11,9 @@ import { BuddyMayReach } from "../jobs/MayReach";
 import { AgentBoxTools, pickFolder, resumeTeam, stateOf, teammates, useAgentBox } from "./box/AgentBox";
 import { slots } from "../features";
 import { chatScope } from "./box/scope";
-import { canPickTeamModel } from "../lib/shops";
+import { canPickTeamModel, helpedShop } from "../lib/shops";
 import { BUDDY } from "../lib/lead";
+import { FirstRunAskCard } from "../onboarding/FirstRunAskCard";
 import { useConnection } from "../app/connection";
 import { boxLimit } from "./parts/length";
 import { useStuck } from "./useStuck";
@@ -55,6 +56,7 @@ export function Chat() {
   if (s.ui.thread) return <ThreadChat bot={bot} thread={s.ui.thread} />;
   const chat = s.chats[bot.name];
   const asking = asksIn(s, bot.name).length > 0;
+  const helped = helpedShop(s.shops) !== null;
   // the runtime is away (its adapter reconnects by itself): the composer says so and waits, like a bot that is offline, and
   // once the app has been offline a moment a chip in the box says what it holds is kept (app/connection.ts, item 324)
   const away = !conn.open;
@@ -65,7 +67,20 @@ export function Chat() {
       <div className="pane" data-pane={bot.name}>
         {/* a replay of words already in this chat (Regenerate, Try again) is not the next message the box's "Reply there" chip was set for:
             it goes without the chip, which stays for that message */}
-        <Timeline bot={bot} answersOnSend={answersOnSend()} onRegenerate={(text) => void s.sendAway(bot.name, text)} onStop={() => void s.interrupt()} />
+        <Timeline
+          bot={bot}
+          answersOnSend={answersOnSend()}
+          onRegenerate={(text) => void s.sendAway(bot.name, text)}
+          onStop={() => void s.interrupt()}
+          after={
+            bot.name === BUDDY && !helped ? (
+              <FirstRunAskCard
+                where="chat"
+                onPickStarter={(words) => getStore().dispatch({ type: "ui.draft", bot: bot.name, text: words })}
+              />
+            ) : undefined
+          }
+        />
         <AddFromChatBanner chatKey={bot.name} items={chat?.items} />
         <Composer
           key={bot.name}
