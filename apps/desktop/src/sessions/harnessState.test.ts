@@ -5,6 +5,7 @@ import { expect, test } from "vitest";
 import { createSessions } from "./sessions";
 import { createStore, type BridgeLike } from "../state/store";
 import type { ChatEvent, ChatInput, SessionHost } from "./host";
+import { laneOf } from "../code/laneStore";
 
 const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
 
@@ -101,4 +102,20 @@ test("H7: a Claude Code model picked mid-turn shows as next turn's and never fli
   // Haiku until the next turn's init, then Sonnet: no Sonnet, Haiku, Sonnet
   const shown = seen.filter((m, i) => m && m !== seen[i - 1]);
   expect(shown).toEqual(["Haiku 5.5", "Sonnet 5.5"]);
+});
+
+test("item 293: a turn that failed at the plan's limit says the job stopped and spends nothing, and the lane says so too", async () => {
+  const t = await started("claude");
+  // made-up words in the shape Claude Code's older plans gave, with a made-up reset time
+  t.emit({ event: "turn.end", outcome: "error", error: "Claude AI usage limit reached|1795420800" });
+  const said = t.chat().lastTurn!.error ?? "";
+  expect(said).toMatch(/^Your plan is at its limit until .+, so this job stopped\. It uses nothing from the AI budget\. Send it again then\.$/);
+  expect(laneOf(t.ss.chatKey(t.id)!).endedAtLimit).toBe(true);
+  // nothing was sent anywhere else: the only message the agent got is the person's own
+  expect(t.inputs.filter((i) => i.kind === "send")).toHaveLength(1);
+  // a later failure of another kind is said as the agent said it, and the lane forgets the limit
+  t.emit({ event: "turn.start" });
+  t.emit({ event: "turn.end", outcome: "error", error: "Prompt is too long" });
+  expect(t.chat().lastTurn!.error).toBe("Prompt is too long");
+  expect(laneOf(t.ss.chatKey(t.id)!).endedAtLimit).toBeUndefined();
 });

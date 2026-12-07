@@ -334,6 +334,12 @@ describe("what a lane learns from its events", () => {
     const stopped = noteLane(done, { event: "turn.end", outcome: "interrupted" }, 15_000);
     expect(stopped).toMatchObject({ endedAt: 15_000, endedInterrupted: true });
     expect(noteLane(stopped, { event: "turn.end", outcome: "done" }, 16_000).endedInterrupted).toBeUndefined();
+    // a turn that stopped at the person's plan's limit (item 293) is remembered as that, and any later end forgets it; the mark
+    // counts only on an error end
+    const limited = noteLane(done, { event: "turn.end", outcome: "error", planLimit: true }, 17_000);
+    expect(limited).toMatchObject({ endedAt: 17_000, endedInError: true, endedAtLimit: true });
+    expect(noteLane(limited, { event: "turn.end", outcome: "done" }, 18_000).endedAtLimit).toBeUndefined();
+    expect(noteLane(done, { event: "turn.end", outcome: "done", planLimit: true }, 19_000).endedAtLimit).toBeUndefined();
     // a new turn does not take it away: the line is only read while the person has not looked, and the next turn clears that
     expect(noteLane(done, { event: "turn.start" }, 20_000).endedAt).toBe(9_999);
   });
