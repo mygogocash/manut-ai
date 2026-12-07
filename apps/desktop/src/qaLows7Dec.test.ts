@@ -8,7 +8,9 @@ import { setLang } from "./i18n";
 import { statusText } from "./settings/Settings.slot";
 
 const css = (rel: string) => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), "utf8");
-const rule = (sheet: string, sel: string) => sheet.match(new RegExp(`${sel.replace(/[.[\]="():]/g, "\\$&")}\\s*\\{([^}]*)\\}`))?.[1] ?? "";
+// Escape backslashes along with every regex metacharacter before matching a literal CSS selector.
+const rule = (sheet: string, sel: string) =>
+  sheet.match(new RegExp(`${sel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\{([^}]*)\\}`))?.[1] ?? "";
 
 describe("the side menu's width handle", () => {
   it("shows the app's keyboard ring when it has the focus, and no longer turns the outline off", () => {

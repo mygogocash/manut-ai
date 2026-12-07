@@ -146,6 +146,7 @@ export const wf: Record<keyof typeof en, string> = {
   "wf.why.withdrawn": "运行开始之前，它的 Webhook 地址已被停用。",
   "wf.why.swapped": "在建立它的泳道时，它的项目文件夹被替换成了链接，所以什么都没有运行。请检查这是不是你允许的文件夹。",
   "wf.hook.err.save": "这台 Mac 未能保存这个地址。请重试。",
+  "wf.hook.err.stopSave": "这台 Mac 未能保存“地址已停用”这一记录，因此它仍然有效。请再次点击停用。",
   "wf.hook.mismatch": "这个地址是为另一个 Webhook 新建的，不是这个文件现在指定的那个。请停用它，再新建一个。",
   // item 109b: an address whose secret the server can no longer open
   "wf.hook.unreadable.github": "服务器已无法读取这个地址的密钥，因此会拒收所有投递。请点击“新建密钥”，再把新密钥粘贴到 GitHub 的 Webhook 中。",

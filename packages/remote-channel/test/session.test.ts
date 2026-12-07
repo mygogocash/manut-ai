@@ -108,21 +108,25 @@ describe("the session handshake", () => {
 
   it("a hello with any one byte changed is refused", async () => {
     const started = await startSession({ hostId: HOST_ID, deviceId: DEVICE_ID, secret: K });
-    for (let index = 0; index < started.hello.length; index++) {
-      expect(await handshake({ hello: (bytes) => flipBit(bytes, index) }), `hello byte ${index}`).not.toBe("none");
-    }
+    // Each byte flip opens an independent ephemeral handshake, so running them concurrently uses Web Crypto's worker pool.
+    const results = await Promise.all(
+      Array.from({ length: started.hello.length }, (_, index) => handshake({ hello: (bytes) => flipBit(bytes, index) })),
+    );
+    results.forEach((result, index) => expect(result, `hello byte ${index}`).not.toBe("none"));
   });
 
   it("a welcome with any one byte changed is refused", async () => {
-    for (let index = 0; index < 99; index++) {
-      expect(await handshake({ welcome: (bytes) => flipBit(bytes, index) }), `welcome byte ${index}`).toBe("phone at welcome");
-    }
+    const results = await Promise.all(
+      Array.from({ length: 99 }, (_, index) => handshake({ welcome: (bytes) => flipBit(bytes, index) })),
+    );
+    results.forEach((result, index) => expect(result, `welcome byte ${index}`).toBe("phone at welcome"));
   });
 
   it("a finish with any one byte changed is refused", async () => {
-    for (let index = 0; index < 34; index++) {
-      expect(await handshake({ finish: (bytes) => flipBit(bytes, index) }), `finish byte ${index}`).toBe("mac at finish");
-    }
+    const results = await Promise.all(
+      Array.from({ length: 34 }, (_, index) => handshake({ finish: (bytes) => flipBit(bytes, index) })),
+    );
+    results.forEach((result, index) => expect(result, `finish byte ${index}`).toBe("mac at finish"));
   });
 
   it("the Mac's own proof sent back as the phone's finish is refused", async () => {

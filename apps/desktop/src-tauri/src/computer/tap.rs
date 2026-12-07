@@ -89,7 +89,7 @@ impl Adapter for Tap {
                     }
                     e["tool"]["computer"] = serde_json::to_value(&ask.shown).unwrap_or(Value::Null);
                 }
-                self.pending.insert(rid, (tool, args, ask));
+                self.pending.insert(rid, (tool, args, *ask));
                 st
             }
         }

@@ -59,11 +59,22 @@ describe("masking properties from the security reads", () => {
   });
 
   it("generalizes the shared regression table's synthetic payloads", () => {
+    // Cases without an `X{2,}` run are invariant under payload substitution, so verify those once and run the property
+    // generator over every parameterized case without re-checking constant strings `numRuns` times.
+    const staticCases: Array<[string, string]> = [];
+    const dynamicCases: Array<[string, string]> = [];
+    for (const [text, expected] of examples.cases) {
+      if (/X{2,}/.test(text!) || /X{2,}/.test(expected!)) dynamicCases.push([text!, expected!]);
+      else staticCases.push([text!, expected!]);
+    }
+    for (const [text, expected] of staticCases) expect(maskSecrets(text)).toBe(expected);
+    expect(dynamicCases.length).toBeGreaterThan(0);
     fc.assert(fc.property(body, (value) => {
       // Uppercase payload runs stay token-shaped across wraps; a literal X in a provider prefix stays unchanged.
-      const replace = (s: string) => s.replace(/X{2,}/g, (run) => value.toUpperCase().repeat(Math.ceil(run.length / value.length)).slice(0, run.length));
-      for (const [text, expected] of examples.cases) {
-        expect(maskSecrets(replace(text!))).toBe(replace(expected!));
+      const upper = value.toUpperCase();
+      const replace = (s: string) => s.replace(/X{2,}/g, (run) => upper.repeat(Math.ceil(run.length / upper.length)).slice(0, run.length));
+      for (const [text, expected] of dynamicCases) {
+        expect(maskSecrets(replace(text))).toBe(replace(expected));
       }
     }), propertyOptions);
   });

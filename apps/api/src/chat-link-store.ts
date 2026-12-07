@@ -3,7 +3,7 @@
 /// shop's TenantObject (`t:${tenant}`) beside the chat itself, so the tenant export reads it and every tenant wipe removes it.
 /// The routes are chat-links.ts's.
 ///
-/// Three kinds of key, each with the tenant in it as every other store here has:
+/// Four kinds of key, each with the tenant in it but the way in, whose hash is unguessable:
 ///
 /// - `chat-link:${tenant}:${id}`, the record the owner's list reads: its id, the conversation it copies, the conversation's
 ///   title then, whether details were included, who made it, when it was made and when it stops, how often it was opened,
@@ -12,6 +12,8 @@
 ///   than one record because a Durable Object keeps a value of at most a couple of megabytes, and a copy can hold
 ///   SNAPSHOT_MESSAGES of Buddy's longest answers.
 /// - `chat-link-key:${hash}`, the public read's way in, by the SHA-256 of the link's secret, naming the tenant and the id.
+/// - `chat-link-ask:${tenant}:${id}`, a share ask (below): the owner who opened it, approval-core's record, and the id of
+///   the link its yes made. It is not in the tenant export: it is a question, kept a day past its expiry and then gone.
 ///
 /// A link is `<web origin>/shared/<shop>.<secret>`, built exactly as an artifact link is (artifact-store.ts): `<shop>` is this
 /// object's own id in base64url, so the Worker reaches the object without a lookup anywhere global and without the tenant's
@@ -38,7 +40,16 @@
 /// and the audit entry are written together or not at all, so a link that was stopped never opens again.
 ///
 /// Only the Worker reaches these paths, with its `x-chat-links` header, the same defence in depth as `x-artifacts`.
+///
+/// The ask (item 331f, docs/decisions/331f-share-ask.md). A link is public, so it is made only by the owner's yes to a
+/// server-held approval-core ask of kind `public_post`, `chat-link-ask:${tenant}:${id}`: `/chat-links/ask` opens it for one
+/// conversation, naming the conversation's id, the title the link will show, how many messages it holds now, whether details
+/// are included, who can open the link and for how long; `/chat-links/ask/decision` settles the owner's press once, with
+/// approval-core's transitions, and on a yes makes the link in the same transaction that writes the decision. There is no
+/// other path to a new link here: the object has no route that makes one on a conversation's id alone, so no later Worker
+/// route can skip the ask by calling an old path. The phone and the desktop go through the same two steps.
 
+import { decideTransition, openTransition, type ApprovalRecord } from "@manut/approval-core";
 import { maskSecrets } from "@manut/mask-secrets";
 import { actorOr, auditPutSync, type AuditActor } from "./audit-log";
 import { sha256Hex } from "./auth";
@@ -46,6 +57,8 @@ import { readJsonBody } from "./body";
 import { shopPart } from "./artifact-store";
 import { THREAD_ID, threadSnapshot } from "./chat-store";
 import { isValidTenant } from "./companies";
+import { OWNER_SESSION } from "./people";
+import { shopSessionWorks } from "./people-store";
 import { keyPages, sortableId } from "./pilot-store";
 import { base64url } from "./relay";
 
@@ -65,6 +78,17 @@ const SECRET = /^[A-Za-z0-9_-]{32}$/;
 /// A chat link's id, as `sortableId` mints it.
 export const CHAT_LINK_ID = /^chl-[0-9a-z]{9}-[0-9a-z]{3}-[0-9a-f]{8}$/;
 const SYSTEM: AuditActor = { kind: "system" };
+/// How long a share ask waits for the owner's answer, as a removal ask waits (removal-approval.ts).
+export const SHARE_ASK_MS = 10 * 60 * 1000;
+/// How long an ask's record stays after its own expiry, settled or not, so a replayed decision is refused as already
+/// decided (naming the link it made) rather than as an ask that never was. Then it goes.
+export const SHARE_ASK_KEPT_MS = 24 * 60 * 60 * 1000;
+/// The most share asks one shop keeps at a time, waiting and kept together. Past it a new ask is refused 409
+/// `too_many_asks` until older ones age out; nothing kept is dropped early, so no replay protection is lost.
+export const MAX_SHARE_ASKS = 50;
+/// The two answers a share ask offers, and the only ones a decision can choose.
+const SHARE_YES = "share";
+const SHARE_NO = "keep";
 /// What stands in the words for an amount or a person when details are not included: the same mark in every language.
 export const HIDDEN = "•••";
 
@@ -106,7 +130,29 @@ const keys = {
   message: (tenant: string, id: string, n: number) => `chat-link-msg:${enc(tenant)}:${id}:${String(n).padStart(6, "0")}`,
   allMessages: (tenant: string) => `chat-link-msg:${enc(tenant)}:`,
   link: (hash: string) => `chat-link-key:${hash}`,
+  asks: (tenant: string) => `chat-link-ask:${enc(tenant)}:`,
+  ask: (tenant: string, id: string) => `chat-link-ask:${enc(tenant)}:${id}`,
 };
+
+/// What a share ask names, all that its yes allows: this conversation of this shop, by its id, with the title the link
+/// will show and the size it has now, with or without details, open to anyone who has the link, read-only, for
+/// `linkLastsMs`, copying at most `copiesNewest` of its newest messages as they are when the yes is given.
+export type ShareAskDetail = {
+  action: "chat.link.create";
+  tenant: string;
+  shopName: string;
+  threadId: string;
+  title: string;
+  messages: number;
+  includeDetails: boolean;
+  access: "anyone_with_link";
+  readOnly: true;
+  linkLastsMs: number;
+  copiesNewest: number;
+};
+/// One ask as the object keeps it: the owner who opened it (the only one who may settle it), approval-core's record, and
+/// the id of the link its yes made.
+type StoredAsk = { owner: string; record: ApprovalRecord; linkId?: string };
 
 function json(data: unknown, status = 200): Response {
   return Response.json(data, { status });
@@ -384,14 +430,23 @@ export function endThreadLinks(kv: SyncKvStorage, tenant: string, thread: string
     // An expired link whose copy no sweep has cleared yet loses it too, with no new reason: it still reads as expired.
     else if (!link.cleared) endLink(kv, tenant, link, null, nowMs);
   }
+  // A share ask for the conversation loses its title, the conversation's own words, and keeps its decision and its replay
+  // protection, as a removal ask's words go when a fact is forgotten. A yes to it then finds no conversation.
+  for (const [key, ask] of [...kv.list<StoredAsk>({ prefix: keys.asks(tenant) })]) {
+    const detail = ask.record.request.detail as ShareAskDetail | undefined;
+    if (detail?.threadId !== thread || detail.title === "") continue;
+    kv.put(key, { ...ask, record: { ...ask.record, request: { ...ask.record.request, detail: { ...detail, title: "" } } } });
+  }
 }
 
 /// `/chat-links/*` on a TenantObject. `selfId` is the object's own id, which a new link names.
 /// - `GET /chat-links?tenant=&by=`: the open links, newest first, only those `by` made when it is given;
 /// - `GET /chat-links/export?tenant=`: every record with its copy, never the secret's hash;
 /// - `GET /chat-links/open` with `x-chat-link-secret`: the copy, counted as one open; 410 for a link that ended; 404 else;
-/// - `POST /chat-links/create` `{ tenant, thread, includeDetails, by, actor }` and `POST /chat-links/stop`
-///   `{ tenant, id, by?, actor }` (`by`: only a link that person made).
+/// - `POST /chat-links/ask` `{ tenant, thread, includeDetails, owner, ownerSessionHash?, shopName, actor }`: opens the ask;
+/// - `POST /chat-links/ask/decision` `{ tenant, approval, seenRevision, approve, owner, ownerSessionHash?, actor }`: settles
+///   it once, and on a yes makes the link it names;
+/// - `POST /chat-links/stop` `{ tenant, id, by?, actor }` (`by`: only a link that person made).
 export async function chatLinkTenantRoute(storage: DurableObjectStorage, request: Request, url: URL, selfId: string):
   Promise<Response> {
   if (request.headers.get("x-chat-links") !== "1") return json({ error: "forbidden" }, 403);
@@ -417,10 +472,24 @@ export async function chatLinkTenantRoute(storage: DurableObjectStorage, request
     return json({ error: "invalid_request" }, 400);
   }
   const actor = actorOr(body.actor, SYSTEM);
-  if (route === "POST /chat-links/create") {
-    if (typeof body.thread !== "string" || !THREAD_ID.test(body.thread) || typeof body.includeDetails !== "boolean" ||
-        typeof body.by !== "string" || body.by.length === 0) return json({ error: "invalid_request" }, 400);
-    return create(storage, body.tenant, body.thread, body.includeDetails, body.by, actor, selfId);
+  if (route === "POST /chat-links/ask" || route === "POST /chat-links/ask/decision") {
+    if (typeof body.owner !== "string" || body.owner.length === 0 ||
+        (body.ownerSessionHash !== undefined && typeof body.ownerSessionHash !== "string")) {
+      return json({ error: "invalid_request" }, 400);
+    }
+    const owner = { id: body.owner, sessionHash: body.ownerSessionHash as string | undefined };
+    if (route === "POST /chat-links/ask") {
+      if (typeof body.thread !== "string" || !THREAD_ID.test(body.thread) || typeof body.includeDetails !== "boolean" ||
+          typeof body.shopName !== "string") return json({ error: "invalid_request" }, 400);
+      const { tenant, thread, includeDetails, shopName } = { tenant: body.tenant, thread: body.thread,
+        includeDetails: body.includeDetails, shopName: body.shopName };
+      const answer = storage.transactionSync(() =>
+        asOwner(storage.kv, tenant, owner, (now) => openAsk(storage.kv, tenant, owner.id, thread, includeDetails, shopName, now)));
+      return json(answer.body, answer.status);
+    }
+    if (typeof body.approval !== "string" || !ASK_ID.test(body.approval) || typeof body.approve !== "boolean" ||
+        !Number.isSafeInteger(body.seenRevision) || (body.seenRevision as number) < 1) return json({ error: "invalid_request" }, 400);
+    return decideAsk(storage, body.tenant, owner, body.approval, body.seenRevision as number, body.approve, actor, selfId);
   }
   if (route === "POST /chat-links/stop") {
     if (typeof body.id !== "string" || !CHAT_LINK_ID.test(body.id)) return json({ error: "invalid_request" }, 400);
@@ -441,47 +510,142 @@ export async function chatLinkTenantRoute(storage: DurableObjectStorage, request
   return json({ error: "not_found" }, 404);
 }
 
-/// A new link to a copy of `thread` as it is now. Refused 404 `thread_not_found` for a conversation the shop does not have,
-/// and 409 `too_many` once the shop has MAX_LIVE_CHAT_LINKS open.
-async function create(storage: DurableObjectStorage, tenant: string, thread: string, details: boolean, by: string,
-  actor: AuditActor | undefined, selfId: string): Promise<Response> {
+type Answer = { status: number; body: unknown };
+const refused = (status: number, error: string, more: Record<string, unknown> = {}): Answer =>
+  ({ status, body: { error, ...more } });
+/// An ask's id, as `openAsk` mints it (a UUID); the Worker checks the same shape.
+const ASK_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/// The title a link of `title` shows: masked, and with details hidden unless they are included. The ask names the same
+/// words, so the owner agrees to exactly what the page will show.
+const shownTitle = (title: string, details: boolean) => details ? maskSecrets(title) : hideTitle(maskSecrets(title));
+
+/// A step of the ask for the owner the Worker named: the shop's own owner session, or a linked owner whose session still
+/// works, checked inside the same transaction as the step, so a sign-out, an unlink or a transfer between the Worker's read
+/// and this write cannot carry an old owner's yes (as chat-store.ts checks its removal steps).
+function asOwner(kv: SyncKvStorage, tenant: string, owner: { id: string; sessionHash: string | undefined },
+  step: (now: number) => Answer): Answer {
+  const now = Date.now();
+  if (owner.id !== OWNER_SESSION && (owner.sessionHash === undefined || !shopSessionWorks(kv, tenant, owner.sessionHash, now))) {
+    return refused(403, "approval_owner_mismatch");
+  }
+  return step(now);
+}
+
+/// The shop's asks that are still kept, after those past SHARE_ASK_KEPT_MS beyond their expiry went.
+function sweepAsks(kv: SyncKvStorage, tenant: string, now: number): number {
+  let kept = 0;
+  for (const [key, ask] of [...kv.list<StoredAsk>({ prefix: keys.asks(tenant) })]) {
+    if ((ask.record.request.expiresAt ?? 0) + SHARE_ASK_KEPT_MS <= now) kv.delete(key);
+    else kept += 1;
+  }
+  return kept;
+}
+
+/// Opens the ask to share `thread`, naming exactly what a yes makes. Refused 404 `thread_not_found` for a conversation the
+/// shop does not have, 409 `too_many` while the shop already has MAX_LIVE_CHAT_LINKS open (a yes could make nothing), and
+/// 409 `too_many_asks` past MAX_SHARE_ASKS. Answers approval-core's request, which the device shows as it is.
+function openAsk(kv: SyncKvStorage, tenant: string, owner: string, thread: string, details: boolean, shopName: string,
+  now: number): Answer {
+  const links = sweep(kv, tenant, now);
+  if (links.filter((link) => isLive(link, now)).length >= MAX_LIVE_CHAT_LINKS) {
+    return refused(409, "too_many", { max: MAX_LIVE_CHAT_LINKS });
+  }
+  if (sweepAsks(kv, tenant, now) >= MAX_SHARE_ASKS) return refused(409, "too_many_asks", { max: MAX_SHARE_ASKS });
+  const snapshot = threadSnapshot(kv, tenant, thread, 1);
+  if (!snapshot) return refused(404, "thread_not_found");
+  const id = crypto.randomUUID();
+  const detail: ShareAskDetail = { action: "chat.link.create", tenant, shopName, threadId: thread,
+    title: shownTitle(snapshot.title, details), messages: snapshot.count, includeDetails: details,
+    access: "anyone_with_link", readOnly: true, linkLastsMs: CHAT_LINK_MS, copiesNewest: SNAPSHOT_MESSAGES };
+  const { result, next } = openTransition(kv.get<StoredAsk>(keys.ask(tenant, id))?.record, {
+    id, kind: "public_post", detail, expiresAt: now + SHARE_ASK_MS,
+    options: [{ id: SHARE_YES, label: "Share link", effect: "approve" }, { id: SHARE_NO, label: "Cancel", effect: "decline" }],
+  }, now);
+  if (!result.ok || !next) return refused(500, "chat_links_unavailable");
+  kv.put(keys.ask(tenant, id), { owner, record: next } satisfies StoredAsk);
+  return { status: 200, body: { request: result.request } };
+}
+
+/// Settles ask `approval` with the owner's press, once, by approval-core's rules. A no is written and answered. A yes makes
+/// the link the ask names in the same transaction that writes the decision, so a yes is never written without its link
+/// and a link is never made without its yes. When the link cannot be made (the conversation is gone or its title changed,
+/// the shop has MAX_LIVE_CHAT_LINKS open) nothing is written and the ask is left waiting, so the owner can try again once
+/// a link is stopped. A second decision is refused 409 `already_decided`, with the id of the link the first one made, so
+/// a device whose answer was lost learns that a link exists (its secret is not kept anywhere, so it cannot be shown again)
+/// and can stop it.
+async function decideAsk(storage: DurableObjectStorage, tenant: string, owner: { id: string; sessionHash: string | undefined },
+  approval: string, seenRevision: number, approve: boolean, actor: AuditActor | undefined, selfId: string): Promise<Response> {
   if (!/^[0-9a-f]{64}$/.test(selfId)) return json({ error: "chat_links_unavailable" }, 500);
   const secret = base64url(crypto.getRandomValues(new Uint8Array(24)));
-  // Hashed before the transaction, which cannot wait for anything.
+  // Hashed before the transaction, which cannot wait for anything. A no or a refusal leaves it unused.
   const linkHash = await sha256Hex(secret);
-  const answer = storage.transactionSync(() => {
+  const answer = storage.transactionSync(() => asOwner(storage.kv, tenant, owner, (now) => {
     const kv = storage.kv;
-    const nowMs = Date.now();
-    let links = sweep(kv, tenant, nowMs);
-    if (links.filter((link) => isLive(link, nowMs)).length >= MAX_LIVE_CHAT_LINKS) {
-      return { status: 409, body: { error: "too_many", max: MAX_LIVE_CHAT_LINKS } as unknown };
+    const stored = kv.get<StoredAsk>(keys.ask(tenant, approval));
+    if (!stored) return refused(404, "approval_not_found");
+    if (stored.owner !== owner.id) return refused(403, "approval_owner_mismatch");
+    const detail = stored.record.request.detail as ShareAskDetail | undefined;
+    if (stored.record.request.kind !== "public_post" || detail?.action !== "chat.link.create" || detail.tenant !== tenant) {
+      return refused(409, "approval_mismatch");
     }
-    // Room for one more record: the oldest ended ones go first. They are tombstones only, so nothing that opens is lost.
-    for (const old of links.filter((link) => !isLive(link, nowMs))) {
-      if (links.length < MAX_KEPT) break;
-      kv.delete(keys.record(tenant, old.id));
-      kv.delete(keys.link(old.linkHash));
-      links = links.filter((link) => link.id !== old.id);
+    const { result, next } = decideTransition(stored.record, { requestId: approval, optionId: approve ? SHARE_YES : SHARE_NO,
+      seenRevision, decidedBy: owner.id, role: "owner" }, { running: {}, now });
+    if (!result.ok) {
+      if (result.refused === "already_decided") {
+        return refused(409, "already_decided", stored.linkId ? { linkId: stored.linkId } : {});
+      }
+      return result.refused === "expired" ? refused(410, "approval_expired") : refused(409, result.refused);
     }
-    const snapshot = threadSnapshot(kv, tenant, thread, SNAPSHOT_MESSAGES);
-    if (!snapshot) return { status: 404, body: { error: "thread_not_found" } as unknown };
-    const id = sortableId("chl", nowMs, 0);
-    snapshot.messages.forEach((message, i) => {
-      const text = maskSecrets(message.text);
-      const kept: SnapshotMessage = { from: message.from, text: details ? text : hideDetails(text), at: message.at,
-        ...(details && message.file ? { file: maskSecrets(message.file) } : {}) };
-      kv.put(keys.message(tenant, id, i + 1), kept);
-    });
-    const record: StoredChatLink = { id, thread, title: details ? maskSecrets(snapshot.title) : hideTitle(maskSecrets(snapshot.title)), details, by, createdAt: nowMs,
-      expiresAt: nowMs + CHAT_LINK_MS, opens: 0, messages: snapshot.messages.length,
-      cut: snapshot.count > snapshot.messages.length, linkHash };
-    kv.put(keys.record(tenant, id), record);
-    kv.put(keys.link(linkHash), { tenant, id });
-    auditPutSync(kv, tenant, actor ? { actor, action: "chat.link_created", subject: { chatLinkId: id, threadId: thread },
-      outcome: "ok" } : null, "chat.link_created");
-    return { status: 200, body: { link: view(record), key: `${shopPart(selfId)}.${secret}` } as unknown };
-  });
+    if (!next) return refused(500, "chat_links_unavailable");
+    if (!approve) {
+      kv.put(keys.ask(tenant, approval), { ...stored, record: next } satisfies StoredAsk);
+      return { status: 200, body: { decision: result.decision } };
+    }
+    const made = makeLink(kv, tenant, detail, owner.id, actor, linkHash, now);
+    if (!made.ok) return made.answer;
+    kv.put(keys.ask(tenant, approval), { ...stored, record: next, linkId: made.link.id } satisfies StoredAsk);
+    return { status: 200, body: { decision: result.decision, link: view(made.link), key: `${shopPart(selfId)}.${secret}` } };
+  }));
   return json(answer.body, answer.status);
+}
+
+/// A new link to a copy of the asked conversation as it is now, inside the decision's transaction, and only from there.
+/// Refused 404 `thread_not_found` for a conversation the shop no longer has, 409 `thread_changed` when the title the ask
+/// named is no longer the one the link would show, and 409 `too_many` once the shop has MAX_LIVE_CHAT_LINKS open. Nothing
+/// is written before a refusal but what time has already done (`sweep`).
+function makeLink(kv: SyncKvStorage, tenant: string, asked: ShareAskDetail, by: string, actor: AuditActor | undefined,
+  linkHash: string, nowMs: number): { ok: true; link: StoredChatLink } | { ok: false; answer: Answer } {
+  const { threadId: thread, includeDetails: details } = asked;
+  let links = sweep(kv, tenant, nowMs);
+  if (links.filter((link) => isLive(link, nowMs)).length >= MAX_LIVE_CHAT_LINKS) {
+    return { ok: false, answer: refused(409, "too_many", { max: MAX_LIVE_CHAT_LINKS }) };
+  }
+  const snapshot = threadSnapshot(kv, tenant, thread, SNAPSHOT_MESSAGES);
+  if (!snapshot) return { ok: false, answer: refused(404, "thread_not_found") };
+  const title = shownTitle(snapshot.title, details);
+  if (title !== asked.title) return { ok: false, answer: refused(409, "thread_changed") };
+  // Room for one more record: the oldest ended ones go first. They are tombstones only, so nothing that opens is lost.
+  for (const old of links.filter((link) => !isLive(link, nowMs))) {
+    if (links.length < MAX_KEPT) break;
+    kv.delete(keys.record(tenant, old.id));
+    kv.delete(keys.link(old.linkHash));
+    links = links.filter((link) => link.id !== old.id);
+  }
+  const id = sortableId("chl", nowMs, 0);
+  snapshot.messages.forEach((message, i) => {
+    const text = maskSecrets(message.text);
+    const kept: SnapshotMessage = { from: message.from, text: details ? text : hideDetails(text), at: message.at,
+      ...(details && message.file ? { file: maskSecrets(message.file) } : {}) };
+    kv.put(keys.message(tenant, id, i + 1), kept);
+  });
+  const record: StoredChatLink = { id, thread, title, details, by, createdAt: nowMs, expiresAt: nowMs + CHAT_LINK_MS, opens: 0,
+    messages: snapshot.messages.length, cut: snapshot.count > snapshot.messages.length, linkHash };
+  kv.put(keys.record(tenant, id), record);
+  kv.put(keys.link(linkHash), { tenant, id });
+  auditPutSync(kv, tenant, actor ? { actor, action: "chat.link_created", subject: { chatLinkId: id, threadId: thread },
+    outcome: "ok" } : null, "chat.link_created");
+  return { ok: true, link: record };
 }
 
 /// The public read's lookup, by the link's secret: the copy, counted as one open. 410 `switched_off` for a link stopped or
@@ -543,7 +707,7 @@ function exportLinks(storage: DurableObjectStorage, tenant: string) {
   return out.reverse();
 }
 
-/// Part of the TenantObject's tenant wipe: every record, every copy's messages and every link's way in, so no chat link of
+/// Part of the TenantObject's tenant wipe: every record, every copy's messages, every link's way in and every share ask, so no chat link of
 /// the shop opens after its deletion. A create that was already running when the wipe began commits its record, copy and way
 /// in in one synchronous transaction, so each pass lists and deletes the records in one too and cannot see half of a link;
 /// it then repeats until a pass finds no record, which catches a link that committed while the previous pass was deleting
@@ -557,12 +721,43 @@ export async function wipeChatLinksTenant(storage: DurableObjectStorage, tenant:
         kv.delete(key);
         kv.delete(keys.link(record.linkHash));
       }
-      return records.length;
+      // The share asks go too: they name conversations, and at most MAX_SHARE_ASKS are kept, so one pass takes them all.
+      const asks = [...kv.list({ prefix: keys.asks(tenant) })];
+      for (const [key] of asks) kv.delete(key);
+      return records.length + asks.length;
     });
     const doomed: string[] = [];
     for await (const page of keyPages(storage, keys.allMessages(tenant))) doomed.push(...page);
     // Durable Object storage takes at most 128 keys per delete call.
     for (let i = 0; i < doomed.length; i += 128) await storage.delete(doomed.slice(i, i + 128));
     if (found === 0 && doomed.length === 0) return;
+  }
+}
+
+/// Every shop's asks in this object share this prefix, so the alarm can sweep them without knowing a tenant.
+const ALL_ASKS_PREFIX = "chat-link-ask:";
+
+/// When the soonest ask will be past its kept time (expiry plus SHARE_ASK_KEPT_MS), or null with none stored. The tenant
+/// alarm sets itself for this, so an ask with its chat title does not outlast the one day the decision says, even when the
+/// owner opens no new ask (the only other place `sweepAsks` runs).
+export function nextAskSweepAt(kv: SyncKvStorage): number | null {
+  let soonest: number | null = null;
+  for (const [, ask] of kv.list<StoredAsk>({ prefix: ALL_ASKS_PREFIX })) {
+    const at = (ask.record.request.expiresAt ?? 0) + SHARE_ASK_KEPT_MS;
+    if (soonest === null || at < soonest) soonest = at;
+  }
+  return soonest;
+}
+
+/// Whether any ask is already past its kept time.
+export function asksExpired(kv: SyncKvStorage, nowMs: number): boolean {
+  const next = nextAskSweepAt(kv);
+  return next !== null && next <= nowMs;
+}
+
+/// Deletes each ask past its kept time. An ask still inside it stays, so a replayed decision still finds its record.
+export function sweepExpiredAsks(kv: SyncKvStorage, nowMs: number): void {
+  for (const [key, ask] of [...kv.list<StoredAsk>({ prefix: ALL_ASKS_PREFIX })]) {
+    if ((ask.record.request.expiresAt ?? 0) + SHARE_ASK_KEPT_MS <= nowMs) kv.delete(key);
   }
 }
