@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { PilotApi, WebAnswer } from "../src/api";
 import { PRACTICE_SHOPS, practiceOwner } from "../src/api/practiceOwner";
 import { askId } from "../src/app/asks";
-import { ManutThread, timelineOf } from "../src/app/ManutThread";
+import { ManutThread, passable, timelineOf } from "../src/app/ManutThread";
 import type { Tone } from "../src/app/AskCard";
 import { readNeeds, type Ask, type NeedsRead } from "../src/app/needs";
 import { en as s } from "../src/app/strings";
@@ -121,6 +121,42 @@ describe("the Manut tab's conversation", () => {
     expect(decide).not.toHaveBeenCalled();
   });
 
+  it("offers Pass on only for a request the route accepts: never a helper's message or reply, whatever its options", async () => {
+    const { needs } = await world();
+    if (!needs.ok) throw new Error("needs");
+    const helperAsks = needs.asks.filter((one) => one.shop.role === "helper");
+    const books = helperAsks.find((one) => one.approval.record.request.id === "practice-ksn-books")!;
+    const reply = helperAsks.find((one) => one.approval.record.request.id === "practice-ksn-hours")!;
+    expect(passable(books)).toBe(true);
+    expect(passable(reply)).toBe(false);
+    // A reply with no approve or decline option cannot be answered, but the route still refuses it with decide_yourself.
+    const optionless = { ...reply, approval: { ...reply.approval, record: { ...reply.approval.record, request: { ...reply.approval.record.request, options: [] } } } } as Ask;
+    expect(passable(optionless)).toBe(false);
+  });
+
+  it("does not send a retry while the composer is locked offline, and sends it again once back online", async () => {
+    const calls: unknown[] = [];
+    const { api, needs } = await world({ webCompanionSend: async (input) => (calls.push(input), { status: 503, body: { error: "provider_error", retryable: true } }) });
+    const view = (live: boolean) => (
+      <ManutThread s={s} api={api} shops={PRACTICE_SHOPS} needs={needs} answered={new Map()} busy={null} live={live} onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />
+    );
+    const rendered = render(view(true));
+    fireEvent.change(await screen.findByRole("textbox", { name: s.companion.messageLabel }), { target: { value: "hello" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: s.companion.send }));
+    });
+    const again = await screen.findByTestId("companion-again");
+    rendered.rerender(view(false));
+    expect((screen.getByTestId("companion-again") as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(again);
+    expect(calls).toHaveLength(1);
+    rendered.rerender(view(true));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("companion-again"));
+    });
+    expect(calls).toHaveLength(2);
+  });
+
   it("refuses an empty note before anything is sent", async () => {
     const { api, needs, passOn } = await world();
     show(api, needs);
@@ -144,6 +180,75 @@ describe("the Manut tab's conversation", () => {
     });
     expect(sent).toEqual([{ shop: PRACTICE_SHOPS[0]!.id, text: "ส่งฟรีเลย" }]);
     await waitFor(() => expect(order().at(-2)).toBe("cht-practice-2/m5"));
+  });
+
+  it("offers Earlier after a send into a conversation that was held empty when another tab has written more since", async () => {
+    let sentOnce = false;
+    const row = (id: string, n: number) => ({ id: `m${n}`, from: n % 2 ? "owner" : "buddy", text: `${id} ${n}`, at: new Date(NOW - (100 - n) * 60_000).toISOString() });
+    const { api, needs } = await world({
+      webCompanion: async () => ({ status: 200, body: sentOnce ? { current: { id: "cht-b", segment: 2 }, earlier: [{ id: "cht-a", segment: 1 }] } : { current: null, earlier: [] } }),
+      webChatThread: async (_shop, id, page) => {
+        const all = Array.from({ length: id === "cht-b" ? 42 : 40 }, (_, i) => row(id, i + 1));
+        const end = page?.before ? all.findIndex((one) => one.id === page.before) : all.length;
+        const start = Math.max(0, end - (page?.limit ?? 50));
+        return { status: 200, body: { messages: all.slice(start, end), next: start > 0 ? all[start]!.id : null } };
+      },
+      webCompanionSend: async () => {
+        sentOnce = true;
+        return { status: 200, body: { thread: { id: "cht-b", segment: 2 }, message: row("cht-b", 41), answer: row("cht-b", 42) } };
+      },
+    });
+    show(api, needs);
+    const box = await screen.findByRole("textbox", { name: s.companion.messageLabel });
+    fireEvent.change(box, { target: { value: "hello" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: s.companion.send }));
+    });
+    await waitFor(() => expect(order()).toContain("cht-b/m42"));
+    expect(screen.getByTestId("companion-earlier")).toBeTruthy();
+  });
+
+  it("keeps the messages contiguous when an earlier page lands after a send merged the tail it missed", async () => {
+    let total = 120;
+    let sentOnce = false;
+    let release: () => void = () => undefined;
+    const row = (n: number) => ({ id: `m${n}`, from: n % 2 ? "owner" : "buddy", text: `cht-b ${n}`, at: new Date(NOW - (200 - n) * 60_000).toISOString() });
+    const { api, needs } = await world({
+      webCompanion: async () => ({ status: 200, body: { current: { id: "cht-b", segment: 1 }, earlier: [] } }),
+      webChatThread: async (_shop, _id, page) => {
+        const all = Array.from({ length: total }, (_, i) => row(i + 1));
+        const end = page?.before ? all.findIndex((one) => one.id === page.before) : all.length;
+        const start = Math.max(0, end - (page?.limit ?? 50));
+        const body = { status: 200, body: { messages: all.slice(start, end), next: start > 0 ? all[start]!.id : null } };
+        // The first earlier read is held, as one still on its way when the send finishes.
+        if (page?.before && !sentOnce) await new Promise<void>((resolve) => { release = resolve; });
+        return body;
+      },
+      webCompanionSend: async () => {
+        sentOnce = true;
+        total = 160;
+        return { status: 200, body: { thread: { id: "cht-b", segment: 1 }, message: row(159), answer: row(160) } };
+      },
+    });
+    show(api, needs);
+    await waitFor(() => expect(order()).toContain("cht-b/m120"));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("companion-earlier"));
+    });
+    fireEvent.change(await screen.findByRole("textbox", { name: s.companion.messageLabel }), { target: { value: "hello" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: s.companion.send }));
+    });
+    await waitFor(() => expect(order()).toContain("cht-b/m160"));
+    await act(async () => {
+      release();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    // The send's missing tail is merged into the pager that was held, so the page read for it (m61 to m90) still belongs
+    // above it. Whatever is shown runs on without a hole, which is what the old guard protected.
+    const numbers = order().filter((key) => key.startsWith("cht-b/m")).map((key) => Number(key.split("/m")[1]));
+    expect(numbers).toEqual(numbers.map((_, i) => numbers[0]! + i));
+    expect(numbers.at(-1)).toBe(160);
   });
 
   it("says why a message did not go, with Try again only where sending again could change it", async () => {
@@ -616,7 +721,10 @@ describe("what review of #569 found", () => {
     await act(async () => {
       fireEvent.click(screen.getByTestId("companion-earlier"));
     });
-    expect((await screen.findByTestId("companion-earlier-why")).textContent).toBe(s.companion.why.offline);
+    const why = (await screen.findByTestId("companion-earlier-why")).textContent ?? "";
+    // Paging only reads: it must not say anything about a send, nor tell the person to check before retrying one.
+    expect(why).toBe(s.companion.olderOffline);
+    expect(why).not.toMatch(/was sent/i);
     expect(order().filter((key) => key.startsWith("cht-"))).toEqual(held);
     fail = false;
     await act(async () => {
@@ -724,6 +832,9 @@ describe("what review of #569 found", () => {
     const receipt = (await screen.findByTestId("companion-receipt")).textContent ?? "";
     expect(receipt).toContain(s.companion.why.offline);
     expect(receipt).not.toMatch(/nothing was sent/i);
+    // The transport failure is the uncertain label, never the definite "Didn't send".
+    expect(receipt).not.toContain(s.companion.notSent);
+    expect(receipt.startsWith(s.companion.notConfirmed)).toBe(true);
     expect(receipt).toMatch(/could not confirm/i);
   });
 
@@ -738,5 +849,30 @@ describe("what review of #569 found", () => {
     show(api, { ...needs, recent: [bare] });
     const card = (await screen.findAllByTestId("companion-settled")).find((el) => el.getAttribute("data-ask") === bare.approval.record.request.id)!;
     expect(card.textContent).toContain(s.otherAction("command.run", "bookings"));
+  });
+});
+
+describe("item crfd: CodeRabbit on #569", () => {
+  it("shows the latest answer's warning on a settled card, not an earlier revision's", async () => {
+    const { api, needs } = await world();
+    if (!needs.ok) throw new Error("needs");
+    const settled = needs.recent[0]!;
+    const entry = (tone: Tone, text: string) => ({ outcome: { kind: "approved" } as never, tone, text, ask: settled });
+    // One request answered on revision 1 and again on revision 2: both stay, each under its own revision key, in that order.
+    const staleWarning = new Map([
+      [`${askId(settled.approval)}#1`, entry("warn", "The first answer's warning.")],
+      [`${askId(settled.approval)}#2`, entry("ok", "Done.")],
+    ]);
+    const first = render(<ManutThread s={s} api={api} shops={PRACTICE_SHOPS} needs={needs} answered={staleWarning} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />);
+    const card = (await screen.findAllByTestId("companion-settled")).find((el) => el.getAttribute("data-ask") === settled.approval.record.request.id)!;
+    expect(within(card).queryByTestId("companion-settled-outcome")).toBeNull();
+    first.unmount();
+    const laterWarning = new Map([
+      [`${askId(settled.approval)}#1`, entry("ok", "Done.")],
+      [`${askId(settled.approval)}#2`, entry("err", "The second answer's error.")],
+    ]);
+    render(<ManutThread s={s} api={api} shops={PRACTICE_SHOPS} needs={needs} answered={laterWarning} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />);
+    const again = (await screen.findAllByTestId("companion-settled")).find((el) => el.getAttribute("data-ask") === settled.approval.record.request.id)!;
+    expect(within(again).getByTestId("companion-settled-outcome").textContent).toBe("The second answer's error.");
   });
 });

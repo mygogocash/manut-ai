@@ -3,7 +3,7 @@ import { expect, test } from "./fixtures";
 import { findProblems, percent, setTextScale, TEXT_SCALES } from "./layout";
 
 // Sites and Data controls of the owner's web app in the mobile shell (item 344b), with its switch on (`?shell=1`), against the web's
-// own fake API (practice mode: no backend). The practice person owns Baan Mali and helps at Khao Soi Nimman. On every phone project,
+// own fake API (practice mode: no backend). The practice person owns Northlight Studio and helps at Noi Photography. On every phone project,
 // in light and dark: Sites and Data controls hold at every text size within 360 or 375 points; a sign-in's password is typed into a
 // password field for a new password and is gone from it once sent, and nowhere on the page after; removing asks first; Google sends a
 // month as a draft in practice; the export downloads a file; a chat is deleted in three steps, and Back from its question deletes
@@ -147,9 +147,9 @@ for (const scheme of ["light", "dark"] as const) {
       // Delete my account waits for the exact name, then signs the app out.
       const button = page.getByTestId("account-delete");
       await expect(button).toBeDisabled();
-      await page.getByLabel("Type Baan Mali").fill("baan mali");
+      await page.getByLabel("Type Northlight Studio").fill("northlight studio");
       await expect(button).toBeDisabled();
-      await page.getByLabel("Type Baan Mali").fill("Baan Mali");
+      await page.getByLabel("Type Northlight Studio").fill("Northlight Studio");
       await expect(button).toBeEnabled();
       if (shots) await page.screenshot({ path: slug(info, "data-account", scheme, "100%") });
       await button.tap();
@@ -161,7 +161,7 @@ for (const scheme of ["light", "dark"] as const) {
       await expect(page.getByTestId("more-tile-sites")).toBeVisible();
       await page.getByTestId("more-settings").tap();
       await expect(page.getByTestId("settings-data")).toBeVisible();
-      await page.getByTestId("settings-workspaces").getByText("Khao Soi Nimman").tap();
+      await page.getByTestId("settings-workspaces").getByText("Noi Photography").tap();
       await expect(page.getByTestId("settings-data")).toHaveCount(0);
       await page.getByTestId("settings-close").tap();
       await expect(page.getByTestId("more-tile-sites")).toHaveCount(0);

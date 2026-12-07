@@ -330,4 +330,5 @@ export const lane: Record<keyof typeof en, string> = {
   "lane.fixTip": "失敗したチェックを見るよう Kit にメッセージを送ります。その後 Kit がプッシュするものは、先にあなたに確認します。",
   "lane.fixAsk": "プルリクエスト #{n} のチェックが失敗しました。何が失敗したかを読んで直し、何を変えたか教えてください。",
   "lane.free": "AI の予算からは費用がかかりません。",
+  "lane.atLimit": "プランの上限で止まりました。AI の予算は使いません。",
 };

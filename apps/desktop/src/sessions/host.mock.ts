@@ -1427,6 +1427,9 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
     if (there === "full") throw new Error("not_empty");
     if (there === "file") throw new Error("not_a_folder");
     (this.g.__manutFolders ??= {})[p] = "full";
+    // the shell starts git in it, so the folder is a repository a lane can be made in (CodeRabbit on #526); the default is the one
+    // `laneWorktree` falls back to, and a branch the fixture already gave it stays
+    ((this.g.__manutBranches ??= { "/home/you/code/manut": "feat/session-controls" }))[p] ??= "main";
     this.log({ op: "project.new", path: p });
     return { folder: p, name: p.slice(p.lastIndexOf("/") + 1), existed: there === "empty" };
   }
@@ -1440,6 +1443,7 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
     if (g.__manutCloneHold) await g.__manutCloneHold;
     if (g.__manutCloneFails?.includes(`${m[1]}/${m[2]}`)) {
       delete this.g.__manutFolders?.[made.folder];
+      if (!made.existed) delete this.g.__manutBranches?.[made.folder];
       throw new Error("clone_failed:fatal: repository not found");
     }
     this.log({ op: "project.clone", path: made.folder, name: `${m[1]}/${m[2]}` });
@@ -2248,9 +2252,9 @@ class MockChat {
         }
         if (word === "shop") {
           // a change whose code reads the PromptPay shop ID from the environment, as the canvas's checkout needs (src/code/preview.ts)
-          const lines = ["@@ -12,3 +12,4 @@", "   const total = order.items.reduce(sum, 0);", "+  const qr = promptPayQR(process.env.PROMPTPAY_SHOP_ID, total);", "   return <PayPanel amount={total} qr={qr} />;"];
+          const lines = ["@@ -12,3 +12,4 @@", "   const total = invoice.items.reduce(sum, 0);", "+  const qr = promptPayQR(process.env.PROMPTPAY_ID, total);", "   return <PayPanel amount={total} qr={qr} />;"];
           this.at(60, () => this.emit({ event: "tool.diff", tool_id: "t-kit", files: [{ path: "src/checkout.tsx", kind: "update", lines, added: 1, removed: 0 }] }));
-          this.say("The QR code reads the shop ID from PROMPTPAY_SHOP_ID.", 120);
+          this.say("The QR code reads the merchant ID from PROMPTPAY_ID.", 120);
           this.at(400, () => this.end("done"));
           return;
         }
@@ -2271,7 +2275,7 @@ class MockChat {
         };
         if (runs[word]) {
           const r = runs[word];
-          const lines = ["@@ -12,3 +12,9 @@", "   const total = order.items.reduce(sum, 0);", "-  return <PayByTransfer amount={total} />;", "+  const qr = promptPayQR(SHOP_ID, total);"];
+          const lines = ["@@ -12,3 +12,9 @@", "   const total = invoice.items.reduce(sum, 0);", "-  return <PayByTransfer amount={total} />;", "+  const qr = promptPayQR(PAYEE_ID, total);"];
           this.at(60, () => this.emit({ event: "tool.start", tool_id: "t-edit", name: "patch", detail: "src/checkout.tsx +6 -1" }));
           this.at(80, () => this.emit({ event: "tool.diff", tool_id: "t-edit", files: [{ path: "src/checkout.tsx", kind: "update", lines, added: 6, removed: 1 }] }));
           this.at(120, () => this.emit({ event: "tool.end", tool_id: "t-edit", name: "", ok: true, ms: 60 }));

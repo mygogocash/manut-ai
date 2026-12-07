@@ -37,6 +37,9 @@ export interface KitStep {
   readonly holdsSecret?: boolean;
   /// A rule the developer kept with "Always allow in this project" covers it.
   readonly alwaysAllowed?: boolean;
+  /// It reads a file whose name says it holds keys (`.env`, a private key, a cloud sign-in file), inside the project
+  /// or out of it (item 309b).
+  readonly keyFile?: boolean;
 }
 
 export type KitDecision =
@@ -48,16 +51,22 @@ export type KitDecision =
   /// The step is stopped and shown, and nobody is asked.
   | { readonly answer: "blocked"; readonly reason: "outside_project" }
   | Extract<Decision, { answer: "draft_only" | "not_my_job" | "not_connected" }>
-  | { readonly answer: "refused"; readonly reason: Refusal | "unknown_action" };
+  | { readonly answer: "refused"; readonly reason: Refusal | "unknown_action" | "key_file" };
 
-/// What each level lets Kit do alone, on top of reading and checks, which never ask. Going live and steps nobody can
-/// read are in no level, so they ask at every one.
+/// What each level lets Kit do alone, on top of reading, which never asks, and checks, which ask only at the levels in
+/// `CHECK_ASKS`. Going live and steps nobody can read are in no level, so they ask at every one.
 const ALONE: Readonly<Record<KitLevel, ReadonlySet<KitAction>>> = {
   asks_every_time: new Set<KitAction>(),
   edits_alone: new Set<KitAction>(["edit"]),
   edits_and_safe_commands: new Set<KitAction>(["edit", "change"]),
   everything_in_project: new Set<KitAction>(["edit", "change", "install", "delete", "push"]),
 };
+
+/// The levels at which a check asks (item 287, the owner's answer of 6 Dec 2026 to the second security review's question,
+/// item 88). At Edits alone an agent changes any file, a test or a file a test imports, without an ask, so a check run
+/// after it would run code nobody saw: there the edit goes alone and the run asks. Below it every edit was asked about,
+/// so a check runs only what the person saw; above it the person has already let the project's own commands run alone.
+const CHECK_ASKS: ReadonlySet<KitLevel> = new Set<KitLevel>(["edits_alone"]);
 
 /// The commands a kept rule may cover. An edit is the dial's to decide, and going live or a command nobody can read is
 /// asked about each time.
@@ -79,9 +88,10 @@ export function mayAlwaysAllow(action: KitAction): boolean {
 
 /// Whether Kit may take `step` alone at `level` in the project `project` is, at `now`.
 ///
-/// Rules no level, rule or data can change: a step outside the project is blocked and shown; going live asks; a step
-/// nobody can read asks; a step that saves or sends a key asks; in practice every change is a draft. Reading and
-/// checks never ask, because they change nothing.
+/// Rules no level, rule or data can change: a read of a file that looks like it holds keys is refused, inside the
+/// project too; a step outside the project is blocked and shown; going live asks; a step nobody can read asks; a step
+/// that saves or sends a key asks; in practice every change is a draft. Reading inside the project never asks, because
+/// it changes nothing (the owner, 6 Dec 2026, item 309b); a check asks only at Edits alone (`CHECK_ASKS`).
 export function kitDecide(
   step: KitStep,
   level: KitLevel,
@@ -90,12 +100,18 @@ export function kitDecide(
   roster: Roster = DEFAULT_ROSTER,
 ): KitDecision {
   if (!KNOWN_ACTIONS.has(step.action)) return { answer: "refused", reason: "unknown_action" };
+  // A key read into an agent's context is a key the agent's provider has seen, and no later ask can take that back. The
+  // owner chose refusal over an ask for these (6 Dec 2026), so it comes before everything else: no level, kept rule,
+  // allowed folder or roster lets one through, and nobody is asked to let one through either.
+  if (step.keyFile) return { answer: "refused", reason: "key_file" };
 
   const job = decide("kit", "run_command", project, now, roster);
   if (job.answer === "refused" || job.answer === "not_my_job" || job.answer === "not_connected") return job;
 
   if (step.outside) return { answer: "blocked", reason: "outside_project" };
-  if (step.action === "read" || step.action === "check") return { answer: "alone" };
+  if (step.action === "read") return { answer: "alone" };
+  // In practice every edit is a draft, so a check runs only files the person has, and it stays alone there.
+  if (step.action === "check" && (job.answer === "draft_only" || !CHECK_ASKS.has(kitLevelOf(level)))) return { answer: "alone" };
   if (job.answer === "draft_only") return job;
 
   // Kit's job is a write of kind `command` in the roster. Data that calls it a read makes `decide` answer `allowed`;
@@ -104,6 +120,9 @@ export function kitDecide(
   const asks = (mayAlways: boolean): KitDecision => ({ answer: "ask", kind, mayAlwaysAllow: mayAlways });
 
   if (step.action === "live" || step.action === "unknown" || step.holdsSecret) return asks(false);
+  // A check at a level that asks for it offers no kept rule: "Always allow" for `pnpm test` would let the next edited
+  // test run alone again, which is the very step the owner chose to see (item 287).
+  if (step.action === "check") return asks(false);
   if (ALONE[kitLevelOf(level)].has(step.action)) return { answer: "alone" };
   if (step.alwaysAllowed && ALWAYS.has(step.action)) return { answer: "alone" };
   return asks(ALWAYS.has(step.action));

@@ -9,11 +9,11 @@ describe("the link page", () => {
     document.documentElement.lang = "en";
     document.title = "before";
     const { rerender, unmount } = render(
-      <LinkPage title="Pay Baan Mali" locale="th">
-        <LinkCard title="Pay Baan Mali" />
+      <LinkPage title="Pay Northlight Studio" locale="th">
+        <LinkCard title="Pay Northlight Studio" />
       </LinkPage>,
     );
-    expect(document.title).toBe("Pay Baan Mali");
+    expect(document.title).toBe("Pay Northlight Studio");
     expect(document.documentElement.lang).toBe("th");
     rerender(
       <LinkPage title="Paid" locale="zh">
@@ -56,13 +56,13 @@ describe("the link page", () => {
 describe("the card", () => {
   it("is one article named by its one heading, with the mark and the name first", () => {
     render(
-      <LinkCard title="You've joined Baan Mali." tag={<span className="tag ok">Joined</span>}>
+      <LinkCard title="You've joined Northlight Studio." tag={<span className="tag ok">Joined</span>}>
         <p>Fon invited you to help.</p>
       </LinkCard>,
     );
-    const card = screen.getByRole("article", { name: "You've joined Baan Mali." });
+    const card = screen.getByRole("article", { name: "You've joined Northlight Studio." });
     expect(screen.getAllByRole("heading")).toHaveLength(1);
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("You've joined Baan Mali.");
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("You've joined Northlight Studio.");
     // The name is the brand's, written as the product is everywhere.
     expect(BRAND).toBe("Manut AI");
     const top = card.firstElementChild as HTMLElement;
@@ -71,13 +71,13 @@ describe("the card", () => {
     expect(top.querySelector(".lc-brand svg")).not.toBeNull();
     // The status word is at the end of the same row, so the card does not stack small lines before its heading.
     expect(top.querySelector(".lc-tag")?.textContent).toBe("Joined");
-    expect(card.textContent).toBe("Manut AIJoinedYou've joined Baan Mali.Fon invited you to help.");
+    expect(card.textContent).toBe("Manut AIJoinedYou've joined Northlight Studio.Fon invited you to help.");
   });
 
   it("says whose a card is in the brand's row, the shop first and the brand under it", () => {
-    render(<LinkCard title="Sends a reply to Khun Ploy on LINE." shop="Baan Mali" />);
+    render(<LinkCard title="Sends a reply to Ploy on LINE." shop="Northlight Studio" />);
     const brand = document.querySelector(".lc-brand") as HTMLElement;
-    expect(brand.textContent).toBe("Baan MaliManut AI");
+    expect(brand.textContent).toBe("Northlight StudioManut AI");
     expect(brand.querySelector(".lc-brand-sub")?.textContent).toBe("Manut AI");
     // The mark is the brand's own and the card still has one heading.
     expect(brand.querySelector("svg")).not.toBeNull();

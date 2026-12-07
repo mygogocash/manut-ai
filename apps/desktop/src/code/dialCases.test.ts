@@ -74,6 +74,7 @@ import "./command.phone.test";
 import "./ask.test";
 import "./ask.guarded.test";
 import "./kitAsks.test";
+import "./ask.reads309b.test";
 
 function gathered(): DialCases {
   const list = <T>(m: Map<string, unknown>) => [...m.values()].map((c) => plain(c) as T);
@@ -106,7 +107,8 @@ describe("dial.cases.json", () => {
     // an unreadable ask and each of the dial's answers are among them, or the file would not test the refusals
     expect(file.ask.some((c) => c.result === null)).toBe(true);
     const answers = new Set(file.decide.map((c) => (c.result as { answer: string }).answer));
-    expect([...answers].sort()).toEqual(["alone", "ask", "blocked"]);
+    // "refused" is the read of a key file (item 309b)
+    expect([...answers].sort()).toEqual(["alone", "ask", "blocked", "refused"]);
     expect(new Set(file.command.map((c) => caseKey(c.line, c.where))).size).toBe(file.command.length);
     expect(new Set(file.decide.map((c) => caseKey(c.read, c.project, c.keys))).size).toBe(file.decide.length);
   });

@@ -11,7 +11,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { feed, mock, newTerminal, openApp, pointAt } from "./term-find-helpers";
 
-const ROOT = "/home/you/code/baanmali-preorder";
+const ROOT = "/home/you/code/northlight-portal";
 
 /** The shell and its bridge, stood in the page before it loads: a window is "made" for any target, its page is "given" the first view main
  *  publishes a moment later, and every request is answered as having nothing to do. What main asked to open is kept on `__standIn.opened`. */

@@ -100,7 +100,8 @@ describe("a visitor with no right to a receipt", () => {
     expect(screen.getByRole("link", { name: "Sign in" }).getAttribute("href")).toBe("/app/");
     expect(screen.queryByRole("table")).toBeNull();
     expect(card.textContent).not.toMatch(/baandang|฿/);
-    expect(document.title).toBe("Sign in to see this receipt");
+    // The title is set in a passive effect, which can run just after the card is in the page.
+    await waitFor(() => expect(document.title).toBe("Sign in to see this receipt"));
     first.unmount();
 
     renderReceipt("a-receipt-that-never-was");
@@ -121,7 +122,7 @@ describe("a receipt that cannot be loaded", () => {
     const retry = await screen.findByRole("button", { name: "Try again" });
     expect(screen.getByRole("heading", { level: 1, name: "Couldn't load this receipt." })).toBeTruthy();
     expect(document.activeElement).toBe(retry);
-    expect(document.title).toBe("Couldn't load this receipt.");
+    await waitFor(() => expect(document.title).toBe("Couldn't load this receipt."));
     fireEvent.click(retry);
     // It goes back to loading, then fails the same way in practice.
     expect(screen.getByRole("status", { name: "" })).toBeTruthy();

@@ -90,6 +90,8 @@ export type AppStrings = {
     you: string;
     sending: string;
     notSent: string;
+    /// The receipt of a send whose answer never came (the connection failed): it may have gone, so it is not "Didn't send".
+    notConfirmed: string;
     tryAgain: string;
     earlier: string;
     loading: string;
@@ -98,6 +100,8 @@ export type AppStrings = {
     noOwned: string;
     /// Why it could not be read, or a message not sent.
     why: Record<CompanionRefusal, string>;
+    /// Reading earlier messages failed because the connection did: nothing was being sent, so it says only that.
+    olderOffline: string;
     /// A helper handing the owner a request they may not decide.
     passOnNote: (owner: string) => string;
     passOn: (owner: string) => string;
@@ -197,6 +201,27 @@ export type AppStrings = {
 
   /// The Your Mac tab (src/app/mac/, docs/remote-access.md).
   mac: MacStrings;
+
+  /// The page for one chat a link opens (item 331b, src/app/OneChat.tsx). A chat that is not there and one the person may
+  /// not see share `refusedBody`, so nothing leaks.
+  oneChat: {
+    back: string;
+    loading: string;
+    copyLink: string;
+    copied: string;
+    copyFailed: string;
+    refusedTitle: string;
+    refusedBody: string;
+    goToChats: string;
+    failedTitle: string;
+    failedBody: string;
+    offlineBody: string;
+    you: string;
+    manut: string;
+    messages: string;
+    cut: string;
+    earlier: string;
+  };
 };
 
 // The Your Mac tab's words and their type live in @manut/mobile-ui (item 335b), which the iPhone app's frame reads too.
@@ -344,7 +369,7 @@ export const en: AppStrings = {
     nightNotNight: "Night replies are only for a routine that runs in a window crossing midnight, such as 21:00 to 08:00.",
     remove: "Remove",
     removeNamed: "Remove {name}",
-    removeAsk: "Remove this routine? It stops running and its past runs are deleted. This cannot be undone.",
+    removeAsk: "Remove “{name}”? It stops running and its past runs are deleted. This cannot be undone.",
     removeYes: "Remove it",
     keepRoutine: "Keep it",
     notFound: "That is gone already.",
@@ -578,11 +603,13 @@ export const en: AppStrings = {
     you: "You",
     sending: "Sending",
     notSent: "Didn't send",
+    notConfirmed: "Not confirmed",
     tryAgain: "Try again",
     earlier: "Show earlier messages",
     loading: "Opening your chat with Manut",
     empty: "Say hello to Manut. Anything public, costly or final still asks you first, here in this chat.",
     noOwned: "Chatting with Manut belongs to a workspace's owner. What waits for you is here.",
+    olderOffline: "Manut AI could not load earlier messages, as the connection failed. Try again in a moment.",
     why: {
       offline: "Manut AI could not confirm this was sent, as the connection failed. Check your chat before you try again.",
       signed_out: "You're signed out. Sign in again to chat with Manut.",
@@ -701,6 +728,25 @@ export const en: AppStrings = {
   backOnline: "Back online. Reading what waits for you again.",
 
   mac: macEn,
+
+  oneChat: {
+    back: "Back",
+    loading: "Opening the chat",
+    copyLink: "Copy link",
+    copied: "Link copied. It opens this chat only for people who can already see it.",
+    copyFailed: "Couldn't copy. Copy the link from here:",
+    refusedTitle: "Can't open this",
+    refusedBody: "This chat doesn't exist or you can't see it.",
+    goToChats: "Go to my chats",
+    failedTitle: "Couldn't open the chat",
+    failedBody: "Something went wrong reading it. Try again in a moment.",
+    offlineBody: "You're offline. Check your connection, then press Try again.",
+    you: "You",
+    manut: "Manut",
+    messages: "Messages",
+    cut: "This answer was cut short.",
+    earlier: "Show earlier messages",
+  },
 };
 
 export function appStrings(): AppStrings {

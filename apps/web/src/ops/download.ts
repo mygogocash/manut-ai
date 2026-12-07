@@ -8,7 +8,7 @@ export const REVOKE_AFTER_MS = 40_000;
 /// systems allow, even when every character takes four bytes.
 const NAME_LIMIT = 50;
 
-/// baan-mali-export-2026-11-23.json: the shop's name, then the day of the export on the shop's calendar.
+/// northlight-studio-export-2026-11-23.json: the shop's name, then the day of the export on the shop's calendar.
 /// Pilot shops are Thai, so letters in any script are kept; everything else becomes a dash. A name with
 /// nothing usable left in it falls back to the shop's id, so two shops never share a file name.
 export function exportFileName(shopName: string, tenant: string, exportedAt: string, now: number = Date.now()): string {

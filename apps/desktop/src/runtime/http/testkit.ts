@@ -92,13 +92,27 @@ export interface FakeApi {
   on(method: string, path: string, ...answers: (FakeAnswer | ((req: Recorded) => FakeAnswer))[]): FakeApi;
   /** The requests made to `method path`. */
   to(method: string, path: string): Recorded[];
+  /** Holds back the answer of the next request to `method path` that `when` accepts (any, without it): the API handles it on arrival, as
+   *  it would, and only its answer waits until `release` is called. For a test about answers that arrive out of order. */
+  hold(method: string, path: string, when?: (req: Recorded) => boolean): { release(): void };
+  /** The text the API answered `req` with, for a test that checks what was sent back and not only what was asked. */
+  replyTo(req: Recorded): string | undefined;
 }
 
 export function fakeApi(): FakeApi {
   const calls: Recorded[] = [];
+  const replies = new WeakMap<Recorded, string>();
   const routes = new Map<string, (FakeAnswer | ((req: Recorded) => FakeAnswer))[]>();
+  const holds: { key: string; when: (req: Recorded) => boolean; gate: Promise<void> }[] = [];
   const api: FakeApi = {
     calls,
+    hold(method, path, when = () => true) {
+      let release = () => {};
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      holds.push({ key: `${method} ${path}`, when, gate });
+      return { release };
+    },
+    replyTo: (req) => replies.get(req),
     on(method, path, ...answers) {
       routes.set(`${method} ${path}`, answers);
       return api;
@@ -121,6 +135,9 @@ export function fakeApi(): FakeApi {
       const answer = typeof next === "function" ? next(req) : next;
       if (answer === "offline" || answer === "failed") throw new LinkDown(answer);
       const body = answer.text ?? JSON.stringify(answer.json ?? {});
+      const held = holds.findIndex((h) => h.key === `${req.method} ${req.path}` && h.when(req));
+      if (held >= 0) await holds.splice(held, 1)[0]!.gate;
+      replies.set(req, body);
       return { status: answer.status, text: async () => body };
     },
   };
@@ -667,6 +684,10 @@ export interface ServedShops {
   chatRefusal: FakeAnswer | null;
   /** what every removal of a conversation is answered with instead of deleting it (item 102l-6), as apps/api refuses one; null to delete */
   chatRemoval: FakeAnswer | null;
+  /** The model each shop chose for Buddy (`POST /v1/chat/model`, item 238i), by shop id; a shop with none is on the cheap one. */
+  chatModel: Record<string, string>;
+  /** What `GET /v1/chat/model` and `POST /v1/chat/model` answer instead of the menu and the choice, as apps/api refuses one; null to answer. */
+  chatModelRefusal: FakeAnswer | null;
   /** Puts a conversation the API already held into `shop`, as if earlier messages had made it: it is read like any other. */
   seedChat(shop: string, thread: FakeChatThread): void;
   /** Buddy's answer to a message, as the stand-in provider gives it: the owner's words, and what else came with them (`note`: Manut AI's
@@ -700,7 +721,7 @@ export interface ShopWorkJson {
   tasks: unknown[];
   schedules: unknown[];
   attention: unknown[];
-  team: { paused: boolean; since: string | null; members: string[]; jobs?: "safe_point"; pausedMembers?: Record<string, string> };
+  team: { paused: boolean; since: string | null; members: string[]; names?: Record<string, string>; faceRevs?: Record<string, number>; jobs?: "safe_point"; pausedMembers?: Record<string, string> };
   routines: Record<string, unknown>[];
   questions: QuestionJson[];
 }
@@ -819,6 +840,8 @@ export function serveShops(api: FakeApi, list: ShopJson[], approvals: Record<str
     chat: {},
     chatRefusal: null,
     chatRemoval: null,
+    chatModel: {},
+    chatModelRefusal: null,
     seedChat: () => undefined,
     chatAnswer: (text) => ({ text: `Manut's answer to: ${text}`, stopReason: "end_turn" }),
   };
@@ -953,7 +976,8 @@ function teamMemberRoutes(api: FakeApi, owned: Owned, now: () => number): void {
     if (!held || held.shop !== shop) return { status: 404, json: { error: "approval_not_found" } };
     const decided = decideTransition(held.record, { requestId: body.approval, seenRevision: body.seenRevision,
       optionId: body.approve ? "remove" : "keep", decidedBy: "test-owner", role: "owner" }, { now: now(), running: {} });
-    if (!decided.result.ok) return { status: 409, json: { error: decided.result.refused } };
+    // As apps/api's removal approval says it: a decision that came after the ten minutes is 410 approval_expired, not 409.
+    if (!decided.result.ok) return decided.result.refused === "expired" ? { status: 410, json: { error: "approval_expired" } } : { status: 409, json: { error: decided.result.refused } };
     if (decided.next) held.record = decided.next;
     return { status: 200, json: { decision: decided.result.decision } };
   }));
@@ -964,6 +988,8 @@ function teamMemberRoutes(api: FakeApi, owned: Owned, now: () => number): void {
     if (!held || held.shop !== shop) return { status: 404, json: { error: "approval_not_found" } };
     if ((held.record.request.detail as { memberId: string }).memberId !== body.member) return { status: 409, json: { error: "approval_mismatch" } };
     if (held.consumed) return { status: 409, json: { error: "approval_consumed" } };
+    // The approval is good for ten minutes however it was decided; a removal after that is 410 and changes nothing.
+    if (now() >= held.record.request.expiresAt!) return { status: 410, json: { error: "approval_expired" } };
     if (held.record.status !== "decided" || held.record.decision.optionId !== "remove") return { status: 409, json: { error: "approval_required" } };
     if ((held.record.request.expiresAt ?? Infinity) <= now()) return { status: 409, json: { error: "approval_expired" } };
     held.consumed = true;
@@ -1146,6 +1172,26 @@ function ownerChatRoutes(api: FakeApi, served: ServedShops, owned: Owned, now: (
     (served.chat[shop] ??= []).push(c);
     threadRoute(c.id);
   };
+  // The model menu (apps/api chat.ts `chatModel`, item 238i): the three models the gateway prices, each in whole satang per million
+  // tokens at a rate of 3,500 satang to the dollar, the API default (so Haiku is 350 in and 1,750 out), and a choice that must be one of them, with exactly `{ model }`.
+  const MENU = [
+    { id: "claude-haiku-5-5", inputMicrosUsd: 100_000, outputMicrosUsd: 500_000, inputSatangPerMillion: 350, outputSatangPerMillion: 1750 },
+    { id: "claude-sonnet-5-5", inputMicrosUsd: 2_000_000, outputMicrosUsd: 10_000_000, inputSatangPerMillion: 7000, outputSatangPerMillion: 35000 },
+    { id: "claude-opus-5-5", inputMicrosUsd: 4_000_000, outputMicrosUsd: 20_000_000, inputSatangPerMillion: 14000, outputSatangPerMillion: 70000 },
+  ];
+  api.on("GET", "/v1/chat/model", (req) =>
+    owned(req, (shop) => served.chatModelRefusal ?? { status: 200, json: { model: served.chatModel[shop] ?? MENU[0].id, models: MENU } }),
+  );
+  api.on("POST", "/v1/chat/model", (req) =>
+    owned(req, (shop) => {
+      const body = req.body as { model?: unknown } | null;
+      if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length !== 1 || !("model" in body)) return { status: 400, json: { error: "invalid_request" } };
+      if (served.chatModelRefusal) return served.chatModelRefusal;
+      if (typeof body.model !== "string" || !MENU.some((m) => m.id === body.model)) return { status: 400, json: { error: "unknown_model" } };
+      served.chatModel[shop] = body.model;
+      return { status: 200, json: { model: body.model } };
+    }),
+  );
   api.on("POST", "/v1/chat/messages", (req) =>
     owned(req, (shop) => {
       const KEYS = ["thread", "text", "note", "sentOnFrom", "file"];

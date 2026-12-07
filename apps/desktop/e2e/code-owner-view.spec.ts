@@ -15,8 +15,8 @@ import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { openCode, openSettings } from "./start";
 
-const ROOT = "/home/you/code/baanmali-preorder";
-const REPO = "you/baanmali-preorder";
+const ROOT = "/home/you/code/northlight-portal";
+const REPO = "you/northlight-portal";
 const BRANCH = "kit/add-promptpay-qr-checkout";
 const SHOTS = process.env.MANUT_SHOTS || "";
 type View = "owner" | "developer";
@@ -119,9 +119,9 @@ test("a project's page is its lanes as cards, the box, then Kit's dial: the titl
   await send(page, asking, "/kit install");
   const checked = await startIn(page, "Thai date format");
   await send(page, checked, "/kit pass");
-  const failed = await startIn(page, "Fix stock sync with Shopee");
+  const failed = await startIn(page, "Fix invoice sync with Xero");
   await send(page, failed, "/kit fail");
-  const working = await startIn(page, "Rename the pre-order page");
+  const working = await startIn(page, "Rename the client portal page");
   await send(page, working, "/kit slow");
   await openCode(page);
 
@@ -181,7 +181,7 @@ test("a project's page is its lanes as cards, the box, then Kit's dial: the titl
   expect(await top("owner-work")).toBeLessThan(await top("next-step"));
   expect(await top("next-step")).toBeLessThan(await top("kit-dial"));
   // the project over the dial by its name alone
-  await expect(page.getByTestId("kit-project-name")).toHaveText("baanmali-preorder");
+  await expect(page.getByTestId("kit-project-name")).toHaveText("northlight-portal");
   expect(await page.getByTestId("kit-project-name").getAttribute("title")).toBeNull();
   await expect(page.getByTestId("kit-level-asks_every_time")).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByTestId("kit-panel")).toContainText("Going live always asks, at every level.");
@@ -222,7 +222,7 @@ for (const view of ["owner", "developer"] as const) {
     // the card names the exact action and waits: opening a lane answers nothing, and no row has a button that answers
     const card = page.getByTestId("card-approval");
     await expect(card.locator(".card-cmd")).toHaveText("pnpm add qrcode");
-    await expect(card.locator("button")).toHaveText(["No", "Allow once", "Always allow in this project"]);
+    await expect(card.locator("button")).toHaveText(["Not now", "Approve", "Always allow in this project"]);
     expect(await answers(page)).toEqual([]);
 
     // back on the Code page the lane still asks
@@ -263,7 +263,7 @@ test("the box starts a lane in the owner's view, whether or not the project has 
   await expect(row(page, first)).toBeVisible();
   const box = page.getByTestId("next-step");
   // the project by its name alone: the Simple view never shows a path or a branch (item 328)
-  await expect(box.getByTestId("next-folder")).toContainText("baanmali-preorder");
+  await expect(box.getByTestId("next-folder")).toContainText("northlight-portal");
   expect(await box.getByTestId("next-folder").getAttribute("title")).toBeNull();
   await expect(box.getByTestId("next-branch")).toHaveCount(0);
   await box.getByTestId("next-folder").click();
@@ -321,7 +321,7 @@ test("the same project in each view: the developer's page draws the lanes, termi
 
 test("a lane's folder that Kit kept is the developer's to see: the owner's page lists no kept folder, and removes nothing", async ({ page }) => {
   const id = await startIn(page, "Thai date format");
-  const dir = "/home/you/.manut/lanes/baanmali-preorder/thai-date-format";
+  const dir = "/home/you/.manut/lanes/northlight-portal/thai-date-format";
   await page.evaluate((d) => {
     (window as any).__manutLaneChanged = { [d]: 2 };
     (window as any).__manutLaneAhead = { [d]: 1 };
@@ -391,9 +391,9 @@ test("pictures of the owner's page in dark and light: the cards for each mark, a
   await send(page, asking, "/kit install");
   const checked = await startIn(page, "Thai date format");
   await send(page, checked, "/kit pass");
-  const failed = await startIn(page, "Fix stock sync with Shopee");
+  const failed = await startIn(page, "Fix invoice sync with Xero");
   await send(page, failed, "/kit fail");
-  await startIn(page, "Rename the pre-order page");
+  await startIn(page, "Rename the client portal page");
   await openCode(page);
   await expect(page.getByTestId("owner-lanes").locator("li")).toHaveCount(4);
   await expect(row(page, failed).getByTestId("owner-lane-state")).toHaveText("A check failed");

@@ -1,4 +1,4 @@
-// Cards: approval (Allow once / Allow for session / Deny) and clarify (choices or a small input). Answered cards
+// Cards: approval (Approve / Allow for the rest of this chat / Deny) and clarify (choices or a small input). Answered cards
 // collapse to one gray line.
 import { expect, test, type Page } from "@playwright/test";
 import { join } from "node:path";
@@ -63,7 +63,7 @@ test.beforeEach(async () => {
   await mock("mock.reset");
 });
 
-test("approval: card with mono command, Allow once its one black button and the others quiet; Deny collapses it and stops the turn", async ({ page }) => {
+test("approval: card with mono command, Approve its one black button and the others quiet; Deny collapses it and stops the turn", async ({ page }) => {
   const events = recordEvents(page);
   await open(page);
   await send(page, "/approve clean the build");
@@ -75,16 +75,16 @@ test("approval: card with mono command, Allow once its one black button and the 
   await expect(cmd).toHaveText("rm -rf ./build");
   expect(await cmd.evaluate((el) => getComputedStyle(el).fontFamily)).toMatch(/mono|Menlo/i);
   const btn = (name: string) => card.getByRole("button", { name, exact: true });
-  for (const name of ["Allow once", "Allow for session", "Deny"]) await expect(btn(name)).toBeVisible();
-  // no brand gradient on any button; every answer is the design kit's 34px button of one weight: Allow once is the card's
-  // one black button (white in dark, the primary), Deny and Allow for session are quiet and alike, no button is tinted;
+  for (const name of ["Approve", "Allow for the rest of this chat", "Not now"]) await expect(btn(name)).toBeVisible();
+  // no brand gradient on any button; every answer is the design kit's 34px button of one weight: Approve is the card's
+  // one black button (white in dark, the primary), Deny and Allow for the rest of this chat are quiet and alike, no button is tinted;
   // Deny comes first
-  for (const name of ["Allow once", "Allow for session", "Deny"]) {
+  for (const name of ["Approve", "Allow for the rest of this chat", "Not now"]) {
     const bgImage = await btn(name).evaluate((el) => getComputedStyle(el).backgroundImage);
     expect(bgImage).toBe("none");
   }
   const looks = await Promise.all(
-    ["Deny", "Allow once", "Allow for session"].map((n) =>
+    ["Not now", "Approve", "Allow for the rest of this chat"].map((n) =>
       btn(n).evaluate((el) => {
         const cs = getComputedStyle(el);
         return { weight: cs.fontWeight, height: el.getBoundingClientRect().height, color: cs.color, bg: cs.backgroundColor };
@@ -110,13 +110,13 @@ test("approval: card with mono command, Allow once its one black button and the 
     expect(Math.max(r, g, b) - Math.min(r, g, b)).toBeLessThan(24);
   }
   const order = await card.getByRole("button").allTextContents();
-  expect(order.slice(0, 3)).toEqual(["Deny", "Allow once", "Allow for session"]);
+  expect(order.slice(0, 3)).toEqual(["Not now", "Approve", "Allow for the rest of this chat"]);
   await page.screenshot({ path: join(SHOTS, "cards-approval-dark.png") });
 
   const before = events.length;
-  await btn("Deny").click();
+  await btn("Not now").click();
   const line = tl.getByTestId("card-line");
-  await expect(line).toHaveText(/Denied/);
+  await expect(line).toHaveText(/Not approved/);
   await expect(tl.getByTestId("card-approval")).toHaveCount(0);
   await expect(line.locator("button")).toHaveCount(0);
   expect(await line.evaluate((el) => el.getBoundingClientRect().height)).toBeLessThanOrEqual(26);
@@ -135,12 +135,12 @@ test("approval: card with mono command, Allow once its one black button and the 
   await page.screenshot({ path: join(SHOTS, "cards-denied-dark.png") });
 });
 
-test("approval: Allow once runs it and collapses to 'Allowed once'", async ({ page }) => {
+test("approval: Approve runs it and collapses to 'Approved'", async ({ page }) => {
   await open(page);
   await send(page, "/approve");
   const tl = page.getByTestId("timeline");
-  await tl.getByTestId("card-approval").getByRole("button", { name: "Allow once", exact: true }).click();
-  await expect(tl.getByTestId("card-line")).toHaveText(/Allowed once/);
+  await tl.getByTestId("card-approval").getByRole("button", { name: "Approve", exact: true }).click();
+  await expect(tl.getByTestId("card-line")).toHaveText(/Approved/);
   await expect(tl.getByTestId("bubble-bot").filter({ hasText: "approved: once" })).toBeVisible();
   expect(await calls("approval.respond")).toEqual([
     expect.objectContaining({ params: expect.objectContaining({ choice: "once" }) }),
@@ -313,6 +313,6 @@ test("light theme: card stays neutral", async ({ page }) => {
   await expect(card).toBeVisible();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   await page.screenshot({ path: join(SHOTS, "cards-approval-light.png") });
-  await card.getByRole("button", { name: "Deny", exact: true }).click();
-  await expect(page.getByTestId("card-line")).toHaveText(/Denied/);
+  await card.getByRole("button", { name: "Not now", exact: true }).click();
+  await expect(page.getByTestId("card-line")).toHaveText(/Not approved/);
 });

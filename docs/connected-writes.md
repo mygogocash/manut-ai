@@ -261,7 +261,7 @@ and faces, and Buddy's model, are settings an owner may never touch.
   fenced as a customer's. Like the owner's ask for a month of the books (`POST /v1/google/books`,
   `apps/api/src/google-connect.ts:355`), it answers the run's result: the draft, or why it failed. Refusals: 409 `running`
   (a run of it is live: stop it first); 409 `not_redoable` (Ton's append, which calls no model and whose rows are the
-  shop's own); 409 `team_paused`; 409 `member_off`; 403 `consent_required` or `feature_disabled`; the stop route's own. Past
+  shop's own, and a reply made before its task kept the message id that failed before any draft); 409 `team_paused`; 409 `member_off`; 403 `consent_required` or `feature_disabled`; the stop route's own. Past
   the cap the attempt ends `budget`, as any job's does.
 - **Approval: none.** It starts work the owner asked for, as the books route already does from the owner's session; a run
   only drafts, and anything that would leave the app still asks through approval-core (`ask`).
@@ -284,8 +284,8 @@ and faces, and Buddy's model, are settings an owner may never touch.
 ### 6. Rename a member or change its face (`bots.rename`, `bots.set_avatar`)
 
 - **Where the owner meets it.** Settings, on a member's page: the picture and the display name
-  (`src/settings/BotIdentity.tsx`, which squares a picture to 256 pixels as PNG before it sends it). On Connected both answer
-  "not yet" (`host.ts:1453-1454`), and `bots.avatar` answers none (`host.ts:1372`).
+  (`src/settings/BotIdentity.tsx`, which squares a picture to 256 pixels as PNG before it sends it). Before item 238h Connected
+  answered both "not yet" and `bots.avatar` answered none; since it, Connected renames (`HTTP_CAPABILITIES.rename` is on).
 - **The API.** The team is `{ paused, since, members }` in the shop's routine state (`apps/api/src/routine-store.ts:69-75`),
   with no names and no faces. New, beside the team's other routes:
   - `POST /v1/team/name` with exactly `{ member, name }`: a member the shop has on, the name at most 64 characters on one line
@@ -305,7 +305,11 @@ and faces, and Buddy's model, are settings an owner may never touch.
 - **The desktop.** `bots.rename`, `bots.set_avatar` and `bots.avatar` through those routes, for a shop the person owns and the
   shop viewed; `team()` (`view.ts:119`) draws the API's names and face revisions. The kept read keeps the names (the cache's
   version moves) and no faces, which are read again once the API answers. A helper's session reads no team, so a helper sees
-  the roster's names.
+  the roster's names. A change is applied to what is shown only when it is the newest of that member sent and no newer revision is
+  held (two changes can answer in either order); a kept read shown after the link dropped shows no picture and reads none; a read of
+  a face that finds the shop left drops it as every read does; and the Avatar's picture cache is keyed by shop as well as member and
+  revision, forgets a read that gave none, and so asks again after a failure. The shell lets `POST /v1/team/face` carry a body of
+  about 428 KiB (a 320 KiB picture, base64) and every other route 256 KiB.
 - **What the owner sees.** The field waits while it is on its way, then shows what the API holds; a refusal in words ("Use a
   PNG, JPEG or WebP picture", "That picture is too large"); no answer: "No reply from the API. Checking whether it changed."
 - **Practice instead.** `bots.rename` keeps a name of up to 64 characters and `bots.set_avatar` a picture of up to 2 MB, in
@@ -334,13 +338,23 @@ and faces, and Buddy's model, are settings an owner may never touch.
 - **Approval: none.** A choice moves no money by itself: every message is still held against the shop's monthly cap, the
   money limit, before it is made (`budget_exceeded`), and the menu shows what each model costs before the owner picks one.
   Whether a shop may pick a model dearer than Haiku at all is the owner's call (money), and the slice waits for it.
-- **The desktop.** For a shop the person owns, Connected's capabilities include `models` for Buddy; `models.options` reads
-  `GET /v1/chat/model` and `chat.set_model` sends `POST /v1/chat/model`, with or without a conversation, since the choice is
-  the shop's.
+- **The desktop** (built in item 238ib). The `models` capability stays off, since it cannot depend on who owns the team viewed; the chat
+  box draws Buddy's menu by `canPickTeamModel` (`src/lib/shops.ts`) instead: Connected, Buddy, and a team the person owns. `models.options`
+  reads `GET /v1/chat/model` (`src/runtime/http/chatModel.ts`) with the owner's session and answers one maker, Manut AI, with each model's
+  `prices` (whole satang for a million tokens, written as baht by `@manut/format`, never a float); `chat.set_model` sends exactly
+  `{ model }` to `POST /v1/chat/model`, with or without a conversation, since the choice is the team's. A helper's session is refused
+  `owner_only` with nothing sent, so a helper sees no menu and no price, and while only a kept read is shown both answer offline.
 - **What the owner sees.** The menu shows a new choice only once the API answered; a refusal leaves it on the model the API
   holds, with the reason; no answer: "No reply from the API. Checking whether it changed."
 - **Practice instead.** A member's model is the demo's list. Buddy's is the one his coding agent runs, chosen in the agent
   box (`agent.set`), and `chat.set_model` refuses a change for him (`mock/host.ts:1129-1147`).
+
+- **Built (item 238h, 4 Dec 2026).** The API half is `apps/api/src/team-face.ts` (the checks) with the routes in `routines.ts` and the
+  records in `routine-store.ts`, tested in `apps/api/test/team-face.test.ts` and, for "a name is in no prompt", `workers.test.ts`;
+  the desktop's is `src/runtime/http/identity.ts` with `renameMember`, `setFace` and `faceOf` in `host.ts`, tested in `identity.test.ts`.
+  Each choice where the build differs from what is written above is a row in `docs/decisions/238h-member-face.md`: a face's bytes sit
+  under their own key and only a revision is in the read, the cache file's version stays 6, and the log names a member by a new
+  subject key `memberId`.
 
 ## What stays not yet
 

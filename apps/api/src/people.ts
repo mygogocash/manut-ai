@@ -37,7 +37,8 @@ import { sha256Hex } from "./auth";
 import { readJsonBody } from "./body";
 import { isValidTenant } from "./companies";
 import { operatorIdentity } from "./pilot";
-import { keptIdentity, keptName, type OwnerSessionCheck, type PeopleView, type SessionCheck } from "./people-store";
+import { keptIdentity, keptName, type DeviceKind, type OwnerSessionCheck, type PeopleView, type SessionCheck,
+  type UsualHours } from "./people-store";
 import type { PilotShopRecord } from "./pilot-store";
 import { sessionOpenRefusal, type SessionLimitEnv } from "./session-limits";
 import { indexShop } from "./shops-store";
@@ -146,6 +147,22 @@ export async function signedInPerson(token: string, env: PeopleEnv): Promise<Sig
 /// account yet (docs/people.md, "What needs the owner").
 function accountOf(person: { email?: string }): Identity | null {
   return person.email ? { kind: "email", address: person.email } : null;
+}
+
+/// The kind of device a request came from, for the owner's Security page (item 237k), read from its User-Agent. A label
+/// to recognise a device by, never a check: nothing decides anything by it. The desktop app's shell sends `ManutAI-App`
+/// (apps/desktop/src-tauri/src/api_link.rs), and a request with no User-Agent at all is listed as the app too; anything
+/// else this does not know is `other`.
+export function deviceKindOf(request: Request): DeviceKind {
+  const agent = request.headers.get("user-agent") ?? "";
+  if (!agent.trim() || agent.startsWith("ManutAI-App")) return "app";
+  if (/iPhone|iPod/.test(agent)) return "iphone";
+  if (/iPad/.test(agent)) return "ipad";
+  if (/Android/.test(agent)) return "android";
+  if (/Macintosh|Mac OS X/.test(agent)) return "mac";
+  if (/Windows/.test(agent)) return "windows";
+  if (/Linux|X11|CrOS/.test(agent)) return "linux";
+  return "other";
 }
 
 /// A new shop session token for `shop`: a helper's under `mhs1`, an owner's under `mos1`.
@@ -329,13 +346,31 @@ async function peopleList(env: PeopleEnv, shop: PilotShopRecord, view: PeopleVie
     owner: { name: shop.ownerName, account: ownerAccount ? { id: ownerAccount.id, linkedAt: iso(ownerAccount.linkedAt),
       devices: view.ownerDevices } : null },
     helpers: state.helpers.map((helper) => ({ id: helper.id, name: names[helper.id] ?? "", identity: helper.identity,
-      joinedAt: iso(helper.joinedAt), devices: devices[helper.id] ?? 0, sees: helperSees(helper) })),
+      joinedAt: iso(helper.joinedAt), devices: devices[helper.id] ?? 0, ...helperExtras(view, helper.id),
+      sees: helperSees(helper) })),
     invites,
     away: awayView(state, names, nowMs),
     passedOn: state.passedOn.map((passed) => ({ requestId: passed.requestId, kind: passed.kind, by: passed.by,
       name: names[passed.by] ?? "", note: passed.note, at: iso(passed.at) })),
     removed: state.removed.map((id) => ({ id, name: names[id] ?? "" })),
   };
+}
+
+/// What item 237k adds to a helper as the owner and the helper read them: their usual hours, words only, or null, and the
+/// grants the owner gave them, each named, true or false.
+function helperExtras(view: PeopleView, helperId: string): { hours: UsualHours | null; grants: { hours: boolean } } {
+  const hours = Object.hasOwn(view.hours, helperId) ? view.hours[helperId] ?? null : null;
+  const grants = Object.hasOwn(view.grants, helperId) ? view.grants[helperId] ?? [] : [];
+  return { hours, grants: { hours: grants.includes("hours") } };
+}
+
+/// `GET /v1/people/security` for the owner's session (item 237k): every helper with each device they are signed in on now,
+/// last seen first: the session's id (no credential: a session is its token, which only its device holds), the kind of
+/// device, when it signed in and when it was last seen. Never a token, a hash, an email or an account.
+function securityList(_env: PeopleEnv, _shop: PilotShopRecord, view: PeopleView) {
+  return { helpers: view.state.helpers.map((helper) => ({ id: helper.id, name: view.names[helper.id] ?? "",
+    devices: view.helperDevices.filter((one) => one.helperId === helper.id).map((one) => ({ id: one.sessionId,
+      kind: one.device, signedInAt: iso(one.openedAt), lastSeenAt: iso(one.seenAt) })) })) };
 }
 
 /// `GET /v1/people/devices` for the owner's session: each sign-in a helper made lately, newest first, so the owner's app
@@ -365,6 +400,8 @@ export async function peopleRoute(request: Request, url: URL, env: PeopleEnv, ct
   }
   if (url.pathname === "/v1/people") return ownerRoute(request, url, env, null);
   if (url.pathname === "/v1/people/devices") return ownerRoute(request, url, env, null, deviceList);
+  if (url.pathname === "/v1/people/security") return ownerRoute(request, url, env, null, securityList);
+  if (url.pathname === "/v1/people/me" || url.pathname === "/v1/people/me/hours") return helperOwnRoute(request, url, env);
   const change = url.pathname.startsWith("/v1/people/") ? changeAt(url.pathname.slice("/v1/people/".length)) : null;
   return change ? ownerRoute(request, url, env, change) : null;
 }
@@ -412,6 +449,30 @@ const CHANGES: Readonly<Record<string, Change>> = {
   } },
   "away/clear": { keys: [], write: async (env, shop, _body, actor) =>
     answered(await peopleCall(env, shop.tenant, "/people/away-clear", { actor })) },
+  // The owner turns one grant on or off for one helper (item 237k): `{ helperId, grant, allowed }`, with `grant` one the
+  // record knows (`HELPER_GRANTS`, people-store.ts) and `allowed` exactly true or false. The answer is the helper's grants.
+  // Owner-only, as what a helper may see is (item 237i): what a helper may do is the owner's to grant, so the operator has
+  // no route for it even on the owner's word (the lead's ruling on #425).
+  grants: { keys: ["helperId", "grant", "allowed"], ownerOnly: true, exact: (body) => typeof body.allowed === "boolean",
+    write: async (env, shop, body, actor) => {
+      if (typeof body.helperId !== "string" || typeof body.grant !== "string") return json({ error: "invalid_request" }, 400);
+      const response = await peopleCall(env, shop.tenant, "/people/grant", { helperId: body.helperId, grant: body.grant,
+        allowed: body.allowed, actor });
+      if (response.status !== 200) return answered(response);
+      const done = (await response.json()) as { helperId: string; grants: string[] };
+      return json({ helperId: done.helperId, grants: { hours: done.grants.includes("hours") } });
+    } },
+  // The owner signs one of a helper's devices out from the Security page (item 237k): `{ helperId, deviceId }`, the device
+  // as `GET /v1/people/security` named it. It ends that session as the device's own sign-out would, and no other. It is the
+  // Security page's action, so it is owner-only too (the lead's ruling on #425).
+  "devices/sign-out": { keys: ["helperId", "deviceId"], ownerOnly: true, write: async (env, shop, body, actor) => {
+    if (typeof body.helperId !== "string" || typeof body.deviceId !== "string") return json({ error: "invalid_request" }, 400);
+    const response = await peopleCall(env, shop.tenant, "/people/end-helper-device", { helperId: body.helperId,
+      sessionId: body.deviceId, actor });
+    if (response.status !== 200) return answered(response);
+    const done = (await response.json()) as { helperId: string; signedOut: string };
+    return json({ helperId: done.helperId, signedOut: done.signedOut });
+  } },
   // `{ helperId, access, on }`, one switch at a time (`access` is `sales` or `chats`): what one helper may see beyond the
   // requests that wait. The other switch is never sent, so the API keeps what it holds. Each grant and each revoke is its
   // own entry in the shop's audit log (people-store.ts). It changes nothing a helper may
@@ -514,6 +575,34 @@ async function ownerRoute(request: Request, url: URL, env: PeopleEnv, change: Ch
   }
 }
 
+/// `GET /v1/people/me` and `POST /v1/people/me/hours` with `{ hours }`, from a helper's own session (item 237k): what the
+/// owner let them do and their usual hours, and writing or clearing those hours (`{ from, to }` or `null`). The helper is
+/// the session's alone, so the body names neither a shop nor a helper. Any other session is refused `helper_only`: an owner
+/// has no usual hours here. Writing needs the owner's `hours` grant, which the shop's record checks in the same write
+/// (403 `owner_only` without it).
+async function helperOwnRoute(request: Request, url: URL, env: PeopleEnv): Promise<Response> {
+  const caller = await callerOf(request, env);
+  if (caller instanceof Response) return caller;
+  if (caller.role !== "helper") return json({ error: "helper_only" }, 403);
+  const writing = url.pathname === "/v1/people/me/hours";
+  if (request.method !== (writing ? "POST" : "GET")) return json({ error: "method_not_allowed" }, 405);
+  if (queryNamesSession(url)) return json({ error: "invalid_request" }, 400);
+  try {
+    if (!writing) {
+      const view = await readPeople(env, caller.shop);
+      if (!view) return json({ error: "people_unavailable" }, 503);
+      return json({ helper: { id: caller.helperId, name: caller.name }, ...helperExtras(view, caller.helperId) });
+    }
+    const parsed = await readJsonBody<unknown>(request, MAX_BODY_BYTES);
+    if (!parsed.ok) return json({ error: parsed.error }, parsed.status);
+    const body = parsed.value;
+    if (!isRecord(body) || !hasExactly(body, ["hours"])) return json({ error: "invalid_request" }, 400);
+    return answered(await peopleCall(env, caller.shop, "/people/hours", { helperId: caller.helperId, hours: body.hours }));
+  } catch {
+    return json({ error: "people_unavailable" }, 503);
+  }
+}
+
 /// `POST /v1/admin/people/invites` with `{ tenant, name, identity }`, or the owner's `POST /v1/people/invites` with
 /// `{ name, identity }`: an invite for one LINE account (`{ kind: "line", id }`) or one email (`{ kind: "email",
 /// address }`), for 7 days, once, and its link for whoever asked to copy and send. Nothing is sent.
@@ -583,7 +672,7 @@ async function acceptInvite(request: Request, env: PeopleEnv): Promise<Response>
     const session = await newSession(shop.tenant);
     const response = await peopleCall(env, shop.tenant, "/people/accept", { inviteId: claim.inviteId,
       account: accountOf(asked.person), helperId: `helper-${crypto.randomUUID()}`, sessionId: session.sessionId,
-      tokenHash: session.tokenHash, expiresAt: session.expiresAt });
+      tokenHash: session.tokenHash, expiresAt: session.expiresAt, device: deviceKindOf(request) });
     if (!response.ok) {
       await response.body?.cancel();
       return json({ error: "people_unavailable" }, 503);
@@ -618,7 +707,7 @@ async function openSession(request: Request, env: PeopleEnv): Promise<Response> 
   try {
     const shop = await readShop(env, asked.value);
     if (!shop) return json({ error: "not_a_helper" }, 403);
-    const opened = await openHelperSession(env, asked.person, shop.tenant);
+    const opened = await openHelperSession(env, asked.person, shop.tenant, deviceKindOf(request));
     if (opened === "not_a_helper") return json({ error: "not_a_helper" }, 403);
     if (!opened) return json({ error: "people_unavailable" }, 503);
     return json({ shop: { id: shop.tenant, name: shop.name, ownerName: shop.ownerName }, ...opened });
@@ -631,12 +720,13 @@ type DeviceSession = { accessToken: string; expiresAt: string };
 
 /// A helper session of `shop` for `person`, as the identity they joined with: the helper and the session to send the
 /// device, `not_a_helper` for anyone else, or null when the shop's record cannot be reached. The shop goes into the
-/// person's index too, so their other devices find it (docs/several-shops.md).
-export async function openHelperSession(env: PeopleEnv, person: SignedInPerson, shop: string):
+/// person's index too, so their other devices find it (docs/several-shops.md). `device` is the kind of device asking
+/// (`deviceKindOf`), which the owner's Security page lists it as.
+export async function openHelperSession(env: PeopleEnv, person: SignedInPerson, shop: string, device: DeviceKind):
   Promise<{ helper: { id: string; name: string }; session: DeviceSession } | "not_a_helper" | null> {
   const session = await newSession(shop);
   const response = await peopleCall(env, shop, "/people/open-session", { account: accountOf(person),
-    sessionId: session.sessionId, tokenHash: session.tokenHash, expiresAt: session.expiresAt });
+    sessionId: session.sessionId, tokenHash: session.tokenHash, expiresAt: session.expiresAt, device });
   if (!response.ok) {
     await response.body?.cancel();
     return response.status === 403 ? "not_a_helper" : null;

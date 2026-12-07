@@ -1,4 +1,5 @@
 import { useSyncExternalStore, type AnchorHTMLAttributes, type MouseEvent } from "react";
+import { openRefOf, type ChatRef } from "./open/chatLink";
 
 /// Nine pages need no router package: the path is read from `location`, `navigate` pushes history, and
 /// back and forward arrive as `popstate`. The owner's web app has a page of its own (app/index.html, `/app/`), and is
@@ -10,6 +11,8 @@ export type Route =
   | { name: "join"; token: string }
   | { name: "receipt"; token: string }
   | { name: "open"; token: string }
+  /// A link to one chat (item 331b): the hand-off page, live. `ref` is null for a path under `/open/chat/` that names no chat.
+  | { name: "openChat"; ref: ChatRef | null }
   | { name: "shared"; token: string }
   | { name: "ops" }
   | { name: "app" }
@@ -24,6 +27,9 @@ export function matchRoute(pathname: string): Route {
   if (path === "/app" || path.startsWith("/app/")) return { name: "app" };
   // Where Stripe sends a shop's owner once they have paid on its page (paid/PaidPage.tsx).
   if (path === "/paid") return { name: "paid" };
+  // A chat link's hand-off page (open/chatLink.ts): the two ids, held to their shapes; any other path under it is a link
+  // that opens nothing, which the page says as it says a chat that is not there.
+  if (path.startsWith("/open/chat/")) return { name: "openChat", ref: openRefOf(path) };
   // The kinds of link with a token in their path: the owner's reply to approve, the owner's deletion of the shop's data to
   // confirm, an invite for a helper to join the shop, and the two practice-only pages (a receipt, and the hand-off to the app),
   // which App.tsx draws for sample data only, and a chat shared by link (shared/SharedChatPage.tsx).

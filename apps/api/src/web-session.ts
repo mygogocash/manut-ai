@@ -42,6 +42,7 @@ import { sha256Hex } from "./auth";
 import { readBodyBytes, readJsonBody } from "./body";
 import { ownerVaultRoute } from "./browser-control";
 import { chatRoute, type ChatEnv } from "./chat";
+import { MESSAGE_ID, THREAD_ID } from "./chat-store";
 import { isValidTenant } from "./companies";
 import { emailExchange, emailSignIn, type EmailSignInEnv } from "./email-code";
 import { googleRoute, type GoogleRouteEnv } from "./google-connect";
@@ -497,6 +498,8 @@ export async function webSessionRoute(request: Request, url: URL, env: WebSessio
       }, ctx, flags);
     }
 
+    if (url.pathname === "/v1/web/chat/link") return await chatByLink(request, url, env, jar, ctx, flags);
+
     const thread = /^\/v1\/web\/chat\/threads\/([^/]+)$/.exec(url.pathname);
     if (thread?.[1]) {
       if (request.method !== "GET") return answer({ error: "method_not_allowed" }, 405);
@@ -811,12 +814,66 @@ async function shopGet(request: Request, url: URL, env: WebSessionEnv, jar: Jar,
   const query = new URLSearchParams();
   for (const name of spec.query) {
     const value = url.searchParams.get(name);
-    if (value !== null) query.set(name, value);
+    // An empty `before` is the first page, as no `before` is: a client that always writes the parameter and leaves it empty
+    // on its first request must not be refused by the inner route for an id that is not one (CodeRabbit on #525).
+    if (value !== null && !(name === "before" && value === "")) query.set(name, value);
   }
   const targetPath = query.size > 0 ? `${spec.innerPath}?${query.toString()}` : spec.innerPath;
   const sent = inner(url, targetPath, "GET", held.token);
   const response = await spec.target(env, ctx, flags)(sent.request, sent.url);
   return response ? passOn(response, shop, held.name, cookies) : answer({ error: "not_found" }, 404, cookies);
+}
+
+/// The one answer for a chat link that opens nothing (item 331b): a chat that does not exist, one in a workspace the person
+/// is not in or was removed from, one a helper may not read, and a link of the wrong shape all answer exactly this, so the
+/// answer never says whether the chat or the workspace exists.
+const CHAT_LINK_REFUSED = { error: "chat_not_found" } as const;
+
+/// `GET /v1/web/chat/link?shop=<workspace>&thread=<chat id>[&before=<message id>]`: reads one chat a link names (item 331b,
+/// docs/decisions/331b-chat-link.md). A chat link grants nothing: it is only the two ids, so the read is the chat read the
+/// app already makes (`GET /v1/chat/threads/{id}` with the workspace's own session), and whoever opens the link must be
+/// signed in and allowed to read that chat today. Signed out answers 401 `signed_out` as every route here does, so the
+/// page can offer the sign-in and come back; a limit or an outage keeps its own answer. Everything else that is not the
+/// chat answers 404 `chat_not_found`, the same body: no session for that workspace (not a member, or removed), a helper's
+/// 403 `owner_only`, a removed or unlinked session's 401, no such chat, and a malformed id. `before` reads the page of
+/// messages before that one, as the chat read's own `before` does, so a long chat can be read back on the same terms.
+async function chatByLink(request: Request, url: URL, env: WebSessionEnv, jar: Jar, ctx: ExecutionContext,
+  flags: WebSessionFlags): Promise<Response> {
+  if (request.method !== "GET") return answer({ error: "method_not_allowed" }, 405);
+  const names = [...url.searchParams.keys()];
+  const shop = url.searchParams.get("shop");
+  const thread = url.searchParams.get("thread");
+  const before = url.searchParams.get("before");
+  // A query with any other key, a key twice, or a `before` that is no message id is a request this app's page never makes.
+  if (names.some((name) => name !== "shop" && name !== "thread" && name !== "before") ||
+      names.length !== new Set(names).size || (before !== null && !MESSAGE_ID.test(before))) {
+    return answer({ error: "invalid_request" }, 400);
+  }
+  const cookies: string[] = [];
+  if (!(await stillSignedIn(env, jar, cookies))) return signedOut(env, jar);
+  if (!isValidTenant(shop) || thread === null || !THREAD_ID.test(thread)) return answer(CHAT_LINK_REFUSED, 404, cookies);
+  const held = await heldFor(jar, shop);
+  if (!held) return answer(CHAT_LINK_REFUSED, 404, cookies);
+  const page = before === null ? "" : `?before=${before}`;
+  const sent = inner(url, `/v1/chat/threads/${thread}${page}`, "GET", held.token);
+  // An outage in the chat read keeps the cookies `stillSignedIn` may just have refreshed: the old refresh token is spent, so
+  // dropping them would sign the person out for good once the service is back (the deletion handler does the same).
+  let response: Response | null;
+  try {
+    response = await callChat(env, ctx, flags)(sent.request, sent.url);
+  } catch {
+    return answer({ error: "web_unavailable" }, 503, cookies);
+  }
+  if (!response) return answer(CHAT_LINK_REFUSED, 404, cookies);
+  if (response.ok) return answer(await jsonOf(response), 200, cookies);
+  const body = await jsonOf(response);
+  const error = isRecord(body) ? body.error : undefined;
+  // A session that removal or unlinking ended can open nothing again, so its cookie goes, as `passOn` clears it.
+  if (response.status === 401) return answer(CHAT_LINK_REFUSED, 404, [...cookies, clearCookie(held.name)]);
+  if (response.status === 403 || response.status === 404 || error === "invalid_request") {
+    return answer(CHAT_LINK_REFUSED, 404, cookies);
+  }
+  return answer(body, response.status, cookies, retryHeader(response));
 }
 
 /// Proxies a `POST` or `PUT` route scoped to one shop: no query string, JSON body holding `shop` plus only the keys

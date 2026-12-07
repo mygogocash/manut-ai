@@ -86,3 +86,9 @@ export function canStopJobs(shops: { list: readonly ShopRow[]; current: string |
   if (helpedShop(shops) !== null) return false;
   return !connected || shops.list.some((s) => s.role === "owner");
 }
+
+/** Whether Buddy's chat box draws the model menu with its prices (item 238ib): only on the connected runtime, where the person owns
+ *  the team viewed. The API's route is the owner's, and what a model costs is the owner's money to know, so a helper's box has no menu
+ *  and no price. The same ownership as Stop. */
+export const canPickTeamModel = (shops: { list: readonly ShopRow[]; current: string | null }, connected: boolean): boolean =>
+  connected && canStopJobs(shops, true);

@@ -72,6 +72,9 @@ pr_plain_branch "$branch" || { echo "$branch is not a plain branch name (letters
 git -C "$wt" merge-base --is-ancestor "$lead_branch" HEAD || { echo "merge $lead_branch into $branch, push, and let CI (or the gate) check it again first"; exit 1; }
 grep -q "^Co-Authored-By: " "$msg" || { echo "the merge message has no Co-Authored-By line"; exit 1; }
 head=$(git -C "$wt" rev-parse HEAD)
+# The merge queue passes the head its CodeRabbit check passed (EXPECT_HEAD); a commit since then is one no review has
+# covered, however green its run (CodeRabbit on #605).
+[ -z "${EXPECT_HEAD:-}" ] || [ "$head" = "$EXPECT_HEAD" ] || { echo "$branch moved to ${head:0:7} after the queue checked ${EXPECT_HEAD:0:7}: nothing merged"; exit 1; }
 pr_token
 
 if [ $ci -eq 1 ]; then

@@ -4,8 +4,12 @@
 // 3 with "unexpected gh", which fails the test that made it.
 //
 //   api repos/<repo>/pulls?head=...            the n-th read answers open-<n>.json when there is one, else open.json
+//   api repos/<repo>/pulls?base=<B>&...        the pull requests stacked on B (item 299f): answers based-<B>.json, with
+//                                              each / in B as _, else none; fails when based.fail exists
+//   api -X PATCH repos/<repo>/pulls/<N> ...    a change of N's base: fails when retarget-<N>.fail exists
 //   api repos/<repo>/pulls/<N>                 the k-th read of N answers pr-<N>-<k>.json when there is one, else
-//                                              pr-<N>.json
+//                                              pr-<N>.json; with a file named hint, it first writes gh 2.106's
+//                                              "gh event listen" hint block to stderr, as the real gh does
 //   api -X POST repos/<repo>/pulls ...         answers created.json, or fails as gh does for a 422 when create.fail
 //                                              exists
 //   api -X POST repos/<repo>/issues/<N>/comments ...   fails when comment.fail exists
@@ -18,10 +22,15 @@
 //                                              and then runs on-ready when it exists: a test's own commands for what
 //                                              happens while GitHub is asked, such as the lead's worktree changing branch
 //   pr view <N> --json state ...              answers MERGED, CLOSED or OPEN from pr-<N>.json (as setPull writes it),
-//                                              or fails when there is none (the merge queue, 299e)
+//                                              and its base as baseRefName, or fails when there is none (the merge
+//                                              queue, 299e and 299f)
 //   api graphql ... -F pr=<N> ...              cr-state.sh's read of CodeRabbit on N: answers cr-<N>.json (setReview),
 //                                              else one review of the head and no thread (clean); fails when cr-<N>.fail
-//                                              exists (the merge queue, 299e)
+//                                              exists (the merge queue, 299e). It first runs on-cr-<N> once when that
+//                                              exists: a test's own commands for what happens while CodeRabbit is read,
+//                                              such as a push to the branch
+//   pr comment <N> --repo <repo> --body ...    cr-state.sh --ask's "@coderabbitai review"; fails when comment.fail
+//                                              exists
 //   auth token                                 fails, so the scripts keep the made-up GH_TOKEN the tests give
 //   run list [--branch B] [--commit S] [--event E] ...   answers the runs in runs.json (each with databaseId, attempt,
 //                                              event, status, conclusion, headBranch, headSha and optional jobs) that
@@ -47,21 +56,28 @@ for a in "$@"; do [ "$prev" = "--jq" ] && q=$a; prev=$a; done
 answer() { if [ -n "$q" ]; then jq -r "$q" < "$1"; else cat "$1"; fi; }
 count_read() { local n; n=$(cat "$d/$1" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$d/$1"; echo "$n"; }
 repo=mygogocash/manut-ai
+# --paginate only asks for every page; the stand-in has one page, and the call is recorded above with the flag, so a test
+# can require it.
+if [ "$1" = api ] && [ "$2" = --paginate ]; then shift 2; set -- api "$@"; fi
 case "$1 $2" in
   "auth token") exit 1 ;;
   "pr view")
     [ -f "$d/pr-$3.json" ] || exit 1
-    jq '{state: (if .merged then "MERGED" elif .state == "open" then "OPEN" else "CLOSED" end)}' "$d/pr-$3.json" > "$d/pr-viewed.json"
+    jq '{state: (if .merged then "MERGED" elif .state == "open" then "OPEN" else "CLOSED" end), baseRefName: .base.ref}' "$d/pr-$3.json" > "$d/pr-viewed.json"
     answer "$d/pr-viewed.json" ;;
   "api graphql")
     num=$(printf '%s\n' "$@" | sed -n 's/^pr=//p')
+    [ -f "$d/on-cr-$num" ] && { bash "$d/on-cr-$num"; rm -f "$d/on-cr-$num"; }
     [ -f "$d/cr-$num.fail" ] && { echo "gh: Something went wrong (HTTP 502)" >&2; exit 1; }
     f="$d/cr-$num.json"
-    [ -f "$f" ] || { f="$d/cr-clean.json"; printf '%s' '{"data":{"repository":{"pullRequest":{"headRefOid":"h","reviews":{"nodes":[{"author":{"login":"coderabbitai"},"commit":{"oid":"h"}}]},"comments":{"nodes":[]},"first":{"nodes":[]},"reviewThreads":{"nodes":[]}}}}}' > "$f"; }
+    [ -f "$f" ] || { f="$d/cr-clean.json"; printf '%s' '{"data":{"repository":{"pullRequest":{"headRefOid":"h","reviews":{"nodes":[{"author":{"login":"coderabbitai"},"commit":{"oid":"h"},"body":"## Actionable comments"}]},"comments":{"nodes":[]},"first":{"nodes":[]},"reviewThreads":{"nodes":[]}}}}}' > "$f"; }
     answer "$f" ;;
   "api user")
     [ -f "$d/user.fail" ] && { echo "gh: Bad credentials (HTTP 401)" >&2; exit 1; }
     answer "$d/user.json" ;;
+  "pr comment")
+    [ -f "$d/comment.fail" ] && { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+    exit 0 ;;
   "pr ready")
     [ -f "$d/lead" ] && git -C "$(cat "$d/lead")" rev-parse HEAD > "$d/lead-at-ready"
     [ -f "$d/on-ready" ] && bash "$d/on-ready"
@@ -78,13 +94,23 @@ case "$1 $2" in
       "repos/$repo/actions/workflows/ci.yml/dispatches")
         [ -f "$d/dispatch.fail" ] && { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
         exit 0 ;;
+      "repos/$repo/pulls/"*)
+        [ "$3" = PATCH ] || { echo "unexpected gh $*" >&2; exit 3; }
+        [ -f "$d/retarget-$(basename "$4").fail" ] && { echo "gh: Validation Failed (HTTP 422)" >&2; exit 1; }
+        exit 0 ;;
       *) echo "unexpected gh $*" >&2; exit 3 ;;
     esac ;;
+  "api repos/$repo/pulls?base="*)
+    [ -f "$d/based.fail" ] && { echo "gh: Something went wrong (HTTP 502)" >&2; exit 1; }
+    b=$(printf '%s' "$2" | sed 's/.*base=//; s/&.*//' | tr / _); f="$d/based-$b.json"
+    [ -f "$f" ] || f="$d/based-none.json"; [ -f "$f" ] || printf '[]' > "$f"; answer "$f" ;;
   "api repos/$repo/pulls?"*)
     n=$(count_read reads); f="$d/open-$n.json"; [ -f "$f" ] || f="$d/open.json"; answer "$f" ;;
   "api repos/$repo/actions/workflows/ci.yml/runs?"*)
     f="$d/ci-runs.json"; [ -f "$f" ] || printf '%s' '{"workflow_runs":[]}' > "$f"; answer "$f" ;;
   "api repos/$repo/pulls/"*)
+    # gh 2.106's hint after a read of a pull request, on stderr, while the test's hint file exists.
+    [ -f "$d/hint" ] && printf 'hint: if you need to wait for this pull request to be reviewed, merged, or closed before continuing, use this instead of polling:\n    gh event listen --resource https://github.com/%s/pull/N\n  - It prints the first event as a JSON line on stdout and exits.\n' "$repo" >&2
     num=$(basename "$2"); k=$(count_read "reads-$num"); f="$d/pr-$num-$k.json"; [ -f "$f" ] || f="$d/pr-$num.json"; answer "$f" ;;
   "run list")
     [ -f "$d/runs.json" ] || printf '[]' > "$d/runs.json"
@@ -134,18 +160,30 @@ export const pullState = ({ merged = true, open = false, base = "alpha", branch 
 /** What the read of a branch's open pull requests answers (only its `read`-th time, when given). */
 export const setOpen = (dir, list, read) => writeFileSync(join(dir, read ? `open-${read}.json` : "open.json"), JSON.stringify(list));
 
+/** The open pull requests stacked on `branch` (item 299f), as GitHub's REST API lists them: numbers, each based on it. */
+export const setBased = (dir, branch, numbers) =>
+  writeFileSync(join(dir, `based-${branch.replaceAll("/", "_")}.json`), JSON.stringify(numbers.map((number) => ({ number, base: { ref: branch } }))));
+
 /** What the read of one pull request answers (only its `read`-th time, when given). */
 export const setPull = (dir, number, pr, read) =>
   writeFileSync(join(dir, read ? `pr-${number}-${read}.json` : `pr-${number}.json`), JSON.stringify(pr));
 
 /** What cr-state.sh reads of CodeRabbit on pull request `number`: reviewed with `open` threads of its still open, or,
- *  with `pending`, still reviewing a head it has not reviewed. */
-export const setReview = (dir, number, { open = 0, pending = false } = {}) => {
+ *  with `pending`, still reviewing a head it has not reviewed. `commits` (oldest first, each { oid, merge, at }), `reviews`
+ *  (each { oid, body }, a thread reply having an empty body) and `comments` (each { body, at }) describe the head's history
+ *  for the rule that a review must cover the newest commit that is not a merge; without them the head "h" is reviewed.
+ *  `total` is how many commits the pull request has, when more than the page of `commits` shows. */
+export const setReview = (dir, number, { open = 0, pending = false, commits, reviews, comments, total } = {}) => {
   const bot = { login: "coderabbitai" };
+  const said = (comments ?? []).map((c) => ({ author: bot, body: c.body, createdAt: c.at ?? "2026-12-06T00:00:00Z", updatedAt: c.at ?? "2026-12-06T00:00:00Z" }));
+  // A "still reviewing" comment counts only while it is recent, so the stand-in's is written now, to the second.
+  const justNow = new Date().toISOString().replace(/\.\d+Z$/, "Z");
   const pr = {
-    headRefOid: "h",
-    reviews: { nodes: pending ? [] : [{ author: bot, commit: { oid: "h" } }] },
-    comments: { nodes: pending ? [{ author: bot, body: "Currently processing new changes in this PR." }] : [] },
+    headRefOid: commits ? commits[commits.length - 1].oid : "h",
+    commits: { totalCount: total ?? (commits ?? []).length, nodes: (commits ?? []).map((c) => ({ commit: { oid: c.oid, committedDate: c.at ?? "2026-12-06T00:00:00Z", parents: { totalCount: c.merge ? 2 : 1 } } })) },
+    reviews: { nodes: reviews ? reviews.map((r) => ({ author: bot, commit: { oid: r.oid }, body: r.body ?? "" }))
+      : pending ? [] : [{ author: bot, commit: { oid: "h" }, body: "## Actionable comments" }] },
+    comments: { nodes: [...said, ...(pending ? [{ author: bot, body: "Currently processing new changes in this PR.", createdAt: justNow, updatedAt: justNow }] : [])] },
     first: { nodes: [] },
     reviewThreads: { nodes: Array.from({ length: open }, () => ({ isResolved: false, isOutdated: false, comments: { nodes: [{ author: bot }] } })) },
   };

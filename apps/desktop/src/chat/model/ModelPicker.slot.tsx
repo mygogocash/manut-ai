@@ -3,6 +3,9 @@
 // Buddy's), as a quiet button whose menu opens above the box. Changes go to `chat.set_model` for the bot's main chat; when the bridge refuses
 // (e.g. `unsupported`) the old value stays and a one-line note says to change it in Hermes.
 // The list has a search field (focused on open; Up/Down/Enter pick, Esc closes) and one chip per vendor.
+// Buddy's menu on the connected runtime for a team the person owns (item 238ib) is the same list with each model's price under its
+// name, in baht from whole satang; the choice is the whole team's, so it has no reasoning control and its footer says so. `prices` in
+// the options says it, and only the owner's session is ever answered them (runtime/http/chatModel.ts).
 // A bot Hermes says cannot answer (ready.ts, the chat's connect block) has a gray dot, not the green one, and an
 // empty list says so instead of "No models match": a new user sent here by the installer has nothing to pick yet.
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -17,6 +20,10 @@ import { levelOptions, reasoningLabel } from "./levels";
 import { filterRows, modelRows, vendorsPresent, type ModelRow } from "./modelSearch";
 import { t, tx } from "../../i18n";
 import { composing } from "../../lib/ime";
+import { canPickTeamModel } from "../../lib/shops";
+import { BUDDY } from "../../lib/lead";
+import { runtimeKind } from "../../runtime";
+import { priceWords } from "../../runtime/http/chatModel";
 import { useBotReady } from "../connect/ready";
 import { offerModelMenu } from "../box/askModel";
 
@@ -30,9 +37,13 @@ export default function ModelPicker({ bot, chat, inBox = false }: SlotProps["mod
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const opts = s.models[bot.name];
-  const model = chat?.model || opts?.current.model || bot.model;
-  const provider = chat?.provider || opts?.current.provider || bot.provider;
-  const reasoning = chat?.reasoning || opts?.current.reasoning || "";
+  const team = opts?.prices !== undefined;
+  // Buddy at a team the person owns, before its menu has been read: read it as the box opens, so the pill names the model at once
+  const ownsTeam = bot.name === BUDDY && canPickTeamModel(s.shops, runtimeKind() === "http");
+  // the team's own choice is what the API holds now, never a chat's earlier one from another team
+  const model = (team && opts?.current.model) || chat?.model || opts?.current.model || bot.model;
+  const provider = (team && opts?.current.provider) || chat?.provider || opts?.current.provider || bot.provider;
+  const reasoning = team ? "" : chat?.reasoning || opts?.current.reasoning || "";
   const offline = bot.status === "offline";
   const noAccount = useBotReady(bot.name).status === "not";
   const [query, setQuery] = useState("");
@@ -66,10 +77,16 @@ export default function ModelPicker({ bot, chat, inBox = false }: SlotProps["mod
     listRef.current?.querySelector<HTMLElement>('[data-active="true"]')?.scrollIntoView({ block: "nearest" });
   }, [active, open]);
   useEffect(() => {
-    if (open && !opts && !offline) void s.loadModels(bot.name);
+    // a team's menu is read again at every opening, since its owner may have chosen on another computer
+    if (open && (!opts || team) && !offline) void s.loadModels(bot.name);
     // load once per opening
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, bot.name]);
+  useEffect(() => {
+    if (ownsTeam) void s.loadModels(bot.name, true);
+    // once per team viewed: each team has its own choice
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ownsTeam, bot.name, s.shops.current]);
 
   const apply = async (change: Change) => {
     const store = getStore();
@@ -217,7 +234,14 @@ export default function ModelPicker({ bot, chat, inBox = false }: SlotProps["mod
                         data-testid="model-opt"
                       >
                         <ModelIcon model={r.model} provider={`${r.provider.slug} ${r.provider.name}`} size={13} />
-                        <span className="mp-n">{r.model}</span>
+                        <span className="mp-n">
+                          {r.model}
+                          {opts.prices?.[r.model] && (
+                            <span className="mp-pr" data-testid="model-price">
+                              {t("mp.price", priceWords(opts.prices[r.model]))}
+                            </span>
+                          )}
+                        </span>
                         <span className="mp-ck">
                           <CheckIcon />
                         </span>
@@ -228,22 +252,26 @@ export default function ModelPicker({ bot, chat, inBox = false }: SlotProps["mod
               ))
             )}
           </div>
-          <div className="mp-h mp-h2">{t("mp.reasoning")}</div>
-          <Modes
-            label={t("mp.reasoning")}
-            value={reasoning}
-            options={levelOptions(opts?.reasoning_levels)}
-            onChange={(r) => void apply({ reasoning: r })}
-            disabled={busy || offline}
-            testId="reasoning-seg"
-          />
+          {!team && (
+            <>
+              <div className="mp-h mp-h2">{t("mp.reasoning")}</div>
+              <Modes
+                label={t("mp.reasoning")}
+                value={reasoning}
+                options={levelOptions(opts?.reasoning_levels)}
+                onChange={(r) => void apply({ reasoning: r })}
+                disabled={busy || offline}
+                testId="reasoning-seg"
+              />
+            </>
+          )}
           {note !== null && (
             <div className="mp-note" role="status" title={note || undefined} data-testid="model-note">
-              {t("mp.inHermes")}
+              {team ? note : t("mp.inHermes")}
             </div>
           )}
-          <div className="mp-f">
-            {tx("mp.appliesChat", {
+          <div className="mp-f" data-testid={team ? "model-team-note" : undefined}>
+            {team ? t("mp.teamWide") : tx("mp.appliesChat", {
               link: (
                 <button
                   type="button"
