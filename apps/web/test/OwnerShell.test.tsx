@@ -206,6 +206,25 @@ describe("pinning from More (item 339)", () => {
     expect(screen.getByTestId("shell-tab-pin:shops")).toBeTruthy();
   });
 
+  it("forgets that Needs you was opened from More once it is left, so Home's own card goes Back to Home (item crfd)", () => {
+    const pretend = practiceBackend();
+    const shell = (view: ShellView) => (
+      <OwnerShell s={s} view={view} signedIn waiting={3} practice={null} mode="fake" body={<p data-testid="view-body">the view</p>} mac={{ backend: pretend, practice: pretend }} />
+    );
+    const { rerender } = render(shell("more"));
+    fireEvent.click(screen.getByTestId("more-tile-needs"));
+    rerender(shell("needs"));
+    // A direct More to Needs keeps More as the parent.
+    fireEvent.click(screen.getByTestId("shell-back"));
+    expect(window.location.hash).toBe("#more");
+    rerender(shell("more"));
+    rerender(shell("today"));
+    // Home's Needs card then opens Needs you: its parent is Home, not More.
+    rerender(shell("needs"));
+    fireEvent.click(screen.getByTestId("shell-back"));
+    expect(window.location.hash).toBe("#today");
+  });
+
   it("opens a tile's view by its address", () => {
     draw("more", true, "fake");
     fireEvent.click(screen.getByTestId("more-tile-needs"));

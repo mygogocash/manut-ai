@@ -721,7 +721,10 @@ describe("what review of #569 found", () => {
     await act(async () => {
       fireEvent.click(screen.getByTestId("companion-earlier"));
     });
-    expect((await screen.findByTestId("companion-earlier-why")).textContent).toBe(s.companion.why.offline);
+    const why = (await screen.findByTestId("companion-earlier-why")).textContent ?? "";
+    // Paging only reads: it must not say anything about a send, nor tell the person to check before retrying one.
+    expect(why).toBe(s.companion.olderOffline);
+    expect(why).not.toMatch(/was sent/i);
     expect(order().filter((key) => key.startsWith("cht-"))).toEqual(held);
     fail = false;
     await act(async () => {
@@ -829,6 +832,9 @@ describe("what review of #569 found", () => {
     const receipt = (await screen.findByTestId("companion-receipt")).textContent ?? "";
     expect(receipt).toContain(s.companion.why.offline);
     expect(receipt).not.toMatch(/nothing was sent/i);
+    // The transport failure is the uncertain label, never the definite "Didn't send".
+    expect(receipt).not.toContain(s.companion.notSent);
+    expect(receipt.startsWith(s.companion.notConfirmed)).toBe(true);
     expect(receipt).toMatch(/could not confirm/i);
   });
 
@@ -843,5 +849,30 @@ describe("what review of #569 found", () => {
     show(api, { ...needs, recent: [bare] });
     const card = (await screen.findAllByTestId("companion-settled")).find((el) => el.getAttribute("data-ask") === bare.approval.record.request.id)!;
     expect(card.textContent).toContain(s.otherAction("command.run", "bookings"));
+  });
+});
+
+describe("item crfd: CodeRabbit on #569", () => {
+  it("shows the latest answer's warning on a settled card, not an earlier revision's", async () => {
+    const { api, needs } = await world();
+    if (!needs.ok) throw new Error("needs");
+    const settled = needs.recent[0]!;
+    const entry = (tone: Tone, text: string) => ({ outcome: { kind: "approved" } as never, tone, text, ask: settled });
+    // One request answered on revision 1 and again on revision 2: both stay, each under its own revision key, in that order.
+    const staleWarning = new Map([
+      [`${askId(settled.approval)}#1`, entry("warn", "The first answer's warning.")],
+      [`${askId(settled.approval)}#2`, entry("ok", "Done.")],
+    ]);
+    const first = render(<ManutThread s={s} api={api} shops={PRACTICE_SHOPS} needs={needs} answered={staleWarning} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />);
+    const card = (await screen.findAllByTestId("companion-settled")).find((el) => el.getAttribute("data-ask") === settled.approval.record.request.id)!;
+    expect(within(card).queryByTestId("companion-settled-outcome")).toBeNull();
+    first.unmount();
+    const laterWarning = new Map([
+      [`${askId(settled.approval)}#1`, entry("ok", "Done.")],
+      [`${askId(settled.approval)}#2`, entry("err", "The second answer's error.")],
+    ]);
+    render(<ManutThread s={s} api={api} shops={PRACTICE_SHOPS} needs={needs} answered={laterWarning} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />);
+    const again = (await screen.findAllByTestId("companion-settled")).find((el) => el.getAttribute("data-ask") === settled.approval.record.request.id)!;
+    expect(within(again).getByTestId("companion-settled-outcome").textContent).toBe("The second answer's error.");
   });
 });

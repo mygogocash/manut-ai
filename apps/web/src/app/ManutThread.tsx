@@ -114,8 +114,11 @@ export function timelineOf(messages: readonly CompanionMessage[], needs: NeedsRe
 /// of the revision it settled at, an answer of the one the person saw).
 function keptFor(answered: ReadonlyMap<string, Answered & { ask: Ask }>, ask: Ask): (Answered & { ask: Ask }) | null {
   const id = `${ask.shop.id}/${ask.approval.record.request.id}`;
-  for (const one of answered.values()) if (`${one.ask.shop.id}/${one.ask.approval.record.request.id}` === id) return one;
-  return null;
+  // The answers are kept in the order they were made and one request may hold several (one per revision), so the last match is
+  // the latest outcome: the first would show an earlier revision's warning on the card that settled at a later one.
+  let kept: (Answered & { ask: Ask }) | null = null;
+  for (const one of answered.values()) if (`${one.ask.shop.id}/${one.ask.approval.record.request.id}` === id) kept = one;
+  return kept;
 }
 
 /// The owned workspace whose companion this is: the first one the person owns that is open now.
@@ -130,6 +133,9 @@ export function ManutThread(props: ManutThreadProps) {
 
 function Thread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassedOn, visible = true, now = Date.now(), call, onCanSend }: ManutThreadProps) {
   const w = s.companion;
+  // A send whose answer never came (the connection failed) may have gone, so it is "Not confirmed"; "Didn't send" is for a send
+  // the server refused, which is a definite no.
+  const receiptOf = (one: Pending) => (one.state === "sending" ? w.sending : one.why === "offline" ? w.notConfirmed : w.notSent);
   const shop = companionShopOf(shops);
   const [pager, setPager] = useState<Pager | null>(null);
   const [problem, setProblem] = useState<CompanionRefusal | null>(null);
@@ -405,7 +411,7 @@ function Thread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassed
               </button>
               {olderWhy && (
                 <p className="hint pf-flat" role="alert" data-testid="companion-earlier-why">
-                  {w.why[olderWhy]}
+                  {olderWhy === "offline" ? w.olderOffline : w.why[olderWhy]}
                 </p>
               )}
             </div>
@@ -436,12 +442,12 @@ function Thread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassed
           )}
           {pending.map((one) => (
             <div key={`p${one.key}`} className="pc-out" data-receipt={one.state} data-testid="companion-outgoing">
-              <article className="pf-you" aria-label={`${w.you}, ${one.state === "sending" ? w.sending : w.notSent}`}>
+              <article className="pf-you" aria-label={`${w.you}, ${receiptOf(one)}`}>
                 <p className="pf-text" lang={langOf(one.text)}>{one.text}</p>
                 {one.file && <FileLine s={s} name={one.file.name} chars={[...one.file.text].length} />}
               </article>
               <p className="pc-receipt" role={one.state === "failed" ? "alert" : "status"} data-testid="companion-receipt">
-                {one.state === "sending" ? w.sending : w.notSent}
+                {receiptOf(one)}
                 {one.why ? <span className="pc-why">{`. ${w.why[one.why]}`}</span> : null}
               </p>
               {one.state === "failed" && one.why !== null && !finalCompanionRefusal(one.why) && (
