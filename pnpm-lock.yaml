@@ -367,8 +367,8 @@ importers:
         specifier: 0.10.0-beta.333
         version: 0.10.0-beta.333(@xterm/xterm@6.1.0-beta.338)
       '@xterm/addon-search':
-        specifier: 0.17.0-beta.332
-        version: 0.17.0-beta.332(@xterm/xterm@6.1.0-beta.338)
+        specifier: 0.17.0-beta.334
+        version: 0.17.0-beta.334(@xterm/xterm@6.1.0-beta.338)
       '@xterm/addon-serialize':
         specifier: 0.15.0-beta.332
         version: 0.15.0-beta.332(@xterm/xterm@6.1.0-beta.338)
@@ -1993,10 +1993,10 @@ packages:
     peerDependencies:
       '@xterm/xterm': ^6.1.0-beta.338
 
-  '@xterm/addon-search@0.17.0-beta.332':
-    resolution: {integrity: sha512-XiyGiCWIRdguk45PiXT9ejuuGcCh0Z46ADBXNK4JNL8ElXIwyJ3uiljjxjFOiZ4QFeSrvhUtaQYgmvtOwWEO1A==}
+  '@xterm/addon-search@0.17.0-beta.334':
+    resolution: {integrity: sha512-EWfEkYY5Dx7/NxPkjsd/11s81TXgdnPa2fSpDmI9dEzqrk3OTdNqFArmDlunmKs6WSsawwjGpacxfkihDfRvTA==}
     peerDependencies:
-      '@xterm/xterm': ^6.1.0-beta.338
+      '@xterm/xterm': ^6.1.0-beta.340
 
   '@xterm/addon-serialize@0.15.0-beta.332':
     resolution: {integrity: sha512-2GkWnfAIzXJSvcAxT2oRYmzsw7/KU+4cgyWhNmS9CEegh2r7arVNIHC8mjaZwqpr+Ch1bBP4ZExWM746n6+tNg==}
@@ -3937,7 +3937,7 @@ snapshots:
     dependencies:
       '@xterm/xterm': 6.1.0-beta.338
 
-  '@xterm/addon-search@0.17.0-beta.332(@xterm/xterm@6.1.0-beta.338)':
+  '@xterm/addon-search@0.17.0-beta.334(@xterm/xterm@6.1.0-beta.338)':
     dependencies:
       '@xterm/xterm': 6.1.0-beta.338
 
