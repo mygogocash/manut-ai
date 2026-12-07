@@ -383,8 +383,7 @@ export function createTerminals(d: TerminalsDeps) {
       }
     }
     const shell = isShell(r.agent);
-    // Adoption returns a host pty owned by `host` (identical `session_*` commands in Tauri, and matching `MockHost` in browser specs).
-    const io: TermIo = host;
+    const io: TermIo = shell ? getShellHost() : host;
     t.io = io;
     t.hostId = null;
     t.closed = false;
