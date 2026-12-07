@@ -2,8 +2,8 @@
 // to 0 (still mounted: its draft stays), the sidebar never moves. Restore brings back the exact width the tab had.
 // Controls: the tab row's button, a double click on the tab row, ⌘⇧G, Esc; closing the panel restores too. No
 // dialog, no second header. Set MANUT_SHOTS=<dir> to also write the panelmax-*.png shots.
-// The restore slide's real-click cases are in panel-max.ts and run from the four panel-max-slide-*.spec.ts files, so
-// that CI's shards, which take whole files, can run them side by side (item 180).
+// The restore slide's real-click cases are in panel-max.ts and run from the twelve panel-max-slide-*.spec.ts files, so
+// that CI's shards, which take whole files, can pack them evenly across every worker (item 180, perf item 12).
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";

@@ -645,7 +645,7 @@ impl Default for Installs {
 }
 
 /// A fresh id: 128 random bits from the system, else the time and a counter.
-fn new_id() -> String {
+pub(crate) fn new_id() -> String {
     use std::io::Read;
     use std::sync::atomic::{AtomicU64, Ordering};
     static N: AtomicU64 = AtomicU64::new(0);

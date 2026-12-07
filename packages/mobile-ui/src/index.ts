@@ -28,8 +28,8 @@ export { SEARCH_WORD_KEYS, SETTINGS_WORD_KEYS, settingsWordsOf, type SettingsWor
 export type { ControlsWords } from "./controls/words";
 export type { DataWords, SitesWords } from "./controls/dataWords";
 export {
-  cloudClient, webTransport, workspacesOf,
-  type CloudAnswer, type CloudClient, type CloudMethod, type CloudRefusal, type CloudReply, type CloudRequest, type CloudResult,
+  chatLinkOf, cloudClient, shareAskOf, webTransport, workspacesOf,
+  type CloudAnswer, type CloudChatLink, type CloudChatPublishing, type CloudShareAsk, type CloudShareDecision, type CloudClient, type CloudMethod, type CloudRefusal, type CloudReply, type CloudRequest, type CloudResult,
   type CloudSession, type CloudTransport, type CloudWorkspace, type CodeSent,
 } from "./cloud/client";
 export { CloudAccount, CloudSessionProvider, codeFrom, normalizeEmail, useCloudAccount, useCloudSession, type CloudPhase, type CloudSessionValue } from "./cloud/CloudAccount";

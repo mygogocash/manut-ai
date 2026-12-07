@@ -34,7 +34,8 @@ use serde_json::Value;
 use tauri::ipc::Channel;
 
 use super::room::{self, clean, hide_links, own_window, role_words, App, Desk, Node, Room, MAX_DEPTH, MAX_NODES};
-use crate::tasks::{mask_mark, mask_secrets};
+use crate::mask::mask_mark;
+use crate::tasks::mask_secrets;
 
 /// The key Settings suggests, which the person can take or change. It is only shown until they turn the snapshot on.
 /// Control, Option and Command with M: no shortcut macOS answers, and three modifiers keep it out of apps' own menus.

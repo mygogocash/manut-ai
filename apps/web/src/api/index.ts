@@ -1,7 +1,6 @@
 import { createContext, useContext } from "react";
 import { readOperatorKey } from "../ops/operatorKey";
 import { createHttpApi } from "./client";
-import { createFakeApi } from "./fake";
 import type { PilotApi } from "./types";
 
 export * from "./types";
@@ -30,17 +29,27 @@ export function practiceLatencyMs(raw: string | undefined = import.meta.env.VITE
 /// the API that served this page: the Worker build serves the pages and the API from one origin, so the
 /// console needs no CORS and one Cloudflare Access application covers both (`apps/api/wrangler.jsonc`).
 /// Anything else is the API's origin.
-export function createApi(
-  origin: string | undefined = import.meta.env.VITE_API_ORIGIN,
-  latencyMs?: number,
-): ApiSetup {
+///
+/// The live client is made at once. The fake is a 62 KiB module that only practice mode uses, so it is its own chunk,
+/// fetched by `createPracticeApi` when practice starts, and `liveApiSetup` answers `undefined` when that is the case.
+export function liveApiSetup(origin: string | undefined = import.meta.env.VITE_API_ORIGIN): ApiSetup | undefined {
   const trimmed = origin?.trim();
-  if (trimmed) {
-    const resolved = trimmed === "same-origin" ? window.location.origin : trimmed;
-    return { api: createHttpApi({ origin: resolved, operatorKey: readOperatorKey }), mode: "live", origin: resolved };
-  }
+  if (!trimmed) return undefined;
+  const resolved = trimmed === "same-origin" ? window.location.origin : trimmed;
+  return { api: createHttpApi({ origin: resolved, operatorKey: readOperatorKey }), mode: "live", origin: resolved };
+}
+
+/// Practice mode's API: loads the fake's chunk, then builds it. Rejects when the chunk cannot be fetched, so the caller can
+/// say so and offer another try.
+export async function createPracticeApi(latencyMs?: number): Promise<ApiSetup> {
+  const { createFakeApi } = await import("./fake");
   const fake = createFakeApi({ operatorKey: readOperatorKey, latencyMs: latencyMs ?? practiceLatencyMs(), storage: browserStorage() });
   return { api: fake, mode: "fake", reset: () => fake.reset() };
+}
+
+/// The backend `VITE_API_ORIGIN` picks (see `liveApiSetup`), the fake's chunk awaited when practice is the pick.
+export function createApi(origin?: string, latencyMs?: number): ApiSetup | Promise<ApiSetup> {
+  return liveApiSetup(origin) ?? createPracticeApi(latencyMs);
 }
 
 function browserStorage(): Storage | undefined {

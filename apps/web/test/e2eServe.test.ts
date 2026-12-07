@@ -38,14 +38,14 @@ describe("practiceLatencyMs and createApi", () => {
 
   it("ignores practice latency when VITE_API_ORIGIN selects live mode", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({}));
-    const setup = createApi("https://api.example.test", 0);
+    const setup = await createApi("https://api.example.test", 0);
     expect(setup.mode).toBe("live");
     await setup.api.getApproval("tok");
     expect(String(fetchSpy.mock.calls[0]?.[0])).toBe("https://api.example.test/v1/pilot/approvals/tok");
   });
 
   it("passes an explicit latency into the practice fake", async () => {
-    const setup = createApi(undefined, 0);
+    const setup = await createApi(undefined, 0);
     expect(setup.mode).toBe("fake");
     const started = performance.now();
     await setup.api.getApproval("demo");
