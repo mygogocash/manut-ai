@@ -195,6 +195,10 @@ export const AUDIT_ACTIONS = [
   "chat.thread_unpinned",
   // The owner choosing the model Buddy answers with (item 238i); its subject names the model, a key of the gateway's price table.
   "chat.model_changed",
+  // The owner turning Manut's daily summary on or off (item 333c, summary-store.ts): the summary spends the shop's model budget
+  // every day it is on, so the switch is logged. Neither names a word, an hour or a language: the switch's own record holds those.
+  "summary.turned_on",
+  "summary.turned_off",
   // Stripe payment links for the shop's subscription (stripe-payments.ts): an operator makes a link, which sends nothing;
   // a payment Stripe reports is written as `subscription_payment.recorded` by the system, and a signed report that cannot
   // count (a checkout the shop never made, another currency or amount) as refused, with why. Each names the checkout by

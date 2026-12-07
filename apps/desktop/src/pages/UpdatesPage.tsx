@@ -12,10 +12,10 @@ import "./mission.css";
 import "./updates.css";
 import { laneRowsFrom, laneStoresNow, openLane } from "../code/Lanes";
 import type { Bot } from "../lib/protocol";
-import type { SummarySwitch, UpdatePost } from "../runtime/updates";
+import { summaryLanguageOf, type SummarySwitch, type UpdatePost } from "../runtime/updates";
 import { getStore, useStore } from "../state/store";
 import { ArrowLeft, Avatar, IconButton } from "../ui";
-import { t } from "../i18n";
+import { lang, t } from "../i18n";
 import { LOADING, load, type Load } from "./load";
 import { Loading } from "./Loading";
 import { MenuPageFrame } from "./MenuPage";
@@ -344,7 +344,9 @@ export function UpdatesPage() {
     saveCount.current[shop] = (saveCount.current[shop] ?? 0) + 1;
     savePending.current.add(shop);
     // The write names the shop the owner acted on, so a shop switched to in between is refused by the host, never written.
-    const r = await load(() => getStore().actions.updatesSetSummary({ ...change, shop: summary.read }));
+    // The summary is written in the language the owner reads the app in, read as the save is sent, so a language changed since the
+    // card was drawn is the one sent. The API keeps the language it holds when none is named, so an older app is unaffected.
+    const r = await load(() => getStore().actions.updatesSetSummary({ ...change, shop: summary.read, language: summaryLanguageOf(lang()) }));
     savePending.current.delete(shop);
     setSavingSummary(false);
     if (shopNow().shop !== shop) return;

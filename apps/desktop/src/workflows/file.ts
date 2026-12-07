@@ -18,7 +18,8 @@
 //
 // The schedule is a routine's trigger (`@manut/routine-rules`): every day, chosen days or a day of the month, each at a time,
 // checked by that package rather than by a second grammar. Every field is checked, and a file that fails says the first reason
-// in plain words; nothing here writes or removes a file (the shell only reads the folder, src-tauri/src/workflows.rs).
+// in plain words; nothing here writes or removes a file (the shell does, only for the form's Save and the card's Rename and
+// Delete, each on the exact text the person looked at, src-tauri/src/workflows.rs).
 //
 // Each workflow carries the digest of its file's exact text (item 91). A run starts only while that digest is the one the person
 // allowed (allow.ts), so the steps that run are always the ones they looked at: any change to the file, a space included, is a

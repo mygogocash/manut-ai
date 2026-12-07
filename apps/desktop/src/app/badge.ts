@@ -12,7 +12,7 @@ import { selectAsks, useStore } from "../state/store";
 import { getHost } from "../sessions/host";
 import { usePendingRequests } from "../sessions/termShare";
 import { DOCK_MAX, dockCount } from "../lib/outside";
-import { isMacPlatform } from "../lib/power";
+import { isMacPlatform } from "../lib/platform";
 import { inTauri } from "../lib/tauri";
 import { useMcp } from "../threadsMcp/store";
 

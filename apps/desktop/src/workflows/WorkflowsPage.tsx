@@ -26,16 +26,16 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { WorkflowForm } from "./WorkflowForm";
 import "./workflows.css";
-import { t } from "../i18n";
+import { t, type Key } from "../i18n";
 import { Toggle } from "../pages/kit";
 import { Row } from "../settings/DevRow";
 import { agentLabel, folderName, type AgentInfo } from "../sessions/agents";
 import { getSessions, useSessions } from "../sessions/sessions";
 import { getStore, selectAsks, useStore } from "../state/store";
 import type { Workflow, WorkflowFile } from "./file";
-import { formCanEdit } from "./form";
+import { checkRename, saveRemove, saveRename } from "./form";
 import { canGoOn, type RunRec } from "./history";
-import { getWorkflowsHost } from "./host";
+import { getWorkflowsHost, type WriteWhy } from "./host";
 import { getHost } from "../sessions/host";
 import { standingOf, type Allowances, type Standing } from "./allow";
 import { getWorkflows, useWorkflows, type HookRefusal, type LiveRun, type RunRefusal, type WorkflowsState, type WorkflowsStore } from "./runner";
@@ -152,6 +152,12 @@ export interface WorkflowsViewProps {
   onNewWorkflow?: () => void;
   /** item 271b: opens the form on this workflow (its Edit button) */
   onEditWorkflow?: (file: string) => void;
+  /** item 271c: Rename and Delete on a card; each answers null when done, else the shell's reason. Optional, so a page drawn
+   *  without them offers neither. */
+  onRenameWorkflow?: (wf: Workflow, to: string) => Promise<WriteWhy | null>;
+  onDeleteWorkflow?: (wf: Workflow) => Promise<WriteWhy | null>;
+  /** item 271c: what the last delete or rename said, once the shell said it was done */
+  note?: string | null;
   savedFile?: string | null;
   /** item 271b: the saved file was an edit, so it must be allowed again */
   savedEdited?: boolean;
@@ -275,6 +281,134 @@ function Look({ wf, standing, agents, onAllow, onDisallow }: { wf: Workflow; sta
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+/** Item 271c: Rename and Delete on a card. Each opens one line under the head: a file name to type, or the question "Delete this
+ *  workflow's file?" with the safe answer, Keep, holding the focus. Neither does anything until its second press; the shell
+ *  then acts only while the file is still the text the card was drawn from. `onRename` and `onDelete` answer null when it was
+ *  done, else the reason it was not. Focus goes back to the button that opened the line on every way it closes except a
+ *  success, where the card is gone and the page takes it. */
+export function CardManage({ wf, files, disabled, onRename, onDelete }: { wf: Workflow; files: readonly WorkflowFile[]; disabled: boolean; onRename: (wf: Workflow, to: string) => Promise<WriteWhy | null>; onDelete: (wf: Workflow) => Promise<WriteWhy | null> }) {
+  const [mode, setMode] = useState<"rename" | "delete" | null>(null);
+  const [typed, setTyped] = useState(wf.file.replace(/\.json$/, ""));
+  const [busy, setBusy] = useState(false);
+  const [bad, setBad] = useState<string | null>(null);
+  // the latest press: an answer from an earlier press, or one that comes after the card is gone, changes nothing
+  const gen = useRef(0);
+  const renameBtn = useRef<HTMLButtonElement>(null);
+  const deleteBtn = useRef<HTMLButtonElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const keepBtn = useRef<HTMLButtonElement>(null);
+  useEffect(
+    () => () => {
+      gen.current += 1;
+    },
+    [],
+  );
+  useEffect(() => {
+    if (mode === "rename") inputRef.current?.focus();
+    if (mode === "delete") keepBtn.current?.focus();
+  }, [mode]);
+  const close = (to: "rename" | "delete") => {
+    gen.current += 1;
+    setBusy(false);
+    setBad(null);
+    setMode(null);
+    // focus first, then the state: the opener is still there
+    (to === "rename" ? renameBtn : deleteBtn).current?.focus();
+  };
+  const open = (m: "rename" | "delete") => {
+    // the opener stays pressable while its line is open, so the focus can always return to it; a press then only refocuses
+    if (mode === m) {
+      (m === "rename" ? inputRef : keepBtn).current?.focus();
+      return;
+    }
+    gen.current += 1;
+    setBad(null);
+    setBusy(false);
+    setTyped(wf.file.replace(/\.json$/, ""));
+    setMode(m);
+  };
+  const check = mode === "rename" ? checkRename(typed, wf.file, files) : null;
+  // a name the person has changed says at once why it will not do, since Rename stays unpressable until it is one the shell takes
+  const liveBad = check && !check.ok && typed !== wf.file.replace(/\.json$/, "") ? (check.why === "same" ? "wfform.rename.same" : `wfform.err.${check.why}`) : null;
+  const run = (m: "rename" | "delete") => {
+    if (busy) return;
+    let act: Promise<WriteWhy | null>;
+    if (m === "rename") {
+      if (!check || !check.ok) return;
+      act = onRename(wf, check.file);
+    } else {
+      act = onDelete(wf);
+    }
+    const mine = ++gen.current;
+    setBusy(true);
+    setBad(null);
+    void act.then((why) => {
+      if (gen.current !== mine) return;
+      setBusy(false);
+      if (why === null) return;
+      // `changed`, `missing` and `unwritable` on a card are not about a form, so they have words of their own
+      setBad(`${why === "changed" || why === "missing" || why === "unwritable" ? "wfform.move.err." : "wfform.err."}${why}`);
+    });
+  };
+  const key = (m: "rename" | "delete") => (e: { key: string; stopPropagation: () => void }) => {
+    if (e.key === "Escape" && !busy) {
+      e.stopPropagation();
+      close(m);
+    }
+  };
+  return (
+    <div className="wf-manage-wrap">
+      <div className="wf-manage">
+        <button ref={renameBtn} type="button" className="st-btn" disabled={disabled || busy} aria-expanded={mode === "rename"} aria-label={t("wfform.rename.aria", { name: wf.name })} onClick={() => open("rename")} data-testid="workflow-rename">
+          {t("wfform.rename")}
+        </button>
+        <button ref={deleteBtn} type="button" className="st-btn" disabled={disabled || busy} aria-expanded={mode === "delete"} aria-label={t("wfform.delete.aria", { name: wf.name })} onClick={() => open("delete")} data-testid="workflow-delete">
+          {t("wfform.delete")}
+        </button>
+      </div>
+      {mode === "rename" && (
+        <form
+          className="wf-manage"
+          data-testid="workflow-rename-form"
+          onKeyDown={key("rename")}
+          onSubmit={(e) => {
+            e.preventDefault();
+            run("rename");
+          }}
+        >
+          <label className="wf-step-f">
+            <span>{t("wfform.rename.label", { file: wf.file })}</span>
+            <input ref={inputRef} type="text" className="dev-in mono" value={typed} disabled={busy} onChange={(e) => (setTyped(e.target.value), setBad(null))} autoComplete="off" spellCheck={false} data-testid="workflow-rename-input" />
+          </label>
+          <button type="submit" className="st-btn" disabled={busy || !check?.ok} data-testid="workflow-rename-go">
+            {t("wfform.rename.go")}
+          </button>
+          <button type="button" className="st-btn" disabled={busy} onClick={() => close("rename")} data-testid="workflow-rename-cancel">
+            {t("wfform.cancel")}
+          </button>
+          <small className="st-note">{t("wfform.rename.note")}</small>
+        </form>
+      )}
+      {mode === "delete" && (
+        <div className="wf-manage" role="group" aria-label={t("wfform.delete.aria", { name: wf.name })} onKeyDown={key("delete")} data-testid="workflow-delete-ask">
+          <span className="st-note">{t("wfform.delete.ask", { file: wf.file })}</span>
+          <button type="button" className="st-btn" disabled={busy} onClick={() => run("delete")} data-testid="workflow-delete-go">
+            {t("wfform.delete.go")}
+          </button>
+          <button ref={keepBtn} type="button" className="st-btn" disabled={busy} onClick={() => close("delete")} data-testid="workflow-delete-keep">
+            {t("wfform.delete.keep")}
+          </button>
+        </div>
+      )}
+      {(bad ?? liveBad) && (
+        <p className="st-note wf-bad-note" role="alert" data-testid="workflow-manage-bad">
+          {t((bad ?? liveBad) as Key)}
+        </p>
+      )}
     </div>
   );
 }
@@ -531,6 +665,11 @@ export function WorkflowsView(p: WorkflowsViewProps) {
           </button>
         </div>
       )}
+      {p.note && (
+        <p className="st-note" role="status" data-testid="workflows-note">
+          {p.note}
+        </p>
+      )}
       {p.savedFile && (
         <p className="st-note" role="status" data-testid="workflows-saved">
           {t(p.savedEdited ? "wfform.saved.edit" : "wfform.saved", { file: p.savedFile })}
@@ -559,7 +698,7 @@ export function WorkflowsView(p: WorkflowsViewProps) {
                   {next ? `${whenWords(wf, p.now)} · ${next}` : whenWords(wf, p.now)}
                 </span>
               </div>
-              {p.onEditWorkflow && formCanEdit(wf) && (
+              {p.onEditWorkflow && (
                 <button type="button" className="st-btn" disabled={!!l} aria-label={t("wfform.edit.aria", { name: wf.name })} onClick={() => p.onEditWorkflow?.(wf.file)} data-testid="workflow-edit">
                   {t("wfform.edit")}
                 </button>
@@ -581,6 +720,7 @@ export function WorkflowsView(p: WorkflowsViewProps) {
                 {standingWords(standing)}
               </div>
             )}
+            {p.onRenameWorkflow && p.onDeleteWorkflow && <CardManage wf={wf} files={p.files} disabled={!!l} onRename={p.onRenameWorkflow} onDelete={p.onDeleteWorkflow} />}
             <Look wf={wf} standing={standing} agents={p.agents} onAllow={() => p.onAllow(wf.file, wf.digest)} onDisallow={() => p.onDisallow(wf.file)} />
             {wf.webhook && (
               <HookPanel
@@ -707,6 +847,7 @@ export function WorkflowsPage() {
     formId.current += 1;
     activeForm.current = formId.current;
     setSavedFile(null);
+    setMoved(null);
     setForm({ id: formId.current, editing });
   };
   const closeForm = () => {
@@ -715,11 +856,35 @@ export function WorkflowsPage() {
   };
   const [savedFile, setSavedFile] = useState<string | null>(null);
   const [savedEdited, setSavedEdited] = useState(false);
+  // item 271c: what a delete or a rename said last, until the next thing the person does here
+  const [moved, setMoved] = useState<string | null>(null);
+  /** The end of a delete or a rename of `w`: the folder is read again either way. A form open on that file is closed, since its
+   *  baseline is a file that is gone or has another name; the page says what happened only once the shell said it was done. */
+  const settleMove = async (w: Workflow, why: WriteWhy | null, said: string): Promise<WriteWhy | null> => {
+    await getWorkflows().refresh();
+    if (!mounted.current) return why;
+    if (why === null) {
+      if (form?.editing?.file === w.file) closeForm();
+      setSavedFile(null);
+      setMoved(said);
+      // the card the person pressed on is gone; the page's first button takes the focus
+      document.querySelector<HTMLElement>('[data-testid="workflows-new"]')?.focus();
+    }
+    return why;
+  };
   // the folder is read again as the page opens, so a file saved a moment ago is listed
   useEffect(() => {
     void getWorkflows().refresh();
     const id = setInterval(() => setNow(Date.now()), 30_000);
     return () => clearInterval(id);
+  }, []);
+  // false once this page is closed, so an answer that comes after it says nothing and moves no focus
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
   }, []);
   const remote = useRemote();
   // item 109: what each card's webhook panel says; a GitHub secret lives here only while it is shown
@@ -784,6 +949,14 @@ export function WorkflowsPage() {
       }}
       savedFile={savedFile}
       savedEdited={savedEdited}
+      note={moved}
+      onDeleteWorkflow={(w) =>
+        // the folder is read again whatever the answer: a refusal such as `changed` or `missing` says the list is stale
+        saveRemove(w, getWorkflowsHost()).then((r) => settleMove(w, r.ok ? null : r.why, t("wfform.deleted", { file: w.file })))
+      }
+      onRenameWorkflow={(w, to) =>
+        saveRename({ ok: true, file: to }, w, getWorkflowsHost()).then((r) => settleMove(w, r.ok ? null : r.why, t("wfform.renamed", { from: w.file, to })))
+      }
       form={
         form ? (
           <WorkflowForm

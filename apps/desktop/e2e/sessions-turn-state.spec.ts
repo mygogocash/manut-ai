@@ -143,7 +143,7 @@ test("an ended DSH chat restarts as a chat that continues DeepSeek Harness's own
   await open(page);
   await draft(page, "dsh");
   await send(page, "Remember PLUM-42.");
-  await expect(page.getByTestId("bubble-bot").last()).toHaveText("(mock DSH) You said: Remember PLUM-42.");
+  await expect(page.getByTestId("bubble-bot").last()).toHaveText("(DSH, Practice) You said: Remember PLUM-42.");
   await send(page, "/exit");
   await expect(page.getByTestId("session-status")).toHaveText("Ended");
   const restart = page.getByTestId("session-restart");

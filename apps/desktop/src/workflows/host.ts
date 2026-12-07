@@ -2,7 +2,7 @@ import { inTauri } from "../lib/tauri";
 import { sha256Hex } from "../runtime/http/sha256";
 import { allowancesOf, type Allowances } from "./allow";
 // Where the workflow files are read (item 77b). In the desktop app: the shell's `workflows_read`, which reads `~/.manut/workflows/`
-// and never changes a file there, `workflows_write` (item 271), which adds a new file, `workflows_replace` (item 271b), which replaces one only while it is unchanged, and `workflows_folder`, which makes the folder for Show folder (src-tauri/src/workflows.rs). In a plain
+// and never changes a file there, `workflows_write` (item 271), which adds a new file, `workflows_replace` (item 271b), which replaces one only while it is unchanged, `workflows_remove` and `workflows_rename` (item 271c), which delete or move one only while it is unchanged, and `workflows_folder`, which makes the folder for Show folder (src-tauri/src/workflows.rs). In a plain
 // browser (dev, e2e against the mock bridge) there is no shell: a mock lists the files a test puts in
 // `window.__manutMockWorkflows`.
 //
@@ -74,6 +74,9 @@ function writeWhy(e: unknown): WriteWhy {
   return (WRITE_WHYS as readonly string[]).includes(code) ? (code as WriteWhy) : "unwritable";
 }
 
+/** Item 271c: the shell's answer to a delete. */
+export type RemoveResult = { ok: true } | { ok: false; why: WriteWhy };
+
 export interface WorkflowsHost {
   readonly kind: "tauri" | "mock";
   /** Item 271: writes a NEW file `name` holding `text` in the folder, making the folder when it is not there. It never replaces a
@@ -83,6 +86,12 @@ export interface WorkflowsHost {
    *  digest of the card the person edits), so a change made elsewhere since is never overwritten (`changed`). A file that is not
    *  there is `missing`: an edit never makes one. */
   replace(name: string, text: string, was: string): Promise<WriteResult>;
+  /** Item 271c: deletes the file `name`, only while it is still the text whose SHA-256 is `was`. The shell drops the file's
+   *  allowance with it. A file that is not there is `missing`, one that changed since the card was drawn is `changed`. */
+  remove(name: string, was: string): Promise<RemoveResult>;
+  /** Item 271c: moves the file `from` to the name `to`, only while it is still the text whose SHA-256 is `was`, and never onto a
+   *  name that is taken (`exists`). The text is unchanged but an allowance is kept by file name, so the new name is not allowed. */
+  rename(from: string, to: string, was: string): Promise<WriteResult>;
   read(): Promise<ShellFolder>;
   /** Makes the folder when it is not there, and answers its path. */
   folder(): Promise<string>;
@@ -144,6 +153,23 @@ export class TauriWorkflowsHost implements WorkflowsHost {
     try {
       const { invoke } = await this.core();
       return { ok: true, path: String(await invoke<unknown>("workflows_replace", { name, text, was })) };
+    } catch (e) {
+      return { ok: false, why: writeWhy(e) };
+    }
+  }
+  async remove(name: string, was: string): Promise<RemoveResult> {
+    try {
+      const { invoke } = await this.core();
+      await invoke<unknown>("workflows_remove", { name, was });
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, why: writeWhy(e) };
+    }
+  }
+  async rename(from: string, to: string, was: string): Promise<WriteResult> {
+    try {
+      const { invoke } = await this.core();
+      return { ok: true, path: String(await invoke<unknown>("workflows_rename", { from, to, was })) };
     } catch (e) {
       return { ok: false, why: writeWhy(e) };
     }
@@ -225,8 +251,42 @@ export class MockWorkflowsHost implements WorkflowsHost {
     f.text = text;
     return { ok: true, path: `${c.path}/${name}` };
   }
+  /** The stand-in's own check of a file to act on, as the shell's `unchanged`: a plain name, a folder that is not a link, a file
+   *  that is there, and its text still the digest the card was drawn from. */
+  private held(name: string, was: string): { why: WriteWhy } | { file: ShellFile & { text: string } } {
+    const c = this.control;
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]*\.json$/.test(name)) return { why: "name" };
+    if (c.state === "link") return { why: "link" };
+    const f = c.files.find((x) => x.name === name);
+    if (!f || f.text === undefined) return { why: "missing" };
+    if (sha256Hex(f.text) !== was) return { why: "changed" };
+    return { file: { ...f, text: f.text } };
+  }
+  /** What the shell does after a file goes or moves: the allowance kept under the old name goes. */
+  private forget(name: string): void {
+    const next = { ...this.control.allowed };
+    delete next[name];
+    this.control.allowed = next;
+  }
+  async remove(name: string, was: string): Promise<RemoveResult> {
+    const h = this.held(name, was);
+    if ("why" in h) return { ok: false, why: h.why };
+    this.control.files = this.control.files.filter((x) => x.name !== name);
+    this.forget(name);
+    return { ok: true };
+  }
+  async rename(from: string, to: string, was: string): Promise<WriteResult> {
+    const c = this.control;
+    if (from === to || !/^[A-Za-z0-9][A-Za-z0-9._-]*\.json$/.test(to)) return { ok: false, why: "name" };
+    const h = this.held(from, was);
+    if ("why" in h) return { ok: false, why: h.why };
+    if (c.files.some((x) => x.name === to)) return { ok: false, why: "exists" };
+    c.files = c.files.map((x) => (x.name === from ? { ...x, name: to } : x)).sort((a, b) => (a.name < b.name ? -1 : 1));
+    this.forget(from);
+    return { ok: true, path: `${c.path}/${to}` };
+  }
   async project(project: string): Promise<ProjectCheck> {
-    const set = this.control.projects?.[project];
+    const set =this.control.projects?.[project];
     if (set) return set;
     const repos = this.g.__manutBranches ?? { "/home/you/code/manut": "feat/session-controls" };
     return repos[project] ? { real: project } : { why: "not_repo" };

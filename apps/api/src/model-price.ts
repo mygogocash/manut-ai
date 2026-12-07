@@ -219,7 +219,7 @@ export type GatewaySettings = { satangPerUsd: number; defaultCapSatang: number }
 /// and a number a safe integer. Anything else, a mistyped setting ("33.90",
 /// "3,390", 33.9, true) among them, answers null, so it stops the gateway
 /// instead of quietly pricing calls at some other number.
-function wholeSetting(raw: unknown, fallback: number, min: number, max: number): number | null {
+export function wholeSetting(raw: unknown, fallback: number, min: number, max: number): number | null {
   if (raw === undefined) return fallback;
   let value: number;
   if (typeof raw === "string") {

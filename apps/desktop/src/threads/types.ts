@@ -30,12 +30,22 @@ export interface ThreadRow {
  *  team's work (`task`) is never removed from here, and Practice's threads carry no kind and are archived where a screen offers it. */
 export const canRemove = (row: Pick<ThreadRow, "kind">): boolean => row.kind === "chat";
 
+/** One message of a thread as `thread.open` and `thread.older` give it. `files` (item 238d2) is on a person's message that carried a
+ *  kept text file: its name and its length in characters, never its words. */
+export interface ThreadMessage {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+  ts: number;
+  files?: { name: string; chars: number }[];
+}
+
 export interface ThreadOpenResult {
   thread: string;
   session_id: string;
   title: string;
   cwd: string;
-  messages: { id: string; role: "user" | "assistant"; text: string; ts: number }[];
+  messages: ThreadMessage[];
   running: boolean;
   model: string;
   provider: string;

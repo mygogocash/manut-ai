@@ -5,7 +5,6 @@
 /// phone goes "offline" with the browser, so the greyed view can be seen. Nothing leaves the page and nothing is kept:
 /// the pairing lives in memory and goes with a reload.
 import { DEFAULT_GRANT, answerOption, toBase64Url, importSharedSecret, type Grant } from "@manut/remote-channel";
-import type { PhonePush } from "./notify";
 import {
   type AskView,
   type ChatEvent,
@@ -15,6 +14,10 @@ import {
   type Message,
   type MessageView,
   type PairStep,
+  type PairedMac,
+  type Passkeys,
+  type PhonePush,
+  memoryVault,
   readSentFile,
   readLimit,
   readQuery,
@@ -24,8 +27,6 @@ import {
   systemTimers,
   type Timers,
 } from "@manut/machine-client";
-import type { Passkeys } from "./passkeys";
-import { memoryVault, type PairedMac } from "./vault";
 
 export const PRACTICE_DIGITS = "4821";
 /// How long the pretend agent takes to read a message sent to it (item 343b): long enough that Queued is seen first.
