@@ -71,6 +71,9 @@ export const setPreviewVault = (v: PreviewVault | null): void => {
 export interface VaultState {
   /** There is a folder to keep secrets for, so Save can be offered. */
   ready: boolean;
+  /** The keychain was read for this folder and these names and answered. Until then `kept` is not known, so a name must not be
+   *  called missing: "not read yet" and "kept nothing" are two states. */
+  checked: boolean;
   /** The names the project keeps a real value for. */
   kept: string[];
   /** Why the last save did not go through, as the shell's word, or null. */
@@ -85,17 +88,30 @@ export function usePreviewVault(folder: string | null, names: readonly string[])
   const [kept, setKept] = useState<string[]>([]);
   const [failed, setFailed] = useState<string | null>(null);
   const [reads, setReads] = useState(0);
+  // the folder and names the last successful read was for; a change of either makes the read pending again
+  const [readFor, setReadFor] = useState<string | null>(null);
   const key = names.join("\n");
+  const want = folder === null ? null : JSON.stringify([folder, key]);
   useEffect(() => {
     let live = true;
     if (!folder || !key) {
       setKept([]);
       return;
     }
+    const asked = JSON.stringify([folder, key]);
     getPreviewVault()
       .kept(folder, key.split("\n"))
-      .then((got) => live && setKept(got))
-      .catch(() => live && setKept([]));
+      .then((got) => {
+        if (!live) return;
+        setKept(got);
+        setReadFor(asked);
+      })
+      .catch(() => {
+        // a failed read is not "keeps nothing": `checked` stays false for this folder and these names
+        if (!live) return;
+        setKept([]);
+        setReadFor(null);
+      });
     return () => {
       live = false;
     };
@@ -123,5 +139,5 @@ export function usePreviewVault(folder: string | null, names: readonly string[])
     },
     [folder],
   );
-  return { ready: folder !== null, kept, failed, save, remove };
+  return { ready: folder !== null, checked: folder !== null && (!key || readFor === want), kept, failed, save, remove };
 }
