@@ -390,6 +390,7 @@ pub fn file_names(program: &str, os: Os) -> Vec<String> {
 }
 
 /// The first `dir/name` that `is_program` accepts.
+#[cfg(test)]
 pub fn resolve<X: Fn(&Path) -> bool>(program: &str, dirs: &[PathBuf], is_program: X, os: Os) -> Option<PathBuf> {
     let names = file_names(program, os);
     dirs.iter().flat_map(|d| names.iter().map(move |n| d.join(n))).find(|p| is_program(p))

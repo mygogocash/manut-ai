@@ -1,10 +1,12 @@
-import { createExecutionContext, runInDurableObject, waitOnExecutionContext } from "cloudflare:test";
+import { createExecutionContext, runDurableObjectAlarm, runInDurableObject, waitOnExecutionContext } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { EXPORT_SNAPSHOT_CHARS, HIDDEN, hideDetails, MAX_LIVE_CHAT_LINKS, wipeChatLinksTenant } from "../src/chat-link-store";
+import { EXPORT_SNAPSHOT_CHARS, HIDDEN, hideDetails, MAX_LIVE_CHAT_LINKS, MAX_SHARE_ASKS, SHARE_ASK_KEPT_MS, SHARE_ASK_MS, SNAPSHOT_MESSAGES, wipeChatLinksTenant }
+  from "../src/chat-link-store";
 import { forgetChatLinkSwitch } from "../src/chat-links";
 import worker, { type Env } from "../src/index";
 import { tenantCall, tenantDelete, tenantExport, tenantStub } from "../src/tenant-data";
-import { auditEntries, bindings, joinHelper, linkedOwner, setFlags, setupShop, WEB, type Shop } from "./people-fixtures";
+import { tenantSession } from "./authenticated-fixtures";
+import { admin, auditEntries, bindings, joinHelper, linkedOwner, setFlags, setupShop, WEB, type Shop } from "./people-fixtures";
 
 /// Chat links (chat-links.ts, chat-link-store.ts; docs/pilot-api.md, "Chat links"): the owner's routes with a shop's session and
 /// a helper's, the switch, the copy made from the conversation the shop keeps (frozen, masked, details hidden by default),
@@ -33,8 +35,19 @@ async function call(headers: { authorization?: string }, method: string, path: s
   return { status: response.status, headers: response.headers, body: (await response.json()) as Record<string, unknown> };
 }
 
-const create = (headers: { authorization?: string }, thread: string, includeDetails = false) =>
-  call(headers, "POST", "/v1/chat-links", { thread, includeDetails });
+type Ask = { id: string; kind: string; revision: number; expiresAt: number; options: { id: string; effect: string }[];
+  detail: Record<string, unknown> };
+const ask = (headers: { authorization?: string }, thread: string, includeDetails = false) =>
+  call(headers, "POST", "/v1/chat-links/ask", { thread, includeDetails });
+const decideAsk = (headers: { authorization?: string }, request: Pick<Ask, "id" | "revision">, approve: boolean) =>
+  call(headers, "POST", "/v1/chat-links/ask/decision", { approval: request.id, seenRevision: request.revision, approve });
+/// Makes a link the only way there is (item 331f): opens the ask, then says yes to it. A refused opening is answered as it
+/// came, so a test of a refusal reads the same whichever step refused.
+async function create(headers: { authorization?: string }, thread: string, includeDetails = false): Promise<Answer> {
+  const opened = await ask(headers, thread, includeDetails);
+  if (opened.status !== 200) return opened;
+  return decideAsk(headers, opened.body.request as Ask, true);
+}
 const list = (headers: { authorization?: string }) => call(headers, "GET", "/v1/chat-links");
 const stop = (headers: { authorization?: string }, id: string) => call(headers, "POST", "/v1/chat-links/stop", { id });
 
@@ -320,7 +333,7 @@ describe("the switch's default", () => {
     expect((bindings as unknown as Record<string, unknown>).CHAT_LINKS).toBeUndefined();
     const { shop, owner } = await ownedShop();
     const thread = await keep(shop, "Our prices", "Somtam is 60 baht");
-    const made = await call(owner, "POST", "/v1/chat-links", { thread, includeDetails: false });
+    const made = await ask(owner, thread);
     expect(made).toMatchObject({ status: 403, body: { error: "feature_disabled", feature: "chatLinks" } });
     expect(await storedKeys(shop)).toEqual([]);
   });
@@ -391,9 +404,9 @@ describe("making a link", () => {
   it("refuses a conversation the shop does not have, a body with any other field, and more than the cap", async () => {
     const { shop, owner } = await ownedShop();
     expect(await create(owner, "cht-000000000-000-00000000")).toMatchObject({ status: 404, body: { error: "thread_not_found" } });
-    expect(await call(owner, "POST", "/v1/chat-links", { thread: "cht-000000000-000-00000000", includeDetails: false, tenant: "x" }))
+    expect(await call(owner, "POST", "/v1/chat-links/ask", { thread: "cht-000000000-000-00000000", includeDetails: false, tenant: "x" }))
       .toMatchObject({ status: 400 });
-    expect(await call(owner, "POST", "/v1/chat-links", { thread: "nope", includeDetails: false })).toMatchObject({ status: 400 });
+    expect(await call(owner, "POST", "/v1/chat-links/ask", { thread: "nope", includeDetails: false })).toMatchObject({ status: 400 });
     const thread = await keep(shop, "Hi", "Hello");
     for (let i = 0; i < MAX_LIVE_CHAT_LINKS; i++) expect((await create(owner, thread)).status).toBe(200);
     expect(await create(owner, thread)).toMatchObject({ status: 409, body: { error: "too_many", max: MAX_LIVE_CHAT_LINKS } });
@@ -408,6 +421,245 @@ describe("making a link", () => {
     expect(await list(helper.headers)).toMatchObject({ status: 200, body: { links: [] } });
     expect(await stop(helper.headers, link.id)).toMatchObject({ status: 404, body: { error: "not_found" } });
     expect((await visit(link.url)).status).toBe(200);
+  });
+});
+
+/// The ask in the shop's object, read as it is kept.
+function storedAsk(shop: Shop, id: string): Promise<Record<string, unknown> | undefined> {
+  return runInDurableObject(tenantStub(bindings, shop.tenant), async (_instance, state) => {
+    const key = [...(await state.storage.list({ prefix: "chat-link-ask:" })).keys()].find((k) => k.endsWith(id));
+    return key ? state.storage.get<Record<string, unknown>>(key) : undefined;
+  });
+}
+
+/// Moves an ask's expiry into the past, as ten minutes going by would.
+function expireAsk(shop: Shop, id: string): Promise<void> {
+  return runInDurableObject(tenantStub(bindings, shop.tenant), async (_instance, state) => {
+    const key = [...(await state.storage.list({ prefix: "chat-link-ask:" })).keys()].find((k) => k.endsWith(id))!;
+    const stored = (await state.storage.get<{ record: { request: Record<string, unknown> } }>(key))!;
+    await state.storage.put(key, { ...stored, record: { ...stored.record, request: { ...stored.record.request, expiresAt: Date.now() - 1 } } });
+  });
+}
+
+const linksMade = async (shop: Shop) => (await auditEntries(shop.tenant)).filter((e) => e.action === "chat.link_created").length;
+
+describe("the share ask (item 331f)", () => {
+  it("refuses the old way: POST /v1/chat-links makes nothing, whatever it carries", async () => {
+    const { shop, owner } = await ownedShop();
+    const thread = await keep(shop, "Hi", "Hello");
+    for (const body of [{ thread, includeDetails: false }, { thread, includeDetails: false, approval: crypto.randomUUID() }, {}]) {
+      const made = await call(owner, "POST", "/v1/chat-links", body);
+      expect(made).toMatchObject({ status: 405, body: { error: "method_not_allowed" } });
+      expect(made.headers.get("allow")).toBe("GET");
+    }
+    expect(await storedKeys(shop)).toEqual([]);
+    expect(await linksMade(shop)).toBe(0);
+  });
+
+  it("names the exact conversation, what the link will show, who can open it and for how long, and makes nothing yet", async () => {
+    const { shop, owner } = await ownedShop();
+    const thread = await keep(shop, "Pay ฿1,250 to 081-234-5678", "Done");
+    const opened = await ask(owner, thread);
+    expect(opened.status).toBe(200);
+    expect(opened.headers.get("cache-control")).toBe("no-store");
+    const request = opened.body.request as Ask;
+    expect(request).toMatchObject({ kind: "public_post", revision: 1,
+      options: [{ id: "share", effect: "approve" }, { id: "keep", effect: "decline" }] });
+    expect(request.expiresAt - Date.now()).toBeGreaterThan(9 * 60 * 1000);
+    expect(request.expiresAt - Date.now()).toBeLessThanOrEqual(10 * 60 * 1000);
+    expect(request.detail).toEqual({ action: "chat.link.create", tenant: shop.tenant, shopName: shop.name, threadId: thread,
+      title: `Pay ${HIDDEN} to ${HIDDEN}`, messages: 2, includeDetails: false, access: "anyone_with_link", readOnly: true,
+      linkLastsMs: 7 * 24 * 60 * 60 * 1000, copiesNewest: SNAPSHOT_MESSAGES });
+    expect((await list(owner)).body.links).toEqual([]);
+    expect(await linksMade(shop)).toBe(0);
+    // With details, the ask shows the title the link will show: the words as they are.
+    expect(((await ask(owner, thread, true)).body.request as Ask).detail.title).toBe("Pay ฿1,250 to 081-234-5678");
+  });
+
+  it("settles once: the yes makes one link, and a replayed yes or a later no is refused already_decided with its link", async () => {
+    const { shop, owner } = await ownedShop();
+    const thread = await keep(shop, "Hi", "Hello");
+    const request = (await ask(owner, thread)).body.request as Ask;
+    const made = await decideAsk(owner, request, true);
+    expect(made).toMatchObject({ status: 200, body: { decision: { requestId: request.id, optionId: "share" } } });
+    const link = made.body.link as Link;
+    expect(link.url).toMatch(new RegExp(`^${WEB}/shared/`));
+    expect(made.headers.get("cache-control")).toBe("no-store");
+    expect(await decideAsk(owner, request, true)).toEqual(expect.objectContaining({ status: 409,
+      body: { error: "already_decided", linkId: link.id } }));
+    expect(await decideAsk(owner, request, false)).toMatchObject({ status: 409, body: { error: "already_decided", linkId: link.id } });
+    expect((await list(owner)).body.links as Link[]).toHaveLength(1);
+    expect(await linksMade(shop)).toBe(1);
+    // The secret is not kept with the ask either: a replay cannot show the link again.
+    expect(JSON.stringify(await storedAsk(shop, request.id))).not.toContain(link.url.split(".").pop()!);
+  });
+
+  it("makes one link when two yeses to the same ask race", async () => {
+    const { shop, owner } = await ownedShop();
+    const thread = await keep(shop, "Hi", "Hello");
+    const request = (await ask(owner, thread)).body.request as Ask;
+    const answers = await Promise.all([decideAsk(owner, request, true), decideAsk(owner, request, true)]);
+    expect(answers.map((a) => a.status).sort()).toEqual([200, 409]);
+    expect(await linksMade(shop)).toBe(1);
+  });
+
+  it("writes a no and makes nothing, and a yes after it is refused", async () => {
+    const { shop, owner } = await ownedShop();
+    const thread = await keep(shop, "Hi", "Hello");
+    const request = (await ask(owner, thread)).body.request as Ask;
+    const declined = await decideAsk(owner, request, false);
+    expect(declined).toMatchObject({ status: 200, body: { decision: { optionId: "keep" } } });
+    expect(declined.body.link).toBeUndefined();
+    expect(await decideAsk(owner, request, true)).toMatchObject({ status: 409, body: { error: "already_decided" } });
+    expect((await decideAsk(owner, request, true)).body.linkId).toBeUndefined();
+    expect(await linksMade(shop)).toBe(0);
+  });
+
+  it("refuses the next owner's yes to the last owner's ask, and leaves it undecided", async () => {
+    const { shop, owner } = await ownedShop();
+    const thread = await keep(shop, "Hi", "Hello");
+    const request = (await ask(owner, thread)).body.request as Ask;
+    expect((await admin("POST", "/v1/admin/shops/owner/unlink", { tenant: shop.tenant })).status).toBe(200);
+    const next = await linkedOwner(shop);
+    expect(await decideAsk(next.headers, request, true)).toMatchObject({ status: 403, body: { error: "approval_owner_mismatch" } });
+    expect(await linksMade(shop)).toBe(0);
+    expect(((await storedAsk(shop, request.id))!.record as { status: string }).status).toBe("pending");
+    // The next owner asks for themself, and their own yes makes the link.
+    expect((await create(next.headers, thread)).status).toBe(200);
+  });
+
+  it("refuses a yes whose owner was unlinked while it was on its way, and makes nothing", async () => {
+    const { shop, owner } = await ownedShop();
+    const thread = await keep(shop, "Hi", "Hello");
+    const request = (await ask(owner, thread)).body.request as Ask;
+    let release!: () => void;
+    let reached!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const waiting = new Promise<void>((resolve) => { reached = resolve; });
+    // The decision waits at the shop's object's door until the unlink below has happened.
+    const target = { ...bindings, TENANT: {
+      idFromName: (name: string) => bindings.TENANT.idFromName(name),
+      idFromString: (hex: string) => bindings.TENANT.idFromString(hex),
+      get: (id: DurableObjectId) => {
+        const stub = bindings.TENANT.get(id);
+        return { fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+          const r = new Request(input, init);
+          if (new URL(r.url).pathname === "/chat-links/ask/decision") { reached(); await gate; }
+          return stub.fetch(r);
+        } };
+      },
+    } } as unknown as Env;
+    const pending = send("/v1/chat-links/ask/decision", { method: "POST",
+      headers: { ...owner, "content-type": "application/json" },
+      body: JSON.stringify({ approval: request.id, seenRevision: request.revision, approve: true }) }, target);
+    await waiting;
+    expect((await admin("POST", "/v1/admin/shops/owner/unlink", { tenant: shop.tenant })).status).toBe(200);
+    release();
+    const answered = await pending;
+    expect(answered.status).toBe(403);
+    expect(await answered.json()).toEqual({ error: "approval_owner_mismatch" });
+    expect(await linksMade(shop)).toBe(0);
+  });
+
+  it("refuses the shop's own session a yes to an ask a linked owner opened", async () => {
+    const { shop, owner } = await ownedShop();
+    const thread = await keep(shop, "Hi", "Hello");
+    const request = (await ask(owner, thread)).body.request as Ask;
+    const own = await tenantSession(shop.tenant);
+    expect(await decideAsk(own, request, true)).toMatchObject({ status: 403, body: { error: "approval_owner_mismatch" } });
+    expect(await linksMade(shop)).toBe(0);
+  });
+
+  it("refuses a helper: they can neither ask to share Buddy's conversations nor settle the owner's ask", async () => {
+    const { shop, owner } = await ownedShop();
+    const helper = await joinHelper(shop);
+    const thread = await keep(shop, "Hi", "Hello");
+    expect(await ask(helper.headers, thread)).toMatchObject({ status: 403, body: { error: "not_yours" } });
+    const request = (await ask(owner, thread)).body.request as Ask;
+    expect(await decideAsk(helper.headers, request, true)).toMatchObject({ status: 403, body: { error: "not_yours" } });
+    expect(((await storedAsk(shop, request.id))!.record as { status: string }).status).toBe("pending");
+    expect(await linksMade(shop)).toBe(0);
+  });
+
+  it("refuses an expired ask 410, and an ask that never was 404, and makes nothing", async () => {
+    const { shop, owner } = await ownedShop();
+    const thread = await keep(shop, "Hi", "Hello");
+    const request = (await ask(owner, thread)).body.request as Ask;
+    await expireAsk(shop, request.id);
+    expect(await decideAsk(owner, request, true)).toMatchObject({ status: 410, body: { error: "approval_expired" } });
+    expect(await decideAsk(owner, { id: crypto.randomUUID(), revision: 1 }, true))
+      .toMatchObject({ status: 404, body: { error: "approval_not_found" } });
+    expect(await decideAsk(owner, { id: "not-an-ask", revision: 1 }, true)).toMatchObject({ status: 400 });
+    expect(await linksMade(shop)).toBe(0);
+  });
+
+  it("refuses a revision the owner did not see", async () => {
+    const { shop, owner } = await ownedShop();
+    const thread = await keep(shop, "Hi", "Hello");
+    const request = (await ask(owner, thread)).body.request as Ask;
+    expect(await decideAsk(owner, { id: request.id, revision: 2 }, true)).toMatchObject({ status: 409, body: { error: "changed" } });
+    expect(await linksMade(shop)).toBe(0);
+  });
+
+  it("leaves the ask waiting when its yes cannot make the link: the switch went off, or the conversation went", async () => {
+    const { shop, owner } = await ownedShop();
+    const thread = await keep(shop, "Hi", "Hello");
+    const request = (await ask(owner, thread)).body.request as Ask;
+    expect((await setFlags({ chatLinks: false })).status).toBe(200);
+    forgetChatLinkSwitch();
+    expect(await decideAsk(owner, request, true)).toMatchObject({ status: 403, body: { error: "feature_disabled" } });
+    expect((await setFlags({ chatLinks: true })).status).toBe(200);
+    const removal = (await call(owner, "POST", "/v1/chat/threads/removal", { id: thread, title: "Hi" })).body.request as Ask;
+    await call(owner, "POST", "/v1/chat/threads/removal/decision", { approval: removal.id, seenRevision: 1, approve: true });
+    expect((await call(owner, "POST", "/v1/chat/threads/remove", { id: thread, approval: removal.id })).status).toBe(200);
+    expect(await decideAsk(owner, request, true)).toMatchObject({ status: 404, body: { error: "thread_not_found" } });
+    const kept = (await storedAsk(shop, request.id))!.record as { status: string; request: { detail: { title: string } } };
+    // The deletion took the conversation's words out of the ask, and the ask is still undecided.
+    expect(kept).toMatchObject({ status: "pending", request: { detail: { title: "" } } });
+    expect(await linksMade(shop)).toBe(0);
+  });
+
+  it("refuses an ask past MAX_SHARE_ASKS kept", async () => {
+    const { shop, owner } = await ownedShop();
+    const thread = await keep(shop, "Hi", "Hello");
+    for (let i = 0; i < MAX_SHARE_ASKS; i++) expect((await ask(owner, thread)).status).toBe(200);
+    expect(await ask(owner, thread)).toMatchObject({ status: 409, body: { error: "too_many_asks", max: MAX_SHARE_ASKS } });
+  });
+
+  it("sweeps an ask past its kept time by the shop's alarm, with no new ask, and keeps one still inside it", async () => {
+    const { shop, owner } = await ownedShop();
+    const thread = await keep(shop, "Hi", "Hello");
+    const stub = tenantStub(bindings, shop.tenant);
+    const before = Date.now();
+    const opened = (await ask(owner, thread)).body.request as Ask;
+    // The alarm is set for the ask's kept time, so it comes back without anyone opening another ask.
+    const armed = await runInDurableObject(stub, (_instance, state) => state.storage.getAlarm());
+    expect(armed).not.toBeNull();
+    expect(armed!).toBeGreaterThanOrEqual(before + SHARE_ASK_MS + SHARE_ASK_KEPT_MS);
+    const runAlarm = async () => {
+      await runInDurableObject(stub, (_instance, state) => state.storage.setAlarm(Date.now() + 60_000));
+      await runDurableObjectAlarm(stub);
+    };
+    // Expired but inside its kept time: a replayed decision still finds it.
+    await expireAsk(shop, opened.id);
+    await runAlarm();
+    expect(await storedAsk(shop, opened.id)).toBeDefined();
+    // Past it: gone, with its chat title.
+    await runInDurableObject(stub, async (_instance, state) => {
+      const key = [...(await state.storage.list({ prefix: "chat-link-ask:" })).keys()][0]!;
+      const stored = (await state.storage.get<{ record: { request: Record<string, unknown> } }>(key))!;
+      await state.storage.put(key, { ...stored, record: { ...stored.record, request: { ...stored.record.request, expiresAt: Date.now() - SHARE_ASK_KEPT_MS - 1 } } });
+    });
+    await runAlarm();
+    expect(await storedAsk(shop, opened.id)).toBeUndefined();
+  });
+
+  it("wipes the asks with the shop", async () => {
+    const { shop, owner } = await ownedShop();
+    const thread = await keep(shop, "Hi", "Hello");
+    await ask(owner, thread);
+    await runInDurableObject(tenantStub(bindings, shop.tenant), (_instance, state) => wipeChatLinksTenant(state.storage, shop.tenant));
+    expect(await storedKeys(shop)).toEqual([]);
   });
 });
 
