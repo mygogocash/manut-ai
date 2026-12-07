@@ -6,7 +6,7 @@
 import { Button, Switch } from "@manut/ui-kit";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { fill } from "../strings/frame";
-import type { Done, RoutineItem, ScheduledApi } from "./model";
+import type { Done, RoutineAsk, RoutineItem, ScheduledApi } from "./model";
 import type { ControlsWords } from "./words";
 import "./controls.css";
 
@@ -71,7 +71,7 @@ export function ScheduledPage({ words: w, api }: ScheduledPageProps) {
   const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState<{ id: string; text: string } | null>(null);
   // At most one routine has a question open (turning on night replies, or Remove): asked once, answered by its own buttons.
-  const [asking, setAsking] = useState<{ id: string; what: "night" | "remove" } | null>(null);
+  const [asking, setAsking] = useState<{ id: string; what: "night" | "remove"; ask?: RoutineAsk } | null>(null);
 
   /** One change: the row it answers with replaces the old one, a refusal is said in words under the row, nothing else moves. */
   async function change(id: string, run: () => Promise<Done<RoutineItem>>) {
@@ -91,21 +91,53 @@ export function ScheduledPage({ words: w, api }: ScheduledPageProps) {
     } else setNote({ id, text: refusalWords(w, got.code) });
   }
 
-  async function remove(id: string) {
+  /** Step 1 of Remove, from the Remove button: opens the ask naming this routine. Nothing is removed by opening it. */
+  async function openRemoval(r: RoutineItem) {
     if (busy) return;
-    setBusy(id);
+    setBusy(r.id);
     setNote(null);
-    let got: Done<string>;
+    let got: Done<RoutineAsk>;
     try {
-      got = await api.remove(id);
+      got = await api.openRemoval(r);
     } catch {
       got = { ok: false, code: "network" };
     }
     setBusy(null);
-    if (got.ok || (!got.ok && got.code === "not_found")) {
+    if (got.ok) setAsking({ id: r.id, what: "remove", ask: got.value });
+    else setNote({ id: r.id, text: refusalWords(w, got.code) });
+  }
+
+  /** Step 2, then step 3, only from the Remove it button: the yes is settled first, and the removal uses exactly that yes. */
+  async function remove(id: string, ask: RoutineAsk) {
+    if (busy) return;
+    setBusy(id);
+    setNote(null);
+    let got: Done<unknown>;
+    try {
+      const yes = await api.decideRemoval(ask, true);
+      got = yes.ok ? await api.remove(id, ask) : yes;
+    } catch {
+      got = { ok: false, code: "network" };
+    }
+    setBusy(null);
+    if (got.ok || got.code === "not_found") {
       setAsking(null);
       setItems((now) => (now ?? []).filter((r) => r.id !== id));
-    } else setNote({ id, text: refusalWords(w, got.code) });
+    } else {
+      setAsking(null);
+      setNote({ id, text: refusalWords(w, got.code) });
+    }
+  }
+
+  /** Keep sends the owner's no so the ask settles at once and cannot be used later. If that fails the ask runs out by itself. */
+  async function keep(ask: RoutineAsk) {
+    if (busy) return;
+    setAsking(null);
+    try {
+      await api.decideRemoval(ask, false);
+    } catch {
+      // Ten minutes, and the ask is over: nothing else to do.
+    }
   }
 
   if (failed !== null) {
@@ -165,7 +197,7 @@ export function ScheduledPage({ words: w, api }: ScheduledPageProps) {
                   kind="quiet"
                   disabled={busy !== null}
                   aria-label={fill(w.removeNamed, { name: r.name })}
-                  onClick={() => setAsking({ id: r.id, what: "remove" })}
+                  onClick={() => void openRemoval(r)}
                   testId="routine-remove"
                 >
                   {w.remove}
@@ -208,14 +240,14 @@ export function ScheduledPage({ words: w, api }: ScheduledPageProps) {
                   </div>
                 </div>
               )}
-              {asking?.id === r.id && asking.what === "remove" && (
+              {asking?.id === r.id && asking.what === "remove" && asking.ask && (
                 <div className="pc-ask" role="group" aria-label={fill(w.removeNamed, { name: r.name })} data-testid="remove-ask">
-                  <p>{w.removeAsk}</p>
+                  <p>{fill(w.removeAsk, { name: r.name })}</p>
                   <div className="pc-actions">
-                    <Button kind="danger" busy={mine} busyLabel="…" onClick={() => void remove(r.id)} testId="remove-yes">
+                    <Button kind="danger" busy={mine} busyLabel="…" onClick={() => void remove(r.id, asking.ask!)} testId="remove-yes">
                       {w.removeYes}
                     </Button>
-                    <Button kind="quiet" disabled={mine} onClick={() => setAsking(null)} testId="remove-keep">
+                    <Button kind="quiet" disabled={mine} onClick={() => void keep(asking.ask!)} testId="remove-keep">
                       {w.keepRoutine}
                     </Button>
                   </div>

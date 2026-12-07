@@ -8,6 +8,7 @@ import { readStorage as read, writeStorage as write } from "./storage";
 import { t } from "../i18n";
 import { createWakeWatch, WAKE_TICK_MS } from "./wake";
 import { inTauri } from "./tauri";
+import { isMacPlatform } from "./platform";
 import { machineEnabled, machineSetting } from "../remote/machine";
 
 const CLOSE_KEY = "manut.window.close";
@@ -203,4 +204,3 @@ export async function onWindowHidden(): Promise<void> {
   if (shown) write(HIDDEN_NOTED_KEY, "1");
 }
 
-export const isMacPlatform = () => typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);

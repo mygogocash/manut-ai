@@ -158,8 +158,10 @@ markdown), and (this branch) the lane row and its mono branch tag, and the pane'
 result that was read, the lines in which the runner said what was wrong and the end of the run's output, as the board's Tests box
 draws a run. The test results are the canvas's: one tag ("Checked: 14 tests passed", beside "Tests failed", "Not run yet" and
 "Running tests" in the working tag) and one line ("Edited 3 files and ran 14 tests", item 250). Part (item 247): each turn's
-activity line ends with the tokens its agent reported (Claude Code), and its cost in baht when one was reported; one row per turn,
-not per model call, and Codex and Pi report none yet. Lacks: the trace with tokens and baht per call.
+activity line ends with the tokens its agent reported (Claude Code; since item 247b Codex, from the change in its thread's
+running token totals across the turn, and pi and oh-my-pi, from each assistant message's `usage` added up), and its cost in baht
+when one was reported; one row per turn, not per model call. The lane's pane ends its chips' row with the chat header's cost
+line, the lane's tally since it was opened (item 247b). Lacks: the trace with tokens and baht per call.
 
 ## Needs the owner
 
@@ -1207,7 +1209,7 @@ start, so a file changed by hand never starts what the page would refuse.
     with `asks_in` is (its `mode` option, else `session/set_mode`), the running turn stops, its cards expire, and nothing
     is sent until it confirms; one that will not go back gets nothing more. One that opens in a mode named as skipping
     asks (`acp_chat::SKIPS_ASKS`: `acceptEdits`, `auto`, `bypassPermissions`, `dontAsk`, `always-approve`,
-    `auto-review`, `yolo`, `danger-full-access`, in any case and spelling) is sent nothing, with the same sentence. An
+    `auto-review`, `yolo`, `danger-full-access`, `auto_edit`, in any case and spelling) is sent nothing, with the same sentence. An
     agent that earns more after a real run still becomes a generic ACP row with its own `asks_in`, and the registry then
     lists it as already there.
   - Not done: entries that need an environment variable stay not offered until the owner decides where such secrets live

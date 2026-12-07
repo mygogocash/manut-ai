@@ -5,9 +5,12 @@
 /// on the phone") gives the greeting, "{n} need you", Buddy's morning brief and the tabs; a request's card says what it
 /// does and shows its exact words, as the approval page does. Signing in uses the join page's words (join/strings.ts).
 
-import { attachEn, macEn, type ControlsWords, type DataWords, type MacStrings, type SettingsWords, type SitesWords } from "@manut/mobile-ui";
-import type { CompanionRefusal } from "./companion";
-import type { AttachWords } from "@manut/mobile-ui";
+import type { AttachWords } from "../chat/Attach";
+import type { CompanionRefusal } from "../cloud/companion";
+import type { ControlsWords } from "../controls/words";
+import type { DataWords, SitesWords } from "../controls/dataWords";
+import type { SettingsWords } from "../settings/words";
+import { attachEn, macEn, type MacStrings } from "./mac";
 
 export type AppStrings = {
   locale: string;
@@ -65,6 +68,10 @@ export type AppStrings = {
     deck: string;
     allClear: string;
     needsYouCount: string;
+    /// The morning brief (item 350a): Home's first card, its dismiss button, and its mark in the Manut thread.
+    brief: string;
+    briefDismiss: string;
+    briefMark: string;
   };
   /// The words of Settings and Search in the mobile shell (item 340), under the same keys the phone's dictionaries use
   /// (apps/desktop/src/i18n/<lang>/phone.ts), so the one screen is drawn with either. Workspace, never shop.
@@ -90,6 +97,8 @@ export type AppStrings = {
     you: string;
     sending: string;
     notSent: string;
+    /// The receipt of a send whose answer never came (the connection failed): it may have gone, so it is not "Didn't send".
+    notConfirmed: string;
     tryAgain: string;
     earlier: string;
     loading: string;
@@ -98,6 +107,8 @@ export type AppStrings = {
     noOwned: string;
     /// Why it could not be read, or a message not sent.
     why: Record<CompanionRefusal, string>;
+    /// Reading earlier messages failed because the connection did: nothing was being sent, so it says only that.
+    olderOffline: string;
     /// A helper handing the owner a request they may not decide.
     passOnNote: (owner: string) => string;
     passOn: (owner: string) => string;
@@ -169,6 +180,8 @@ export type AppStrings = {
   outdated: string;
 
   sent: string;
+  /** The same answer in Practice, which sends nothing: it must not say a send happened. */
+  practiceSent: string;
   sending: string;
   sendFailed: (line: boolean) => string;
   sendUnknown: string;
@@ -220,9 +233,9 @@ export type AppStrings = {
   };
 };
 
-// The Your Mac tab's words and their type live in @manut/mobile-ui (item 335b), which the iPhone app's frame reads too.
+// The Your Mac tab's words and their type live in ./mac (item 335b), which the iPhone app's frame reads too.
 // They keep their names here for what imports them from this file.
-export { fileWords, machineManagementWords, macEn, previewWords, simWords, type MacStrings } from "@manut/mobile-ui";
+export { fileWords, machineManagementWords, macEn, previewWords, simWords, type MacStrings } from "./mac";
 
 /// Who decided, as the app can tell: the person, the shop's owner (from the LINE link or another way), a helper whose
 /// name the app is not told, or someone in a role this build does not know.
@@ -337,6 +350,9 @@ export const en: AppStrings = {
     deck: "Right now",
     allClear: "Nothing needs you",
     needsYouCount: "Needs you, {count} waiting",
+    brief: "Morning brief",
+    briefDismiss: "Dismiss the morning brief",
+    briefMark: "Daily summary",
   },
   controls: {
     scheduled: "Scheduled",
@@ -365,7 +381,7 @@ export const en: AppStrings = {
     nightNotNight: "Night replies are only for a routine that runs in a window crossing midnight, such as 21:00 to 08:00.",
     remove: "Remove",
     removeNamed: "Remove {name}",
-    removeAsk: "Remove this routine? It stops running and its past runs are deleted. This cannot be undone.",
+    removeAsk: "Remove “{name}”? It stops running and its past runs are deleted. This cannot be undone.",
     removeYes: "Remove it",
     keepRoutine: "Keep it",
     notFound: "That is gone already.",
@@ -599,11 +615,13 @@ export const en: AppStrings = {
     you: "You",
     sending: "Sending",
     notSent: "Didn't send",
+    notConfirmed: "Not confirmed",
     tryAgain: "Try again",
     earlier: "Show earlier messages",
     loading: "Opening your chat with Manut",
     empty: "Say hello to Manut. Anything public, costly or final still asks you first, here in this chat.",
     noOwned: "Chatting with Manut belongs to a workspace's owner. What waits for you is here.",
+    olderOffline: "Manut AI could not load earlier messages, as the connection failed. Try again in a moment.",
     why: {
       offline: "Manut AI could not confirm this was sent, as the connection failed. Check your chat before you try again.",
       signed_out: "You're signed out. Sign in again to chat with Manut.",
@@ -687,6 +705,7 @@ export const en: AppStrings = {
   outdated: "This needs a newer Manut AI to answer. Open Manut AI on the Mac.",
 
   sent: "Approved and sent.",
+  practiceSent: "Approved. Practice sends nothing.",
   sending: "Approved. It's being sent now, once.",
   sendFailed: (line) =>
     line ? "You approved, but LINE did not accept the reply. Nothing was sent." : "You approved, but it could not be done. Nothing was sent.",

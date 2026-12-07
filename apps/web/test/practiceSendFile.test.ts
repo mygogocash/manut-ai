@@ -3,7 +3,7 @@
 // the read acknowledgement the phone shows as Seen. Its waits run on a clock the test moves.
 import type { MacLink, Message, MessageView, Timers } from "@manut/machine-client";
 import { describe, expect, it } from "vitest";
-import { PRACTICE_TAKES_MS, practiceBackend } from "../src/app/mac/practice";
+import { PRACTICE_TAKES_MS, practiceBackend } from "@manut/mobile-ui";
 
 /** A clock the test moves: each wait runs once the clock passes it. */
 function manualTimers() {

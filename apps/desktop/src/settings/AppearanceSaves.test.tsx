@@ -197,6 +197,7 @@ describe("Settings > Appearance, used", () => {
       { name: "the bubble style", id: "bubbles-seg", pick: "Solid", was: "Soft", key: "manut.look", read: () => store.getState().ui.look.bubbles, before: "soft", after: "solid" },
       { name: "the text size", id: "text-seg", pick: "Large", was: "Medium", key: "manut.look", read: () => store.getState().ui.look.text, before: "medium", after: "large" },
       { name: "the chat width", id: "width-seg", pick: "Wide", was: "Medium", key: "manut.look", read: () => store.getState().ui.look.width, before: "medium", after: "wide" },
+      { name: "the font", id: "font-seg", pick: "Geist", was: "System", key: "manut.look", read: () => store.getState().ui.look.font, before: "system", after: "geist" },
     ];
 
     it.each(rows)("$name: not Saved, the control back on the old choice, the stored copy as it was, and the try that goes through says Saved", async ({ id, pick, was, key, read, before, after }) => {

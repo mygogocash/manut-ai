@@ -180,20 +180,20 @@ describe("the two alerts quiet hours never silence", () => {
 describe("a helper's new device, as the owner is told", () => {
   // The canvas's board "States: people and roles": "Mint signed in on a new device. ... If this was not Mint, remove access."
   type Helper = NonNullable<Extract<Outside, { kind: "new_device" }>["helper"]>;
-  const signedIn = (over: Partial<Helper> = {}): Outside => ({ kind: "new_device", helper: { name: "Mint", shop: "Baan Mali", at: at("21:05"), ...over } });
+  const signedIn = (over: Partial<Helper> = {}): Outside => ({ kind: "new_device", helper: { name: "Mint", shop: "Northlight Studio", at: at("21:05"), ...over } });
   const day = (hhmm: string, now: string, nowDay = 24) => dayTime(at(hhmm), at(now, nowDay));
 
   it("names the helper and the shop, says when, and rings", () => {
     expect(presentOutside(signedIn(), ctx({ now: at("21:06") }))).toMatchObject({
       title: "Mint signed in on a new device",
-      body: `Baan Mali, ${day("21:05", "21:06")}. If this was not Mint, remove access.`,
+      body: `Northlight Studio, ${day("21:05", "21:06")}. If this was not Mint, remove access.`,
       sound: true,
     });
   });
 
   it("says the day first when the sign-in was not today, so one from yesterday is never taken for one from this morning", () => {
     const body = presentOutside(signedIn(), ctx({ now: at("08:10", 25) }))!.body;
-    expect(body).toBe(`Baan Mali, ${day("21:05", "08:10", 25)}. If this was not Mint, remove access.`);
+    expect(body).toBe(`Northlight Studio, ${day("21:05", "08:10", 25)}. If this was not Mint, remove access.`);
     expect(body).toContain("Nov 24");
   });
 
@@ -208,7 +208,7 @@ describe("a helper's new device, as the owner is told", () => {
   it("names neither the helper nor the shop while details are hidden", () => {
     const s = presentOutside(signedIn(), ctx({ hideDetails: true }))!;
     expect(s).toMatchObject({ title: "Manut AI", body: "Something needs you.", sound: true });
-    expect(JSON.stringify(s)).not.toMatch(/Mint|Baan Mali/);
+    expect(JSON.stringify(s)).not.toMatch(/Mint|Northlight Studio/);
   });
 
   it("is what notify-rules rules on a new sign-in: shown, with a sound, Look first and Later, nothing named when hidden", () => {
@@ -226,7 +226,7 @@ describe("a helper's new device, as the owner is told", () => {
     const s = presentOutside(signedIn({ name: "  ", shop: "", at: Number.NaN }), ctx({ now: at("21:06") }))!;
     expect(s.title).toBe("Helper signed in on a new device");
     expect(s.body).toBe(`a workspace, ${day("21:06", "21:06")}. If this was not Helper, remove access.`);
-    expect(presentOutside(signedIn({ name: "  Mint  ", shop: " Baan Mali " }), ctx())!.title).toBe("Mint signed in on a new device");
+    expect(presentOutside(signedIn({ name: "  Mint  ", shop: " Northlight Studio " }), ctx())!.title).toBe("Mint signed in on a new device");
   });
 
   it("is worded in every language the app speaks, with the names and the time in place and no slot left open", () => {
@@ -235,7 +235,7 @@ describe("a helper's new device, as the owner is told", () => {
       const s = presentOutside(signedIn(), ctx({ now: at("21:06") }))!;
       expect(s.title, l).toBe(t("out.helperDeviceTitle", { helper: "Mint" }));
       expect(s.title, l).toContain("Mint");
-      expect(s.body, l).toContain("Baan Mali");
+      expect(s.body, l).toContain("Northlight Studio");
       expect(s.body, l).toContain("Mint");
       expect(s.body, l).toContain(day("21:05", "21:06"));
       expect(`${s.title} ${s.body}`, l).not.toMatch(/\{\w+\}/);

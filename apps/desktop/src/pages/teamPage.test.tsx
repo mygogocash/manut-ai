@@ -180,7 +180,7 @@ describe("empty and helping", () => {
 
   it("lists a helper's shop under its owner's name, with no Add, no Pause and no tile for adding", () => {
     setLang("en");
-    const html = draw(<TeamView members={[lead]} helped={{ name: "Baan Mali", owner: "Fon" }} pause={ready()} add={add} />);
+    const html = draw(<TeamView members={[lead]} helped={{ name: "Northlight Studio", owner: "Fon" }} pause={ready()} add={add} />);
     expect(html).not.toContain('data-testid="team-add-open"');
     expect(html).not.toContain('data-testid="team-add-tile"');
     expect(html).not.toContain('data-testid="pause-open"');
@@ -313,7 +313,7 @@ describe("pause everyone, in the top bar", () => {
   });
 
   it("leaves the top bar empty where there is nobody to pause and nothing to add: a person who only helps", () => {
-    const html = draw(<TeamView members={[lead]} pause={ready({ members: [] })} helped={{ name: "Baan Mali", owner: "Fon" }} />);
+    const html = draw(<TeamView members={[lead]} pause={ready({ members: [] })} helped={{ name: "Northlight Studio", owner: "Fon" }} />);
     expect(html).not.toContain('data-testid="team-add-open"');
     expect(html).not.toContain('data-testid="pause-open"');
   });
@@ -435,7 +435,7 @@ describe("telling a screen reader", () => {
   });
 
   it("is there for a person who only helps too, since a tile of Manut's can change there", () => {
-    expect(draw(<TeamView members={[lead]} helped={{ name: "Baan Mali", owner: "Fon" }} />)).toContain('data-testid="team-say"');
+    expect(draw(<TeamView members={[lead]} helped={{ name: "Northlight Studio", owner: "Fon" }} />)).toContain('data-testid="team-say"');
   });
 });
 

@@ -149,7 +149,7 @@ for (const theme of ["dark", "light"] as const) {
     await expect(page.getByTestId("bubble-user")).toHaveText("run the tests");
     // the sent text leaves the composer (it is not kept as unsent text)
     await expect(page.getByTestId("composer")).toHaveValue("");
-    await expect(page.getByTestId("bubble-bot")).toHaveText("(mock Claude Code) You said: run the tests");
+    await expect(page.getByTestId("bubble-bot")).toHaveText("(Claude Code, Practice) You said: run the tests");
     const all = await calls(page);
     const st = all.find((x) => x.op === "chat.start")!;
     expect(st).toMatchObject({ agent: "claude", cwd: "/home/you/work/api-server" });
@@ -324,7 +324,7 @@ test("OmO opens as a chat that answers; DSH opens DeepSeek Harness as a chat wit
   await expect(page.getByTestId("draft-note")).toHaveText("OmO starts in scratch with your first message");
   await page.getByTestId("composer").fill("hi");
   await page.keyboard.press("Enter");
-  await expect(page.getByTestId("bubble-bot")).toHaveText("(mock OmO) You said: hi");
+  await expect(page.getByTestId("bubble-bot")).toHaveText("(OmO, Practice) You said: hi");
   expect((await calls(page)).find((c) => c.op === "chat.start")).toMatchObject({ agent: "omo", cwd: "/home/you/.manut/scratch" });
 
   await page.getByTestId("session-new").click();
@@ -333,11 +333,11 @@ test("OmO opens as a chat that answers; DSH opens DeepSeek Harness as a chat wit
   await expect(page.getByTestId("draft-note")).toHaveText("DSH starts in scratch with your first message");
   await page.getByTestId("composer").fill("Remember PLUM-42.");
   await page.keyboard.press("Enter");
-  await expect(page.getByTestId("bubble-bot").last()).toHaveText("(mock DSH) You said: Remember PLUM-42.");
+  await expect(page.getByTestId("bubble-bot").last()).toHaveText("(DSH, Practice) You said: Remember PLUM-42.");
   await expect(page.getByTestId("session-status")).toHaveText("Ready");
   await page.getByTestId("composer").fill("What was the codeword?");
   await page.keyboard.press("Enter");
-  await expect(page.getByTestId("bubble-bot").last()).toHaveText("(mock DSH) You said: What was the codeword?");
+  await expect(page.getByTestId("bubble-bot").last()).toHaveText("(DSH, Practice) You said: What was the codeword?");
   // a chat, never a terminal: no Terminal toggle, no PTY start, and one chat that the second message continued
   await expect(page.getByTestId("session-terminal-toggle")).toHaveCount(0);
   await expect(page.getByTestId("terminal")).toHaveCount(0);

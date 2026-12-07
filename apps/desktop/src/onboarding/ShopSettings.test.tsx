@@ -15,9 +15,9 @@ describe("Settings' Your workspace group", () => {
 
   it("names the workspace the setup kept, and offers to set them up again", () => {
     setLang("en");
-    const html = renderToString(<ShopSettings shop={{ ...EMPTY_SHOP, person: "Fon", shop: "Baan Mali", places: ["line"] }} onSetUp={noop} />);
+    const html = renderToString(<ShopSettings shop={{ ...EMPTY_SHOP, person: "Fon", shop: "Northlight Studio", places: ["line"] }} onSetUp={noop} />);
     const text = words(html);
-    expect(text).toMatch(/Your workspace Baan Mali Its name, what you do and where people write to you, kept on this computer. Set up again/);
+    expect(text).toMatch(/Your workspace Northlight Studio Its name, what you do and where people write to you, kept on this computer. Set up again/);
     expect(html).toMatch(/<button type="button" class="st-btn"[^>]*data-testid="set-shop-setup"[^>]*>Set up again<\/button>/);
     expect(html.split("<button").length - 1).toBe(1);
   });
