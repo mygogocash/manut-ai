@@ -4,10 +4,24 @@
 export { MobileHostProvider, useMobileHost, type HostHaptics, type MobileHost, type ShellStart, type WorkspaceChat, type WorkspaceChats, type YourMacProps } from "./host";
 export type { PinnedTab } from "./shell/model";
 export { FRAME_WORD_KEYS, fill, shellWordsOf, type FrameWordKey, type FrameWords, type MobileStrings, type MobileWords } from "./strings/frame";
-export { attachEn, fileWords, machineManagementWords, macEn, previewWords, simWords, type MacStrings } from "./strings/mac";
+export { attachEn, editorWords, fileWords, machineManagementWords, macEn, previewWords, simWords, type MacStrings } from "./strings/mac";
 export { answerOf, ApprovalCard, CommandBox, NoteBanner, QuestionCard, SettledAsk } from "./asks/AskCards";
 export { MachineActions, NewThread, OperationNote, Picture, SendMessage } from "./mac/MachineWork";
 export { Notify } from "./mac/Notify";
+// The Your Mac tab and its panels (item rfd2 moved them here from apps/web/src/app/mac, so the phone and the web app both
+// draw the one copy), Practice mode's pretend Mac, and the QR scanner the tab takes as a prop.
+export { MacTab } from "./mac/MacTab";
+export { MachineManagement, MachineTelemetry, UpdateAll } from "./mac/Management";
+export { MachinePreviewPanel, PreviewScreen } from "./mac/Preview";
+export { MachineTerminalPanel, TerminalScreen } from "./mac/Terminal";
+export { MachineSimulatorsPanel } from "./mac/Simulators";
+export { MachineEditorPanel } from "./mac/Editor";
+export { MachineDrafts, MachineFilesPanel, RemoteFileEditor, RemoteFileView } from "./mac/Files";
+export { browserScanner, type Scanner } from "./mac/scan";
+export type { OpenedLink } from "./mac/opened";
+export { PRACTICE_DIGITS, PRACTICE_MAC_OFF, PRACTICE_REPORT, PRACTICE_TAKES_MS, practiceBackend, type PracticeBackend } from "./mac/practice";
+// The whole table of the owner's web app and the phone (item rfd2 moved it from apps/web/src/app/strings.ts).
+export { appStrings, en as appEn, type AppStrings, type Who } from "./strings/app";
 export { useMachines } from "./mac/useMachines";
 export type { HostSettings, SettingsPrefs, TextSize, Theme } from "./settings/model";
 export { SEARCH_WORD_KEYS, SETTINGS_WORD_KEYS, settingsWordsOf, type SettingsWords } from "./settings/words";
@@ -32,10 +46,14 @@ export {
   type CloudMessage, type CloudThread, type FeedKind, type FeedPost, type FeedWords, type ReadOf, type ThreadPage,
 } from "./cloud/reads";
 export {
-  COMPANION_THREAD, askKey, decideInCloud, mayAnswerHere, offlineReadOf, useWorkspaceReads, workspaceOf,
+  COMPANION_THREAD, FEED_MAX_PAGES, askKey, decideInCloud, mayAnswerHere, offlineReadOf, useWorkspaceReads, workspaceOf,
   type KeepWords, type Part, type WorkspaceReads, type WorkspaceReadsInput,
 } from "./cloud/useWorkspaceReads";
 export { CloudChatPage, CloudManutPage, FeedCard, ReadError } from "./cloud/CloudPages";
+export {
+  BRIEF_FRESH_MS, briefCardOf, briefsOf, dismissBrief, dismissedBriefs, threadWithBriefs,
+  type Brief, type BriefSource, type BriefStorage, type ThreadEntry,
+} from "./cloud/brief";
 export { cloudReadsEn, type CloudReadsWords } from "./strings/cloudReads";
 export { cloudEn, type CloudWords } from "./strings/cloud";
 export {

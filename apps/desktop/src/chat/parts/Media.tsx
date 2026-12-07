@@ -112,16 +112,18 @@ const FileIcon = () => (
 );
 
 /** One compact row for a file that is not a picture: icon, name, size, then its actions (`children`). */
-export function FileRow({ name, size, title, testId, children }: { name: string; size: number; title: string; testId: string; children?: ReactNode }) {
+export function FileRow({ name, size, title, testId, children }: { name: string; size?: number; title: string; testId: string; children?: ReactNode }) {
   return (
     <div className="media-file" data-testid={testId} title={title}>
       <FileIcon />
       <span className="media-name" data-testid="media-file-name">
         {name}
       </span>
-      <span className="media-size" data-testid="media-file-size">
-        {fileSize(size)}
-      </span>
+      {size !== undefined && (
+        <span className="media-size" data-testid="media-file-size">
+          {fileSize(size)}
+        </span>
+      )}
       {children}
     </div>
   );

@@ -21,6 +21,7 @@
 import { Chip } from "@manut/ui-kit";
 import { useLanePorts } from "../running/ports";
 import { SessionRunning } from "../running/SessionRunning";
+import { CostLine } from "../chat/parts/Header";
 import "./lanepane.css";
 import { LaneFiles } from "./LaneFiles";
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
@@ -48,6 +49,7 @@ import { laneOf, useLanesVersion } from "./laneStore";
 import { LanePreviewView, type LanePreviewProps } from "./LanePreview";
 import { PreviewSampleFor, PreviewSampleView } from "./PreviewSample";
 import { usePreviewVault } from "./previewVault";
+import { useMovedVersion, withMoved } from "./secretMove";
 import { needsOfChat, onSample, usePreviewVersion, type Need } from "./preview";
 import { frameHere, framePlan } from "./previewFrame";
 import { useDesignPreview } from "./useDesignPreview";
@@ -106,6 +108,9 @@ export interface LanePaneProps {
   /** What this session started that still runs (running/SessionRunning.tsx, item 270), above whichever view is open: it draws
    *  nothing while the session has no command. */
   running?: ReactNode;
+  /** The lane's cost line (item 247b): what its agent reported its turns used since the lane was opened, at the end of the chips' row.
+   *  It draws nothing while the agent reported nothing. */
+  cost?: ReactNode;
   /** What the link in the line under the chips does: opens Settings › Code, where "Show the code" is (item 251b). Without it the line is
    *  drawn with no link. */
   onSettings?: () => void;
@@ -204,7 +209,7 @@ export function commitWordsFor(folder: string | null, host: CommitHost, on: bool
   return folder && on ? (files) => <CommitWords key={folder} host={host} worktree={folder} files={files} /> : undefined;
 }
 
-export function LanePaneView({ view, onView, width = null, keys = currentKeys(), files, moreFiles, needs, asked, onAdd, samples, preview, tests, outputOpen = false, onOutputOpen = nothing, time = (ms) => hhmm(new Date(ms)), scopes = null, prefs = DIFF_DEFAULTS, onPrefs = nothing, current = NONE, onCurrent = nothing, viewed, onViewed, folds, onFolds, read, filePane, open, openFailed, commitWords, running, onSettings }: LanePaneProps) {
+export function LanePaneView({ view, onView, width = null, keys = currentKeys(), files, moreFiles, needs, asked, onAdd, samples, preview, tests, outputOpen = false, onOutputOpen = nothing, time = (ms) => hhmm(new Date(ms)), scopes = null, prefs = DIFF_DEFAULTS, onPrefs = nothing, current = NONE, onCurrent = nothing, viewed, onViewed, folds, onFolds, read, filePane, open, openFailed, commitWords, running, cost, onSettings }: LanePaneProps) {
   return (
     // the diff, the tests and a preview's text can be selected and noted for the chat beside it (item 97, chat/box/SelectionNote.tsx);
     // ⌘F here is not the chat's find (item 150): this pane keeps the key for a find of its own (src/chat/find/host.ts)
@@ -216,6 +221,7 @@ export function LanePaneView({ view, onView, width = null, keys = currentKeys(),
             {t(`lane.pane.${v}` satisfies Key)}
           </Chip>
         ))}
+        {cost}
       </div>
       {running}
       {/* The canvas's Code board ends on this line (docs/decisions/archive.md:541, left out until there was an owner's view). The pane is
@@ -333,7 +339,9 @@ export function LanePane({ chatKey, chat, laneDir = null, worktree = null, own =
   useEffect(() => {
     if (view === "preview" && laneDir && !live) void readPreview(chatKey, laneDir);
   }, [view, laneDir, chatKey, live]);
-  const all = needsOfChat(chatKey);
+  // the moved-out names are part of the needs: the moved code reads them by name
+  useMovedVersion();
+  const all = laneDir ? withMoved(laneDir, needsOfChat(chatKey)) : needsOfChat(chatKey);
   // the names a preview runs with, from Kit's changes and the folder's `.env.example`: which of them the project keeps in the keychain
   const vault = usePreviewVault(laneDir, previewSecrets(all, record.project?.envExample ?? null).map(([name]) => name));
   // The page starts the preview with every secret on its sample; the shell puts a value the project keeps in this Mac's keychain over
@@ -384,6 +392,7 @@ export function LanePane({ chatKey, chat, laneDir = null, worktree = null, own =
       openFailed={openLine.failed}
       commitWords={commitWords}
       running={<SessionRunning chatKey={chatKey} />}
+      cost={<CostLine spent={chat?.spent} />}
       onSettings={openCodeSettings}
     />
   );

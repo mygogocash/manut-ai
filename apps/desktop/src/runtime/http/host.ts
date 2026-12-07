@@ -75,6 +75,7 @@ import { CACHE_MAX_AGE_MS, type CachedRead, type ShopCache } from "./cache";
 import { CHAT_MODEL_PATH, decodeChatModel, MODEL_PROVIDER, modelOptions } from "./chatModel";
 import { BuddyChat, isChatId, isConversationId, type ChatLink } from "./chat";
 import { connectionHandlers, type OwnerLink } from "./connections";
+import { budgetHandlers } from "./budget";
 import { consentHandlers } from "./consent";
 import { googleHandlers } from "./google";
 import { shopRoutines, teamRoutineRow } from "./customize";
@@ -1872,7 +1873,7 @@ export class HttpHost {
       },
       inShops: () => !!this.snapshot?.shops,
       read: (shop, path) => (shop === null ? this.session.read(path) : this.shopSessions.read(shop, path)),
-      write: (shop, path, body) => (shop === null ? this.session.write(path, body) : this.shopSessions.write(shop, path, body)),
+      write: (shop, path, body, signal) => (shop === null ? this.session.write(path, body) : this.shopSessions.write(shop, path, body, signal)),
       put: (shop, path, body) => this.shopSessions.put(shop, path, body),
       writeVia: (shop, path, body, through) =>
         shop === null ? this.session.writeVia(path, body, through) : this.shopSessions.writeVia(shop, path, body, through),
@@ -2187,6 +2188,8 @@ export class HttpHost {
       ...chatLinkHandlers(this.ownerLink(), (bot, thread) => (bot === TEAM ? this.chat.shareTarget(thread) : null)),
       // Manut's update feed (updates.ts, item 333a): the posts of the shop the switcher shows, with its own session.
       ...updateHandlers(this.ownerLink()),
+      // The side menu's budget pill (item 247b): the month's AI spend and cap of the shop the switcher shows, with its own session.
+      ...budgetHandlers(this.ownerLink()),
     };
   })();
 }

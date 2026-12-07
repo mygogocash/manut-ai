@@ -92,7 +92,7 @@ export interface LiveRun {
   step: number;
   steps: Step[];
   /** item 273: the run is on an `ask` step, waiting for the person's Go on, or on a `wait` step until `until` */
-  waiting?: { kind: "ask" } | { kind: "wait"; until: number };
+  waiting?: { kind: "ask"; at: number } | { kind: "wait"; until: number };
   /** stop when this step's turn ends: the person asked, or Workflows was turned off */
   stopAfter?: "person" | "off";
   /** its project is being checked or its lane made: a session that goes meanwhile is the start's to settle, not a closed lane */
@@ -581,7 +581,7 @@ export function createWorkflows(deps: WorkflowDeps) {
     const step = l.steps[i];
     patchRun(l.run, { reached: i + 1 });
     if (step.kind === "ask") {
-      setLive(file, { ...l, step: i, waiting: { kind: "ask" } });
+      setLive(file, { ...l, step: i, waiting: { kind: "ask", at: now() } });
       noteInLane(sid, tr("wfstep.lane.ask", { step: i + 1, text: step.text }));
       return;
     }

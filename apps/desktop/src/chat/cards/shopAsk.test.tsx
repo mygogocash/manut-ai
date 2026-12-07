@@ -10,7 +10,7 @@ import type { ApprovalItem } from "../../state/store";
 import Cards from "./Cards.slot";
 
 const HELPED: AskShop = { id: "pilot:b", name: "Ran Pa Noi", owner: "Noi", role: "helper" };
-const OWNED: AskShop = { id: "pilot:a", name: "Baan Mali", owner: "Fon", role: "owner" };
+const OWNED: AskShop = { id: "pilot:a", name: "Northlight Studio", owner: "Fon", role: "owner" };
 
 const ask = (over: Partial<ApprovalItem> = {}): ApprovalItem => ({
   kind: "approval",
@@ -45,7 +45,7 @@ describe("an ask card from one of several shops", () => {
     const html = renderToString(
       <Cards bot="buddy" item={ask({ shop: OWNED, choices: ["once", "deny"], passOn: undefined, passedOn: { name: "Mint", note: "It looks right to me." } })} />,
     );
-    expect(html).toMatch(/data-testid="card-shop"[^>]*>Baan Mali</);
+    expect(html).toMatch(/data-testid="card-shop"[^>]*>Northlight Studio</);
     expect(html).toContain("Passed on by Mint");
     expect(html).toContain("Mint: It looks right to me.");
     expect(html).toMatch(/data-choice="deny"/);

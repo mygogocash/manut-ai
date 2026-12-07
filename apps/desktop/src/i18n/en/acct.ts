@@ -1,5 +1,5 @@
 export const acct = {
-  // the account row at the bottom of the menu: the person and the workspace, as the canvas writes them ("Fon, Baan Mali")
+  // the account row at the bottom of the menu: the person and the workspace, as the canvas writes them ("Fon, Northlight Studio")
   "acct.personShop": "{person}, {shop}",
   // Delete account (item 124; settings/DeleteAccount.tsx)
   "acct.group": "Account",

@@ -197,35 +197,190 @@ const NUM = D + "(?:\\p{Nd}|[,.](?=" + D + ")|[ \\u00a0\\u202f](?=" + D + "{3}(?
 /// The currency signs and codes, one list for both sides of a number: the standard won sign `₩` and the rupee, dong,
 /// peso, ruble and shekel signs beside the full-width ones, and the codes of the currencies a Thai business meets.
 const CURRENCY_SIGN = "฿|THB|USD|EUR|GBP|JPY|KRW|CNY|RMB|US\\$|\\$|€|£|¥|￥|＄|￡|￦|₩|₹|₫|₱|₽|₪";
-const AMOUNT = new RegExp(
-  "(?:" + CURRENCY_SIGN + ")\\s{0,8}[+\\-−]?" + NUM +
-  "|(?<!\\p{Nd})(?<!\\p{Nd}[,.])" + NUM + "\\s{0,8}(?:บาท|สตางค์|baht|satang|dollars?|ドル|円|원|元|块|" + CURRENCY_SIGN + ")",
-  "giu");
+/// A group a space joins to the number before it: a space, then exactly three digits.
+const SPACE_GROUP = "[ \\u00a0\\u202f](?=" + D + "{3}(?!\\p{Nd}))";
+const AMOUNT_BEFORE = "(?:" + CURRENCY_SIGN + ")\\s{0,8}[+\\-−]?" + NUM;
+/// What may follow a number to make it an amount: up to eight spaces, then a currency word or sign.
+const CURRENCY_AFTER = "\\s{0,8}(?:บาท|สตางค์|baht|satang|dollars?|ドル|円|원|元|块|" + CURRENCY_SIGN + ")";
+/// A number with its currency after it starts only where no digit, and no digit with a `,` or `.` after it, comes before.
+const AMOUNT_AFTER_ANY = "(?<!\\p{Nd})(?<!\\p{Nd}[,.])" + NUM + CURRENCY_AFTER;
+/// In the fast pass it does not start at a group a space joins to a digit either (`234` of `1 234 234 …`): every start in one
+/// number reaches the same last digit and the same words after it, so a read that fails from one fails from all, and reading
+/// each group to the number's end again was quadratic. `detailSpans` finds the groups where it does succeed another way.
+const AMOUNT_AFTER = "(?<!\\p{Nd}" + SPACE_GROUP + ")" + AMOUNT_AFTER_ANY;
 /// The people a thing goes to, as far as their words show it: an email address, a phone number (Thai, or any with a `+`
 /// country code) and a LINE id or handle written with `@`.
-const PEOPLE = new RegExp(
-  "(?<![\\p{L}._%+-])[\\p{L}\\p{N}._%+-]+@[\\p{L}\\p{N}.-]+\\.[\\p{L}]{2,}" +
+const LOCAL_PART = "[\\p{L}\\p{N}._%+-]";
+const DOMAIN = "@[\\p{L}\\p{N}.-]+\\.[\\p{L}]{2,}";
+/// In the fast pass an address starts only where a run of the characters a local part is made of starts, so a long run with
+/// no `@` after it is read once and not again from each of its places. Its lookbehind holds `\p{N}` (every number character:
+/// decimal digits in any script, and others such as `²` or `Ⅻ`) where the pattern before item maskline did not, so that one
+/// also started an address after each number character inside a run, and a run like `1.1.1.…` was quadratic.
+const ADDRESS = "(?<!" + LOCAL_PART + ")" + LOCAL_PART + "+" + DOMAIN;
+const ADDRESS_ANY = "(?<![\\p{L}._%+-])" + LOCAL_PART + "+" + DOMAIN;
+const OTHER_PEOPLE =
   // Phone digits are any decimal digits (`๐๘๑ ๒๓๔ ๕๖๗๘`, `０８１`), and their edges are lookarounds because `\b` does not see a Thai digit.
-  "|\\+" + D + "{1,3}[\\s-]?" + D + "{1,4}(?:[\\s-]?" + D + "{2,4}){2,3}" +
+  "\\+" + D + "{1,3}[\\s-]?" + D + "{1,4}(?:[\\s-]?" + D + "{2,4}){2,3}" +
   "|(?<![\\p{L}\\p{N}])\\([0๐０]" + D + "{1,2}\\)[\\s-]?" + D + "{3}[\\s-]?" + D + "{3,4}(?![\\w\\p{Nd}])" +
   "|(?<![\\w\\p{Nd}])[0๐０]" + D + "{1,2}[\\s-]?" + D + "{3}[\\s-]?" + D + "{3,4}(?![\\w\\p{Nd}])" +
-  "|(?<![\\p{L}\\p{N}])@[\\p{L}\\p{N}._-]{2,}",
-  "gu");
+  "|(?<![\\p{L}\\p{N}])@[\\p{L}\\p{N}._-]{2,}";
 /// A long run of digits such as a bank account or PromptPay number. It is tried last at each place, so an amount that
 /// starts at the same place (`12345678.90 baht`) is read whole, while the same digits with decimals and no currency
 /// (`Account 12345678.90`) are still hidden and not left in the copy.
 /// Its edges are lookarounds, not `\b`, because `\b` does not see a Thai digit as a word character.
 const DIGITS = "(?<!\\p{Nd})" + D + "(?:-?" + D + "){7,}(?!\\p{Nd})";
-/// All three in one pass over the original words, so each span is found in the text as written: the people first at any
+/// All of them in one pass over the original words, so each span is found in the text as written: the people first at any
 /// one place (an address with an amount-like piece inside it), then an amount, then a bare digit run. An amount that
 /// starts earlier (`USD 12345678.90`) is read whole and not cut by a recipient pattern first.
-const DETAILS = new RegExp(`${PEOPLE.source}|${AMOUNT.source}|${DIGITS}`, "giu");
+/// `DETAILS_ANY` is the one pattern `hideDetails` used before item maskline, alternative for alternative, which a test holds
+/// to `test/details-before-maskline.ts`. `DETAILS` is the same with the two starts named above left out, and every other
+/// place reads the same in both; it is the fast pass, and `DETAILS_ANY` is tried only at one place at a time.
+const DETAILS = new RegExp(`${ADDRESS}|${OTHER_PEOPLE}|${AMOUNT_BEFORE}|${AMOUNT_AFTER}|${DIGITS}`, "giu");
+const DETAILS_ANY = new RegExp(`${ADDRESS_ANY}|${OTHER_PEOPLE}|${AMOUNT_BEFORE}|${AMOUNT_AFTER_ANY}|${DIGITS}`, "iuy");
+/// A run of local-part characters, and the place after a number character. These and the patterns below are sticky, so
+/// each is tried at the one place `detailSpans` sets and nowhere after (`RUNS` alone walks the words). Every one carries
+/// `i`, as `DETAILS` does: under `i` a class such as `[\p{L}\p{N}._%+-]` also takes U+0345 (it case-folds to a letter),
+/// so a helper without it split a run there that `DETAILS` read through, and an address after it showed (the second
+/// review of #682, 7 Dec 2026).
+const RUNS = new RegExp(LOCAL_PART + "+", "giu");
+const AFTER_NUMBER = /(?<=\p{N})/iuy;
+/// A group a space joins to a digit before it, and the rest of its number, read to find where the number ends.
+const JOINED_GROUPS = new RegExp("(?<=\\p{Nd}" + SPACE_GROUP + ")" + D, "giu");
+const NUMBER_AT = new RegExp(NUM, "iuy");
+const CURRENCY_AT = new RegExp(CURRENCY_AFTER, "iuy");
+/// The place right after a local-part character, at a local-part character or an `@`: a detail that ends here ends inside a
+/// run an address may take.
+const INSIDE_RUN = new RegExp("(?<=" + LOCAL_PART + ")(?=" + LOCAL_PART + "|@)", "iuy");
+const RUN_REST = new RegExp(LOCAL_PART + "*", "iuy");
+const DOMAIN_AT = new RegExp(DOMAIN, "iuy");
+/// What the handle pattern would take from the `@` of a domain on: it runs on through `_`, digits and `-` after the domain.
+const HANDLE_TAIL = new RegExp("@[\\p{L}\\p{N}._-]*", "iuy");
+
+/// The places where the pattern before item maskline started a detail that `DETAILS` does not start, in order: an address
+/// after a number character inside a run whose end has a domain, and an amount at a space-joined group of a number with a
+/// currency after it. Everywhere else the two patterns read alike (and at the other places of those two kinds the extra
+/// start finds nothing, since the run has no domain or the number no currency). Each run and each number is read once.
+function startsOnlyBefore(text: string): number[] {
+  const addressStarts: number[] = [];
+  RUNS.lastIndex = 0;
+  for (let run = RUNS.exec(text); run !== null; run = RUNS.exec(text)) {
+    const runEnd = run.index + run[0].length;
+    DOMAIN_AT.lastIndex = runEnd;
+    if (!DOMAIN_AT.test(text)) continue;
+    for (let at = run.index; at < runEnd; at += (text.codePointAt(at) ?? 0) > 0xffff ? 2 : 1) {
+      AFTER_NUMBER.lastIndex = at;
+      if (AFTER_NUMBER.test(text)) addressStarts.push(at);
+    }
+  }
+  const amountStarts: number[] = [];
+  // The number the last group was in, and whether a currency follows it: every group before its end is in it too.
+  let numberEnd = -1;
+  let hasCurrency = false;
+  JOINED_GROUPS.lastIndex = 0;
+  for (let group = JOINED_GROUPS.exec(text); group !== null; group = JOINED_GROUPS.exec(text)) {
+    if (group.index >= numberEnd) {
+      NUMBER_AT.lastIndex = group.index;
+      NUMBER_AT.test(text);
+      numberEnd = NUMBER_AT.lastIndex;
+      CURRENCY_AT.lastIndex = numberEnd;
+      hasCurrency = CURRENCY_AT.test(text);
+    }
+    if (hasCurrency) amountStarts.push(group.index);
+  }
+  // Both lists are in order, so one merge puts them in order together.
+  const starts: number[] = [];
+  let a = 0;
+  let b = 0;
+  while (a < addressStarts.length || b < amountStarts.length) {
+    const address = addressStarts[a] ?? Infinity;
+    const amount = amountStarts[b] ?? Infinity;
+    if (address < amount) {
+      starts.push(address);
+      a++;
+    } else {
+      starts.push(amount);
+      b++;
+    }
+  }
+  return starts;
+}
+
+/// Where amounts of money and the people things go to are in the words, as `[start, end]` pairs in order, none overlapping.
+///
+/// First it finds exactly what the one pattern before item maskline found, the same details at the same places, in linear
+/// time: the fast pass `DETAILS`, and at each place `startsOnlyBefore` names that comes before the fast pass's next find,
+/// `DETAILS_ANY` tried at that place alone. So nothing hidden before is shown now (docs/decisions/maskline-mask-linear.md).
+///
+/// Then, since an address the pattern found is cut where an earlier detail ends inside its run (`฿500` of `฿500@example.com`
+/// left `@example.com` showing), after each detail that ends inside a run the rest of the run is read: when a domain follows
+/// it, the rest is hidden as well, as far as the domain or as far as a handle would run from its `@`, whichever is later, and
+/// the read repeats while that end is inside a run again and a domain follows (`@me@gmail.com1@corp.com`). A detail inside
+/// what was hidden adds nothing, a run with no domain after it is remembered, so it is not read again after the next detail
+/// in it (`12345678.12345678.…`), and each read starts past the last, so this stays linear as well.
+export function detailSpans(text: string): Array<[number, number]> {
+  const starts = startsOnlyBefore(text);
+  const spans: Array<[number, number]> = [];
+  let next = 0;
+  // Everything before this is hidden already.
+  let hiddenUntil = 0;
+  // The end of the last run whose rest was read and had no domain after it: a detail ending before it needs no second read.
+  let noDomainBefore = -1;
+  // The fast pass's next find from `from` on. A find stays right while `from` has not passed its start, since a find at a
+  // place does not depend on where the search began.
+  let fast: RegExpExecArray | null = null;
+  let fastDone = false;
+  // The shared global pattern is safe to drive by hand: the loop runs to its end with no await, and sets it before each use.
+  for (let from = 0; ;) {
+    if (!fastDone && (fast === null || fast.index < from)) {
+      DETAILS.lastIndex = from;
+      fast = DETAILS.exec(text);
+      fastDone = fast === null;
+    }
+    while ((starts[next] ?? Infinity) < from) next++;
+    const start = starts[next] ?? Infinity;
+    let found: RegExpExecArray | null = fast;
+    if (start < Infinity && (fast === null || start <= fast.index)) {
+      DETAILS_ANY.lastIndex = start;
+      found = DETAILS_ANY.exec(text) ?? fast;
+    }
+    if (found === null) break;
+    const detailEnd = found.index + found[0].length;
+    from = detailEnd;
+    if (detailEnd <= hiddenUntil) continue;
+    spans.push([Math.max(found.index, hiddenUntil), detailEnd]);
+    let end = detailEnd;
+    while (end >= noDomainBefore) {
+      INSIDE_RUN.lastIndex = end;
+      if (!INSIDE_RUN.test(text)) break;
+      RUN_REST.lastIndex = end;
+      RUN_REST.test(text);
+      const runEnd = RUN_REST.lastIndex;
+      DOMAIN_AT.lastIndex = runEnd;
+      if (!DOMAIN_AT.test(text)) {
+        noDomainBefore = runEnd + 1;
+        break;
+      }
+      HANDLE_TAIL.lastIndex = runEnd;
+      HANDLE_TAIL.test(text);
+      end = Math.max(DOMAIN_AT.lastIndex, HANDLE_TAIL.lastIndex);
+    }
+    if (end > detailEnd) spans.push([detailEnd, end]);
+    hiddenUntil = end;
+  }
+  return spans;
+}
 
 /// The words with amounts of money and the people things go to taken out, each replaced by `HIDDEN`: what a copy keeps of a
 /// message when "Include details" is not ticked. It reads the words, not a record, so a name with nothing around it to
 /// mark it as one (a customer called by name alone) stays; docs/decisions/gap-share-chat.md says so.
 export function hideDetails(text: string): string {
-  return text.replace(DETAILS, HIDDEN);
+  let out = "";
+  let from = 0;
+  for (const [start, end] of detailSpans(text)) {
+    out += text.slice(from, start) + HIDDEN;
+    from = end;
+  }
+  return out + text.slice(from);
 }
 
 /// A title for a copy without details. The title is the first message cut at a length, so its currency word may be cut away
@@ -608,5 +763,33 @@ export async function wipeChatLinksTenant(storage: DurableObjectStorage, tenant:
     // Durable Object storage takes at most 128 keys per delete call.
     for (let i = 0; i < doomed.length; i += 128) await storage.delete(doomed.slice(i, i + 128));
     if (found === 0 && doomed.length === 0) return;
+  }
+}
+
+/// Every shop's asks in this object share this prefix, so the alarm can sweep them without knowing a tenant.
+const ALL_ASKS_PREFIX = "chat-link-ask:";
+
+/// When the soonest ask will be past its kept time (expiry plus SHARE_ASK_KEPT_MS), or null with none stored. The tenant
+/// alarm sets itself for this, so an ask with its chat title does not outlast the one day the decision says, even when the
+/// owner opens no new ask (the only other place `sweepAsks` runs).
+export function nextAskSweepAt(kv: SyncKvStorage): number | null {
+  let soonest: number | null = null;
+  for (const [, ask] of kv.list<StoredAsk>({ prefix: ALL_ASKS_PREFIX })) {
+    const at = (ask.record.request.expiresAt ?? 0) + SHARE_ASK_KEPT_MS;
+    if (soonest === null || at < soonest) soonest = at;
+  }
+  return soonest;
+}
+
+/// Whether any ask is already past its kept time.
+export function asksExpired(kv: SyncKvStorage, nowMs: number): boolean {
+  const next = nextAskSweepAt(kv);
+  return next !== null && next <= nowMs;
+}
+
+/// Deletes each ask past its kept time. An ask still inside it stays, so a replayed decision still finds its record.
+export function sweepExpiredAsks(kv: SyncKvStorage, nowMs: number): void {
+  for (const [key, ask] of [...kv.list<StoredAsk>({ prefix: ALL_ASKS_PREFIX })]) {
+    if ((ask.record.request.expiresAt ?? 0) + SHARE_ASK_KEPT_MS <= nowMs) kv.delete(key);
   }
 }

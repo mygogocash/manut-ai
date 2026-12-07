@@ -69,6 +69,7 @@ export const phone: Record<keyof typeof en, string> = {
   "phone.set.budget": "예산",
   "phone.set.budgetUsed": "이번 달 사용액",
   "phone.set.budgetLimit": "월 한도",
+  "phone.set.budgetFreeLimit": "이번 달 무료 한도",
   "phone.set.notifications": "알림",
   "phone.set.on": "켜짐",
   "phone.set.off": "꺼짐",
@@ -115,4 +116,8 @@ export const phone: Record<keyof typeof en, string> = {
   "phone.search": "검색",
   "phone.settings": "설정",
   "phone.account": "계정",
+  // the morning brief (item 350a)
+  "phone.brief": "아침 브리핑",
+  "phone.briefDismiss": "아침 브리핑 닫기",
+  "phone.briefMark": "일일 요약",
 };

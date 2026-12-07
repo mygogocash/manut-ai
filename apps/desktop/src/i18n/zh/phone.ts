@@ -69,6 +69,7 @@ export const phone: Record<keyof typeof en, string> = {
   "phone.set.budget": "预算",
   "phone.set.budgetUsed": "本月已用",
   "phone.set.budgetLimit": "每月上限",
+  "phone.set.budgetFreeLimit": "本月免费额度",
   "phone.set.notifications": "通知",
   "phone.set.on": "开",
   "phone.set.off": "关",
@@ -115,4 +116,8 @@ export const phone: Record<keyof typeof en, string> = {
   "phone.search": "搜索",
   "phone.settings": "设置",
   "phone.account": "账户",
+  // the morning brief (item 350a)
+  "phone.brief": "晨间简报",
+  "phone.briefDismiss": "关闭晨间简报",
+  "phone.briefMark": "每日摘要",
 };

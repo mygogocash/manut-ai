@@ -11,6 +11,8 @@ import { transferTerminal } from "./terminalPresentation";
  *  start a program, only the calls a running one takes. */
 export class FakePty {
   closes: number[] = [];
+  /** What the host answers a close: true is a confirmed exit (item crfj). */
+  exits = true;
   writes: [number, string][] = [];
   acks: [number, number][] = [];
   resizes: [number, number, number][] = [];
@@ -18,7 +20,7 @@ export class FakePty {
     write: async (id, data) => void this.writes.push([id, data]),
     ack: (id, bytes) => void this.acks.push([id, bytes]),
     resize: async (id, cols, rows) => void this.resizes.push([id, cols, rows]),
-    close: async (id) => void this.closes.push(id),
+    close: async (id) => (this.closes.push(id), this.exits),
   };
   /** What reached the program, in order, as text. */
   get typed(): string[] {

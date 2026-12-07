@@ -59,6 +59,8 @@ const SHOP_C: ShopJson = { id: "pilot:shop-c", name: "Suan Dok Mai", ownerName: 
 const OWNER_A = shopToken(SHOP_A.id, "owner");
 const OWNER_C = shopToken(SHOP_C.id, "owner");
 const LINK = `${ORIGIN}/join/signed-token-1`;
+/// The link as the owner is shown it: the API's, with the inviter's language added (item 331c), English in these tests.
+const SHOWN = `${LINK}?lang=en`;
 
 const helperJson = (over: Record<string, unknown> = {}) => ({
   id: "helper-mint",
@@ -228,7 +230,7 @@ describe("reading the people", () => {
       // An API that says neither hours nor grants (as one from before item 237k) means none of either.
       helpers: [{ id: "helper-mint", name: "Mint", identity: { kind: "email", address: "mint@example.com" }, joinedAt: (T0 - 22 * 86_400_000) / 1000, devices: 2, hours: null, mayHours: false, sees: { sales: false, chats: false } }],
       invites: [
-        { id: "inv-beam", name: "Beam", identity: { kind: "line", id: "beam.baanmali" }, state: "pending", createdAt: (NOW - 40 * 60_000) / 1000, expiresAt: (NOW - 40 * 60_000 + 7 * 86_400_000) / 1000, link: LINK },
+        { id: "inv-beam", name: "Beam", identity: { kind: "line", id: "beam.baanmali" }, state: "pending", createdAt: (NOW - 40 * 60_000) / 1000, expiresAt: (NOW - 40 * 60_000 + 7 * 86_400_000) / 1000, link: SHOWN },
       ],
       away: null,
     });
@@ -287,13 +289,24 @@ describe("reading the people", () => {
     expect(listed.away).toBeNull();
   });
 
+  it("puts the inviter's language in an invite's link, keeps one already there, and leaves other addresses alone (item 331c)", () => {
+    for (const language of ["en", "ko", "ja", "zh"] as const) {
+      setLang(language);
+      expect(readLink("https://dev.manut.xyz/join/abc"), language).toBe(`https://dev.manut.xyz/join/abc?lang=${language}`);
+    }
+    setLang("ko");
+    expect(readLink("https://dev.manut.xyz/join/abc?lang=th")).toBe("https://dev.manut.xyz/join/abc?lang=th");
+    expect(readLink("https://dev.manut.xyz/other/abc")).toBe("https://dev.manut.xyz/other/abc");
+    setLang("en");
+  });
+
   it("shows no link for an address that is not a web address, and never reads a link for an invite that is not waiting", () => {
-    expect(readLink("https://dev.manut.xyz/join/abc")).toBe("https://dev.manut.xyz/join/abc");
-    expect(readLink("http://127.0.0.1:8787/join/abc")).toBe("http://127.0.0.1:8787/join/abc");
+    expect(readLink("https://dev.manut.xyz/join/abc")).toBe("https://dev.manut.xyz/join/abc?lang=en");
+    expect(readLink("http://127.0.0.1:8787/join/abc")).toBe("http://127.0.0.1:8787/join/abc?lang=en");
     for (const bad of ["javascript:alert(1)", "file:///etc/passwd", "join/abc", "", 7, null, undefined, `https://x.test/${"a".repeat(2100)}`]) expect(readLink(bad), String(bad)).toBeNull();
     expect(decodeInvite(inviteJson({ status: "expired" }))?.link).toBeNull();
     expect(decodeInvite(inviteJson({ inviteUrl: "javascript:alert(1)" }))?.link).toBeNull();
-    expect(decodeInvite(inviteJson())?.link).toBe(LINK);
+    expect(decodeInvite(inviteJson())?.link).toBe(SHOWN);
   });
 
   it("reads each field of a helper, an identity and a list for what it is", () => {
@@ -356,7 +369,7 @@ describe("who may see or change the people", () => {
     served!.ended[SHOP_A.id] = { error: "unlinked", at: iso(NOW - 60_000) };
     const out = await refusal(ask("people.list", {}));
     expect(out?.code).toBe("unlinked");
-    expect(out?.message).toContain("Baan Mali");
+    expect(out?.message).toContain("Northlight Studio");
     // the shop is dropped from the person's list, and said to have left it
     const { shops, left } = await ask("shops.list", {});
     expect(shops.some((s) => s.id === SHOP_A.id)).toBe(false);
@@ -393,7 +406,7 @@ describe("inviting a helper", () => {
       state: "pending",
       createdAt: NOW / 1000,
       expiresAt: (NOW + 7 * 86_400_000) / 1000,
-      link: `${ORIGIN}/join/token-1`,
+      link: `${ORIGIN}/join/token-1?lang=en`,
     });
     expect(api.to("POST", INVITE_PATH).map((c) => [c.bearer, c.body])).toEqual([[OWNER_A, { name: "Tum", identity: { kind: "email", address: "tum@example.com" } }]]);
   });

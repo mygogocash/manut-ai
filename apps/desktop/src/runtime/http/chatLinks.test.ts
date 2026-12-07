@@ -72,6 +72,24 @@ describe("while sharing chats is off", () => {
   });
 });
 
+describe("sharing switched off while the ask is pending", () => {
+  it("declines the API's ask with a no and makes no link", async () => {
+    let on = true;
+    const inner = api();
+    const { link, calls } = fakeLink("owner", (c) => {
+      // The switch goes off while the API's ask is on its way back.
+      if (c.path === "/v1/chat-links/ask") on = false;
+      return inner(c);
+    });
+    const ops = chatLinkHandlers(link, target, () => on);
+    expect(await refusal(ops["chatLinks.create"]({ ask: await settled(plan()) }))).toEqual({ code: "switched_off", message: t("shr.err.switchedOff") });
+    expect(calls.map((c) => [c.path, c.body])).toEqual([
+      ["/v1/chat-links/ask", { thread: API_ID, includeDetails: false }],
+      ["/v1/chat-links/ask/decision", { approval: ASK_ID, seenRevision: 1, approve: false }],
+    ]);
+  });
+});
+
 describe("making a link", () => {
   it("opens the API's ask with exactly the conversation's API id and the details choice, and settles it yes, once, only after a yes", async () => {
     const { link, calls } = fakeLink("owner", api());

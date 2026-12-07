@@ -233,7 +233,7 @@ it("Make again chooses the kept branch whether its folder still exists or is gon
 });
 
 describe("Kit's folders kept: several in one go and past the newest twenty (item 256)", () => {
-  const other = kept({ worktree: `${HOME}/.manut/lanes/baanmali-preorder/line-login`, branch: "kit/line-login", changed: 1 });
+  const other = kept({ worktree: `${HOME}/.manut/lanes/northlight-portal/line-login`, branch: "kit/line-login", changed: 1 });
 
   it("ticks folders only when there is more than one, and offers Remove for the ticked ones", () => {
     const alone = props({ onPick: vi.fn(), picked: new Set() });

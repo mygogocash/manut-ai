@@ -4,7 +4,7 @@
 import type { MacBackend, MacLink, Message } from "@manut/machine-client";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { practiceBackend } from "../../web/src/app/mac/practice";
+import { practiceBackend } from "@manut/mobile-ui";
 import { grantFloor } from "../src/grantFloor";
 import { createMemoryPrefsStore } from "@manut/mobile-ui/prefs";
 import { PhoneFrame, type PhoneFrameProps } from "../src/host";
@@ -136,6 +136,7 @@ describe("Settings", () => {
     await screen.findByTestId("settings-sheet");
     fireEvent.click(screen.getByTestId("settings-about"));
     fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByTestId("settings-sheet")).toBeNull());
     expect(set).not.toHaveBeenCalled();
     expect(localStorage.length + sessionStorage.length).toBe(0);
   });
