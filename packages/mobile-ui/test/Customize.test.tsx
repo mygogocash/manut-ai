@@ -150,11 +150,43 @@ describe("Forget, in three steps", () => {
     fireEvent.click(within(fact("f1")).getByTestId("fact-forget"));
     await within(fact("f1")).findByTestId("forget-ask");
     fireEvent.keyDown(document, { key: "Escape" });
-    expect(within(fact("f1")).queryByTestId("forget-ask")).toBeNull();
+    await waitFor(() => expect(within(fact("f1")).queryByTestId("forget-ask")).toBeNull());
     fireEvent.click(within(fact("f1")).getByTestId("fact-forget"));
     await within(fact("f1")).findByTestId("forget-ask");
     view.unmount();
     expect(calls).toEqual(["list", "openForget", "openForget"]);
+    expect(api.decideForget).not.toHaveBeenCalled();
+    expect(api.forget).not.toHaveBeenCalled();
+  });
+
+  it("handles Escape as soon as the forget ask commits to the DOM, before passive effects flush", async () => {
+    const { api, calls } = host();
+    const view = await draw(api);
+    let sawAsk = false;
+    let done: () => void = () => {};
+    const dispatched = new Promise<void>((resolve) => {
+      done = resolve;
+    });
+    // MutationObserver runs on the microtask right after React commits the DOM, before React's scheduled
+    // passive useEffect macrotask flushes; a listener attached in useEffect misses this Escape.
+    const observer = new MutationObserver(() => {
+      if (within(fact("f1")).queryByTestId("forget-ask")) {
+        sawAsk = true;
+        observer.disconnect();
+        fireEvent.keyDown(document, { key: "Escape" });
+        done();
+      }
+    });
+    try {
+      observer.observe(view.container, { childList: true, subtree: true });
+      fireEvent.click(within(fact("f1")).getByTestId("fact-forget"));
+      await dispatched;
+    } finally {
+      observer.disconnect();
+    }
+    expect(sawAsk).toBe(true);
+    expect(within(fact("f1")).queryByTestId("forget-ask")).toBeNull();
+    expect(calls).toEqual(["list", "openForget"]);
     expect(api.decideForget).not.toHaveBeenCalled();
     expect(api.forget).not.toHaveBeenCalled();
   });

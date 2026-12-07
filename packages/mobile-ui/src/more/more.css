@@ -163,6 +163,7 @@
   right: 8px;
   z-index: 5;
   min-width: 180px;
+  max-width: calc(100vw - 32px);
   margin: 0;
   padding: 4px;
   list-style: none;
@@ -170,6 +171,31 @@
   border-radius: var(--rad);
   background: var(--aui-overlay);
   box-shadow: var(--sh);
+}
+/* First-column tiles open their menu inward from the left edge so 180px popovers never clip off narrow 360px or 375px phones. */
+.mh-cell:nth-child(odd) .mh-menu {
+  right: auto;
+  left: 0;
+}
+@media (min-width: 600px) {
+  .mh-cell:nth-child(odd) .mh-menu {
+    right: 8px;
+    left: auto;
+  }
+  .mh-cell:nth-child(3n + 1) .mh-menu {
+    right: auto;
+    left: 0;
+  }
+}
+@media (min-width: 900px) {
+  .mh-cell:nth-child(3n + 1) .mh-menu {
+    right: 8px;
+    left: auto;
+  }
+  .mh-cell:nth-child(4n + 1) .mh-menu {
+    right: auto;
+    left: 0;
+  }
 }
 .mh-item {
   display: flex;

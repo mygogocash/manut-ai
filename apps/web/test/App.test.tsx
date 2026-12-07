@@ -162,15 +162,15 @@ describe("routing", () => {
     expect(screen.queryByRole("list", { name: "Link codes for a workspace's People page" })).toBeNull();
   });
 
-  it("uses the fake when VITE_API_ORIGIN is absent or empty", () => {
-    expect(createApi(undefined).mode).toBe("fake");
-    expect(createApi("  ").mode).toBe("fake");
-    expect(createApi("https://api.example.test").mode).toBe("live");
+  it("uses the fake when VITE_API_ORIGIN is absent or empty", async () => {
+    expect((await createApi(undefined)).mode).toBe("fake");
+    expect((await createApi("  ")).mode).toBe("fake");
+    expect((await createApi("https://api.example.test")).mode).toBe("live");
   });
 
   it("calls the API that served the page when VITE_API_ORIGIN is same-origin", async () => {
     const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({}));
-    const setup = createApi(" same-origin ");
+    const setup = await createApi(" same-origin ");
     expect(setup.mode).toBe("live");
     await setup.api.getApproval("tok");
     expect(String(fetch.mock.calls[0]?.[0])).toBe(`${window.location.origin}/v1/pilot/approvals/tok`);

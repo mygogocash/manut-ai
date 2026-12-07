@@ -199,21 +199,21 @@
   top: var(--ps-top-h);
 }
 /* The one blur behind the top: a single layer of its own on the compositor (`translateZ`), however long the thread under it,
-   never a blur per message. Its mask fades it out below the top, so the page goes soft as it scrolls under rather than
-   being cut at an edge. */
+   never a blur per message. It tints from the page ground (--main) to transparent and fades across the lower portion so dark
+   and OLED screens never show a harsh lighter grey slab above the conversation. */
 .ps-blur {
   position: absolute;
   top: 0;
   right: 0;
   left: 0;
   z-index: 1;
-  height: calc(var(--ps-top-h) + 20px);
+  height: calc(var(--ps-top-h) + 28px);
   pointer-events: none;
-  background: var(--glass-bg);
+  background: linear-gradient(to bottom, var(--main), transparent);
   -webkit-backdrop-filter: blur(20px) saturate(1.4);
   backdrop-filter: blur(20px) saturate(1.4);
-  -webkit-mask-image: linear-gradient(to bottom, currentColor calc(100% - 20px), transparent);
-  mask-image: linear-gradient(to bottom, currentColor calc(100% - 20px), transparent);
+  -webkit-mask-image: linear-gradient(to bottom, currentColor 55%, transparent);
+  mask-image: linear-gradient(to bottom, currentColor 55%, transparent);
   transform: translateZ(0);
 }
 
@@ -282,6 +282,13 @@
 .ps-tab[aria-current="page"] {
   background: var(--hov);
   color: var(--ink);
+  /* The frosted rim keeps the selected tab distinct inside the dark and OLED glass bar without using blue (Gate G1). */
+  box-shadow: inset 0 0 0 1px var(--glass-border);
+}
+/* Give the three root icon tabs their 56pt width when no pinned text tabs share the bar; shrink to the 44pt floor once pinned tabs join. */
+.ps-tab-list:not(:has(.ps-tab-word)) .ps-tab {
+  min-width: 56px;
+  min-height: 44px;
 }
 .ps-tab:active {
   background: var(--hov);
@@ -320,6 +327,18 @@
   line-height: 1.45;
 }
 
+/* Hold shared kit text inputs, buttons and consequence lines inside the mobile shell to the 44pt target and 1.45 Thai line-height floors. */
+.pf-shell .k-in {
+  min-height: 44px;
+}
+.pf-shell .k-btn {
+  min-height: 44px;
+  line-height: 1.45;
+}
+.pf-shell .big {
+  line-height: 1.45;
+}
+
 /* ---- what the person asked of their phone -------------------------------------------------------------------------- */
 /* Less transparency: solid surfaces and no blur (the --glass-* tokens turn solid too, app.css). */
 @media (prefers-reduced-transparency: reduce) {
@@ -337,6 +356,10 @@
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
     background: var(--aui-overlay);
+  }
+  .ps-tab[aria-current="page"] {
+    background: var(--hov);
+    box-shadow: inset 0 0 0 1px var(--line);
   }
   /* The page's own ground, solid behind the top and cut at its foot: nothing shows through it. */
   .ps-blur {
