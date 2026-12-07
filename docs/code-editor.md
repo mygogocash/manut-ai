@@ -1173,7 +1173,7 @@ start, so a file changed by hand never starts what the page would refuse.
     with `asks_in` is (its `mode` option, else `session/set_mode`), the running turn stops, its cards expire, and nothing
     is sent until it confirms; one that will not go back gets nothing more. One that opens in a mode named as skipping
     asks (`acp_chat::SKIPS_ASKS`: `acceptEdits`, `auto`, `bypassPermissions`, `dontAsk`, `always-approve`,
-    `auto-review`, `yolo`, `danger-full-access`, in any case and spelling) is sent nothing, with the same sentence. An
+    `auto-review`, `yolo`, `danger-full-access`, `auto_edit`, in any case and spelling) is sent nothing, with the same sentence. An
     agent that earns more after a real run still becomes a generic ACP row with its own `asks_in`, and the registry then
     lists it as already there.
   - Not done: entries that need an environment variable stay not offered until the owner decides where such secrets live

@@ -120,11 +120,11 @@ pub struct AcpAgent {
 /// Session mode names that, in an agent whose modes were read here, act without asking the client first: Claude Code's
 /// `acceptEdits`, `auto`, `bypassPermissions` and `dontAsk` (its `--permission-mode` choices in `claude --help`, 2.x),
 /// Antigravity's `accept-edits` and `auto` (item 101a), Grok's `always-approve`, `auto-review` and `yolo` (item 101b),
-/// and Codex's `danger-full-access` (its `--sandbox` values in `codex --help`). Compared with every `-`, `_` and space
+/// Codex's `danger-full-access` (its `--sandbox` values in `codex --help`), and Gemini CLI's `auto_edit` (item 263b, from its documented approval modes: no Gemini CLI could be run here). Compared with every `-`, `_` and space
 /// taken out and case folded, as the argument rules compare options. A person's own agent that opens in one of them is
 /// sent nothing ([`AcpAgent::holds_opening`]). A name an agent uses for something else only refuses a start, never lets
 /// an ask through, so the list errs towards more names.
-pub const SKIPS_ASKS: &[&str] = &["acceptedits", "auto", "bypasspermissions", "dontask", "alwaysapprove", "autoreview", "yolo", "dangerfullaccess"];
+pub const SKIPS_ASKS: &[&str] = &["acceptedits", "auto", "bypasspermissions", "dontask", "alwaysapprove", "autoreview", "yolo", "dangerfullaccess", "autoedit"];
 
 /// Whether session mode `mode` is one of [`SKIPS_ASKS`].
 pub fn skips_asks(mode: &str) -> bool {
@@ -4073,7 +4073,7 @@ fn decide_on(rules: &[(String, String, String)], tool: &str, input: &str, fold: 
     /// The names are compared as the argument rules compare options: case folded, `-`, `_` and spaces taken out.
     #[test]
     fn skips_asks_compares_names_loosely() {
-        for m in ["acceptEdits", "accept_edits", "Accept Edits", "bypass-permissions", "danger-full-access", "auto-review", "Yolo"] {
+        for m in ["acceptEdits", "accept_edits", "Accept Edits", "bypass-permissions", "danger-full-access", "auto-review", "Yolo", "auto_edit", "autoEdit"] {
             assert!(skips_asks(m), "{m}");
         }
         for m in ["", "default", "ask", "plan", "read-only", "manual", "autopilot", "agent"] {
