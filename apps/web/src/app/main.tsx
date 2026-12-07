@@ -4,6 +4,7 @@ import { webTransport } from "@manut/mobile-ui";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { ApiProvider, createApi } from "../api";
+import { ErrorBoundary } from "../ErrorBoundary";
 import { loadBrandFonts } from "../fonts";
 import { OwnerApp } from "./OwnerApp";
 import { registerWorker } from "./register";
@@ -24,9 +25,11 @@ const cloud = setup.mode === "live" && setup.origin ? webTransport({ origin: set
 
 createRoot(root).render(
   <StrictMode>
-    <ApiProvider value={setup}>
-      <OwnerApp {...(cloud ? { cloud } : {})} />
-    </ApiProvider>
+    <ErrorBoundary>
+      <ApiProvider value={setup}>
+        <OwnerApp {...(cloud ? { cloud } : {})} />
+      </ApiProvider>
+    </ErrorBoundary>
   </StrictMode>,
 );
 

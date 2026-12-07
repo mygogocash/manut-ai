@@ -3,7 +3,11 @@
 //   other four join-page locale tables;
 // - verifies `apps/web/src/ops/words/` stays acyclic and every view module is re-exported cleanly by `ops/words.ts`;
 // - verifies `builtFilesIn` + `swRoute` cover multi-chunk `app/index.html` preloads without caching `/` or `/ops` chunks.
-import { describe, expect, it } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { createElement } from "react";
+import { describe, expect, it, vi } from "vitest";
+import mobileUiPkg from "../../../packages/mobile-ui/package.json";
+import { MacTabBoundary } from "../src/app/OwnerApp";
 import { builtFilesIn, swRoute } from "../src/app/swRules";
 import { joinStrings } from "../src/join/strings";
 import * as opsWords from "../src/ops/words";
@@ -103,5 +107,40 @@ describe("Perf #10: web chunking and ops/words split invariants", () => {
     }
     expect(swRoute({ url: `${ORIGIN}/ops`, method: "GET", mode: "navigate" }, ORIGIN)).toBe("network");
     expect(swRoute({ url: `${ORIGIN}/approve/tok`, method: "GET", mode: "navigate" }, ORIGIN)).toBe("network");
+  });
+
+  it("declares ./src/shell/index.ts in @manut/mobile-ui sideEffects so frame.css is never dropped under VITE_MOBILE_SHELL=1", () => {
+    expect(mobileUiPkg.sideEffects).toContain("**/*.css");
+    expect(mobileUiPkg.sideEffects).toContain("./src/shell/index.ts");
+  });
+
+  it("isolates a failed lazy MacTab chunk inside MacTabBoundary and recovers on Retry", () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    let shouldThrow = true;
+    let retries = 0;
+    function FlakyTab() {
+      if (shouldThrow) throw new Error("chunk failed");
+      return createElement("div", { "data-testid": "mac-tab-loaded" }, "Your Mac ready");
+    }
+    try {
+      render(
+        createElement(MacTabBoundary, {
+          title: "Could not open",
+          body: "Try again.",
+          retryLabel: "Retry",
+          onRetry: () => {
+            retries += 1;
+          },
+          children: createElement(FlakyTab),
+        }),
+      );
+      expect(screen.getByText("Could not open")).toBeTruthy();
+      shouldThrow = false;
+      fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+      expect(retries).toBe(1);
+      expect(screen.getByTestId("mac-tab-loaded")).toBeTruthy();
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

@@ -1,6 +1,6 @@
 import type { OptionEffect } from "@manut/approval-core";
 import { cloudClient, type CloudClient, type CloudTransport, appStrings, type AppStrings, type OpenedLink } from "@manut/mobile-ui";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Component, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useBriefFeed } from "./brief";
 import { useApiSetup, type PilotApi, type WebShop } from "../api";
 import { SHOP_TIME_ZONE } from "../format";
@@ -89,7 +89,50 @@ function useHash(): string {
 const OwnerShell = MOBILE_SHELL ? lazy(() => import("./OwnerShell").then((mod) => ({ default: mod.OwnerShell }))) : null;
 /// The Your Mac tab's UI (MacTab, Management, Files, Preview, Terminal, Simulators), loaded lazily only when the Your Mac
 /// tab opens so `/app/`'s first load never parses Mac management views or CSS while opening Today or Sign in.
-const LazyMacTab = lazy(() => import("@manut/mobile-ui").then((mod) => ({ default: mod.MacTab })));
+function makeLazyMacTab() {
+  return lazy(() => import("@manut/mobile-ui").then((mod) => ({ default: mod.MacTab })));
+}
+let LazyMacTab = makeLazyMacTab();
+
+/** Tab-level error boundary isolating dynamic `MacTab` chunk load failures from the running `/app/` session. Replaces the
+ *  cached rejected `lazy()` wrapper on Retry or unmount so retrying or returning to Your Mac fetches a fresh chunk. */
+export class MacTabBoundary extends Component<
+  {
+    readonly title: string;
+    readonly body: string;
+    readonly retryLabel: string;
+    readonly onRetry?: () => void;
+    readonly children: ReactNode;
+  },
+  { readonly failed: boolean }
+> {
+  override state = { failed: false };
+
+  static getDerivedStateFromError(): { failed: boolean } {
+    return { failed: true };
+  }
+
+  override componentWillUnmount(): void {
+    if (this.state.failed) LazyMacTab = makeLazyMacTab();
+  }
+
+  private readonly retry = () => {
+    LazyMacTab = makeLazyMacTab();
+    this.props.onRetry?.();
+    this.setState({ failed: false });
+  };
+
+  override render(): ReactNode {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <Notice icon={<CloudOffIcon />} title={this.props.title} body={this.props.body}>
+        <button type="button" className="btn" style={{ minHeight: 44 }} onClick={this.retry}>
+          {this.props.retryLabel}
+        </button>
+      </Notice>
+    );
+  }
+}
 
 /// Who is signed in, read from the API once at opening: their shops, or the sign-in, or that signing in is off. A signed-out
 /// answer is read twice before it is believed: two of the person's tabs opening at once refresh one sign-in, and the
@@ -360,12 +403,20 @@ export function OwnerApp({ cloud: transport }: {
     }
   }
 
+  const [macRetry, setMacRetry] = useState(0);
   let body: ReactNode;
   if (tab === "mac" && phase.name !== "starting" && !chatPath) {
     body = (
-      <Suspense fallback={<Loading label={s.opening} />}>
-        <LazyMacTab s={s} backend={mac.backend} practice={mac.practice} opened={opened} />
-      </Suspense>
+      <MacTabBoundary
+        title={s.startFailedTitle}
+        body={s.startFailedBody}
+        retryLabel={s.tryAgain}
+        onRetry={() => setMacRetry((n) => n + 1)}
+      >
+        <Suspense fallback={<Loading label={s.opening} />}>
+          <LazyMacTab key={macRetry} s={s} backend={mac.backend} practice={mac.practice} opened={opened} />
+        </Suspense>
+      </MacTabBoundary>
     );
   } else switch (phase.name) {
     case "starting":
