@@ -15,9 +15,10 @@ const READY_TEMPLATES: readonly ReadyTemplate[] = ["nam", "pim", "ton"];
 
 /** Negations and human-helper invite requests that must never suggest adding an AI team member. */
 const NEGATED =
-  /\b(?:don['\u2019]?t|do\s+not|never|no\s+need\s+to|not\s+going\s+to|stop)\s+(?:(?:ever|really|actually|just|even|yet|now|again|please|try\s+to)\s+)*(?:add|create|hire|set\s+up|setup|get|bring\s+on|need|want)\b|(?:ไม่|อย่า)[^.,!?\n]{0,16}(?:เพิ่ม|สร้าง)|追加し(?:ない|なくて|ません|たくない)|追加せず|不要|추가하지|추가\s*안|필요\s*없|不要(?:添加|新增|增加)|不用(?:添加|新增|增加|创建)|不要(?:添加|新增|增加|创建)|(?:(?<!分)|(?<=(?:部|成|身|充|十|区|水|养)分))别(?:添加|新增|增加|创建)/i;
+  /\b(?:don['\u2019]?t|do\s+not|never|no\s+need\s+to|not\s+going\s+to|stop)\s+(?:(?:ever|really|actually|just|even|yet|now|again|please|try\s+to)\s+)*(?:add|create|hire|set\s+up|setup|get|bring\s+on|need|want)\b|(?:ไม่|อย่า)[^.,!?\n]{0,16}(?:เพิ่ม|สร้าง)|追加し(?:ない|なくて|ません|たくない)|追加せず|不要|추가하지|추가\s*안|필요\s*없|不要(?:添加|新增|增加)|不用(?:添加|新增|增加|创建)|不要(?:添加|新增|增加|创建)|(?:(?<!分)|(?<=(?:部|成|身|充|十|水|养)分))别(?:添加|新增|增加|创建)/i;
 // The last alternative skips 别 after 分 because "分别创建" means "create separately", yet 分 that ends a word
-// such as 部分 ("part") still lets 别 be a refusal: "这部分别创建成员" is "do not create members for this part".
+// such as 部分 ("part") still lets 别 be a refusal: "这部分别创建成员" is "do not create members for this part". 区分 is left
+// out of that list because "各区分别创建" ("for each district, separately") is far likelier than a refusal after 区.
 
 const HUMAN_INVITE = /\binvite\s+(?:a\s+|my\s+)?(?:helper|person|staff|someone|teammate)\b|เชิญผู้ช่วย|ヘルパーを招待|도우미.*초대|邀请助手/i;
 

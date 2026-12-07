@@ -45,6 +45,8 @@ describe("matchAddFromChat", () => {
     expect(matchAddFromChat("别创建成员")).toBeNull();
     // "分别创建" means "create separately", so its 别 is not a negation.
     expect(matchAddFromChat("请分别创建客服成员和财务成员")).toEqual({ template: null });
+    // "各区分别" ("for each district, separately") stays a positive request.
+    expect(matchAddFromChat("请给各区分别创建成员")).toEqual({ template: null });
     // 分 that ends a word (部分, "part") leaves 别 as a refusal.
     expect(matchAddFromChat("这部分别创建成员")).toBeNull();
     expect(matchAddFromChat("创建成员")).toEqual({ template: null });
