@@ -16,14 +16,19 @@ export function exportFileName(shopName: string, tenant: string, exportedAt: str
   return `${slugOf(shopName) || slugOf(tenant) || "shop"}-export-${formatIsoDate(at)}.json`;
 }
 
+function trimDashes(s: string, bothEnds: boolean): string {
+  let start = 0;
+  let end = s.length;
+  if (bothEnds) while (start < end && s.charCodeAt(start) === 45) start += 1;
+  while (end > start && s.charCodeAt(end - 1) === 45) end -= 1;
+  return start === 0 && end === s.length ? s : s.slice(start, end);
+}
+
 function slugOf(text: string): string {
   // Marks (\p{M}) stay with their letters: Thai writes its vowels and tone marks as marks.
-  const slug = text
-    .toLowerCase()
-    .replace(/[^\p{L}\p{M}\p{N}]+/gu, "-")
-    .replace(/^-+|-+$/g, "");
+  const slug = trimDashes(text.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, "-"), true);
   // Cut by code points, never inside a surrogate pair.
-  return Array.from(slug).slice(0, NAME_LIMIT).join("").replace(/-+$/, "");
+  return trimDashes(Array.from(slug).slice(0, NAME_LIMIT).join(""), false);
 }
 
 /// Hands `text` to the browser as a file called `fileName`. The link is in the page only while it is

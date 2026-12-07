@@ -8,6 +8,7 @@
 // copied. And every line it writes is cleaned: `maskSecrets` (the app's one masker) first, then email addresses, the
 // person's home folder as `~` (and any other `/Users/<name>` or `/home/<name>`), and any long quoted stretch, which is
 // where a message that quotes a prompt would put it.
+import { trimEndChars } from "../lib/linearText";
 import { maskSecrets } from "../lib/secrets";
 import type { MeasuresLaunch, MeasuresPage, MeasuresSnapshot } from "../measures/shell";
 
@@ -41,15 +42,86 @@ export const MAX_ERRORS = 20;
 /** A quoted stretch longer than this is dropped: it is text someone wrote, not a cause. */
 const QUOTE_MAX = 24;
 
-const escape = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const isHomeBoundary = (ch: string): boolean => ch === "/" || ch === '"' || ch === "'" || ch === ")" || ch === "," || ch === ":" || ch === ";" || /\s/.test(ch);
+
+/** Replaces every occurrence of `home` followed by end-of-string or a delimiter with `~` without dynamic RegExp compilation. */
+function replaceHomePath(s: string, home: string): string {
+  if (home.length <= 1 || !s.includes(home)) return s;
+  let out = "";
+  let pos = 0;
+  let lastEmit = 0;
+  const hLen = home.length;
+  while (pos < s.length) {
+    const at = s.indexOf(home, pos);
+    if (at < 0) break;
+    const end = at + hLen;
+    if (end === s.length || isHomeBoundary(s.charAt(end))) {
+      out += `${s.slice(lastEmit, at)}~`;
+      lastEmit = end;
+      pos = end;
+    } else {
+      pos = at + 1;
+    }
+  }
+  return lastEmit === 0 ? s : out + s.slice(lastEmit);
+}
+
+const isEmailLocal = (c: number): boolean =>
+  (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c === 46 || c === 95 || c === 37 || c === 43 || c === 45;
+const isEmailHost = (c: number): boolean => (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c === 45;
+
+/** Linear-time email redaction equivalent to `/[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g` without O(n^2) backtracking. */
+function redactEmails(s: string): string {
+  if (!s.includes("@")) return s;
+  let out = "";
+  let lastEmit = 0;
+  let search = 0;
+  const n = s.length;
+  while (search < n) {
+    const at = s.indexOf("@", search);
+    if (at < 0) break;
+    let start = at;
+    while (start > lastEmit && isEmailLocal(s.charCodeAt(start - 1))) start -= 1;
+    if (start === at) {
+      search = at + 1;
+      continue;
+    }
+    let p = at + 1;
+    const firstStart = p;
+    while (p < n && isEmailHost(s.charCodeAt(p))) p += 1;
+    if (p === firstStart) {
+      search = at + 1;
+      continue;
+    }
+    let dots = 0;
+    let validEnd = -1;
+    while (p < n && s.charCodeAt(p) === 46) {
+      const nextSeg = p + 1;
+      let q = nextSeg;
+      while (q < n && isEmailHost(s.charCodeAt(q))) q += 1;
+      if (q === nextSeg) break;
+      dots += 1;
+      validEnd = q;
+      p = q;
+    }
+    if (dots === 0) {
+      search = at + 1;
+      continue;
+    }
+    out += `${s.slice(lastEmit, start)}[email]`;
+    lastEmit = validEnd;
+    search = validEnd;
+  }
+  return lastEmit === 0 ? s : out + s.slice(lastEmit);
+}
 
 /** `text` made safe to put in a report: one pass of the app's masker, then the rest. */
 export function clean(text: string, home: string): string {
   let s = maskSecrets(text);
-  const h = home.replace(/\/+$/, "");
-  if (h.length > 1) s = s.replace(new RegExp(`${escape(h)}(?=$|[/\\s"'),:;])`, "g"), "~");
+  const h = trimEndChars(home, "/");
+  s = replaceHomePath(s, h);
   s = s.replace(/\/(?:Users|home)\/[^/\s"'),:;]+/g, "~");
-  s = s.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g, "[email]");
+  s = redactEmails(s);
   s = s.replace(/"([^"\n]*)"/g, (all, inner: string) => (inner.length > QUOTE_MAX ? '"[text]"' : all));
   return s.replace(/\s+/g, " ").trim();
 }
