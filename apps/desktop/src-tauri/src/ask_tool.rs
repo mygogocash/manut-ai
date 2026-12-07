@@ -37,8 +37,14 @@ pub(crate) fn ask_tool(kind: &str, name: &str, line: Option<&str>, paths: Option
     if !name.is_empty() {
         t["name"] = Value::String(name.chars().take(NAME_CHARS).collect());
     }
-    if let Some(l) = line.filter(|l| !l.trim().is_empty() && l.chars().count() <= LINE_CHARS) {
-        t["line"] = Value::String(l.to_string());
+    if let Some(l) = line.filter(|l| !l.trim().is_empty()) {
+        if l.chars().count() <= LINE_CHARS {
+            t["line"] = Value::String(l.to_string());
+        } else {
+            // The dial never reads this, but the person approving must still see the exact action, so the card gets
+            // the whole line in a field of its own (CodeRabbit, #466; rule: an approval names the exact action).
+            t["shownLine"] = Value::String(l.to_string());
+        }
     }
     if let Some(p) = paths.filter(|p| !p.is_empty() && p.len() <= MAX_PATHS && p.iter().all(|x| !x.trim().is_empty() && x.chars().count() <= PATH_CHARS)) {
         t["paths"] = json!(p);
@@ -390,6 +396,9 @@ mod tests {
         // a line over the limit is not cut: it is left out, and the dial asks
         let long = "echo ".to_string() + &"a".repeat(LINE_CHARS);
         assert_eq!(ask_tool("command", "Bash", Some(&long), None, "/w/proj").get("line"), None);
+        // but the card still gets it whole, so the person sees what they approve
+        assert_eq!(ask_tool("command", "Bash", Some(&long), None, "/w/proj").get("shownLine"), Some(&json!(long)));
+        assert_eq!(ask_tool("command", "Bash", Some("ls"), None, "/w/proj").get("shownLine"), None);
         assert_eq!(ask_tool("command", "", Some("  "), None, "").get("line"), None);
         // a list with a blank, a too long or one too many path is not sent in part
         assert_eq!(ask_tool("edit", "", None, Some(vec!["a.ts".into(), " ".into()]), "/w").get("paths"), None);

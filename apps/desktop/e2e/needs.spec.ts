@@ -147,11 +147,11 @@ test("1/2/3 answer an approval only while its card has focus", async ({ page }) 
   expect(await calls("approval.respond")).toEqual([]);
   await expect(card).toBeVisible();
 
-  // focused: 2 = Allow once
+  // focused: 2 = Approve
   await card.focus();
   await page.screenshot({ path: join(SHOTS, "T12-card-focused-dark.png"), animations: "disabled" });
   await page.keyboard.press("2");
-  await expect(page.getByTestId("timeline").getByTestId("card-line")).toHaveText(/Allowed once/);
+  await expect(page.getByTestId("timeline").getByTestId("card-line")).toHaveText(/Approved/);
   expect(await calls("approval.respond")).toEqual([
     expect.objectContaining({ params: expect.objectContaining({ bot: "friren", choice: "once" }) }),
   ]);

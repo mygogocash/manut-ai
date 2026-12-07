@@ -112,17 +112,20 @@ const asking = (snapshot: ShopSnapshot) => new Set(snapshot.approvals.filter(isA
 /** The team: Buddy, online once the shop has been read and working while a task of his is; then, for a shop the person
  *  owns, each member the shop has on, in the roster's order, working while a job of theirs runs and held while Pause
  *  everyone is on or the owner paused them alone. Buddy is never held: the lead keeps answering, so the owner can ask why. */
-export function team(snapshot: ShopSnapshot | null): Bot[] {
+export function team(snapshot: ShopSnapshot | null, faces = true): Bot[] {
   const bot = (name: string): Bot => ({
     name,
-    display_name: memberName(name),
+    // The name the owner gave the member, when they gave one; the roster's own otherwise, and always for Manut.
+    display_name: (name !== TEAM && snapshot?.team?.names[name]) || memberName(name),
     is_default: name === TEAM,
     description: name === TEAM || !MEMBERS[name] ? "" : t(MEMBERS[name].role),
     status: snapshot ? "online" : "offline",
     running: snapshot ? working(snapshot, name) : false,
     model: "",
     provider: "",
-    avatar_rev: null,
+    // A kept read shows no face (`faces` false): its revisions say nothing the live API vouches for, and a page that is given none
+    // drops the picture it already loaded.
+    avatar_rev: (faces && name !== TEAM && snapshot?.team?.faceRevs[name]) || null,
     ...(name !== TEAM && (snapshot?.team?.paused || snapshot?.team?.pausedMembers?.[name] !== undefined) ? { paused: true } : {}),
   });
   return [bot(TEAM), ...(snapshot?.team?.members.filter((m) => m !== TEAM) ?? []).map(bot)];

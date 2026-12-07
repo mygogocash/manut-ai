@@ -7,7 +7,7 @@ import { KIT_LEVELS, kitDecide, mayAlwaysAllow } from "@manut/member-grants";
 import { readCommand, type Where } from "./command";
 import { ON_THIS_MAC } from "./ask";
 
-const root = "/Users/fon/baanmali-preorder";
+const root = "/Users/fon/northlight-portal";
 const at: Where = { cwd: root, root, home: "/Users/fon", branch: "kit/promptpay-qr" };
 const read = (line: string) => readCommand(line, at);
 
@@ -16,10 +16,10 @@ const TO_A_PHONE = [
   "adb -s emulator-5554 install -r app-debug.apk",
   "adb -d install-multiple base.apk split.apk",
   "adb -H localhost -P 5037 install-multi-package a.apk b.apk",
-  "adb uninstall com.baanmali.preorder",
+  "adb uninstall com.northlight.portal",
   "xcrun devicectl device install app --device 00008120-001A2B3C4D5E6F70 build/Baanmali.app",
   "xcrun devicectl --timeout 60 device install app --device phone build/Baanmali.app",
-  "xcrun devicectl device uninstall app --device phone com.baanmali.preorder",
+  "xcrun devicectl device uninstall app --device phone com.northlight.portal",
   "xcrun altool --upload-app -f build/Baanmali.ipa -t ios --apiKey KEY --apiIssuer ISSUER",
   "xcrun altool --upload-package build/Baanmali.ipa --apple-id 123",
   "xcrun --sdk iphoneos altool --upload-asset-pack pack.aar --apple-id 123",

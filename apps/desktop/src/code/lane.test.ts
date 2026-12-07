@@ -79,8 +79,8 @@ describe("what a lane learns from its events", () => {
 
   it("reads a run from the whole command the step's end carries, when the start's was cut short", () => {
     // the shell cuts a step's detail to 160 characters, and a long folder before the tests can take them away
-    const cut = `cd /Users/fon/work/baanmali-preorder/apps/storefront/packages/checkout/src/components/payments/promptpay/qr && ${"x".repeat(60)}…`;
-    const whole = "cd /Users/fon/work/baanmali-preorder/apps/storefront && pnpm exec vitest run src/checkout.test.ts";
+    const cut = `cd /Users/fon/work/northlight-portal/apps/storefront/packages/checkout/src/components/payments/promptpay/qr && ${"x".repeat(60)}…`;
+    const whole = "cd /Users/fon/work/northlight-portal/apps/storefront && pnpm exec vitest run src/checkout.test.ts";
     expect(testState(feed([start("t1", cut)]))).toBe("none");
     const lane = feed([start("t1", cut), { ...end("t1", true, out("vitest-pass")), command: whole }]);
     expect(testState(lane)).toBe("passed");
@@ -97,8 +97,8 @@ describe("what a lane learns from its events", () => {
   });
 
   it("reads no run its words send to another folder than the lane's own", () => {
-    const where = { root: "/Users/fon/.manut/lanes/baanmali-preorder/promptpay-qr", home: "/Users/fon" };
-    const dev = "cd /Users/fon/work/baanmali-preorder && pnpm test";
+    const where = { root: "/Users/fon/.manut/lanes/northlight-portal/promptpay-qr", home: "/Users/fon" };
+    const dev = "cd /Users/fon/work/northlight-portal && pnpm test";
     const at = (events: Ev[]) => events.reduce((lane, ev, i) => noteLane(lane, ev, 1_000 + i, where), emptyLane());
     // in the developer's folder: never running, never a result
     expect(testState(at([start("t1", dev)]))).toBe("none");
@@ -543,8 +543,8 @@ describe("the command a lane keeps beside its last finished run", () => {
 
   it("is the command the step began with, or the whole one when the step's end carries it", () => {
     expect(feed(ran("pnpm test", true, out("vitest-pass"))).run?.command).toBe("pnpm test");
-    const cut = "cd /Users/fon/work/baanmali-preorder/apps/storefront/packages/checkout/src/components/payments/promptpay/qr && xxxxxxxxxxxxxxxxxxxxxxxxxxx…";
-    const whole = "cd /Users/fon/work/baanmali-preorder/apps/storefront && pnpm exec vitest run src/checkout.test.ts";
+    const cut = "cd /Users/fon/work/northlight-portal/apps/storefront/packages/checkout/src/components/payments/promptpay/qr && xxxxxxxxxxxxxxxxxxxxxxxxxxx…";
+    const whole = "cd /Users/fon/work/northlight-portal/apps/storefront && pnpm exec vitest run src/checkout.test.ts";
     const lane = feed([start("t1", cut), { ...end("t1", true, out("vitest-pass")), command: whole }]);
     expect(lane.run?.command).toBe(whole);
   });
@@ -614,8 +614,8 @@ describe("the command a lane keeps beside its last finished run", () => {
     const before = feed(ran("pnpm test", true, out("vitest-pass")));
     const refused = feed([start("t2", "pnpm test"), { event: "tool.end", tool_id: "t2", name: "", ok: false, ms: 0, declined: true, output: "never ran" }], before);
     expect(refused.run).toEqual(before.run);
-    const where = { root: "/Users/fon/.manut/lanes/baanmali-preorder/promptpay-qr", home: "/Users/fon" };
-    const dev = [start("t3", "cd /Users/fon/work/baanmali-preorder && pnpm test"), end("t3", true, "output of the developer's own run")];
+    const where = { root: "/Users/fon/.manut/lanes/northlight-portal/promptpay-qr", home: "/Users/fon" };
+    const dev = [start("t3", "cd /Users/fon/work/northlight-portal && pnpm test"), end("t3", true, "output of the developer's own run")];
     const elsewhere = dev.reduce((lane, ev, i) => noteLane(lane, ev, 2_000 + i, where), before);
     expect(elsewhere.run).toEqual(before.run);
     expect(JSON.stringify(elsewhere)).not.toContain("developer's own run");

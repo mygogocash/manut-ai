@@ -46,6 +46,34 @@ helper's push on GitHub, several at once (one full run is 19 jobs since item 208
 time), so the lead's own review is the queue. Helpers still share the Mac for their own tests: keep heavy local runs to
 one or two at once.
 
+## 1a. Stacked pull requests (item 299f, 6 Dec 2026)
+
+The owner, 6 Dec 2026: "please maximize github stack pr if it help us to speedup development and not have code
+conflict". **Stack** a new item on an open pull request when it needs that pull request's code, or when the files it will
+touch overlap the parent's (`gh pr diff <n> --name-only`): the helper then builds on the parent's work instead of
+meeting it later as a conflict. **Everything else goes straight to `alpha`, as before**: an unrelated item gains nothing
+from a stack and would wait on a merge it does not need.
+
+- **How:** `start-item.sh 72 lane-diff-b feat/lane-diff-b feat/lane-diff` (a fourth argument, the parent's branch; the
+  worktree starts from `origin/<parent>`), and the helper opens its pull request with the parent as its base:
+  `open-pr.sh <branch> <issue or -> <title> <body file> feat/lane-diff`. The parent must have exactly one open pull
+  request, and the body's first line says `Stacked on #<parent>`. Both arguments are positional, never an environment
+  value that a shell could leave set for the next item. CodeRabbit reviews pull requests into `feat/*`, `fix/*`,
+  `chore/*`, `docs/*`, `refactor/*`, `test/*` and `ci/*` as it does those into `alpha` (`.coderabbit.yaml`).
+- **The queue:** queue a stacked item as any other. While its base is not `alpha`, the queue says "#N waits: stacked on
+  <branch>" and leaves it in place, not held; the entries behind it go first. Right after the queue pushes a merge, it
+  changes the base of every open pull request stacked on the merged branch to `alpha` (REST, `PATCH pulls/<n>`, never
+  `gh pr edit`'s GraphQL) and logs it, before anything deletes that branch: deleting a pull request's base closes it
+  unmerged. GitHub does the same itself when it deletes a merged branch; the queue's step covers a branch it keeps. The
+  child then takes alpha in and gets its CI run like any entry.
+- **By hand:** `finish-item.sh` merges only a pull request into `alpha`, and refuses a stacked one with "is stacked on
+  <branch>": merged before its parent, it would carry the parent's unmerged commits into alpha. So it runs on a child
+  only after the retarget. After merging a parent by hand, `delete-merged.sh <parent's number>` changes each child's base
+  to `alpha` before it deletes the parent's branch, and keeps the branch when it cannot.
+- **Two parents:** a pull request has one base. An item that needs two open pull requests is built the
+  `stacked-items` way (from alpha with both merged in, its pull request into alpha, held in `pending-stacks.txt` until
+  both merge).
+
 ## 2. When the helper reports
 
 The order since 26 Nov 2026 (item 126): **the helper merges the lead's branch in and pushes, CI checks that commit on
@@ -140,7 +168,8 @@ reviews an item itself or sends a review agent. When a helper reports, the lead 
 detached, takes it from there every 3 minutes:
 
 - `scripts/cr-state.sh <pr> --ask` reads CodeRabbit's word: `none` (it asks `@coderabbitai review` once a head, since
-  CodeRabbit skips drafts), `pending`, `clean`, or `open <n>` unresolved threads of CodeRabbit's.
+  CodeRabbit skips drafts), `pending`, `clean`, or `open <n>` unresolved threads of CodeRabbit's. A review must cover the
+  newest commit that is not a merge, and a newer merge that settled a conflict in code (`git show --remerge-diff`).
 - `clean`: the entry moves to the merge queue with a merge message, and the queue merges it on green CI (2b).
 - `open <n>`: one Sonnet helper starts in the item's worktree with `scripts/cr-fix-brief.md`, fixes the real findings
   with tests, answers the rest on their threads, resolves them and asks CodeRabbit again. A worktree that already has a
@@ -190,7 +219,12 @@ to it; the tests are `scripts/merge-queue.test.mjs`.
   entries back without asking it and CodeRabbit posts new findings on the heads the queue makes by taking alpha in. The
   queue merges only on `clean`. On `open N` the entry moves from `merge-queue.txt` to `cr-wait.txt` in the queue's folder
   ("#N has N open CodeRabbit findings: back to cr-wait"), for `cr-sweep.sh` to hand on. On anything else (`pending`,
-  `none`, GitHub not readable) it stays queued and nothing merges that pass.
+  `none`, GitHub not readable) it stays queued and nothing merges that pass. Both ways of merging are given the head the
+  pass checked (`EXPECT_HEAD`), and `merge-disjoint.sh` and `finish-item.sh` refuse any other, so a push after the check
+  waits for its own review.
+- **`cr-sweep.sh` keeps its state in the queue's folder** (`MERGE_QUEUE_DIR`): the wait file, the merge messages, the
+  briefs, the fixer markers and the launch log. It starts only when that folder and its `briefs` and `merge-msgs` are
+  this user's own, not links, and mode 700, and it writes each file beside its place and moves it in.
 
 ## 3. Merge, mark, push, clean up
 
