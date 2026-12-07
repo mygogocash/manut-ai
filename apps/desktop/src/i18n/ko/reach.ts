@@ -110,7 +110,7 @@ export const reach: Record<keyof typeof en, string> = {
   "reach.buddy.open.textLabel": "Its first message",
   "reach.buddy.open.note": "This is its first message, marked as from this conversation, and Manut answers it there. It will be named “{title}”.",
   "reach.buddy.open.cost": "‘채팅 시작’은 이것을 올려요. 메시지 1개이고, 워크스페이스의 월 한도에 합산돼요.",
-  "reach.buddy.open.yesBtn": "Start conversation",
+  "reach.buddy.open.yesBtn": "채팅 시작",
   "reach.buddy.open.yes": "Conversation started: {title}.",
   "reach.buddy.open.no": "Not now: no conversation started.",
   "reach.buddy.open.gone": "No longer open, so no conversation started.",

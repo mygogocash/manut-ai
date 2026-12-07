@@ -68,7 +68,7 @@ describe("the first workspace on the connected runtime", () => {
   });
 
   it("asks nothing for a person already in a workspace", async () => {
-    const { api, rt } = setup({ listed: [{ id: "pilot:theirs", name: "Baan Mali", ownerName: "Fon", role: "helper" }] });
+    const { api, rt } = setup({ listed: [{ id: "pilot:theirs", name: "Northlight Studio", ownerName: "Fon", role: "helper" }] });
     await rt.connect();
     expect(api.to("POST", "/v1/shops/first")).toEqual([]);
   });
@@ -107,7 +107,7 @@ describe("the first workspace on the connected runtime", () => {
   });
 
   it("asks nothing when the shop a person owned was unlinked in this very read", async () => {
-    const { api, served, rt } = setup({ listed: [{ id: "pilot:theirs", name: "Baan Mali", ownerName: "Fon", role: "owner" }] });
+    const { api, served, rt } = setup({ listed: [{ id: "pilot:theirs", name: "Northlight Studio", ownerName: "Fon", role: "owner" }] });
     await rt.connect();
     // An operator unlinks them: the list no longer has the shop, and the session this Mac holds for it is ended.
     served.list.splice(0, served.list.length);

@@ -20,6 +20,7 @@ export {
   type Done,
   type FactItem,
   type ForgetAsk,
+  type RoutineAsk,
   type GoogleState,
   type NewSignIn,
   type OutpostItem,

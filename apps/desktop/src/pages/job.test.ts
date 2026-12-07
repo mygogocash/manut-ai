@@ -9,7 +9,7 @@ const NOW = new Date(2026, 10, 22, 12, 0).getTime();
 const at = (day: number, h = 9, m = 14) => new Date(2026, 10, day, h, m).getTime() / 1000;
 const trace = [
   { tool: "shopee.list_orders", found: "late > 2 days, 3 found", ms: 800, costSatang: null, tokens: null, result: null },
-  { tool: "draft_reply", found: "demo-standard, 1,412 tokens", ms: 31_200, costSatang: 98, tokens: 1_412, result: null },
+  { tool: "draft_reply", found: "claude-sonnet-5-5, 1,412 tokens", ms: 31_200, costSatang: 98, tokens: 1_412, result: null },
   { tool: "approval.wait", found: "allow once, by you", ms: 240_000, costSatang: null, tokens: null, result: null },
   { tool: "verify.delivery", found: "3 of 3 delivered", ms: 5_000, costSatang: 22, tokens: 552, result: "pass" as const },
 ];
@@ -143,7 +143,7 @@ describe("the trace", () => {
   it("is one row per step with its time and, when it cost something, its cost", () => {
     expect(traceRows(trace)).toEqual([
       { tool: "shopee.list_orders", found: "late > 2 days, 3 found", time: "0.8 s", cost: null, result: null },
-      { tool: "draft_reply", found: "demo-standard, 1,412 tokens", time: "31 s", cost: "฿0.98", result: null },
+      { tool: "draft_reply", found: "claude-sonnet-5-5, 1,412 tokens", time: "31 s", cost: "฿0.98", result: null },
       { tool: "approval.wait", found: "allow once, by you", time: "4 min", cost: null, result: null },
       { tool: "verify.delivery", found: "3 of 3 delivered", time: "5.0 s", cost: "฿0.22", result: "pass" },
     ]);
@@ -160,7 +160,7 @@ describe("the trace", () => {
       [
         "Replies about late parcels",
         "shopee.list_orders · late > 2 days, 3 found · 0.8 s",
-        "draft_reply · demo-standard, 1,412 tokens · 31 s · ฿0.98",
+        "draft_reply · claude-sonnet-5-5, 1,412 tokens · 31 s · ฿0.98",
         "approval.wait · allow once, by you · 4 min",
         "verify.delivery · 3 of 3 delivered · 5.0 s · ฿0.22 · pass",
         "Total · 1,964 tokens · ฿1.20",

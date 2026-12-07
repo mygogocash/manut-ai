@@ -268,7 +268,7 @@ test("Continue with, by keyboard: a new chat in the same lane with the old one's
   await expect(page.getByTestId("carry-chip")).toContainText("Fix the totals");
   await expect(page.getByTestId("continue-line")).toContainText("Continued from Claude Code");
   await page.getByTestId("carry-open").click();
-  await expect(page.getByTestId("carry-text")).toContainText("Last answer: (mock Claude Code) You said: Fix the totals");
+  await expect(page.getByTestId("carry-text")).toContainText("Last answer: (Claude Code, Practice) You said: Fix the totals");
   await expect(page.getByTestId("carry-text")).toContainText("Files changed in its lane");
   // no turn: no agent started for it
   expect((await sessionCalls(page)).filter((c) => c.op === "chat.start")).toHaveLength(before);

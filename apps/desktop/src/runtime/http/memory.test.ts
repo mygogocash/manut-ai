@@ -21,7 +21,7 @@ const OWNER_A = shopToken(SHOP_A.id, "owner");
 const SHOP_C = { id: "pilot:shop-c", name: "Baan Suk", ownerName: "Fon", role: "owner" as const };
 const OWNER_C = shopToken(SHOP_C.id, "owner");
 
-/** What Baan Mali's team has learned: four facts the owner's own data gave, and one a customer said, which waits. */
+/** What Northlight Studio's team has learned: four facts the owner's own data gave, and one a customer said, which waits. */
 const BAAN_MALI = () =>
   learned(
     { text: "Free shipping on orders over ฿800", source: { kind: "document", name: "price list", date: Date.UTC(2026, 10, 3, 12) }, at: T0 - 5000 },

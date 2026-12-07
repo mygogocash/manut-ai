@@ -113,9 +113,9 @@ describe("the side menu", () => {
   });
 
   it("names the workspace at the top, as a menu button, with Helper when the person only helps there", () => {
-    const html = menu({ workspace: "Baan Mali", helping: true });
-    expect(html).toMatch(/<button type="button" class="sb-ws" aria-haspopup="menu" aria-expanded="false" aria-label="Workspace: Baan Mali" title="Baan Mali" data-testid="shop-switch">/);
-    expect(html).toMatch(/<span class="sb-ws-sq" aria-hidden="true">B<\/span><span class="sb-ws-n">Baan Mali<\/span><span class="acct-role" data-testid="acct-role">Helper<\/span>/);
+    const html = menu({ workspace: "Northlight Studio", helping: true });
+    expect(html).toMatch(/<button type="button" class="sb-ws" aria-haspopup="menu" aria-expanded="false" aria-label="Workspace: Northlight Studio" title="Northlight Studio" data-testid="shop-switch">/);
+    expect(html).toMatch(/<span class="sb-ws-sq" aria-hidden="true">N<\/span><span class="sb-ws-n">Northlight Studio<\/span><span class="acct-role" data-testid="acct-role">Helper<\/span>/);
     expect(menu()).toMatch(/aria-label="Workspace: Your workspace"/);
     expect(menu()).not.toContain("acct-role");
   });
@@ -185,12 +185,12 @@ describe("the menu on the app's store", () => {
     await store.actions.init();
     const a = store.actions;
     a.openFirstRun();
-    a.firstRunDo({ type: "name", value: "Baan Mali" });
-    expect(words(renderToString(<Sidebar />))).not.toContain("Baan Mali");
+    a.firstRunDo({ type: "name", value: "Northlight Studio" });
+    expect(words(renderToString(<Sidebar />))).not.toContain("Northlight Studio");
     a.firstRunDo({ type: "next" });
     const html = renderToString(<Sidebar />);
     expect(html).toMatch(/<span class="av" aria-hidden="true">Y<\/span><span class="acct-n">You<\/span>/);
-    expect(html).toMatch(/<span class="sb-ws-n">Baan Mali<\/span>/);
+    expect(html).toMatch(/<span class="sb-ws-n">Northlight Studio<\/span>/);
     a.firstRunEnd();
   });
 

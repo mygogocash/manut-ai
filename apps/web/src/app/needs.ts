@@ -1,7 +1,7 @@
 import { isUnknown, mayDecide, type OptionEffect, type WireDecision } from "@manut/approval-core";
 import { ApiError, type PilotApi, type WebAnswer, type WebApprovalsState, type WebShop } from "../api";
 import { answerable, isAsk, optionFor, readDecision, readListing, type Left, type Outcome, type ShopApproval } from "./asks";
-import type { Who } from "./strings";
+import type { Who } from "@manut/mobile-ui";
 
 /// Needs you across the person's shops, and answering one ask, outside React so they are tested on their own. Every read
 /// and every decision goes to one shop with that shop's own session (the web routes pick it by the shop named), so an

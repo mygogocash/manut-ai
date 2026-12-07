@@ -876,8 +876,8 @@ describe("Change, with the sign-in's account and addresses", () => {
       { addresses: [...shopee.origins, NEW_ADDRESS] },
       { addresses: [NEW_ADDRESS] },
       { addresses: [shopee.origins[0]!, NEW_ADDRESS] },
-      { username: "orders@baanmali.example" },
-      { username: "orders@baanmali.example", addresses: [shopee.origins[0]!] },
+      { username: "orders@northlight.example" },
+      { username: "orders@northlight.example", addresses: [shopee.origins[0]!] },
     ]) {
       const p = changing(draft);
       expect(byTestId(VaultPane({ p }), "change-save")[0]?.props.disabled, JSON.stringify(draft)).toBe(true);
@@ -917,7 +917,7 @@ describe("Change, with the sign-in's account and addresses", () => {
   });
 
   it("reads the account without a paste's spaces, and keeps one the vault holds with a space at an end", () => {
-    expect(changedUsername(shopee, { username: "  orders@baanmali.example " })).toBe("orders@baanmali.example");
+    expect(changedUsername(shopee, { username: "  orders@northlight.example " })).toBe("orders@northlight.example");
     const spaced = signIn({ username: "baan.mali " });
     expect(changedUsername(spaced, { username: "baan.mali" })).toBe("baan.mali ");
     expect(changeTodo(spaced, { ...changeStart(spaced), username: "baan.mali" })).toBeNull();
@@ -938,13 +938,13 @@ describe("Change, with the sign-in's account and addresses", () => {
   it("changes its fields through the page's own actions, as Add a sign-in's change, and keeps no password once Save is pressed", () => {
     const dispatch = vi.fn();
     const box = () => VaultPane({ p: changing({}, { dispatch }) });
-    (byTestId(box(), "change-username")[0]!.props.onChange as Change)({ target: { value: "orders@baanmali.example" } });
+    (byTestId(box(), "change-username")[0]!.props.onChange as Change)({ target: { value: "orders@northlight.example" } });
     (byTestId(box(), "password-input")[0]!.props.onChange as Change)({ target: { value: "pw" } });
     (byTestId(box(), "change-address")[1]!.props.onChange as Change)({ target: { value: NEW_ADDRESS } });
     (byTestId(box(), "change-address-remove")[0]!.props.onClick as () => void)();
     (byTestId(box(), "change-address-more")[0]!.props.onClick as () => void)();
     expect(dispatch.mock.calls.map(([a]) => a)).toEqual([
-      { type: "field", field: "username", text: "orders@baanmali.example" },
+      { type: "field", field: "username", text: "orders@northlight.example" },
       { type: "field", field: "password", text: "pw" },
       { type: "address", index: 1, text: NEW_ADDRESS },
       { type: "addressLess", index: 0 },
@@ -954,10 +954,10 @@ describe("Change, with the sign-in's account and addresses", () => {
     for (const a of dispatch.mock.calls.map(([a]) => a as ConnAction)) s = connReduce(s, a);
     // The site's name is Add a sign-in's alone.
     s = connReduce(s, { type: "field", field: "site", text: "Lazada" });
-    expect(s.ask).toEqual({ kind: "change", signIn: "signin-shopee", draft: { username: "orders@baanmali.example", addresses: [NEW_ADDRESS, ""], password: "pw" } });
+    expect(s.ask).toEqual({ kind: "change", signIn: "signin-shopee", draft: { username: "orders@northlight.example", addresses: [NEW_ADDRESS, ""], password: "pw" } });
     const sending = connReduce(connReduce(s, { type: "field", field: "password", text: PASSWORD }), { type: "begin" });
     expect(JSON.stringify(sending)).not.toContain(PASSWORD);
-    expect(sending.ask).toEqual({ kind: "change", signIn: "signin-shopee", draft: { username: "orders@baanmali.example", addresses: [NEW_ADDRESS, ""], password: "" } });
+    expect(sending.ask).toEqual({ kind: "change", signIn: "signin-shopee", draft: { username: "orders@northlight.example", addresses: [NEW_ADDRESS, ""], password: "" } });
   });
 
   it("sends the change once, to the shop its row was read for, and says what it did", async () => {

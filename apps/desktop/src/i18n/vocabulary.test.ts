@@ -111,3 +111,14 @@ describe("review fixes on the other languages (item 308)", () => {
     }
   });
 });
+
+describe("the Start chat button in the other languages (item 308c review)", () => {
+  it("is translated in ja, ko and zh, and each cost line names the button by the same words", async () => {
+    const { DICT } = await import("./index");
+    for (const l of ["ja", "ko", "zh"] as const) {
+      const button = DICT[l]["reach.buddy.open.yesBtn"];
+      expect(button, l).not.toBe(en["reach.buddy.open.yesBtn"]);
+      expect(DICT[l]["reach.buddy.open.cost"], l).toContain(button);
+    }
+  });
+});
