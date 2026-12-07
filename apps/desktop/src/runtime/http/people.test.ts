@@ -3,6 +3,7 @@
 // with nothing to manage and nothing sent, each change sent exactly, to the shop its list was read for and with that shop's own
 // session, the API's refusals said in words, an answer this build cannot read shown as nothing, and nothing sent while only a kept
 // read of the shop is shown.
+import { decideTransition, openTransition, type ApprovalRecord } from "@manut/approval-core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLang, t } from "../../i18n";
 import type { BridgeError } from "../../lib/protocol";
@@ -19,7 +20,10 @@ import {
   decodeIdentity,
   decodeInvite,
   GRANTS_PATH,
+  INVITE_APPROVAL_DECISION_PATH,
+  INVITE_APPROVAL_PATH,
   INVITE_PATH,
+  MAX_HELD_INVITE_APPROVALS,
   MINE_PATH,
   MY_HOURS_PATH,
   PEOPLE_PATH,
@@ -117,7 +121,7 @@ function servePeople(api: FakeApi, served: ServedShops | null) {
     .on("GET", PEOPLE_PATH, (req) => at(req, (p, shop) => ({ status: 200, json: { tenant: shop, ...p } })))
     .on("POST", INVITE_PATH, (req) =>
       at(req, (p) => {
-        if (!exactly(req, ["name", "identity"])) return bad;
+        if (!exactly(req, ["name", "identity"]) && !exactly(req, ["name", "identity", "approval"])) return bad;
         const { name, identity } = req.body as { name: string; identity: { kind: string; id?: string; address?: string } };
         if (identity.kind === "line" ? !identity.id : !/^[^\s@]+@[^\s@]+$/.test(identity.address ?? "")) return { status: 400, json: { error: "bad_identity" } };
         const same = (x: { kind: string; id?: string; address?: string }) => x.kind === identity.kind && (x.id ?? x.address?.toLowerCase()) === (identity.id ?? identity.address?.toLowerCase());
@@ -773,5 +777,71 @@ describe("usual hours and the Security page (item 237k)", () => {
     const h = decodeHelper(helperJson({ hours: { from: "18:00", to: "22:00" }, grants: { hours: true } }));
     expect(h).toMatchObject({ hours: { from: "18:00", to: "22:00" }, mayHours: true });
     expect(decodeHelper(helperJson({ hours: { from: "18:00" }, grants: { hours: "yes" } }))).toMatchObject({ hours: null, mayHours: false });
+  });
+
+  it("decodes lastSeenAt on helper rows and null when absent or invalid (item 327b)", () => {
+    const seen = decodeHelper(helperJson({ lastSeenAt: iso(NOW - 60_000) }));
+    expect(seen?.lastSeenAt).toBe((NOW - 60_000) / 1000);
+    expect(decodeHelper(helperJson({ lastSeenAt: null }))?.lastSeenAt).toBeNull();
+    expect(decodeHelper(helperJson({ lastSeenAt: "not-a-date" }))?.lastSeenAt).toBeNull();
+  });
+
+  it("opens, settles once, verifies, consumes, and bounds live invite approvals in memory (item 327b)", async () => {
+    const { api, ask } = await setup({ shops: true });
+    let seq = 0;
+    const records = new Map<string, ApprovalRecord>();
+    api.on("POST", INVITE_APPROVAL_PATH, (req) => {
+      const id = `inv-ap-${++seq}`;
+      const body = req.body as { name: string; identity: unknown };
+      const opened = openTransition(
+        undefined,
+        {
+          id,
+          kind: "message",
+          expiresAt: NOW + 600_000,
+          detail: { action: "people.invite", tenant: SHOP_A.id, shopName: SHOP_A.name, name: body.name, identity: body.identity },
+          options: [
+            { id: "invite", label: "Approve and create invite", effect: "approve" },
+            { id: "cancel", label: "Cancel", effect: "decline" },
+          ],
+        },
+        NOW,
+      );
+      if (!opened.result.ok || !opened.next) throw new Error("openTransition failed");
+      records.set(id, opened.next);
+      return { status: 200, json: { request: opened.result.request } };
+    });
+    api.on("POST", INVITE_APPROVAL_DECISION_PATH, (req) => {
+      const body = req.body as { approval: string; seenRevision: number; approve: boolean };
+      const rec = records.get(body.approval);
+      if (!rec) return { status: 404, json: { error: "approval_not_found" } };
+      const decided = decideTransition(
+        rec,
+        { requestId: body.approval, seenRevision: body.seenRevision, optionId: body.approve ? "invite" : "cancel", decidedBy: "owner", role: "owner" },
+        { now: NOW, running: {} },
+      );
+      if (!decided.result.ok) return { status: 409, json: { error: decided.result.refused } };
+      if (decided.next) records.set(body.approval, decided.next);
+      return { status: 200, json: { decision: decided.result.decision } };
+    });
+
+    const id = { kind: "email" as const, address: "tum@example.com" };
+    const { approval } = await ask("people.inviteApproval", { shop: SHOP_A.id, name: "Tum", identity: id });
+    expect(approval).toEqual({ id: "inv-ap-1", revision: 1 });
+    // Unapproved token is rejected locally before hitting POST /v1/people/invites.
+    expect((await refusal(ask("people.invite", { shop: SHOP_A.id, name: "Tum", identity: id, approval: approval.id })))?.code).toBe("approval_required");
+    await ask("people.inviteApprovalDecision", { shop: SHOP_A.id, approval, approve: true });
+    // Mismatched name is rejected locally before hitting POST /v1/people/invites.
+    expect((await refusal(ask("people.invite", { shop: SHOP_A.id, name: "Other", identity: id, approval: approval.id })))?.code).toBe("approval_required");
+    // Exact match forwards approval id and consumes it.
+    const made = await ask("people.invite", { shop: SHOP_A.id, name: "Tum", identity: id, approval: approval.id });
+    expect(made.invite.name).toBe("Tum");
+    expect(api.to("POST", INVITE_PATH).at(-1)?.body).toEqual({ name: "Tum", identity: id, approval: approval.id });
+    // Cap test (MAX_HELD_INVITE_APPROVALS + 1): oldest approval is evicted once the cap is exceeded.
+    const firstCap = await ask("people.inviteApproval", { shop: SHOP_A.id, name: "Cap0", identity: { kind: "email", address: "cap0@example.com" } });
+    for (let i = 1; i <= MAX_HELD_INVITE_APPROVALS; i++) {
+      await ask("people.inviteApproval", { shop: SHOP_A.id, name: `Cap${i}`, identity: { kind: "email", address: `cap${i}@example.com` } });
+    }
+    expect((await refusal(ask("people.inviteApprovalDecision", { shop: SHOP_A.id, approval: firstCap.approval, approve: true })))?.code).toBe("approval_required");
   });
 });

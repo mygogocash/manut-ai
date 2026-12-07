@@ -20,6 +20,7 @@ import { ShowOlderMessages } from "./ShowOlderMessages";
 import { useConnection } from "../app/connection";
 import { boxLimit } from "../chat/parts/length";
 import { ANSWER_FACE } from "../chat/parts/faceSize";
+import { AddFromChatBanner } from "../pages/AddFromChatBanner";
 
 export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
   const s = useStore();
@@ -80,6 +81,7 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
             )
           }
         />
+        <AddFromChatBanner chatKey={key} items={chat?.items} />
         <Composer
           key={key}
           bot={as}
@@ -100,7 +102,7 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
           tools={box ? <AgentBoxTools bot={bot.name} thread={thread} box={box} /> : undefined}
           onFolder={box ? pickFolder : undefined}
           mentions={box ? teammates(s.bots, bot.name, stateOf(s)) : undefined}
-          onAddMember={() => s.openPage("team")}
+          onAddMember={() => s.openAddMember(null)}
           onResumeMember={() => resumeTeam(s)}
           actions={!!box}
           // two rows, as in every chat (item 324)

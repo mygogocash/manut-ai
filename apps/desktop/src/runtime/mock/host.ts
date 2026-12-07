@@ -1249,6 +1249,7 @@ export class MockHost {
 
     // ---- a member's own details
     "bots.rename": (p) => {
+      if (p.shop !== undefined && p.shop !== this.shop) throw new OpError("shop_moved", t("team.shopMoved"));
       const b = this.needBot(p);
       if (typeof p.name !== "string") throw new OpError("bad_request", "name must be text");
       const name = p.name.split(/\s+/).filter(Boolean).join(" ");
@@ -1435,10 +1436,14 @@ export class MockHost {
     // Practice's demo jobs are told, not run by a model, so there is nothing to do again: no job view offers it, and an op sent
     // anyway is "not yet" (docs/connected-writes.md, 5: Practice's job view asks the member's demo thread instead).
     "jobs.redo": () => { throw new OpError("not_yet", t("rt.notYet")); },
-    "team.state": () => this.teamState(),
+    "team.state": (p) => {
+      if (p?.shop !== undefined && p.shop !== this.shop) throw new OpError("shop_moved", t("team.shopMoved"));
+      return this.teamState();
+    },
     // Pausing is the one op here that acts. Every member but the lead stops at once, except a turn that waits on the
     // owner's answer, which keeps waiting (nothing expires while paused). It touches nothing already done.
-    "team.pause": () => {
+    "team.pause": (p) => {
+      if (p?.shop !== undefined && p.shop !== this.shop) throw new OpError("shop_moved", t("team.shopMoved"));
       if (!this.paused) {
         this.paused = { since: this.now(), stopped: this.runningJobs().map((j) => j.id) };
         this.stopTurnsOf(null);
@@ -1460,7 +1465,8 @@ export class MockHost {
       job.tookSeconds = Math.max(0, Math.round(at - (job.steps[0]?.at ?? at)));
       return { job: id, already: false };
     },
-    "team.resume": () => {
+    "team.resume": (p) => {
+      if (p?.shop !== undefined && p.shop !== this.shop) throw new OpError("shop_moved", t("team.shopMoved"));
       if (this.paused) {
         this.paused = null;
         this.tellMembers();
@@ -1473,6 +1479,7 @@ export class MockHost {
     // Its turns stop at once but one that waits on the owner's answer, and its running jobs read paused. Pausing it again
     // changes nothing and keeps when it began.
     "team.pauseMember": (p) => {
+      if (p.shop !== undefined && p.shop !== this.shop) throw new OpError("shop_moved", t("team.shopMoved"));
       const bot = this.memberToPause(p.member);
       if (!this.pausedAlone.has(bot)) {
         this.pausedAlone.set(bot, { since: this.now(), stopped: this.jobs.filter((j) => j.bot === bot && j.stage === "working").map((j) => j.id) });
@@ -1482,6 +1489,7 @@ export class MockHost {
       return this.teamState();
     },
     "team.resumeMember": (p) => {
+      if (p.shop !== undefined && p.shop !== this.shop) throw new OpError("shop_moved", t("team.shopMoved"));
       const bot = this.memberToPause(p.member);
       if (this.pausedAlone.delete(bot)) {
         this.broadcast({ event: "bots.update", bot });
@@ -1686,8 +1694,13 @@ export class MockHost {
     // ---- Settings › People: the sample owner, helper and invite, which only the person's own shop has. The list is the shop
     // being viewed; a change acts on the shop its list was read for, as on the connected runtime.
     "people.list": () => this.atPeople(this.shop, () => ({ ok: true, value: this.people.list(OWN_SHOP, this.now()) })),
+    "people.inviteApproval": (p) => this.atPeople(p.shop, () => {
+      const opened = this.people.openInviteApproval(p.shop, p.name, p.identity, this.now());
+      return opened.ok ? { ok: true, value: { approval: opened.value } } : opened;
+    }),
+    "people.inviteApprovalDecision": (p) => this.atPeople(p.shop, () => this.people.decideInviteApproval(p.approval, p.approve, this.now())),
     "people.invite": (p) => this.atPeople(p.shop, () => {
-      const made = this.people.makeInvite(p.name, p.identity, this.now());
+      const made = this.people.makeInvite(p.name, p.identity, this.now(), p.approval);
       return made.ok ? { ok: true, value: { invite: made.value } } : made;
     }),
     "people.cancelInvite": (p) => this.atPeople(p.shop, () => {

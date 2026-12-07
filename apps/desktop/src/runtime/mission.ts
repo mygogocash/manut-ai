@@ -175,6 +175,8 @@ export interface TeamState {
    *  cannot, and the page then draws a member's Pause unavailable. A member paused alone is held as Pause everyone holds the team
    *  (`holds` says how), and its requests stay in Needs you, answerable. */
   pausedMembers?: Record<string, number>;
+  /** Maximum AI team members the workspace's plan allows, when configured by the API (item 327b). Absent when uncapped. */
+  memberLimit?: number;
 }
 
 /** What a list of the shop's work (`jobs.list`, `activity.list`) says about the work it does not hold: `more` when the shop has
@@ -204,24 +206,24 @@ export interface MissionOps {
   /** Newest first. `keptMonths` is how long the shop's log keeps an event before it is deleted for good, or null when the
    *  runtime keeps no fixed span (the connected runtime's events are the shop's tasks, kept until the shop deletes them). */
   "activity.list": { params: Record<string, never>; result: { events: ActivityEvent[]; keptMonths: number | null; older?: OlderState } };
-  "team.state": { params: Record<string, never>; result: TeamState };
+  "team.state": { params: { shop?: string }; result: TeamState };
   /** Stops every member at the next safe point and starts nothing new. Unsends nothing, takes no page offline. */
-  "team.pause": { params: Record<string, never>; result: TeamState };
-  "team.resume": { params: Record<string, never>; result: TeamState };
+  "team.pause": { params: { shop?: string }; result: TeamState };
+  "team.resume": { params: { shop?: string }; result: TeamState };
   /** Pause everyone's hold for one member (never the lead): its routines skip and nothing new starts for it, until
    *  `team.resumeMember`. It answers nothing and cancels nothing the member asked. Owner only. */
-  "team.pauseMember": { params: { member: string }; result: TeamState };
-  "team.resumeMember": { params: { member: string }; result: TeamState };
+  "team.pauseMember": { params: { member: string; shop?: string }; result: TeamState };
+  "team.resumeMember": { params: { member: string; shop?: string }; result: TeamState };
   /** Stops one running job at its next safe point (the connected runtime: `POST /v1/jobs/stop`, the owner's). Nothing already sent is
    *  taken back, and the job can run again. `already` is true when the job had stopped before the stop reached it (the API's
    *  `not_running`), which is not a failure: the screen says so and reads the job again. */
   "jobs.stop": { params: { job: string }; result: { job: string; already: boolean } };
-  /** Adds a member to the viewed shop's team from its template (one of `TeamState.templates`). It sends, posts, pays and deletes
-   *  nothing, so it asks nothing; the member's own work still asks first. */
-  "team.add": { params: { member: string }; result: TeamState };
+  /** Adds a member to the viewed shop's team from its template (one of `TeamState.templates`). Optional `addId` lets a lost-reply
+   *  retry tell our own add (`alreadyAddedByThisRequest: true`) from another device's race win (`409 already_on`, item 327b). */
+  "team.add": { params: { member: string; shop?: string; addId?: string }; result: TeamState & { alreadyAddedByThisRequest?: boolean } };
   /** Opens the shared removal approval for exactly this member; `team.removalDecision` settles it once, and `team.remove`
    *  takes the member off only with that yes, consumed in the same write. Nothing of the member's is deleted. */
-  "team.removal": { params: { member: string }; result: RemovalApproval };
-  "team.removalDecision": { params: { approval: RemovalApproval; approve: boolean }; result: Record<string, never> };
-  "team.remove": { params: { member: string; approval: string }; result: TeamState };
+  "team.removal": { params: { member: string; shop?: string }; result: RemovalApproval };
+  "team.removalDecision": { params: { approval: RemovalApproval; approve: boolean; shop?: string }; result: Record<string, never> };
+  "team.remove": { params: { member: string; approval: string; shop?: string }; result: TeamState };
 }

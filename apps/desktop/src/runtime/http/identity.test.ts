@@ -184,7 +184,7 @@ describe("a member's name", () => {
     expect((await botOf(req, "nam"))?.display_name).toBe("Nam");
 
     expect(await req("bots.rename", { bot: "nam", name: "  Mook  " })).toEqual({ display_name: "Mook" });
-    expect(sent(api)).toEqual([["POST", NAME, OWNER_A, { member: "nam", name: "Mook" }]]);
+    expect(sent(api)).toEqual([["POST", NAME, OWNER_A, { member: "nam", name: "Mook", expectedShop: SHOP_A.id }]]);
     expect((await botOf(req, "nam"))?.display_name).toBe("Mook");
     // The screens are told the team moved, and the read that followed holds the same name.
     expect(events.some((e) => e.event === "bots.update")).toBe(true);
@@ -211,6 +211,12 @@ describe("a member's name", () => {
     expect(await refusal(req("bots.rename", { bot: "zed", name: "Zed" }))).toMatchObject({ code: "unknown_bot" });
     expect(sent(api)).toEqual([]);
     expect((await botOf(req, "buddy"))?.display_name).toBe("Manut");
+  });
+
+  it("refuses bots.rename with shop_moved and sends nothing when the named shop no longer matches (item 327b)", async () => {
+    const { api, req } = await opened();
+    expect(await refusal(req("bots.rename", { bot: "nam", name: "Mook", shop: SHOP_B.id }))).toMatchObject({ code: "shop_moved" });
+    expect(sent(api)).toEqual([]);
   });
 
   it("says the API's refusal in words, and a change that got no reply is never sent again", async () => {

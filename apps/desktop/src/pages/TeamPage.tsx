@@ -36,7 +36,8 @@ import { helpedShop } from "../lib/shops";
 import type { TeamState } from "../runtime/mission";
 import { leftOpen, RemovalIntent, RemovalSlot } from "../runtime/removalIntent";
 import { useNow } from "../elsewhere/useNow";
-import { can } from "../runtime";
+import { can, createRuntime, runtimeKind } from "../runtime";
+import type { VaultSignIn } from "../runtime/connections";
 import type { JobRow } from "../runtime/mission";
 import { getStore, selectAsks, selectSidebarBots, useStore, type Actions, type AppState } from "../state/store";
 import { MenuIcon } from "../sidebar/menuIcons";
@@ -71,7 +72,7 @@ import {
 import { loadErrorBanner, suggestedRoles, teamActs, teamGrid, teamNotice, TeamSkeleton } from "./teamParts";
 import { Icon } from "../ui/icons";
 import { AddMember, addMemberOffer, type AddMemberOffer } from "./AddMember";
-import { undoKey, undoRemoval } from "./addMemberRules";
+import { memberNeedsSignIn, undoKey, undoRemoval } from "./addMemberRules";
 import { TeamPeople } from "./TeamPeople";
 
 /** How long a member just added reads "Just joined" and its face waves, before the tile is as any other. */
@@ -95,6 +96,12 @@ export interface TeamRow {
   line?: TeamLine | null;
   /** Look first, for a member whose ask waits: opens their chat on that ask */
   look?: () => void;
+  /** Persistent sign-in prompt when a connection-backed member has no working sign-in ("line" for Nam, "other" for others). */
+  needsSignIn?: "line" | "other";
+  /** Opens Customize > Connections from the tile's Connect button. */
+  onConnect?: () => void;
+  /** When this member was last seen live (ms), shown on the tile while offline. */
+  asOf?: number | null;
 }
 
 /** What the rows need from outside the store: whether the runtime can restart an agent, and how. */
@@ -373,7 +380,7 @@ export function TeamView({
   // The lead, then who waits, then who works, over eight members; the order the team is listed in otherwise.
   const ordered = orderTiles(members);
   const notice = teamNotice(error, saved);
-  const grid = teamGrid({ members, ordered, add, ctx: { menu, joined, now, twice, onMenu } });
+  const grid = teamGrid({ members, ordered, add, ctx: { menu, joined, now, twice, offline, onMenu } });
   // A team of Manut alone: three roles to start with, each opening the dialog on that role.
   const suggest = suggestedRoles({ members, add });
   // The flow's Error: the team did not load, the members are still working, and Try again. Alone when there are no tiles to show, and
@@ -504,8 +511,12 @@ function ShopTeam({ shop }: { shop: string | null }) {
   // The look editor (item 322) on the member it was opened for, and its Saved, until the next thing done here.
   const [editing, setEditing] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
-  // The Add dialog, open on its first step or on a role the person chose from a suggestion.
+  // The Add dialog, open on its first step or on a role the person chose from a suggestion or from chat.
   const [adding, setAdding] = useState<{ template: string | null } | null>(null);
+  // Members added with "Later" on the sign-in step in this session, plus the workspace's vault sign-ins so "Needs LINE" persists
+  // across visits whenever a connection-backed member has no working sign-in.
+  const [laterAdded, setLaterAdded] = useState<ReadonlySet<string>>(() => new Set());
+  const [signIns, setSignIns] = useState<VaultSignIn[] | null>(null);
   const slot = useRef(new RemovalSlot()).current;
   // Leaving the page settles an open removal no and stops one whose approval is still being decided from being carried out.
   useEffect(() => () => slot.drop(), [slot]);
@@ -583,6 +594,46 @@ function ShopTeam({ shop }: { shop: string | null }) {
     setSaved(didSave);
   };
   const online = s.conn === "open";
+  const unsure = s.shops.switching !== null;
+  // How the read of the team stands, plus per-member last-live timestamps so each tile can show its own "As of HH:MM" offline.
+  const lastLive = useRef<number | null>(null);
+  const memberSeen = useRef<Map<string, number>>(new Map());
+  if (online) {
+    const liveAt = Date.now();
+    lastLive.current = liveAt;
+    for (const b of s.bots) {
+      if (b.status !== "offline") memberSeen.current.set(b.name, liveAt);
+    }
+  }
+  // Read the workspace's vault sign-ins once online for owned shops so tiles can show a persistent "Needs LINE" / "Needs a sign-in"
+  // prompt with a direct Connect button. Fails silently on runtimes without connections.list (such as the E2E loopback bridge).
+  const connReads = useRef(0);
+  useEffect(() => {
+    if (helped || !online || unsure || runtimeKind() === "websocket") return;
+    let live = true;
+    const gen = ++connReads.current;
+    const own = createRuntime();
+    void (async () => {
+      try {
+        if (own.status !== "open") {
+          await Promise.race([own.connect().catch(() => undefined), new Promise((r) => setTimeout(r, 0))]);
+        }
+        const res = await own.request("connections.list", {});
+        if (!live || connReads.current !== gen) return;
+        if (shop === null || res.shop === shop || res.shop === null) {
+          setSignIns(res.signIns);
+        }
+      } catch {
+        // Silent fallback: never claim a member needs a sign-in when connections could not be read.
+      } finally {
+        own.close();
+      }
+    })();
+    return () => {
+      live = false;
+      own.close();
+    };
+  }, [helped, online, unsure, shop]);
   // The members the team's state lists: a tile that is not one of them (a standalone profile) is on the page but not on the team.
   const listed = state.kind === "ready" ? state.value.members : [];
   // Who the owner paused alone: absent where the runtime cannot pause one member, and then each Pause is drawn with that reason.
@@ -595,8 +646,12 @@ function ShopTeam({ shop }: { shop: string | null }) {
   const rows = drawnRows.map((r) => {
     const lead = !!r.lead;
     const own = (r.menu ?? []).map((item) => ({ ...item, run: () => report(item.run) }));
+    const missingSignIn = !helped ? memberNeedsSignIn(r.name, signIns, laterAdded) : null;
+    const asOf = memberSeen.current.get(r.name) ?? lastLive.current;
     return {
       ...r,
+      ...(missingSignIn ? { needsSignIn: missingSignIn, onConnect: () => s.openPage("customize") } : {}),
+      ...(asOf !== null ? { asOf } : {}),
       menu: memberMenu({
         own,
         look: r.name !== BUDDY && !helped ? () => openLook(r.name) : null,
@@ -676,7 +731,6 @@ function ShopTeam({ shop }: { shop: string | null }) {
   // not read" (CodeRabbit, 5 Dec 2026). A read that failed with the connection open is the page's Try again, not a loop.
   // And a switch of shops whose end the app has not seen: the runtime may show the other shop meanwhile, so the team is read once the shop is
   // known again, and a read on its way as the switcher was pressed is let go (state/createStore.ts `whileShown`, CodeRabbit, 5 Dec 2026).
-  const unsure = s.shops.switching !== null;
   useEffect(() => {
     if (helped || !online || unsure) return;
     let live = true;
@@ -712,11 +766,6 @@ function ShopTeam({ shop }: { shop: string | null }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shared]);
 
-  // How the read of the team stands. The team is the store's: it is read when the app starts and kept by the bridge's events, so
-  // the page is loading until that first read, an error when the runtime was never reached, and offline once the connection is
-  // lost, with the team as it last was. The moment the team was last live is when the page last saw the connection open.
-  const lastLive = useRef<number | null>(null);
-  if (s.conn === "open") lastLive.current = Date.now();
   // The team's own read, refused on an open connection in a way that asking again may mend, is Try again's too: the tiles stay, since the
   // members are the store's and are still working (CodeRabbit, 5 Dec 2026). A runtime with no team ops says the same on every try.
   const retry = state.kind === "unavailable" && mendsByRetry(state.code);
@@ -753,14 +802,29 @@ function ShopTeam({ shop }: { shop: string | null }) {
   };
 
   // Add, for an owner: the ready roles not on the team yet, and why it cannot be pressed (the runtime lets the owner choose the
-  // team only where it gave templates; and adding reaches the runtime, so it waits for a connection).
+  // team only where it gave templates; adding reaches the runtime, so it waits for a connection; and a plan member limit holds Add
+  // once reached).
   const offer: AddMemberOffer = addMemberOffer({
     templates,
     unread: state.kind !== "ready",
     online,
     names: s.bots.map((b) => b.display_name),
     renames: can("rename"),
+    ...(state.kind === "ready" ? { memberCount: state.value.members.length, ...(state.value.memberLimit !== undefined ? { memberLimit: state.value.memberLimit } : {}) } : {}),
   });
+  // Consume an Add-from-chat draft once the workspace's team state is ready, pre-filling the matched role (or falling back to the
+  // role step when that role is already on the team). Never adds silently.
+  const addDraft = s.ui.addMemberDraft;
+  useEffect(() => {
+    if (!addDraft || helped || state.kind !== "ready") return;
+    if (addDraft.shop !== shop) return;
+    s.clearAddMemberDraft();
+    if (offer.why) return;
+    const wanted = addDraft.template && offer.roles.some((r) => r.name === addDraft.template) ? addDraft.template : null;
+    setAdding({ template: wanted });
+    // `s` is the store handle; `offer.roles` and `offer.why` follow `state`.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [addDraft, helped, state.kind, shop, offer.why]);
   const add: TeamAddProps | undefined = helped
     ? undefined
     : {
@@ -831,7 +895,10 @@ function ShopTeam({ shop }: { shop: string | null }) {
                 },
               },
             });
-            if (later) sayToast(t("team.add.later", { name: displayName }));
+            if (later) {
+              setLaterAdded((prev) => new Set([...prev, name]));
+              sayToast(t("team.add.later", { name: displayName }));
+            }
           }}
         />
       )}

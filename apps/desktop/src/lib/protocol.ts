@@ -528,7 +528,7 @@ export interface OpMap extends MissionOps, MemoryOps, RoutineOps, ConnectionOps,
     result: ModelCurrent;
   };
   /** Display name only; "" goes back to the profile's own name. The profile id never changes. */
-  "bots.rename": { params: { bot: string; name: string }; result: { display_name: string } };
+  "bots.rename": { params: { bot: string; name: string; shop?: string }; result: { display_name: string } };
   "bots.avatar": { params: { bot: string }; result: { rev: number | null; data: string | null } };
   "bots.set_avatar": {
     params: { bot: string; data?: string; clear?: boolean };

@@ -48,12 +48,24 @@
 /// Only the Worker reaches these paths, and every POST also needs its `x-people` header, the same defence in depth as
 /// `x-memory`, `x-model`, `x-audit` and `x-pilot`.
 
+import { decideTransition, openTransition, type ApprovalRecord } from "@manut/approval-core";
 import * as rules from "@manut/people-rules";
 import type { Identity, Invite, PassedOn, PeopleState, RequestFacts } from "@manut/people-rules";
 import { actorOr, auditPutSync, type AuditAction, type AuditActor, type AuditRecord } from "./audit-log";
 import { readJsonBody } from "./body";
 import { isValidTenant } from "./companies";
 import { postSafely } from "./update-store";
+
+/// Who a decision or a change names when the shop's own session makes it, as `owner-link` names the owner's link
+/// (pilot.ts). An owner session names the account linked to the shop instead (docs/several-shops.md).
+export const OWNER_SESSION = "owner-session";
+
+/// How long an owner's invite approval stays open before expiring, matching `removal-approval.ts`.
+const INVITE_APPROVAL_TTL_MS = 10 * 60 * 1000;
+const inviteApprovalPrefix = (tenant: string) => `invite-approval:${encodeURIComponent(tenant)}:`;
+const inviteApprovalKey = (tenant: string, id: string) => `${inviteApprovalPrefix(tenant)}${id}`;
+type InviteApprovalDetail = { action: "people.invite"; tenant: string; shopName: string; name: string; identity: Identity };
+type StoredInviteApproval = { owner: string; record: ApprovalRecord; consumedAt?: number };
 
 /// Twice what the Worker reads (people.ts), so a note that was just inside the Worker's limit is refused here as too
 /// long rather than as too large.
@@ -336,15 +348,29 @@ export async function peopleTenantRoute(storage: DurableObjectStorage, request: 
   if (!parsed.ok) return json({ error: parsed.error }, parsed.status);
   const body = parsed.value;
   if (!isRecord(body) || !isValidTenant(body.tenant)) return json({ error: "invalid_request" }, 400);
+  const tenant = body.tenant;
+  // Invite approvals settle once through @manut/approval-core in the same TenantObject, with owner-session validation
+  // inside the transaction and atomic consumption when `POST /people/invite` carries an approval id (item 327b).
+  if (route === "POST /people/invite/approval" || route === "POST /people/invite/approval/decision") {
+    const answer = storage.transactionSync((): Answer => inviteApprovalStep(storage.kv, route, tenant, body, Date.now()));
+    return json(answer.body, answer.status);
+  }
   const operation = OPERATIONS[route];
   if (!operation) return json({ error: "not_found" }, 404);
-  const tenant = body.tenant;
   let wrote = false;
   let signedIn: HelperSignIn | null = null;
   const answer = storage.transactionSync((): Answer => {
     const kv = storage.kv;
     const nowMs = Date.now();
     const before = readRecord(kv, tenant);
+    // When `POST /people/invite` carries an `approval` id, verify the settled owner approval in the same transaction
+    // and consume it atomically only if creating the invite succeeds (item 327b).
+    let approvedInvite: { key: string; stored: StoredInviteApproval } | null = null;
+    if (route === "POST /people/invite" && body.approval !== undefined) {
+      const checked = checkInviteApproval(kv, tenant, body, nowMs);
+      if (!checked.ok) return checked.answer;
+      approvedInvite = { key: checked.key, stored: checked.stored };
+    }
     const done = operation(before, body, nowMs);
     if (done.next) {
       // A sign-in in front that was not there before is a helper's new device, which Manut's feed tells the owner of.
@@ -354,6 +380,9 @@ export async function peopleTenantRoute(storage: DurableObjectStorage, request: 
       kv.put(key(tenant), { ...done.next, sessions: livingSessions(done.next.sessions, nowMs),
         ...(ownerSessions ? { ownerSessions: livingSessions(ownerSessions, nowMs) } : {}),
         ...(signIns ? { signIns: recentSignIns(signIns, nowMs) } : {}) } satisfies PeopleRecord);
+      if (approvedInvite) {
+        kv.put(approvedInvite.key, { ...approvedInvite.stored, consumedAt: nowMs } satisfies StoredInviteApproval);
+      }
       // Most changes are one entry; what a helper may see is one for each switch that changed.
       for (const { record, missed } of [done.audit ?? []].flat()) auditPutSync(kv, tenant, record, missed);
       // A quiet write (a session's last-seen time) changes nothing anyone is shown live, so it wakes no desktop.
@@ -868,8 +897,106 @@ function requestFacts(value: unknown): RequestFacts | null {
   return { id: value.id, kind: value.kind as RequestFacts["kind"], decided: { by: decided.by, at: decided.at } };
 }
 
-/// Part of the TenantObject's tenant wipe: the shop's people, their names and every helper session, so deleting a shop
-/// signs every helper out of it.
+/// Validates the owner authority for an invite approval step inside the TenantObject transaction so a session ended
+/// between the Worker's check and this write cannot open, decide, or consume an invite approval.
+function verifyInviteOwner(kv: SyncKvStorage, tenant: string, body: Record<string, unknown>, nowMs: number):
+  { ok: true; owner: string } | { ok: false; answer: Answer } {
+  if (typeof body.owner !== "string" || !body.owner) return { ok: false, answer: { status: 400, body: { error: "invalid_request" } } };
+  if (body.owner !== OWNER_SESSION && (typeof body.ownerSessionHash !== "string" ||
+      !shopSessionWorks(kv, tenant, body.ownerSessionHash, nowMs))) {
+    return { ok: false, answer: { status: 403, body: { error: "approval_owner_mismatch" } } };
+  }
+  return { ok: true, owner: body.owner };
+}
+
+/// Opens or settles an owner's invite approval through `@manut/approval-core` (item 327b). Opening runs `rules.invite`
+/// read-only first so `already_invited`, `already_helper` and `helper_limit` fail before asking the owner to approve.
+function inviteApprovalStep(kv: SyncKvStorage, route: string, tenant: string, body: Record<string, unknown>, nowMs: number): Answer {
+  const who = verifyInviteOwner(kv, tenant, body, nowMs);
+  if (!who.ok) return who.answer;
+  if (route === "POST /people/invite/approval/decision") {
+    if (!text(body.approval) || typeof body.approve !== "boolean" || !Number.isSafeInteger(body.seenRevision) || Number(body.seenRevision) < 1) {
+      return { status: 400, body: { error: "invalid_request" } };
+    }
+    const storageKey = inviteApprovalKey(tenant, body.approval);
+    const stored = kv.get<StoredInviteApproval>(storageKey);
+    if (!stored) return { status: 404, body: { error: "approval_not_found" } };
+    if (stored.owner !== who.owner) return { status: 403, body: { error: "approval_owner_mismatch" } };
+    const { result, next } = decideTransition(stored.record, {
+      requestId: body.approval,
+      optionId: body.approve ? "approve" : "decline",
+      seenRevision: body.seenRevision as number,
+      decidedBy: who.owner,
+      role: "owner",
+    }, { running: {}, now: nowMs });
+    if (!result.ok) {
+      return { status: result.refused === "expired" ? 410 : 409,
+        body: { error: result.refused === "expired" ? "approval_expired" : result.refused } };
+    }
+    if (next) kv.put(storageKey, { ...stored, record: next } satisfies StoredInviteApproval);
+    return { status: 200, body: { decision: result.decision } };
+  }
+  const name = keptName(body.name);
+  const identity = keptIdentity(body.identity);
+  if (!name || !identity || typeof body.shopName !== "string") return { status: 400, body: { error: "invalid_request" } };
+  const record = readRecord(kv, tenant);
+  const preflight = rules.invite(record.state, `preflight-${crypto.randomUUID()}`, identity, nowMs);
+  if (!preflight.ok) {
+    return { status: preflight.refused === "bad_identity" || preflight.refused === "bad_id" ? 400 : 409,
+      body: { error: preflight.refused } };
+  }
+  const id = crypto.randomUUID();
+  const storageKey = inviteApprovalKey(tenant, id);
+  const detail: InviteApprovalDetail = { action: "people.invite", tenant, shopName: body.shopName, name, identity };
+  const { result, next } = openTransition(kv.get<StoredInviteApproval>(storageKey)?.record, {
+    id,
+    kind: "message",
+    detail,
+    expiresAt: nowMs + INVITE_APPROVAL_TTL_MS,
+    options: [{ id: "approve", label: "Approve invite", effect: "approve" }, { id: "decline", label: "Cancel", effect: "decline" }],
+  }, nowMs);
+  if (!result.ok || !next) throw new Error("invite_approval_not_opened");
+  kv.put(storageKey, { owner: who.owner, record: next } satisfies StoredInviteApproval);
+  return { status: 200, body: { request: result.request } };
+}
+
+/// Checks an invite approval before `POST /people/invite` creates the invite: exact tenant, owner, name and identity,
+/// settled as approved, unexpired and unconsumed. Never consumes on its own; consumption happens in the same transaction
+/// only when creating the invite succeeds.
+function checkInviteApproval(kv: SyncKvStorage, tenant: string, body: Record<string, unknown>, nowMs: number):
+  { ok: true; key: string; stored: StoredInviteApproval } | { ok: false; answer: Answer } {
+  const fail = (error: string, status = 409) => ({ ok: false as const, answer: { status, body: { error } } });
+  const who = verifyInviteOwner(kv, tenant, body, nowMs);
+  if (!who.ok) return who;
+  const name = keptName(body.name);
+  const identity = keptIdentity(body.identity);
+  if (!text(body.approval) || !name || !identity) return fail("invalid_request", 400);
+  const storageKey = inviteApprovalKey(tenant, body.approval);
+  const stored = kv.get<StoredInviteApproval>(storageKey);
+  if (!stored) return fail("approval_not_found", 404);
+  if (stored.owner !== who.owner) return fail("approval_owner_mismatch", 403);
+  const { record } = stored;
+  const detail = record.request.detail as InviteApprovalDetail | undefined;
+  if (record.request.id !== body.approval || record.request.kind !== "message" || detail?.action !== "people.invite" ||
+      detail.tenant !== tenant || detail.name !== name || !rules.sameIdentity(detail.identity, identity)) {
+    return fail("approval_mismatch");
+  }
+  if (stored.consumedAt !== undefined) return fail("approval_consumed");
+  if (record.request.expiresAt === undefined || nowMs >= record.request.expiresAt) return fail("approval_expired", 410);
+  if (record.status !== "decided") return fail("approval_required");
+  if (record.decision.role !== "owner" || record.decision.decidedBy !== who.owner ||
+      record.decision.requestId !== body.approval || record.decision.seenRevision !== record.request.revision) {
+    return fail("approval_mismatch");
+  }
+  if (record.request.options.find((option) => option.id === record.decision.optionId)?.effect !== "approve") {
+    return fail("approval_declined");
+  }
+  return { ok: true, key: storageKey, stored };
+}
+
+/// Part of the TenantObject's tenant wipe: the shop's people, their names, every helper session and every invite
+/// approval, so deleting a shop signs every helper out of it and leaves no approval behind.
 export async function wipePeopleTenant(storage: DurableObjectStorage, tenant: string): Promise<void> {
-  await storage.delete(key(tenant));
+  const doomed = [key(tenant), ...(await storage.list({ prefix: inviteApprovalPrefix(tenant) })).keys()];
+  for (let i = 0; i < doomed.length; i += 128) await storage.delete(doomed.slice(i, i + 128));
 }

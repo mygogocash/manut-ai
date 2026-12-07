@@ -18,14 +18,18 @@
 //   else: not in this module, the host, the saved read of the shop or an error's words.
 // - While only a kept read of the shop is shown (the API cannot be reached), nothing here is sent: the kept read holds no
 //   people, and a change made blind could act on a list that moved on.
+import { decodeDecision, decodeRequest, toKnownRequest, type ApprovalRequest } from "@manut/approval-core";
+import { sameIdentity } from "@manut/people-rules";
 import { t } from "../../i18n";
-import { helperNameOf, hoursOk, identityOk, MAX_HELPER_NAME, MAX_HELPERS, type HelperDevice, type HelperDeviceKind, type HelperSees, type PeopleOps, type PersonIdentity, type ShopAway, type ShopHelper, type ShopInvite, type ShopPeople, type ShopSecurity } from "../people";
+import { helperNameOf, hoursOk, identityOk, MAX_HELPER_NAME, MAX_HELPERS, type HelperDevice, type HelperDeviceKind, type HelperSees, type InviteApproval, type PeopleOps, type PersonIdentity, type ShopAway, type ShopHelper, type ShopInvite, type ShopPeople, type ShopSecurity } from "../people";
 import { OpError } from "../mock/host";
 import type { OwnerLink } from "./connections";
 import type { ShopAnswer } from "./shops";
 import { isObj } from "../../lib/guards";
 
 export const PEOPLE_PATH = "/v1/people";
+export const INVITE_APPROVAL_PATH = "/v1/people/invites/approval";
+export const INVITE_APPROVAL_DECISION_PATH = "/v1/people/invites/approval/decision";
 export const INVITE_PATH = "/v1/people/invites";
 export const CANCEL_INVITE_PATH = "/v1/people/invites/revoke";
 export const REMOVE_HELPER_PATH = "/v1/people/remove";
@@ -72,9 +76,11 @@ export function decodeHelper(v: unknown): ShopHelper | null {
   const identity = decodeIdentity(v.identity);
   const joinedAt = seconds(v.joinedAt);
   if (!identity || joinedAt === undefined || typeof v.devices !== "number" || !Number.isInteger(v.devices) || v.devices < 0) return null;
+  const lastSeenAt = v.lastSeenAt === undefined || v.lastSeenAt === null ? null : (seconds(v.lastSeenAt) ?? null);
   // An API from before item 237k says neither: no hours, and no grant, which is what it means.
-  return { id: v.id, name: nameOf(v.name), identity, joinedAt, devices: v.devices, hours: hoursOk(v.hours), mayHours: mayHoursOf(v.grants),
-    sees: decodeSees(v.sees) };
+  return { id: v.id, name: nameOf(v.name), identity, joinedAt, devices: v.devices,
+    ...(v.lastSeenAt !== undefined ? { lastSeenAt } : {}),
+    hours: hoursOk(v.hours), mayHours: mayHoursOf(v.grants), sees: decodeSees(v.sees) };
 }
 
 /** Whether a helper's grants (`{ hours }`) say the owner let them write their usual hours: only an exact true does. */
@@ -177,7 +183,18 @@ const REFUSED: Record<string, () => string> = {
   helper_only: () => t("people.err.helperOnly"),
   bad_hours: () => t("people.err.hours"),
   unknown_device: () => t("people.err.deviceGone"),
+  approval_required: () => t("people.err.approvalRequired"),
+  approval_declined: () => t("people.err.approvalDeclined"),
+  approval_mismatch: () => t("people.err.approvalRequired"),
+  approval_consumed: () => t("people.err.approvalExpired"),
+  approval_expired: () => t("people.err.approvalExpired"),
+  approval_not_found: () => t("people.err.approvalExpired"),
+  approval_owner_mismatch: () => t("people.err.ownerOnly"),
+  already_decided: () => t("people.err.approvalExpired"),
 };
+
+/** Cap on live invite approvals held in memory so cancelled dialogs never grow unboundedly. */
+export const MAX_HELD_INVITE_APPROVALS = 64;
 
 const refusal = (code: string): OpError => new OpError(code, (REFUSED[code] ?? (() => t("people.err.failed")))());
 
@@ -209,6 +226,19 @@ export function peopleHandlers(link: OwnerLink): Handlers {
     if (!text(v, 256)) throw refusal(code);
     return v;
   };
+  // Live invite approvals held in memory only (never cached offline), keyed by approval id.
+  const inviteApprovals = new Map<string, { shop: string; name: string; identity: PersonIdentity; request: ApprovalRequest; approved: boolean }>();
+  const pruneInviteApprovals = () => {
+    const nowMs = Date.now();
+    for (const [key, held] of inviteApprovals) {
+      if ((held.request.expiresAt ?? 0) <= nowMs) inviteApprovals.delete(key);
+    }
+    while (inviteApprovals.size >= MAX_HELD_INVITE_APPROVALS) {
+      const oldest = inviteApprovals.keys().next().value;
+      if (oldest === undefined) break;
+      inviteApprovals.delete(oldest);
+    }
+  };
 
   return {
     "people.list": async () => {
@@ -221,6 +251,78 @@ export function peopleHandlers(link: OwnerLink): Handlers {
       return people;
     },
 
+    "people.inviteApproval": async (p) => {
+      link.live();
+      const shop = target(p.shop);
+      const name = helperNameOf(p.name);
+      if (!name) throw refusal("invalid_name");
+      const identity = identityOk(p.identity);
+      if (!identity) throw refusal("bad_identity");
+      const json = ok(await link.write(shop, INVITE_APPROVAL_PATH, { name, identity }), shop, true);
+      let request: ApprovalRequest | undefined;
+      try {
+        request = isObj(json) ? toKnownRequest(decodeRequest(json.request)) : undefined;
+      } catch {
+        request = undefined;
+      }
+      const detail = request && isObj(request.detail) ? request.detail : null;
+      const detailId = detail ? decodeIdentity(detail.identity) : null;
+      if (
+        !request ||
+        request.kind !== "message" ||
+        !request.expiresAt ||
+        request.expiresAt <= Date.now() ||
+        !detail ||
+        detail.action !== "people.invite" ||
+        detail.tenant !== shop ||
+        detail.name !== name ||
+        !detailId ||
+        !sameIdentity(detailId, identity) ||
+        !request.options.some((o) => o.id === "invite" && o.effect === "approve") ||
+        !request.options.some((o) => o.id === "cancel" && o.effect === "decline")
+      ) {
+        throw unreadable();
+      }
+      pruneInviteApprovals();
+      inviteApprovals.set(request.id, { shop, name, identity, request, approved: false });
+      const approval: InviteApproval = { id: request.id, revision: request.revision };
+      return { approval };
+    },
+
+    "people.inviteApprovalDecision": async (p) => {
+      link.live();
+      const shop = target(p.shop);
+      const approval = p.approval;
+      const held = isObj(approval) && typeof approval.id === "string" ? inviteApprovals.get(approval.id) : null;
+      if (!held || held.shop !== shop || held.request.revision !== approval.revision) throw refusal("approval_required");
+      if ((held.request.expiresAt ?? 0) <= Date.now()) {
+        inviteApprovals.delete(approval.id);
+        throw refusal("approval_expired");
+      }
+      const json = ok(
+        await link.write(shop, INVITE_APPROVAL_DECISION_PATH, { approval: approval.id, seenRevision: approval.revision, approve: p.approve }),
+        shop,
+        true,
+      );
+      let decided = false;
+      try {
+        const decision = isObj(json) ? decodeDecision(json.decision) : null;
+        decided =
+          !!decision &&
+          decision.requestId === approval.id &&
+          decision.seenRevision === held.request.revision &&
+          decision.role === "owner" &&
+          Boolean(decision.decidedBy) &&
+          decision.optionId === (p.approve ? "invite" : "cancel");
+      } catch {
+        decided = false;
+      }
+      if (!decided) throw unreadable();
+      if (p.approve) held.approved = true;
+      else inviteApprovals.delete(approval.id);
+      return {};
+    },
+
     "people.invite": async (p) => {
       link.live();
       const shop = target(p.shop);
@@ -228,8 +330,21 @@ export function peopleHandlers(link: OwnerLink): Handlers {
       if (!name) throw refusal("invalid_name");
       const identity = identityOk(p.identity);
       if (!identity) throw refusal("bad_identity");
+      const body: Record<string, unknown> = { name, identity };
+      if (p.approval !== undefined) {
+        const held = typeof p.approval === "string" ? inviteApprovals.get(p.approval) : null;
+        if (!held || held.shop !== shop || !held.approved || held.name !== name || !sameIdentity(held.identity, identity)) {
+          throw refusal("approval_required");
+        }
+        if ((held.request.expiresAt ?? 0) <= Date.now()) {
+          inviteApprovals.delete(p.approval);
+          throw refusal("approval_expired");
+        }
+        body.approval = p.approval;
+      }
       // Exactly the fields the route reads: a body with anything more is refused by the API, never read.
-      const json = ok(await link.write(shop, INVITE_PATH, { name, identity }), shop, true);
+      const json = ok(await link.write(shop, INVITE_PATH, body), shop, true);
+      if (typeof p.approval === "string") inviteApprovals.delete(p.approval);
       const made = isObj(json) ? decodeInvite(json.invite) : null;
       if (!made || made.status !== "pending") throw unreadable();
       // The link is the answer's own (`inviteUrl`), beside the invite. When it cannot be read the invite is there all the same,

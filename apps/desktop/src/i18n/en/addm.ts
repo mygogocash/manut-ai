@@ -24,6 +24,7 @@ export const addm = {
   "addm.again": "Try again",
   "addm.failed": "Couldn't add {name}. Nothing was created.",
   "addm.unsure": "Couldn't tell whether {name} was added. Check your team, then try again.",
+  "addm.raced": "{name} was just added on another device. Check your team to see how it was named.",
   "addm.gone": "{name} can't be added any more. It may already be on your team. Close this to check, or go back and pick another role.",
   "addm.back": "Back",
   "addm.close": "Cancel",

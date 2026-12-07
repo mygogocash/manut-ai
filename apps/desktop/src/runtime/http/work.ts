@@ -294,5 +294,6 @@ export function teamStateOf(s: ShopSnapshot): TeamState | null {
     templates: ROSTER_ORDER.filter((m) => !s.team!.members.includes(m)),
     // Who the owner paused alone, in seconds as `since` is. Always present here, empty when nobody is: the API pauses one member.
     pausedMembers: Object.fromEntries(Object.entries(s.team.pausedMembers ?? {}).map(([m, at]) => [m, sec(at)])),
+    ...(s.team.memberLimit !== undefined ? { memberLimit: s.team.memberLimit } : {}),
   };
 }

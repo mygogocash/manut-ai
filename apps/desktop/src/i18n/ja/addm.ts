@@ -25,6 +25,7 @@ export const addm: Record<keyof typeof en, string> = {
   "addm.again": "もう一度試す",
   "addm.failed": "{name}を追加できませんでした。何も作られていません。",
   "addm.unsure": "{name}が追加されたかどうか確認できませんでした。チームを確認してから、もう一度試してください。",
+  "addm.raced": "{name}は別の端末から先ほど追加されました。どんな名前で追加されたか、チームを確認してください。",
   "addm.gone": "{name}はもう追加できません。すでにチームにいるかもしれません。閉じて確認するか、戻って別の役割を選んでください。",
   "addm.back": "戻る",
   "addm.close": "キャンセル",

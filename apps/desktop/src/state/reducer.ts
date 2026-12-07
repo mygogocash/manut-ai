@@ -201,6 +201,9 @@ export type Action =
   /** A sidebar row moved (drag or ⌥↑/⌥↓): the pin list and roster in their new order. */
   | { type: "ui.order"; pinned: string[]; roster: string[] }
   | { type: "ui.focusAsk"; bot: string; id: string }
+  /** Opens My team with AddMember pre-filled on a role from chat (item 327b); never adds silently. */
+  | { type: "ui.addMemberDraft"; template: string | null; shop: string | null }
+  | { type: "ui.addMemberDraft.clear" }
   | { type: "ui.session"; id: string | null }
   /** After a restart: the panel, Plans view and open session as they were (resume.ts). */
   | { type: "ui.restore"; ui: Pick<Ui, "panelOpen" | "panelTab" | "runId"> & { runsFull: boolean; session: string | null } }
@@ -1039,8 +1042,8 @@ function reduceApp(state: AppState, a: Action): AppState | undefined {
       const chats = Object.fromEntries(
         Object.entries(state.chats).map(([k, c]) => [k, withItems(emptyChat(), c.items.filter((i) => i.kind === "approval" && !!i.shop))]),
       );
-      // A job of the last shop is not one of this shop's, so its canvas closes.
-      const ui = { ...state.ui, thread: null, canvas: null };
+      // A job of the last shop is not one of this shop's, so its canvas and any Add-member draft close.
+      const ui = { ...state.ui, thread: null, canvas: null, addMemberDraft: null };
       return { ...state, chats, threads: {}, routines: {}, automations: null, elsewhere: {}, peeks: {}, unread: {}, replyTo: {}, ui };
     }
     case "elsewhere":
@@ -1189,6 +1192,18 @@ function reduceUi(state: AppState, a: Action): AppState | undefined {
       return { ...state, ui: { ...state.ui, pinned: a.pinned, roster: a.roster } };
     case "ui.focusAsk":
       return { ...state, ui: { ...state.ui, focusAsk: { bot: a.bot, id: a.id, seq: (state.ui.focusAsk?.seq ?? 0) + 1 } } };
+    case "ui.addMemberDraft":
+      return {
+        ...state,
+        ui: {
+          ...state.ui,
+          view: "team",
+          back: "chat",
+          addMemberDraft: { template: a.template, shop: a.shop, seq: (state.ui.addMemberDraft?.seq ?? 0) + 1 },
+        },
+      };
+    case "ui.addMemberDraft.clear":
+      return state.ui.addMemberDraft === null ? state : { ...state, ui: { ...state.ui, addMemberDraft: null } };
     default:
       return undefined;
   }

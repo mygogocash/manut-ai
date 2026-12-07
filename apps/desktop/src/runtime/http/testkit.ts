@@ -897,14 +897,36 @@ export function serveShops(api: FakeApi, list: ShopJson[], approvals: Record<str
   // The sign-in's own tenant has nothing in these tests: a person in shops is never read as it.
   const ownTenant = (req: Recorded, empty: FakeAnswer, answer: (w: ShopWorkJson) => FakeAnswer): FakeAnswer =>
     shopOf(req) === null ? empty : owned(req, (_shop, w) => answer(w));
+  const checkExpectedShop = (req: Recorded, shop: string): FakeAnswer | null => {
+    if (!req.body || typeof req.body !== "object" || Array.isArray(req.body)) return { status: 400, json: { error: "invalid_request" } };
+    const body = req.body as Record<string, unknown>;
+    if ("tenant" in body) return { status: 400, json: { error: "invalid_request" } };
+    if ("expectedShop" in body) {
+      if (typeof body.expectedShop !== "string" || !body.expectedShop) return { status: 400, json: { error: "invalid_request" } };
+      if (body.expectedShop !== shop) return { status: 409, json: { error: "shop_mismatch" } };
+      const { expectedShop: _ok, ...rest } = body;
+      return Object.keys(rest).length === 0 ? null : { status: 400, json: { error: "invalid_request" } };
+    }
+    return Object.keys(body).length === 0 ? null : { status: 400, json: { error: "invalid_request" } };
+  };
   api
     .on("GET", "/v1/tasks", (req) => ownTenant(req, { status: 200, json: { tasks: [], next: null } }, (w) => taskPage(w.tasks, req)))
     .on("GET", "/v1/schedules", (req) => ownTenant(req, { status: 200, json: { schedules: [] } }, (w) => ({ status: 200, json: { schedules: w.schedules } })))
     .on("GET", "/v1/inbound/attention", (req) => ownTenant(req, { status: 200, json: { items: [] } }, (w) => ({ status: 200, json: { items: w.attention } })))
     // An owner's session is also told the questions Buddy has still to ask (apps/api's `unansweredQuestions`): the ones with no fact, by id and words.
     .on("GET", "/v1/routines", (req) => owned(req, (shop, w) => ({ status: 200, json: { tenant: shop, team: w.team, routines: w.routines, questions: w.questions.filter((q) => q.factId === undefined).map(({ id, text }) => ({ id, text })) } })))
-    .on("POST", "/v1/team/pause", (req) => owned(req, (_shop, w) => ((w.team = { ...w.team, paused: true, since: w.team.since ?? iso(now()) }), { status: 200, json: { team: w.team } })))
-    .on("POST", "/v1/team/resume", (req) => owned(req, (_shop, w) => ((w.team = { ...w.team, paused: false, since: null }), { status: 200, json: { team: w.team } })));
+    .on("POST", "/v1/team/pause", (req) => owned(req, (shop, w) => {
+      const checked = checkExpectedShop(req, shop);
+      if (checked) return checked;
+      w.team = { ...w.team, paused: true, since: w.team.since ?? iso(now()) };
+      return { status: 200, json: { team: w.team } };
+    }))
+    .on("POST", "/v1/team/resume", (req) => owned(req, (shop, w) => {
+      const checked = checkExpectedShop(req, shop);
+      if (checked) return checked;
+      w.team = { ...w.team, paused: false, since: null };
+      return { status: 200, json: { team: w.team } };
+    }));
   for (const [path, paused] of [["/v1/routines/pause", true], ["/v1/routines/resume", false]] as const) {
     api.on("POST", path, (req) =>
       owned(req, (_shop, w) => {
@@ -930,23 +952,56 @@ type Owned = (req: Recorded, answer: (shop: string, work: ShopWorkJson) => FakeA
  *  removal through the shared removal approval (`/v1/team/removal`, `/removal/decision`, `/v1/team/remove`), each settling once. */
 function teamMemberRoutes(api: FakeApi, owned: Owned, now: () => number): void {
   const ROSTER = ["nam", "pim", "ton"];
-  const exact = (body: unknown, keys: readonly string[]): body is Record<string, unknown> =>
-    !!body && typeof body === "object" && !Array.isArray(body) && Object.keys(body).length === keys.length && keys.every((k) => k in (body as object));
+  const ADD_ID = /^[a-zA-Z0-9._-]{1,64}$/;
+  const stripExpected = (raw: unknown, shop: string): { ok: false; answer: FakeAnswer } | { ok: true; body: Record<string, unknown> } => {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { ok: false, answer: { status: 400, json: { error: "invalid_request" } } };
+    const body = raw as Record<string, unknown>;
+    if ("tenant" in body) return { ok: false, answer: { status: 400, json: { error: "invalid_request" } } };
+    if ("expectedShop" in body) {
+      if (typeof body.expectedShop !== "string" || !body.expectedShop) return { ok: false, answer: { status: 400, json: { error: "invalid_request" } } };
+      if (body.expectedShop !== shop) return { ok: false, answer: { status: 409, json: { error: "shop_mismatch" } } };
+      const { expectedShop: _ok, ...rest } = body;
+      return { ok: true, body: rest };
+    }
+    return { ok: true, body };
+  };
+  const exact = (body: Record<string, unknown>, keys: readonly string[]): boolean =>
+    Object.keys(body).length === keys.length && keys.every((k) => k in body);
   const removals = new Map<string, { shop: string; record: ApprovalRecord; consumed: boolean }>();
+  const addIdsByShop = new Map<string, Map<string, string>>();
   let seq = 0;
-  api.on("POST", "/v1/team/add", (req) => owned(req, (_shop, w) => {
-    if (!exact(req.body, ["member"]) || !ROSTER.includes(req.body.member as string)) return { status: 400, json: { error: "invalid_request" } };
-    if (w.team.members.includes(req.body.member as string)) return { status: 409, json: { error: "already_on" } };
-    const member = req.body.member as string;
+  api.on("POST", "/v1/team/add", (req) => owned(req, (shop, w) => {
+    const parsed = stripExpected(req.body, shop);
+    if (!parsed.ok) return parsed.answer;
+    const { body } = parsed;
+    const keys = Object.keys(body);
+    if (!keys.includes("member") || !keys.every((k) => k === "member" || k === "addId") || !ROSTER.includes(body.member as string)) {
+      return { status: 400, json: { error: "invalid_request" } };
+    }
+    const addId = "addId" in body ? body.addId : undefined;
+    if (addId !== undefined && (typeof addId !== "string" || !ADD_ID.test(addId))) return { status: 400, json: { error: "invalid_request" } };
+    const member = body.member as string;
+    const shopIds = addIdsByShop.get(shop) ?? new Map<string, string>();
+    addIdsByShop.set(shop, shopIds);
+    if (w.team.members.includes(member)) {
+      if (addId !== undefined && shopIds.get(member) === addId) return { status: 200, json: { team: w.team, alreadyAddedByThisRequest: true } };
+      return { status: 409, json: { error: "already_on" } };
+    }
+    const limit = (w.team as { memberLimit?: number }).memberLimit;
+    if (typeof limit === "number" && w.team.members.length >= limit) return { status: 409, json: { error: "member_limit", limit } };
+    if (addId !== undefined) shopIds.set(member, addId);
     w.team = { ...w.team, members: ROSTER.filter((m) => m === member || w.team.members.includes(m)) };
     return { status: 200, json: { team: w.team } };
   }));
   // Pausing one member, or resuming it (apps/api's `/routines/team/member`): only a member on, the field left out once nobody is
   // paused alone, and a second press changing nothing.
   for (const [path, paused] of [["/v1/team/member/pause", true], ["/v1/team/member/resume", false]] as const) {
-    api.on("POST", path, (req) => owned(req, (_shop, w) => {
-      if (!exact(req.body, ["member"]) || !ROSTER.includes(req.body.member as string)) return { status: 400, json: { error: "invalid_request" } };
-      const member = req.body.member as string;
+    api.on("POST", path, (req) => owned(req, (shop, w) => {
+      const parsed = stripExpected(req.body, shop);
+      if (!parsed.ok) return parsed.answer;
+      const { body } = parsed;
+      if (!exact(body, ["member"]) || !ROSTER.includes(body.member as string)) return { status: 400, json: { error: "invalid_request" } };
+      const member = body.member as string;
       if (!w.team.members.includes(member)) return { status: 404, json: { error: "not_on_team" } };
       const { pausedMembers, ...rest } = w.team;
       const next = { ...pausedMembers };
@@ -957,8 +1012,11 @@ function teamMemberRoutes(api: FakeApi, owned: Owned, now: () => number): void {
     }));
   }
   api.on("POST", "/v1/team/removal", (req) => owned(req, (shop, w) => {
-    if (!exact(req.body, ["member"])) return { status: 400, json: { error: "invalid_request" } };
-    const member = req.body.member as string;
+    const parsed = stripExpected(req.body, shop);
+    if (!parsed.ok) return parsed.answer;
+    const { body } = parsed;
+    if (!exact(body, ["member"])) return { status: 400, json: { error: "invalid_request" } };
+    const member = body.member as string;
     if (!w.team.members.includes(member)) return { status: 404, json: { error: "not_on_team" } };
     const id = `member-removal-${++seq}`;
     const opened = openTransition(undefined, { id, kind: "command", expiresAt: now() + 600_000,
@@ -970,8 +1028,10 @@ function teamMemberRoutes(api: FakeApi, owned: Owned, now: () => number): void {
     return { status: 200, json: { request: opened.result.request } };
   }));
   api.on("POST", "/v1/team/removal/decision", (req) => owned(req, (shop) => {
-    if (!exact(req.body, ["approval", "seenRevision", "approve"])) return { status: 400, json: { error: "invalid_request" } };
-    const body = req.body as { approval: string; seenRevision: number; approve: boolean };
+    const parsed = stripExpected(req.body, shop);
+    if (!parsed.ok) return parsed.answer;
+    if (!exact(parsed.body, ["approval", "seenRevision", "approve"])) return { status: 400, json: { error: "invalid_request" } };
+    const body = parsed.body as { approval: string; seenRevision: number; approve: boolean };
     const held = removals.get(body.approval);
     if (!held || held.shop !== shop) return { status: 404, json: { error: "approval_not_found" } };
     const decided = decideTransition(held.record, { requestId: body.approval, seenRevision: body.seenRevision,
@@ -982,8 +1042,10 @@ function teamMemberRoutes(api: FakeApi, owned: Owned, now: () => number): void {
     return { status: 200, json: { decision: decided.result.decision } };
   }));
   api.on("POST", "/v1/team/remove", (req) => owned(req, (shop, w) => {
-    if (!exact(req.body, ["member", "approval"])) return { status: 400, json: { error: "invalid_request" } };
-    const body = req.body as { member: string; approval: string };
+    const parsed = stripExpected(req.body, shop);
+    if (!parsed.ok) return parsed.answer;
+    if (!exact(parsed.body, ["member", "approval"])) return { status: 400, json: { error: "invalid_request" } };
+    const body = parsed.body as { member: string; approval: string };
     const held = removals.get(body.approval);
     if (!held || held.shop !== shop) return { status: 404, json: { error: "approval_not_found" } };
     if ((held.record.request.detail as { memberId: string }).memberId !== body.member) return { status: 409, json: { error: "approval_mismatch" } };
@@ -993,6 +1055,7 @@ function teamMemberRoutes(api: FakeApi, owned: Owned, now: () => number): void {
     if (held.record.status !== "decided" || held.record.decision.optionId !== "remove") return { status: 409, json: { error: "approval_required" } };
     if ((held.record.request.expiresAt ?? Infinity) <= now()) return { status: 409, json: { error: "approval_expired" } };
     held.consumed = true;
+    addIdsByShop.get(shop)?.delete(body.member);
     w.team = { ...w.team, members: w.team.members.filter((m) => m !== body.member) };
     return { status: 200, json: { team: w.team } };
   }));

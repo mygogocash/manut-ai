@@ -299,9 +299,11 @@ function readTeam(v: unknown): ShopTeam | null {
   // `stopsJobs` is optional in the file: a copy kept before item 239 has none, and reads as a pause that holds routines only,
   // whose words promise less, never more, until the next live read says otherwise.
   if (v.stopsJobs !== undefined && v.stopsJobs !== true) return null;
+  if (v.memberLimit !== undefined && (typeof v.memberLimit !== "number" || !Number.isSafeInteger(v.memberLimit) || v.memberLimit < 0)) return null;
   // The names are what the file keeps of the team's look; a face is never kept, so a kept read shows none until the API answers.
   const team = { paused: v.paused, since: v.since, members: v.members, names: decodeNames(v.names), faceRevs: {},
-    ...(v.stopsJobs ? { stopsJobs: true } : {}) };
+    ...(v.stopsJobs ? { stopsJobs: true } : {}),
+    ...(v.memberLimit !== undefined ? { memberLimit: v.memberLimit } : {}) };
   // Who was paused alone came after version 6 was sealed, so a kept read from before has none, which reads as nobody paused
   // alone. One that is there but cannot be read makes the team unreadable, as any other field does.
   if (v.pausedMembers === undefined) return team;

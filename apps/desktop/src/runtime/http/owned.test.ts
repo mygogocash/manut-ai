@@ -301,7 +301,7 @@ describe("choosing the team (item 237e)", () => {
     // only Buddy, who leads, until the owner adds someone
     expect((await req("bots.list", {})).bots.map((b: { name: string }) => b.name)).toEqual(["buddy"]);
     const added = await req("team.add", { member: "pim" });
-    expect(writes(api).at(-1)).toEqual(["POST", "/v1/team/add", OWNER_A, { member: "pim" }]);
+    expect(writes(api).at(-1)).toEqual(["POST", "/v1/team/add", OWNER_A, { member: "pim", expectedShop: SHOP_A.id }]);
     expect(added).toMatchObject({ members: ["pim"], templates: ["nam", "ton"] });
     expect((await req("bots.list", {})).bots.map((b: { name: string }) => b.name)).toEqual(["buddy", "pim"]);
   });
@@ -320,15 +320,15 @@ describe("choosing the team (item 237e)", () => {
   it("removes a member only through the shared removal approval: opened for that member, settled once, consumed by the removal", async () => {
     const { api, req } = await opened();
     const approval = await req("team.removal", { member: "ton" });
-    expect(writes(api).at(-1)).toEqual(["POST", "/v1/team/removal", OWNER_A, { member: "ton" }]);
+    expect(writes(api).at(-1)).toEqual(["POST", "/v1/team/removal", OWNER_A, { member: "ton", expectedShop: SHOP_A.id }]);
     // without the owner's yes nothing is sent
     expect(await refusal(req("team.remove", { member: "ton", approval: approval.id }))).toMatchObject({ code: "approval_required" });
     await req("team.removalDecision", { approval, approve: true });
-    expect(writes(api).at(-1)).toEqual(["POST", "/v1/team/removal/decision", OWNER_A, { approval: approval.id, seenRevision: approval.revision, approve: true }]);
+    expect(writes(api).at(-1)).toEqual(["POST", "/v1/team/removal/decision", OWNER_A, { approval: approval.id, seenRevision: approval.revision, approve: true, expectedShop: SHOP_A.id }]);
     // the yes is for Ton alone
     expect(await refusal(req("team.remove", { member: "nam", approval: approval.id }))).toMatchObject({ code: "approval_required" });
     const after = await req("team.remove", { member: "ton", approval: approval.id });
-    expect(writes(api).at(-1)).toEqual(["POST", "/v1/team/remove", OWNER_A, { member: "ton", approval: approval.id }]);
+    expect(writes(api).at(-1)).toEqual(["POST", "/v1/team/remove", OWNER_A, { member: "ton", approval: approval.id, expectedShop: SHOP_A.id }]);
     expect(after).toMatchObject({ members: ["nam", "pim"], templates: ["ton"] });
     // consumed: the same approval removes nothing again
     expect(await refusal(req("team.remove", { member: "ton", approval: approval.id }))).toMatchObject({ code: "not_found" });
@@ -357,6 +357,30 @@ describe("choosing the team (item 237e)", () => {
     expect(writes(api).slice(before)).toEqual([]);
     expect(await req("team.state", {})).toMatchObject({ members: ["nam", "pim", "ton"] });
   });
+
+  it("refuses team ops naming another workspace with shop_moved and sends nothing (item 327b)", async () => {
+    const { api, req } = await opened();
+    const before = writes(api).length;
+    expect(await refusal(req("team.pause", { shop: SHOP_B.id }))).toMatchObject({ code: "shop_moved" });
+    expect(await refusal(req("team.add", { member: "pim", shop: SHOP_B.id }))).toMatchObject({ code: "shop_moved" });
+    expect(await refusal(req("team.pauseMember", { member: "pim", shop: SHOP_B.id }))).toMatchObject({ code: "shop_moved" });
+    expect(writes(api).slice(before)).toEqual([]);
+  });
+
+  it("handles idempotent addId replays vs other-device races and member_limit refusals (item 327b)", async () => {
+    const { api, req } = await opened({ team: { paused: false, since: null, members: [], memberLimit: 1 } as never });
+    expect(await req("team.state", {})).toMatchObject({ memberLimit: 1 });
+    const first = await req("team.add", { member: "pim", addId: "attempt-1234" });
+    expect(writes(api).at(-1)).toEqual(["POST", "/v1/team/add", OWNER_A, { member: "pim", expectedShop: SHOP_A.id, addId: "attempt-1234" }]);
+    expect(first).toMatchObject({ members: ["pim"] });
+    // Exact same addId replay succeeds idempotently even though pim is now listed locally.
+    const replay = await req("team.add", { member: "pim", addId: "attempt-1234" });
+    expect(replay).toMatchObject({ members: ["pim"], alreadyAddedByThisRequest: true });
+    // Different addId on the same member reports already_on (another device won).
+    expect(await refusal(req("team.add", { member: "pim", addId: "attempt-9999" }))).toMatchObject({ code: "already_on" });
+    // Adding a second distinct member hits member_limit.
+    expect(await refusal(req("team.add", { member: "nam", addId: "attempt-nam1" }))).toMatchObject({ code: "member_limit" });
+  });
 });
 
 describe("the owner's everyday writes", () => {
@@ -364,14 +388,14 @@ describe("the owner's everyday writes", () => {
     const { api, req } = await opened();
     const before = writes(api).length;
     const state = await req("team.pause", {});
-    expect(writes(api).slice(before)).toEqual([["POST", "/v1/team/pause", OWNER_A, {}]]);
+    expect(writes(api).slice(before)).toEqual([["POST", "/v1/team/pause", OWNER_A, { expectedShop: SHOP_A.id }]]);
     expect(state).toMatchObject({ paused: true, since: NOW / 1000, members: ["nam", "pim", "ton"], holds: "routines" });
     expect((await req("bots.list", {})).bots.filter((b: { paused?: boolean }) => b.paused).map((b: { name: string }) => b.name)).toEqual(["nam", "pim", "ton"]);
     await vi.advanceTimersByTimeAsync(5);
     // the shop is read again after the change
     expect(api.to("GET", "/v1/routines").length).toBeGreaterThan(1);
     const resumed = await req("team.resume", {});
-    expect(writes(api).at(-1)).toEqual(["POST", "/v1/team/resume", OWNER_A, {}]);
+    expect(writes(api).at(-1)).toEqual(["POST", "/v1/team/resume", OWNER_A, { expectedShop: SHOP_A.id }]);
     expect(resumed).toMatchObject({ paused: false, since: null });
   });
 
@@ -380,7 +404,7 @@ describe("the owner's everyday writes", () => {
     expect(await req("team.state", {})).toMatchObject({ pausedMembers: {} });
     const before = writes(api).length;
     const state = await req("team.pauseMember", { member: "pim" });
-    expect(writes(api).slice(before)).toEqual([["POST", "/v1/team/member/pause", OWNER_A, { member: "pim" }]]);
+    expect(writes(api).slice(before)).toEqual([["POST", "/v1/team/member/pause", OWNER_A, { member: "pim", expectedShop: SHOP_A.id }]]);
     expect(state).toMatchObject({ paused: false, pausedMembers: { pim: NOW / 1000 }, holds: "routines" });
     expect((await req("bots.list", {})).bots.map((b: { name: string; paused?: boolean }) => [b.name, b.paused ?? false])).toEqual([
       ["buddy", false], ["nam", false], ["pim", true], ["ton", false],
@@ -389,7 +413,7 @@ describe("the owner's everyday writes", () => {
     await vi.advanceTimersByTimeAsync(5);
     expect(await req("team.state", {})).toMatchObject({ pausedMembers: { pim: NOW / 1000 } });
     const resumed = await req("team.resumeMember", { member: "pim" });
-    expect(writes(api).at(-1)).toEqual(["POST", "/v1/team/member/resume", OWNER_A, { member: "pim" }]);
+    expect(writes(api).at(-1)).toEqual(["POST", "/v1/team/member/resume", OWNER_A, { member: "pim", expectedShop: SHOP_A.id }]);
     expect(resumed).toMatchObject({ pausedMembers: {} });
     expect((await req("bots.list", {})).bots.some((b: { paused?: boolean }) => b.paused)).toBe(false);
   });

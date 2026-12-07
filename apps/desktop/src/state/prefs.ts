@@ -210,6 +210,7 @@ export function initialState(): AppState {
       shop,
       firstRun: entry ? startFlow(entry, shop) : null,
       hello: null,
+      addMemberDraft: null,
     },
   };
 }

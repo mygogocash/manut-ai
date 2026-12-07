@@ -1067,3 +1067,45 @@ describe("the timer that frees a place when an invite runs out", () => {
     expect(nextExpiryDelay([{ ...a, expiresAt: 2 ** 40 }], 0)).toBe(2 ** 31 - 1);
   });
 });
+
+describe("Item 327b People approval card and helper lastSeenAt", () => {
+  it("renders Last here on a helper row when lastSeenAt is present", () => {
+    const html = view(props({ state: { kind: "ready", value: people({ helpers: [{ ...mint, lastSeenAt: at(11, 24, 9, 48) }] }) } }));
+    expect(html).toContain('data-testid="people-helper-last-here"');
+    expect(words(html)).toContain("Last here today at 09:48");
+  });
+
+  it("opens, approves, and clears invite approvals through peopleReduce and peopleDo", async () => {
+    const approval = { id: "ap-inv-1", revision: 1 };
+    const opened = ui({ type: "openInvite" }, { type: "name", text: "Tum" }, { type: "contact", text: "tum@example.com" }, { type: "inviteApproval", approval });
+    expect(opened.ask).toEqual({ kind: "invite", name: "Tum", contact: "tum@example.com", approval });
+    // Editing name or contact is frozen once the approval card is open.
+    expect(peopleReduce(opened, { type: "name", text: "Changed" }).ask).toEqual(opened.ask);
+    // Rendering InviteForm with an open approval shows the approval card with Cancel autoFocus.
+    const html = view(props({ ui: opened }));
+    expect(html).toContain('data-testid="people-invite-approval"');
+    expect(html).toContain('data-testid="people-approve-cancel"');
+    expect(words(html)).toContain("Approve this invite?");
+    // peopleDo runs openInviteApproval -> inviteApproval action, and approveInvite -> decision + invite(approval.id).
+    const calls: PeopleCalls = {
+      inviteApproval: vi.fn(async () => ({ approval })),
+      inviteApprovalDecision: vi.fn(async () => ({})),
+      invite: vi.fn(async () => ({ invite: tum })),
+      cancelInvite: vi.fn(),
+      remove: vi.fn(),
+      setAway: vi.fn(),
+      clearAway: vi.fn(),
+      allowHours: vi.fn(),
+      setAccess: vi.fn(),
+    };
+    const step1 = await peopleDo(calls, people(), { what: "openInviteApproval", name: "Tum", contact: "tum@example.com" }, NOW);
+    expect(step1.action).toEqual({ type: "inviteApproval", approval });
+    const step2 = await peopleDo(calls, people(), { what: "approveInvite", name: "Tum", contact: "tum@example.com", approval }, NOW);
+    expect(calls.inviteApprovalDecision).toHaveBeenCalledWith(SHOP, approval, true);
+    expect(calls.invite).toHaveBeenCalledWith(SHOP, "Tum", { kind: "email", address: "tum@example.com" }, "ap-inv-1");
+    expect(step2.action).toMatchObject({ type: "done", made: tum.id });
+    // Expired/declined approval refusal clears the approval card so the owner returns to the form cleanly.
+    const expired = peopleReduce(opened, { type: "failed", message: "Timed out", close: false, clearApproval: true });
+    expect(expired.ask).toEqual({ kind: "invite", name: "Tum", contact: "tum@example.com", approval: null });
+  });
+});

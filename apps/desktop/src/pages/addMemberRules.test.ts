@@ -4,9 +4,9 @@
 import { powersOf } from "@manut/member-grants";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { setLang } from "../i18n";
-import { AddUnsure } from "../state/teamAdd";
+import { AddRaced, AddUnsure } from "../state/teamAdd";
 import { MEMBER_TEMPLATES } from "../runtime/mission";
-import { addFailureText, addMemberOffer, addsAt, addTeamMember, afterAdd, finalName, focusStart, heldRole, MAX_MEMBER_NAME, nameLength, nameProblem, needsSignIn, powerRows, stepsFor, typedName, undoKey, undoRemoval } from "./addMemberRules";
+import { addFailureText, addMemberOffer, addsAt, addTeamMember, afterAdd, finalName, focusStart, heldRole, makeAddId, MAX_MEMBER_NAME, memberNeedsSignIn, nameLength, nameProblem, needsSignIn, powerRows, stepsFor, typedName, undoKey, undoRemoval } from "./addMemberRules";
 
 afterEach(() => setLang("en"));
 
@@ -477,5 +477,61 @@ describe("where a removal's Undo stands on the shelf (CodeRabbit, 5 Dec 2026)", 
   it("is told apart by what its parts are, not by how they run together", () => {
     expect(undoKey("a|b", "c")).not.toBe(undoKey("a", "b|c"));
     expect(undoKey(null, "pim")).not.toBe(undoKey("", "pim"));
+  });
+});
+
+describe("Item 327b rules (plan limit, Needs LINE, makeAddId, AddRaced)", () => {
+  const team = { paused: false, since: null, members: ["nam"], routines: 0, running: [], holds: "team" as const, templates: ["pim", "ton"] };
+
+  it("blocks Add proactively when memberCount reaches memberLimit", () => {
+    const atCap = addMemberOffer({ templates: ["pim", "ton"], unread: false, online: true, names: ["Manut", "Nam"], renames: true, memberCount: 2, memberLimit: 2 });
+    expect(atCap.atLimit).toBe(true);
+    expect(atCap.limit).toBe(2);
+    expect(atCap.why).toBe("This workspace has reached its limit of 2 team members.");
+    const room = addMemberOffer({ templates: ["pim", "ton"], unread: false, online: true, names: ["Manut", "Nam"], renames: true, memberCount: 1, memberLimit: 2 });
+    expect(room.atLimit).toBe(false);
+    expect(room.why).toBeNull();
+  });
+
+  it("decides persistent Needs LINE / Needs a sign-in from vault sign-ins and session Later adds", () => {
+    // Working sign-in covers the member -> nothing needed.
+    expect(memberNeedsSignIn("nam", [{ members: ["nam"], state: "working" }], new Set(["nam"]))).toBeNull();
+    // Broken or missing sign-in -> Nam gets "line", Pim gets "other", Buddy gets null.
+    expect(memberNeedsSignIn("nam", [{ members: ["nam"], state: "broken" }], new Set())).toBe("line");
+    expect(memberNeedsSignIn("pim", [], new Set())).toBe("other");
+    expect(memberNeedsSignIn("buddy", [], new Set(["buddy"]))).toBeNull();
+    // Unknown sign-ins (null): only members explicitly added with Later show the line.
+    expect(memberNeedsSignIn("nam", null, new Set())).toBeNull();
+    expect(memberNeedsSignIn("nam", null, new Set(["nam"]))).toBe("line");
+  });
+
+  it("generates URL-safe addIds and reports AddRaced without calling rename", async () => {
+    const id = makeAddId();
+    expect(id).toMatch(/^[a-zA-Z0-9._-]{8,64}$/);
+    const rename = vi.fn();
+    await expect(
+      addTeamMember({
+        member: { name: "nam", displayName: "Nam" },
+        typed: "Mali",
+        renames: true,
+        addId: id,
+        add: async () => {
+          throw new AddRaced(team, "Already added");
+        },
+        rename,
+      }),
+    ).rejects.toBeInstanceOf(AddRaced);
+    expect(rename).not.toHaveBeenCalled();
+    expect(addFailureText(new AddRaced(team), "Nam")).toContain("another device");
+    // Undo treats AddRaced as restored (the member is already back on the team).
+    const undone = await undoRemoval({
+      member: "nam",
+      shop: "s1",
+      viewing: () => "s1",
+      add: async () => {
+        throw new AddRaced(team);
+      },
+    });
+    expect(undone).toEqual({ kind: "restored", team });
   });
 });

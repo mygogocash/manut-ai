@@ -553,6 +553,9 @@ export interface Ui {
   firstRun: FlowState | null;
   /** The first chat's hello, shown once after a first run (src/onboarding/flow.ts `FirstHello`), or null. */
   hello: FirstHello | null;
+  /** Pre-filled Add-member handoff opened from chat (item 327b): opens My team with AddMember on `template` for `shop`,
+   *  never adding silently and always cleared on workspace switch. */
+  addMemberDraft: { template: string | null; shop: string | null; seq: number } | null;
 }
 
 export interface FocusAsk {

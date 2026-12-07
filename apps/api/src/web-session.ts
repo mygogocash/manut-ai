@@ -322,7 +322,7 @@ const SHOP_ROUTES: ReadonlyMap<string, ShopRouteEntry> = new Map([
     POST: { method: "POST", innerPath: "/v1/team/member/resume", keys: { exact: ["member"] }, target: callRoutines },
   }],
   ["/v1/web/team/add", {
-    POST: { method: "POST", innerPath: "/v1/team/add", keys: { exact: ["member"] }, target: callRoutines },
+    POST: { method: "POST", innerPath: "/v1/team/add", keys: { allowed: ["member", "addId"], required: ["member"] }, target: callRoutines },
   }],
   ["/v1/web/team/removal", {
     POST: { method: "POST", innerPath: "/v1/team/removal", keys: { exact: ["member"] }, target: callRoutines },
