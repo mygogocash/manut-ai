@@ -2620,6 +2620,10 @@ operator's Access identity.
 | `POST /v1/admin/people/away` | `{ tenant, helperId, until }` | `{ away: AwayView }`; 400 `bad_date` (not a time in the future); 404 `not_a_helper` |
 | `POST /v1/admin/people/away/clear` | `{ tenant }` | `{ away: null }` |
 
+A helper's grants and the sign-out of one of their devices (item 237k), and what a helper may see (item 237i), have no operator
+route: `POST /v1/admin/people/grants`, `/devices/sign-out` and `/access` answer 404 `not_found`, since what a helper may have is
+the owner's to grant (the lead's ruling on #425).
+
 - **Invites.** `identity` is `{ kind: "line", id }` (a LINE account id, compared exactly) or `{ kind: "email", address }`
   (compared without case); `name` is 1 to 80 characters once trimmed. 400 `invalid_request` for another shape or name,
   400 `bad_identity` for an empty id or an address with no `@`, 409 `already_invited` while an open invite names the
@@ -2643,6 +2647,8 @@ type People = {
   tenant: string;
   owner: { name: string; account: OwnerAccountView | null };   // the account linked as the owner's ("Several shops")
   helpers: { id: string; name: string; identity: Identity; joinedAt: string; devices: number;   // devices: sessions open now
+    hours: { from: string; to: string } | null;   // the usual hours the helper wrote, words only (item 237k)
+    grants: { hours: boolean };                   // what the owner let them do beyond every helper; off by default
     sees: { sales: boolean; chats: boolean } }[];   // what the owner lets them see (item 237i), both false until set
   invites: InviteView[];
   away: AwayView | null;
@@ -2677,6 +2683,8 @@ no `tenant`. Each makes its change through the same operation of the shop's reco
 | `POST /v1/people/remove` | `{ helperId }` | `{ removed, sessionsEnded, invitesRevoked, coverEnded }`; 404 `not_a_helper` |
 | `POST /v1/people/away` | `{ helperId, until }` | `{ away: AwayView }`; 400 `bad_date`; 404 `not_a_helper` |
 | `POST /v1/people/away/clear` | `{}` | `{ away: null }` |
+| `POST /v1/people/grants` | `{ helperId, grant, allowed }` | `{ helperId, grants: { hours } }`; 404 `not_a_helper`. The owner's session or the shop's own session: no operator route |
+| `POST /v1/people/devices/sign-out` | `{ helperId, deviceId }` | `{ helperId, signedOut }`; 404 `unknown_device`. The owner's session or the shop's own session: no operator route |
 | `POST /v1/people/access` | `{ helperId, access, on }`: `access` is `sales` or `chats`, `on` a boolean | `{ helperId, sees: { sales, chats } }`; 404 `not_a_helper` |
 
 - **Who.** An owner session of the account linked to the shop, and the shop's own session (the lifted auth's, whose
@@ -2723,7 +2731,44 @@ type Devices = { devices: { id: string; helperId: string; name: string; openedAt
   `people_unavailable` when the session or the shop's record cannot be read, never a shorter list.
 - Reading it writes nothing, not even to the audit log.
 
+**Grants, usual hours and Security** (item 237k; `docs/people.md`, "Usual hours and the Security page").
+
+- **`POST /v1/people/grants`** turns one grant on or off for one helper. `grant` is one the record knows (today only
+  `"hours"`: the helper may write their own usual hours) and `allowed` exactly `true` or `false`; anything else is 400
+  `invalid_request`. Every grant is off until the owner turns it on. A turn that changes nothing writes and logs nothing;
+  otherwise the log has `helper.hours_allowed` or `helper.hours_disallowed` with the `helperId`. Turning `hours` off also
+  takes away the hours the helper wrote. A grant adds nothing else: every owner's route still answers the helper's session
+  403 `owner_only`, and approval-core's `mayDecide` is unchanged.
+- **`GET /v1/people/security`** with no body: each helper with each device they are signed in on now, last seen first.
+
+  ```ts
+  type Security = { helpers: { id: string; name: string; devices: { id: string;
+    kind: "app" | "mac" | "windows" | "linux" | "iphone" | "ipad" | "android" | "other" | null;
+    signedInAt: string; lastSeenAt: string }[] }[] };
+  ```
+
+  `id` is the session's id, as `GET /v1/people/devices` names it: no credential. `kind` is read from the User-Agent of the
+  request that opened the session (`app` for none, and for `ManutAI-App`, which is what the desktop's shell sends), null for a session opened
+  before it was kept; it is a label, and nothing decides anything by it. `lastSeenAt` moves when a request with the session
+  is checked more than ten minutes after it last moved, in a write that logs nothing and pings no desktop.
+- **`POST /v1/people/devices/sign-out`** with `{ helperId, deviceId }` ends that one session as the device's own sign-out
+  (`POST /v1/shops/session/end`) does: it leaves the record and the helper's open sessions in one write, its token answers
+  401 `unauthorized` from then on, and the helper's other sessions are untouched. A device that is not that helper's or no
+  longer signed in is 404 `unknown_device`. The log has `helper.device_signed_out` with the `helperId`.
+- **Who.** The owner's session and the shop's own session. The operator has no route for the grant or the device
+  sign-out: both answer 404 `not_found`, as the operator section says. A helper's session answers 403 `owner_only` on all
+  three.
+
 ### A helper's own routes
+
+**`GET /v1/people/me`** and **`POST /v1/people/me/hours`** with a helper session (item 237k): the helper's own place at the
+session's shop, `{ helper: { id, name }, hours: { from, to } | null, grants: { hours } }`, and writing or clearing their usual
+hours with exactly `{ hours: { from, to } }` or `{ hours: null }`. `from` and `to` are two different times of day, `HH:MM`
+in the shop's time (`to` before `from` runs past midnight); anything else is 400 `bad_hours`, and a body naming anything
+more (a `helperId`, a `tenant`) is 400 `invalid_request`. Writing needs the owner's `hours` grant, checked in the same
+write: without it, 403 `owner_only`. The answer is `{ hours }`; the log has `helper.hours_set` or `helper.hours_cleared` by
+the helper, never the hours, and writing the same hours again logs nothing. Any session that is not a helper's answers 403
+`helper_only`, no session 401 `unauthorized`, and each path has one method.
 
 **`POST /v1/people/accept`** with `{ token }` (the invite link's last segment, in the body, never in a URL) and a
 signed-in session of the lifted auth. Today that is Sign in with Apple (`POST /v1/auth/exchange`): the session keeps
@@ -3796,6 +3841,7 @@ settle-once rules run identically to the desktop.
 | `GET /v1/web/feed` | `?shop=[&before=&limit=]` | `GET /v1/feed` without an upgrade: Manut's updates (item 333a), a helper's as the owner's switches allow |
 | `GET /v1/web/chat/threads` | `?shop=` | `GET /v1/chat/threads` (owner only) |
 | `GET /v1/web/chat/threads/{id}` | `?shop=[&before=&limit=]` | `GET /v1/chat/threads/{id}` (owner only) |
+| `GET /v1/web/chat/link` | exactly `?shop=&thread=[&before=]` | `GET /v1/chat/threads/{thread}[?before=]` (item 331b, a chat link's read; `docs/decisions/331b-chat-link.md`). A chat link names a workspace and a chat and grants nothing, so this is the same read with the workspace's own session. Signed out is 401 `signed_out` as on every route here; a limit or an outage keeps its own answer; everything else that is not the chat (no session for that workspace, a helper's `owner_only` whatever they may see, a removed or unlinked session, whose cookie is cleared, no such chat, a malformed id) is one 404 `{ error: "chat_not_found" }`, so the answer never says whether the chat or the workspace exists |
 | `GET /v1/web/chat/companion` | `?shop=` | `GET /v1/chat/companion` (owner only; item 342a). Messages to it go through `POST /v1/web/chat/messages` with `thread: "companion"` |
 | `POST /v1/web/chat/messages` | `{ shop, text, thread?, note?, sentOnFrom?, file? }` | `POST /v1/chat/messages` (owner only; up to 192 KB + shop field; preserves `retry-after`) |
 | `POST /v1/web/chat/threads/removal` | `{ shop, id, title }` | `POST /v1/chat/threads/removal` (owner only; approval-core step 1) |

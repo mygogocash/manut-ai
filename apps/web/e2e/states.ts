@@ -106,7 +106,7 @@ async function macPaired(page: Page): Promise<void> {
 async function macChat(page: Page): Promise<void> {
   await macPaired(page);
   await page.getByRole("button", { name: /December client update/ }).tap();
-  await page.getByRole("button", { name: "Allow once", exact: true }).waitFor();
+  await page.getByRole("button", { name: "Approve", exact: true }).waitFor();
 }
 
 export const STATES: PageState[] = [
@@ -115,7 +115,7 @@ export const STATES: PageState[] = [
     name: "a reply waits for the owner",
     path: "/approve/demo",
     shows: "Sends a reply to Ploy on LINE.",
-    buttons: ["Approve", "No"],
+    buttons: ["Approve", "Not now"],
   },
   {
     page: "approval",
@@ -144,7 +144,7 @@ export const STATES: PageState[] = [
       await goOffline(page);
     },
     shows: "You're offline. Connect to answer.",
-    buttons: ["Approve", "No"],
+    buttons: ["Approve", "Not now"],
   },
   {
     page: "approval",
@@ -221,7 +221,7 @@ export const STATES: PageState[] = [
     name: "a long Thai message and reply wait for the owner",
     path: "/approve/demo-long-thai",
     shows: "Sends a reply to ศิริพรรณเจริญสุขสวัสดิ์ on LINE.",
-    buttons: ["Approve", "No"],
+    buttons: ["Approve", "Not now"],
   },
   {
     page: "approval",
@@ -245,7 +245,7 @@ export const STATES: PageState[] = [
     name: "a long order id, link and customer name wait for the owner",
     path: "/approve/demo-long-link",
     shows: "Sends a reply to Khun_Wichai_Chaiyaphum_01 on LINE.",
-    buttons: ["Approve", "No"],
+    buttons: ["Approve", "Not now"],
   },
   {
     page: "approval",
@@ -267,7 +267,7 @@ export const STATES: PageState[] = [
     page: "approval",
     name: "a long customer name, after the owner says no",
     path: "/approve/demo-long-link",
-    reach: (page) => tap(page, "No"),
+    reach: (page) => tap(page, "Not now"),
     shows: "You said no. Nothing was sent to Khun_Wichai_Chaiyaphum_01.",
     buttons: [],
     links: ["Open the app"],
@@ -575,6 +575,42 @@ export const STATES: PageState[] = [
     buttons: [],
     links: ["Go to my chats"],
   },
+  // A chat link's live hand-off page (item 331b, open/chatLink.ts), with practice's two chats (api/practiceChatLink.ts):
+  // after two seconds it offers the browser, and the page is the same for a chat the visitor may see and one they may not.
+  // Then the chat in the owner's app after signing in, and the one card for a chat the person may not see.
+  {
+    page: "open",
+    name: "a chat link: opening, then the browser after two seconds",
+    path: "/open/chat/shop_baanmali/cht-mq3k9x2ab-7fd-1a2b3c4d",
+    shows: "If nothing happens:",
+    buttons: [],
+    links: ["Use the browser instead"],
+  },
+  {
+    page: "open",
+    name: "a chat link to a chat the visitor may not see, the same page",
+    path: "/open/chat/pilot:practice-khao-soi-nimman/cht-mq3k9x2ab-8ce-5e6f7a8b",
+    shows: "If nothing happens:",
+    buttons: [],
+    links: ["Use the browser instead"],
+  },
+  {
+    page: "app",
+    name: "one chat a link opened, after signing in",
+    path: "/app/chat/shop_baanmali/cht-mq3k9x2ab-7fd-1a2b3c4d",
+    reach: signIn,
+    shows: "Ideas for the Songkran weekend",
+    buttons: ["Copy link"],
+  },
+  {
+    page: "app",
+    name: "a chat link the person may not see, one message",
+    path: "/app/chat/pilot:practice-khao-soi-nimman/cht-mq3k9x2ab-8ce-5e6f7a8b",
+    reach: signIn,
+    shows: "This chat doesn't exist or you can't see it.",
+    buttons: [],
+    links: ["Go to my chats"],
+  },
   // A chat shared by link (gap-share-chat): the read-only copy, with nothing to press, its two endings, the one card for a
   // key that does not work, and Try again when the read got no answer.
   {
@@ -809,7 +845,7 @@ export const STATES: PageState[] = [
     path: "/app/#mac",
     reach: macChat,
     shows: "Send an email to all clients",
-    buttons: ["Allow once", "No", "Send answer", "Stop"],
+    buttons: ["Approve", "Not now", "Send answer", "Stop"],
   },
   {
     page: "app",

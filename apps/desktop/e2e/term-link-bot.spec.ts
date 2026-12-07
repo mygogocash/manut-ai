@@ -1,6 +1,6 @@
 // A bot and a TERMINALS session it holds a link to (mock host): manut keeps the session's status file for the bot to
 // read, and a bot's request to type into it shows as a card on its terminal. Nothing is typed unless the person
-// presses Allow once on that request's own card; Deny, or no answer, types nothing.
+// presses Approve on that request's own card; Deny, or no answer, types nothing.
 // Shots: MANUT_SHOTS=<dir> -> term-link-bot-card-{dark,light}.png
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
@@ -123,7 +123,7 @@ test("a bot's request shows a card and types nothing until Allow; Deny types not
   await expect(card).toHaveCount(1);
   await expect(card.locator(".card-title")).toHaveText("Kami wants to type into Shell");
   await expect(card.getByTestId("term-share-prompt")).toHaveText("rm -rf build\nmake");
-  await expect(card.locator("button")).toHaveText(["Deny", "Allow once"]);
+  await expect(card.locator("button")).toHaveText(["Not now", "Approve"]);
   // Deny has the focus: a stray Enter is not an Allow
   await expect(card.locator("button").first()).toBeFocused();
   // its row (on the Code page; then back on the terminal from it) and the app's badge show it waits on the person
@@ -135,14 +135,14 @@ test("a bot's request shows a card and types nothing until Allow; Deny types not
   // several looks later, still nothing typed
   await page.waitForTimeout(3500);
   expect(await writes(page, id)).toEqual(before);
-  await card.getByRole("button", { name: "Deny" }).click();
+  await card.getByRole("button", { name: "Not now" }).click();
   await expect(card).toHaveCount(0);
   await page.waitForTimeout(2000);
   expect(await writes(page, id)).toEqual(before);
   await expect(page.locator(".xterm-rows").last()).not.toContainText("rm -rf build");
 });
 
-test("Allow once types the prompt and Enter once; the next request asks again", async ({ page }) => {
+test("Approve types the prompt and Enter once; the next request asks again", async ({ page }) => {
   await open(page);
   const id = await newTerm(page, "shell");
   const link = await linkId(page, id);
@@ -150,7 +150,7 @@ test("Allow once types the prompt and Enter once; the next request asks again", 
   const before = (await writes(page, id)).length;
   // a control sequence in the prompt never reaches the program
   await ask(page, link, "echo hi\x1b[2J\x07");
-  await page.getByTestId("term-share-card").getByRole("button", { name: "Allow once" }).click();
+  await page.getByTestId("term-share-card").getByRole("button", { name: "Approve" }).click();
   await expect.poll(async () => (await writes(page, id)).slice(before)).toEqual(["echo hi[2J\r"]);
   await ask(page, link, "second");
   await expect(page.getByTestId("term-share-card")).toHaveCount(1);
@@ -166,8 +166,8 @@ test("every request asks: two from Kami are two cards, and the second types noth
   const ours = async () => (await writes(page, a)).filter((d) => d === "one\r" || d === "two\r");
   await ask(page, la, "one");
   const card = page.getByTestId("term-share-card");
-  await expect(card.locator("button")).toHaveText(["Deny", "Allow once"]);
-  await card.getByRole("button", { name: "Allow once" }).click();
+  await expect(card.locator("button")).toHaveText(["Not now", "Approve"]);
+  await card.getByRole("button", { name: "Approve" }).click();
   await expect.poll(ours).toEqual(["one\r"]);
   await expect(card).toHaveCount(0);
   // the same sender name again: its own card, nothing typed while it waits
@@ -177,7 +177,7 @@ test("every request asks: two from Kami are two cards, and the second types noth
   await expect(card.getByTestId("term-share-prompt")).toHaveText("two");
   await page.waitForTimeout(3500);
   expect(await ours()).toEqual(["one\r"]);
-  await card.getByRole("button", { name: "Allow once" }).click();
+  await card.getByRole("button", { name: "Approve" }).click();
   await expect.poll(ours).toEqual(["one\r", "two\r"]);
   await expect(card).toHaveCount(0);
 });
@@ -193,14 +193,14 @@ test("an allowed many-line prompt is one bracketed paste while its terminal is p
     w.__manutMockOut(w.__manutSessions.ptyOf(i)!, "\x1b[?2004h");
   }, a);
   await ask(page, la, "first prompt");
-  await page.getByTestId("term-share-card").getByRole("button", { name: "Allow once" }).click();
+  await page.getByTestId("term-share-card").getByRole("button", { name: "Approve" }).click();
   await expect.poll(async () => (await writes(page, a)).filter((d) => d.includes("prompt"))).toEqual(["\x1b[200~first prompt\x1b[201~\r"]);
   // another session on the page; the first one is parked (short thresholds, as the park tests use)
   await newTerm(page, "shell");
   await page.evaluate(() => (window as unknown as { __manutPark: { set(o: object): void } }).__manutPark.set({ hiddenMs: 200, idleMs: 200, sweepMs: 100 }));
   await expect.poll(() => page.evaluate(() => (window as unknown as { __manutPark: { parked(): number } }).__manutPark.parked())).toBe(1);
   await ask(page, la, "first line\nsecond line");
-  // its card is on a's terminal, which is hidden and parked: the same Allow once, answered without showing it
+  // its card is on a's terminal, which is hidden and parked: the same Approve, answered without showing it
   await expect.poll(() => page.evaluate(() => (window as unknown as { __manutShare: { pending(): unknown[] } }).__manutShare.pending().length)).toBe(1);
   await page.evaluate(() => {
     const s = (window as unknown as { __manutShare: { pending(): { key: string }[]; answer(k: string, c: string): Promise<void> } }).__manutShare;
@@ -224,14 +224,14 @@ test("a request to a paused terminal shows its card there: Deny, or Resume and s
   await ask(page, la, "first request");
   const card = page.getByTestId("term-share-card");
   await expect(card).toHaveCount(1);
-  // no Allow once where nothing runs: only Resume and send
-  await expect(card.locator("button")).toHaveText(["Deny", "Resume and send"]);
+  // no Approve where nothing runs: only Resume and send
+  await expect(card.locator("button")).toHaveText(["Not now", "Resume and send"]);
   await expect(card.locator("button").first()).toBeFocused();
   // its row, on the Code page, shows it waits on the person; then back on the terminal from it
   await openCode(page);
   await expect(page.getByTestId(`session-${a}`)).toHaveAttribute("data-term-status", "needs_you");
   await page.getByTestId(`session-${a}`).locator(".ss-open").click();
-  await card.getByRole("button", { name: "Deny" }).click();
+  await card.getByRole("button", { name: "Not now" }).click();
   await expect(card).toHaveCount(0);
   expect(await page.evaluate(() => ((window as unknown as W).__manutShellCalls ?? []).filter((c) => c.op === "start").length)).toBe(0);
   await ask(page, la, "second request");

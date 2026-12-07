@@ -192,6 +192,9 @@ pub(crate) fn config_line(out: &mut String, key: &str, value: &str) {
     out.push_str("\"\n");
 }
 
+/// The User-Agent the shell sends, so the API can tell the app's sessions from any other client's.
+const APP_USER_AGENT: &str = "ManutAI-App";
+
 /// The request as the config curl reads from its standard input. It holds the token, so it is wiped when dropped, and
 /// it is sized up front so no copy of it is left behind by a reallocation.
 pub fn curl_config(url: &str, method: &str, bearer: Option<&str>, body: Option<&str>) -> Zeroizing<String> {
@@ -202,6 +205,9 @@ pub fn curl_config(url: &str, method: &str, bearer: Option<&str>, body: Option<&
         config_line(&mut config, "request", method);
     }
     config_line(&mut config, "header", "Accept: application/json");
+    // Curl would otherwise send `curl/VERSION`, which the API lists on the owner's Security page as "Another device"; the API
+    // reads this name as the app (`deviceKindOf` in apps/api/src/people.ts).
+    config_line(&mut config, "user-agent", APP_USER_AGENT);
     if let Some(token) = bearer {
         config.push_str("header = \"Authorization: Bearer ");
         escape_into(&mut config, token);
@@ -830,12 +836,12 @@ mod tests {
         let config = curl_config("https://dev.manut.xyz/v1/auth/refresh", "POST", Some("tok"), Some("{\"a\":\"b\\\"c\nd\"}"));
         assert_eq!(
             config.as_str(),
-            "url = \"https://dev.manut.xyz/v1/auth/refresh\"\nrequest = \"POST\"\nheader = \"Accept: application/json\"\nheader = \"Authorization: Bearer tok\"\nheader = \"Content-Type: application/json\"\ndata-raw = \"{\\\"a\\\":\\\"b\\\\\\\"c\\nd\\\"}\"\n"
+            "url = \"https://dev.manut.xyz/v1/auth/refresh\"\nrequest = \"POST\"\nheader = \"Accept: application/json\"\nuser-agent = \"ManutAI-App\"\nheader = \"Authorization: Bearer tok\"\nheader = \"Content-Type: application/json\"\ndata-raw = \"{\\\"a\\\":\\\"b\\\\\\\"c\\nd\\\"}\"\n"
         );
         // a GET names no method and sends no body
         assert_eq!(
             curl_config("https://dev.manut.xyz/v1/schedules", "GET", None, None).as_str(),
-            "url = \"https://dev.manut.xyz/v1/schedules\"\nheader = \"Accept: application/json\"\n"
+            "url = \"https://dev.manut.xyz/v1/schedules\"\nheader = \"Accept: application/json\"\nuser-agent = \"ManutAI-App\"\n"
         );
         assert_eq!(curl_args()[0], "-q");
     }

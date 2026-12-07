@@ -11,7 +11,7 @@ function approveButton() {
 }
 
 function noButton() {
-  return screen.getByRole("button", { name: "No" });
+  return screen.getByRole("button", { name: "Not now" });
 }
 
 describe("the owner's page", () => {
@@ -156,7 +156,7 @@ describe("the owner's page", () => {
   it("shows a declined request with nothing sent", async () => {
     const decide = vi.fn(() => Promise.resolve(sampleView({ state: "rejected", decidedAt: "2026-11-23T07:05:00Z" })));
     renderWithApi(<ApprovePage token={TOKEN} />, stubApi({ getApproval: () => Promise.resolve(sampleView({ needsConsent: true })), decide }));
-    fireEvent.click(await screen.findByRole("button", { name: "No" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Not now" }));
     expect(await screen.findByText("You said no. Nothing was sent to Ploy.")).toBeTruthy();
     expect(decide).toHaveBeenCalledWith(TOKEN, false);
     expect(screen.getByText("Declined")).toBeTruthy();

@@ -27,7 +27,7 @@ describe("the window's title bar and the pages' first bands", () => {
   beforeAll(() => setLang("en"));
 
   /** The names the window gives pages: what its list calls them, and Permission's own (consent.nav, the list entry is drawn by the slot). */
-  const names = () => new Set([...APP_PAGES, ...HOOD_PAGES].map((p) => t(p.label)).concat(t("consent.nav")));
+  const names = () => new Set([...APP_PAGES, ...HOOD_PAGES].map((p) => t(p.label)).concat(t("consent.nav"), t("people.sec.nav")));
 
   it("finds the first bands it is meant to read, so a changed pattern fails here and not silently", () => {
     const bands = firstBands();

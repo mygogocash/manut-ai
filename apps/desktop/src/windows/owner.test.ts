@@ -8,6 +8,7 @@ import { resetLanes } from "../code/laneStore";
 import { forgetPane, paneState, paneView, setPaneView, togglePane } from "../code/paneState";
 import type { ChatEvent, ChatInput, SessionHost } from "../sessions/host";
 import { createSessions, type SessionsStore } from "../sessions/sessions";
+import { t as tr } from "../i18n";
 import { settleApproval, settleQuestion } from "../chat/cards/respond";
 import { kitProjects, projectOf, resetKitProjects, setLevel, updateKitProjects } from "../code/project";
 import { createStore, type ApprovalItem, type BridgeLike, type ClarifyItem, type Store } from "../state/store";
@@ -253,7 +254,7 @@ describe("answering a lane's ask from its window", () => {
     [...t.sinks.values()][0](ask);
     const key = t.sessions.chatKey(a)!;
     const w = await windowOf(t, a);
-    expect(w.row()).toMatchObject({ requestId: "r1", state: "open", title: `Allow Edit to change ${DEV}/src/a.ts?`, options: [{ id: "deny" }, { id: "once" }] });
+    expect(w.row()).toMatchObject({ requestId: "r1", state: "open", title: tr("card.plain.change", { file: `${DEV}/src/a.ts` }), options: [{ id: "deny" }, { id: "once" }] });
     expect(askDisplay(key)).toBe("elsewhere");
     // main's card, Home and a notification may not settle it while the window holds it
     const item = t.store.getState().chats[key].items.find((i): i is ApprovalItem => i.kind === "approval")!;
@@ -295,10 +296,10 @@ describe("answering a lane's ask from its window", () => {
     const a = await t.start("Add a package");
     [...t.sinks.values()][0]({ event: "approval.request", request_id: "r2", title: "Run this command?", command: "pnpm add qrcode", cwd: DEV, choices: ["deny", "once", "session"] } as never);
     const w = await windowOf(t, a);
-    // the window offers what the card offers for a coding session's ask, in its words: No, Allow once, Always allow in this project
+    // the window offers what the card offers for a coding session's ask, in its words: Not now, Approve, Always allow in this project
     expect(w.row().options).toEqual([
-      { id: "deny", label: "No" },
-      { id: "once", label: "Allow once" },
+      { id: "deny", label: "Not now" },
+      { id: "once", label: "Approve" },
       { id: "always", label: expect.stringContaining("Always allow") },
     ]);
     expect(await w.answer("always")).toMatchObject({ state: "accepted", reason: "completed" });

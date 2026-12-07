@@ -1154,6 +1154,10 @@ export interface PilotApi {
   webChatPin(input: { shop: string; id: string; pinned: boolean }): Promise<WebAnswer>;
   /// `POST /v1/web/sign-out` with `{}`: ends every session the browser holds and clears its cookies.
   webSignOut(): Promise<void>;
+  /// `GET /v1/web/chat/link?shop=&thread=` (item 331b): one chat a link names, read as the chat read is. Resolves as
+  /// `webApprovals` does: 200 `{ thread, messages, next }`, 401 `signed_out`, and one 404 `chat_not_found` for a chat that
+  /// is not there and one the person may not see alike.
+  webChatByLink(shop: string, thread: string, before?: string): Promise<WebAnswer>;
   /// Workspace notifications (item 349; docs/pilot-api.md, "Workspace notifications"), each resolving as `webApprovals`
   /// does: `GET /v1/web/notify?shop=`, the person's settings and this browser's registration; `PUT /v1/web/notify/prefs`
   /// with exactly `{ shop, on }`; and `POST /v1/web/notify/device` with exactly `{ shop, web }`, this browser's

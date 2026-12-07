@@ -107,6 +107,14 @@ export const AUDIT_ACTIONS = [
   "owner.session_opened",
   "owner.session_ended",
   "helper.session_ended",
+  // What the owner lets one helper do (item 237k, people-store.ts): the `hours` grant turned on or off for them, the usual
+  // hours a helper with it writes or clears for themselves, and the owner signing one of a helper's devices out from the
+  // Security page. Each names the helper by their id, never the hours, a device or a name.
+  "helper.hours_allowed",
+  "helper.hours_disallowed",
+  "helper.hours_set",
+  "helper.hours_cleared",
+  "helper.device_signed_out",
   // Owner messages on LINE (owner-line.ts, owner-line-store.ts): an operator gets a link code for the shop's owner, the owner
   // sends it to Manut AI's LINE account and is linked, and an operator unlinks them. Whoever is linked receives the shop's
   // approval cards, with its customers' words, so each change is logged; none names the code, the LINE account or its user
