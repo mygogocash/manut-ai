@@ -21,7 +21,9 @@
 
 use crate::mask::mask_secrets;
 use serde::Serialize;
-use serde_json::{json, Map, Value};
+#[cfg(test)]
+use serde_json::Map;
+use serde_json::{json, Value};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -55,6 +57,7 @@ pub struct CoreSessions {
 /// The fields of a record the core reads itself (row 218's second slice starts the chats that continue from them; row 219's
 /// outbox names a row by `id`). Everything else stays the page's.
 #[derive(Debug, Clone, PartialEq, Default)]
+#[cfg(test)]
 pub struct SessionRecord {
     pub id: String,
     pub agent: String,
@@ -253,11 +256,13 @@ impl Table {
     }
 
     /// The typed reading of each record, for the core's own use.
+    #[cfg(test)]
     pub fn records(&self) -> Vec<SessionRecord> {
         self.state().list.iter().filter_map(|v| v.as_object().map(record)).collect()
     }
 }
 
+#[cfg(test)]
 fn record(o: &Map<String, Value>) -> SessionRecord {
     let s = |k: &str| o.get(k).and_then(Value::as_str).map(str::to_string);
     let b = |k: &str| o.get(k).and_then(Value::as_bool).unwrap_or(false);
