@@ -19,6 +19,7 @@ import {
 } from "@manut/machine-client";
 import { PasskeyCancelled, type Passkeys } from "../../web/src/app/mac/passkeys";
 import { memoryVault } from "../../web/src/app/mac/vault";
+import { waitUntil } from "./wait";
 
 /// The phone's side of reaching the Mac (item 78c, apps/web/src/app/mac/), run against the REAL relay object in workerd
 /// and the desktop's own Mac (apps/desktop/src/remote/, item 78b). The phone is the web app's own code: its pairing, its
@@ -158,7 +159,7 @@ async function macOnRelay(carried: Carried[]) {
     now: () => Date.now(),
   });
   await remote.turnOn();
-  await vi.waitFor(() => expect(remote.snapshot().link).toBe("ready"), { timeout: 5_000 });
+  await waitUntil(() => expect(remote.snapshot().link).toBe("ready"), { timeout: 5_000 });
   return { mac: remote, keyring, chats };
 }
 
@@ -229,14 +230,14 @@ async function pairThrough(mac: RemoteMac, phone: MacRemote, typed: (digits: str
   });
   const pairing = phone.pair(code.link);
   let digits = "";
-  await vi.waitFor(() => {
+  await waitUntil(() => {
     const view = phone.view;
     if (view.phase !== "pairing" || view.step.step !== "digits") throw new Error("no digits yet");
     digits = view.step.digits;
   }, { timeout: 5_000 });
   expect(digits).toMatch(/^\d{4}$/);
   await mac.typeCode(typed(digits));
-  await vi.waitFor(() => {
+  await waitUntil(() => {
     const view = phone.view;
     if (view.phase === "pairing" && view.step.step === "passkey") return view.step.make();
     if (view.phase === "unpaired" && view.failed) return;
@@ -275,7 +276,7 @@ describe("the phone and the Mac through the real relay", () => {
     expect(kept!.deviceId).toBe(mac.snapshot().phones[0]!.id);
 
     // The list, once the session is open.
-    await vi.waitFor(() => expect(paired(phone.view)?.chats?.length).toBe(2), { timeout: 5_000 });
+    await waitUntil(() => expect(paired(phone.view)?.chats?.length).toBe(2), { timeout: 5_000 });
     expect(paired(phone.view)!.link).toBe("live");
     expect(paired(phone.view)!.chats).toMatchObject([{ chat: "buddy", title: PLAIN.title, state: "needs_you" }, { chat: "kit", state: "done" }]);
 
@@ -288,17 +289,17 @@ describe("the phone and the Mac through the real relay", () => {
 
     // Allow once: the Mac's challenge, signed with the passkey.
     await phone.allowOnce("req-1");
-    await vi.waitFor(() => expect(paired(phone.view)!.open!.asks.get("req-1")?.note).toBe("allowed"), { timeout: 5_000 });
+    await waitUntil(() => expect(paired(phone.view)!.open!.asks.get("req-1")?.note).toBe("allowed"), { timeout: 5_000 });
     expect(passkeys.calls.at(-1)).toBe("get");
     // The Mac's change arrives as an event on the open chat.
     mac.publish();
-    await vi.waitFor(() => expect(paired(phone.view)!.open!.view.asks.find((a) => a.id === "req-1")).toMatchObject({ open: false, outcome: "allowed" }), { timeout: 5_000 });
+    await waitUntil(() => expect(paired(phone.view)!.open!.view.asks.find((a) => a.id === "req-1")).toMatchObject({ open: false, outcome: "allowed" }), { timeout: 5_000 });
 
     // A second approval appears while the chat is open, and the person says No: no passkey for that.
     const second: SourceApproval = { kind: "approval", id: "req-2", ts: 1_800_000_300, open: true, title: "Delete the old price list", command: "rm prices-2025.csv", choices: ["once", "deny"] };
     chats.update("buddy", (items) => [...items, second]);
     mac.publish();
-    await vi.waitFor(() => expect(paired(phone.view)!.open!.view.asks.some((a) => a.id === "req-2")).toBe(true), { timeout: 5_000 });
+    await waitUntil(() => expect(paired(phone.view)!.open!.view.asks.some((a) => a.id === "req-2")).toBe(true), { timeout: 5_000 });
     const gets = passkeys.calls.length;
     await phone.no("req-2");
     expect(paired(phone.view)!.open!.asks.get("req-2")?.note).toBe("declined");
@@ -314,7 +315,7 @@ describe("the phone and the Mac through the real relay", () => {
       { kind: "approval", id: "req-4", ts: 1_800_000_320, open: true, title: "Run this command?", command: huge, choices: ["once", "deny"] },
     ]);
     mac.publish();
-    await vi.waitFor(() => expect(paired(phone.view)!.open!.view.asks.some((a) => a.id === "req-4")).toBe(true), { timeout: 5_000 });
+    await waitUntil(() => expect(paired(phone.view)!.open!.view.asks.some((a) => a.id === "req-4")).toBe(true), { timeout: 5_000 });
     const shown = paired(phone.view)!.open!.view.asks;
     expect(shown.find((a) => a.id === "req-3")).toMatchObject({ command: hostile, offers: ["once", "deny"] });
     expect(shown.find((a) => a.id === "req-3")).not.toHaveProperty("long");
@@ -325,7 +326,7 @@ describe("the phone and the Mac through the real relay", () => {
     // The question, and stopping the turn.
     // An answer needs Face ID as an Allow does: the Mac's challenge, signed with the passkey.
     await phone.answer("q-1", "Friday");
-    await vi.waitFor(() => expect(paired(phone.view)!.open!.asks.get("q-1")?.note).toBe("answered"), { timeout: 5_000 });
+    await waitUntil(() => expect(paired(phone.view)!.open!.asks.get("q-1")?.note).toBe("answered"), { timeout: 5_000 });
     expect(passkeys.calls.at(-1)).toBe("get");
     await phone.stop();
     expect(paired(phone.view)!.open!.stopNote).toBe("stopped");
@@ -339,23 +340,23 @@ describe("the phone and the Mac through the real relay", () => {
     // A drop: the view greys and offers nothing, and a message the Mac had meanwhile is there once it is back.
     phone.setOnline(false);
     expect(paired(phone.view)).toMatchObject({ link: "down", down: "offline" });
-    await vi.waitFor(() => expect(mac.snapshot().phones[0]?.connected).toBe(false), { timeout: 5_000 });
+    await waitUntil(() => expect(mac.snapshot().phones[0]?.connected).toBe(false), { timeout: 5_000 });
     chats.update("buddy", (items) => [...items, { kind: "message", id: "m3", role: "assistant", text: "Sent while you were away", ts: 1_800_000_400 }]);
     mac.publish();
     phone.setOnline(true);
-    await vi.waitFor(() => expect(paired(phone.view)!.open!.view.messages.map((m) => m.text)).toContain("Sent while you were away"), { timeout: 5_000 });
+    await waitUntil(() => expect(paired(phone.view)!.open!.view.messages.map((m) => m.text)).toContain("Sent while you were away"), { timeout: 5_000 });
     expect(paired(phone.view)!.link).toBe("live");
     // And a later change arrives as an event again, on the new session's journal.
     chats.update("buddy", (items) => [...items, { kind: "message", id: "m4", role: "assistant", text: "One more thing", ts: 1_800_000_500 }]);
     mac.publish();
-    await vi.waitFor(() => expect(paired(phone.view)!.open!.view.messages.at(-1)?.text).toBe("One more thing"), { timeout: 5_000 });
+    await waitUntil(() => expect(paired(phone.view)!.open!.view.messages.at(-1)?.text).toBe("One more thing"), { timeout: 5_000 });
 
     // A request the phone may never make is refused by the Mac by name, and the phone has no way to make it anyway.
     expect(Object.getOwnPropertyNames(Object.getPrototypeOf(phone))).not.toContain("allowAlways");
 
     // Unpair on the Mac: the phone hears it and stops dialling.
     await mac.unpair(kept!.deviceId);
-    await vi.waitFor(() => expect(paired(phone.view)?.forgotten).toBe(true), { timeout: 5_000 });
+    await waitUntil(() => expect(paired(phone.view)?.forgotten).toBe(true), { timeout: 5_000 });
     phone.dispose();
     mac.turnOff();
 
@@ -366,15 +367,17 @@ describe("the phone and the Mac through the real relay", () => {
     const hostKey = keyring.doc()!.host!;
     const words = [PLAIN.title, PLAIN.message, PLAIN.reply, PLAIN.command, PLAIN.question, "Reading the price list", "Delete the old price list", "Sent while you were away", NAME, "Friday"];
     const keys = [k, pairingSecret];
+    const encoder = new TextEncoder();
+    const wordNeedles = words.map((word) => [word, encoder.encode(word)] as const);
+    const keyNeedles = [
+      ...keys.flatMap((key) => [key, encoder.encode(toHex(key)), encoder.encode(toB64Url(key))]),
+      encoder.encode(hostKey.d),
+    ];
     expect(carried.length).toBeGreaterThan(30);
     for (const { data } of carried) {
-      const bytes = typeof data === "string" ? new TextEncoder().encode(data) : data;
-      for (const word of words) expect(contains(bytes, new TextEncoder().encode(word)), word).toBe(false);
-      for (const key of keys) {
-        expect(contains(bytes, key)).toBe(false);
-        for (const text of [toHex(key), toB64Url(key)]) expect(contains(bytes, new TextEncoder().encode(text))).toBe(false);
-      }
-      expect(contains(bytes, new TextEncoder().encode(hostKey.d))).toBe(false);
+      const bytes = typeof data === "string" ? encoder.encode(data) : data;
+      for (const [word, needle] of wordNeedles) expect(contains(bytes, needle), word).toBe(false);
+      for (const needle of keyNeedles) expect(contains(bytes, needle)).toBe(false);
     }
   }, 30_000);
 
@@ -407,7 +410,7 @@ describe("the phone and the Mac through the real relay", () => {
     await phone.start();
     await pairThrough(mac, phone);
     const kept = (await vault.load())!;
-    await vi.waitFor(() => expect(paired(phone.view)?.link).toBe("live"), { timeout: 5_000 });
+    await waitUntil(() => expect(paired(phone.view)?.link).toBe("live"), { timeout: 5_000 });
     await phone.openChat("buddy");
     const q1 = { t: "reply", chat: "buddy", ask: "q-1", revision: 1 };
     const answers = () => chats.done.filter((d) => d.action === "answer");
@@ -426,7 +429,7 @@ describe("the phone and the Mac through the real relay", () => {
     };
     await phone.answer("q-1", "Friday");
     const stepTwo = () => exchanges.at(-1)?.sent.passkey !== undefined;
-    await vi.waitFor(() => expect(stepTwo()).toBe(true), { timeout: 5_000 });
+    await waitUntil(() => expect(stepTwo()).toBe(true), { timeout: 5_000 });
     tap.change = null;
     expect(passkeys.calls.at(-1)).toBe("get");
     expect(exchanges.at(-1)).toMatchObject({ sent: { ...q1, answer: "Saturday", passkey: {} }, got: { t: "refused", reason: "wrong_challenge" } });
@@ -437,7 +440,7 @@ describe("the phone and the Mac through the real relay", () => {
     chats.answerWith = "Not taken";
     const before = exchanges.length;
     await phone.answer("q-1", "Friday");
-    await vi.waitFor(() => expect(exchanges.length === before + 2 && stepTwo()).toBe(true), { timeout: 5_000 });
+    await waitUntil(() => expect(exchanges.length === before + 2 && stepTwo()).toBe(true), { timeout: 5_000 });
     chats.answerWith = null;
     const signed = exchanges.at(-1)!;
     expect(signed).toMatchObject({ sent: { ...q1, answer: "Friday", passkey: {} }, got: { t: "refused", reason: "not_taken" } });
@@ -449,7 +452,7 @@ describe("the phone and the Mac through the real relay", () => {
 
     // A correct answer, through the web app's own code: the challenge, Face ID, and the Mac takes it.
     await phone.answer("q-1", "Friday");
-    await vi.waitFor(() => expect(paired(phone.view)!.open!.asks.get("q-1")?.note).toBe("answered"), { timeout: 5_000 });
+    await waitUntil(() => expect(paired(phone.view)!.open!.asks.get("q-1")?.note).toBe("answered"), { timeout: 5_000 });
     expect(exchanges.at(-1)!.got).toEqual({ t: "done", id: expect.any(Number) });
     expect(answers().at(-1)).toEqual({ action: "answer", chat: "buddy", ask: "q-1", by: kept.deviceId, answer: "Friday" });
     phone.dispose();
@@ -488,13 +491,13 @@ describe("the phone and the Mac through the real relay", () => {
     );
     await phone.start();
     await pairThrough(mac, phone);
-    await vi.waitFor(() => expect(paired(phone.view)?.link).toBe("live"), { timeout: 5_000 });
+    await waitUntil(() => expect(paired(phone.view)?.link).toBe("live"), { timeout: 5_000 });
     expect(paired(phone.view)!.notify).toMatchObject({ offered: "yes", on: false });
     const from = carried.length;
     await phone.notifyOn();
     expect(subscribed).toEqual(["B".padEnd(87, "x")]);
     expect(paired(phone.view)!.notify).toMatchObject({ on: true, note: null });
-    await vi.waitFor(() => expect(mac.snapshot().phones[0]?.push).toBe(true), { timeout: 5_000 });
+    await waitUntil(() => expect(mac.snapshot().phones[0]?.push).toBe(true), { timeout: 5_000 });
     // The address crossed the relay sealed from the phone: the only message that carries it in the clear is the Mac's
     // own `webpush` to its relay. It is searched for by its own part, the path the push service made for this phone, and not by the
     // whole address: a message that carried it under another scheme or host would be found too. Nothing here checks a URL.
@@ -506,12 +509,12 @@ describe("the phone and the Mac through the real relay", () => {
     ]);
     // The phone goes away; a new ask opens on the Mac, which asks its relay to wake the phone, naming it and nothing else.
     phone.dispose();
-    await vi.waitFor(() => expect(mac.snapshot().phones[0]?.connected).toBe(false), { timeout: 5_000 });
+    await waitUntil(() => expect(mac.snapshot().phones[0]?.connected).toBe(false), { timeout: 5_000 });
     const ask: SourceApproval = { kind: "approval", id: "req-9", ts: 1_800_000_900, open: true, title: "Refund an order", command: "refund --order 9", choices: ["once", "deny"] };
     chats.update("buddy", (items) => [...items, ask]);
     mac.publish();
     const pushes = () => carried.filter((c) => c.side === "mac" && c.way === "sent" && typeof c.data === "string" && c.data.includes('"t":"push"'));
-    await vi.waitFor(() => expect(pushes()).toHaveLength(1), { timeout: 5_000 });
+    await waitUntil(() => expect(pushes()).toHaveLength(1), { timeout: 5_000 });
     expect(JSON.parse(pushes()[0]!.data as string)).toEqual({ t: "push", v: 1, kind: "decision", devices: [mac.snapshot().phones[0]!.id] });
     expect(pushes()[0]!.data).not.toContain("Refund");
     mac.turnOff();
@@ -550,13 +553,13 @@ describe("the phone and the Mac through the real relay", () => {
     );
     await phone.start();
     await pairThrough(mac, phone);
-    await vi.waitFor(() => expect(paired(phone.view)?.link).toBe("live"), { timeout: 5_000 });
+    await waitUntil(() => expect(paired(phone.view)?.link).toBe("live"), { timeout: 5_000 });
     expect(paired(phone.view)!.notify).toMatchObject({ offered: "yes", on: false });
     const from = carried.length;
     await phone.notifyOn();
     expect(calls).toEqual(["register"]);
     expect(paired(phone.view)!.notify).toMatchObject({ on: true, note: null });
-    await vi.waitFor(() => expect(mac.snapshot().phones[0]?.push).toBe(true), { timeout: 5_000 });
+    await waitUntil(() => expect(mac.snapshot().phones[0]?.push).toBe(true), { timeout: 5_000 });
     const id = mac.snapshot().phones[0]!.id;
     // The token crossed the relay sealed from the phone: the only message that carries it in the clear is the Mac's own
     // `pushToken` to its relay, which keeps it beside the device.
@@ -567,7 +570,7 @@ describe("the phone and the Mac through the real relay", () => {
     ]);
     const relay = env.RELAY.get(env.RELAY.idFromName(`relay:${mac.hostId!}`));
     const kept = () => runInDurableObject(relay, async (_object, state) => (await state.storage.get<Record<string, Record<string, unknown>>>("devices"))?.[id]);
-    await vi.waitFor(async () => expect(await kept()).toMatchObject({ pushToken: token, pushEnv: "sandbox" }), { timeout: 5_000 });
+    await waitUntil(async () => expect(await kept()).toMatchObject({ pushToken: token, pushEnv: "sandbox" }), { timeout: 5_000 });
 
     // The owner's switch and key, as a deploy gives them to the relay and to the key's signing object; Apple is a
     // stand-in on the global fetch, and anything else goes where it was going.
@@ -589,11 +592,11 @@ describe("the phone and the Mac through the real relay", () => {
     try {
       // The phone goes away; a new ask opens on the Mac, whose relay wakes the app through APNs with no word of the ask.
       phone.dispose();
-      await vi.waitFor(() => expect(mac.snapshot().phones[0]?.connected).toBe(false), { timeout: 5_000 });
+      await waitUntil(() => expect(mac.snapshot().phones[0]?.connected).toBe(false), { timeout: 5_000 });
       const ask: SourceApproval = { kind: "approval", id: "req-10", ts: 1_800_000_950, open: true, title: "Refund an order", command: "refund --order 10", choices: ["once", "deny"] };
       chats.update("buddy", (items) => [...items, ask]);
       mac.publish();
-      await vi.waitFor(() => expect(apple).toHaveLength(1), { timeout: 5_000 });
+      await waitUntil(() => expect(apple).toHaveLength(1), { timeout: 5_000 });
       expect(apple[0]!.url).toBe(`https://api.sandbox.push.apple.com/3/device/${token}`);
       expect(JSON.parse(apple[0]!.body)).toEqual({ aps: { alert: { title: "Your Mac needs you" }, sound: "default" } });
       expect(apple[0]!.body).not.toContain("Refund");
@@ -642,7 +645,7 @@ describe("the phone and the Mac through the real relay", () => {
     );
     await phone.start();
     await pairThrough(mac, phone);
-    await vi.waitFor(() => expect(paired(phone.view)?.link).toBe("live"), { timeout: 5_000 });
+    await waitUntil(() => expect(paired(phone.view)?.link).toBe("live"), { timeout: 5_000 });
     const relay = env.RELAY.get(env.RELAY.idFromName(`relay:${mac.hostId!}`));
     const settings = await apnsSettings();
     for (const stub of [relay, env.APNS_TOKEN.get(env.APNS_TOKEN.idFromName(`apns:${settings.APNS_KEY_ID!}`))]) {
@@ -664,7 +667,7 @@ describe("the phone and the Mac through the real relay", () => {
       // On: the Mac keeps the push-to-start token with the device token, hands both to its relay, and sends its counts
       // (the sample chats: one needs the person), which the relay turns into a start.
       await phone.notifyOn();
-      await vi.waitFor(() => expect(apple).toHaveLength(1), { timeout: 5_000 });
+      await waitUntil(() => expect(apple).toHaveLength(1), { timeout: 5_000 });
       expect(apple[0]!.url).toBe(`https://api.sandbox.push.apple.com/3/device/${start}`);
       expect(apple[0]!.topic).toBe(`${settings.APNS_TOPIC!}.push-type.liveactivity`);
       expect(JSON.parse(apple[0]!.body).aps).toMatchObject({ event: "start", "content-state": { status: "needs_you", needsYou: 1, working: 0 } });
@@ -672,7 +675,7 @@ describe("the phone and the Mac through the real relay", () => {
       // relay updates that activity from then on.
       current = { token, env: "sandbox", start, activity };
       for (const listener of listeners) listener();
-      await vi.waitFor(() => expect(apple).toHaveLength(2), { timeout: 5_000 });
+      await waitUntil(() => expect(apple).toHaveLength(2), { timeout: 5_000 });
       expect(apple[1]!.url).toBe(`https://api.sandbox.push.apple.com/3/device/${activity}`);
       expect(JSON.parse(apple[1]!.body).aps).toMatchObject({ event: "update", "content-state": { status: "needs_you", needsYou: 1, working: 0 } });
       // Nothing of a chat reached Apple: each body is a status word and two counts.
@@ -716,7 +719,7 @@ describe("the phone and the Mac through the real relay", () => {
     mac.cancelPairing();
     // Once the relay has the Mac's `revoke`, the code's door no longer opens.
     const door = readPairingLink(code.link);
-    await vi.waitFor(async () => expect(await dialAs(mac.hostId!, door.doorId, toB64Url(door.doorToken))).toBe(4401), { timeout: 5_000 });
+    await waitUntil(async () => expect(await dialAs(mac.hostId!, door.doorId, toB64Url(door.doorToken))).toBe(4401), { timeout: 5_000 });
     await phone.pair(code.link);
     expect(phone.view).toEqual({ phase: "unpaired", failed: "door" });
     phone.dispose();
