@@ -14,8 +14,13 @@ describe("the terminal view's note", () => {
     expect(html).toContain('role="status"');
     expect(html).toContain('data-testid="session-term-note"');
     expect(html).toContain("Close it there, then go back to the chat.");
-    expect(renderToString(createElement(TermNote, { text: null }))).toBe("");
-    expect(renderToString(createElement(TermNote, { text: undefined }))).toBe("");
+    // with no note the live region stays mounted and empty, so a later refusal is announced (CodeRabbit on #726)
+    for (const text of [null, undefined]) {
+      const empty = renderToString(createElement(TermNote, { text }));
+      expect(empty).toContain('role="status"');
+      expect(empty).toContain('data-testid="session-term-note"');
+      expect(empty).not.toContain("ss-ended");
+    }
   });
 
   it("wraps its text in a narrow column instead of clipping the end of the instruction (CodeRabbit on #726)", () => {

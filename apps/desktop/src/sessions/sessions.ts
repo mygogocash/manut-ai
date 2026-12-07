@@ -2919,6 +2919,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         // the chat's process is closed, so the place an issue lane held for its first turn is free: its exit never reaches the queue
         giveBack(id);
         disposeTerm(id); // a fresh terminal each time, resuming the conversation as it is now
+        // a refusal from an earlier try is not about this terminal (CodeRabbit on #726)
+        note(id, null);
         patchRec(id, { view });
       } else {
         // The terminal's program must be closed before the chat resumes its conversation, or both write to it. A refused close keeps
@@ -2929,6 +2931,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         }
         if (!rec(id)) return;
         disposeTerm(id);
+        note(id, null);
         patchRec(id, { view, status: "starting" });
         await startAgentChat(id, r.agentSession);
         // Claude Code's own terminal titles the conversation; the chat continues it under that title

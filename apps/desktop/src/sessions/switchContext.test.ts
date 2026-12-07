@@ -19,8 +19,9 @@ async function setup(agent: AgentId) {
   const sinks: ((e: ChatEvent) => void)[] = [];
   const chatStart = vi.fn(async (...[_a, _cwd, on]: Parameters<SessionHost["chatStart"]>) => { sinks.push(on); return sinks.length; });
   const chatClose = vi.fn(async () => {});
+  const chatInput = vi.fn(async (..._a: unknown[]) => {});
   const host = { kind: "mock", reset: async () => {}, agents: async () => [{ id: agent, label: agent, mode: "chat", path: "/stand-in" }], home: async () => "/w", branch: async () => "main", chatStart, chatClose,
-    chatInput: async () => {}, pastMessages: async () => [], removeFiles: async () => {} } as unknown as SessionHost;
+    chatInput, pastMessages: async () => [], removeFiles: async () => {} } as unknown as SessionHost;
   const store = createStore(bridge);
   const ss = createSessions(host, () => store);
   await ss.loadAgents();
@@ -28,7 +29,7 @@ async function setup(agent: AgentId) {
   await ss.start(id, "hello");
   sinks[0]({ event: "session.info", agent_session: UUID });
   const row = () => ss.getState().list.find((r) => r.id === id)!;
-  return { ss, id, row, chatStart, chatClose, sinks, store };
+  return { ss, id, row, chatStart, chatClose, chatInput, sinks, store };
 }
 
 test("Codex's chat stops for its terminal, which resumes its thread, and coming back restarts the chat on that thread", async () => {
@@ -54,6 +55,17 @@ test("a refused close of the chat keeps the view on the chat, so no terminal res
   await s.ss.setView(s.id, "terminal");
   expect(s.row().view).toBe("terminal");
   expect(s.chatClose).toHaveBeenCalledTimes(2);
+});
+
+test("a switch that succeeds clears the session's old note and keeps other sessions' notes (CodeRabbit on #726)", async () => {
+  const s = await setup("codex");
+  // a note a refusal (or a failed model change) left on this session
+  s.chatInput.mockRejectedValueOnce(new Error("no"));
+  await s.ss.setModel(s.id, { id: "m", label: "m" } as Parameters<typeof s.ss.setModel>[1]);
+  expect(s.ss.getState().notes[s.id]).toBeTruthy();
+  await s.ss.setView(s.id, "terminal");
+  expect(s.row().view).toBe("terminal");
+  expect(s.ss.getState().notes[s.id]).toBeUndefined();
 });
 
 test("a second Terminal click while the first close is pending does nothing, so no late close can delete a replacement chat", async () => {

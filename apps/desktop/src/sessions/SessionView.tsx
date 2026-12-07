@@ -675,10 +675,10 @@ function againTip(rec: SessionRec): string {
 
 /** The note a session carries (a refusal of Back to chat), drawn beside the terminal where the chat's composer is not mounted. */
 export function TermNote({ text }: { text: string | null | undefined }) {
-  if (!text) return null;
+  // The region stays mounted while empty, so a refusal that arrives later is a change inside a live region and is announced.
   return (
-    <div className="ss-ended" role="status" data-testid="session-term-note">
-      <span className="ss-ended-t ss-ended-wrap">{text}</span>
+    <div className={text ? "ss-ended" : undefined} role="status" data-testid="session-term-note">
+      {text ? <span className="ss-ended-t ss-ended-wrap">{text}</span> : null}
     </div>
   );
 }
