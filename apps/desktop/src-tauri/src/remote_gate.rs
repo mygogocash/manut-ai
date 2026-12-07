@@ -54,6 +54,7 @@ pub enum Passkey {
 
 impl Passkey {
     /// The stricter of two: `each` asks every time, `session` once in the grace, `none` never.
+    #[cfg(test)]
     pub fn stricter(self, other: Passkey) -> Passkey {
         let rank = |p: Passkey| match p {
             Passkey::None => 0,
