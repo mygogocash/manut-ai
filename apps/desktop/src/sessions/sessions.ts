@@ -61,7 +61,7 @@ import { startOf, worktreeSettings } from "../lib/worktrees";
 import { forgetLane, keptLanesChanged, noteKeptAtClose, noteLaneEvent } from "../code/laneStore";
 import { forgetChatPull, noteChatPull } from "../code/chatPull";
 import { taskHost, type TaskHost } from "../tasks/host";
-import { adoptPreviews as adoptRunningPreviews, forgetPreview, previewKeyFor } from "../code/previewStore";
+import { adoptPreviews as adoptRunningPreviews, forgetPreview, holdPreviewAdoption, previewKeyFor, releasePreviewAdoptionHold } from "../code/previewStore";
 import { forgetTermPreview } from "../code/termPreviewPane";
 import { requestLaneScripts, withdrawLaneSetup } from "../code/laneScripts";
 import { continuesItself, flushResume, MAX_QUEUED_FIRST, MAX_QUEUED_TOTAL, type SavedQueued, type SavedSession } from "../app/resume";
@@ -3264,11 +3264,16 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     void ready().then(() => pruneHistory(host, [...ids, ...savedPanelKeys()]));
     // Re-adopt any live or detached-exited previews kept by the shell for restored lanes (item 269b).
     if (adoptPreviewDirs.length) {
-      void ready().then(() =>
-        adoptRunningPreviews(() =>
-          state.list.flatMap((r) => (r.lane?.dir ? [{ key: previewKeyFor(r.id, keys.get(r.id) ?? null), dir: r.lane.dir }] : [])),
-        ),
-      );
+      // Held now, before the shell is ready, so a Start pressed in the meantime waits for the adoption instead of replacing the
+      // retained preview (previewStore.ts `holdPreviewAdoption`).
+      holdPreviewAdoption();
+      void ready()
+        .then(() =>
+          adoptRunningPreviews(() =>
+            state.list.flatMap((r) => (r.lane?.dir ? [{ key: previewKeyFor(r.id, keys.get(r.id) ?? null), dir: r.lane.dir }] : [])),
+          ),
+        )
+        .catch(() => releasePreviewAdoptionHold());
     }
     sentFiles.keepOnly(ids);
     // a lead's helper rounds open when the app closed come back held, with their card (item 102j-2)

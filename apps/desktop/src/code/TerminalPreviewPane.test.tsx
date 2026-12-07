@@ -10,6 +10,7 @@ import { LANGS, setLang, t } from "../i18n";
 import { NOT_STARTED, startingRun, startedRun, linesRun } from "./previewRun";
 import type { PreviewRecord } from "./previewStore";
 import {
+  TerminalLaneSplit,
   TerminalPreviewPane,
   TerminalPreviewPaneView,
   TerminalPreviewToggle,
@@ -360,6 +361,101 @@ describe("TerminalPreviewPane wired to the store (item 269b review)", () => {
       expect(started[0]!.env.map(([name]) => name)).toContain("MOVED_TOKEN");
     } finally {
       act(() => root.unmount());
+    }
+  });
+
+  it("starts with the names the fresh .env.example holds, not ones only the displayed project listed", async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const started: { env: [string, string][] }[] = [];
+    let reads = 0;
+    const host: PreviewHost = {
+      kind: "mock",
+      startWait: 60_000,
+      // The first read (when the pane opens) lists a private name; the read Start makes finds it gone.
+      read: async () => ({
+        packageJson: JSON.stringify({ scripts: { dev: "vite" } }),
+        files: ["package.json"],
+        envExample: ++reads === 1 ? "INTERNAL_PRIVATE=x\n" : "PORT=3000\n",
+      }),
+      start: async (_dir, _argv, _pkg, env) => {
+        started.push({ env });
+        return 1;
+      },
+      stop: async () => "stopping",
+      open: async () => undefined,
+    };
+    setPreviewTestHooks({ host });
+    const el = document.createElement("div");
+    document.body.appendChild(el);
+    const root = createRoot(el);
+    try {
+      await act(async () => {
+        root.render(createElement(TerminalPreviewPane, { previewKey: "term:s2", laneDir: DIR, onClose: () => undefined }));
+      });
+      el.querySelector<HTMLButtonElement>('[data-testid="lane-preview-start"]')?.click();
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(started).toHaveLength(1);
+      expect(started[0]!.env.map(([name]) => name)).not.toContain("INTERNAL_PRIVATE");
+    } finally {
+      act(() => root.unmount());
+    }
+  });
+});
+
+describe("TerminalLaneSplit when the terminal moves to another window", () => {
+  beforeEach(() => {
+    // jsdom has no ResizeObserver, which the pane's drag edge measures with.
+    vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} unobserve() {} });
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    resetTermPreviewState();
+    resetPreviewRuns();
+  });
+
+  it("moves focus to an enabled control before the pane that held it goes", () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    setTermPreviewOpen("term:s3", true);
+    const onAwayFocus = vi.fn();
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    const draw = (away: boolean) =>
+      <TerminalLaneSplit previewKey="term:s3" laneDir={null} away={away} onRestoreFocus={() => undefined} onAwayFocus={onAwayFocus}>{createElement("div")}</TerminalLaneSplit>;
+    try {
+      act(() => root.render(draw(false)));
+      const close = host.querySelector<HTMLButtonElement>('[data-testid="terminal-preview-close"]')!;
+      act(() => close.focus());
+      expect(document.activeElement).toBe(close);
+      act(() => root.render(draw(true)));
+      expect(host.querySelector('[data-testid="terminal-preview-pane"]')).toBeNull();
+      expect(onAwayFocus).toHaveBeenCalledTimes(1);
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+    }
+  });
+
+  it("leaves focus alone when it was not in the pane", () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    setTermPreviewOpen("term:s4", true);
+    const onAwayFocus = vi.fn();
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    const draw = (away: boolean) =>
+      <TerminalLaneSplit previewKey="term:s4" laneDir={null} away={away} onRestoreFocus={() => undefined} onAwayFocus={onAwayFocus}>{createElement("input", { "data-testid": "term-input" })}</TerminalLaneSplit>;
+    try {
+      act(() => root.render(draw(false)));
+      act(() => host.querySelector<HTMLInputElement>('[data-testid="term-input"]')!.focus());
+      act(() => root.render(draw(true)));
+      expect(onAwayFocus).not.toHaveBeenCalled();
+    } finally {
+      act(() => root.unmount());
+      host.remove();
     }
   });
 });

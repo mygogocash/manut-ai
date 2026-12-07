@@ -724,7 +724,7 @@ impl Previews {
     where
         F: FnMut(PreviewOut) + Send + 'static,
     {
-        self.start_for(home, cwd, argv, package, secrets, None, sink)
+        self.start_for(home, cwd, argv, package, secrets, None, None, sink)
     }
 
     /// [`Previews::start`] with an optional validated page `session_key` stored for reload re-adoption.
@@ -737,6 +737,7 @@ impl Previews {
         package: &str,
         secrets: &[(String, String)],
         session_key: Option<&str>,
+        expected_gen: Option<u64>,
         sink: F,
     ) -> Result<u32, String>
     where
@@ -752,7 +753,7 @@ impl Previews {
         let program = crate::accounts::resolve(manager, &dirs, crate::sessions::is_program_file, crate::platform::Os::current()).ok_or_else(|| format!("missing:{manager}"))?;
         let path = child_path(&program, &dirs)?;
         let label = format!("{manager} run {script}");
-        self.start_with_meta(&dir, &program, script, path, package, secrets, &label, session_key, sink)
+        self.start_with_meta(&dir, &program, script, path, package, secrets, &label, session_key, expected_gen, sink)
     }
 
     /// [`Previews::start`] once the folder is checked and the program found: `program run <script>` in `dir`.
@@ -763,7 +764,7 @@ impl Previews {
         F: FnMut(PreviewOut) + Send + 'static,
     {
         let label = format!("{} run {script}", program.file_name().map(|n| n.to_string_lossy()).unwrap_or_default());
-        self.start_with_meta(dir, program, script, path, package, secrets, &label, None, sink)
+        self.start_with_meta(dir, program, script, path, package, secrets, &label, None, None, sink)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -777,6 +778,7 @@ impl Previews {
         secrets: &[(String, String)],
         label: &str,
         session_key: Option<&str>,
+        expected_gen: Option<u64>,
         sink: F,
     ) -> Result<u32, String>
     where
@@ -790,6 +792,7 @@ impl Previews {
             secrets,
             label,
             session_key,
+            expected_gen,
             sink,
             || if package_of(dir).as_deref() == Some(package) { Ok(()) } else { Err("changed".into()) },
         )
@@ -800,7 +803,7 @@ impl Previews {
     where
         F: FnMut(PreviewOut) + Send + 'static,
     {
-        self.start_scripts_for(home, cwd, hash, secrets, None, sink)
+        self.start_scripts_for(home, cwd, hash, secrets, None, None, sink)
     }
 
     /// [`Previews::start_scripts`] with an optional validated page `session_key` stored for reload re-adoption.
@@ -811,6 +814,7 @@ impl Previews {
         hash: &str,
         secrets: &[(String, String)],
         session_key: Option<&str>,
+        expected_gen: Option<u64>,
         sink: F,
     ) -> Result<u32, String>
     where
@@ -833,7 +837,7 @@ impl Previews {
             .map(|c| c.to_string_lossy().into_owned())
             .collect::<Vec<_>>()
             .join("\n$ ");
-        self.start_command(&dir, Path::new(&argv[0]), &argv[1..], path, &env, &label, session_key, sink, || {
+        self.start_command(&dir, Path::new(&argv[0]), &argv[1..], path, &env, &label, session_key, expected_gen, sink, || {
             crate::lane_scripts::preview(home, &dir, hash).map(|_| ())
         })
     }
@@ -848,6 +852,7 @@ impl Previews {
         secrets: &[(String, String)],
         label: &str,
         session_key: Option<&str>,
+        expected_gen: Option<u64>,
         sink: F,
         check: impl FnOnce() -> Result<(), String>,
     ) -> Result<u32, String>
@@ -855,6 +860,11 @@ impl Previews {
         F: FnMut(PreviewOut) + Send + 'static,
     {
         let _turn = self.starting.lock().unwrap_or_else(|e| e.into_inner());
+        // A start dispatched by a page that has since reloaded is refused before anything runs (and checked again at the
+        // listing below, for a reload that lands while the program spawns).
+        if expected_gen.is_some_and(|g| self.page_gen.load(Ordering::SeqCst) != g) {
+            return Err("reloaded".into());
+        }
         check()?;
         {
             let mut map = self.live.lock().unwrap_or_else(|e| e.into_inner());
@@ -895,8 +905,24 @@ impl Previews {
         let clean_label = sanitize_label(label);
         let clean_key = session_key.filter(|k| valid_session_key(k)).map(str::to_owned);
         let since = now_millis();
-        // Listed before anything watches it, so a program that ends at once is still taken off the list when it does.
-        self.live.lock().unwrap_or_else(|e| e.into_inner()).insert(
+        // Listed before anything watches it, so a program that ends at once is still taken off the list when it does. The page
+        // generation is compared under the same lock `detach_pages` takes to drop sinks: a reload either landed first (this
+        // start is stopped here, so no process holds the outgoing page's sink) or lands after and detaches this listing too.
+        let mut map = self.live.lock().unwrap_or_else(|e| e.into_inner());
+        if expected_gen.is_some_and(|g| self.page_gen.load(Ordering::SeqCst) != g) {
+            drop(map);
+            signal_group(Some(pid), true);
+            {
+                let mut c = child.lock().unwrap_or_else(|e| e.into_inner());
+                let _ = c.kill();
+                let _ = c.wait();
+            }
+            if let Some(t) = tree.as_ref() {
+                t.kill();
+            }
+            return Err("reloaded".into());
+        }
+        map.insert(
             id,
             Live {
                 pid,
@@ -913,6 +939,7 @@ impl Previews {
                 stream: stream.clone(),
             },
         );
+        drop(map);
 
         let (tx, rx) = mpsc::channel::<String>();
         let tx2 = tx.clone();
@@ -1207,14 +1234,21 @@ impl Previews {
                 }
                 continue;
             }
+            // Checked again under the stream lock, which adoption takes too: a newer reset that kept this preview and let the
+            // replacement page adopt it makes this older reset leave it alone, and an adoption that comes after this check
+            // waits for the lock until the hang-up below has been sent.
+            let mut st = stream.lock().unwrap_or_else(|e| e.into_inner());
+            if self.resets.load(Ordering::SeqCst) != ticket || st.attached_reset >= ticket {
+                continue;
+            }
             if exited.load(Ordering::SeqCst) {
-                stream.lock().unwrap_or_else(|e| e.into_inner()).closed = true;
+                st.closed = true;
                 remove_ids.push(id);
             } else if hang_up(pid, &child, &stopped) {
                 handles.push(thread::spawn(move || finish(pid, &child, &tree, &exited, GRACE_ALL)));
                 remove_ids.push(id);
             } else {
-                stream.lock().unwrap_or_else(|e| e.into_inner()).closed = true;
+                st.closed = true;
                 remove_ids.push(id);
             }
         }
@@ -1234,7 +1268,16 @@ impl Previews {
     /// Stop every preview, and wait until each has ended or been killed: the app quitting, or a reload with no lanes to
     /// keep.
     pub fn close_all(&self) {
-        self.resets.fetch_add(1, Ordering::SeqCst);
+        let ticket = self.reserve_reset();
+        self.close_all_at(ticket);
+    }
+
+    /// [`Previews::close_all`] with a ticket taken earlier by [`Previews::reserve_reset`]: stops everything unless a newer
+    /// reset has been reserved since, which supersedes it (that reset may have kept a preview this one would stop).
+    pub fn close_all_at(&self, ticket: u64) {
+        if self.resets.load(Ordering::SeqCst) != ticket {
+            return;
+        }
         let all: Vec<(u32, u32, Arc<Mutex<Child>>, Arc<Option<ProcessTree>>, Arc<AtomicBool>, Arc<AtomicBool>, Arc<Mutex<StreamState>>)> = self
             .live
             .lock()
@@ -1245,14 +1288,18 @@ impl Previews {
         let mut handles = Vec::new();
         let mut dead_ids = Vec::new();
         for (id, pid, child, tree, exited, stopped, stream) in all {
+            let mut st = stream.lock().unwrap_or_else(|e| e.into_inner());
+            if self.resets.load(Ordering::SeqCst) != ticket {
+                break;
+            }
             if exited.load(Ordering::SeqCst) {
-                stream.lock().unwrap_or_else(|e| e.into_inner()).closed = true;
+                st.closed = true;
                 dead_ids.push(id);
             } else if hang_up(pid, &child, &stopped) {
                 handles.push(thread::spawn(move || finish(pid, &child, &tree, &exited, GRACE_ALL)));
                 dead_ids.push(id);
             } else {
-                stream.lock().unwrap_or_else(|e| e.into_inner()).closed = true;
+                st.closed = true;
                 dead_ids.push(id);
             }
         }
@@ -1282,15 +1329,28 @@ impl Previews {
 
 /// Evicts the oldest exited-while-detached records past [`MAX_DETACHED_EXITED`] so memory stays bounded.
 fn prune_detached_exited(map: &mut HashMap<u32, Live>) {
-    let mut dead: Vec<u32> = map.iter().filter(|(_, l)| l.exited.load(Ordering::SeqCst)).map(|(id, _)| *id).collect();
+    // Only a stream that has recorded its final exit, has no page listening and is still open counts: the waiter sets
+    // `exited` before it drains the output, and an attached preview must still deliver its last lines and `Exit`.
+    fn evictable(l: &Live) -> bool {
+        if !l.exited.load(Ordering::SeqCst) {
+            return false;
+        }
+        let st = l.stream.lock().unwrap_or_else(|e| e.into_inner());
+        st.exit.is_some() && st.sink.is_none() && !st.closed
+    }
+    let mut dead: Vec<u32> = map.iter().filter(|(_, l)| evictable(l)).map(|(id, _)| *id).collect();
     if dead.len() <= MAX_DETACHED_EXITED {
         return;
     }
     dead.sort_unstable();
     let drop_count = dead.len() - MAX_DETACHED_EXITED;
     for id in dead.into_iter().take(drop_count) {
-        if let Some(removed) = map.remove(&id) {
-            removed.stream.lock().unwrap_or_else(|e| e.into_inner()).closed = true;
+        // Looked at again at the eviction itself, under the stream's lock, so a page that adopted it in between keeps it.
+        let Some(stream) = map.get(&id).map(|l| l.stream.clone()) else { continue };
+        let mut st = stream.lock().unwrap_or_else(|e| e.into_inner());
+        if st.exit.is_some() && st.sink.is_none() && !st.closed {
+            st.closed = true;
+            map.remove(&id);
         }
     }
 }
@@ -1868,10 +1928,10 @@ mod tests {
         let previews = Previews::default();
         let got_a = Got::default();
         let id_a = previews
-            .start_with_meta(&lane_a, &prog_a, "dev", format!("{}:/usr/bin:/bin", prog_a.parent().unwrap().display()).into(), PACKAGE, &[], "pnpm run dev", Some("agent:s7"), got_a.sink())
+            .start_with_meta(&lane_a, &prog_a, "dev", format!("{}:/usr/bin:/bin", prog_a.parent().unwrap().display()).into(), PACKAGE, &[], "pnpm run dev", Some("agent:s7"), None, got_a.sink())
             .unwrap();
         let id_b = previews
-            .start_with_meta(&lane_b, &prog_b, "dev", "/usr/bin:/bin".into(), PACKAGE, &[], "pnpm run dev", Some("agent:s8"), |_| {})
+            .start_with_meta(&lane_b, &prog_b, "dev", "/usr/bin:/bin".into(), PACKAGE, &[], "pnpm run dev", Some("agent:s8"), None, |_| {})
             .unwrap();
         got_a.wait("pre-reload marker", |g| g.lines().iter().any(|l| l == "READY_BEFORE_RELOAD"));
 
@@ -1925,7 +1985,7 @@ mod tests {
         let prog = bin.join("pnpm");
         crate::test_programs::write_program(&prog, "#!/bin/sh\n/bin/sleep 300\n", 0o755);
         let previews = Previews::default();
-        let id_b = previews.start_with_meta(&lane_b, &prog, "dev", "/usr/bin:/bin".into(), PACKAGE, &[], "pnpm run dev", Some("agent:s9"), |_| {}).unwrap();
+        let id_b = previews.start_with_meta(&lane_b, &prog, "dev", "/usr/bin:/bin".into(), PACKAGE, &[], "pnpm run dev", Some("agent:s9"), None, |_| {}).unwrap();
 
         // The older request took its ticket at dispatch; a newer page's reset was taken before the older worker ran.
         let old = previews.reserve_reset();
@@ -1938,6 +1998,103 @@ mod tests {
         previews.close_except_at(&home, std::slice::from_ref(&lane_a), fresh);
         assert_eq!(previews.stop(id_b), "gone");
         let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_close_all_queued_before_a_newer_reset_stops_nothing_and_a_current_one_stops_all() {
+        let (home, lane_a, _) = home_with_lane("stale-close-all");
+        fs::write(lane_a.join("package.json"), PACKAGE).unwrap();
+        let bin = home.join("bin-ca");
+        fs::create_dir_all(&bin).unwrap();
+        let prog = bin.join("pnpm");
+        crate::test_programs::write_program(&prog, "#!/bin/sh\n/bin/sleep 300\n", 0o755);
+        let previews = Previews::default();
+        let id = previews.start_with_meta(&lane_a, &prog, "dev", "/usr/bin:/bin".into(), PACKAGE, &[], "pnpm run dev", None, None, |_| {}).unwrap();
+
+        // An empty-keep request waiting in the queue took its ticket at dispatch; a newer reset (which kept the preview) came after.
+        let old = previews.reserve_reset();
+        let _newer = previews.reserve_reset();
+        previews.close_all_at(old);
+        assert_eq!(previews.roots().len(), 1, "the stale empty-keep request stopped a preview");
+
+        let fresh = previews.reserve_reset();
+        previews.close_all_at(fresh);
+        assert_eq!(previews.stop(id), "gone");
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_start_dispatched_before_a_reload_is_refused_and_leaves_no_process() {
+        let (home, lane_a, _) = home_with_lane("start-straddles-reload");
+        fs::write(lane_a.join("package.json"), PACKAGE).unwrap();
+        let bin = home.join("bin-sr");
+        fs::create_dir_all(&bin).unwrap();
+        let prog = bin.join("pnpm");
+        crate::test_programs::write_program(&prog, "#!/bin/sh\n/bin/sleep 300\n", 0o755);
+        let previews = Previews::default();
+        let dispatched_at = previews.page_gen();
+        previews.detach_pages();
+        let r = previews.start_with_meta(&lane_a, &prog, "dev", "/usr/bin:/bin".into(), PACKAGE, &[], "pnpm run dev", None, Some(dispatched_at), |_| {});
+        assert_eq!(r, Err("reloaded".to_string()));
+        assert_eq!(previews.count(), 0, "a start of the outgoing page was listed with its sink");
+        assert!(previews.roots().is_empty());
+        // A start dispatched by the current page still runs.
+        let id = previews.start_with_meta(&lane_a, &prog, "dev", "/usr/bin:/bin".into(), PACKAGE, &[], "pnpm run dev", None, Some(previews.page_gen()), |_| {}).unwrap();
+        assert_eq!(previews.stop(id), "stopping");
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_close_except_does_not_stop_a_preview_a_newer_page_attached_at_this_ticket() {
+        let (home, lane_a, _) = home_with_lane("attached-at-ticket");
+        let lane_b = home.join(".manut").join("lanes").join("web-app").join("other-lane-2");
+        fs::create_dir_all(&lane_b).unwrap();
+        fs::write(lane_b.join("package.json"), PACKAGE).unwrap();
+        let bin = home.join("bin-at");
+        fs::create_dir_all(&bin).unwrap();
+        let prog = bin.join("pnpm");
+        crate::test_programs::write_program(&prog, "#!/bin/sh\n/bin/sleep 300\n", 0o755);
+        let previews = Previews::default();
+        let id_b = previews.start_with_meta(&lane_b, &prog, "dev", "/usr/bin:/bin".into(), PACKAGE, &[], "pnpm run dev", None, None, |_| {}).unwrap();
+        let ticket = previews.reserve_reset();
+        // An adoption that completed first records the reset it attached at; the older worker then finds it attached.
+        previews.live.lock().unwrap().get(&id_b).unwrap().stream.lock().unwrap().attached_reset = ticket;
+        previews.close_except_at(&home, std::slice::from_ref(&lane_a), ticket);
+        assert_eq!(previews.roots().len(), 1, "the reset stopped a preview a page had adopted");
+        previews.close_all();
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn pruning_counts_only_closed_out_detached_streams() {
+        let mut map: HashMap<u32, Live> = HashMap::new();
+        let mut streams = Vec::new();
+        for id in 1..=(MAX_DETACHED_EXITED as u32 + 1) {
+            let mut child = Command::new("/bin/sh").args(["-c", "exit 0"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+            let pid = child.id();
+            let _ = child.wait();
+            let stream = Arc::new(Mutex::new(StreamState::new(Box::new(|_| {}), 0)));
+            // Id 1 is the one still delivering: `exited` is set, but its exit is not recorded and its page is attached.
+            if id != 1 {
+                let mut st = stream.lock().unwrap();
+                st.sink = None;
+                st.exit = Some(PreviewExit { code: Some(0), stopped: false });
+            }
+            streams.push(stream.clone());
+            map.insert(id, Live {
+                pid, started: None, folder: PathBuf::from(format!("/tmp/lane-p-{id}")), label: "pnpm run dev".into(), since: id as u64,
+                session_key: None, born_reset: 0, child: Arc::new(Mutex::new(child)), tree: Arc::new(None),
+                exited: Arc::new(AtomicBool::new(true)), stopped: Arc::new(AtomicBool::new(false)), stream,
+            });
+        }
+        // MAX_DETACHED_EXITED records are eligible, so none is evicted, and the attached one is untouched.
+        prune_detached_exited(&mut map);
+        assert_eq!(map.len(), MAX_DETACHED_EXITED + 1);
+        assert!(!streams[0].lock().unwrap().closed, "an attached stream was closed by the cap");
     }
 
     #[test]
@@ -1962,10 +2119,10 @@ mod tests {
         let previews = Previews::default();
         let got_a = Got::default();
         let id_a = previews
-            .start_with_meta(&lane_a, &prog_a, "dev", "/usr/bin:/bin".into(), PACKAGE, &[], "pnpm run dev", Some("term:s3"), got_a.sink())
+            .start_with_meta(&lane_a, &prog_a, "dev", "/usr/bin:/bin".into(), PACKAGE, &[], "pnpm run dev", Some("term:s3"), None, got_a.sink())
             .unwrap();
         let id_g = previews
-            .start_with_meta(&lane_gone, &prog_g, "dev", "/usr/bin:/bin".into(), PACKAGE, &[], "pnpm run dev", Some("agent:s4"), |_| {})
+            .start_with_meta(&lane_gone, &prog_g, "dev", "/usr/bin:/bin".into(), PACKAGE, &[], "pnpm run dev", Some("agent:s4"), None, |_| {})
             .unwrap();
         got_a.wait("boot", |g| g.lines().iter().any(|l| l == "BOOT"));
 
@@ -2104,7 +2261,7 @@ mod tests {
         let previews = Previews::default();
         let got = Got::default();
         let id = previews
-            .start_with_meta(&lane_a, &prog, "dev", "/usr/bin:/bin".into(), PACKAGE, &[], "pnpm run dev", Some("agent:s1"), got.sink())
+            .start_with_meta(&lane_a, &prog, "dev", "/usr/bin:/bin".into(), PACKAGE, &[], "pnpm run dev", Some("agent:s1"), None, got.sink())
             .unwrap();
         got.wait("url", |g| g.lines().iter().any(|l| l.contains("5173")));
 

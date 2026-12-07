@@ -1930,6 +1930,9 @@ async fn lane_scripts_preview_start(
 ) -> Result<u32, String> {
     let home = user_home()?;
     let previews = shell.previews.clone();
+    // The page generation is captured here, at dispatch (as `preview_adopt` does), so a start queued by a page that reloads
+    // is refused instead of holding the outgoing page's sink (preview.rs `start_command`).
+    let expected_gen = previews.page_gen();
     // As `preview_start`: the project's kept secrets go over their samples in the shell (item 293).
     tauri::async_runtime::spawn_blocking(move || {
         previews.start_scripts_for(
@@ -1938,6 +1941,7 @@ async fn lane_scripts_preview_start(
             &hash,
             &preview_secrets::for_start(&home, std::path::Path::new(&cwd), &env),
             session_key.as_deref(),
+            Some(expected_gen),
             move |out| {
                 let _ = on_event.send(match out {
                     preview::PreviewOut::Lines(lines) => serde_json::json!({"event": "lines", "lines": lines}),
@@ -2167,11 +2171,13 @@ async fn preview_start(
 ) -> Result<u32, String> {
     let home = user_home()?;
     let previews = shell.previews.clone();
+    // Captured at dispatch, as `lane_scripts_preview_start` does.
+    let expected_gen = previews.page_gen();
     tauri::async_runtime::spawn_blocking(move || {
         // The project's secrets kept in the keychain go over their samples here, in the shell, so the page never holds one
         // (item 293, preview_secrets.rs).
         let env = preview_secrets::for_start(&home, std::path::Path::new(&cwd), &env);
-        previews.start_for(&home, std::path::Path::new(&cwd), &argv, &package, &env, session_key.as_deref(), move |out| {
+        previews.start_for(&home, std::path::Path::new(&cwd), &argv, &package, &env, session_key.as_deref(), Some(expected_gen), move |out| {
             let _ = on_event.send(match out {
                 preview::PreviewOut::Lines(lines) => serde_json::json!({"event": "lines", "lines": lines}),
                 preview::PreviewOut::Exit { code, stopped } => serde_json::json!({"event": "exit", "code": code, "stopped": stopped}),
@@ -2319,14 +2325,15 @@ async fn preview_stop(shell: State<'_, Shell>, id: u32) -> Result<&'static str, 
 async fn preview_close_all(shell: State<'_, Shell>, keep: Option<Vec<String>>) -> Result<(), String> {
     let previews = shell.previews.clone();
     let keep = keep.unwrap_or_default();
+    // The ticket is taken now, not when the blocking worker starts, for the empty list as well as the other: a request
+    // queued before a reload then loses to the replacement page's reset instead of running after it with the newest ticket
+    // and stopping what that page kept. A current empty request still stops everything.
+    let ticket = previews.reserve_reset();
     if keep.is_empty() {
-        return tauri::async_runtime::spawn_blocking(move || previews.close_all()).await.map_err(|e| e.to_string());
+        return tauri::async_runtime::spawn_blocking(move || previews.close_all_at(ticket)).await.map_err(|e| e.to_string());
     }
     let home = user_home()?;
     let paths: Vec<std::path::PathBuf> = keep.into_iter().map(std::path::PathBuf::from).collect();
-    // The ticket is taken now, not when the blocking worker starts: a request queued before a reload then loses to the
-    // replacement page's reset instead of running after it with the newest ticket.
-    let ticket = previews.reserve_reset();
     tauri::async_runtime::spawn_blocking(move || previews.close_except_at(&home, &paths, ticket))
         .await
         .map_err(|e| e.to_string())

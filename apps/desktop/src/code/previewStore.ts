@@ -14,6 +14,7 @@ import {
   NOT_STARTED,
   planOf,
   previewSecrets,
+  printsAddress,
   refusedRun,
   startedRun,
   startingRun,
@@ -69,13 +70,37 @@ export const previewKeyFor = (sessionId: string, chatKey: string | null | undefi
 
 const records = new Map<string, PreviewRecord>();
 const waits = new Map<string, unknown>();
-/** Per-lane monotonic read counter so closing or switching a pane cancels stale in-flight project reads. */
+/** Per-lane read number so closing or switching a pane cancels stale in-flight project reads. The numbers come from one counter
+ *  that never repeats (not one per lane): `forgetPreview` and `resetPreviewRuns` delete a lane's entry, and a per-lane count
+ *  would then give the next read the number an older, still-pending read holds, so the older answer would pass for the newer. */
 const readSeq = new Map<string, number>();
+let readCounter = 0;
+/** The lane's Start read while it is in flight. A pane that opens meanwhile shares it instead of superseding it, so reopening
+ *  the preview pane never makes a pressed Start return without launching or saying why. */
+const pendingStart = new Map<string, { dir: string; promise: Promise<PreviewProject | null> }>();
 /** Per-lane in-flight reload adoption promise so clicking Start while adopting waits instead of stopping the live preview. */
 const adopting = new Map<string, Promise<void>>();
 /** The whole reload adoption in flight (the listing included), so a Start pressed while the shell's list is still pending waits
  *  too: before the listing lands no lane is in `adopting` yet, and that Start would launch a run the retained preview then loses to. */
 let adoptionRun: Promise<void> | null = null;
+/** Lets go of the hold [`holdPreviewAdoption`] put on `adoptionRun`. */
+let releaseHold: (() => void) | null = null;
+/** A restored lane with a retained preview registers its adoption only once the shell is ready, which is after the page can be
+ *  used. The session store holds the adoption here, synchronously as it restores the lanes, so a Start pressed in that gap waits
+ *  for the adoption (and then finds the lane live) instead of marking the lane `starting`, which the adoption would read as live
+ *  and so stop the retained preview as an orphan. [`adoptPreviews`] (or `releasePreviewAdoptionHold`) lets go of it. */
+export function holdPreviewAdoption(): void {
+  if (releaseHold) return;
+  adoptionRun = new Promise<void>((resolve) => {
+    releaseHold = resolve;
+  });
+}
+/** Ends the hold without an adoption (the shell never became ready), so Start is not left waiting for one. */
+export function releasePreviewAdoptionHold(): void {
+  const release = releaseHold;
+  releaseHold = null;
+  if (release) release();
+}
 /** Waits for the reload adoption, and for this lane's own, to finish. */
 async function adoptionsSettled(key: string): Promise<void> {
   if (adoptionRun) await adoptionRun.catch(() => undefined);
@@ -123,7 +148,7 @@ function setRun(key: string, run: PreviewRun) {
 /** Invalidates any in-flight `readPreview` for `key` (called when a preview pane closes or switches lanes) so a stale
  *  response cannot overwrite a newer project read or hide a newly added dev script. */
 export function cancelPreviewRead(key: string): void {
-  readSeq.set(key, (readSeq.get(key) ?? 0) + 1);
+  readSeq.set(key, ++readCounter);
   const currentRec = records.get(key);
   if (currentRec?.reading) patch(key, { reading: false });
 }
@@ -137,9 +162,26 @@ function dropAborted(key: string): null {
 
 /** Read what the lane's own folder `dir` holds and choose the command from it. The project, or null when it could not be read
  *  (the record then says why), the read was cancelled/superseded, or the lane was forgotten meanwhile. */
-export async function readPreview(key: string, dir: string, signal?: AbortSignal): Promise<PreviewProject | null> {
-  const seq = (readSeq.get(key) ?? 0) + 1;
+export function readPreview(key: string, dir: string, signal?: AbortSignal, forStart = false): Promise<PreviewProject | null> {
+  if (!forStart) {
+    const pending = pendingStart.get(key);
+    // The display shares a Start's read of the same folder; its own signal still drops its answer if its pane closed meanwhile.
+    if (pending && pending.dir === dir) return pending.promise.then((project) => (signal?.aborted ? null : project));
+  }
+  const seq = ++readCounter;
   readSeq.set(key, seq);
+  const promise = readOnce(key, dir, seq, signal);
+  if (forStart) {
+    const entry = { dir, promise };
+    pendingStart.set(key, entry);
+    void promise.finally(() => {
+      if (pendingStart.get(key) === entry) pendingStart.delete(key);
+    });
+  }
+  return promise;
+}
+
+async function readOnce(key: string, dir: string, seq: number, signal?: AbortSignal): Promise<PreviewProject | null> {
   const before = records.get(key);
   patch(key, { dir, reading: true, ...(before && before.dir !== dir ? { canonicalDir: null, project: null, plan: null, readWhy: null } : {}) });
   try {
@@ -168,7 +210,7 @@ export async function startPreview(key: string, dir: string, needs: readonly Nee
   await adoptionsSettled(key);
   if (lifeOf(key) !== life || isLive(runOf(key))) return;
   const shown = records.get(key)?.plan;
-  const project = await readPreview(key, dir);
+  const project = await readPreview(key, dir, undefined, true);
   if (lifeOf(key) !== life) return;
   await adoptionsSettled(key);
   if (lifeOf(key) !== life) return;
@@ -293,8 +335,12 @@ export interface AdoptableLane {
  *  Orphaned previews that match no open lane are stopped so nothing runs unseen; a stale adoption (`stale`, when a newer
  *  webview reload has already begun) leaves the preview untouched for the newer page. */
 export function adoptPreviews(lanes: () => readonly AdoptableLane[]): Promise<void> {
+  const held = releaseHold;
+  releaseHold = null;
   const run: Promise<void> = adoptAll(lanes).finally(() => {
     if (adoptionRun === run) adoptionRun = null;
+    // The Starts that waited on the hold go on only now, after the adoption has settled.
+    held?.();
   });
   adoptionRun = run;
   return run;
@@ -358,7 +404,7 @@ async function adoptAll(lanes: () => readonly AdoptableLane[]): Promise<void> {
             // Preserve any exit event independently of the bounded line buffer so a flood of lines never hides process exit.
             if (ev.event === "exit") bufferedExit = ev;
             else {
-              if (!bufferedAddress && ev.lines.some((l) => l.includes("://"))) bufferedAddress = ev;
+              if (!bufferedAddress && printsAddress(ev.lines)) bufferedAddress = ev;
               if (!bufferedUrl && findDevUrl(ev.lines)) bufferedUrl = ev;
               // At the limit the oldest event goes and the newest stays, so the log's tail is the latest output.
               if (bufferedLines.length >= MAX_BUFFERED_ADOPT_EVENTS) bufferedLines.shift();
@@ -427,6 +473,7 @@ async function adoptAll(lanes: () => readonly AdoptableLane[]): Promise<void> {
 export function forgetPreview(key: string): void {
   lifetimes.set(key, (lifetimes.get(key) ?? 0) + 1);
   readSeq.delete(key);
+  pendingStart.delete(key);
   adopting.delete(key);
   const r = records.get(key);
   if (!r) return;
@@ -476,8 +523,10 @@ export function resetPreviewRuns(): void {
   resetEpoch++;
   lifetimes.clear();
   readSeq.clear();
+  pendingStart.clear();
   adopting.clear();
   adoptionRun = null;
+  releasePreviewAdoptionHold();
   for (const k of [...waits.keys()]) clearWait(k);
   records.clear();
   changed();

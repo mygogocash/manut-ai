@@ -2,7 +2,7 @@
 // Reuses the exact chat-lane preview view, localhost-only sandboxed frame, sample-env/keychain vault wiring, and store
 // (`LanePreviewView`, `PreviewSampleFor`, `previewStore.ts`, `previewFrame.ts`) without a chat composer (so Design notes
 // are omitted here). `TerminalPreviewPaneView` takes everything as props so unit tests can draw every state without hooks.
-import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { t } from "../i18n";
 import { Icon } from "../ui/icons";
 import { useLanePorts } from "../running/ports";
@@ -176,7 +176,9 @@ export function TerminalPreviewPane({
     record,
     samples: secretNames.filter((name) => !vault.kept.includes(name)),
     onStart: () => {
-      if (laneDir) void startPreview(previewKey, laneDir, all);
+      // Not `all`: it holds names the displayed project's `.env.example` listed, which may have changed since. Start reads the
+      // folder again and adds the names its fresh `.env.example` holds, as Start from Chat view does.
+      if (laneDir) void startPreview(previewKey, laneDir, chatNeeds);
     },
     onStop: () => void stopPreview(previewKey),
     onOpen: () => void openPreview(previewKey),
@@ -204,12 +206,16 @@ export function TerminalLaneSplit({
   laneDir,
   away,
   onRestoreFocus,
+  onAwayFocus,
   children,
 }: {
   previewKey: string;
   laneDir: string | null;
   away: boolean;
   onRestoreFocus: () => void;
+  /** Where focus goes when the terminal moves to another window while a control in the pane has it: an enabled control that stays
+   *  (the toggle `onRestoreFocus` names is disabled while away). */
+  onAwayFocus?: () => void;
   children: ReactNode;
 }) {
   useTermPreviewState();
@@ -218,6 +224,16 @@ export function TerminalLaneSplit({
   const record = usePreviewRecord(previewKey);
   const display = previewDisplayRun(record);
   const open = !away && isTermPreviewOpen(previewKey, display.phase !== "idle");
+  // Whether keyboard focus is inside the preview pane. The pane unmounts in the very render where `away` turns true, so what
+  // held focus cannot be asked afterwards: it is noted as focus moves (a blur with no new target, as removal gives, keeps it).
+  const focusInPane = useRef(false);
+  useLayoutEffect(() => {
+    if (!away) return;
+    const lost = !document.activeElement || document.activeElement === document.body;
+    if (focusInPane.current && lost) onAwayFocus?.();
+    focusInPane.current = false;
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- only the turn to `away` moves focus, not a new callback
+  }, [away]);
   const close = () => {
     // Move focus back to the header toggle before unmounting the close button so keyboard focus is never lost.
     onRestoreFocus();
@@ -225,7 +241,12 @@ export function TerminalLaneSplit({
   };
   return (
     <div className="ss-lane" data-testid="terminal-lane">
-      <div className="ss-lane-body">
+      <div
+        className="ss-lane-body"
+        onFocus={(e) => {
+          focusInPane.current = !!(e.target as Element).closest('[data-testid="terminal-preview-pane"]');
+        }}
+      >
         <div className="ss-term-main">{children}</div>
         {open && (
           <>

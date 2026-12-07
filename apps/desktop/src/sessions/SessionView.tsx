@@ -1132,6 +1132,9 @@ export function SessionView() {
             laneDir={termPreview.dir}
             away={termAway}
             onRestoreFocus={() => termPreviewToggleRef.current?.focus()}
+            // the toggle is disabled while the terminal is in another window, so focus goes to the first control of the header
+            // that is still enabled
+            onAwayFocus={() => termPreviewToggleRef.current?.parentElement?.querySelector<HTMLElement>("button:not(:disabled)")?.focus()}
           >
             {body}
           </TerminalLaneSplit>

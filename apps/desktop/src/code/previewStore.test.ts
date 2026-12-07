@@ -12,11 +12,13 @@ import {
   cancelPreviewRead,
   chatOfPreview,
   forgetPreview,
+  holdPreviewAdoption,
   openPreview,
   previewDisplayRun,
   previewKeyFor,
   previewRecord,
   readPreview,
+  releasePreviewAdoptionHold,
   resetPreviewRuns,
   setPreviewTestHooks,
   startPreview,
@@ -853,5 +855,146 @@ describe("re-adopting shell-owned previews across a reload (item 269b)", () => {
     expect(host.ops()).not.toContain("scripts");
     expect(run()).toMatchObject({ phase: "running", id: 95 });
     expect(host.calls.filter((c) => c.op === "stop")).toEqual([]);
+  });
+
+  it("keeps at most 500 events while an adoption is in flight: the oldest go, the newest stay", async () => {
+    let releaseAdopt!: () => void;
+    let adoptEmit: ((ev: PreviewEvent) => void) | null = null;
+    const h: PreviewHost = {
+      kind: "mock",
+      startWait: 60_000,
+      read: (dir) => host.read(dir),
+      start: (dir, argv, pkg, env, onEvent) => host.start(dir, argv, pkg, env, onEvent),
+      stop: (id) => host.stop(id),
+      open: (url) => host.open(url),
+      list: async () => [{ id: 82, folder: DIR, label: "pnpm run dev", since: 1_000, sessionKey: KEY, exited: false }],
+      adopt: async (id, onEvent) => {
+        adoptEmit = onEvent;
+        await new Promise<void>((r) => (releaseAdopt = r));
+        return { id, folder: DIR, label: "pnpm run dev", since: 1_000, sessionKey: KEY, urlLines: [], lines: [], exit: null };
+      },
+    };
+    setPreviewTestHooks({ host: h, clock });
+    let hints = 0;
+    const off = portHints.subscribe(() => hints++);
+    const p = adoptPreviews(() => [{ key: KEY, dir: DIR }]);
+    await settle();
+    // The oldest event holds a port hint and is the first the cap drops; the newest holds one too and stays. The queue is read
+    // through what reaches the hint reader on delivery (the displayed log keeps only its own last 200 lines either way).
+    adoptEmit!({ event: "lines", lines: ["listening on port 4000"] });
+    for (let i = 0; i < 600; i++) adoptEmit!({ event: "lines", lines: [`flood-${i}`] });
+    adoptEmit!({ event: "lines", lines: ["listening on port 4001"] });
+    releaseAdopt();
+    await p;
+    off();
+    // 601 + 1 events were sent; 500 are kept, so the early hint was dropped: one hint from the late event and one from the adoption itself.
+    expect(hints).toBe(2);
+    expect(run().lines.at(-1)).toBe("listening on port 4001");
+  });
+
+  it("counts an address printed after a line that only holds :// as printed, even when both are evicted from the buffer", async () => {
+    let releaseAdopt!: () => void;
+    let adoptEmit: ((ev: PreviewEvent) => void) | null = null;
+    const h: PreviewHost = {
+      kind: "mock",
+      startWait: 60_000,
+      read: (dir) => host.read(dir),
+      start: (dir, argv, pkg, env, onEvent) => host.start(dir, argv, pkg, env, onEvent),
+      stop: (id) => host.stop(id),
+      open: (url) => host.open(url),
+      list: async () => [{ id: 83, folder: DIR, label: "pnpm run dev", since: 1_000, sessionKey: KEY, exited: false }],
+      adopt: async (id, onEvent) => {
+        adoptEmit = onEvent;
+        await new Promise<void>((r) => (releaseAdopt = r));
+        return { id, folder: DIR, label: "pnpm run dev", since: 1_000, sessionKey: KEY, urlLines: [], lines: [], exit: null };
+      },
+    };
+    setPreviewTestHooks({ host: h, clock });
+    const p = adoptPreviews(() => [{ key: KEY, dir: DIR }]);
+    await settle();
+    adoptEmit!({ event: "lines", lines: ["checking :// support"] });
+    adoptEmit!({ event: "lines", lines: ["  Network: http://192.168.1.5:5173/"] });
+    for (let i = 0; i < 600; i++) adoptEmit!({ event: "lines", lines: [`flood-${i}`] });
+    releaseAdopt();
+    await p;
+    // The server printed an address that is not this computer's, so a listener found later must not stand in for it.
+    expect(run().printedAddress).toBe(true);
+  });
+
+  it("does not let an older read pass for a newer one after the lane was forgotten and read again", async () => {
+    const resolvers: Array<(p: PreviewProject) => void> = [];
+    const h: PreviewHost = {
+      kind: "mock",
+      startWait: 60_000,
+      read: () => new Promise<PreviewProject>((r) => resolvers.push(r)),
+      start: (dir, argv, pkg, env, onEvent) => host.start(dir, argv, pkg, env, onEvent),
+      stop: (id) => host.stop(id),
+      open: (url) => host.open(url),
+    };
+    setPreviewTestHooks({ host: h, clock });
+    const older = readPreview(KEY, DIR);
+    forgetPreview(KEY);
+    const newer = readPreview(KEY, DIR);
+    resolvers[1]({ packageJson: JSON.stringify({ scripts: { dev: "newer" } }), files: ["package.json"], envExample: null });
+    await newer;
+    // The older read answers last, and a repeated number would let it overwrite the newer project.
+    resolvers[0]({ packageJson: JSON.stringify({ scripts: { dev: "older" } }), files: ["package.json"], envExample: null });
+    expect(await older).toBeNull();
+    expect(previewRecord(KEY).project?.packageJson).toContain("newer");
+  });
+
+  it("lets a pane that opens while Start rereads the folder share that read instead of cancelling the Start", async () => {
+    const resolvers: Array<(p: PreviewProject) => void> = [];
+    const h: PreviewHost = {
+      kind: "mock",
+      startWait: 60_000,
+      read: () => new Promise<PreviewProject>((r) => resolvers.push(r)),
+      start: (dir, argv, pkg, env, onEvent) => host.start(dir, argv, pkg, env, onEvent),
+      stop: (id) => host.stop(id),
+      open: (url) => host.open(url),
+    };
+    setPreviewTestHooks({ host: h, clock });
+    const started = startPreview(KEY, DIR, []);
+    await settle();
+    // The pane was closed and reopened: its display read of the same folder must not supersede Start's.
+    const display = readPreview(KEY, DIR);
+    expect(resolvers).toHaveLength(1);
+    resolvers[0]({ packageJson: PACKAGE, files: ["package.json"], envExample: null });
+    await Promise.all([started, display]);
+    expect(host.ops()).toContain("start");
+  });
+
+  it("holds Start while the restored lanes' adoption is still to register, so the retained preview is adopted and not stopped", async () => {
+    const h: PreviewHost = {
+      kind: "mock",
+      startWait: 60_000,
+      read: (dir) => host.read(dir),
+      start: (dir, argv, pkg, env, onEvent) => host.start(dir, argv, pkg, env, onEvent),
+      stop: (id) => host.stop(id),
+      open: (url) => host.open(url),
+      list: async () => [{ id: 71, folder: DIR, label: "pnpm run dev", since: 1_000, sessionKey: KEY, exited: false }],
+      adopt: async (id) => ({ id, folder: DIR, label: "pnpm run dev", since: 1_000, sessionKey: KEY, urlLines: ["http://localhost:5173/"], lines: ["boot"], exit: null }),
+    };
+    setPreviewTestHooks({ host: h, clock });
+    // The session store holds the adoption as it restores the lanes, before the shell is ready to be asked.
+    holdPreviewAdoption();
+    const started = startPreview(KEY, DIR, []);
+    await settle();
+    expect(host.ops()).toEqual([]);
+    await adoptPreviews(() => [{ key: KEY, dir: DIR }]);
+    await started;
+    expect(host.ops()).not.toContain("start");
+    expect(host.ops()).not.toContain("stop");
+    expect(run()).toMatchObject({ phase: "running", id: 71 });
+  });
+
+  it("lets Start go on when the hold is released without an adoption", async () => {
+    holdPreviewAdoption();
+    const started = startPreview(KEY, DIR, []);
+    await settle();
+    expect(host.ops()).toEqual([]);
+    releasePreviewAdoptionHold();
+    await started;
+    expect(host.ops()).toContain("start");
   });
 });

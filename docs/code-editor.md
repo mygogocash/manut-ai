@@ -2076,7 +2076,7 @@ lane's own folder, says where it runs, and Open hands that address to the person
   and kills what still runs 1.5 seconds later. The Rust shell (`Shell.previews`) owns every preview process while the app runs:
   on a main webview reload, `detach_pages` drops the old page's channel while keeping live previews running, the reloaded page
   passes its restored lanes' folders to `preview_close_all(keep)` (reaping orphans whose lane closed or whose worktree vanished,
-  and stopping every preview when `keep` is empty), and `adoptPreviews` reattaches live or detached-exited previews via
+  and stopping every preview when `keep` is empty; either request takes its reset ticket when it is dispatched, so one queued before a reload stops nothing once a newer reset exists, and a start dispatched before a reload is stopped and refused as `reloaded` rather than holding the old page's channel), and `adoptPreviews` reattaches live or detached-exited previews via
   `preview_list` and `preview_adopt` (refusing stale reloads, double adoption, and missing worktrees, and stopping any preview
   whose lane closed mid-adopt). A preview also stops when its lane's session closes and when the app quits (`RunEvent::Exit`),
   so no dev server runs unseen after quit and no script auto-starts on relaunch without a click; a start the shell answers after

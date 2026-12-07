@@ -154,13 +154,17 @@ export const startedRun = (run: PreviewRun, id: number): PreviewRun => (isLive(r
 /** The shell would not start it, and why. */
 export const refusedRun = (run: PreviewRun, why: string): PreviewRun => ({ ...run, phase: "failed", id: null, why });
 
+/** Whether any of `lines` prints an address (a scheme, `://` and something after it), once its escapes are taken out. The run and
+ *  the adoption's buffer both ask this, so what the buffer keeps apart is exactly what the run would have counted. */
+export const printsAddress = (lines: readonly string[]): boolean => lines.some((line) => /\b[a-z][a-z0-9+.-]*:\/\/\S+/i.test(withoutEscapes(line)));
+
 /** It printed `lines`. They are kept as a person reads them, the last `TAIL` of them; while it is starting (or quiet) the first
  *  address of this computer among them (`findDevUrl`) is where it runs. Nothing is taken after it ended. */
 export function linesRun(run: PreviewRun, lines: readonly string[]): PreviewRun {
   if (!isLive(run) || lines.length === 0) return run;
   const plain = lines.map(withoutEscapes);
   const kept = [...run.lines, ...plain].slice(-TAIL);
-  const printedAddress = run.printedAddress || plain.some(line => /\b[a-z][a-z0-9+.-]*:\/\/\S+/i.test(line));
+  const printedAddress = run.printedAddress || printsAddress(plain);
   const found = run.url === null && (run.phase === "starting" || run.phase === "quiet") ? findDevUrl(lines) : null;
   return found ? { ...run, lines: kept, printedAddress, url: found.url, phase: "running" } : { ...run, lines: kept, printedAddress };
 }
