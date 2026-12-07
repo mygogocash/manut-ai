@@ -52,7 +52,7 @@ describe("the key sheet", () => {
     expect(html).toContain('aria-label="Change the keys for “Show or hide Details”"');
     // a fixed key: listed, with nothing to press
     const card = rows.find((r) => r.includes("1 · 2 · 3"))!;
-    expect(card).toContain("Deny · Allow once · Allow for session (focused card)");
+    expect(card).toContain("Deny · Approve · Allow for the rest of this chat (focused card)");
     expect(card).not.toContain("keysheet-change");
     // Esc is Stop's key, which the person can set (item 99): it has its Change like any other
     const esc = rows.find((r) => r.includes("Stop the running answer"))!;
