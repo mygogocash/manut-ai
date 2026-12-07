@@ -92,7 +92,7 @@ test("Claude Code opens as a chat: bubbles, one progress line, no terminal", asy
   await expect(row.getByTestId("live-ring")).toBeVisible(); // the answer ring while the turn runs, as on a bot row
   await expect(row.getByTestId("live-dot")).toHaveCount(0); // a chat row rings; only a terminal row keeps the dot
   await expect(page.getByTestId("session-status")).toHaveText("Working");
-  await expect(page.getByTestId("bubble-bot")).toHaveText("(mock Claude Code) You said: explain the sessions feature");
+  await expect(page.getByTestId("bubble-bot")).toHaveText("(Claude Code, Practice) You said: explain the sessions feature");
   // one activity line for the turn, collapsing to a summary; the step detail is the tool's argument
   await expect(page.getByTestId("activity")).toHaveCount(1);
   await expect(page.getByTestId("activity")).toHaveAttribute("data-state", "done");

@@ -291,6 +291,42 @@
   flex: 1;
   resize: vertical;
 }
+/* item 271c: a step's kind, then the fields of its kind */
+.wf-step-kind > select {
+  flex: 0 0 auto;
+  width: auto;
+}
+.wf-step-if {
+  flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.wf-step-f {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 140px;
+  min-width: 0;
+}
+.wf-step-add {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+/* item 271c: Rename and Delete on a card, each opening a line under the head */
+.wf-manage {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+.wf-manage .dev-in {
+  flex: 1 1 180px;
+  min-width: 0;
+}
 .wf-days {
   flex-direction: row;
   flex-wrap: wrap;

@@ -13,6 +13,7 @@
 /// The products on the way (tokens × micros × satang) pass 2^53 on a large call,
 /// so they are BigInt; only the result, which is small, becomes a number.
 
+import { attachmentLine } from "./model-attachment";
 import type { ChatRequest } from "./model-provider";
 
 export const MILLISATANG_PER_SATANG = 1_000;
@@ -90,10 +91,15 @@ const encoder = new TextEncoder();
 /// An upper bound on the call's input tokens: one per UTF-8 byte of the system
 /// prompt and messages, plus the overheads above. A token always covers at
 /// least one byte, so the provider's count stays below this; Thai text, three
-/// bytes a character, is where the margin is smallest.
+/// bytes a character, is where the margin is smallest. A message with a file
+/// also counts the material line sent before it (`attachmentLine`); the file
+/// itself is counted from its measure (`attachmentInputTokens`), never its bytes.
 export function estimateInputTokens(request: ChatRequest): number {
   let bytes = request.system === undefined ? 0 : encoder.encode(request.system).byteLength;
-  for (const message of request.messages) bytes += encoder.encode(message.content).byteLength;
+  for (const message of request.messages) {
+    bytes += encoder.encode(message.content).byteLength;
+    if (message.attachment !== undefined) bytes += encoder.encode(attachmentLine(message.attachment.measure.kind)).byteLength;
+  }
   return bytes + REQUEST_OVERHEAD_TOKENS + MESSAGE_OVERHEAD_TOKENS * request.messages.length;
 }
 
@@ -169,6 +175,10 @@ export function worstCaseMillisatang(
 ): number {
   let inputTokens = estimateInputTokens(request);
   for (const measure of attachments) inputTokens += attachmentInputTokens(measure);
+  // A file the request carries itself is held too, so no caller can forget to pass its measure (item 238j2).
+  for (const message of request.messages) {
+    if (message.attachment !== undefined) inputTokens += attachmentInputTokens(message.attachment.measure);
+  }
   return costMillisatang(price, { inputTokens, outputTokens: request.maxOutputTokens }, satangPerUsd);
 }
 
@@ -209,7 +219,7 @@ export type GatewaySettings = { satangPerUsd: number; defaultCapSatang: number }
 /// and a number a safe integer. Anything else, a mistyped setting ("33.90",
 /// "3,390", 33.9, true) among them, answers null, so it stops the gateway
 /// instead of quietly pricing calls at some other number.
-function wholeSetting(raw: unknown, fallback: number, min: number, max: number): number | null {
+export function wholeSetting(raw: unknown, fallback: number, min: number, max: number): number | null {
   if (raw === undefined) return fallback;
   let value: number;
   if (typeof raw === "string") {

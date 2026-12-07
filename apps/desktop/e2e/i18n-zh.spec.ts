@@ -190,7 +190,7 @@ test("a first run takes the language from the system; an install that already ra
   expect(await p1.evaluate(() => localStorage.getItem("manut.lang"))).toBe("zh");
   // past the setup (a name, then Skip on the chips' page) the app speaks it too
   await p1.getByTestId("frun-continue").click();
-  await p1.getByTestId("frun-name").fill("Baan Mali");
+  await p1.getByTestId("frun-name").fill("Northlight Studio");
   await p1.getByTestId("frun-next").click();
   await p1.getByTestId("frun-skip").click();
   await homeOpen(p1);

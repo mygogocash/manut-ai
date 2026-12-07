@@ -144,6 +144,18 @@ describe("the pane's four chips", () => {
     expect(out.indexOf("Preview")).toBeLessThan(out.indexOf("Tests"));
   });
 
+  it("ends the chips' row with the lane's cost line once its agent reported what a turn used, and draws nothing before (item 247b)", async () => {
+    const { CostLine } = await import("../chat/parts/Header");
+    const cost = (spent: Parameters<typeof CostLine>[0]["spent"]) => props({ cost: createElement(CostLine, { spent }) });
+    const out = html(cost({ turns: 2, tokens: 43_405 }));
+    expect(words(cost({ turns: 2, tokens: 43_405 }))).toContain("Since opened: 43,405 tokens");
+    // in the chips' group, after the last chip
+    const group = out.slice(out.indexOf('role="group"'), out.indexOf("</div>", out.indexOf('role="group"')));
+    expect(group.indexOf("Files")).toBeLessThan(group.indexOf('data-testid="head-cost"'));
+    expect(html(cost(undefined))).not.toContain("head-cost");
+    expect(html(cost({ turns: 1 }))).not.toContain("head-cost");
+  });
+
   it("start the pane, as the board's do: Put up for review and Merge are the lane's top bar's (item 167e), and nothing offers a Commit, a Push or a Discard", () => {
     for (const view of ["diff", "preview", "tests"] as const) {
       // the Diff with its review's switches too (item 146), whose Commits and Not committed are views, not acts

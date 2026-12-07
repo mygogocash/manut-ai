@@ -8,6 +8,7 @@ import { PlugIcon } from "../../pages/icons";
 import { isMac } from "../../app/shortcuts";
 import { Spinner } from "@manut/ui-kit";
 import { ChevronDown, PlusIcon } from "../../ui";
+import { isHeicFile, heicToJpegBase64 } from "./heic";
 import { COLLAPSE_AT, attachKind, badgeFor, chipKey, fileSig, limitReason, previewKind } from "./attachFiles";
 import { fileSize } from "./mediaLines";
 import { FileRow, gridOf, ImageTile } from "./Media";
@@ -53,7 +54,7 @@ export function chipsFor(files: File[], have: number): Chip[] {
       kind,
       attach: attachKind(f.name, f.type),
       url: !reason && kind !== "file" ? URL.createObjectURL(f) : null,
-      read: () => readBase64(f),
+      read: () => (isHeicFile(f.name, f.type) ? heicToJpegBase64(f, t("att.heicFailed")) : readBase64(f)),
       probe: () => f.slice(0, 1).arrayBuffer().then(() => true, () => false),
       reason,
     };
@@ -584,6 +585,18 @@ export function useDropZone(anchor: React.RefObject<HTMLElement | null>, enabled
         zone,
       )
     : null;
+}
+
+/** The text files a conversation read back says went with a message (item 238d2): only their names, since the words are never read
+ *  back and no size is known in bytes. Drawn where there are no local copies to show. */
+export function KeptFiles({ files }: { files: { name: string; chars: number }[] }) {
+  return (
+    <div className="media att-sent" data-testid="kept-files" data-grid={gridOf(files.map(() => "file"))}>
+      {files.map((f, i) => (
+        <FileRow key={i} name={f.name} title={f.name} testId="kept-file" />
+      ))}
+    </div>
+  );
 }
 
 /** Files in the person's own bubble, from the local copies made when they were picked. */
