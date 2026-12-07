@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState, type ComponentType } from "react";
 import { KitWordsProvider } from "@manut/ui-kit";
 import { unlistedName } from "../lib/lead";
 import "../theme/fonts.css";
@@ -30,19 +30,8 @@ import { Palette } from "../palette/Palette";
 import { KeySheet } from "../keysheet/KeySheet";
 import { LaneSwitcher } from "../code/LaneSwitcher";
 import { SettingsView } from "./SettingsView";
-import { AutomationsPage } from "../pages/Automations";
-import { PluginsPage } from "../pages/Plugins";
-import { TasksPage } from "../tasks/TasksPage";
+import { PageFallback } from "./PageFallback";
 import { HomePage } from "../pages/HomePage";
-import { NeedsPage } from "../pages/NeedsPage";
-import { TeamPage } from "../pages/TeamPage";
-import { CodePage } from "../pages/CodePage";
-import { ArtifactsPage } from "../pages/ArtifactsPage";
-import { CustomizePage } from "../pages/CustomizePage";
-import { HistoryPage } from "../pages/HistoryPage";
-import { CanvasHost } from "../canvas/CanvasHost";
-import { ActivityPage } from "../pages/ActivityPage";
-import { UpdatesPage } from "../pages/UpdatesPage";
 import { Onboarding } from "../onboarding/Onboarding";
 import { isFirstRunOpen } from "../onboarding/flow";
 import { ImportPast, useImportOffer } from "../importPast/ImportPast";
@@ -68,9 +57,22 @@ const SessionView = lazy(() => import("../sessions/SessionView").then((m) => ({ 
 const SessionPanel = lazy(() => import("../sessions/SessionPlans").then((m) => ({ default: m.SessionPanel })));
 // The bottom terminal panel (Ctrl+`) loads the first time it opens, then stays mounted so hidden shells keep running.
 const TerminalPanel = lazy(() => import("../terminal/Panel").then((m) => ({ default: m.TerminalPanel })));
+// Secondary desktop pages and the job canvas load lazily on first open so they stay out of the first-render bundle (Perf Plan #9).
+const NeedsPage = lazy(() => import("../pages/NeedsPage").then((m) => ({ default: m.NeedsPage })));
+const TeamPage = lazy(() => import("../pages/TeamPage").then((m) => ({ default: m.TeamPage })));
+const CodePage = lazy(() => import("../pages/CodePage").then((m) => ({ default: m.CodePage })));
+const ArtifactsPage = lazy(() => import("../pages/ArtifactsPage").then((m) => ({ default: m.ArtifactsPage })));
+const CustomizePage = lazy(() => import("../pages/CustomizePage").then((m) => ({ default: m.CustomizePage })));
+const HistoryPage = lazy(() => import("../pages/HistoryPage").then((m) => ({ default: m.HistoryPage })));
+const AutomationsPage = lazy(() => import("../pages/Automations").then((m) => ({ default: m.AutomationsPage })));
+const PluginsPage = lazy(() => import("../pages/Plugins").then((m) => ({ default: m.PluginsPage })));
+const TasksPage = lazy(() => import("../tasks/TasksPage").then((m) => ({ default: m.TasksPage })));
+const UpdatesPage = lazy(() => import("../pages/UpdatesPage").then((m) => ({ default: m.UpdatesPage })));
+const ActivityPage = lazy(() => import("../pages/ActivityPage").then((m) => ({ default: m.ActivityPage })));
+const CanvasHost = lazy(() => import("../canvas/CanvasHost").then((m) => ({ default: m.CanvasHost })));
 
 /** The side menu's pages (src/sidebar/menu.ts), each filling the main column while it is the view. Home is New's page. */
-const MENU_PAGE_VIEWS: Record<MenuPage, () => React.JSX.Element> = {
+const MENU_PAGE_VIEWS: Record<MenuPage, ComponentType> = {
   home: HomePage,
   needs: NeedsPage,
   team: TeamPage,
@@ -113,6 +115,10 @@ export function App() {
   // A canvas in a room too narrow for both is drawn over the page (item 325), so the page under it takes no focus, as under
   // Settings: Shift+Tab out of the canvas would otherwise reach a chat control nobody can see. Beside it, both take the keys.
   const [covered, setCovered] = useState(false);
+  // Mount CanvasHost lazily on the first time any job canvas opens, then keep it mounted so closing the canvas keeps
+  // any host-level subscriptions alive without pulling CanvasHost and JobCanvas into the initial bundle.
+  const [canvasMounted, setCanvasMounted] = useState(() => !!s.ui.canvas);
+  if (s.ui.canvas && !canvasMounted) setCanvasMounted(true);
   const shown = settingsOpen ? (s.ui.under ?? (s.ui.back === "session" && !s.ui.session ? "chat" : s.ui.back)) : s.ui.view;
   // the terminal panel's next tab starts in the open thread's folder (the bot's main chat: home)
   const threadCwd = shown === "chat" && bot && s.ui.thread ? ((s.threads[bot.name] ?? []).find((r) => r.thread === s.ui.thread)?.cwd ?? null) : null;
@@ -185,23 +191,43 @@ export function App() {
             element either way, so opening a canvas never redraws the chat (its draft, its scroll, a turn streaming in). */}
         <div className={`stage${s.ui.canvas ? " on" : ""}`} data-testid="stage">
         <div className="stage-page" inert={settingsOpen || (covered && !!s.ui.canvas)}>
-        {MenuPageView ? <MenuPageView /> : shown === "automations" ? (
-          <AutomationsPage />
+        {shown === "home" ? (
+          <HomePage />
+        ) : MenuPageView ? (
+          <Suspense fallback={<PageFallback />}>
+            <MenuPageView />
+          </Suspense>
+        ) : shown === "automations" ? (
+          <Suspense fallback={<PageFallback />}>
+            <AutomationsPage />
+          </Suspense>
         ) : shown === "plugins" ? (
-          <PluginsPage />
+          <Suspense fallback={<PageFallback />}>
+            <PluginsPage />
+          </Suspense>
         ) : shown === "tasks" ? (
-          <TasksPage />
+          <Suspense fallback={<PageFallback />}>
+            <TasksPage />
+          </Suspense>
         ) : shown === "updates" ? (
-          <UpdatesPage />
+          <Suspense fallback={<PageFallback />}>
+            <UpdatesPage />
+          </Suspense>
         ) : shown === "activity" ? (
-          <ActivityPage />
+          <Suspense fallback={<PageFallback />}>
+            <ActivityPage />
+          </Suspense>
         ) : shown === "session" ? (
           <Suspense fallback={null}>
             <SessionView />
           </Suspense>
         ) : <Chat />}
         </div>
-        <CanvasHost inert={settingsOpen} onOver={setCovered} />
+        {canvasMounted && (
+          <Suspense fallback={null}>
+            <CanvasHost inert={settingsOpen} onOver={setCovered} />
+          </Suspense>
+        )}
         </div>
         {term.mounted && (
           <Suspense fallback={null}>
