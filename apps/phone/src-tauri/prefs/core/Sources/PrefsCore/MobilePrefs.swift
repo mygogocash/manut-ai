@@ -44,6 +44,8 @@ public struct MobilePrefs: Equatable, Sendable {
   public static let maxPinnedTabs = 2
   public static let maxPinnedIds = 20
   public static let maxPinnedIdLength = 80
+  /// Workspace identifier length cap matching the chat-link grammar (`^[A-Za-z0-9._:-]{1,128}$`).
+  public static let maxWorkspaceIdLength = 128
   /// Hard byte ceiling checked before JSON parsing so oversized blobs are rejected immediately.
   public static let maxPayloadBytes = 4096
 
@@ -78,7 +80,7 @@ public struct MobilePrefs: Equatable, Sendable {
 
   /// Constructs a validated value: pinned tabs are deduplicated and capped to `maxPinnedTabs`, pinned IDs are
   /// filtered to opaque ASCII identifiers, deduplicated, and capped to `maxPinnedIds`, and `activeWorkspace` is kept
-  /// only when it matches `isValidPinnedId`.
+  /// only when it matches `isValidWorkspaceId`.
   public init(
     theme: MobileTheme = .system,
     oledDark: Bool = false,
@@ -94,7 +96,7 @@ public struct MobilePrefs: Equatable, Sendable {
     self.pinnedTabs = Self.dedupeTabs(pinnedTabs)
     self.pinnedIds = Self.dedupeIds(pinnedIds)
     self.tabLabels = tabLabels
-    self.activeWorkspace = activeWorkspace.flatMap { Self.isValidPinnedId($0) ? $0 : nil }
+    self.activeWorkspace = activeWorkspace.flatMap { Self.isValidWorkspaceId($0) ? $0 : nil }
   }
 
   /// Checks `^[A-Za-z0-9:_-]{1,80}$` at the UTF-8 byte level so spaces, Unicode chat text, punctuation, URLs, and
@@ -107,6 +109,23 @@ public struct MobilePrefs: Equatable, Sendable {
       let isLower = byte >= 0x61 && byte <= 0x7A
       let isDigit = byte >= 0x30 && byte <= 0x39
       let isPunct = byte == 0x3A || byte == 0x5F || byte == 0x2D
+      if !(isUpper || isLower || isDigit || isPunct) {
+        return false
+      }
+    }
+    return true
+  }
+
+  /// Checks `^[A-Za-z0-9._:-]{1,128}$` at the UTF-8 byte level so every valid workspace id (including dotted ids up to
+  /// 128 chars) round-trips while spaces, slashes, URLs, Unicode chat words, and oversized strings are rejected.
+  public static func isValidWorkspaceId(_ value: String) -> Bool {
+    let bytes = value.utf8
+    guard !bytes.isEmpty && bytes.count <= maxWorkspaceIdLength else { return false }
+    for byte in bytes {
+      let isUpper = byte >= 0x41 && byte <= 0x5A
+      let isLower = byte >= 0x61 && byte <= 0x7A
+      let isDigit = byte >= 0x30 && byte <= 0x39
+      let isPunct = byte == 0x2E || byte == 0x3A || byte == 0x5F || byte == 0x2D
       if !(isUpper || isLower || isDigit || isPunct) {
         return false
       }
@@ -293,7 +312,7 @@ public enum PrefsCodec {
     if let value = dict["activeWorkspace"] {
       if value is NSNull {
         activeWorkspace = nil
-      } else if let text = value as? String, MobilePrefs.isValidPinnedId(text) {
+      } else if let text = value as? String, MobilePrefs.isValidWorkspaceId(text) {
         activeWorkspace = text
       } else {
         throw PrefsError.invalid
@@ -349,7 +368,7 @@ public enum PrefsCodec {
     }
 
     let activeWorkspace: String?
-    if let text = dict["activeWorkspace"] as? String, MobilePrefs.isValidPinnedId(text) {
+    if let text = dict["activeWorkspace"] as? String, MobilePrefs.isValidWorkspaceId(text) {
       activeWorkspace = text
     } else {
       activeWorkspace = MobilePrefs.defaults.activeWorkspace

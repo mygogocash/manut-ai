@@ -99,6 +99,11 @@ export function usePhoneControls(input: UsePhoneControlsInput): PhoneControlsSta
   updatePrefsRef.current = updatePrefs;
   const activePrefRef = useRef(prefs.activeWorkspace);
   activePrefRef.current = prefs.activeWorkspace;
+  const activeSessionRef = useRef<{ signedIn: boolean; workspaceId: string | null }>({
+    signedIn,
+    workspaceId: workspace?.id ?? null,
+  });
+  activeSessionRef.current = { signedIn, workspaceId: workspace?.id ?? null };
 
   // Clear persisted activeWorkspace strictly when a signed-in session ends (not on initial signed-out launch or offline checks),
   // and clear held account deletion state when an explicit Sign out ends the session so another account cannot inherit it.
@@ -134,10 +139,10 @@ export function usePhoneControls(input: UsePhoneControlsInput): PhoneControlsSta
   }, []);
   const stableNow = useCallback(() => clockRef.current(), []);
 
-  const handleDeleted = useCallback(() => {
+  const handleDeleted = useCallback((detail?: { readonly jarCleanupFailed?: boolean }) => {
     updatePrefsRef.current({ activeWorkspace: null });
     deletedRef.current();
-    void accountRef.current?.accountDeleted();
+    void accountRef.current?.accountDeleted(detail);
   }, []);
 
   const client = session?.client ?? null;
@@ -153,6 +158,7 @@ export function usePhoneControls(input: UsePhoneControlsInput): PhoneControlsSta
 
   const bundle = useMemo<CloudControlsBundle | null>(() => {
     if (!factory || !client || !signedIn) return null;
+    const forWorkspaceId = workspace?.id ?? null;
     return factory({
       client,
       workspace,
@@ -162,6 +168,7 @@ export function usePhoneControls(input: UsePhoneControlsInput): PhoneControlsSta
       onEnded: handleEnded,
       onDeleted: handleDeleted,
       onChatRemoved: handleChatRemoved,
+      isStillActive: () => activeSessionRef.current.signedIn && activeSessionRef.current.workspaceId === forWorkspaceId,
     });
     // `needsAccountOnly` rebuilds the bundle when a stopped deletion enters or leaves account-only recovery.
     // oxlint-disable-next-line react/exhaustive-deps

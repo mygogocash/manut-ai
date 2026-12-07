@@ -538,6 +538,7 @@ export const en: AppStrings = {
       not_owner_now: "You no longer own one of these workspaces. Close this and look again.",
       deletion_running: "A deletion is already running. Wait a moment, then press again.",
       export_incomplete: "Part of the export could not be read. Nothing was saved. Try again.",
+      too_large: "This export is too large for the phone app. Open Manut AI in a browser (/app/) to save a copy.",
       save_failed: "The file could not be saved. Try again.",
       thread_changed: "That chat changed while you were looking. Look again.",
       thread_not_found: "That chat is gone already.",

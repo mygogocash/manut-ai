@@ -9,8 +9,23 @@ import { createCloudControlsFactory, type CloudControlsFactory, type CloudContro
 
 export type PhoneControlsOptions = CloudControlsFactoryOptions;
 
-/** Creates the phone's cloud controls factory. Accepts optional `save`, `isOnline` and `openExternal` seams for native
- *  integrations and tests while keeping all `/v1/web/*` traffic strictly on the signed-in `CloudClient` (`manut-api`). */
+/** Delivers an exported workspace JSON file on iOS through the system Web Share sheet so the person can save it to Files
+ *  or AirDrop it out of the app sandbox. Rejects (surfacing `save_failed`) when file sharing is unavailable or cancelled
+ *  instead of clicking a sandboxed Blob link that reports success without a user-accessible file. */
+export async function saveExportOnPhone(name: string, body: string): Promise<void> {
+  if (typeof File !== "function" || typeof navigator === "undefined" || typeof navigator.share !== "function" || typeof navigator.canShare !== "function") {
+    throw new Error("share_unavailable");
+  }
+  const file = new File([body], name, { type: "application/json" });
+  if (!navigator.canShare({ files: [file] })) {
+    throw new Error("share_unavailable");
+  }
+  await navigator.share({ files: [file], title: name });
+}
+
+/** Creates the phone's cloud controls factory. Defaults to `saveExportOnPhone` for production file delivery while still
+ *  accepting optional `save`, `isOnline` and `openExternal` seams for tests, keeping all `/v1/web/*` traffic strictly on
+ *  the signed-in `CloudClient` (`manut-api`). */
 export function phoneControls(options: PhoneControlsOptions = {}): CloudControlsFactory {
-  return createCloudControlsFactory(options);
+  return createCloudControlsFactory({ save: saveExportOnPhone, ...options });
 }

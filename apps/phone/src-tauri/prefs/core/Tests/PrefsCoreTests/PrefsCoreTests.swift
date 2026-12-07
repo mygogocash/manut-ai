@@ -49,6 +49,7 @@ final class PrefsCoreTests: XCTestCase {
     XCTAssertEqual(Set(PinnableTab.allCases), Set(allTabs))
 
     let maxLenId = String(repeating: "A", count: 80)
+    let maxWorkspaceId = "legacy." + String(repeating: "w", count: 121)
     let twentyIds = (1...20).map { "thread:shop_\($0)-Az09" }
     let full = MobilePrefs(
       theme: .dark,
@@ -57,7 +58,7 @@ final class PrefsCoreTests: XCTestCase {
       pinnedTabs: [.needs, .code],
       pinnedIds: [maxLenId] + Array(twentyIds.dropLast()),
       tabLabels: true,
-      activeWorkspace: maxLenId
+      activeWorkspace: maxWorkspaceId
     )
 
     let encoded = try PrefsCodec.encode(full)
@@ -70,6 +71,7 @@ final class PrefsCoreTests: XCTestCase {
     XCTAssertEqual(try PrefsCodec.decodeStrict(encodedDefault), .defaults)
     XCTAssertEqual(try PrefsCodec.decodeStrict("{\"activeWorkspace\":null}"), .defaults)
     XCTAssertEqual(try PrefsCodec.decodeStrict("{\"activeWorkspace\":\"shop_1\"}").activeWorkspace, "shop_1")
+    XCTAssertEqual(try PrefsCodec.decodeStrict("{\"activeWorkspace\":\"legacy.one\"}").activeWorkspace, "legacy.one")
 
     // Every single pinnable tab is accepted in strict decoding.
     for tab in allTabs {
@@ -149,6 +151,7 @@ final class PrefsCoreTests: XCTestCase {
   func testStrictDecodeRejectsInvalidPinnedTabsAndIds() {
     let tooManyIds = (1...21).map { "\"id_\($0)\"" }.joined(separator: ",")
     let longId = String(repeating: "x", count: 81)
+    let longWorkspaceId = String(repeating: "w", count: 129)
     let payloads = [
       "{\"pinnedTabs\":[\"home\"]}",
       "{\"pinnedTabs\":[\"manut\"]}",
@@ -171,7 +174,7 @@ final class PrefsCoreTests: XCTestCase {
       "{\"pinnedIds\":\"id_1\"}",
       "{\"pinnedIds\":[123]}",
       "{\"activeWorkspace\":\"\"}",
-      "{\"activeWorkspace\":\"\(longId)\"}",
+      "{\"activeWorkspace\":\"\(longWorkspaceId)\"}",
       "{\"activeWorkspace\":\"Baan Mali\"}",
       "{\"activeWorkspace\":\"https://manut.xyz\"}",
       "{\"activeWorkspace\":\"a/b\"}",

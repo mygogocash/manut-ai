@@ -222,4 +222,33 @@ describe("the phone's transport", () => {
     const thrown: CloudTransport = { send: () => Promise.reject(new Error("boom at https://x")), forget: () => Promise.reject(new Error("x")) };
     expect(await cloudClient(thrown).workspaces()).toEqual({ ok: false, refusal: { kind: "failed" } });
   });
+
+  it("aligns workspace IDs with the chat-link grammar and propagates too_large refusals", async () => {
+    const dotted = { id: "legacy.one", name: "Legacy", ownerName: "Fon", role: "owner", you: "o-1", ready: true };
+    const maxLen = { id: "w".repeat(128), name: "Long", ownerName: "Fon", role: "owner", you: "o-1", ready: true };
+    const tooLong = { id: "w".repeat(129), name: "Too Long", ownerName: "Fon", role: "owner", you: "o-1", ready: true };
+    const badChars = { id: "bad/id with space", name: "Bad", ownerName: "Fon", role: "owner", you: "o-1", ready: true };
+    const listed = phoneShape(() => ({ status: 200, body: { shops: [dotted, maxLen, tooLong, badChars] } }));
+    const got = await cloudClient(listed.transport).workspaces();
+    expect(got).toEqual({
+      ok: true,
+      value: {
+        signedIn: true,
+        workspaces: [
+          { id: "legacy.one", name: "Legacy", ownerName: "Fon", role: "owner", you: "o-1", ready: true },
+          { id: "w".repeat(128), name: "Long", ownerName: "Fon", role: "owner", you: "o-1", ready: true },
+        ],
+      },
+    });
+
+    const tooLargeTransport: CloudTransport = {
+      send: async () => ({ error: "too_large" }),
+      forget: async () => true,
+      mayHaveSession: async () => true,
+    };
+    expect(await cloudClient(tooLargeTransport).webShop({ workspace: "legacy.one", route: "GET /v1/web/tenant/export" })).toEqual({
+      ok: false,
+      refusal: { kind: "failed", tooLarge: true },
+    });
+  });
 });

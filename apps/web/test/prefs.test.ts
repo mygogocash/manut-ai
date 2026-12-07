@@ -158,7 +158,7 @@ describe("mobile prefs schema and fail-closed validation", () => {
       { pinnedIds: ["dup", "dup"] },
       { pinnedIds: Array.from({ length: 21 }, (_, i) => `id_${i}`) },
       { activeWorkspace: "" },
-      { activeWorkspace: "a".repeat(81) },
+      { activeWorkspace: "a".repeat(129) },
       { activeWorkspace: "Baan Mali" },
       { activeWorkspace: "https://manut.xyz" },
       { activeWorkspace: 123 },
@@ -166,6 +166,8 @@ describe("mobile prefs schema and fail-closed validation", () => {
     for (const bad of invalidInputs) {
       expect(validateMobilePrefsStrict(bad).ok).toBe(false);
     }
+    expect(validateMobilePrefsStrict({ activeWorkspace: "legacy.one" }).ok).toBe(true);
+    expect(validateMobilePrefsStrict({ activeWorkspace: "a".repeat(128) }).ok).toBe(true);
   });
 
   it("serializes only the six allowlisted keys even if cast with extra properties", () => {

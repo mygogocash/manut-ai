@@ -12,6 +12,8 @@
 // Answers and refusals are typed the same on both platforms. Item 341c moved `/app/`'s sign-in, sign-out and list of
 // workspaces onto it; later items move the rest of `/app/`'s calls, and add the other `/v1/web/*` routes as they need them.
 
+import { isWorkspaceId } from "../prefsSchema";
+
 /** The methods the web app's routes take. The phone's plugin sends no others. */
 export type CloudMethod = "GET" | "POST" | "PUT";
 
@@ -25,11 +27,12 @@ export interface CloudRequest {
 }
 
 /** A transport's answer: a status with its body read as JSON (whatever the status), or why there is none. `offline` is
- *  no network or no reply; `failed` is everything else, an answer that is not JSON included. `retryAfter` is the
- *  `retry-after` header's whole seconds where the transport can read headers (the web's; the plugin hands the page none). */
+ *  no network or no reply; `too_large` is an answer over the phone's 16 MiB cap; `failed` is everything else, an answer
+ *  that is not JSON included. `retryAfter` is the `retry-after` header's whole seconds where the transport can read
+ *  headers (the web's; the plugin hands the page none). */
 export type CloudReply =
   | { readonly status: number; readonly body: unknown; readonly retryAfter?: number }
-  | { readonly error: "offline" | "failed" };
+  | { readonly error: "offline" | "failed" | "too_large" };
 
 /** What a platform gives the client. */
 export interface CloudTransport {
@@ -46,8 +49,9 @@ export interface CloudTransport {
 /** Why a call came to nothing: no network, no usable answer, or the API's own refusal with what the contract puts in it. */
 export type CloudRefusal =
   | { readonly kind: "offline" }
-  /** `sessionEnded` is set by a sign-out the server did end but whose device-side forgetting failed. */
-  | { readonly kind: "failed"; readonly sessionEnded?: true }
+  /** `sessionEnded` is set by a sign-out the server did end but whose device-side forgetting failed; `tooLarge` is set when
+   *  the phone's transport cancelled an answer above its 16 MiB response cap. */
+  | { readonly kind: "failed"; readonly sessionEnded?: true; readonly tooLarge?: true }
   | {
       readonly kind: "refused";
       readonly status: number;
@@ -81,7 +85,7 @@ export interface CloudWorkspace {
 /** Who the device's session is: signed in, with their workspaces; or signed out, with whether signing in by email is on. */
 export type CloudSession =
   | { readonly signedIn: true; readonly workspaces: readonly CloudWorkspace[] }
-  | { readonly signedIn: false; readonly emailSignIn: boolean };
+  | { readonly signedIn: false; readonly emailSignIn: boolean; readonly jarCleanupFailed?: true };
 
 /** A web route's answer passed on as it came, for the routes whose every answer is one to show (the approvals). This is
  *  the one place the client does not read field by field: `body` keeps any extra property the API sent, so a caller reads
@@ -89,6 +93,8 @@ export type CloudSession =
 export interface CloudAnswer {
   readonly status: number;
   readonly body: unknown;
+  /** True when a 200 account deletion confirmed server-side erasure but this device's Keychain jar could not be cleared yet. */
+  readonly jarCleanupFailed?: true;
 }
 
 /** The exact shop-scoped `/v1/web/*` control routes the shared cloud client may call (items 344a, 344b, 344d).
@@ -209,7 +215,7 @@ export function workspacesOf(body: unknown): CloudWorkspace[] {
   for (const entry of entries) {
     if (!isRecord(entry)) continue;
     const { id, name, ownerName, role, you, ready } = entry;
-    if (typeof id !== "string" || !id || seen.has(id) || typeof name !== "string" || typeof ownerName !== "string") continue;
+    if (!isWorkspaceId(id) || seen.has(id) || typeof name !== "string" || typeof ownerName !== "string") continue;
     if ((role !== "owner" && role !== "helper") || typeof ready !== "boolean") continue;
     seen.add(id);
     out.push({ id, name, ownerName, role, you: typeof you === "string" && you ? you : null, ready });
@@ -227,10 +233,13 @@ export function cloudClient(transport: CloudTransport): CloudClient {
     }
   }
 
+  const errorRefusal = (error: "offline" | "failed" | "too_large"): CloudRefusal =>
+    error === "too_large" ? { kind: "failed", tooLarge: true } : { kind: error };
+
   /** A call whose good answer is read by `read`; null from `read` is an answer the client cannot use. */
   async function call<T>(request: CloudRequest, read: (body: unknown) => T | null): Promise<CloudResult<T>> {
     const reply = await send(request);
-    if ("error" in reply) return no({ kind: reply.error });
+    if ("error" in reply) return no(errorRefusal(reply.error));
     if (!good(reply.status)) return no(refusalOf(reply));
     const value = read(reply.body);
     return value === null ? no({ kind: "failed" }) : ok(value);
@@ -239,7 +248,7 @@ export function cloudClient(transport: CloudTransport): CloudClient {
   /** One send whose every answer is passed on, whatever its status. */
   async function plain(request: CloudRequest): Promise<CloudResult<CloudAnswer>> {
     const reply = await send(request);
-    if ("error" in reply) return no({ kind: reply.error });
+    if ("error" in reply) return no(errorRefusal(reply.error));
     return ok({ status: reply.status, body: reply.body });
   }
 
@@ -250,6 +259,21 @@ export function cloudClient(transport: CloudTransport): CloudClient {
   // cookies. `warm` is that knowledge; `leading` is the read that is finding out.
   let warm = false;
   let leading: Promise<unknown> | null = null;
+  // Tracks a failed Keychain jar clear after a confirmed 200 account deletion so the next check retries only `forget()`
+  // without repeating the deletion POST or reusing dead cookies.
+  let pendingJarForget = false;
+
+  async function retryPendingJarForget(): Promise<boolean> {
+    if (!pendingJarForget) return true;
+    let forgotten = false;
+    try {
+      forgotten = await transport.forget();
+    } catch {
+      forgotten = false;
+    }
+    if (forgotten) pendingJarForget = false;
+    return forgotten;
+  }
 
   const signedOut = (result: CloudResult<CloudAnswer>): boolean =>
     result.ok && result.value.status === 401 && isRecord(result.value.body) && result.value.body.error === "signed_out";
@@ -287,13 +311,20 @@ export function cloudClient(transport: CloudTransport): CloudClient {
         return expiresIn === undefined || resendIn === undefined ? null : { expiresIn, resendIn };
       }),
 
-    signIn: (email, code) => {
-      // A new sign-in is a new session: the first reads under it find out again whether it stands.
+    signIn: async (email, code) => {
+      // A new sign-in is a new session: retry any pending dead-jar clear first, then establish the fresh session.
+      await retryPendingJarForget();
       warm = false;
-      return call({ method: "POST", path: "/v1/web/sign-in", body: { email, code } }, () => true as const);
+      const result = await call({ method: "POST", path: "/v1/web/sign-in", body: { email, code } }, () => true as const);
+      if (result.ok) pendingJarForget = false;
+      return result;
     },
 
     workspaces: async () => {
+      if (pendingJarForget) {
+        const cleared = await retryPendingJarForget();
+        if (!cleared) return ok({ signedIn: false, emailSignIn: true, jarCleanupFailed: true });
+      }
       if (transport.mayHaveSession) {
         let may = true;
         try {
@@ -305,7 +336,7 @@ export function cloudClient(transport: CloudTransport): CloudClient {
         if (!may) return ok({ signedIn: false, emailSignIn: true });
       }
       const reply = await send({ method: "POST", path: "/v1/web/shops", body: {} });
-      if ("error" in reply) return no({ kind: reply.error });
+      if ("error" in reply) return no(errorRefusal(reply.error));
       if (good(reply.status) && isRecord(reply.body) && Array.isArray(reply.body.shops)) {
         return ok({ signedIn: true, workspaces: workspacesOf(reply.body) });
       }
@@ -326,7 +357,7 @@ export function cloudClient(transport: CloudTransport): CloudClient {
 
     signOut: async () => {
       const reply = await send({ method: "POST", path: "/v1/web/sign-out", body: {} });
-      if ("error" in reply) return no({ kind: reply.error });
+      if ("error" in reply) return no(errorRefusal(reply.error));
       // An answer of signed out means the server holds no session for this device either, so it is forgotten as after a
       // sign-out that worked. Any other refusal keeps it: the person is told, and can try again.
       const ended = good(reply.status) || (reply.status === 401 && isRecord(reply.body) && reply.body.error === "signed_out");
@@ -392,13 +423,20 @@ export function cloudClient(transport: CloudTransport): CloudClient {
         body: { owned: owned.map(({ shop, name }) => ({ shop, name })) },
       });
       if (result.ok && result.value.status === 200 && isRecord(result.value.body) && result.value.body.deleted === true) {
-        // The server cleared every session cookie on 200; reset the refresh gate and wipe this device's Keychain jar immediately.
+        // The server cleared every session cookie on 200; reset the refresh gate and attempt to wipe this device's Keychain jar.
+        // If `forget()` fails, keep the confirmed 200 outcome (never repeat the deletion POST) and track retryable jar cleanup.
         warm = false;
+        let forgotten = false;
         try {
-          await transport.forget();
+          forgotten = await transport.forget();
         } catch {
-          // The server already deleted the account; a device-side jar refusal must not mask the confirmed 200 outcome.
+          forgotten = false;
         }
+        if (!forgotten) {
+          pendingJarForget = true;
+          return ok({ ...result.value, jarCleanupFailed: true });
+        }
+        pendingJarForget = false;
       }
       return result;
     },

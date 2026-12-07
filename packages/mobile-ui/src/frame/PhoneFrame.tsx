@@ -239,6 +239,9 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     topNow.current = next;
     setTop(next);
   }, []);
+  // Where the focus goes after the next render: the page's title when a page was opened or a control page was removed (so
+  // a screen reader says where it is), the menu button when the drawer was closed without going anywhere.
+  const refocus = useRef<"title" | "menu" | null>(null);
   // Live More and Settings cloud controls (item 344d): workspace switcher, Budget, Scheduled, Customize, Sites and Data
   // controls wired through the host's cloud controls seam once signed in, with owner vs helper scoping matching `/app/`.
   const moveRef = useRef<((next: Stack<Page>) => void) | null>(null);
@@ -248,13 +251,30 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   const onAccountDeleted = useCallback(() => {
     putTop(null);
     setMenu(false);
-    setStack((was) => (was && (topOf(was).kind === "data" || topOf(was).kind === "scheduled" || topOf(was).kind === "customize" || topOf(was).kind === "sites") ? rootOf<Page>({ kind: "more" }) : was));
+    setStack((was) => {
+      if (was && (topOf(was).kind === "data" || topOf(was).kind === "scheduled" || topOf(was).kind === "customize" || topOf(was).kind === "sites")) {
+        refocus.current = "title";
+        return rootOf<Page>({ kind: "more" });
+      }
+      return was;
+    });
   }, [putTop]);
   const { retryThreads } = reads;
+  const retryThreadsRef = useRef(retryThreads);
+  retryThreadsRef.current = retryThreads;
+  const activeWorkspaceRef = useRef<string | null>(workspace?.id ?? null);
+  activeWorkspaceRef.current = workspace?.id ?? null;
   const sayToast = toasts.say;
-  // After Data controls deletes a chat on the server, wipe the sealed offline copy first so deleted messages never stay on
-  // disk (surfacing an honest warning if native erase fails), then refresh the drawer's cloud thread list from the server.
+  // After Data controls deletes a chat on the server (or fails ambiguously post-dispatch), wipe the sealed offline copy first
+  // so deleted messages never stay on disk (surfacing an honest warning if native erase fails), then refresh the drawer's cloud
+  // thread list only if the same workspace is still active so a concurrent A -> B switch never loads A's threads over B.
   const onChatRemoved = useCallback(() => {
+    const forWorkspace = activeWorkspaceRef.current;
+    const refreshIfSame = () => {
+      if (forWorkspace !== null && activeWorkspaceRef.current === forWorkspace) {
+        void retryThreadsRef.current();
+      }
+    };
     if (copy) {
       offlineErasing(copy);
       void copy
@@ -271,11 +291,11 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
             haptics?.notification("warning");
           },
         )
-        .finally(() => void retryThreads());
+        .finally(refreshIfSame);
       return;
     }
-    void retryThreads();
-  }, [copy, retryThreads, sayToast, haptics]);
+    refreshIfSame();
+  }, [copy, sayToast, haptics]);
   const controls = usePhoneControls({
     factory: host.controls,
     session,
@@ -320,9 +340,6 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   const shellHost = useMemo(() => (sw ? { ...host, onSearch: openSearch, onSettings: openSettings } : host), [host, sw, openSearch, openSettings]);
   const frame = useRef<HTMLDivElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
-  // Where the focus goes after the next render: the page's title when a page was opened (so a screen reader says where it
-  // is), the menu button when the drawer was closed without going anywhere.
-  const refocus = useRef<"title" | "menu" | null>(null);
 
   const page = stack ? topOf(stack) : null;
   const ready = machines?.ready === true;
@@ -455,7 +472,9 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     (page?.kind === "sites" && !controls.bundle?.sites) ||
     (page?.kind === "data" && !controls.bundle?.data);
   useEffect(() => {
-    if (controlUnavailable) setStack(rootOf<Page>({ kind: "more" }));
+    if (!controlUnavailable) return;
+    refocus.current = "title";
+    setStack(rootOf<Page>({ kind: "more" }));
   }, [controlUnavailable]);
   const activeWsId = workspace?.id ?? null;
   const prevWsId = useRef<string | null>(activeWsId);
@@ -463,7 +482,13 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     const previous = prevWsId.current;
     prevWsId.current = activeWsId;
     if (previous !== null && activeWsId !== null && previous !== activeWsId) {
-      setStack((was) => (was && topOf(was).kind === "cloud" ? rootOf<Page>({ kind: "manut" }) : was));
+      setStack((was) => {
+        if (was && topOf(was).kind === "cloud") {
+          refocus.current = "title";
+          return rootOf<Page>({ kind: "manut" });
+        }
+        return was;
+      });
     }
   }, [activeWsId]);
   /** A drawer row and a page's link open a root; a card (`again`) opens its chat on top of the page it is on, with Back, and
@@ -600,7 +625,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     content =
       cloudOn && session && workspace ? (
         <CloudChatPage
-          key={page.thread}
+          key={`${workspace.id}\n${page.thread}`}
           client={session.client}
           workspace={workspace}
           thread={page.thread}

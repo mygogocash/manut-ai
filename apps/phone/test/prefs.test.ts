@@ -21,6 +21,7 @@ import {
   PINNED_ID_MAX_LEN,
   PREFS_PLUGIN_NAME,
   serializeMobilePrefs,
+  WORKSPACE_ID_MAX_LEN,
   type MobilePrefsBacking,
   type PrefsPluginCall,
 } from "../src/prefs";
@@ -357,6 +358,7 @@ describe("cross-language schema parity with Swift PrefsCore and Tauri capability
     expect(swiftSchema).toContain(`maxPinnedTabs = ${MAX_PINNED_TABS}`);
     expect(swiftSchema).toContain(`maxPinnedIds = ${MAX_PINNED_IDS}`);
     expect(swiftSchema).toContain(`maxPinnedIdLength = ${PINNED_ID_MAX_LEN}`);
+    expect(swiftSchema).toContain(`maxWorkspaceIdLength = ${WORKSPACE_ID_MAX_LEN}`);
     expect(swiftSchema).toContain(`maxPayloadBytes = ${MAX_MOBILE_PREFS_BYTES}`);
 
     for (const key of MOBILE_PREFS_KEYS) {

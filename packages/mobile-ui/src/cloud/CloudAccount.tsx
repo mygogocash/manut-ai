@@ -151,8 +151,13 @@ export function useCloudAccount(client: CloudClient, w: CloudWords, clock: () =>
     if (result.ok && !result.value.signedIn) void signedOut();
     if (!live.current) return;
     if (!result.ok) setPhase({ name: "unreachable", offline: offline(result.refusal) });
-    else if (result.value.signedIn) setPhase({ name: "in", workspaces: result.value.workspaces });
-    else setPhase(result.value.emailSignIn ? { name: "out" } : { name: "off" });
+    else if (result.value.signedIn) {
+      setSignOutError(null);
+      setPhase({ name: "in", workspaces: result.value.workspaces });
+    } else {
+      setSignOutError(result.value.jarCleanupFailed ? w.signOutEnded : null);
+      setPhase(result.value.emailSignIn ? { name: "out" } : { name: "off" });
+    }
   }
 
   // Reads who is signed in once, when the card first shows.
@@ -358,19 +363,22 @@ export function useCloudAccount(client: CloudClient, w: CloudWords, clock: () =>
     });
   }
 
-  /** Ends the signed-in session in memory and wipes the sealed offline copy after `POST /v1/web/account/deletion`
-   *  answered 200. Invalidates any in-flight workspace check and sends no sign-out request, since the server already
-   *  deleted the account and cleared every session cookie. */
-  async function accountDeleted(): Promise<void> {
-    seq.current += 1;
+  /** Ends the signed-in session in memory immediately and wipes the sealed offline copy after `POST /v1/web/account/deletion`
+   *  answered 200. Leaves the signed-in phase before awaiting the offline wipe so private workspace data never remains
+   *  rendered during a slow erase, invalidates any in-flight workspace check, and never clobbers a newer sign-in if cleanup
+   *  finishes late. */
+  async function accountDeleted(options?: { jarCleanupFailed?: boolean }): Promise<void> {
+    const mine = ++seq.current;
+    if (live.current) {
+      setCode("");
+      setEmailError(null);
+      setCodeError(null);
+      setNotice(null);
+      setSignOutError(options?.jarCleanupFailed ? w.signOutEnded : null);
+      setPhase({ name: "out" });
+    }
     await signedOut();
-    if (!live.current) return;
-    setCode("");
-    setEmailError(null);
-    setCodeError(null);
-    setNotice(null);
-    setSignOutError(null);
-    setPhase({ name: "out" });
+    if (!live.current || mine !== seq.current) return;
   }
 
   return {

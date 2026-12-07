@@ -18,7 +18,7 @@ import {
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { phoneApi, phoneTransport, type PluginCall } from "../src/api";
-import { phoneControls } from "../src/controls";
+import { phoneControls, saveExportOnPhone } from "../src/controls";
 import { grantFloor } from "../src/grantFloor";
 import { PhoneFrame } from "../src/host";
 import { createPhonePrefsStore, type PrefsPluginCall } from "../src/prefs";
@@ -134,7 +134,9 @@ function makePhoneHarness(options: {
     ],
     deletionMode: "ok" as "ok" | "incomplete_once",
     online: options.online ?? true,
+    exportTooLarge: false,
     offlineClearFails: false,
+    offlineClearGate: null as null | Promise<void>,
     apiCleared: 0,
     offlineCleared: 0,
     prefsDoc: options.initialPrefs ?? null,
@@ -291,10 +293,12 @@ function makePhoneHarness(options: {
     // Data controls: export, threads, chat removal, account deletion
     if (method === "GET" && path === "/v1/web/tenant/export") {
       if (shop !== OWNER_WS.id) return json(403, { error: "owner_only" });
+      if (state.exportTooLarge) return { error: "too_large" };
       return json(200, { tenant: shop, exportedAt: "2026-12-07T03:00:00Z", threads: state.threads });
     }
     if (method === "GET" && path === "/v1/web/chat/threads") {
-      if (shop !== OWNER_WS.id) return json(403, { error: "owner_only" });
+      const ws = state.workspaces.find((w) => w.id === shop);
+      if (!ws || ws.role !== "owner") return json(403, { error: "owner_only" });
       return json(200, { threads: state.threads });
     }
     if (method === "POST" && path === "/v1/web/chat/threads/removal") {
@@ -348,6 +352,7 @@ function makePhoneHarness(options: {
     turnOff: offlineStatus,
     clear: async () => {
       state.offlineCleared += 1;
+      if (state.offlineClearGate) await state.offlineClearGate;
       if (state.offlineClearFails) return { ok: false as const, refusal: "failed" as const };
       return offlineStatus();
     },
@@ -357,7 +362,9 @@ function makePhoneHarness(options: {
 
   const transport = phoneTransport(phoneApi(apiCall));
   const controls = phoneControls({
-    save: (name, body) => state.savedFiles.push({ name, body }),
+    save: (name, body) => {
+      state.savedFiles.push({ name, body });
+    },
     isOnline: () => state.online,
     openExternal: (url) => state.openedExternal.push(url),
   });
@@ -669,6 +676,82 @@ describe("signed-in owner live controls on the phone host (item 344d)", () => {
     fireEvent.click(await within(chatCard).findByTestId("chat-delete-yes"));
     await waitFor(() => expect(screen.queryByText("Restock jasmine rice")).toBeNull());
     expect((await screen.findAllByText(offlineEn.failed)).length).toBeGreaterThan(0);
+  });
+
+  it("delivers production iOS exports via Web Share, surfaces too_large recovery for >16 MiB exports, and skips stale thread refresh after workspace switch", async () => {
+    // 1. `saveExportOnPhone` uses navigator.share({ files }) when supported and fails closed otherwise (never a Blob click).
+    const shared: ShareData[] = [];
+    const origShare = navigator.share;
+    const origCanShare = navigator.canShare;
+    Object.defineProperty(navigator, "canShare", { configurable: true, value: () => true });
+    Object.defineProperty(navigator, "share", {
+      configurable: true,
+      value: async (data: ShareData) => {
+        shared.push(data);
+      },
+    });
+    try {
+      await saveExportOnPhone("export.json", "{\"tenant\":\"t_owner\"}");
+      expect(shared).toHaveLength(1);
+      expect(shared[0]?.files?.[0]?.name).toBe("export.json");
+
+      // Unavailable file sharing rejects cleanly so `exportData` returns `save_failed`.
+      Object.defineProperty(navigator, "canShare", { configurable: true, value: () => false });
+      await expect(saveExportOnPhone("export.json", "{}")).rejects.toThrow("share_unavailable");
+    } finally {
+      Object.defineProperty(navigator, "share", { configurable: true, value: origShare });
+      Object.defineProperty(navigator, "canShare", { configurable: true, value: origCanShare });
+    }
+
+    // 2. Exports above the 16 MiB native cap surface `too_large` directing the owner to `/app/`.
+    const dottedOwner: CloudWorkspace = { id: "legacy.one", name: "Legacy Shop", ownerName: "Fon", role: "owner", you: "o-1", ready: true };
+    const h = makePhoneHarness({ workspaces: [OWNER_WS, dottedOwner] });
+    h.state.exportTooLarge = true;
+    await screen.findByTestId("cloud-manut");
+    await openMore();
+    fireEvent.click(screen.getByTestId("more-settings"));
+    fireEvent.click(await screen.findByTestId("settings-data"));
+    fireEvent.click(await screen.findByTestId("export"));
+    expect((await screen.findByTestId("export-error")).textContent).toBe(s.data!.refusal.too_large);
+
+    // 3. Switching from workspace A to dotted workspace `legacy.one` while offline clear is pending skips A's stale thread retry,
+    //    and persists `legacy.one` cleanly into manut-prefs.
+    const clearGate = deferred<void>();
+    h.state.offlineClearGate = clearGate.promise;
+    const chatsSection = await screen.findByTestId("data-chats");
+    const chatCard = (await within(chatsSection).findByText("Restock jasmine rice")).closest("li")!;
+    fireEvent.click(within(chatCard).getByTestId("chat-delete"));
+    fireEvent.click(await within(chatCard).findByTestId("chat-delete-yes"));
+    await waitFor(() => expect(h.state.offlineCleared).toBe(1));
+
+    // Switch to `legacy.one` while A's `copy.clear()` is still awaiting `clearGate`.
+    fireEvent.click(screen.getByTestId("shell-back"));
+    await screen.findByTestId("more-grid");
+    fireEvent.click(screen.getByTestId("more-settings"));
+    const group = await screen.findByTestId("settings-workspaces");
+    fireEvent.click(within(group).getByText("Legacy Shop"));
+    await waitFor(() => expect(JSON.parse(h.state.prefsDoc!).activeWorkspace).toBe("legacy.one"));
+
+    const threadsForOwnerBefore = h.requests.filter((r) => r.path === "/v1/web/chat/threads?shop=t_owner").length;
+    clearGate.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(h.requests.filter((r) => r.path === "/v1/web/chat/threads?shop=t_owner").length).toBe(threadsForOwnerBefore);
+    h.view.unmount();
+
+    // 4. Account deletion with a paired Mac keeps the shell open and moves focus to More's page title.
+    const paired = makePhoneHarness({ workspaces: [OWNER_WS], paired: true });
+    await screen.findByTestId("phone-sheet");
+    fireEvent.click(screen.getByTestId("phone-sheet-later"));
+    await openMore();
+    fireEvent.click(screen.getByTestId("more-settings"));
+    fireEvent.click(await screen.findByTestId("settings-data"));
+    await screen.findByTestId("data-controls");
+    fireEvent.change(screen.getByTestId("account-name"), { target: { value: "Baan Mali" } });
+    fireEvent.click(screen.getByTestId("account-delete"));
+    await screen.findByTestId("more-grid");
+    await waitFor(() => expect(document.activeElement?.tagName).toBe("H1"));
+    expect(paired.state.apiCleared).toBe(1);
   });
 });
 

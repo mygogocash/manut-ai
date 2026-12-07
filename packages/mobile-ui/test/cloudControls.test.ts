@@ -564,4 +564,253 @@ describe("cloudSitesApi and cloudDataApi security and offline rules", () => {
       unsub();
     }
   });
+
+  it("reopens on 401 session_ended and retries safe GET once, never replaying POST writes", async () => {
+    let listCalls = 0;
+    let pauseCalls = 0;
+    let reopenCalls = 0;
+    let ended = 0;
+    const { client } = makeTransport((req) => {
+      if (req.path === "/v1/web/shops") {
+        reopenCalls += 1;
+        return { status: 200, body: { shops: [{ id: SHOP, name: "Shop A", ownerName: "Fon", role: "owner", you: "o-1", ready: true }] } };
+      }
+      if (req.path === "/v1/web/routines") {
+        listCalls += 1;
+        return listCalls === 1
+          ? { status: 401, body: { error: "session_ended" } }
+          : { status: 200, body: { routines: [] } };
+      }
+      if (req.path === "/v1/web/routines/pause") {
+        pauseCalls += 1;
+        return { status: 401, body: { error: "session_ended" } };
+      }
+      return { status: 500, body: {} };
+    });
+    const api = cloudScheduledApi(client, SHOP, { now: () => NOW, onEnded: () => (ended += 1) });
+    expect(await api.list()).toEqual({ ok: true, value: [] });
+    expect(listCalls).toBe(2);
+    expect(reopenCalls).toBe(1);
+    expect(ended).toBe(0);
+
+    // POST write on 401 session_ended reopens once for manual retry but never replays the POST.
+    expect(await api.pause("rt-1")).toEqual({ ok: false, code: "session_ended" });
+    expect(pauseCalls).toBe(1);
+    expect(reopenCalls).toBe(2);
+    expect(ended).toBe(0);
+
+    // If reopen reveals the account is signed out, `onEnded` fires and returns `signed_out`.
+    const signedOutClient = makeTransport((req) =>
+      req.path === "/v1/web/shops"
+        ? { status: 401, body: { error: "signed_out", emailSignIn: true } }
+        : { status: 401, body: { error: "session_ended" } },
+    ).client;
+    let signedOutEnded = 0;
+    const apiOut = cloudScheduledApi(signedOutClient, SHOP, { now: () => NOW, onEnded: () => (signedOutEnded += 1) });
+    expect(await apiOut.list()).toEqual({ ok: false, code: "signed_out" });
+    expect(signedOutEnded).toBe(1);
+  });
+
+  it("stages Scheduled list parsing so a malformed sibling row never mutates allowance rules", async () => {
+    let calls = 0;
+    const { client, sent } = makeTransport((req) => {
+      if (req.path === "/v1/web/routines") {
+        calls += 1;
+        if (calls === 1) {
+          return {
+            status: 200,
+            body: {
+              routines: [
+                {
+                  id: "rt-1",
+                  name: "Night replies",
+                  when: "21:00 to 08:00",
+                  action: "reply",
+                  timeZone: "Asia/Bangkok",
+                  paused: false,
+                  next: null,
+                  trigger: { kind: "window", from: "21:00", to: "08:00" },
+                  allowable: true,
+                  allowance: null,
+                },
+              ],
+            },
+          };
+        }
+        // Second list tries to shift rt-1 to an ineligible action, then fails validation on the sibling row.
+        return {
+          status: 200,
+          body: {
+            routines: [
+              {
+                id: "rt-1",
+                name: "Night replies",
+                when: "21:00 to 08:00",
+                action: "brief",
+                timeZone: "Asia/Bangkok",
+                paused: false,
+                next: null,
+                trigger: { kind: "cron" },
+                allowable: false,
+                allowance: null,
+              },
+              { id: 123 },
+            ],
+          },
+        };
+      }
+      if (req.path === "/v1/web/routines/allowance") {
+        return {
+          status: 200,
+          body: {
+            routine: {
+              id: "rt-1",
+              name: "Night replies",
+              when: "21:00 to 08:00",
+              action: "reply",
+              timeZone: "Asia/Bangkok",
+              paused: false,
+              next: null,
+              trigger: { kind: "window", from: "21:00", to: "08:00" },
+              allowable: true,
+              allowance: { from: "21:00", to: "08:00" },
+            },
+          },
+        };
+      }
+      return { status: 500, body: {} };
+    });
+
+    const api = cloudScheduledApi(client, SHOP, { now: () => NOW });
+    expect((await api.list()).ok).toBe(true);
+    expect(await api.list()).toEqual({ ok: false, code: "bad_response" });
+    // Because the rejected second list did not mutate `rules`, `allow("rt-1")` still succeeds against the accepted rule.
+    expect((await api.allow("rt-1")).ok).toBe(true);
+    expect(sent.some((r) => r.path === "/v1/web/routines/allowance")).toBe(true);
+  });
+
+  it("rejects mismatched ask.revision on step-3 remove, forget, and removeChat, and wipes offline copy on uncertain chat delete", async () => {
+    let step3Calls = 0;
+    const { client } = makeTransport((req) => {
+      if (req.path === "/v1/web/routines/removal") {
+        return {
+          status: 200,
+          body: {
+            request: makeCommandRequest("ask-rt", { action: "routine.remove", routineId: "rt-1", name: "Check", tenant: SHOP }, { revision: 2 }),
+          },
+        };
+      }
+      if (req.path === "/v1/web/memory/removal") {
+        return {
+          status: 200,
+          body: {
+            request: makeCommandRequest("ask-mem", { action: "memory.forget", factId: "f-1", text: "Fact", tenant: SHOP }, { revision: 2 }),
+          },
+        };
+      }
+      if (req.path === "/v1/web/chat/threads/removal") {
+        return {
+          status: 200,
+          body: {
+            request: makeCommandRequest("ask-chat", { action: "chat.thread.remove", threadId: "ch-1", title: "Order", tenant: SHOP }, { revision: 2 }),
+          },
+        };
+      }
+      if (req.path.endsWith("/decision")) {
+        const body = req.body as { approval: string; seenRevision: number };
+        return { status: 200, body: { decision: makeOwnerDecision(body.approval, "remove", body.seenRevision) } };
+      }
+      step3Calls += 1;
+      return { status: 500, body: { error: "internal" } };
+    });
+
+    const sched = cloudScheduledApi(client, SHOP, { now: () => NOW });
+    const rtAsk = await sched.openRemoval({ id: "rt-1", name: "Check", when: "08:00", paused: false, next: null, night: null, window: null });
+    if (!rtAsk.ok) throw new Error("expected rtAsk");
+    expect(await sched.decideRemoval(rtAsk.value, true)).toEqual({ ok: true, value: null });
+    expect(await sched.remove("rt-1", { ...rtAsk.value, revision: 1 })).toEqual({ ok: false, code: "approval_required" });
+
+    const cust = cloudCustomizeApi(client, SHOP, WORDS, { now: () => NOW });
+    const fact = { id: "f-1", text: "Fact", status: "confirmed" as const, source: WORDS.sourceOwner, corrected: false };
+    const memAsk = await cust.openForget(fact);
+    if (!memAsk.ok) throw new Error("expected memAsk");
+    expect(await cust.decideForget(memAsk.value, true)).toEqual({ ok: true, value: null });
+    expect(await cust.forget(fact, { ...memAsk.value, revision: 1 })).toEqual({ ok: false, code: "approval_required" });
+
+    const removedOffline: string[] = [];
+    const data = cloudDataApi(client, SHOP, [], { now: () => NOW, onDeleted: () => {}, onChatRemoved: (id) => removedOffline.push(id) });
+    const chat = { id: "ch-1", title: "Order", messageCount: 2 };
+    const chatAsk = await data.openChatRemoval(chat);
+    if (!chatAsk.ok) throw new Error("expected chatAsk");
+    expect(await data.decideChatRemoval(chatAsk.value, true)).toEqual({ ok: true, value: null });
+    expect(await data.removeChat(chat, { ...chatAsk.value, revision: 1 })).toEqual({ ok: false, code: "approval_required" });
+    expect(step3Calls).toBe(0);
+    expect(removedOffline).toEqual([]);
+
+    // Now send with the matching revision: post-dispatch 500 consumes the approval and triggers fail-closed offline wipe.
+    expect(await data.removeChat(chat, chatAsk.value)).toEqual({ ok: false, code: "internal" });
+    expect(step3Calls).toBe(1);
+    expect(removedOffline).toEqual(["ch-1"]);
+    expect(await data.removeChat(chat, chatAsk.value)).toEqual({ ok: false, code: "approval_required" });
+  });
+
+  it("handles too_large exports, skips save when workspace switches mid-export, and retries only forget() after failed Keychain cleanup", async () => {
+    const saved: string[] = [];
+    const tooLargeClient = makeTransport(() => ({ error: "too_large" })).client;
+    const tooLargeData = cloudDataApi(tooLargeClient, SHOP, [], { now: () => NOW, onDeleted: () => {}, save: (name) => { saved.push(name); } });
+    expect(await tooLargeData.exportData()).toEqual({ ok: false, code: "too_large" });
+    expect(saved).toEqual([]);
+
+    // Workspace switching while GET /v1/web/tenant/export is in flight skips save().
+    const gate = deferred<CloudReply>();
+    let stillActive = true;
+    const slowClient = makeTransport(() => gate.promise).client;
+    const slowData = cloudDataApi(slowClient, SHOP, [], {
+      now: () => NOW,
+      onDeleted: () => {},
+      isStillActive: () => stillActive,
+      save: async (name) => { saved.push(name); },
+    });
+    const exporting = slowData.exportData();
+    stillActive = false;
+    gate.resolve({ status: 200, body: { tenant: SHOP, chats: [] } });
+    expect(await exporting).toEqual({ ok: false, code: "workspace_changed" });
+    expect(saved).toEqual([]);
+
+    // Confirmed 200 account deletion with failing transport.forget() never repeats deletion POST and retries only forget() on check.
+    let forgetAttempts = 0;
+    let forgetSucceeds = false;
+    const deletionRequests: CloudRequest[] = [];
+    const jarTransport: CloudTransport = {
+      send: async (req) => {
+        deletionRequests.push(req);
+        if (req.path === "/v1/web/account/deletion") return { status: 200, body: { deleted: true } };
+        return { status: 200, body: { shops: [] } };
+      },
+      forget: async () => {
+        forgetAttempts += 1;
+        return forgetSucceeds;
+      },
+      mayHaveSession: async () => !forgetSucceeds,
+    };
+    const jarClient = cloudClient(jarTransport);
+    const deletedDetails: Array<{ readonly jarCleanupFailed?: boolean } | undefined> = [];
+    const jarData = cloudDataApi(jarClient, SHOP, [], {
+      now: () => NOW,
+      onDeleted: (detail) => deletedDetails.push(detail),
+    });
+    expect(await jarData.deleteAccount([{ shop: SHOP, name: "Shop A" }])).toEqual({ ok: true, value: null });
+    expect(deletedDetails).toEqual([{ jarCleanupFailed: true }]);
+    expect(forgetAttempts).toBe(1);
+
+    // Next workspaces() check retries ONLY forget(), reports jarCleanupFailed while failing, then clears once forget() succeeds.
+    expect(await jarClient.workspaces()).toEqual({ ok: true, value: { signedIn: false, emailSignIn: true, jarCleanupFailed: true } });
+    expect(forgetAttempts).toBe(2);
+    expect(deletionRequests.map((r) => r.path)).toEqual(["/v1/web/account/deletion"]);
+
+    forgetSucceeds = true;
+    expect(await jarClient.workspaces()).toEqual({ ok: true, value: { signedIn: false, emailSignIn: true } });
+    expect(forgetAttempts).toBe(3);
+    expect(deletionRequests.map((r) => r.path)).toEqual(["/v1/web/account/deletion"]);
+  });
 });

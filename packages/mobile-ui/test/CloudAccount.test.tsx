@@ -5,8 +5,8 @@
 // kept once it has signed someone in.
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { cloudEn as w, MobileHostProvider, type CloudReply, type CloudRequest, type CloudTransport, type MobileHost } from "../src";
-import { CloudAccount } from "../src/cloud/CloudAccount";
+import { cloudClient, cloudEn as w, MobileHostProvider, type CloudReply, type CloudRequest, type CloudTransport, type MobileHost } from "../src";
+import { CloudAccount, useCloudAccount, type CloudAccountState } from "../src/cloud/CloudAccount";
 
 const SECRET = "mat1.do-not-show";
 
@@ -328,5 +328,46 @@ describe("CodeRabbit's findings on #529 and #571", () => {
     expect(screen.queryByTestId("cloud-workspaces")).toBeNull();
     expect(screen.queryByText(w.signOutFailed)).toBeNull();
     expect(screen.getByText(w.signOutEnded)).toBeTruthy();
+  });
+
+  it("accountDeleted leaves signed-in phase before awaiting offline wipe, reports jar cleanup failure, and never clobbers a newer sign-in", async () => {
+    let finishWipe!: () => void;
+    const slowWipe = new Promise<void>((resolve) => {
+      finishWipe = resolve;
+    });
+    const c = cloud(
+      {
+        "/v1/web/shops": () => ({ status: 200, body: WORKSPACES }),
+        "/v1/web/sign-in": () => ({ status: 200, body: { signedIn: true } }),
+      },
+      true,
+    );
+    const client = cloudClient(c.transport);
+    let latest!: CloudAccountState;
+    function Harness() {
+      latest = useCloudAccount(client, w, Date.now, () => slowWipe);
+      return <div data-testid="phase">{latest.phase.name}</div>;
+    }
+    render(<Harness />);
+    await waitFor(() => expect(latest.phase.name).toBe("in"));
+
+    // Start accountDeleted while slowWipe is still pending: phase must switch to "out" immediately and surface signOutEnded.
+    let pendingDelete!: Promise<void>;
+    act(() => {
+      pendingDelete = latest.accountDeleted({ jarCleanupFailed: true });
+    });
+    expect(latest.phase).toEqual({ name: "out" });
+    expect(latest.signOutError).toBe(w.signOutEnded);
+
+    // Another sign-in / check starts and reaches "in" while slowWipe is still pending; resolving slowWipe must not overwrite it.
+    await act(async () => {
+      await latest.check();
+    });
+    expect(latest.phase.name).toBe("in");
+    await act(async () => {
+      finishWipe();
+      await pendingDelete;
+    });
+    expect(latest.phase.name).toBe("in");
   });
 });

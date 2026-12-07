@@ -42,6 +42,9 @@ export const MAX_PINNED_IDS = 20;
 export const PINNED_ID_MAX_LEN = 80;
 /** Strict ASCII opaque identifier pattern so spaces, chat words, URLs, and multi-segment secrets cannot be stored. */
 export const PINNED_ID_PATTERN = /^[A-Za-z0-9:_-]{1,80}$/;
+export const WORKSPACE_ID_MAX_LEN = 128;
+/** Strict ASCII workspace identifier pattern shared with `workspacesOf` and the chat-link grammar (allows dots, up to 128 chars). */
+export const WORKSPACE_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
 /** Hard byte ceiling enforced before JSON.parse so oversized blobs are discarded without parsing. */
 export const MAX_MOBILE_PREFS_BYTES = 4096;
 
@@ -119,9 +122,14 @@ export function isPinnedId(value: unknown): value is string {
   return typeof value === "string" && value.length <= PINNED_ID_MAX_LEN && PINNED_ID_PATTERN.test(value);
 }
 
-/** Valid active workspace preference: either null (use default) or an opaque ASCII id matching PINNED_ID_PATTERN. */
+/** Valid workspace identifier matching the chat-link grammar (`^[A-Za-z0-9._:-]{1,128}$`). */
+export function isWorkspaceId(value: unknown): value is string {
+  return typeof value === "string" && value.length <= WORKSPACE_ID_MAX_LEN && WORKSPACE_ID_PATTERN.test(value);
+}
+
+/** Valid active workspace preference: either null (use default) or an opaque ASCII workspace id matching WORKSPACE_ID_PATTERN. */
 export function isActiveWorkspace(value: unknown): value is string | null {
-  return value === null || isPinnedId(value);
+  return value === null || isWorkspaceId(value);
 }
 
 /** Filters to allowlisted pinnable tabs, deduplicates preserving first-seen order, and caps at MAX_PINNED_TABS. */
