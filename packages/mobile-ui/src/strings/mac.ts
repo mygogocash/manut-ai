@@ -86,7 +86,22 @@ export const machineManagementWords = {
   "machines.manage.pair.code": "Type the new device’s four digits",
   "machines.manage.pair.finishing": "Waiting for the new device’s passkey",
   "machines.manage.pair.paired": "Device paired",
-  "machines.manage.pair.failed": "Pairing ended; request a new code"
+  "machines.manage.pair.failed": "Pairing ended; request a new code",
+  // What the machine is kept for, changed from afar (item 278g). The browser's own passkey prompt names nothing of what it signs, so the new
+  // role is said here, on the page, right before the button that asks for the passkey.
+  "machines.manage.role": "What this machine is for",
+  "machines.manage.role.now": "Now: {role}",
+  "machines.manage.role.any": "Anything",
+  "machines.manage.role.projects": "These projects only",
+  "machines.manage.role.named": "Only when picked by name",
+  "machines.manage.role.say.any": "Takes any project",
+  "machines.manage.role.say.named": "Only when picked by name",
+  "machines.manage.role.say.projects": "Kept for {names}",
+  "machines.manage.role.say.none": "Kept for projects it does not list now",
+  "machines.manage.role.next": "Your passkey is asked to change it to: {role}",
+  "machines.manage.role.max": "At most {n} projects. Untick one to choose another.",
+  "machines.manage.role.apply": "Change what it is for",
+  "machines.manage.role.done": "Changed. Every device that reaches this machine now sees the new choice."
 };
 
 // The preview from a machine (item 108g). The machine's own window title is the desktop's words, in its language, so none of
