@@ -799,6 +799,11 @@ export function createWorkflows(deps: WorkflowDeps) {
   let timer: ReturnType<typeof setInterval> | null = null;
   const offs: (() => void)[] = [];
 
+  /** Files a `makeHook` is in the middle of, each with whether a delete or a rename of that file finished meanwhile. A folder
+   *  read cannot tell this: a read that began before the delete may publish the old list after it (CodeRabbit on #750), so the
+   *  move itself is recorded here. Bounded by the calls in flight, and an entry is removed when its call ends. */
+  const hooksInMaking = new Map<string, { moved: boolean }[]>();
+
   /** "Stop this address": forgotten here at once, and at the server now while the relay link is up, else at its next ready.
    *  Says which (item 271d), so a delete or a rename can say when the relay could not be reached. */
   const stopHook = (id: string, road: HookRoad): HookStopped => {
@@ -810,6 +815,50 @@ export function createWorkflows(deps: WorkflowDeps) {
     // neither "stopped" nor "relay_unreached" may be said, and the relay is not told to drop what this Mac still lists
     if (readHookBindings()[id]) return "unsaved";
     return road.drop(id) ? "stopped" : "relay_unreached";
+  };
+
+  /** The body of `makeHook`. `making.moved` turns true when the file is deleted or renamed meanwhile, which is checked after
+   *  every wait, in both orders: before the binding is saved nothing is saved, and after it the address is stopped again. */
+  const makeHookOf = async (file: string, road: HookRoad, making: { moved: boolean }): Promise<HookMade> => {
+    await refresh();
+    const wf = workflowOf(file);
+    if (!wf?.webhook) return { ok: false, why: "no_webhook" };
+    if (standingOf(wf, await readAllowed()) !== "allowed") return { ok: false, why: "not_allowed" };
+    // The allowance was read after an await: a delete that finished meanwhile has already stopped this file's addresses, and
+    // the shell may have kept the allowance, so a binding saved now would be one nothing ever stops (CodeRabbit on #750).
+    await refresh();
+    // the folder read above may be one that began before a delete, so the move itself is what is asked
+    if (making.moved || !workflowOf(file)?.webhook) return { ok: false, why: "gone" };
+    const bindings = readHookBindings();
+    if (bindingOf(bindings, file)) return { ok: false, why: "exists" };
+    if (Object.keys(bindings).length >= HOOKS_MAX) return { ok: false, why: "hook_limit" };
+    const id = newHookId();
+    const event = wf.webhook;
+    saveHooks({ ...bindings, [id]: { file, event, at: now(), kept: false } });
+    // storage may refuse the write (full, or none): an address this Mac did not keep would start nothing, so none is made
+    if (readHookBindings()[id]?.file !== file) return { ok: false, why: "binding_save_failed" };
+    if (hookKind(event) === "stripe") return { ok: true, id, secret: null };
+    const secret = newGitHubSecret();
+    const answer = await road.keep(id, "github", secret);
+    if (making.moved) {
+      // the file moved while the relay was asked: its delete forgot the binding and told the relay before the relay had kept
+      // this one, so the relay is told again to drop it, and no address is handed out for a file that is gone
+      const left = readHookBindings();
+      if (left[id]) {
+        delete left[id];
+        saveHooks(left);
+      }
+      if (answer === "kept") road.drop(id);
+      return { ok: false, why: "gone" };
+    }
+    const after = readHookBindings();
+    if (answer !== "kept") {
+      delete after[id];
+      saveHooks(after);
+      return { ok: false, why: answer };
+    }
+    if (after[id]) saveHooks({ ...after, [id]: { ...after[id], kept: true } });
+    return { ok: true, id, secret };
   };
 
   return {
@@ -952,33 +1001,15 @@ export function createWorkflows(deps: WorkflowDeps) {
      *  with a secret made here, which the page shows once; a Stripe address waits for the secret Stripe makes. The binding is
      *  saved before the relay is asked, so a `ready` meanwhile does not let the new address go. */
     async makeHook(file: string, road: HookRoad): Promise<HookMade> {
-      await refresh();
-      const wf = workflowOf(file);
-      if (!wf?.webhook) return { ok: false, why: "no_webhook" };
-      if (standingOf(wf, await readAllowed()) !== "allowed") return { ok: false, why: "not_allowed" };
-      // The allowance was read after an await: a delete that finished meanwhile has already stopped this file's addresses, and
-      // the shell may have kept the allowance, so a binding saved now would be one nothing ever stops (CodeRabbit on #750).
-      await refresh();
-      if (!workflowOf(file)?.webhook) return { ok: false, why: "gone" };
-      const bindings = readHookBindings();
-      if (bindingOf(bindings, file)) return { ok: false, why: "exists" };
-      if (Object.keys(bindings).length >= HOOKS_MAX) return { ok: false, why: "hook_limit" };
-      const id = newHookId();
-      const event = wf.webhook;
-      saveHooks({ ...bindings, [id]: { file, event, at: now(), kept: false } });
-      // storage may refuse the write (full, or none): an address this Mac did not keep would start nothing, so none is made
-      if (readHookBindings()[id]?.file !== file) return { ok: false, why: "binding_save_failed" };
-      if (hookKind(event) === "stripe") return { ok: true, id, secret: null };
-      const secret = newGitHubSecret();
-      const answer = await road.keep(id, "github", secret);
-      const after = readHookBindings();
-      if (answer !== "kept") {
-        delete after[id];
-        saveHooks(after);
-        return { ok: false, why: answer };
+      const making = { moved: false };
+      hooksInMaking.set(file, [...(hooksInMaking.get(file) ?? []), making]);
+      try {
+        return await makeHookOf(file, road, making);
+      } finally {
+        const left = (hooksInMaking.get(file) ?? []).filter((m) => m !== making);
+        if (left.length) hooksInMaking.set(file, left);
+        else hooksInMaking.delete(file);
       }
-      if (after[id]) saveHooks({ ...after, [id]: { ...after[id], kept: true } });
-      return { ok: true, id, secret };
     },
     /** A GitHub address's new secret, made here and shown once. It is not confirmed here (item 109b): the old one stops working
      *  at the server only once the page that shows the new one has shown it (WorkflowsPage.tsx `askNewSecret`), since the
@@ -1016,6 +1047,8 @@ export function createWorkflows(deps: WorkflowDeps) {
      *  road "Stop this address" takes. "none": it had no address. "relay_unreached": forgotten here, but the relay was not
      *  told now (the link is down), so it lets the address go at its next ready; the page says so. */
     stopHookOfFile(file: string, road: HookRoad): HookStopped {
+      // a "Make a webhook address" for this file still waiting must not save, or keep, an address for what is now gone
+      for (const making of hooksInMaking.get(file) ?? []) making.moved = true;
       const hit = bindingOf(readHookBindings(), file);
       return hit ? stopHook(hit.id, road) : "none";
     },

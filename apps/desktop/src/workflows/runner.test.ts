@@ -1616,6 +1616,38 @@ describe("a workflow's webhook address (item 109)", () => {
     expect(t.wf.getState().hooks).toEqual({});
   });
 
+  it("is not saved when a delete finished during the allowance wait while the folder read still lists the file", async () => {
+    const files = [{ name: "nightly.json", text: text({ webhook: PR }) }];
+    let armed: (() => void) | null = null;
+    const t = await setup({ files, onAllowed: () => armed?.() });
+    const r = road();
+    // the delete's own stop runs once, and the folder read that follows is the stale one: the file is still listed
+    armed = () => {
+      armed = null;
+      t.wf.stopHookOfFile("nightly.json", r.road);
+    };
+    expect(await t.wf.makeHook("nightly.json", r.road)).toEqual({ ok: false, why: "gone" });
+    expect(r.kept).toEqual([]);
+    expect(t.wf.getState().hooks).toEqual({});
+  });
+
+  it("is dropped again when a delete finished while the relay was asked to keep it", async () => {
+    const t = await setup({ files: [{ name: "nightly.json", text: text({ webhook: PR }) }] });
+    const r = road();
+    const slow: HookRoad = {
+      ...r.road,
+      keep: async (id, kind, secret, ask) => {
+        t.wf.stopHookOfFile("nightly.json", r.road);
+        return r.road.keep(id, kind, secret, ask);
+      },
+    };
+    expect(await t.wf.makeHook("nightly.json", slow)).toEqual({ ok: false, why: "gone" });
+    expect(t.wf.getState().hooks).toEqual({});
+    expect(t.wf.hookDesk.wanted().size).toBe(0);
+    // once for the delete's own stop, and once more because the relay kept it after that
+    expect(r.dropped.length).toBe(2);
+  });
+
   it("is refused for a workflow not allowed or with no webhook, and forgotten when the relay does not keep it", async () => {
     const unallowed = await setup({ files: [{ name: "nightly.json", text: text({ webhook: PR }) }], allowed: false });
     expect(await unallowed.wf.makeHook("nightly.json", road().road)).toEqual({ ok: false, why: "not_allowed" });
