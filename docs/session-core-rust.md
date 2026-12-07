@@ -500,6 +500,17 @@ the next slices: the steer queue in the core (a held message going at a turn's e
 helpers, a reach, a workflow's next step, a lane's test lines and a pull request's link, after which the line about other
 follow-ups goes. The decisions are in `docs/decisions/219-core-turn-end.md`.
 
+**What row 221 built (4 Dec 2026), a first slice: a main reload no longer closes a lane's window.** The shell keeps the second window for
+the next page of main when it shows a lane that came up (`Registry::carry_secondary`, `OwnerStart::Carried` in `windows.rs`): the old page's
+mailbox is settled as 163m settles it, what it published is dropped, and the registration stays ready under the new owner epoch. The
+window's view client reads its registration again when it is refused as the old owner's (`rebase` in `windows/viewClient.ts`), and the new
+page takes the window up once its session list is back (`windows_take_carried`, main's alone and once; `adopt` in `windows/display.ts`).
+Main's drain and publish still carry the lane's view and its commands; terminal windows are still closed by a reload. Left for the next
+slices: the window subscribing to the core for its lane (`core_subscribe` filtered by the webview's registration to the one session it
+shows, the window folding the journal with its own copy of the view's reducer, which 163's import rule for a secondary's page has to allow)
+and sending that session's commands to the core itself, and the browser specs of the reload. The decisions are in
+`docs/decisions/221-window-core.md`.
+
 What row 212 measures, on a built app, with the same steps before and after each move:
 
 - **A reload mid-turn.** Start a Claude Code chat on a stand-in task that waits on an ask, reload the page (Settings'

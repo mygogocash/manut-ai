@@ -135,7 +135,7 @@ describe("invites", () => {
     const listed = await people(shop);
     expect(listed.helpers).toEqual([{ id: body.helper.id, name: "Mint",
       identity: { kind: "email", address: "mint@baanmali.example" }, joinedAt: expect.any(String), devices: 1,
-      sees: { sales: false, chats: false } }]);
+      hours: null, grants: { hours: false }, sees: { sales: false, chats: false } }]);
     expect(listed.invites[0]).toMatchObject({ status: "used" });
     expect(listed.invites[0]).not.toHaveProperty("inviteUrl");
     // Only the token's hash is kept.
@@ -499,7 +499,8 @@ describe("the shop's export and deletion", () => {
     expect(exported.status).toBe(200);
     const body = (await exported.json()) as { people?: { state: { helpers: { id: string }[] }; names: unknown;
       ownerAccount: unknown } };
-    expect(Object.keys(body.people ?? {}).sort()).toEqual(["names", "ownerAccount", "state"]);
+    // What the owner granted each helper and the hours a helper wrote are the shop's to take with it too (item 237k).
+    expect(Object.keys(body.people ?? {}).sort()).toEqual(["grants", "hours", "names", "ownerAccount", "state"]);
     expect(body.people?.ownerAccount).toBeNull();
     expect(body.people?.state.helpers.map((one) => one.id)).toEqual([helper.id]);
     expect(body.people?.names).toEqual({ [helper.id]: "Mint", [(await people(shop)).invites[0]!.id]: "Mint" });

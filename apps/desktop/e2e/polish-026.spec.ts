@@ -111,7 +111,7 @@ for (const theme of ["dark", "light"] as const) {
     ]);
     expect(rowColor).toBe(sideColor);
     // answered: no longer waiting (it runs, then hands back)
-    await page.getByTestId("card-approval").locator(".card-btn", { hasText: "Allow once" }).click();
+    await page.getByTestId("card-approval").locator(".card-btn", { hasText: "Approve" }).click();
     await expect(row).not.toHaveAttribute("data-state", "waiting");
     await expect(row).toHaveAttribute("data-state", "done");
   });

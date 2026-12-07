@@ -54,7 +54,9 @@ export function usePictureEditor(bot: Bot) {
     setErr("");
     setBusy(true);
     try {
-      await s.setAvatar(bot.name, await squarePicture(file));
+      // The shop is noted before the picture is prepared, which takes a while, so a switch made meanwhile refuses the upload.
+      const at = s.shopMark();
+      await s.setAvatar(bot.name, await squarePicture(file), at);
     } catch (e) {
       setErr(msg(e));
     } finally {

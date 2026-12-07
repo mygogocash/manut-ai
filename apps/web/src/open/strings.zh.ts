@@ -4,7 +4,7 @@ import type { OpenStrings } from "./strings";
 /// exist and one the visitor may not see.
 export const zh: OpenStrings = {
   practiceMode: "练习模式。此页面使用示例数据，不会打开任何内容。",
-  tabOpening: (what) => `正在打开 ${what}`,
+  tabOpeningChat: "正在 Manut AI 中打开聊天",
   tabMissing: "无法打开",
   tabMac: "在你的 Mac 上打开",
   openingTitle: "正在打开 Manut AI…",

@@ -17,9 +17,9 @@ export const card: Record<keyof typeof en, string> = {
   "card.turnedOff": "已关闭",
 
   // chat: cards, model picker, composer, activity, links, media, notices (i18n 0.2.5)
-  "card.deny": "拒绝",
-  "card.allowOnce": "允许一次",
-  "card.allowSession": "本会话内允许",
+  "card.deny": "暂不",
+  "card.allowOnce": "批准",
+  "card.allowSession": "在本次对话中一直允许",
   "card.approvalNeeded": "需要批准",
   "card.inCwd": "位于 {cwd}",
   "card.command": "完整的命令",
@@ -46,10 +46,10 @@ export const card: Record<keyof typeof en, string> = {
   "card.subagentAsks": "子代理 {name} 的请求",
 
   // resolved cards, errors, run prefills, link chip words (i18n 0.2.5)
-  "card.allowedOnce": "已允许一次",
-  "card.allowedSession": "已在本会话内允许",
+  "card.allowedOnce": "已批准",
+  "card.allowedSession": "已在本次对话中允许",
   "card.allowedAlways": "已始终允许",
-  "card.denied": "已拒绝",
+  "card.denied": "未批准",
   "card.timedOut": "已超时",
   "card.answeredElsewhere": "已在其他地方回答",
   "card.notAnswered": "未回答",
@@ -66,4 +66,20 @@ export const card: Record<keyof typeof en, string> = {
   "card.passSend": "发给 {owner}",
   "card.passCancel": "取消",
   "card.heldElsewhere": "请在另一个界面中回答",
+  // item 309: an approval card's one plain sentence (chat/cards/plain.ts), and the exact action under Details
+  "card.plain.run": "在这台 Mac 上运行一条命令？",
+  "card.plain.change": "修改文件 {file}？",
+  "card.plain.changeN": "修改 {n} 个文件？",
+  "card.plain.changeAny": "修改这台 Mac 上的文件？",
+  "card.plain.delete": "删除文件 {file}？",
+  "card.plain.deleteN": "删除 {n} 个文件？",
+  "card.plain.deleteAny": "删除这台 Mac 上的文件？",
+  "card.plain.read": "读取文件 {file}？",
+  "card.plain.readN": "读取 {n} 个文件？",
+  "card.plain.readAny": "读取这台 Mac 上的文件？",
+  "card.plain.fetch": "打开一个网页？",
+  "card.plain.tool": "使用工具 {tool}？",
+  "card.details": "详情",
+  "card.askedAs": "代理的原话：{title}",
+  "card.files": "文件",
 };

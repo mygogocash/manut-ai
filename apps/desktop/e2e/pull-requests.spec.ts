@@ -41,7 +41,7 @@ function pull(number: number, title: string, over: Record<string, unknown> = {})
     number,
     title,
     state: "open",
-    url: `https://github.com/baanmali/site/pull/${number}`,
+    url: `https://github.com/northlight/site/pull/${number}`,
     labels: [],
     author: "noi",
     created: now() - 30 * H,
@@ -49,7 +49,7 @@ function pull(number: number, title: string, over: Record<string, unknown> = {})
     checks: { passed: 3, failed: 0, pending: 0, total: 3 },
     head: `change/${number}`,
     same: true,
-    from: "baanmali/site",
+    from: "northlight/site",
     review: "",
     conflict: false,
     base: "main",
@@ -60,19 +60,19 @@ function pull(number: number, title: string, over: Record<string, unknown> = {})
 function data() {
   return {
     status: { github: { installed: true, signed_in: true }, gitlab: { installed: true, signed_in: true } },
-    remotes: { [SITE]: { source: "github", repo: "baanmali/site" }, [APP]: { source: "gitlab", repo: "baanmali/shop/app" } },
+    remotes: { [SITE]: { source: "github", repo: "northlight/site" }, [APP]: { source: "gitlab", repo: "northlight/shop/app" } },
     boards: {
-      "github:baanmali/site": [
+      "github:northlight/site": [
         pull(41, "Make the QR code bigger on phones", { review: "approved", updated: now() - 3 * H }),
         pull(42, "Read the order total from the cart", { checks: { passed: 2, failed: 0, pending: 1, total: 3 }, updated: now() - H }),
         pull(43, "New delivery zones for Chiang Mai", { review: "changes", author: "fon" }),
         pull(44, "Try a darker header", { state: "draft", checks: { passed: 1, failed: 0, pending: 0, total: 1 } }),
         pull(46, "Fix a typo on the about page", { same: false, from: "stranger/site", head: "fix/typo", author: "stranger", checks: { passed: 0, failed: 1, pending: 0, total: 1 } }),
       ],
-      "gitlab:baanmali/shop/app": [pull(9, "Pre-order page for the new menu", { url: "https://gitlab.com/baanmali/shop/app/-/merge_requests/9", review: "required", checks: { passed: 0, failed: 0, pending: 0, total: 0 } })],
+      "gitlab:northlight/shop/app": [pull(9, "Pre-order page for the new menu", { url: "https://gitlab.com/northlight/shop/app/-/merge_requests/9", review: "required", checks: { passed: 0, failed: 0, pending: 0, total: 0 } })],
     },
     pullDetails: {
-      "github:baanmali/site:41": {
+      "github:northlight/site:41": {
         body: "Makes the QR code 30% bigger on screens under 400px wide.\n\n- **Measured** on two phones\n- <b>Nothing</b> else changes",
         checks: [
           { name: "build", state: "passed", url: "" },
@@ -88,13 +88,13 @@ function data() {
         changed: 2,
       },
     },
-    methods: { "github:baanmali/site": { merge: false, squash: true, rebase: false, read: true } },
+    methods: { "github:northlight/site": { merge: false, squash: true, rebase: false, read: true } },
   };
 }
 
 async function setup(page: Page, theme: "dark" | "light" = "light", over: Record<string, unknown> = {}) {
   // what the shell's ask would name for #41: its own title (the mock answers from this, as the shell reads the request)
-  const merge = { "github:baanmali/site:41": { title: "Make the QR code bigger on phones" }, ...over };
+  const merge = { "github:northlight/site:41": { title: "Make the QR code bigger on phones" }, ...over };
   await page.addInitScript(
     ([theme, d, m, site, app]) => {
       localStorage.setItem("manut.theme", theme as string);
@@ -147,19 +147,19 @@ test("lists every project's open requests under bands, readiest first, reading e
   const bands = await page.locator('[data-testid^="prs-group-"]').evaluateAll((els) => els.map((e) => e.getAttribute("data-testid")));
   expect(bands).toEqual(["prs-group-ready", "prs-group-checks", "prs-group-review", "prs-group-changes", "prs-group-failing", "prs-group-draft"]);
   const order = await page.getByTestId("prs-row").evaluateAll((els) => els.map((e) => e.getAttribute("data-pull")));
-  expect(order).toEqual(["github:baanmali/site:41", "github:baanmali/site:42", "gitlab:baanmali/shop/app:9", "github:baanmali/site:43", "github:baanmali/site:46", "github:baanmali/site:44"]);
-  await expect(row(page, "github:baanmali/site:41")).toContainText("baanmali/site #41 · noi");
-  await expect(row(page, "github:baanmali/site:41").getByTestId("prs-checks")).toHaveText("Checks passed");
-  await expect(row(page, "github:baanmali/site:41").getByTestId("prs-review")).toHaveText("Approved");
-  await expect(row(page, "github:baanmali/site:42").getByTestId("prs-checks")).toHaveText("1 running");
+  expect(order).toEqual(["github:northlight/site:41", "github:northlight/site:42", "gitlab:northlight/shop/app:9", "github:northlight/site:43", "github:northlight/site:46", "github:northlight/site:44"]);
+  await expect(row(page, "github:northlight/site:41")).toContainText("northlight/site #41 · noi");
+  await expect(row(page, "github:northlight/site:41").getByTestId("prs-checks")).toHaveText("Checks passed");
+  await expect(row(page, "github:northlight/site:41").getByTestId("prs-review")).toHaveText("Approved");
+  await expect(row(page, "github:northlight/site:42").getByTestId("prs-checks")).toHaveText("1 running");
   const boards = (await calls(page, "__manutTaskCalls")).filter((c) => c.op === "board");
-  expect(boards.map((c) => `${c.source}:${c.repo}`).sort()).toEqual(["github:baanmali/site", "gitlab:baanmali/shop/app"]);
+  expect(boards.map((c) => `${c.source}:${c.repo}`).sort()).toEqual(["github:northlight/site", "gitlab:northlight/shop/app"]);
 });
 
 test("a row opens the request in the app: its description as plain text, checks, files and counts, and Open on GitHub", async ({ page }) => {
   await setup(page);
   await openPulls(page);
-  await row(page, "github:baanmali/site:41").click();
+  await row(page, "github:northlight/site:41").click();
   const d = page.getByTestId("prs-detail");
   await expect(d.getByTestId("prs-detail-title")).toHaveText("Make the QR code bigger on phones");
   await expect(d.getByTestId("prs-detail-body")).toContainText("- **Measured** on two phones");
@@ -169,7 +169,7 @@ test("a row opens the request in the app: its description as plain text, checks,
   await expect(d.getByTestId("prs-counts")).toHaveText("2 files, 32 lines added, 3 removed");
   await expect(d.getByTestId("prs-detail-files")).toContainText("src/checkout/qr.tsx");
   await d.getByTestId("prs-open-host").click();
-  expect(await page.evaluate(() => (window as unknown as { __opened: string[] }).__opened)).toEqual(["https://github.com/baanmali/site/pull/41"]);
+  expect(await page.evaluate(() => (window as unknown as { __opened: string[] }).__opened)).toEqual(["https://github.com/northlight/site/pull/41"]);
   // nothing was asked to write
   expect((await calls(page, "__manutSessionCalls")).filter((c) => String(c.op).startsWith("review."))).toEqual([]);
 });
@@ -177,7 +177,7 @@ test("a row opens the request in the app: its description as plain text, checks,
 test("Merge asks the lane's ask with the methods the repository allows, settles once, and reads the list again", async ({ page }) => {
   await setup(page);
   await openPulls(page);
-  await row(page, "github:baanmali/site:41").click();
+  await row(page, "github:northlight/site:41").click();
   const d = page.getByTestId("prs-detail");
   await d.getByTestId("pr-merge-start").click();
   const pick = d.getByTestId("review-method-pick");
@@ -185,7 +185,7 @@ test("Merge asks the lane's ask with the methods the repository allows, settles 
   await d.getByTestId("review-merge-ask").click();
   const ask = d.getByTestId("review-ask");
   await expect(ask).toHaveAttribute("data-kind", "merge");
-  await expect(ask.getByTestId("review-repo")).toContainText("baanmali/site");
+  await expect(ask.getByTestId("review-repo")).toContainText("northlight/site");
   await expect(ask.getByTestId("review-branch")).toContainText("change/41");
   await expect(ask.getByTestId("review-method")).toHaveAttribute("data-method", "squash");
   await expect(ask.getByTestId("review-subject")).toHaveText("Make the QR code bigger on phones (#41)");
@@ -199,15 +199,15 @@ test("Merge asks the lane's ask with the methods the repository allows, settles 
 });
 
 test("a request that cannot merge says why and asks nothing; a fork's request offers no Merge", async ({ page }) => {
-  await setup(page, "light", { "github:baanmali/site:42": { cannot: "checking" } });
+  await setup(page, "light", { "github:northlight/site:42": { cannot: "checking" } });
   await openPulls(page);
-  await row(page, "github:baanmali/site:42").click();
+  await row(page, "github:northlight/site:42").click();
   const d = page.getByTestId("prs-detail");
   await d.getByTestId("pr-merge-start").click();
   await d.getByTestId("review-merge-ask").click();
   await expect(d.getByTestId("review-why")).toBeVisible();
   await expect(d.getByTestId("review-ask")).toHaveCount(0);
-  await row(page, "github:baanmali/site:46").click();
+  await row(page, "github:northlight/site:46").click();
   await expect(d.getByTestId("prs-fork")).toContainText("stranger/site");
   await expect(d.getByTestId("pr-merge-start")).toHaveCount(0);
   expect((await calls(page, "__manutSessionCalls")).filter((c) => c.op === "review.settle")).toEqual([]);
@@ -225,7 +225,7 @@ test("another host's requests are listed read only, with Open on the host and no
         name: "Azure DevOps",
         repo: "Shop Site/site",
         items: [
-          { number: 31, title: "PromptPay QR at checkout", state: "open", url: "https://dev.azure.com/baanmali/Shop%20Site/_git/site/pullrequest/31", labels: [], author: "Noi Saetang", created: Math.floor(Date.now() / 1000) - 7200, updated: Math.floor(Date.now() / 1000) - 7200, checks: { passed: 0, failed: 0, pending: 0, total: 0 }, head: "kit/promptpay-qr", same: true, from: "", review: "approved", conflict: false, base: "main" },
+          { number: 31, title: "PromptPay QR at checkout", state: "open", url: "https://dev.azure.com/northlight/Shop%20Site/_git/site/pullrequest/31", labels: [], author: "Noi Saetang", created: Math.floor(Date.now() / 1000) - 7200, updated: Math.floor(Date.now() / 1000) - 7200, checks: { passed: 0, failed: 0, pending: 0, total: 0 }, head: "kit/promptpay-qr", same: true, from: "", review: "approved", conflict: false, base: "main" },
         ],
       },
     };
@@ -240,7 +240,7 @@ test("another host's requests are listed read only, with Open on the host and no
   await expect(other).toHaveAttribute("data-readiness", "ready");
   await expect(other.getByTestId("prs-other-host")).toHaveText("Azure DevOps");
   await other.getByTestId("prs-other-open").click();
-  expect(await page.evaluate(() => (window as unknown as { __opened: string[] }).__opened)).toEqual(["https://dev.azure.com/baanmali/Shop%20Site/_git/site/pullrequest/31"]);
+  expect(await page.evaluate(() => (window as unknown as { __opened: string[] }).__opened)).toEqual(["https://dev.azure.com/northlight/Shop%20Site/_git/site/pullrequest/31"]);
   // it opens nothing in the app: no detail, no Merge, and nothing was asked to write
   await expect(page.getByTestId("prs-detail")).toHaveCount(0);
   expect((await calls(page, "__manutSessionCalls")).filter((c) => String(c.op).startsWith("review."))).toEqual([]);
@@ -263,7 +263,7 @@ test.describe("shots", () => {
         await openPulls(page);
         await page.mouse.move(2, 2);
         await shot(page, `prs-list-${theme}-${width}`);
-        await row(page, "github:baanmali/site:41").click();
+        await row(page, "github:northlight/site:41").click();
         await expect(page.getByTestId("prs-detail-files")).toBeVisible();
         await shot(page, `prs-detail-${theme}-${width}`);
         await page.getByTestId("pr-merge-start").click();
