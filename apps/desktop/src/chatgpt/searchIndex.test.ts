@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { MessageIndex } from "../pages/messageIndex";
 import { toChat, type ImportedChat } from "./conversation";
 import { chatgptRows } from "./history";
-import { fillGptIndex, GPT_CHAT_CHARS, GPT_INDEX_CHARS, gptKey, gptStamp, indexable } from "./searchIndex";
+import { fillGptIndex, freshKeys, GPT_CHAT_CHARS, GPT_INDEX_CHARS, gptKey, gptStamp, indexable } from "./searchIndex";
 import { chatgptHeadsNow, headOf, memoryChatStore, reloadHeads, removeChats, setChatStoreForTests, type ChatStore } from "./store";
 import { branched, numbered, withTools } from "./testExport";
 
@@ -68,6 +68,34 @@ describe("the search of every imported message", () => {
     expect(index.search("needle", [gptKey("l")]).size).toBe(0);
     expect((await fillGptIndex(index, [headOf(long)], read([long]), () => {})).capped).toBe(true);
     expect((await fillGptIndex(index, [], read([]), () => {})).capped).toBe(false);
+  });
+
+  it("reads a chat cut only by the full index again once a removal frees room, but not a chat over its own budget", async () => {
+    const per = GPT_CHAT_CHARS;
+    const fillers = Array.from({ length: GPT_INDEX_CHARS / per }, (_, i) => chat(`f${i}`, `F${i}`, ["w".repeat(i === 0 ? per - 5 : per)], 9000 - i));
+    const z = chat("z", "Z", ["x", "needle", "bye"], 100);
+    const own = chat("own", "Own", ["x".repeat(GPT_CHAT_CHARS), "hidden"], 50);
+    const all = [...fillers, z, own];
+    const index = new MessageIndex();
+    await fillGptIndex(index, all.map(headOf), read(all), () => {});
+    // one character of room: "x" is kept, the word after it is not
+    expect(index.search("needle", [gptKey("z")]).size).toBe(0);
+    const left = all.filter((c) => c.id !== "f1");
+    const out = await fillGptIndex(index, left.map(headOf), read(left), () => {});
+    expect(index.search("needle", [gptKey("z")]).get(gptKey("z"))?.line).toBe("needle");
+    // the chat over its own budget stays cut, and the page still says so
+    expect(out.capped).toBe(true);
+  });
+
+  it("searches only chats whose indexed text is current, so a re-import never shows its old line while the new read waits or fails", async () => {
+    const old = chat("a", "A", ["one", "old needle"], 1000);
+    const same = chat("b", "B", ["needle here"], 1000);
+    const index = new MessageIndex();
+    await fillGptIndex(index, [headOf(old), headOf(same)], read([old, same]), () => {});
+    const reimported = headOf(chat("a", "A", ["one", "new words"], 2000));
+    const keys = freshKeys(index, [reimported, headOf(same)]);
+    expect(keys).toEqual([gptKey("b")]);
+    expect([...index.search("needle", keys).keys()]).toEqual([gptKey("b")]);
   });
 
   it("reads a chat again when a re-import picked another branch with the same times and count", async () => {

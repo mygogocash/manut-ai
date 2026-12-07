@@ -79,6 +79,8 @@ function GptDialog({ title, testId, step, wide, onClose, children, foot }: { tit
     // What is behind the veil is inert while the dialog is open, as it is under Settings; only what was not inert already is restored.
     const veil = box.current?.parentElement;
     const behind = [...document.body.children].filter((el): el is HTMLElement => el instanceof HTMLElement && el !== veil && !el.inert && el.tagName !== "SCRIPT");
+    // Focus moves into the dialog first: making the focused opener inert while it still holds focus would drop focus to the body.
+    box.current?.focus();
     for (const el of behind) el.inert = true;
     document.addEventListener("focusin", onFocus);
     // capture: ahead of the app's own Esc and any popover under the veil

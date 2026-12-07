@@ -20,7 +20,7 @@ import { MenuIcon as NameIcon } from "../ui/MenuIcon";
 import { Avatar } from "../ui";
 import { chatgptRows, GPT_FOUND, GPT_LISTED } from "../chatgpt/history";
 import { openChatgpt } from "../chatgpt/open";
-import { fillGptIndex, gptKey, gptStamp } from "../chatgpt/searchIndex";
+import { fillGptIndex, freshKeys, gptStamp } from "../chatgpt/searchIndex";
 import { chatgptHeadsNow, chatStore, useChatgptHeads, type ChatHead } from "../chatgpt/store";
 import { Empty, MenuPageFrame } from "./MenuPage";
 import { OwnersOnly } from "./OwnersOnly";
@@ -651,7 +651,9 @@ function useGptHits(query: string, heads: readonly ChatHead[]): { hits: Readonly
       stopped = true;
     };
   }, [typed, sig]);
-  const hits = typed ? gptIndex.search(query, heads.map((h) => gptKey(h.id))) : NO_HITS;
+  // Only documents read for the chat's current stamp are searched: after a re-import the old text is gone from the results at once,
+  // even when the new read has not finished or failed.
+  const hits = typed ? gptIndex.search(query, freshKeys(gptIndex, heads)) : NO_HITS;
   return { hits, capped: capped && typed };
 }
 

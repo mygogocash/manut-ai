@@ -20,6 +20,10 @@ export const GPT_INDEX_CHARS = 30_000_000;
 /** The key an imported chat has in its index: History's row key for it. */
 export const gptKey = (id: string): string => `chatgpt:${id}`;
 
+/** The keys of the chats whose indexed text is the text they have now: a search over these never shows a line of old content. */
+export const freshKeys = (index: MessageIndex, heads: readonly Pick<ChatHead, "id" | "updated" | "count" | "sig">[]): string[] =>
+  heads.filter((h) => index.fresh(gptKey(h.id), gptStamp(h))).map((h) => gptKey(h.id));
+
 /** What a chat looked like when it was read: a second import that changed it changes the stamp, and it is read again. */
 export const gptStamp = (h: Pick<ChatHead, "updated" | "count" | "sig">): string => `${h.updated}:${h.count}:${h.sig ?? ""}`;
 
@@ -46,6 +50,9 @@ export function indexable(chat: ImportedChat, limit: number = GPT_CHAT_CHARS): {
 
 /** The chats each index holds only in part, so a later fill (which skips fresh chats) still says some text is not searched. */
 const cutKeys = new WeakMap<MessageIndex, Set<string>>();
+/** The subset of those cut only because the whole index was full (not because the chat is over its own budget): they are read again
+ *  once room is freed, where a chat over its own budget would be cut the same way every time. */
+const budgetCutKeys = new WeakMap<MessageIndex, Set<string>>();
 
 /** Brings `index` up to date with `heads` (newest first) and forgets every chat not among them. Resolves with whether a budget
  *  left some text unsearched (a chat unread, or a chat cut short). `onRead` is told after each chat so the page can search what is there; `stop()` true ends it early. A chat
@@ -61,10 +68,15 @@ export async function fillGptIndex(
   const cuts = cutKeys.get(index) ?? new Set<string>();
   cutKeys.set(index, cuts);
   for (const k of cuts) if (!index.has(k)) cuts.delete(k);
-  const todo = heads.filter((h) => !index.fresh(gptKey(h.id), gptStamp(h)));
+  const budgetCuts = budgetCutKeys.get(index) ?? new Set<string>();
+  budgetCutKeys.set(index, budgetCuts);
+  for (const k of budgetCuts) if (!index.has(k)) budgetCuts.delete(k);
+  // A chat cut by the full index is read again as soon as the index has room (a removal freed some); complete chats stay fresh.
+  const todo = heads.filter((h) => !index.fresh(gptKey(h.id), gptStamp(h)) || (budgetCuts.has(gptKey(h.id)) && index.chars < GPT_INDEX_CHARS));
   // A chat that changed keeps no old text while its new text waits (or never gets read, the index being full).
   for (const h of todo) index.forget(gptKey(h.id));
   for (const k of cuts) if (!index.has(k)) cuts.delete(k);
+  for (const k of budgetCuts) if (!index.has(k)) budgetCuts.delete(k);
   let next = 0;
   let capped = cuts.size > 0;
   const worker = async () => {
@@ -83,7 +95,13 @@ export async function fillGptIndex(
         if (cut) {
           capped = true;
           cuts.add(gptKey(h.id));
-        } else cuts.delete(gptKey(h.id));
+          // cut at the chat's own budget too: no room freed later would change that
+          if (indexable(chat).cut) budgetCuts.delete(gptKey(h.id));
+          else budgetCuts.add(gptKey(h.id));
+        } else {
+          cuts.delete(gptKey(h.id));
+          budgetCuts.delete(gptKey(h.id));
+        }
         index.set(gptKey(h.id), gptStamp(h), msgs);
         onRead();
       } catch {
