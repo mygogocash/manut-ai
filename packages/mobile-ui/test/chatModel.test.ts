@@ -96,6 +96,14 @@ describe("what the Mac says of the person's newest message in the chat (item 343
     expect(landed(sent, [{ ...mine("m", "see"), files: [{ name: "a.txt" }] }])).toBe(true);
   });
 
+  it("answers a file sent with no words only by a message with no words that names a file (item 343c)", () => {
+    const file = { ...out(0, "", "queued", ["m0"]), file: { name: "a.txt", text: "x" } };
+    const wordless = { ...mine("m1", ""), files: [{ name: "a.txt" }] };
+    expect([...reconciledKeys([file], [mine("m1", "")])]).toEqual([]);
+    expect([...reconciledKeys([file], [mine("m1", "hello")])]).toEqual([]);
+    expect([...reconciledKeys([file], [wordless])]).toEqual([0]);
+  });
+
   it("takes a file the Mac refused as final", () => {
     expect(finalRefusal("bad_file")).toBe(true);
   });
