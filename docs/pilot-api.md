@@ -4306,8 +4306,9 @@ Each make and stop writes an audit entry, `chat.link_created` or `chat.link_stop
 **The copy.** Made inside one transaction from the chat as it is: its title and at most its newest 200 messages (`cut` says
 the chat had more), each passed through `@manut/mask-secrets`. Without "Include details", amounts of money and recipients
 (email addresses, phone numbers, @handles and long digit runs such as account numbers) are replaced by `•••`, in time linear
-in a message's length (item maskline: an address is read from the start of its run, and the rest of a run an amount ends
-inside is read once more, so `USD 500.orders@example.com` and `฿500@example.com` lose both parts); names alone are
+in a message's length (item maskline: everything the one pattern before it hid is still hidden, found by a fast pass and
+the old pattern tried only where its extra starts succeed, and the rest of a run a detail ends inside is hidden too when a
+domain follows it, so `USD 500.orders@example.com` and `฿500@example.com` lose both parts); names alone are
 not caught, which the dialog's hint says. A file's words are never copied, and its name only with details. Messages sent
 later are not in it.
 

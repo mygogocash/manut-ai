@@ -177,16 +177,50 @@ describe("hiding details", () => {
     expect(hideDetails("Send ฿500@example.com")).toBe(`Send ${HIDDEN}${HIDDEN}`);
     expect(hideDetails("Send 500 USDx.y@example.com")).toBe(`Send ${HIDDEN}${HIDDEN}`);
     expect(hideDetails("Send a@b.com-x@c.com")).toBe(`Send ${HIDDEN}${HIDDEN}`);
+    // An address glued right after one the second read found is read too, while a domain follows (a review of #682 found
+    // these shown in full; the old pattern hid them as an address or a handle).
+    expect(hideDetails("@me@gmail.com1@corp.com")).toBe(`${HIDDEN}${HIDDEN}`);
+    expect(hideDetails("Pay 500 baht@a.co.th2@b.com")).toBe(`Pay ${HIDDEN}${HIDDEN}`);
+    expect(hideDetails("x500 USDref@shop.com9.me@gmail.com")).toBe(`x${HIDDEN}${HIDDEN}`);
+    expect(hideDetails("@a.com@b.com1@c.com")).toBe(`${HIDDEN}${HIDDEN}`);
+    // What follows a domain is hidden as far as a handle would run from its `@` (through `_`, digits and `-`).
+    expect(hideDetails("Total 500 USD.@example.com1234567")).toBe(`Total ${HIDDEN}${HIDDEN}`);
+    expect(hideDetails("Total 500 baht.@example.com-backup")).toBe(`Total ${HIDDEN}${HIDDEN}`);
+    expect(hideDetails("500 baht+@gmail.com_2")).toBe(`${HIDDEN}${HIDDEN}`);
+    expect(hideDetails("@ab.@example.com_SECRET")).toBe(`${HIDDEN}${HIDDEN}`);
+    // A detail that starts inside what the second read hid and runs past it is still found, where the old pattern found it
+    // (a fuzz found `$` shown here, by a pass that went on from the end of a handle inside the hidden part).
+    expect(hideDetails("฿5+@gmail.comme5$")).toBe(`${HIDDEN}${HIDDEN}${HIDDEN}`);
+    expect(hideDetails("@9_@b.comTHB -5$")).toBe(`${HIDDEN}${HIDDEN} -${HIDDEN}`);
+    expect(hideDetails("@ab@gmail.comUSD5234฿150USD5")).toBe(`${HIDDEN}${HIDDEN}${HIDDEN}${HIDDEN}`);
+    // A space-joined group is not a start in the fast pass, but where its number has a currency after it the old pattern's
+    // start there is tried too, so an amount there is hidden as before.
+    expect(hideDetails("Call 0812345678 234 baht")).toBe(`Call ${HIDDEN} ${HIDDEN}`);
+    expect(hideDetails("LINE @abc123 234 baht")).toBe(`LINE ${HIDDEN} ${HIDDEN}`);
+    expect(hideDetails("Pay 1 234 567 baht")).toBe(`Pay ${HIDDEN}`);
+    expect(hideDetails("Room 12 3456 789 baht")).toBe(`Room 12 ${HIDDEN}`);
     // A run with no domain after it keeps its words, and the next detail inside it is still hidden.
     expect(hideDetails("Ref USD 5.x12345678.y done")).toBe(`Ref ${HIDDEN}.x${HIDDEN}.y done`);
     expect(hideDetails("Pay 1.250,50 EUR now")).toBe(`Pay ${HIDDEN} now`);
     expect(hideDetails("See.500 baht")).toBe(`See.${HIDDEN}`);
     // A run with no `@` after it is read once, not again from each place after a digit (docs/decisions/maskline-mask-linear.md):
     // growth stays near 4 for four times the input, and quadratic (about 16) fails. Each shape is one the old pattern read in
-    // quadratic time: dots after digits, letters after digits, and long digit runs inside one run.
+    // quadratic time: dots after digits, letters after digits, long digit runs inside one run, and digits grouped by each of
+    // the three spaces a number may be grouped by.
     expectGrowthBelow(10, (n) => hideDetails("1.".repeat(n)), 20);
     expectGrowthBelow(10, (n) => hideDetails("a1".repeat(n)), 20);
     expectGrowthBelow(10, (n) => hideDetails("12345678.".repeat(n / 4)), 20);
+    expectGrowthBelow(10, (n) => hideDetails("1" + " 234".repeat(n / 2)), 20);
+    expectGrowthBelow(10, (n) => hideDetails("1" + "\u00a0234".repeat(n / 2)), 20);
+    expectGrowthBelow(10, (n) => hideDetails("1" + "\u202f234".repeat(n / 2)), 20);
+    // Addresses glued one after another are read on from each end, never again from the start.
+    expectGrowthBelow(10, (n) => hideDetails("@me@gmail.com1".repeat(n / 7)), 20);
+    // Where the old pattern's extra starts do find something (a run with a domain at its end, a number with a currency after
+    // it), each is tried once and what it finds is passed over.
+    expectGrowthBelow(10, (n) => hideDetails("1a".repeat(n) + "@x.com"), 20);
+    expectGrowthBelow(10, (n) => hideDetails("1" + " 234".repeat(n / 2) + " baht"), 20);
+    expectGrowthBelow(10, (n) => hideDetails("1" + " 012 345 678".repeat(n / 6) + " baht"), 20);
+    expectGrowthBelow(10, (n) => hideDetails("฿5x@a.co_" + "5_".repeat(n) + "5$"), 20);
     expect(hideDetails("Balance THB +500")).toBe(`Balance ${HIDDEN}`);
     expect(hideDetails("Balance THB -500")).toBe(`Balance ${HIDDEN}`);
     expect(hideDetails("Balance THB −500")).toBe(`Balance ${HIDDEN}`);
