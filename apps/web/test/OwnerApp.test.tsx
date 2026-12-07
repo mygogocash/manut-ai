@@ -443,3 +443,27 @@ describe("what the app keeps", () => {
     expect(window.location.hash).toBe("#needs");
   });
 });
+
+describe("returning to a link page after signing in (item 331c)", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  function openedWith(search: string) {
+    const replace = vi.fn();
+    vi.stubGlobal("location", { ...window.location, pathname: "/app/", search, hash: "", replace });
+    renderWithApi(<OwnerApp />, twoShops().api);
+    return replace;
+  }
+
+  it("goes back to the receipt that asked for the sign-in once the person is in", async () => {
+    const replace = openedWith("?next=%2Freceipt%2Fdemo-receipt");
+    expect(await screen.findByRole("heading", { name: GREETING })).toBeTruthy();
+    await waitFor(() => expect(replace).toHaveBeenCalledWith("/receipt/demo-receipt"));
+    expect(replace).toHaveBeenCalledTimes(1);
+  });
+
+  it("stays where it is for an address that is not one of those pages", async () => {
+    const replace = openedWith("?next=https%3A%2F%2Fevil.example%2Freceipt%2Fx");
+    expect(await screen.findByRole("heading", { name: GREETING })).toBeTruthy();
+    expect(replace).not.toHaveBeenCalled();
+  });
+});

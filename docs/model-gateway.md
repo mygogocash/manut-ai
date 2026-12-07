@@ -25,6 +25,7 @@ Nothing here can reach a real provider until the owner acts. Until then every ca
 | `ANTHROPIC_API_KEY` | Wrangler secret (`wrangler secret put ANTHROPIC_API_KEY`) | Every call answers 503 `not_configured` naming it | Which Anthropic account pays. A paid account is the owner's to open |
 | `MODEL_SATANG_PER_USD` | Worker var, whole satang per US dollar | 3500 (฿35.00 a dollar) | How dollar prices become satang. Mid-market was about ฿33.3 to ฿34.0 in mid-November 2026, and a card charged in dollars costs a little more, so the default overstates. **The owner's decision** |
 | `MODEL_DEFAULT_CAP_SATANG` | Worker var, whole satang per shop per month | 20000 (฿200) | Each shop's monthly cap unless an operator overrides it. ฿200 is about two fifths of the pilot's ฿499 price. **The owner's decision** |
+| `SELF_SERVE_FREE_CAP_SATANG` | Worker var, whole satang per waiting workspace per month | unset (off) | The free allowance a workspace its owner made spends within until an operator counts it in (item 305c, `apps/api/src/self-serve-cap.ts`). 0 to 20000; unset, 0 or anything unreadable is off, so the workspace waits `not_counted_in`. The design proposes 2000 (฿20). No environment sets it. **The owner's decision** |
 | `MODEL_PROVIDER` | Worker var | Anthropic | `stand-in` makes every call answer from the deterministic stand-in, for local runs only |
 
 A var that is set but cannot be read as a plain whole number (`33.90`, `3,390`, an empty string) stops the
@@ -135,10 +136,15 @@ shop more room than it has.
 - **Refuse past the cap.** The reservation is refused with 402 `budget_exceeded` when the month's spend, the
   reservations still open in it and this worst case together would pass the cap. Reaching the cap exactly is
   allowed. A refused call never reaches the provider and is counted in the month's `refused`.
-- **Nothing for a shop that waits.** A shop its owner made, which no operator has counted in yet, is refused every
-  call before anything is held, in the same transaction, with 403 `not_counted_in` (`apps/api/src/shop-waits.ts`):
-  anyone can make a shop once sign-ups open, so no stranger's shop spends on the owner's key or sends what the team
-  knows to a model until someone at Manut AI has looked at it.
+- **Nothing for a shop that waits, unless the free cap is on.** A shop its owner made, which no operator has counted
+  in yet, is refused every call before anything is held, in the same transaction, with 403 `not_counted_in`
+  (`apps/api/src/shop-waits.ts`): anyone can make a shop once sign-ups open, so no stranger's shop spends on the
+  owner's key or sends what the team knows to a model until someone at Manut AI has looked at it. The exception is
+  the free cap (item 305c): once the owner sets `SELF_SERVE_FREE_CAP_SATANG`, the reserve holds such a shop to the
+  smaller of that number and its counted-in cap instead, decided from the shop's record in the same transaction
+  (`teamCap` in `apps/api/src/self-serve-cap.ts`). `GET /v1/budget`, the operator's usage page, the daily summary,
+  the job flow and the hosted allowance read the same cap through `shownCap`, so what a person is shown is what the
+  meter holds them to. Routines still wait for an operator.
 - **Atomic per shop.** The ledger lives in the shop's TenantObject. Each write runs in `transactionSync` with the
   synchronous KV API of SQLite-backed objects: it reads the month, the open reservations and the cap, decides and
   writes, with no await in between. Cloudflare's input gates make reads followed by writes atomic only when no
@@ -228,10 +234,11 @@ const result = await callModel(env, tenant, {
 - `{ ok: true, callId, text, stopReason, usage, costMillisatang, costSatang }`. Check `stopReason` before using
   the text: `refusal` and `max_tokens` are answers too.
 - 400 `invalid_request` or `unknown_model`: the request could not be sent. Nothing is held.
-- 402 `budget_exceeded` with `month`, `capSatang`, `spentSatang`, `heldSatang` and `neededSatang`. Under the worker
-  contract, this ends the attempt with the reason `budget`.
-- 403 `not_counted_in`: the shop's owner made it (self-serve) and no operator has counted it in yet, so its team
-  spends nothing on the model, whatever its cap. Nothing is held or sent, and it is not counted in the month's
+- 402 `budget_exceeded` with `month`, `capSatang`, `spentSatang`, `heldSatang` and `neededSatang`, and `freeCap: true`
+  when it was a waiting shop's free cap that was reached (item 305c). Under the worker contract, this ends the attempt
+  with the reason `budget`.
+- 403 `not_counted_in`: the shop's owner made it (self-serve), no operator has counted it in yet and the free cap is
+  off, so its team spends nothing on the model, whatever its cap. Nothing is held or sent, and it is not counted in the month's
   `refused`. Under the worker contract the attempt fails with the reason `not_counted_in`.
 - 503 `not_configured` with the `setting` that is missing or unreadable. Nothing is held or sent.
 - 503 `meter_unavailable`: the ledger could not hold the call, so it was not made.
@@ -282,7 +289,8 @@ A shop's spend, cap and calls for one Bangkok month: the current one, unless `mo
 `calls` lists the month's newest 200 records first. `holds` lists the reservations still open, each with its
 `worstMillisatang` and when it `expiresAt`. `crossings` lists the thresholds the month's charged spend has reached,
 lowest first, each `{ percent, at, capSatang, spentSatang, spentMillisatang }`: 80 or 100, when it was noted, the cap
-it was measured against, and the spend then ("Alerts near the cap"). Errors: 400 `tenant_required`, 400
+it was measured against, and the spend then ("Alerts near the cap"). For a waiting shop under the free cap (item 305c),
+`capSource` is `free` when the free cap is the smaller, and `freeCap: true` is added. Errors: 400 `tenant_required`, 400
 `invalid_request` (a month that is not one), 503 `not_configured` (a setting cannot be read).
 
 ### `PUT /v1/admin/model/cap`
@@ -290,7 +298,8 @@ it was measured against, and the spend then ("Alerts near the cap"). Errors: 400
 `{ "tenant": "…", "capSatang": 15000 }` sets the shop's monthly cap in whole satang (0 to 1,000,000,000).
 `"capSatang": null` clears the override, so the default applies again. `capSatang` must be present, so a body that
 forgot it never clears a cap by accident. The answer is the effective cap:
-`{ tenant, capSatang, capSource, capOverride }`, where `capOverride` records `setAt` and `setBy` (the operator's
+`{ tenant, capSatang, capSource, capOverride }` (with `freeCap: true` for a waiting shop under the free cap, whose
+`capSatang` stays the smaller of the free cap and the new cap), where `capOverride` records `setAt` and `setBy` (the operator's
 Access identity, when Access gives one). A new cap applies from the next reservation; calls already holding budget
 keep it. The current month is measured against the new cap in the same write: a lowered cap notes a threshold the
 spend is already past, and a raised one takes off a crossing the spend is back under ("Alerts near the cap"). Errors:
