@@ -184,20 +184,23 @@ const DIGITS = "(?<!\\p{Nd})" + D + "(?:-?" + D + "){7,}(?!\\p{Nd})";
 const DETAILS = new RegExp(`${ADDRESS}|${OTHER_PEOPLE}|${AMOUNT_BEFORE}|${AMOUNT_AFTER}|${DIGITS}`, "giu");
 const DETAILS_ANY = new RegExp(`${ADDRESS_ANY}|${OTHER_PEOPLE}|${AMOUNT_BEFORE}|${AMOUNT_AFTER_ANY}|${DIGITS}`, "iuy");
 /// A run of local-part characters, and the place after a number character. These and the patterns below are sticky, so
-/// each is tried at the one place `detailSpans` sets and nowhere after (`RUNS` alone walks the words).
-const RUNS = new RegExp(LOCAL_PART + "+", "gu");
-const AFTER_NUMBER = /(?<=\p{N})/uy;
+/// each is tried at the one place `detailSpans` sets and nowhere after (`RUNS` alone walks the words). Every one carries
+/// `i`, as `DETAILS` does: under `i` a class such as `[\p{L}\p{N}._%+-]` also takes U+0345 (it case-folds to a letter),
+/// so a helper without it split a run there that `DETAILS` read through, and an address after it showed (the second
+/// review of #682, 7 Dec 2026).
+const RUNS = new RegExp(LOCAL_PART + "+", "giu");
+const AFTER_NUMBER = /(?<=\p{N})/iuy;
 /// A group a space joins to a digit before it, and the rest of its number, read to find where the number ends.
-const JOINED_GROUPS = new RegExp("(?<=\\p{Nd}" + SPACE_GROUP + ")" + D, "gu");
-const NUMBER_AT = new RegExp(NUM, "uy");
+const JOINED_GROUPS = new RegExp("(?<=\\p{Nd}" + SPACE_GROUP + ")" + D, "giu");
+const NUMBER_AT = new RegExp(NUM, "iuy");
 const CURRENCY_AT = new RegExp(CURRENCY_AFTER, "iuy");
 /// The place right after a local-part character, at a local-part character or an `@`: a detail that ends here ends inside a
 /// run an address may take.
-const INSIDE_RUN = new RegExp("(?<=" + LOCAL_PART + ")(?=" + LOCAL_PART + "|@)", "uy");
-const RUN_REST = new RegExp(LOCAL_PART + "*", "uy");
-const DOMAIN_AT = new RegExp(DOMAIN, "uy");
+const INSIDE_RUN = new RegExp("(?<=" + LOCAL_PART + ")(?=" + LOCAL_PART + "|@)", "iuy");
+const RUN_REST = new RegExp(LOCAL_PART + "*", "iuy");
+const DOMAIN_AT = new RegExp(DOMAIN, "iuy");
 /// What the handle pattern would take from the `@` of a domain on: it runs on through `_`, digits and `-` after the domain.
-const HANDLE_TAIL = new RegExp("@[\\p{L}\\p{N}._-]*", "uy");
+const HANDLE_TAIL = new RegExp("@[\\p{L}\\p{N}._-]*", "iuy");
 
 /// The places where the pattern before item maskline started a detail that `DETAILS` does not start, in order: an address
 /// after a number character inside a run whose end has a domain, and an amount at a space-joined group of a number with a

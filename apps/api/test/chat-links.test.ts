@@ -185,6 +185,10 @@ describe("hiding details", () => {
     expect(hideDetails("@a.com@b.com1@c.com")).toBe(`${HIDDEN}${HIDDEN}`);
     // What follows a domain is hidden as far as a handle would run from its `@` (through `_`, digits and `-`).
     expect(hideDetails("Total 500 USD.@example.com1234567")).toBe(`Total ${HIDDEN}${HIDDEN}`);
+    // U+0345 reads as a letter under the patterns' \`i\` flag: an address after it, or with it in the domain, stays hidden.
+    for (const glued of ["฿5\u0345b@x.com", "Pay ฿500\u0345john.doe@gmail.com", "081 234 5678\u0345me@x.com", "฿5x@ex\u0345ample.com"]) {
+      expect(hideDetails(glued)).not.toMatch(/@|x\.com|gmail|ample/);
+    }
     expect(hideDetails("Total 500 baht.@example.com-backup")).toBe(`Total ${HIDDEN}${HIDDEN}`);
     expect(hideDetails("500 baht+@gmail.com_2")).toBe(`${HIDDEN}${HIDDEN}`);
     expect(hideDetails("@ab.@example.com_SECRET")).toBe(`${HIDDEN}${HIDDEN}`);

@@ -12,7 +12,7 @@ const PIECES = [
   "1", "๕", "๕๖๗", "５", "²", " 234 5678",
   ".", ",", "-", "_", "+", "%", "@", "@@", " ", "\n", "x", "ab", "me", "e5", "co", "a.b", "ref", "SECRET", "_2", "-backup",
   "@example.com", "@a.co", "@a.co.th", "@ab", "@b", "@x1", ".com", ".th", "comme", "+66", "(02)", "(", ")",
-  "baht", " baht", "5 baht", "บาท", "satang", "USD", "USD ", "USD5", "THB -", "฿", "$", "5$", "$(",
+  "\u0345", "a\u0345", "baht", " baht", "5 baht", "บาท", "satang", "USD", "USD ", "USD5", "THB -", "฿", "$", "5$", "$(",
 ];
 const glued = fc.array(fc.constantFrom(...PIECES), { minLength: 1, maxLength: 14 }).map((pieces) => pieces.join(""));
 
