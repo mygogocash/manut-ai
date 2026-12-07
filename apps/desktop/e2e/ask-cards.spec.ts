@@ -1,7 +1,7 @@
 // Every kind of ask card, in each of its states, in light and in dark (item 85g, docs/design-audit.md findings 8 and
 // 16): the design canvas's decision (KitApproval, StatesApproval, StatesAsks, StatesCodeDev) as the kit's box with one
 // black main button and every other choice quiet, no tinted button and no red rail. The main choice is the board's:
-// Allow once on an approval, Send to the owner while a note is written, Answer and Submit on a question. A card with
+// Approve on an approval, Send to the owner while a note is written, Answer and Submit on a question. A card with
 // none (one this version cannot answer, a helper's ask only the owner may decide, a question whose rows answer it) has
 // no black button at all. Needs you is one card a decision with its amber mark and no black button, since nothing is
 // approved there. The keys stay as they were: Deny is the first stop of Tab, Enter on the card answers nothing, and
@@ -101,17 +101,17 @@ const OWNED = { id: "pilot:a", name: "Northlight Studio", owner: "Fon", role: "o
 
 /** Every open kind of approval the runtime can raise, one per card: its event, the name its picture takes, and its main choice. */
 const APPROVALS: { name: string; main: string | null; ev: Record<string, unknown> }[] = [
-  { name: "approval", main: "Allow once", ev: { title: "Run shell command", command: "git status --short", choices: ["once", "session", "deny"] } },
-  { name: "risky", main: "Allow once", ev: { title: "Run shell command", command: "rm -rf ./build", choices: ["once", "session", "deny"] } },
+  { name: "approval", main: "Approve", ev: { title: "Run shell command", command: "git status --short", choices: ["once", "session", "deny"] } },
+  { name: "risky", main: "Approve", ev: { title: "Run shell command", command: "rm -rf ./build", choices: ["once", "session", "deny"] } },
   {
     name: "subagent-cwd",
-    main: "Allow once",
+    main: "Approve",
     ev: { title: "Write c.txt", command: "echo gamma > c.txt", choices: ["once", "session", "deny"], cwd: "/home/you/code/web-app/packages/checkout/src/components/payment", subagent: { id: "s-ask", name: "Write gamma to c.txt" } },
   },
-  { name: "plan", main: "Allow once", ev: { title: "", command: "", choices: ["once", "deny"], plan: "1. Add a PromptPay QR to the checkout\n2. Run the tests\n3. Open a pull request" } },
+  { name: "plan", main: "Approve", ev: { title: "", command: "", choices: ["once", "deny"], plan: "1. Add a PromptPay QR to the checkout\n2. Run the tests\n3. Open a pull request" } },
   {
     name: "browser-write",
-    main: "Allow once",
+    main: "Approve",
     ev: {
       title: "Reply to a customer on Shopee",
       command: "On seller.shopee.co.th, the chat with Khun Ploy: type “Your parcel left our shop this morning and should reach you on Tuesday.” into the message box, then press Send.",
@@ -121,7 +121,7 @@ const APPROVALS: { name: string; main: string | null; ev: Record<string, unknown
   },
   {
     name: "computer",
-    main: "Allow once",
+    main: "Approve",
     ev: {
       title: "Click button “Pay” in Safari?",
       command: "App: Safari\nWindow: Shopee\nControl: button “Pay”",
@@ -134,7 +134,7 @@ const APPROVALS: { name: string; main: string | null; ev: Record<string, unknown
   { name: "shop-helper", main: null, ev: { title: "", command: "Refund ฿120 for order RP-118", choices: [], shop: HELPED, kind: "money", pass_on: true } },
   {
     name: "shop-passed",
-    main: "Allow once",
+    main: "Approve",
     ev: { title: "", command: "Send on LINE: “We open at nine tomorrow.”", choices: ["once", "deny"], shop: OWNED, kind: "reply", passed_on: { name: "Mint", note: "It looks right to me.", at: 1_795_396_200 } },
   },
 ];
@@ -207,7 +207,7 @@ for (const theme of THEMES) {
     await expect(approvals.nth(7).getByTestId("card-only")).toHaveText("Only Noi can approve money");
     await expect(approvals.nth(8).getByTestId("card-passed")).toContainText("Passed on by Mint");
     // the order of safety: Deny first, as before
-    expect(await approvals.nth(0).locator(".card-btn").allInnerTexts()).toEqual(["Deny", "Allow once", "Allow for session"]);
+    expect(await approvals.nth(0).locator(".card-btn").allInnerTexts()).toEqual(["Not now", "Approve", "Allow for the rest of this chat"]);
 
     // a helper writing the note for the owner: Send to Noi is the card's one black button while the note is open
     const helper = approvals.nth(7);
@@ -233,9 +233,9 @@ for (const theme of THEMES) {
 
     // an answer the runtime did not take says so in red, and the card stays open with its buttons
     const plain = approvals.nth(0);
-    await plain.getByRole("button", { name: "Allow once", exact: true }).click();
+    await plain.getByRole("button", { name: "Approve", exact: true }).click();
     await expect(plain.locator(".card-err")).toContainText("Not sent");
-    await oneMain(plain, "Allow once");
+    await oneMain(plain, "Approve");
     await shot(plain, theme, "approval-not-sent");
   });
 
@@ -251,8 +251,8 @@ for (const theme of THEMES) {
       return v;
     });
     await mock("mock.ask", { bot: "kami", kind: "approval" });
-    await tl.getByTestId("card-approval").getByRole("button", { name: "Allow once", exact: true }).click();
-    const allowed = tl.getByTestId("card-line").filter({ hasText: "Allowed once" });
+    await tl.getByTestId("card-approval").getByRole("button", { name: "Approve", exact: true }).click();
+    const allowed = tl.getByTestId("card-line").filter({ hasText: "Approved" });
     await expect(allowed).toBeVisible();
     // the mock asks only between turns: the next ask waits for this turn's end
     await expect(page.getByTestId("stop")).toHaveCount(0);
@@ -260,8 +260,8 @@ for (const theme of THEMES) {
     await shot(allowed, theme, "settled-allowed");
 
     await mock("mock.ask", { bot: "kami", kind: "approval" });
-    await tl.getByTestId("card-approval").getByRole("button", { name: "Deny", exact: true }).click();
-    const denied = tl.getByTestId("card-line").filter({ hasText: "Denied" });
+    await tl.getByTestId("card-approval").getByRole("button", { name: "Not now", exact: true }).click();
+    const denied = tl.getByTestId("card-line").filter({ hasText: "Not approved" });
     await expect(denied).toBeVisible();
     await expect(page.getByTestId("stop")).toHaveCount(0);
     expect(await denied.locator(".line-ic").evaluate((el) => getComputedStyle(el).color)).not.toBe(green);
@@ -349,7 +349,7 @@ for (const theme of THEMES) {
     await shot(page.getByTestId("home-needs"), theme, "home-needs");
   });
 
-  test(`${theme}: Kit's card has Allow once as its one black button, and No still comes first`, async ({ page }) => {
+  test(`${theme}: Kit's card has Approve as its one black button, and No still comes first`, async ({ page }) => {
     await page.addInitScript((t) => {
       localStorage.setItem("manut.theme", t);
       localStorage.removeItem("manut.kit.projects");
@@ -364,9 +364,9 @@ for (const theme of THEMES) {
       await s.start(id, "/kit install");
     }, "/home/you/code/northlight-portal");
     const c = page.getByTestId("card-approval");
-    await expect(c.locator("button")).toHaveText(["No", "Allow once", "Always allow in this project"]);
+    await expect(c.locator("button")).toHaveText(["Not now", "Approve", "Always allow in this project"]);
     await expect(page.getByTestId("card-kit-say")).toHaveText("Adds 1 package to the project.");
-    await oneMain(c, "Allow once");
+    await oneMain(c, "Approve");
     await shot(c, theme, "kit");
   });
 }
@@ -385,14 +385,14 @@ test("keys: Deny is the first stop of Tab, and Enter or Escape on the card answe
   // Tab walks the answers in their order, the safe one first
   const focused = () => page.evaluate(() => (document.activeElement?.textContent ?? "").trim());
   await page.keyboard.press("Tab");
-  expect(await focused()).toBe("Deny");
+  expect(await focused()).toBe("Not now");
   await page.keyboard.press("Tab");
-  expect(await focused()).toBe("Allow once");
+  expect(await focused()).toBe("Approve");
   await page.keyboard.press("Tab");
-  expect(await focused()).toBe("Allow for session");
+  expect(await focused()).toBe("Allow for the rest of this chat");
   await page.keyboard.press("Shift+Tab");
   await page.keyboard.press("Shift+Tab");
-  expect(await focused()).toBe("Deny");
+  expect(await focused()).toBe("Not now");
   // Escape is the app's Stop, as it was: it may stop the turn, and it never answers the ask
   await page.keyboard.press("Escape");
   await page.waitForTimeout(300);
@@ -400,7 +400,7 @@ test("keys: Deny is the first stop of Tab, and Enter or Escape on the card answe
   // Enter on a focused answer is that answer, as a click is
   await mock("mock.ask", { bot: "friren", kind: "approval" });
   const next = page.getByTestId("timeline").getByTestId("card-approval");
-  await next.getByRole("button", { name: "Deny", exact: true }).focus();
+  await next.getByRole("button", { name: "Not now", exact: true }).focus();
   await page.keyboard.press("Enter");
   await expect.poll(async () => (await calls("approval.respond")).map((x: any) => x.params.choice)).toEqual(["deny"]);
 });

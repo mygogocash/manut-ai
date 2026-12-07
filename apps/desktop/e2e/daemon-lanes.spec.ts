@@ -29,7 +29,7 @@ test("replaying an ask twice shows one card and only the person's press sends an
   await keptLane(page, false);
   await expect(page.getByTestId("card-approval")).toHaveCount(1);
   expect(await inputs(page)).toEqual([]);
-  await page.getByTestId("card-approval").getByRole("button", { name: "Allow once", exact: true }).click();
+  await page.getByTestId("card-approval").getByRole("button", { name: "Approve", exact: true }).click();
   await expect.poll(() => inputs(page)).toEqual([expect.objectContaining({ op: "chat.input", input: { kind: "approve", request_id: "agent-ask-17", choice: "once" } })]);
 });
 

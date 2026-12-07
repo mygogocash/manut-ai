@@ -343,7 +343,7 @@ const WINDOW_LANE = {
   hasMore: false,
   items: [
     { kind: "text", itemId: "a1", text: "Kit is working on the cart" },
-    { kind: "ask", askKind: "approval", itemId: "approval-r1", requestId: "r1", renderReceipt: "receipt-1", presentationVersion: 1, title: "Run the tests", exactAction: "pnpm test", options: [{ id: "deny", label: "Deny" }, { id: "once", label: "Allow once" }], state: "open" },
+    { kind: "ask", askKind: "approval", itemId: "approval-r1", requestId: "r1", renderReceipt: "receipt-1", presentationVersion: 1, title: "Run the tests", exactAction: "pnpm test", options: [{ id: "deny", label: "Not now" }, { id: "once", label: "Approve" }], state: "open" },
   ],
   side: { kind: "pane", pane: "diff", resourceId: "diff:aaaa0001", offset: 0, hasMore: false, text: "src/a.ts (+1 -1)\n@@ -1 +1 @@\n-old\n+new", frame: null, entries: [] },
 };

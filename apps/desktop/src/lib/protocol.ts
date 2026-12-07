@@ -753,6 +753,8 @@ export type AskTool = {
   name?: string;
   /** A command's whole line as the agent runs it: never cut, its line breaks kept. */
   line?: string;
+  /** A command line too long for the dial to read, sent whole for the card alone: the dial never decides on it. */
+  shownLine?: string;
   /** Every path the step names, as the agent wrote it. */
   paths?: string[];
   /** The folder the step runs in. */
