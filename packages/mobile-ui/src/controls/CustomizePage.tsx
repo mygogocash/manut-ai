@@ -88,7 +88,12 @@ export function CustomizePage({ words: w, api }: CustomizePageProps) {
     if (busy || !factTextOk(draft)) return;
     const got = await run("new", () => api.remember(draft.trim()));
     if (got.ok) {
-      setItems((now) => [...(now ?? []), got.value]);
+      // Remembering words that wait for the owner's OK confirms that fact (shop-memory's rule), so the id may already be listed:
+      // it is updated in place, never shown twice.
+      setItems((now) => {
+        const have = now ?? [];
+        return have.some((f) => f.id === got.value.id) ? have.map((f) => (f.id === got.value.id ? got.value : f)) : [...have, got.value];
+      });
       setDraft("");
     }
   }

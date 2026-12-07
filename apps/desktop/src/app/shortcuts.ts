@@ -371,7 +371,7 @@ export function onShortcutKey(e: KeyboardEvent): void {
   } else if (hit.kind === "key-sheet") {
     toggleKeySheet();
   } else if (hit.kind === "settings") {
-    if (s.ui.view === "settings") a.closeSettings();
+    if (s.ui.view === "settings") a.closeSettings(true);
     else a.openSettings();
   }
   if (held && getStore().getState().ui.view === "settings") held.focus();

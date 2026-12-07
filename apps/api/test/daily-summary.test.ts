@@ -8,7 +8,7 @@ import { nextFire, summaryDay, type ScheduleObject } from "../src/schedule-objec
 import { scheduleStub, tenantCall } from "../src/tenant-data";
 import { MAX_SUMMARY_CHARS, UPDATE_KINDS, type UpdatePost } from "../src/update-store";
 import { tenantSession } from "./authenticated-fixtures";
-import { admin, asSession, bindings, joinHelper, setFlags, setupShop, stubLine, type Shop } from "./people-fixtures";
+import { admin, asSession, auditEntries, bindings, joinHelper, setFlags, setupShop, stubLine, type Shop } from "./people-fixtures";
 
 // Item 333b, in real workerd: Manut's daily summary. Off by default, and nothing runs or is spent while it is; on, the shop's
 // schedule object runs it at most once a day at the owner's hour, through the model gateway chat uses, from the day's feed
@@ -123,6 +123,46 @@ describe("the switch", () => {
     const off = await set(owner, { on: false });
     expect(off.body).toMatchObject({ on: false, hour: 19, minute: 30 });
     expect(await clockOf(shop.tenant)).toBeUndefined();
+  });
+
+  it("logs turning it on and off by the owner, once each, and no hour, language or word", async () => {
+    const { shop, owner } = await ownedShop();
+    const summaryLog = async () => (await auditEntries(shop.tenant)).filter((entry) => entry.action.startsWith("summary."));
+    expect((await set(owner, { on: true, hour: 19, language: "ja" })).status).toBe(200);
+    // The same value again, and an edit of the hour or language alone, change the switch's state not at all and write no entry.
+    expect((await set(owner, { on: true })).status).toBe(200);
+    expect((await set(owner, { hour: 20, language: "ko" })).status).toBe(200);
+    expect((await set(owner, { on: false })).status).toBe(200);
+    expect((await set(owner, { on: false })).status).toBe(200);
+    const entries = await summaryLog();
+    expect(entries.map((entry) => [entry.action, entry.outcome, entry.subject])).toEqual([
+      ["summary.turned_off", "ok", {}],
+      ["summary.turned_on", "ok", {}],
+    ]);
+    expect(entries.every((entry) => entry.actor.kind === "owner" && typeof entry.actor.id === "string")).toBe(true);
+    // Only the fixed fields: nothing of the hour or the language the owner chose is in an entry.
+    expect(entries.map((entry) => Object.keys(entry).sort())).toEqual(
+      entries.map(() => ["action", "actor", "at", "id", "outcome", "subject"]));
+    expect(JSON.stringify(entries.map((entry) => [entry.subject, entry.reason]))).not.toMatch(/"ja"|"ko"|19|20/);
+  });
+
+  it("logs nothing for a refused body or a helper, and takes no actor from the app", async () => {
+    const { shop, owner } = await ownedShop();
+    const helper = await joinHelper(shop);
+    expect((await set(owner, { on: true, actor: { kind: "operator", email: null } })).status).toBe(400);
+    expect((await set(helper.headers, { on: true })).status).toBe(403);
+    expect((await set(owner, { on: true, hour: 24 })).status).toBe(400);
+    expect((await auditEntries(shop.tenant)).filter((entry) => entry.action.startsWith("summary."))).toEqual([]);
+    expect((await read(owner)).body.on).toBe(false);
+  });
+
+  it("refuses an actor the log cannot keep at the store, with the switch left as it was", async () => {
+    const { shop, owner } = await ownedShop();
+    const bad = await tenantCall(bindings, shop.tenant, "/summary", { method: "POST",
+      headers: { "content-type": "application/json", "x-summary": "1" },
+      body: JSON.stringify({ tenant: shop.tenant, on: true, actor: { kind: "owner", id: "has a space" } }) });
+    expect(bad.status).toBe(400);
+    expect((await read(owner)).body.on).toBe(false);
   });
 
   it("refuses a body that is not the switch's, before anything is written", async () => {
@@ -250,7 +290,23 @@ describe("the daily run", () => {
     expect((await clockOf(shop.tenant))?.hour).toBe(8);
   });
 
-  it("answers a committed turn-on as kept when only the second clock request fails", async () => {
+  it("never answers a turn-on as on with no clock: it puts the switch back off and says it failed when the clock cannot be made twice", async () => {
+    const { owner } = await ownedShop();
+    let clocks = 0;
+    const down = viaHooks({ schedule: async (request, call) => {
+      if (request.method === "POST" && new URL(request.url).pathname === "/summary-clock" && ++clocks >= 2) {
+        throw new Error("connection lost");
+      }
+      return call();
+    } });
+    const answer = await post(owner, down, { on: true, hour: 9 });
+    expect(answer?.status).toBe(503);
+    expect(await answer!.json()).toEqual({ error: "summary_unavailable" });
+    // The owner's app reads the switch again after a failed save: it is off, so what it shows is what runs.
+    expect((await read(owner)).body.on).toBe(false);
+  });
+
+  it("answers a committed turn-on as kept when only the second clock request fails, the third making it", async () => {
     const { shop, owner } = await ownedShop();
     let clocks = 0;
     const flaky = viaHooks({ schedule: async (request, call) => {

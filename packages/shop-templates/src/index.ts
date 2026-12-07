@@ -18,7 +18,7 @@ export interface TemplateRoutine {
 export interface ShopTemplate {
   readonly id: string;
   readonly name: string;
-  /** One line saying which businesses it fits. */
+  /** One line saying which shops it fits. */
   readonly fits: string;
   /** Team members on by default. Buddy is always on and is not listed. */
   readonly team: readonly MemberId[];

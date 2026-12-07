@@ -63,7 +63,7 @@ import type { MachineFiles } from "./files";
 import type { MachineEditors } from "./editors";
 import type { MachineWork } from "./work";
 import type { MachineManagement } from "./manage";
-import type { CoreGate } from "./coreGate";
+import type { Challenges, CoreGate } from "./coreGate";
 import { machineText } from "./manage";
 import {
   type HookAnswer,
@@ -232,7 +232,7 @@ export class RemoteMac {
   #localTurn = 0;
   #pairing: PairingDoor | null = null;
   #server: Server | null = null;
-  #challenges = new DecisionChallenges();
+  #challenges: Challenges = new DecisionChallenges();
   /** Each ask's revision and what each phone was shown, for this app's life: kept across the switch going off and on,
    *  so a phone's revision binds across a reconnect (project.ts). */
   readonly #projector = new Projector();
@@ -295,7 +295,7 @@ export class RemoteMac {
   }
 
   /** For tests: the challenges waiting now. */
-  get challenges(): DecisionChallenges {
+  get challenges(): Challenges {
     return this.#challenges;
   }
 
@@ -636,7 +636,9 @@ export class RemoteMac {
       return;
     }
     const rp = relyingParty(origin);
-    this.#challenges = new DecisionChallenges(this.#deps.random ? { random: this.#deps.random } : {});
+    // In the desktop app the shell issues and checks every passkey challenge (item 206b, coreGate.ts `shellChallenges`), told
+    // this origin first so it checks each answer against this relying party; elsewhere the page keeps its own, as before.
+    this.#challenges = this.#deps.core?.challenges?.(rp.origin) ?? new DecisionChallenges(this.#deps.random ? { random: this.#deps.random } : {});
     const link = new Roads({
       onOpen: (stream, device) => this.#onOpen(stream, device),
       onFrame: (stream, payload) => this.#onFrame(stream, payload),

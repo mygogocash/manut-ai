@@ -22,7 +22,7 @@ const OWNER_A = shopToken(SHOP_A.id, "owner");
 const SHOP_C = { id: "pilot:shop-c", name: "Baan Suk", ownerName: "Fon", role: "owner" as const };
 const OWNER_C = shopToken(SHOP_C.id, "owner");
 
-/** Baan Mali's team: Ton's morning brief, switched on, and the books on the last day of the month, switched off. */
+/** Northlight Studio's team: Ton's morning brief, switched on, and the books on the last day of the month, switched off. */
 const TEAM = (): Partial<ShopWorkJson> => ({
   routines: [
     routineJson(),
@@ -333,7 +333,7 @@ describe("what the API refuses when a routine is made, said in words", () => {
       expect(await says(400, error), error).toEqual({ code: error, message: t(key) });
     expect(await says(400, "invalid_request")).toEqual({ code: "invalid_request", message: t("rt.change.refused") });
     expect(await says(409, "full")).toEqual({ code: "full", message: t("routines.err.full", { max: MAX_ROUTINES }) });
-    expect(await says(403, "owner_only")).toEqual({ code: "owner_only", message: t("rt.ownerOnly", { owner: "Fon", shop: "Baan Mali" }) });
+    expect(await says(403, "owner_only")).toEqual({ code: "owner_only", message: t("rt.ownerOnly", { owner: "Fon", shop: "Northlight Studio" }) });
     expect(await says(404, "not_found")).toEqual({ code: "not_found", message: t("rt.notFound") });
     expect(await says(404, "shop_not_found")).toEqual({ code: "not_found", message: t("rt.notFound") });
   });
@@ -341,7 +341,7 @@ describe("what the API refuses when a routine is made, said in words", () => {
   it("says each of those words in every language, none empty", () => {
     for (const l of LANGS)
       for (const k of ["routines.problem.name", "routines.problem.action", "routines.problem.trigger", "routines.problem.zone", "routines.problem.weekdays", "routines.problem.time", "routines.problem.day", "routines.problem.window", "routines.problem.threshold", "routines.problem.mustAsk", "routines.problem.member", "routines.err.noShop", "routines.err.full", "rt.ownerOnly", "rt.notFound", "rt.change.refused", "rt.change.noReply", "rt.change.unreadable"] as const)
-        expect(t(k, { max: MAX_ROUTINES, owner: "Fon", shop: "Baan Mali" }, l).trim(), `${l} ${k}`).not.toBe("");
+        expect(t(k, { max: MAX_ROUTINES, owner: "Fon", shop: "Northlight Studio" }, l).trim(), `${l} ${k}`).not.toBe("");
   });
 });
 

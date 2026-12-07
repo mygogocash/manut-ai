@@ -90,6 +90,38 @@ describe("Settings › Workflows", () => {
     expect(html).toContain('aria-label="Edit workflow: Nightly tests"');
   });
 
+  it("offers Rename and Delete only when the page can do both, and not while a run is going (item 271c)", () => {
+    expect(draw()).not.toContain("workflow-rename");
+    expect(draw({ onRenameWorkflow: async () => null })).not.toContain("workflow-delete");
+    const html = draw({ onRenameWorkflow: async () => null, onDeleteWorkflow: async () => null });
+    expect(html.match(/data-testid="workflow-rename"/g)).toHaveLength(1);
+    expect(html.match(/data-testid="workflow-delete"/g)).toHaveLength(1);
+    expect(html).toContain('aria-label="Rename the file of workflow: Nightly tests"');
+    expect(html).toContain('aria-label="Delete the file of workflow: Nightly tests"');
+    // neither line is open until its button is pressed
+    expect(html).not.toContain("workflow-delete-ask");
+    expect(html).not.toContain("workflow-rename-form");
+    const on = { ...WORKFLOW_DEFAULTS, on: true };
+    const running = { "nightly.json": { run: "r1", session: "s1", step: 0, steps: [] as never } };
+    const busy = draw({ onRenameWorkflow: async () => null, onDeleteWorkflow: async () => null, settings: on, live: running, allowed });
+    expect(busy).toMatch(/disabled=""[^>]*data-testid="workflow-rename"/);
+    expect(busy).toMatch(/disabled=""[^>]*data-testid="workflow-delete"/);
+  });
+
+  it("says what a delete or a rename did, once the shell said it was done (item 271c)", () => {
+    expect(draw()).not.toContain("workflows-note");
+    expect(words(draw({ note: t("wfform.renamed", { from: "a.json", to: "b.json" }) }))).toContain("Renamed a.json to b.json. Read its steps and allow it to run again.");
+    expect(words(draw({ note: t("wfform.deleted", { file: "a.json" }) }))).toContain("Deleted a.json.");
+  });
+
+  it("has every delete and rename word in every language, and ja, ko and zh are not the English (item 271c)", () => {
+    const keys = ["wfform.rename", "wfform.rename.aria", "wfform.rename.label", "wfform.rename.go", "wfform.rename.note", "wfform.rename.same", "wfform.renamed", "wfform.delete", "wfform.delete.aria", "wfform.delete.ask", "wfform.delete.go", "wfform.delete.keep", "wfform.deleted", "wfform.move.err.changed", "wfform.move.err.missing", "wfform.move.err.unwritable"] as const;
+    for (const l of LANGS) {
+      setLang(l);
+      for (const k of keys) expect(t(k, { name: "A", file: "a.json", from: "a.json", to: "b.json" }), `${l} ${k}`).not.toBe(k);
+    }
+  });
+
   it("says a saved edit has to be allowed again (item 271b)", () => {
     expect(words(draw({ savedFile: "nightly.json", savedEdited: true }))).toContain("Saved changes to nightly.json. Read its steps below and allow it to run again.");
     expect(words(draw({ savedFile: "nightly.json" }))).toContain("Saved as nightly.json.");
@@ -643,7 +675,7 @@ describe("steps that ask, wait or choose, and a level (item 273)", () => {
 
   it("offers Go on and End the run while a run waits at an ask, and says until when a wait lasts", () => {
     const on = { ...WORKFLOW_DEFAULTS, on: true };
-    const asking = { "nightly.json": { run: "r9", session: "s4", step: 1, steps: wf.steps as never, waiting: { kind: "ask" as const } } };
+    const asking = { "nightly.json": { run: "r9", session: "s4", step: 1, steps: wf.steps as never, waiting: { kind: "ask" as const, at: 0 } } };
     const html = draw({ files: richer, settings: on, live: asking, allowed: ok, onAnswerAsk: noop });
     expect(words(html)).toContain("Step 2 of 6 asks you: Fix what fails?");
     expect(html).toContain('data-testid="workflow-ask-go"');

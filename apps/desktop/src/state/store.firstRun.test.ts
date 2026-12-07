@@ -34,10 +34,10 @@ async function demoStore() {
   return store;
 }
 
-const SAVED = { ...EMPTY_SHOP, shop: "Baan Mali", does: ["products"], places: ["line", "shopee"] } as const;
+const SAVED = { ...EMPTY_SHOP, shop: "Northlight Studio", does: ["products"], places: ["line", "shopee"] } as const;
 
 /** Welcome, the name, and the chips' page, with `name` typed. */
-function toChips(store: Awaited<ReturnType<typeof demoStore>>, name = "Baan Mali") {
+function toChips(store: Awaited<ReturnType<typeof demoStore>>, name = "Northlight Studio") {
   const a = store.actions;
   a.firstRunDo({ type: "next" });
   a.firstRunDo({ type: "name", value: name });
@@ -72,17 +72,17 @@ describe("the first run in the store", () => {
     a.firstRunDo({ type: "next" });
     a.firstRunDo({ type: "next" });
     expect(store.getState().ui.firstRun?.problems).toEqual(["name"]);
-    a.firstRunDo({ type: "name", value: " Baan  Mali " });
+    a.firstRunDo({ type: "name", value: " Northlight  Studio " });
     a.firstRunDo({ type: "back" });
     a.firstRunDo({ type: "next" });
     expect(saved.has("manut.shop")).toBe(false);
     a.firstRunDo({ type: "next" });
     expect(store.getState().ui.firstRun?.screen).toBe("about");
-    expect(JSON.parse(saved.get("manut.shop")!)).toEqual({ ...EMPTY_SHOP, shop: "Baan Mali" });
+    expect(JSON.parse(saved.get("manut.shop")!)).toEqual({ ...EMPTY_SHOP, shop: "Northlight Studio" });
     // the setup is not over: only making the workspace marks it done
     expect(saved.has("manut.onboarded")).toBe(false);
     // the draft keeps the words as typed until the workspace is made
-    expect(store.getState().ui.firstRun?.draft.shop).toBe(" Baan  Mali ");
+    expect(store.getState().ui.firstRun?.draft.shop).toBe(" Northlight  Studio ");
   });
 
   it("makes the workspace on Continue: keeps the picks, marks the setup done for good, opens Home and says hello once", async () => {
@@ -103,8 +103,8 @@ describe("the first run in the store", () => {
     expect(s.ui.firstRun).toBeNull();
     expect(s.ui.view).toBe("home");
     expect(saved.get("manut.onboarded")).toBe("1");
-    expect(JSON.parse(saved.get("manut.shop")!)).toEqual({ ...EMPTY_SHOP, shop: "Baan Mali", does: ["food"], places: ["instagram"] });
-    expect(s.ui.shop.shop).toBe("Baan Mali");
+    expect(JSON.parse(saved.get("manut.shop")!)).toEqual({ ...EMPTY_SHOP, shop: "Northlight Studio", does: ["food"], places: ["instagram"] });
+    expect(s.ui.shop.shop).toBe("Northlight Studio");
     expect(s.ui.hello).toEqual({ asks: false });
     // the hello ends at the first send or on leaving Home
     a.endHello();
@@ -119,7 +119,7 @@ describe("the first run in the store", () => {
     a.firstRunDo({ type: "does", kind: "food" });
     a.firstRunDo({ type: "skip" });
     await a.firstRunMake();
-    expect(JSON.parse(saved.get("manut.shop")!)).toEqual({ ...EMPTY_SHOP, shop: "Baan Mali" });
+    expect(JSON.parse(saved.get("manut.shop")!)).toEqual({ ...EMPTY_SHOP, shop: "Northlight Studio" });
     expect(store.getState().ui.hello).toEqual({ asks: true });
   });
 
@@ -159,7 +159,7 @@ describe("the first run in the store", () => {
     a.firstRunDo({ type: "does", kind: "service" });
     await a.firstRunMake();
     const flow = store.getState().ui.firstRun;
-    expect(flow).toMatchObject({ screen: "about", making: "failed", draft: { shop: "Baan Mali", does: ["service"] } });
+    expect(flow).toMatchObject({ screen: "about", making: "failed", draft: { shop: "Northlight Studio", does: ["service"] } });
     expect(store.getState().ui.hello).toBeNull();
     // the next move clears the error, and a computer that now keeps it makes the workspace
     const saved = memoryStorage();
@@ -177,10 +177,10 @@ describe("the first run in the store", () => {
     a.openSettings();
     a.openFirstRun();
     expect(store.getState().ui.firstRun).toEqual(startFlow("name", store.getState().ui.shop));
-    a.firstRunDo({ type: "name", value: "Baan Mali Cafe" });
+    a.firstRunDo({ type: "name", value: "Northlight Studio Cafe" });
     a.firstRunDo({ type: "next" });
     await a.firstRunMake();
-    expect(JSON.parse(saved.get("manut.shop")!)).toMatchObject({ shop: "Baan Mali Cafe", does: ["products"], places: ["line", "shopee"] });
+    expect(JSON.parse(saved.get("manut.shop")!)).toMatchObject({ shop: "Northlight Studio Cafe", does: ["products"], places: ["line", "shopee"] });
     expect(store.getState().ui).toMatchObject({ firstRun: null, view: "home", hello: null });
   });
 

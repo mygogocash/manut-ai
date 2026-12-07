@@ -6,11 +6,11 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseCss } from "../theme/cssRules";
-import { CHAT_WIDTHS, DEFAULT_LOOK, FACES_KEY, LOOK_VERSION, parseFaces, parseLook, savedLook } from "./store";
+import { CHAT_WIDTHS, DEFAULT_LOOK, FONT_CHOICES, FACES_KEY, LOOK_VERSION, parseFaces, parseLook, savedLook } from "./store";
 
 describe("the saved look", () => {
   it("defaults to the board: open bubbles, medium text, the brand's colours and the board's column", () => {
-    expect(DEFAULT_LOOK).toEqual({ palette: "manut", bubbles: "open", text: "medium", width: "medium", faces: "move" });
+    expect(DEFAULT_LOOK).toEqual({ palette: "manut", bubbles: "open", text: "medium", width: "medium", faces: "move", font: "system" });
     expect(parseLook(null)).toEqual(DEFAULT_LOOK);
   });
 
@@ -23,14 +23,14 @@ describe("the saved look", () => {
   });
 
   it("keeps soft bubbles, small text, a chat width, still faces and a theme of the person's own chosen since", () => {
-    const look = { palette: "mine-ab12cd34", bubbles: "soft", text: "small", width: "wide", faces: "still" } as const;
+    const look = { palette: "mine-ab12cd34", bubbles: "soft", text: "small", width: "wide", faces: "still", font: "serif" } as const;
     const saved = savedLook(look);
     expect(JSON.parse(saved)).toEqual({ ...look, v: LOOK_VERSION });
     expect(parseLook(saved)).toEqual(look);
   });
 
   it("falls back to the defaults for what it cannot read", () => {
-    expect(parseLook('{"palette":"neon","bubbles":"round","text":9,"width":"huge","faces":"wiggle"}')).toEqual(DEFAULT_LOOK);
+    expect(parseLook('{"palette":"neon","bubbles":"round","text":9,"width":"huge","faces":"wiggle","font":"Comic Sans"}')).toEqual(DEFAULT_LOOK);
     expect(parseLook('{"palette":"mine-../x","width":7}')).toEqual(DEFAULT_LOOK);
     expect(parseLook("{not json")).toEqual(DEFAULT_LOOK);
   });
@@ -93,5 +93,33 @@ describe("the chat width", () => {
     expect(width('[data-chat-width="wide"]')).toBe("880px");
     // medium needs no rule of its own: it is the default
     expect(width('[data-chat-width="medium"]')).toBeUndefined();
+  });
+});
+
+describe("the interface font (item 99e)", () => {
+  const css = parseCss(readFileSync(join(__dirname, "..", "theme", "tokens.css"), "utf8"));
+  const font = (sel: string) => css.rules.find((r) => r.selector === sel)?.decls.find((d) => d.prop === "--font")?.value;
+
+  it("is the computer's own, Geist or Source Serif 4, and the computer's own is the default", () => {
+    expect(FONT_CHOICES).toEqual(["system", "geist", "serif"]);
+    expect(DEFAULT_LOOK.font).toBe("system");
+  });
+
+  it("reads a look saved before it as the computer's own, and keeps a font chosen since", () => {
+    expect(parseLook(JSON.stringify({ palette: "manut", bubbles: "open", text: "medium", v: 2 })).font).toBe("system");
+    expect(parseLook(JSON.stringify({ font: "geist" })).font).toBe("geist");
+    expect(parseLook(JSON.stringify({ font: "serif" })).font).toBe("serif");
+    expect(parseLook(JSON.stringify({ font: "Papyrus" })).font).toBe("system");
+  });
+
+  it("draws the computer's own font with no bundled one named, and puts each bundled one first in its rule", () => {
+    expect(font(":root")).toContain("system-ui");
+    expect(font(":root")).not.toMatch(/Geist|Source Serif/);
+    expect(font('[data-font="geist"]')).toMatch(/^"Geist"/);
+    expect(font('[data-font="serif"]')).toMatch(/^"Source Serif 4"/);
+    // every choice keeps the CJK families, so the translations still draw
+    for (const sel of [':root', '[data-font="geist"]', '[data-font="serif"]']) expect(font(sel), sel).toContain("var(--font-cjk)");
+    // system needs no rule of its own: it is the default
+    expect(font('[data-font="system"]')).toBeUndefined();
   });
 });
