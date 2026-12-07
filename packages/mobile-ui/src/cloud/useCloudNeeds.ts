@@ -165,13 +165,20 @@ export function useCloudNeeds({ client, workspaces, live, s, ended, offline, kee
     setNeedsState({ scope: scopeKey, read: next });
     // A read that began after an unclear answer and lists the request still open is the proof it was not recorded: the
     // outcome is cleared and the card may be answered again. A request not listed is settled or gone, and stays as it is.
+    // The settled set is built from every recent listing before the display cut, and it serves the offline copy too, which
+    // must not keep a request that settled as one still waiting (CodeRabbit on #759, rule 3).
+    const settled = new Set(next.settledIds);
     if (unclearAt.current.size > 0) {
-      const open = new Set(next.asks.map(scopedAskKey));
+      const open = new Map(next.asks.map((one) => [scopedAskKey(one), one.shop.id] as const));
+      const recentRead = new Set(next.recentRead);
       const cleared: string[] = [];
       // The recent listing is read after the open one, so a request in both was settled between the reads: its answer is
-      // kept, as the timeline's own match is on workspace and request id, not revision (CodeRabbit on #759).
-      const settled = new Set(next.recent.map((one) => `${one.shop.id}/${one.approval.record.request.id}`));
-      for (const [key, after] of unclearAt.current) if (seq > after && open.has(key) && !settled.has(requestOf(key))) cleared.push(key);
+      // kept, as the timeline's own match is on workspace and request id, not revision (CodeRabbit on #759). The hold is
+      // lifted only when that workspace's recent listing was read: a failed one proves nothing about the request.
+      for (const [key, after] of unclearAt.current) {
+        const shopId = open.get(key);
+        if (seq > after && shopId !== undefined && recentRead.has(shopId) && !settled.has(requestOf(key))) cleared.push(key);
+      }
       if (cleared.length > 0) {
         for (const key of cleared) unclearAt.current.delete(key);
         setAnswered((current) => {
@@ -188,7 +195,7 @@ export function useCloudNeeds({ client, workspaces, live, s, ended, offline, kee
     // Keep only open asks of the primary workspace in its AAD-bound offline copy, stripped to words and ask flag.
     const primary = workspaceOf(list);
     const scope = primary?.you ? { person: primary.you, workspace: primary.id } : null;
-    const primaryAsks = primary ? next.asks.filter((one) => one.shop.id === primary.id).map((one) => one.approval) : [];
+    const primaryAsks = primary ? next.asks.filter((one) => one.shop.id === primary.id && !settled.has(`${one.shop.id}/${one.approval.record.request.id}`)).map((one) => one.approval) : [];
     void keepRead(offline, scope, offlineReadOf(keepWordsRef.current, { asks: primaryAsks }), clockRef.current(), reason, since, stillActive).catch(() => false);
   }, [client, offline, reason]);
   readRef.current = read;

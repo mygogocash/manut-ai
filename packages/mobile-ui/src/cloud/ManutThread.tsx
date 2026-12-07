@@ -260,6 +260,8 @@ function Thread({
   // Once any call on this mount sees session end, stop persisting offline copies so an in-flight earlier-page read
   // cannot save session-refused messages while the account check is still running.
   const sessionEndedNow = useRef(false);
+  // The same latch as state, so the composer and Try again lock while an account check is pending.
+  const [sessionOver, setSessionOver] = useState(false);
   // Tracks the erasure generation at which each message key was freshly read or confirmed, plus the highest erasure
   // generation seen on this mount, so messages read before Clear can never be re-saved under a later post-Clear count.
   const erasureFloor = useRef(0);
@@ -287,6 +289,7 @@ function Thread({
   // out of `msgErasure`, so only what is read or sent afterwards is kept (CodeRabbit on #759).
   const endSession = useCallback((why: SessionEndWhy = "session_ended") => {
     sessionEndedNow.current = true;
+    setSessionOver(true);
     pendingSave.current = null;
     // Sending stops being offered at once, on every road that ends the session (a poll, a send, an earlier page): the
     // capability is restored only by a later successful switch read, and a read begun before this refusal is dropped
@@ -298,8 +301,19 @@ function Thread({
     const check = onSessionEndedRef.current?.(why);
     if (!check || typeof check.then !== "function") return;
     void check.then((signedIn) => {
-      if (signedIn && mounted.current && seq === openSeq.current && ending === endings.current) sessionEndedNow.current = false;
+      if (signedIn && mounted.current && seq === openSeq.current && ending === endings.current) {
+        sessionEndedNow.current = false;
+        setSessionOver(false);
+      }
     });
+  }, []);
+  // A refusal for a helper on an owner-only route says nothing about the session, so it latches nothing; but the role may have
+  // changed, so the account is checked, and sending is offered no more until a later read says otherwise (CodeRabbit on
+  // #759, the sign-out rule).
+  const ownerOnly = useCallback(() => {
+    refusals.current += 1;
+    setSwitch(false);
+    void onSessionEndedRef.current?.("session_ended");
   }, []);
   const composerInput = useRef<HTMLTextAreaElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
@@ -340,6 +354,7 @@ function Thread({
     openSeq.current += 1;
     pendingSave.current = null;
     sessionEndedNow.current = false;
+    setSessionOver(false);
     msgErasure.current = new Map();
     parked.current = null;
     anchor.current = null;
@@ -364,14 +379,14 @@ function Thread({
         setProblem(read.why);
         if (read.why === "signed_out" || read.why === "session_ended") {
           endSession(read.why);
-        }
+        } else if (read.why === "owner_only") ownerOnly();
       }
     });
     return () => {
       gone = true;
       pendingSave.current = null;
     };
-  }, [api, shopId, attempt, queueSave, endSession]);
+  }, [api, shopId, attempt, queueSave, endSession, ownerOnly]);
 
   // Hands committed companion messages to the host's offline copy once per update, outside any React state updater.
   useEffect(() => {
@@ -380,6 +395,7 @@ function Thread({
     pendingSave.current = null;
     if (sessionEndedNow.current) return;
     const ending = endings.current;
+    const opening = openSeq.current;
     const floor = since === undefined ? erasureFloor.current : Math.max(since, erasureFloor.current);
     // Persist only messages confirmed at or after the active erasure floor; never include pre-Clear or session-refused rows.
     const eligible = pager.messages.filter((m) => {
@@ -389,7 +405,7 @@ function Thread({
     if (pager.messages.length > 0 && eligible.length === 0) return;
     // A refusal that lands while the host's save waits on its store ends this save for good, even when the account
     // check then confirms the session: what was read before the refusal is never kept.
-    onMessagesRef.current?.(target, eligible, since, () => !sessionEndedNow.current && endings.current === ending);
+    onMessagesRef.current?.(target, eligible, since, () => mounted.current && opening === openSeq.current && !sessionEndedNow.current && endings.current === ending);
   }, [pager]);
 
   // The chat switch is read again on its own, apart from the messages: the operator may turn it off (or back on) while the
@@ -409,6 +425,7 @@ function Thread({
           // A session that ended is acted on as every other read does (the latch, then the account check), so Call and
           // Voice do not stay on after it; an ordinary failure keeps what was known (CodeRabbit on #759, rule 7).
           if (read.why === "signed_out" || read.why === "session_ended") endSession(read.why);
+          else if (read.why === "owner_only") ownerOnly();
           return;
         }
         if (order < applied.current) return;
@@ -421,7 +438,7 @@ function Thread({
       gone = true;
       clearInterval(timer);
     };
-  }, [api, shopId, opened, visible, endSession]);
+  }, [api, shopId, opened, visible, endSession, ownerOnly]);
 
   const canSend = pager === null ? null : (switchNow ?? pager.canSend);
   useEffect(() => {
@@ -489,7 +506,7 @@ function Thread({
         setOlderWhy(read.why);
         if (read.why === "signed_out" || read.why === "session_ended") {
           endSession(read.why);
-        }
+        } else if (read.why === "owner_only") ownerOnly();
         return;
       }
       // Hidden, the scroller reports zero height, so no place can be taken from it, and the browser keeps its old scrollTop
@@ -501,7 +518,7 @@ function Thread({
       setLoadingOlder(false);
       putOlder(read.value, was, ending, since);
     });
-  }, [api, shopId, loadingOlder, putOlder, endSession]);
+  }, [api, shopId, loadingOlder, putOlder, endSession, ownerOnly]);
 
   // A page that arrived while the thread was hidden goes in now, with the reader's place taken just before it does.
   useEffect(() => {
@@ -515,7 +532,7 @@ function Thread({
   const send = (text: string, again?: Pending, useComposerFile = true) => {
     const was = pagerNow.current;
     // A retry waits for the connection as the composer does, so Try again cannot send while the box is locked.
-    if (!shopId || !was || !live || sendingNow.current !== null) return;
+    if (!shopId || !was || !live || sessionEndedNow.current || sendingNow.current !== null) return;
     const token = Symbol("send");
     sendingNow.current = token;
     const seq = openSeq.current;
@@ -771,8 +788,8 @@ function Thread({
                 {receiptOf(one)}
                 {one.why ? <span className="pc-why">{`. ${w.why[one.why]}`}</span> : null}
               </p>
-              {one.state === "failed" && one.why !== null && !finalCompanionRefusal(one.why) && (
-                <button type="button" className="btn pc-again" style={TOUCH} disabled={sending || !live} onClick={() => send(one.text, one)} data-testid="companion-again">
+              {one.state === "failed" && one.why !== null && one.why !== "offline" && !finalCompanionRefusal(one.why) && (
+                <button type="button" className="btn pc-again" style={TOUCH} disabled={sending || !live || sessionOver} onClick={() => send(one.text, one)} data-testid="companion-again">
                   {w.tryAgain}
                 </button>
               )}
@@ -799,7 +816,7 @@ function Thread({
                 label={w.messageLabel}
                 sendLabel={w.send}
                 max={COMPANION_MESSAGE_MAX}
-                locked={sending || !live}
+                locked={sending || !live || sessionOver}
                 attach={plus}
                 inputRef={composerInput}
                 send={(text) => send(text)}

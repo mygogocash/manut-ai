@@ -279,7 +279,7 @@ describe("the offline copy after a session ends (rules 3, 4)", () => {
         s={appEn}
         client={client}
         workspaces={[WS_A]}
-        needsState={{ needs: { ok: true, asks: [], recent: [], problems: [], unreadable: 0, shops: null }, answered: new Map(), busy: null, retry: async () => undefined, answer: async () => undefined }}
+        needsState={{ needs: { ok: true, asks: [], recent: [], settledIds: [], recentRead: [], problems: [], unreadable: 0, shops: null }, answered: new Map(), busy: null, retry: async () => undefined, answer: async () => undefined }}
         live
         visible
         now={T0}
@@ -309,9 +309,10 @@ describe("the offline copy after a session ends (rules 3, 4)", () => {
   it("drops a save that waited on the store when a refusal landed, even after the account check confirmed the session", async () => {
     const puts: OfflineEntry[][] = [];
     let openStatus: () => void = () => undefined;
+    let statusAsked = false;
     const status = { ok: true as const, value: { on: true, bytes: 0 } };
     const store: OfflineStore = {
-      status: () => new Promise((resolve) => (openStatus = () => resolve(status))),
+      status: () => new Promise((resolve) => ((statusAsked = true), (openStatus = () => resolve(status)))),
       turnOn: async () => status,
       turnOff: async () => status,
       clear: async () => status,
@@ -336,7 +337,7 @@ describe("the offline copy after a session ends (rules 3, 4)", () => {
         s={appEn}
         client={client}
         workspaces={[WS_A]}
-        needsState={{ needs: { ok: true, asks: [], recent: [], problems: [], unreadable: 0, shops: null }, answered: new Map(), busy: null, retry: async () => undefined, answer: async () => undefined }}
+        needsState={{ needs: { ok: true, asks: [], recent: [], settledIds: [], recentRead: [], problems: [], unreadable: 0, shops: null }, answered: new Map(), busy: null, retry: async () => undefined, answer: async () => undefined }}
         live
         visible
         now={T0}
@@ -348,6 +349,8 @@ describe("the offline copy after a session ends (rules 3, 4)", () => {
       />,
     );
     await screen.findByText("History 30");
+    // The save is waiting on the store before the refusal comes, so the test fails if the opening read stops scheduling it.
+    await waitFor(() => expect(statusAsked).toBe(true));
     fireEvent.click(await screen.findByTestId("companion-earlier"));
     await waitFor(() => expect(olderCalls).toBeGreaterThan(0));
     // The check has confirmed (the latch is lifted again) by the time the store answers: the save still must not write.
@@ -380,7 +383,7 @@ describe("Manut's retry for a partly failed approvals read", () => {
         needsState={{
           // `readNeeds` drops every approval of a workspace reported as left, so the one shown in that case belongs to the
           // other workspace; a workspace with only an unavailable listing keeps its own.
-          needs: { ok: true, asks: [askOf(why === "left" ? WS_B : WS_A, "req-kept")], recent: [], problems: [why === "left" ? { shop: WS_A, why, left: { why: "removed", at: T0 } } : { shop: WS_A, why }], unreadable: 0, shops: null },
+          needs: { ok: true, asks: [askOf(why === "left" ? WS_B : WS_A, "req-kept")], recent: [], settledIds: [], recentRead: [], problems: [why === "left" ? { shop: WS_A, why, left: { why: "removed", at: T0 } } : { shop: WS_A, why }], unreadable: 0, shops: null },
           answered: new Map(),
           busy: null,
           retry,
@@ -420,7 +423,7 @@ describe("what CodeRabbit's second round asked Manut to show and retry", () => {
         s={appEn}
         api={manutThreadApi(client)}
         shops={[WS_A]}
-        needs={{ ok: true, asks: [askOf(WS_A, "req-to")], recent: [], problems: [], unreadable: 0, shops: null }}
+        needs={{ ok: true, asks: [askOf(WS_A, "req-to")], recent: [], settledIds: [], recentRead: [], problems: [], unreadable: 0, shops: null }}
         answered={new Map()}
         busy={null}
         live
@@ -467,7 +470,7 @@ describe("what CodeRabbit's second round asked Manut to show and retry", () => {
         s={appEn}
         client={client}
         workspaces={[WS_A]}
-        needsState={{ needs: { ok: true, asks: [], recent: [], problems: [], unreadable: 1, shops: null }, answered: new Map(), busy: null, retry, answer: async () => undefined }}
+        needsState={{ needs: { ok: true, asks: [], recent: [], settledIds: [], recentRead: [], problems: [], unreadable: 1, shops: null }, answered: new Map(), busy: null, retry, answer: async () => undefined }}
         live
         visible
         now={T0}
@@ -498,6 +501,8 @@ describe("what CodeRabbit's third round asked for (rules 1, 2, 4, 5, 7)", () => 
       ok: true as const,
       asks: [],
       recent: [],
+      settledIds: [] as string[],
+      recentRead: [] as string[],
       problems: [why === "left" ? { shop: WS_A, why, left: { why: "removed" as const, at: T0 } } : { shop: WS_A, why }],
       unreadable: 0,
       shops: null,
@@ -516,7 +521,7 @@ describe("what CodeRabbit's third round asked for (rules 1, 2, 4, 5, 7)", () => 
         s={appEn}
         api={manutThreadApi(client)}
         shops={[helper]}
-        needs={{ ok: true, asks: [{ shop: helper, approval: decodeApprovals({ approvals: [approval("req-money", "money")] }, [])[0]! }], recent: [], problems: [], unreadable: 0, shops: null }}
+        needs={{ ok: true, asks: [{ shop: helper, approval: decodeApprovals({ approvals: [approval("req-money", "money")] }, [])[0]! }], recent: [], settledIds: [], recentRead: [], problems: [], unreadable: 0, shops: null }}
         answered={new Map()}
         busy={null}
         live
@@ -682,6 +687,13 @@ describe("what CodeRabbit's third round asked for (rules 1, 2, 4, 5, 7)", () => 
     // While the check is open, nothing is read.
     expect(sent.filter((r) => r.path === "/v1/web/approvals")).toEqual([]);
     hook.rerender({ workspaces: [WS_A, WS_B] });
+    // The scope change starts its own read of B; it is let finish and forgotten, so only a read that retry() itself starts
+    // can satisfy the last assertion.
+    await waitFor(() => expect(sent.some((r) => r.path === "/v1/web/approvals" && r.query?.shop === WS_B.id)).toBe(true));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    sent.length = 0;
     await act(async () => {
       (makeReady as ((ok: boolean) => void) | null)?.(true);
       await retrying;
@@ -736,7 +748,7 @@ describe("what CodeRabbit's fifth round asked for (rules 2, 4, 8)", () => {
           s={appEn}
           client={client}
           workspaces={[WS_A]}
-          needsState={{ needs: { ok: true, asks: [], recent: [], problems: [], unreadable: 0, shops: null }, answered: new Map(), busy: null, retry: async () => undefined, answer: async () => undefined }}
+          needsState={{ needs: { ok: true, asks: [], recent: [], settledIds: [], recentRead: [], problems: [], unreadable: 0, shops: null }, answered: new Map(), busy: null, retry: async () => undefined, answer: async () => undefined }}
           live
           visible
           now={T0}

@@ -446,7 +446,7 @@ describe("shared ManutThread pass-on bounds, offline lock and keyboard focus", (
         s={appEn}
         api={manutThreadApi(client)}
         shops={[WS_B]}
-        needs={{ ok: true, asks: [moneyAsk], recent: [], problems: [], unreadable: 0, shops: null }}
+        needs={{ ok: true, asks: [moneyAsk], recent: [], settledIds: [], recentRead: [], problems: [], unreadable: 0, shops: null }}
         answered={new Map()}
         busy={null}
         live
@@ -489,7 +489,7 @@ describe("shared ManutThread pass-on bounds, offline lock and keyboard focus", (
         s={appEn}
         api={manutThreadApi(client)}
         shops={[WS_B]}
-        needs={{ ok: true, asks: [moneyAsk], recent: [], problems: [], unreadable: 0, shops: null }}
+        needs={{ ok: true, asks: [moneyAsk], recent: [], settledIds: [], recentRead: [], problems: [], unreadable: 0, shops: null }}
         answered={new Map()}
         busy={null}
         live={false}
@@ -513,7 +513,7 @@ describe("shared ManutThread pass-on bounds, offline lock and keyboard focus", (
         s={appEn}
         api={manutThreadApi(client)}
         shops={[WS_B]}
-        needs={{ ok: true, asks: [moneyAsk], recent: [], problems: [], unreadable: 0, shops: null }}
+        needs={{ ok: true, asks: [moneyAsk], recent: [], settledIds: [], recentRead: [], problems: [], unreadable: 0, shops: null }}
         answered={new Map()}
         busy={null}
         live
@@ -542,7 +542,7 @@ describe("shared ManutThread pass-on bounds, offline lock and keyboard focus", (
         s={appS}
         client={client}
         workspaces={[WS_A]}
-        needsState={{ needs: { ok: true, asks: [], recent: [], problems: [], unreadable: 0, shops: null }, answered: new Map(), busy: null, retry: async () => undefined, answer: async () => undefined }}
+        needsState={{ needs: { ok: true, asks: [], recent: [], settledIds: [], recentRead: [], problems: [], unreadable: 0, shops: null }, answered: new Map(), busy: null, retry: async () => undefined, answer: async () => undefined }}
         live
         visible
         now={T0}
@@ -591,7 +591,7 @@ describe("shared ManutThread pass-on bounds, offline lock and keyboard focus", (
     const answered = new Map([
       [scopedAskKey(goneAsk), { ask: goneAsk, outcome: { kind: "unclear" as const }, tone: "warn" as const, text: appEn.unclear }],
     ]);
-    const items = timelineOf([], { ok: true, asks: [], recent: [], problems: [], unreadable: 0, shops: null }, answered, true);
+    const items = timelineOf([], { ok: true, asks: [], recent: [], settledIds: [], recentRead: [], problems: [], unreadable: 0, shops: null }, answered, true);
     expect(items).toHaveLength(1);
     expect("ask" in items[0]! && items[0]!.gone).toBe(true);
     const { client: goneClient } = makeClient(async (r) => {
@@ -604,7 +604,7 @@ describe("shared ManutThread pass-on bounds, offline lock and keyboard focus", (
         s={appEn}
         api={manutThreadApi(goneClient)}
         shops={[WS_A]}
-        needs={{ ok: true, asks: [], recent: [], problems: [], unreadable: 0, shops: null }}
+        needs={{ ok: true, asks: [], recent: [], settledIds: [], recentRead: [], problems: [], unreadable: 0, shops: null }}
         answered={answered}
         busy={null}
         live
@@ -773,7 +773,7 @@ describe("shared ManutThread pass-on bounds, offline lock and keyboard focus", (
         s={appEn}
         client={client}
         workspaces={[WS_A]}
-        needsState={{ needs: { ok: true, asks: [], recent: [], problems: [], unreadable: 0, shops: null }, answered: new Map(), busy: null, retry: async () => undefined, answer: async () => undefined }}
+        needsState={{ needs: { ok: true, asks: [], recent: [], settledIds: [], recentRead: [], problems: [], unreadable: 0, shops: null }, answered: new Map(), busy: null, retry: async () => undefined, answer: async () => undefined }}
         live
         visible
         now={T0}

@@ -86,9 +86,16 @@ function AttachSheet({ id, words, close, attach }: { id: string; words: AttachWo
   const textId = useId();
   const chooser = useRef<HTMLInputElement>(null);
   const firstBtn = useRef<HTMLButtonElement>(null);
+  // Whether the sheet is still open: a read that finishes after Cancel or Escape must not attach what the person gave up
+  // (CodeRabbit on #759, rule 1).
+  const shown = useRef(false);
   useEffect(() => {
+    shown.current = true;
     // Move keyboard focus into the sheet on open, to its first control.
     firstBtn.current?.focus();
+    return () => {
+      shown.current = false;
+    };
   }, []);
   const chosen = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -97,6 +104,7 @@ function AttachSheet({ id, words, close, attach }: { id: string; words: AttachWo
     if (!file) return;
     setReading(true);
     const read = await attachFile(file);
+    if (!shown.current) return;
     setReading(false);
     if (read.ok) attach(read.file);
     else setSaid(read.why);

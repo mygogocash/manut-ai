@@ -21,6 +21,11 @@ export type NeedsRead =
       asks: Ask[];
       /** The newest requests answered lately, or that nobody answered in time, newest first. */
       recent: Ask[];
+      /** Every request the recent listings named as settled, before `recent` is cut to what is shown, as `shop/request`.
+       *  A request that settled lately is known from this, not from the shown few. */
+      settledIds: string[];
+      /** The workspaces whose recent listing was read, so a request's absence from it is evidence only for those. */
+      recentRead: string[];
       problems: ShopProblem[];
       /** How many entries could not be read at all. */
       unreadable: number;
@@ -138,6 +143,8 @@ export async function readNeeds(api: NeedsApi, shops: readonly CloudWorkspace[])
     const reads = await Promise.all(ready.map(async (shop) => ({ shop, open: await read(shop, "open"), recent: await read(shop, "recent") })));
     const asks: Ask[] = [];
     const recent: Ask[] = [];
+    const settledIds: string[] = [];
+    const recentRead: string[] = [];
     // A workspace whose session could not be opened (`ready: false`) was never read, so it may hold a request that waits:
     // it is a problem like one that failed to load, not an empty listing (CodeRabbit, 6 Dec 2026, on #509).
     const problems: ShopProblem[] = shops.filter((shop) => !shop.ready).map((shop) => ({ shop, why: "unavailable" as const }));
@@ -152,7 +159,12 @@ export async function readNeeds(api: NeedsApi, shops: readonly CloudWorkspace[])
       }
       if (answered.ok && !gone) {
         unreadable += answered.unreadable.length;
-        for (const approval of answered.approvals) if (!isAsk(approval)) recent.push({ shop, approval });
+        recentRead.push(shop.id);
+        for (const approval of answered.approvals) {
+          if (isAsk(approval)) continue;
+          recent.push({ shop, approval });
+          settledIds.push(`${shop.id}/${approval.record.request.id}`);
+        }
       }
       if (!open.ok || !answered.ok) {
         const left = !open.ok && open.why === "left" ? open.left : !answered.ok && answered.why === "left" ? answered.left : null;
@@ -162,7 +174,7 @@ export async function readNeeds(api: NeedsApi, shops: readonly CloudWorkspace[])
     const asked = (ask: Ask) => ask.approval.record.request.createdAt;
     asks.sort((a, b) => asked(a) - asked(b) || compare(a.approval.record.request.id, b.approval.record.request.id));
     recent.sort((a, b) => settledAt(b) - settledAt(a) || compare(b.approval.record.request.id, a.approval.record.request.id));
-    return { ok: true, asks, recent: recent.slice(0, RECENT_SHOWN), problems, unreadable, shops: latest };
+    return { ok: true, asks, recent: recent.slice(0, RECENT_SHOWN), settledIds, recentRead, problems, unreadable, shops: latest };
   } catch (err) {
     if (err instanceof SignedOut) return { ok: false, why: "signed_out" };
     if (err instanceof CloudOfflineError) return { ok: false, why: "offline" };
