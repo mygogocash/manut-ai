@@ -7,6 +7,22 @@ import { swipeOf } from "./model";
 /** How often the page's times ("Today", "5 minutes ago") are read again while nothing else changes. */
 export const CLOCK_MS = 30_000;
 
+/** Whether the device reports a network connection, updated on browser online/offline events. Offline is the one state a
+ *  page knows before asking, so approval buttons and sends lock immediately instead of letting someone tap a stale ask. */
+export function useOnline(): boolean {
+  const [online, setOnline] = useState(() => (typeof navigator === "undefined" ? true : navigator.onLine !== false));
+  useEffect(() => {
+    const update = () => setOnline(navigator.onLine !== false);
+    window.addEventListener("online", update);
+    window.addEventListener("offline", update);
+    return () => {
+      window.removeEventListener("online", update);
+      window.removeEventListener("offline", update);
+    };
+  }, []);
+  return online;
+}
+
 /** The time now, in milliseconds, moved on every `CLOCK_MS`, so a page left open through midnight, or for an hour, still
  *  says the right day and "ago". `clock` is the app's `Date.now`; a test hands its own. */
 export function useNow(clock: () => number): number {

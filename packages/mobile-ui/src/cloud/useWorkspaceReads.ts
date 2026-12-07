@@ -112,6 +112,10 @@ export interface WorkspaceReadsInput {
   /** The Face ID sheet's line, should keeping to the copy ask for it. */
   reason: string;
   clock?: () => number;
+  /** Skip reading the companion here when the host mounts `ManutThread` directly (item 342c), avoiding duplicate reads. */
+  skipCompanion?: boolean;
+  /** Skip reading open approvals here when the host reads them through `useCloudNeeds` (item 342c), avoiding duplicate reads. */
+  skipAsks?: boolean;
 }
 
 /** The most pages the feed read follows: the route's page is 50 posts, so ten reach back over 500, far more than a day, and
@@ -141,7 +145,7 @@ async function readFeed(client: CloudClient, shop: string): Promise<ReadOf<{ pos
   return { ok: true, value: { posts, partial: false } };
 }
 
-export function useWorkspaceReads({ client, workspace, ended, offline, keepWords, feedWords, reason, clock = Date.now }: WorkspaceReadsInput) {
+export function useWorkspaceReads({ client, workspace, ended, offline, keepWords, feedWords, reason, clock = Date.now, skipCompanion = false, skipAsks = false }: WorkspaceReadsInput) {
   const owner = workspace?.role === "owner";
   const [threads, setThreads] = useState<Part<CloudThread[]>>({ state: "none" });
   const [companion, setCompanion] = useState<Part<Pager>>({ state: "none" });
@@ -270,21 +274,25 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
       setCompanion({ state: "none" });
     } else {
       setThreads({ state: "loading" });
-      setCompanion({ state: "loading" });
-      reads.push(
-        readThreads(shop, mine, since),
-        openCompanion(companionApi(client), shop).then((read) => {
-          if (!still()) return;
-          if (!read.ok) {
-            const why = companionWhy(read.why);
-            if (why === "ended") over();
-            setCompanion({ state: "failed", offline: why === "offline" });
-            return;
-          }
-          setCompanion({ state: "ok", value: read.value });
-          keep({ companion: read.value.messages }, since);
-        }),
-      );
+      reads.push(readThreads(shop, mine, since));
+      if (skipCompanion) {
+        setCompanion({ state: "none" });
+      } else {
+        setCompanion({ state: "loading" });
+        reads.push(
+          openCompanion(companionApi(client), shop).then((read) => {
+            if (!still()) return;
+            if (!read.ok) {
+              const why = companionWhy(read.why);
+              if (why === "ended") over();
+              setCompanion({ state: "failed", offline: why === "offline" });
+              return;
+            }
+            setCompanion({ state: "ok", value: read.value });
+            keep({ companion: read.value.messages }, since);
+          }),
+        );
+      }
     }
     if (feedWords) {
       setFeed({ state: "loading" });
@@ -300,9 +308,10 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
         }),
       );
     }
-    reads.push(readAsks(shop, mine, since));
+    if (skipAsks) setAsks({ state: "none" });
+    else reads.push(readAsks(shop, mine, since));
     await Promise.all(reads);
-  }, [client, workspace, owner, feedWords, keep, over, readAsks, readThreads, erasedNow]);
+  }, [client, workspace, owner, feedWords, keep, over, readAsks, readThreads, erasedNow, skipCompanion, skipAsks]);
 
   // Read once for each workspace the session names; Retry reads again.
   // oxlint-disable-next-line react/exhaustive-deps

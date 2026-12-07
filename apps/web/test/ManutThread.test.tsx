@@ -897,3 +897,37 @@ describe("item crfd: CodeRabbit on #569", () => {
     expect(within(again).getByTestId("companion-settled-outcome").textContent).toBe("The second answer's error.");
   });
 });
+
+describe("item 342c: shared ManutThread workspace isolation", () => {
+  it("never applies an answer from one workspace to a different workspace's request with the same id", async () => {
+    const { api, needs } = await world();
+    if (!needs.ok) throw new Error("needs");
+    const first = needs.asks[0]!;
+    const second: Ask = {
+      shop: PRACTICE_SHOPS[1]!,
+      approval: structuredClone(first.approval),
+    };
+    const answered = new Map([[askId(first.approval), { outcome: { kind: "decided", approved: true, action: "confirmed" } as never, tone: "ok" as Tone, text: s.sent, ask: first }]]);
+    render(
+      <ManutThread
+        s={s}
+        api={api}
+        shops={PRACTICE_SHOPS}
+        needs={{ ...needs, asks: [first, second], recent: [] }}
+        answered={answered}
+        busy={null}
+        live
+        onAnswer={vi.fn()}
+        onPassedOn={vi.fn()}
+        now={NOW}
+      />,
+    );
+    const cards = await screen.findAllByTestId("companion-ask");
+    expect(cards).toHaveLength(2);
+    // First workspace's card is settled (no buttons); second workspace's card with the identical request id stays open.
+    const settledCard = cards.find((el) => el.textContent?.includes(first.shop.name))!;
+    const openCard = cards.find((el) => el.textContent?.includes(second.shop.name))!;
+    expect(within(settledCard).queryByRole("button", { name: s.approve })).toBeNull();
+    expect(within(openCard).getByRole("button", { name: s.approve })).toBeTruthy();
+  });
+});

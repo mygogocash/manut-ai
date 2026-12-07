@@ -16,9 +16,13 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNod
 import { ChatTitle } from "../chat/ChatTitle";
 import { CloudAccount, CloudSessionProvider, useCloudSession } from "../cloud/CloudAccount";
 import { cloudClient, type CloudWorkspace } from "../cloud/client";
-import { CloudChatPage, CloudManutPage, FeedCard } from "../cloud/CloudPages";
+import { CloudChatPage, FeedCard } from "../cloud/CloudPages";
+import { companionShopOf } from "../cloud/ManutThread";
+import { appStringsFrom, PhoneManutThread } from "../cloud/PhoneManutThread";
+import { readInFull } from "../cloud/needs";
+import { useCloudNeeds } from "../cloud/useCloudNeeds";
 import { useWorkspaceReads, workspaceOf } from "../cloud/useWorkspaceReads";
-import { briefCardOf, dismissBrief, dismissedBriefs } from "../cloud/brief";
+import { briefCardOf, briefsOf, dismissBrief, dismissedBriefs } from "../cloud/brief";
 import { detailOf } from "../cloud/asks";
 import { offlineEn } from "../strings/offline";
 import { cloudReadsEn } from "../strings/cloudReads";
@@ -37,7 +41,7 @@ import { AskSheet } from "./AskSheet";
 import { useAskHaptics } from "./askHaptics";
 import { ChatPage } from "./ChatPage";
 import { Drawer, placeOf, type Page } from "./Drawer";
-import { useBackOnline, useKeyboardInset, useNow, useSwipe, useWide } from "./hooks";
+import { useBackOnline, useKeyboardInset, useNow, useOnline, useSwipe, useWide } from "./hooks";
 import { voiceWords } from "../voiceui/words";
 import { CallIcon, MacIcon, NeedsIcon, NewChatIcon, VoiceIcon } from "./icons";
 import {
@@ -176,14 +180,28 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   const now = useNow(clock);
   const drawerId = useId();
   const toasts = useToasts();
-  // The workspace a signed-in phone reads (item 341e): its conversations, its lifelong conversation with Manut, its update
-  // feed and its requests, through the shared cloud client. None in practice, with no API, or signed out.
+  // The workspaces a signed-in phone reads (item 341e, item 342c): cloud task chats and the update feed through
+  // `useWorkspaceReads`, approvals across every workspace through `useCloudNeeds`, and the lifelong Manut conversation
+  // through the shared `ManutThread`. None in practice, with no API, or signed out.
   const session = useCloudSession();
   const { offline: copy } = useMobileHost();
-  const workspace = workspaceOf(useKnownWorkspaces() ?? []);
+  const knownWorkspaces = useKnownWorkspaces();
+  const workspaces = useMemo(() => knownWorkspaces ?? [], [knownWorkspaces]);
+  const workspace = workspaceOf(workspaces);
+  const online = useOnline();
+  const appS = useMemo(() => appStringsFrom(s, f), [s, f]);
   const check = session?.account.check;
   const keepWords = useMemo(() => ({ you: m.you, manut: f["phone.manut"] }), [m.you, f]);
-  const ended = useMemo(() => () => void check?.(), [check]);
+  // One account check per wave of 401/403 refusals across feed, threads, approvals and companion so simultaneous failures
+  // never clear the offline copy or query `/v1/web/shops` twice. Cleared in `finally` so a later refusal checks again.
+  const endedOnce = useRef(false);
+  const ended = useCallback(() => {
+    if (endedOnce.current || !check) return;
+    endedOnce.current = true;
+    void Promise.resolve(check()).finally(() => {
+      endedOnce.current = false;
+    });
+  }, [check]);
   const reads = useWorkspaceReads({
     client: session?.client ?? NO_CLIENT,
     workspace: session ? workspace : null,
@@ -193,8 +211,29 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     feedWords: words.feed ?? null,
     reason: offlineEn.reason,
     clock,
+    skipCompanion: true,
+    skipAsks: true,
+  });
+  const cloudNeedsState = useCloudNeeds({
+    client: session?.client ?? NO_CLIENT,
+    workspaces: session ? workspaces : [],
+    live: online,
+    s: appS,
+    ended,
+    offline: copy,
+    keepWords,
+    reason: offlineEn.reason,
+    clock,
   });
   const cloudOn = session !== null && workspace !== null;
+  const cloudLive = online && !(cloudNeedsState.needs && !cloudNeedsState.needs.ok && cloudNeedsState.needs.why === "offline");
+  const cloudBriefs = useMemo(
+    () => (cloudOn && reads.owner && reads.feed.state === "ok" ? briefsOf(reads.feed.value) : []),
+    [cloudOn, reads.owner, reads.feed],
+  );
+  // Whether the owned workspace's companion currently allows sending, reported by `ManutThread` so Voice and Call wait for it.
+  const [cloudCanSend, setCloudCanSend] = useState<{ shop: string; can: boolean | null } | null>(null);
+  const onCloudCanSend = useCallback((shop: string, can: boolean | null) => setCloudCanSend({ shop, can }), []);
   // The morning brief (item 350a): the newest daily summary in the feed just read, for the owner (the API gives a summary to
   // no one else), unless it was dismissed on this device. Dismissing tells no one: it is kept in this device's storage.
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(() => dismissedBriefs());
@@ -395,6 +434,21 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     (x) => x <= EDGE_PX && !modalOpen,
   );
 
+  const cloudManut = cloudOn && page?.kind === "manut";
+  const companionWs = cloudOn ? companionShopOf(workspaces) : null;
+  const cloudMayTalk =
+    voice != null &&
+    cloudOn &&
+    cloudLive &&
+    companionWs !== null &&
+    cloudCanSend !== null &&
+    cloudCanSend.shop === companionWs.id &&
+    cloudCanSend.can === true;
+  // End cloud voice mode if connectivity or chat availability drops while the Manut tab is active.
+  useEffect(() => {
+    if (cloudManut && (!cloudLive || !cloudMayTalk)) setCalling(false);
+  }, [cloudManut, cloudLive, cloudMayTalk]);
+
   const pill = practice ? (practiceNote ?? { note: f["phone.practiceNote"] }) : null;
   const barePractice = pill ? { words: shellWords, note: pill } : null;
   if (!machines || !ready) {
@@ -422,10 +476,13 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   // phone sends to it as the composer does. Where the page is `buddy` (which a phone cannot send to) neither is shown.
   const manutTarget = manutPage(chats, cloudOn);
   const manutRemote = manutTarget.kind === "chat" ? entries.find((e) => e.id === manutTarget.place.host)?.remote : undefined;
-  const voiceFromHome = voice != null && manutTarget.kind === "chat" && mayTalk(manutRemote, manutTarget.place.chat);
+  const voiceFromHome = voice != null && ((manutTarget.kind === "chat" && mayTalk(manutRemote, manutTarget.place.chat)) || (manutTarget.kind === "manut" && cloudMayTalk));
   const onManut = stack !== null && tabOf(stack[0], pinnedIds) === "manut";
   const callHere =
-    voice != null && onManut && page?.kind === "chat" && remote !== null && view?.phase === "paired" && view.open?.view.chat === page.place.chat && mayTalk(remote, page.place.chat);
+    voice != null &&
+    onManut &&
+    ((page?.kind === "chat" && remote !== null && view?.phase === "paired" && view.open?.view.chat === page.place.chat && mayTalk(remote, page.place.chat)) ||
+      (cloudManut && cloudMayTalk));
   const startVoice = () => {
     // After moveTo, which clears the flag: the chat opens with voice mode asked for.
     onTab("manut");
@@ -446,8 +503,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
         }
       : null;
   const markWhere = multi || cloudList !== null;
-  // The Manut tab on a signed-in phone is a chat too: the lifelong conversation, under the floating title (item 341e).
-  const cloudManut = cloudOn && page?.kind === "manut";
+  // The Manut tab on a signed-in phone is a chat too: the lifelong conversation, under the floating title (items 341e, 342c).
   const chatLike = page?.kind === "chat" || page?.kind === "cloud" || cloudManut;
   const heading =
     page?.kind === "chat"
@@ -513,8 +569,8 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
       );
   } else if (page.kind === "home") {
     const feed = cloudOn && words.feed ? <FeedCard feed={reads.feed} words={words.feed} w={cloudReadsEn} s={s} now={now} retry={() => void reads.retry()} pinned={brief?.id} partial={reads.feedPartial} /> : null;
-    const waiting = cloudOn && reads.asks.state === "ok" ? reads.asks.value : [];
-    const first = waiting[0] ? (detailOf(waiting[0].record.request).text ?? cloudReadsEn.waiting) : "";
+    const waiting = cloudOn && cloudNeedsState.needs?.ok ? cloudNeedsState.needs.asks : [];
+    const first = waiting[0] ? (detailOf(waiting[0].approval.record.request).text ?? cloudReadsEn.waiting) : "";
     const cloudNeeds = waiting.length > 0 ? { count: waiting.length, title: first, open: () => go({ kind: "manut" }) } : null;
     // The brief's card goes to Manut's updates under the deck, where it is the newest line among the rest.
     const openFeed = () => {
@@ -525,12 +581,15 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     const briefShown = brief ? { card: brief, dismiss: () => setDismissed(dismissBrief(brief.id, undefined, dismissed)) } : null;
     // A request list that failed or is still being read is not an empty one: Home says so, with the way to read it again, and
     // promises all clear only after a read that came back empty (CodeRabbit on #571).
-    const asksUnread = cloudOn && reads.asks.state !== "ok";
-    const asksFailed = cloudOn && reads.asks.state === "failed" ? reads.asks : null;
+    const asksUnread = cloudOn && !readInFull(cloudNeedsState.needs);
+    const asksFailed =
+      cloudOn && cloudNeedsState.needs !== null && (!cloudNeedsState.needs.ok || cloudNeedsState.needs.problems.length > 0)
+        ? { offline: !cloudNeedsState.needs.ok && cloudNeedsState.needs.why === "offline" }
+        : null;
     const unread = asksFailed ? (
       <div className="pf-flat" data-testid="cloud-asks-failed">
         <p className="hint" role="status">{asksFailed.offline ? cloudReadsEn.offline : cloudReadsEn.failed}</p>
-        <Button kind="secondary" onClick={() => void reads.retryAsks()}>
+        <Button kind="secondary" onClick={() => void cloudNeedsState.retry()}>
           {cloudReadsEn.retry}
         </Button>
       </div>
@@ -561,7 +620,8 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   } else if (page.kind === "new") {
     content = <NewPage m={m} machines={machines} done={() => go({ kind: "manut" })} message={page.message} />;
   } else if (cloudManut && workspace) {
-    content = <CloudManutPage reads={reads} workspace={workspace} w={cloudReadsEn} s={s} manut={f["phone.manut"]} now={now} briefMark={f["phone.briefMark"]} />;
+    // Rendered in the persistent `companion-slot` below so switching tabs never drops an in-flight send or scroll position.
+    content = null;
   } else {
     // `patient` ends the wait for the first page and nothing else: the loading lines follow the Macs' lists, however late.
     content = <ManutPage s={s} words={f} machines={machines} chats={chats} multi={multi} settled={settled} now={now} go={go} />;
@@ -613,7 +673,20 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
       // Home's composer pill, or its one line saying why there is none, sits in the shell's slot above the tab bar. No other
       // page has one yet (the chat keeps its own foot until item 338).
       pill={page?.kind === "more" && (sw || onSearch) ? <MorePill words={moreWordsOf(f)} /> : page?.kind === "home" && entries.length > 0 ? <HomeComposer words={f} state={composerState(canStart)} mic={voice != null} onStart={(message) => go(message === undefined ? { kind: "new" } : { kind: "new", message })} /> : null}
-      notes={bar}
+      notes={
+        cloudOn && !online ? (
+          <>
+            {bar}
+            <div className="pf-notes" data-testid="phone-cloud-offline">
+              <div className="banner warn" role="status">
+                <span className="grow">{appS.offlineBody}</span>
+              </div>
+            </div>
+          </>
+        ) : (
+          bar
+        )
+      }
       keyboard={keyboard}
       wide={wide}
       modal={modalOpen}
@@ -641,6 +714,29 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
         </>
       }
     >
+      {cloudOn && session && (
+        // Keeps the lifelong Manut thread mounted while signed in so switching to Home or More never drops an in-flight
+        // send, failed retry, attached file, or earlier-message scroll position (item 342c). Sign-out unmounts it cleanly.
+        <div style={{ display: cloudManut ? "contents" : "none" }} data-testid="companion-slot">
+          <PhoneManutThread
+            s={appS}
+            client={session.client}
+            workspaces={workspaces}
+            needsState={cloudNeedsState}
+            live={cloudLive}
+            visible={cloudManut}
+            now={now}
+            briefs={cloudBriefs}
+            offline={copy}
+            keepWords={keepWords}
+            reason={offlineEn.reason}
+            ended={ended}
+            clock={clock}
+            call={{ on: calling && cloudManut, set: setCalling }}
+            onCanSend={onCloudCanSend}
+          />
+        </div>
+      )}
       {content}
     </MobileShell>
     </MobileHostProvider>

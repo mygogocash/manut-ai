@@ -30,7 +30,7 @@ export function companionApi(client: CloudClient): CompanionApi {
   return {
     companion: (shop) => of(client.companion(shop)),
     thread: (shop, id, page) => of(client.thread(shop, id, page)),
-    send: (input) => of(client.companionSend(input.shop, input.text)),
+    send: (input) => of(client.companionSend(input.shop, input.text, input.file)),
   };
 }
 

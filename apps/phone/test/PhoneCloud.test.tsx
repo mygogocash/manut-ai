@@ -5,8 +5,8 @@
 // the offline page draws, a failed read says so with Try again and is never read again by itself, and a 401 ends the session
 // the way the account card does, deleting the offline copy.
 import { encodeRecord, decodeRecord, encodeStanding } from "@manut/approval-core";
-import { type CloudReply, type CloudRequest, type CloudTransport, type OfflineEntry, type OfflineScope, type OfflineStore, cloudReadsEn as w, cloudEn, practiceBackend } from "@manut/mobile-ui";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { type CloudReply, type CloudRequest, type CloudTransport, type OfflineEntry, type OfflineScope, type OfflineStore, cloudReadsEn as w, cloudEn, OfflineCopyView, offlineEn, practiceBackend, viewOf } from "@manut/mobile-ui";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { grantFloor } from "../src/grantFloor";
 import { PhoneFrame } from "../src/host";
@@ -31,20 +31,35 @@ function pageOf(list: ReturnType<typeof messages>, query: Record<string, string>
   return { messages: page, next: from > 0 ? page[0]!.id : null };
 }
 
-function approval(id = "action-1") {
+function approval(
+  id = "action-1",
+  over: { kind?: string; createdAt?: number; text?: string; standing?: Record<string, unknown>; passedOn?: Record<string, unknown> | null } = {},
+) {
   const request = {
     id,
-    kind: "reply",
+    kind: over.kind ?? "reply",
     options: [
       { id: "approve", label: "Approve", effect: "approve" },
       { id: "decline", label: "Decline", effect: "decline" },
     ],
     revision: 2,
-    createdAt: T0 - 60_000,
+    createdAt: over.createdAt ?? T0 - 60_000,
     expiresAt: T0 + 24 * 3600_000,
-    detail: { actionId: id, operationType: "line.message.push", targetResourceId: "bot", recipient: "U-1", text: "Your order ships tomorrow.", payloadHash: "h" },
+    detail: {
+      actionId: id,
+      operationType: over.kind === "money" ? "payment.transfer" : "line.message.push",
+      targetResourceId: "bot",
+      recipient: "U-1",
+      text: over.text ?? "Your order ships tomorrow.",
+      payloadHash: "h",
+    },
   };
-  return { taskId: "task-1", record: encodeRecord(decodeRecord({ status: "pending", request })), standing: encodeStanding({ state: "open", reason: "waiting" }) };
+  return {
+    taskId: "task-1",
+    record: encodeRecord(decodeRecord({ status: over.standing?.state === "decided" ? "decided" : "pending", request })),
+    standing: encodeStanding((over.standing ?? { state: "open", reason: "waiting" }) as never),
+    ...(over.passedOn ? { passedOn: over.passedOn } : {}),
+  };
 }
 
 /** The API's side for one workspace, every request written down. */
@@ -60,10 +75,15 @@ function cloud(role: "owner" | "helper" = "owner") {
     feedExtra: [] as Record<string, unknown>[],
     // When set, the feed's answer waits for it, so a test can have the conversation read first.
     feedGate: null as Promise<void> | null,
+    // Optional overrides for 342c tests: extra open/recent approvals, custom send handler, and pass-on tracking.
+    extraOpen: [] as ReturnType<typeof approval>[],
+    recentApprovals: [] as ReturnType<typeof approval>[],
+    passedNotes: new Map<string, { by: string; name: string; note: string; at: string }>(),
+    sendReply: null as ((r: CloudRequest) => Promise<CloudReply> | CloudReply) | null,
     chatStatus: 200,
     decided: 0,
   };
-  const route = (r: CloudRequest): CloudReply => {
+  const route = async (r: CloudRequest): Promise<CloudReply> => {
     const q = r.query ?? {};
     switch (`${r.method} ${r.path}`) {
       case "POST /v1/web/shops":
@@ -95,9 +115,17 @@ function cloud(role: "owner" | "helper" = "owner") {
         }
         return { status: 200, body: { thread: { id: "cht-1" }, ...pageOf(messages(2, T0 - 1900_000, "Rice"), q) } };
       case "POST /v1/web/chat/messages": {
-        const text = String((r.body as { text: string }).text);
+        if (state.sendReply) return await state.sendReply(r);
+        const body = r.body as { text: string; file?: { name: string; text: string } };
         const n = state.live.length;
-        const mine = { id: `m${n + 1}`, from: "owner", text, at: iso(T0 + 60_000) };
+        const mine = {
+          id: `m${n + 1}`,
+          from: "owner",
+          text: body.text,
+          at: iso(T0 + 60_000),
+          seenAt: iso(T0 + 60_500),
+          ...(body.file ? { file: { name: body.file.name, chars: [...body.file.text].length } } : {}),
+        };
         const answer = { id: `m${n + 2}`, from: "buddy", text: "Done, the order is drafted.", at: iso(T0 + 61_000) };
         state.live = [...state.live, mine, answer];
         return { status: 200, body: { thread: { id: "cmp-2", segment: 2 }, message: mine, answer, costSatang: 12 } };
@@ -118,16 +146,30 @@ function cloud(role: "owner" | "helper" = "owner") {
             next: null,
           },
         };
-      case "GET /v1/web/approvals":
-        return { status: 200, body: { state: "open", approvals: state.decided ? [] : [approval()] } };
+      case "GET /v1/web/approvals": {
+        if (q.state === "recent") return { status: 200, body: { state: "recent", approvals: state.recentApprovals } };
+        const open = (state.decided ? [] : [approval()]).concat(state.extraOpen).map((one) => {
+          const reqId = (one.record as { request: { id: string } }).request.id;
+          const note = state.passedNotes.get(reqId);
+          return note ? { ...one, passedOn: note } : one;
+        });
+        return { status: 200, body: { state: "open", approvals: open } };
+      }
       case "POST /v1/web/approvals/action-1/decision":
         state.decided += 1;
         return { status: 200, body: { result: { ok: true }, action: "approved" } };
       case "POST /v1/web/sign-out":
         state.signedIn = false;
         return { status: 200, body: { signedOut: true } };
-      default:
+      default: {
+        const pass = /^\/v1\/web\/approvals\/([^/]+)\/pass-on$/.exec(r.path);
+        if (r.method === "POST" && pass?.[1]) {
+          const note = String((r.body as { note?: unknown }).note ?? "");
+          state.passedNotes.set(decodeURIComponent(pass[1]), { by: "h-1", name: "Noi", note, at: iso(T0 + 30_000) });
+          return { status: 200, body: { passedOn: true } };
+        }
         return { status: 404, body: { error: "not_found" } };
+      }
     }
   };
   const transport: CloudTransport = {
@@ -181,14 +223,14 @@ afterEach(() => {
 describe("the Manut tab on a signed-in phone", () => {
   it("opens with no Mac on the lifelong conversation, read across its segments, with Show earlier messages", async () => {
     const { api } = show();
-    const thread = await screen.findByTestId("cloud-manut");
+    const thread = await screen.findByTestId("companion-thread");
     // The newest page reaches past the live segment's first message into the one before, with nothing between them.
     expect(await within(thread).findByText("Live 4")).toBeTruthy();
     expect(within(thread).getByText("Earlier 40")).toBeTruthy();
     expect(within(thread).queryByText("Earlier 1")).toBeNull();
-    fireEvent.click(within(thread).getByTestId("cloud-earlier"));
+    fireEvent.click(within(thread).getByTestId("companion-earlier"));
     expect(await within(thread).findByText("Earlier 1")).toBeTruthy();
-    expect(within(thread).queryByTestId("cloud-earlier")).toBeNull();
+    expect(within(thread).queryByTestId("companion-earlier")).toBeNull();
     // Manut's answers are bubbles on the left; the owner's words are on the right.
     expect(within(thread).getByText("Live 2").closest(".pc-bubble")).toBeTruthy();
     expect(within(thread).getByText("Live 1").closest(".pf-you")).toBeTruthy();
@@ -196,26 +238,28 @@ describe("the Manut tab on a signed-in phone", () => {
     expect(api.sent.every((r) => r.path.startsWith("/v1/web/"))).toBe(true);
   });
 
-  it("sends the owner's words to the conversation and shows Manut's answer inline", async () => {
+  it("sends the owner's words to the conversation, shows Manut's answer inline and shows Seen from seenAt", async () => {
     const { api } = show();
-    const thread = await screen.findByTestId("cloud-manut");
+    const thread = await screen.findByTestId("companion-thread");
     await within(thread).findByText("Live 4");
-    fireEvent.change(screen.getByLabelText(w.messageLabel), { target: { value: "Order more rice" } });
-    fireEvent.click(screen.getByRole("button", { name: w.send }));
+    expect(within(thread).queryByTestId("companion-seen")).toBeNull();
+    fireEvent.change(screen.getByLabelText(s.companion.messageLabel), { target: { value: "Order more rice" } });
+    fireEvent.click(screen.getByRole("button", { name: s.companion.send }));
     expect(await within(thread).findByText("Done, the order is drafted.")).toBeTruthy();
     expect(within(thread).getByText("Order more rice")).toBeTruthy();
+    expect(within(thread).getByTestId("companion-seen").textContent).toBe(s.companion.seen);
     const post = api.sent.find((r) => r.path === "/v1/web/chat/messages");
     expect(post?.body).toEqual({ shop: "t_1", thread: "companion", text: "Order more rice" });
   });
 
   it("shows a waiting request as an ask that settles once through the decision route", async () => {
     const { api } = show();
-    const ask = await screen.findByTestId("cloud-ask");
+    const ask = await screen.findByTestId("companion-ask");
     expect(within(ask).getByText("Your order ships tomorrow.")).toBeTruthy();
-    fireEvent.click(within(ask).getByTestId("cloud-ask-approve"));
-    expect(await within(ask).findByText(w.approved)).toBeTruthy();
+    fireEvent.click(within(ask).getByRole("button", { name: s.approve }));
+    expect(await within(ask).findByText(s.sending)).toBeTruthy();
     // The buttons are gone: the request was answered once, naming the revision the person saw.
-    expect(within(ask).queryByTestId("cloud-ask-approve")).toBeNull();
+    expect(within(ask).queryByRole("button", { name: s.approve })).toBeNull();
     expect(api.state.decided).toBe(1);
     const decision = api.sent.find((r) => r.path.endsWith("/decision"));
     expect(decision?.body).toEqual({ shop: "t_1", optionId: "approve", seenRevision: 2 });
@@ -223,10 +267,10 @@ describe("the Manut tab on a signed-in phone", () => {
 
   it("gives a helper the requests and no composer, and asks none of the owner's routes", async () => {
     const { api } = show({ role: "helper" });
-    expect(await screen.findByText(w.helperNote)).toBeTruthy();
+    expect(await screen.findByText(s.companion.noOwned)).toBeTruthy();
     // A reply is a kind a helper may decide (approval-core's mayDecide), so its answers are offered.
-    expect(within(await screen.findByTestId("cloud-ask")).getByTestId("cloud-ask-approve")).toBeTruthy();
-    expect(screen.queryByLabelText(w.messageLabel)).toBeNull();
+    expect(within(await screen.findByTestId("companion-ask")).getByRole("button", { name: s.approve })).toBeTruthy();
+    expect(screen.queryByLabelText(s.companion.messageLabel)).toBeNull();
     expect(api.paths().some((p) => p.includes("/chat/"))).toBe(false);
   });
 });
@@ -266,7 +310,7 @@ describe("the chat list", () => {
 describe("Home's feed card", () => {
   it("shows Manut's updates in the desktop's words, newest first, leaving out a kind this build cannot say", async () => {
     show();
-    await screen.findByTestId("cloud-manut");
+    await screen.findByTestId("companion-thread");
     fireEvent.click(screen.getByTestId("shell-tab-home"));
     const card = await screen.findByTestId("home-feed");
     const posts = await within(card).findAllByRole("listitem");
@@ -280,7 +324,7 @@ describe("Home's feed card", () => {
 describe("Home's Needs you card", () => {
   it("counts a request that waits in the workspace, never says nothing needs the person, and opens the Manut tab", async () => {
     show();
-    await screen.findByTestId("cloud-ask");
+    await screen.findByTestId("companion-ask");
     fireEvent.click(screen.getByTestId("shell-tab-home"));
     const needs = await screen.findByTestId("phone-home-needs");
     expect(needs.getAttribute("data-count")).toBe("1");
@@ -290,14 +334,15 @@ describe("Home's Needs you card", () => {
     expect(screen.queryByTestId("home-composer")).toBeNull();
     expect(screen.queryByTestId("home-composer-reason")).toBeNull();
     fireEvent.click(needs);
-    expect(await screen.findByTestId("cloud-manut")).toBeTruthy();
+    expect(screen.getByTestId("companion-slot").style.display).toBe("contents");
+    expect(await screen.findByTestId("companion-thread")).toBeTruthy();
   });
 });
 
 describe("the offline copy", () => {
   it("is handed every read that succeeds, with only the fields the offline page draws", async () => {
     const { kept } = show();
-    await screen.findByTestId("cloud-ask");
+    await screen.findByTestId("companion-ask");
     await waitFor(() => expect(kept.state.puts.flat().some((e) => e.kind === "feed")).toBe(true));
     await waitFor(() => expect(kept.state.puts.flat().some((e) => e.kind === "thread" && e.id === "cht-1")).toBe(true));
     const all = kept.state.puts.flat();
@@ -316,7 +361,7 @@ describe("a read that fails", () => {
   it("says so in one line with Try again, and is read again only when pressed", async () => {
     const { api } = show();
     api.state.feedStatus = 503;
-    await screen.findByTestId("cloud-manut");
+    await screen.findByTestId("companion-thread");
     fireEvent.click(screen.getByTestId("shell-tab-home"));
     const error = await screen.findByTestId("feed-error");
     expect(within(error).getByText(w.failed)).toBeTruthy();
@@ -339,7 +384,7 @@ describe("a read that fails", () => {
     expect(api.paths().filter((p) => p === "POST /v1/web/shops")).toHaveLength(1);
     expect(kept.state.cleared).toBe(1);
     expect(await within(await screen.findByTestId("cloud-account")).findByRole("button", { name: cloudEn.start })).toBeTruthy();
-    expect(screen.queryByTestId("cloud-manut")).toBeNull();
+    expect(screen.queryByTestId("companion-thread")).toBeNull();
   });
 });
 
@@ -355,7 +400,7 @@ describe("the morning brief on Home (item 350a)", () => {
     const { api, kept } = show({ role });
     api.state.feedExtra = extra;
     // The feed is read once the session is known; open Home once the Manut tab has drawn.
-    await screen.findByTestId("cloud-manut");
+    await screen.findByTestId("companion-thread");
     fireEvent.click(screen.getByTestId("shell-tab-home"));
     await screen.findByTestId("feed-list");
     return { api, kept };
@@ -428,9 +473,9 @@ describe("the morning brief in the Manut thread (item 350a)", () => {
     const { api } = show();
     // Between Live 2 (T0 - 9 min) and Live 3 (T0 - 8 min); a repeated post is still drawn once.
     api.state.feedExtra = [summary("s-1", T0 - 8.5 * 60_000, BRIEF), summary("s-1", T0 - 8.5 * 60_000, BRIEF)];
-    const thread = await screen.findByTestId("cloud-manut");
-    const brief = await within(thread).findByTestId("cloud-brief");
-    expect(within(thread).getAllByTestId("cloud-brief")).toHaveLength(1);
+    const thread = await screen.findByTestId("companion-thread");
+    const brief = await within(thread).findByTestId("companion-brief");
+    expect(within(thread).getAllByTestId("companion-brief")).toHaveLength(1);
     expect(within(brief).getByText(f["phone.briefMark"])).toBeTruthy();
     expect(within(brief).getByText(BRIEF)).toBeTruthy();
     expect(within(brief).queryByRole("button")).toBeNull();
@@ -443,11 +488,11 @@ describe("the morning brief in the Manut thread (item 350a)", () => {
   it("waits until the person reads back to a summary older than the messages read", async () => {
     const { api } = show();
     api.state.feedExtra = [summary("s-old", T0 - 99.5 * 60_000, BRIEF)];
-    const thread = await screen.findByTestId("cloud-manut");
+    const thread = await screen.findByTestId("companion-thread");
     await within(thread).findByText("Live 4");
-    expect(within(thread).queryByTestId("cloud-brief")).toBeNull();
-    fireEvent.click(within(thread).getByTestId("cloud-earlier"));
-    expect(await within(thread).findByTestId("cloud-brief")).toBeTruthy();
+    expect(within(thread).queryByTestId("companion-brief")).toBeNull();
+    fireEvent.click(within(thread).getByTestId("companion-earlier"));
+    expect(await within(thread).findByTestId("companion-brief")).toBeTruthy();
   });
 
   it("scrolls to a summary that arrives after the last message, once the conversation has been read (CodeRabbit, #575)", async () => {
@@ -463,11 +508,11 @@ describe("the morning brief in the Manut thread (item 350a)", () => {
         shown.api.state.feedGate = new Promise<void>((go) => (release = go));
         return shown;
       })();
-      const thread = await screen.findByTestId("cloud-manut");
+      const thread = await screen.findByTestId("companion-thread");
       await within(thread).findByText("Live 4");
       api.state.feedExtra = [summary("s-new", T0 - 1 * 60_000, BRIEF)];
       release();
-      await within(thread).findByTestId("cloud-brief");
+      await within(thread).findByTestId("companion-brief");
       expect(scrolls.at(-1)).toBe(true);
     } finally {
       HTMLElement.prototype.scrollTo = original;
@@ -477,9 +522,131 @@ describe("the morning brief in the Manut thread (item 350a)", () => {
   it("is not drawn for a helper, whose page has no conversation", async () => {
     const { api } = show({ role: "helper" });
     api.state.feedExtra = [summary("s-1", T0 - 8.5 * 60_000, BRIEF)];
-    await screen.findByText(w.helperNote);
-    await screen.findByTestId("cloud-ask");
-    expect(screen.queryByTestId("cloud-brief")).toBeNull();
+    await screen.findByText(s.companion.noOwned);
+    await screen.findByTestId("companion-ask");
+    expect(screen.queryByTestId("companion-brief")).toBeNull();
+  });
+});
+
+describe("item 342c: shared Manut thread and inline approvals on the phone", () => {
+  afterEach(() => {
+    Object.defineProperty(window.navigator, "onLine", { value: true, configurable: true });
+  });
+
+  it("interleaves waiting and recently settled approvals in time order among companion messages", async () => {
+    const { api } = show();
+    api.state.extraOpen = [approval("action-mid", { createdAt: T0 - 8.5 * 60_000, text: "Approve supplier quote." })];
+    api.state.recentApprovals = [
+      approval("action-done", {
+        createdAt: T0 - 7.5 * 60_000,
+        text: "Refunded order #42.",
+        standing: {
+          state: "decided",
+          reason: "decided",
+          decision: { requestId: "action-done", optionId: "approve", revision: 2, decidedBy: "o-1", role: "owner", decidedAt: T0 - 7 * 60_000 },
+        },
+      }),
+    ];
+    const thread = await screen.findByTestId("companion-thread");
+    await within(thread).findByText("Live 4");
+    const settled = await within(thread).findByTestId("companion-settled");
+    expect(settled.textContent).toContain("Refunded order #42.");
+    expect(within(settled).queryByRole("button")).toBeNull();
+    const order = [...thread.querySelectorAll("[data-message], [data-ask]")].map(
+      (el) => el.getAttribute("data-message") ?? `ask:${el.getAttribute("data-ask")}`,
+    );
+    expect(order.indexOf("cmp-2/m2")).toBeLessThan(order.indexOf("ask:action-mid"));
+    expect(order.indexOf("ask:action-mid")).toBeLessThan(order.indexOf("cmp-2/m3"));
+    expect(order.indexOf("cmp-2/m3")).toBeLessThan(order.indexOf("ask:action-done"));
+    expect(order.indexOf("ask:action-done")).toBeLessThan(order.indexOf("cmp-2/m4"));
+  });
+
+  it("attaches a text file from the + sheet, sends it through the cloud client and displays its file line", async () => {
+    const { api } = show();
+    const thread = await screen.findByTestId("companion-thread");
+    await within(thread).findByText("Live 4");
+    fireEvent.click(screen.getByRole("button", { name: s.companion.attach.attach }));
+    fireEvent.change(screen.getByTestId("chat-attach-text"), { target: { value: "rice,48\neggs,5" } });
+    fireEvent.change(screen.getByTestId("chat-attach-name"), { target: { value: "prices.csv" } });
+    fireEvent.click(screen.getByTestId("chat-attach-add"));
+    expect(screen.getByTestId("chat-attached").textContent).toContain("prices.csv");
+    fireEvent.change(screen.getByLabelText(s.companion.messageLabel), { target: { value: "Check prices" } });
+    fireEvent.click(screen.getByRole("button", { name: s.companion.send }));
+    const fileLine = await within(thread).findByTestId("companion-file");
+    expect(fileLine.textContent).toBe(`prices.csv, ${s.companion.attach.chars(14)}`);
+    const post = api.sent.find((r) => r.path === "/v1/web/chat/messages");
+    expect(post?.body).toEqual({
+      shop: "t_1",
+      thread: "companion",
+      text: "Check prices",
+      file: { name: "prices.csv", text: "rice,48\neggs,5" },
+    });
+  });
+
+  it("shows honest Sending, Not confirmed and Didn't send receipts and keeps an in-flight send across tab switches", async () => {
+    let finish: (reply: CloudReply) => void = () => undefined;
+    const { api } = show();
+    api.state.sendReply = () => new Promise<CloudReply>((resolve) => (finish = resolve));
+    const thread = await screen.findByTestId("companion-thread");
+    await within(thread).findByText("Live 4");
+    fireEvent.change(screen.getByLabelText(s.companion.messageLabel), { target: { value: "Send while switching" } });
+    fireEvent.click(screen.getByRole("button", { name: s.companion.send }));
+    expect(screen.getByTestId("companion-receipt").textContent).toBe(s.companion.sending);
+    // Switch to Home and back while the send is still in flight; the thread stays mounted and keeps the outgoing bubble.
+    fireEvent.click(screen.getByTestId("shell-tab-home"));
+    expect(screen.getByTestId("companion-slot").style.display).toBe("none");
+    fireEvent.click(screen.getByTestId("shell-tab-manut"));
+    expect(screen.getByTestId("companion-slot").style.display).toBe("contents");
+    expect(screen.getByTestId("companion-receipt").textContent).toBe(s.companion.sending);
+    await act(async () => finish({ error: "offline" }));
+    expect(screen.getByTestId("companion-receipt").textContent).toContain(s.companion.notConfirmed);
+    expect(screen.getByTestId("companion-again")).toBeTruthy();
+    // A final refusal shows Didn't send with no Try again.
+    api.state.sendReply = () => ({ status: 403, body: { error: "feature_disabled", feature: "buddyChat" } });
+    fireEvent.click(screen.getByTestId("companion-again"));
+    await waitFor(() => expect(screen.getByTestId("companion-receipt").textContent).toBe(`${s.companion.notSent}. ${s.companion.why.switched_off}`));
+    expect(screen.queryByTestId("companion-again")).toBeNull();
+  });
+
+  it("lets a helper pass on an owner-only approval with a note, deciding nothing", async () => {
+    const { api } = show({ role: "helper" });
+    api.state.extraOpen = [approval("action-money", { kind: "money", text: "Pay supplier 12,000 baht." })];
+    const form = await screen.findByTestId("companion-pass-on");
+    fireEvent.change(within(form).getByLabelText(s.companion.passOnNote("Fon")), { target: { value: "  Please verify invoice.  " } });
+    await act(async () => {
+      fireEvent.click(within(form).getByRole("button", { name: s.companion.passOn("Fon") }));
+    });
+    const passCall = api.sent.find((r) => r.path === "/v1/web/approvals/action-money/pass-on");
+    expect(passCall).toEqual({
+      method: "POST",
+      path: "/v1/web/approvals/action-money/pass-on",
+      body: { shop: "t_1", note: "Please verify invoice." },
+    });
+    expect(api.sent.some((r) => r.path.endsWith("/decision"))).toBe(false);
+    expect(await screen.findByText(s.passedOn("Noi", "Please verify invoice."))).toBeTruthy();
+  });
+
+  it("renders inline approvals read-only when offline and never allows answering cached asks", async () => {
+    const { api, kept } = show();
+    const ask = await screen.findByTestId("companion-ask");
+    expect(within(ask).getByRole("button", { name: s.approve })).toBeTruthy();
+    await waitFor(() => expect(kept.state.puts.flat().some((e) => e.id === "ask/action-1")).toBe(true));
+    // Going offline immediately removes Approve/Decline buttons and locks the composer.
+    act(() => {
+      Object.defineProperty(window.navigator, "onLine", { value: false, configurable: true });
+      window.dispatchEvent(new Event("offline"));
+    });
+    expect(screen.getByTestId("phone-cloud-offline")).toBeTruthy();
+    expect(within(ask).queryByRole("button", { name: s.approve })).toBeNull();
+    expect(within(ask).queryByRole("button", { name: s.decline })).toBeNull();
+    expect(api.state.decided).toBe(0);
+    // And what the offline copy kept renders read-only with zero answer buttons.
+    const view = viewOf({ savedAt: T0, entries: kept.state.puts.flat() });
+    const offlineUi = render(<OfflineCopyView view={view} w={offlineEn} now={T0} close={() => undefined} />);
+    const cachedFeed = within(offlineUi.container).getByTestId("offline-feed");
+    expect(cachedFeed.textContent).toContain("Your order ships tomorrow.");
+    expect(cachedFeed.textContent).toContain(offlineEn.askOffline);
+    expect(within(cachedFeed).queryByRole("button")).toBeNull();
   });
 });
 

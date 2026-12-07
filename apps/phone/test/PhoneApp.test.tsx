@@ -199,10 +199,11 @@ describe("signing in to Manut AI's cloud", () => {
     fireEvent.change(within(card).getByLabelText(cloudEn.emailLabel), { target: { value: "fon@example.com" } });
     fireEvent.click(within(card).getByRole("button", { name: cloudEn.sendCode }));
     fireEvent.change(await within(card).findByLabelText(cloudEn.codeLabel), { target: { value: "123456" } });
-    // Signed in with a workspace and no Mac, the phone opens on the Manut tab (item 341e); this stand-in answers none of the
-    // workspace's reads, so the tab says it could not read it, with Try again, rather than showing nothing.
-    expect(await screen.findByTestId("cloud-manut")).toBeTruthy();
-    expect(await screen.findAllByTestId("cloud-read-error")).not.toHaveLength(0);
+    // Signed in with a workspace and no Mac, the phone opens on the Manut tab (items 341e, 342c); this stand-in answers
+    // none of the workspace's reads, so the tab says it could not read it, with Try again, rather than showing nothing.
+    expect(await screen.findByTestId("companion-thread")).toBeTruthy();
+    expect(await screen.findByTestId("companion-problem")).toBeTruthy();
+    expect(screen.getByTestId("companion-retry")).toBeTruthy();
     expect(jar.signedIn).toBe(true);
     // The account card is on More, under Your Mac, with the workspace.
     fireEvent.click(screen.getByTestId("shell-tab-more"));
