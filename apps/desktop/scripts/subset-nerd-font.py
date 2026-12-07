@@ -100,7 +100,7 @@ def main() -> int:
     args = parser.parse_args()
 
     manifest, tokens = load_ranges(args.manifest)
-    if args.print_css_unicode-range if False else args.print_css_unicode_range:
+    if args.print_css_unicode_range:
         print(", ".join(tokens))
         return 0
 
