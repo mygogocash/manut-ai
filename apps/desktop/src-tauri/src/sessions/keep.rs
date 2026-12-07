@@ -212,6 +212,7 @@ impl Sessions {
     /// What a page load does with the terminals this app holds: those the page names (`keep`, by name) and that are
     /// terminals of its own keeping are let go of and run on; every other ends, as every one used to. A name that is not one of
     /// this run's keeps nothing. The helper's terminals are let go of too, as before (`close_unkept`).
+    #[cfg(test)]
     pub(crate) fn close_local_except(&self, keep: &[String]) {
         let ticket = self.begin_reset();
         self.close_local_with(keep, ticket);
