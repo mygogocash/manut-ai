@@ -8,6 +8,7 @@ import { practiceBackend, PRACTICE_DIGITS } from "@manut/mobile-ui";
 import { PhoneFrame } from "../src/host";
 import { pairingScanner, type NativeScanner, type ScanResult } from "../src/scanner";
 import { phoneStrings, phoneWords } from "../src/strings";
+import { quickTimers, withNormalTimers } from "./quickTimers";
 
 const s = phoneStrings();
 const m = s.mac;
@@ -27,8 +28,8 @@ function standIn(answer: ScanResult | ((signal?: AbortSignal) => Promise<ScanRes
 }
 
 function show(native: NativeScanner) {
-  const pretend = practiceBackend({ paired: false });
-  render(<PhoneFrame s={s} words={phoneWords} backend={pretend} practice={pretend} device={{ scanner: pairingScanner(native), haptics: undefined }} />);
+  const pretend = practiceBackend({ paired: false, timers: quickTimers });
+  render(<PhoneFrame s={s} words={phoneWords} backend={withNormalTimers(pretend)} practice={pretend} device={{ scanner: pairingScanner(native), haptics: undefined }} />);
 }
 
 const scanButton = () => screen.findByRole("button", { name: m.scan });

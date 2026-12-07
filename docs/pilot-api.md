@@ -2973,7 +2973,7 @@ session answers 403 `owner_only`. Every routine starts without one, a template's
 
 | Method and path | Body, exactly | Answer |
 | --- | --- | --- |
-| `POST /v1/routines/allowance` | `{ routineId, scope: "order_status_reply" }` | `{ routine }` with its `allowance`. 409 `not_a_reply_routine` or `not_a_night_window` (the window must cross midnight); one already on answers unchanged and logs nothing |
+| `POST /v1/routines/allowance` | `{ routineId, scope: "order_status_reply" }`, plus optionally `from` and `to`, the night window the owner confirmed (both or neither; 409 `window_changed` when the routine's window no longer matches) | `{ routine }` with its `allowance`. 409 `not_a_reply_routine` or `not_a_night_window` (the window must cross midnight); with no pair, or a pair that matches the routine's window, one already on answers unchanged and logs nothing (a stale pair answers 409 `window_changed` even then) |
 | `POST /v1/routines/allowance/revoke` | `{ routineId }` | `{ routine }` with `allowance: null`, from that instant; none on answers unchanged |
 
 Each routine in `RoutinesView` carries `allowance: { id, scope, from, to, timeZone, grantedAt } | null` (the window copied when
@@ -3872,7 +3872,7 @@ settle-once rules run identically to the desktop.
 | `POST /v1/web/routines/removal` | `{ shop, routineId, name }` | `POST /v1/routines/removal` (owner only; approval-core step 1) |
 | `POST /v1/web/routines/removal/decision` | `{ shop, approval, seenRevision, approve }` | `POST /v1/routines/removal/decision` (owner only; approval-core step 2) |
 | `POST /v1/web/routines/remove` | `{ shop, routineId, approval }` | `POST /v1/routines/remove` (owner only; approval-core step 3) |
-| `POST /v1/web/routines/allowance` | `{ shop, routineId, scope }` | `POST /v1/routines/allowance` (owner only; approval-core allowance) |
+| `POST /v1/web/routines/allowance` | `{ shop, routineId, scope[, from, to] }` | `POST /v1/routines/allowance` (owner only; approval-core allowance) |
 | `POST /v1/web/routines/allowance/revoke` | `{ shop, routineId }` | `POST /v1/routines/allowance/revoke` (owner only; approval-core revoke) |
 | `POST /v1/web/team/pause` | `{ shop }` | `POST /v1/team/pause` (owner only) |
 | `POST /v1/web/team/resume` | `{ shop }` | `POST /v1/team/resume` (owner only) |
@@ -4300,19 +4300,43 @@ default, and while it is off the desktop sends nothing, a read included.
 
 **The owner's routes.** Each takes the shop's session as the owner's other routes do (`callerOf`). The order is who is asking
 (401 or 503), the method (405), the query (400 if it names `shop`, `tenant` or `role`), the body (exact fields, 400
-`invalid_request`), the role, then for a new link the switch and the origin, and only then the shop's record.
+`invalid_request`), the role, then for a share ask or its decision the switch and the origin, and only then the shop's record.
 
 - `GET /v1/chat-links` answers `{ publishing, links }` with `cache-control: no-store`. `publishing` is `"on"`,
   `"feature_disabled"` or `"web_origin_not_configured"`. `links` are the shop's live links, newest first: `{ id, thread,
   title, includeDetails, by, createdAt, expiresAt, opens, messages }`, times in Unix milliseconds. A helper's list holds only
   the links that helper made, which today is none. Listing stays open while the switch is off.
-- `POST /v1/chat-links` with exactly `{ thread, includeDetails }`: `thread` a `cht-…` id of the shop's chat. A helper session
-  answers 403 `not_yours`, since Buddy's chats are the owner's. Then 403 `{ error: "feature_disabled", feature: "chatLinks" }`,
-  503 `web_origin_not_configured`, 404 `thread_not_found`, and 409 `{ error: "too_many", max: 50 }` once the shop has 50 live
-  links. Answers `{ link }` as listed, plus `url`, `<WEB_ORIGIN>/shared/<key>`, with `cache-control: no-store`. The URL is
-  answered this once: only the SHA-256 of its secret is kept, so it can never be shown again. The desktop sends this only
-  with an approval-core ask the owner settled with a yes, once, naming the exact chat and the details choice, as an artifact's
-  publish does.
+- A link is made only by the owner's yes to a server-held approval-core ask (item 331f, docs/decisions/331f-share-ask.md), so
+  the phone, which has no runtime of its own to ask, shares through the same ask as the desktop. `POST /v1/chat-links` makes
+  nothing: it answers 405 `method_not_allowed` with `allow: GET`, whatever its body.
+- `POST /v1/chat-links/ask` with exactly `{ thread, includeDetails }`: `thread` a `cht-…` id of the shop's chat. A helper
+  session answers 403 `not_yours`, since Buddy's chats are the owner's. Then 403 `{ error: "feature_disabled", feature:
+  "chatLinks" }`, 503 `web_origin_not_configured`, 404 `thread_not_found`, 409 `{ error: "too_many", max: 50 }` while the shop
+  has 50 live links, and 409 `{ error: "too_many_asks", max: 50 }` while it keeps 50 asks (each is kept until a day after its
+  own expiry). Answers `{ request }`, approval-core's request with `cache-control: no-store`: `kind: "public_post"`,
+  `revision: 1`, `expiresAt` ten minutes on, the options `share` (approve) and `keep` (decline), and `detail` naming exactly
+  what a yes makes: `{ action: "chat.link.create", tenant, shopName, threadId, title, messages, includeDetails, access:
+  "anyone_with_link", readOnly: true, linkLastsMs: 604800000, copiesNewest: 200 }`. `title` is the title the link will show
+  (masked, with amounts and recipients hidden unless details are included); `messages` is the chat's size now. Nothing is
+  made yet.
+- `POST /v1/chat-links/ask/decision` with exactly `{ approval, seenRevision, approve }`: settles the ask once, by approval-core's
+  rules, for the owner who opened it. The shop's object checks that owner again inside the transaction (the shop's own
+  session, or a linked owner whose session still works), so another owner, the shop's own session for an account's ask, or
+  an owner unlinked while the request was on its way is refused 403 `approval_owner_mismatch`. A helper is refused 403
+  `not_yours` and the switch and origin are checked first, as for the ask. A no answers `{ decision }`. A yes makes the link
+  in the same transaction that writes the decision and answers `{ decision, link }`, `link` as listed plus `url`,
+  `<WEB_ORIGIN>/shared/<key>`, with `cache-control: no-store`. The URL is answered this once: only the SHA-256 of its secret
+  is kept, with the link and not with the ask, so it can never be shown again. When the yes cannot make the link (404
+  `thread_not_found`, 409 `thread_changed` when the title the ask named is no longer the one the link would show, 409
+  `too_many`), nothing is written and the ask stays waiting. Other refusals: 404 `approval_not_found`, 410 `approval_expired`,
+  409 `changed` for a revision the owner did not see, and 409 `already_decided` for a second answer, with `linkId` when the
+  first was a yes, so a device whose answer was lost learns a link exists and can stop it. Deleting the chat takes its title
+  out of its asks, keeping their decisions.
+- The desktop opens and settles this ask itself after the person's yes to its own approval-core ask (`askToShareChat`), and
+  answers the server's ask no when it names another chat or another details choice than the one the person agreed to.
+- Through the web app's session (the phone and `/app/`): `GET /v1/web/chat-links?shop=`, `POST /v1/web/chat-links/ask`,
+  `POST /v1/web/chat-links/ask/decision` and `POST /v1/web/chat-links/stop`, each with the same fields plus `shop`, proxied to
+  the routes here (`packages/mobile-ui`'s cloud client: `chatLinks`, `chatLinkAsk`, `chatLinkDecide`, `chatLinkStop`).
 - `POST /v1/chat-links/stop` with exactly `{ id }` ends a link at once and answers `{ id }`; 404 `not_found` for a link that is
   not the shop's or already ended. It needs no ask, since it only takes something away, and stays open with the switch off.
 

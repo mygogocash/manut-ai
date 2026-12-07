@@ -210,6 +210,7 @@ fn tip_of(git: &Git, name: &str) -> Result<Option<String>, String> {
 /// `git` on this computer, a detached HEAD, no base branch, the base branch itself, or no common history. `base` names the
 /// branch the work started from; none means the one `origin/HEAD` points at, else `main`, else `master`. `show` are the
 /// paths whose two diffs are wanted.
+#[cfg(test)]
 pub fn main_moved(cwd: &Path, base: Option<&str>, show: &[String]) -> Result<Option<MainMoved>, String> {
     main_moved_for(cwd, base, None, show)
 }
