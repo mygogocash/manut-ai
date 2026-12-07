@@ -18,9 +18,9 @@
 //   else: not in this module, the host, the saved read of the shop or an error's words.
 // - While only a kept read of the shop is shown (the API cannot be reached), nothing here is sent: the kept read holds no
 //   people, and a change made blind could act on a list that moved on.
-import { t } from "../../i18n";
+import { lang, t } from "../../i18n";
 import { helperNameOf, hoursOk, identityOk, MAX_HELPER_NAME, MAX_HELPERS, type HelperDevice, type HelperDeviceKind, type HelperSees, type PeopleOps, type PersonIdentity, type ShopAway, type ShopHelper, type ShopInvite, type ShopPeople, type ShopSecurity } from "../people";
-import { OpError } from "../mock/host";
+import { OpError } from "../opError";
 import type { OwnerLink } from "./connections";
 import type { ShopAnswer } from "./shops";
 import { isObj } from "../../lib/guards";
@@ -110,7 +110,11 @@ export function readLink(v: unknown): string | null {
   if (typeof v !== "string" || v.length === 0 || v.length > 2048) return null;
   try {
     const url = new URL(v);
-    return url.protocol === "https:" || url.protocol === "http:" ? v : null;
+    if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+    // The API names no language for an invite, so the inviter's own rides in the link and the join page opens in it. A `lang`
+    // already in the link is kept as it is.
+    if (url.pathname.startsWith("/join/") && !url.searchParams.has("lang")) url.searchParams.set("lang", lang());
+    return url.toString();
   } catch {
     return null;
   }

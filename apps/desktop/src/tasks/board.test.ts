@@ -1,10 +1,11 @@
 // Tasks › Pull requests (item 100): the readiness order with every state, the list of every project's repository read once each,
 // what is noted for the lanes' rows, and when the list is read again (at most once a minute while shown, never while hidden).
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { BoardWatch, due, foldersOfRepo, readiness, READINESS, REFRESH_MS, rowOf, sortRows, type BoardRow } from "./board";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { LANGS, setLang, t } from "../i18n";
+import { BoardWatch, checksLine, checksWord, due, foldersOfRepo, readiness, READINESS, REFRESH_MS, rowOf, sortRows, type BoardRow } from "./board";
 import { MaskingTaskHost, type TaskHost } from "./host";
 import { pullFor, resetPulls } from "./pulls";
-import type { PullRow, TaskChecks } from "./types";
+import { NOTHING_SAID, type PullRow, type TaskChecks } from "./types";
 
 const checks = (passed: number, failed = 0, pending = 0): TaskChecks => ({ passed, failed, pending, total: passed + failed + pending });
 const pull = (number: number, over: Partial<PullRow> = {}): PullRow => ({
@@ -28,6 +29,7 @@ const pull = (number: number, over: Partial<PullRow> = {}): PullRow => ({
 const row = (p: PullRow, repo = "shop/site"): BoardRow => ({ source: "github", repo, folder: "/code/site", pull: p });
 
 beforeEach(() => resetPulls());
+afterEach(() => setLang("en"));
 
 describe("how ready a request is", () => {
   it("reads every state, the first that holds of draft, conflict, changes asked, failing, running, review needed", () => {
@@ -301,5 +303,234 @@ describe("other hosts, read only (item 100b)", () => {
     } as unknown as TaskHost;
     const b = await new MaskingTaskHost(inner).otherBoard!("/b/az");
     expect(b?.items[0].title).not.toContain("ghp_aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789");
+  });
+});
+
+describe("named checks on a lane row and request list (item 237r)", () => {
+  it("names failing checks in checksWord and falls back to counts when names are absent", () => {
+    expect(
+      checksWord({
+        checks: {
+          passed: 1,
+          failed: 1,
+          pending: 0,
+          total: 2,
+          items: [
+            { name: "lint", state: "failed" },
+            { name: "Tests", state: "passed" },
+          ],
+        },
+      }),
+    ).toEqual({ text: "lint failed", tone: "fail" });
+    expect(
+      checksWord({
+        checks: {
+          passed: 1,
+          failed: 3,
+          pending: 0,
+          total: 4,
+          items: [
+            { name: "lint", state: "failed" },
+            { name: "typecheck", state: "failed" },
+            { name: "e2e", state: "failed" },
+            { name: "build", state: "passed" },
+          ],
+        },
+      }),
+    ).toEqual({ text: "lint and 2 more failed", tone: "fail" });
+    expect(checksWord({ checks: { passed: 1, failed: 2, pending: 0, total: 3 } })).toEqual({ text: "2 failing", tone: "fail" });
+  });
+
+  it("formats named failing, running, and passing checks cleanly for a lane row", () => {
+    expect(checksLine(null)).toBeNull();
+    expect(checksLine(undefined)).toBeNull();
+    expect(checksLine({ passed: 0, failed: 0, pending: 0, total: 0 })).toBeNull();
+
+    // Matches the canvas's StatesCodeDev wording: "lint failed. Tests passed."
+    expect(
+      checksLine({
+        passed: 1,
+        failed: 1,
+        pending: 0,
+        total: 2,
+        items: [
+          { name: "lint", state: "failed" },
+          { name: "Tests", state: "passed" },
+        ],
+      }),
+    ).toEqual({ text: "lint failed. Tests passed.", tone: "fail" });
+
+    // Two failing checks plus two passing checks name both pairs.
+    expect(
+      checksLine({
+        passed: 2,
+        failed: 2,
+        pending: 0,
+        total: 4,
+        items: [
+          { name: "lint", state: "failed" },
+          { name: "test", state: "failed" },
+          { name: "build", state: "passed" },
+          { name: "docs", state: "passed" },
+        ],
+      }),
+    ).toEqual({ text: "lint and test failed. build and docs passed.", tone: "fail" });
+
+    // Three or more failing checks keep two named plus a remainder; many passing checks stay concise as a count.
+    expect(
+      checksLine({
+        passed: 10,
+        failed: 3,
+        pending: 1,
+        total: 14,
+        items: [
+          { name: "lint", state: "failed" },
+          { name: "typecheck", state: "failed" },
+          { name: "e2e", state: "failed" },
+          { name: "deploy-preview", state: "pending" },
+          { name: "build", state: "passed" },
+        ],
+      }),
+    ).toEqual({ text: "lint, typecheck and 1 more failed. deploy-preview running. 10 checks passed.", tone: "fail" });
+
+    // Duplicate failing names collapse to one distinct name while keeping the true failing count.
+    expect(
+      checksLine({
+        passed: 0,
+        failed: 2,
+        pending: 0,
+        total: 2,
+        items: [
+          { name: "lint", state: "failed" },
+          { name: "LINT", state: "failed" },
+        ],
+      }),
+    ).toEqual({ text: "lint and 1 more failed.", tone: "fail" });
+
+    // Pending primary state names running checks and companion passed checks.
+    expect(
+      checksLine({
+        passed: 1,
+        failed: 0,
+        pending: 1,
+        total: 2,
+        items: [
+          { name: "e2e", state: "pending" },
+          { name: "lint", state: "passed" },
+        ],
+      }),
+    ).toEqual({ text: "e2e running. lint passed.", tone: "run" });
+
+    // All passed: one or two checks are named; three or more stay concise.
+    expect(checksLine({ passed: 1, failed: 0, pending: 0, total: 1, items: [{ name: "Tests", state: "passed" }] })).toEqual({ text: "Tests passed.", tone: "ok" });
+    expect(
+      checksLine({
+        passed: 2,
+        failed: 0,
+        pending: 0,
+        total: 2,
+        items: [
+          { name: "lint", state: "passed" },
+          { name: "Tests", state: "passed" },
+        ],
+      }),
+    ).toEqual({ text: "lint and Tests passed.", tone: "ok" });
+    expect(
+      checksLine({
+        passed: 3,
+        failed: 0,
+        pending: 0,
+        total: 3,
+        items: [
+          { name: "lint", state: "passed" },
+          { name: "Tests", state: "passed" },
+          { name: "build", state: "passed" },
+        ],
+      }),
+    ).toEqual({ text: t("prs.checks.passed"), tone: "ok" });
+
+    // Skipped checks count toward passed totals without claiming that the skipped check itself passed.
+    expect(checksLine({ passed: 1, failed: 0, pending: 0, total: 1, items: [{ name: "deploy", state: "skipped" }] })).toEqual({ text: t("prs.checks.passed"), tone: "ok" });
+    expect(
+      checksLine({
+        passed: 1,
+        failed: 1,
+        pending: 0,
+        total: 2,
+        items: [
+          { name: "lint", state: "failed" },
+          { name: "deploy", state: "skipped" },
+        ],
+      }),
+    ).toEqual({ text: "lint failed. 1 check passed.", tone: "fail" });
+
+    // Count-only checks (such as GitLab pipelines) fall back cleanly to the count wording.
+    expect(checksLine({ passed: 2, failed: 1, pending: 0, total: 3 })).toEqual({ text: "1 failing", tone: "fail" });
+    expect(checksLine({ passed: 1, failed: 0, pending: 2, total: 3 })).toEqual({ text: "2 running", tone: "run" });
+    expect(checksLine({ passed: 3, failed: 0, pending: 0, total: 3 })).toEqual({ text: "Checks passed", tone: "ok" });
+  });
+
+  it("masks secrets, strips control characters, bounds long check names, and formats cleanly in all four languages", () => {
+    const secret = `ghp_${"B".repeat(36)}`;
+    const out = checksLine({
+      passed: 1,
+      failed: 1,
+      pending: 0,
+      total: 2,
+      items: [
+        { name: `lint\n\t${secret}`, state: "failed" },
+        { name: "x".repeat(120), state: "passed" },
+      ],
+    });
+    expect(out?.text).not.toContain(secret);
+    expect(out?.text).toContain("lint •••• failed.");
+    expect(out?.text).toContain(`${"x".repeat(80)}… passed.`);
+
+    const sample: TaskChecks = {
+      passed: 1,
+      failed: 1,
+      pending: 0,
+      total: 2,
+      items: [
+        { name: "lint", state: "failed" },
+        { name: "Tests", state: "passed" },
+      ],
+    };
+    for (const lang of LANGS) {
+      setLang(lang);
+      const line = checksLine(sample);
+      const word = checksWord({ checks: sample });
+      expect(line?.text, lang).toContain("lint");
+      expect(line?.text, lang).toContain("Tests");
+      expect(line?.text, lang).not.toMatch(/prs\.checks\.|\{[a-z]+\}/);
+      expect(word.text, lang).toContain("lint");
+      expect(word.text, lang).not.toMatch(/prs\.checks\.|\{[a-z]+\}/);
+    }
+  });
+
+  it("masks named check items across board, list, and ready on MaskingTaskHost", async () => {
+    const secret = `ghp_${"C".repeat(36)}`;
+    const leakyChecks: TaskChecks = { passed: 0, failed: 1, pending: 0, total: 1, items: [{ name: `lint ${secret}`, state: "failed" }] };
+    const inner = {
+      kind: "mock",
+      status: async () => ({ installed: true, signed_in: true }),
+      list: async () => ({ items: [pull(1, { checks: leakyChecks })], more: false }),
+      view: async () => {
+        throw new Error("not used");
+      },
+      remote: async () => null,
+      ghAccounts: async () => ({ installed: true, accounts: [] }),
+      me: async () => ({ items: [], more: false }),
+      board: async () => ({ items: [pull(1, { checks: leakyChecks })], more: false, at: 1 }),
+      ready: async () => ({ ...NOTHING_SAID, checks: leakyChecks }),
+    } as unknown as TaskHost;
+    const masked = new MaskingTaskHost(inner);
+    const b = await masked.board("github", "shop/site");
+    const l = await masked.list("github", "shop/site", "prs", "open", 0);
+    const r = await masked.ready("github", "shop/site", 1);
+    for (const c of [b.items[0].checks, l.items[0].checks, r.checks]) {
+      expect(JSON.stringify(c)).not.toContain(secret);
+      expect(c?.items?.[0].name).toBe("lint ••••");
+    }
   });
 });

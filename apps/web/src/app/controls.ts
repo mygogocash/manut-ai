@@ -220,14 +220,19 @@ export function customizeApi(api: PilotApi, shop: string, words: Pick<ControlsWo
 
 // ---- Budget -----------------------------------------------------------------------------------------------------------
 
+/** The budget as the Settings sheet shows it (`@manut/mobile-ui`'s `budget`). */
+export type WebBudget = { spentSatang: number; capSatang: number; freeCap?: true };
+
 /** This month's AI spend and limit, in whole satang, or null when the API does not give it to this person (a helper the owner has
- *  not let see sales is refused `owner_only`) or answers with anything that is not a whole, non-negative number of satang. */
-export async function readBudget(api: PilotApi, shop: string): Promise<{ spentSatang: number; capSatang: number } | null> {
-  const got = await call(api, shop, "GET /v1/web/budget", undefined, (body) => {
+ *  not let see sales is refused `owner_only`) or answers with anything that is not a whole, non-negative number of satang.
+ *  `freeCap` only when the API says exactly `true`: the limit is the free allowance of a workspace not yet counted in (item 305c). */
+export async function readBudget(api: PilotApi, shop: string): Promise<WebBudget | null> {
+  const got = await call(api, shop, "GET /v1/web/budget", undefined, (body): WebBudget | null => {
     if (!isRecord(body)) return null;
     const { spentSatang, capSatang } = body;
     const whole = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
-    return whole(spentSatang) && whole(capSatang) ? { spentSatang, capSatang } : null;
+    if (!whole(spentSatang) || !whole(capSatang)) return null;
+    return body.freeCap === true ? { spentSatang, capSatang, freeCap: true } : { spentSatang, capSatang };
   });
   return got.ok ? got.value : null;
 }

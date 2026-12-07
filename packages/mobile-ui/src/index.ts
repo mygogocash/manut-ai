@@ -4,7 +4,7 @@
 export { MobileHostProvider, useMobileHost, type HostHaptics, type MobileHost, type ShellStart, type WorkspaceChat, type WorkspaceChats, type YourMacProps } from "./host";
 export type { PinnedTab } from "./shell/model";
 export { FRAME_WORD_KEYS, fill, shellWordsOf, type FrameWordKey, type FrameWords, type MobileStrings, type MobileWords } from "./strings/frame";
-export { attachEn, fileWords, machineManagementWords, macEn, previewWords, simWords, type MacStrings } from "./strings/mac";
+export { attachEn, editorWords, fileWords, machineManagementWords, macEn, previewWords, simWords, type MacStrings } from "./strings/mac";
 export { answerOf, ApprovalCard, CommandBox, NoteBanner, QuestionCard, SettledAsk } from "./asks/AskCards";
 export { MachineActions, NewThread, OperationNote, Picture, SendMessage } from "./mac/MachineWork";
 export { Notify } from "./mac/Notify";
@@ -15,6 +15,7 @@ export { MachineManagement, MachineTelemetry, UpdateAll } from "./mac/Management
 export { MachinePreviewPanel, PreviewScreen } from "./mac/Preview";
 export { MachineTerminalPanel, TerminalScreen } from "./mac/Terminal";
 export { MachineSimulatorsPanel } from "./mac/Simulators";
+export { MachineEditorPanel } from "./mac/Editor";
 export { MachineDrafts, MachineFilesPanel, RemoteFileEditor, RemoteFileView } from "./mac/Files";
 export { browserScanner, type Scanner } from "./mac/scan";
 export type { OpenedLink } from "./mac/opened";
@@ -27,10 +28,14 @@ export { SEARCH_WORD_KEYS, SETTINGS_WORD_KEYS, settingsWordsOf, type SettingsWor
 export type { ControlsWords } from "./controls/words";
 export type { DataWords, SitesWords } from "./controls/dataWords";
 export {
-  cloudClient, webTransport, workspacesOf,
-  type CloudAnswer, type CloudClient, type CloudMethod, type CloudRefusal, type CloudReply, type CloudRequest, type CloudResult,
-  type CloudSession, type CloudTransport, type CloudWorkspace, type CodeSent,
+  CLOUD_SHOP_ROUTES, chatLinkOf, cloudClient, shareAskOf, webTransport, workspacesOf,
+  type CloudAnswer, type CloudChatLink, type CloudChatPublishing, type CloudShareAsk, type CloudShareDecision, type CloudClient, type CloudMethod, type CloudRefusal, type CloudReply, type CloudRequest, type CloudResult,
+  type CloudSession, type CloudShopRoute, type CloudTransport, type CloudWorkspace, type CodeSent,
 } from "./cloud/client";
+export {
+  createCloudControlsFactory, EXPORT_NEEDS_TAP, forgetHeldCloudDeletion, hasHeldCloudDeletion, subscribeHeldCloudDeletion, cloudConsentUrl, cloudExportName,
+  type CloudControlsBundle, type CloudControlsFactory, type CloudControlsFactoryOptions, type CloudControlsInput,
+} from "./controls/cloudControls";
 export { CloudAccount, CloudSessionProvider, codeFrom, normalizeEmail, useCloudAccount, useCloudSession, type CloudPhase, type CloudSessionValue } from "./cloud/CloudAccount";
 export {
   COMPANION_PAGE, finalCompanionRefusal, openCompanion, readCanSend, readOlder, RECONCILE_MS, refusalOf, sendToCompanion,

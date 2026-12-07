@@ -60,6 +60,7 @@ export const mcp: Record<keyof typeof en, string> = {
   "mcp.app.bearerName": "Bearer token",
   "mcp.app.missing": "{names} 没有保存的值，所以没有智能体会拿到它。选择“编辑”来添加。",
   "mcp.app.withheld.agent_folder": "它从智能体工作的文件夹（项目、泳道或你的主文件夹）运行，那个智能体可以改动要运行的内容，所以没有智能体会拿到它。请把服务器的文件放到没有智能体工作的文件夹里，然后选择“编辑”保存新位置。",
+  "mcp.app.heldBy": "某个通道的文件夹拦住了它：{folder}。智能体可以在通道或创建该通道的项目中工作，请把此服务器的文件放到别处，再保存它的新位置。",
   "mcp.app.heldIn": "拦住它的文件夹：{folder}。智能体曾在那里工作，再次在那里开始会话仍会拦住它。只有在你信任其中所有内容时，才选择“忘记此文件夹”。",
   "mcp.app.forget": "忘记此文件夹",
   "mcp.app.forgetLabel": "忘记文件夹 {folder}",

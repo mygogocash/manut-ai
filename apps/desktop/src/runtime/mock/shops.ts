@@ -12,9 +12,7 @@ import type { ApprovalChoice, AskShop, EventOf, PassedOnNote, ShopRow } from "..
 
 export const OWN_SHOP = "practice:own-shop";
 export const HELPED_SHOP = "practice:ran-pa-noi";
-/** How a shop made in Practice begins its id, numbered from 1 again at every start (host.ts `makeShop`): such a shop lasts
- *  one run, so what the app keeps for it does too (runtime/index.ts `teamLasts`). */
-export const MADE_SHOP = "practice:made-";
+export { MADE_SHOP } from "../setting";
 
 /** The person's own shop, listed with no name: the app names an owned shop that comes unnamed as the first-run setup
  *  named the person's shop on this computer (store.ts `shopName`), and the setup may name it at any moment. */

@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError, type JoinAnswer, type PilotApi } from "../src/api";
 import { createHttpApi } from "../src/api/client";
 import { createFakeApi, DEMO_JOIN_TOKENS, PRACTICE_SIGN_IN_CODE } from "../src/api/fake";
@@ -581,5 +581,27 @@ describe("the join page in practice mode", () => {
     fireEvent.change(screen.getByLabelText("6-digit code"), { target: { value: PRACTICE_SIGN_IN_CODE } });
     fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
     expect(await screen.findByRole("heading", { name: "This invite has expired" })).toBeTruthy();
+  });
+});
+
+describe("the inviter's language (item 331c)", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    window.history.replaceState(null, "", "/");
+  });
+
+  it("opens in the language the invite link names, whatever the browser's list says, and sets the page's language", () => {
+    vi.spyOn(navigator, "languages", "get").mockReturnValue(["en-US"]);
+    window.history.replaceState(null, "", `/join/${TOKEN}?lang=th`);
+    renderWithApi(<JoinPage token={TOKEN} />, stubApi({}));
+    expect(screen.getByRole("heading", { name: "มีคนชวนคุณมาช่วยดูแลพื้นที่ทำงานใน Manut AI" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: /invited you/i })).toBeNull();
+  });
+
+  it("keeps the browser's language when the link names none it knows", () => {
+    vi.spyOn(navigator, "languages", "get").mockReturnValue(["th-TH"]);
+    window.history.replaceState(null, "", `/join/${TOKEN}?lang=klingon`);
+    renderWithApi(<JoinPage token={TOKEN} />, stubApi({}));
+    expect(screen.getByRole("heading", { name: "มีคนชวนคุณมาช่วยดูแลพื้นที่ทำงานใน Manut AI" })).toBeTruthy();
   });
 });

@@ -3,6 +3,7 @@
 // method throws, so a row that called one would fail here.
 import type { Machines } from "@manut/machine-client";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import type { HostSettings, SettingsPrefs } from "../src/settings/model";
 import { SettingsSheet } from "../src/settings/SettingsSheet";
@@ -85,6 +86,43 @@ describe("the sheet", () => {
     expect(close).toHaveBeenCalledTimes(4);
     expect(notifyOn).not.toHaveBeenCalled();
     expect(notifyOff).not.toHaveBeenCalled();
+  });
+
+  it("handles Escape as soon as the sheet commits after an async open, before passive effects flush", async () => {
+    const close = vi.fn();
+    let reveal: () => void = () => {};
+    function AsyncHost() {
+      const [shown, setShown] = useState(false);
+      reveal = () => {
+        void Promise.resolve().then(() => setShown(true));
+      };
+      return shown ? <SettingsSheet words={w} m={macEn} host={{ version: "0.1.0" }} machines={null} practice={null} close={close} /> : null;
+    }
+    const view = render(<AsyncHost />);
+    let sawSheet = false;
+    let done: () => void = () => {};
+    const dispatched = new Promise<void>((resolve) => {
+      done = resolve;
+    });
+    // MutationObserver runs on the microtask right after React commits the DOM, before React's scheduled
+    // passive useEffect macrotask flushes; a listener attached in useEffect misses this Escape.
+    const observer = new MutationObserver(() => {
+      if (screen.queryByTestId("settings-sheet")) {
+        sawSheet = true;
+        observer.disconnect();
+        fireEvent.keyDown(document, { key: "Escape" });
+        done();
+      }
+    });
+    try {
+      observer.observe(view.container, { childList: true, subtree: true });
+      reveal();
+      await dispatched;
+    } finally {
+      observer.disconnect();
+    }
+    expect(sawSheet).toBe(true);
+    expect(close).toHaveBeenCalledTimes(1);
   });
 
   it("closes from a swipe down on the fixed header even when the list is scrolled, but not from one inside the scrolled list", () => {
@@ -194,6 +232,12 @@ describe("rows, each only where it works now", () => {
     expect(screen.getByTestId("settings-budget-used").textContent).toBe("Used this month฿0.40");
     expect(screen.getByTestId("settings-budget-limit").textContent).toBe("Monthly limit฿1,290");
     expect(within(screen.getByTestId("settings-budget-limit")).queryByRole("button")).toBeNull();
+  });
+
+  it("names the limit as the free allowance when the API says the workspace spends within it (item 305c)", () => {
+    draw({ budget: { spentSatang: 1_275, capSatang: 2_000, freeCap: true } });
+    expect(screen.getByTestId("settings-budget-limit").textContent).toBe("Free allowance this month฿20");
+    expect(screen.getByTestId("settings-budget-used").textContent).toBe("Used this month฿12.75");
   });
 
   it("refuses a budget that is not whole satang, as the money formatter does", () => {

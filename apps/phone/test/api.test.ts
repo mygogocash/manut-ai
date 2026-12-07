@@ -124,6 +124,8 @@ describe("the phone's cloud transport", () => {
       .toEqual({ error: "failed" });
     expect(await phoneTransport(plugin(() => ({ error: "offline" })).api).send({ method: "POST", path: "/v1/web/shops" }))
       .toEqual({ error: "offline" });
+    expect(await phoneTransport(plugin(() => ({ error: "too_large" })).api).send({ method: "GET", path: "/v1/web/tenant/export" }))
+      .toEqual({ error: "too_large" });
   });
 
   it("forgets the session by emptying the jar, and asks the jar whether it may hold one", async () => {

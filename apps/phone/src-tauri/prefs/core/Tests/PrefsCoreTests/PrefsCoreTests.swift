@@ -34,9 +34,10 @@ final class PrefsCoreTests: XCTestCase {
     XCTAssertEqual(MobilePrefs.defaults.pinnedTabs, [])
     XCTAssertEqual(MobilePrefs.defaults.pinnedIds, [])
     XCTAssertEqual(MobilePrefs.defaults.tabLabels, false)
+    XCTAssertNil(MobilePrefs.defaults.activeWorkspace)
     XCTAssertEqual(
       MobilePrefs.allowedKeys,
-      ["theme", "oledDark", "textSize", "pinnedTabs", "pinnedIds", "tabLabels"]
+      ["theme", "oledDark", "textSize", "pinnedTabs", "pinnedIds", "tabLabels", "activeWorkspace"]
     )
   }
 
@@ -48,6 +49,7 @@ final class PrefsCoreTests: XCTestCase {
     XCTAssertEqual(Set(PinnableTab.allCases), Set(allTabs))
 
     let maxLenId = String(repeating: "A", count: 80)
+    let maxWorkspaceId = "legacy." + String(repeating: "w", count: 121)
     let twentyIds = (1...20).map { "thread:shop_\($0)-Az09" }
     let full = MobilePrefs(
       theme: .dark,
@@ -55,12 +57,21 @@ final class PrefsCoreTests: XCTestCase {
       textSize: .large,
       pinnedTabs: [.needs, .code],
       pinnedIds: [maxLenId] + Array(twentyIds.dropLast()),
-      tabLabels: true
+      tabLabels: true,
+      activeWorkspace: maxWorkspaceId
     )
 
     let encoded = try PrefsCodec.encode(full)
     let decoded = try PrefsCodec.decodeStrict(encoded)
     XCTAssertEqual(decoded, full)
+
+    // Null activeWorkspace round-trips as explicit JSON null and older 6-key documents decode cleanly.
+    let encodedDefault = try PrefsCodec.encode(.defaults)
+    XCTAssertTrue(encodedDefault.contains("\"activeWorkspace\":null"))
+    XCTAssertEqual(try PrefsCodec.decodeStrict(encodedDefault), .defaults)
+    XCTAssertEqual(try PrefsCodec.decodeStrict("{\"activeWorkspace\":null}"), .defaults)
+    XCTAssertEqual(try PrefsCodec.decodeStrict("{\"activeWorkspace\":\"shop_1\"}").activeWorkspace, "shop_1")
+    XCTAssertEqual(try PrefsCodec.decodeStrict("{\"activeWorkspace\":\"legacy.one\"}").activeWorkspace, "legacy.one")
 
     // Every single pinnable tab is accepted in strict decoding.
     for tab in allTabs {
@@ -140,6 +151,7 @@ final class PrefsCoreTests: XCTestCase {
   func testStrictDecodeRejectsInvalidPinnedTabsAndIds() {
     let tooManyIds = (1...21).map { "\"id_\($0)\"" }.joined(separator: ",")
     let longId = String(repeating: "x", count: 81)
+    let longWorkspaceId = String(repeating: "w", count: 129)
     let payloads = [
       "{\"pinnedTabs\":[\"home\"]}",
       "{\"pinnedTabs\":[\"manut\"]}",
@@ -161,6 +173,14 @@ final class PrefsCoreTests: XCTestCase {
       "{\"pinnedIds\":[\(tooManyIds)]}",
       "{\"pinnedIds\":\"id_1\"}",
       "{\"pinnedIds\":[123]}",
+      "{\"activeWorkspace\":\"\"}",
+      "{\"activeWorkspace\":\"\(longWorkspaceId)\"}",
+      "{\"activeWorkspace\":\"Baan Mali\"}",
+      "{\"activeWorkspace\":\"https://manut.xyz\"}",
+      "{\"activeWorkspace\":\"a/b\"}",
+      "{\"activeWorkspace\":123}",
+      "{\"activeWorkspace\":true}",
+      "{\"activeWorkspace\":[]}",
     ]
     for payload in payloads {
       XCTAssertThrowsError(try PrefsCodec.decodeStrict(payload), payload) { error in
@@ -178,6 +198,7 @@ final class PrefsCoreTests: XCTestCase {
         "pinnedTabs": ["needs", "home", "needs", "code", "shops"],
         "pinnedIds": ["ok:1", "has space", "\(String(repeating: "z", count: 81))", "ok:1", "ok_2", "a.b"],
         "tabLabels": true,
+        "activeWorkspace": "has space",
         "accessToken": "never-keep",
         "chatWords": "hello from customer"
       }
@@ -189,6 +210,8 @@ final class PrefsCoreTests: XCTestCase {
     XCTAssertEqual(sanitized.pinnedTabs, [.needs, .code])
     XCTAssertEqual(sanitized.pinnedIds, ["ok:1", "ok_2"])
     XCTAssertEqual(sanitized.tabLabels, true)
+    XCTAssertNil(sanitized.activeWorkspace)
+    XCTAssertEqual(PrefsCodec.decodeSanitized("{\"activeWorkspace\":\"shop:ok-1\"}").activeWorkspace, "shop:ok-1")
 
     // Malformed and oversized inputs recover to defaults.
     XCTAssertEqual(PrefsCodec.decodeSanitized("{broken"), .defaults)
@@ -207,12 +230,14 @@ final class PrefsCoreTests: XCTestCase {
       textSize: .small,
       pinnedTabs: [.needs, .needs, .team, .code],
       pinnedIds: ["bad id", "id_1"] + ids,
-      tabLabels: true
+      tabLabels: true,
+      activeWorkspace: "bad workspace name"
     )
     XCTAssertEqual(prefs.pinnedTabs, [.needs, .team])
     XCTAssertEqual(prefs.pinnedIds.count, 20)
     XCTAssertEqual(prefs.pinnedIds.first, "id_1")
     XCTAssertEqual(prefs.pinnedIds.last, "id_20")
+    XCTAssertNil(prefs.activeWorkspace)
   }
 
   func testDocumentReadsNilWithoutWritingAndPersistsCanonicalJSON() throws {

@@ -60,6 +60,7 @@ export const mcp: Record<keyof typeof en, string> = {
   "mcp.app.bearerName": "Bearer 토큰",
   "mcp.app.missing": "{names}의 값이 보관되어 있지 않아서 어떤 에이전트도 받지 않아요. 편집에서 추가하세요.",
   "mcp.app.withheld.agent_folder": "에이전트가 작업하는 폴더(프로젝트, 레인 또는 홈 폴더)에서 실행되어 그 에이전트가 실행 내용을 바꿀 수 있으므로 어떤 에이전트도 받지 않아요. 서버 파일을 어떤 에이전트도 작업하지 않는 폴더에 두고, 편집에서 새 위치를 저장하세요.",
+  "mcp.app.heldBy": "레인의 폴더가 이 서버를 막고 있습니다: {folder}. 에이전트는 레인이나 레인을 만든 프로젝트에서 작업할 수 있으므로, 이 서버의 파일을 다른 곳에 두고 새 위치를 저장하세요.",
   "mcp.app.heldIn": "이 서버를 막고 있는 폴더: {folder}. 에이전트가 그곳에서 작업했으며, 그곳에서 세션을 다시 시작하면 다시 막힙니다. 폴더 안의 모든 것을 신뢰할 때만 '이 폴더 잊기'를 선택하세요.",
   "mcp.app.forget": "이 폴더 잊기",
   "mcp.app.forgetLabel": "폴더 {folder} 잊기",

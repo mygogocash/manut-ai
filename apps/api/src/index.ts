@@ -220,6 +220,9 @@ export interface Env {
   /// Written in quotes or as a bare number in wrangler.jsonc, and read either way (model-price.ts, `wholeSetting`).
   MODEL_SATANG_PER_USD?: string | number;
   MODEL_DEFAULT_CAP_SATANG?: string | number;
+  /// The monthly free cap in satang a waiting self-serve team spends within (self-serve-cap.ts, item 305c). Unset, or
+  /// anything but a whole number from 0 to 20000, is off: the team waits `not_counted_in`. No environment sets it.
+  SELF_SERVE_FREE_CAP_SATANG?: string | number;
   MODEL_PROVIDER?: string;
   /// Google Sheets for Ton's books (google-connect.ts, docs/connectors.md 4b): the owner's own OAuth client, two
   /// Wrangler secrets (`wrangler secret put GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`). Never in config; until both
@@ -542,8 +545,8 @@ export type FeatureFlags = {
   /// Skill links (artifacts.ts, docs/pilot-api.md "Skill links"): a bundle of skills is refused 403 `feature_disabled` and its
   /// link answers 404 until this is on as well as `artifactLinks`, so pages can be allowed and skills not.
   skillLinks: boolean;
-  /// Chat links (chat-links.ts, docs/pilot-api.md "Chat links"): `POST /v1/chat-links` answers 403 `feature_disabled` and every
-  /// link answers 404 until it is on.
+  /// Chat links (chat-links.ts, docs/pilot-api.md "Chat links"): `POST /v1/chat-links/ask` and its decision answer 403
+  /// `feature_disabled` and every link answers 404 until it is on.
   chatLinks: boolean;
   /// Buddy's chat on the owner's session (chat.ts, docs/pilot-api.md "Chat"): `POST /v1/chat/messages` answers 403
   /// `feature_disabled` until it is on, so no message makes a model call. Reading and deleting what was kept stay open.
@@ -1451,8 +1454,8 @@ export default {
     const artifacts = await artifactsRoute(request, url, env, () => featureFlags(env));
     if (artifacts) return artifacts;
 
-    // Chat links (chat-links.ts): the owner's list, a new link after the desktop's ask and a stop, with the shop's session, and
-    // the public read of a link, with none. Making one is off until `chatLinks` is on.
+    // Chat links (chat-links.ts): the owner's list, the server-held ask whose yes makes a link (item 331f) and a stop, with the
+    // shop's session, and the public read of a link, with none. Making one is off until `chatLinks` is on.
     const chatLinks = await chatLinksRoute(request, url, env, () => featureFlags(env));
     if (chatLinks) return chatLinks;
 
