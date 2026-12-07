@@ -85,9 +85,9 @@ const through =
   };
 
 interface Options {
-  /** the shops the person is in, Baan Mali (owned) alone by default; none for a person in no shop, whose own tenant is read */
+  /** the shops the person is in, Northlight Studio (owned) alone by default; none for a person in no shop, whose own tenant is read */
   list?: ShopJson[];
-  /** the work of other shops than Baan Mali, by shop id */
+  /** the work of other shops than Northlight Studio, by shop id */
   work?: Record<string, Partial<ShopWorkJson>>;
 }
 
@@ -236,14 +236,14 @@ describe("reading the next page", () => {
     const { api, req, shops } = await opened(80, { list: [SHOP_A, SHOP_C], work: { [SHOP_C.id]: { tasks: tasks(70) } } });
     await req("jobs.older", {});
     await req("shops.switch", { shop: SHOP_C.id });
-    // Baan Din's own newest read: 70 tasks, 50 of them (the same ids are not Baan Mali's)
+    // Baan Din's own newest read: 70 tasks, 50 of them (the same ids are not Northlight Studio's)
     expect(nums((await req("jobs.list", {})).jobs)).toEqual(range(21, 70));
     expect((await req("jobs.list", {})).older).toBe("more");
     const tokenC = shopToken(SHOP_C.id, "owner");
     expect(await req("jobs.older", {})).toEqual({ older: "end" });
     expect(pagesAsked(api).filter((p) => p.endsWith(tokenC)).at(-1)).toBe(after("t21", tokenC));
     expect(nums((await req("jobs.list", {})).jobs)).toEqual(range(1, 70));
-    // back at Baan Mali, its older pages are still there, and none of its pages was read with Baan Din's session
+    // back at Northlight Studio, its older pages are still there, and none of its pages was read with Baan Din's session
     await req("shops.switch", { shop: SHOP_A.id });
     const mali = await req("jobs.list", {});
     expect(nums(mali.jobs)).toEqual(range(6, 80));

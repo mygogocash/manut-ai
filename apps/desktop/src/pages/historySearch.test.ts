@@ -211,6 +211,18 @@ describe("fillIndex with past conversations and jobs (item 302b)", () => {
     expect(reads).toBe(2);
   });
 
+  it("reads a job again when only its document's revision rose, and not when nothing changed", async () => {
+    const index = new MessageIndex();
+    let reads = 0;
+    const read = async () => (reads++, { goal: "g", summary: "s" });
+    const run = (rev: number) => fillIndex(index, [], {}, async () => [], () => {}, () => false, jobSources([{ ...job("j"), rev }], read));
+    await run(3);
+    await run(3);
+    expect(reads).toBe(1);
+    await run(4);
+    expect(reads).toBe(2);
+  });
+
   it("reads the newest JOBS_READ_MAX jobs and leaves the one past the limit to its title", () => {
     const jobs = Array.from({ length: JOBS_READ_MAX + 1 }, (_, i) => job(`j${i}`, 1000 - i));
     const keys = jobSources(jobs, async () => ({ goal: "", summary: "" })).map((x) => x.key);

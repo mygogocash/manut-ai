@@ -9,35 +9,27 @@ import {
   type MessageView,
   type OpenChat,
 } from "@manut/machine-client";
-import {
-  ApprovalCard,
-  MachineActions,
-  NewThread,
-  NoteBanner,
-  Notify,
-  OperationNote,
-  Picture,
-  QuestionCard,
-  SendMessage,
-  SettledAsk,
-  useMachines,
-} from "@manut/mobile-ui";
+import { BrokenLinkIcon, CheckIcon, CloudOffIcon, Loading, Notice, QrIcon, OWNER_CARD as CARD, OWNER_TAP as TAP, OWNER_TOUCH as TOUCH, Pulse } from "@manut/ui-kit";
+import { whenText } from "@manut/format";
+import { answerOf, ApprovalCard, CommandBox, NoteBanner, QuestionCard, SettledAsk } from "../asks/AskCards";
+import type { AppStrings } from "../strings/app";
+import type { MacStrings } from "../strings/mac";
+import { MachineActions, NewThread, OperationNote, Picture, SendMessage } from "./MachineWork";
+import { Notify } from "./Notify";
+import { useMachines } from "./useMachines";
 import { MachineTelemetry, MachineManagement, UpdateAll } from "./Management";
 import { MachinePreviewPanel } from "./Preview";
 import { MachineTerminalPanel } from "./Terminal";
 import { MachineSimulatorsPanel } from "./Simulators";
-import { MachineFilesPanel } from "./Files";
+import { MachineDrafts, MachineFilesPanel } from "./Files";
 import "./machines.css";
-import { BrokenLinkIcon, CheckIcon, CloudOffIcon, QrIcon } from "../../ui/marks";
-import { Loading, Notice, OWNER_CARD as CARD, OWNER_TAP as TAP, OWNER_TOUCH as TOUCH, Pulse, whenText } from "../../ui/owner";
-import type { AppStrings, MacStrings } from "../strings";
 import type { PracticeBackend } from "./practice";
 import { browserScanner, type Scanner } from "./scan";
-import type { OpenedLink } from "./setup";
+import type { OpenedLink } from "./opened";
 
 // The ask cards, the command box, the notifications switch and the one list of Macs are shared with the iPhone app's frame
-// and live in @manut/mobile-ui (item 335b). They keep their names here, for what imports them from this file.
-export { answerOf, ApprovalCard, CommandBox, NoteBanner, Notify, QuestionCard, SettledAsk, useMachines } from "@manut/mobile-ui";
+// and live beside this file (item 335b). They keep their names here, for what imports them from this file.
+export { answerOf, ApprovalCard, CommandBox, NoteBanner, Notify, QuestionCard, SettledAsk, useMachines };
 
 /// The Your Mac tab (docs/remote-access.md, "What a person does", steps 3 to 5): pair this phone with the person's Mac
 /// by its code and the four digits, then watch the Mac's chats and answer their asks. It is drawn from `MacRemote`'s
@@ -482,6 +474,9 @@ function ChatScreen({ s, open, live, greyed, remote, now }: { s: AppStrings; ope
   // A chat kept from before is shown at once, and its asks have no buttons until the Mac has answered for it on this link: one may
   // have been settled there meanwhile (item 278c). `live` below is that, and not only the link being up.
   const answerable = live && open.current;
+  const paired = remote.view.phase === "paired" ? remote.view : null;
+  const machineName = paired?.machine?.status.name ?? m.machine;
+  const drafts = paired?.drafts ?? [];
   const catchingUp = live && open.loaded && !open.current && open.asOf !== null;
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12, ...(greyed ? { opacity: 0.6 } : {}) }}>
@@ -552,7 +547,8 @@ function ChatScreen({ s, open, live, greyed, remote, now }: { s: AppStrings; ope
         </section>
       )}
       {view.chat.startsWith("agent:") && <MachinePreviewPanel key={`preview:${view.chat}`} m={m} remote={remote} />}
-      {view.chat.startsWith("agent:") && <MachineFilesPanel key={`files:${view.chat}`} m={m} remote={remote} files={open.files} note={(n) => <NoteBanner m={m} note={n} />} />}
+      {view.chat.startsWith("agent:") && <MachineFilesPanel key={`files:${view.chat}`} m={m} remote={remote} files={open.files} chat={view.chat} machine={machineName} note={(n) => <NoteBanner m={m} note={n} />} />}
+      <MachineDrafts m={m} remote={remote} drafts={drafts} machine={machineName} shown={open.files?.file?.hash && remote.may("file_save") ? { chat: view.chat, path: open.files.file.path } : null} />
       {view.chat.startsWith("agent:") && <SendMessage key={view.chat} m={m} remote={remote} />}
       {view.state !== "done" && live && remote.may("stop") && (
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>

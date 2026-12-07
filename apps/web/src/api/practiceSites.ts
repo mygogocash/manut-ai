@@ -60,9 +60,9 @@ export function practiceSites(now: () => number): PracticeSites {
   const iso = (ms: number) => new Date(ms).toISOString();
   const at = now();
   const signIns: SignIn[] = [
-    { id: "si-shopee", site: "Shopee Seller Centre", origins: ["https://seller.shopee.co.th"], username: "baanmali.official", members: ["nam", "ton"], state: "working",
+    { id: "si-shopee", site: "Project board", origins: ["https://board.example"], username: "northlight", members: ["nam", "ton"], state: "working",
       passwordSetAt: iso(at - 20 * 24 * 60 * MINUTE), brokenAt: null, brokenBy: null, lastUsedAt: iso(at - 3 * 60 * MINUTE), lastUsedBy: "nam", createdAt: iso(at - 20 * 24 * 60 * MINUTE) },
-    { id: "si-lazada", site: "Lazada Seller Center", origins: ["https://sellercenter.lazada.co.th"], username: "fon@baanmali.example", members: ["pim"], state: "broken",
+    { id: "si-lazada", site: "Accounting portal", origins: ["https://books.example"], username: "fon@northlight.example", members: ["pim"], state: "broken",
       passwordSetAt: iso(at - 60 * 24 * 60 * MINUTE), brokenAt: iso(at - 2 * 24 * 60 * MINUTE), brokenBy: "pim", lastUsedAt: null, lastUsedBy: null, createdAt: iso(at - 60 * 24 * 60 * MINUTE) },
   ];
   const outposts: Outpost[] = [
@@ -71,7 +71,7 @@ export function practiceSites(now: () => number): PracticeSites {
   ];
   const threads: Thread[] = [
     { id: "cht-practice-1", title: "What should I post this week?", createdAt: iso(at - 26 * 60 * MINUTE), updatedAt: iso(at - 25 * 60 * MINUTE), messageCount: 4 },
-    { id: "cht-practice-2", title: "Reply to the late parcel customers", createdAt: iso(at - 3 * 24 * 60 * MINUTE), updatedAt: iso(at - 3 * 24 * 60 * MINUTE), messageCount: 6 },
+    { id: "cht-practice-2", title: "Reply to the overdue invoice clients", createdAt: iso(at - 3 * 24 * 60 * MINUTE), updatedAt: iso(at - 3 * 24 * 60 * MINUTE), messageCount: 6 },
   ];
   let google = true;
   let made = 0;

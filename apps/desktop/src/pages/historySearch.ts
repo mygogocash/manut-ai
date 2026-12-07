@@ -21,7 +21,7 @@ export const pastKey = (c: Pick<PastChat, "agent" | "id">): string => `past:${c.
 /** The key a job has in the index. A leading "~" cannot start a member's name, so it never meets a `bot:thread` key. */
 export const jobKey = (id: string): string => `~job:${id}`;
 
-/** How many jobs are read for the search, newest first; older ones are found by title only. */
+/** How many jobs are read for the search, newest first; beyond them a job is found by title only, and only if the job list holds it. */
 export const JOBS_READ_MAX = 500;
 
 /** One more thing the index holds beside the threads: a past conversation or a job, read with its own reader. */
@@ -37,6 +37,10 @@ export function pastSources(past: readonly PastChat[], readPast: (c: PastChat) =
   return past.map((c) => ({ key: pastKey(c), stamp: String(c.at), read: () => readPast(c) }));
 }
 
+/** What a job looked like when listed: its last move, its stage and its document's revision, so an edit of its words that moved
+ *  neither of the first two is still read again. Unchanged, it is read no more. */
+export const jobStamp = (j: Pick<JobRow, "at" | "stage" | "rev">): string => `${j.at}:${j.stage}:${j.rev ?? ""}`;
+
 /** The jobs as sources, newest first and at most JOBS_READ_MAX: what the owner asked for, what happened and any draft, each one
  *  message so a hit names the part. The stamp is the job's last move and stage, so a job that moved is read again. */
 export function jobSources(jobs: readonly JobRow[], readJob: (id: string) => Promise<{ goal: string; summary: string; draft?: string }>): IndexSource[] {
@@ -45,7 +49,7 @@ export function jobSources(jobs: readonly JobRow[], readJob: (id: string) => Pro
     .slice(0, JOBS_READ_MAX)
     .map((j) => ({
       key: jobKey(j.id),
-      stamp: `${j.at}:${j.stage}`,
+      stamp: jobStamp(j),
       read: async () => {
         const job = await readJob(j.id);
         return [

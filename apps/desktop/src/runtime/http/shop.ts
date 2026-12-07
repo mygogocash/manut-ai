@@ -177,6 +177,9 @@ export interface ShopTask {
   /** ms; when the task's log says it was created, if the log still holds that entry */
   createdAt: number | null;
   updatedAt: number | null;
+  /** the task document's revision, which rises on every committed write, so a change of its words (the objective) that moves no
+   *  time still differs; absent or null when the API did not give one */
+  rev?: number | null;
   actions: ShopAction[];
   /** each member's run of it, in the order they were claimed; none for a task no member ran */
   attempts: ShopAttempt[];
@@ -371,6 +374,7 @@ function decodeTask(v: unknown, unreadable: unknown[]): ShopTask | null {
     state: str(doc.state),
     createdAt: isObj(created) ? ms(created.at) : null,
     updatedAt: ms(doc.updatedAt),
+    ...(int(doc.rev, 0, Number.MAX_SAFE_INTEGER) !== null ? { rev: int(doc.rev, 0, Number.MAX_SAFE_INTEGER) } : {}),
     actions: list(v.actions)
       .map((a) => decodeAction(a, taskId, unreadable))
       .filter((a): a is ShopAction => !!a),

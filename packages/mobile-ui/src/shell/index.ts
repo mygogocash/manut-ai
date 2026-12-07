@@ -11,6 +11,8 @@ export { CallIcon, HomeIcon, MoreIcon, NeedsIcon, VoiceIcon } from "../frame/ico
 export { MemberFace } from "../frame/Face";
 // Settings and Search (item 340), the sheet and the overlay the shell's hosts open.
 export * from "../settings";
+// The morning brief (item 350a): which summary Home shows, the thread's summaries among its messages, and this device's dismissals.
+export { BRIEF_FRESH_MS, briefCardOf, briefsOf, dismissBrief, dismissedBriefs, threadWithBriefs, type Brief, type BriefSource, type BriefStorage, type ThreadEntry } from "../cloud/brief";
 // The chat's floating title (item 338), which the web's `/app/` puts over its own chat with Manut, the companion.
 export { ChatTitle } from "../chat/ChatTitle";
 export { Composer, MESSAGE_MAX } from "../chat/Composer";
@@ -25,4 +27,4 @@ export * from "../controls";
 // The composer's + and its sheet (item 343): a text file or pasted text sent with a message to the workspace's chat with Manut.
 export { AttachedChip, useAttach, type AttachWords } from "../chat/Attach";
 export { attachFile, attachText, FILE_MAX_CHARS, type Attachment, type AttachRefusal } from "../chat/attachRules";
-export { HomeComposer, HomeScreen, composerState, greetName, partOfDay, type HomeCard, type HomeScreenProps } from "../screens/home";
+export { HomeComposer, HomeScreen, briefCard, composerState, greetName, leadWith, partOfDay, type HomeCard, type HomeScreenProps } from "../screens/home";

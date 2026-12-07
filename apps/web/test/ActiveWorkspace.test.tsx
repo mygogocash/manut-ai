@@ -5,10 +5,9 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createFakeApi, PRACTICE_SIGN_IN_CODE } from "../src/api/fake";
 import { PRACTICE_SHOPS } from "../src/api/practiceOwner";
 import { ACTIVE_WORKSPACE_STORAGE_KEY, createActiveWorkspaceStore, type ActiveWorkspaceStorage } from "../src/app/activeWorkspace";
-import { practiceBackend } from "../src/app/mac/practice";
+import { practiceBackend, appEn as s } from "@manut/mobile-ui";
 import { createMemoryPrefsStore } from "../src/app/prefs";
 import { OwnerShell } from "../src/app/OwnerShell";
-import { en as s } from "../src/app/strings";
 
 function mapStorage(initial: Record<string, string> = {}): ActiveWorkspaceStorage & { map: Map<string, string>; writes: number } {
   const map = new Map(Object.entries(initial));

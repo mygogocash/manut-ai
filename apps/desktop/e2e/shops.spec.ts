@@ -29,7 +29,7 @@ async function mock(op: string, params: Record<string, unknown> = {}): Promise<a
 
 const calls = async (op: string) => (await mock("mock.calls")).calls.filter((c: any) => c.op === op);
 
-const OWNED = { id: "pilot:a", name: "Baan Mali", owner: "Fon", role: "owner" };
+const OWNED = { id: "pilot:a", name: "Northlight Studio", owner: "Fon", role: "owner" };
 const HELPED = { id: "pilot:b", name: "Noi Photography", owner: "Noi", role: "helper" };
 
 test.beforeEach(async () => {
@@ -45,7 +45,7 @@ test("a person in one shop sees it named at the top, ticked alone in its switche
   await chatOpen(page);
   await startDone(page);
   const button = page.getByTestId("shop-switch");
-  await expect(button).toContainText("Baan Mali");
+  await expect(button).toContainText("Northlight Studio");
   await expect(page.getByTestId("acct-role")).toHaveCount(0);
   await button.click();
   const items = page.getByTestId("shop-menu").getByRole("menuitemradio");
@@ -74,12 +74,12 @@ test("in two shops, the workspace's name lists them, owned first, and choosing o
   await startDone(page);
   const button = page.getByTestId("shop-switch");
   await expect(button).toHaveAttribute("aria-expanded", "false");
-  await expect(button).toHaveAttribute("aria-label", "Workspace: Baan Mali");
+  await expect(button).toHaveAttribute("aria-label", "Workspace: Northlight Studio");
   await button.click();
   const menu = page.getByTestId("shop-menu");
   const items = menu.getByRole("menuitemradio");
   await expect(items).toHaveCount(2);
-  await expect(items.nth(0)).toContainText("Baan Mali");
+  await expect(items.nth(0)).toContainText("Northlight Studio");
   await expect(items.nth(0)).toContainText("Owner");
   await expect(items.nth(1)).toContainText("Noi Photography");
   await expect(items.nth(1)).toContainText("Helper");
@@ -141,7 +141,7 @@ test("asks from both shops wait in one Needs you, each naming its shop, and a he
   // newest first, each naming its shop
   await expect(rows.nth(0)).toContainText("Noi Photography");
   await expect(rows.nth(0)).toContainText("NP-118");
-  await expect(rows.nth(1)).toContainText("Baan Mali");
+  await expect(rows.nth(1)).toContainText("Northlight Studio");
   await rows.nth(0).getByTestId("needs-open").click();
   const card = page.getByTestId("card-approval").filter({ hasText: "NP-118" });
   await expect(card.getByTestId("card-shop")).toHaveText("Noi Photography");

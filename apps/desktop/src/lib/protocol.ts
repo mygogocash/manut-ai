@@ -7,6 +7,7 @@
 // a runtime does not have is declared in its `RuntimeCapabilities`, not removed from here.
 
 import type { ConnectionOps } from "../runtime/connections";
+import type { BudgetOps } from "../runtime/budget";
 import type { ConsentOps } from "../runtime/consent";
 import type { GoogleOps } from "../runtime/google";
 import type { ArtifactOps } from "../runtime/artifacts";
@@ -113,6 +114,8 @@ export interface Msg {
   role: "user" | "assistant";
   text: string;
   ts: number;
+  /** user rows of a Connected conversation that carried a kept text file (item 238d2): its name and length in characters. */
+  files?: { name: string; chars: number }[];
   /** user rows sent with "Reply there": the thread the person pointed the bot at. */
   reply_to?: ReplyRef | null;
   /** assistant rows: the answer to an automation's delivered result (its inbound row is not sent). */
@@ -415,8 +418,8 @@ export interface FolderResumeResult extends FolderOpenResult {
  *  team knows, in `src/runtime/memory.ts`, its routines, in `src/runtime/routines.ts`, and its Connections tab, the shop's
  *  vault and outposts, in `src/runtime/connections.ts`; Settings › People, the helpers around the shop, in
  *  `src/runtime/people.ts`; Settings › Permission, the shop's consent to cloud work, in `src/runtime/consent.ts`; and the
- *  owner's link code, in `src/runtime/ownerCode.ts`). */
-export interface OpMap extends MissionOps, MemoryOps, RoutineOps, ConnectionOps, PeopleOps, GoogleOps, ConsentOps, MakeShopOps, OwnerCodeOps, ArtifactOps, ChatLinkOps, UpdateOps {
+ *  owner's link code, in `src/runtime/ownerCode.ts`; the side menu's budget pill, in `src/runtime/budget.ts`). */
+export interface OpMap extends MissionOps, MemoryOps, RoutineOps, ConnectionOps, PeopleOps, GoogleOps, ConsentOps, MakeShopOps, OwnerCodeOps, ArtifactOps, ChatLinkOps, UpdateOps, BudgetOps {
   hello: { params: Record<string, never>; result: HelloResult };
   "bots.list": { params: Record<string, never>; result: { bots: Bot[] } };
   "chat.open": { params: { bot: string; existing_only?: boolean }; result: ChatOpenResult };
