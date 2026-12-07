@@ -359,7 +359,12 @@ describe("Stop on a job that is running", () => {
 
   it("shows the runtime's own words in an alert when the stop did not go, and keeps Stop for another try", async () => {
     const html = draw({ load: { kind: "ready", value: await demoJob("weekend-replies") }, stop: stop({ error: "No reply from the API. Checking whether it stopped." }) });
-    expect(html).toMatch(/role="alert"[^>]*data-testid="job-stop-error"|data-testid="job-stop-error"[^>]*role="alert"/);
+    expect(tagOf(html, "job-stop-error")).toContain('role="status"');
+    expect(tagOf(html, "job-stop-error")).not.toContain('role="alert"');
+    // On the unavailable frame the Stop error is also a polite status, so only the unavailable message is an alert.
+    const off = draw({ load: { kind: "unavailable", code: "not_found", message: "Gone." }, stop: stop({ error: "No reply." }) });
+    expect(tagOf(off, "job-stop-error")).toContain('role="status"');
+    expect((off.match(/role="alert"/g) ?? []).length).toBe(1);
     expect(words(after(html, "job-stop-error"))).toMatch(/^ *Couldn't stop it\. No reply from the API/);
     // and Pause everyone is offered, on the Team page, for a job that will not stop
     expect(html).toContain('data-testid="canvas-pause-all"');
