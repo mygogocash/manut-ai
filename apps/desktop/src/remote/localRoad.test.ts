@@ -46,7 +46,7 @@ async function paired(h: Harness, door: FakeLocalDoor) {
   const view = h.remote.snapshot().pairing;
   if (view.phase !== "showing") throw new Error(view.phase);
   expect(await phone.pair(view.link, (code) => h.remote.typeCode(code), { rp: RP })).toBe("paired");
-  await settle();
+  await waitFor(() => h.remote.snapshot().pairing.phase === "paired" && h.relay.devices.has(phone.deviceId!));
   return { phone, by: (next: "relay" | "local") => { road = next; return phone.connect(); } };
 }
 
@@ -93,11 +93,11 @@ describe("the local road is made only by its own switch (R9)", () => {
     expect(door.calls.filter((c) => c === "on")).toHaveLength(1);
     // Unpair reaches the door too: the device can no longer come in by it
     await h.remote.unpair(id);
-    await settle();
+    await waitFor(() => door.calls.at(-1) === "devices ");
     expect(door.calls.at(-1)).toBe("devices ");
     // off asks the shell to close, and the relay's road goes on as it was
     h.remote.turnLocalOff();
-    await settle();
+    await waitFor(() => door.calls.at(-1) === "off");
     expect(door.calls.at(-1)).toBe("off");
     expect(h.remote.snapshot()).toMatchObject({ local: { state: "off" }, link: "ready" });
     // the host holds no road for it any more: a device paired afterwards is told to the relay and never to the shell's door
@@ -187,7 +187,7 @@ describe("the choice and its consent are kept by the page (R9)", () => {
     await waitFor(() => relay.macConnected && remoteMac().snapshot().link === "ready");
     expect(await acceptLocalAndTurnOn(NOW)).toBe(true);
     turnOff();
-    await settle();
+    await waitFor(() => door.calls.at(-1) === "off");
     expect(door.calls.at(-1)).toBe("off");
     expect(door.isOpen).toBe(false);
     // the person's own press is what opens the door again: the main switch on again does not
@@ -372,7 +372,17 @@ describe("what comes by the local road (R9, R10)", () => {
     expect(kinds(await viaRelay.pushed(3)), "by the relay").toEqual([["buddy", "state"], ["buddy", "message"], ["kit", "state"]]);
     expect(kinds(await viaDoor.pushed(3)), "by the door").toEqual([["buddy", "state"], ["kit", "state"], ["kit", "message"]]);
     // Nothing else reached either: the other chat's message was held back from each.
-    for (const session of [viaRelay, viaDoor]) expect(await session.pushed(1, 200).catch(() => [])).toEqual([]);
+    // Let any in-flight encrypted frames arrive under real timers before advancing the 200 ms receive timeouts with fake timers.
+    await settle();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
+    try {
+      const checks = [viaRelay, viaDoor].map((session) => session.pushed(1, 200).catch(() => []));
+      await vi.advanceTimersByTimeAsync(200);
+      expect(await Promise.all(checks)).toEqual([[], []]);
+    } finally {
+      vi.clearAllTimers();
+      vi.useRealTimers();
+    }
   });
 
   it("reports the road in its status, which is read inside the channel", async () => {
@@ -407,7 +417,7 @@ describe("turning the road off, or the main switch, closes what came by it (R9)"
     waiting.onclose = (event) => (waitingEnd = event.code);
     expect(door.sockets).toBe(2);
     h.remote.turnLocalOff();
-    await settle();
+    await waitFor(() => door.calls.at(-1) === "off" && !door.isOpen && door.sockets === 0);
     expect(door.calls.at(-1)).toBe("off");
     expect(door.isOpen).toBe(false);
     expect(door.sockets).toBe(0);
@@ -435,7 +445,7 @@ describe("turning the road off, or the main switch, closes what came by it (R9)"
     await waitFor(() => door.openDevices === 1);
     expect(await viaDoor.request({ t: "list" })).toMatchObject({ t: "chats" });
     h.remote.turnOff();
-    await settle();
+    await waitFor(() => door.calls.at(-1) === "off" && !door.isOpen && door.sockets === 0);
     expect(door.calls.at(-1)).toBe("off");
     expect(door.isOpen).toBe(false);
     expect(door.sockets).toBe(0);
