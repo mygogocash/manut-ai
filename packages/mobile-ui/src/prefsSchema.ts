@@ -435,6 +435,12 @@ export function createMobilePrefsStore(
   const saved = (entries: readonly PendingOp[]) => {
     pendingDuringLoad = pendingDuringLoad.filter((op) => !entries.includes(op));
   };
+  // Removals queued and not yet finished. A write is ahead of every removal still in the queue, so when it succeeds the
+  // document it saved is erased by them: it covers nothing for a later load, and its replay entries stay (CodeRabbit on #616).
+  let removalsQueued = 0;
+  const savedByWrite = (entries: readonly PendingOp[]) => {
+    if (removalsQueued === 0) saved(entries);
+  };
 
   const enqueue = <T>(work: () => Promise<T>): Promise<T> => {
     const next = ioQueue.then(work);
@@ -478,7 +484,7 @@ export function createMobilePrefsStore(
       else await backing.write(serializeMobilePrefs(current));
       unsaved = [];
       skipped = [];
-      saved(covered);
+      savedByWrite(covered);
     } catch (error) {
       report(error);
     }
@@ -554,7 +560,7 @@ export function createMobilePrefsStore(
             await backing.write(serializeMobilePrefs(current));
             unsaved = [];
             skipped = [];
-            saved(covered);
+            savedByWrite(covered);
           } catch (error) {
             report(error);
             unsaved.push(...skipped, op);
@@ -581,17 +587,21 @@ export function createMobilePrefsStore(
       const opId = ++latestMutationId;
       // The removal is queued before listeners run, so a subscriber that updates during notify queues its write after it
       // and is not coalesced away by it.
+      removalsQueued += 1;
       const removed = enqueue(async () => {
         if (opId !== latestMutationId && opId > loadBarrierId) {
+          removalsQueued -= 1;
           skipped.push({ kind: "reset" });
           return current;
         }
         try {
           await backing.remove();
+          removalsQueued -= 1;
           unsaved = [];
           skipped = [];
           saved(coveredByReset);
         } catch (error) {
+          removalsQueued -= 1;
           report(error);
           unsaved.push(...skipped, { kind: "reset" });
           skipped = [];
