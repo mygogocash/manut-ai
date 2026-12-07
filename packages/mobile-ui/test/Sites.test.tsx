@@ -254,6 +254,7 @@ describe("who may use it, renaming and removing", () => {
     await draw(api);
     fireEvent.click(screen.getByTestId("outpost-remove"));
     fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByTestId("outpost-remove-ask")).toBeNull();
     expect(sent()).toEqual([]);
     fireEvent.click(screen.getByTestId("outpost-rename-open"));
     fireEvent.change(screen.getByTestId("outpost-name"), { target: { value: "Fon's Mac" } });
