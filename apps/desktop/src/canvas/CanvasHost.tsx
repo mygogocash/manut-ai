@@ -12,7 +12,7 @@ import { threadKey } from "../threads/types";
 import { CanvasPane } from "./CanvasPane";
 import { JobCanvas, type CanvasEscapeControl } from "./JobCanvas";
 import { canvasTag } from "./steps";
-import { queuedStopsForShop, takeQueuedStop } from "./stopQueue";
+import { queuedStopsForShop, takeQueuedStop, unqueueStop } from "./stopQueue";
 import { chatJobRefs, nextTabIndex, orderCanvasTabs, type CanvasTabMeta } from "./tabs";
 
 export function CanvasHost({ inert, onOver }: { inert?: boolean; onOver?: (over: boolean) => void }) {
@@ -55,12 +55,15 @@ export function CanvasHost({ inert, onOver }: { inert?: boolean; onOver?: (over:
   const tabMetaGen = useRef(0);
   const tabButtons = useRef<Record<string, HTMLButtonElement | null>>({});
 
+  // Clear cached tab metadata whenever the workspace changes, even when tabs are currently hidden.
+  useEffect(() => {
+    setTabMeta({});
+  }, [shop]);
+
   useEffect(() => {
     if (!showTabs || switchingShop) return;
     const gen = ++tabMetaGen.current;
     const forShop = shop;
-    // Clear stale metadata from another workspace before reading this workspace's job list.
-    setTabMeta({});
     void getStore()
       .actions.missionJobs()
       .then((res) => {
@@ -86,13 +89,18 @@ export function CanvasHost({ inert, onOver }: { inert?: boolean; onOver?: (over:
   }, []);
 
   // Flush stops queued while offline for jobs in this workspace that are not currently mounted in JobCanvas (for example,
-  // when the person queued Stop on Tab 1 and switched to Tab 2 before reconnecting). The active job's own JobCanvas
-  // flushes itself so it can update its stop note, error and refresh immediately.
+  // when the person queued Stop on Tab 1 and switched to Tab 2 before reconnecting). Jobs already known to be non-working
+  // are unqueued rather than sent, and the active job's own JobCanvas flushes itself so it updates its stop note and refresh.
   const mayStop = canStopJobs(s.shops, runtimeKind() === "http");
   const activeJobId = canvas?.job ?? null;
   useEffect(() => {
-    if (!conn.open || conn.offline || switchingShop || !mayStop) return;
+    if (switchingShop) return;
     const forShop = shop;
+    for (const jobId of queuedStopsForShop(forShop)) {
+      const known = tabMeta[jobId];
+      if (known && known.stage !== "working") unqueueStop(forShop, jobId);
+    }
+    if (!conn.open || conn.offline || !mayStop) return;
     for (const jobId of queuedStopsForShop(forShop)) {
       if (jobId === activeJobId) continue;
       if (!takeQueuedStop(forShop, jobId)) continue;
@@ -100,7 +108,7 @@ export function CanvasHost({ inert, onOver }: { inert?: boolean; onOver?: (over:
         /* background stop failed; opening that job lets the person see its live state and stop again */
       });
     }
-  }, [conn.open, conn.offline, switchingShop, mayStop, shop, activeJobId]);
+  }, [conn.open, conn.offline, switchingShop, mayStop, shop, activeJobId, tabMeta]);
 
   const tabs = useMemo(() => (showTabs ? orderCanvasTabs(chatRefs, tabMeta) : []), [showTabs, chatRefs, tabMeta]);
 

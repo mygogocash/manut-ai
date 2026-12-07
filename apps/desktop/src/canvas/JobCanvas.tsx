@@ -593,7 +593,8 @@ export function JobView(p: JobViewProps) {
   const working = job?.stage === "working";
   const replayRows = job ? replaySteps(job) : [];
   const canScrub = ended && Boolean(p.onScrubber) && replayRows.length > 0;
-  const scrubIndex = canScrub && p.scrubber != null ? Math.min(Math.max(p.scrubber, 0), replayRows.length - 1) : null;
+  // ReplayScrubber only renders on the steps view, so draft view treats scrubIndex as closed so aria-expanded and Replay clicks stay accurate.
+  const scrubIndex = canScrub && p.kind === "job" && p.scrubber != null ? Math.min(Math.max(p.scrubber, 0), replayRows.length - 1) : null;
   const toggle = (which: JobPanel) => p.onPanel(p.panel === which ? null : which);
 
   const acts = job && (
@@ -705,12 +706,12 @@ export function JobView(p: JobViewProps) {
             {t("canvas.offline", { who: p.who || j.bot })}
           </p>
         )}
-        {p.stop?.escArmed && (
+        {working && p.stop?.escArmed && (
           <p className="cv-banner" role="status" data-testid="canvas-esc-stop">
             {t("canvas.escAgain")}
           </p>
         )}
-        {p.stop?.queued && (
+        {working && p.stop?.queued && (
           <div className="cv-banner" role="status" data-testid="job-stop-queued">
             <span>{t("canvas.stopQueued")}</span>
             {p.stop.onUnqueue && (
@@ -725,7 +726,7 @@ export function JobView(p: JobViewProps) {
             )}
           </div>
         )}
-        {p.stop?.retrying && (
+        {working && p.stop?.retrying && (
           <p className="cv-banner" role="status" data-testid="job-stop-retrying">
             {t("canvas.stopRetrying")}
           </p>
@@ -1064,14 +1065,15 @@ export function JobCanvas({
     if (job) onJobLoaded?.(job, shop);
   }, [job, shop, onJobLoaded]);
 
-  // Once a job leaves working, disarm any pending Esc-twice window, retry timer or queued stop that no longer applies.
+  // Once a loaded job is no longer working (including proposed, paused or ended), disarm any pending Esc-twice window,
+  // retry timer or queued stop so a stale banner never stays visible and a later tab switch never stops a non-working job.
   useEffect(() => {
     if (!working) {
       clearStopRetry();
       disarmEsc();
-      if (job && jobEnded(job.stage) && stopQueuedRef.current) unqueueStop(shop, id);
+      if (job && stopQueued) unqueueStop(shop, id);
     }
-  }, [working, job, shop, id, clearStopRetry, disarmEsc]);
+  }, [working, job, stopQueued, shop, id, clearStopRetry, disarmEsc]);
 
   // Restore focus to Stop after React commits the unqueue re-render and removes `disabled` from the Stop button.
   useEffect(() => {
@@ -1081,10 +1083,10 @@ export function JobCanvas({
     }
   }, [stopQueued]);
 
-  // Close the Replay scrubber if the job starts working again or has no executed trace steps left.
+  // Close the Replay scrubber if the canvas switches to Draft view, or if the job starts working again or has no executed trace steps left.
   useEffect(() => {
-    if (!job || !jobEnded(job.stage) || job.trace.length === 0) setScrubber(null);
-  }, [job]);
+    if (canvas.kind !== "job" || !job || !jobEnded(job.stage) || job.trace.length === 0) setScrubber(null);
+  }, [canvas.kind, job]);
 
   // While the job goes on, the canvas reads it again now and then, so finished steps tick and a new one shows. A read that fails
   // keeps what was shown, as the offline state promises ("this view will catch up").
@@ -1366,7 +1368,10 @@ export function JobCanvas({
     <JobView
       load={state}
       kind={canvas.kind}
-      onKind={(kind) => s.openCanvas({ kind, job: id })}
+      onKind={(kind) => {
+        if (kind !== "job") setScrubber(null);
+        s.openCanvas({ kind, job: id });
+      }}
       who={who}
       nowMs={Date.now()}
       onClose={() => s.closeCanvas()}

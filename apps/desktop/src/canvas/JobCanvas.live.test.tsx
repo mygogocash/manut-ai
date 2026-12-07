@@ -12,7 +12,7 @@ import { MockHost, MockRuntime } from "../runtime/mock";
 import { getStore } from "../state/store";
 import { CanvasHost } from "./CanvasHost";
 import { ESC_STOP_MS, JobCanvas, STOP_RETRY_MS } from "./JobCanvas";
-import { queueStop, resetStopQueue } from "./stopQueue";
+import { isStopQueued, queueStop, resetStopQueue } from "./stopQueue";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -570,6 +570,145 @@ describe("the job canvas, mounted", () => {
       expect(store.getState().ui.canvas).toEqual({ kind: "job", job: working.id });
       expect(document.activeElement).toBe(tabs[0]);
       expect(tabs[0].getAttribute("aria-selected")).toBe("true");
+    } finally {
+      act(() => stageRoot.unmount());
+      stage.remove();
+    }
+  });
+
+  it("resets Replay scrubber state when switching to Draft view and reopens Replay cleanly from Draft view", async () => {
+    const job: Job = { ...(await demoJob("late-parcels")), draft: "Updated draft reply for Tuesday." };
+    vi.spyOn(getStore().actions, "missionJob").mockResolvedValue(job);
+
+    const stage = document.createElement("div");
+    stage.dataset.testid = "stage";
+    document.body.append(stage);
+    const stageRoot = createRoot(stage);
+    const sq = (testId: string) => stage.querySelector<HTMLElement>(`[data-testid="${testId}"]`);
+    try {
+      act(() => {
+        getStore().actions.openJob(job.id);
+        stageRoot.render(<CanvasHost />);
+      });
+      await settle();
+
+      // Open Replay scrubber on Steps view.
+      act(() => sq("canvas-replay")!.click());
+      expect(sq("canvas-scrubber")).not.toBeNull();
+      expect(sq("canvas-replay")!.getAttribute("aria-expanded")).toBe("true");
+
+      // Switching to Draft view closes the scrubber and updates aria-expanded to false.
+      act(() => sq("canvas-see-draft")!.click());
+      expect(sq("canvas-draft")).not.toBeNull();
+      expect(sq("canvas-scrubber")).toBeNull();
+      expect(sq("canvas-replay")!.getAttribute("aria-expanded")).toBe("false");
+
+      // Clicking Replay from Draft view switches back to Steps view and opens Replay at step 1.
+      act(() => sq("canvas-replay")!.click());
+      expect(getStore().getState().ui.canvas).toEqual({ kind: "job", job: job.id });
+      expect(sq("canvas-scrubber")).not.toBeNull();
+      expect(sq("canvas-scrubber-count")!.textContent).toBe("Step 1 of 6");
+      expect(sq("canvas-replay")!.getAttribute("aria-expanded")).toBe("true");
+
+      // Going to Draft and returning via See the steps leaves Replay closed rather than resurrecting stale state.
+      act(() => sq("canvas-see-draft")!.click());
+      act(() => sq("canvas-see-steps")!.click());
+      expect(sq("canvas-scrubber")).toBeNull();
+      expect(sq("canvas-replay")!.getAttribute("aria-expanded")).toBe("false");
+    } finally {
+      act(() => stageRoot.unmount());
+      stage.remove();
+    }
+  });
+
+  it("clears a queued offline stop and hides its banner when a job becomes proposed or paused, and skips flushing non-working tabs", async () => {
+    vi.useFakeTimers();
+    const working = await demoJob("weekend-replies");
+    const done = await demoJob("late-parcels");
+    for (const nextStage of ["proposed", "paused"] as const) {
+      resetStopQueue();
+      const nonWorking: Job = { ...working, stage: nextStage };
+      const stopSpy = vi.spyOn(getStore().actions, "missionStop").mockResolvedValue({ job: working.id, already: false });
+      vi.spyOn(getStore().actions, "missionJob")
+        .mockResolvedValueOnce(working)
+        .mockResolvedValueOnce(nonWorking)
+        .mockResolvedValue(done);
+
+      act(() => getStore().dispatch({ type: "conn", status: "open" }));
+      act(() => root.render(<JobCanvas canvas={{ kind: "job", job: working.id }} />));
+      await settle();
+
+      // Drop offline and queue a Stop while the job is working.
+      act(() => getStore().dispatch({ type: "conn", status: "closed" }));
+      await act(async () => {
+        vi.advanceTimersByTime(OFFLINE_AFTER_MS);
+      });
+      act(() => q("job-stop")!.click());
+      expect(q("job-stop-queued")).not.toBeNull();
+      expect(isStopQueued(null, working.id)).toBe(true);
+
+      // The next periodic read shows the job moved to proposed or paused: banner disappears and stop unqueues.
+      await act(async () => {
+        vi.advanceTimersByTime(5_000);
+      });
+      await settle();
+      expect(q("job-stop-queued")).toBeNull();
+      expect(isStopQueued(null, working.id)).toBe(false);
+
+      // Reconnecting does not flush missionStop for the non-working job.
+      act(() => getStore().dispatch({ type: "conn", status: "open" }));
+      await settle();
+      expect(stopSpy).not.toHaveBeenCalled();
+
+      act(() => root.render(null));
+      vi.restoreAllMocks();
+    }
+
+    // CanvasHost also refuses to flush a background queued stop whose tabMeta is already known non-working.
+    const pausedJob: Job = { ...working, stage: "paused" };
+    const hostStopSpy = vi.spyOn(getStore().actions, "missionStop").mockResolvedValue({ job: pausedJob.id, already: false });
+    vi.spyOn(getStore().actions, "missionJobs").mockResolvedValue({
+      jobs: [
+        { id: pausedJob.id, title: pausedJob.title, bot: pausedJob.bot, stage: "paused", at: pausedJob.at },
+        { id: done.id, title: done.title, bot: done.bot, stage: done.stage, at: done.at },
+      ],
+    });
+    vi.spyOn(getStore().actions, "missionJob").mockImplementation(async (jobId) => (jobId === pausedJob.id ? pausedJob : done));
+    const store = getStore();
+    act(() => {
+      store.dispatch({ type: "conn", status: "closed" });
+      store.dispatch({
+        type: "chat.opened",
+        bot: "nam",
+        now: 2,
+        res: {
+          session_id: "s-nam",
+          running: false,
+          model: "",
+          provider: "",
+          reasoning: "",
+          messages: [
+            { id: "m1", role: "assistant", text: "Paused job", ts: 1, job: { id: pausedJob.id, draft: false } },
+            { id: "m2", role: "assistant", text: "Done job", ts: 2, job: { id: done.id, draft: false } },
+          ],
+        },
+      });
+      store.dispatch({ type: "select", bot: "nam" });
+      store.actions.openJob(done.id);
+    });
+    const stage = document.createElement("div");
+    stage.dataset.testid = "stage";
+    document.body.append(stage);
+    const stageRoot = createRoot(stage);
+    try {
+      act(() => stageRoot.render(<CanvasHost />));
+      await settle();
+      // Even if a stop was queued for the paused background tab before reconnect, CanvasHost unqueues it without calling missionStop.
+      queueStop(null, pausedJob.id);
+      act(() => store.dispatch({ type: "conn", status: "open" }));
+      await settle();
+      expect(hostStopSpy).not.toHaveBeenCalled();
+      expect(isStopQueued(null, pausedJob.id)).toBe(false);
     } finally {
       act(() => stageRoot.unmount());
       stage.remove();

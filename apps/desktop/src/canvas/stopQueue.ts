@@ -4,6 +4,7 @@
 // stop, and switching workspaces or runtimes never flushes one workspace's stop into another.
 import { useSyncExternalStore } from "react";
 import { runtimeKind } from "../runtime";
+import { onForgetShop } from "../runtime/http";
 
 /** Maximum queued stops held in memory at once; past this the oldest entry is dropped so the map stays bounded. */
 export const STOP_QUEUE_MAX = 32;
@@ -70,6 +71,10 @@ export function resetStopQueue(): void {
   queued.clear();
   notify();
 }
+
+// Clear any queued offline stops whenever the connected session ends (sign-out, expiry, account deletion, or leaving the shop)
+// so a stop queued before sign-out can never fire after a later sign-in reopens the same workspace in-place.
+onForgetShop(resetStopQueue);
 
 /** Subscribes a canvas to whether a stop is queued for `(shop, jobId)`. */
 export function useStopQueued(shop: string | null, jobId: string): boolean {

@@ -1,6 +1,7 @@
 // Tests for the workspace-scoped offline Stop queue (item 325b): idempotency, atomic take on reconnect, workspace
 // isolation across shops, and bounded capacity (STOP_QUEUE_MAX + 1).
 import { afterEach, describe, expect, it } from "vitest";
+import { forgetShop, sessionFor } from "../runtime/http";
 import { isStopQueued, queuedStopsForShop, queueStop, resetStopQueue, STOP_QUEUE_MAX, takeQueuedStop, unqueueStop } from "./stopQueue";
 
 afterEach(() => resetStopQueue());
@@ -42,5 +43,22 @@ describe("offline stop queue (item 325b)", () => {
     expect(all).toHaveLength(STOP_QUEUE_MAX);
     expect(isStopQueued("shop-a", "job-0")).toBe(false);
     expect(isStopQueued("shop-a", `job-${STOP_QUEUE_MAX}`)).toBe(true);
+  });
+
+  it("clears all queued stops when forgetShop or session signOut runs in-place", async () => {
+    queueStop("shop-a", "job-1");
+    queueStop("shop-b", "job-2");
+    expect(isStopQueued("shop-a", "job-1")).toBe(true);
+    expect(isStopQueued("shop-b", "job-2")).toBe(true);
+
+    await forgetShop();
+    expect(isStopQueued("shop-a", "job-1")).toBe(false);
+    expect(isStopQueued("shop-b", "job-2")).toBe(false);
+
+    // Signing out through sessionFor fires its onEnd -> forgetShop hook and wipes queued stops in-place.
+    queueStop("shop-a", "job-3");
+    expect(isStopQueued("shop-a", "job-3")).toBe(true);
+    await sessionFor("https://signout-stopqueue.test").signOut();
+    expect(isStopQueued("shop-a", "job-3")).toBe(false);
   });
 });
