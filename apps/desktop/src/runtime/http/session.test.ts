@@ -687,4 +687,23 @@ describe("a write whose body crosses once (the owner's new password for a site)"
     expect(api.to("POST", PATH)).toHaveLength(1);
     expect(session.state).toEqual({ kind: "signed_out", ended: "expired" });
   });
+
+  it("ignores prototype-polluting keys in stored keychain shop sessions", async () => {
+    const now = clock().now();
+    const ownerTok = "mos1.owner-token";
+    const raw = JSON.stringify({
+      ...stored(now),
+      v: 2,
+      shops: { "pilot:shop-a": { role: "owner", accessToken: ownerTok, expiresAt: now + 60_000 } },
+    }).replace(
+      '"shops":{',
+      `"shops":{"__proto__":{"role":"owner","accessToken":"evil","expiresAt":${now + 60_000}},"constructor":{"role":"owner","accessToken":"evil2","expiresAt":${now + 60_000}},`,
+    );
+    const { session } = setup(raw);
+    await session.load();
+    expect(session.heldShops()).toEqual(["pilot:shop-a"]);
+    expect(session.shopSession("__proto__")).toBeNull();
+    expect(session.shopSession("constructor")).toBeNull();
+    expect(session.shopSession("pilot:shop-a")?.accessToken).toBe(ownerTok);
+  });
 });

@@ -8,7 +8,8 @@ import { BrandIcon } from "../../ui/brandIcons";
 import { PrIcon } from "../../ui/PrIcon";
 import type { NodePr, PrState } from "../../lib/runs";
 import type { LinkPlaces } from "../../lib/protocol";
-import { openExternal } from "../../lib/openExternal";
+import { isAllowedExternalUrl, openExternal } from "../../lib/openExternal";
+import { ownOf } from "../../lib/safeKey";
 import { getStore } from "../../state/store";
 import { classifyLink, findUrls, type LinkInfo } from "./linkKinds";
 import { findTermLinks } from "../../sessions/termLink";
@@ -63,11 +64,11 @@ function usePlaces(needed: boolean): LinkPlaces {
 /** The label with a channel name swapped in when the bot knows the channel. */
 function placedLabel(info: LinkInfo, p: LinkPlaces): string {
   if (info.service === "slack" && info.meta.channel) {
-    const name = p.slack[info.meta.channel];
+    const name = ownOf(p.slack, info.meta.channel);
     if (name) return info.kind === "thread" ? t("lk.thread", { name }) : name;
   }
   if (info.service === "discord" && info.meta.channel) {
-    const name = p.discord[info.meta.channel];
+    const name = ownOf(p.discord, info.meta.channel);
     if (name) return name;
   }
   return info.label;
@@ -84,18 +85,20 @@ function open(e: MouseEvent<HTMLAnchorElement>, url: string) {
 /** `children` given (a markdown link with its own text): that text after the mark. Otherwise the label. A GitHub
  * pull request whose state is known (`prState`, from the plan's own `runs.prs`) leads with GitHub's state mark. */
 export const LinkChip = memo(function LinkChip({ url, children, prState }: { url: string; children?: ReactNode; prState?: PrState }) {
-  const info = classifyLink(url);
+  const trimmed = url.trim();
+  const info = isAllowedExternalUrl(trimmed) ? classifyLink(trimmed) : null;
   const named = !!info && (info.service === "slack" || info.service === "discord") && !children;
   const p = usePlaces(named);
-  if (!info) return <a href={url} title={url} target="_blank" rel="noreferrer">{children ?? url}</a>;
+  // Reject non-http(s), malformed, or credential-bearing links as plain text rather than emitting a clickable `<a href>`.
+  if (!info) return <span className="lk-web" data-testid="link-unsafe">{children ?? url}</span>;
   const common = {
-    href: url,
-    title: url,
+    href: trimmed,
+    title: trimmed,
     target: "_blank",
     rel: "noreferrer",
     "data-service": info.service,
     "data-kind": info.kind,
-    onClick: (e: MouseEvent<HTMLAnchorElement>) => open(e, url),
+    onClick: (e: MouseEvent<HTMLAnchorElement>) => open(e, trimmed),
   };
   if (info.service === "web") {
     return (

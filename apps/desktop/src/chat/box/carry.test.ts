@@ -376,4 +376,27 @@ describe("a note on lines selected in a diff (item 146)", () => {
     // the chip is a note either way
     expect(save({ file: "x" })).toMatchObject({ kind: "note", quote: "q" });
   });
+
+  it("drops prototype-polluting keys from stored carry/through JSON and never walks Object.prototype on lookups", () => {
+    const chipPayload = [{ kind: "note", id: "n1", quote: "q", more: 0, note: "", scope: SHOP }];
+    const parsed = parseCarry(`{"__proto__":${JSON.stringify(chipPayload)},"constructor":${JSON.stringify(chipPayload)},"buddy":${JSON.stringify(chipPayload)}}`);
+    expect(Object.keys(parsed)).toEqual(["buddy"]);
+    expect(Object.getPrototypeOf(parsed)).toBe(Object.prototype);
+    expect(Object.prototype.hasOwnProperty.call(parsed, "__proto__")).toBe(false);
+    expect(Object.prototype.hasOwnProperty.call(parsed, "constructor")).toBe(false);
+
+    const mem = new Mem();
+    mem.setItem(THROUGH_KEY, '{"__proto__":["shop-x"],"constructor":["shop-y"],"buddy":["shop-a"]}');
+    setCarryStorage(mem);
+    expect(throughOf("buddy")).toEqual(["shop-a"]);
+    expect(throughOf("toString")).toEqual([]);
+    expect(throughOf("constructor")).toEqual([]);
+    expect(throughOf("__proto__")).toEqual([]);
+    expect(getCarried("toString")).toEqual([]);
+    expect(getCarried("constructor")).toEqual([]);
+    setCarried("__proto__", [chip()]);
+    expect(getCarried("__proto__")).toEqual([]);
+    tookIn("__proto__", [chip()]);
+    expect(throughOf("__proto__")).toEqual([]);
+  });
 });

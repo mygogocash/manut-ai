@@ -5,7 +5,7 @@ import type { SlotProps } from "../features";
 import type { ReactNode as JSXChild } from "react";
 import type { Away, Bot, Routine } from "../lib/protocol";
 import { replyChipFor, useStore } from "../state/store";
-import { openExternal } from "../lib/openExternal";
+import { isAllowedExternalUrl, openExternal } from "../lib/openExternal";
 import { shortTime } from "../app/time";
 import { Avatar, CloseIcon, IconButton, SourceIcon } from "../ui";
 import { shownId } from "../ui/face";
@@ -177,6 +177,9 @@ function DetailsTab({ bot, open, head }: { bot: Bot; open: boolean; head: JSXChi
               </button>
             );
             const name = a.label?.trim() || a.title?.trim() || tr("aw.session", { app: src });
+            // Only render an interactive link when the runtime-supplied address passes the external URL allowlist, so middle-click
+            // or drag-and-drop can never activate a dangerous scheme such as `javascript:` or `file:`.
+            const safeUrl = a.url && isAllowedExternalUrl(a.url) ? a.url : null;
             const row = (
               <>
                 <span className="t1" title={name}>
@@ -191,20 +194,21 @@ function DetailsTab({ bot, open, head }: { bot: Bot; open: boolean; head: JSXChi
                     <SourceIcon source={a.source} size={12} />
                     {a.place ? `${src} ${a.place}` : src}
                   </span>
-                  {a.url && <span className="ew-go">↗</span>}
+                  {safeUrl && <span className="ew-go">↗</span>}
                 </span>
               </>
             );
             return (
               <li key={a.id} className={reply ? "ew-has-reply" : undefined} data-testid="where-row" data-session={a.id}>
-                {a.url ? (
+                {safeUrl ? (
                   <a
                     className="ew-ss link"
-                    href={a.url}
+                    href={safeUrl}
+                    rel="noreferrer"
                     title={tr("pn.openIn", { app: src })}
                     onClick={(e) => {
                       e.preventDefault();
-                      void openExternal(a.url!);
+                      void openExternal(safeUrl).catch(() => undefined);
                     }}
                   >
                     {row}

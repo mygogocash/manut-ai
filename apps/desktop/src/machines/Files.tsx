@@ -106,15 +106,19 @@ export function MachineDrafts({ remote, drafts, machine, shown }: { remote: MacR
 /** How many paths are drawn at a time, as the local list draws them. */
 const PAGE = 200;
 
+/** Defense-in-depth image allowlist matching `@manut/machine-client` (R13): only base64 PNG, JPEG, or WebP data URLs may enter `<img src>`. */
+const SAFE_IMAGE_DATA_URL = /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
+
 /** One file from the machine, read only, in the local viewer's frame. */
 export function RemoteFileView({ file }: { file: RemoteFile }) {
+  const safeImage = file.kind === "image" && SAFE_IMAGE_DATA_URL.test(file.content);
   return (
     <section className="mcs-file" aria-label={t("files.readOnly")} data-testid="machine-file-view" data-kind={file.kind}>
       <span className="help">{t("files.readOnly")}</span>
       <span className="mcs-file-path">{file.path}</span>
       {file.cut && <p className="mcs-note info" role="status" data-testid="machine-file-cut">{t("machines.files.fileCut")}</p>}
-      {file.kind === "binary" ? <p className="help" data-testid="machine-file-binary">{t("files.binary")}</p>
-        : file.kind === "image" ? <img src={file.content} alt={file.path} data-testid="machine-file-image" />
+      {file.kind === "binary" || (file.kind === "image" && !safeImage) ? <p className="help" data-testid="machine-file-binary">{t("files.binary")}</p>
+        : safeImage ? <img src={file.content} alt={file.path} data-testid="machine-file-image" />
         : <pre className="mcs-file-text" tabIndex={0} data-testid="machine-file-text">{file.content}</pre>}
     </section>
   );
