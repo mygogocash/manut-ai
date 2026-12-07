@@ -5,7 +5,7 @@ import "@manut/ui-kit/controls.css";
 import { Button } from "@manut/ui-kit";
 import type { MacBackend } from "@manut/machine-client";
 import { webSpeechVoice } from "@manut/mobile-ui/voice";
-import { MobileHostProvider, useMachines, useMobileHost, type HostSettings, type MobileHost, type MobilePrefsStore, type PinnedTab, type YourMacProps } from "@manut/mobile-ui";
+import { MobileHostProvider, useMachines, useMobileHost, type HostSettings, type MobileHost, type MobilePrefsStore, type PinnedTab, type YourMacProps, type AppStrings, MacTab, type PracticeBackend } from "@manut/mobile-ui";
 import {
   CallIcon,
   ChatTitle,
@@ -61,16 +61,13 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { companionShopOf, ManutThread, type ManutThreadProps } from "./ManutThread";
 import type { ApiMode, PilotApi, WebShop } from "../api";
 import { detailOf } from "./asks";
-import { customizeApi, readBudget, scheduledApi } from "./controls";
+import { customizeApi, readBudget, scheduledApi, type WebBudget } from "./controls";
 import { accountOnlyDataApi, dataApi, hasHeldDeletion, sitesApi } from "./sites";
-import { MacTab } from "./mac/MacTab";
 import type { Ask } from "./needs";
 import { createActiveWorkspaceStore, type ActiveWorkspaceStore } from "./activeWorkspace";
 import { createWebPrefsStore } from "./prefs";
 import { isAppChatPath } from "../open/chatLink";
-import type { PracticeBackend } from "./mac/practice";
 import { isUnknown } from "@manut/approval-core";
-import type { AppStrings } from "./strings";
 
 /// The owner's web app in the mobile shell (item 336, Gate G3), loaded only with its switch on (src/app/shellSwitch.ts).
 /// It moves the app's five views into the shell's places and changes none of them: Today and Needs you live under Home,
@@ -180,12 +177,12 @@ export interface OwnerShellProps {
 /// Settings (item 340), with the list of Macs made when it opens: the Macs' status and this browser's Web Push switch are the
 /// Your Mac tab's own, read through the same client, so the sheet shows no second truth. It is its own component so the
 /// sessions to the Macs are made only while the sheet is up.
-function WebSettings({ s, host, mac, close, budget }: { s: AppStrings; host: HostSettings; mac: OwnerShellProps["mac"]; close: () => void; budget?: (() => Promise<{ spentSatang: number; capSatang: number } | null>) | undefined }) {
+function WebSettings({ s, host, mac, close, budget }: { s: AppStrings; host: HostSettings; mac: OwnerShellProps["mac"]; close: () => void; budget?: (() => Promise<WebBudget | null>) | undefined }) {
   const machines = useMachines(mac.backend);
   const prefs = useSettingsPrefs();
   // The Budget group (item 344a) is read when Settings opens and drawn only if the API gave it to this person: an owner, or a helper
   // the owner let see sales. A refusal, no answer or a figure that is not whole satang leaves the group out, never shows it empty.
-  const [spend, setSpend] = useState<{ spentSatang: number; capSatang: number } | null>(null);
+  const [spend, setSpend] = useState<WebBudget | null>(null);
   useEffect(() => {
     let live = true;
     setSpend(null);
@@ -490,14 +487,14 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
             label: s.tabs.needs,
             icon: <NeedsIcon />,
             current: view === "needs",
-            ...(waiting > 0 ? { badge: waiting, name: `${s.tabs.needs}, ${s.needYou(waiting)}` } : {}),
+            ...(waiting > 0 ? { badge: waiting, name: w.needsYouCount.replace("{count}", String(waiting)) } : {}),
             onClick: open("needs"),
           },
         ]
       : []),
     { id: "chat", label: w.manut, icon: <MemberFace member="manut" size={24} />, current: view === "chat", onClick: open("chat") },
-    ...(signedIn ? [{ id: "shops", label: w.workspaces, icon: <MoreIcon />, current: view === "shops", onClick: open("shops") }] : []),
-    { id: "mac", label: s.tabs.mac, icon: <MoreIcon />, current: view === "mac", onClick: open("mac") },
+    ...(signedIn ? [{ id: "shops", label: w.workspaces, icon: <WorkspaceIcon />, current: view === "shops", onClick: open("shops") }] : []),
+    { id: "mac", label: s.tabs.mac, icon: <MacIcon />, current: view === "mac", onClick: open("mac") },
     { id: "more", label: w.more, icon: <MoreIcon />, current: view === "more", onClick: open("more") },
     // Search is an overlay, not a view, so it is never the current row: it closes the drawer and opens over the page.
     { id: "search", label: w.search, icon: <SearchIcon />, current: false, onClick: openSearch },
@@ -517,7 +514,7 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
             title: s.tabs.needs,
             hue: "arm",
             icon: <NeedsIcon />,
-            ...(waiting > 0 ? { badge: waiting, name: `${s.tabs.needs}, ${s.needYou(waiting)}` } : {}),
+            ...(waiting > 0 ? { badge: waiting, name: w.needsYouCount.replace("{count}", String(waiting)) } : {}),
             open: openFromMore("needs"),
           },
           { id: "shops", title: w.workspaces, hue: "nok", icon: <WorkspaceIcon />, open: openFromMore("shops") },

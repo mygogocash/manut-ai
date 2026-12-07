@@ -8,7 +8,7 @@ import { createHttpApi } from "../src/api/client";
 import { createFakeApi, PRACTICE_SIGN_IN_CODE } from "../src/api/fake";
 import { PRACTICE_SHOPS } from "../src/api/practiceOwner";
 import { customizeApi, readBudget, scheduledApi } from "../src/app/controls";
-import { en } from "../src/app/strings";
+import { appEn as en } from "@manut/mobile-ui";
 
 const OWNER = PRACTICE_SHOPS[0]!.id;
 const HELPER = PRACTICE_SHOPS[1]!.id;
@@ -354,6 +354,15 @@ describe("Customize's reader and writer", () => {
 describe("the budget", () => {
   it("reads the owner's in whole satang", async () => {
     expect(await readBudget(await practice(), OWNER)).toEqual({ spentSatang: 18_725, capSatang: 50_000 });
+  });
+
+  it("keeps freeCap only when the API says exactly true (item 305c)", async () => {
+    expect(await readBudget(recording(() => ok({ spentSatang: 1_275, capSatang: 2_000, freeCap: true })).api, "pilot:a"))
+      .toEqual({ spentSatang: 1_275, capSatang: 2_000, freeCap: true });
+    for (const freeCap of ["true", 1, false, null]) {
+      expect(await readBudget(recording(() => ok({ spentSatang: 1, capSatang: 2, freeCap })).api, "pilot:a"), String(freeCap))
+        .toEqual({ spentSatang: 1, capSatang: 2 });
+    }
   });
 
   it("gives a helper the owner has not let see it nothing", async () => {

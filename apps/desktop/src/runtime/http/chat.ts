@@ -181,6 +181,9 @@ export interface ChatMessageView {
   stopReason?: string;
   sentOnFrom?: string;
   noted?: true;
+  /** An owner's message that carried a text file (item 238d): its name and its length in characters. The words are never sent back
+   *  by a read (only an export gives them), so a conversation read back can say which file went with the message and no more. */
+  file?: { name: string; chars: number };
 }
 
 const msOf = (v: unknown): number | null => {
@@ -217,7 +220,16 @@ export function decodeChatMessage(v: unknown): ChatMessageView | null {
     ...(typeof v.stopReason === "string" ? { stopReason: v.stopReason } : {}),
     ...(mine && typeof v.sentOnFrom === "string" && v.sentOnFrom.trim() !== "" ? { sentOnFrom: v.sentOnFrom } : {}),
     ...(mine && v.noted === true ? { noted: true as const } : {}),
+    ...(mine && keptFile(v.file) ? { file: keptFile(v.file)! } : {}),
   };
+}
+
+/** The `file` of an owner's message as `{ name, chars }`, or null when it is not exactly that: a name that is not text with something
+ *  in it, or a length that is not a whole, non-negative number. Like `sentOnFrom`, an unreadable one is left out and the message stays. */
+function keptFile(v: unknown): { name: string; chars: number } | null {
+  if (!isObj(v) || typeof v.name !== "string" || v.name.trim() === "") return null;
+  const chars = count(v.chars);
+  return chars === null ? null : { name: v.name, chars };
 }
 
 /** The shop's conversations (`GET /v1/chat/threads`), each one this build can read, in the API's order; null when the answer is no
@@ -753,7 +765,8 @@ export class BuddyChat {
       case "not_found":
         return said(t("rt.chat.disabled"));
       case "budget_exceeded":
-        return said(t("rt.chat.budget"));
+        // A workspace that waits to be counted in reached its free allowance (item 305c), not a month's paid limit.
+        return said(t(json.freeCap === true ? "rt.chat.budgetFree" : "rt.chat.budget"));
       case "not_counted_in":
         return said(t("rt.chat.notCountedIn"));
       case "owner_only":
@@ -828,7 +841,8 @@ function shownMessages(api: string, messages: ChatMessageView[]): ThreadOpenResu
     const ts = m.at / 1000;
     if (m.from === "owner") {
       noted = m.noted === true;
-      out.push({ id, role: "user", text: m.sentOnFrom === undefined ? m.text : fromChatText(m.sentOnFrom, m.text), ts });
+      out.push({ id, role: "user", text: m.sentOnFrom === undefined ? m.text : fromChatText(m.sentOnFrom, m.text), ts,
+        ...(m.file ? { files: [m.file] } : {}) });
       continue;
     }
     const text = noted ? hideReachBlocks(answerText(m)) : answerText(m);

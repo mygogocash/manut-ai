@@ -1,5 +1,5 @@
 import type { OptionEffect } from "@manut/approval-core";
-import { cloudClient, type CloudClient, type CloudTransport } from "@manut/mobile-ui";
+import { cloudClient, type CloudClient, type CloudTransport, appStrings, type AppStrings, MacTab, type OpenedLink } from "@manut/mobile-ui";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useBriefFeed } from "./brief";
 import { useApiSetup, type PilotApi, type WebShop } from "../api";
@@ -13,16 +13,14 @@ import { Loading, Notice, OWNER_CARD as CARD, Pulse, whenText } from "../ui/owne
 import { answeredWords, askParts, AskCard, NeedsNotices, outcomeWords, type Tone } from "./AskCard";
 import { askId, type Outcome } from "./asks";
 import { apiErrorOf, pilotTransport } from "./cloud";
-import { MacTab } from "./mac/MacTab";
 import { browserSubscriber, type Subscriber, WorkspaceNotify } from "./WorkspaceNotify";
-import { macSetup, takeOpenedLink, type OpenedLink } from "./mac/setup";
+import { macSetup, takeOpenedLink } from "./mac/setup";
 import { decideAsk, isOver, readInFull, readNeeds, searchableAsks, type Ask, type NeedsRead } from "./needs";
 import type { ShellView } from "./OwnerShell";
 import { MOBILE_SHELL } from "./shellSwitch";
 import { OneChat } from "./OneChat";
 import { appRefOf, isAppChatPath } from "../open/chatLink";
-import { usePathname } from "../router";
-import { appStrings, type AppStrings } from "./strings";
+import { returnPathOf, usePathname } from "../router";
 
 /// The owner's web app (`/app/`, docs/web-app.md): what a shop owner, or one of their helpers, adds to their phone's home
 /// screen. They sign in with a code sent to their email, see what waits for them across their shops, and approve or
@@ -222,6 +220,12 @@ export function OwnerApp({ cloud: transport }: {
   }, [online, start]);
 
   const shops = phase.name === "in" ? phase.shops : null;
+  // A link page that sent the visitor here to sign in (`?next=`, router.tsx `returnPathOf`) is where they go once they are in.
+  const signedIn = phase.name === "in";
+  useEffect(() => {
+    const back = signedIn ? returnPathOf(window.location.search) : null;
+    if (back) window.location.replace(back);
+  }, [signedIn]);
   // The owned workspace's update feed, for the morning brief on Home and in the Manut tab (item 350a, brief.ts).
   // The brief reads again with each refresh of the app's own below, so a summary published after the app opened arrives.
   const [briefTick, setBriefTick] = useState(0);
@@ -305,7 +309,7 @@ export function OwnerApp({ cloud: transport }: {
       outcome = await decideAsk(api, ask, effect);
       // An answer that was out when a sign-in ended is dropped whole, so it neither puts its card back nor reads again.
       if (session !== sessionSeq.current) return;
-      const words = outcomeWords(s, outcome, ask);
+      const words = outcomeWords(s, outcome, ask, Date.now(), mode === "fake");
       setAnswered((current) => new Map(current).set(id, { ask, outcome, ...words }));
     } finally {
       inFlight.current = false;

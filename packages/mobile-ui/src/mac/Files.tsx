@@ -15,8 +15,8 @@
 import { lazy, Suspense, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import type { AskNote, FilesView, MacRemote, RemoteDraft, RemoteFile } from "@manut/machine-client";
 import type { EditorPalette } from "@manut/code-editor";
-import { OWNER_CARD, OWNER_TAP as TAP } from "../../ui/owner";
-import type { MacStrings } from "../strings";
+import { OWNER_CARD, OWNER_TAP as TAP } from "@manut/ui-kit";
+import type { MacStrings } from "../strings/mac";
 
 const CodeMirrorFile = lazy(() => import("@manut/code-editor"));
 

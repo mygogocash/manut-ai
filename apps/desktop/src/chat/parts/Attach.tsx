@@ -587,6 +587,18 @@ export function useDropZone(anchor: React.RefObject<HTMLElement | null>, enabled
     : null;
 }
 
+/** The text files a conversation read back says went with a message (item 238d2): only their names, since the words are never read
+ *  back and no size is known in bytes. Drawn where there are no local copies to show. */
+export function KeptFiles({ files }: { files: { name: string; chars: number }[] }) {
+  return (
+    <div className="media att-sent" data-testid="kept-files" data-grid={gridOf(files.map(() => "file"))}>
+      {files.map((f, i) => (
+        <FileRow key={i} name={f.name} title={f.name} testId="kept-file" />
+      ))}
+    </div>
+  );
+}
+
 /** Files in the person's own bubble, from the local copies made when they were picked. */
 export function SentFiles({ files }: { files: SentFile[] }) {
   return (

@@ -4,6 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLang, t } from "../../i18n";
 import type { BridgeError } from "../../lib/protocol";
+import { summaryLanguageOf } from "../updates";
 import { ShopCache } from "./cache";
 import { decodeFeed, decodePost, decodeSummary, FEED_PATH, SUMMARY_PATH } from "./updates";
 import { HttpHost } from "./host";
@@ -94,6 +95,18 @@ describe("the daily summary", () => {
       summary: { on: true, hour: 19 } });
     const sent = api.to("POST", SUMMARY_PATH);
     expect(sent.map((c) => [c.bearer, c.body])).toEqual([[shopToken(SHOP_A.id, "owner"), { on: true, hour: 19, minute: 0 }]]);
+  });
+
+  it("passes the language the app names on to the API, and names none when the app names none", async () => {
+    const { api, req } = await opened();
+    api.on("POST", SUMMARY_PATH, { status: 200, json: { ...SWITCH, on: true, language: "ko" } });
+    await req("updates.setSummary", { shop: SHOP_A.id, on: true, language: "ko" });
+    expect(api.to("POST", SUMMARY_PATH).map((c) => c.body)).toEqual([{ on: true, language: "ko" }]);
+  });
+
+  it("maps each of the app's languages to the summary's own, and any other to English", () => {
+    for (const l of ["en", "ja", "ko", "zh"]) expect(summaryLanguageOf(l)).toBe(l);
+    expect(["th", "fr", "", "constructor"].map(summaryLanguageOf)).toEqual(["th", "en", "en", "en"]);
   });
 
   it("sends no switch value for an edit of the hour alone, so a stale read cannot turn the summary on", async () => {

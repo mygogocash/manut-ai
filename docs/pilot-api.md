@@ -1969,7 +1969,9 @@ covers the console and the operator routes. They are two Workers, both deployed 
   manifest, icons and service worker (`docs/web-app.md`).
   The four link pages (approve, delete, join and the payment's thanks) are each one centred card (item 331), in the
   browser's language: English, Thai, Japanese, Korean or Chinese. The API names no language for a link, so the page reads
-  the browser's, and every page has a table of words for each (`strings.<language>.ts` beside it). Two more paths are
+  the browser's, and every page has a table of words for each (`strings.<language>.ts` beside it). The one exception is the
+  join page: the desktop adds the inviter's language to the invite's link as `?lang=<en|ko|ja|zh>` when it shows or copies it,
+  and the page opens in that language, ignoring a value it does not know (item 331c). Two more paths are
   drawn **only in practice mode** (`/receipt/{token}`, a payment's receipt, and `/open/{token}`, the hand-off to the app):
   no route in this API reads a payment back for a page, and the desktop takes only `manut://terminal/<id>`, so a live
   environment answers both as a path that does not exist. When a real route is added for either, the rules below for a
@@ -1980,7 +1982,7 @@ covers the console and the operator routes. They are two Workers, both deployed 
 - **Page headers**, set in `src/pages.ts`: no framing (`X-Frame-Options: DENY`, `frame-ancestors 'none'`), so
   no other site can trick an owner into pressing Approve; `Referrer-Policy: no-referrer`;
   `X-Content-Type-Options: nosniff`; `X-Robots-Tag: noindex, nofollow`; approval, deletion and join pages also
-  `Cache-Control: no-store`, since each carries a token in its path. They never apply to the API's answers.
+  `Cache-Control: no-store`, since each carries a token in its path (a receipt's and the hand-off's, `/receipt/` and `/open/`, too, item 331c). They never apply to the API's answers.
 - **Every page's script policy** (`src/app-policy.ts`). Any script running anywhere on the one origin could use what the
   origin holds while it runs: the web app's cookies, and the operator key the console keeps in `sessionStorage`, on
   pages that show what customers wrote. So every page has a Content-Security-Policy that runs only this origin's
@@ -2383,6 +2385,11 @@ AI budget only while the owner has it on (the owner, 5 Dec 2026).
   gateway's settings cannot be read). `POST { on?, hour?, minute?, language?, timeZone? }` (at least one key; a body without `on` leaves the switch as it is) sets it: `hour` 0 to 23, `minute`
   0, 15, 30 or 45, `language` one of `en`, `ja`, `ko`, `zh`, `th`, `timeZone` an IANA zone; what is left out stays as it was.
   `GET /v1/tenant/export` carries it as `dailySummary`, and every wipe of the tenant removes it and its clock.
+  The desktop sends the language it is shown in (`en`, `ja`, `ko` or `zh`) with every save (item 333c), so the summary is
+  written in the words the owner reads the app in; an app that names none leaves the language as it was. Turning the switch
+  on or off writes `summary.turned_on` or `summary.turned_off` to the shop's audit log, by the owner's session, in the same
+  storage write as the switch, with an empty subject: never the hour, the language or a word. The same value again, and an
+  edit of the hour or language alone, write no entry. The actor is the Worker's own: a body naming one is refused 400.
 - **Who.** The owner's own shop session alone: a helper is refused 403 `owner_only` whatever the owner lets them see, and a
   `summary` post is the owner's alone in the feed. Order: who is asking (401 or 503), the role (403), the method (`GET` or
   `POST`, else 405), the query (any: 400) and the body (400 `invalid_request`, 413), then the shop (404 for a person's own
@@ -3160,7 +3167,7 @@ A new shop can start from one of `@manut/shop-templates`' three templates: `hand
 type ShopTemplate = {
   id: string;
   name: string;
-  fits: string;                  // one line saying which shops it fits
+  fits: string;                  // one line saying which businesses it fits
   team: string[];                // the members it turns on; Buddy is always on
   routines: { when: string; does: string; asksFirst: boolean }[];
   questions: string[];           // what Buddy asks the owner in the first week
@@ -3557,8 +3564,15 @@ type ListedTask = {
 its owner and for a helper the owner let see sales, the AI budget and the plan.
 
 ```ts
-type Budget = { month: string; capSatang: number; spentSatang: number; heldSatang: number; remainingSatang: number };
+type Budget = { month: string; capSatang: number; spentSatang: number; heldSatang: number; remainingSatang: number;
+  freeCap?: true };
 ```
+
+- **The free allowance** (item 305c, `apps/api/src/self-serve-cap.ts`). For a workspace its owner made that no operator
+  has counted in yet, while `SELF_SERVE_FREE_CAP_SATANG` is set to a whole number from 1 to 20000, `capSatang` is the
+  smaller of that number and the cap the workspace would have if counted in, and `freeCap: true` says so: it is the cap
+  the meter's reserve holds the workspace to. With the var unset, 0 or unreadable (no environment sets it), the answer
+  is exactly as before: no `freeCap`, and the counted-in cap, while the meter refuses every call `not_counted_in`.
 
 - **What it says.** The same month the operator's `GET /v1/admin/model/usage` reads, rounded the same way (spend and
   holds up, what is left down, never below 0), in whole satang. Only these sums: never a call, a model, a hold or a
@@ -3848,6 +3862,8 @@ settle-once rules run identically to the desktop.
 | `POST /v1/web/chat/threads/removal/decision` | `{ shop, approval, seenRevision, approve }` | `POST /v1/chat/threads/removal/decision` (owner only; approval-core step 2) |
 | `POST /v1/web/chat/threads/remove` | `{ shop, id, approval }` | `POST /v1/chat/threads/remove` (owner only; approval-core step 3) |
 | `POST /v1/web/chat/threads/pin` | `{ shop, id, pinned }` | `POST /v1/chat/threads/pin` (owner only; item 343) |
+| `GET /v1/web/chat/model` | `?shop=` | `GET /v1/chat/model` (owner only; item 238ic): the model menu with each model's price in whole satang, as the desktop reads it |
+| `POST /v1/web/chat/model` | exactly `{ shop, model }` | `POST /v1/chat/model` (owner only; item 238ic): a model the gateway prices, 400 `unknown_model` otherwise, audited as `chat.model_changed` |
 | `GET /v1/web/routines` | `?shop=` | `GET /v1/routines` (owner only) |
 | `POST /v1/web/routines` | `{ shop, name, action, trigger, timeZone?, asksFirst?, member? }` | `POST /v1/routines` (owner only) |
 | `GET /v1/web/schedules` | `?shop=` | `GET /v1/schedules` (owner only) |
@@ -4305,7 +4321,10 @@ Each make and stop writes an audit entry, `chat.link_created` or `chat.link_stop
 
 **The copy.** Made inside one transaction from the chat as it is: its title and at most its newest 200 messages (`cut` says
 the chat had more), each passed through `@manut/mask-secrets`. Without "Include details", amounts of money and recipients
-(email addresses, phone numbers, @handles and long digit runs such as account numbers) are replaced by `•••`; names alone are
+(email addresses, phone numbers, @handles and long digit runs such as account numbers) are replaced by `•••`, in time linear
+in a message's length (item maskline: everything the one pattern before it hid is still hidden, found by a fast pass and
+the old pattern tried only where its extra starts succeed, and the rest of a run a detail ends inside is hidden too when a
+domain follows it, so `USD 500.orders@example.com` and `฿500@example.com` lose both parts); names alone are
 not caught, which the dialog's hint says. A file's words are never copied, and its name only with details. Messages sent
 later are not in it.
 
@@ -4584,7 +4603,7 @@ question and its reason. Every step uses the owner session of the shop the conve
 the switcher shows now. A refusal leaves the row until a fresh read reconciles it. Nothing is retried or newly approved automatically;
 a repeated consumption reuses the same approval. One made in the desktop and never sent to is dropped locally with nothing sent. `thread.open` reads
 the newest page with no query, and `thread.older` reads `GET /v1/chat/threads/{id}?before=<the `next` of the page shown>&limit=50` with the same
-session, for Show older; an answer whose `next` is neither null nor a message id is not read as a page. The reach cards
+session, for Show older; an answer whose `next` is neither null nor a message id is not read as a page. A message that carried a file reads back from either as `files: [{ name, chars }]` on the person's message (item 238d2), drawn as the name alone, since the words are never read back and a length in characters is no size in bytes. The reach cards
 over conversations (item 102l-3, `docs/connected-chat.md`, "What 102l-3 built") use these routes and nothing more: a read, a message
 sent on and a new conversation are each one `POST /v1/chat/messages` the owner pressed for. Their lines are the message's `note` and
 `sentOnFrom` fields (item 102l-5), never part of its words: the desktop posts the words as `text`, Buddy's note as `note` and, for words

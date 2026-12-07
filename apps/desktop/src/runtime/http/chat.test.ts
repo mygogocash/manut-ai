@@ -269,6 +269,9 @@ describe("a refused message", () => {
     [{ status: 403, json: OF("feature_disabled", { feature: "buddyChat" }) }, "feature_disabled", () => t("rt.chat.disabled")],
     [{ status: 503, json: OF("not_configured", { setting: "ANTHROPIC_API_KEY" }) }, "not_configured", () => t("rt.chat.notConfigured")],
     [{ status: 402, json: OF("budget_exceeded", { month: "2026-11", capSatang: 50_000, spentSatang: 49_900, heldSatang: 0, neededSatang: 300 }) }, "budget_exceeded", () => t("rt.chat.budget")],
+    // A workspace that waits to be counted in reached its free allowance (item 305c); only exactly `true` says so.
+    [{ status: 402, json: OF("budget_exceeded", { month: "2026-11", capSatang: 2_000, spentSatang: 1_990, heldSatang: 0, neededSatang: 300, freeCap: true }) }, "budget_exceeded", () => t("rt.chat.budgetFree")],
+    [{ status: 402, json: OF("budget_exceeded", { month: "2026-11", capSatang: 2_000, spentSatang: 1_990, heldSatang: 0, neededSatang: 300, freeCap: "yes" }) }, "budget_exceeded", () => t("rt.chat.budget")],
     [{ status: 403, json: OF("not_counted_in") }, "not_counted_in", () => t("rt.chat.notCountedIn")],
     [{ status: 403, json: OF("owner_only") }, "owner_only", () => t("rt.chat.ownerOnly", { owner: "Fon", shop: "Northlight Studio" })],
     [{ status: 403, json: OF("consent_required") }, "consent_required", () => t("rt.chat.consent")],
@@ -822,6 +825,18 @@ describe("reading the API's answers", () => {
   const owner = { id: "m1", from: "owner", text: "Hi", at: "2026-11-27T01:00:00.000Z" };
   const buddy = { id: "m2", from: "buddy", text: "Hello!", at: "2026-11-27T01:00:05.000Z", stopReason: "end_turn" };
 
+  it("reads the kept file of an owner's message strictly, and leaves out what is not exactly `{ name, chars }` (item 238d2)", () => {
+    const plain = { id: "m1", from: "owner", text: "Hi", at: Date.parse(owner.at) };
+    expect(decodeChatMessage({ ...owner, file: { name: "prices.csv", chars: 14 } })).toEqual({ ...plain, file: { name: "prices.csv", chars: 14 } });
+    expect(decodeChatMessage({ ...owner, file: { name: "empty.txt", chars: 0 } })).toMatchObject({ file: { name: "empty.txt", chars: 0 } });
+    for (const wrong of [null, "a.txt", 7, {}, { name: "a.txt" }, { chars: 3 }, { name: "", chars: 3 }, { name: "  ", chars: 3 }, { name: 4, chars: 3 },
+      { name: "a.txt", chars: -1 }, { name: "a.txt", chars: 1.5 }, { name: "a.txt", chars: "3" }]) {
+      expect(decodeChatMessage({ ...owner, file: wrong }), JSON.stringify(wrong)).toEqual(plain);
+    }
+    // Buddy's own message carries none, whatever the API said
+    expect(decodeChatMessage({ ...buddy, file: { name: "a.txt", chars: 3 } })).not.toHaveProperty("file");
+  });
+
   it("takes an exchange only whole, the owner's message then Manut's", () => {
     expect(decodeExchange({ thread, message: owner, answer: buddy, costSatang: 3 })).toEqual({
       thread: { id: chatId(1), title: "Hi", createdAt: Date.parse(thread.createdAt), updatedAt: Date.parse(thread.updatedAt), messageCount: 2 },
@@ -1019,6 +1034,18 @@ describe("a text file to Manut (item 238d)", () => {
     expect(posts(api)).toHaveLength(1);
   });
 
+  it("reads back as `files` on the person's message only, its name and length in characters and never its words (item 238d2)", async () => {
+    const { req } = await opened();
+    await req("chat.open", { bot: "buddy" });
+    const held = await attach(req, "prices.csv", "ก".repeat(30));
+    await req("chat.send", { bot: "buddy", text: "What changed?", files: [held.id] });
+    await req("chat.send", { bot: "buddy", text: "And without a file" });
+    const open = await req("thread.open", { bot: "buddy", thread: chatId(1) });
+    const roles = open.messages.map((m: { role: string; files?: unknown }) => [m.role, m.files]);
+    expect(roles).toEqual([["user", [{ name: "prices.csv", chars: 30 }]], ["assistant", undefined], ["user", undefined], ["assistant", undefined]]);
+    expect(JSON.stringify(open.messages)).not.toContain("ก".repeat(30));
+  });
+
   it("refuses a picture, a PDF, bytes that are not text, an empty file and one over 20,000 characters, holding nothing", async () => {
     const { api, req } = await opened();
     await req("chat.open", { bot: "buddy" });
@@ -1205,7 +1232,7 @@ describe("a text file to Manut (item 238d)", () => {
       shops.chatRefusal = answer;
       expect(await refusal(req("chat.send", { bot: "buddy", text: "Hi", files: [held.id] })), code).toEqual({ code, message: words() });
     }
-    expect(t("rt.chat.filesFull", { max: 10 })).toBe("This conversation already has 10 files: start a new one.");
+    expect(t("rt.chat.filesFull", { max: 10 })).toBe("This chat already has 10 files: start a new one.");
   });
 
   it("goes through the app's own store: the person's words in text, the file as the message's file, and its name under the message", async () => {

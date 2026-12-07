@@ -5,11 +5,9 @@
 // the offline page draws, a failed read says so with Try again and is never read again by itself, and a 401 ends the session
 // the way the account card does, deleting the offline copy.
 import { encodeRecord, decodeRecord, encodeStanding } from "@manut/approval-core";
-import type { CloudReply, CloudRequest, CloudTransport, OfflineEntry, OfflineScope, OfflineStore } from "@manut/mobile-ui";
-import { cloudReadsEn as w, cloudEn } from "@manut/mobile-ui";
+import { type CloudReply, type CloudRequest, type CloudTransport, type OfflineEntry, type OfflineScope, type OfflineStore, cloudReadsEn as w, cloudEn, practiceBackend } from "@manut/mobile-ui";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { practiceBackend } from "../../web/src/app/mac/practice";
 import { grantFloor } from "../src/grantFloor";
 import { PhoneFrame } from "../src/host";
 import { phoneStrings, phoneWords } from "../src/strings";

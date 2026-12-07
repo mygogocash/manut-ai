@@ -187,6 +187,9 @@ export type MessageItem = {
   reply?: { source: string; label: string };
   /** user rows only: files sent with it, shown from the local copies (never read back). */
   files?: SentFile[];
+  /** user rows only: the text files a conversation read back says went with it (item 238d2), by name and length in characters. Drawn
+   *  only where `files` (the local copies) is absent, as the words themselves are never read back. */
+  kept?: { name: string; chars: number }[];
   /** user rows only: the prompt text actually sent when it differs from `text` (files add `@file:` refs). */
   sent?: string;
   /** user rows only: the skills its `$name` tokens called, drawn as pills in the bubble. */

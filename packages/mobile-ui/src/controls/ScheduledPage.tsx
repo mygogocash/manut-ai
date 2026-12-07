@@ -73,11 +73,28 @@ export function ScheduledPage({ words: w, api }: ScheduledPageProps) {
   // At most one routine has a question open (turning on night replies, or Remove): asked once, answered by its own buttons.
   const [asking, setAsking] = useState<{ id: string; what: "night" | "remove"; ask?: RoutineAsk } | null>(null);
 
+  // One polite status line outside the list, for an outcome whose row is gone and so cannot carry a note.
+  const [status, setStatus] = useState("");
+  const pageRef = useRef<HTMLDivElement>(null);
+
+  /** Takes a row off the list. A row that holds focus hands it to the next row's Pause button (or the previous one's), or to
+   *  the page when no routine is left, before the row unmounts, so focus never falls to the document body. */
+  function dropRow(id: string) {
+    const rowEl = pageRef.current?.querySelector<HTMLElement>(`[data-routine="${CSS.escape(id)}"]`);
+    if (rowEl?.contains(document.activeElement)) {
+      const near = (rowEl.nextElementSibling ?? rowEl.previousElementSibling) as HTMLElement | null;
+      const target = near?.querySelector<HTMLElement>('[data-testid="routine-pause"]') ?? pageRef.current;
+      target?.focus();
+    }
+    setItems((now) => (now ?? []).filter((x) => x.id !== id));
+  }
+
   /** One change: the row it answers with replaces the old one, a refusal is said in words under the row, nothing else moves. */
   async function change(id: string, run: () => Promise<Done<RoutineItem>>) {
     if (busy) return;
     setBusy(id);
     setNote(null);
+    setStatus("");
     let got: Done<RoutineItem>;
     try {
       got = await run();
@@ -96,6 +113,7 @@ export function ScheduledPage({ words: w, api }: ScheduledPageProps) {
     if (busy) return;
     setBusy(r.id);
     setNote(null);
+    setStatus("");
     let got: Done<RoutineAsk>;
     try {
       got = await api.openRemoval(r);
@@ -104,7 +122,12 @@ export function ScheduledPage({ words: w, api }: ScheduledPageProps) {
     }
     setBusy(null);
     if (got.ok) setAsking({ id: r.id, what: "remove", ask: got.value });
-    else setNote({ id: r.id, text: refusalWords(w, got.code) });
+    else if (got.code === "not_found") {
+      // Already gone (another client, or a removal whose answer was lost): the row goes as it does after a Remove that finds
+      // nothing, so the person is not left pressing a button that can only fail again.
+      setStatus(refusalWords(w, "not_found"));
+      dropRow(r.id);
+    } else setNote({ id: r.id, text: refusalWords(w, got.code) });
   }
 
   /** Step 2, then step 3, only from the Remove it button: the yes is settled first, and the removal uses exactly that yes. */
@@ -112,6 +135,7 @@ export function ScheduledPage({ words: w, api }: ScheduledPageProps) {
     if (busy) return;
     setBusy(id);
     setNote(null);
+    setStatus("");
     let got: Done<unknown>;
     try {
       const yes = await api.decideRemoval(ask, true);
@@ -122,7 +146,8 @@ export function ScheduledPage({ words: w, api }: ScheduledPageProps) {
     setBusy(null);
     if (got.ok || got.code === "not_found") {
       setAsking(null);
-      setItems((now) => (now ?? []).filter((r) => r.id !== id));
+      if (!got.ok) setStatus(refusalWords(w, "not_found"));
+      dropRow(id);
     } else {
       setAsking(null);
       setNote({ id, text: refusalWords(w, got.code) });
@@ -163,7 +188,10 @@ export function ScheduledPage({ words: w, api }: ScheduledPageProps) {
   }
 
   return (
-    <div className="pc-page" data-testid="scheduled">
+    <div className="pc-page" data-testid="scheduled" ref={pageRef} tabIndex={-1}>
+      <p className="pc-say" role="status" data-testid="scheduled-status">
+        {status}
+      </p>
       <p className="pc-lead">{w.scheduledHint}</p>
       {items.length === 0 && (
         <p className="pc-say" data-testid="scheduled-empty">
@@ -195,7 +223,11 @@ export function ScheduledPage({ words: w, api }: ScheduledPageProps) {
                 </Button>
                 <Button
                   kind="quiet"
-                  disabled={busy !== null}
+                  // The pressed row's own button stays focusable while its request runs (busy, a press does nothing), because
+                  // a browser drops focus off a button that becomes disabled and dropRow could then not hand focus on.
+                  busy={mine}
+                  busyLabel="…"
+                  disabled={busy !== null && !mine}
                   aria-label={fill(w.removeNamed, { name: r.name })}
                   onClick={() => void openRemoval(r)}
                   testId="routine-remove"

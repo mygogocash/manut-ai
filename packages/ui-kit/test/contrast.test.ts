@@ -21,6 +21,8 @@ const ON_FILL: [string, string][] = [
   ["--aui-ink", "--errbg"],
   ["--aui-ink", "--warnbg"],
   ["--aui-on-primary", "--aui-primary"],
+  // a primary button that cannot be pressed (controls.css): readable, though WCAG does not ask it of a disabled control
+  ["--aui-muted", "--aui-subtle"],
 ];
 const FACE_MEMBERS = ["mali", "kit", "nok", "ploy", "arm", "t1", "t2"] as const;
 
