@@ -58,7 +58,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 298d | Program servers, the rest (#398): the bottom-panel login shell (`shell_start`) still starts at home when no thread folder is open and may note the home folder, and a ... | Sonnet |
 | 300d | Server messages of `apps/api` that the desktop shows as they come (refusal texts) may still say "shop" (#439); text that goes only to the AI (`jobs/reachMarks.ts` ... | Sonnet |
 | 302b | History search over past Claude Code and Codex conversations and jobs, which are searched by title only (#437), and the time to read 3,000 chats from a real runtime ... | Sonnet |
-| 304b | Buddy's hosted road in the desktop (#441): `pick()` never takes hosted yet (`runtime/ownKey.ts`), so ask `GET /v1/buddy/hosted` in Connected, send Buddy's messages ... | Opus |
+| 304c | The rest of Buddy's roads (304b): where the allowance answers in Connected, whose Buddy chat is the workspace's kept conversation on `/v1/chat/messages` (the owner's ... | Opus |
 | 305b | Self-serve sign-up, the owner's calls (`docs/decisions/305-self-serve-signup.md`), answered on 6 Dec (`docs/decisions/2026-12-06-owner-answers.md`): a release build ... | Opus |
 | 308c | One vocabulary, the rest (#464): add `conn`, `outpost`, `rt` and `reach` to `EVERYDAY` in `i18n/vocabulary.test.ts` and sweep the keys other branches held back ... | Haiku |
 | 310c | `writesCode` in `importPast/offer.ts` reads `manut.shop` as JSON (#463): use `parseShop` now that 300 is on alpha. Size S | Haiku |

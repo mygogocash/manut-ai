@@ -1,7 +1,8 @@
 // Settings › Buddy's AI (item 304, docs/buddy-ai.md): where Buddy's answers come from, and the person's own AI key.
 //
 // The road: Automatic, your own key, or a coding agent on this computer; Manut AI's free allowance is shown as coming soon
-// until the backend says it is on (`hostedOn`). The keys: one row per provider, with a password field to paste a key, Save,
+// until the backend says it is on (`hostedOn`). In Connected the page asks the backend (`GET /v1/buddy/hosted`, item 304b)
+// and, when it is on, says how much of this month's allowance is used; a read that fails says it could not tell. The keys: one row per provider, with a password field to paste a key, Save,
 // Test and Remove. A pasted key goes to the shell once (`ownKeySave`), which keeps it in the keychain, and the field is
 // emptied: the page never holds it after that and is never handed it back, only whether one is kept.
 //
@@ -27,6 +28,11 @@ import {
   type Runtime,
 } from "../runtime/ownKey";
 import { Row } from "./DevRow";
+import { satangText } from "../pages/job";
+import { runtimeKind, startedRuntime } from "../runtime";
+import type { RuntimeSetting } from "../runtime/setting";
+import { ownerLinkFor } from "../runtime/http";
+import { hostedLink, type HostedRead } from "../runtime/http/hostedLink";
 
 const PREFIX: Record<Provider, string> = { openai: "sk-", anthropic: "sk-ant-" };
 
@@ -36,6 +42,10 @@ export type KeyNote = { kind: "ok" | "error"; text: string } | null;
 export interface BuddyAiViewProps {
   choice: AiChoice;
   hostedOn: boolean;
+  /** this month's allowance and spend, in whole satang, where the backend said it is on (Connected) */
+  hostedUse?: { allowanceSatang: number; spentSatang: number } | null;
+  /** the backend's word on the allowance could not be read: the row says so, rather than that it is closed */
+  hostedUnknown?: boolean;
   /** which providers have a key kept; null while it is read, "unavailable" where this computer keeps none */
   kept: Record<Provider, boolean> | null | "unavailable";
   drafts: Record<Provider, string>;
@@ -67,13 +77,19 @@ export function BuddyAiView(p: BuddyAiViewProps) {
         <Row title={t("bai.road")} hint={hint[p.choice.runtime]}>
           <Modes label={t("bai.road")} value={p.choice.runtime} onChange={(v) => p.onRuntime(v as Runtime)} options={roads} testId="bai-road" />
         </Row>
-        {!p.hostedOn && (
-          <Row title={t("bai.hosted")} hint={t("bai.hostedHint")} testId="bai-hosted">
+        {p.hostedOn && p.hostedUse ? (
+          <Row title={t("bai.hosted")} hint={t("bai.h.use", { spent: satangText(p.hostedUse.spentSatang), allowance: satangText(p.hostedUse.allowanceSatang) })} testId="bai-hosted">
+            <span className="st-tag" data-testid="bai-hosted-on">
+              {t("bai.h.on")}
+            </span>
+          </Row>
+        ) : !p.hostedOn ? (
+          <Row title={t("bai.hosted")} hint={p.hostedUnknown ? t("bai.h.unread") : t("bai.hostedHint")} testId="bai-hosted">
             <span className="st-tag" data-testid="bai-hosted-soon">
               {t("bai.soon")}
             </span>
           </Row>
-        )}
+        ) : null}
         <Row title={t("bai.provider")}>
           <Modes
             label={t("bai.provider")}
@@ -159,9 +175,37 @@ export function noteOf(provider: Provider, found: KeyTest | "saved" | "removed" 
   return { kind: "error", text: failureSaid(found, provider) };
 }
 
+/** The read of the allowance for the runtime this page started with: Connected reads it with the shown workspace's owner session
+ *  (runtime/http/hostedLink.ts); Practice has no backend, so none (the allowance stays "coming soon"). One function per origin,
+ *  so the page's effect does not read again at every draw. */
+const hostedReads = new Map<string, () => Promise<HostedRead>>();
+export function connectedHosted(setting: RuntimeSetting = startedRuntime()): (() => Promise<HostedRead>) | null {
+  if (setting.mode !== "connected" || runtimeKind(setting) !== "http") return null;
+  let read = hostedReads.get(setting.origin);
+  if (!read) {
+    const link = hostedLink(ownerLinkFor(setting.origin));
+    hostedReads.set(setting.origin, (read = () => link.status()));
+  }
+  return read;
+}
+
 /** The page, over `host` (the shell in the app, the stand-in in a browser). */
-export function BuddyAiPage({ host = getHost(), hostedOn = false }: { host?: OwnKeyHost; hostedOn?: boolean }) {
+export function BuddyAiPage({ host = getHost(), hostedOn = false, hosted = connectedHosted() }: { host?: OwnKeyHost; hostedOn?: boolean; hosted?: (() => Promise<HostedRead>) | null }) {
   const [choice, setChoice] = useState<AiChoice>(() => aiChoice());
+  const [read0, setRead0] = useState<HostedRead | null>(null);
+  useEffect(() => {
+    if (!hosted) return;
+    // A read that finishes after the page closed is dropped (the cleanup), so it never draws on a page that is gone.
+    let live = true;
+    hosted().then(
+      (r) => live && setRead0(r),
+      () => live && setRead0({ on: "unknown" }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [hosted]);
+  const hostedUse = read0 && read0.on === true ? { allowanceSatang: read0.allowanceSatang, spentSatang: read0.spentSatang } : null;
   const [kept, setKept] = useState<Record<Provider, boolean> | null | "unavailable">(null);
   const [drafts, setDrafts] = useState(none);
   const [notes, setNotes] = useState(noNotes);
@@ -193,7 +237,9 @@ export function BuddyAiPage({ host = getHost(), hostedOn = false }: { host?: Own
   return (
     <BuddyAiView
       choice={choice}
-      hostedOn={hostedOn}
+      hostedOn={hostedOn || !!hostedUse}
+      hostedUse={hostedUse}
+      hostedUnknown={read0?.on === "unknown"}
       kept={kept}
       drafts={drafts}
       notes={notes}
