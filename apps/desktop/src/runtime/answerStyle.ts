@@ -5,7 +5,7 @@
 // `OpMap` in `src/lib/protocol.ts` extends `AnswerStyleOps` so every runtime adapter must implement both ops:
 // - `answers.read`: returns the viewed workspace's choices and whether the signed-in person owns the workspace
 //   (`editable`: true for owner, false for helper read-only view).
-// - `answers.set`: updates `shop` (the workspace the settings were read for, so a switcher move never lands on another
+// - `answers.set`: updates the given fields of `shop` (the workspace the settings were read for, so a switcher move never lands on another
 //   workspace), owner-only, strictly validating tone, length, character cap and approval-override rules.
 export {
   ANSWER_LENGTHS,
@@ -18,6 +18,7 @@ export {
   isAnswerTone,
   normalizeAnswerInstructions,
   validateAnswerStyle,
+  validateAnswerStylePatch,
   weakensApprovals,
   type AnswerLength,
   type AnswerStyle,
@@ -38,10 +39,11 @@ export interface WorkspaceAnswerStyle extends AnswerStyle {
 export interface AnswerStyleOps {
   /** Reads the viewed workspace's answer style. Both owner and helper may read; refused `no_shop` when viewing none. */
   "answers.read": { params: Record<string, never>; result: WorkspaceAnswerStyle };
-  /** Saves tone, length and bounded style instructions for `shop`. Owner-only (`owner_only` for helpers); refuses
+  /** Saves the given ones of tone, length and bounded style instructions for `shop` (at least one; the rest stay as the
+   *  runtime holds them, so a change to one field never rewrites another from an older copy). Owner-only (`owner_only` for helpers); refuses
    *  instructions exceeding `MAX_ANSWER_INSTRUCTIONS_CHARS` (`too_long`) or attempting to weaken approvals (`weakens_approvals`). */
   "answers.set": {
-    params: { shop: string; tone: AnswerTone; length: AnswerLength; instructions: string };
+    params: { shop: string; tone?: AnswerTone; length?: AnswerLength; instructions?: string };
     result: WorkspaceAnswerStyle;
   };
 }

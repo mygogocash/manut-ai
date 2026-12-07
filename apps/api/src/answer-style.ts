@@ -4,7 +4,8 @@
 ///
 /// - `GET /v1/answers/style`: readable by both the workspace owner and a helper of that workspace so helpers see the
 ///   owner's choices read-only (`docs/design/redesign/flows/account.md:179`).
-/// - `PUT /v1/answers/style` with exact `{ tone, length, instructions }`: owner only (`403 owner_only` for helpers).
+/// - `PUT /v1/answers/style` with a non-empty subset of `{ tone, length, instructions }`, merged into the stored record
+///   by the Durable Object: owner only (`403 owner_only` for helpers).
 ///   Refuses unknown tones/lengths (`400 invalid_request`), instructions over 500 code points (`400 too_long`) and any
 ///   instructions that attempt to weaken approvals or bypass asking first (`400 weakens_approvals`).
 
@@ -13,7 +14,9 @@ import {
   isAnswerLength,
   isAnswerTone,
   MAX_ANSWER_INSTRUCTIONS_CHARS,
-  validateAnswerStyle,
+  validateAnswerStylePatch,
+  type AnswerStylePatch,
+  type AnswerStyleRefusal,
 } from "@manut/agent-prompts";
 import { maskSecrets } from "@manut/mask-secrets";
 import type { StoredAnswerStyle } from "./answer-style-store";
@@ -23,7 +26,6 @@ import { tenantCall, type TenantDataEnv } from "./tenant-data";
 
 export const ANSWER_STYLE_PATH = "/v1/answers/style";
 const MAX_BODY_BYTES = 4 * 1024;
-const BODY_KEYS = ["tone", "length", "instructions"] as const;
 
 export type AnswerStyleEnv = PeopleEnv & Pick<TenantDataEnv, "TENANT">;
 
@@ -35,9 +37,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-function hasExactKeys(body: Record<string, unknown>, allowed: readonly string[]): boolean {
-  const keys = Object.keys(body);
-  return keys.length === allowed.length && allowed.every((name) => Object.hasOwn(body, name));
+function refusalResponse(reason: AnswerStyleRefusal): Response {
+  return reason === "too_long"
+    ? json({ error: "too_long", maxChars: MAX_ANSWER_INSTRUCTIONS_CHARS }, 400)
+    : json({ error: reason }, 400);
 }
 
 function parseStoredAnswerStyle(value: unknown): StoredAnswerStyle | null {
@@ -87,26 +90,21 @@ export async function answerStyleRoute(
   if (request.method !== "GET" && request.method !== "PUT") return json({ error: "method_not_allowed" }, 405);
   if (url.search !== "") return json({ error: "invalid_request" }, 400);
 
-  let validated: ReturnType<typeof validateAnswerStyle> | null = null;
+  let patch: AnswerStylePatch | null = null;
   if (request.method === "PUT") {
     const parsed = await readJsonBody<unknown>(request, MAX_BODY_BYTES);
     if (!parsed.ok) return json({ error: parsed.error }, parsed.status);
-    const body = parsed.value;
-    if (!isRecord(body) || !hasExactKeys(body, BODY_KEYS)) return json({ error: "invalid_request" }, 400);
-    validated = validateAnswerStyle(body);
-    if (!validated.ok) {
-      return validated.reason === "too_long"
-        ? json({ error: "too_long", maxChars: MAX_ANSWER_INSTRUCTIONS_CHARS }, 400)
-        : json({ error: validated.reason }, 400);
-    }
+    // A save may carry any non-empty subset of the three fields, and the Durable Object merges it into the stored
+    // record, so a change to one field never rewrites the others from a client's older copy.
+    const validated = validateAnswerStylePatch(parsed.value);
+    if (!validated.ok) return refusalResponse(validated.reason);
+    patch = validated.patch;
     // Mask pasted secrets before forwarding to the Durable Object and re-verify length and approval-override bounds.
-    const masked = checkAnswerInstructions(maskSecrets(validated.style.instructions));
-    if (!masked.ok) {
-      return masked.reason === "too_long"
-        ? json({ error: "too_long", maxChars: MAX_ANSWER_INSTRUCTIONS_CHARS }, 400)
-        : json({ error: masked.reason === "invalid_type" ? "invalid_request" : masked.reason }, 400);
+    if (patch.instructions !== undefined) {
+      const masked = checkAnswerInstructions(maskSecrets(patch.instructions));
+      if (!masked.ok) return refusalResponse(masked.reason === "invalid_type" ? "invalid_request" : masked.reason);
+      patch = { ...patch, instructions: masked.instructions };
     }
-    validated = { ok: true, style: { ...validated.style, instructions: masked.instructions } };
   }
 
   let shop: Awaited<ReturnType<typeof readShop>>;
@@ -122,16 +120,14 @@ export async function answerStyleRoute(
     return read.ok ? json(read.style) : json({ error: "answer_style_unavailable" }, 503);
   }
 
-  if (!validated || !validated.ok) return json({ error: "invalid_request" }, 400);
+  if (!patch) return json({ error: "invalid_request" }, 400);
   try {
     const response = await tenantCall(env, caller.shop, "/answer-style", {
       method: "POST",
       headers: { "content-type": "application/json", "x-answer-style": "1" },
       body: JSON.stringify({
         tenant: caller.shop,
-        tone: validated.style.tone,
-        length: validated.style.length,
-        instructions: validated.style.instructions,
+        ...patch,
       }),
     });
     if (!response.ok) {

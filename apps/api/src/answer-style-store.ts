@@ -9,8 +9,9 @@
 import {
   checkAnswerInstructions,
   DEFAULT_ANSWER_STYLE,
-  validateAnswerStyle,
+  validateAnswerStylePatch,
   type AnswerStyle,
+  type AnswerStylePatch,
 } from "@manut/agent-prompts";
 import { maskSecrets } from "@manut/mask-secrets";
 import { readJsonBody } from "./body";
@@ -40,9 +41,9 @@ export function readAnswerStyle(kv: SyncKvStorage, tenant: string): StoredAnswer
 /// `/answer-style` on a TenantObject:
 /// - `GET /answer-style?tenant=`: returns the stored answer style (or defaults when unset). Used by chat, workers,
 ///   owner/helper reads and tenant export.
-/// - `POST /answer-style` with `x-answer-style: 1` and `{ tenant, tone, length, instructions }`: masks any pasted
-///   secrets, re-validates length and approval-override rules, refuses deleted/tombstoned tenants (`404 not_found`),
-///   and stores the workspace's answer style atomically.
+/// - `POST /answer-style` with `x-answer-style: 1` and `{ tenant, ...fields }`, where the fields are a non-empty subset of
+///   `tone`, `length` and `instructions`: masks any pasted secrets, re-validates length and approval-override rules,
+///   refuses deleted/tombstoned tenants (`404 not_found`), and merges the fields into the stored style atomically.
 export async function answerStyleTenantRoute(
   storage: DurableObjectStorage,
   request: Request,
@@ -63,22 +64,29 @@ export async function answerStyleTenantRoute(
   if (!parsed.ok) return json({ error: parsed.error }, parsed.status);
   const body = parsed.value;
   if (!isRecord(body) || !isValidTenant(body.tenant)) return json({ error: "invalid_request" }, 400);
-  const checked = validateAnswerStyle(body);
+  // The body is the tenant plus a non-empty subset of the three fields; the merge with what is stored happens inside the
+  // transaction below, so two writers each changing one field never undo each other.
+  const fields = Object.fromEntries(Object.entries(body).filter(([name]) => name !== "tenant"));
+  const checked = validateAnswerStylePatch(fields);
   if (!checked.ok) return json({ error: checked.reason }, 400);
+  let patch: AnswerStylePatch = checked.patch;
   // Mask any pasted credentials before persistence so secrets are never stored in DO storage or returned to helpers.
-  const masked = checkAnswerInstructions(maskSecrets(checked.style.instructions));
-  if (!masked.ok) {
-    return json({ error: masked.reason === "invalid_type" ? "invalid_request" : masked.reason }, 400);
+  if (patch.instructions !== undefined) {
+    const masked = checkAnswerInstructions(maskSecrets(patch.instructions));
+    if (!masked.ok) {
+      return json({ error: masked.reason === "invalid_type" ? "invalid_request" : masked.reason }, 400);
+    }
+    patch = { ...patch, instructions: masked.instructions };
   }
   const tenant = body.tenant;
-  const style = checked.style;
   const record = storage.transactionSync((): StoredAnswerStyle | null => {
     // Refuse writes once a tenant wipe has tombstoned the workspace so an in-flight PUT cannot outlive deletion.
     if (storage.kv.get(tombKey(tenant)) !== undefined) return null;
+    const current = readAnswerStyle(storage.kv, tenant);
     const next: StoredAnswerStyle = {
-      tone: style.tone,
-      length: style.length,
-      instructions: masked.instructions,
+      tone: patch.tone ?? current.tone,
+      length: patch.length ?? current.length,
+      instructions: patch.instructions ?? current.instructions,
       updatedAt: new Date().toISOString(),
     };
     storage.kv.put(key(tenant), next);

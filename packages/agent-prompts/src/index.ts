@@ -20,7 +20,7 @@
 // the owner's text, so they are built here, on the way to the model, and nowhere else.
 
 import { usable, type Fact, type FactSource, type MemoryState } from "@manut/shop-memory";
-import { answerStylePromptLines, type AnswerStyle } from "./answerStyle";
+import { answerStylePromptLines, isAnswerLength, type AnswerStyle } from "./answerStyle";
 
 export {
   ANSWER_INSTRUCTIONS_CLOSE,
@@ -36,9 +36,12 @@ export {
   isAnswerTone,
   normalizeAnswerInstructions,
   validateAnswerStyle,
+  validateAnswerStylePatch,
   weakensApprovals,
   type AnswerLength,
   type AnswerStyle,
+  type AnswerStylePatch,
+  type AnswerStylePatchValidation,
   type AnswerStyleRefusal,
   type AnswerStyleValidation,
   type AnswerTone,
@@ -258,6 +261,14 @@ const THAI_VOICE =
 /// keeps its newest ones and drops the oldest first, as a member's request does.
 export const BUDDY_PROMPT_CHARS = 16_000;
 
+/// Buddy's default is a few short sentences, but a workspace that chose a length gets that length alone: Detailed must
+/// not be told to be brief and thorough in one breath. Language and plain words stay whatever the length.
+function answerLead(style: AnswerStyle | undefined): string {
+  return isAnswerLength(style?.length)
+    ? "Answer plainly, as a helpful person would, in the owner's language (Thai or English), with no technical words unless the owner uses them first."
+    : "Answer briefly and plainly, as a helpful person would: a few short sentences, in the owner's language (Thai or English), with no technical words unless the owner uses them first.";
+}
+
 /// Buddy's instructions, added to the coding agent's own. They say who Buddy is and how it speaks to an owner who is
 /// not technical, that anything it does that acts on something waits for the owner's yes (the agent asks, and the app
 /// shows the ask as a card), and, in Practice, that the shop is a sample one.
@@ -267,7 +278,7 @@ export function buddyPrompt(input: BuddyInput): string {
   const head = [
     "You are Manut, the assistant in Manut AI, an app that helps people who are not technical, in a small business of any kind or using AI for their own work, run that work with a small AI team.",
     `You are talking with the owner of ${shop}.`,
-    "Answer briefly and plainly, as a helpful person would: a few short sentences, in the owner's language (Thai or English), with no technical words unless the owner uses them first.",
+    answerLead(input.answerStyle),
     THAI_VOICE,
     "Never claim to have done something you did not do in this conversation.",
     "Before you change a file, run a command, or use a tool that writes, sends, posts or pays, the app asks the owner first, and you act only after the owner says yes. If the owner says no, accept it and offer another way.",
@@ -408,7 +419,7 @@ function buddyChatSystem(input: BuddyChatInput, facts: readonly Fact[]): string 
   return [
     "You are Manut, the assistant in Manut AI, an app that helps people who are not technical, in a small business of any kind or using AI for their own work, run that work with a small AI team.",
     `You are talking with the owner of ${shop} in the app's chat.`,
-    "Answer briefly and plainly, as a helpful person would: a few short sentences, in the owner's language (Thai or English), with no technical words unless the owner uses them first.",
+    answerLead(input.answerStyle),
     THAI_VOICE,
     "In this chat you only talk. You cannot send, post, pay, delete, approve or start anything, and nothing you write here does any of these. When the owner wants one of them done, say that the team can do it and that the owner starts it and approves it in the app.",
     "Never claim to have done something, and never say that anything was approved, sent or paid.",

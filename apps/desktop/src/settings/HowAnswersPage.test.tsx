@@ -261,7 +261,15 @@ describe("Settings › How Manut answers (item 237x)", () => {
       if (op === "answers.read") return readDone as never;
       if (op === "answers.set") {
         sent.push(params);
-        return Promise.resolve({ ...(params as Record<string, unknown>), editable: true, at: 200 } as never);
+        // The server merges the patch into its stored record and answers the whole record.
+        return Promise.resolve({
+          tone: "formal",
+          length: "detailed",
+          instructions: "Keep order IDs first.",
+          ...(params as Record<string, unknown>),
+          editable: true,
+          at: 200,
+        } as never);
       }
       return Promise.resolve({} as never);
     });
@@ -288,14 +296,8 @@ describe("Settings › How Manut answers (item 237x)", () => {
         at: 100,
       });
       await flush();
-      expect(sent).toEqual([
-        {
-          shop: OWN_SHOP,
-          tone: "plain",
-          length: "detailed",
-          instructions: "Keep order IDs first.",
-        },
-      ]);
+      // Only the field the person changed goes out: the saved length and instructions stay the server's to keep.
+      expect(sent).toEqual([{ shop: OWN_SHOP, tone: "plain" }]);
       expect(host.querySelector('[data-testid="ans-tone-sample"]')?.textContent).toBe(t("ans.tone.sample.plain"));
       expect(host.querySelector<HTMLTextAreaElement>('[data-testid="ans-instructions"]')?.value).toBe(
         "Keep order IDs first.",
@@ -391,6 +393,7 @@ describe("Settings › How Manut answers (item 237x)", () => {
     await rt.connect();
     let call = 0;
     const resolvers: Array<() => void> = [];
+    let stored: Record<string, unknown> = { tone: "friendly", length: "normal", instructions: "" };
     const spy = vi.spyOn(rt, "request").mockImplementation((op, params) => {
       if (op === "answers.read") {
         return Promise.resolve({ shop: OWN_SHOP, tone: "friendly", length: "normal", instructions: "", editable: true, at: null } as never);
@@ -401,7 +404,11 @@ describe("Settings › How Manut answers (item 237x)", () => {
         return new Promise((resolve, reject) => {
           resolvers.push(() => {
             if (index === 1 || index === 3) reject(new Error(`fail-${index}`));
-            else resolve({ ...p, editable: true, at: 200 } as never);
+            else {
+              // Like the server, merge the patch into the stored record and answer the whole record.
+              stored = { ...stored, ...p };
+              resolve({ ...stored, editable: true, at: 200 } as never);
+            }
           });
         }) as never;
       }
@@ -506,6 +513,9 @@ describe("Settings › How Manut answers (item 237x)", () => {
     const { createRuntime } = await import("../runtime");
     const rt = createRuntime();
     await rt.connect();
+    // The runtime is not open while the read fails, so only its later `open` event can wake the page.
+    rt.status = "closed";
+    const connectSpy = vi.spyOn(rt, "connect").mockResolvedValue();
     const handlers: Array<(s: "connecting" | "open" | "closed") => void> = [];
     const statusSpy = vi.spyOn(rt, "onStatus").mockImplementation((h) => {
       handlers.push(h);
@@ -538,6 +548,197 @@ describe("Settings › How Manut answers (item 237x)", () => {
     } finally {
       spy.mockRestore();
       statusSpy.mockRestore();
+      connectSpy.mockRestore();
+      rt.close();
+    }
+  });
+
+  it("sends nothing for a save whose workspace was left while the connection opened, and drops one that settles after a switch", async () => {
+    const { createRuntime } = await import("../runtime");
+    const rt = createRuntime();
+    await rt.connect();
+    let releaseSet!: (v: unknown) => void;
+    const sets: Array<Record<string, unknown>> = [];
+    let reads = 0;
+    const spy = vi.spyOn(rt, "request").mockImplementation((op, params) => {
+      if (op === "answers.read") {
+        reads += 1;
+        return Promise.resolve(
+          (reads === 1
+            ? { shop: OWN_SHOP, tone: "friendly", length: "normal", instructions: "", editable: true, at: null }
+            : { shop: HELPED_SHOP, tone: "plain", length: "detailed", instructions: "Helped text.", editable: false, at: 5 }) as never,
+        );
+      }
+      if (op === "answers.set") {
+        sets.push(params as Record<string, unknown>);
+        return new Promise((resolve) => {
+          releaseSet = resolve;
+        }) as never;
+      }
+      return Promise.resolve({} as never);
+    });
+    try {
+      act(() => root.render(<HowAnswersPage client={rt} />));
+      await flush();
+      const formalBtn = [...host.querySelectorAll<HTMLButtonElement>('[data-testid="ans-tone"] button')].find(
+        (b) => b.textContent === t("ans.tone.formal"),
+      )!;
+      await act(async () => {
+        formalBtn.click();
+      });
+      await flush();
+      expect(sets).toEqual([{ shop: OWN_SHOP, tone: "formal" }]);
+      await act(async () => {
+        await getStore().actions.switchShop(HELPED_SHOP);
+      });
+      await flush();
+      const shown = () => ({
+        tone: host.querySelector('[data-testid="ans-tone-readonly"]')?.textContent,
+        length: host.querySelector('[data-testid="ans-length-readonly"]')?.textContent,
+        instructions: host.querySelector('[data-testid="ans-instructions-readonly"]')?.textContent,
+        modes: host.querySelectorAll('[data-testid="ans-tone"]').length,
+      });
+      const before = shown();
+      expect(before).toEqual({
+        tone: t("ans.tone.plain"),
+        length: t("ans.length.detailed"),
+        instructions: "Helped text.",
+        modes: 0,
+      });
+      // The first workspace's write settles late: nothing of it reaches the second workspace.
+      await act(async () => {
+        releaseSet({ shop: OWN_SHOP, tone: "formal", length: "normal", instructions: "", editable: true, at: 9 });
+      });
+      await flush();
+      expect(shown()).toEqual(before);
+      expect(sets.every((p) => p.shop === OWN_SHOP)).toBe(true);
+    } finally {
+      spy.mockRestore();
+      rt.close();
+    }
+  });
+
+  it("does not show the previous workspace's settings for the first render after a switch", async () => {
+    const { createRuntime } = await import("../runtime");
+    const rt = createRuntime();
+    await rt.connect();
+    let reads = 0;
+    const spy = vi.spyOn(rt, "request").mockImplementation((op) => {
+      if (op !== "answers.read") return Promise.resolve({} as never);
+      reads += 1;
+      return Promise.resolve(
+        (reads === 1
+          ? { shop: OWN_SHOP, tone: "formal", length: "short", instructions: "Owner text.", editable: true, at: 1 }
+          : { shop: HELPED_SHOP, tone: "plain", length: "detailed", instructions: "Helped text.", editable: false, at: 2 }) as never,
+      );
+    });
+    const frames: Array<string | undefined> = [];
+    const observer = new MutationObserver(() => {
+      frames.push(host.querySelector<HTMLTextAreaElement>('[data-testid="ans-instructions"]')?.value);
+    });
+    try {
+      act(() => root.render(<HowAnswersPage client={rt} />));
+      await flush();
+      expect(host.querySelector<HTMLTextAreaElement>('[data-testid="ans-instructions"]')?.value).toBe("Owner text.");
+      observer.observe(host, { childList: true, subtree: true, characterData: true, attributes: true });
+      await act(async () => {
+        await getStore().actions.switchShop(HELPED_SHOP);
+      });
+      await flush();
+      // No committed frame between the switch and the helped workspace's load held the owner's text.
+      expect(frames).not.toContain("Owner text.");
+    } finally {
+      observer.disconnect();
+      spy.mockRestore();
+      rt.close();
+    }
+  });
+
+  it("queues a submit of the old text behind a pending different submit instead of treating it as no change", async () => {
+    const saves: string[] = [];
+    const onSave = vi.fn((text: string) => {
+      saves.push(text);
+      return new Promise<void>(() => {});
+    });
+    act(() =>
+      root.render(
+        <HowAnswersView
+          shop="pilot:shop-a"
+          style={{ tone: "friendly", length: "normal", instructions: "Use bullets." }}
+          editable
+          offline={false}
+          loadError={null}
+          onTone={() => {}}
+          onLength={() => {}}
+          onInstructions={onSave}
+        />,
+      ),
+    );
+    const ta = host.querySelector<HTMLTextAreaElement>('[data-testid="ans-instructions"]')!;
+    const submit = () =>
+      act(() => {
+        ta.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true, cancelable: true }));
+      });
+    act(() => setNativeValue(ta, "Use paragraphs."));
+    submit();
+    // The first write has not returned, so the confirmed text is still "Use bullets.": asking for it again is a change.
+    act(() => setNativeValue(ta, "Use bullets."));
+    submit();
+    expect(saves).toEqual(["Use paragraphs.", "Use bullets."]);
+  });
+
+  it("reloads once when the read fails offline after the runtime already reported open", async () => {
+    const { createRuntime } = await import("../runtime");
+    const rt = createRuntime();
+    await rt.connect();
+    expect(rt.status).toBe("open");
+    let reads = 0;
+    let rejectFirst!: (e: unknown) => void;
+    const spy = vi.spyOn(rt, "request").mockImplementation((op) => {
+      if (op !== "answers.read") return Promise.resolve({} as never);
+      reads += 1;
+      if (reads === 1) {
+        return new Promise((_resolve, reject) => {
+          rejectFirst = reject;
+        }) as never;
+      }
+      return Promise.resolve({ shop: OWN_SHOP, tone: "plain", length: "normal", instructions: "", editable: true, at: null } as never);
+    });
+    try {
+      act(() => root.render(<HowAnswersPage client={rt} />));
+      await flush();
+      expect(reads).toBe(1);
+      // The `open` event came while the read was pending; only now does the read fail, with nothing left to wake it.
+      await act(async () => {
+        rejectFirst({ code: "offline", message: t("rt.offline") });
+      });
+      await flush();
+      expect(reads).toBe(2);
+      expect(host.querySelectorAll('[data-testid="row-offline"]')).toHaveLength(0);
+    } finally {
+      spy.mockRestore();
+      rt.close();
+    }
+  });
+
+  it("does not reload in a loop when the runtime is open but every read still fails offline", async () => {
+    const { createRuntime } = await import("../runtime");
+    const rt = createRuntime();
+    await rt.connect();
+    let reads = 0;
+    const spy = vi.spyOn(rt, "request").mockImplementation((op) => {
+      if (op !== "answers.read") return Promise.resolve({} as never);
+      reads += 1;
+      return Promise.reject({ code: "offline", message: t("rt.offline") });
+    });
+    try {
+      act(() => root.render(<HowAnswersPage client={rt} />));
+      await flush();
+      await flush();
+      expect(reads).toBe(2);
+      expect(host.querySelectorAll('[data-testid="row-offline"]').length).toBe(3);
+    } finally {
+      spy.mockRestore();
       rt.close();
     }
   });

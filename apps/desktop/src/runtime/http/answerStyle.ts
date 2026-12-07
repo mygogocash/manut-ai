@@ -17,7 +17,7 @@ import {
   isAnswerLength,
   isAnswerTone,
   MAX_ANSWER_INSTRUCTIONS_CHARS,
-  validateAnswerStyle,
+  validateAnswerStylePatch,
   type AnswerStyleOps,
   type WorkspaceAnswerStyle,
 } from "../answerStyle";
@@ -86,22 +86,23 @@ export function answerStyleHandlers(link: OwnerLink): Handlers {
     "answers.set": async (p) => {
       link.live();
       const shop = targetOwner(p.shop);
-      const checked = validateAnswerStyle({ tone: p.tone, length: p.length, instructions: p.instructions });
+      const checked = validateAnswerStylePatch(Object.fromEntries(Object.entries(p).filter(([name]) => name !== "shop")));
       if (!checked.ok) throw refusal(checked.reason, true);
+      const payload = { ...checked.patch };
       // Mask any pasted secrets client-side before PUT so credentials never leave the device and match stored text.
-      const masked = checkAnswerInstructions(maskSecrets(checked.style.instructions));
-      if (!masked.ok) throw refusal(masked.reason === "invalid_type" ? "invalid_request" : masked.reason, true);
-      const payload = {
-        tone: checked.style.tone,
-        length: checked.style.length,
-        instructions: masked.instructions,
-      };
+      if (payload.instructions !== undefined) {
+        const masked = checkAnswerInstructions(maskSecrets(payload.instructions));
+        if (!masked.ok) throw refusal(masked.reason === "invalid_type" ? "invalid_request" : masked.reason, true);
+        payload.instructions = masked.instructions;
+      }
+      // Only the changed fields go, and the API merges them into its stored record, so a save never writes back an
+      // older copy of a field this client did not change.
       const decoded = decodeAnswerStyle(ok(await link.put(shop, ANSWER_STYLE_PATH, payload), shop, true));
       if (
         !decoded ||
-        decoded.tone !== payload.tone ||
-        decoded.length !== payload.length ||
-        decoded.instructions !== payload.instructions
+        (payload.tone !== undefined && decoded.tone !== payload.tone) ||
+        (payload.length !== undefined && decoded.length !== payload.length) ||
+        (payload.instructions !== undefined && decoded.instructions !== payload.instructions)
       ) {
         throw new OpError("unavailable", t("rt.change.unreadable"));
       }

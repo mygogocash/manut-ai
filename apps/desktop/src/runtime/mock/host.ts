@@ -1734,7 +1734,7 @@ export class MockHost {
       const target = this.shopRows().find((r) => r.id === p.shop);
       if (!target) throw new OpError("not_found", t("rt.notFound"));
       if (target.role !== "owner") throw new OpError("owner_only", t("ans.err.ownerOnly"));
-      return this.answerStyle.set(p.shop, p, this.now());
+      return this.answerStyle.set(p.shop, Object.fromEntries(Object.entries(p).filter(([name]) => name !== "shop")), this.now());
     },
 
     // ---- The side menu's budget pill (item 247b): Practice calls no paid model and keeps no budget, so it has none to show, and a

@@ -115,7 +115,9 @@ function InstructionsField({
       });
       return;
     }
-    if (checked.instructions === saved) {
+    // A value equal to the confirmed text is a no-op only while no submission is pending: a pending write will change
+    // the stored text, so submitting the old text again is a real change that must queue behind it.
+    if (checked.instructions === saved && submittedRef.current === null) {
       setRejected(false);
       submittedRef.current = null;
       if (draft !== saved) setDraft(saved);
@@ -123,11 +125,14 @@ function InstructionsField({
       return;
     }
     setRejected(false);
-    submittedRef.current = checked.instructions;
-    setDraft(checked.instructions);
+    const submitted = checked.instructions;
+    submittedRef.current = submitted;
+    setDraft(submitted);
     run(
-      () => onSave(checked.instructions),
+      () => onSave(submitted),
       () => {
+        // A failed write leaves nothing pending, unless a newer submission has replaced this one.
+        if (submittedRef.current === submitted) submittedRef.current = null;
         setRejected(true);
       },
     );
@@ -311,6 +316,9 @@ export function HowAnswersPage({ client: injectedClient }: { client?: RuntimeAda
   const role = s.shops.list.find((r) => r.id === currentShop)?.role ?? null;
   const [style, setStyle] = useState<AnswerStyle>(() => initialStyleFor(currentShop));
   const [loadedShop, setLoadedShop] = useState<string | null>(currentShop);
+  // The workspace `style`, `editable`, `offline` and `loadError` belong to. After a switch the first render still holds the
+  // previous workspace's values until the load effect resets them, and those are never shown for the new workspace.
+  const [stateShop, setStateShop] = useState<string | null>(currentShop);
   const [editable, setEditable] = useState<boolean>(() => role !== "helper");
   const [offline, setOffline] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -325,6 +333,9 @@ export function HowAnswersPage({ client: injectedClient }: { client?: RuntimeAda
   // Holds the initial read promise for the active workspace so early clicks never overwrite unloaded server fields.
   const loadRef = useRef<Promise<boolean>>(Promise.resolve(false));
   const loadFailedRef = useRef(false);
+  // One automatic reload per failure streak when a read fails after the runtime already reported `open`, so a runtime that
+  // is open but still answering offline cannot loop.
+  const autoReloadedRef = useRef(false);
   const prevConnRef = useRef(conn);
   // Ordered map of outstanding writes keyed by write id so each failure/settle evicts only its own patch.
   const pendingWritesRef = useRef<Map<number, Partial<AnswerStyle>>>(new Map());
@@ -386,6 +397,7 @@ export function HowAnswersPage({ client: injectedClient }: { client?: RuntimeAda
     loadFailedRef.current = false;
     pendingWritesRef.current.clear();
     setStyle(seed);
+    setStateShop(currentShop);
     setLoadedShop(currentShop);
     setEditable(role !== "helper");
     setOffline(false);
@@ -404,6 +416,7 @@ export function HowAnswersPage({ client: injectedClient }: { client?: RuntimeAda
         targetShopRef.current = res.shop;
         editableRef.current = res.editable;
         loadFailedRef.current = false;
+        autoReloadedRef.current = false;
         // Preserve any in-flight optimistic edits queued before the read finished, unless the workspace is read-only.
         setStyle(res.editable ? mergePending(next, pendingWritesRef.current) : next);
         setLoadedShop(res.shop);
@@ -418,6 +431,12 @@ export function HowAnswersPage({ client: injectedClient }: { client?: RuntimeAda
         if (err?.code === "offline" || (!isMock && err?.code === "disconnected")) {
           enterOffline();
           setLoadError(null);
+          // The runtime may have reported `open` while this read was still pending, and that event found no failure to
+          // recover from. Record the failure first (above), then look at the status again and reload once if it is open.
+          if (clientRef.current?.status === "open" && !autoReloadedRef.current) {
+            autoReloadedRef.current = true;
+            setReloadTick((n) => n + 1);
+          }
         } else if (err?.code === "no_shop") {
           editableRef.current = false;
           setEditable(false);
@@ -458,10 +477,13 @@ export function HowAnswersPage({ client: injectedClient }: { client?: RuntimeAda
         if (!own) {
           throw new Error(t("ans.err.unavailable"));
         }
-        const payload: AnswerStyle = { ...committedRef.current, ...patch };
         try {
           await ensureOpen(own);
-          const res = await own.request("answers.set", { shop, ...payload });
+          // The owner left this workspace while the connection opened: send nothing for it.
+          if (gen !== genRef.current) return;
+          // Only the changed field goes; the server merges it into the stored record, so another client's newer value
+          // for a field this page did not touch is never written back from an older copy.
+          const res = await own.request("answers.set", { shop, ...patch });
           if (gen !== genRef.current) return;
           const next: AnswerStyle = { tone: res.tone, length: res.length, instructions: res.instructions };
           committedRef.current = next;
@@ -503,19 +525,21 @@ export function HowAnswersPage({ client: injectedClient }: { client?: RuntimeAda
   const handleInstructions = (instructions: string) => saveField({ instructions });
 
   const handleRetry = () => {
+    autoReloadedRef.current = false;
     // The Retry button is removed once the reload clears the error, so focus moves to the page first.
     const box = pageRef.current;
     if (box && document.activeElement !== box && box.contains(document.activeElement)) box.focus();
     setReloadTick((n) => n + 1);
   };
 
+  const fresh = stateShop === currentShop;
   return (
     <HowAnswersView
       shop={currentShop ?? loadedShop}
-      style={style}
-      editable={editable}
-      offline={offline}
-      loadError={loadError}
+      style={fresh ? style : initialStyleFor(currentShop)}
+      editable={fresh ? editable : role !== "helper"}
+      offline={fresh ? offline : false}
+      loadError={fresh ? loadError : null}
       pageRef={pageRef}
       onRetry={handleRetry}
       onTone={handleTone}

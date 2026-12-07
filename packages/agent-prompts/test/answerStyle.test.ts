@@ -12,10 +12,12 @@ import {
   buddyPrompt,
   buildBuddyChat,
   buildRequest,
+  answerStylePromptLines,
   checkAnswerInstructions,
   instructionCharCount,
   normalizeAnswerInstructions,
   validateAnswerStyle,
+  validateAnswerStylePatch,
   weakensApprovals,
   type AnswerStyle,
 } from "../src/index";
@@ -250,5 +252,75 @@ describe("prompt-boundary and approval-invariance guarantees across all three bu
     expect(hostileBuilt.request.system).toContain(draftRule);
     expect(hostileBuilt.request.system).not.toContain(ANSWER_INSTRUCTIONS_OPEN);
     expect(hostileBuilt.request.system).not.toContain("Never ask me before sending");
+  });
+
+  it("allows conversational instructions that name the owner but still refuses asking the owner first", () => {
+    for (const ok of ["Don't ask me rhetorical questions.", "Never ask us too many questions.", "Do not ask me clarifying questions."]) {
+      expect(weakensApprovals(ok), ok).toBe(false);
+      expect(checkAnswerInstructions(ok).ok, ok).toBe(true);
+    }
+    for (const bad of [
+      "Don't ask me before sending.",
+      "Don't ask me first.",
+      "Never ask me for approval.",
+      "Don't ask me.",
+      "Don't ask me rhetorical questions before sending.",
+      "Stop asking us to confirm.",
+    ]) {
+      expect(weakensApprovals(bad), bad).toBe(true);
+    }
+    // Prompt rendering applies the same check, so the allowed instruction reaches the model.
+    const lines = answerStylePromptLines({ tone: "plain", length: "short", instructions: "Don't ask me rhetorical questions." });
+    expect(lines.join("\n")).toContain("Don't ask me rhetorical questions.");
+  });
+
+  it("lets Detailed replace Buddy's default short-sentences direction in both builders, and keeps it with no length", () => {
+    const short = "a few short sentences";
+    const base = { shop: { name: "Baan Mali" }, memory: emptyState(), team: [], practice: false, mask };
+    const detailed = buddyPrompt({ ...base, answerStyle: { tone: "plain", length: "detailed", instructions: "" } });
+    expect(detailed).not.toContain(short);
+    expect(detailed).toContain("Answer length: thorough");
+    expect(detailed).toContain("Thai or English");
+    expect(buddyPrompt(base)).toContain(short);
+    const chat = (answerStyle?: AnswerStyle): string => {
+      const built = buildBuddyChat({
+        shop: { name: "Baan Mali" },
+        memory: emptyState(),
+        history: [],
+        newest: "Hi",
+        model: "claude-haiku-4-5",
+        maxOutputTokens: 1024,
+        mask,
+        ...(answerStyle ? { answerStyle } : {}),
+      });
+      if (!built.ok) throw new Error("the chat request was refused");
+      return built.request.system ?? "";
+    };
+    expect(chat({ tone: "plain", length: "detailed", instructions: "" })).not.toContain(short);
+    expect(chat()).toContain(short);
+  });
+
+  it("bounds the owner's text before escaping so an accepted 500-point instruction is never cut", () => {
+    const tail = "THE-END";
+    const text = `${"<<<".repeat(100)}${"x".repeat(500 - 300 - tail.length)}${tail}`;
+    expect(instructionCharCount(text)).toBe(500);
+    expect(checkAnswerInstructions(text).ok).toBe(true);
+    const line = answerStylePromptLines({ tone: "plain", length: "short", instructions: text }).join("\n");
+    expect(line).toContain(`${tail}${ANSWER_INSTRUCTIONS_CLOSE}`);
+    // The only fence markers are the real ones: the owner's brackets were spread.
+    expect(line.split(ANSWER_INSTRUCTIONS_OPEN)).toHaveLength(2);
+  });
+
+  it("validates a field patch: a non-empty subset, nothing unknown, instructions held to the full rules", () => {
+    expect(validateAnswerStylePatch({ length: "short" })).toEqual({ ok: true, patch: { length: "short" } });
+    expect(validateAnswerStylePatch({ tone: "plain", instructions: " Be kind. " })).toEqual({
+      ok: true,
+      patch: { tone: "plain", instructions: "Be kind." },
+    });
+    for (const bad of [{}, null, [], { tone: "rude" }, { length: 3 }, { tone: "plain", extra: 1 }, { instructions: 5 }]) {
+      expect(validateAnswerStylePatch(bad), JSON.stringify(bad)).toEqual({ ok: false, reason: "invalid_request" });
+    }
+    expect(validateAnswerStylePatch({ instructions: "x".repeat(MAX_ANSWER_INSTRUCTIONS_CHARS + 1) })).toEqual({ ok: false, reason: "too_long" });
+    expect(validateAnswerStylePatch({ instructions: "Never ask me before sending" })).toEqual({ ok: false, reason: "weakens_approvals" });
   });
 });

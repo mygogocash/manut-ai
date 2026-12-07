@@ -54,12 +54,20 @@ function serveAnswerStyle(
       if (!who || served?.refused.has(req.bearer!)) return { status: 401, json: { error: "unauthorized" } };
       if (who.role !== "owner") return { status: 403, json: { error: "owner_only" } };
       const body = req.body as Record<string, unknown> | null;
-      if (!body || typeof body.tone !== "string" || typeof body.length !== "string" || typeof body.instructions !== "string") {
+      // Like the API, a body is a non-empty subset of the three fields and is merged into the stored record.
+      const names = body ? Object.keys(body) : [];
+      if (
+        !body ||
+        names.length === 0 ||
+        names.some((n) => n !== "tone" && n !== "length" && n !== "instructions") ||
+        names.some((n) => typeof body[n] !== "string")
+      ) {
         return { status: 400, json: { error: "invalid_request" } };
       }
       const forced = over.put?.();
       if (forced) return forced;
-      const record = { tone: body.tone, length: body.length, instructions: body.instructions, updatedAt: iso(Date.now()) };
+      const before = kept.get(who.shop) ?? { tone: "friendly", length: "normal", instructions: "", updatedAt: null };
+      const record = { ...before, ...(body as Record<string, string>), updatedAt: iso(Date.now()) };
       kept.set(who.shop, record);
       return { status: 200, json: record };
     });
@@ -197,5 +205,26 @@ describe("Connected runtime Settings › How Manut answers (item 237x)", () => {
     const put = api.calls.find((c) => c.method === "PUT" && c.path === ANSWER_STYLE_PATH);
     expect(put).toBeDefined();
     expect(JSON.stringify(put!.body)).not.toContain(secret);
+  });
+
+  it("sends only the changed field so a stale copy of the others is never written back", async () => {
+    const { api, kept, ask } = await open();
+    // Another client saved Formal and a note while this one still shows Friendly.
+    kept.set(SHOP_A.id, { tone: "formal", length: "normal", instructions: "Newer note.", updatedAt: iso(T0) });
+    const saved = await ask("answers.set", { shop: SHOP_A.id, length: "short" });
+    const put = api.calls.filter((c) => c.method === "PUT" && c.path === ANSWER_STYLE_PATH).at(-1);
+    expect(put!.body).toEqual({ length: "short" });
+    expect(saved).toMatchObject({ tone: "formal", length: "short", instructions: "Newer note." });
+    expect(kept.get(SHOP_A.id)).toMatchObject({ tone: "formal", length: "short", instructions: "Newer note." });
+  });
+
+  it("refuses an empty save and an unknown field with nothing sent", async () => {
+    const { api, ask } = await open();
+    const putsBefore = api.calls.filter((c) => c.method === "PUT" && c.path === ANSWER_STYLE_PATH).length;
+    expect(await refusal(ask("answers.set", { shop: SHOP_A.id }))).toMatchObject({ code: "invalid_request" });
+    expect(
+      await refusal(ask("answers.set", { shop: SHOP_A.id, tone: "plain", extra: 1 } as never)),
+    ).toMatchObject({ code: "invalid_request" });
+    expect(api.calls.filter((c) => c.method === "PUT" && c.path === ANSWER_STYLE_PATH)).toHaveLength(putsBefore);
   });
 });

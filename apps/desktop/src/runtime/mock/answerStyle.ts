@@ -15,6 +15,7 @@ import {
   isAnswerTone,
   MAX_ANSWER_INSTRUCTIONS_CHARS,
   validateAnswerStyle,
+  validateAnswerStylePatch,
   type AnswerStyle,
   type WorkspaceAnswerStyle,
 } from "../answerStyle";
@@ -108,30 +109,43 @@ export class PracticeAnswerStyle {
 
   /** Validates, masks secrets, and saves `input` for `shop`, requiring durable storage read-back so unavailable or
    *  refused storage throws `storage_refused` instead of silently succeeding in memory alone. */
-  set(shop: string, input: { tone: unknown; length: unknown; instructions: unknown }, now: number): WorkspaceAnswerStyle {
+  set(shop: string, input: { tone?: unknown; length?: unknown; instructions?: unknown }, now: number): WorkspaceAnswerStyle {
     if (shop === this.helpedShop) throw new OpError("owner_only", t("ans.err.ownerOnly"));
-    const checked = validateAnswerStyle(input);
-    if (!checked.ok) {
-      if (checked.reason === "too_long") {
+    const patched = validateAnswerStylePatch(input);
+    if (!patched.ok) {
+      if (patched.reason === "too_long") {
         throw new OpError("too_long", t("ans.err.tooLong", { max: MAX_ANSWER_INSTRUCTIONS_CHARS }));
       }
-      if (checked.reason === "weakens_approvals") {
+      if (patched.reason === "weakens_approvals") {
         throw new OpError("weakens_approvals", t("ans.err.weakensApprovals"));
       }
       throw new OpError("invalid_request", t("rt.change.refused"));
     }
     // Mask pasted secrets before saving to localStorage or memory so credentials are never persisted verbatim.
-    const masked = checkAnswerInstructions(maskSecrets(checked.style.instructions));
-    if (!masked.ok) {
-      if (masked.reason === "too_long") {
-        throw new OpError("too_long", t("ans.err.tooLong", { max: MAX_ANSWER_INSTRUCTIONS_CHARS }));
+    let instructions = patched.patch.instructions;
+    if (instructions !== undefined) {
+      const masked = checkAnswerInstructions(maskSecrets(instructions));
+      if (!masked.ok) {
+        if (masked.reason === "too_long") {
+          throw new OpError("too_long", t("ans.err.tooLong", { max: MAX_ANSWER_INSTRUCTIONS_CHARS }));
+        }
+        if (masked.reason === "weakens_approvals") {
+          throw new OpError("weakens_approvals", t("ans.err.weakensApprovals"));
+        }
+        throw new OpError("invalid_request", t("rt.change.refused"));
       }
-      if (masked.reason === "weakens_approvals") {
-        throw new OpError("weakens_approvals", t("ans.err.weakensApprovals"));
-      }
-      throw new OpError("invalid_request", t("rt.change.refused"));
+      instructions = masked.instructions;
     }
-    const next: StoredEntry = { ...checked.style, instructions: masked.instructions, at: now };
+    // Merge onto what is kept now, so a field this save did not name keeps its stored value.
+    const current = this.read(shop, true);
+    const checked = {
+      style: {
+        tone: patched.patch.tone ?? current.tone,
+        length: patched.patch.length ?? current.length,
+        instructions: instructions ?? current.instructions,
+      },
+    };
+    const next: StoredEntry = { ...checked.style, at: now };
     if (this.isDurable(shop)) {
       const store = this.activeStorage();
       if (!store) throw new OpError("storage_refused", t("set.saveNotKept"));

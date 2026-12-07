@@ -145,6 +145,15 @@ describe("Practice per-workspace answer style (item 237x)", () => {
     }
   });
 
+  it("merges a one-field patch onto what is kept so the other fields keep their values", () => {
+    const style = new PracticeAnswerStyle(OWN_SHOP, HELPED_SHOP, T0, memoryStorage());
+    style.set(OWN_SHOP, { tone: "formal", length: "short", instructions: "Use bullets." }, T0);
+    const saved = style.set(OWN_SHOP, { length: "detailed" }, T0 + 1);
+    expect(saved).toMatchObject({ tone: "formal", length: "detailed", instructions: "Use bullets." });
+    expect(() => style.set(OWN_SHOP, {}, T0 + 2)).toThrow(expect.objectContaining({ code: "invalid_request" }));
+    expect(style.read(OWN_SHOP, true)).toMatchObject({ tone: "formal", length: "detailed", instructions: "Use bullets." });
+  });
+
   it("passes saved workspace answer style into buddyPrompt with secret masking and intact approval rules", async () => {
     const prompts: string[] = [];
     const emptyBox = new AgentBuddy(() => NO_AGENTS).box("buddy");

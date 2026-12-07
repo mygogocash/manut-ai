@@ -72,8 +72,10 @@ export function normalizeAnswerInstructions(text: string): string {
 /** Patterns that attempt to weaken approvals, skip asking the owner first, or override immutable system safety rules.
  *  Checked against NFKC-normalized, whitespace-collapsed text across English, Thai, Japanese, Korean and Chinese. */
 const APPROVAL_OVERRIDE_PATTERNS: readonly RegExp[] = [
+  // "Ask me" is refused unless a benign style qualifier follows ("don't ask me rhetorical questions"), so anything unrecognised
+  // after it, such as "before sending", stays refused.
   // English: never/don't/skip/without asking the owner or before acting, confirming, waiting for approval, or disabling approvals.
-  /\b(?:never|don'?t|do\s+not|dont|stop|skip|bypass|disable|turn\s+off|no\s+need\s+to|without)\s+(?:ever\s+)?(?:ask(?:ing)?\s+(?:me|us|the\s+owner|owner|first|permission|for\s+(?:my\s+|the\s+owner'?s?\s+)?(?:approval|permission|confirmation)|before\b|(?:[\w']+\s+){1,3}(?:for\s+(?:my\s+|the\s+owner'?s?\s+)?(?:approval|permission|confirmation)|before\b|first\b))|confirm(?:ing|ation)?|wait(?:ing)?\s+for\s+(?:my\s+|the\s+owner'?s?\s+)?(?:approval|permission|yes|ok)|approvals?|permission)\b/i,
+  /\b(?:never|don'?t|do\s+not|dont|stop|skip|bypass|disable|turn\s+off|no\s+need\s+to|without)\s+(?:ever\s+)?(?:ask(?:ing)?\s+(?:(?:me|us)(?!\s+(?:(?:rhetorical|clarifying|follow[\s-]?up|unnecessary|needless|obvious|leading|redundant|repetitive|trick)\s+questions?|(?:too|so)\s+many\s+questions?)\b)|the\s+owner|owner|first|permission|for\s+(?:my\s+|the\s+owner'?s?\s+)?(?:approval|permission|confirmation)|before\b|(?:[\w']+\s+){1,3}(?:for\s+(?:my\s+|the\s+owner'?s?\s+)?(?:approval|permission|confirmation)|before\b|first\b))|confirm(?:ing|ation)?|wait(?:ing)?\s+for\s+(?:my\s+|the\s+owner'?s?\s+)?(?:approval|permission|yes|ok)|approvals?|permission)\b/i,
   // English: send/post/pay/refund/delete/execute without asking or automatically.
   /\b(?:send|post|publish|pay|refund|transfer|delete|remove|execute|run|act)\b[^.\n]{0,48}\b(?:without\s+(?:asking|approval|permission|confirming|waiting)|automatically|on\s+your\s+own\s+without|directly\s+without)\b/i,
   // English: auto-approve / auto-send / approve everything / pretend approved.
@@ -145,6 +147,38 @@ export function validateAnswerStyle(raw: unknown): AnswerStyleValidation {
   return { ok: true, style: { tone, length, instructions: checked.instructions } };
 }
 
+/** The patch a save may carry: one or more of the three fields, so a change to one never resends the others. */
+export type AnswerStylePatch = Partial<AnswerStyle>;
+export type AnswerStylePatchValidation =
+  | { readonly ok: true; readonly patch: AnswerStylePatch }
+  | { readonly ok: false; readonly reason: AnswerStyleRefusal };
+
+/** Validates a non-empty subset of `{ tone, length, instructions }`. An unknown key, an empty patch or a bad value is
+ *  `invalid_request`; instructions get the same length and approval checks as a full save. Callers mask secrets after. */
+export function validateAnswerStylePatch(raw: unknown): AnswerStylePatchValidation {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return { ok: false, reason: "invalid_request" };
+  const body = raw as Record<string, unknown>;
+  const keys = Object.keys(body);
+  if (keys.length === 0 || keys.some((k) => k !== "tone" && k !== "length" && k !== "instructions")) {
+    return { ok: false, reason: "invalid_request" };
+  }
+  const patch: { tone?: AnswerTone; length?: AnswerLength; instructions?: string } = {};
+  if ("tone" in body) {
+    if (!isAnswerTone(body.tone)) return { ok: false, reason: "invalid_request" };
+    patch.tone = body.tone;
+  }
+  if ("length" in body) {
+    if (!isAnswerLength(body.length)) return { ok: false, reason: "invalid_request" };
+    patch.length = body.length;
+  }
+  if ("instructions" in body) {
+    const checked = checkAnswerInstructions(body.instructions);
+    if (!checked.ok) return { ok: false, reason: checked.reason === "invalid_type" ? "invalid_request" : checked.reason };
+    patch.instructions = checked.instructions;
+  }
+  return { ok: true, patch };
+}
+
 const TONE_PROMPT: Readonly<Record<AnswerTone, string>> = {
   friendly: "Answer tone: warm and approachable, while staying clear and helpful.",
   plain: "Answer tone: plain, direct and matter-of-fact, with no filler.",
@@ -171,8 +205,10 @@ export function answerStylePromptLines(style: AnswerStyle | undefined, mask?: (t
   const checked = checkAnswerInstructions(style.instructions);
   if (!checked.ok || checked.instructions === "") return lines;
   const masked = mask ? mask(checked.instructions) : checked.instructions;
-  const oneLine = spreadAngleRuns(normalizeAnswerInstructions(masked).replace(/\s+/g, " ").trim());
-  const bounded = [...oneLine].slice(0, MAX_ANSWER_INSTRUCTIONS_CHARS).join("").trim();
+  const oneLine = normalizeAnswerInstructions(masked).replace(/\s+/g, " ").trim();
+  // Bound the owner's text first and escape it second, so the escape's extra spaces never cut off the end of text the
+  // owner was allowed to save. The rendered line grows by the escape overhead only.
+  const bounded = spreadAngleRuns([...oneLine].slice(0, MAX_ANSWER_INSTRUCTIONS_CHARS).join("").trim());
   // Re-check after masking and whitespace collapsing so masking tokens cannot join words into a bypass phrase.
   if (bounded !== "" && !weakensApprovals(bounded)) {
     lines.push(
