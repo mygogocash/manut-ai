@@ -12,7 +12,7 @@ import { motionDone } from "./motion";
 import { openCode } from "./start";
 
 const SHOTS = process.env.LANE_MARK_SHOTS;
-const ROOT = "/home/you/code/baanmali-preorder";
+const ROOT = "/home/you/code/northlight-portal";
 
 /** A Claude Code lane in `cwd`, started with `first`, as the + menu's Chat with Kit starts one (kit-lanes.spec.ts). */
 async function startIn(page: Page, first: string, cwd = ROOT): Promise<string> {
@@ -214,7 +214,7 @@ test("while a turn waits on its card no working ring turns anywhere, and the fac
   expect(await loops(page)).toEqual([]);
 
   // answered, the turn goes on: the ring is back while it works
-  await page.getByTestId("card-approval").getByRole("button", { name: "Allow once" }).click();
+  await page.getByTestId("card-approval").getByRole("button", { name: "Approve" }).click();
   await expect(page.getByTestId("face-waiting")).toHaveCount(0);
 });
 
@@ -231,7 +231,7 @@ for (const theme of ["light", "dark"] as const)
     const b = await startIn(page, "Thai date format");
     await send(page, b, "/kit fail");
     await expect(status(page)).toHaveText("Working");
-    const c = await startIn(page, "Fix stock sync with Shopee");
+    const c = await startIn(page, "Fix invoice sync with Xero");
     await send(page, c, "/kit install");
     await expect(page.getByTestId("card-approval")).toBeVisible();
     const d = await startIn(page, "Gift wrap option");

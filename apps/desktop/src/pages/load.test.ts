@@ -1,9 +1,18 @@
 // What a page knows about data it asked the runtime for: still waiting, there, or refused. A refusal keeps the
 // runtime's own code and words, so a page can say "not yet" in the connected runtime's own sentence.
 import { describe, expect, it } from "vitest";
-import { load, LOADING } from "./load";
+import { load, LOADING, newestOnly } from "./load";
 
 describe("what a page knows about what it asked for", () => {
+  it("keeps only the newest read's answer, so an older read that lands last is dropped", () => {
+    const counter = { current: 0 };
+    const first = newestOnly(counter);
+    expect(first()).toBe(true);
+    const second = newestOnly(counter);
+    expect(first()).toBe(false);
+    expect(second()).toBe(true);
+  });
+
   it("starts loading", () => {
     expect(LOADING).toEqual({ kind: "loading" });
   });

@@ -44,19 +44,27 @@ function refusedSends(entries: readonly Entry[]): Set<number> {
 function earlierRunsRenamed(entries: readonly Entry[]): Map<Entry, string> {
   const instances = new Map<string, Entry[][]>();
   const heardIn = new Map<string, number>();
+  // the journal sequence of the entry that closed each turn
+  const closedBy: number[] = [];
+  const turnOf = new Map<Entry, number>();
   let turn = 0;
   for (const e of entries) {
     const ev = e.event;
-    if (ev?.event === "turn.end" || ev?.event === "exit") turn++;
+    if (ev?.event === "turn.end" || ev?.event === "exit") closedBy[turn++] = e.seq;
     if (ev?.event !== "message" || typeof ev.id !== "string") continue;
     const list = instances.get(ev.id) ?? [];
     if (!list.length || heardIn.get(ev.id) !== turn) list.push([]);
     list[list.length - 1].push(e);
+    turnOf.set(e, turn);
     heardIn.set(ev.id, turn);
     instances.set(ev.id, list);
   }
   const renamed = new Map<Entry, string>();
-  for (const [id, list] of instances) list.slice(0, -1).forEach((group, n) => group.forEach((e) => renamed.set(e, `${id}#${n + 1}`)));
+  // The suffix is the journal sequence of the entry that closed the answer's turn. Compaction and paging remove the oldest entries by
+  // sequence, so a cut can fall inside one answer and take its first chunk; the later chunks and the turn's end stay, so this number
+  // does not move, where the sequence of the first retained chunk (or the place among the retained runs) would, and the id a saved
+  // snapshot kept would no longer be found (CodeRabbit, PR 428). Two answers of one id never share a turn, so the ids stay distinct.
+  for (const [id, list] of instances) list.slice(0, -1).forEach((group) => group.forEach((e) => renamed.set(e, `${id}#${closedBy[turnOf.get(group[0]!)!]}`)));
   return renamed;
 }
 
@@ -90,7 +98,7 @@ export function foldJournal(entries: readonly Entry[]): FoldedMsg[] {
  *  chat's input) goes too. Left in, one of them first in the chat would be the anchor `olderThan` looks for, would never be found,
  *  and the older history would be lost (CodeRabbit on #419). */
 export function journalHeldIds(ids: readonly string[]): string[] {
-  return ids.map((id) => id.replace(/^(?:r-)+/, "")).filter((id) => !id.startsWith("local-f"));
+  return ids.map((id) => id.replace(/^(?:r-)+/, "").replace(/~[\d.]+$/, "")).filter((id) => !id.startsWith("local-f"));
 }
 
 /** The folded messages that belong above `held` (the ids a restored chat shows already, without their `r-`): every message before
@@ -111,11 +119,19 @@ export function olderThan(folded: readonly FoldedMsg[], held: readonly string[])
 }
 
 /** The folded messages that belong below `held`: every message after the last one the chat holds. Used only where a chat could not
- *  be taken up live, so an answer the agent kept in the journal after the snapshot was saved still shows. With none in common
- *  nothing is below, since `olderThan` already put all of it above. */
-export function newerThan(folded: readonly FoldedMsg[], held: readonly string[]): FoldedMsg[] {
+ *  be taken up live, so an answer the agent kept in the journal after the snapshot was saved still shows. A chat that holds nothing
+ *  has nothing below, since `olderThan` already put all of it above. A chat that holds messages the journal no longer has (compaction
+ *  removed every one of them) shares no anchor, and `olderThan` drew nothing; the journal then holds only what came after the
+ *  snapshot, so all of it goes below the chat. That reading holds only for a journal newer than the snapshot: when journal appends
+ *  failed while snapshot saves went on (`journal.rs`, `write`), the readable journal holds only messages older than the snapshot,
+ *  and its ids are disjoint from the chat's all the same. `heldUntil`, the time of the chat's newest message, is the boundary that
+ *  tells the two apart: with no anchor, only what was kept after it goes below, so an older journal is never drawn under newer
+ *  messages (CodeRabbit, PR 428). Left out, nothing is known of the order and the whole journal goes, as before. */
+export function newerThan(folded: readonly FoldedMsg[], held: readonly string[], heldUntil?: number): FoldedMsg[] {
+  if (!held.length) return [];
   const have = new Set(held);
   let last = -1;
   folded.forEach((m, i) => { if (have.has(m.id)) last = i; });
-  return last < 0 ? [] : folded.slice(last + 1);
+  if (last >= 0) return folded.slice(last + 1);
+  return heldUntil === undefined ? [...folded] : folded.filter((m) => m.ts > heldUntil);
 }

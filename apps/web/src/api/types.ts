@@ -38,6 +38,17 @@ export type DeletionState = "awaiting_owner" | "deleting" | "deleted" | "decline
 /// What a deletion takes from a shop.
 export type DeletionGoes = { messages: number; replies: number; payments: number; lineConnected: boolean };
 
+/// A chat shared by link (gap-share-chat; docs/pilot-api.md, "Chat links"): the frozen copy `GET /v1/public/chats/{key}`
+/// answers to anyone with the link. Times are milliseconds since the epoch. `cut` says the chat was longer than the copy,
+/// which keeps its newest messages only. A message's `file` is a file's name, and only when the owner shared details.
+export type SharedChatView = {
+  title: string;
+  createdAt: number;
+  expiresAt: number;
+  cut: boolean;
+  messages: { from: "owner" | "buddy"; text: string; at: number; file?: string }[];
+};
+
 /// The owner's deletion page. `goes` is counted afresh while the shop's data is there and, once it is gone, is what
 /// the shop held when the operator asked.
 export type DeletionView = {
@@ -288,6 +299,8 @@ export type FeatureFlags = {
   shopFeed: boolean;
   artifactLinks: boolean;
   skillLinks: boolean;
+  /// Chat links (docs/pilot-api.md, "Chat links"): read-only copies of a chat shared as links for seven days.
+  chatLinks: boolean;
   buddyChat: boolean;
   /// Owner messages on LINE (docs/pilot-api.md, "Owner messages on LINE"): Manut AI's cards and morning brief to linked owners.
   ownerLine: boolean;
@@ -683,7 +696,7 @@ export const SIGN_IN_MEMBERS: readonly string[] = ["nam", "pim", "ton", "kit"];
 /// an id such as `nam`; one this console does not know yet is shown as it is.
 export type SignIn = {
   id: string;
-  /// The name people use: "Shopee Seller Centre".
+  /// The name people use: "Project board".
   site: string;
   /// 1 to 5 https origins: the only places the vault types this sign-in's password.
   origins: string[];
@@ -957,6 +970,10 @@ export interface PilotApi {
 
   /// The owner's deletion link: `GET /v1/pilot/deletions/{token}` and its decision.
   getDeletion(token: string): Promise<DeletionView>;
+
+  /// A chat shared by link: its read-only copy. Rejects with 410 `switched_off` or `expired` for a link that ended, and one
+  /// 404 for every other key, so a key is never confirmed.
+  getSharedChat(key: string): Promise<SharedChatView>;
   decideDeletion(token: string, approve: boolean): Promise<DeletionView>;
 
   /// The shop's own payments to Manut AI. Rejects with 409 `slip_already_recorded`, recording nothing, for a slip
@@ -1137,6 +1154,10 @@ export interface PilotApi {
   webChatPin(input: { shop: string; id: string; pinned: boolean }): Promise<WebAnswer>;
   /// `POST /v1/web/sign-out` with `{}`: ends every session the browser holds and clears its cookies.
   webSignOut(): Promise<void>;
+  /// `GET /v1/web/chat/link?shop=&thread=` (item 331b): one chat a link names, read as the chat read is. Resolves as
+  /// `webApprovals` does: 200 `{ thread, messages, next }`, 401 `signed_out`, and one 404 `chat_not_found` for a chat that
+  /// is not there and one the person may not see alike.
+  webChatByLink(shop: string, thread: string, before?: string): Promise<WebAnswer>;
   /// Workspace notifications (item 349; docs/pilot-api.md, "Workspace notifications"), each resolving as `webApprovals`
   /// does: `GET /v1/web/notify?shop=`, the person's settings and this browser's registration; `PUT /v1/web/notify/prefs`
   /// with exactly `{ shop, on }`; and `POST /v1/web/notify/device` with exactly `{ shop, web }`, this browser's

@@ -146,11 +146,21 @@ test("each receipt reads as the runtime's word and the card's words", async () =
   expect(new Set(seen.map((c) => c.command_id)).size).toBe(2);
 });
 
-test("a press carries the core's stamp of the ask the card shows, a question's too", async () => {
+test("a press carries the stamp of the ask its surface showed, a question's too", async () => {
   const t = await rig({ replay: [{ event: "turn.start" }] });
   t.live({ ...ask("r2"), ask_gen: 41 });
   t.live({ ...question("q1"), ask_gen: 42 });
-  await settleApprovalOutcome(t.store, "agent:s1", card("r2"), "once", undefined, { from: "card" });
-  await t.store.actions.respondClarify("q1", "a.txt", "agent:s1");
+  await settleApprovalOutcome(t.store, "agent:s1", { ...card("r2"), ask_gen: 41 }, "once", undefined, { from: "card" });
+  await t.store.actions.respondClarify("q1", "a.txt", "agent:s1", 42);
   expect(t.answers.map((a) => [a.request_id, a.ask_gen])).toEqual([["r2", 41], ["q1", 42]]);
+});
+
+test("a press whose surface showed an older ask keeps that stamp, and one that showed none is sent with none", async () => {
+  const t = await rig({ replay: [{ event: "turn.start" }] });
+  // the page's store holds the replacement ask (stamp 51); a window that still showed the first (stamp 50) presses
+  t.live({ ...ask("r3"), ask_gen: 51 });
+  await settleApprovalOutcome(t.store, "agent:s1", { ...card("r3"), ask_gen: 50 }, "once", undefined, { from: "window" });
+  t.live({ ...question("q2"), ask_gen: 61 });
+  await t.store.actions.respondClarify("q2", "a.txt", "agent:s1");
+  expect(t.answers.map((a) => [a.request_id, a.ask_gen])).toEqual([["r3", 50], ["q2", undefined]]);
 });

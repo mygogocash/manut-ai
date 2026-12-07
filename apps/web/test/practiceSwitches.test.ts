@@ -26,7 +26,7 @@ describe("practice mode's switches", () => {
   it("start with the pilot's three on, owner messages on LINE on for the practice account, and every other off", async () => {
     const api = createFakeApi({ now: () => NOW });
     expect(await api.getFlags()).toEqual({ officeInbound: true, officeCloud: true, officeExternalWrites: true,
-      officeRoutines: false, officeSharing: false, shopFeed: false, artifactLinks: false, skillLinks: false, buddyChat: false,
+      officeRoutines: false, officeSharing: false, shopFeed: false, artifactLinks: false, skillLinks: false, chatLinks: false, buddyChat: false,
       ownerLine: true, stripePayments: false });
   });
 

@@ -52,6 +52,18 @@ ring = { version = "0.17", default-features = false }
 # not hold: the hash only checks a frame's optional content checksum, and a damaged file is refused here by its decoding
 # error and by the byte cap instead.
 ruzstd = { version = "=0.9.1", default-features = false, features = ["std"] }
+# The terminal's stream masker (term_daemon/mask_stream.rs, item 205b) writes a masked key as one `•` per cell the key
+# took, so every column after it stays where it was. The page's emulator counts cells by Unicode's East Asian Width as
+# this crate does. MIT or Apache-2.0, no dependencies of its own.
+unicode-width = "0.2"
+# The terminal's shadow screen (term_daemon/mask_screen.rs, item 205d): a full-screen program paints the alternate screen
+# by cursor address, so a key on it is found only in a screen kept beside the page's, and the page is drawn from that
+# screen with the key's cells masked. doy's vt100 (MIT) keeps the cells and writes the escape codes that turn one screen
+# into another (`contents_diff`), which is the page's update. Three crates are new to the tree: vt100, vte (the parser
+# alacritty is built on, Apache-2.0 OR MIT) and arrayvec (MIT OR Apache-2.0); itoa, memchr and unicode-width are already
+# here. alacritty_terminal and termwiz are larger and bring their own event loops, threads or images
+# (docs/decisions/205d-alt-screen-mask.md). Pinned exactly: the masking reads its cells and its diff.
+vt100 = "=0.18.1"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

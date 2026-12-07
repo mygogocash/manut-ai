@@ -227,11 +227,11 @@ describe("the sentences that hold a time, a count or a choice, at their edges", 
     });
 
     it("holds the approval page's permission points as a list, with the shop's name where the English has it", () => {
-      const points = ownerStrings(locale).consentPoints("Baan Mali");
+      const points = ownerStrings(locale).consentPoints("Northlight Studio");
       expect(points.length).toBeGreaterThan(0);
       for (const point of points) expect(point.trim()).not.toBe("");
-      expect(points.some((point) => point.includes("Baan Mali"))).toBe(
-        ownerStrings("en").consentPoints("Baan Mali").some((point) => point.includes("Baan Mali")),
+      expect(points.some((point) => point.includes("Northlight Studio"))).toBe(
+        ownerStrings("en").consentPoints("Northlight Studio").some((point) => point.includes("Northlight Studio")),
       );
     });
   });

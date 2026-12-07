@@ -344,7 +344,16 @@ fn previous_0_1_1_v1_fixture_transfers_modes_retention_metadata_and_tombstone() 
     let (mut old, record) = old();
     // Pids are machine-local. Only substitute the live stand-in's kernel identity, not any layout field.
     manifest.sessions[0].session.process = record.process;
-    let expected = manifest.clone();
+    let mut expected = manifest.clone();
+    // The fixture is from before the masker, so its retained output may hold a credential: the successor drops it (the
+    // replay is then incomplete), and every session it hands on says its ring and stderr are masked.
+    expected.sessions[0].retained.output_bytes = 0;
+    expected.sessions[0].retained.dropped += 10;
+    expected.sessions[0].retained.complete = false;
+    for s in &mut expected.sessions {
+        s.masked = true;
+        s.stderr_masked = true;
+    }
     let snapshot = Snapshot {
         manifest,
         output: vec![b"old\n\x1b[?200".to_vec(), vec![]],
@@ -369,7 +378,7 @@ fn previous_0_1_1_v1_fixture_transfers_modes_retention_metadata_and_tombstone() 
     let mut adopted = receiver.join().unwrap();
     let received = adopted.snapshot().unwrap();
     assert_eq!(received.manifest, expected);
-    assert_eq!(received.output, [b"old\n\x1b[?200".to_vec(), vec![]]);
+    assert_eq!(received.output, [Vec::<u8>::new(), vec![]]);
     stop(&mut adopted);
     os::reap(record.process.pid);
 }

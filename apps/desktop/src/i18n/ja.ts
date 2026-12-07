@@ -26,6 +26,7 @@ import { canvas } from "./ja/canvas";
 import { card } from "./ja/card";
 import { carry } from "./ja/carry";
 import { chat } from "./ja/chat";
+import { clink } from "./ja/clink";
 import { cmp } from "./ja/cmp";
 import { cn } from "./ja/cn";
 import { codevisit } from "./ja/codevisit";
@@ -148,6 +149,7 @@ import { set } from "./ja/set";
 import { setfind } from "./ja/setfind";
 import { several } from "./ja/several";
 import { shops } from "./ja/shops";
+import { shr } from "./ja/shr";
 import { side } from "./ja/side";
 import { signin } from "./ja/signin";
 import { signup } from "./ja/signup";
@@ -224,6 +226,7 @@ export const ja: Record<Key, string> = {
   ...card,
   ...carry,
   ...chat,
+  ...clink,
   ...cmp,
   ...cn,
   ...codevisit,
@@ -346,6 +349,7 @@ export const ja: Record<Key, string> = {
   ...setfind,
   ...several,
   ...shops,
+  ...shr,
   ...side,
   ...signin,
   ...signup,

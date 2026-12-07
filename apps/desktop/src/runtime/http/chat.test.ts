@@ -128,7 +128,9 @@ describe("a message to Manut", () => {
     await req("chat.send", { bot: "buddy", text: "How were sales today?" });
     const { threads } = await req("thread.list", { bot: "buddy" });
     expect(chatRows(threads)).toEqual([
-      { thread: chatId(1), title: "How were sales today?", cwd: "", started_at: NOW / 1000, last: NOW / 1000, running: false, needs: false, message_count: 2, preview: "How were sales today?", kind: "chat" },
+      { thread: chatId(1), title: "How were sales today?", cwd: "", started_at: NOW / 1000, last: NOW / 1000, running: false, needs: false, message_count: 2, preview: "How were sales today?", kind: "chat",
+        // what a link to it names (item 331b): its workspace and its id on the API, nothing of its words
+        link: { workspace: SHOP_A.id, chat: chatId(1) } },
     ]);
     expect(api.to("GET", "/v1/chat/threads").map((c) => c.bearer)).toEqual([OWNER_A]);
     const open = await req("thread.open", { bot: "buddy", thread: chatId(1) });
@@ -160,6 +162,8 @@ describe("a conversation made with New thread", () => {
     const row = await req("thread.create", { bot: "buddy", key: "k1" });
     expect(row).toMatchObject({ title: "", message_count: 0, running: false, needs: false, kind: "chat", model: "", provider: "", reasoning: "" });
     expect(row.thread).toMatch(/^chat-new-/);
+    // it has no id on the API yet, so nothing to link to (item 331b)
+    expect(row.link).toBeUndefined();
     // asking again with the same key is the same conversation; nothing went anywhere
     expect((await req("thread.create", { bot: "buddy", key: "k1" })).thread).toBe(row.thread);
     expect(chatRows((await req("thread.list", { bot: "buddy" })).threads).map((r) => [r.thread, r.message_count])).toEqual([[row.thread, 0]]);
@@ -170,12 +174,17 @@ describe("a conversation made with New thread", () => {
     events.length = 0;
     await req("chat.send", { bot: "buddy", session: row.thread, text: "Plan next week's posts" });
     expect(posts(api)).toEqual([[OWNER_A, { text: "Plan next week's posts" }]]);
-    // the turn is the conversation's (`session`), and it is listed already, so nothing says it was added
+    // the turn is the conversation's (`session`); it is announced once, since the message gave it its id on the API and so its link
+    // (item 331b), and the store re-reads the list on that notice
     expect(turn(events)).toEqual([
       { event: "turn.start", bot: "buddy", session: row.thread, since: expect.any(Number) },
       { event: "message", bot: "buddy", session: row.thread, id: `${chatId(1)}/m2`, text: answerTo("Plan next week's posts") },
       { event: "turn.end", bot: "buddy", session: row.thread, outcome: "done", usage: { cost_satang: 3 } },
+      { event: "thread.added", bot: "buddy", session: row.thread, thread: row.thread, title: expect.any(String) },
     ]);
+    expect((await req("thread.list", { bot: "buddy" })).threads.find((r: { thread: string }) => r.thread === row.thread).link)
+      .toEqual({ workspace: expect.any(String), chat: chatId(1) });
+    events.length = 0;
     await req("chat.send", { bot: "buddy", session: row.thread, text: "Only Monday and Thursday" });
     expect(posts(api)[1]).toEqual([OWNER_A, { thread: chatId(1), text: "Only Monday and Thursday" }]);
     // listed once, under the name the screens know it by, with what the API says of it
