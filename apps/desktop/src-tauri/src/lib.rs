@@ -1592,6 +1592,25 @@ async fn workflows_replace(name: String, text: String, was: String) -> Result<St
         .map_err(|e| e.to_string())?
 }
 
+/// Settings › Workflows' Delete (item 271c): removes a workflow file only while it is still the text whose SHA-256 is `was`
+/// (workflows.rs `remove`), with its allowance. A short code on a refusal (`name`, `link`, `missing`, `changed`, `unwritable`).
+#[tauri::command]
+async fn workflows_remove(name: String, was: String) -> Result<(), String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || workflows::remove(&home, &name, &was).map_err(str::to_string)).await.map_err(|e| e.to_string())?
+}
+
+/// Settings › Workflows' Rename (item 271c): moves a workflow file to a new name, only while it is still the text whose SHA-256
+/// is `was`, and never onto a name that is taken (workflows.rs `rename`). Answers the new path, or a short code (`name`,
+/// `exists`, `link`, `missing`, `changed`, `unwritable`). The new name is not allowed to run: the person allows it again.
+#[tauri::command]
+async fn workflows_rename(from: String, to: String, was: String) -> Result<String, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || workflows::rename(&home, &from, &to, &was).map(|p| p.to_string_lossy().into_owned()).map_err(str::to_string))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 /// Settings › Workflows (item 91): whether a workflow's project is a folder a run may start in (workflows.rs `project`): its real
 /// path, or a short code (`missing`, `link`, `too_broad`, `app_folder`, `not_repo`, `no_git`). Asked when the person allows a
 /// workflow and again before every run. Only reads, and asks git nothing but where its top folder is.
@@ -3213,6 +3232,8 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         workflows_folder,
         workflows_write,
         workflows_replace,
+        workflows_remove,
+        workflows_rename,
         workflows_project,
         workflows_allowed,
         workflows_allow,

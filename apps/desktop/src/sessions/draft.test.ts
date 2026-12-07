@@ -170,7 +170,7 @@ describe("a New session chat", () => {
     expect(r).toMatchObject({ status: "running", view: "chat", cwd: "/w/bot", agentSession: "session-8c11e2bc-9f55-4bcb-a597-19ea472184e8" });
     expect(calls().filter((c) => c.op === "start")).toEqual([]);
     expect(calls().find((c) => c.op === "chat.start")).toMatchObject({ agent: "dsh", cwd: "/w/bot" });
-    expect(store.getState().chats[`agent:${id}`].messages.map((m) => m.text)).toEqual(["Remember PLUM-42.", "(mock DSH) You said: Remember PLUM-42."]);
+    expect(store.getState().chats[`agent:${id}`].messages.map((m) => m.text)).toEqual(["Remember PLUM-42.", "(DSH, Practice) You said: Remember PLUM-42."]);
     // another DSH session starts a harness session of its own (no id carried over)
     ss.close(id);
     const again = ss.draft("dsh");

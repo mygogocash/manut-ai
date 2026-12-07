@@ -5,8 +5,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import { type MachinePreview, type MacRemote, type SimDevice, type SimListing, simTakesInput, simTextRefusal } from "@manut/machine-client";
-import { OWNER_CARD, OWNER_TAP as TAP } from "../../ui/owner";
-import type { MacStrings } from "../strings";
+import { OWNER_CARD, OWNER_TAP as TAP } from "@manut/ui-kit";
+import type { MacStrings } from "../strings/mac";
 import { PreviewScreen } from "./Preview";
 
 const COLUMN: CSSProperties = { display: "flex", flexDirection: "column", gap: 8 };

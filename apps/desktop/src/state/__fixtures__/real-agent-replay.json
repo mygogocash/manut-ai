@@ -6291,7 +6291,11 @@
       },
       {
         "event": "turn.end",
-        "outcome": "done"
+        "outcome": "done",
+        "usage": {
+          "input_tokens": 185454,
+          "output_tokens": 371
+        }
       }
     ],
     "name": "codex-9-helpers.jsonl"
@@ -6606,7 +6610,11 @@
       },
       {
         "event": "turn.end",
-        "outcome": "done"
+        "outcome": "done",
+        "usage": {
+          "input_tokens": 91542,
+          "output_tokens": 148
+        }
       }
     ],
     "name": "codex-10-helper-stop.jsonl"
@@ -8110,7 +8118,11 @@
       },
       {
         "event": "turn.end",
-        "outcome": "done"
+        "outcome": "done",
+        "usage": {
+          "input_tokens": 165399,
+          "output_tokens": 205
+        }
       }
     ],
     "name": "omo-9-queued.jsonl"
@@ -9458,7 +9470,11 @@
       },
       {
         "event": "turn.end",
-        "outcome": "done"
+        "outcome": "done",
+        "usage": {
+          "input_tokens": 152127,
+          "output_tokens": 3433
+        }
       }
     ],
     "name": "omo-13-batch.jsonl"
@@ -10229,7 +10245,11 @@
       },
       {
         "event": "turn.end",
-        "outcome": "done"
+        "outcome": "done",
+        "usage": {
+          "input_tokens": 101581,
+          "output_tokens": 1708
+        }
       }
     ],
     "name": "omo-13-single.jsonl"
@@ -10397,7 +10417,11 @@
       },
       {
         "event": "turn.end",
-        "outcome": "interrupted"
+        "outcome": "interrupted",
+        "usage": {
+          "input_tokens": 43308,
+          "output_tokens": 60
+        }
       },
       {
         "event": "turn.start"
@@ -10590,7 +10614,11 @@
       },
       {
         "event": "turn.end",
-        "outcome": "done"
+        "outcome": "done",
+        "usage": {
+          "input_tokens": 174640,
+          "output_tokens": 296
+        }
       },
       {
         "command": "sleep 40; echo late",

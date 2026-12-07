@@ -4,9 +4,8 @@
 import type { PhoneSocket } from "@manut/machine-client";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import machinesCss from "../../web/src/app/mac/machines.css?raw";
-import { PRACTICE_DIGITS } from "../../web/src/app/mac/practice";
-import { cloudEn } from "@manut/mobile-ui";
+import machinesCss from "../../../packages/mobile-ui/src/mac/machines.css?raw";
+import { PRACTICE_DIGITS, cloudEn } from "@manut/mobile-ui";
 import { phoneApi, type PhoneApi } from "../src/api";
 import { memoryKeychain, type KeptDocument } from "../src/keychain";
 import frameCss from "../../../packages/mobile-ui/src/frame/frame.css?raw";

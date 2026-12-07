@@ -1006,7 +1006,7 @@ test.describe("when the team cannot be read", () => {
 // A person with two shops of their own. The team ops name no shop: the runtime acts on the one it shows, so every team the app holds (the
 // banner's, the page's, the one an Undo adds a member back to) is one shop's, and is never carried to the other (CodeRabbit, 5 Dec 2026).
 test.describe("two shops of one owner", () => {
-  const MALI = { id: "pilot:a", name: "Baan Mali", owner: "Fon", role: "owner" };
+  const MALI = { id: "pilot:a", name: "Northlight Studio", owner: "Fon", role: "owner" };
   const DOK = { id: "pilot:b", name: "Ran Dok", owner: "Fon", role: "owner" };
   /** The switcher as a person uses it: the workspace's name, then the other shop. */
   async function switchTo(page: Page, name: string) {
@@ -1022,7 +1022,7 @@ test.describe("two shops of one owner", () => {
   async function teamKnownAs(page: Page, state: "paused" | "working") {
     await expect(page.getByTestId("window")).toHaveAttribute("data-team", state);
   }
-  /** The app, started in Baan Mali with its whole start done, so a switch is not racing it. */
+  /** The app, started in Northlight Studio with its whole start done, so a switch is not racing it. */
   async function openApp(page: Page) {
     await page.goto("/");
     await chatOpen(page);
@@ -1037,7 +1037,7 @@ test.describe("two shops of one owner", () => {
   });
 
   test("the banner is the shop shown's: one shop's pause is not drawn over the other, and comes back with its shop", async ({ page }) => {
-    // Baan Mali is paused and Ran Dok is not, and the pause holds routines alone, which flags no member: nothing the app already knew changes
+    // Northlight Studio is paused and Ran Dok is not, and the pause holds routines alone, which flags no member: nothing the app already knew changes
     // with the switch, so only a read of the shop that is shown can say which banner is true
     await mock("mock.team", { on: true, holds: "routines", shops: { [MALI.id]: { paused: true }, [DOK.id]: { paused: false } } });
     await openApp(page);
@@ -1062,12 +1062,12 @@ test.describe("two shops of one owner", () => {
     await switchTo(page, DOK.name);
     await expect(banner).toBeVisible();
     await switchTo(page, MALI.name);
-    // The app knows Baan Mali as working from the Resume's own answer, so the window says so at once; the runtime is asked directly that it
-    // still is (the stand-in answers for the shop it shows, Baan Mali again), and only then does the banner's absence say it stayed resumed.
+    // The app knows Northlight Studio as working from the Resume's own answer, so the window says so at once; the runtime is asked directly that it
+    // still is (the stand-in answers for the shop it shows, Northlight Studio again), and only then does the banner's absence say it stayed resumed.
     await teamKnownAs(page, "working");
     expect((await mock("team.state")).paused).toBe(false);
     await expect(banner).toHaveCount(0);
-    // the one Resume went to the runtime while it showed Baan Mali
+    // the one Resume went to the runtime while it showed Northlight Studio
     expect(await calls("team.resume")).toHaveLength(1);
   });
 
@@ -1111,7 +1111,7 @@ test.describe("two shops of one owner", () => {
     expect(await calls("team.add")).toHaveLength(0);
     expect(await calls("team.remove")).toHaveLength(1);
     // The words promise the way back, so they carry an Undo of their own, for the same removal: pressed in the shop that made it, it brings
-    // Friren back, and in the runtime's own record the add came after the switch back, while it showed Baan Mali (CodeRabbit, 5 Dec 2026)
+    // Friren back, and in the runtime's own record the add came after the switch back, while it showed Northlight Studio (CodeRabbit, 5 Dec 2026)
     await switchTo(page, MALI.name);
     await elsewhere.getByRole("button", { name: "Undo" }).click();
     await expect(toasts(page).filter({ hasText: "Friren is back on the team." })).toHaveCount(1);

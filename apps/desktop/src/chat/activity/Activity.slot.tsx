@@ -14,7 +14,7 @@ import { DiffView, PlanList, ThinkingText } from "./Work";
 import { isLaneChat } from "../../code/laneStore";
 import { useCodeView } from "../../code/codeView";
 import { ownerLane } from "../../code/ownerLane";
-import { turnLineState, turnSummary } from "./turnLine";
+import { stepCount, turnLineState, turnSummary } from "./turnLine";
 import { usageWords } from "../parts/costWords";
 import { foldId, releaseFold, useFinding, useForced } from "../find/folds";
 import "./activity.css";
@@ -228,7 +228,7 @@ export default function Activity({ bot, item, live, waiting = false }: SlotProps
   const sub = named ? t.fanouts?.flatMap((f) => f.subs).find((x) => x.id === last.id && !subagentEnded(x)) : undefined;
   const shownTime = sub ? elapsed(rowMs(sub, now)) : total;
   // what the details show: a delegate_task that handed out dag parts is one row per part
-  const n = t.steps.reduce((k, st) => k + (st.name === "delegate_task" && st.dag?.length ? st.dag.length : 1), 0);
+  const n = stepCount(t);
   const state = turnLineState(t, live);
   // Kit's note (item 251c): in a lane's owner's view the line is one line of what the turn did and does not open. Its commands, file
   // diffs, thinking, todo list and subagents are the developer's to read, so none of them is drawn, folded or not. Only a lane has an

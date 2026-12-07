@@ -4,7 +4,7 @@
 import { newPairingOffer, pairingLink } from "@manut/remote-channel";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { practiceBackend, PRACTICE_DIGITS } from "../../web/src/app/mac/practice";
+import { practiceBackend, PRACTICE_DIGITS } from "@manut/mobile-ui";
 import { PhoneFrame } from "../src/host";
 import { pairingScanner, type NativeScanner, type ScanResult } from "../src/scanner";
 import { phoneStrings, phoneWords } from "../src/strings";
