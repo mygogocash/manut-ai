@@ -355,6 +355,7 @@ pub fn reveal(cwd: &str) -> Result<(), String> {
 }
 
 /// The small amber dot manut lays over its Windows taskbar button while asks wait (Windows has no badge count).
+#[cfg(test)]
 pub fn overlay_dot() -> (Vec<u8>, u32) {
     const N: u32 = 16;
     let mut rgba = Vec::with_capacity((N * N * 4) as usize);
