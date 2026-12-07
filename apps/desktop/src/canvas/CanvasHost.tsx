@@ -26,6 +26,7 @@ import {
   stopStatusesForShop,
   takeQueuedStopAttempt,
   useStopQueueVersion,
+  claimStopFlight,
 } from "./stopQueue";
 import { chatJobRefs, nextTabIndex, orderCanvasTabs, type CanvasTabMeta } from "./tabs";
 
@@ -193,6 +194,9 @@ export function CanvasHost({ inert, onOver }: { inert?: boolean; onOver?: (over:
         deferStop(forShop, jobId, attempt);
         return;
       }
+      // A Stop for this job already out (the canvas reopened on it and sent its own) owns the sequence, so this one sends nothing.
+      const release = claimStopFlight(forShop, jobId);
+      if (!release) return;
       try {
         const r = await getStore().actions.missionStop(jobId);
         if (!isStopEpoch(epoch)) return;
@@ -223,6 +227,8 @@ export function CanvasHost({ inert, onOver }: { inert?: boolean; onOver?: (over:
           }
           void runBackgroundStop(forShop, jobId, attempt + 1, epoch);
         });
+      } finally {
+        release();
       }
     },
     [refreshTabMeta],

@@ -28,6 +28,9 @@ export interface BackgroundStopEntry {
 // `attempt` is the next send's attempt number: a Stop deferred mid-retry keeps its place so the retry limit is not restarted.
 const queued = new Map<string, { runtime: string; shop: string; jobId: string; attempt: number }>();
 const statuses = new Map<string, { runtime: string; shop: string; jobId: string; status: BackgroundStopStatus }>();
+// Stop requests on their way, one per runtime, workspace and job and holding the session epoch they began in. The canvas and the host
+// both send Stops, and a job reopened while the host's request is out would otherwise start a second one beside it.
+const flights = new Map<string, number>();
 const bgTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const listeners = new Set<() => void>();
 let statusVersion = 0;
@@ -44,6 +47,26 @@ export const isStopEpoch = (epoch: number): boolean => epoch === stopEpoch;
 // The attempt number a retry carries: the one automatic retry is attempt 1, so a retry handed back to the queue is sent once and
 // never restarts the sequence (`STOP_MAX_RETRIES` in JobCanvas.tsx is 1; stopQueue.test.ts pins the two together).
 const RETRY_ATTEMPT = 1;
+
+/**
+ * Claims the right to send a Stop for `(shop, jobId)` on the active runtime. Returns a release function, or null when another
+ * request for it is already out (whoever holds it owns the sequence and settles it). Release is idempotent and does nothing once a
+ * sign-out has reset the registry, so a late release never frees a newer session's claim.
+ */
+export function claimStopFlight(shop: string | null, jobId: string): (() => void) | null {
+  const key = keyOf(runtimeKind(), shop, jobId);
+  if (flights.has(key)) return null;
+  const epoch = stopEpoch;
+  flights.set(key, epoch);
+  return () => {
+    if (flights.get(key) === epoch) flights.delete(key);
+  };
+}
+
+/** Whether a Stop request for `(shop, jobId)` is out on the active runtime. */
+export function isStopInFlight(shop: string | null, jobId: string): boolean {
+  return flights.has(keyOf(runtimeKind(), shop, jobId));
+}
 
 const normShop = (shop: string | null) => shop ?? "";
 const keyOf = (runtime: string, shop: string | null, jobId: string) => `${runtime}\0${normShop(shop)}\0${jobId}`;
@@ -203,6 +226,7 @@ export function resetStopQueue(): void {
   let changed = queued.size > 0 || statuses.size > 0;
   for (const timer of bgTimers.values()) clearTimeout(timer);
   bgTimers.clear();
+  flights.clear();
   if (queued.size > 0) queued.clear();
   if (statuses.size > 0) statuses.clear();
   if (changed) notify();
