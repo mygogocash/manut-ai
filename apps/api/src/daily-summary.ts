@@ -137,13 +137,12 @@ export async function summaryRoute(request: Request, url: URL, env: SummaryEnv):
     // request wrote, so another device's later change is never undone) and the answer is a failed save, which the app shows
     // and reads the switch again after. The first clock, if it was armed, finds the switch off at its hour and removes itself.
     if (kept.on && !(await setClock(env, shop.tenant, kept)) && !(await setClock(env, shop.tenant, kept))) {
-      const stored = await readSwitchOf(env, shop.tenant);
-      if (stored?.on && stored.updatedAt === kept.updatedAt) {
-        const back = await tenantCall(env, shop.tenant, "/summary", { method: "POST",
-          headers: { "content-type": "application/json", "x-summary": "1" },
-          body: JSON.stringify({ tenant: shop.tenant, on: false }) }).catch(() => null);
-        await back?.body?.cancel();
-      }
+      // The store checks the record's stamp itself at the write (`ifUpdatedAt`): a read here and a write there leave room for
+      // another device's save in between, and an unconditional off would undo it.
+      const back = await tenantCall(env, shop.tenant, "/summary", { method: "POST",
+        headers: { "content-type": "application/json", "x-summary": "1" },
+        body: JSON.stringify({ tenant: shop.tenant, on: false, ifUpdatedAt: kept.updatedAt }) }).catch(() => null);
+      await back?.body?.cancel();
       return json({ error: "summary_unavailable" }, 503);
     }
     if (!kept.on) {

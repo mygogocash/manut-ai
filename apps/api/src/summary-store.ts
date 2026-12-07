@@ -80,15 +80,23 @@ export async function summaryTenantRoute(storage: DurableObjectStorage, request:
   const body = parsed.value;
   if (!isRecord(body) || !isValidTenant(body.tenant) || (body.on !== undefined && typeof body.on !== "boolean") ||
       (body.hour !== undefined && !isHour(body.hour)) || (body.minute !== undefined && !isMinute(body.minute)) ||
-      (body.timeZone !== undefined && !isTimeZone(body.timeZone)) || (body.language !== undefined && !isLanguage(body.language))) {
+      (body.timeZone !== undefined && !isTimeZone(body.timeZone)) || (body.language !== undefined && !isLanguage(body.language)) ||
+      (body.ifUpdatedAt !== undefined && (typeof body.ifUpdatedAt !== "string" || body.ifUpdatedAt.length > 64))) {
     return json({ error: "invalid_request" }, 400);
   }
   // A field the body leaves out keeps the value the store holds at this very moment. The read and the put below have no await
   // between them, so no other write can come in between: a request that read the record earlier and paused can never put a
   // stale switch back over a turn-off another device completed meanwhile.
   const held = readSwitch(storage.kv, body.tenant);
+  // A write that names `ifUpdatedAt` (the rollback of a turn-on whose clock could not be made) lands only while the record is
+  // still the very one the caller wrote. The compare and the put share this synchronous stretch, so a newer save from another
+  // device is never turned off by a rollback that read the record before it. The held record comes back with 409 for the caller.
+  if (body.ifUpdatedAt !== undefined && held.updatedAt !== body.ifUpdatedAt) return json(held, 409);
+  // The stamp is the revision token, so it must differ from the one held even for two saves in one millisecond.
+  let stamp = new Date().toISOString();
+  if (stamp === held.updatedAt) stamp = new Date(Date.parse(stamp) + 1).toISOString();
   const record: SummarySwitch = { on: body.on ?? held.on, hour: body.hour ?? held.hour, minute: body.minute ?? held.minute,
-    timeZone: body.timeZone ?? held.timeZone, language: body.language ?? held.language, updatedAt: new Date().toISOString() };
+    timeZone: body.timeZone ?? held.timeZone, language: body.language ?? held.language, updatedAt: stamp };
   storage.kv.put(key(body.tenant), record);
   return json(record);
 }
