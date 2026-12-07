@@ -4,7 +4,8 @@
 // today) draws none of it, and a helper, whose API refuses the owner's routes, is given none of them: a control the person may
 // not use is left out, never greyed.
 //
-// Nothing here sends anything by itself. A view calls the host's method only from a button the person pressed, and closing,
+// Nothing here changes anything by itself. A view reads its own list when it opens (`list()`, a read), and calls every other method of
+// the host only from a button the person pressed, and closing,
 // swiping or leaving a view calls nothing, so a Forget that was opened and never decided simply runs out (ten minutes) in the
 // API, as an ask does.
 
@@ -37,8 +38,18 @@ export interface ScheduledApi {
   allow(id: string): Promise<Done<RoutineItem>>;
   /** Takes the allowance back. */
   stop(id: string): Promise<Done<RoutineItem>>;
-  /** Takes the routine away, with its runs. Asked once in the view first ("Remove this routine?"), as the desktop does. */
-  remove(id: string): Promise<Done<string>>;
+  /** Step 1 of Remove: opens the ask naming this routine and its exact name. Opening removes nothing. */
+  openRemoval(routine: RoutineItem): Promise<Done<RoutineAsk>>;
+  /** Step 2: the owner's answer to that ask. `true` only from the Remove button; Keep sends `false`. */
+  decideRemoval(ask: RoutineAsk, approve: boolean): Promise<Done<null>>;
+  /** Step 3: takes the routine away, with its runs, using the yes just settled. Called only after `decideRemoval(ask, true)` answered ok. */
+  remove(id: string, ask: RoutineAsk): Promise<Done<string>>;
+}
+
+/** The ask a routine's removal opens: the API's own request, named by its id and the revision the person was shown. */
+export interface RoutineAsk {
+  readonly id: string;
+  readonly revision: number;
 }
 
 /** One thing Manut remembers. `source` is already in words (where it came from). */

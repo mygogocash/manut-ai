@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createHttpApi } from "../src/api/client";
+import { createHttpApi, WEB_CHAT_DEADLINE_MS, WEB_HEADERS_DEADLINE_MS, WEB_SETTLE_GRACE_MS } from "../src/api/client";
 import { ApiError, type NewRoutine, type PilotApi } from "../src/api/types";
 // The API's own sources, read as text (they run in the Worker and cannot be imported): the routes the client calls must be ones the
 // API's admin gate and handlers still have.
@@ -560,6 +560,142 @@ describe("the API client", () => {
       fetch: () => Promise.reject(new TypeError("Failed to fetch")),
     });
     await expect(api.getApproval("t")).rejects.toMatchObject({ status: 0, code: "network" });
+  });
+
+  // Two web reads started in one tick would both renew an expired access cookie with one refresh token, and the server
+  // refuses the second, which reads as a lost sign-in (CodeRabbit, #575).
+  it("starts a web request only after the one before it has its answer, so renewals never overlap", async () => {
+    const open: Array<() => void> = [];
+    let running = 0;
+    let most = 0;
+    const api = createHttpApi({
+      origin: "https://api.example.test",
+      operatorKey: () => null,
+      fetch: () => {
+        running += 1;
+        most = Math.max(most, running);
+        return new Promise<Response>((resolve) => {
+          open.push(() => {
+            running -= 1;
+            resolve(json({ ok: true }));
+          });
+        });
+      },
+    });
+    const feed = api.webFeed("shop-1");
+    const approvals = api.webApprovals("shop-1", "open");
+    await vi.waitFor(() => expect(open).toHaveLength(1));
+    open[0]!();
+    await vi.waitFor(() => expect(open).toHaveLength(2));
+    open[1]!();
+    await Promise.all([feed, approvals]);
+    expect(most).toBe(1);
+  });
+
+  it("cuts off a web request with no headers after the deadline, as a network error, and releases the queue", async () => {
+    vi.useFakeTimers();
+    try {
+      let n = 0;
+      let signal: AbortSignal | undefined;
+      const api = createHttpApi({
+        origin: "https://api.example.test",
+        operatorKey: () => null,
+        // The first never answers and ignores its signal; the second answers at once.
+        fetch: (_input, init) => {
+          if (++n === 1) {
+            signal = init?.signal ?? undefined;
+            return new Promise<Response>(() => {});
+          }
+          return Promise.resolve(json({}));
+        },
+      });
+      const first = api.webFeed("s").catch((e: unknown) => e);
+      const second = api.webFeed("s");
+      await vi.advanceTimersByTimeAsync(WEB_HEADERS_DEADLINE_MS - 1);
+      expect(n).toBe(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await first).toMatchObject({ status: 0, code: "network" });
+      // The fetch is kept for the grace so a renewal's cookies can still land, then taken back, and only then does the queue go on.
+      expect(signal?.aborted).toBe(false);
+      expect(n).toBe(1);
+      await vi.advanceTimersByTimeAsync(WEB_SETTLE_GRACE_MS);
+      expect(signal?.aborted).toBe(true);
+      await expect(second).resolves.toBeDefined();
+      expect(n).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not start the next web request while a cut-off one may still land its renewed cookies", async () => {
+    vi.useFakeTimers();
+    try {
+      let n = 0;
+      let answerFirst: (r: Response) => void = () => {};
+      let signal: AbortSignal | undefined;
+      const api = createHttpApi({
+        origin: "https://api.example.test",
+        operatorKey: () => null,
+        fetch: (_input, init) => {
+          if (++n === 1) {
+            signal = init?.signal ?? undefined;
+            return new Promise<Response>((done) => { answerFirst = done; });
+          }
+          return Promise.resolve(json({}));
+        },
+      });
+      const first = api.webFeed("s").catch((e: unknown) => e);
+      const second = api.webFeed("s");
+      await vi.advanceTimersByTimeAsync(WEB_HEADERS_DEADLINE_MS);
+      expect(await first).toMatchObject({ code: "network" });
+      // Headers arrive after the caller gave up, inside the grace: the browser stores the cookies, the fetch is not aborted
+      // before that, and the second request then starts with the newest cookie.
+      expect(signal?.aborted).toBe(false);
+      expect(n).toBe(1);
+      answerFirst(json({}));
+      await expect(second).resolves.toBeDefined();
+      expect(n).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("gives a chat send the time a model reply needs, and the other web routes only the short deadline", async () => {
+    vi.useFakeTimers();
+    try {
+      let answerChat: (r: Response) => void = () => {};
+      const api = createHttpApi({
+        origin: "https://api.example.test",
+        operatorKey: () => null,
+        fetch: (input) =>
+          String(input).includes("/chat/messages")
+            ? new Promise<Response>((done) => { answerChat = done; })
+            : Promise.resolve(json({})),
+      });
+      let settled = false;
+      const send = api.webCompanionSend({ shop: "s", text: "hi" }).finally(() => { settled = true; });
+      send.catch(() => {});
+      await vi.advanceTimersByTimeAsync(WEB_HEADERS_DEADLINE_MS + 15_000);
+      expect(settled).toBe(false);
+      answerChat(json({}));
+      await send;
+      expect(WEB_CHAT_DEADLINE_MS).toBeGreaterThan(10 * 60_000);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("lets the next web request go when the one before it failed", async () => {
+    let n = 0;
+    const api = createHttpApi({
+      origin: "https://api.example.test",
+      operatorKey: () => null,
+      fetch: () => (++n === 1 ? Promise.reject(new TypeError("offline")) : Promise.resolve(json({}))),
+    });
+    const first = api.webFeed("s").catch((e: unknown) => e);
+    const second = api.webFeed("s");
+    expect(await first).toMatchObject({ code: "network" });
+    await expect(second).resolves.toBeDefined();
   });
 });
 

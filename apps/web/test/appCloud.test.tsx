@@ -41,11 +41,11 @@ describe("the live app's sign-in, workspaces and sign-out", () => {
       webApprovals: async (_shop, state) => ({ status: 200, body: { state, approvals: [] } }),
     });
     renderWithApi(<OwnerApp cloud={webTransport({ origin: ORIGIN, fetch })} />, api);
-    fireEvent.change(await screen.findByLabelText("Email"), { target: { value: "fon@baanmali.example" } });
+    fireEvent.change(await screen.findByLabelText("Email"), { target: { value: "fon@northlight.example" } });
     fireEvent.click(screen.getByRole("button", { name: "Send code" }));
     fireEvent.change(await screen.findByLabelText("6-digit code"), { target: { value: "482915" } });
     expect(await screen.findByRole("heading", { name: /^Good (morning|afternoon|evening), Fon$/ })).toBeTruthy();
-    expect(requestEmailCode).toHaveBeenCalledWith("fon@baanmali.example");
+    expect(requestEmailCode).toHaveBeenCalledWith("fon@northlight.example");
 
     window.location.hash = "#shops";
     fireEvent(window, new HashChangeEvent("hashchange"));
@@ -60,7 +60,7 @@ describe("the live app's sign-in, workspaces and sign-out", () => {
       expect(init.headers).toMatchObject({ "x-manut-web": "1" });
       expect(Object.keys(init.headers as Record<string, string>).map((h) => h.toLowerCase())).not.toContain("authorization");
     }
-    expect(JSON.parse(String(sent[2]!.init.body))).toEqual({ email: "fon@baanmali.example", code: "482915" });
+    expect(JSON.parse(String(sent[2]!.init.body))).toEqual({ email: "fon@northlight.example", code: "482915" });
     window.location.hash = "";
   });
 
@@ -72,7 +72,7 @@ describe("the live app's sign-in, workspaces and sign-out", () => {
     renderWithApi(<OwnerApp cloud={webTransport({ origin: ORIGIN, fetch })} />, stubApi({
       requestEmailCode: async () => ({ sent: true, expiresIn: 600, resendIn: 60 }),
     }));
-    fireEvent.change(await screen.findByLabelText("Email"), { target: { value: "fon@baanmali.example" } });
+    fireEvent.change(await screen.findByLabelText("Email"), { target: { value: "fon@northlight.example" } });
     fireEvent.click(screen.getByRole("button", { name: "Send code" }));
     fireEvent.change(await screen.findByLabelText("6-digit code"), { target: { value: "111111" } });
     expect(await screen.findByText("That code does not match. 2 tries left. Check the newest email from Manut AI.")).toBeTruthy();
@@ -101,8 +101,8 @@ describe("the practice transport", () => {
 
   it("passes the address and the code on, and nothing else", async () => {
     const webSignIn = vi.fn(async () => undefined);
-    await cloudClient(pilotTransport(stubApi({ webSignIn }))).signIn("fon@baanmali.example", "123456");
-    expect(webSignIn).toHaveBeenCalledWith({ email: "fon@baanmali.example", code: "123456" });
+    await cloudClient(pilotTransport(stubApi({ webSignIn }))).signIn("fon@northlight.example", "123456");
+    expect(webSignIn).toHaveBeenCalledWith({ email: "fon@northlight.example", code: "123456" });
   });
 
   it("says a refusal back as the sign-in steps read one", () => {

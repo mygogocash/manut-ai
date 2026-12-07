@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { setLang } from "../i18n";
 import { accountLabel, CHANNELS, cleanShop, DOES, EMPTY_SHOP, initialOf, keepMain, NAME_LIMIT, parseShop, SHOP_LIMITS, toggleIn, togglePlace } from "./shop";
 
-const FON = { person: "Fon", shop: "Baan Mali", sells: "Scented candles and soap", does: ["products", "food"], places: ["line", "shopee"], main: "line" };
+const FON = { person: "Fon", shop: "Northlight Studio", sells: "Scented candles and soap", does: ["products", "food"], places: ["line", "shopee"], main: "line" };
 
 describe("a saved shop profile", () => {
   it("reads back what was saved", () => {
@@ -12,12 +12,12 @@ describe("a saved shop profile", () => {
   });
 
   it("is empty when nothing was saved or what was saved cannot be read", () => {
-    for (const raw of [null, undefined, "", "{", "null", "[]", '"Baan Mali"', "42"]) expect(parseShop(raw), String(raw)).toEqual(EMPTY_SHOP);
+    for (const raw of [null, undefined, "", "{", "null", "[]", '"Northlight Studio"', "42"]) expect(parseShop(raw), String(raw)).toEqual(EMPTY_SHOP);
   });
 
   it("keeps words without the spaces around them or the runs of spaces inside them", () => {
-    const p = cleanShop({ person: "  Fon ", shop: "Baan \t  Mali\n", sells: "  candles   and soap  " });
-    expect(p).toMatchObject({ person: "Fon", shop: "Baan Mali", sells: "candles and soap" });
+    const p = cleanShop({ person: "  Fon ", shop: "Northlight \t  Studio\n", sells: "  candles   and soap  " });
+    expect(p).toMatchObject({ person: "Fon", shop: "Northlight Studio", sells: "candles and soap" });
   });
 
   it("drops what is not text, and never keeps more than each field's limit, cutting between characters", () => {
@@ -62,8 +62,8 @@ describe("the account row's words", () => {
 
   it("names the person and the shop as the canvas does, and says You for what it was not told", () => {
     setLang("en");
-    expect(accountLabel({ person: "Fon", shop: "Baan Mali" })).toEqual({ name: "Fon, Baan Mali", initial: "F" });
-    expect(accountLabel({ person: "", shop: "Baan Mali" })).toEqual({ name: "You, Baan Mali", initial: "Y" });
+    expect(accountLabel({ person: "Fon", shop: "Northlight Studio" })).toEqual({ name: "Fon, Northlight Studio", initial: "F" });
+    expect(accountLabel({ person: "", shop: "Northlight Studio" })).toEqual({ name: "You, Northlight Studio", initial: "Y" });
     expect(accountLabel({ person: "Fon", shop: "" })).toEqual({ name: "Fon", initial: "F" });
     expect(accountLabel(EMPTY_SHOP)).toEqual({ name: "You", initial: "Y" });
     // what is only spaces was not said
@@ -72,9 +72,9 @@ describe("the account row's words", () => {
 
   it("joins the two in each language's own way", () => {
     setLang("ja");
-    expect(accountLabel({ person: "Fon", shop: "Baan Mali" }).name).toBe("Fon、Baan Mali");
+    expect(accountLabel({ person: "Fon", shop: "Northlight Studio" }).name).toBe("Fon、Northlight Studio");
     setLang("ko");
-    expect(accountLabel({ person: "", shop: "Baan Mali" }).name).toBe("나, Baan Mali");
+    expect(accountLabel({ person: "", shop: "Northlight Studio" }).name).toBe("나, Northlight Studio");
   });
 
   it("takes a name's first letter as its initial, a capital where the script has one", () => {
@@ -93,7 +93,7 @@ describe("what the person does, and the workspace's name (item 329)", () => {
     expect(cleanShop({ does: ["food", "dancing", "products", "food", 4] }).does).toEqual(["products", "food"]);
     expect(cleanShop({ does: "food" }).does).toEqual([]);
     // a copy kept before the chips existed has none
-    expect(parseShop(JSON.stringify({ shop: "Baan Mali", places: ["line"] })).does).toEqual([]);
+    expect(parseShop(JSON.stringify({ shop: "Northlight Studio", places: ["line"] })).does).toEqual([]);
   });
 
   it("adds a pick in the order of the list whatever order it came in, and a second press takes it out", () => {

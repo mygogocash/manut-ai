@@ -34,7 +34,8 @@ describe("a paid receipt", () => {
     expect(within(card).getByText("Paid 4 Dec 2026 14:05 · approved by Fon")).toBeTruthy();
     expect(within(card).getByText("Paid", { selector: ".tag" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Download PDF" })).toBeTruthy();
-    expect(document.title).toBe("Receipt");
+    // The title is set in a passive effect, which can run just after the content is in the page.
+    await waitFor(() => expect(document.title).toBe("Receipt"));
   });
 
   it("reads the lines as a table with row headers and a total row, for a screen reader", async () => {
@@ -53,6 +54,8 @@ describe("a paid receipt", () => {
   it("names nothing that was bought in the tab's title, which a browser keeps", async () => {
     renderReceipt(DEMO_RECEIPT_TOKENS.paid);
     await screen.findByRole("article");
+    // Wait for the real title first, or a not-yet-set one would pass for the wrong reason.
+    await waitFor(() => expect(document.title).toBe("Receipt"));
     expect(document.title).not.toMatch(/baandang|349/);
   });
 
@@ -100,7 +103,8 @@ describe("a visitor with no right to a receipt", () => {
     expect(screen.getByRole("link", { name: "Sign in" }).getAttribute("href")).toBe("/app/");
     expect(screen.queryByRole("table")).toBeNull();
     expect(card.textContent).not.toMatch(/baandang|฿/);
-    expect(document.title).toBe("Sign in to see this receipt");
+    // The title is set in a passive effect, which can run just after the card is in the page.
+    await waitFor(() => expect(document.title).toBe("Sign in to see this receipt"));
     first.unmount();
 
     renderReceipt("a-receipt-that-never-was");
@@ -121,7 +125,7 @@ describe("a receipt that cannot be loaded", () => {
     const retry = await screen.findByRole("button", { name: "Try again" });
     expect(screen.getByRole("heading", { level: 1, name: "Couldn't load this receipt." })).toBeTruthy();
     expect(document.activeElement).toBe(retry);
-    expect(document.title).toBe("Couldn't load this receipt.");
+    await waitFor(() => expect(document.title).toBe("Couldn't load this receipt."));
     fireEvent.click(retry);
     // It goes back to loading, then fails the same way in practice.
     expect(screen.getByRole("status", { name: "" })).toBeTruthy();

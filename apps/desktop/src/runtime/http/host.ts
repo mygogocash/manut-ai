@@ -328,6 +328,8 @@ export class HttpHost {
   private offSession: (() => void) | null = null;
   /** The shop and task of each redo sent and not yet answered, so a second for the same task is refused, not sent. */
   private redoing = new Set<string>();
+  /** For each shop, the changes of its team sent and the newest answer shown, so a late answer never replaces a newer one (`showTeamAnswer`). */
+  private teamWrites = new Map<string, { issued: number; applied: number }>();
   private linkFns = new Set<(l: LinkState) => void>();
   private eventFns = new Set<(ev: HostEvent) => void>();
   /** How the card of an ask the person answered here closes, in the API's words, kept until the ask leaves the shop's
@@ -1287,9 +1289,10 @@ export class HttpHost {
    *  request of it waits for the owner (`jobs: "safe_point"`). Its answer is the team as it now stands, shown at once. */
   private async pauseTeam(paused: boolean): Promise<TeamState> {
     const { shop } = this.ownedTeam(this.snapshot?.viewing);
+    const ticket = this.teamTicket(shop.id);
     const answered = decodeTeam(await this.change(shop, paused ? "/v1/team/pause" : "/v1/team/resume", {}));
     if (!answered) throw new OpError("unavailable", t("rt.change.noReply"));
-    this.showTeam(shop.id, (w) => ({ ...w, team: answered }));
+    this.showTeamAnswer(shop.id, ticket, answered);
     const state = this.snapshot && teamStateOf(this.snapshot);
     if (!state) throw new OpError("unavailable", t("rt.change.noReply"));
     return state;
@@ -1352,11 +1355,29 @@ export class HttpHost {
     return answered;
   }
 
+  /** The place of a change of one shop's team in the order the changes were sent, taken as it is sent (`showTeamAnswer`). */
+  private teamTicket(shop: string): number {
+    const at = this.teamWrites.get(shop) ?? { issued: 0, applied: 0 };
+    at.issued += 1;
+    this.teamWrites.set(shop, at);
+    return at.issued;
+  }
+
+  /** Shows the team a change answered, unless the answer of a change sent after it is already shown: the API answers each with the team
+   *  as it stood when it made that change, and answers can arrive in any order, so an older one would put a team without the newer hold
+   *  over the snapshot every page and the banner read (CodeRabbit on #546). The follow-up read of the change that is shown settles the rest. */
+  private showTeamAnswer(shop: string, ticket: number, answered: ShopTeam): void {
+    const at = this.teamWrites.get(shop);
+    if (at && ticket < at.applied) return;
+    if (at) at.applied = ticket;
+    this.showTeam(shop, (w) => ({ ...w, team: answered }));
+  }
+
   /** The team as a change of members answered it (`{ team }`), shown at once, and the Team page's state from it. */
-  private showMembers(shop: ShopRow, json: unknown): TeamState {
+  private showMembers(shop: ShopRow, json: unknown, ticket: number): TeamState {
     const answered = decodeTeam(json);
     if (!answered) throw new OpError("unavailable", t("rt.change.noReply"));
-    this.showTeam(shop.id, (w) => ({ ...w, team: answered }));
+    this.showTeamAnswer(shop.id, ticket, answered);
     const state = this.snapshot && teamStateOf(this.snapshot);
     if (!state) throw new OpError("unavailable", t("rt.change.noReply"));
     return state;
@@ -1373,7 +1394,8 @@ export class HttpHost {
   /** Adds a member from its template: `POST /v1/team/add` with exactly `{ member }` (item 237e). */
   private async addMember(member: unknown): Promise<TeamState> {
     const { shop } = this.teamMember(member, false);
-    return this.showMembers(shop, await this.change(shop, "/v1/team/add", { member }, memberWords));
+    const ticket = this.teamTicket(shop.id);
+    return this.showMembers(shop, await this.change(shop, "/v1/team/add", { member }, memberWords), ticket);
   }
 
   /** Pauses or resumes one member of the shop viewed: `POST /v1/team/member/pause` or `/resume` with exactly `{ member }`. It is
@@ -1382,8 +1404,9 @@ export class HttpHost {
    *  sent; Buddy, the lead, is never paused alone. The answer is the team as it now stands, shown at once. */
   private async pauseMember(member: unknown, paused: boolean): Promise<TeamState> {
     const { shop } = this.teamMember(member, true);
+    const ticket = this.teamTicket(shop.id);
     return this.showMembers(shop, await this.change(shop, paused ? "/v1/team/member/pause" : "/v1/team/member/resume",
-      { member }, memberWords));
+      { member }, memberWords), ticket);
   }
 
   /** Opens the shared removal approval for exactly this member: `POST /v1/team/removal` with `{ member }`. The request is held
@@ -1413,7 +1436,8 @@ export class HttpHost {
     const held = typeof approval === "string" ? this.memberRemovals.get(approval, shop.id, member as string) : null;
     if (!held?.approved) throw new OpError("approval_required", t("rt.change.refused"));
     if (held.request.expiresAt! <= Date.now()) throw new OpError("approval_expired", t("team.members.expired"));
-    const state = this.showMembers(shop, await this.change(shop, "/v1/team/remove", { member, approval }, memberWords));
+    const ticket = this.teamTicket(shop.id);
+    const state = this.showMembers(shop, await this.change(shop, "/v1/team/remove", { member, approval }, memberWords), ticket);
     this.memberRemovals.consumed(approval as string);
     return state;
   }

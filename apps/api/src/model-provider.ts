@@ -5,8 +5,14 @@
 /// reservation and a settlement, so no provider can be called around the meter.
 
 import type { FetchImpl } from "./connectors/types";
+import { attachmentLine, type ChatAttachment } from "./model-attachment";
+import { attachmentInputTokens } from "./model-price";
 
-type ChatMessage = { role: "user" | "assistant"; content: string };
+export type { ChatAttachment } from "./model-attachment";
+
+/// One turn. Only the newest, the owner's, may carry an `attachment` (item 238j2): the gateway's `sendable` refuses it
+/// anywhere else.
+type ChatMessage = { role: "user" | "assistant"; content: string; attachment?: ChatAttachment };
 
 export type ChatRequest = {
   model: string;
@@ -67,10 +73,23 @@ export class ProviderError extends Error {
   }
 }
 
+/// What the stand-in counts for an attached file: one token per 1,000 bytes of it,
+/// and never more than the gateway held for it, as a real provider shrinks a large
+/// picture before reading it. The base64 is three bytes per four characters.
+export const STAND_IN_FILE_BYTES_PER_TOKEN = 1_000;
+
+function standInFileTokens(attachment: ChatAttachment): number {
+  // Integer steps only: the base64's length is a multiple of four, as the gateway checked.
+  const bytes = (attachment.data.length / 4) * 3;
+  const tokens = Math.ceil(bytes / STAND_IN_FILE_BYTES_PER_TOKEN);
+  return Math.min(tokens, attachmentInputTokens(attachment.measure));
+}
+
 /// A provider for tests and local runs that never leaves the Worker. It echoes
 /// the last customer message, so the same request always gets the same answer,
 /// and counts one token per character: never more than the gateway's estimate,
 /// which counts one per byte, just as a real tokenizer's count stays below it.
+/// An attached file adds its line's characters and `standInFileTokens`.
 export function standInProvider(): ModelProvider {
   return {
     id: "stand-in",
@@ -79,8 +98,11 @@ export function standInProvider(): ModelProvider {
       const asked = request.messages.filter((message) => message.role === "user").at(-1)?.content ?? "";
       const reply = [...`Stand-in reply to: ${asked}`];
       const characters = (text: string | undefined) => (text === undefined ? 0 : [...text].length);
-      const inputTokens =
-        characters(request.system) + request.messages.reduce((sum, message) => sum + characters(message.content), 0);
+      const file = (message: ChatMessage) =>
+        message.attachment === undefined ? 0
+          : characters(attachmentLine(message.attachment.measure.kind)) + standInFileTokens(message.attachment);
+      const inputTokens = characters(request.system) +
+        request.messages.reduce((sum, message) => sum + characters(message.content) + file(message), 0);
       const cut = reply.length > request.maxOutputTokens;
       const kept = cut ? reply.slice(0, request.maxOutputTokens) : reply;
       return {
@@ -149,6 +171,24 @@ function retryableStatus(response: Response): boolean {
   return response.status === 408 || response.status === 409 || response.status === 429 || response.status >= 500;
 }
 
+/// One turn as the Messages API takes it. A turn without a file stays a string, as before. The one with a file becomes a
+/// list of blocks (`docs/buddy-files.md`, "The gateway and the provider"): the material line first, so the model knows
+/// what the file is before it reads it, then the file as an `image` or a `document` block with a base64 source, then the
+/// owner's words. The bytes go as the gateway was given them; nothing here copies them anywhere else.
+function anthropicMessage(message: ChatMessage): { role: ChatMessage["role"]; content: unknown } {
+  const { role, content, attachment } = message;
+  if (attachment === undefined) return { role, content };
+  const source = { type: "base64", media_type: attachment.mediaType, data: attachment.data };
+  return {
+    role,
+    content: [
+      { type: "text", text: attachmentLine(attachment.measure.kind) },
+      { type: attachment.measure.kind === "pdf" ? "document" : "image", source },
+      { type: "text", text: content },
+    ],
+  };
+}
+
 /// The key is the Worker secret ANTHROPIC_API_KEY, which the owner adds; until
 /// then the provider names it as missing and refuses every call, sending nothing.
 export function anthropicProvider(
@@ -169,7 +209,7 @@ export function anthropicProvider(
             model: request.model,
             max_tokens: request.maxOutputTokens,
             ...(request.system === undefined ? {} : { system: request.system }),
-            messages: request.messages.map(({ role, content }) => ({ role, content })),
+            messages: request.messages.map(anthropicMessage),
           }),
           signal: AbortSignal.timeout(ANTHROPIC_TIMEOUT_MS),
         });

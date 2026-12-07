@@ -36,7 +36,8 @@ export const thread: Record<keyof typeof en, string> = {
   "thread.empty": "还没有消息",
   "thread.cmdList": "新聊天命令",
   "thread.cmdHint": "与 {name} 的新聊天",
-  "thread.cmdFiles": "文件不能开始一个聊天。请先发送 ./thread，再在聊天里附加文件。",
+  "thread.cmdOld": "{name} 的旧名称，仍然可用",
+  "thread.cmdFiles": "文件不能开始一个聊天。请先发送 ./chat，再在聊天里附加文件。",
   "thread.newWith": "与 {name} 的新聊天",
   // a thread the connected runtime marks (item 102l-2): a conversation with Manut, or the team's work on a task
   "thread.kind.chat": "聊天",

@@ -977,6 +977,9 @@ describe("Manut's update feed", () => {
       next: null });
     // At the shop the person only helps at, a routine is the owner's: the helper reads nothing of it, nor of their own
     // sign-in there.
+    // An empty `before` is the first page, not an invalid id.
+    const empty = await browser.send("GET", `/v1/web/feed?shop=${encodeURIComponent(owned.tenant)}&before=&limit=20`);
+    expect(empty).toMatchObject({ status: 200, body: { posts: [{ kind: "routine.done" }] } });
     const helping = await browser.send("GET", `/v1/web/feed?shop=${encodeURIComponent(helped.tenant)}`);
     expect(helping).toMatchObject({ status: 200, body: { posts: [], next: null } });
     for (const query of ["&tenant=x", "&role=owner", "&since=1"]) {

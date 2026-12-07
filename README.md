@@ -56,7 +56,7 @@
 | **Reads every command** | Kit reads what an agent wants to run. Reads and checks go alone; anything that writes, pushes or spends asks you, with the whole command shown and only the keys hidden. |
 | **Report a problem** | One button gathers what's wrong (versions, which agents are signed in, the last errors, and a few counts of how steadily the app started and reloaded, kept on your computer only), masks every key and path, and hands it to your own agent to fix. |
 | **Practice mode** | Try the whole thing with a demo team. No account, nothing sent. |
-| **Light and dark** | Warm off-white by day, soft charcoal by night, Geist everywhere. Quiet, not loud. |
+| **Light and dark** | Warm off-white by day, soft charcoal by night, your computer's own font by default, with Geist or Source Serif to choose in Settings. Quiet, not loud. |
 
 <table>
   <tr>

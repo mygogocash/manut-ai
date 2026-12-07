@@ -28,7 +28,7 @@ export function MachineTelemetry({ m, info, lastSeen, live, road = null }: { m: 
   const t = words(m), unknown = () => t("machines.manage.unknown");
   const s = info.status;
   const on = (v: boolean | undefined) => v === undefined ? unknown() : t(v ? "machines.manage.on" : "machines.manage.off");
-  return <div className="box" data-testid="machine-telemetry">
+  return <div className="box machine-telemetry" data-testid="machine-telemetry">
     {!live && <p>{lastSeen === null ? t("machines.manage.neverSeen") : t("machines.manage.lastSeen", { at: new Date(lastSeen).toLocaleString() })}</p>}
     <p>{t("machines.manage.road", { road: live && road ? t(`machines.manage.${road}`) : unknown() })}</p>
     <p>{t("machines.manage.version", { version: s.version ?? unknown(), newest: s.update?.newest ?? unknown() })}</p>
@@ -122,7 +122,7 @@ export function MachineManagement({ m, remote, machines, id }: { m: MacStrings; 
     else setFailed(true);
   };
   const currentPairing = pairing;
-  return <div className="box" data-testid="machine-management">
+  return <div className="box machine-telemetry" data-testid="machine-management">
     <p>{t("machines.manage.currentLevel", { level: t(GRANTS.find((g) => same(g.grant, grant))!.key) })}</p>
     <label htmlFor={prefId}>{t("machines.manage.preference")}</label><select id={prefId} className="input" value={machines.preference(id)} onChange={(e) => machines.setPreference(id, e.target.value as Preference)}>{PREFERENCES.map((p) => <option key={p.value} value={p.value}>{t(p.key)}</option>)}</select>
     {remote.may("set_level", {}, true) && <form onSubmit={(e) => { e.preventDefault(); if (within(narrow, grant)) void remote.setLevel(remote.deviceId!, narrow); }}>
@@ -161,9 +161,10 @@ export function UpdateAll({ m, machines }: { m: MacStrings; machines: Machines }
     }
     setBusy(false);
   };
-  return <div className="box" data-testid="machines-update-all">
-    <button className="btn" style={TAP} type="button" disabled={busy} data-testid="machines-update-open" onClick={() => { setPlan(updatePlan(machines)); setResults({}); }}>{t("machines.manage.updateAll")}</button>
-    {plan && <section aria-label={t("machines.manage.updateAll")}><p>{t("machines.manage.updateBody")}</p><ul>{plan.map((row) => <li key={row.id}>
+  // Built as the Pair a machine row above it is: the button in a wrapping chips row, never alone in a bordered box.
+  return <div className="machines-update" data-testid="machines-update-all">
+    <div className="chips"><button className="btn" style={TAP} type="button" disabled={busy} data-testid="machines-update-open" onClick={() => { setPlan(updatePlan(machines)); setResults({}); }}>{t("machines.manage.updateAll")}</button></div>
+    {plan && <section className="box machine-telemetry" aria-label={t("machines.manage.updateAll")}><p>{t("machines.manage.updateBody")}</p><ul>{plan.map((row) => <li key={row.id}>
       <p>{t("machines.manage.updateRow", { name: row.name || m.machine, current: row.current ?? unknown(), newest: row.newest ?? unknown(), working: row.working, result: row.skip ? t(`machines.manage.skip.${row.skip}`) : t("machines.manage.restart") })}</p>
       {!row.skip && <p>{t("machines.manage.turns", { turns: row.turns.map((turn) => turn.title).join(", ") || t("machines.manage.none") })}</p>}
       {row.id in results && <p role="status">{t(results[row.id] ? "machines.manage.updateAsked" : "machines.manage.failed")}</p>}

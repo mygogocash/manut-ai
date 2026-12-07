@@ -45,7 +45,7 @@ type Call = { cmd: string; method?: string; path?: string; query?: string; beare
 type Stage = { __calls: Call[] };
 
 /** The desktop shell is stood in the page, as the connected runtime reaches the API only through its commands: a person who owns one shop,
- *  Baan Mali, with `total` tasks (`task-1` the oldest), each with a draft a member wrote on it, so each is one job and one event of the
+ *  Northlight Studio, with `total` tasks (`task-1` the oldest), each with a draft a member wrote on it, so each is one job and one event of the
  *  log. `failing` is how many times the API answers the first page after the newest 50 with a 503 before it answers it, and `gap` how
  *  long before each task the one before it was made. */
 async function stubShell(page: Page, total: number, failing = 0, gap = 60_000) {
@@ -56,7 +56,7 @@ async function stubShell(page: Page, total: number, failing = 0, gap = 60_000) {
       w.__calls = [];
       const now = Date.now();
       const iso = (ms: number) => new Date(ms).toISOString();
-      const shop = { id: "pilot:shop-a", name: "Baan Mali", ownerName: "Fon" };
+      const shop = { id: "pilot:shop-a", name: "Northlight Studio", ownerName: "Fon" };
       const reply = (status: number, json: unknown) => ({ status, body: JSON.stringify(json) });
       const cache = new Map<string, string>();
       // the shop's index, newest first: task-N is the newest and task-1 the oldest, each `gap` older than the one before
