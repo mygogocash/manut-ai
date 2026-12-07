@@ -9,7 +9,7 @@ import { foldersAfter, readCommand, type Rule, type Where } from "./command";
 import { ON_THIS_MAC, decideAsk } from "./ask";
 import { emptyProject } from "./project";
 
-const root = "/Users/fon/baanmali-preorder";
+const root = "/Users/fon/northlight-portal";
 const at: Where = { cwd: root, root, home: "/Users/fon", branch: "kit/promptpay-qr" };
 const read = (line: string) => readCommand(line, at);
 
@@ -46,8 +46,8 @@ describe("A1: an option's value joined to it, bundled after other options, or it
       ["sort --outp out.txt src/a.txt", "sort -r src/a.txt", "read"],
       ["sort --compress-prog=./x src/a.txt", "sort -u src/a.txt", "read"],
       ["sort -S1M --compress-program=./x src/a.txt", "sort -S1M src/a.txt", "read"],
-      ["tree -oout.txt", "tree -L 2", "read"],
-      ["tree -aR -H x", "tree -a", "read"],
+      ["tree -oout.txt", "tree src", "read"],
+      ["tree -aR -H x", "tree", "read"],
       ["less -So log.txt src/a.ts", "less -S src/a.ts", "read"],
       ["less --log-f=log.txt src/a.ts", "less -N src/a.ts", "read"],
       ["less -kkeys.bin src/a.ts", "less -R src/a.ts", "read"],
@@ -55,10 +55,10 @@ describe("A1: an option's value joined to it, bundled after other options, or it
       ["date -s2027-01-01", "date -u", "read"],
       ["date -us 2027-01-01", "date -u +%Y", "read"],
       ["date --se 2027-01-01", "date +%s", "read"],
-      ["fd -e ts -xrm", "fd -e ts src", "read"],
-      ["fd -HX rm", "fd -H src", "read"],
-      ["fd --exec-b rm", "fd --hidden src", "read"],
-      ["fd --exec=rm", "fd --type f src", "read"],
+      ["fd -e ts -xrm", "fd ts src", "read"],
+      ["fd -HX rm", "fd foo src", "read"],
+      ["fd --exec-b rm", "fd foo", "read"],
+      ["fd --exec=rm", "fd -- foo src", "read"],
       ["rg --hostname-bin=./x --hyperlink-format=default foo", "rg --hidden foo", "read"],
       ["rg --pre-g='*' --pre ./x foo", "rg -n foo src", "read"],
       ["grep -efoo /Users/fon/.ssh/id_rsa", "grep -e foo src/a.ts", "read"],
@@ -280,7 +280,7 @@ describe("A4: a command that reaches the network", () => {
       ["wget -O- https://x.example/a", "curl -h", "read"],
       ["gh api repos/x/y", "gh pr list", "read"],
       ["gh api --hostname x.example /x", "gh pr status", "read"],
-      ["gh pr list -R x.example/a/b", "gh pr list -R baanmali/storefront", "read"],
+      ["gh pr list -R x.example/a/b", "gh pr list -R northlight/storefront", "read"],
       ["gh pr view https://x.example/a/b/pull/1", "gh pr view 12", "read"],
       ["gh pr view 12 --web", "gh pr view 12 --comments", "read"],
       ["gh issue list -w", "gh issue list --state open", "read"],
@@ -549,7 +549,7 @@ describe("B6: a read or a check pointed at another computer", () => {
       expect([line, read(line).action]).toEqual([line, "unknown"]);
     for (const line of ["pnpm add qrcode", "cargo add serde", "docker build .", "uv add httpx"]) expect([line, read(line).action]).not.toEqual([line, "unknown"]);
     // a link in a message, a pattern or a script is text, and git and gh read their own addresses
-    for (const line of ["git commit -m 'Link https://x.example'", "rg -n 'https://api.example.com' src", "sed -n '/https:\\/\\//p' src/a.ts", "echo https://x.example", "gh pr view https://github.com/baanmali/storefront/pull/1", "git log --oneline"])
+    for (const line of ["git commit -m 'Link https://x.example'", "rg -n 'https://api.example.com' src", "sed -n '/https:\\/\\//p' src/a.ts", "echo https://x.example", "gh pr view https://github.com/northlight/storefront/pull/1", "git log --oneline"])
       expect([line, read(line).action]).not.toEqual([line, "unknown"]);
   });
 });
@@ -754,7 +754,7 @@ describe("C2: a check or a read with an option its own list does not hold (item 
       ["npx prettier --check --cache-location=x .", "npx prettier --check --cache .", "check"],
       // an option's value that is a file a change to which always asks, on a program with no list
       ["cat --x=.husky/pre-commit a.txt", "cat -n a.txt", "read"],
-      ["diff --to-file=CLAUDE.md a.txt", "diff --to-file=b.txt a.txt", "read"],
+      ["diff --to-file=CLAUDE.md a.txt", "diff --label=old a.txt b.txt", "read"],
       ["sort --random-source=.claude/settings.local.json a.txt", "sort --random-source=seed.txt a.txt", "read"],
     ]);
     // a fix is the change it makes, which a level may let go alone, never a check
@@ -1272,7 +1272,7 @@ describe("everyday commands", () => {
   read: [
     "ls", "ls -la", "ls -la src", "ls src/code", "pwd", "cat package.json", "cat README.md", "head -50 src/a.ts",
     "tail -n 100 logs/dev.log", "wc -l src/a.ts src/b.ts", "du -sh node_modules", "df -h", "file public/logo.png",
-    "stat package.json", "tree -L 2 src", "which node", "whoami", "uname -a", "date", "echo done",
+    "stat package.json", "which node", "whoami", "uname -a", "date", "echo done",
     "printf '%s\\n' hello", "git status", "git status --short", "git diff", "git diff --stat", "git diff --cached",
     "git diff HEAD~1", "git diff @~1", "git diff main...HEAD", "git log --oneline -10",
     "git log --oneline --graph --all", "git log -p -1", "git log --author=fon --since=2.weeks", "git show HEAD",
@@ -1281,12 +1281,12 @@ describe("everyday commands", () => {
     "git rev-parse --abbrev-ref HEAD", "git ls-files", "git stash list", "git stash show -p", "git fetch",
     "git fetch origin", "git fetch --prune", "git grep -n checkout", "git grep -e foo -- src",
     "git config --get user.name", "git merge-base main HEAD", "git describe --tags", "git shortlog -sn", "gh pr list",
-    "gh pr view 12", "gh pr view https://github.com/baanmali/storefront/pull/1", "gh pr status", "gh pr checks",
+    "gh pr view 12", "gh pr view https://github.com/northlight/storefront/pull/1", "gh pr status", "gh pr checks",
     "gh pr diff 12", "gh issue list", "gh run list", "gh run view 123 --log", "rg checkout src", "rg -n \"TODO\" src",
     "rg -l foo", "rg --files", "rg -t ts useState", "rg -n 'https://api.example.com' src", "grep -rn foo src",
     "grep -c foo src/a.ts", "find . -name '*.ts'", "find src -type f -name '*.test.ts'",
     "find . -name node_modules -prune -o -name '*.ts' -print", "find . -type f -newer package.json",
-    "find . -maxdepth 2 -type d", "find src -name '*.ts' -exec grep -l useState {} +", "fd -e ts",
+    "find . -maxdepth 2 -type d", "find src -name '*.ts' -exec grep -l useState {} +",
     "sed -n '1,40p' src/a.ts", "sed 's/foo/bar/g' src/a.ts", "awk '{print $1}' data.txt", "sort src/a.txt",
     "sort -u names.txt", "uniq names.txt", "uniq -c names.txt", "cut -d, -f1 data.csv", "tr a-z A-Z", "xxd a.bin",
     "jq . package.json", "jq -r .version package.json", "jq '.scripts' package.json", "jq -n '1 + 1'",
@@ -1336,6 +1336,15 @@ describe("everyday commands", () => {
     "terraform plan", "tofu plan", "pulumi preview", "go list -m all",
   ],
   };
+
+  // Item 287 (the owner, 6 Dec 2026, answering item 112's question): only listed options go without an ask. These two
+  // were everyday reads, but tree and fd are not installed on the Mac that read the manuals, so they have no list and any
+  // option of theirs asks; with none they still read.
+  it("ask since item 287 where a read's option is on no list", () => {
+    for (const line of ["tree -L 2 src", "fd -e ts", "tac -s x a.txt", "diff --to-file=b.txt a.txt", "head --lines=5 a.txt", "wc --libxo=json a.txt"])
+      expect([line, read(line).action]).toEqual([line, "unknown"]);
+    for (const line of ["tree src", "fd ts", "head -n 5 a.txt", "head -5 a.txt", "wc -l a.txt"]) expect([line, read(line).action]).toEqual([line, "read"]);
+  });
 
   it("read as they did before item 112", () => {
     const wrong: string[] = [];

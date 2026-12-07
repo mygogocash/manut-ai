@@ -197,6 +197,15 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* a model's price under its name (item 238ib): quiet and on its own line */
+.mp-pr {
+  display: block;
+  font-size: var(--fs-12);
+  font-weight: 400;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .mp-ck {
   margin-left: auto;
   color: var(--ink);

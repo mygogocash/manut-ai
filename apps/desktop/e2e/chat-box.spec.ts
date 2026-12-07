@@ -7,7 +7,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { openChat } from "./start";
 
-const ROOT = "/home/you/code/baanmali-preorder";
+const ROOT = "/home/you/code/northlight-portal";
 type Call = { op: string; id?: number; input?: { kind: string; text?: string; model?: string; effort?: string; mode?: string }; name?: string; path?: string };
 const calls = (page: Page) => page.evaluate(() => ((window as unknown as { __manutSessionCalls?: Call[] }).__manutSessionCalls ?? []));
 
@@ -68,12 +68,12 @@ test.describe("Kit's chat", () => {
     const menu = page.getByTestId("session-mode-menu");
     await expect(page.getByTestId("session-mode-opt")).toHaveText([/^Ask/, /^Plan/, /^Accept edits/]);
     await expect(menu).not.toContainText(/bypass|skip|danger/i);
-    await expect(menu.getByTestId("kit-box-level")).toContainText("How much Kit does alone · baanmali-preorder");
+    await expect(menu.getByTestId("kit-box-level")).toContainText("How much Kit does alone · northlight-portal");
     await expect(page.getByTestId("kit-box-level-asks_every_time")).toHaveAttribute("aria-pressed", "true");
     await expect(menu).toContainText("Going live always asks, at every level.");
     await page.getByTestId("kit-box-level-edits_alone").click();
     await expect(page.getByTestId("kit-box-level-edits_alone")).toHaveAttribute("aria-pressed", "true");
-    await expect(page.getByTestId("kit-box-level-line")).toHaveText("Kit edits files alone. Every command that changes the project asks first.");
+    await expect(page.getByTestId("kit-box-level-line")).toHaveText("Kit edits files alone. Running the tests, and every command that changes the project, ask first.");
     // the same setting the Code page's dial writes
     const saved = await page.evaluate((root) => JSON.parse(localStorage.getItem("manut.kit.projects") ?? "{}")[root]?.level, ROOT);
     expect(saved).toBe("edits_alone");

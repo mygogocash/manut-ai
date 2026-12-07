@@ -289,7 +289,7 @@ describe("reading the shop's vault and outposts", () => {
     served!.ended[SHOP_A.id] = { error: "unlinked", at: iso(NOW - 60_000) };
     const out = await refusal(ask("connections.list", {}));
     expect(out?.code).toBe("unlinked");
-    expect(out?.message).toContain("Baan Mali");
+    expect(out?.message).toContain("Northlight Studio");
     expect(events.some((e) => e.event === "shops.update")).toBe(true);
   });
 });
@@ -567,7 +567,7 @@ describe("changing a sign-in's account or addresses", () => {
       // Checked against what the read lists for it: https://seller.shopee.co.th, for baan.mali@example.com.
       [{ password: null }, "password_required", t("conn.err.passwordAgain")],
       [{ password: null, origins: ["https://seller-centre.attacker.example"] }, "password_required", t("conn.err.passwordAgain")],
-      [{ password: null, origins: ["https://seller.shopee.co.th"], username: "orders@baanmali.example" }, "password_required", t("conn.err.passwordAgain")],
+      [{ password: null, origins: ["https://seller.shopee.co.th"], username: "orders@northlight.example" }, "password_required", t("conn.err.passwordAgain")],
       [{ password: null, origins: ["https://seller.shopee.co.th"] }, "no_change", t("conn.err.noChange")],
       [{ origins: ["https://seller.shopee.co.th"] }, "no_change", t("conn.err.noChange")],
       // Each value by the rules adding uses, before anything is read.

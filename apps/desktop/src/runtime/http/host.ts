@@ -62,7 +62,7 @@
 // was. Signing out, the person's place in a shop ending, and the host stopping close the sockets.
 import { mayDecide } from "@manut/approval-core";
 import { t, type Key } from "../../i18n";
-import type { ApprovalChoice, BridgeEvent, OpMap, PassedOnNote, ShopLeft, ShopRow } from "../../lib/protocol";
+import type { ApprovalChoice, BridgeEvent, ModelCurrent, ModelOptions, OpMap, PassedOnNote, ShopLeft, ShopRow } from "../../lib/protocol";
 import { leftWords, onlyOwnerWords } from "../../lib/shops";
 import type { NodeSessionResult } from "../../harness/session";
 import type { ThreadEvent, ThreadOps } from "../../threads/types";
@@ -72,6 +72,7 @@ import { OpError } from "../mock/host";
 import { decisionPath, outcomeOf, type Closing, type Outcome } from "./answer";
 import { answerable, isAsk, optionFor, parseAskId, parseShopAskId, type ShopApproval } from "./approvals";
 import { CACHE_MAX_AGE_MS, type CachedRead, type ShopCache } from "./cache";
+import { CHAT_MODEL_PATH, decodeChatModel, MODEL_PROVIDER, modelOptions } from "./chatModel";
 import { BuddyChat, isChatId, isConversationId, type ChatLink } from "./chat";
 import { connectionHandlers, type OwnerLink } from "./connections";
 import { consentHandlers } from "./consent";
@@ -80,6 +81,7 @@ import { shopRoutines, teamRoutineRow } from "./customize";
 import { closingFor, helperNames, RECENT_PATH, recentOf, type AskedOf, type DecidedContext } from "./decided";
 import { DeviceWatch, readDevices } from "./devices";
 import { FEED_DEBOUNCE_MS, FEED_TICKET_PATH, feedUrl, ShopFeeds, ticketOf, type Look, type OpenSocket } from "./feed";
+import { decodeFace, faceReadPath, faceRefusal, identityWords, nameToSend, TEAM_FACE_PATH, TEAM_NAME_PATH } from "./identity";
 import { memoryHandlers } from "./memory";
 import { addPage, askOlder, dropOlder, forgetAsk, keepOlder, nextCursor, olderOf, type TaskList } from "./older";
 import { ownerCodeHandlers } from "./ownerCode";
@@ -271,7 +273,7 @@ const scheduleSig = (s: ShopSnapshot) =>
   ]);
 
 /** The signature of what the team shows: who is on it, and each one's status, work and pause. */
-const teamSig = (s: ShopSnapshot | null) => JSON.stringify(team(s).map((b) => [b.name, b.status, b.running, b.paused ?? false]));
+const teamSig = (s: ShopSnapshot | null) => JSON.stringify(team(s).map((b) => [b.name, b.display_name, b.avatar_rev, b.status, b.running, b.paused ?? false]));
 
 /** The API's refusals of a change to who is on the team (item 237e), in words; null for one the general words cover. */
 const memberWords = (code: string): string | null =>
@@ -279,11 +281,11 @@ const memberWords = (code: string): string | null =>
     : code === "approval_expired" ? t("team.members.expired") : null;
 
 /** The writes the owner makes to a shop's team (`change`): refused while only a kept read is shown, as every write is. */
-const TEAM_CHANGES = new Set(["jobs.stop", "team.pause", "team.resume", "team.pauseMember", "team.resumeMember", "team.add", "team.removal", "team.removalDecision", "team.remove", "routine.create", "routine.pause", "routine.resume", "routine.allowNightReplies", "routine.stopNightReplies", "routine.removal", "routine.removalDecision", "routine.remove", "automations.pause", "automations.resume", "automations.remove"]);
+const TEAM_CHANGES = new Set(["jobs.stop", "team.pause", "team.resume", "team.pauseMember", "team.resumeMember", "team.add", "team.removal", "team.removalDecision", "team.remove", "routine.create", "routine.pause", "routine.resume", "routine.allowNightReplies", "routine.stopNightReplies", "routine.removal", "routine.removalDecision", "routine.remove", "automations.pause", "automations.resume", "automations.remove", "bots.rename", "bots.set_avatar"]);
 /** Buddy's chat's writes (chat.ts): a message, a conversation prepared, and a conversation removed. Refused while only a kept read is
  *  shown, as every write is (a steer too, though live it only says `rejected`): a conversation made then could not be sent to, a message is never held to be sent later, and a removal
  *  needs the live API to delete anything. */
-const CHAT_WRITES = new Set(["chat.send", "chat.steer", "chat.attach", "thread.create", "thread.remove", "thread.removal.ask", "thread.removal.decide"]);
+const CHAT_WRITES = new Set(["chat.set_model", "chat.send", "chat.steer", "chat.attach", "thread.create", "thread.remove", "thread.removal.ask", "thread.removal.decide"]);
 
 export class HttpHost {
   readonly session: ApiSession;
@@ -326,6 +328,8 @@ export class HttpHost {
   private offSession: (() => void) | null = null;
   /** The shop and task of each redo sent and not yet answered, so a second for the same task is refused, not sent. */
   private redoing = new Set<string>();
+  /** For each shop, the changes of its team sent and the newest answer shown, so a late answer never replaces a newer one (`showTeamAnswer`). */
+  private teamWrites = new Map<string, { issued: number; applied: number }>();
   private linkFns = new Set<(l: LinkState) => void>();
   private eventFns = new Set<(ev: HostEvent) => void>();
   /** How the card of an ask the person answered here closes, in the API's words, kept until the ask leaves the shop's
@@ -661,6 +665,7 @@ export class HttpHost {
     }
     this.attempt = 0;
     const was = this.snapshot;
+    this.noteClearedFaces(was, r.snapshot);
     this.snapshot = r.snapshot;
     this.viewing = r.snapshot.viewing ?? null;
     this.onDisk = null;
@@ -1251,14 +1256,43 @@ export class HttpHost {
     return new OpError(answer.code || "refused", t("rt.change.refused"));
   }
 
+  /** Buddy's menu for the team viewed (`GET /v1/chat/model`, item 238ib): the choice and each model's price, with the owner's own session.
+   *  Refused here, with nothing sent, for a team the person only helps at, so a helper never reads what a model costs, and while only a kept
+   *  read is shown. An answer that is not whole is never drawn: a price that cannot be read exactly is not guessed at. */
+  private async teamModels(): Promise<ModelOptions> {
+    if (this.cache.kind === "showing") throw new OpError("offline", t("rt.offline"));
+    const { shop } = this.ownedTeam(this.snapshot?.viewing);
+    const answer = await this.shopSessions.read(shop.id, CHAT_MODEL_PATH);
+    // A read that got no usable answer says so in a read's words; "checking whether it changed" is for a write.
+    if (answer.kind === "unavailable") throw new OpError("unavailable", t("rt.unavailable"));
+    if (answer.kind !== "ok") throw this.changeRefused(shop, answer);
+    const read = decodeChatModel(answer.json);
+    if (!read) throw new OpError("unavailable", t("rt.change.unreadable"));
+    return modelOptions(read);
+  }
+
+  /** The team's model: `POST /v1/chat/model` with exactly `{ model }` and the owner's session. It shows the new choice only once the API
+   *  answered it by name, so a refusal leaves the menu on the model the API holds. The model's maker is the menu's one, and there is no
+   *  reasoning to set, so anything else is refused first with nothing sent. */
+  private async setTeamModel(p: OpMap["chat.set_model"]["params"]): Promise<ModelCurrent> {
+    const { shop } = this.ownedTeam(this.snapshot?.viewing);
+    if (typeof p.model !== "string" || !p.model || (p.provider !== undefined && p.provider !== MODEL_PROVIDER.slug) || (p.reasoning !== undefined && p.reasoning !== "")) {
+      throw new OpError("bad_request", t("rt.change.refused"));
+    }
+    const json = (await this.change(shop, CHAT_MODEL_PATH, { model: p.model }, (code) => (code === "unknown_model" ? t("mp.teamUnknown") : null))) as { model?: unknown } | null;
+    if (!json || json.model !== p.model) throw new OpError("unavailable", t("rt.change.unreadable"));
+    return { model: p.model, provider: MODEL_PROVIDER.slug, reasoning: "" };
+  }
+
   /** Pause everyone, or Resume everyone: `POST /v1/team/pause` or `/v1/team/resume` with exactly `{}`, for the shop viewed.
    *  apps/api's pause holds the team's routines and, since item 239, stops each running job at its next safe point unless a
    *  request of it waits for the owner (`jobs: "safe_point"`). Its answer is the team as it now stands, shown at once. */
   private async pauseTeam(paused: boolean): Promise<TeamState> {
     const { shop } = this.ownedTeam(this.snapshot?.viewing);
+    const ticket = this.teamTicket(shop.id);
     const answered = decodeTeam(await this.change(shop, paused ? "/v1/team/pause" : "/v1/team/resume", {}));
     if (!answered) throw new OpError("unavailable", t("rt.change.noReply"));
-    this.showTeam(shop.id, (w) => ({ ...w, team: answered }));
+    this.showTeamAnswer(shop.id, ticket, answered);
     const state = this.snapshot && teamStateOf(this.snapshot);
     if (!state) throw new OpError("unavailable", t("rt.change.noReply"));
     return state;
@@ -1321,11 +1355,29 @@ export class HttpHost {
     return answered;
   }
 
+  /** The place of a change of one shop's team in the order the changes were sent, taken as it is sent (`showTeamAnswer`). */
+  private teamTicket(shop: string): number {
+    const at = this.teamWrites.get(shop) ?? { issued: 0, applied: 0 };
+    at.issued += 1;
+    this.teamWrites.set(shop, at);
+    return at.issued;
+  }
+
+  /** Shows the team a change answered, unless the answer of a change sent after it is already shown: the API answers each with the team
+   *  as it stood when it made that change, and answers can arrive in any order, so an older one would put a team without the newer hold
+   *  over the snapshot every page and the banner read (CodeRabbit on #546). The follow-up read of the change that is shown settles the rest. */
+  private showTeamAnswer(shop: string, ticket: number, answered: ShopTeam): void {
+    const at = this.teamWrites.get(shop);
+    if (at && ticket < at.applied) return;
+    if (at) at.applied = ticket;
+    this.showTeam(shop, (w) => ({ ...w, team: answered }));
+  }
+
   /** The team as a change of members answered it (`{ team }`), shown at once, and the Team page's state from it. */
-  private showMembers(shop: ShopRow, json: unknown): TeamState {
+  private showMembers(shop: ShopRow, json: unknown, ticket: number): TeamState {
     const answered = decodeTeam(json);
     if (!answered) throw new OpError("unavailable", t("rt.change.noReply"));
-    this.showTeam(shop.id, (w) => ({ ...w, team: answered }));
+    this.showTeamAnswer(shop.id, ticket, answered);
     const state = this.snapshot && teamStateOf(this.snapshot);
     if (!state) throw new OpError("unavailable", t("rt.change.noReply"));
     return state;
@@ -1342,7 +1394,8 @@ export class HttpHost {
   /** Adds a member from its template: `POST /v1/team/add` with exactly `{ member }` (item 237e). */
   private async addMember(member: unknown): Promise<TeamState> {
     const { shop } = this.teamMember(member, false);
-    return this.showMembers(shop, await this.change(shop, "/v1/team/add", { member }, memberWords));
+    const ticket = this.teamTicket(shop.id);
+    return this.showMembers(shop, await this.change(shop, "/v1/team/add", { member }, memberWords), ticket);
   }
 
   /** Pauses or resumes one member of the shop viewed: `POST /v1/team/member/pause` or `/resume` with exactly `{ member }`. It is
@@ -1351,8 +1404,9 @@ export class HttpHost {
    *  sent; Buddy, the lead, is never paused alone. The answer is the team as it now stands, shown at once. */
   private async pauseMember(member: unknown, paused: boolean): Promise<TeamState> {
     const { shop } = this.teamMember(member, true);
+    const ticket = this.teamTicket(shop.id);
     return this.showMembers(shop, await this.change(shop, paused ? "/v1/team/member/pause" : "/v1/team/member/resume",
-      { member }, memberWords));
+      { member }, memberWords), ticket);
   }
 
   /** Opens the shared removal approval for exactly this member: `POST /v1/team/removal` with `{ member }`. The request is held
@@ -1382,7 +1436,8 @@ export class HttpHost {
     const held = typeof approval === "string" ? this.memberRemovals.get(approval, shop.id, member as string) : null;
     if (!held?.approved) throw new OpError("approval_required", t("rt.change.refused"));
     if (held.request.expiresAt! <= Date.now()) throw new OpError("approval_expired", t("team.members.expired"));
-    const state = this.showMembers(shop, await this.change(shop, "/v1/team/remove", { member, approval }, memberWords));
+    const ticket = this.teamTicket(shop.id);
+    const state = this.showMembers(shop, await this.change(shop, "/v1/team/remove", { member, approval }, memberWords), ticket);
     this.memberRemovals.consumed(approval as string);
     return state;
   }
@@ -1550,6 +1605,194 @@ export class HttpHost {
     if (scheduleSig(was) !== scheduleSig(this.snapshot)) this.emit({ event: "routines.update", bot: TEAM });
   }
 
+  // ---- A member's name and face -----------------------------------------------------------------------------------
+
+  /** The pictures read so far, by shop and member, each with the revision it was read at: a face is read again only when the minute's
+   *  read says its revision moved. Held in memory and never kept on disk (cache.ts), so a kept read shows no face. */
+  private readonly faces = new Map<string, { rev: number; data: string }>();
+
+  /** The shop and member a change to a member's look is for: the shop viewed, owned by the person, and a member of its team. Manut
+   *  keeps his name and face and is refused with nothing sent. */
+  private lookOf(bot: unknown): { shop: ShopRow; member: string } {
+    // The team is the shop's first: a person in no shop has none (not yet), and a shop they help at is its owner's.
+    const { shop } = this.ownedTeam(this.snapshot?.viewing);
+    if (bot === TEAM) throw new OpError("buddy_keeps", t("rt.face.buddyKeeps"));
+    return { shop, member: String(bot) };
+  }
+
+  /** `bots.rename`: `POST /v1/team/name` with exactly `{ member, name }`, the name trimmed and one line of at most 64 characters, for
+   *  the shop viewed. `""` goes back to the roster's own name. The name shown is the one the API answers, which it has masked. */
+  private async renameMember(p: OpMap["bots.rename"]["params"]): Promise<OpMap["bots.rename"]["result"]> {
+    const { shop, member } = this.lookOf(p.bot);
+    const checked = nameToSend(p.name);
+    if (!checked.ok) throw new OpError(checked.code, identityWords(checked.code) ?? t("rt.change.refused"));
+    // Two renames of one member can be out at once and answer in either order, so each takes a number as it is sent and only the
+    // newest sent may change what is shown (the others' answers are the API's and are read again by the follow-up read).
+    const sent = this.lookSent("name", shop.id, member);
+    // The name the roster held when this went out, so a reply can tell whether a read showed another device's rename since.
+    let before: string | undefined;
+    const json = await this.lookQueued(shop.id, member, () => {
+      before = this.nameHeld(shop.id, member);
+      return this.change(shop, TEAM_NAME_PATH, { member, name: checked.name }, identityWords);
+    });
+    if (!isObj(json) || json.member !== member || typeof json.name !== "string") throw new OpError("unavailable", t("rt.change.unreadable"));
+    const name = json.name;
+    // A roster name that is neither the one held at the send nor this reply's was put there by another device while this was out, and
+    // is newer than this reply: it stays, and the caller is given it.
+    const held = this.nameHeld(shop.id, member);
+    const overtaken = held !== before && held !== (name === "" ? undefined : name);
+    if (overtaken) return { display_name: held || memberName(member) };
+    if (this.lookNewest("name", shop.id, member, sent)) {
+      this.showTeam(shop.id, (w) => {
+        const names = { ...w.team.names };
+        if (name === "") delete names[member];
+        else names[member] = name;
+        return { ...w, team: { ...w.team, names } };
+      });
+    }
+    return { display_name: name || memberName(member) };
+  }
+
+  /** The tail of each member's writes, by shop and member: a rename and a face change of one member go to the API one after the other,
+   *  in the order the person made them, because the API keeps whichever transaction runs last and two requests in flight can reach it
+   *  reversed (CodeRabbit, 6 Dec 2026). A write that fails frees the queue and is never sent again by it: its outcome may be unknown,
+   *  and the follow-up read says what the API holds. */
+  private readonly looksQueue = new Map<string, Promise<unknown>>();
+  private lookQueued<T>(shop: string, member: string, write: () => Promise<T>): Promise<T> {
+    const key = `${shop}\n${member}`;
+    const run = (this.looksQueue.get(key) ?? Promise.resolve()).then(() => {
+      // A write that waited behind another is checked again as it goes out: a read that failed meanwhile leaves only a kept read
+      // shown, and nothing is sent for one (`change` refuses it the same way). The queue then moves on.
+      if (this.onlyKeptShown()) throw new OpError("offline", t("rt.offline"));
+      return write();
+    });
+    const tail = run.then(() => undefined, () => undefined);
+    this.looksQueue.set(key, tail);
+    // The map keeps no finished queue, so a member who was changed once does not stay in it.
+    void tail.then(() => {
+      if (this.looksQueue.get(key) === tail) this.looksQueue.delete(key);
+    });
+    return run;
+  }
+
+  /** Numbers each rename or face change of a member as it is sent, by shop, so a late answer can tell whether a newer one went out. */
+  private readonly looksSent = new Map<string, number>();
+  private lookSent(kind: "name" | "face", shop: string, member: string): number {
+    const key = `${kind}\n${shop}\n${member}`;
+    const n = (this.looksSent.get(key) ?? 0) + 1;
+    this.looksSent.set(key, n);
+    return n;
+  }
+  private lookNewest(kind: "name" | "face", shop: string, member: string, n: number): boolean {
+    return this.looksSent.get(`${kind}\n${shop}\n${member}`) === n;
+  }
+  /** How many times a read has shown a face gone that the read before held, by shop and member: the sign that another device cleared it. */
+  private readonly faceClears = new Map<string, number>();
+  private clearsOf(shop: string, member: string): number {
+    return this.faceClears.get(`${shop}\n${member}`) ?? 0;
+  }
+  private noteClearedFaces(was: ShopSnapshot | null, now: ShopSnapshot): void {
+    for (const part of was?.shops ?? []) {
+      const held = part.work?.team.faceRevs;
+      if (!held) continue;
+      const after = partOf(now, part.shop.id)?.work?.team.faceRevs;
+      // A shop the read does not show says nothing about its faces, so only a shop read again can show a face gone.
+      if (!after) continue;
+      for (const member of Object.keys(held)) {
+        if (after[member] === undefined) this.faceClears.set(`${part.shop.id}\n${member}`, this.clearsOf(part.shop.id, member) + 1);
+      }
+    }
+  }
+  /** Whether only a kept read is shown now. A method, so a check after an await sees the state as it is then, not as it was narrowed
+   *  before the await. */
+  private onlyKeptShown(): boolean {
+    return this.cache.kind === "showing";
+  }
+  /** The name the owner gave `member` that `shop`'s team holds now, or undefined for the roster's own. */
+  private nameHeld(shop: string, member: string): string | undefined {
+    return partOf(this.snapshot, shop)?.work?.team.names[member];
+  }
+  /** The face revision `shop`'s team holds for `member` now, or undefined for none. */
+  private heldRev(shop: string, member: string): number | undefined {
+    return partOf(this.snapshot, shop)?.work?.team.faceRevs[member];
+  }
+
+  /** `bots.set_avatar`: `POST /v1/team/face` with exactly `{ member, face }`, a PNG, JPEG or WebP data URL, or null for `clear`. The
+   *  face just sent is held under the revision the API answers, so the picture is not read back. */
+  private async setFace(p: OpMap["bots.set_avatar"]["params"]): Promise<OpMap["bots.set_avatar"]["result"]> {
+    const { shop, member } = this.lookOf(p.bot);
+    const clear = p.clear === true;
+    if (!clear) {
+      const refused = faceRefusal(p.data);
+      if (refused) throw new OpError(refused, identityWords(refused) ?? t("rt.change.refused"));
+    }
+    // What was held when this went out, for a clear: it takes away that face only, never a newer one another change or read put there.
+    const sent = this.lookSent("face", shop.id, member);
+    // Read when the write goes out, after the member's earlier writes have settled, so it is what this change really replaces.
+    let before: number | undefined;
+    let clearsThen = 0;
+    const json = await this.lookQueued(shop.id, member, () => {
+      before = this.heldRev(shop.id, member);
+      clearsThen = this.clearsOf(shop.id, member);
+      return this.change(shop, TEAM_FACE_PATH, { member, face: clear ? null : p.data }, identityWords);
+    });
+    const rev = isObj(json) && json.member === member ? json.faceRev : undefined;
+    if (!(rev === null || (typeof rev === "number" && Number.isSafeInteger(rev) && rev > 0))) throw new OpError("unavailable", t("rt.change.unreadable"));
+    // A late answer changes nothing: not when a newer change of this member went out, and not when a read already holds a newer revision.
+    const now = this.heldRev(shop.id, member);
+    // A face another device cleared while this was out is not put back by a late answer: a read has shown it gone since it was sent.
+    const clearedMeanwhile = rev !== null && this.clearsOf(shop.id, member) !== clearsThen;
+    const current = !clearedMeanwhile && this.lookNewest("face", shop.id, member, sent) && (rev === null ? now === undefined || now === before : now === undefined || now <= rev);
+    if (current) {
+      const key = `${shop.id}\n${member}`;
+      if (rev === null) this.faces.delete(key);
+      else if (typeof p.data === "string") this.faces.set(key, { rev, data: p.data });
+      this.showTeam(shop.id, (w) => {
+        const faceRevs = { ...w.team.faceRevs };
+        if (rev === null) delete faceRevs[member];
+        else faceRevs[member] = rev;
+        return { ...w, team: { ...w.team, faceRevs } };
+      });
+    }
+    // A reply that was not applied is not what the picture is now: the caller sets what it is given, so it is given the revision held.
+    return { avatar_rev: current ? rev : (this.heldRev(shop.id, member) ?? null) };
+  }
+
+  /** `bots.avatar`: a member's picture, `{ rev: null, data: null }` for none. The revision is the minute's read's; the picture is the
+   *  one held for it, or else read once with `GET /v1/team/face?member=`. A read that fails shows no picture and is tried again by the
+   *  next ask, never kept as an answer. Manut has none. */
+  private async faceOf(bot: unknown): Promise<OpMap["bots.avatar"]["result"]> {
+    const none = { rev: null, data: null };
+    const viewing = this.snapshot?.viewing;
+    const part = bot === TEAM || viewing === undefined ? undefined : partOf(this.snapshot, viewing);
+    const rev = part?.work?.team.faceRevs[String(bot)];
+    if (!part?.work || part.shop.role !== "owner" || rev === undefined) return none;
+    // A kept read shows no face. The view stood in for a dropped link still holds the revisions of the last live read, but its
+    // pictures are neither shown from memory nor read: there is no live API to say they are still the member's.
+    if (this.cache.kind === "showing") return none;
+    const shop = part.shop.id;
+    const key = `${shop}\n${String(bot)}`;
+    const held = this.faces.get(key);
+    if (held && held.rev === rev) return held;
+    const answer = await this.shopSessions.read(shop, faceReadPath(String(bot)));
+    if (answer.kind === "left") {
+      // The shop was left: the read says so, and the view drops it as every other read that learns it does.
+      this.depart([{ shop, departure: answer.departure }]);
+      return none;
+    }
+    const face = answer.kind === "ok" ? decodeFace(answer.json) : null;
+    if (!face) return none;
+    // The face was changed or taken away while this read was out: the picture is the old one, so it is neither kept nor returned, and
+    // the page asks again for the revision it shows now. A shop read that failed meanwhile leaves only a kept read shown, with the same
+    // revision, so that state is checked again here: a picture is neither returned nor kept for it, as at the top.
+    if (this.onlyKeptShown()) return none;
+    // The picture must be the revision the page asked for: another device may have uploaded a newer one before this read arrived, and
+    // it would otherwise be cached under the older revision's key. The page asks again once the roster shows the newer revision.
+    if (face.rev !== rev || this.heldRev(shop, String(bot)) !== rev) return none;
+    this.faces.set(key, face);
+    return face;
+  }
+
   // ---- Buddy's first-week questions -------------------------------------------------------------------------------
 
   /** The owner's answer to one of Buddy's first-week questions (`clarify.respond`; item 238a, docs/connected-writes.md, 1):
@@ -1685,7 +1928,7 @@ export class HttpHost {
     };
     return {
       hello: () => ({ bridge: "real", version: "manut-api/v1", hermes: { home: "" } }),
-      "bots.list": () => ({ bots: team(this.snapshot) }),
+      "bots.list": () => ({ bots: team(this.snapshot, !this.onlyKeptShown()) }),
       // Buddy's chat holds the asks and the attention notes. The API keeps no chat with a member, so a member's is empty:
       // their work shows as jobs, and their drafts in the task's notes.
       "chat.open": async (p) => {
@@ -1735,13 +1978,15 @@ export class HttpHost {
       },
       // Buddy's readiness is the API's to say; until it can, the chat treats an unknown answer as ready.
       "bots.ready": (p) => (member(p), { ok: true, provider: "", model: "", error: "", unknown: true }),
-      "models.options": (p) => (member(p), { providers: [], current: { model: "", provider: "", reasoning: "" }, reasoning_levels: [] }),
+      // Buddy's menu is the team's: the models the API prices, with their prices, for the team's owner only (chatModel.ts, item 238ib). A
+      // member answers with the workers' one model, which nobody picks.
+      "models.options": async (p) => (member(p), p.bot === TEAM ? this.teamModels() : { providers: [], current: { model: "", provider: "", reasoning: "" }, reasoning_levels: [] }),
       // nothing answers through the person's own coding agent here, so no chat box has its choices
       "agent.box": (p) => (member(p), { box: null }),
       "agent.set": notYet,
       "skills.list": (p) => (member(p), { skills: [] }),
       "commands.list": (p) => (member(p), { commands: [] }),
-      "bots.avatar": (p) => (member(p), { rev: null, data: null }),
+      "bots.avatar": (p) => (member(p), this.faceOf(p.bot)),
       "bots.restart_scope": (p) => (member(p), { gateway: p.bot, bots: [{ name: p.bot, display_name: memberName(p.bot) }] }),
       // What the API does not have is read as empty, so a screen that asks never waits on it.
       "elsewhere.list": (p) => (member(p), { sessions: [] }),
@@ -1801,7 +2046,7 @@ export class HttpHost {
       "chat.steer": (p) => (member(p), { status: "rejected" as const }),
       // An answer to one of Buddy's first-week questions, with the owner session of the question's own shop (questions.ts, item 238a).
       "clarify.respond": (p) => (member(p), this.answerQuestion(p)),
-      "chat.set_model": notYet,
+      "chat.set_model": async (p) => (member(p), p.bot === TEAM ? this.setTeamModel(p) : notYet()),
       // A text file held for Manut's next message, which `chat.send` names in `files` (chat.ts, item 238d). A member has no chat on the API.
       "chat.attach": (p) => (member(p), p.bot === TEAM ? this.chat.attach(p) : notYet()),
       "folder.open": notYet,
@@ -1835,8 +2080,8 @@ export class HttpHost {
         if (p.bot !== TEAM || !this.chat.knows(p.thread)) throw notFound();
         return this.chat.older(p.thread, p.before);
       },
-      "bots.rename": notYet,
-      "bots.set_avatar": notYet,
+      "bots.rename": (p) => (member(p), this.renameMember(p)),
+      "bots.set_avatar": (p) => (member(p), this.setFace(p)),
       "bots.restart": notYet,
       "automations.add": notYet,
       "automations.pause": (p) => this.switchAutomation(p, false),

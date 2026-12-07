@@ -116,6 +116,7 @@ export const SEARCH_PAGES: Readonly<Record<string, SearchPage>> = {
         ["look.bubbles"],
         ["look.size", "look.sizeHint"],
         ["look.width", "look.widthHint"],
+        ["look.font", "look.fontHint"],
         // Faces move (item 322), the row between the chat's width and the colours
         ["look.faces", "look.facesHint"],
         ["look.colours", "look.coloursHint"],
@@ -151,6 +152,13 @@ export const SEARCH_PAGES: Readonly<Record<string, SearchPage>> = {
         : { title: "set.updatesChannel", hint: holdsAlphaKey() ? "set.updatesAlphaNote" : "set.updatesStableNote" },
     ],
   },
+  // every live link of the shop (gap-share-chat): its rows are the shop's own links, so only the page's words are searched.
+  // It comes before Sharing and access and Machines, which item 310 moved under the hood, so the order follows Settings' list.
+  sharing: {
+    label: "shr.page",
+    words: ["shr.intro", "shr.list", "shr.stop"],
+    rows: () => [],
+  },
   remote: {
     label: "set.remote",
     words: ["rm.intro"],
@@ -160,12 +168,6 @@ export const SEARCH_PAGES: Readonly<Record<string, SearchPage>> = {
   machines: {
     label: "set.machines",
     words: ["machines.intro", "machines.paired", "machines.pair", "machines.pairHint"],
-    rows: () => [],
-  },
-  // every live link of the shop (gap-share-chat): its rows are the shop's own links, so only the page's words are searched
-  sharing: {
-    label: "shr.page",
-    words: ["shr.intro", "shr.list", "shr.stop"],
     rows: () => [],
   },
   terminal: {

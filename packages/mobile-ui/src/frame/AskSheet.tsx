@@ -24,7 +24,9 @@ import { approvalOffer } from "./model";
 /** Keeps Tab inside `box`: from its last control to its first, and back. What is behind it is inert besides. */
 export function keepTab(e: KeyboardEvent<HTMLElement>, box: HTMLElement | null): void {
   if (e.key !== "Tab" || !box) return;
-  const all = [...box.querySelectorAll<HTMLElement>("button:not(:disabled), [href], input:not(:disabled), [tabindex]:not([tabindex='-1'])")];
+  // A control with a negative tab stop (a roving radio that is not the checked one) is not reached by Tab, so it is never the first
+  // or the last: counting it would send Tab from the true last control out of the dialog.
+  const all = [...box.querySelectorAll<HTMLElement>("button:not(:disabled), [href], input:not(:disabled), [tabindex]:not([tabindex='-1'])")].filter((el) => el.tabIndex >= 0);
   if (all.length === 0) return;
   const first = all[0]!, last = all[all.length - 1]!;
   if (e.shiftKey && (document.activeElement === first || document.activeElement === box)) {

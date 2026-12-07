@@ -8,7 +8,7 @@ import { useEffect, useState } from "react";
 import { t, type Key } from "../i18n";
 import { Modes } from "./window/controls";
 import { getVoiceEngines, voiceOffered, type MacVoice } from "../voice/engine";
-import { onPrefs, readPrefs, readStoredPrefs, savePrefs, SPOKEN, spokenName, type Access, type HearStatus, type Spoken, type VoicePrefs, type Where } from "../voice/voice";
+import { onPrefs, readPrefs, readStoredPrefs, restorePrefs, savePrefs, SPOKEN, spokenName, type Access, type HearStatus, type Spoken, type VoicePrefs, type Where } from "../voice/voice";
 import { Row } from "./DevRow";
 import { SavedRow } from "./window/SavedRow";
 import { useRowSave } from "./window/rowSave";
@@ -168,6 +168,15 @@ export function VoicePage() {
     ss?.addEventListener?.("voiceschanged", read);
     return () => ss?.removeEventListener?.("voiceschanged", read);
   }, [offered]);
+  function change<T>(write: () => void, read: () => T, want: T): void {
+    const before = readPrefs();
+    try {
+      kept(write, read, want, () => setPrefs(readStoredPrefs()));
+    } catch (error) {
+      setPrefs(restorePrefs(before));
+      throw error;
+    }
+  }
   return (
     <VoiceView
       offered={offered}
@@ -178,11 +187,13 @@ export function VoicePage() {
       // the controls follow what is kept, as the Sounds page's do
       // The read-back is of the storage alone: readPrefs answers a refused choice from memory (so the consent lasts the session), which
       // would read as kept (CodeRabbit on #512).
-      onLang={(lang) => kept(() => savePrefs({ lang }), () => readStoredPrefs().lang, lang, () => setPrefs(readStoredPrefs()))}
-      onWhere={(where) => kept(() => savePrefs({ where }), () => readStoredPrefs().where, where, () => setPrefs(readStoredPrefs()))}
+      // A choice the storage refused is rolled back in force too, so the controls show what voice will do (CodeRabbit on #512):
+      // only a consent given in the chat box lasts the session in memory, never one asked for here and refused.
+      onLang={(lang) => change(() => savePrefs({ lang }), () => readStoredPrefs().lang, lang)}
+      onWhere={(where) => change(() => savePrefs({ where }), () => readStoredPrefs().where, where)}
       onVoice={(id) => {
         const lang = prefs.lang;
-        kept(() => savePrefs({ voices: { ...prefs.voices, [lang]: id || undefined } }), () => readStoredPrefs().voices[lang] ?? "", id || "", () => setPrefs(readStoredPrefs()));
+        change(() => savePrefs({ voices: { ...prefs.voices, [lang]: id || undefined } }), () => readStoredPrefs().voices[lang] ?? "", id || "");
       }}
     />
   );

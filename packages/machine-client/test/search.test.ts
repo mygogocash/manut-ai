@@ -46,9 +46,29 @@ describe("the rule", () => {
     for (const bad of ["", "  ", 7, null, "x".repeat(101)]) expect(readQuery(bad), String(bad)).toBeNull();
     expect(readQuery("ส".repeat(100))).toBe("ส".repeat(100));
     expect(readQuery("\u{1F600}".repeat(100))).toBe("\u{1F600}".repeat(100));
+    // the length rule is for the trimmed words: 100 emoji and a space is 201 UTF-16 units, and 101 code points are still too many
+    expect(readQuery(`${"\u{1F600}".repeat(100)} `)).toBe("\u{1F600}".repeat(100));
+    expect(readQuery(` ${"x".repeat(100)}   `)).toBe("x".repeat(100));
+    expect(readQuery("\u{1F600}".repeat(101))).toBeNull();
+    expect(readQuery(`${"\u{1F600}".repeat(101)} `)).toBeNull();
+    expect(readQuery(`${"x".repeat(100)}${" ".repeat(2_000)}`)).toBeNull();
     expect(readLimit(undefined)).toBe(20);
     expect(readLimit(SEARCH_MAX_LIMIT)).toBe(50);
     for (const bad of [0, 51, 2.5, "3", null]) expect(readLimit(bad), String(bad)).toBeNull();
+  });
+
+  it("never reads past the character bound: the last read is cut to the room that is left, after the whole text was masked", () => {
+    // twenty texts of 19,999 characters read 399,980, so the newest of what is left may add only 20, and its needle sits at 100
+    const full = Array.from({ length: 20 }, (_, i) => text("message", `m${i}`, 100 + i, "z".repeat(19_999)));
+    const late = text("message", "late", 1, `${"y".repeat(100)}needle${"y".repeat(5_000)}`);
+    const found = searchChats([{ chat: "a", texts: [late, ...full] }], "needle", { limit: 5, now: () => 0, mask });
+    expect(found.hits).toEqual([]);
+    // the same text with its needle inside the room is found, so the cut is the budget's and not the text's
+    const near = text("message", "near", 1, `yy needle${"y".repeat(5_000)}`);
+    expect(searchChats([{ chat: "a", texts: [near, ...full] }], "needle", { limit: 5, now: () => 0, mask }).hits.map((h) => h.ref)).toEqual(["near"]);
+    // masking is still of the whole text: a key that starts inside the room and ends outside it never shows its first half
+    const key = text("message", "key", 1, `${"k".repeat(10)}${KEY}`);
+    expect(searchChats([{ chat: "a", texts: [key, ...full] }], KEY.slice(0, 20), { limit: 5, now: () => 0, mask }).hits).toEqual([]);
   });
 
   it("answers waiting asks first, then newest first across chats, and reads a text only when it reaches it", () => {

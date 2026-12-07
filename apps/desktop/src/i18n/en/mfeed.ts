@@ -35,5 +35,6 @@ export const mfeed = {
   "mfeed.summary.costUnknown": "Spends from your AI budget.",
   "mfeed.summary.off": "Off: nothing is written or spent.",
   "mfeed.summary.failed": "Couldn't change the daily summary. Try again.",
+  "mfeed.summary.unread": "Couldn't read the daily summary setting. Try again.",
   "mfeed.summary.ownerOnly": "Only the workspace's owner can change the daily summary.",
 };

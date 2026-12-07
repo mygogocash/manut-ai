@@ -92,7 +92,7 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
           maxChars={boxLimit()}
           onSend={(text, how) => void s.threadSend(bot.name, thread, text, how)}
           onStop={() => void s.threadInterrupt(bot.name, thread)}
-          // `./thread` here opens a sibling thread under the same bot, as it does in the bot's main chat
+          // `./chat` (or its old name `./thread`) here opens a sibling thread under the same bot, as it does in the bot's main chat
           onNewThread={bot.host || bot.status === "offline" ? undefined : (first) => void s.newThreadWith(bot.name, first)}
           onSendFiles={box ? (text, files, how) => s.threadSendWithFiles(bot.name, thread, text, files, how) : undefined}
           // a thread answering through the person's own coding agent takes no message mid-answer, as its main chat

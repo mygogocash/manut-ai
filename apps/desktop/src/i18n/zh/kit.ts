@@ -8,7 +8,7 @@ export const kit: Record<keyof typeof en, string> = {
   "kit.level.edits_and_safe_commands": "独自编辑和运行安全命令",
   "kit.level.everything_in_project": "本项目内的一切",
   "kit.line.asks_every_time": "Kit 在修改文件或运行会改动项目的命令前会先询问。读取文件和运行测试不会询问。",
-  "kit.line.edits_alone": "Kit 独自编辑文件。任何会改动项目的命令都会先询问。",
+  "kit.line.edits_alone": "Kit 独自编辑文件。运行测试和任何会改动项目的命令都会先询问。",
   "kit.line.edits_and_safe_commands": "Kit 独自编辑文件和运行测试。安装、删除或推送都会先询问。",
   "kit.line.everything_in_project": "Kit 在本项目内独自编辑、安装、删除和推送自己的分支。项目之外的操作都会被拦下。",
   "kit.live": "上线在任何级别都会先询问。",
@@ -78,7 +78,7 @@ export const kit: Record<keyof typeof en, string> = {
   "kit.moved.askMore": "以及另外 {n} 个",
   "kit.moved.ask.one": "你在 {branch} 上工作期间，{base} 发生了变化。请把 {base} 合并到 {branch}。两边都改过的文件：{files}。请解决两处改动之间的冲突，运行测试，并把结果以 diff 的形式给我看。在我说可以之前，不要推送任何内容。",
   "kit.moved.ask.many": "你在 {branch} 上工作期间，{base} 发生了变化。请把 {base} 合并到 {branch}。两边都改过的 {n} 个文件：{files}。请解决两处改动之间的冲突，运行测试，并把结果以 diff 的形式给我看。在我说可以之前，不要推送任何内容。",
-  "kit.ask.no": "不",
+  "kit.ask.no": "暂不",
   "kit.ask.always": "在本项目中始终允许",
   "kit.ask.key": "这个改动中有密钥（{files}）。请在保存前把它移出去。",
   "kit.ask.script": "{name} 脚本运行的内容：{text}",
@@ -86,6 +86,7 @@ export const kit: Record<keyof typeof en, string> = {
   "kit.done.dial": "Kit 独自完成了 · {level}",
   "kit.done.rule": "Kit 独自完成了 · 在本项目中始终允许",
   "kit.done.blocked": "已拦下：在 {project} 之外",
+  "kit.done.keyFile": "已拒绝：该文件可能含有密钥",
   "kit.say.read": "读取文件。不做任何改动。",
   "kit.say.readFile": "读取 {path}。",
   "kit.say.test": "运行测试。不做任何改动。",
@@ -121,6 +122,7 @@ export const kit: Record<keyof typeof en, string> = {
   "kit.say.opaque": "运行一条无法事先读懂的命令。",
   "kit.say.gitRuns": "运行 git 设置中指定的程序，该程序未经事先检查。",
   "kit.say.gitKey": "显示保存在 git 设置中的密钥。",
+  "kit.say.keyFile": "读取可能含有密钥的文件。Kit 从不读取这类文件。",
   // item 251e: the owner's view draws the project's lanes as rows of work under this heading
   "kit.work": "Kit 的工作",
 };

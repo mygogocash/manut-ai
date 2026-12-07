@@ -11,7 +11,7 @@ import { readFileSync } from "node:fs";
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { openCode } from "./start";
 
-const ROOT = "/home/you/code/baanmali-preorder";
+const ROOT = "/home/you/code/northlight-portal";
 /** The stand-in dev server: its page, as the preview prints its address. */
 const STAND = "http://localhost:5373/";
 /** Another site: a link in the page leads here, and a pop-up and the top frame are sent here. */
@@ -26,7 +26,7 @@ const html = (title: string, body: string) =>
   `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title><style>body{font:15px system-ui;margin:24px;color:#1f2022}</style></head><body>${body}</body></html>`;
 /** The stand-in's own page: the canvas's pre-order page, and what it can reach of the app, written into itself. */
 const STAND_PAGE = html(
-  "Baan Mali pre-order",
+  "Northlight portal",
   `<h1>New Year gift set</h1>
   <div role="img" aria-label="QR code" style="width:140px;height:140px;border:1px solid #ccc;display:flex;align-items:center;justify-content:center">[QR CODE]</div>
   <p>Scan to pay with PromptPay</p><p id="price">฿590</p>

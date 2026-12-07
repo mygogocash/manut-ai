@@ -98,14 +98,18 @@ test("typing finds rows on a page of Under the hood that was closed, opens it, a
   await settings(page);
   await expect(page.getByTestId("settings-hood")).toHaveAttribute("aria-expanded", "false");
   await field(page).fill("font");
-  // the hood opens for the page that has a result, and the page opens by itself: General has none
+  // the hood opens for the page that has a result, and the first page that has one opens by itself: General has none. Appearance's
+  // Font row (item 99e) is the first, so the Terminal's two are one click on.
   await expect(page.getByTestId("settings-hood")).toHaveAttribute("aria-expanded", "true");
-  expect(await listed(page)).toEqual([["terminal", "2"]]);
+  expect(await listed(page)).toEqual([["appearance", "1"], ["terminal", "2"]]);
+  await expect(page.getByTestId("settings-page-appearance")).toBeVisible();
+  expect(await titles(page)).toEqual(["Font"]);
+  await page.getByTestId("settings-nav-terminal").click();
   await expect(page.getByTestId("settings-page-terminal")).toBeVisible();
   await expect(page.getByTestId("settings-nav-terminal")).toHaveAttribute("aria-current", "page");
   expect(await titles(page)).toEqual(["Font", "Font size"]);
   expect(await marks(page)).toEqual(["Font", "font", "Font"]);
-  await expect(found(page)).toHaveText("2 results for “font”");
+  await expect(found(page)).toHaveText("3 results for “font”");
   // everything else the page draws is out of sight: the other groups' rows, their headings, the notes and the theme list
   expect(await page.locator(".st-body .st-gh:visible").allTextContents()).toEqual(["Text"]);
   await expect(page.locator(".st-body .st-note:visible")).toHaveCount(0);
@@ -282,7 +286,7 @@ test("a search shows the page from its top, however far the person had scrolled"
 test("a page opened from the palette while a search is typed is where the person goes: the search gives way", async ({ page }) => {
   const mod = await open(page, { hood: "open" });
   await settings(page);
-  await field(page).fill("font");
+  await field(page).fill("font size");
   await expect(page.getByTestId("settings-page-terminal")).toBeVisible();
   // (Esc would clear the field, so the key goes to the palette from the field itself)
   await page.keyboard.press(`${mod}+k`);
@@ -302,7 +306,7 @@ test("at 900 wide the field takes a row of its own above the list that wraps", a
   const [box, general, nav] = await Promise.all([page.getByTestId("settings-search-box").boundingBox(), page.getByTestId("settings-nav-general").boundingBox(), page.locator(".st-nav").boundingBox()]);
   expect(box!.y + box!.height).toBeLessThanOrEqual(general!.y);
   expect(box!.width).toBeGreaterThan(nav!.width - 60);
-  await field(page).fill("font");
+  await field(page).fill("font size");
   await expect(page.getByTestId("settings-page-terminal")).toBeVisible();
   const over = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
   expect(over).toBe(false);

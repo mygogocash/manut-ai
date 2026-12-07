@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { PilotApi, WebAnswer } from "../src/api";
 import { PRACTICE_ANSWER, PRACTICE_SEGMENT_MAX, practiceCompanion } from "../src/api/practiceCompanion";
 import { PRACTICE_SHOPS } from "../src/api/practiceOwner";
+import { RECONCILE_MS } from "@manut/mobile-ui";
 import { finalCompanionRefusal, openCompanion, readOlder, refusalOf, sendToCompanion } from "../src/app/companion";
 import { stubApi } from "./helpers";
 
@@ -27,7 +28,7 @@ function world() {
       return companion.send(input.shop, input.text, input.file);
     },
   });
-  return { api, pages, sent };
+  return { api, pages, sent, companion };
 }
 
 const keys = (messages: { key: string }[]) => messages.map((one) => one.key);
@@ -110,6 +111,129 @@ describe("sending to the companion", () => {
     expect(after.value.messages.slice(-2).map((one) => [one.from, one.text])).toEqual([["owner", "ทำโปรส่งฟรีเลย"], ["buddy", PRACTICE_ANSWER]]);
   });
 
+  it("reads the newest page again when another tab wrote between the last message held and the send's own", async () => {
+    const { api, companion } = world();
+    const open = await openCompanion(api, OWNED, 100);
+    if (!open.ok) throw new Error(open.why);
+    expect(open.value.done).toBe(true);
+    // Another tab sends first (m5 and m6), then this one, with a pager that still ends at m4.
+    companion.send(OWNED, "from another tab");
+    const after = await sendToCompanion(api, OWNED, "from this tab", open.value);
+    if (!after.ok) throw new Error(after.why);
+    expect(keys(after.value.messages).filter((key) => key.startsWith("cht-practice-2/"))).toEqual(
+      ["m1", "m2", "m3", "m4", "m5", "m6", "m7", "m8"].map((id) => `cht-practice-2/${id}`),
+    );
+  });
+
+  it("keeps the send's own messages and names its own answer when more exchanges finish before the reread", async () => {
+    const { companion } = world();
+    const api = stubApi({
+      webCompanion: async (shop) => companion.read(shop),
+      webChatThread: async (shop, id, page) => companion.page(shop, id, page),
+      webCompanionSend: async (input) => {
+        const answer = companion.send(input.shop, input.text, input.file);
+        // Fifteen more exchanges (thirty messages) finish before the newest page is read again.
+        for (let i = 0; i < 15; i++) companion.send(input.shop, `later ${i}`);
+        return answer;
+      },
+    });
+    const open = await openCompanion(api, OWNED, 100);
+    if (!open.ok) throw new Error(open.why);
+    companion.send(OWNED, "from another tab");
+    const after = await sendToCompanion(api, OWNED, "from this tab", open.value);
+    if (!after.ok) throw new Error(after.why);
+    const texts = after.value.messages.map((one) => one.text);
+    expect(texts).toContain("from this tab");
+    expect(after.value.answer?.text).toBe(PRACTICE_ANSWER);
+    // This send's own answer, by key: the later answers in the refreshed history have the same text.
+    expect(after.value.answer?.key).toBe("cht-practice-2/m8");
+    expect(after.value.messages.some((one) => one.key === after.value.answer?.key)).toBe(true);
+    // Contiguous: the keys of each segment run on without a hole.
+    const bySegment = new Map<string, number[]>();
+    for (const key of keys(after.value.messages)) {
+      const [segment, id] = key.split("/");
+      bySegment.set(segment!, [...(bySegment.get(segment!) ?? []), Number(id!.slice(1))]);
+    }
+    for (const numbers of bySegment.values()) expect(numbers).toEqual(numbers.map((_, i) => numbers[0]! + i));
+  });
+
+  it("keeps the older history already loaded when the reread overlaps it, and its place in the older pages", async () => {
+    const { api, companion } = world();
+    // Twenty exchanges roll the practice companion into several segments, so more is held than one reread page.
+    for (let i = 0; i < 20; i++) companion.send(OWNED, `before ${i}`);
+    const open = await openCompanion(api, OWNED, 200);
+    if (!open.ok) throw new Error(open.why);
+    const held = keys(open.value.messages);
+    expect(held.length).toBeGreaterThan(40);
+    companion.send(OWNED, "from another tab");
+    const after = await sendToCompanion(api, OWNED, "from this tab", open.value);
+    if (!after.ok) throw new Error(after.why);
+    const now = keys(after.value.messages);
+    // Nothing loaded disappears, nothing repeats, and the order holds: the held history first, then what is new.
+    expect(now.slice(0, held.length)).toEqual(held);
+    expect(new Set(now).size).toBe(now.length);
+    expect(after.value.messages.some((one) => one.text === "from this tab")).toBe(true);
+    // The older pages are as the held pager had them, not as a newest-page read leaves them.
+    expect(after.value.done).toBe(open.value.done);
+    expect(after.value.cursor).toEqual(open.value.cursor);
+  });
+
+  it("keeps the send when the reread after it finds the session over, and says so apart from the success", async () => {
+    const { companion } = world();
+    let sentOnce = false;
+    const api = stubApi({
+      webCompanion: async (shop) => (sentOnce ? { status: 401, body: { error: "signed_out" } } : companion.read(shop)),
+      // The tail the send missed is read from the segment itself, so that is the read that finds the session over.
+      webChatThread: async (shop, id, page) => (sentOnce ? { status: 401, body: { error: "signed_out" } } : companion.page(shop, id, page)),
+      webCompanionSend: async (input) => {
+        sentOnce = true;
+        return companion.send(input.shop, input.text, input.file);
+      },
+    });
+    const open = await openCompanion(api, OWNED, 100);
+    if (!open.ok) throw new Error(open.why);
+    sentOnce = false;
+    companion.send(OWNED, "from another tab");
+    const after = await sendToCompanion(api, OWNED, "from this tab", open.value);
+    if (!after.ok) throw new Error(after.why);
+    expect(after.value.messages.some((one) => one.text === "from this tab")).toBe(true);
+    expect(after.value.ended).toBe("signed_out");
+  });
+
+  it("gives the receipt once the reread outlasts its deadline, with the sent words shown", async () => {
+    vi.useFakeTimers();
+    try {
+      const { companion } = world();
+      let sentOnce = false;
+      const api = stubApi({
+        webCompanion: async (shop) => (sentOnce ? new Promise<WebAnswer>(() => undefined) : companion.read(shop)),
+        // The reconciliation of a nonempty pager reads the segment itself, so that is the read that must hang here.
+        webChatThread: async (shop, id, page) => (sentOnce ? new Promise<WebAnswer>(() => undefined) : companion.page(shop, id, page)),
+        webCompanionSend: async (input) => {
+          sentOnce = true;
+          return companion.send(input.shop, input.text, input.file);
+        },
+      });
+      const open = await openCompanion(api, OWNED, 100);
+      if (!open.ok) throw new Error(open.why);
+      sentOnce = false;
+      companion.send(OWNED, "from another tab");
+      const pending = sendToCompanion(api, OWNED, "from this tab", open.value);
+      let settled = false;
+      void pending.then(() => void (settled = true));
+      // Before the deadline the send is still waiting on the hung read; past it, the sent words come back.
+      await vi.advanceTimersByTimeAsync(RECONCILE_MS - 1);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(2);
+      const after = await pending;
+      if (!after.ok) throw new Error(after.why);
+      expect(after.value.messages.some((one) => one.text === "from this tab")).toBe(true);
+      expect(after.value.ended).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("goes on in a new segment at a rollover, and the conversation read again is one list in order", async () => {
     const { api } = world();
     let pager = await openCompanion(api, OWNED, 100);
@@ -127,6 +251,19 @@ describe("sending to the companion", () => {
     const reread = await openCompanion(api, OWNED, 100);
     if (!reread.ok) throw new Error(reread.why);
     expect(keys(reread.value.messages)).toEqual(keys(pager.value.messages));
+  });
+
+  it("reads again when an empty pager's send rolls over into a new segment, so the older history is still offered", async () => {
+    const { api, companion } = world();
+    // The pager was opened before any history was held. Other tabs then filled the live segment (4 held + 4 sent = 8).
+    const empty = { messages: [], queue: [], cursor: null, done: true, live: null, canSend: true };
+    companion.send(OWNED, "another tab one");
+    companion.send(OWNED, "another tab two");
+    const after = await sendToCompanion(api, OWNED, "rolls over", empty);
+    if (!after.ok) throw new Error(after.why);
+    expect(after.value.live).toBe("cht-practice-3");
+    // Not just the two new messages: the segment before is read, so nothing sits behind a pager that says it is done.
+    expect(keys(after.value.messages).some((key) => key.startsWith("cht-practice-2/"))).toBe(true);
   });
 
   it("reads each refusal of the chat's table as the person is told it", () => {

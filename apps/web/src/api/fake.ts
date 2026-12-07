@@ -60,6 +60,7 @@ import {
   type WorkerMember,
 } from "./types";
 import { pilotGate, type GateDeletionInput } from "./gate";
+import { practiceChatByLink } from "./practiceChatLink";
 import { PRACTICE_SHOPS, practiceOwner, type PracticeOwner } from "./practiceOwner";
 import { isCode, normalizeEmail } from "./email";
 import { endOfShopDay, formatIsoDate } from "../format";
@@ -96,58 +97,58 @@ import { CLAIM_LEASE_MS, GUESS_LIMIT, GUESS_WINDOW_MS, LINK_CODE_DIGITS, LINK_CO
 /// connection, and the owner's decisions are the times recorded on its replies. It lets every screen run and be
 /// tested with no backend.
 ///
-/// Sample world: Baan Mali (owner Fon) on LINE, on day 14 of its trial, with customers asking about late parcels
-/// and a refund, and a second shop, Sabai Tea, with nothing connected yet. Demo links on the practice home page
+/// Sample world: Northlight Studio (owner Fon) on LINE, on day 14 of its trial, with clients asking about invoices and files
+/// and a refund, and a second shop, Willow Tutoring, with nothing connected yet. Demo links on the practice home page
 /// open the owner's page in each state: /approve/demo, demo-failed, demo-unknown, demo-sent, demo-declined,
 /// demo-old and demo-expired; any other token is an invalid link. Two more are about the words on the page, for the specs that
 /// open it at phone sizes: demo-long-thai (a long Thai message from a customer and a long Thai reply, in a shop with a long
 /// Thai name) and demo-long-link (a long order id and a long link that have no place to break, in a message, a reply and a
 /// customer's name). Each belongs to a shop of its own that the console never lists (`demoShops`), as the deletion demos do.
 /// demo-offline cannot be read at all, the way a link opened on a dead connection cannot. The deletion page's demo links
-/// (DEMO_DELETION_TOKENS) are about Khao Soi Nimman, a shop that is not on the console's list, so practising them deletes
+/// (DEMO_DELETION_TOKENS) are about Noi Photography, a shop that is not on the console's list, so practising them deletes
 /// nothing there; one of them is about a shop with a long Thai name and counts in the millions, and one is unreadable too.
 ///
 /// Each shop's audit log is kept as the API keeps it: the same actions and outcomes, metadata only, ids that sort by
 /// time and page with the API's cursor, exported with the shop and deleted with it. Practice actions are an
-/// operator's with no Access identity, as the API records a service token. Baan Mali's log starts with the history
+/// operator's with no Access identity, as the API records a service token. Northlight Studio's log starts with the history
 /// of its sample world.
 ///
 /// What the team knows about each shop is kept by `@manut/shop-memory`'s own rules, as the API keeps it: a refusal
 /// answers the API's status and code, a change is recorded in the shop's audit log by the fact's id and never its
-/// words, and the facts are exported with the shop and deleted with it. Baan Mali starts with five facts the team
-/// learned and two a customer said, which wait for its owner; Sabai Tea has been told nothing.
+/// words, and the facts are exported with the shop and deleted with it. Northlight Studio starts with five facts the team
+/// learned and two a customer said, which wait for its owner; Willow Tutoring has been told nothing.
 ///
 /// The owner's people (docs/people.md) are kept by `@manut/people-rules`' own rules, as the API keeps them: an invite for
 /// one LINE account or email, once, for 7 days; removal that ends cover and sessions in one step; cover until a date. A
 /// refusal answers the API's status and code, a change is recorded in the shop's audit log by ids only, and the people are
-/// exported with the shop and deleted with it. Baan Mali starts with Mint, who helps and covers while Fon is away, Beam
-/// invited and not yet joined, and a note Mint passed on; Sabai Tea has only its owner.
+/// exported with the shop and deleted with it. Northlight Studio starts with Mint, who helps and covers while Fon is away, Beam
+/// invited and not yet joined, and a note Mint passed on; Willow Tutoring has only its owner.
 ///
 /// The owner's linked account (docs/several-shops.md) is kept as the API keeps it: an operator links the account a one-use code
 /// names, a shop has one at a time, and unlinking signs it out of the shop on every device. The codes are the ones an owner's
 /// app might have shown (`PRACTICE_OWNER_CODES`): each works once, for the account that asked for it, and goes the first time it
 /// is tried, whatever the answer. A waiting code does not run out by the clock, because practice has no owner's app to ask for a
 /// new one; the one that ran out is the sample of that answer. A change is recorded by the link's id, never the account, and
-/// the link is exported with the shop and deleted with it. Baan Mali starts linked to Fon's account on two devices; Sabai Tea
+/// the link is exported with the shop and deleted with it. Northlight Studio starts linked to Fon's account on two devices; Willow Tutoring
 /// has no account linked.
 ///
 /// Each shop's model spend (docs/model-gateway.md) is kept as the API's meter keeps it: one record per call, the
 /// reservations still open, and an operator's cap override. Months and totals are read from the records, so a total can
-/// never disagree with what it adds up. Baan Mali has ฿186 spent of an operator's ฿300 cap with one call in progress, and
-/// Sabai Tea the default cap and no calls. A cap set in practice is kept with the rest of the world.
+/// never disagree with what it adds up. Northlight Studio has ฿186 spent of an operator's ฿300 cap with one call in progress, and
+/// Willow Tutoring the default cap and no calls. A cap set in practice is kept with the rest of the world.
 ///
 /// What Nam, Pim and Ton did for each shop (docs/pilot-api.md, "Workers' drafts") is kept as the API lists it back: one
-/// entry per job, oldest first as the shop's task index keeps them, read newest first by a job's task id. Baan Mali has
-/// seven jobs, one for each way a job can end here, and Sabai Tea none. Nothing in practice starts a job, so they are the
+/// entry per job, oldest first as the shop's task index keeps them, read newest first by a job's task id. Northlight Studio has
+/// seven jobs, one for each way a job can end here, and Willow Tutoring none. Nothing in practice starts a job, so they are the
 /// sample's own; they are deleted with the shop, and the practice export does not carry them.
 ///
 /// A shop's vault (docs/pilot-api.md, "Vault sign-ins and outposts") is kept as the API's vault answers it: the sign-ins not
 /// removed and the outposts, each as the operator lists them, and the four changes an operator may make, each recorded in the
 /// shop's audit log by the record's id only. It holds no password, no credential and no digest of one, because nothing the
-/// console can ask for answers one: a new credential is made, answered once and forgotten, so it is in no saved world. Baan Mali
-/// starts with the two sign-ins and two outposts its audit log tells the story of: a Shopee sign-in that broke and was mended, a
+/// console can ask for answers one: a new credential is made, answered once and forgotten, so it is in no saved world. Northlight Studio
+/// starts with the two sign-ins and two outposts its audit log tells the story of: a Project board sign-in that broke and was mended, a
 /// carrier's portal that broke two days ago and still is, Fon's Mac, which beats while the page is open, and a cloud outpost that
-/// never has. Sabai Tea has nothing in its vault. The vault is exported with the shop and deleted with it.
+/// never has. Willow Tutoring has nothing in its vault. The vault is exported with the shop and deleted with it.
 ///
 /// A shop's routines (docs/pilot-api.md, "Routines") are kept as the API's shop object keeps them: the team (paused since when, and
 /// which members are on), the routines in the order they were made and each routine's runs. A routine's words and next run are
@@ -156,19 +157,19 @@ import { CLAIM_LEASE_MS, GUESS_LIMIT, GUESS_WINDOW_MS, LINK_CODE_DIGITS, LINK_CO
 /// and remove one, and pause or resume the team, each recorded in the shop's audit log by the routine's id only; a change that
 /// changes nothing is not logged. A shop made from a template starts with the template's routines, each paused, and its members on. Baan
 /// Mali starts with six routines that show every way a run can stand: done, failed, skipped (paused, nothing to answer) and
-/// missed, a routine paused, one with no run yet and one that waits for a stock feed. Sabai Tea has none. The routines are exported
+/// missed, a routine paused, one with no run yet and one that waits for a stock feed. Willow Tutoring has none. The routines are exported
 /// with the shop and deleted with it.
 ///
 /// Joining a shop from an invite link (docs/people.md, "Invites") is answered as the API answers it: a code by email first,
 /// with the API's limits (one a minute, ten a day, ten minutes, five wrong tries), then the accept. Practice sends no email,
 /// so every code is `PRACTICE_SIGN_IN_CODE`, which the join page says aloud. The codes, the sign-ins and the helper sessions
 /// they give are kept in memory only, never with the saved world, so a practice sign-in never reaches the browser's storage.
-/// The demo links (`DEMO_JOIN_TOKENS`) answer as their names say, about Khao Soi Nimman, so they change nothing; a practice
+/// The demo links (`DEMO_JOIN_TOKENS`) answer as their names say, about Noi Photography, so they change nothing; a practice
 /// invite's own link from a People page is answered by that shop's people, so joining with the address it names makes a
 /// helper the People page then lists.
 ///
 /// Owner messages on LINE (docs/pilot-api.md, "Owner messages on LINE") are on in practice mode, from Manut AI's practice
-/// account (@manutai): Fon is linked and Baan Mali's replies carry cards in every state, one refused and one unanswered to
+/// account (@manutai): Fon is linked and Northlight Studio's replies carry cards in every state, one refused and one unanswered to
 /// practise sending again; Dao is not linked, to practise getting a code. A code is linked by delivering a signed webhook
 /// (`deliverOwnerLineWebhook`) as the owner's message would arrive; with no LINE here, a card sent again always arrives.
 /// This LINE link is not the owner's linked account above: it says where Manut AI's messages to the owner go, and it signs
@@ -380,7 +381,7 @@ export const PRACTICE_OWNER_LINE_SECRET = "practice-owner-line-secret";
 /// the desktop's Practice sign-in says (apps/desktop/src/settings/emailFlow.ts), so both apps' practice reads the same.
 export const PRACTICE_SIGN_IN_CODE = "123456";
 
-/// The join page's demo links (`/join/{token}`). Each is about Khao Soi Nimman, a shop that is not on the console's list,
+/// The join page's demo links (`/join/{token}`). Each is about Noi Photography, a shop that is not on the console's list,
 /// and answers as its name says whoever signs in, so practising one changes nothing anywhere. `signInOff` stands for an
 /// environment where signing in by email is off, which every real one is today. Two stand for an accept that gets no
 /// answer, so the page's checking card and its no-connection card can be seen and measured, which a real, quick answer
@@ -402,7 +403,7 @@ export const DEMO_JOIN_TOKENS = {
 /// The shop the join page's demo links are about, its owner, and the name its owner gave the invite.
 export const DEMO_JOIN_SHOP = {
   id: "pilot:practice-khao-soi-nimman",
-  name: "Khao Soi Nimman",
+  name: "Noi Photography",
   ownerName: "Lek",
   helperName: "Noi",
 } as const;
@@ -415,11 +416,11 @@ const SIGN_IN_OFF_PATH = new RegExp(`^/join/${DEMO_JOIN_TOKENS.signInOff}/?$`);
 export const APP_SIGN_IN_OFF = "demo=sign-in-off";
 
 /// The link codes the practice world holds, as an owner's app shows them (`XXXX-XXXX`). Each works once, and a code goes the first
-/// time it is tried, whatever the answer. The sample world's accounts are Fon's, whom Baan Mali already has, Dao's and a guest's.
+/// time it is tried, whatever the answer. The sample world's accounts are Fon's, whom Northlight Studio already has, Dao's and a guest's.
 export const PRACTICE_OWNER_CODES = {
-  /// Dao's account: it links Sabai Tea, or any shop that has no account linked.
+  /// Dao's account: it links Willow Tutoring, or any shop that has no account linked.
   dao: "7K0M-4X1R",
-  /// Fon's account, the one Baan Mali already has: the link it has, and nothing written.
+  /// Fon's account, the one Northlight Studio already has: the link it has, and nothing written.
   fon: "2WNZ-5H8T",
   /// An account that is neither: it links a shop that has none, and is refused with 409 on one that has.
   guest: "5CPV-8EJ3",
@@ -932,7 +933,7 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
     const view: ApprovalView = {
       shopName: shop.name,
       memberName: "Nam",
-      memberRole: "sales chat",
+      memberRole: "customer messages",
       kind: "line.reply",
       customerName: message?.displayName ?? "a customer",
       customerMessage: message?.text ?? "",
@@ -2167,10 +2168,20 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
       await quiet(() => undefined);
       return webSession ? { status: 404, body: { error: "thread_not_found" } } : { status: 401, body: { error: "session_ended", shop: input.shop } };
     },
+    webFeed: async (shop) => {
+      await quiet(() => undefined);
+      return webSession ? webSession.world.feed(shop) : { status: 401, body: { error: "session_ended", shop } };
+    },
     webSignOut: async () => {
       await quiet(() => {
         webSession = null;
       });
+    },
+    webChatByLink: async (shop, thread) => {
+      await quiet(() => undefined);
+      return webSession
+        ? practiceChatByLink(PRACTICE_SHOPS, shop, thread, now())
+        : { status: 401, body: { error: "signed_out", emailSignIn: !signInOff() } };
     },
     // Practice mode keeps the toggle in memory, and has no push key: nothing can reach a phone from a pretend workspace.
     webNotify: async (shop) => {
@@ -2485,20 +2496,20 @@ function seed(at: number): FakeDb {
   };
 
   const messages: FakeMessage[] = [
-    message("msg_ploy", 12, "Uploy", "สวัสดีค่ะ สั่งเทียนหอมไปตั้งแต่วันพุธ ยังไม่ได้รับของเลยค่ะ", "Khun Ploy"),
-    message("msg_arthit", 25, "Uarthit", "เทียนที่ได้รับมาแตกครับ ขอคืนเงินได้ไหมครับ ออเดอร์ SP-2291", "Khun Arthit"),
-    message("msg_nok", 48, "Unok", "Hi, my order SP-2296 still says preparing. Will it ship this week?", "Khun Nok"),
-    message("msg_tracking", 75, "Uanon", "ขอเลขพัสดุหน่อยค่ะ สั่งเซ็ตของขวัญไป 3 วันแล้ว"),
-    message("msg_mai", 300, "Umai", "ได้รับของแล้วค่ะ หอมมาก ขอบคุณค่ะ", "Khun Mai"),
-    message("msg_fah", 420, "Ufah", "ถ้าซื้อ 5 เซ็ต ลด 20% ได้ไหมคะ", "Khun Fah"),
-    message("msg_joy", 1330, "Ujoy", "ร้านเปิดกี่โมงคะ", "Khun Joy"),
+    message("msg_ploy", 12, "Uploy", "สวัสดีค่ะ จ่ายมัดจำไปตั้งแต่วันพุธ ยังไม่ได้รับไฟล์งานเลยค่ะ", "Ploy"),
+    message("msg_arthit", 25, "Uarthit", "ใบแจ้งหนี้โปรเจกต์ NL-2291 ยอดไม่ตรงกับใบเสนอราคาครับ ขอคืนส่วนต่างได้ไหมครับ", "Arthit"),
+    message("msg_nok", 48, "Unok", "Hi, project NL-2296 still says in progress. Will the first draft reach me this week?", "Nok"),
+    message("msg_tracking", 75, "Uanon", "ขอลิงก์ดูความคืบหน้างานหน่อยค่ะ จ้างทำโลโก้ไป 3 วันแล้ว"),
+    message("msg_mai", 300, "Umai", "ได้รับไฟล์แล้วค่ะ สวยมาก ขอบคุณค่ะ", "Mai"),
+    message("msg_fah", 420, "Ufah", "ถ้าจ้างทำ 5 โปรเจกต์ ลด 20% ได้ไหมคะ", "Fah"),
+    message("msg_joy", 1330, "Ujoy", "สตูดิโอเปิดกี่โมงคะ", "Joy"),
   ];
   const actions: FakeAction[] = [
     action(
       "act_ploy",
       "msg_ploy",
       DEMO_TOKENS.waiting,
-      "ขออภัยที่พัสดุล่าช้านะคะ ตอนนี้ของออกจากคลังแล้ว คาดว่าจะถึงภายในวันอังคารค่ะ",
+      "ขออภัยที่ส่งงานล่าช้านะคะ ตอนนี้ไฟล์พร้อมแล้ว คาดว่าจะส่งให้ภายในวันอังคารค่ะ",
       10,
       "proposed",
       "confirmed",
@@ -2507,7 +2518,7 @@ function seed(at: number): FakeDb {
       "act_nok",
       "msg_nok",
       DEMO_TOKENS.failed,
-      "Sorry for the wait, Khun Nok. Your order ships tomorrow morning and should reach you by Tuesday.",
+      "Sorry for the wait, Nok. Your files go out tomorrow morning and should reach you by Tuesday.",
       40,
       "proposed",
       "failed",
@@ -2516,18 +2527,18 @@ function seed(at: number): FakeDb {
       "act_tracking",
       "msg_tracking",
       DEMO_TOKENS.unknown,
-      "ขออภัยที่รอนานนะคะ ของออกจากคลังเมื่อเช้านี้ค่ะ จะส่งเลขพัสดุให้ภายในวันนี้นะคะ",
+      "ขออภัยที่รอนานนะคะ ทีมส่งงานเมื่อเช้านี้ค่ะ จะส่งลิงก์ความคืบหน้าให้ภายในวันนี้นะคะ",
       70,
       "proposed",
       "unknown",
     ),
-    action("act_mai", "msg_mai", DEMO_TOKENS.sent, "ขอบคุณมากนะคะ ดีใจที่ชอบกลิ่นนี้ค่ะ", 290, "confirmed", "confirmed", 282),
+    action("act_mai", "msg_mai", DEMO_TOKENS.sent, "ขอบคุณมากนะคะ ดีใจที่ชอบงานนี้ค่ะ", 290, "confirmed", "confirmed", 282),
     action("act_fah", "msg_fah", DEMO_TOKENS.declined, "ได้เลยค่ะ ลด 20% ให้นะคะ", 410, "rejected", "confirmed", 395),
-    action("act_joy", "msg_joy", DEMO_TOKENS.expiredRequest, "ร้านเปิดทุกวัน 10:00 ถึง 19:00 ค่ะ", 1320, "expired", "confirmed"),
+    action("act_joy", "msg_joy", DEMO_TOKENS.expiredRequest, "สตูดิโอเปิดวันอังคารถึงวันอาทิตย์ 10:00 ถึง 19:00 ค่ะ", 1320, "expired", "confirmed"),
   ];
 
   // The words the owner's page has to hold on a small screen, each in a shop of its own that the console never lists, so
-  // the console's counts (seven messages for Baan Mali) and what a link does for one shop never touch the others. Each is
+  // the console's counts (seven messages for Northlight Studio) and what a link does for one shop never touch the others. Each is
   // a reply that waits for the owner, as /approve/demo does, and each shop has not given its one-time permission yet.
   // A long Thai message and reply: Thai has no spaces between words, so the page must break it where a reader would.
   const thaiShop = "shop_demo_long_thai";
@@ -2536,17 +2547,17 @@ function seed(at: number): FakeDb {
   // customer's name, as LINE names and tracking links often are.
   const linkShop = "shop_demo_long_link";
   const linkMessage = "demo_msg_long_link";
-  const orderId = "SP-2291-WEB-20261124-0042-BKK-TH-PRIORITY-EXPRESS-000000123456789";
+  const orderId = "NL-2291-WEB-20261124-0042-BKK-TH-PRIORITY-EXPRESS-000000123456789";
   const trackingLink =
-    "https://tracking.example.com/track?number=TH0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ&lang=th&ref=baan-mali-order-confirmation-2026-11-24";
+    "https://tracking.example.com/track?number=TH0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ&lang=th&ref=northlight-invoice-confirmation-2026-11-24";
   const demoShops: FakeShop[] = [
     {
       tenant: thaiShop,
-      name: "ร้านเทียนหอมและน้ำมันหอมระเหยบ้านสวนมะลิ สาขาเชียงใหม่ ถนนนิมมานเหมินท์",
+      name: "สตูดิโอออกแบบนอร์ทไลท์และบริการถ่ายภาพแบรนด์ สาขาเชียงใหม่ ถนนนิมมานเหมินท์",
       ownerName: "Fon",
       consent: false,
     },
-    { tenant: linkShop, name: "Baan Suan Mali Natural Candles and Essential Oils, Chiang Mai", ownerName: "Fon", consent: false },
+    { tenant: linkShop, name: "Northlight Design and Brand Photography Studio, Chiang Mai", ownerName: "Fon", consent: false },
   ];
   messages.push(
     {
@@ -2557,10 +2568,10 @@ function seed(at: number): FakeDb {
       displayName: "ศิริพรรณเจริญสุขสวัสดิ์",
       receivedAt: ago(15),
       text:
-        "สวัสดีค่ะ ขอโทษที่รบกวนนะคะ ดิฉันสั่งเทียนหอมกลิ่นลาเวนเดอร์กับกลิ่นมะลิเป็นชุดของขวัญไว้ 3 ชุดตั้งแต่วันพุธที่ผ่านมา " +
-        "(ออเดอร์ SP-2291) ตอนนี้ผ่านมา 5 วันแล้วแต่ยังไม่ได้รับของเลยค่ะ ในแอปขึ้นว่ากำลังเตรียมจัดส่ง " +
-        "แต่ต้องใช้ของขวัญนี้ในงานแต่งงานของเพื่อนวันเสาร์นี้ ไม่ทราบว่าจะทันไหมคะ\n\n" +
-        "รบกวนช่วยตรวจสอบและแจ้งเลขพัสดุให้ด้วยนะคะ ถ้าไม่ทันดิฉันขอยกเลิกและขอเงินคืนทั้งหมดค่ะ เบอร์ติดต่อ 081-234-5678 ขอบคุณมากค่ะ",
+        "สวัสดีค่ะ ขอโทษที่รบกวนนะคะ ดิฉันจ้างทำชุดโลโก้และป้ายแบรนด์สำหรับคาเฟ่ของดิฉันไว้ 3 แบบตั้งแต่วันพุธที่ผ่านมา " +
+        "(โปรเจกต์ NL-2291) ตอนนี้ผ่านมา 5 วันแล้วแต่ยังไม่ได้รับไฟล์เลยค่ะ ในระบบขึ้นว่ากำลังออกแบบ " +
+        "แต่ต้องใช้งานนี้ในงานเปิดคาเฟ่วันเสาร์นี้ ไม่ทราบว่าจะทันไหมคะ\n\n" +
+        "รบกวนช่วยตรวจสอบและแจ้งกำหนดส่งงานให้ด้วยนะคะ ถ้าไม่ทันดิฉันขอยกเลิกและขอเงินมัดจำคืนทั้งหมดค่ะ เบอร์ติดต่อ 081-234-5678 ขอบคุณมากค่ะ",
     },
     {
       id: linkMessage,
@@ -2570,7 +2581,7 @@ function seed(at: number): FakeDb {
       displayName: "Khun_Wichai_Chaiyaphum_01",
       receivedAt: ago(20),
       text:
-        `ออเดอร์ ${orderId} ยังไม่ได้รับของเลยค่ะ ลองเช็คตามลิงก์นี้แล้วขึ้นว่าไม่พบข้อมูล ${trackingLink.replace("number=", "order=")}`,
+        `โปรเจกต์ ${orderId} ยังไม่ได้รับไฟล์เลยค่ะ ลองเช็คตามลิงก์นี้แล้วขึ้นว่าไม่พบข้อมูล ${trackingLink.replace("number=", "order=")}`,
     },
   );
   actions.push(
@@ -2578,10 +2589,10 @@ function seed(at: number): FakeDb {
       "act_demo_long_thai",
       thaiMessage,
       DEMO_TOKENS.longThai,
-      "สวัสดีค่ะ คุณศิริพรรณ ขออภัยอย่างยิ่งที่ทำให้ต้องรอนานนะคะ ทางร้านตรวจสอบออเดอร์ SP-2291 แล้ว " +
-        "พัสดุออกจากคลังเมื่อเช้านี้และอยู่ระหว่างการขนส่ง คาดว่าจะถึงมือคุณภายในวันศุกร์ ก่อนงานวันเสาร์แน่นอนค่ะ\n\n" +
-        "ทางร้านจะส่งเลขพัสดุให้ทาง LINE ภายในวันนี้ และถ้าถึงเช้าวันเสาร์แล้วยังไม่ได้รับของ รบกวนแจ้งทางร้านได้ทันที " +
-        "ทางร้านจะส่งชุดใหม่ด่วนให้ฟรีค่ะ ขอบคุณที่รอและขออภัยอีกครั้งนะคะ",
+      "สวัสดีค่ะ คุณศิริพรรณ ขออภัยอย่างยิ่งที่ทำให้ต้องรอนานนะคะ ทางสตูดิโอตรวจสอบโปรเจกต์ NL-2291 แล้ว " +
+        "ไฟล์งานผ่านการตรวจขั้นสุดท้ายเมื่อเช้านี้และกำลังเตรียมส่ง คาดว่าจะถึงมือคุณภายในวันศุกร์ ก่อนงานวันเสาร์แน่นอนค่ะ\n\n" +
+        "ทางสตูดิโอจะส่งไฟล์ให้ทาง LINE ภายในวันนี้ และถ้าถึงเช้าวันเสาร์แล้วยังไม่ได้รับไฟล์ รบกวนแจ้งทางสตูดิโอได้ทันที " +
+        "ทางสตูดิโอจะส่งไฟล์ฉบับด่วนให้ฟรีค่ะ ขอบคุณที่รอและขออภัยอีกครั้งนะคะ",
       14,
       "proposed",
       "confirmed",
@@ -2592,8 +2603,8 @@ function seed(at: number): FakeDb {
       "act_demo_long_link",
       linkMessage,
       DEMO_TOKENS.longLink,
-      `ขอบคุณที่แจ้งค่ะ ลองติดตามพัสดุของออเดอร์ ${orderId} ได้ที่ลิงก์นี้นะคะ ${trackingLink} ` +
-        "ถ้ายังไม่พบข้อมูล ทางร้านจะตรวจสอบกับขนส่งให้อีกครั้งค่ะ",
+      `ขอบคุณที่แจ้งค่ะ ลองติดตามความคืบหน้าของโปรเจกต์ ${orderId} ได้ที่ลิงก์นี้นะคะ ${trackingLink} ` +
+        "ถ้ายังไม่พบข้อมูล ทางสตูดิโอจะตรวจสอบกับทีมให้อีกครั้งค่ะ",
       19,
       "proposed",
       "confirmed",
@@ -2622,17 +2633,17 @@ function seed(at: number): FakeDb {
     if (card) a.ownerCard = card;
   }
 
-  // The deletion page's demo links, each about its own copy of Khao Soi Nimman, a shop that is not on the console's
+  // The deletion page's demo links, each about its own copy of Noi Photography, a shop that is not on the console's
   // list. Each copy has the deletion record its state needs, so answering one never changes another. One is about a shop
   // with a long Thai name and counts in the millions, which the page has to fit on a small screen at a larger text size.
   const goes: DeletionGoes = { messages: 12, replies: 9, payments: 3, lineConnected: true };
-  const longName = "ร้านขนมไทยโบราณและเครื่องแกงสดบ้านคุณยายสมศรี สาขาเชียงใหม่ ถนนนิมมานเหมินท์ ซอย 9";
+  const longName = "สตูดิโอปั้นดินและเวิร์กช็อปงานฝีมือของคุณยายสมศรี สาขาเชียงใหม่ ถนนนิมมานเหมินท์ ซอย 9";
   const bigGoes: DeletionGoes = { messages: 1_234_567, replies: 98_765, payments: 4_321, lineConnected: true };
   const demo = (
     key: keyof typeof DEMO_DELETION_TOKENS,
     state: Pick<FakeConfirmation, "status" | "approved" | "decidedAt">,
     deletedAt?: string,
-    shop: { name: string; goes: DeletionGoes } = { name: "Khao Soi Nimman", goes },
+    shop: { name: string; goes: DeletionGoes } = { name: "Noi Photography", goes },
   ) => {
     const tenant = `shop_khaosoi_${key}`;
     const confirmation: FakeConfirmation = {
@@ -2672,7 +2683,7 @@ function seed(at: number): FakeDb {
       // LINE was linked to Manut AI's account three days ago.
       {
         tenant,
-        name: "Baan Mali",
+        name: "Northlight Studio",
         ownerName: "Fon",
         lineConnectionId: connectionId,
         consent: false,
@@ -2680,7 +2691,7 @@ function seed(at: number): FakeDb {
         ownerLineUserId: "Ufonpractice",
         ownerLinkedAt: ago(3 * 24 * 60),
       },
-      { tenant: "shop_sabaitea", name: "Sabai Tea", ownerName: "Dao", consent: false },
+      { tenant: "shop_sabaitea", name: "Willow Tutoring", ownerName: "Dao", consent: false },
     ],
     connections: [
       {
@@ -2697,7 +2708,7 @@ function seed(at: number): FakeDb {
       {
         id: "pay_2288",
         tenant,
-        orderRef: "SP-2288",
+        orderRef: "NL-2288",
         amountSatang: 45000,
         promptPayId: "0812345678",
         confirmedAt: ago(1500),
@@ -2705,7 +2716,7 @@ function seed(at: number): FakeDb {
       {
         id: "pay_2301",
         tenant,
-        orderRef: "SP-2301",
+        orderRef: "NL-2301",
         amountSatang: 129000,
         promptPayId: "0812345678",
         slipNote: "Slip time 14:02, seen in the workspace's bank app",
@@ -2737,7 +2748,7 @@ function seed(at: number): FakeDb {
   };
 }
 
-/// Baan Mali's model spend as the meter would have kept it: 50 calls spread across the Bangkok month `at` falls in, ฿186.00
+/// Northlight Studio's model spend as the meter would have kept it: 50 calls spread across the Bangkok month `at` falls in, ฿186.00
 /// in all, against the ฿300 cap an operator set five days ago, and one more call still in progress. Each kind of call is
 /// priced at ฿35 a dollar by docs/model-gateway.md's table and rounded up once per call: a Sonnet 5.5 reply of 2,800
 /// tokens in and 560 out is 39,200 millisatang. Spreading the calls from the month's first moment to `at` keeps them in
@@ -2787,11 +2798,11 @@ function seedModel(at: number, tenant: string): FakeModel {
   };
 }
 
-/// Baan Mali's audit log as its sample world would have written it, oldest first, and Sabai Tea's one entry. The
+/// Northlight Studio's audit log as its sample world would have written it, oldest first, and Willow Tutoring's one entry. The
 /// times match the sample's own: the shop and its LINE account 13 days ago, then each payment, reply and decision.
 function sampleAudit(at: number, tenant: string, connectionId: string): FakeAuditEntry[] {
   const operator: AuditActor = { kind: "operator", email: null };
-  // The operator who set Baan Mali's cap was signed in through Access, so the log names them.
+  // The operator who set Northlight Studio's cap was signed in through Access, so the log names them.
   const named: AuditActor = { kind: "operator", email: "ops@manut.test" };
   const owner: AuditActor = { kind: "owner" };
   const system: AuditActor = { kind: "system" };
@@ -2976,7 +2987,7 @@ function sampleAudit(at: number, tenant: string, connectionId: string): FakeAudi
 
 /// Ids the API makes as UUIDs, written so that their first eight characters, which the console shows, tell one from another.
 const sampleUuid = (n: number) => `${(0x6f9d1f00 + n).toString(16)}-9a7e-4a53-9a0b-2f5c1d1f7c11`;
-/// The outposts of Baan Mali's sample vault: Fon's own Mac, registered from her desktop app, and a cloud outpost an operator made.
+/// The outposts of Northlight Studio's sample vault: Fon's own Mac, registered from her desktop app, and a cloud outpost an operator made.
 const SAMPLE_MAC_OUTPOST = "b4c8d1e2-5f60-4a71-8b92-0c3d4e5f6a7b";
 const SAMPLE_CLOUD_OUTPOST = "c0a1d2e3-7a81-4b92-9c03-1d2e3f4a5b6c";
 /// An older Mac of Fon's, registered from the shop's own session and since removed.
@@ -2986,7 +2997,7 @@ const SAMPLE_SIGN_IN = "5d0e7c3a-2b41-4f6e-9a1d-7e8f9a0b1c2d";
 /// The second: a carrier's portal Fon added, whose password the site refused and which nobody has mended.
 const SAMPLE_CARRIER_SIGN_IN = "8a1b4c6d-3e52-4f70-b8c9-0d1e2f3a4b5c";
 
-/// Baan Mali's vault as its sample world would have kept it, by the ids `sampleAudit` tells the story of. Shopee Seller Centre broke
+/// Northlight Studio's vault as its sample world would have kept it, by the ids `sampleAudit` tells the story of. Project board broke
 /// about eighteen hours ago, the worker said so, and Fon typed a new password, so it works again. A carrier's portal Fon added three days ago
 /// broke two days ago, and nobody has typed it a new password, so it is still broken. Fon's Mac is awake and beats, so it reads
 /// online; the cloud outpost an operator made has never beaten. An older Mac of Fon's was removed, so it is no longer here. The
@@ -2998,9 +3009,9 @@ function sampleVault(at: number): FakeVault {
     signIns: [
       {
         id: SAMPLE_SIGN_IN,
-        site: "Shopee Seller Centre",
-        origins: ["https://seller.shopee.co.th"],
-        username: "baanmali",
+        site: "Project board",
+        origins: ["https://board.example"],
+        username: "northlight",
         members: ["nam", "pim"],
         state: "working",
         passwordSet: true,
@@ -3013,9 +3024,9 @@ function sampleVault(at: number): FakeVault {
       },
       {
         id: SAMPLE_CARRIER_SIGN_IN,
-        site: "Carrier portal",
-        origins: ["https://portal.carrier.example"],
-        username: "baanmali",
+        site: "Accounting portal",
+        origins: ["https://books.example"],
+        username: "northlight",
         members: ["nam"],
         state: "broken",
         passwordSet: true,
@@ -3129,7 +3140,7 @@ function previousStart(trigger: RoutineTrigger, nowMs: number): number {
   throw new Error("the sample routine never started");
 }
 
-/// Baan Mali's routines as its sample world would have kept them, in the order they were made, and the newest run of each, which
+/// Northlight Studio's routines as its sample world would have kept them, in the order they were made, and the newest run of each, which
 /// together show every way a run can stand in the list: a brief that was done, a brief that failed because the books could not be
 /// read, the Friday post paused (so its run was skipped and says why), a reply routine with no customer waiting, the month's books
 /// that missed because their alarm came late, and a stock routine that has not run since there is no stock feed to wake it. The
@@ -3150,7 +3161,7 @@ function sampleRoutines(at: number): FakeRoutines {
     trigger: { kind: "weekly", weekdays: [5], at: "10:00" }, asksFirst: true, member: "pim", paused: true });
   const books = made("rt-sample-month-books", 9 * day - 5, { name: "Month-end books", action: "send",
     trigger: { kind: "monthly", day: "last", at: "18:00" }, asksFirst: true, member: "ton", paused: false });
-  const stock = made("rt-sample-low-stock", 2 * day, { name: "Tell me when candles run low", action: "draft",
+  const stock = made("rt-sample-low-stock", 2 * day, { name: "Tell me when supplies run low", action: "draft",
     trigger: { kind: "stockBelow", threshold: 5 }, asksFirst: false, member: "ton", paused: false });
   const run = (routine: FakeRoutine, status: RoutineRun["status"], rest: { reason?: string; taskId?: string } = {}): RoutineRun => {
     const instant = previousStart(routine.trigger, at);
@@ -3171,21 +3182,21 @@ function sampleRoutines(at: number): FakeRoutines {
   };
 }
 
-/// Baan Mali's people as its sample world would have made them, by the package's own rules, as the design canvas's People
+/// Northlight Studio's people as its sample world would have made them, by the package's own rules, as the design canvas's People
 /// board draws them: Mint, a helper for ten days with two devices, who covers messages until the end of the fourth day from
 /// now while Fon is away and passed on a note about a refund this morning; and Beam, invited on LINE two hours ago, whose
 /// link still waits. The ids are the ones `sampleAudit` names.
 function samplePeople(at: number, tenant: string): FakePeople {
-  const mint: Identity = { kind: "email", address: "mint@baanmali.example" };
-  const beam: Identity = { kind: "line", id: "beam.baanmali" };
+  const mint: Identity = { kind: "email", address: "mint@northlight.example" };
+  const beam: Identity = { kind: "line", id: "beam.northlight" };
   const joinedAt = at - 10 * DAY_MS + 5 * MINUTE_MS;
   const refused = (what: string, why: string) => new Error(`the sample ${what} was refused: ${why}`);
   let state = peopleRules.emptyPeople(tenant, OWNER_ID);
 
   // Older history, by the ids `sampleAudit` names. Fon invited Tum and cancelled it three minutes later. An operator invited Ice, who
   // joined and was removed by Fon five days ago. Neither is on the list now, but each keeps a name, so the log can still say them.
-  const tum: Identity = { kind: "line", id: "tum.baanmali" };
-  const ice: Identity = { kind: "email", address: "ice@baanmali.example" };
+  const tum: Identity = { kind: "line", id: "tum.northlight" };
+  const ice: Identity = { kind: "email", address: "ice@northlight.example" };
   const invitedTum = peopleRules.invite(state, "inv-tum", tum, at - 9 * DAY_MS);
   if (!invitedTum.ok) throw refused("invite for Tum", invitedTum.refused);
   const cancelledTum = peopleRules.revokeInvite(invitedTum.state, "inv-tum");
@@ -3238,7 +3249,7 @@ function sampleOwnerCodes(): FakeOwnerCode[] {
   ];
 }
 
-/// What Nam, Pim and Ton did for Baan Mali, oldest first, as the API's task index would list it: one job for each way a job
+/// What Nam, Pim and Ton did for Northlight Studio, oldest first, as the API's task index would list it: one job for each way a job
 /// can end, and the two ways a handover shows. The jobs answer the messages of the sample world above, every draft is a draft
 /// nobody has sent, and the money is whole satang as the gateway prices a small model call. Its LINE account is past its
 /// three days of practice, so a reply says it needs Fon's approval to be sent. Ids look like the API's: `worker-task-` and a UUID.
@@ -3259,27 +3270,27 @@ function sampleWorkers(at: number, tenant: string): FakeWorkerJob[] {
   return [
     // Nam was asked for yesterday's numbers, which are Ton's job, and passed it on.
     job(day + 120, { member: "ton", passedFrom: "nam", job: "daily_summary", ending: { state: "done" },
-      draft: draft(day + 119, "Yesterday: 3 paid orders, ฿2,370 in sales. Nothing needs checking.",
+      draft: draft(day + 119, "Yesterday: 3 invoices paid, ฿2,370 received. Nothing needs checking.",
         { about: { date: dayBefore(day + 120) } }), costSatang: 2 }),
     job(20 * 60, { member: "pim", job: "post", ending: { state: "done" },
-      draft: draft(20 * 60 - 1, "เซ็ตของขวัญเทียนหอม 3 กลิ่น ห่อฟรีตลอดเดือนธันวาคม สั่งได้ทาง LINE ร้านค่ะ"), costSatang: 3 }),
+      draft: draft(20 * 60 - 1, "ผลงานใหม่ในพอร์ตโฟลิโอ ชุดแบรนด์ 3 แบบ จองคิวเดือนธันวาคมได้ทาง LINE ของสตูดิโอค่ะ"), costSatang: 3 }),
     job(5 * 60, { member: "nam", job: "reply", ending: { state: "done" },
-      draft: draft(5 * 60 - 1, "Hi Khun Nok, thank you for waiting. Order SP-2296 is being packed and ships tomorrow morning, so it should reach you by Tuesday.",
+      draft: draft(5 * 60 - 1, "Hi Nok, thank you for waiting. Project NL-2296 is in final review and the files go out tomorrow morning, so they should reach you by Tuesday.",
         { about: { messageId: "msg_nok" }, send }), costSatang: 2 }),
     job(3 * 60, { member: "ton", job: "daily_summary", ending: { state: "failed", reason: "payments_unavailable" },
       draft: null }),
     job(90, { member: "pim", job: "post", ending: { state: "awaiting_owner" },
-      draft: draft(88, "Free gift wrapping all December. Order by 15 December and it reaches you before Christmas."),
+      draft: draft(88, "New in the portfolio: our autumn brand shoot. Book a December slot and the edited files reach you before Christmas."),
       costSatang: 3 }),
     // Pim was asked for a reply, which is Nam's job, and passed it on; Nam has not taken it up.
     job(40, { member: "pim", job: "reply", ending: { state: "handed_over", to: "nam" }, draft: null }),
     job(8, { member: "nam", job: "reply", ending: { state: "done" },
-      draft: draft(7, "ขออภัยที่พัสดุล่าช้านะคะ ตอนนี้ของออกจากคลังแล้ว คาดว่าจะถึงภายในวันอังคารค่ะ",
+      draft: draft(7, "ขออภัยที่ส่งงานล่าช้านะคะ ตอนนี้ไฟล์พร้อมแล้ว คาดว่าจะส่งให้ภายในวันอังคารค่ะ",
         { about: { messageId: "msg_ploy" }, send }), costSatang: 2 }),
   ];
 }
 
-/// What Baan Mali's team knows, as its sample world would have taught it, and the design canvas's own sample facts: what Fon
+/// What Northlight Studio's team knows, as its sample world would have taught it, and the design canvas's own sample facts: what Fon
 /// said herself, what a price list, twelve of her edits, ninety days of orders and a cost sheet taught it, and two things
 /// customers said, which wait for Fon. Built by the package's own rules, so the practice world holds exactly what the API
 /// would. Ids are f1 to f7 and the next is f8.
@@ -3291,15 +3302,15 @@ function sampleMemory(at: number): MemoryState {
     if (!result.ok) throw new Error(`the sample fact was refused: ${result.reason}`);
     state = result.state;
   };
-  keep(shopMemory.remember(state, "Gift wrapping is free in December.", ago(12 * day)));
-  keep(shopMemory.propose(state, "Free shipping on orders over ฿800",
+  keep(shopMemory.remember(state, "Rush work costs 25% more.", ago(12 * day)));
+  keep(shopMemory.propose(state, "Projects start at ฿8,000",
     { kind: "document", name: "your price list", date: ago(20 * day) }, ago(11 * day)));
   keep(shopMemory.propose(state, "Reply warmly and end with ค่ะ", { kind: "edits", count: 12 }, ago(6 * day)));
-  keep(shopMemory.propose(state, "Jasmine is the best seller", { kind: "orders", days: 90 }, ago(3 * day)));
-  keep(shopMemory.propose(state, "A jasmine candle costs ฿118 to make",
+  keep(shopMemory.propose(state, "Brand identity is the most asked for project", { kind: "orders", days: 90 }, ago(3 * day)));
+  keep(shopMemory.propose(state, "A logo project takes about 12 hours",
     { kind: "connection", name: "Google Sheets", detail: "cost sheet" }, ago(2 * day)));
   keep(shopMemory.propose(state, "Closed on Mondays", { kind: "customer", chat: "line:Ujoy" }, ago(90)));
-  keep(shopMemory.propose(state, "Customers expect 20% off when they buy 5 sets", { kind: "customer", chat: "line:Ufah" }, ago(50)));
+  keep(shopMemory.propose(state, "Clients expect 20% off when they book 5 projects", { kind: "customer", chat: "line:Ufah" }, ago(50)));
   return state;
 }
 
@@ -3318,7 +3329,7 @@ const SHOP_TEMPLATES: ShopTemplate[] = [
   {
     id: "handmade",
     name: "Handmade and gifts",
-    fits: "Candles, soap, crafts and gift sets, like Baan Mali.",
+    fits: "Candles, soap, crafts and gift sets, like a small maker.",
     team: ["nam", "pim", "ton"],
     routines: [
       { when: "Every day at 08:00", does: "Morning brief", asksFirst: false },

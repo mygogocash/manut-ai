@@ -7,7 +7,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { openCode } from "./start";
 
-const ROOT = "/home/you/code/baanmali-preorder";
+const ROOT = "/home/you/code/northlight-portal";
 
 type Call = { op: string; input?: { kind: string; text?: string } };
 const calls = (page: Page) => page.evaluate(() => ((window as unknown as { __manutSessionCalls?: Call[] }).__manutSessionCalls ?? []));
@@ -52,9 +52,9 @@ test("main changed while Kit worked: the Code page names the file, and Show me b
   await expect(moved.getByTestId("kit-moved-show")).toHaveText("Hide both");
   await expect(moved.getByTestId("kit-moved-pair")).toHaveCount(1);
   await expect(moved.getByTestId("kit-moved-theirs")).toContainText("What main changed");
-  await expect(moved.getByTestId("kit-moved-theirs")).toContainText("const total = order.items.reduce(sum, 0) + shipping(order);");
+  await expect(moved.getByTestId("kit-moved-theirs")).toContainText("const total = invoice.items.reduce(sum, 0) + vat(invoice);");
   await expect(moved.getByTestId("kit-moved-ours")).toContainText("What Kit changed");
-  await expect(moved.getByTestId("kit-moved-ours")).toContainText("const qr = promptPayQR(SHOP_ID, total);");
+  await expect(moved.getByTestId("kit-moved-ours")).toContainText("const qr = promptPayQR(PAYEE_ID, total);");
 
   await moved.getByTestId("kit-moved-show").click();
   await expect(moved.getByTestId("kit-moved-both")).toHaveCount(0);
@@ -80,7 +80,7 @@ test("Let Kit merge goes to Kit's lane as a message, and the merge Kit then runs
   const card = page.getByTestId("card-approval");
   await expect(card.locator(".card-cmd")).toHaveText("git merge main");
   await expect(page.getByTestId("card-kit-say")).toHaveText("Changes files in the project.");
-  await expect(card.locator("button")).toHaveText(["No", "Allow once", "Always allow in this project"]);
+  await expect(card.locator("button")).toHaveText(["Not now", "Approve", "Always allow in this project"]);
 });
 
 test("with no lane running as a chat, Let Kit merge opens a new session with the ask in its box and starts nothing", async ({ page }) => {
@@ -114,7 +114,7 @@ test("a project whose main has not moved under it says nothing, and the note goe
 
 test("a secret the code reads is a sample until the owner keeps one in the keychain, and Remove puts the sample back", async ({ page }) => {
   await startIn(page, "/kit shop");
-  await expect(page.getByText("The QR code reads the shop ID from PROMPTPAY_SHOP_ID.")).toBeVisible();
+  await expect(page.getByText("The QR code reads the merchant ID from PROMPTPAY_ID.")).toBeVisible();
   await openCode(page);
   const row = page.getByTestId("kit-sample");
   await expect(row).toHaveCount(1);
@@ -131,7 +131,7 @@ test("a secret the code reads is a sample until the owner keeps one in the keych
   await input.fill("made-up-1234");
   await page.getByTestId("kit-sample-save").click();
   const kept = page.getByTestId("kit-sample-kept");
-  await expect(kept).toContainText("The preview runs with your value for PROMPTPAY_SHOP_ID, kept in this Mac's keychain.");
+  await expect(kept).toContainText("The preview runs with your value for PROMPTPAY_ID, kept in this Mac's keychain.");
   await expect(page.getByTestId("kit-sample")).toHaveCount(0);
   // only the name of the secret is ever on the page: not a value, not the sample
   const text = await page.evaluate(() => document.body.innerText);

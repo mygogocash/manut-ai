@@ -79,6 +79,7 @@ mod local_door;
 mod local_socket;
 mod remote_keys;
 mod remote_gate;
+mod remote_passkey;
 #[cfg(all(test, unix))]
 mod pty_bench;
 mod pty_open;
@@ -106,6 +107,8 @@ mod term_history;
 pub mod term_daemon;
 mod term_import;
 mod term_link;
+// manut://chat/<workspace>/<chat> links: open a chat of the workspace this Mac is signed in to (item 331b)
+mod chat_link;
 mod term_share;
 mod this_host;
 mod threads_mcp;
@@ -2366,9 +2369,10 @@ async fn chat_adopt(webview: tauri::Webview, shell: State<'_, Shell>, id: u32, s
 /// waits, marked taken by this page before it is handed over, each uncertain one to offer, and each card the person has not
 /// settled to show. It replaces row 213's `chat_ack`.
 #[tauri::command]
-fn core_outbox_take(webview: tauri::Webview, shell: State<'_, Shell>, session: String) -> Result<Vec<session_core::outbox::Effect>, String> {
+fn core_outbox_take(webview: tauri::Webview, shell: State<'_, Shell>, session: String, again: Option<bool>) -> Result<Vec<session_core::outbox::Effect>, String> {
     main_only(&webview)?;
-    Ok(shell.outbox.take(webview.label(), &session))
+    // `again`: the page's last take got no answer, so reading work it may already hold is handed over once more (`Outbox::retake`)
+    Ok(if again == Some(true) { shell.outbox.retake(webview.label(), &session) } else { shell.outbox.take(webview.label(), &session) })
 }
 
 /// Main's page ran (or the person dismissed) the effects `ids`; the outbox forgets them. Returns how many went.
@@ -2903,6 +2907,8 @@ pub fn run() {
             }
             // manut://terminal/<id> links: the one manut was opened with, and each one after
             app.manage(term_link::TermLinks::default());
+            // and manut://chat/<workspace>/<chat> links, each taken by its own module, which keeps only its own shape (item 331b)
+            app.manage(chat_link::ChatLinks::default());
             {
                 use tauri_plugin_deep_link::DeepLinkExt;
                 // Windows and Linux: an installed build registers the scheme itself; a portable run (AppImage) does it here
@@ -2911,11 +2917,13 @@ pub fn run() {
                 if let Ok(Some(urls)) = app.deep_link().get_current() {
                     let urls: Vec<String> = urls.iter().map(|u| u.to_string()).collect();
                     term_link::arrived(app.handle(), &urls);
+                    chat_link::arrived(app.handle(), &urls);
                 }
                 let handle = app.handle().clone();
                 app.deep_link().on_open_url(move |event| {
                     let urls: Vec<String> = event.urls().iter().map(|u| u.to_string()).collect();
                     term_link::arrived(&handle, &urls);
+                    chat_link::arrived(&handle, &urls);
                 });
             }
             // computer use (computer/hub.rs): the socket the chats' MCP servers reach and the skill Claude Code is handed.
@@ -3140,6 +3148,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         windows::windows_open_secondary,
         windows::windows_close_secondary,
         windows::windows_display,
+        windows::windows_take_carried,
         windows::focus::windows_menu_take,
         windows::focus::windows_focus_target,
         windows::focus::windows_focus_main,
@@ -3385,6 +3394,11 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         remote_gate::remote_gate_end,
         remote_gate::remote_gate_reset,
         remote_gate::remote_gate_file,
+        remote_gate::remote_passkey_begin,
+        remote_gate::remote_passkey_issue,
+        remote_gate::remote_passkey_verify,
+        remote_gate::remote_passkey_spend,
+        remote_gate::remote_passkey_revoke,
         remote_pairing,
         remote_host_make,
         remote_host_sign,
@@ -3401,6 +3415,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         machine_keys_remove,
         machine_keys_spend,
         term_link::term_link_take,
+        chat_link::chat_link_take,
         disk::disk_watch,
         turn_files::turn_files_take,
         turn_files::turn_files_end,
@@ -3819,7 +3834,7 @@ mod tests {
         // two that give the display back and read it, and item 163l the two that bring a window forward)
         // and, since item 163p, the two that hand main's page a program's call and a snapshot on a channel it made, and since the lead's
         // review of 163n the one that hands it dictation's words on one
-        for owner_only in ["windows_open_secondary", "windows_close_secondary", "windows_display", "windows_focus_target", "windows_focus_main", "threads_mcp_listen", "snapshot_listen", "voice_listen"] {
+        for owner_only in ["windows_open_secondary", "windows_close_secondary", "windows_display", "windows_take_carried", "windows_focus_target", "windows_focus_main", "threads_mcp_listen", "snapshot_listen", "voice_listen"] {
             assert!(command_names().iter().any(|n| n == owner_only), "{owner_only} is not wired");
             assert!(!super::windows::BRIDGE_COMMANDS.contains(&owner_only), "{owner_only} is on the bridge");
         }

@@ -2,8 +2,8 @@
 // and on the right the colours of the fixed set, the things it may wear and its name. A choice repaints the face at once and
 // nothing is kept until Save, which renames the member through the runtime first (the one step that can fail) and only then
 // keeps the look on this computer, for the team the editor opened on (lookDraft.ts `commitLook`), so a save is all or
-// nothing and a shop switched meanwhile never takes it. A runtime that cannot rename members (`can("rename")`:
-// Connected, for now) gets the name read-only with why, so Save there keeps the look alone. Closing with changes asks once.
+// nothing and a shop switched meanwhile never takes it. A runtime that cannot rename members (`can("rename")`; none of the
+// runtimes now, since Connected renames through the API) gets the name read-only with why, so Save keeps the look alone. Closing with changes asks once.
 //
 // Keyboard and screen reader, as the flow asks: the colours and the things are radio groups named by their legends, each radio
 // by its colour's or thing's name; the face is an image whose words say the look ("Mali, peach, with a headset"); ⌘Enter (Ctrl+

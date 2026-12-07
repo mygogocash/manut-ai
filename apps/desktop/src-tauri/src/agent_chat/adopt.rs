@@ -204,6 +204,9 @@ struct Held {
     gate: Arc<JournalGate>,
     /// The last message the agent said in the turn running now, for its end's notice.
     said: String,
+    /// The commands of the turn running now that may have opened a pull request, for its end's link (item 218b,
+    /// `session_core::turn_end::pull_candidate`), at most `PULL_COMMANDS`.
+    pulls: Vec<Value>,
     /// Each turn end's notice no page has taken yet, by the end's ordinal, the newest [`NOTICES`].
     notices: VecDeque<(u64, Notice)>,
 }
@@ -259,6 +262,7 @@ impl Page {
             exit: None,
             gate: gate.clone(),
             said: String::new(),
+            pulls: Vec::new(),
             notices: VecDeque::new(),
         };
         Page { inner: Arc::new(Mutex::new(held)), gate }
@@ -297,7 +301,16 @@ impl Page {
     {
         self.held().out = Some(Box::new(out));
         let inner = self.inner.clone();
-        move |o| inner.lock().unwrap_or_else(|e| e.into_inner()).take(o)
+        move |o| {
+            // The Rewind scan reads the workspace, so it runs before the record's lock is taken: a page that reloads meanwhile
+            // (`detach_pages` takes that lock) is not held up by git or the disk. The chat's events come from one reader, so
+            // the end is still recorded and published only after its Rewind point is kept.
+            let job = inner.lock().unwrap_or_else(|e| e.into_inner()).rewind_job(&o);
+            if let Some((te, session, replayed)) = job {
+                te.rewind(&session, replayed);
+            }
+            inner.lock().unwrap_or_else(|e| e.into_inner()).take(o)
+        }
     }
 
     /// Keep nothing more for this chat, and forget what was kept: it cannot be adopted.
@@ -308,6 +321,7 @@ impl Page {
         h.asks.clear();
         h.ends.clear();
         h.notices.clear();
+        h.pulls.clear();
         h.bytes = 0;
         // its page works its turn ends as it hears them, as before item 219
         h.turn_end = None;
@@ -416,6 +430,17 @@ impl Page {
 }
 
 impl Held {
+    /// The Rewind point a turn end needs kept before it is recorded: the core's turn-end worker, the session, and whether the end
+    /// is a replay. None for any other event, or when this chat's turn ends are not worked in the core.
+    fn rewind_job(&self, o: &ChatOut) -> Option<(Arc<crate::session_core::turn_end::TurnEnd>, String, bool)> {
+        let ChatOut::Event(e) = o else { return None };
+        if !self.recording || s(e, "event") != "turn.end" {
+            return None;
+        }
+        let (te, session) = (self.turn_end.clone()?, self.session.clone()?);
+        Some((te, session, e.get("replay").and_then(Value::as_bool) == Some(true)))
+    }
+
     fn take(&mut self, o: ChatOut) {
         match o {
             ChatOut::Event(mut e) => {
@@ -429,7 +454,13 @@ impl Held {
                     let n = self.seq;
                     let kind = s(&e, "event");
                     match kind.as_str() {
-                        "turn.start" => self.said.clear(),
+                        "turn.start" => {
+                            self.said.clear();
+                            self.pulls.clear();
+                        }
+                        "tool.end" if self.turn_end.is_some() && self.pulls.len() < crate::session_core::turn_end::PULL_COMMANDS => {
+                            self.pulls.extend(crate::session_core::turn_end::pull_candidate(&e));
+                        }
                         "message" => {
                             let text = s(&e, "text");
                             if !text.trim().is_empty() {
@@ -444,7 +475,7 @@ impl Held {
                             // takes its notice (item 216b)
                             e["chat_seq"] = json!(n);
                             if let (Some(te), Some(session)) = (&self.turn_end, &self.session) {
-                                let ids = te.ended(session, n, &s(&e, "outcome"), e.get("replay").and_then(Value::as_bool) == Some(true));
+                                let ids = te.ended(session, n, &s(&e, "outcome"), &std::mem::take(&mut self.pulls));
                                 e["outbox"] = json!(ids);
                             }
                             self.ends.push_back((n, e.clone()));
@@ -732,6 +763,31 @@ mod tests {
     }
 
     #[test]
+    fn the_rewind_scan_runs_without_the_chat_record_locked() {
+        use crate::session_core::{outbox::Outbox, turn_end::TurnEnd};
+        let page_cell: Arc<Mutex<Option<Arc<Page>>>> = Arc::default();
+        let c2 = page_cell.clone();
+        let te = Arc::new(TurnEnd::new(
+            Arc::new(Outbox::default()),
+            Some(Box::new(move |_: &str| {
+                // a page reloading meanwhile detaches, which needs the record's lock; it must not wait for this scan
+                let p = c2.lock().unwrap().clone().unwrap();
+                let (tx, rx) = std::sync::mpsc::channel();
+                std::thread::spawn(move || {
+                    p.detach();
+                    let _ = tx.send(());
+                });
+                assert!(rx.recv_timeout(std::time::Duration::from_secs(5)).is_ok(), "detach waited for the scan");
+            })),
+        ));
+        let p = Arc::new(Page::bounded("claude", Some("s7"), CHAT_RECORD).with_turn_end(Some(te)));
+        *page_cell.lock().unwrap() = Some(p.clone());
+        let mut sink = p.recorder(|_| {});
+        sink(ChatOut::Event(ev("turn.end", json!({"outcome": "done"}))));
+        assert_eq!(p.held_ends(), 1, "the end is recorded after the scan");
+    }
+
+    #[test]
     fn past_the_bound_a_turn_end_whose_work_waits_still_comes_back_and_a_worked_one_does_not() {
         let (p, _seen, mut sink, outbox, _kept) = worked(1_000);
         sink(ChatOut::Event(ev("turn.start", json!({}))));
@@ -751,6 +807,37 @@ mod tests {
         assert!(p.take_notice(end).is_some());
         let again: Vec<String> = events(&adopt(&p, &[])).iter().map(|e| s(e, "event")).collect();
         assert_eq!(again, ["session.kept", "session.live"]);
+    }
+
+    /// Item 221's review asked that a turn end the terminal helper replays on attach raise nothing again. Item 219 settled it
+    /// otherwise (its decisions, 4 Dec): such an end takes no Rewind point, since the files now are not the files at that end, but
+    /// still raises its work, since an end that came while the app was closed is first heard this way and must be worked once.
+    #[test]
+    fn a_turn_end_replayed_from_the_helper_takes_no_rewind_point_and_its_work_is_raised_for_the_page() {
+        let (_p, _seen, mut sink, outbox, kept) = worked(1 << 20);
+        sink(ChatOut::Event(ev("turn.end", json!({"outcome": "done", "replay": true}))));
+        assert!(kept.lock().unwrap().is_empty(), "no second Rewind point");
+        assert_eq!(outbox.take("main", "s7").len(), 4, "the end's work waits once for the page");
+    }
+
+    /// Item 218b: a pull request the chat opened while its page reloaded is linked when the next page takes the turn's work, since
+    /// a replay is state only and the page that heard the command live is gone.
+    #[test]
+    fn a_turn_that_opened_a_pull_request_with_no_page_listening_raises_its_link_with_the_command() {
+        let (p, _seen, mut sink, outbox, _kept) = worked(CHAT_RECORD);
+        sink(ChatOut::Event(ev("turn.start", json!({}))));
+        p.detach();
+        sink(ChatOut::Event(ev("tool.end", json!({"command": "ls", "output": "a"}))));
+        sink(ChatOut::Event(ev("tool.end", json!({"command": "gh pr create --fill", "output": "https://github.com/o/r/pull/7", "ok": true}))));
+        sink(ChatOut::Event(ev("turn.end", json!({"outcome": "done"}))));
+        let link = outbox.take("main", "s7").into_iter().find(|e| e.id.ends_with(":pull_link")).expect("the link is raised");
+        let commands = link.payload.unwrap()["commands"].as_array().unwrap().clone();
+        assert_eq!(commands.len(), 1, "only the command that may open a request is carried");
+        assert_eq!(s(&commands[0], "command"), "gh pr create --fill");
+        // the next turn starts from nothing: its end raises no link of the last turn's
+        sink(ChatOut::Event(ev("turn.start", json!({}))));
+        sink(ChatOut::Event(ev("turn.end", json!({"outcome": "done"}))));
+        assert!(outbox.take("main", "s7").iter().all(|e| !e.id.ends_with(":pull_link")));
     }
 
     #[test]

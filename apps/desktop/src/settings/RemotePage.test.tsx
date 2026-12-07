@@ -9,7 +9,7 @@ import type { RemoteSnapshot } from "../remote/host";
 import { memoryKeyring } from "../remote/keys";
 import { CONSENT_VERSION, consentCovers, readChoice, remoteMac, resetRemoteForTests, resumeRemote, turnOn, writeChoice } from "../remote/state";
 import { FakeChats } from "../remote/testkit/chats";
-import { APP_PAGES, inHood } from "./pages";
+import { APP_PAGES, EVERYDAY_PAGES, HOOD_PAGES, inHood } from "./pages";
 import { CONSENT_POINTS, RemoteView, type RemoteViewProps } from "./RemotePage";
 import { withoutTags } from "../withoutTags";
 
@@ -51,12 +51,12 @@ afterEach(() => {
 });
 
 describe("Settings › Sharing and access", () => {
-  it("is one App page, an everyday one in the window's App group right after Updates, never under the hood", () => {
+  it("is one App page, the first under the hood, out of the everyday list (item 310)", () => {
     const ids = APP_PAGES.map((p) => p.id);
     expect(ids.filter((id) => id === "remote")).toHaveLength(1);
-    expect(ids.indexOf("remote")).toBe(ids.indexOf("updates") + 1);
-    expect(APP_PAGES.find((p) => p.id === "remote")?.group).toBe("app");
-    expect(inHood("remote")).toBe(false);
+    expect(HOOD_PAGES[0]?.id).toBe("remote");
+    expect(inHood("remote")).toBe(true);
+    expect(EVERYDAY_PAGES.map((p) => p.id)).not.toContain("remote");
   });
 
   it("starts off, says so, and offers no pairing until it is on and the relay answers", () => {

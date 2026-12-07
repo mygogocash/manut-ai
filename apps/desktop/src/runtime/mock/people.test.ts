@@ -28,7 +28,7 @@ describe("Practice's people", () => {
     expect(await rt.request("people.list", {})).toEqual({
       shop: OWN_SHOP,
       owner: { name: "Fon", devices: 1 },
-      helpers: [{ id: "practice-helper-mint", name: "Mint", identity: { kind: "email", address: "mint@example.com" }, joinedAt: T0 - 22 * DAY, devices: 2, sees: { sales: false, chats: false } }],
+      helpers: [{ id: "practice-helper-mint", name: "Mint", identity: { kind: "email", address: "mint@example.com" }, joinedAt: T0 - 22 * DAY, devices: 2, hours: { from: "18:00", to: "22:00" }, mayHours: true, sees: { sales: false, chats: false } }],
       invites: [
         {
           id: "practice-invite-beam",
@@ -157,6 +157,8 @@ describe("Practice's people", () => {
       ["people.remove", { shop: HELPED_SHOP, helper: "practice-helper-mint" }],
       ["people.setAway", { shop: HELPED_SHOP, helper: "practice-helper-mint", until: T0 + DAY }],
       ["people.clearAway", { shop: HELPED_SHOP }],
+      ["people.allowHours", { shop: HELPED_SHOP, helper: "practice-helper-mint", allowed: false }],
+      ["people.signOutDevice", { shop: HELPED_SHOP, helper: "practice-helper-mint", device: "practice-session-mint-1" }],
     ];
     for (const [op, params] of calls) expect(await refusal((rt.request as (op: string, p: unknown) => Promise<unknown>)(op, params)), op).toBe("owner_only");
     expect(await refusal(rt.request("people.remove", { shop: "practice:nowhere", helper: "practice-helper-mint" }))).toBe("not_found");
@@ -181,5 +183,39 @@ describe("Practice's people", () => {
     expect(JSON.stringify(await rt.request("people.list", {}))).toContain(invite.link!);
     host.reset();
     expect((await rt.request("people.list", {})).invites.map((i) => i.name)).toEqual(["Beam"]);
+  });
+
+  it("lets the owner turn Mint's usual hours off and on, and off takes away the hours she wrote (item 237k)", async () => {
+    const { rt } = await open();
+    expect(await rt.request("people.allowHours", { shop: OWN_SHOP, helper: "practice-helper-mint", allowed: false })).toEqual({ helper: "practice-helper-mint", mayHours: false });
+    expect((await rt.request("people.list", {})).helpers[0]).toMatchObject({ hours: null, mayHours: false });
+    await rt.request("people.allowHours", { shop: OWN_SHOP, helper: "practice-helper-mint", allowed: true });
+    expect((await rt.request("people.list", {})).helpers[0]).toMatchObject({ hours: null, mayHours: true });
+    expect(await refusal(rt.request("people.allowHours", { shop: OWN_SHOP, helper: "nobody", allowed: true }))).toBe("not_a_helper");
+  });
+
+  it("lists Mint's two devices, last seen first, and signs one out as the shop's record would, once (item 237k)", async () => {
+    const { rt } = await open();
+    const read = await rt.request("people.security", {});
+    expect(read.helpers[0]?.devices.map((d) => [d.id, d.kind])).toEqual([
+      ["practice-session-mint-1", "iphone"],
+      ["practice-session-mint-2", "app"],
+    ]);
+    expect(await rt.request("people.signOutDevice", { shop: OWN_SHOP, helper: "practice-helper-mint", device: "practice-session-mint-1" })).toEqual({ helper: "practice-helper-mint", device: "practice-session-mint-1" });
+    expect((await rt.request("people.security", {})).helpers[0]?.devices.map((d) => d.id)).toEqual(["practice-session-mint-2"]);
+    expect((await rt.request("people.list", {})).helpers[0]?.devices).toBe(1);
+    expect(await refusal(rt.request("people.signOutDevice", { shop: OWN_SHOP, helper: "practice-helper-mint", device: "practice-session-mint-1" }))).toBe("unknown_device");
+  });
+
+  it("keeps the person's own usual hours at Ran Pa Noi, which they help at, and none at their own shop (item 237k)", async () => {
+    const { rt } = await open();
+    expect(await refusal(rt.request("people.mine", {}))).toBe("helper_only");
+    expect(await refusal(rt.request("people.setHours", { shop: OWN_SHOP, hours: null }))).toBe("helper_only");
+    await rt.request("shops.switch", { shop: HELPED_SHOP });
+    expect(await rt.request("people.mine", {})).toEqual({ shop: HELPED_SHOP, hours: null, mayHours: true });
+    expect(await rt.request("people.setHours", { shop: HELPED_SHOP, hours: { from: "18:00", to: "22:00" } })).toEqual({ hours: { from: "18:00", to: "22:00" } });
+    expect((await rt.request("people.mine", {})).hours).toEqual({ from: "18:00", to: "22:00" });
+    expect(await refusal(rt.request("people.setHours", { shop: HELPED_SHOP, hours: { from: "18:00", to: "18:00" } }))).toBe("bad_hours");
+    expect(await rt.request("people.setHours", { shop: HELPED_SHOP, hours: null })).toEqual({ hours: null });
   });
 });

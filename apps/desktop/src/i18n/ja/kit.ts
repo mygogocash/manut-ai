@@ -8,7 +8,7 @@ export const kit: Record<keyof typeof en, string> = {
   "kit.level.edits_and_safe_commands": "編集と安全なコマンドはひとりで",
   "kit.level.everything_in_project": "このプロジェクト内はすべて",
   "kit.line.asks_every_time": "Kit はファイルを変える前や、プロジェクトを変えるコマンドを実行する前に確認します。ファイルの読み取りとテストの実行は確認しません。",
-  "kit.line.edits_alone": "Kit はファイルの編集をひとりで行います。プロジェクトを変えるコマンドはすべて先に確認します。",
+  "kit.line.edits_alone": "Kit はファイルの編集をひとりで行います。テストの実行と、プロジェクトを変えるコマンドはすべて先に確認します。",
   "kit.line.edits_and_safe_commands": "Kit はファイルの編集とテストの実行をひとりで行います。インストール、削除、プッシュは先に確認します。",
   "kit.line.everything_in_project": "Kit はこのプロジェクトの中で、編集、インストール、削除、自分のブランチのプッシュをひとりで行います。プロジェクトの外のことは止められます。",
   "kit.live": "公開は、どの段階でも必ず確認します。",
@@ -78,7 +78,7 @@ export const kit: Record<keyof typeof en, string> = {
   "kit.moved.askMore": "ほか {n} 個",
   "kit.moved.ask.one": "{branch} で作業している間に {base} が変わりました。{base} を {branch} にマージしてください。両方で変わったファイル: {files}。二つの変更がぶつかるところは直し、テストを実行して、結果を diff で見せてください。私が言うまでは何もプッシュしないでください。",
   "kit.moved.ask.many": "{branch} で作業している間に {base} が変わりました。{base} を {branch} にマージしてください。両方で変わったファイル {n} 個: {files}。二つの変更がぶつかるところは直し、テストを実行して、結果を diff で見せてください。私が言うまでは何もプッシュしないでください。",
-  "kit.ask.no": "いいえ",
+  "kit.ask.no": "今はしない",
   "kit.ask.always": "このプロジェクトで常に許可",
   "kit.ask.key": "この変更にはキーが含まれています（{files}）。保存する前に取り出してください。",
   "kit.ask.script": "{name} スクリプトが実行する内容: {text}",
@@ -86,6 +86,7 @@ export const kit: Record<keyof typeof en, string> = {
   "kit.done.dial": "Kit がひとりで行いました · {level}",
   "kit.done.rule": "Kit がひとりで行いました · このプロジェクトで常に許可",
   "kit.done.blocked": "ブロック: {project} の外",
+  "kit.done.keyFile": "拒否: キーを含む可能性があるファイル",
   "kit.say.read": "ファイルを読みます。何も変えません。",
   "kit.say.readFile": "{path} を読みます。",
   "kit.say.test": "テストを実行します。何も変えません。",
@@ -121,6 +122,7 @@ export const kit: Record<keyof typeof en, string> = {
   "kit.say.opaque": "事前に読めないコマンドを実行します。",
   "kit.say.gitRuns": "git の設定にあるプログラムを実行します。事前に確認されていないプログラムです。",
   "kit.say.gitKey": "git の設定に保存されたキーを表示します。",
+  "kit.say.keyFile": "キーを含む可能性があるファイルを読みます。Kit はこれを読みません。",
   // item 251e: the owner's view draws the project's lanes as rows of work under this heading
   "kit.work": "Kit の作業",
 };

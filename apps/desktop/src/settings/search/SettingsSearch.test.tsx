@@ -239,7 +239,7 @@ describe("Settings with a query typed", () => {
     // the hood's entry has nothing to open or shut while a search is on, and says so
     expect(list).toMatch(/aria-disabled="true"[^>]*data-testid="settings-hood"/);
     expect(list).toMatch(/data-testid="settings-nav-terminal"[^>]*>.*?<span class="st-count">2<\/span>/);
-    for (const p of [...EVERYDAY_PAGES, ...HOOD_PAGES].filter((p) => p.id !== "terminal")) expect(list, p.id).not.toContain(`settings-nav-${p.id}"`);
+    for (const p of [...EVERYDAY_PAGES, ...HOOD_PAGES].filter((p) => p.id !== "terminal" && p.id !== "appearance")) expect(list, p.id).not.toContain(`settings-nav-${p.id}"`);
     // the team and the shop's people have no rows to find: they leave the list while a search is on
     expect(list).not.toContain("settings-nav-bots");
     expect(list).not.toContain("settings-nav-people");
@@ -259,7 +259,7 @@ describe("Settings with a query typed", () => {
     vi.stubGlobal("localStorage", fakeStorage());
     setSettingsQuery("font");
     const page = body(draw("terminal"));
-    expect(words(page.slice(0, page.indexOf("st-page")))).toContain("2 results for “font” Clear");
+    expect(words(page.slice(0, page.indexOf("st-page")))).toContain("3 results for “font” Clear");
     expect(page).toContain('<mark class="st-mark">Font</mark>');
     expect(page).toContain("data-find-row");
     for (const other of ["term.cursorStyle", "term.scrollback", "term.copyOnSelect", "term.keepHistory"] as const) expect(page, other).not.toContain(`>${t(other)}<`);
@@ -273,7 +273,9 @@ describe("Settings with a query typed", () => {
     // Find in a chat, Stop and the card's own keys sit under Chat; New chat or terminal says the word itself
     expect((page.match(/data-find-row/g) ?? []).length).toBe(4);
     expect(page).toContain(`<b>${t("key.stop")}</b>`);
-    expect(page).toContain(`<b>${t("key.cardKeys")}</b>`);
+    // the card's keys now name "chat" ("Allow for the rest of this chat"), which the query highlights, so the marks are
+    // taken out before the label is compared
+    expect(page.replace(/<\/?mark[^>]*>/g, "")).toContain(`<b>${t("key.cardKeys")}</b>`);
     expect(page).toContain("Find in a ");
     expect(page).toContain("New ");
     // the page is html: every apostrophe of the reason is drawn as its character reference

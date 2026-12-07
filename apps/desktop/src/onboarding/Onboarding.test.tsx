@@ -21,7 +21,7 @@ const words = (html: string) =>
 const count = (html: string, needle: string) => html.split(needle).length - 1;
 const noop = () => {};
 
-const BAAN_MALI: ShopProfile = { ...EMPTY_SHOP, shop: "Baan Mali", does: ["products"], places: ["line", "shopee"] };
+const BAAN_MALI: ShopProfile = { ...EMPTY_SHOP, shop: "Northlight Studio", does: ["products"], places: ["line", "shopee"] };
 
 function draw(screen: Screen, over: { draft?: ShopProfile; problems?: "name"[]; making?: Making; lang?: Lang; connected?: boolean; offline?: boolean } = {}) {
   const lang = over.lang ?? "en";
@@ -127,9 +127,9 @@ describe("the name page", () => {
     const html = draw("name");
     expect(html).toMatch(/<h1 id="frun-title" tabindex="-1">What&#x27;s your workspace called\?<\/h1>/);
     expect(html).toMatch(/<label for="frun-name">Workspace name<\/label>/);
-    expect(html).toMatch(/<input id="frun-name"[^>]*aria-describedby="frun-name-help"[^>]*value="Baan Mali"/);
+    expect(html).toMatch(/<input id="frun-name"[^>]*aria-describedby="frun-name-help"[^>]*value="Northlight Studio"/);
     expect(words(html)).toContain("You can change this later.");
-    expect(html).toMatch(/class="fprev" aria-hidden="true" data-testid="frun-preview"><span class="fav">B<\/span><span class="fname">Baan Mali<\/span>/);
+    expect(html).toMatch(/class="fprev" aria-hidden="true" data-testid="frun-preview"><span class="fav">N<\/span><span class="fname">Northlight Studio<\/span>/);
     expect(footButtons(html)).toEqual(["Back", "Continue"]);
     // one question per page: no steps, no chips yet
     expect(html).not.toContain('class="stepper"');
@@ -171,20 +171,20 @@ describe("the chips' page", () => {
     const html = draw("about");
     expect(html).toMatch(/<h1 id="frun-title" tabindex="-1">What do you do, and where do people write to you\?<\/h1>/);
     expect(count(html, 'role="group"')).toBe(2);
-    expect(count(html, 'role="checkbox"')).toBe(11);
+    expect(count(html, 'role="checkbox"')).toBe(12);
     expect(html).toMatch(/aria-checked="true"[^>]*data-testid="frun-does-products"/);
     expect(html).toMatch(/aria-checked="false"[^>]*data-testid="frun-does-food"/);
     expect(html).toMatch(/aria-checked="true"[^>]*data-testid="frun-place-line"/);
     expect(html).toMatch(/aria-checked="false"[^>]*data-testid="frun-place-facebook"/);
     const labels = [...html.matchAll(/role="checkbox"[^>]*>([^<]*)<\/button>/g)].map((m) => m[1]);
-    expect(labels).toEqual(["Sell things", "Offer a service", "Food and drink", "Make content", "Something else", "LINE", "Facebook", "Instagram", "Shopee", "Lazada", "In person"]);
+    expect(labels).toEqual(["Sell things", "Offer a service", "Food and drink", "Make content", "Write code", "Something else", "LINE", "Facebook", "Instagram", "Shopee", "Lazada", "In person"]);
     expect(footButtons(html)).toEqual(["Back", "Skip", "Continue"]);
   });
 
   it("shows a ring and Creating… on Continue while the workspace is made, and holds every other control", () => {
     const html = draw("about", { making: "making" });
     expect(html).toMatch(/aria-busy="true"[^>]*data-testid="frun-next"[^>]*><span class="ui-spin[^>]*><\/span> <!-- -->Creating…/);
-    expect(count(html, "disabled=\"\"")).toBe(11 + 3);
+    expect(count(html, "disabled=\"\"")).toBe(12 + 3);
   });
 
   it("says it could not make the workspace, announced, with the chips and Continue back to try again", () => {
@@ -221,7 +221,7 @@ describe("the setup on the app's store", () => {
     expect(welcome).toContain("Continue on this computer");
     const a = store.actions;
     a.firstRunDo({ type: "next" });
-    a.firstRunDo({ type: "name", value: "Baan Mali" });
+    a.firstRunDo({ type: "name", value: "Northlight Studio" });
     a.firstRunDo({ type: "next" });
     a.firstRunDo({ type: "does", kind: "products" });
     a.firstRunDo({ type: "place", channel: "line" });
@@ -232,7 +232,7 @@ describe("the setup on the app's store", () => {
     expect(s.ui.view).toBe("home");
     expect(s.ui.hello).toEqual({ asks: false });
     const home = words(renderToString(<HomePage />));
-    expect(home).toContain("Hi, I'm Manut. Where shall we start with Baan Mali?");
+    expect(home).toContain("Hi, I'm Manut. Where shall we start with Northlight Studio?");
     expect(home).toContain("Help me answer customers who write to me on LINE");
     expect(home).toContain("Write a post about something I sell this week");
     expect(home).not.toContain("What can I help with?");

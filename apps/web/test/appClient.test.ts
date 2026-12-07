@@ -39,28 +39,28 @@ function expectWebRequest(sent: Sent, method: string, path: string, body?: unkno
 describe("the web app's routes", () => {
   it("signs in with exactly the address and the code, and nothing the caller adds", async () => {
     const { api, sent } = client(() => json({ signedIn: true }));
-    await api.webSignIn({ email: "fon@baanmali.example", code: "123456", deviceId: "mine", role: "owner" } as never);
-    expectWebRequest(sent[0]!, "POST", "/v1/web/sign-in", { email: "fon@baanmali.example", code: "123456" });
+    await api.webSignIn({ email: "fon@northlight.example", code: "123456", deviceId: "mine", role: "owner" } as never);
+    expectWebRequest(sent[0]!, "POST", "/v1/web/sign-in", { email: "fon@northlight.example", code: "123456" });
   });
 
   it("rejects a refused code as the exchange's answer, with the tries left", async () => {
     const { api } = client(() => json({ error: "wrong_code", triesLeft: 3 }, 401));
-    const refused = await api.webSignIn({ email: "fon@baanmali.example", code: "000000" }).catch((err: unknown) => err);
+    const refused = await api.webSignIn({ email: "fon@northlight.example", code: "000000" }).catch((err: unknown) => err);
     expect(refused).toBeInstanceOf(ApiError);
     expect(refused).toMatchObject({ status: 401, code: "wrong_code", triesLeft: 3 });
   });
 
   it("reads the workspaces field by field, signed out as a state with whether signing in is on, and anything else as an error", async () => {
     const shops = [
-      { id: "pilot:a", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "owner-1", ready: true, token: "mos1.x.y" },
-      { id: "pilot:b", name: "Khao Soi", ownerName: "Lek", role: "helper", you: null, ready: false },
+      { id: "pilot:a", name: "Northlight Studio", ownerName: "Fon", role: "owner", you: "owner-1", ready: true, token: "mos1.x.y" },
+      { id: "pilot:b", name: "Noi Photo", ownerName: "Lek", role: "helper", you: null, ready: false },
       { id: "pilot:c", name: "Odd", ownerName: "Dao", role: "manager", you: "x", ready: true },
       { id: "pilot:a", name: "Twice", ownerName: "Fon", role: "owner", you: "owner-1", ready: true },
     ];
     const listed = client(() => json({ shops }));
     expect(await listed.api.webShops()).toEqual({ signedIn: true, shops: [
-      { id: "pilot:a", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "owner-1", ready: true },
-      { id: "pilot:b", name: "Khao Soi", ownerName: "Lek", role: "helper", you: null, ready: false },
+      { id: "pilot:a", name: "Northlight Studio", ownerName: "Fon", role: "owner", you: "owner-1", ready: true },
+      { id: "pilot:b", name: "Noi Photo", ownerName: "Lek", role: "helper", you: null, ready: false },
     ] });
     expectWebRequest(listed.sent[0]!, "POST", "/v1/web/shops", {});
     expect(await client(() => json({ error: "signed_out", emailSignIn: false }, 401)).api.webShops())
@@ -99,6 +99,10 @@ describe("the web app's routes", () => {
     expectWebRequest(sent[1]!, "GET", "/v1/web/chat/threads/cht-1%2Fx?shop=pilot%3Aa");
     await api.webChatThread("pilot:a", "cht-1", { before: "m31", limit: 30 });
     expectWebRequest(sent[2]!, "GET", "/v1/web/chat/threads/cht-1?shop=pilot%3Aa&before=m31&limit=30");
+    await api.webFeed("pilot:a");
+    expectWebRequest(sent[3]!, "GET", "/v1/web/feed?shop=pilot%3Aa");
+    await api.webFeed("pilot:a", { before: "c1" });
+    expectWebRequest(sent[4]!, "GET", "/v1/web/feed?shop=pilot%3Aa&before=c1");
   });
 
   it("sends to the companion with exactly the shop, the words and thread companion, and passes a refusal on (item 342)", async () => {
@@ -133,7 +137,7 @@ describe("the web app's routes", () => {
 
   it("sends cookies with no other route but the operator's, and never the app's header", async () => {
     const { api, sent } = client(() => json({ sent: true, expiresIn: 600, resendIn: 60 }));
-    await api.requestEmailCode("fon@baanmali.example");
+    await api.requestEmailCode("fon@northlight.example");
     await api.getApproval("token-1").catch(() => undefined);
     for (const one of sent) {
       expect(one.init.credentials).toBe("omit");

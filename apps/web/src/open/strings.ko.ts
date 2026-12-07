@@ -4,7 +4,7 @@ import type { OpenStrings } from "./strings";
 /// the visitor may not see.
 export const ko: OpenStrings = {
   practiceMode: "연습 모드입니다. 이 페이지는 샘플 데이터를 사용하며 아무것도 열지 않습니다.",
-  tabOpening: (what) => `${what} 여는 중`,
+  tabOpeningChat: "Manut AI에서 채팅 여는 중",
   tabMissing: "열 수 없습니다",
   tabMac: "Mac에서 열기",
   openingTitle: "Manut AI를 여는 중…",

@@ -44,12 +44,12 @@ const PEOPLE = [
   { id: OWNER, label: "You" },
 ];
 const WHO: Record<string, { name: string; role: string }> = {
-  buddy: { name: "Manut", role: "Your assistant" },
-  nam: { name: "Nam", role: "Sales chat" },
+  buddy: { name: "Buddy", role: "Your assistant" },
+  nam: { name: "Nam", role: "Customer messages" },
   pim: { name: "Pim", role: "Content" },
   ton: { name: "Ton", role: "Books" },
   kit: { name: "Kit", role: "Engineer" },
-  [OWNER]: { name: "You", role: "Fon, Baan Mali" },
+  [OWNER]: { name: "You", role: "Fon, Northlight Studio" },
 };
 
 type Ready = Load<{ events: ActivityEvent[]; keptMonths: number | null }>;
@@ -187,7 +187,7 @@ describe("an event's details", () => {
     const html = draw({ load: { kind: "ready", value: await demoLog() }, pickedId: "e2" });
     expect(html).toMatch(/aria-pressed="true"[^>]*data-testid="act-pick-e2"/);
     expect(html).toMatch(/aria-pressed="false"[^>]*data-testid="act-pick-e1"/);
-    expect(words(after(html, "act-details"))).toContain("Nam Sales chat");
+    expect(words(after(html, "act-details"))).toContain("Nam Customer messages");
     expect(html).toMatch(/<button[^>]*data-testid="act-open-job"[^>]*>Open Replies about overdue invoices<\/button>/);
   });
 

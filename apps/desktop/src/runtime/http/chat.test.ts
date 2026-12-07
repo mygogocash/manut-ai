@@ -128,7 +128,9 @@ describe("a message to Manut", () => {
     await req("chat.send", { bot: "buddy", text: "How were sales today?" });
     const { threads } = await req("thread.list", { bot: "buddy" });
     expect(chatRows(threads)).toEqual([
-      { thread: chatId(1), title: "How were sales today?", cwd: "", started_at: NOW / 1000, last: NOW / 1000, running: false, needs: false, message_count: 2, preview: "How were sales today?", kind: "chat" },
+      { thread: chatId(1), title: "How were sales today?", cwd: "", started_at: NOW / 1000, last: NOW / 1000, running: false, needs: false, message_count: 2, preview: "How were sales today?", kind: "chat",
+        // what a link to it names (item 331b): its workspace and its id on the API, nothing of its words
+        link: { workspace: SHOP_A.id, chat: chatId(1) } },
     ]);
     expect(api.to("GET", "/v1/chat/threads").map((c) => c.bearer)).toEqual([OWNER_A]);
     const open = await req("thread.open", { bot: "buddy", thread: chatId(1) });
@@ -160,6 +162,8 @@ describe("a conversation made with New thread", () => {
     const row = await req("thread.create", { bot: "buddy", key: "k1" });
     expect(row).toMatchObject({ title: "", message_count: 0, running: false, needs: false, kind: "chat", model: "", provider: "", reasoning: "" });
     expect(row.thread).toMatch(/^chat-new-/);
+    // it has no id on the API yet, so nothing to link to (item 331b)
+    expect(row.link).toBeUndefined();
     // asking again with the same key is the same conversation; nothing went anywhere
     expect((await req("thread.create", { bot: "buddy", key: "k1" })).thread).toBe(row.thread);
     expect(chatRows((await req("thread.list", { bot: "buddy" })).threads).map((r) => [r.thread, r.message_count])).toEqual([[row.thread, 0]]);
@@ -170,12 +174,17 @@ describe("a conversation made with New thread", () => {
     events.length = 0;
     await req("chat.send", { bot: "buddy", session: row.thread, text: "Plan next week's posts" });
     expect(posts(api)).toEqual([[OWNER_A, { text: "Plan next week's posts" }]]);
-    // the turn is the conversation's (`session`), and it is listed already, so nothing says it was added
+    // the turn is the conversation's (`session`); it is announced once, since the message gave it its id on the API and so its link
+    // (item 331b), and the store re-reads the list on that notice
     expect(turn(events)).toEqual([
       { event: "turn.start", bot: "buddy", session: row.thread, since: expect.any(Number) },
       { event: "message", bot: "buddy", session: row.thread, id: `${chatId(1)}/m2`, text: answerTo("Plan next week's posts") },
       { event: "turn.end", bot: "buddy", session: row.thread, outcome: "done", usage: { cost_satang: 3 } },
+      { event: "thread.added", bot: "buddy", session: row.thread, thread: row.thread, title: expect.any(String) },
     ]);
+    expect((await req("thread.list", { bot: "buddy" })).threads.find((r: { thread: string }) => r.thread === row.thread).link)
+      .toEqual({ workspace: expect.any(String), chat: chatId(1) });
+    events.length = 0;
     await req("chat.send", { bot: "buddy", session: row.thread, text: "Only Monday and Thursday" });
     expect(posts(api)[1]).toEqual([OWNER_A, { thread: chatId(1), text: "Only Monday and Thursday" }]);
     // listed once, under the name the screens know it by, with what the API says of it
@@ -261,7 +270,7 @@ describe("a refused message", () => {
     [{ status: 503, json: OF("not_configured", { setting: "ANTHROPIC_API_KEY" }) }, "not_configured", () => t("rt.chat.notConfigured")],
     [{ status: 402, json: OF("budget_exceeded", { month: "2026-11", capSatang: 50_000, spentSatang: 49_900, heldSatang: 0, neededSatang: 300 }) }, "budget_exceeded", () => t("rt.chat.budget")],
     [{ status: 403, json: OF("not_counted_in") }, "not_counted_in", () => t("rt.chat.notCountedIn")],
-    [{ status: 403, json: OF("owner_only") }, "owner_only", () => t("rt.chat.ownerOnly", { owner: "Fon", shop: "Baan Mali" })],
+    [{ status: 403, json: OF("owner_only") }, "owner_only", () => t("rt.chat.ownerOnly", { owner: "Fon", shop: "Northlight Studio" })],
     [{ status: 403, json: OF("consent_required") }, "consent_required", () => t("rt.chat.consent")],
     [{ status: 429, json: OF("rate_limited", { retryAfter: 1_500, perHour: 60 }) }, "rate_limited", () => t("rt.chat.rateLimited", { perHour: 60, time: dayTime(Date.now() + 1_500_000, Date.now()) })],
     [{ status: 409, json: OF("thread_full", { maxMessages: 1_000 }) }, "thread_full", () => t("rt.chat.threadFull", { max: 1_000 })],
@@ -418,13 +427,13 @@ describe("the shop a chat is of", () => {
     const { api, shops, req } = await opened();
     await req("chat.open", { bot: "buddy" });
     await req("shops.switch", { shop: SHOP_C.id });
-    await req("chat.send", { bot: "buddy", text: "For Baan Mali" });
-    expect(posts(api)).toEqual([[OWNER_A, { text: "For Baan Mali" }]]);
+    await req("chat.send", { bot: "buddy", text: "For Northlight Studio" });
+    expect(posts(api)).toEqual([[OWNER_A, { text: "For Northlight Studio" }]]);
     await req("chat.open", { bot: "buddy" });
     await req("chat.send", { bot: "buddy", text: "For Baan Suk" });
     // a new conversation, at the shop the chat was opened for now
     expect(posts(api)[1]).toEqual([OWNER_C, { text: "For Baan Suk" }]);
-    expect(shops.chat[SHOP_A.id].map((c) => c.title)).toEqual(["For Baan Mali"]);
+    expect(shops.chat[SHOP_A.id].map((c) => c.title)).toEqual(["For Northlight Studio"]);
     expect(shops.chat[SHOP_C.id].map((c) => c.title)).toEqual(["For Baan Suk"]);
   });
 
@@ -439,11 +448,11 @@ describe("the shop a chat is of", () => {
     const { api, req } = await opened();
     const atA = await req("thread.create", { bot: "buddy", key: "a" });
     await req("shops.switch", { shop: SHOP_C.id });
-    await req("chat.send", { bot: "buddy", session: atA.thread, text: "Still Baan Mali" });
+    await req("chat.send", { bot: "buddy", session: atA.thread, text: "Still Northlight Studio" });
     const atC = await req("thread.create", { bot: "buddy", key: "c" });
     await req("chat.send", { bot: "buddy", session: atC.thread, text: "Baan Suk now" });
     expect(posts(api)).toEqual([
-      [OWNER_A, { text: "Still Baan Mali" }],
+      [OWNER_A, { text: "Still Northlight Studio" }],
       [OWNER_C, { text: "Baan Suk now" }],
     ]);
     expect(chatRows((await req("thread.list", { bot: "buddy" })).threads).map((r) => r.thread)).toEqual([atC.thread]);
@@ -600,7 +609,7 @@ describe("removing a conversation through approval-core (item 172)", () => {
     shops.chatRemoval = { status, json: { error: code } };
     events.length = 0;
     const error = await refusal(req("thread.remove", { bot: "buddy", thread: chatId(1), approval: approval.id }));
-    expect(error?.message).toBe(t(key, { owner: "Fon", shop: "Baan Mali" }));
+    expect(error?.message).toBe(t(key, { owner: "Fon", shop: "Northlight Studio" }));
     expect(goneEvents(events)).toEqual([]);
   });
   it("refuses unreadable asks and decisions, with no removal sent", async () => {
@@ -1024,6 +1033,117 @@ describe("a text file to Manut (item 238d)", () => {
     expect(longest.name).toBe("my 'list' .txt");
     await req("chat.send", { bot: "buddy", text: "Read this", files: [longest.id] });
     expect(posts(api)[0]![1]).toEqual({ text: "Read this", file: { name: "my 'list' .txt", text: "ก".repeat(20_000) } });
+  });
+
+  // Item 238j4 (docs/buddy-files.md, "The desktop"): a picture or a PDF held for the next message by its first bytes, never by its name.
+  const codes = (text: string) => Array.from(text, (c) => c.charCodeAt(0));
+  const bytes64 = (...b: number[]) => btoa(String.fromCharCode(...b));
+  const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52];
+  const JPEG = [0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46];
+  const WEBP = [...codes("RIFF"), 0, 0, 0, 0, ...codes("WEBP")];
+  const PDF = codes("%PDF-1.7\n%marker-in-a-pdf\n");
+  const HEIC = [0, 0, 0, 24, ...codes("ftypheic"), 0, 0, 0, 0];
+  const attachBytes = (req: Req, name: string, data: string, kind = "image") => req("chat.attach", { bot: "buddy", kind, name, data_base64: data });
+
+  it("holds a PNG, a JPEG, a WebP and a PDF by their first bytes and posts each as the message's file, once, with nothing of it in the text", async () => {
+    const { api, req } = await opened();
+    await req("chat.open", { bot: "buddy" });
+    for (const [name, bytes, kind, mediaType] of [
+      ["receipt.png", PNG, "image", "image/png"],
+      ["receipt.jpg", JPEG, "image", "image/jpeg"],
+      ["receipt.webp", WEBP, "image", "image/webp"],
+      ["quote.pdf", PDF, "pdf", "application/pdf"],
+    ] as const) {
+      const data = bytes64(...bytes);
+      const held = await attachBytes(req, name, data, kind);
+      expect(held).toEqual({ kind, name, text: name, ref_text: "", id: expect.stringMatching(/^file-/) });
+      await req("chat.send", { bot: "buddy", text: "What is this?", files: [held.id] });
+      const [session, body] = posts(api).at(-1)!;
+      expect(session).toBe(OWNER_A);
+      expect(body).toMatchObject({ text: "What is this?", file: { name, mediaType, data } });
+      expect(Object.keys((body as { file: object }).file).sort()).toEqual(["data", "mediaType", "name"]);
+    }
+    expect(posts(api)).toHaveLength(4);
+  });
+
+  it("tells the type by the bytes: a picture named .txt or sent as a file is a picture, and a text file named .png is refused", async () => {
+    const { api, req } = await opened();
+    await req("chat.open", { bot: "buddy" });
+    const held = await attachBytes(req, "notes.txt", bytes64(...PNG), "file");
+    expect(held.kind).toBe("image");
+    await req("chat.send", { bot: "buddy", text: "Look", files: [held.id] });
+    expect(posts(api)[0]![1]).toMatchObject({ file: { name: "notes.txt", mediaType: "image/png" } });
+    expect(await refusal(attachBytes(req, "words.png", btoa("just words"), "image"))).toEqual({ code: "not_text", message: t("rt.chat.fileNotText", { name: "words.png" }) });
+  });
+
+  it("refuses an SVG, a GIF and other types in words, holding nothing, and nothing is sent", async () => {
+    const { api, req } = await opened();
+    await req("chat.open", { bot: "buddy" });
+    const gif = codes("GIF89a");
+    for (const [name, data] of [["logo.svg", btoa('<svg xmlns="http://www.w3.org/2000/svg"/>')], ["moving.gif", bytes64(...gif, 1, 0, 1, 0)], ["scan.tiff", bytes64(0x49, 0x49, 0x2a, 0)]] as const) {
+      expect(await refusal(attachBytes(req, name, data)), name).toEqual({ code: "not_text", message: t("rt.chat.fileNotText", { name }) });
+    }
+    expect(await refusal(attachBytes(req, "a.pdf", btoa("%PDF-3.0 nope"), "pdf"))).toMatchObject({ code: "not_text" });
+    // nothing was held: a send naming any id finds none, and nothing was posted
+    expect(await refusal(req("chat.send", { bot: "buddy", text: "Hi", files: ["file-1"] }))).toMatchObject({ code: "file_gone" });
+    expect(posts(api)).toEqual([]);
+  });
+
+  it("refuses a HEIC that reaches it unconverted, and keeps a converted one's name as a JPEG", async () => {
+    const { api, req } = await opened();
+    await req("chat.open", { bot: "buddy" });
+    expect(await refusal(attachBytes(req, "IMG_1.HEIC", bytes64(...HEIC)))).toEqual({ code: "not_text", message: t("rt.chat.fileHeic", { name: "IMG_1.HEIC" }) });
+    const held = await attachBytes(req, "IMG_2.heic", bytes64(...JPEG));
+    expect(held.name).toBe("IMG_2.jpg");
+    await req("chat.send", { bot: "buddy", text: "From my phone", files: [held.id] });
+    expect(posts(api)[0]![1]).toMatchObject({ file: { name: "IMG_2.jpg", mediaType: "image/jpeg" } });
+  });
+
+  it("refuses a file over 3 MiB before it is decoded or held, and takes one of exactly 3 MiB", async () => {
+    const { req } = await opened();
+    await req("chat.open", { bot: "buddy" });
+    const big = (n: number) => btoa(String.fromCharCode(...PNG) + "\0".repeat(n - PNG.length));
+    expect(await refusal(attachBytes(req, "big.png", big(3 * 1024 * 1024 + 1)))).toEqual({ code: "file_too_big", message: t("rt.chat.mediaTooBig", { max: 3 }) });
+    expect(await attachBytes(req, "edge.png", big(3 * 1024 * 1024))).toMatchObject({ kind: "image", name: "edge.png" });
+  });
+
+  it("says the API's own refusals of a picture or a PDF in words, and drops the bytes after each answer, refusal and failure", async () => {
+    for (const [error, extra, words] of [
+      ["unsupported_file", {}, t("rt.chat.mediaUnsupported")],
+      ["image_too_large", { maxEdgePx: 8000 }, t("rt.chat.imageTooLarge", { max: 8000 })],
+      ["pdf_too_long", { maxPages: 10 }, t("rt.chat.pdfTooLong", { max: 10 })],
+      ["unreadable_pdf", {}, t("rt.chat.pdfUnreadable")],
+      ["file_too_big", { maxBytes: 3 * 1024 * 1024 }, t("rt.chat.mediaTooBig", { max: 3 })],
+    ] as const) {
+      const { api, shops, req } = await opened();
+      await req("chat.open", { bot: "buddy" });
+      shops.chatRefusal = { status: 400, json: { error, ...extra } };
+      const held = await attachBytes(req, "quote.pdf", bytes64(...PDF), "pdf");
+      expect(await refusal(req("chat.send", { bot: "buddy", text: "Read it", files: [held.id] })), error).toMatchObject({ code: error, message: words });
+      // the refusal let the bytes go: the same id is not held, and the file is not posted again by itself
+      expect(await refusal(req("chat.send", { bot: "buddy", text: "Again", files: [held.id] })), error).toMatchObject({ code: "file_gone" });
+      expect(posts(api), error).toHaveLength(1);
+    }
+  });
+
+  it("forgets a held picture at sign-out, at a shop switch, and once a send that carried it was answered, searched for its marker in what is kept", async () => {
+    const { api, shops, disk, host, req } = await opened();
+    await req("chat.open", { bot: "buddy" });
+    const data = bytes64(...PDF);
+    const a = await attachBytes(req, "a.pdf", data, "pdf");
+    await req("shops.switch", { shop: SHOP_C.id });
+    expect(await refusal(req("chat.send", { bot: "buddy", text: "C", files: [a.id] }))).toMatchObject({ code: "file_gone" });
+    await req("shops.switch", { shop: SHOP_A.id });
+    const b = await attachBytes(req, "b.pdf", data, "pdf");
+    await req("chat.send", { bot: "buddy", text: "Answered", files: [b.id] });
+    expect(await refusal(req("chat.send", { bot: "buddy", text: "Late", files: [b.id] }))).toMatchObject({ code: "file_gone" });
+    const c = await attachBytes(req, "c.pdf", data, "pdf");
+    await host.session.signOut();
+    expect(await refusal(req("chat.send", { bot: "buddy", text: "After sign-out", files: [c.id] }))).toBeTruthy();
+    expect(posts(api)).toHaveLength(1);
+    // the bytes are never written to the app's kept copy
+    expect(JSON.stringify(await keptPlain(disk))).not.toContain("marker-in-a-pdf");
+    expect(JSON.stringify(shops.chat)).not.toContain(data);
   });
 
   it("goes one a message, drops what was held at the next send and at a shop switch, and never posts a file to another shop", async () => {

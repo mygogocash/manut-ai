@@ -111,6 +111,36 @@ export function roleGone(role: MachineRole, listed: readonly string[]): readonly
   return role.projects.filter((p) => !here.has(p.id));
 }
 
+/** A role as `set_role` asks for it from afar (item 278g): the projects as the ids `projects` lists, never names, which stay on the machine. */
+export type RoleWanted = { readonly kind: "any" } | { readonly kind: "named" } | { readonly kind: "projects"; readonly projects: readonly string[] };
+
+/** A `set_role` request's role, read strictly, or null. Unlike `parseRole`, which reads what this machine kept and may only narrow it, this reads
+ *  what another device sent, and a passkey will bind it: so anything odd refuses the request whole rather than being trimmed into a role the
+ *  person did not see. Only `kind`, and `projects` beside "These projects only"; at most twenty ids, none repeated. An empty list is a role
+ *  Settings can hold too (every start from afar refused), so it is taken. */
+export function readRoleWanted(value: unknown): RoleWanted | null {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
+  const raw = value as Record<string, unknown>;
+  const keys = Object.keys(raw);
+  if ((raw.kind === "any" || raw.kind === "named") && keys.length === 1) return { kind: raw.kind };
+  if (raw.kind !== "projects" || keys.length !== 2 || !Array.isArray(raw.projects) || raw.projects.length > ROLE_PROJECTS_MAX) return null;
+  const ids = raw.projects as unknown[];
+  if (!ids.every((id): id is string => typeof id === "string" && id.length > 0 && id.length <= ID_MAX) || new Set(ids).size !== ids.length) return null;
+  return { kind: "projects", projects: [...ids] };
+}
+
+/** The role to keep for a `set_role`, with each project's name as this machine lists it now; null when one of its projects is not listed here. */
+export function roleFromAfar(wanted: RoleWanted, listed: readonly RoleProject[]): MachineRole | null {
+  if (wanted.kind !== "projects") return { kind: wanted.kind };
+  const projects: RoleProject[] = [];
+  for (const id of wanted.projects) {
+    const here = listed.find((p) => p.id === id);
+    if (!here) return null;
+    projects.push({ id, name: here.name });
+  }
+  return { kind: "projects", projects };
+}
+
 /** The role after the person picks a kind in Settings. "These projects only" starts with none ticked, which refuses every start from afar
  *  until they tick one: narrowing to nothing is the safe state to be in while they choose, and Settings says so (`role.pick.empty`). Picking the
  *  kind that is already chosen changes nothing. */

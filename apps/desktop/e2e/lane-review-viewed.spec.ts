@@ -1,7 +1,7 @@
 // Item 167h: Viewed follows a file's diff, including a read triggered by the stand-in agent continuing its work.
 import { expect, test, type Page } from "@playwright/test";
 
-const ROOT = "/home/you/code/baanmali-preorder";
+const ROOT = "/home/you/code/northlight-portal";
 const file = (path: string, value: string) => ({ path, state: "changed", from: null, note: null, diff: `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1 +1 @@\n-old\n+${value}\n` });
 const STAGED = { diff: { start: "abc123abc123", files: [file("src/checkout.tsx", "first"), file("src/promptpay.ts", "same")], more_files: 0 } };
 

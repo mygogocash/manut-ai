@@ -8,7 +8,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { openCode } from "./start";
 
-const ROOT = "/home/you/code/baanmali-preorder";
+const ROOT = "/home/you/code/northlight-portal";
 
 type Call = { op: string; id?: number; cwd?: string; base?: string; show?: string[]; input?: { kind: string; text?: string } };
 const calls = (page: Page) => page.evaluate(() => ((window as unknown as { __manutSessionCalls?: Call[] }).__manutSessionCalls ?? []));
@@ -53,7 +53,7 @@ test("main changed while Kit worked: the note is on the lane's own row, read in 
   await expect(page.getByTestId("kit-moved")).toHaveCount(1);
   // read for the lane's own base, which the lane recorded when it was made, in the lane's own folder
   await expect.poll(async () => (await calls(page)).some((c) => c.op === "main.moved" && c.base === "main")).toBe(true);
-  expect((await calls(page)).filter((c) => c.op === "main.moved").every((c) => c.base === "main" && c.cwd === "/home/you/.manut/lanes/baanmali-preorder/add-promptpay-qr-checkout")).toBe(true);
+  expect((await calls(page)).filter((c) => c.op === "main.moved").every((c) => c.base === "main" && c.cwd === "/home/you/.manut/lanes/northlight-portal/add-promptpay-qr-checkout")).toBe(true);
 });
 
 test("a lane made from another branch is read for that branch, and says so", async ({ page }) => {
@@ -77,8 +77,8 @@ test("Show me both works from the row: the two sides of the file, read for the l
   await note.getByTestId("kit-moved-show").click();
   await expect(note.getByTestId("kit-moved-show")).toHaveText("Hide both");
   await expect(note.getByTestId("kit-moved-pair")).toHaveCount(1);
-  await expect(note.getByTestId("kit-moved-theirs")).toContainText("const total = order.items.reduce(sum, 0) + shipping(order);");
-  await expect(note.getByTestId("kit-moved-ours")).toContainText("const qr = promptPayQR(SHOP_ID, total);");
+  await expect(note.getByTestId("kit-moved-theirs")).toContainText("const total = invoice.items.reduce(sum, 0) + vat(invoice);");
+  await expect(note.getByTestId("kit-moved-ours")).toContainText("const qr = promptPayQR(PAYEE_ID, total);");
   expect((await calls(page)).some((c) => c.op === "main.moved" && c.base === "main" && (c.show ?? []).includes("src/checkout.tsx"))).toBe(true);
   await note.getByTestId("kit-moved-show").click();
   await expect(note.getByTestId("kit-moved-both")).toHaveCount(0);
@@ -90,10 +90,10 @@ test("Let Kit merge goes to the lane of the row it was pressed on, not to the pr
   // two lanes at once, each in its own folder on its own branch, both made from main: each row reads its own folder
   const a = await startIn(page, "Thai date format");
   await send(page, a, "/kit slow");
-  const b = await startIn(page, "Fix stock sync with Shopee");
+  const b = await startIn(page, "Fix invoice sync with Xero");
   await openCode(page);
   await expect(lane(page, a).getByTestId("lane-branch")).toHaveText("kit/thai-date-format");
-  await expect(lane(page, b).getByTestId("lane-branch")).toHaveText("kit/fix-stock-sync-shopee");
+  await expect(lane(page, b).getByTestId("lane-branch")).toHaveText("kit/fix-invoice-sync-xero");
   await expect(lane(page, a)).toHaveAttribute("data-status", "checked", { timeout: 10_000 });
   await expect(lane(page, a).getByTestId("kit-moved")).toBeVisible();
   await expect(lane(page, b).getByTestId("kit-moved")).toBeVisible();

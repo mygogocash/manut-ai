@@ -7,7 +7,7 @@ export const kit = {
   "kit.level.edits_and_safe_commands": "Edits and safe commands",
   "kit.level.everything_in_project": "Everything in this project",
   "kit.line.asks_every_time": "Kit asks before it changes a file or runs a command that changes the project. Reading files and running the tests do not ask.",
-  "kit.line.edits_alone": "Kit edits files alone. Every command that changes the project asks first.",
+  "kit.line.edits_alone": "Kit edits files alone. Running the tests, and every command that changes the project, ask first.",
   "kit.line.edits_and_safe_commands": "Kit edits files and runs tests alone. Anything that installs, deletes or pushes asks first.",
   "kit.line.everything_in_project": "Kit edits, installs, deletes and pushes its own branch alone, inside this project. Anything outside it is stopped.",
   "kit.live": "Going live always asks, at every level.",
@@ -81,7 +81,7 @@ export const kit = {
   "kit.moved.askMore": "and {n} more",
   "kit.moved.ask.one": "{base} changed while you worked on {branch}. Merge {base} into {branch}. This file changed on both sides: {files}. Fix any clash between the two changes, run the tests, and show me the result as a diff. Do not push anything until I say so.",
   "kit.moved.ask.many": "{base} changed while you worked on {branch}. Merge {base} into {branch}. These {n} files changed on both sides: {files}. Fix any clash between the two changes, run the tests, and show me the result as a diff. Do not push anything until I say so.",
-  "kit.ask.no": "No",
+  "kit.ask.no": "Not now",
   "kit.ask.always": "Always allow in this project",
   "kit.ask.key": "This change holds a key ({files}). Move it out before it is saved.",
   "kit.ask.script": "The {name} script runs: {text}",
@@ -89,6 +89,7 @@ export const kit = {
   "kit.done.dial": "Kit did it alone · {level}",
   "kit.done.rule": "Kit did it alone · always allowed in this project",
   "kit.done.blocked": "Blocked: outside {project}",
+  "kit.done.keyFile": "Refused: the file may hold keys",
   "kit.say.read": "Reads files. Changes nothing.",
   "kit.say.readFile": "Reads {path}.",
   "kit.say.test": "Runs the tests. Changes nothing.",
@@ -125,6 +126,7 @@ export const kit = {
   "kit.say.opaque": "Runs a command that can't be read in advance.",
   "kit.say.gitRuns": "Runs a program that git's settings name, which is not checked in advance.",
   "kit.say.gitKey": "Shows a key kept in git's settings.",
+  "kit.say.keyFile": "Reads a file that may hold keys. Kit never reads these.",
   // item 251e: the owner's view draws the project's lanes as rows of work under this heading
   "kit.work": "Kit's work",
 };

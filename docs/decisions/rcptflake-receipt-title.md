@@ -1,0 +1,5 @@
+# Item rcptflake: the receipt page test waits for the tab's title
+
+| Date | Decision | Why | By | Undo by |
+| --- | --- | --- | --- | --- |
+| 7 Dec 2026 | `ReceiptPage.test.tsx` reads `document.title` through `waitFor` in the two cases that read it right after a `findBy` (the sign-in card and the load error). The page is not changed. | `LinkPage` sets the title in a passive `useEffect`, and the page starts in its loading state, whose title is "Receipt". `findByRole` resolves as soon as the new card is in the DOM, which can be before React runs that effect, so the test read the loading title ("Receipt") on alpha run 47745977192. A person never sees it: the tab's title follows the card by one effect flush, and the loading title is the page's designed first state. I could not make it fail locally (15 runs of the old file beside 12 busy runs, none failed), so this is the cause the code and the message fit, not one I watched fail. 50 of 50 runs of the new file pass. | Claude | `ReceiptPage.test.tsx` |

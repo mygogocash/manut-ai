@@ -225,6 +225,24 @@ describe("the chat scan's bounds", () => {
     expect(recent.body.hits.slice(0, 2).map((hit) => hit.id)).toEqual([`${second}/m600`, `${first}/m600`]);
   });
 
+  it("is complete when the last page fills the key budget exactly, and partial while another thread has records left", async () => {
+    const shop = await setupShop("Baan Mali");
+    const owner = await linkedOwner(shop);
+    // One thread of exactly SEARCH_MAX_KEYS short messages: the final page is as long as it was asked to be, so only the
+    // thread's count tells that nothing is left. Before the fix this answered partial with no history unread.
+    await plantChat(shop.tenant, [{ title: "A", messages: Array.from({ length: SEARCH_MAX_KEYS }, (_, n) =>
+      ({ text: `ordinary note ${n}`, at: T0 + n })) }]);
+    expect((await search(owner.headers, "q=zzz")).body).toEqual({ hits: [], partial: false });
+
+    const two = await setupShop("Baan Ploy");
+    const twoOwner = await linkedOwner(two);
+    await plantChat(two.tenant, [
+      { title: "A", messages: Array.from({ length: SEARCH_MAX_KEYS }, (_, n) => ({ text: `ordinary note ${n}`, at: T0 + n })) },
+      { title: "B", messages: [{ text: "older", at: T0 - 10 }] },
+    ]);
+    expect((await search(twoOwner.headers, "q=zzz")).body).toEqual({ hits: [], partial: true });
+  });
+
   it("never loads more than one record past SEARCH_MAX_CHARS, whatever the pages hold", async () => {
     const shop = await setupShop("Baan Mali");
     // Two threads of alternating long messages: before the fix each page of 25 could hold about 512,000 characters.
@@ -342,6 +360,8 @@ describe("the query and the order of refusals", () => {
     const limited = await send();
     expect(limited.status).toBe(429);
     expect(await limited.json()).toEqual({ error: "rate_limited" });
+    // The refusal comes before searchRoute runs, so the ingress gate itself must say no-store.
+    expect(limited.headers.get("cache-control")).toBe("no-store");
     expect(sessionReads).toBe(reads);
   });
 });

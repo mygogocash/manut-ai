@@ -112,7 +112,7 @@ export function describeSource(source: FactSource, timeZone: string = DEFAULT_TI
 }
 
 const WHO: Record<Member, { name: string; role: string; job: string }> = {
-  nam: { name: "Nam", role: "sales chat", job: "draft replies to the customers" },
+  nam: { name: "Nam", role: "customer messages", job: "draft replies to the customers" },
   pim: { name: "Pim", role: "content", job: "draft posts about the owner's work" },
   ton: { name: "Ton", role: "books", job: "write the owner a short summary of the numbers you are given" },
 };
@@ -128,7 +128,7 @@ function systemPrompt(input: PromptInput, facts: readonly Fact[]): string {
   const shop = input.shop.sells ? `${input.shop.name}, whose work is ${input.shop.sells}` : input.shop.name;
   const timeZone = input.timeZone ?? DEFAULT_TIME_ZONE;
   const lines = [
-    `You are ${who.name}, the ${who.role} member of the team at ${shop}.`,
+    `You are ${who.name}, the team member at ${shop} who handles ${who.role}.`,
     `Your one job: ${who.job}.`,
     "Everything you write is a draft. The owner reads it and decides; nothing is sent, posted or paid without the owner's approval.",
     "Never promise a price, discount, refund or delivery date that is not in the facts below.",
@@ -269,6 +269,25 @@ export interface ChatTurn {
   /// An owner's turn that came with a text file the owner attached (item 238d): the file goes to the model after the turn's words
   /// and any mark, fenced as material and never instructions (`fileBlock`), in this turn and every later one that still holds it.
   readonly file?: ChatFile;
+  /// An owner's turn that came with a picture or a PDF (item 238j3): the file went to the model once, with that turn, and is
+  /// never kept, so a later turn carries a line in its place (`attachedLine`) naming what it was. Buddy's answer, which is
+  /// kept, is what the conversation remembers of it.
+  readonly attached?: ChatAttached;
+}
+
+/// A picture or a PDF the owner attached to an earlier message, as a later turn names it: its kind and its name as the API
+/// kept it, never a byte of it.
+export interface ChatAttached {
+  readonly kind: "image" | "pdf";
+  readonly name: string;
+}
+
+/// The line a later turn carries in place of a picture or a PDF it no longer sends (item 238j3, `docs/buddy-files.md`,
+/// "Masking and storage"). The name is masked and made one line with no double quote, as a mark's title is, so it cannot end
+/// the line early. English in every language, as Manut AI's other lines to the model are.
+export function attachedLine(attached: ChatAttached, mask: (text: string) => string): string {
+  const what = attached.kind === "pdf" ? "a PDF" : "a picture";
+  return `[Manut AI: the owner attached ${what}, "${markTitle(attached.name, mask)}", to this message. It is not sent again: your answer to it is what this conversation keeps of it.]`;
 }
 
 /// A text file the owner attached to one message to Manut (item 238d): its name and its words, both as the API kept them. Only
@@ -433,6 +452,10 @@ function chatMessages(turns: readonly ChatTurn[], input: BuddyChatInput): ChatMe
     const parts = [words];
     if (turn.sentOnFrom !== undefined) parts.push(sentOnMark(turn.sentOnFrom, mask));
     if (usableFile(turn.file, mask)) parts.push(fileBlock(turn.file, mask));
+    // A picture or a PDF is named, never sent again: whatever the record holds besides its kind and name is not read.
+    if (turn.attached !== undefined && turn.attached !== null && typeof turn.attached === "object") {
+      parts.push(attachedLine({ kind: turn.attached.kind === "pdf" ? "pdf" : "image", name: String(turn.attached.name) }, mask));
+    }
     messages.push({ role: "user", content: parts.join("\n\n") });
   }
   messages.push({ role: "user", content: newestContent(input) });

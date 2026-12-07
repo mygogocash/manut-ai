@@ -10,8 +10,8 @@ import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { openCode, openSettings, settingsFromMenu } from "./start";
 
-const ROOT = "/home/you/code/baanmali-preorder";
-const REPO = "you/baanmali-preorder";
+const ROOT = "/home/you/code/northlight-portal";
+const REPO = "you/northlight-portal";
 const SHOTS = process.env.MANUT_SHOTS || "";
 const PORT = Number(process.env.MANUT_PORT || 5307);
 type View = "owner" | "developer";
@@ -343,7 +343,7 @@ const WINDOW_LANE = {
   hasMore: false,
   items: [
     { kind: "text", itemId: "a1", text: "Kit is working on the cart" },
-    { kind: "ask", askKind: "approval", itemId: "approval-r1", requestId: "r1", renderReceipt: "receipt-1", presentationVersion: 1, title: "Run the tests", exactAction: "pnpm test", options: [{ id: "deny", label: "Deny" }, { id: "once", label: "Allow once" }], state: "open" },
+    { kind: "ask", askKind: "approval", itemId: "approval-r1", requestId: "r1", renderReceipt: "receipt-1", presentationVersion: 1, title: "Run the tests", exactAction: "pnpm test", options: [{ id: "deny", label: "Not now" }, { id: "once", label: "Approve" }], state: "open" },
   ],
   side: { kind: "pane", pane: "diff", resourceId: "diff:aaaa0001", offset: 0, hasMore: false, text: "src/a.ts (+1 -1)\n@@ -1 +1 @@\n-old\n+new", frame: null, entries: [] },
 };

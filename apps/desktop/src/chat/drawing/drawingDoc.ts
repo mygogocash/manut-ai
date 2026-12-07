@@ -7,7 +7,8 @@
 //    presentation. A drawing is its HTML, SVG and CSS, drawn still (CSS and SVG animation play; a script never does).
 //    Scripts stay off because a script in a sandboxed frame of WebKit (the engine of the macOS web view) still opened
 //    connections to a local listener under the CSP below, by WebRTC and by a preconnect link: no CSP directive and no
-//    sandbox token closes those, so the safe answer is a picture without its code (`e2e/chat-drawing.ts`, "why").
+//    sandbox token closes those, so the safe answer is a picture without its code (`e2e/chat-drawing.ts`, "why"). The
+//    owner settled it on 6 Dec 2026 (item 287): scripts in a drawing never run, and there is no switch for them.
 // 2. Its origin is opaque. Both documents come from `srcdoc` in a sandbox without `allow-same-origin`, so they reach no
 //    storage, cookie or IndexedDB of the app's, and Tauri's scripts (the bridge into the app) are put in the main frame
 //    only on macOS (docs/code-editor.md, "The page in the pane"); with no script running, nothing could call them anyway.
