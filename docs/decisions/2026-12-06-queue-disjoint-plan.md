@@ -1,0 +1,5 @@
+# The merge queue: the plan and the backlog no longer stop a merge with no new run
+
+| Date | Decision | Why | By | Undo by |
+| --- | --- | --- | --- | --- |
+| 6 Dec 2026 | `merge-disjoint.sh` leaves `docs/plan.md` and `docs/backlog.md` out of the files that must not meet. The plan must still merge cleanly as text (a plan conflict refuses as before, and the queue's take-alpha-in path settles it by rows). A conflict in the backlog alone takes alpha's copy, and whenever either side changed the plan or the backlog, the backlog is written again from the merged plan by `backlog.py` before the type check. | The owner asked why merges took hours. Nearly every item marks its plan row and nearly every merge into alpha changes the plan, so the disjoint rule held for only 10 of 128 merges on 6 Dec, and every other entry waited for a fresh run (10 to 25 minutes) after each merge ahead of it. No test or build reads either file, so the entry's green run still stands for the merged code, and alpha's own push run checks the combination as it did for every disjoint merge. | Claude | `merge-disjoint.sh`, the `book` pattern |
