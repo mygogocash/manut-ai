@@ -67,3 +67,7 @@ export interface RuntimeAdapter {
 
 export const ALL_CAPABILITIES: RuntimeCapabilities = { elsewhere: true, automations: true, plugins: true, restart: true, accounts: true, models: true, rename: true };
 export const NO_CAPABILITIES: RuntimeCapabilities = { elsewhere: false, automations: false, plugins: false, restart: false, accounts: false, models: false, rename: false };
+/** What the Practice runtime can do beyond chat: none of the optional feature groups (it answers their reads empty),
+ *  but it names models for its members and renames them, as a runtime on this computer does. Kept here so `runtime/index.ts`
+ *  can read capabilities without statically pulling `runtime/mock/*` into the first-load bundle. */
+export const MOCK_CAPABILITIES: RuntimeCapabilities = { ...NO_CAPABILITIES, models: true, rename: true };

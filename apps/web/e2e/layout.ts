@@ -107,6 +107,28 @@ export async function findProblems(page: Page, screenWidth: number): Promise<str
     // Every box below is read at the top of the page, so they all share one origin.
     window.scrollTo(0, 0);
 
+    // Steps 1 through 5a read layout at scroll (0, 0) without mutating the DOM or styles, so caching computed styles,
+    // bounding boxes and unread ancestry avoids repeating identical reads across every text node and ancestor walk.
+    // Step 5b scrolls each button into view and reads live boxes directly from the DOM.
+    const styles = new Map<Element, CSSStyleDeclaration>();
+    const boxes = new Map<Element, DOMRect>();
+    const unreadCache = new Map<Element, boolean>();
+    const styleOf = (element: Element): CSSStyleDeclaration => {
+      let style = styles.get(element);
+      if (!style) {
+        style = getComputedStyle(element);
+        styles.set(element, style);
+      }
+      return style;
+    };
+    const boxOf = (element: Element): DOMRect => {
+      let box = boxes.get(element);
+      if (!box) {
+        box = element.getBoundingClientRect();
+        boxes.set(element, box);
+      }
+      return box;
+    };
     const nameOf = (element: Element): string => {
       const text = (element.textContent ?? "").replace(/\s+/g, " ").trim();
       const classes = typeof element.className === "string" && element.className.trim()
@@ -115,13 +137,20 @@ export async function findProblems(page: Page, screenWidth: number): Promise<str
       return `<${element.tagName.toLowerCase()}${classes}> "${text.length > 40 ? `${text.slice(0, 40)}...` : text}"`;
     };
     const drawn = (element: Element): boolean => {
-      const style = getComputedStyle(element);
-      const box = element.getBoundingClientRect();
+      const style = styleOf(element);
+      const box = boxOf(element);
       return style.display !== "none" && style.visibility !== "hidden" && box.width > 0 && box.height > 0;
     };
     // `.vh` is the web's own visually hidden text and `.k-vh` the kit's (packages/ui-kit/controls.css), which the mobile
     // shell's Practice pill uses for the sentence a screen reader hears whole: neither is drawn, so neither is measured.
-    const unread = (element: Element | null): boolean => element?.closest(".vh, .k-vh, [aria-hidden='true']") != null;
+    const unread = (element: Element | null): boolean => {
+      if (!element) return false;
+      const cached = unreadCache.get(element);
+      if (cached !== undefined) return cached;
+      const hidden = element.closest(".vh, .k-vh, [aria-hidden='true']") != null;
+      unreadCache.set(element, hidden);
+      return hidden;
+    };
     const few = (items: string[]): string =>
       `${items.slice(0, 4).join("; ")}${items.length > 4 ? `; and ${items.length - 4} more` : ""}`;
 
@@ -133,7 +162,7 @@ export async function findProblems(page: Page, screenWidth: number): Promise<str
     const past: string[] = [];
     for (const element of Array.from(root.querySelectorAll("*"))) {
       if (unread(element) || !drawn(element)) continue;
-      const box = element.getBoundingClientRect();
+      const box = boxOf(element);
       if (box.right > screen + SLACK) past.push(`${nameOf(element)} ends at ${round(box.right)}px`);
       else if (box.left < -SLACK) past.push(`${nameOf(element)} starts at ${round(box.left)}px`);
     }
@@ -144,17 +173,18 @@ export async function findProblems(page: Page, screenWidth: number): Promise<str
     // and measuring it would call that a defect (it did, in WebKit, by 4.5px).
     type Piece = { left: number; right: number; top: number; bottom: number };
     const texts: { node: Text; parent: Element; pieces: Piece[] }[] = [];
+    const wordRange = document.createRange();
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       const text = node as Text;
       const parent = text.parentElement;
-      if (!parent || !text.data.trim() || unread(parent) || getComputedStyle(parent).visibility === "hidden") continue;
+      if (!parent || !text.data.trim() || unread(parent) || styleOf(parent).visibility === "hidden") continue;
       const pieces: Piece[] = [];
       for (const word of text.data.matchAll(/\S+/g)) {
-        const range = document.createRange();
-        range.setStart(text, word.index ?? 0);
-        range.setEnd(text, (word.index ?? 0) + word[0].length);
-        for (const rect of Array.from(range.getClientRects())) {
+        const start = word.index ?? 0;
+        wordRange.setStart(text, start);
+        wordRange.setEnd(text, start + word[0].length);
+        for (const rect of Array.from(wordRange.getClientRects())) {
           if (rect.width > 0 && rect.height > 0) pieces.push({ left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom });
         }
       }
@@ -164,28 +194,38 @@ export async function findProblems(page: Page, screenWidth: number): Promise<str
     const sticking: string[] = [];
     const cut: string[] = [];
     for (const { parent, pieces } of texts) {
-      const left = Math.min(...pieces.map((piece) => piece.left));
-      const right = Math.max(...pieces.map((piece) => piece.right));
-      const top = Math.min(...pieces.map((piece) => piece.top));
-      const bottom = Math.max(...pieces.map((piece) => piece.bottom));
+      let left = Infinity;
+      let right = -Infinity;
+      let top = Infinity;
+      let bottom = -Infinity;
+      for (const piece of pieces) {
+        if (piece.left < left) left = piece.left;
+        if (piece.right > right) right = piece.right;
+        if (piece.top < top) top = piece.top;
+        if (piece.bottom > bottom) bottom = piece.bottom;
+      }
 
       // The box that holds the text: the nearest ancestor that is not inline. Only sideways is judged here: a line's
       // glyph box may stand a pixel or two above or below its line box when the font is tall (Thai), and that is not a
       // defect. Cutting off, in any direction, is judged against the ancestors that clip.
       let holder: Element | null = parent;
-      while (holder && ["inline", "contents"].includes(getComputedStyle(holder).display)) holder = holder.parentElement;
+      while (holder) {
+        const display = styleOf(holder).display;
+        if (display !== "inline" && display !== "contents") break;
+        holder = holder.parentElement;
+      }
       if (holder) {
-        const box = holder.getBoundingClientRect();
+        const box = boxOf(holder);
         if (right > box.right + SLACK || left < box.left - SLACK) {
           sticking.push(`${nameOf(parent)} runs from ${round(left)} to ${round(right)}px in a box from ${round(box.left)} to ${round(box.right)}px`);
         }
       }
       for (let up: Element | null = parent; up && up !== document.body && up !== doc; up = up.parentElement) {
-        const style = getComputedStyle(up);
+        const style = styleOf(up);
         const clipsX = style.overflowX !== "visible";
         const clipsY = style.overflowY !== "visible";
         if (!clipsX && !clipsY) continue;
-        const box = up.getBoundingClientRect();
+        const box = boxOf(up);
         const inner = {
           left: box.left + up.clientLeft,
           right: box.left + up.clientLeft + up.clientWidth,
@@ -224,10 +264,10 @@ export async function findProblems(page: Page, screenWidth: number): Promise<str
     // sticking out of its side).
     const crossing: string[] = [];
     for (const frame of Array.from(root.querySelectorAll(".box, .banner"))) {
-      const edge = frame.getBoundingClientRect();
+      const edge = boxOf(frame);
       for (const inside of Array.from(frame.querySelectorAll("*"))) {
         if (unread(inside) || !drawn(inside)) continue;
-        const box = inside.getBoundingClientRect();
+        const box = boxOf(inside);
         if (box.right > edge.right + SLACK || box.left < edge.left - SLACK) {
           crossing.push(`${nameOf(inside)} is ${round(box.left)} to ${round(box.right)}px in ${nameOf(frame)}, which is ${round(edge.left)} to ${round(edge.right)}px`);
         }
@@ -240,11 +280,11 @@ export async function findProblems(page: Page, screenWidth: number): Promise<str
     const buttons = Array.from(root.querySelectorAll<HTMLElement>("button, a[href], [role='button']"))
       .filter((element) => drawn(element) && !unread(element));
     buttons.forEach((button, index) => {
-      const box = button.getBoundingClientRect();
+      const box = boxOf(button);
       if (box.height < 44 - 0.01) problems.push(`${nameOf(button)} is ${round(box.height)}px tall; a button a thumb presses needs 44px`);
       if (box.width < 44 - 0.01) problems.push(`${nameOf(button)} is ${round(box.width)}px wide; a button a thumb presses needs 44px`);
       for (const other of buttons.slice(index + 1)) {
-        const o = other.getBoundingClientRect();
+        const o = boxOf(other);
         const across = Math.min(box.right, o.right) - Math.max(box.left, o.left);
         const down = Math.min(box.bottom, o.bottom) - Math.max(box.top, o.top);
         if (across > 2 && down > 2) problems.push(`${nameOf(button)} overlaps ${nameOf(other)}`);

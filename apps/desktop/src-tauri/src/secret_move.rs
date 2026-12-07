@@ -581,7 +581,8 @@ mod tests {
         let f = find(Path::new("src/pay.ts"), &text).unwrap();
         assert_eq!((f.line, f.suggested.as_str()), (2, "STRIPE_KEY"));
         let (out, value) = moved(&text, &f, "STRIPE_KEY");
-        assert_eq!(value.as_str(), KEY);
+        // Avoid passing secret-bearing buffers to Debug/Display panic formatting (CodeQL rust/cleartext-logging).
+        assert!(value.as_str() == KEY, "extracted secret value did not match expected fixture key");
         assert_eq!(line_of(&out, 2), "const stripeKey = (process.env.STRIPE_KEY ?? \"\");");
         assert!(!out.contains(KEY));
         // the rest of the file is as it was
@@ -637,10 +638,17 @@ mod tests {
         let moves = Moves::default();
         let ask = moves.ask(d.to_str().unwrap(), "src/pay.ts", None).unwrap();
         assert_eq!((ask.file.as_str(), ask.line, ask.name.as_str()), ("src/pay.ts", 1, "STRIPE_KEY"));
-        assert_eq!(ask.after, "const stripeKey = (process.env.STRIPE_KEY ?? \"\");");
+        assert!(
+            ask.after == "const stripeKey = (process.env.STRIPE_KEY ?? \"\");",
+            "masked after-line did not match expected env read for {}",
+            ask.name
+        );
         // nothing the page is shown holds the key
         let shown = serde_json::to_string(&ask).unwrap();
-        assert!(!shown.contains(KEY) && !shown.contains("A1b2C3d4"), "{shown}");
+        assert!(
+            !shown.contains(KEY) && !shown.contains("A1b2C3d4"),
+            "serialized MoveAsk leaked moved key material"
+        );
         // a No moves nothing and uses the ask up
         let kept = std::cell::RefCell::new(Vec::<(String, String)>::new());
         let ask2 = moves.ask(d.to_str().unwrap(), "src/pay.ts", Some("PAY_KEY")).unwrap();
@@ -652,7 +660,12 @@ mod tests {
             Ok(())
         }, |_, _| ());
         assert_eq!(done, Ok(Some(MoveDone { file: "src/pay.ts".into(), name: "STRIPE_KEY".into() })));
-        assert_eq!(kept.borrow().as_slice(), [(format!("{}|STRIPE_KEY", d.to_str().unwrap()), KEY.to_string())]);
+        let expected_target = format!("{}|STRIPE_KEY", d.to_str().unwrap());
+        let entries = kept.borrow();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].0, expected_target);
+        assert!(entries[0].1 == KEY, "keychain callback did not receive the expected fixture key");
+        drop(entries);
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "const stripeKey = (process.env.STRIPE_KEY ?? \"\");\n");
         // settled once: the same id again moves nothing
         assert_eq!(moves.settle(&ask.id, true, |_, _, _| unreachable!(), |_, _| ()), Err("already_decided".into()));
@@ -685,7 +698,7 @@ mod tests {
         assert_eq!(apply(Settled(other.clone()), "forged", pending(), |_, _, _| unreachable!(), |_, _| ()), Err("not_settled".into()));
         let no = SettledDecision { request_id: "forged".into(), option_id: "no".into(), ..other };
         assert_eq!(apply(Settled(no), "forged", pending(), |_, _, _| unreachable!(), |_, _| ()), Err("not_settled".into()));
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), first);
+        assert!(std::fs::read_to_string(&file).unwrap() == first, "file contents changed after refused settlement");
         assert_eq!(std::fs::read_dir(d.join("src")).unwrap().count(), 1);
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -738,7 +751,7 @@ mod tests {
         std::fs::write(&file, &first).unwrap();
         let ask = moves.ask(d.to_str().unwrap(), "src/pay.ts", None).unwrap();
         assert_eq!(moves.settle(&ask.id, true, |_, _, _| Err("keychain".into()), |_, _| ()), Err("keychain".into()));
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), first);
+        assert!(std::fs::read_to_string(&file).unwrap() == first, "file contents changed after keychain refusal");
         // no file beside it is left behind
         assert_eq!(std::fs::read_dir(d.join("src")).unwrap().count(), 1);
         let _ = std::fs::remove_dir_all(&d);
@@ -752,11 +765,26 @@ mod tests {
         let moves = Moves::default();
         let ask = moves.ask(d.to_str().unwrap(), "src/pay.ts", None).unwrap();
         let shown = serde_json::to_string(&ask).unwrap();
-        for k in [KEY, KEY2, "A1b2C3d4", "Z9y8X7w6"] {
-            assert!(!shown.contains(k), "{k} reached the page: {shown}");
+        for (label, needle) in [
+            ("first key", KEY),
+            ("second key", KEY2),
+            ("first key fragment", "A1b2C3d4"),
+            ("second key fragment", "Z9y8X7w6"),
+        ] {
+            assert!(!shown.contains(needle), "{label} leaked into serialized MoveAsk");
         }
         // the first key is the one moved; the second stays in the file, masked on the page
-        assert!(ask.after.starts_with(&format!("const a = (process.env.{} ?? \"\"), b = \"", ask.name)), "{}", ask.after);
+        let expected_prefix = format!("const a = (process.env.{} ?? \"\"), b = \"", ask.name);
+        assert!(
+            ask.after.starts_with(&expected_prefix),
+            "masked after-line did not start with expected env read for {}",
+            ask.name
+        );
+        assert!(
+            ask.after.ends_with("\";") && ask.after.len() > expected_prefix.len() + 2,
+            "masked after-line did not retain a masked second assignment for {}",
+            ask.name
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -815,7 +843,7 @@ mod tests {
         std::fs::write(d.join("src/pay.ts"), "const dbPassword = 'xK9mQ2vL7nR4tY8w'; console.log('xK9mQ2vL7nR4tY8w');\n").unwrap();
         let ask = Moves::default().ask(d.to_str().unwrap(), "src/pay.ts", None).unwrap();
         let shown = serde_json::to_string(&ask).unwrap();
-        assert!(!shown.contains("xK9mQ2vL"), "{shown}");
+        assert!(!shown.contains("xK9mQ2vL"), "serialized MoveAsk leaked repeated password value");
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -880,7 +908,7 @@ mod tests {
         assert_eq!(result, Err("changed".into()));
         // the file was not written, so the value this move kept is taken back and a fresh ask can start over
         assert_eq!(undone.borrow().as_slice(), ["STRIPE_KEY".to_string()]);
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), edited);
+        assert!(std::fs::read_to_string(&file).unwrap() == edited, "edited file was overwritten after concurrent edit");
         assert_eq!(std::fs::read_dir(d.join("src")).unwrap().count(), 1);
         let _ = std::fs::remove_dir_all(&d);
     }

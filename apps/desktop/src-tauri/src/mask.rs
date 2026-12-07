@@ -21,8 +21,10 @@ struct Secrets {
     /// must stand alone as a word), `block` (a private key block, which a command masks through `blocks` instead), or ""
     whole: Vec<(Pattern, String)>,
     /// a command's private key blocks: (pattern with (BEGIN)(body)(END) groups, no END)
+    #[cfg(test)]
     blocks: Vec<(Pattern, bool)>,
     /// the line break a block's body starts with, which goes before its mask line (item 205a)
+    #[cfg(test)]
     block_break: Regex,
     block_begin: Regex,
     block_end: Regex,
@@ -30,6 +32,7 @@ struct Secrets {
     split: Vec<(Pattern, usize)>,
     tokens: Pattern,
     /// `tokens` as one word, for a command
+    #[cfg(test)]
     word: Pattern,
     /// three groups each: the first and third kept, the second masked
     kept: Vec<Pattern>,
@@ -47,14 +50,18 @@ struct Secrets {
     /// a token's prefix, at the start
     prefix: Regex,
     /// a character the shell acts on: in a command, a masked value stops at it
+    #[cfg(test)]
     shell: Regex,
     /// a value that is a reference (`${DB_PASSWORD}`), and a word that says there is none (`none`): no key
     reference: Regex,
     plain: Regex,
     /// commands that only write their input out: a key block is masked only in the data of one of these
+    #[cfg(test)]
     sinks: Vec<String>,
     /// a character that does not show, or that reorders what does, and the mark that shows it instead (`{hex}`)
+    #[cfg(test)]
     hidden: Regex,
+    #[cfg(test)]
     hidden_mark: String,
 }
 
@@ -143,6 +150,7 @@ impl Pattern {
     /// `t` with each match replaced by what `f` makes of it, the matches found as JavaScript's `replace` with a global
     /// RegExp finds them. `f` is also given where in `t` the stretch the match was found in starts, so the match's own
     /// offsets plus that are its place in `t`.
+    #[cfg(test)]
     fn replace_all(&self, t: &str, f: impl FnMut(&Caps, usize) -> String) -> String {
         splice(t, &self.edits(t, f))
     }
@@ -679,15 +687,18 @@ fn secrets() -> &'static Secrets {
             .collect();
         Secrets {
             whole: entries("whole").iter().map(|e| (compiled(e), e.get(2).and_then(Value::as_str).unwrap_or("").to_string())).collect(),
+            #[cfg(test)]
             blocks: entries("blocks")
                 .iter()
                 .map(|e| (pattern(e[0].as_str().expect("block pattern"), e.get(2).and_then(Value::as_str).unwrap_or(""), &names, &prefixes), e.get(1).and_then(Value::as_str) == Some("unended")))
                 .collect(),
+            #[cfg(test)]
             block_break: only("blockBreak"),
             block_begin: only("blockBegin"),
             block_end: only("blockEnd"),
             split,
             tokens: one("tokens"),
+            #[cfg(test)]
             word: one("word"),
             kept: entries("kept").iter().map(compiled).collect(),
             assigned: pattern(&get("assigned"), "i", &names, &prefixes),
@@ -699,15 +710,19 @@ fn secrets() -> &'static Secrets {
             named: only("named"),
             run: only("run"),
             prefix: regex(&format!("^{prefixes}"), "", &names, &prefixes),
+            #[cfg(test)]
             shell: only("shell"),
             reference: only("ref"),
             plain: regex(&get("plain"), "i", &names, &prefixes),
+            #[cfg(test)]
             sinks: entries("sinks").iter().map(|e| e.as_str().expect("secrets.json sink").to_string()).collect(),
+            #[cfg(test)]
             hidden: Regex::new(&format!(
                 "[{}]",
                 entries("hidden").iter().map(|r| format!(r"\x{{{}}}-\x{{{}}}", r[0].as_str().expect("hidden from"), r[1].as_str().expect("hidden to"))).collect::<String>()
             ))
             .expect("secrets.json hidden"),
+            #[cfg(test)]
             hidden_mark: get("hiddenMark"),
         }
     })
@@ -744,6 +759,7 @@ fn a_key(s: &Secrets, v: &str) -> bool {
 
 /// Whether `c` is one a masked value in a command stops at (packages/mask-secrets `stops`): a `shell` character, or one that does
 /// not show.
+#[cfg(test)]
 fn stops(s: &Secrets, c: char) -> bool {
     let b = &mut [0; 4];
     let c = c.encode_utf8(b);
@@ -751,12 +767,14 @@ fn stops(s: &Secrets, c: char) -> bool {
 }
 
 /// How much of a value may be masked in a command: up to the first character it stops at.
+#[cfg(test)]
 fn up_to(s: &Secrets, v: &str) -> usize {
     v.char_indices().find(|&(_, c)| stops(s, c)).map_or(v.len(), |(i, _)| i)
 }
 
 /// `t` with every character that does not show, or that reorders what does, replaced by a visible mark (`⟨U+202E⟩`)
 /// (packages/mask-secrets `revealHidden`, item 121).
+#[cfg(test)]
 pub fn reveal_hidden(t: &str) -> String {
     let s = secrets();
     s.hidden.replace_all(t, |c: &regex::Captures| {
@@ -787,6 +805,7 @@ fn mask_whole(s: &Secrets, tr: &mut Track, command: bool) {
 
 /// A command read as the shell reads it (packages/mask-secrets `lex`, step for step): its words as byte ranges, and for each byte
 /// whether a key block there is data that is only written out, so it may be masked.
+#[cfg(test)]
 struct Reading {
     words: Vec<(usize, usize)>,
     data: Vec<bool>,
@@ -796,6 +815,7 @@ struct Reading {
 /// one pair of single or double quotes, or a word after one backslash, each with the carriage return a line ending in
 /// `\r\n` leaves on it, which the shell keeps in the word and finds again on the terminator's line (item 205a). Any other
 /// form is not read.
+#[cfg(test)]
 fn heredoc_word(w: &str) -> Option<(String, bool)> {
     static PLAIN: OnceLock<Regex> = OnceLock::new();
     static QUOTED: OnceLock<Regex> = OnceLock::new();
@@ -809,6 +829,7 @@ fn heredoc_word(w: &str) -> Option<(String, bool)> {
 
 /// A quote being read: `'…'`, `"…"` or `$'…'`.
 #[derive(Clone, Copy, PartialEq)]
+#[cfg(test)]
 enum Quote {
     Single,
     Double,
@@ -816,6 +837,7 @@ enum Quote {
 }
 
 /// The reader's state (packages/mask-secrets `lex`): byte offsets throughout.
+#[cfg(test)]
 struct Lexer<'a> {
     text: &'a str,
     words: Vec<(usize, usize)>,
@@ -832,6 +854,7 @@ struct Lexer<'a> {
     heredocs: Vec<(String, bool, bool, usize)>,
 }
 
+#[cfg(test)]
 impl Lexer<'_> {
     fn stop(&mut self, at: usize) {
         self.until = self.until.min(at);
@@ -886,6 +909,7 @@ impl Lexer<'_> {
 }
 
 /// A command read as the shell reads it (packages/mask-secrets `lex`, which says how).
+#[cfg(test)]
 fn lex(text: &str) -> Reading {
     let s = secrets();
     let b: Vec<(usize, char)> = text.char_indices().collect();
@@ -1003,6 +1027,7 @@ fn shell_words(t: &str) -> Vec<String> {
 
 /// Whether pieces `i..` of a masked word follow at byte `at` of `before`, the mask before piece `i` standing for a run of one or
 /// more characters `free` allows (packages/mask-secrets `aligned`).
+#[cfg(test)]
 fn rest(before: &str, from: usize, pieces: &[&str], i: usize, at: usize, free: &dyn Fn(usize) -> bool, failed: &mut std::collections::HashSet<(usize, usize)>) -> bool {
     if failed.contains(&(i, at)) {
         return false;
@@ -1025,6 +1050,7 @@ fn rest(before: &str, from: usize, pieces: &[&str], i: usize, at: usize, free: &
 
 /// Whether `after` is the word `before` (which starts at byte `from` in its command) with each mask standing for a run of one or
 /// more of its characters, every one of which `free` allows, and everything else equal.
+#[cfg(test)]
 fn aligned(before: &str, from: usize, after: &str, mask: &str, free: &dyn Fn(usize) -> bool) -> bool {
     if before == after {
         return true;
@@ -1038,6 +1064,7 @@ fn aligned(before: &str, from: usize, after: &str, mask: &str, free: &dyn Fn(usi
 
 /// Whether `after` splits into the same shell words as `before`, each the same or with masks standing for characters `free`
 /// allows (given `before`'s reading and a byte offset).
+#[cfg(test)]
 fn shaped(before: &str, after: &str, free: &dyn Fn(&Reading, usize) -> bool) -> bool {
     let s = secrets();
     let a = lex(before);
@@ -1047,6 +1074,7 @@ fn shaped(before: &str, after: &str, free: &dyn Fn(&Reading, usize) -> bool) -> 
 
 /// The structural check of what an approval shows (packages/mask-secrets `sameShape`): `after` splits into exactly `before`'s
 /// shell words, each the same or with only a key's part masked, a run that holds no character the command form stops at.
+#[cfg(test)]
 fn same_shape(before: &str, after: &str) -> bool {
     let s = secrets();
     shaped(before, after, &|_, k| before[k..].chars().next().is_some_and(|c| !stops(s, c)))
@@ -1055,6 +1083,7 @@ fn same_shape(before: &str, after: &str) -> bool {
 /// A command's private key blocks whose body holds only key lines, where the whole block is data a writer only writes out
 /// ([`lex`]): the BEGIN and END lines stay, the body is one mask line (packages/mask-secrets `maskBlocks`). A block with no END
 /// of its own is masked only when none comes before the next BEGIN.
+#[cfg(test)]
 fn mask_blocks(s: &Secrets, mut t: String) -> String {
     if !t.contains("PRIVATE KEY") {
         return t;
@@ -1149,6 +1178,7 @@ fn masked_passes(t: &str, follow: bool) -> (String, Vec<std::ops::Range<usize>>)
 }
 
 /// One line of a command, masked as [`mask_command`] says. A value that already holds the mask (a key block's) is left as it is.
+#[cfg(test)]
 fn command_line(s: &Secrets, line: &str) -> String {
     let mut tr = Track::new(line, false);
     mask_whole(s, &mut tr, true);
@@ -1173,6 +1203,7 @@ fn command_line(s: &Secrets, line: &str) -> String {
 }
 
 /// What an approval shows of a command (packages/mask-secrets `ShownCommand`).
+#[cfg(test)]
 pub struct Shown {
     /// the command with its keys masked; or as it is, when masking it could change what it seems to do
     pub text: String,
@@ -1187,6 +1218,7 @@ pub struct Shown {
 /// step for step): line by line, never joined across a blank, and a masked value stops at the first blank, quote, `#`, glob
 /// character or character the shell acts on, which is shown with what follows it; then the structural check, or the command
 /// is shown as it is.
+#[cfg(test)]
 pub fn show_command(t: &str) -> Shown {
     let s = secrets();
     let blocks = mask_blocks(s, t.to_string());
@@ -1199,6 +1231,7 @@ pub fn show_command(t: &str) -> Shown {
 }
 
 /// [`show_command`]'s text: what an approval shows of a command.
+#[cfg(test)]
 pub fn mask_command(t: &str) -> String {
     show_command(t).text
 }

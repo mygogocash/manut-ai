@@ -8,6 +8,7 @@ import type { Machines } from "@manut/machine-client";
 import type { Platform, VoiceEngines } from "@manut/voice";
 import { createContext, useContext, useMemo, useState, type ComponentType, type ReactNode } from "react";
 import type { CloudTransport } from "./cloud/client";
+import type { CloudControlsFactory } from "./controls/cloudControls";
 import type { OfflineStore } from "./offline/model";
 import type { HostSettings } from "./settings/model";
 import { createMemoryPrefsStore, type MobilePrefsStore } from "./prefsSchema";
@@ -76,6 +77,10 @@ export interface MobileHost {
    *  frame's account card signs in and lists the workspaces through it, beside the Your Mac page. Null where there is no
    *  cloud to reach: a build with no API, and practice, which reaches nothing. */
   cloud?: CloudTransport | null;
+  /** Live More and Settings controls for a signed-in workspace (item 344d): workspace switcher, Budget, Scheduled,
+   *  Customize, Sites and Data controls through the host's cloud client once signed in, with owner vs helper scoping.
+   *  Null or absent leaves them off (Practice mode, unpaired/signed-out Mac-only hosts). */
+  controls?: CloudControlsFactory | null;
   /** The sealed offline copy (item 345): the iPhone's `manut-offline` plugin (apps/phone/src/offline.ts), which keeps
    *  nothing until the person turns it on in Settings › Storage. None, or null, where chats live in memory only: the web at
    *  `/app/`, practice, and a build with no plugin. Signing out clears it. */

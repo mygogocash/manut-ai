@@ -225,12 +225,27 @@ describe("a third pin", () => {
     }
   });
 
-  it("does not count a pin this host has no tile for", () => {
-    const store = draw({ store: createMemoryPrefsStore({ pinnedTabs: ["team", "needs"] }) });
+  it("keeps a pin this host has no tile for, and it holds its slot of the two (CodeRabbit on #766)", () => {
+    const store = draw({ store: createMemoryPrefsStore({ pinnedTabs: ["team"] }) });
     fireEvent.click(screen.getByTestId("more-options-machines"));
     fireEvent.click(screen.getByTestId("more-pin-machines"));
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(store.get().pinnedTabs).toEqual(["needs", "machines"]);
+    expect(store.get().pinnedTabs).toEqual(["team", "machines"]);
+    // The bar is full with one hidden pin: a third pin asks, offering only the pin that can be seen.
+    fireEvent.click(screen.getByTestId("more-options-needs"));
+    fireEvent.click(screen.getByTestId("more-pin-needs"));
+    expect(screen.queryByTestId("more-replace-team")).toBeNull();
+    fireEvent.click(screen.getByTestId("more-replace-machines"));
+    expect(store.get().pinnedTabs).toEqual(["team", "needs"]);
+  });
+
+  it("leaves both hidden pins alone and says the slots are full (CodeRabbit on #766)", () => {
+    const store = draw({ store: createMemoryPrefsStore({ pinnedTabs: ["team", "scheduled"] }) });
+    fireEvent.click(screen.getByTestId("more-options-machines"));
+    fireEvent.click(screen.getByTestId("more-pin-machines"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(store.get().pinnedTabs).toEqual(["team", "scheduled"]);
+    expect(screen.getByTestId("more-said").textContent).toBe(words.pinsFull);
   });
 });
 

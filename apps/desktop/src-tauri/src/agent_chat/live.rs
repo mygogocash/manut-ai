@@ -688,6 +688,7 @@ impl ChatSessions {
     /// continues that conversation. `account_env` is `accounts::session_env` for that agent, as for a terminal session:
     /// the chosen account's home variable, or nothing. Anything not on the allow-list, or without a chat
     /// mode, is refused before a process exists.
+    #[cfg(test)]
     pub fn start_agent<F>(&self, agent_id: &str, cwd: &Path, resume: Option<&str>, account_env: &[(String, String)], files: Option<&Path>, sink: F) -> Result<u32, String>
     where
         F: FnMut(ChatOut) + Send + 'static,
@@ -700,6 +701,7 @@ impl ChatSessions {
     /// (Codex's app-server protocol has none), so `suggest` changes nothing for them. `mode` is the permission mode the chat
     /// starts in ([`start_mode`]). `fork` copies a known conversation into this folder and always forces Ask.
     #[allow(clippy::too_many_arguments)]
+    #[cfg(test)]
     pub fn start_agent_with<F>(&self, agent_id: &str, cwd: &Path, resume: Option<&str>, account_env: &[(String, String)], files: Option<&Path>, suggest: bool, mode: Option<&str>, fork: bool, sink: F) -> Result<u32, String>
     where
         F: FnMut(ChatOut) + Send + 'static,
@@ -756,6 +758,7 @@ impl ChatSessions {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[cfg(test)]
     pub(crate) fn start_agent_fork_mine_in<F>(&self, agent_id: &str, cwd: &Path, resume: Option<&str>, account_env: &[(String, String)], files: Option<&Path>, suggest: bool, mode: Option<&str>, fork: bool, mine: &crate::providers::Stored, sink: F) -> Result<u32, String>
     where F: FnMut(ChatOut) + Send + 'static {
         self.start_agent_fork_for_lane(agent_id, cwd, resume, account_env, files, suggest, mode, fork, mine, None, sink)
