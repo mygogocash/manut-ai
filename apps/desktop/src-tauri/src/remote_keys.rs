@@ -839,10 +839,12 @@ mod tests {
         phone.level = Level::Work;
         let id = phone.id.clone();
         let id = id.as_str();
-        crate::remote_gate::learn(Some(&Doc { v: 1, host: None, devices: vec![phone] }));
+        // The grant is taught inside the lookup, which `read_with` runs under the keychain lock, so another serialized
+        // test cannot replace it between the learn and the failed lookup's drop.
         let result = super::mac::read_with(
             || {
                 assert!(super::mac::LOCK.try_lock().is_err(), "the lookup must run while the lock is held");
+                crate::remote_gate::learn(Some(&Doc { v: 1, host: None, devices: vec![phone] }));
                 Err("keychain".to_string())
             },
             false,
