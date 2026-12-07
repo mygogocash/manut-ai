@@ -79,11 +79,13 @@ export async function fillGptIndex(
   for (const k of cuts) if (!index.has(k)) cuts.delete(k);
   for (const k of budgetCuts) if (!index.has(k)) budgetCuts.delete(k);
   let next = 0;
-  let capped = cuts.size > 0;
+  // Chats left unread because the index was full. Chats cut short are counted from `cuts` at the end, so a partial chat that
+  // a later read made whole no longer keeps the coverage notice up.
+  let skipped = false;
   const worker = async () => {
     while (next < todo.length && !stop()) {
       if (index.chars >= GPT_INDEX_CHARS) {
-        capped = true;
+        skipped = true;
         return;
       }
       const h = todo[next++];
@@ -95,7 +97,6 @@ export async function fillGptIndex(
         // A chat read again replaces its own held prefix, so that prefix counts as room.
         const { msgs, cut } = indexable(chat, GPT_INDEX_CHARS - (index.chars - index.charsOf(gptKey(h.id))));
         if (cut) {
-          capped = true;
           cuts.add(gptKey(h.id));
           // Read again once room is freed unless the chat already holds all of its own allowance, where no room would change it.
           const stored = msgs.reduce((n, m) => n + m.text.length, 0);
@@ -113,5 +114,5 @@ export async function fillGptIndex(
     }
   };
   await Promise.all(Array.from({ length: Math.min(GPT_READ_AT_ONCE, todo.length) }, worker));
-  return { capped };
+  return { capped: skipped || cuts.size > 0 };
 }

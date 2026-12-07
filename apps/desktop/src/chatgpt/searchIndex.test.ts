@@ -108,6 +108,19 @@ describe("the search of every imported message", () => {
     expect(index.search("needle", [gptKey("z")]).size).toBe(1);
   });
 
+  it("drops the coverage notice once a partial chat's second read makes it whole", async () => {
+    const per = GPT_CHAT_CHARS;
+    const fillers = Array.from({ length: GPT_INDEX_CHARS / per }, (_, i) => chat(`f${i}`, `F${i}`, ["w".repeat(i === 0 ? per - 5 : per)], 9000 - i));
+    const z = chat("z", "Z", ["x", "needle", "bye"], 100);
+    const all = [...fillers, z];
+    const index = new MessageIndex();
+    expect((await fillGptIndex(index, all.map(headOf), read(all), () => {})).capped).toBe(true);
+    const left = all.filter((c) => c.id !== "f1");
+    const out = await fillGptIndex(index, left.map(headOf), read(left), () => {});
+    expect(index.search("needle", [gptKey("z")]).size).toBe(1);
+    expect(out.capped).toBe(false);
+  });
+
   it("reads a long chat again when the full index gave it less than its own allowance", async () => {
     const per = GPT_CHAT_CHARS;
     const fillers = Array.from({ length: GPT_INDEX_CHARS / per }, (_, i) => chat(`f${i}`, `F${i}`, ["w".repeat(per)], 9000 - i));
