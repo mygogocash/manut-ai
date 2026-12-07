@@ -175,6 +175,13 @@ jobs:
       # patchelf is on Tauri's own Linux list for bundling an AppImage and not on the CI list above.
       - if: runner.os == 'Linux'
         run: sudo apt-get install -y patchelf
+      # The API address a nightly carries (item 305b), the dev API's by the owner's choice: checked as an origin before the
+      # build, so a mistyped variable fails here and not silently as a build with no address.
+      - name: Check the API address is an origin
+        shell: bash
+        env:
+          MANUT_API_ORIGIN: ${{ vars.MANUT_NIGHTLY_API_ORIGIN }}
+        run: node .github/scripts/api-origin.mjs nightly
       - name: Install stable Rust and the target
         shell: bash
         run: |
