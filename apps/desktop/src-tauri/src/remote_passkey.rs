@@ -15,9 +15,13 @@
 //! What changes is who holds what. The challenges live here, on the shell's monotonic clock; the passkey an answer is
 //! checked against is the one in the phone's keychain record, learned by `remote_gate.rs` each time the shell reads or
 //! writes it, never one the page hands in; and the counter an answer carries is stored by the shell before it says yes
-//! (`remote_passkey_verify`). Only an answer this says `ok` to lets the page settle anything, and the settling still goes
-//! through approval-core's `settleApproval`, once: this adds no way round an approval, it only takes the check that
-//! guards one out of the page's reach.
+//! (`remote_passkey_verify`), refused unless it moves on (item 206b-f). The settling still goes through approval-core's
+//! `settleApproval`, once: this adds no way round an approval.
+//!
+//! How far this reaches differs by what is answered (item 206b-f). Work's 15-minute grace is out of the page's reach: it
+//! begins only on an answer this checked. An Allow and an answer to a question are not yet: the page asks this check
+//! (`#checkPasskey` in `serve.ts`) and then settles them itself, so a script injected into the window could still skip
+//! the asking. For them this is defence in depth until item 206c moves the channel and its acts into the shell.
 
 use ring::signature::{UnparsedPublicKey, ECDSA_P256_SHA256_FIXED};
 use serde::{Deserialize, Serialize};
