@@ -14,7 +14,7 @@ declare global {
 }
 
 interface Token {
-  readonly kind: "ident" | "string" | "punct" | "other";
+  readonly kind: "ident" | "string" | "template" | "punct" | "other";
   readonly value: string;
 }
 
@@ -37,6 +37,9 @@ const REGEX_AFTER_KEYWORDS = new Set([
   "yield",
 ]);
 
+/** Control-statement keywords whose `(...)` header can be immediately followed by a statement starting with a regex literal. */
+const CONTROL_PAREN_KEYWORDS = new Set(["for", "if", "while", "with"]);
+
 const isIdentStart = (ch: string): boolean => /[A-Za-z_$]/.test(ch);
 const isIdentPart = (ch: string): boolean => /[A-Za-z0-9_$]/.test(ch);
 
@@ -47,19 +50,27 @@ function tokenize(source: string): Token[] {
   const n = source.length;
   // Track brace depth inside template literal `${...}` interpolations so closing `}` resumes scanning the template.
   const templateBraceDepths: number[] = [];
+  // Track whether each open `(` belongs to a control-statement header (`if`, `while`, `for`, `for await`, `with`) so its
+  // matching `)` permits a regex literal while an expression `)` preserves division scanning.
+  const parenAllowsRegexAfter: boolean[] = [];
   let i = 0;
   let canStartRegex = true;
 
-  const scanTemplateChunk = (): void => {
+  const isPropertyDot = (tok: Token | undefined): boolean => tok?.kind === "punct" && (tok.value === "." || tok.value === "?.");
+
+  const scanTemplateChunk = (isHead: boolean): void => {
+    let value = "";
     while (i < n) {
       const ch = source[i]!;
-      if (ch === "\\") {
+      if (ch === "\\" && i + 1 < n) {
+        value += source[i + 1]!;
         i += 2;
         continue;
       }
       if (ch === "`") {
         i++;
-        tokens.push({ kind: "other", value: "`" });
+        // Preserve no-substitution template text so dynamic `import(\`./x\`)` keeps its literal module specifier.
+        tokens.push(isHead ? { kind: "template", value } : { kind: "other", value: "`" });
         canStartRegex = false;
         return;
       }
@@ -69,6 +80,7 @@ function tokenize(source: string): Token[] {
         canStartRegex = true;
         return;
       }
+      value += ch;
       i++;
     }
   };
@@ -110,7 +122,7 @@ function tokenize(source: string): Token[] {
     }
     if (ch === "`") {
       i++;
-      scanTemplateChunk();
+      scanTemplateChunk(true);
       continue;
     }
     if (ch === "/" && canStartRegex) {
@@ -165,7 +177,7 @@ function tokenize(source: string): Token[] {
       if (top === 0) {
         templateBraceDepths.pop();
         i++;
-        scanTemplateChunk();
+        scanTemplateChunk(false);
         continue;
       }
       templateBraceDepths[templateBraceDepths.length - 1] = top - 1;
@@ -186,9 +198,29 @@ function tokenize(source: string): Token[] {
       canStartRegex = true;
       continue;
     }
+    if (ch === "(") {
+      const prev = tokens[tokens.length - 1];
+      const prevPrev = tokens[tokens.length - 2];
+      const prevPrevPrev = tokens[tokens.length - 3];
+      const isControlHeader =
+        (prev?.kind === "ident" && CONTROL_PAREN_KEYWORDS.has(prev.value) && !isPropertyDot(prevPrev)) ||
+        (prev?.kind === "ident" && prev.value === "await" && prevPrev?.kind === "ident" && prevPrev.value === "for" && !isPropertyDot(prevPrevPrev));
+      parenAllowsRegexAfter.push(isControlHeader);
+      tokens.push({ kind: "punct", value: "(" });
+      i++;
+      canStartRegex = true;
+      continue;
+    }
+    if (ch === ")") {
+      const allowsRegex = parenAllowsRegexAfter.pop() ?? false;
+      tokens.push({ kind: "punct", value: ")" });
+      i++;
+      canStartRegex = allowsRegex;
+      continue;
+    }
     tokens.push({ kind: "punct", value: ch });
     i++;
-    canStartRegex = ch !== ")" && ch !== "]";
+    canStartRegex = ch !== "]";
   }
   return tokens;
 }
@@ -209,11 +241,11 @@ function extractModuleSpecifiers(source: string): string[] {
       if (!next) continue;
       // Ignore `import.meta` property expressions and object/type member keys like `{ import: ... }`.
       if (next.kind === "punct" && (next.value === "." || next.value === ":")) continue;
-      // Dynamic `import("./x")` or TypeScript `import("./x").Foo` type query.
+      // Dynamic `import("./x")`, `import(\`./x\`)`, or TypeScript `import("./x").Foo` type query.
       if (next.kind === "punct" && next.value === "(") {
         const arg = tokens[i + 2];
         const after = tokens[i + 3];
-        if (arg?.kind === "string" && after?.kind === "punct" && (after.value === ")" || after.value === ",")) {
+        if ((arg?.kind === "string" || arg?.kind === "template") && after?.kind === "punct" && (after.value === ")" || after.value === ",")) {
           specifiers.push(arg.value);
           i += 3;
         }
@@ -383,6 +415,7 @@ describe("import extractor and cycle detector", () => {
       'export * as ns from "./e";',
       'export type { F } from "./f";',
       'const g = await import("./g");',
+      'const gTpl = await import(`./g-template`);',
       'type H = import("./h").H;',
       'const interpolated = `${await import("./i")}`;',
       '// import x from "./comment-line";',
@@ -391,15 +424,35 @@ describe("import extractor and cycle detector", () => {
       "const str2 = 'export * from \"./in-single-string\"';",
       'const tpl = `import w from "./in-template"`;',
       'const re = /["\']import\\s+from/;',
+      'if (ready) /"/.test(text);',
+      'import "./after-if-regex";',
+      'for (const item of items) /\'/.test(item);',
+      'import "./after-for-regex";',
+      // Same-line dynamic import after expression division: if `)` wrongly enabled regex mode, `/` would swallow this import to EOL.
+      'const ratio = (a + b) / 2; const afterDiv = await import("./after-division");',
       'const obj = { import: (s: string) => s }; obj.import("./method-call");',
       'export const from = "./not-a-reexport";',
       'const meta = import.meta.url;',
     ].join("\n");
-    expect(extractModuleSpecifiers(sample)).toEqual(["./a", "./b", "./c", "./d", "./e", "./f", "./g", "./h", "./i"]);
+    expect(extractModuleSpecifiers(sample)).toEqual([
+      "./a",
+      "./b",
+      "./c",
+      "./d",
+      "./e",
+      "./f",
+      "./g",
+      "./g-template",
+      "./h",
+      "./i",
+      "./after-if-regex",
+      "./after-for-regex",
+      "./after-division",
+    ]);
     expect(resolveRelative("move.ts", "../outside", new Set(["move.ts", "outside.ts"]))).toBeNull();
   });
 
-  it("reports 2-node, 3-node, self, and type-only back-edge cycles while accepting an acyclic diamond", () => {
+  it("reports 2-node, 3-node, self, type-only, and template dynamic-import cycles while accepting an acyclic diamond", () => {
     const twoNode = new Map([["remote.ts", ["move.ts"]], ["move.ts", ["remote.ts"]]]);
     expect(findCycles(twoNode)).toEqual([["move.ts", "remote.ts"]]);
 
@@ -412,17 +465,19 @@ describe("import extractor and cycle detector", () => {
     const diamond = new Map([["a.ts", ["b.ts", "c.ts"]], ["b.ts", ["d.ts"]], ["c.ts", ["d.ts"]], ["d.ts", []]]);
     expect(findCycles(diamond)).toEqual([]);
 
-    // Verify a type-only back-edge like the former `move.ts -> remote.ts` edge is caught by the full extractor.
-    const syntheticSources = new Map([
-      ["remote.ts", 'import { MOVE_REQUESTS } from "./move";'],
-      ["move.ts", 'import type { MacRemote } from "./remote";'],
-    ]);
-    const known = new Set(syntheticSources.keys());
-    const syntheticGraph = new Map<string, string[]>();
-    for (const [file, code] of syntheticSources) {
-      syntheticGraph.set(file, extractModuleSpecifiers(code).map((s) => resolveRelative(file, s, known)!));
+    // Verify both a type-only back-edge and a template dynamic-import back-edge are caught by the full extractor.
+    for (const backEdge of ['import type { MacRemote } from "./remote";', "export const load = () => import(`./remote`);"]) {
+      const syntheticSources = new Map([
+        ["remote.ts", 'import { MOVE_REQUESTS } from "./move";'],
+        ["move.ts", backEdge],
+      ]);
+      const known = new Set(syntheticSources.keys());
+      const syntheticGraph = new Map<string, string[]>();
+      for (const [file, code] of syntheticSources) {
+        syntheticGraph.set(file, extractModuleSpecifiers(code).map((s) => resolveRelative(file, s, known)!));
+      }
+      expect(findCycles(syntheticGraph)).toEqual([["move.ts", "remote.ts"]]);
     }
-    expect(findCycles(syntheticGraph)).toEqual([["move.ts", "remote.ts"]]);
   });
 });
 
