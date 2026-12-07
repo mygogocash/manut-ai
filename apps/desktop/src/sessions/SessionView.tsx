@@ -670,6 +670,16 @@ function againTip(rec: SessionRec): string {
   return continues(rec.agent) && rec.agentSession ? tr("ss.restartContinue", { agent }) : tr("ss.restartFolder", { agent });
 }
 
+/** The note a session carries (a refusal of Back to chat), drawn beside the terminal where the chat's composer is not mounted. */
+export function TermNote({ text }: { text: string | null | undefined }) {
+  if (!text) return null;
+  return (
+    <div className="ss-ended" role="status" data-testid="session-term-note">
+      <span className="ss-ended-t">{text}</span>
+    </div>
+  );
+}
+
 /** An ended session (chat or terminal): one quiet line, and Restart, which starts its agent again in the same folder
  *  and account (and, when its CLI could not continue its conversation, a new conversation instead). A session of an agent
  *  manut no longer offers (Kilo Code) says only that, with no Restart, and so does one of pi or OmO, which cannot ask before a
@@ -1097,6 +1107,9 @@ export function SessionView() {
         <>
           {/* a new key after Restart: a fresh terminal for the program started again. A TERMINALS session can split
               (once split, the branch above draws every pane) */}
+          {/* the refusal of Back to chat (its program could not be closed): the chat's composer, which shows a session's note, is not
+              mounted in this view, so without this the button would seem to do nothing (CodeRabbit on #615) */}
+          {rec.view === "terminal" && canToggle && <TermNote text={ss.notes[rec.id]} />}
           {mode === "terminal" ? (
             <TerminalPane key={`${rec.id}-term-${getSessions().termRun(rec.id)}`} rec={rec} splits />
           ) : (

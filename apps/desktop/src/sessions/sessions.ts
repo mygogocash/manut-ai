@@ -738,6 +738,13 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   /** Who hears a chat's events after the session has handled them (`onChatEvent`): a workflow's run (src/workflows/) moves to its
    *  next step when a turn ends. Only the session's own process is heard, never an old one's. */
   const chatWatchers = new Set<(id: string, ev: ChatEvent) => void>();
+  /** The process and ordinal a `daemon_event` of the form `<process>:<n>` names, or null for an event without a valid one. */
+  const daemonOrdinal = (ev: ChatEvent): { process: string; n: number } | null => {
+    if (typeof ev.daemon_event !== "string") return null;
+    const split = ev.daemon_event.lastIndexOf(":");
+    const n = Number(ev.daemon_event.slice(split + 1));
+    return split > 0 && Number.isSafeInteger(n) && n > 0 ? { process: ev.daemon_event.slice(0, split), n } : null;
+  };
   const onAgentEvent = (id: string, proc: ChatProc) => {
     const handle = handleAgentEvent(id, proc, new Map());
     return (ev: ChatEvent) => {
@@ -2826,7 +2833,16 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       // what the process said while the close waited reaches the page now: a `session.kept` that says its history is missing is what
       // shows Stop and Resume, and the close that was refused leaves the process running to need them
       const handle = handleAgentEvent(id, p, new Map());
-      for (const ev of held) handle(ev);
+      for (const ev of held) {
+        // The same ordinal rule as `onAgentEvent`: a reconnect's replay can hand back events the page has just applied from this list, and
+        // an event at or below the process's high-water mark is one it has seen (CodeRabbit on #615).
+        const ordinal = daemonOrdinal(ev);
+        if (ordinal) {
+          if (ordinal.n <= (daemonEventHigh.get(ordinal.process) ?? 0)) continue;
+          daemonEventHigh.set(ordinal.process, ordinal.n);
+        }
+        handle(ev);
+      }
       return false;
     }
     // closed: it was forgotten as stopChat does, without a second close

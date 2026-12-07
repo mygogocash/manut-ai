@@ -28,7 +28,7 @@ async function setup(agent: AgentId) {
   await ss.start(id, "hello");
   sinks[0]({ event: "session.info", agent_session: UUID });
   const row = () => ss.getState().list.find((r) => r.id === id)!;
-  return { ss, id, row, chatStart, chatClose, sinks };
+  return { ss, id, row, chatStart, chatClose, sinks, store };
 }
 
 test("Codex's chat stops for its terminal, which resumes its thread, and coming back restarts the chat on that thread", async () => {
@@ -106,6 +106,26 @@ test("what a chat says while its close is pending is replayed when the close is 
   await switching;
   expect(s.row().view).toBe("chat");
   expect(s.row().historyMissing).toBe(true);
+});
+
+test("what the refused close replays is held to the daemon's ordinals, so the same ordinal heard again changes nothing twice (CodeRabbit on #615)", async () => {
+  const s = await setup("codex");
+  const heard: string[] = [];
+  s.ss.onChatEvent((_id, ev) => heard.push(String(ev.daemon_event)));
+  let refuse: (e: Error) => void = () => {};
+  s.chatClose.mockImplementationOnce(() => new Promise<void>((_, reject) => { refuse = reject; }));
+  const switching = s.ss.setView(s.id, "terminal");
+  const turn = { event: "turn.start", daemon_event: "chat-9:5" } as ChatEvent;
+  s.sinks[0](turn);
+  refuse(new Error("close refused"));
+  await switching;
+  // the drain applied ordinal 5, so the reconnect handing it back is skipped, and an older one with it
+  s.sinks[0](turn);
+  s.sinks[0]({ event: "turn.start", daemon_event: "chat-9:4" } as ChatEvent);
+  expect(heard).toEqual([]);
+  // a later ordinal still applies
+  s.sinks[0]({ event: "turn.start", daemon_event: "chat-9:6" } as ChatEvent);
+  expect(heard).toEqual(["chat-9:6"]);
 });
 
 test("an event heard while a close that then succeeds is pending is dropped, as before", async () => {
