@@ -136,6 +136,12 @@ describe("the pages Worker", () => {
     expect((await page("/join/inv_123")).response.headers.get("cache-control")).toBe("no-store");
     // A chat link's page carries its secret in its path too (chat-links.ts).
     expect((await page("/shared/abc.def")).response.headers.get("cache-control")).toBe("no-store");
+    // A payment's receipt and the hand-off to the app (item 331c), a chat link's included.
+    expect((await page("/receipt/tok_123")).response.headers.get("cache-control")).toBe("no-store");
+    expect((await page("/open/tok_123")).response.headers.get("cache-control")).toBe("no-store");
+    expect((await page("/open/chat/pilot:baan-mali/cht-0a1b2c3d4-xyz-0a1b2c3d")).response.headers.get("cache-control")).toBe("no-store");
+    expect((await page("/opened")).response.headers.get("cache-control")).toBeNull();
+    expect((await page("/receipts")).response.headers.get("cache-control")).toBeNull();
     expect((await page("/ops")).response.headers.get("cache-control")).toBeNull();
     expect((await page("/joined")).response.headers.get("cache-control")).toBeNull();
   });
