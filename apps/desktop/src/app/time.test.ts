@@ -9,6 +9,16 @@ const NOW = new Date(2026, 10, 22, 14, 30, 0).getTime();
 afterEach(() => setLang("en"));
 
 describe("cached locale date formatters", () => {
+  it("keeps 29 February of year 0 as Feb 29 and not 1 Mar", () => {
+    const d = new Date(2000, 1, 29, 9, 0, 0);
+    d.setFullYear(0);
+    expect(d.getMonth()).toBe(1);
+    expect(d.getDate()).toBe(29);
+    setLang("en");
+    expect(monthDay(d)).toBe(d.toLocaleDateString(locale(), { month: "short", day: "numeric" }));
+    expect(monthDay(d)).toContain("29");
+  });
+
   it("matches Date.prototype.toLocaleDateString across every supported language", () => {
     const sample = new Date(2026, 10, 19, 9, 15, 0);
     const prevYear = new Date(2025, 2, 5, 9, 15, 0);

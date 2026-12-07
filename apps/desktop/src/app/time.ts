@@ -34,8 +34,11 @@ function dateFormatter(loc: string, kind: DateFormatKind): Intl.DateTimeFormat {
 function formatLocalDate(d: Date, loc: string, kind: DateFormatKind): string {
   const tMs = d.getTime();
   if (Number.isNaN(tMs)) return dateFormatter(loc, kind).format(d);
-  const utc = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), 12));
-  if (d.getFullYear() >= 0 && d.getFullYear() < 100) utc.setUTCFullYear(d.getFullYear());
+  // Date.UTC maps years 0-99 to 1900-1999 before it resolves the day, so 29 Feb of year 0 would become 1 Mar. Setting
+  // year, month and day in one setUTCFullYear call avoids that remap.
+  const utc = new Date(0);
+  utc.setUTCFullYear(d.getFullYear(), d.getMonth(), d.getDate());
+  utc.setUTCHours(12, 0, 0, 0);
   return dateFormatter(loc, kind).format(utc);
 }
 
