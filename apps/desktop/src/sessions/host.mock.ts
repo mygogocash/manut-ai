@@ -779,7 +779,7 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
         onData(text);
       };
       const exit = (code: number | null) => {
-        exitLocalKeep(this.g, n, code);
+        exitLocalKeep(this.g, kept.id, code);
         onExit(code);
       };
       if (kept.running) {
@@ -882,9 +882,10 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
       onData(d);
     };
     const keepLocally = !this.daemon()?.on && !!this.g.__manutMockLocalKeep;
-    const out = keepLocally ? registerLocalKeep(this.g, id, agent, cwd, cols, rows, rawOut) : rawOut;
+    const registered = keepLocally ? registerLocalKeep(this.g, id, agent, cwd, cols, rows, rawOut) : null;
+    const out = registered?.out ?? rawOut;
     const exit = (c: number | null) => {
-      if (keepLocally) exitLocalKeep(this.g, id, c);
+      if (registered) exitLocalKeep(this.g, registered.id, c);
       onExit(c);
     };
     this.live.set(id, { agent, line: "", out, exit, ...(conv ? { conv } : {}) });
@@ -902,7 +903,7 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
           if (this.live.get(id)?.out !== out) return;
           out(`${agent === "codex" ? "\x1b[?2004l\x1b[?1049l" : ""}${refusal}\r\n`);
           this.live.delete(id);
-          onExit(1);
+          exit(1);
         },
         agent === "codex" ? (this.g.__manutMockCodexRefuseMs ?? 30) : 0,
       );

@@ -16,7 +16,7 @@ export const dev = {
   // the second window's switch in Settings › Under the hood › Developer (item 163n), off by default
   "dev.secondWindow": "Lanes and terminals in their own window",
   "dev.secondWindowHint": "Off until its checks on this Mac are done. When on, a lane's More menu and header, the palette and a terminal's menu offer Open in its own window, and Keyboard lets you set a key for it.",
-  "dev.restartHint": "The app picks its runtime when it starts. Restarting stops lane scripts and other agents' chats; your terminals and the bottom panel's shells carry on, and Claude Code and Codex chats can too, except a helper's; one that cannot is paused.",
+  "dev.restartHint": "The app picks its runtime when it starts. Restarting stops lane scripts, other agents' chats, and extra split panes in the bottom panel; your terminals and each bottom-panel tab's active shell carry on, and Claude Code and Codex chats can too, except a helper's; one that cannot is paused.",
   "dev.signInTitle": "Sign-in",
   "dev.signInHint": "Until the app can ask Apple itself, paste an identity token and the nonce it was made with.",
   "dev.token": "Identity token",

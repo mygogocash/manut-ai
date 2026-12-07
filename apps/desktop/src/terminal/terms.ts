@@ -25,7 +25,7 @@ import { isDaemonId } from "../sessions/term/daemon";
 import { t } from "../i18n";
 import { sandboxSaid } from "../appStore";
 import { getShellHost } from "./host";
-import { GH_LOGIN_ENDED, claimPaneAdopt, closePane, paneIn, ringPane, setPaneCwd, setPaneDaemon, setPaneFg, setPaneSaid, waitPanelReady } from "./state";
+import { GH_LOGIN_ENDED, claimPaneAdopt, closePane, hasPanePendingAdopt, paneIn, restorePaneAdopt, ringPane, setPaneCwd, setPaneDaemon, setPaneFg, setPaneSaid, waitPanelReady } from "./state";
 import { onSessionFg } from "../sessions/fg";
 import { getHost } from "../sessions/host";
 import { pathsTyped, shellQuote } from "../sessions/attach";
@@ -67,6 +67,8 @@ interface PanelTerm extends OwnedTerm {
   cwdOff?: () => void;
   /** its history keeping (term/history.ts), once its shell started */
   hist?: { touch: () => void; stop: () => void };
+  /** True while `adoptPanel` is running `daemonAdopt` and replaying the kept screen, so a second window cannot capture a blank pre-replay snapshot. */
+  adopting?: boolean;
 }
 
 const terms = new Map<number, PanelTerm>();
@@ -194,6 +196,7 @@ async function adoptPanel(key: number, p: PanelTerm, run: number, daemon: string
   p.hostId = null;
   p.closed = false;
   p.told = null;
+  p.adopting = true;
   const port = p.owner.forRun(run, sessionHost);
   const gate: { drawing: boolean; early: (Uint8Array | string)[]; exit?: { code: number | null } } = { drawing: true, early: [] };
   const onLive = (data: Uint8Array | string) => {
@@ -214,61 +217,67 @@ async function adoptPanel(key: number, p: PanelTerm, run: number, daemon: string
     const advice = shellReturnLine(p.owner, () => t("termpanel.shellReturn", { key: enterName(isMacHere()) }));
     void p.owner.print(`\r\n\x1b[2m[${code ? t("termpanel.endedCode", { code }) : t("termpanel.ended")}]${advice ? ` ${advice}` : ""}\x1b[0m\r\n`);
   };
-  let a;
   try {
-    a = await sessionHost.daemonAdopt(
-      daemon,
-      (d) => (gate.drawing ? gate.early.push(d) : onLive(d)),
-      (c) => (gate.drawing ? void (gate.exit = { code: c }) : ended(c, false)),
-    );
-  } catch (e) {
-    if (adoptGone(e)) {
-      setPaneDaemon(key, undefined);
-      return false;
+    let a;
+    try {
+      a = await sessionHost.daemonAdopt(
+        daemon,
+        (d) => (gate.drawing ? gate.early.push(d) : onLive(d)),
+        (c) => (gate.drawing ? void (gate.exit = { code: c }) : ended(c, false)),
+      );
+    } catch (e) {
+      if (adoptGone(e)) {
+        setPaneDaemon(key, undefined);
+        return false;
+      }
+      if (!owns() || p.closed) return true;
+      // Preserve the saved daemon name and restore retryable pendingAdopt (matching `adoptKept` in terminals.ts) so Return
+      // retries adoption instead of spawning a second shell beside the still-running kept shell.
+      restorePaneAdopt(key, daemon);
+      p.closed = true;
+      const msg = e instanceof Error ? e.message : String(e);
+      if (msg !== "a newer page load began") {
+        void p.owner.print(`\x1b[31m${t("termpanel.couldNotStart", { error: sandboxSaid(msg, t) })}\x1b[0m\r\n`);
+        const advice = shellReturnLine(p.owner, () => t("termpanel.shellReturn", { key: enterName(isMacHere()) }));
+        if (advice) void p.owner.print(`${advice}\r\n`);
+      }
+      return true;
+    }
+    if (!owns() || p.closed) {
+      // The pane was closed or restarted while adoption was in flight: stop the adopted shell immediately so it never lingers.
+      void sessionHost.close(a.id).catch(() => undefined);
+      return true;
+    }
+    p.hostId = a.id;
+    port.known(a.id);
+    p.folder = want && a.folder === want ? want : (a.folder || null);
+    // Set the adopted foreground snapshot before registering the watcher so a newer change is not overwritten by an older snapshot.
+    if (a.fg) setPaneFg(key, a.fg);
+    p.fgOff = onSessionFg(a.id, (agent) => setPaneFg(key, agent));
+    p.hist = trackHistory(sessionHost, histKey(key), () => (terms.get(key) === p && !isParked(p.raw) ? p.term : null));
+    try {
+      p.term.resize(Math.max(2, a.cols), Math.max(1, a.rows));
+      const tell = a.running ? ({ cols, rows }: { cols: number; rows: number }) => sessionHost.resize(a.id, cols, rows).catch(() => undefined) : async () => undefined;
+      await attachFromDaemon({ term: p.term, el: p.el, modes: a.modes, replay: a.replay.byteLength ? [a.replay] : [], realSize: () => fitted(p), resize: tell });
+    } catch (e) {
+      if (!owns() || p.closed) return true;
+      void p.owner.print(`\x1b[31m${e instanceof Error ? e.message : String(e)}\x1b[0m\r\n`);
     }
     if (!owns() || p.closed) return true;
-    p.closed = true;
-    const msg = e instanceof Error ? e.message : String(e);
-    if (msg !== "a newer page load began") {
-      setPaneDaemon(key, undefined);
-      void p.owner.print(`\x1b[31m${t("termpanel.couldNotStart", { error: sandboxSaid(msg, t) })}\x1b[0m\r\n`);
-      const advice = shellReturnLine(p.owner, () => t("termpanel.shellReturn", { key: enterName(isMacHere()) }));
-      if (advice) void p.owner.print(`${advice}\r\n`);
+    p.told = { cols: p.term.cols, rows: p.term.rows };
+    p.reflowed = false;
+    port.release();
+    if (a.folder) setPaneCwd(key, a.folder);
+    gate.drawing = false;
+    for (const data of gate.early.splice(0)) onLive(data);
+    if (gate.exit) {
+      ended(gate.exit.code, true);
+      return true;
     }
     return true;
+  } finally {
+    if (owns()) p.adopting = false;
   }
-  if (!owns() || p.closed) {
-    // The pane was closed or restarted while adoption was in flight: stop the adopted shell immediately so it never lingers.
-    void sessionHost.close(a.id).catch(() => undefined);
-    return true;
-  }
-  p.hostId = a.id;
-  port.known(a.id);
-  p.folder = want && a.folder === want ? want : (a.folder || null);
-  // Set the adopted foreground snapshot before registering the watcher so a newer change is not overwritten by an older snapshot.
-  if (a.fg) setPaneFg(key, a.fg);
-  p.fgOff = onSessionFg(a.id, (agent) => setPaneFg(key, agent));
-  p.hist = trackHistory(sessionHost, histKey(key), () => (terms.get(key) === p && !isParked(p.raw) ? p.term : null));
-  try {
-    p.term.resize(Math.max(2, a.cols), Math.max(1, a.rows));
-    const tell = a.running ? ({ cols, rows }: { cols: number; rows: number }) => sessionHost.resize(a.id, cols, rows).catch(() => undefined) : async () => undefined;
-    await attachFromDaemon({ term: p.term, el: p.el, modes: a.modes, replay: a.replay.byteLength ? [a.replay] : [], realSize: () => fitted(p), resize: tell });
-  } catch (e) {
-    if (!owns() || p.closed) return true;
-    void p.owner.print(`\x1b[31m${e instanceof Error ? e.message : String(e)}\x1b[0m\r\n`);
-  }
-  if (!owns() || p.closed) return true;
-  p.told = { cols: p.term.cols, rows: p.term.rows };
-  p.reflowed = false;
-  port.release();
-  if (a.folder) setPaneCwd(key, a.folder);
-  gate.drawing = false;
-  for (const data of gate.early.splice(0)) onLive(data);
-  if (gate.exit) {
-    ended(gate.exit.code, true);
-    return true;
-  }
-  return true;
 }
 
 async function start(key: number, p: PanelTerm, want: string | null, restored: boolean, gh?: { host: string | null }, script?: ScriptLaunch): Promise<void> {
@@ -383,7 +392,8 @@ export function attachTerm(key: number, want: string | null, box: HTMLElement, m
           pt.typed = false;
           pt.fgOff?.();
           pt.hist?.stop();
-          setPaneDaemon(key, undefined);
+          // Keep the saved daemon marker when retrying a failed adoption so Return retries adoption instead of starting a second shell.
+          if (!hasPanePendingAdopt(key)) setPaneDaemon(key, undefined);
           void start(key, pt, pt.folder ?? want, false);
         });
       }, true);
@@ -422,7 +432,9 @@ export function attachTerm(key: number, want: string | null, box: HTMLElement, m
  *  string, never reaches this at all (item 163k). Null too for a pane that has no terminal yet, which is one whose box was never mounted. */
 export function paneOwner(tabId: number, paneId: number): TermOwner | null {
   if (!paneIn(tabId, paneId)) return null;
-  return terms.get(paneId)?.owner ?? null;
+  const p = terms.get(paneId);
+  // Block second-window binding while `adoptPanel` is replaying directly to `p.term`, so `TermOwner.capture` never caches a blank screen.
+  return p && !p.adopting ? p.owner : null;
 }
 
 /** Give pane `key`'s terminal the keyboard (after the panel opens, or a tab or pane is picked). */

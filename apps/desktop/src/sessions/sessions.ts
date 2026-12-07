@@ -2402,17 +2402,21 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    *  first ensures `session_close_all` has detached the terminal before we adopt and close it, avoiding a race with reload. */
   const stopPendingKept = (daemonId: string): void => {
     if (!host.daemonAdopt) return;
-    closingKept.set(daemonId, Date.now());
-    if (!resetDone && daemonId.startsWith("local-")) {
+    const isLocal = daemonId.startsWith("local-");
+    if (!resetDone && isLocal) {
       adoptTerms = adoptTerms.filter((name) => name !== daemonId);
       return;
     }
+    if (!isLocal) closingKept.set(daemonId, Date.now());
     void ready().then(async () => {
+      let adopted = false;
       try {
         const a = await host.daemonAdopt!(daemonId, () => undefined, () => undefined);
+        adopted = true;
         await host.close(a.id);
       } catch {
-        /* already gone, superseded by a newer page load, or helper unreachable */
+        // If adopting a helper-kept terminal failed before `close` ran, clear `closingKept` so it stays visible for recovery.
+        if (!isLocal && !adopted) closingKept.delete(daemonId);
       }
     });
   };

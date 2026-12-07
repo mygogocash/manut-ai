@@ -76,6 +76,11 @@ vi.mock("./state", () => ({
     h.pendingAdopt.delete(id);
     return v;
   },
+  restorePaneAdopt: (id: number, d: string) => {
+    h.pendingAdopt.set(id, d);
+    h.paneDaemons.push([id, d]);
+  },
+  hasPanePendingAdopt: (id: number) => h.pendingAdopt.has(id),
   waitPanelReady: () => h.readyWait ?? Promise.resolve(),
   paneIn: () => ({}),
 }));
@@ -280,5 +285,43 @@ describe("bottom panel reload adoption (item 214b)", () => {
     disposeTerm(800);
     releaseAdopt();
     await vi.waitFor(() => expect(h.hostClose).toHaveBeenCalledWith(66));
+  });
+
+  it("keeps daemon and retries adoption on Return after a non-gone refusal, never spawning a second shell", async () => {
+    let attempt = 0;
+    h.pendingAdopt.set(800, LOCAL);
+    h.adoptImpl = async () => {
+      attempt += 1;
+      if (attempt === 1) throw new Error("attached");
+      return { id: 77, label: "shell", folder: "/work", cols: 80, rows: 24, startedAtMs: 1, dropped: 0, running: true, modes: { version: 1, decModes: [], insert: false, mouseMode: 0, mouseEncoding: 0, alternate: false, keyboard: 0, parser: 0, cursorStyle: 0, cursorBlink: true }, replay: new TextEncoder().encode("retried live replay\r\n") };
+    };
+    detach = attachTerm(800, "/work", box as unknown as HTMLElement, "dark", true);
+    await vi.waitFor(() => expect(h.feed).toHaveBeenCalledWith(expect.stringContaining("attached")));
+    // Non-gone refusal must not start a fresh shell and must keep the retryable adoption marker intact.
+    expect(h.runs).toHaveLength(0);
+    expect(h.pendingAdopt.get(800)).toBe(LOCAL);
+    expect(h.paneDaemons).not.toContainEqual([800, undefined]);
+
+    // Pressing Return retries `daemonAdopt` rather than clearing daemon and starting a second login shell.
+    expect(enter().defaultPrevented).toBe(true);
+    await vi.waitFor(() => expect(h.feed).toHaveBeenCalledWith("retried live replay\r\n"));
+    expect(attempt).toBe(2);
+    expect(h.runs).toHaveLength(0);
+  });
+
+  it("returns null from paneOwner while panel adoption replay is in flight so a second window cannot capture a blank screen", async () => {
+    let releaseAdopt!: () => void;
+    const adoptGate = new Promise<void>((resolve) => (releaseAdopt = resolve));
+    h.pendingAdopt.set(800, LOCAL);
+    h.adoptImpl = async () => {
+      await adoptGate;
+      return { id: 88, label: "shell", folder: "/work", cols: 80, rows: 24, startedAtMs: 1, dropped: 0, running: true, modes: { version: 1, decModes: [], insert: false, mouseMode: 0, mouseEncoding: 0, alternate: false, keyboard: 0, parser: 0, cursorStyle: 0, cursorBlink: true }, replay: new TextEncoder().encode("ready\r\n") };
+    };
+    detach = attachTerm(800, "/work", box as unknown as HTMLElement, "dark", true);
+    await new Promise<void>((resolve) => setTimeout(resolve, 10));
+    expect(paneOwner(1, 800)).toBeNull();
+    releaseAdopt();
+    await vi.waitFor(() => expect(h.feed).toHaveBeenCalledWith("ready\r\n"));
+    expect(paneOwner(1, 800)).not.toBeNull();
   });
 });

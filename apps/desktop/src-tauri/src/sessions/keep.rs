@@ -600,12 +600,32 @@ mod tests {
         s.close_all();
     }
 
+    /// A sink that buffers output bytes and signals on `rx` once `needle` appears, avoiding `thread::sleep` polling in tests.
+    fn wait_sink(needle: &'static str) -> (std::sync::mpsc::Receiver<()>, impl FnMut(Output) + Send + 'static) {
+        let buf = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let sent = Arc::new(AtomicBool::new(false));
+        let cb = move |ev: Output| {
+            if let Output::Data(data) = ev {
+                let mut g = buf.lock().unwrap();
+                g.extend_from_slice(&data);
+                if !sent.load(Ordering::SeqCst) && String::from_utf8_lossy(&g).contains(needle) {
+                    sent.store(true, Ordering::SeqCst);
+                    let _ = tx.send(());
+                }
+            }
+        };
+        (rx, cb)
+    }
+
     #[test]
     fn a_detached_kept_terminal_closed_before_adoption_ends_immediately_when_adopted_and_closed() {
         let s = Sessions::default();
-        let h = Arc::new(Heard::default());
-        let id = start(&s, "echo ready; sleep 30", &h, true);
-        assert!(wait_for(|| String::from_utf8_lossy(&h.bytes.lock().unwrap()).contains("ready")));
+        let (rx, cb) = wait_sink("ready");
+        let cwd = std::env::temp_dir().canonicalize().unwrap();
+        let argv: Vec<OsString> = ["/bin/sh", "-c", "echo ready; sleep 30"].iter().map(OsString::from).collect();
+        let id = s.spawn_cmd_as(super::super::command_for(argv, &cwd, None, &[]), &cwd, &[], 80, 24, true, cb).unwrap();
+        rx.recv_timeout(Duration::from_secs(10)).expect("the kept terminal printed ready");
         let name = s.local_name(id).unwrap();
         // A page load detached the terminal because its row was still saved, then the person closed that row before adoption ran.
         s.close_unkept_keeping(&[name.clone()]);
@@ -622,11 +642,11 @@ mod tests {
         let home = std::env::temp_dir().join(format!("manut-214b-panel-{}", crate::terminal_status::new_key()));
         std::fs::create_dir_all(&home).unwrap();
         let s = Sessions::default();
-        let h = Arc::new(Heard::default());
-        let (id, _at, _missing) = s.start_shell_with(Some(home.to_str().unwrap()), None, &home, 80, 24, super::super::ShellKeep::Local, sink(&h)).unwrap();
+        let (rx, cb) = wait_sink("panel-kept-214b");
+        let (id, _at, _missing) = s.start_shell_with(Some(home.to_str().unwrap()), None, &home, 80, 24, super::super::ShellKeep::Local, cb).unwrap();
         let name = s.local_name(id).expect("a locally kept panel shell gets a local name");
         s.write(id, b"echo panel-kept-214b\n").unwrap();
-        assert!(wait_for(|| String::from_utf8_lossy(&h.bytes.lock().unwrap()).contains("panel-kept-214b")));
+        rx.recv_timeout(Duration::from_secs(10)).expect("the panel shell printed panel-kept-214b");
         s.close_unkept_keeping(&[name.clone()]);
         assert!(s.live.lock().unwrap().contains_key(&id), "a load that names the panel shell keeps it running");
         let after = Arc::new(Heard::default());

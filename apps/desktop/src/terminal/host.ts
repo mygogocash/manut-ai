@@ -229,9 +229,10 @@ export class MockShellHost implements ShellHost {
     this.log({ op: "start", id, cwd, at, cols, rows, ...(shell ? { shell } : {}), ...(kept === true || kept === "local" ? { kept } : {}) });
     // Mirror Rust `ShellKeep`: a panel shell (`"local"`) and a Shell row when the helper is off keep output locally for reload adoption.
     const keepLocally = !script && (kept === "local" || (kept === true && !this.g.__manutMockDaemon?.on));
-    const out = keepLocally ? registerLocalKeep(this.g, id, "shell", at, cols, rows, onData) : onData;
+    const registered = keepLocally ? registerLocalKeep(this.g, id, "shell", at, cols, rows, onData) : null;
+    const out = registered?.out ?? onData;
     const exit = (c: number | null) => {
-      if (keepLocally) exitLocalKeep(this.g, id, c);
+      if (registered) exitLocalKeep(this.g, registered.id, c);
       onExit(c);
     };
     this.live.set(id, { line: "", cwd: at, out, exit });

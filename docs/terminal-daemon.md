@@ -905,13 +905,15 @@ ended program no size, and `Sessions::resize` of an ended terminal does nothing.
 connection, until train 18; it now drops it.)
 
 **Terminals the helper does not hold (items 214 and 214b).** A TERMINALS row's terminal that runs in the app itself (the helper off, the App
-Store edition, a start the helper could not take) and an ordinary shell in the bottom terminal panel (`ShellKeep::Local`, never handed to the
-helper) are kept through a page load by the app: `sessions/keep.rs` keeps each output in a `TerminalRing` with its modes, and
-`session_close_all` with `keep` (the names of the TERMINALS rows and restored bottom-panel tabs the page will take up) lets go of those and
-ends the rest (including one-shot lane scripts and GitHub sign-in terminals). The page learns the name `local-` plus the run's mark and the
+Store edition, a start the helper could not take) and each bottom-panel tab's focused ordinary shell (`ShellKeep::Local`, never handed to the
+helper; extra split siblings in a tab are not restored and end on reload) are kept through a page load by the app: `sessions/keep.rs` keeps each output in a `TerminalRing` with its modes, and
+`session_close_all` with `keep` (the names of the TERMINALS rows and each restored bottom-panel tab's focused pane that the page will take up) lets go of those and
+ends the rest (including extra split siblings, one-shot lane scripts and GitHub sign-in terminals). The page learns the name `local-` plus the run's mark and the
 session's number from `session_local_name`, saves it on the row or saved tab and takes the terminal up through `daemon_adopt`, the one path
-the helper's terminals use. Closing a row or panel tab before its adoption finishes stops that kept terminal immediately rather than waiting
-for the next load. This survives a page load only: a quit, an update or a restart of the app still ends local-only terminals, which is what
+the helper's terminals use. Closing a row or panel tab before its adoption finishes attempts to stop that kept terminal on the current page: a
+pre-reset local close omits its name from `keep`; a pending close waits for `ready()` and then attempts `daemonAdopt` followed by `close`
+(ignoring errors if already gone, superseded, or unreachable); an in-flight close stops the adopted pty as soon as `daemonAdopt` resolves. This
+survives a page load only: a quit, an update or a restart of the app still ends local-only terminals, which is what
 the helper is for.
 
 **The page.** `reset()` calls the same three commands as before, and `session_close_all` now spares the helper's terminals, so a

@@ -10,6 +10,7 @@ import { TauriHost } from "./host.tauri";
 import { plainModes, type DaemonAdopted } from "./term/daemon";
 import type { SavedSession } from "../app/resume";
 import { closeTerminalTab, onPendingPanelClose, resetTermPanel } from "../terminal/state";
+import { exitLocalKeep, registerLocalKeep, resetLocalKeep, type LocalKeepGlobals } from "./localKeepMock";
 import { setLang } from "../i18n";
 
 const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
@@ -215,4 +216,35 @@ test("closing a restored bottom panel tab before adoption runs stops its kept sh
   } finally {
     off();
   }
+});
+
+test("stopPendingKept clears closingKept when helper daemonAdopt fails and never marks local ids in closingKept", async () => {
+  const g: ConstructorParameters<typeof MockHost>[0] = { __manutMockAgents: ["claude", "codex"] };
+  const host: SessionHost = new MockHost(g);
+  host.reset = async () => undefined;
+  host.daemonAdopt = async () => {
+    throw new Error("helper unreachable");
+  };
+  const store = createStore(bridge);
+  const sessions = createSessions(host, () => store);
+  sessions.restore([saved({ daemon: HELPER }), saved({ id: "s2", daemon: LOCAL })]);
+  await new Promise<void>((done) => setTimeout(done, 10));
+  sessions.close("s1");
+  sessions.close("s2");
+  await new Promise<void>((done) => setTimeout(done, 10));
+  expect(sessions.keptIds().has(HELPER)).toBe(false);
+  expect(sessions.keptIds().has(LOCAL)).toBe(false);
+});
+
+test("localKeepMock avoids id collisions after reload and records delayed exits by stable id", () => {
+  const g: LocalKeepGlobals = { __manutMockLocalKeep: { boot: "00000001", held: [] } };
+  const first = registerLocalKeep(g, 1, "shell", "/work", 80, 24, () => undefined);
+  expect(first?.id).toBe("local-0000000100000001");
+  resetLocalKeep(g, [first!.id]);
+  // After reload, localId restarts at 1 and must not collide with the restored entry.
+  const second = registerLocalKeep(g, 1, "shell", "/work", 80, 24, () => undefined);
+  expect(second?.id).toBe("local-0000000100000002");
+  // Delayed exit on the detached entry (`local === null`) still updates `running` via its stable id.
+  exitLocalKeep(g, first!.id, 0);
+  expect(g.__manutMockLocalKeep!.held.find((h) => h.id === first!.id)).toMatchObject({ running: false, exitCode: 0 });
 });

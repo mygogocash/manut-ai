@@ -203,6 +203,22 @@ export function claimPaneAdopt(id: number): string | undefined {
   return daemon;
 }
 
+/** Restore pane `id`'s retryable adoption marker after a non-`gone` refusal so Return retries adoption rather than starting a second shell. */
+export function restorePaneAdopt(id: number, daemon: string): void {
+  const tab = tabOfPane(id);
+  const pane = tab?.panes.find((p) => p.id === id);
+  if (!tab || !pane) return;
+  if (!daemon.startsWith("local-") || !isDaemonId(daemon)) return;
+  putTab({ ...tab, panes: tab.panes.map((p) => (p.id === id ? { ...p, daemon, pendingAdopt: true } : p)) });
+}
+
+/** Whether pane `id` still holds a pending app-local shell adoption (so Return should retry adoption rather than clearing `daemon`). */
+export function hasPanePendingAdopt(id: number): boolean {
+  const tab = tabOfPane(id);
+  const pane = tab?.panes.find((p) => p.id === id);
+  return Boolean(pane?.pendingAdopt && pane.daemon?.startsWith("local-"));
+}
+
 /** Record or clear pane `id`'s app-local keep name (`local-...`) so the next page load takes up its running shell. */
 export function setPaneDaemon(id: number, daemon: string | undefined): void {
   const tab = tabOfPane(id);

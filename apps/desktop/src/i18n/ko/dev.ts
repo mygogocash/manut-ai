@@ -15,7 +15,7 @@ export const dev: Record<keyof typeof en, string> = {
   "dev.restart": "다시 시작해서 적용",
   "dev.secondWindow": "레인과 터미널을 별도의 창에서",
   "dev.secondWindowHint": "이 Mac에서 확인을 마칠 때까지 꺼져 있습니다. 켜면 레인의 더보기 메뉴와 머리글, 팔레트, 터미널 메뉴에 '별도의 창에서 열기'가 나타나고, 키보드에서 키를 정할 수 있습니다.",
-  "dev.restartHint": "앱은 시작할 때 런타임을 정해요. 다시 시작하면 레인 스크립트와 다른 에이전트의 채팅이 멈춰요. 터미널 화면의 터미널과 아래 패널의 셸은 계속돼요. Claude Code와 Codex 채팅도 도우미의 것을 빼고 계속될 수 있어요. 계속할 수 없는 채팅은 일시 중지돼요.",
+  "dev.restartHint": "앱은 시작할 때 런타임을 정해요. 다시 시작하면 레인 스크립트, 다른 에이전트의 채팅, 아래 패널의 추가 분할 창이 멈춰요. 터미널 화면의 터미널과 아래 패널 각 탭의 활성 셸은 계속돼요. Claude Code와 Codex 채팅도 도우미의 것을 빼고 계속될 수 있어요. 계속할 수 없는 채팅은 일시 중지돼요.",
   "dev.signInTitle": "로그인",
   "dev.signInHint": "앱이 직접 Apple에 물어볼 수 있을 때까지는 ID 토큰과 그 토큰을 만들 때 쓴 nonce를 붙여 넣으세요.",
   "dev.token": "ID 토큰",

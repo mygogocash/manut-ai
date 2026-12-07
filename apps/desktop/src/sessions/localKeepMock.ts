@@ -42,7 +42,7 @@ export function appendLocalScreen(entry: MockLocalHeld, text: string): void {
   entry.screen = next.length > SCREEN_CAP ? next.slice(-SCREEN_CAP) : next;
 }
 
-/** Register a newly started mock terminal when `__manutMockLocalKeep` is active, wrapping `onData` so its output is replayed. */
+/** Register a newly started mock terminal when `__manutMockLocalKeep` is active, returning its stable `local-...` id and wrapped `onData`. */
 export function registerLocalKeep(
   g: LocalKeepGlobals,
   localId: number,
@@ -51,11 +51,18 @@ export function registerLocalKeep(
   cols: number,
   rows: number,
   onData: (d: string) => void,
-): (d: string) => void {
+): { id: string; out: (d: string) => void } | null {
   const k = store(g);
-  if (!k) return onData;
+  if (!k) return null;
   const boot = /^[0-9a-f]{8}$/.test(k.boot) ? k.boot : "00000001";
-  const id = `local-${boot}${localId.toString(16).padStart(8, "0")}`;
+  // After a page reload `localId` restarts at 1, so skip any id already occupied by a restored entry in `k.held`.
+  const occupied = new Set(k.held.map((h) => h.id));
+  let suffix = localId;
+  let id = `local-${boot}${suffix.toString(16).padStart(8, "0")}`;
+  while (occupied.has(id)) {
+    suffix += 1;
+    id = `local-${boot}${suffix.toString(16).padStart(8, "0")}`;
+  }
   const entry: MockLocalHeld = {
     id,
     label,
@@ -70,9 +77,12 @@ export function registerLocalKeep(
     screen: "",
   };
   k.held.push(entry);
-  return (d: string) => {
-    appendLocalScreen(entry, d);
-    onData(d);
+  return {
+    id,
+    out: (d: string) => {
+      appendLocalScreen(entry, d);
+      onData(d);
+    },
   };
 }
 
@@ -112,10 +122,10 @@ export function closeLocalKeep(g: LocalKeepGlobals, localId: number): void {
   k.held = k.held.filter((h) => h.local !== localId);
 }
 
-/** Record an exit on a locally kept mock terminal so an adoption after exit can replay its last screen and exit code. */
-export function exitLocalKeep(g: LocalKeepGlobals, localId: number, code: number | null): void {
+/** Record an exit on a locally kept mock terminal by its stable `id` so delayed exits still update `running` after `resetLocalKeep` clears `local`. */
+export function exitLocalKeep(g: LocalKeepGlobals, id: string, code: number | null): void {
   const k = store(g);
-  const entry = k?.held.find((h) => h.local === localId);
+  const entry = k?.held.find((h) => h.id === id);
   if (!entry) return;
   entry.running = false;
   entry.exitCode = code;

@@ -32,9 +32,8 @@ goes to the API's chat with the owner session of the shop the chat is of, and th
 Settings › Developer has a Runtime row: Practice or Connected. Connected asks for the API origin: `https://host[:port]`,
 or plain `http://` to this computer only (`localhost`, `127.0.0.1`, `[::1]`), with no path and no user name
 (`src/runtime/setting.ts`). The choice is kept on this computer in `manut.runtime` (the mode and the origin, never a
-token) and applies at the next start, because the store is built around one runtime. The page offers Restart to
-apply; like any reload, that stops lane scripts and chats of agents other than Claude Code and Codex.
-The terminals in Terminals, the bottom panel's shells and the chats of Claude Code and Codex (a helper's lane excepted, which a restart stops) are
+token) and applies at the next start, because the store is built around one runtime. The page offers Restart to apply; like any reload, that stops lane scripts, chats of agents other than Claude Code and Codex, and extra split panes in the bottom panel.
+The terminals in Terminals, each bottom-panel tab's focused shell (extra split siblings stop on reload), and the chats of Claude Code and Codex (a helper's lane excepted, which a restart stops) are
 taken up by the new page and carry on (items 213, 214 and 214b), and the page says so. Saving
 Practice, or another origin, also deletes the last read of the shop that was kept for offline use (`saveRuntimeChoice`
 in `src/runtime/link.ts` is the only code that saves the choice, and a test keeps it so).
