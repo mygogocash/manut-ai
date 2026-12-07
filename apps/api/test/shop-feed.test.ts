@@ -926,7 +926,6 @@ describe("a task's own changes", () => {
     // Every call the task object makes to its shop's object, by path, and how many of its touches were answered.
     const calls: string[] = [];
     let answered = 0;
-    let quietStartedAt = 0;
     await runInDurableObject(taskStub(taskId), (instance) => {
       const holder = instance as unknown as { env: Record<string, unknown> };
       const tenants = holder.env.TENANT as DurableObjectNamespace;
@@ -939,19 +938,22 @@ describe("a task's own changes", () => {
             const path = new URL(request.url).pathname;
             calls.push(path);
             const response = await stub.fetch(request);
-            if (path === "/feed/touch") {
-              answered += 1;
-              if (answered === 1) quietStartedAt = Date.now();
-            }
+            if (path === "/feed/touch") answered += 1;
             return response;
           } };
         },
       } as unknown as DurableObjectNamespace };
     });
     const touches = () => calls.filter((path) => path === "/feed/touch").length;
+    const quietUntilOf = () =>
+      runInDurableObject(taskStub(taskId), (instance) => (instance as unknown as { feedQuietUntil: number }).feedQuietUntil);
     await queuedTask(shop, taskId);
-    // Quiet from when the shop answered that nobody follows it: a write before that answer would still tell it.
-    await vi.waitFor(() => expect(answered).toBe(1));
+    // Quiet from when the shop answered that nobody follows it: wait until TaskObject records feedQuietUntil.
+    await vi.waitFor(async () => {
+      expect(answered).toBe(1);
+      expect(await quietUntilOf()).toBeGreaterThan(0);
+    });
+    const quietUntil = await quietUntilOf();
     const claimed = await onTask(shop, taskId, "/attempts", { executorId: "exec-1", inputRevision: "rev-1" });
     const { id, fence } = claimed.body as { id: string; fence: number };
     const feed = await openFeed(owner.headers);
@@ -959,7 +961,10 @@ describe("a task's own changes", () => {
       .toBe(200);
     expect(await feed.next(60)).toBeNull();
     expect(touches()).toBe(1);
-    await new Promise((resolve) => setTimeout(resolve, Math.max(0, quietStartedAt + 560 - Date.now())));
+    // Wait until TaskObject's actual recorded quiet deadline has passed so the next write is guaranteed to ping.
+    while (Date.now() < quietUntil) {
+      await new Promise((resolve) => setTimeout(resolve, Math.max(10, quietUntil - Date.now() + 10)));
+    }
     expect((await onTask(shop, taskId, `/attempts/${id}/finish`, { fence, outcome: "done" })).status).toBe(200);
     expect(await feed.next()).toEqual(PING);
     expect(touches()).toBe(2);

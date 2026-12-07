@@ -107,24 +107,20 @@ const rowsOf = () => within(screen.getByRole("list", { name: LIST })).getAllByRo
 
 const select = (label: string) => screen.getByLabelText(label) as HTMLSelectElement;
 const text = (label: string) => screen.getByLabelText(label) as HTMLInputElement;
-// Radio buttons and checkboxes live inside their own `<label>` elements; reading them by label avoids full-DOM
-// `getByRole` `getComputedStyle` scans across every test while still checking exact accessible labeling and input type.
+// Radio buttons and checkboxes live inside their own `<label>` elements; scoping `getByRole` to that `<label>` subtree
+// preserves full ARIA role, visibility, and accessible-name checks without scanning the whole document on every call.
 const radio = (name: string) => {
-  const input = screen.getByLabelText(name) as HTMLInputElement;
-  expect(input.tagName).toBe("INPUT");
-  expect(input.type).toBe("radio");
-  return input;
+  const scope = screen.getByLabelText(name).closest("label");
+  return (scope ? within(scope) : screen).getByRole("radio", { name }) as HTMLInputElement;
 };
 const box = (name: string) => {
-  const input = screen.getByLabelText(name) as HTMLInputElement;
-  expect(input.tagName).toBe("INPUT");
-  expect(input.type).toBe("checkbox");
-  return input;
+  const scope = screen.getByLabelText(name).closest("label");
+  return (scope ? within(scope) : screen).getByRole("checkbox", { name }) as HTMLInputElement;
 };
 const typeInto = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
 const press = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
-const optionsOf = (label: string) => [...select(label).options].map((option) => option.textContent);
-const valuesOf = (label: string) => [...select(label).options].map((option) => option.value);
+const optionsOf = (label: string) => within(select(label)).getAllByRole("option").map((option) => option.textContent);
+const valuesOf = (label: string) => within(select(label)).getAllByRole("option").map((option) => (option as HTMLOptionElement).value);
 /// What is written under a field, found as a reader of the page finds it: by the field's own `aria-describedby`.
 const helpOf = (element: HTMLElement) => document.getElementById(element.getAttribute("aria-describedby") ?? "")?.textContent ?? null;
 const linesOf = (dialog: HTMLElement) => [...dialog.querySelectorAll("p")].map((paragraph) => paragraph.textContent);
