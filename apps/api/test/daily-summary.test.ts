@@ -308,6 +308,8 @@ describe("the daily run", () => {
 
   it("gives every save a stamp strictly later than the one held, even for many saves inside one millisecond", async () => {
     const { shop } = await ownedShop();
+    // The clock is held still, so every save really lands in the same millisecond: a stamp taken from the clock alone would repeat.
+    vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-07T05:00:00.000Z"));
     const stamps: string[] = [];
     for (let i = 0; i < 8; i++) {
       const saved = await tenantCall(bindings, shop.tenant, "/summary", { method: "POST",

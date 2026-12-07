@@ -814,15 +814,21 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       if (gap && proc.replaying) {
         // A turn end carries the answer it completed with: by the drain a later turn of the outage may have replaced the chat's last
         // answer, and a workflow's `if` step must branch on this turn's (CodeRabbit on #600).
-        const key = keys.get(id);
-        const msgs = key ? (store().getState().chats[key]?.messages ?? []) : [];
-        let answer: string | undefined;
-        if (ev.event === "turn.end") for (let i = msgs.length - 1; i >= 0 && answer === undefined; i--) if (msgs[i].role === "assistant") answer = msgs[i].text;
-        (proc.gapHeld ??= []).push(answer === undefined ? ev : { ...ev, held_answer: answer });
+        (proc.gapHeld ??= []).push(withHeldAnswer(id, ev));
         return;
       }
       deliver(ev);
     };
+  };
+
+  /** `ev` with the chat's last assistant answer as it stands now, for a turn end: held for a later delivery, it must carry the answer it
+   *  completed with, since a later turn may replace the chat's last one by then (CodeRabbit on #600, #726). */
+  const withHeldAnswer = (id: string, ev: ChatEvent): ChatEvent => {
+    if (ev.event !== "turn.end") return ev;
+    const key = keys.get(id);
+    const msgs = key ? (store().getState().chats[key]?.messages ?? []) : [];
+    for (let i = msgs.length - 1; i >= 0; i--) if (msgs[i].role === "assistant") return { ...ev, held_answer: msgs[i].text };
+    return ev;
   };
 
   const handleAgentEvent = (id: string, proc: ChatProc, replayVerdicts: Map<string, DialVerdict>) => (ev: ChatEvent) => {
@@ -2834,7 +2840,12 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       // what the process said while the close waited reaches the page now: a `session.kept` that says its history is missing is what
       // shows Stop and Resume, and the close that was refused leaves the process running to need them
       const handle = handleAgentEvent(id, p, new Map());
+      // Every event this drain delivers is history from before anything a watcher sends while it runs, so each carries one drain number:
+      // a workflow takes only the first turn end of a drain as its step's, as after a reconnect (CodeRabbit on #726).
+      const drain = ++drainSeq;
       for (const ev of held) {
+        // A watcher that closes the session on the first event leaves the rest with no process to hear them (CodeRabbit on #726).
+        if (procs.get(id) !== p) break;
         // The same ordinal rule as `onAgentEvent`: a reconnect's replay can hand back events the page has just applied from this list, and
         // an event at or below the process's high-water mark is one it has seen (CodeRabbit on #615).
         const ordinal = daemonOrdinal(ev);
@@ -2846,9 +2857,18 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         // Recording the ordinal makes a later replay of this event skip as seen, so this drain is the only chance the consumers (a
         // helper run, a workflow step) have of it: a turn end that came during the refused close must still end the step. A replayed
         // event waits for `session.live` like `onAgentEvent`'s, and one of an old history is not delivered (CodeRabbit on #726).
-        if (ev.replay === true) {
-          if (p.reconnectReplay === true && p.replaying && ordinal) (p.gapHeld ??= []).push(ev);
-        } else if (ev.event !== "session.kept" && ev.event !== "session.live") deliverToConsumers(id, ev);
+        if (ev.event === "session.live") {
+          // The reconnect went live while the close waited (`handle` cleared `replaying`), so what it held may act now, as `onAgentEvent` does.
+          const waiting = p.gapHeld ?? [];
+          p.gapHeld = undefined;
+          for (const one of waiting) {
+            if (procs.get(id) !== p) break;
+            deliverToConsumers(id, { ...one, held_drain: drain });
+          }
+        } else if (ev.replay === true) {
+          // The answer is the one this end completed with, as `onAgentEvent` holds it: a later turn in the same replay must not be read.
+          if (p.reconnectReplay === true && p.replaying && ordinal) (p.gapHeld ??= []).push(withHeldAnswer(id, ev));
+        } else if (ev.event !== "session.kept") deliverToConsumers(id, { ...withHeldAnswer(id, ev), held_drain: drain });
       }
       return false;
     }

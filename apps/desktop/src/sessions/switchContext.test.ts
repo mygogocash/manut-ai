@@ -155,3 +155,60 @@ test("closing the row while a refused close is pending closes the process again 
   expect(s.chatClose).toHaveBeenCalledTimes(2);
   expect(s.ss.getState().list.find((r) => r.id === s.id)).toBeUndefined();
 });
+
+// CodeRabbit on #726: the drain of a refused close is the one chance the consumers have of what came meanwhile.
+async function refusedWith(s: Awaited<ReturnType<typeof setup>>, say: (sink: (e: ChatEvent) => void) => void) {
+  let refuse: (e: Error) => void = () => {};
+  s.chatClose.mockImplementationOnce(() => new Promise<void>((_, reject) => { refuse = reject; }));
+  const switching = s.ss.setView(s.id, "terminal");
+  say(s.sinks[0]);
+  refuse(new Error("close refused"));
+  await switching;
+}
+
+test("a watcher that closes the session on the first drained event hears no more of it", async () => {
+  const s = await setup("codex");
+  const heard: string[] = [];
+  s.ss.onChatEvent((id, ev) => {
+    heard.push(String(ev.daemon_event));
+    if (heard.length === 1) s.ss.close(id);
+  });
+  await refusedWith(s, (sink) => {
+    sink({ event: "turn.start", daemon_event: "chat-9:5" } as ChatEvent);
+    sink({ event: "turn.start", daemon_event: "chat-9:6" } as ChatEvent);
+  });
+  expect(heard).toEqual(["chat-9:5"]);
+});
+
+test("every event of the refused close's drain carries one drain number, so a workflow takes only the first turn end of it", async () => {
+  const s = await setup("codex");
+  const heard: ChatEvent[] = [];
+  s.ss.onChatEvent((_id, ev) => heard.push(ev));
+  await refusedWith(s, (sink) => {
+    sink({ event: "turn.end", daemon_event: "chat-9:5" } as ChatEvent);
+    sink({ event: "turn.end", daemon_event: "chat-9:6" } as ChatEvent);
+  });
+  expect(heard.map((e) => e.daemon_event)).toEqual(["chat-9:5", "chat-9:6"]);
+  const drains = heard.map((e) => e.held_drain);
+  expect(typeof drains[0]).toBe("number");
+  expect(drains[1]).toBe(drains[0]);
+});
+
+test("a reconnect's replayed turn end that came while the close waited is delivered at its session.live, with the answer it completed with", async () => {
+  const s = await setup("codex");
+  const heard: ChatEvent[] = [];
+  s.ss.onChatEvent((_id, ev) => heard.push(ev));
+  // a reconnect is in its replay when the close begins
+  s.sinks[0]({ event: "session.kept", reconnecting: true } as ChatEvent);
+  heard.length = 0;
+  await refusedWith(s, (sink) => {
+    sink({ event: "message", role: "assistant", text: "first answer", replay: true, daemon_event: "chat-9:7" } as unknown as ChatEvent);
+    sink({ event: "turn.end", replay: true, daemon_event: "chat-9:8" } as ChatEvent);
+    sink({ event: "message", role: "assistant", text: "later answer", replay: true, daemon_event: "chat-9:9" } as unknown as ChatEvent);
+    sink({ event: "session.live" } as ChatEvent);
+  });
+  const ends = heard.filter((e) => e.event === "turn.end");
+  expect(ends).toHaveLength(1);
+  expect(ends[0].held_answer).toBe("first answer");
+  expect(typeof ends[0].held_drain).toBe("number");
+});
