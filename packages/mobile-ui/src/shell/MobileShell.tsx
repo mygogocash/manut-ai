@@ -252,10 +252,12 @@ export function MobileShell(props: MobileShellProps) {
             <h1 ref={props.titleRef} tabIndex={-1} className="pf-title ps-title" data-testid="phone-title" aria-hidden={props.titleHidden || undefined}>
               {props.title}
             </h1>
-            {sideShown && practice ? <div className="ps-slot ps-slot-practice">{practice}</div> : null}
-            <div className="ps-slot ps-slot-end">{props.action}</div>
+            {practice ? <div className="ps-slot ps-slot-practice">{practice}</div> : null}
+            {/* With Practice in the row and no page button, the empty end slot gives its width to the title (qaios2). */}
+            <div className="ps-slot ps-slot-end" data-empty={(!props.action && !!practice) || undefined}>
+              {props.action}
+            </div>
           </div>
-          {!sideShown && practice}
           {/* Over a page that runs under the top, the notes float with it, so the page never starts under them. */}
           {float && props.notes ? <div className="ps-notes">{props.notes}</div> : null}
         </header>
