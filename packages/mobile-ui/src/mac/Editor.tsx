@@ -27,6 +27,7 @@ export function MachineEditorPanel({ m, remote, name, chat }: { m: MacStrings; r
   const editorId = useId();
   // A late answer changes nothing: each opening takes a number before it waits, and only the latest may say "Opened".
   const turn = useRef(0);
+  const inFlight = useRef<{ editor: RemoteEditorId; target: string } | null>(null);
   const card = useRef<HTMLElement>(null);
   const openButton = useRef<HTMLButtonElement>(null);
   // When an opening finishes before React commits `busy: false`, remember to return focus to Open once it is enabled again.
@@ -43,9 +44,11 @@ export function MachineEditorPanel({ m, remote, name, chat }: { m: MacStrings; r
   // Unmounting or switching to another machine or chat invalidates any opening still waiting for a passkey or answer.
   useEffect(() => {
     setOpened(null);
+    inFlight.current = null;
     returnFocus.current = false;
     return () => {
       turn.current += 1;
+      inFlight.current = null;
     };
   }, [remote, chat]);
   const view = remote.view;
@@ -53,6 +56,35 @@ export function MachineEditorPanel({ m, remote, name, chat }: { m: MacStrings; r
   const projects = view.phase === "paired" ? (view.projects ?? []) : [];
   const shown = view.phase === "paired" && editors.length > 0 && (chat !== undefined ? chat.startsWith("agent:") : projects.length > 0);
   const busy = view.phase !== "paired" || view.operation.busy || !!view.operation.confirm;
+  // The person's pick while the machine still names it; otherwise the first listed, in the machine's order.
+  const chosen: RemoteEditorId | null = editors.length > 0 ? (editor !== "" && editors.includes(editor) ? editor : editors[0]!) : null;
+  const chosenProject = chat === undefined && projects.length > 0 ? (projects.some((p) => p.id === project) ? project : projects[0]!.id) : "";
+  const targetKey = chat !== undefined ? `chat:${chat}` : chosenProject ? `project:${chosenProject}` : "";
+  const projectGone = chat === undefined && project !== "" && !projects.some((p) => p.id === project);
+  const editorGone = editor !== "" && !editors.includes(editor);
+  const openedGone = opened !== null && (!shown || opened.target !== targetKey || opened.editor !== chosen);
+  const editorsKey = JSON.stringify(editors);
+  const projectsKey = JSON.stringify(projects.map((p) => p.id));
+  // Clear vanished picks, stale Opened text, and any pending opening whose target or editor disappeared so restoring that
+  // project or editor later never re-selects it or resurrects an older confirmation without a fresh opening.
+  useLayoutEffect(() => {
+    const pending = inFlight.current;
+    const editorSet = new Set(JSON.parse(editorsKey) as string[]);
+    const projectSet = new Set(JSON.parse(projectsKey) as string[]);
+    const pendingGone = pending !== null && (
+      !shown
+      || !editorSet.has(pending.editor)
+      || (pending.target.startsWith("project:") && !projectSet.has(pending.target.slice("project:".length)))
+    );
+    if (pendingGone) {
+      turn.current += 1;
+      inFlight.current = null;
+      returnFocus.current = false;
+    }
+    if (projectGone) setProject("");
+    if (editorGone) setEditor("");
+    if (openedGone) setOpened(null);
+  }, [shown, editorsKey, projectsKey, projectGone, editorGone, openedGone]);
   useLayoutEffect(() => {
     if (shown) {
       home.current = card.current?.parentElement ?? null;
@@ -76,12 +108,8 @@ export function MachineEditorPanel({ m, remote, name, chat }: { m: MacStrings; r
       parent.focus();
     }
   });
-  if (!shown) return null;
-  // The person's pick while the machine still names it; otherwise the first listed, in the machine's order.
-  const chosen = editor !== "" && editors.includes(editor) ? editor : editors[0]!;
-  const chosenProject = chat === undefined ? (projects.some((p) => p.id === project) ? project : projects[0]!.id) : "";
+  if (!shown || !chosen) return null;
   const target = chat !== undefined ? { chat } : { project: chosenProject };
-  const targetKey = chat !== undefined ? `chat:${chat}` : `project:${chosenProject}`;
   const title = m.editor.title(name);
   const help = chat !== undefined ? m.editor.help(name) : m.editor.projectHelp(name);
   return (
@@ -93,6 +121,7 @@ export function MachineEditorPanel({ m, remote, name, chat }: { m: MacStrings; r
         e.preventDefault();
         if (busy) return;
         const mine = ++turn.current;
+        inFlight.current = { editor: chosen, target: targetKey };
         const finishFocus = () => {
           const active = document.activeElement;
           if (!active || active === document.body || active === card.current) {
@@ -108,11 +137,13 @@ export function MachineEditorPanel({ m, remote, name, chat }: { m: MacStrings; r
         void remote.openInEditor(target, chosen).then(
           (answer) => {
             if (mine !== turn.current) return;
+            inFlight.current = null;
             setOpened(answer?.t === "done" ? { editor: chosen, target: targetKey } : null);
             finishFocus();
           },
           () => {
             if (mine !== turn.current) return;
+            inFlight.current = null;
             setOpened(null);
             finishFocus();
           },

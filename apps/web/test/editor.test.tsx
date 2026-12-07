@@ -208,20 +208,60 @@ it("falls back to the first remaining project or editor when the picked one disa
   rerender(<div><button type="button" data-testid="beside">Beside</button>{s.panel()}</div>);
   expect(projectSelect.value).toBe("p-site");
   expect(screen.queryByTestId("machine-editor-opened")).toBeNull();
+
+  // Restoring that project later neither jumps the picker back to it nor resurrects the stale Opened confirmation.
+  s.state.projects = PROJECTS;
+  rerender(<div><button type="button" data-testid="beside">Beside</button>{s.panel()}</div>);
+  expect(projectSelect.value).toBe("p-site");
+  expect(screen.queryByTestId("machine-editor-opened")).toBeNull();
+
   fireEvent.click(screen.getByTestId("machine-editor-open"));
   expect(s.remote.openInEditor).toHaveBeenLastCalledWith({ project: "p-site" }, "zed");
   await act(async () => s.pending[1]!.resolve({ t: "done" }));
   expect(screen.getByTestId("machine-editor-opened")).toBeTruthy();
 
-  // Removing the picked editor falls back to the remaining editor and hides the vanished editor's Opened line.
+  // Removing a different, unselected project keeps the current Opened line intact.
+  s.state.projects = [PROJECTS[0]!];
+  rerender(<div><button type="button" data-testid="beside">Beside</button>{s.panel()}</div>);
+  expect(screen.getByTestId("machine-editor-opened").textContent).toBe(m.editor.opened("Zed", "Studio Mac"));
+  s.state.projects = PROJECTS;
+  rerender(<div><button type="button" data-testid="beside">Beside</button>{s.panel()}</div>);
+  expect(screen.getByTestId("machine-editor-opened").textContent).toBe(m.editor.opened("Zed", "Studio Mac"));
+
+  // Removing the picked editor falls back to the remaining editor, and restoring it never resurrects the old pick or Opened line.
   s.state.editors = ["vscode"];
   rerender(<div><button type="button" data-testid="beside">Beside</button>{s.panel()}</div>);
   expect(editorSelect.value).toBe("vscode");
   expect(screen.queryByTestId("machine-editor-opened")).toBeNull();
+  s.state.editors = ["vscode", "zed"];
+  rerender(<div><button type="button" data-testid="beside">Beside</button>{s.panel()}</div>);
+  expect(editorSelect.value).toBe("vscode");
+  expect(screen.queryByTestId("machine-editor-opened")).toBeNull();
+
+  // An in-flight opening for a project that vanishes and then returns is invalidated and never writes a late Opened line.
+  fireEvent.change(projectSelect, { target: { value: "p-till" } });
+  fireEvent.click(screen.getByTestId("machine-editor-open"));
+  s.state.projects = [PROJECTS[0]!];
+  rerender(<div><button type="button" data-testid="beside">Beside</button>{s.panel()}</div>);
+  s.state.projects = PROJECTS;
+  rerender(<div><button type="button" data-testid="beside">Beside</button>{s.panel()}</div>);
+  await act(async () => s.pending[2]!.resolve({ t: "done" }));
+  expect(projectSelect.value).toBe("p-site");
+  expect(screen.queryByTestId("machine-editor-opened")).toBeNull();
+
+  // Hiding the card while an opening is in flight also invalidates it before the card comes back.
+  fireEvent.click(screen.getByTestId("machine-editor-open"));
+  s.state.editors = [];
+  rerender(<div><button type="button" data-testid="beside">Beside</button>{s.panel()}</div>);
+  s.state.editors = ["vscode", "zed"];
+  rerender(<div><button type="button" data-testid="beside">Beside</button>{s.panel()}</div>);
+  await act(async () => s.pending[3]!.resolve({ t: "done" }));
+  expect(screen.queryByTestId("machine-editor-opened")).toBeNull();
 
   // Emptying the project list while the project picker is focused hides the card and moves focus beside it.
-  projectSelect.focus();
-  expect(document.activeElement).toBe(projectSelect);
+  const currentProjectSelect = screen.getByTestId("machine-editor-project") as HTMLSelectElement;
+  currentProjectSelect.focus();
+  expect(document.activeElement).toBe(currentProjectSelect);
   s.state.projects = [];
   rerender(<div><button type="button" data-testid="beside">Beside</button>{s.panel()}</div>);
   expect(screen.queryByTestId("machine-editor")).toBeNull();
