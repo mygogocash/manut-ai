@@ -1,33 +1,21 @@
 import { Button } from "@manut/ui-kit";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { t } from "../i18n";
-import { Markdown } from "../chat/parts/Markdown";
 import { getHost } from "../sessions/host";
 import { keyedProps, keyShown, useKeys } from "../app/keyHints";
 import { isMacHere } from "../app/keys";
 import { openQuickOpen } from "../palette/state";
 import { openFileInEditor, useEditorChoice } from "./editor";
 import { showFile, loadFiles, forgetFile, toggleFolder, useFiles, type FilesState } from "./fileStore";
-import { readFile, type FileSearch } from "./fileRead";
+import type { FileSearch } from "./fileRead";
 import { FileEditor } from "./FileEditor";
 import { FolderTree } from "./FolderTree";
 import { PAGE_ROWS } from "./fileTree";
 import { FileActions } from "./fileEdit";
 import { FileActionDialog } from "./FileActions";
+import { ReadOnlyFile } from "./ReadOnlyFile";
 
-/** A file's view as the shell sent it: the shell masked it before it left (item 205), so it is drawn as it is. */
-export function ReadOnlyFile({ file }: { file: NonNullable<FilesState["file"]> }) {
-  const safe = readFile(file);
-  return <section className="lf-content" aria-label={t("files.readOnly")} data-testid="lane-file-view" data-code-editor>
-    <div className="mut">{t("files.readOnly")}</div>
-    <div className="mono lf-path">{safe.path}</div>
-    {safe.cut && <p role="status" data-testid="lane-file-cut">{t("files.fileCut")}</p>}
-    {safe.kind === "binary" ? <p data-testid="lane-file-binary">{t("files.binary")}</p>
-      : safe.kind === "image" ? <img className="lf-image" src={safe.content} alt={safe.path} data-testid="lane-file-image" />
-      : safe.kind === "markdown" ? <div className="md" data-testid="lane-file-markdown"><Markdown text={safe.content} /></div>
-      : <pre className="mono lf-text" data-testid="lane-file-text">{safe.content}</pre>}
-  </section>;
-}
+export { ReadOnlyFile } from "./ReadOnlyFile";
 
 interface FilesViewProps {
   state: FilesState;

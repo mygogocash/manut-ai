@@ -1,7 +1,7 @@
 import { createExecutionContext, runInDurableObject, waitOnExecutionContext } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { sha256Hex } from "../src/auth";
-import { codeKey, emailAccount, emailTenant } from "../src/email-code";
+import { CODE_DAY_KEY, codeKey, emailAccount, emailTenant } from "../src/email-code";
 import { testOutbox } from "../src/email-sender";
 import worker, { type Env } from "../src/index";
 import { ACCESS_COOKIE, SHOP_COOKIE_PREFIX, SIGN_IN_COOKIE, shopCookieName } from "../src/web-session";
@@ -27,6 +27,7 @@ import {
   type Shop,
   type SignedIn,
 } from "./people-fixtures";
+import { withinRateLimitWindow } from "./rate-limit-window";
 import { sourceWorker } from "./source-worker";
 
 // The owner's web app's session (web-session.ts; docs/pilot-api.md, "The web app's session"), through the real Worker and
@@ -62,8 +63,9 @@ function codeFor(email: string): string {
 /// one person here signs in on two devices, a lifted one and the web's, a moment apart.
 async function forgetSends(email: string): Promise<void> {
   const key = codeKey(await emailAccount(email));
+  // Reset both the per-account send log and the shared daily counter so cumulative test sign-ins never hit ALL_DAILY_CODES (503 codes_paused).
   await runInDurableObject(bindings.AUTH.get(bindings.AUTH.idFromName("auth")), async (_instance, state) => {
-    await state.storage.delete(key);
+    await state.storage.delete([key, CODE_DAY_KEY]);
   });
 }
 
@@ -86,10 +88,14 @@ async function lifted(email: string): Promise<SignedIn> {
   return { ...body, deviceId, headers: { authorization: `Bearer ${body.accessToken}` } };
 }
 
+/// A documentation-only IPv6 address in a fresh /64 so each test or retry starts from an empty rate-limit bucket.
+function freshIp(): string {
+  return `2001:db8:${crypto.randomUUID().replaceAll("-", "").slice(0, 8).match(/.{4}/g)!.join(":")}::1`;
+}
+
 /// A POST from the app's page straight to the Worker with `env`, from `ip` when given (the limiter's key), else from a /64
 /// of its own, since the limiter counts a whole IPv6 /64 as one source.
-async function direct(path: string, body: unknown, env: Env = bindings,
-  ip = `2001:db8:${crypto.randomUUID().replaceAll("-", "").slice(0, 8).match(/.{4}/g)!.join(":")}::1`): Promise<Response> {
+async function direct(path: string, body: unknown, env: Env = bindings, ip = freshIp()): Promise<Response> {
   const context = createExecutionContext();
   const response = await worker.fetch(new Request(`${API}${path}`, { method: "POST", headers: { "x-manut-web": "1", origin: API,
     "content-type": "application/json", "cf-connecting-ip": ip }, body: JSON.stringify(body) }), env, context);
@@ -206,11 +212,19 @@ describe("only the app's page reaches these routes", () => {
   });
 
   it("is limited per address: signing in counts in the exchange's bucket", async () => {
-    const statuses: number[] = [];
-    for (let i = 0; i < 11; i++) {
-      const response = await direct("/v1/web/sign-in", { email: "x", code: "1" }, bindings, "198.51.100.77");
-      statuses.push(response.status);
-    }
+    const statuses = await withinRateLimitWindow(
+      async () => {
+        const ip = freshIp();
+        const results: number[] = [];
+        for (let i = 0; i < 11; i++) {
+          const response = await direct("/v1/web/sign-in", { email: "x", code: "1" }, bindings, ip);
+          results.push(response.status);
+          await response.body?.cancel();
+        }
+        return results;
+      },
+      (results) => results[10] === 429,
+    );
     expect(statuses.slice(0, 10).every((status) => status === 400)).toBe(true);
     expect(statuses[10]).toBe(429);
   });

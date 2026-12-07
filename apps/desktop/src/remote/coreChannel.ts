@@ -9,6 +9,7 @@ import {
   acceptSession,
   fromBase64Url,
   toBase64Url,
+  uuidFromBytes,
 } from "@manut/remote-channel";
 
 /** One session after its hello: its finish, then its records. `close` says nothing back. */
@@ -23,8 +24,11 @@ export interface Session {
 }
 
 export interface Sessions {
-  /** Answers a phone's hello: the welcome to send back and the session that waits for its finish. */
-  hello(bytes: Uint8Array): Promise<{ readonly welcome: Uint8Array; readonly session: Session }>;
+  /** Answers a phone's hello on a stream the road opened for `claimed`: the welcome to send back and the session that
+   *  waits for its finish. A hello naming another device than the stream's is refused (item 206e). */
+  hello(bytes: Uint8Array, claimed: string): Promise<{ readonly welcome: Uint8Array; readonly session: Session }>;
+  /** Ends every session these hold, as the switch going off does; a hello after it is refused. */
+  reset(): void;
 }
 
 /** The words the shell refuses with (`remote_channel.rs`, `word`). Anything else is `malformed`, naming nothing that
@@ -42,53 +46,82 @@ type Invoke = <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
 
 /** The page's own sessions, from the host id and each device's K it holds (`RemoteVault.secretFor`). */
 export function pageSessions(hostId: () => string | null, secretFor: (id: string) => CryptoKey | undefined): Sessions {
+  // A reset closes every session still held, as the shell's does, so no handle outlives it whatever the caller did
+  // first; a closed session drops itself from the set (finding on #725).
+  let ended = false;
+  const held = new Set<Session>();
   return {
-    async hello(bytes) {
+    reset() {
+      ended = true;
+      for (const session of [...held]) session.close();
+    },
+    async hello(bytes, claimed) {
       const id = hostId();
-      if (id === null) throw new RemoteChannelError("closed");
+      if (id === null || ended) throw new RemoteChannelError("closed");
+      // As the shell does (`remote_channel.rs`, `hello_with`): a hello too short to name a device is the package's to
+      // refuse by its shape, and one naming another device than the stream's is refused before any key is used.
+      if (bytes.length >= 18 && uuidFromBytes(bytes.subarray(2, 18)) !== claimed) throw new RemoteChannelError("unauthenticated");
       const { welcome, mac } = await acceptSession(bytes, { hostId: id, secretFor });
+      // A reset that came while the hello was checked ends it too, so no session is made after one.
+      if (ended) throw new RemoteChannelError("closed");
       let channel: Channel | null = null;
       let closed = false;
-      return {
-        welcome,
-        session: {
-          async finish(finish) {
-            if (closed) throw new RemoteChannelError("closed");
-            channel = await mac.receiveFinish(finish);
-            // Closed while the finish was checked: the channel it made is closed too.
-            if (closed) channel.close();
-            if (channel.deviceId === null || closed) throw new RemoteChannelError("closed");
-            return channel.deviceId;
-          },
-          async open(frame) {
-            if (!channel) throw new RemoteChannelError("closed");
-            return channel.open(frame);
-          },
-          async seal(message) {
-            if (!channel) throw new RemoteChannelError("closed");
-            return channel.seal(message);
-          },
-          close() {
-            closed = true;
-            channel?.close();
-          },
+      const session: Session = {
+        async finish(finish) {
+          if (closed) throw new RemoteChannelError("closed");
+          channel = await mac.receiveFinish(finish);
+          // Closed while the finish was checked: the channel it made is closed too.
+          if (closed) channel.close();
+          if (channel.deviceId === null || closed) throw new RemoteChannelError("closed");
+          return channel.deviceId;
+        },
+        async open(frame) {
+          if (closed || !channel) throw new RemoteChannelError("closed");
+          return channel.open(frame);
+        },
+        async seal(message) {
+          if (closed || !channel) throw new RemoteChannelError("closed");
+          return channel.seal(message);
+        },
+        close() {
+          closed = true;
+          held.delete(session);
+          channel?.close();
         },
       };
+      held.add(session);
+      return { welcome, session };
     },
   };
 }
+
+/** The last reset each `invoke` was sent, so the next server's waits for it. */
+const lastReset = new WeakMap<Invoke, Promise<unknown>>();
 
 /** The shell's sessions over Tauri's `invoke`. Made once for each server: every session the last server held ends first,
  *  so none outlives the page that began it. `phones` is false for the webhook-only mode (item 274), where the shell
  *  refuses every hello itself and does not rely on the page to hold them back. */
 export function shellSessions(invoke: Invoke, phones: boolean): Sessions {
-  const begun = invoke("remote_channel_reset", { phones }).then(() => true, () => false);
+  // The shell's table is one for the process, and a reset clears all of it. So a new server's own reset waits for the
+  // last server's, or a late one could clear the new server's sessions (finding on #725).
+  const before = lastReset.get(invoke) ?? Promise.resolve();
+  // With no earlier reset to wait for, the first one is sent at once.
+  const first = lastReset.has(invoke) ? before.then(() => invoke("remote_channel_reset", { phones })) : invoke("remote_channel_reset", { phones });
+  const begun = first.then(() => true, () => false);
+  lastReset.set(invoke, begun);
+  let ended = false;
   return {
-    async hello(bytes) {
-      if (!(await begun)) throw new RemoteChannelError("closed");
+    reset() {
+      if (ended) return;
+      ended = true;
+      const done = begun.then(() => invoke("remote_channel_reset", { phones: false })).then(() => undefined, () => undefined);
+      lastReset.set(invoke, done);
+    },
+    async hello(bytes, claimed) {
+      if (!(await begun) || ended) throw new RemoteChannelError("closed");
       let got: { id?: unknown; welcome?: unknown } | null;
       try {
-        got = await invoke("remote_channel_hello", { hello: toBase64(bytes) });
+        got = await invoke("remote_channel_hello", { hello: toBase64(bytes), device: claimed });
       } catch (error) {
         throw refused(error);
       }
@@ -105,13 +138,22 @@ export function shellSessions(invoke: Invoke, phones: boolean): Sessions {
       };
       // A call that fails ends the session on both sides: the shell has already ended it for any refusal of its own.
       const call = async <T,>(cmd: string, args: Record<string, unknown>): Promise<T> => {
-        if (closed) throw new RemoteChannelError("closed");
+        if (closed || ended) throw new RemoteChannelError("closed");
+        let result: T;
         try {
-          return await invoke<T>(cmd, { id, ...args });
+          result = await invoke<T>(cmd, { id, ...args });
         } catch (error) {
           close();
           throw refused(error);
         }
+        // A reset that began while the shell worked ends this session: what it answered is dropped. No close is sent,
+        // since the reset clears the shell's whole table and its number may already belong to a newer session (finding
+        // on #725).
+        if (ended) {
+          closed = true;
+          throw new RemoteChannelError("closed");
+        }
+        return result;
       };
       return {
         welcome,
@@ -137,7 +179,7 @@ export function shellSessions(invoke: Invoke, phones: boolean): Sessions {
             const frames = await call<unknown>("remote_channel_seal", { message: toBase64(message) });
             // Closed while the shell sealed: its frames belong to a stream that may since have given its number away, so
             // they are dropped, as the package's channel drops a message sealed after its close.
-            if (closed) throw new RemoteChannelError("closed");
+            if (closed || ended) throw new RemoteChannelError("closed");
             if (!Array.isArray(frames) || !frames.every((f): f is string => typeof f === "string")) {
               close();
               throw new RemoteChannelError("malformed");

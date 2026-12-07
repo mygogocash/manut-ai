@@ -351,9 +351,10 @@ SOFTWARE.
 
 ## Terminal font
 
-The terminal's default font, as Otty draws its terminal: JetBrains Mono for text and Symbols Nerd Font Mono for the
-icon glyphs prompts draw. Both are bundled unmodified in `src/assets/fonts/` (the font files with their licence
-files beside them), taken from the projects' own releases, not from another app.
+The terminal's default font, as Otty draws its terminal: JetBrains Mono for text (bundled unmodified) and Symbols Nerd
+Font Mono for the icon glyphs prompts draw (subset to terminal and prompt glyphs with `fontTools`, preserving its name
+and licence metadata). Both sit in `src/assets/fonts/` with their licence files beside them, taken from the projects'
+own releases, not from another app.
 
 ### JetBrains Mono 2.304
 
@@ -459,8 +460,10 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 ### Symbols Nerd Font Mono (Nerd Fonts 3.5.1)
 
 Source: <https://github.com/ryanoasis/nerd-fonts/releases/tag/v3.5.1> (`NerdFontsSymbolsOnly.zip`,
-`SymbolsNerdFontMono-Regular.ttf`), converted to WOFF2 with fontTools without changing its glyphs. The icon sets inside
-it keep their own licences, listed in that release's `README.md` (MIT, CC BY 4.0, Apache 2.0, OFL 1.1).
+`SymbolsNerdFontMono-Regular.ttf`), subset to terminal and prompt glyphs and compressed to WOFF2 with fontTools
+(`scripts/subset-nerd-font.py`, manifest in `src/assets/fonts/SymbolsNerdFontSubset.json`), keeping all OpenType `name`
+records intact. The icon sets inside it keep their own licences, listed in that release's `README.md` (MIT, CC BY 4.0,
+Apache 2.0, OFL 1.1).
 
 ```
 The MIT License (MIT)
@@ -691,7 +694,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 ## Android notification tones
 
-The five selectable notification tones in Settings › General › Sounds (Heaven, Highwire, Iridium, Krypton and Kzurb Sonar) are from the Android Open Source Project (`platform/frameworks/base/data/sounds`), pinned at revision `1cdfff555f4a21f71ccc978290e2e212e2f8b168`. The source package declares `Android-Apache-2.0` in `data/sounds/Android.bp`. We took them from GoSpark (our own earlier app, at `a7537c80`), which had converted each OGG to 16-bit AIFF without musical edits; here each AIFF was converted again to 16-bit PCM WAV with macOS `afconvert`, keeping its sample rate and channels (`src/assets/sounds/`). Highwire and Kzurb Sonar credit Dr. MAD in their original metadata. The source and output SHA-256 of each file are in `src/assets/sounds/AndroidSoundSources.json`. Android and the sound names identify the source; no endorsement is implied. All five are bundled in the app; none is downloaded.
+The five selectable notification tones in Settings › General › Sounds (Heaven, Highwire, Iridium, Krypton and Kzurb Sonar) are from the Android Open Source Project (`platform/frameworks/base/data/sounds`), pinned at revision `1cdfff555f4a21f71ccc978290e2e212e2f8b168`. The source package declares `Android-Apache-2.0` in `data/sounds/Android.bp`. We took them from GoSpark (our own earlier app, at `a7537c80`), which had converted each OGG to 16-bit AIFF without musical edits; here each file was converted through 16-bit PCM WAV to 128 kbps constrained-VBR AAC-LC (`.m4a`) with macOS `afconvert`, keeping its sample rate and channels (`src/assets/sounds/`). Highwire and Kzurb Sonar credit Dr. MAD in their original metadata. The source and output SHA-256 of each file are in `src/assets/sounds/AndroidSoundSources.json`. Android and the sound names identify the source; no endorsement is implied. All five are bundled in the app; none is downloaded.
 
 Source: https://android.googlesource.com/platform/frameworks/base/+/1cdfff555f4a21f71ccc978290e2e212e2f8b168/data/sounds/
 

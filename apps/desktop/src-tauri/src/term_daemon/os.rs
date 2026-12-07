@@ -1134,7 +1134,7 @@ pub fn receive_rights(
             }
             if (*header).cmsg_level == libc::SOL_SOCKET && (*header).cmsg_type == libc::SCM_RIGHTS {
                 let count = (size - base) / std::mem::size_of::<RawFd>();
-                invalid |= (size - base) % std::mem::size_of::<RawFd>() != 0;
+                invalid |= !(size - base).is_multiple_of(std::mem::size_of::<RawFd>());
                 for index in 0..count {
                     let fd = owned(std::ptr::read_unaligned(
                         libc::CMSG_DATA(header).cast::<RawFd>().add(index),

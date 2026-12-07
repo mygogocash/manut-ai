@@ -126,6 +126,18 @@ describe("the night reply allowance", () => {
     expect(within(row("r2")).queryByTestId("night-ask")).toBeNull();
   });
 
+  it("closes the old confirmation and reads the routines again when the night window changed", async () => {
+    const api = host();
+    api.allow.mockResolvedValueOnce({ ok: false, code: "window_changed" });
+    await draw(api);
+    fireEvent.click(within(row("r2")).getByTestId("routine-night"));
+    fireEvent.click(within(row("r2")).getByTestId("night-yes"));
+    await waitFor(() => expect(api.list).toHaveBeenCalledTimes(2));
+    // The stale confirmation is gone, so pressing Turn on again is not possible without a fresh yes.
+    expect(within(row("r2")).queryByTestId("night-ask")).toBeNull();
+    expect(api.allow).toHaveBeenCalledTimes(1);
+  });
+
   it("takes the allowance back at once when the switch is turned off", async () => {
     const api = host([{ ...night, night: { from: "21:00", to: "08:00" } }]);
     // As the API answers a revoke: the routine is still one the owner may allow, so its switch stays, off.

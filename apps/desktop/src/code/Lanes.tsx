@@ -19,6 +19,7 @@
 // was rewound says Reverted, and offers Bring it back while the shell still keeps the files from before the rewind (until the
 // next turn starts): its panel (BringBack.tsx) opens under the row, filled in by `below`.
 import { RequestStackChip } from "../tasks/StackChip";
+import { checksLine } from "../tasks/board";
 import { ForkLaneAction } from "../sessions/ForkLaneAction";
 import { OpenLaneAction, ReturnLaneAction } from "../windows/MovedLane";
 import { LanePorts, lanePorts } from "../running/LanePorts";
@@ -567,6 +568,8 @@ function LaneItem({ row, now, onOpen, onPull, onFix, backOpen, onBack, below, pl
   const line = row.status === "failed" ? row.error : row.line ? t(row.line.key, row.line.vars) : "";
   // a lane whose turn ended while the person was elsewhere says when, in front of what its state says
   const finished = finishedWords(row.notLooked, row.finishedAt, now);
+  // named pull request checks carried on the list read so the row names failing checks without another request (item 237r)
+  const pullChecks = row.pull ? checksLine(row.pull.checks) : null;
   return (
     <div
       className={`lane${place === "settled" ? " settled" : ""}${row.helper ? " lane-helper" : ""}`}
@@ -621,6 +624,14 @@ function LaneItem({ row, now, onOpen, onPull, onFix, backOpen, onBack, below, pl
           <button type="button" className="lk" title={t("lane.prTip")} onClick={() => row.pull && onPull?.(row.pull, row.id)} data-testid="lane-pr" data-state={row.pull.state}>
             {t("lane.pr", { n: row.pull.number, state: t(row.pull.state === "draft" ? "tasks.st.draft" : "tasks.st.open") })}
           </button>
+          {pullChecks && (
+            <>
+              {": "}
+              <span className="lpull-checks" data-testid="lane-pr-checks" data-tone={pullChecks.tone}>
+                {pullChecks.text}
+              </span>
+            </>
+          )}
           {row.pull.source === "github" && <RequestStackChip repo={row.pull.repo} number={row.pull.number} />}
           {/* a failing check is for Kit to look at, in words the owner can send: the effort it will work at is named beside it */}
           {onFix && row.pull.checks && row.pull.checks.failed > 0 && (

@@ -120,6 +120,9 @@ export async function settingsFromMenu(page: Page): Promise<void> {
 export async function settingsArrived(page: Page): Promise<void> {
   const win = page.getByTestId("settings-window");
   await expect(win).toBeVisible();
+  // Settings.slot loads lazily inside SettingsWindow (Perf Plan #9), so wait for its navigation rail before specs read
+  // nav items or measure boxes, avoiding races while PageFallback is still mounted.
+  await expect(win.locator(".st-nav")).toBeVisible();
   await win.evaluate(async (el) => {
     const arriving = (el.parentElement ?? el).getAnimations({ subtree: true }).filter((a) => a.effect?.getComputedTiming().iterations !== Infinity);
     await Promise.all(arriving.map((a) => a.finished.catch(() => undefined)));
