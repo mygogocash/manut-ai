@@ -359,6 +359,8 @@ describe("bundled terminal fonts", () => {
       expect(() =>
         execFileSync("python3", [SUBSET_SCRIPT_PATH, "--manifest", linkPath, "--print-css-unicode-range"], { stdio: "pipe" }),
       ).toThrow();
+      // Generating a subset without an explicit --input full font must fail closed so added glyphs are never silently dropped.
+      expect(() => execFileSync("python3", [SUBSET_SCRIPT_PATH], { stdio: "pipe" })).toThrow();
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

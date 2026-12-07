@@ -28,17 +28,30 @@ DEFAULT_FONT = ROOT / "src" / "assets" / "fonts" / "SymbolsNerdFontMono-Regular.
 RANGE_RE = re.compile(r"^U\+([0-9A-Fa-f]{4,6})(?:-([0-9A-Fa-f]{4,6}))?$")
 
 
-def refuse_symlink(path: Path, label: str) -> None:
-    """Refuses symlinks on state paths so the script never reads or overwrites an unexpected target."""
+def validate_state_path(path: Path, label: str) -> None:
+    """Refuses symlinks and paths not owned by the current user before reading or writing state files."""
     if path.is_symlink():
         raise SystemExit(f"refusing symlink for {label}: {path}")
     if path.parent.is_symlink():
         raise SystemExit(f"refusing symlink parent directory for {label}: {path.parent}")
+    if not path.parent.is_dir():
+        raise SystemExit(f"parent directory missing for {label}: {path.parent}")
+    if hasattr(os, "getuid"):
+        uid = os.getuid()
+        parent_stat = os.lstat(path.parent)
+        if parent_stat.st_uid != uid:
+            raise SystemExit(f"refusing parent directory owned by uid {parent_stat.st_uid} for {label}: {path.parent}")
+        try:
+            target_stat = os.lstat(path)
+        except FileNotFoundError:
+            target_stat = None
+        if target_stat is not None and target_stat.st_uid != uid:
+            raise SystemExit(f"refusing {label} owned by uid {target_stat.st_uid}: {path}")
 
 
 def load_ranges(manifest_path: Path) -> tuple[dict, list[str]]:
     """Loads and validates every Unicode range token declared in the subset manifest."""
-    refuse_symlink(manifest_path, "manifest")
+    validate_state_path(manifest_path, "manifest")
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     tokens: list[str] = []
     for group, entries in manifest["ranges"].items():
@@ -58,7 +71,7 @@ def load_ranges(manifest_path: Path) -> tuple[dict, list[str]]:
 
 def write_atomic(target: Path, data: bytes) -> None:
     """Writes bytes to a sibling temporary file and atomically replaces the target."""
-    refuse_symlink(target, "output")
+    validate_state_path(target, "output")
     fd, tmp_name = tempfile.mkstemp(prefix=f".{target.name}.", dir=str(target.parent))
     tmp_path = Path(tmp_name)
     try:
@@ -75,16 +88,27 @@ def write_atomic(target: Path, data: bytes) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Subset Symbols Nerd Font Mono from its JSON manifest.")
     parser.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST, help="Path to SymbolsNerdFontSubset.json")
-    parser.add_argument("--input", type=Path, default=DEFAULT_FONT, help="Path to full TTF or WOFF2 source font")
+    parser.add_argument(
+        "--input",
+        type=Path,
+        default=None,
+        help="Path to the full original SymbolsNerdFontMono-Regular.ttf or unsubsetted WOFF2 source font (required unless --print-css-unicode-range)",
+    )
     parser.add_argument("--output", type=Path, default=DEFAULT_FONT, help="Path to write the subset WOFF2")
     parser.add_argument("--update-manifest", action="store_true", help="Record glyphCount, fileBytes, and fileSHA256 in the manifest")
     parser.add_argument("--print-css-unicode-range", action="store_true", help="Print the CSS unicode-range value and exit")
     args = parser.parse_args()
 
     manifest, tokens = load_ranges(args.manifest)
-    if args.print_css_unicode_range:
+    if args.print_css_unicode-range if False else args.print_css_unicode_range:
         print(", ".join(tokens))
         return 0
+
+    if args.input is None:
+        raise SystemExit(
+            "missing --input: pass the full original SymbolsNerdFontMono-Regular.ttf (from NerdFontsSymbolsOnly.zip) "
+            "or unsubsetted WOFF2 so added codepoints are not silently omitted"
+        )
 
     try:
         from fontTools import subset as ft_subset
@@ -98,10 +122,10 @@ def main() -> int:
         )
         return 1
 
-    refuse_symlink(args.input, "input")
+    validate_state_path(args.input, "input")
     if not args.input.is_file():
         raise SystemExit(f"input font not found: {args.input}")
-    refuse_symlink(args.output, "output")
+    validate_state_path(args.output, "output")
 
     fd, tmp_out = tempfile.mkstemp(prefix=".subset-", suffix=".woff2", dir=str(args.output.parent))
     os.close(fd)
