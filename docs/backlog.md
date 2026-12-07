@@ -6,9 +6,9 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 10, ready to build 30, waiting on another item 3, waiting on the owner 23, later 31, parked 4.
+In flight 11, ready to build 29, waiting on another item 3, waiting on the owner 23, later 31, parked 4.
 
-## In flight (10)
+## In flight (11)
 
 Started on a branch and not merged; the lead reviews each before it merges.
 
@@ -16,6 +16,7 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | --- | --- | --- | --- |
 | 298b | `feat/mcp-servers-b` | Manut AI's own MCP servers, slice b: the list handed to every agent when a chat starts (Claude Code through `--mcp-config`, Codex through `-c`, ACP agents through ... | Opus |
 | 299f | `chore/stacked-prs` | Stacked pull requests (the owner, 6 Dec 2026: "please maximize github stack pr if it help us to speedup development and not have code conflict"): `start-item.sh` takes a ... | Opus |
+| 300d | `feat/samples-leftovers` | The last of the old sample world (the owner, 4 Dec; what 300c left): every on-screen or sample use of Baan Mali moves to Northlight Studio (the desktop's code-room spec ... | Sonnet |
 | 309 | `feat/plain-approvals` | Approval cards in one plain sentence (the lead's UX cross-check, 4 Dec 2026, for anyone who already uses ChatGPT for work): a coding agent's ask says the business action ... | Opus |
 | 331b | `` | "Open in the web app" made real, a link to one chat (`docs/design/redesign/flows/weblinks.md`, `#webapp-link`; decisions `docs/decisions/331b-chat-link.md`): a chat link ... | Opus |
 | 333 | `` | Manut's update feed on the Manut page (redesign; needs proactive updates in the runtime, and a decision on where its items come from). |  |
@@ -25,7 +26,7 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | 346 | `feat/mobile-voice` | Mobile voice dictation, Voice Mode and Call UI (mobile redesign Phase 3, Gate G6, `docs/voice.md`): Swift `manut-voice` (`SFSpeechRecognizer` and `AVSpeechSynthesizer` ... | Opus |
 | 348 | `feat/search-api` | Full-text global search API (mobile redesign Phase 3): `POST /v1/search` and `POST /v1/web/search` (the words in a body, never a URL; rate-limited, tenant and role ... | Opus |
 
-## Ready to build (30)
+## Ready to build (29)
 
 Everything each depends on is done, and nothing waits on the owner.
 
@@ -48,7 +49,6 @@ Everything each depends on is done, and nothing waits on the owner.
 | 273b | A waiting ask step of a workflow listed in Needs you (#405): it shows on the card and in the lane's chat only. Size S | Sonnet |
 | 278o | Open on that machine, the rest (#379): the browser page offers the control (a small card on the shared client's `openInEditor`), and R3's frame scan in ... | Sonnet |
 | 298d | Program servers, the rest (#398): the bottom-panel login shell (`shell_start`) still starts at home when no thread folder is open and may note the home folder, and a ... | Sonnet |
-| 300d | Server messages of `apps/api` that the desktop shows as they come (refusal texts) may still say "shop" (#439); text that goes only to the AI (`jobs/reachMarks.ts` ... | Sonnet |
 | 302b | History search over past Claude Code and Codex conversations and jobs, which are searched by title only (#437), and the time to read 3,000 chats from a real runtime ... | Sonnet |
 | 304b | Buddy's hosted road in the desktop (#441): `pick()` never takes hosted yet (`runtime/ownKey.ts`), so ask `GET /v1/buddy/hosted` in Connected, send Buddy's messages ... | Opus |
 | 305b | Self-serve sign-up, the owner's calls (`docs/decisions/305-self-serve-signup.md`), answered on 6 Dec (`docs/decisions/2026-12-06-owner-answers.md`): a release build ... | Opus |

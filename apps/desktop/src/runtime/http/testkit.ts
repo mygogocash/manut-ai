@@ -647,7 +647,7 @@ export interface ShopJson {
 }
 
 /** Two sample shops: one the signed-in person owns, one they help at. */
-export const SHOP_A: ShopJson = { id: "pilot:shop-a", name: "Baan Mali", ownerName: "Fon", role: "owner" };
+export const SHOP_A: ShopJson = { id: "pilot:shop-a", name: "Northlight Studio", ownerName: "Fon", role: "owner" };
 export const SHOP_B: ShopJson = { id: "pilot:shop-b", name: "Ran Pa Noi", ownerName: "Noi", role: "helper" };
 
 /** A plainly fake shop session token. A real one is `mos1.` (an owner's) or `mhs1.` (a helper's), the shop in base64url,

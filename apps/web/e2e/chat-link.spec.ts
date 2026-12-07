@@ -19,7 +19,7 @@ async function shot(page: import("@playwright/test").Page, name: string, project
 }
 
 async function signIn(page: import("@playwright/test").Page): Promise<void> {
-  await page.getByLabel("Email").fill("fon@baanmali.example");
+  await page.getByLabel("Email").fill("fon@northlight.example");
   await page.getByRole("button", { name: "Send code", exact: true }).tap();
   await page.getByLabel("6-digit code").fill("123456");
 }

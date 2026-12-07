@@ -51,7 +51,7 @@ const ask = (bot: string, item: ApprovalItem | ClarifyItem): Ask => ({ bot, item
 
 /** The Kit a Mac has on Connected (item 251f): the project and the agent the person chose on Code's first visit. pages/macKit.ts says when
  *  a Mac has one; here it is only handed in. */
-const MAC: MacKit = { agent: "claude", agentWord: "Claude Code", folder: "/Users/mali/baanmali-preorder", account: "" };
+const MAC: MacKit = { agent: "claude", agentWord: "Claude Code", folder: "/Users/mali/northlight-portal", account: "" };
 
 describe("the ask box's modes", () => {
   afterEach(() => setLang("en"));

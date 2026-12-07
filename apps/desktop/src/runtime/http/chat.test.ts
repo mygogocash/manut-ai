@@ -270,7 +270,7 @@ describe("a refused message", () => {
     [{ status: 503, json: OF("not_configured", { setting: "ANTHROPIC_API_KEY" }) }, "not_configured", () => t("rt.chat.notConfigured")],
     [{ status: 402, json: OF("budget_exceeded", { month: "2026-11", capSatang: 50_000, spentSatang: 49_900, heldSatang: 0, neededSatang: 300 }) }, "budget_exceeded", () => t("rt.chat.budget")],
     [{ status: 403, json: OF("not_counted_in") }, "not_counted_in", () => t("rt.chat.notCountedIn")],
-    [{ status: 403, json: OF("owner_only") }, "owner_only", () => t("rt.chat.ownerOnly", { owner: "Fon", shop: "Baan Mali" })],
+    [{ status: 403, json: OF("owner_only") }, "owner_only", () => t("rt.chat.ownerOnly", { owner: "Fon", shop: "Northlight Studio" })],
     [{ status: 403, json: OF("consent_required") }, "consent_required", () => t("rt.chat.consent")],
     [{ status: 429, json: OF("rate_limited", { retryAfter: 1_500, perHour: 60 }) }, "rate_limited", () => t("rt.chat.rateLimited", { perHour: 60, time: dayTime(Date.now() + 1_500_000, Date.now()) })],
     [{ status: 409, json: OF("thread_full", { maxMessages: 1_000 }) }, "thread_full", () => t("rt.chat.threadFull", { max: 1_000 })],
@@ -427,13 +427,13 @@ describe("the shop a chat is of", () => {
     const { api, shops, req } = await opened();
     await req("chat.open", { bot: "buddy" });
     await req("shops.switch", { shop: SHOP_C.id });
-    await req("chat.send", { bot: "buddy", text: "For Baan Mali" });
-    expect(posts(api)).toEqual([[OWNER_A, { text: "For Baan Mali" }]]);
+    await req("chat.send", { bot: "buddy", text: "For Northlight Studio" });
+    expect(posts(api)).toEqual([[OWNER_A, { text: "For Northlight Studio" }]]);
     await req("chat.open", { bot: "buddy" });
     await req("chat.send", { bot: "buddy", text: "For Baan Suk" });
     // a new conversation, at the shop the chat was opened for now
     expect(posts(api)[1]).toEqual([OWNER_C, { text: "For Baan Suk" }]);
-    expect(shops.chat[SHOP_A.id].map((c) => c.title)).toEqual(["For Baan Mali"]);
+    expect(shops.chat[SHOP_A.id].map((c) => c.title)).toEqual(["For Northlight Studio"]);
     expect(shops.chat[SHOP_C.id].map((c) => c.title)).toEqual(["For Baan Suk"]);
   });
 
@@ -448,11 +448,11 @@ describe("the shop a chat is of", () => {
     const { api, req } = await opened();
     const atA = await req("thread.create", { bot: "buddy", key: "a" });
     await req("shops.switch", { shop: SHOP_C.id });
-    await req("chat.send", { bot: "buddy", session: atA.thread, text: "Still Baan Mali" });
+    await req("chat.send", { bot: "buddy", session: atA.thread, text: "Still Northlight Studio" });
     const atC = await req("thread.create", { bot: "buddy", key: "c" });
     await req("chat.send", { bot: "buddy", session: atC.thread, text: "Baan Suk now" });
     expect(posts(api)).toEqual([
-      [OWNER_A, { text: "Still Baan Mali" }],
+      [OWNER_A, { text: "Still Northlight Studio" }],
       [OWNER_C, { text: "Baan Suk now" }],
     ]);
     expect(chatRows((await req("thread.list", { bot: "buddy" })).threads).map((r) => r.thread)).toEqual([atC.thread]);
@@ -609,7 +609,7 @@ describe("removing a conversation through approval-core (item 172)", () => {
     shops.chatRemoval = { status, json: { error: code } };
     events.length = 0;
     const error = await refusal(req("thread.remove", { bot: "buddy", thread: chatId(1), approval: approval.id }));
-    expect(error?.message).toBe(t(key, { owner: "Fon", shop: "Baan Mali" }));
+    expect(error?.message).toBe(t(key, { owner: "Fon", shop: "Northlight Studio" }));
     expect(goneEvents(events)).toEqual([]);
   });
   it("refuses unreadable asks and decisions, with no removal sent", async () => {

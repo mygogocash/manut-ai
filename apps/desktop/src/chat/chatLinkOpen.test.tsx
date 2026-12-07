@@ -13,7 +13,7 @@ import { CopyChatLink } from "./ChatLinkEntry";
 import { copyChatLink, drainChatLinks, followChatLink, type ChatLinkDeps } from "./chatLinkOpen";
 
 const CHAT = "cht-mq3k9x2ab-7fd-1a2b3c4d";
-const OWNED: ShopRow = { id: "pilot:baan-mali", name: "Baan Mali", owner: "Fon", role: "owner" };
+const OWNED: ShopRow = { id: "pilot:baan-mali", name: "Northlight Studio", owner: "Fon", role: "owner" };
 const OTHER: ShopRow = { id: "pilot:sabai-tea", name: "Sabai Tea", owner: "Fon", role: "owner" };
 const HELPED: ShopRow = { id: "pilot:khao-soi", name: "Khao Soi Nimman", owner: "Lek", role: "helper" };
 

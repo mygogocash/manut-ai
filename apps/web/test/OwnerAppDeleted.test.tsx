@@ -19,7 +19,7 @@ describe("a read still out when the account is deleted", () => {
     const api = createFakeApi({ pagePath: () => "/app/", pageSearch: () => "" });
     window.history.replaceState(null, "", "/app/?shell=1");
     renderWithApi(<OwnerApp />, api, "fake");
-    fireEvent.change(await screen.findByLabelText("Email", {}, { timeout: 5000 }), { target: { value: "fon@baanmali.example" } });
+    fireEvent.change(await screen.findByLabelText("Email", {}, { timeout: 5000 }), { target: { value: "fon@northlight.example" } });
     fireEvent.click(screen.getByRole("button", { name: "Send code" }));
     await screen.findByText(/Practice mode: no email was sent/);
     fireEvent.change(screen.getByLabelText("6-digit code"), { target: { value: PRACTICE_SIGN_IN_CODE } });

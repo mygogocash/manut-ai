@@ -1,5 +1,5 @@
 // Buddy's chat on the Connected runtime (item 102l-2; docs/runtime-adapter.md, "Buddy's chat on Connected"), over a stubbed desktop shell
-// against an API that answers its chat routes as apps/api does (docs/pilot-api.md, "Chat"). The person owns Baan Mali. A message in
+// against an API that answers its chat routes as apps/api does (docs/pilot-api.md, "Chat"). The person owns Northlight Studio. A message in
 // Buddy's main chat goes to `POST /v1/chat/messages` with the shop's owner session, exactly `{ text }` (a body with any key beyond
 // `thread`, `text`, `note` and `sentOnFrom` is refused, as the API refuses it), and Buddy's answer shows under it;
 // the next goes to the conversation the first made; a refused one (60 an hour) is marked "Not sent" with the reason, and no answer shows.
@@ -35,7 +35,7 @@ test.use({
   },
 });
 
-/** The owner session the stubbed API gives Baan Mali. */
+/** The owner session the stubbed API gives Northlight Studio. */
 const OWNER_MALI = "mos1.pilot-shop-a";
 const CHAT_ID = "cht-000000001-abc-00000001";
 /** A conversation the API already holds, of 60 exchanges (120 messages), for Show older. */
@@ -55,9 +55,9 @@ async function shot(page: Page, name: string): Promise<void> {
   await page.screenshot({ path: join(SHOTS, `connected-chat-${name}.png`) });
 }
 
-/** The desktop shell stood in the page. Baan Mali has one task, the team's work, and Buddy's chat on: a message is answered and kept
+/** The desktop shell stood in the page. Northlight Studio has one task, the team's work, and Buddy's chat on: a message is answered and kept
  *  in a conversation the first message makes, and a message that says "again" is refused as the 61st of the hour, keeping nothing.
- *  `long`: Baan Mali also holds a conversation of that many exchanges, m1 to m<2n>, "Question k" and "Answer k". A conversation is read a
+ *  `long`: Northlight Studio also holds a conversation of that many exchanges, m1 to m<2n>, "Question k" and "Answer k". A conversation is read a
  *  page at a time as the API reads it (`before`, `limit`, `next`), and removed by `POST /v1/chat/threads/remove` with exactly `{ id, approval }`,
  *  unless the test sets `window.__removal` to the answer to give instead. Every request is kept on `window.__calls`. */
 async function stubShell(page: Page, long = 0) {
@@ -69,7 +69,7 @@ async function stubShell(page: Page, long = 0) {
       const now = Date.now();
       const iso = (ms: number) => new Date(ms).toISOString();
       const reply = (status: number, json: unknown) => ({ status, body: JSON.stringify(json) });
-      const mali = { id: "pilot:shop-a", name: "Baan Mali", ownerName: "Fon" };
+      const mali = { id: "pilot:shop-a", name: "Northlight Studio", ownerName: "Fon" };
       const task = {
         task: { id: "task-1", title: "Reply to Khun Mali", objective: "Answer her question about delivery", state: "completed", location: "cloud", funding: "cloudBYOK", criteria: [], createdAt: iso(now - 3_600_000), updatedAt: iso(now - 3_000_000), tenantId: mali.id },
         events: [{ seq: 1, kind: "created", at: iso(now - 3_600_000), rev: 1, via: "put" }],
@@ -402,7 +402,7 @@ test("a refused removal is said in the question and leaves the row; the team's w
   await page.getByTestId("row-menu").getByTestId("row-remove").click();
   const ask = page.getByTestId("remove-conversation");
   await ask.getByTestId("remove-yes").click();
-  await expect(ask.getByTestId("remove-error")).toHaveText("Only Fon can remove conversations at Baan Mali.");
+  await expect(ask.getByTestId("remove-error")).toHaveText("Only Fon can remove conversations at Northlight Studio.");
   await expect(ask).toBeVisible();
   if (SHOTS) await page.waitForTimeout(700);
   await shot(page, "remove-refused");

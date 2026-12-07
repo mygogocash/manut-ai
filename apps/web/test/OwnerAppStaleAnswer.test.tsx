@@ -40,7 +40,7 @@ describe("an answer still out when the person signs out", () => {
     await act(async () => void (await new Promise((r) => setTimeout(r, 100))));
     fireEvent.keyDown(document.body, { key: "Escape" });
     fireEvent.click(screen.getByTestId("shell-tab-manut"));
-    fireEvent.change(await screen.findByLabelText("Email"), { target: { value: "ton@baanmali.example" } });
+    fireEvent.change(await screen.findByLabelText("Email"), { target: { value: "ton@northlight.example" } });
     await act(async () => release({ status: 200, body: { result: { ok: true }, action: "confirmed" } }));
     fireEvent.click(screen.getByRole("button", { name: "Send code" }));
     await screen.findByRole("heading", { name: "Check your email" });
