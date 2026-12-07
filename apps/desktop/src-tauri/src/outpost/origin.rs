@@ -43,7 +43,7 @@ fn https_origin(url: &Url) -> Option<String> {
 
 /// Whether `address` is an https page whose origin is one of `origins`.
 pub fn allowed(address: &str, origins: &[String]) -> bool {
-    origin_of(address).is_some_and(|origin| origins.iter().any(|allowed| *allowed == origin))
+    origin_of(address).is_some_and(|origin| origins.contains(&origin))
 }
 
 /// The origins of a step the outpost will go to: each written exactly as a browser writes an https origin, as the
@@ -86,7 +86,7 @@ impl Guard {
             return true;
         }
         let allowed = https_origin(url).is_some_and(|origin| {
-            self.origins.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|allowed| *allowed == origin)
+            self.origins.lock().unwrap_or_else(|e| e.into_inner()).contains(&origin)
         });
         if !allowed {
             self.refuse(navigating);
