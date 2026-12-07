@@ -382,6 +382,7 @@ fn diff_of(git: &Git, wt: &Path, span: &Span, e: &Entry, left: Duration) -> Resu
 /// What changed in the lane's folder `dir` since the lane started, for the Diff pane. `Err` is a short code: `not_a_lane` (a
 /// folder the app did not make, or one git does not list as a worktree of the recorded repository), `git_missing`, `unread`,
 /// `config:<setting>` (the repository's own config names a program git would run).
+#[cfg(test)]
 pub fn read(home: &Path, dir: &str) -> Result<LaneDiff, String> {
     read_with(home, dir, false)
 }

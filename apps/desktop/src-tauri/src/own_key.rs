@@ -383,7 +383,6 @@ impl Child2 {
         let mut status: Option<u16> = None;
         let mut other = String::new();
         let mut ended: Option<Out> = None;
-        let mut said = false;
         for line in BufReader::new(stdout).lines() {
             let Ok(line) = line else { break };
             if let Some(code) = line.strip_prefix(STATUS_MARK) {
@@ -395,7 +394,6 @@ impl Child2 {
             }
             match piece_of(provider, &line) {
                 Piece::Text(text) => {
-                    said = true;
                     sink(Out::Delta(text));
                 }
                 Piece::End => ended = Some(Out::Done),
@@ -408,13 +406,13 @@ impl Child2 {
             }
         }
         let code = self.slot.lock().ok().and_then(|mut c| c.as_mut().and_then(|c| c.wait().ok())).and_then(|s| s.code());
-        sink(settle(status, ended, said, code, &other));
+        sink(settle(status, ended, code, &other));
     }
 }
 
-/// How an answer ended, from its HTTP status, what its stream said, whether any text came, curl's exit code (none when it
+/// How an answer ended, from its HTTP status, what its stream said, curl's exit code (none when it
 /// was killed by Stop) and the lines that were not part of a stream.
-fn settle(status: Option<u16>, ended: Option<Out>, said: bool, code: Option<i32>, other: &str) -> Out {
+fn settle(status: Option<u16>, ended: Option<Out>, code: Option<i32>, other: &str) -> Out {
     match (status, ended) {
         (Some(200), Some(out)) => out,
         // A stream that stopped before its own end marker is an interrupted answer, not a finished one, unless Stop
@@ -737,12 +735,12 @@ mod tests {
     #[test]
     fn a_stream_that_stops_before_its_end_marker_is_an_error_unless_stop_killed_it() {
         // text came, HTTP 200, curl exited with 18 (partial transfer) or 0 (clean close) but no end marker was seen
-        assert_eq!(settle(Some(200), None, true, Some(18), ""), Out::Error(Failure::Failed));
-        assert_eq!(settle(Some(200), None, true, Some(0), ""), Out::Error(Failure::Failed));
+        assert_eq!(settle(Some(200), None, Some(18), ""), Out::Error(Failure::Failed));
+        assert_eq!(settle(Some(200), None, Some(0), ""), Out::Error(Failure::Failed));
         // killed by Stop: no exit code, so that is the person's own end
-        assert_eq!(settle(Some(200), None, true, None, ""), Out::Done);
+        assert_eq!(settle(Some(200), None, None, ""), Out::Done);
         // the end marker seen is a finished answer
-        assert_eq!(settle(Some(200), Some(Out::Done), true, Some(0), ""), Out::Done);
+        assert_eq!(settle(Some(200), Some(Out::Done), Some(0), ""), Out::Done);
     }
 
     #[test]
