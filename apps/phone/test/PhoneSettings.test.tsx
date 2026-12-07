@@ -136,6 +136,7 @@ describe("Settings", () => {
     await screen.findByTestId("settings-sheet");
     fireEvent.click(screen.getByTestId("settings-about"));
     fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByTestId("settings-sheet")).toBeNull());
     expect(set).not.toHaveBeenCalled();
     expect(localStorage.length + sessionStorage.length).toBe(0);
   });
