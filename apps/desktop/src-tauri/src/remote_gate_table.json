@@ -130,6 +130,11 @@
         "passkey": "none"
       }
     },
+    "set_role": {
+      "level": "work",
+      "permission": "manage",
+      "passkey": "each"
+    },
     "sim_list": {
       "level": "work",
       "permission": null,

@@ -1,6 +1,6 @@
 // The ways to start a thread besides the row menu (owner, 2026-11-18), against the mock bridge:
-// 1. `./` in a bot's composer lists `./thread` first (a skill named thread is `$thread`, never this row); `./thread`
-//    alone opens a new empty thread with its composer focused; `./thread <text>` opens one and sends <text> as its
+// 1. `./` in a bot's composer lists `./chat` first and its old name `./thread` after it (a skill named chat is `$chat`, never
+//    these rows); `./chat` alone opens a new empty thread with its composer focused; `./chat <text>` opens one and sends <text> as its
 //    first message (chat.send session=<new thread>), never to the main chat; mid-message it goes out as typed;
 //    inside a thread it opens a sibling thread under the same bot;
 // 2. "+ New thread" closes each bot's thread list on the rail; under a bot with no threads it shows while the bot is
@@ -62,21 +62,25 @@ test.beforeEach(async () => {
   await mock("mock.reset");
 });
 
-test("./ lists ./thread first; ./thread alone opens an empty thread with the composer focused", async ({ page }) => {
+test("./ lists ./chat then ./thread; ./chat alone opens an empty thread with the composer focused", async ({ page }) => {
   await setup(page);
   const box = page.getByTestId("composer");
   await box.click();
   await page.keyboard.type("./");
   const pick = page.getByTestId("thread-picker");
   await expect(pick).toBeVisible();
-  await expect(pick.getByTestId("thread-option")).toHaveCount(1);
-  await expect(pick.getByTestId("thread-option").first()).toContainText("./thread");
+  await expect(pick.getByTestId("thread-option")).toHaveCount(2);
+  await expect(pick.getByTestId("thread-option").first()).toContainText("./chat");
   await expect(pick.getByTestId("thread-option").first()).toContainText("New chat with Kami");
-  // the skills are `$name`: no skill row here (a skill named thread is `$thread`)
+  // the old name comes after the new one and says so
+  await expect(pick.getByTestId("thread-option").nth(1)).toContainText("./thread");
+  await expect(pick.getByTestId("thread-option").nth(1)).toContainText("Old name for ./chat");
+  // the skills are `$name`: no skill row here (a skill named chat is `$chat`)
   await expect(page.getByTestId("skill-picker")).toHaveCount(0);
-  await page.keyboard.type("th");
-  await page.keyboard.press("Enter"); // picks: the box reads `./thread `
-  await expect(box).toHaveValue("./thread ");
+  await page.keyboard.type("c");
+  await expect(pick.getByTestId("thread-option")).toHaveCount(1);
+  await page.keyboard.press("Enter"); // picks: the box reads `./chat `
+  await expect(box).toHaveValue("./chat ");
   await expect(page.getByTestId("thread-picker")).toHaveCount(0);
   await page.keyboard.press("Enter");
   const id = await created(page);
@@ -89,12 +93,12 @@ test("./ lists ./thread first; ./thread alone opens an empty thread with the com
   await expect(page.getByTestId("composer")).toHaveValue("");
 });
 
-test("./thread <text> opens a thread and sends <text> there as its first message, not to the main chat", async ({ page }) => {
+test("./chat <text> opens a thread and sends <text> there as its first message, not to the main chat", async ({ page }) => {
   await setup(page);
   await page.getByTestId("composer").click();
-  await page.keyboard.type("./thread OG 대시보드 502 원인 찾기");
+  await page.keyboard.type("./chat OG 대시보드 502 원인 찾기");
   // the token is drawn as a pill in the mirror
-  await expect(page.getByTestId("composer-mirror").locator(".cm-tok")).toHaveText("./thread");
+  await expect(page.getByTestId("composer-mirror").locator(".cm-tok")).toHaveText("./chat");
   await page.keyboard.press("Enter");
   const id = await created(page);
   await expect.poll(async () => (await calls("chat.send")).map((c) => c.params)).toEqual([{ bot: "kami", session: id, text: "OG 대시보드 502 원인 찾기" }]);
@@ -106,28 +110,28 @@ test("./thread <text> opens a thread and sends <text> there as its first message
   expect((await mock("mock.submits")).submits.filter((s: { session?: string }) => !s.session)).toEqual([]);
 });
 
-test("./thread mid-message, ./threads and a path go out as typed", async ({ page }) => {
+test("./chat and ./thread mid-message, ./chats and a path go out as typed", async ({ page }) => {
   await setup(page);
   await openChat(page, "friren"); // a bot with no turn running, so the send goes out at once
   await page.getByTestId("composer").click();
-  await page.keyboard.type("run ./thread later");
+  await page.keyboard.type("run ./chat later");
   await expect(page.getByTestId("thread-picker")).toHaveCount(0);
   await page.keyboard.press("Enter");
-  await expect.poll(async () => (await calls("chat.send")).map((c) => c.params.text)).toEqual(["run ./thread later"]);
+  await expect.poll(async () => (await calls("chat.send")).map((c) => c.params.text)).toEqual(["run ./chat later"]);
   expect(await calls("thread.create")).toEqual([]);
   // `./b` is a path: no picker
   await page.getByTestId("composer").fill("./b");
   await expect(page.getByTestId("thread-picker")).toHaveCount(0);
 });
 
-test("inside a thread, ./thread opens a sibling thread under the same bot", async ({ page }) => {
+test("inside a thread, ./chat opens a sibling thread under the same bot", async ({ page }) => {
   await setup(page);
-  // the first thread: `./thread` alone in the main chat (the row menu's New thread left with the sidebar)
+  // the first thread: `./chat` alone in the main chat (the row menu's New thread left with the sidebar)
   await page.getByTestId("composer").click();
-  await page.keyboard.type("./thread ");
+  await page.keyboard.type("./chat ");
   await page.keyboard.press("Enter");
   const first = await created(page);
-  await page.keyboard.type("./thread 두 번째 일");
+  await page.keyboard.type("./chat 두 번째 일");
   await page.keyboard.press("Enter");
   await expect.poll(async () => (await calls("thread.create")).length).toBe(2);
   const chat = page.getByTestId("thread-chat");
@@ -238,4 +242,22 @@ test("shots: sidebar with threads (no New thread line), the ./th picker, the row
     await page.screenshot({ path: join(SHOTS, `thread-entry-menu-${theme}.png`), animations: "disabled", caret: "initial" });
     await page.keyboard.press("Escape");
   }
+});
+
+// Item 308b: `./thread` is the old name of `./chat` and opens the same page, for a while.
+test("./thread, the old name of ./chat, still opens a thread and sends its text there", async ({ page }) => {
+  await setup(page);
+  await page.getByTestId("composer").click();
+  await page.keyboard.type("./thread 옛 이름으로 시작");
+  await expect(page.getByTestId("composer-mirror").locator(".cm-tok")).toHaveText("./thread");
+  await page.keyboard.press("Enter");
+  const id = await created(page);
+  await expect.poll(async () => (await calls("chat.send")).map((c) => c.params)).toEqual([{ bot: "kami", session: id, text: "옛 이름으로 시작" }]);
+  expect((await calls("thread.create"))[0].params.bot).toBe("kami");
+  // and the picker's old row takes the box to `./thread `
+  await openChat(page, "kami");
+  await page.getByTestId("composer").click();
+  await page.keyboard.type("./th");
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("composer")).toHaveValue("./thread ");
 });

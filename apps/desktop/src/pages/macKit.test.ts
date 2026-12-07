@@ -8,7 +8,7 @@ import { pathKey } from "../sessions/folders";
 import type { LoginStatus } from "../settings/accounts/native";
 import { macKit, type MacKitSources } from "./macKit";
 
-const PROJECT = "/Users/mali/baanmali-preorder";
+const PROJECT = "/Users/mali/northlight-portal";
 
 /** The agents a Mac has, as the shell lists them: pi cannot ask before a tool runs (item 139), so the Code page's box never offers it. */
 const AGENTS: AgentInfo[] = [

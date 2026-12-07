@@ -36,6 +36,22 @@ export function lineAround(text: string, at: number, qLen: number): string {
   return `${from > 0 ? "…" : ""}${line.slice(from, keep).trim()}${keep < line.length ? "…" : ""}`;
 }
 
+/** The offset in `text` of the character whose lower case holds offset `lowerAt` of `text.toLowerCase()`. Lower-casing can change
+ *  a text's length (`İ` becomes `i` and a combining dot, two units), so an offset found in the lowered copy is not an offset in the
+ *  text, and cutting the line by it would show the wrong one. Walks by code point, only for a hit, so a keystroke's scan of the
+ *  index stays a plain `indexOf`. */
+export function originalOffset(text: string, lowerAt: number): number {
+  let lower = 0;
+  let orig = 0;
+  for (const ch of text) {
+    const next = lower + ch.toLowerCase().length;
+    if (lowerAt < next) return orig;
+    lower = next;
+    orig += ch.length;
+  }
+  return text.length;
+}
+
 /** What a thread looked like when it was read: a change in either means its messages are read again. */
 export const stampOf = (row: { last?: number; started_at: number; message_count: number }): string => `${row.last ?? row.started_at}:${row.message_count}`;
 
@@ -77,7 +93,10 @@ export class MessageIndex {
       for (const m of doc.msgs) {
         const at = m.lower.indexOf(q);
         if (at === -1) continue;
-        out.set(key, { id: m.id, line: lineAround(m.text, at, q.length) });
+        // `at` indexes the lowered copy; the line is cut from the original, so both ends are mapped back to it
+        const from = originalOffset(m.text, at);
+        const to = originalOffset(m.text, at + q.length - 1);
+        out.set(key, { id: m.id, line: lineAround(m.text, from, Math.max(1, to - from + 1)) });
         break;
       }
     }

@@ -116,4 +116,8 @@ export const phone: Record<keyof typeof en, string> = {
   "phone.search": "검색",
   "phone.settings": "설정",
   "phone.account": "계정",
+  // the morning brief (item 350a)
+  "phone.brief": "아침 브리핑",
+  "phone.briefDismiss": "아침 브리핑 닫기",
+  "phone.briefMark": "일일 요약",
 };

@@ -152,7 +152,8 @@ Read its report for what it did NOT do or could not check, then:
      base, and `delete-merged.sh <number>` then deletes its branch.
 
    Merge trains (one branch and one CI run for several items) were used from 29 Nov to 2 Dec 2026, and stopped when the
-   owner asked for one pull request per ticket instead of one big one.
+   owner asked for one pull request per ticket instead of one big one. The queue's train since 7 Dec 2026 (section 2d)
+   keeps one pull request and one merge commit per ticket, and shares only the CI run.
 
 **When CI is down** (GitHub's status page, or runs that never start), gate on this Mac instead:
 `.claude/skills/lead-merge/scripts/gate.sh <item worktree>` installs, runs every package's tests, type checks and the
@@ -225,6 +226,28 @@ to it; the tests are `scripts/merge-queue.test.mjs`.
 - **`cr-sweep.sh` keeps its state in the queue's folder** (`MERGE_QUEUE_DIR`): the wait file, the merge messages, the
   briefs, the fixer markers and the launch log. It starts only when that folder and its `briefs` and `merge-msgs` are
   this user's own, not links, and mode 700, and it writes each file beside its place and moves it in.
+
+## 2d. The merge train (item mtrain, 7 Dec 2026)
+
+A full run takes about 12 minutes, so one merge a run took about 6 hours for 30 entries. `scripts/merge-train.sh`, which
+each pass of the queue calls first while `TRAIN` is above 1 (3 by default; `TRAIN=1` turns it off), tests several
+entries on one run:
+
+- **Who rides:** up to `TRAIN` entries, in queue order, open into alpha, green on their own heads, clean with CodeRabbit
+  (unless `CR_GATE=off`), and merging into alpha and into each other without a conflict. A stacked entry waits and
+  takes no place. One that conflicts with the entries before it is left for a later train ("left for a later train").
+  The front must qualify and at least two must, or there is no train and the pass goes on one entry at a time.
+- **The train:** alpha plus one merge commit per entry, made in the lead's repository with `git merge-tree` and
+  `git commit-tree` (no worktree is touched), each exactly the commit `finish-item.sh` makes (`git merge --no-ff <head>
+  -F <message>`, the same message file), pushed as `train/<alpha's first 8>-<n>` with a run started on it.
+- **Green:** if alpha and every entry's branch are still where the train found them, drafts are marked ready and alpha
+  is fast-forwarded to the train's commit, never forced: each pull request merges through its own merge commit. Alpha
+  moving at any point drops the train and builds it again (up to `TRAIN_RESTARTS`, 3).
+- **Red:** the first half (rounded up) is tried on its own run, and so on. Down to one, that entry is written to
+  `merge-train-single.txt` and goes by the queue's own path (a run with alpha, one re-run, then held): no entry is held
+  for the red run of a train it was not alone in.
+- The train branch is deleted once its run has answered. The log says "train train/<sha>-<n>: #41 #42 #43 on alpha
+  <sha>", then green or red, and "alpha now <sha>: 3 merged on one run". Tests: `scripts/merge-train.test.mjs`.
 
 ## 3. Merge, mark, push, clean up
 

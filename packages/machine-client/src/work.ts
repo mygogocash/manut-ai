@@ -6,6 +6,8 @@ import type { Message } from "./session";
  *  to a connection that may read `projects`; to any other it sends the kind alone, which reads here as no project named. A machine from before roles
  *  sends none, and then `MachineStatus.role` is left out, which every pick reads as Anything. */
 export type MachineRoleStatus = { kind: "any" } | { kind: "named" } | { kind: "projects"; projects: string[] };
+/** The most projects "These projects only" may name, as the machine holds it (apps/desktop's role.ts): a `set_role` naming more is not sent (item 278g). */
+export const ROLE_PROJECTS_MAX = 20;
 export interface MachineStatus {
   name: string;
   atOnce: number;

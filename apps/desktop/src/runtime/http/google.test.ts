@@ -40,7 +40,7 @@ const SHEET_URL = "https://docs.google.com/spreadsheets/d/sheet1/edit";
 
 const sheetJson = (over: Record<string, unknown> = {}) => ({
   id: "sheet1",
-  title: "Manut AI books: Baan Mali",
+  title: "Manut AI books: Northlight Studio",
   tab: "Books",
   url: SHEET_URL,
   appended: [
@@ -120,7 +120,7 @@ describe("reading where Google Sheets stands", () => {
       state: "working",
       connectedAt: (T0 - 86_400_000) / 1000,
       sheet: {
-        title: "Manut AI books: Baan Mali",
+        title: "Manut AI books: Northlight Studio",
         url: SHEET_URL,
         sent: [
           { month: "2026-10", at: (T0 - 3_600_000) / 1000, rows: 41, outcome: "confirmed" },
@@ -138,7 +138,7 @@ describe("reading where Google Sheets stands", () => {
     mode.now = { status: { status: 200, json: workingJson({ sheet: null }) } };
     expect(await ask("google.status", {})).toEqual({ shop: SHOP_A.id, state: "working", connectedAt: (T0 - 86_400_000) / 1000, sheet: null });
     mode.now = { status: { status: 200, json: workingJson({ state: "broken", broken: { at: iso(T0 + 1000), reason: "invalid_grant", words: "x" } }) } };
-    expect(await ask("google.status", {})).toMatchObject({ state: "broken", since: (T0 + 1000) / 1000, reason: "invalid_grant", sheet: { title: "Manut AI books: Baan Mali" } });
+    expect(await ask("google.status", {})).toMatchObject({ state: "broken", since: (T0 + 1000) / 1000, reason: "invalid_grant", sheet: { title: "Manut AI books: Northlight Studio" } });
   });
 
   it("is off, no failure, while the API says google_not_configured, and tells that 503 from an outage", async () => {
@@ -173,7 +173,7 @@ describe("reading where Google Sheets stands", () => {
     served!.ended[SHOP_A.id] = { error: "unlinked", at: iso(NOW - 60_000) };
     const out = await refusal(ask("google.status", {}));
     expect(out?.code).toBe("unlinked");
-    expect(out?.message).toContain("Baan Mali");
+    expect(out?.message).toContain("Northlight Studio");
     expect(events.some((e) => e.event === "shops.update")).toBe(true);
   });
 });

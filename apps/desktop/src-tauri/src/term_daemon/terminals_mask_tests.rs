@@ -3,6 +3,7 @@
 //! from made-up pieces, and the test first checks that the shared patterns do find it, so a changed pattern cannot make
 //! a test pass by hiding nothing.
 use super::super::mask_stream::HOLD_TIME;
+use super::super::scanner::{ScannerSnapshot, State};
 use super::*;
 
 /// Made-up keys, one from each of three families. None is a real credential.
@@ -476,4 +477,58 @@ fn legacy_lane_stderr_is_dropped_and_a_masked_lanes_is_kept() {
             assert!(new.live[&id].ring.dropped() > 0);
         }
     }
+}
+
+/// Item 205f: a handover inside a control sequence carries where the scanner stood, with a CSI's parameters and nothing of
+/// an OSC's payload, and the manifest that holds it reads back whole. In text nothing is carried and the manifest's bytes
+/// have no field for it, so a successor from before this item reads them as before.
+#[test]
+fn a_handover_carries_the_scanner_s_place_and_no_text() {
+    let cases: [(&[u8], Option<(State, Option<&str>)>); 3] = [
+        (b"$ vim\r\n\x1b[?10", Some((State::Csi, Some("?10")))),
+        (b"$ x\r\n\x1b]0;my secret-ish title", Some((State::Osc, None))),
+        (b"$ ls\r\n", None),
+    ];
+    for (bytes, want) in cases {
+        let mut terminals = Terminals::default();
+        let mut t = bare(SessionKind::Terminal);
+        let now = Instant::now();
+        t.output(bytes.to_vec(), now, &mut vec![]);
+        terminals.live.insert(t.record.id.clone(), t);
+        terminals.flush_held(now);
+        let manifest = terminals.snapshot().unwrap().manifest;
+        let carried = manifest.sessions[0].scanning.clone();
+        assert_eq!(carried.as_ref().map(|s| (s.state, s.sequence.as_deref())), want);
+        let json = serde_json::to_vec(&manifest).unwrap();
+        assert!(!String::from_utf8_lossy(&json).contains("secret-ish"), "an OSC's payload crossed");
+        assert_eq!(String::from_utf8_lossy(&json).contains("scanning"), want.is_some());
+        assert_eq!(Manifest::decode(&json).unwrap(), manifest);
+    }
+}
+
+/// A manifest whose carried scanner state holds text, or that carries one for a lane, is refused before anything is adopted.
+#[test]
+fn a_manifest_carrying_text_in_the_scanner_s_place_is_refused() {
+    let mut old = Terminals::default();
+    let mut t = bare(SessionKind::Terminal);
+    t.record.status = SessionState::Exited { code: Some(0) };
+    old.live.insert(t.record.id.clone(), t);
+    let base = old.snapshot().unwrap().manifest;
+    let place = |state, sequence: &str| ScannerSnapshot {
+        state,
+        sequence: Some(sequence.to_owned()),
+        utf8_remaining: 0,
+        utf8_lead: 0,
+    };
+    let mut ok = base.clone();
+    ok.sessions[0].scanning = Some(place(State::Csi, "1;2"));
+    assert!(ok.validate().is_ok());
+    for bad in [place(State::Osc, "0;title"), place(State::Csi, "password")] {
+        let mut m = base.clone();
+        m.sessions[0].scanning = Some(bad);
+        assert!(m.validate().is_err());
+    }
+    let mut lane = ok.clone();
+    lane.sessions[0].session.kind = SessionKind::Lane;
+    assert!(lane.validate().is_err());
 }

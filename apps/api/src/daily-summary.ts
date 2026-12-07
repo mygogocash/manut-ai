@@ -27,7 +27,7 @@ import type { UsageState } from "./model-meter";
 import { bangkokMonth, ceilSatang, costMillisatang, gatewaySettings, MILLISATANG_PER_SATANG, priceOf,
   worstCaseMillisatang, type GatewaySettingsEnv } from "./model-price";
 import type { ChatRequest, ModelProvider } from "./model-provider";
-import { callerOf, readShop, type PeopleEnv } from "./people";
+import { callerOf, ownerActor, readShop, type PeopleEnv } from "./people";
 import { shownCap } from "./self-serve-cap";
 import { isHour, isLanguage, isMinute, isTimeZone, type SummaryLanguage, type SummarySwitch } from "./summary-store";
 import { authCall, scheduleStub, tenantCall, type TenantDataEnv } from "./tenant-data";
@@ -113,7 +113,7 @@ export async function summaryRoute(request: Request, url: URL, env: SummaryEnv):
     // stops even if the clock cannot be told now.
     if (next.on && !(await setClock(env, shop.tenant, next))) return json({ error: "summary_unavailable" }, 503);
     const written = await tenantCall(env, shop.tenant, "/summary", { method: "POST",
-      headers: { "content-type": "application/json", "x-summary": "1" }, body: JSON.stringify({ tenant: shop.tenant, ...change }) }).catch(() => null);
+      headers: { "content-type": "application/json", "x-summary": "1" }, body: JSON.stringify({ tenant: shop.tenant, ...change, actor: ownerActor(caller) }) }).catch(() => null);
     if (!written?.ok) {
       await written?.body?.cancel();
       if (next.on) {
@@ -133,7 +133,20 @@ export async function summaryRoute(request: Request, url: URL, env: SummaryEnv):
     // the same hour, so a failure here is not a failed save: the answer says what was kept.
     // The clock follows the record the store committed, not `next`: an edit that left the switch out may have met a turn-off that
     // finished after this request read the record, and the store kept that.
-    if (kept.on) await setClock(env, shop.tenant, kept);
+    // A turn-on is never answered as on with no clock behind it: nothing would ever run, and the owner would believe it did.
+    // The clock is tried once more; if that fails too the switch is put back off (only if it is still the very record this
+    // request wrote, so another device's later change is never undone) and the answer is a failed save, which the app shows
+    // and reads the switch again after. The first clock, if it was armed, finds the switch off at its hour and removes itself.
+    if (kept.on && !(await setClock(env, shop.tenant, kept)) && !(await setClock(env, shop.tenant, kept))) {
+      const stored = await readSwitchOf(env, shop.tenant);
+      if (stored?.on && stored.updatedAt === kept.updatedAt) {
+        const back = await tenantCall(env, shop.tenant, "/summary", { method: "POST",
+          headers: { "content-type": "application/json", "x-summary": "1" },
+          body: JSON.stringify({ tenant: shop.tenant, on: false }) }).catch(() => null);
+        await back?.body?.cancel();
+      }
+      return json({ error: "summary_unavailable" }, 503);
+    }
     if (!kept.on) {
       await removeClock(env, shop.tenant);
       // Another device can turn the summary on between this switch write and the removal above, and the removal would then take

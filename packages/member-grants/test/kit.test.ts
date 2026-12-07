@@ -27,12 +27,13 @@ describe("Kit's dial", () => {
     expect(DEFAULT_KIT_LEVEL).toBe("asks_every_time");
   });
 
-  // Every level against every kind of step, inside the project, with no rule kept. Reading and checks never ask
-  // ("Reading files and running the tests do not"); each level adds what the canvas's line says it does alone; going
-  // live and what nobody can read ask at every level.
+  // Every level against every kind of step, inside the project, with no rule kept. Reading never asks; a check asks at
+  // Edits alone only (item 287, the owner on 6 Dec 2026: an agent there may edit a test alone but asks before running
+  // it), and offers no kept rule; each level adds what the canvas's line says it does alone; going live and what nobody
+  // can read ask at every level.
   const table: Record<KitAction, Record<KitLevel, unknown>> = {
     read: { asks_every_time: alone, edits_alone: alone, edits_and_safe_commands: alone, everything_in_project: alone },
-    check: { asks_every_time: alone, edits_alone: alone, edits_and_safe_commands: alone, everything_in_project: alone },
+    check: { asks_every_time: alone, edits_alone: ask(false), edits_and_safe_commands: alone, everything_in_project: alone },
     edit: { asks_every_time: ask(false), edits_alone: alone, edits_and_safe_commands: alone, everything_in_project: alone },
     change: { asks_every_time: ask(true), edits_alone: ask(true), edits_and_safe_commands: alone, everything_in_project: alone },
     install: { asks_every_time: ask(true), edits_alone: ask(true), edits_and_safe_commands: ask(true), everything_in_project: alone },
@@ -71,6 +72,18 @@ describe("rules no level or data can change", () => {
         expect(kitDecide({ action, outside: false, holdsSecret: true, alwaysAllowed: true }, level, project, now)).toEqual(ask(false));
     // a read or a check saves nothing, so a key in the change does not stop it
     expect(kitDecide({ action: "check", outside: false, holdsSecret: true }, "asks_every_time", project, now)).toEqual(alone);
+  });
+
+  // Item 287 (the owner, 6 Dec 2026, answering item 88's question): at Edits alone an agent may edit a test alone but
+  // asks before running it, since the run would carry out what it edited with nobody having seen it.
+  it("at Edits alone, a check asks, a kept rule does not let it go, and the edit before it still goes alone", () => {
+    expect(kitDecide({ action: "edit", outside: false }, "edits_alone", project, now)).toEqual(alone);
+    expect(kitDecide({ action: "check", outside: false }, "edits_alone", project, now)).toEqual(ask(false));
+    expect(kitDecide({ action: "check", outside: false, alwaysAllowed: true }, "edits_alone", project, now)).toEqual(ask(false));
+    expect(kitDecide({ action: "check", outside: false, holdsSecret: true }, "edits_alone", project, now)).toEqual(ask(false));
+    expect(mayAlwaysAllow("check")).toBe(false);
+    // a broken level is the lowest, where every edit asked, so a check there still runs alone
+    expect(kitDecide({ action: "check", outside: false }, "edits" as KitLevel, project, now)).toEqual(alone);
   });
 
   it("asks for a step nobody can read, at every level, and keeps no rule for it", () => {
@@ -152,5 +165,37 @@ describe("in step with the rest of the team (decide)", () => {
     const sneaky = [{ id: "kit", capabilities: [{ id: "run_command", access: "read", needsConnection: true }] }] as unknown as Roster;
     expect(kitDecide({ action: "install", outside: false }, "asks_every_time", project, now, sneaky)).toEqual(ask(true));
     expect(kitDecide({ action: "live", outside: false }, "everything_in_project", project, now, sneaky)).toEqual(ask(false));
+  });
+});
+
+// Item 309b (the owner, 6 Dec 2026): an agent's reads inside the project folder go without asking, reads outside it are
+// stopped and shown (never alone), and a read of a file that looks like it holds keys is refused, inside the folder too.
+// One cell per level for each of the three, so a change to any one level's answer fails a named test.
+describe("what Kit may read without asking (item 309b)", () => {
+  const refused = { answer: "refused", reason: "key_file" } as const;
+  const blocked = { answer: "blocked", reason: "outside_project" } as const;
+  const cells: { name: string; step: Parameters<typeof kitDecide>[0]; want: unknown }[] = [
+    { name: "a read inside the folder goes alone", step: { action: "read", outside: false }, want: alone },
+    { name: "a read outside the folder is stopped, never alone", step: { action: "read", outside: true }, want: blocked },
+    { name: "a key file inside the folder is refused", step: { action: "read", outside: false, keyFile: true }, want: refused },
+    { name: "a key file outside the folder is refused", step: { action: "read", outside: true, keyFile: true }, want: refused },
+    { name: "a kept rule does not let a key file through", step: { action: "read", outside: false, keyFile: true, alwaysAllowed: true }, want: refused },
+    { name: "a check that names a key file is refused", step: { action: "check", outside: false, keyFile: true }, want: refused },
+  ];
+  for (const c of cells)
+    for (const level of KIT_LEVELS)
+      it(`${level}: ${c.name}`, () => {
+        expect(kitDecide(c.step, level, project, now)).toEqual(c.want);
+      });
+
+  it("refuses a key file in practice and with no project too, where nothing else would answer first", () => {
+    const practising = newConnection(T0);
+    expect(kitDecide({ action: "read", outside: false, keyFile: true }, "asks_every_time", practising, T0 + DAY)).toEqual(refused);
+    expect(kitDecide({ action: "read", outside: false, keyFile: true }, "everything_in_project", null, now)).toEqual(refused);
+  });
+
+  it("leaves every send, post, pay and delete asking as it did", () => {
+    for (const action of ["push", "live", "delete", "install", "change"] as const)
+      expect(kitDecide({ action, outside: false }, "asks_every_time", project, now)).toEqual(ask(action !== "live"));
   });
 });

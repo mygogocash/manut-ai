@@ -8,7 +8,7 @@ import type { ShopLeft, ShopRow } from "../lib/protocol";
 import { SideMenu, shopNotice } from "./Sidebar";
 import { moveIn, shopItems, shopLabel } from "./ShopSwitcher";
 
-const A: ShopRow = { id: "pilot:a", name: "Baan Mali", owner: "Fon", role: "owner" };
+const A: ShopRow = { id: "pilot:a", name: "Northlight Studio", owner: "Fon", role: "owner" };
 const B: ShopRow = { id: "pilot:b", name: "Ran Pa Noi", owner: "Noi", role: "helper" };
 const noop = () => {};
 
@@ -44,7 +44,7 @@ describe("the shop switcher", () => {
   it("lists the shops with their role in words and a tick on the one shown", () => {
     setLang("en");
     expect(shopItems([A, B], B.id)).toEqual([
-      { id: A.id, name: "Baan Mali", role: "Owner", current: false },
+      { id: A.id, name: "Northlight Studio", role: "Owner", current: false },
       { id: B.id, name: "Ran Pa Noi", role: "Helper", current: true },
     ]);
     expect(shopLabel({ name: "" })).toBe("Your workspace");
@@ -66,7 +66,7 @@ describe("the shop switcher", () => {
 describe("the notice that a shop's place ended", () => {
   const left: ShopLeft[] = [
     { id: B.id, name: "Ran Pa Noi", owner: "Noi", why: "removed", at: Date.UTC(2026, 10, 22, 3) / 1000 },
-    { id: A.id, name: "Baan Mali", owner: "Fon", why: "gone", at: null },
+    { id: A.id, name: "Northlight Studio", owner: "Fon", why: "gone", at: null },
   ];
 
   it("says the newest one not dismissed, above the person's name, with a way to dismiss it", () => {
@@ -76,7 +76,7 @@ describe("the notice that a shop's place ended", () => {
     expect(notice?.text).toBe("You no longer have access to Ran Pa Noi. Noi removed you on Sunday, November 22. Ask Noi if this is a mistake");
     notice?.dismiss();
     expect(dismissed).toEqual([B.id]);
-    expect(shopNotice({ left, dismissed: [B.id] }, noop)?.text).toBe("Baan Mali is no longer one of your workspaces");
+    expect(shopNotice({ left, dismissed: [B.id] }, noop)?.text).toBe("Northlight Studio is no longer one of your workspaces");
     expect(shopNotice({ left, dismissed: [A.id, B.id] }, noop)).toBeNull();
     const html = menu([A], notice);
     expect(html).toMatch(/role="status"[^>]*data-testid="shop-notice"/);

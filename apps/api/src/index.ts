@@ -360,10 +360,11 @@ async function ingressRateGate(request: Request, pathname: string, env: Env, art
   else if (relay) binding = relay.role === "socket" ? env.RELAY_HOST_LIMITER : env.RELAY_PHONE_LIMITER;
   else return null;
 
-  // The web contract: every answer under /v1/web/ is no-store, the limiter's own failures included.
-  // A chat link's public answers carry the public headers whatever stops them here, the limiter's own failures included.
-  const noStore: Record<string, string> = pathname.startsWith("/v1/web/") ? { "cache-control": "no-store" } :
-    isPublicChatPath(pathname) ? { ...PUBLIC_CHAT_HEADERS } : {};
+  // The web contract: every answer under /v1/web/ is no-store, the limiter's own failures included. So are the search's and
+  // the chat's, whose routes answer no-store: a refusal here comes before the route runs, so it must say the same
+  // (CodeRabbit on #518). A chat link's public answers carry the public headers whatever stops them here.
+  const noStore: Record<string, string> = pathname.startsWith("/v1/web/") || pathname === SEARCH_PATH || isChatPath(pathname)
+    ? { "cache-control": "no-store" } : isPublicChatPath(pathname) ? { ...PUBLIC_CHAT_HEADERS } : {};
   if (!binding || !key) return Response.json({ error: "rate_limit_unavailable" }, { status: 503, headers: noStore });
   try {
     const { success } = await binding.limit({ key });

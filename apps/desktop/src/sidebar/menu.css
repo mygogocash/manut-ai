@@ -84,12 +84,14 @@
 .sb .sb-ws {
   display: flex;
   align-items: center;
-  gap: 8px;
+  /* 6px gaps and sides, and 13px words: the name gets about 80px of the 195px menu beside Hide, enough for "workspace" of the
+     default name on one line (QA of 7 Dec: it read "Your / workspa..."). */
+  gap: 6px;
   width: 100%;
   min-height: 38px;
-  padding: 0 8px;
+  padding: 0 6px;
   border-radius: var(--rad-lg);
-  font-size: var(--fs-14);
+  font-size: var(--fs-13);
   font-weight: 600;
   color: var(--ink);
   text-align: left;
@@ -124,7 +126,8 @@
   flex: 1;
   min-width: 0;
   overflow: hidden;
-  overflow-wrap: anywhere;
+  /* A word breaks only when it is longer than the line, never because a shorter one would not fit beside another. */
+  overflow-wrap: break-word;
   line-height: 1.25;
   display: -webkit-box;
   -webkit-box-orient: vertical;

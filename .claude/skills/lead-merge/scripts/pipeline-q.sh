@@ -486,6 +486,14 @@ pass() {
     return 0
   fi
   if [ -s "$alpha_note" ]; then log "alpha is green again at ${alpha:0:8}: merging goes on"; rm -f "$alpha_note"; fi
+  # A merge train (merge-train.sh, item mtrain): with TRAIN above 1 (3 by default) the front entries green on their own
+  # heads are tested together on one run and merged on its green, each through its own pull request. It merged: the pass
+  # is done. 2: stop. Anything else (no train, or nothing merged): the pass goes on as before, one entry at a time.
+  if [ "${TRAIN:-3}" != 1 ]; then
+    bash "$here/merge-train.sh"; r=$?
+    [ "$r" = 2 ] && return 2
+    if [ "$r" = 0 ]; then merged_now=1; return 0; fi
+  fi
 
   snap=$(mktemp); cp "$q" "$snap"
   ready=""; ready_how=""; inflight=""; n=0

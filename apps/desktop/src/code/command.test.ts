@@ -112,7 +112,7 @@ describe("what a step does", () => {
     ])
       expect([line, action(line)]).toEqual([line, "unknown"]);
     // the plain forms still read
-    for (const line of ["sed -n '1,20p' src/a.ts", "sed -n '/export/p' src/a.ts", "sed 's/foo/bar/g' src/a.ts", "sed -e 's|a|b|' -e '3d' src/a.ts", "awk '$3 > 100 { print $1 }' data.txt", "fd -e ts src", "rg -n checkout src"])
+    for (const line of ["sed -n '1,20p' src/a.ts", "sed -n '/export/p' src/a.ts", "sed 's/foo/bar/g' src/a.ts", "sed -e 's|a|b|' -e '3d' src/a.ts", "awk '$3 > 100 { print $1 }' data.txt", "fd ts src", "rg -n checkout src"])
       expect([line, action(line)]).toEqual([line, "read"]);
     expect(action("sed -i '' 's/foo/bar/g' src/a.ts")).toBe("change");
     expect(action("sed -i 's/a/b/w x' src/a.ts")).toBe("unknown");

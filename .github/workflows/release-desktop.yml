@@ -214,8 +214,10 @@ jobs:
           app="$(find apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/macos -maxdepth 1 -name '*.app' | head -n 1)"
           test -d "$app"
           codesign --verify --deep --strict --verbose=2 "$app"
-          # Read whole before grep, so grep -q stopping early cannot fail codesign's pipe under pipefail (shellcheck SC2337).
-          grep -q "Authority=Developer ID Application" <<<"$(codesign -dv "$app" 2>&1)"
+          # Read whole before grep, so grep -q stopping early cannot fail codesign's pipe under pipefail (shellcheck SC2337),
+          # and in its own assignment so a failed codesign stops the step even when its output named the authority.
+          details="$(codesign -dv "$app" 2>&1)" || { echo "codesign -dv failed: $details" >&2; exit 1; }
+          grep -q "Authority=Developer ID Application" <<<"$details"
           xcrun stapler validate "$app"
           spctl --assess --type execute --verbose=2 "$app"
           echo "Checked: Developer ID signature, stapled notarization ticket and Gatekeeper's assessment." >> "$GITHUB_STEP_SUMMARY"

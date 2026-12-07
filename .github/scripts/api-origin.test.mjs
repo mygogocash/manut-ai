@@ -75,6 +75,11 @@ describe("checkBuildOrigin: a release", () => {
       "https://localhost",
       "https://127.0.0.1",
       "https://[::1]",
+      "https://[::]",
+      "https://[0:0:0:0:0:0:0:1]",
+      "https://[::ffff:127.0.0.1]",
+      "https://[::ffff:127.255.255.254]",
+      "https://[::ffff:0.0.0.0]",
       "ftp://api.example.com",
     ]) {
       assert.equal(checkBuildOrigin("release", raw).ok, false, raw);
@@ -91,6 +96,29 @@ describe("checkBuildOrigin: a release", () => {
 
   it("refuses a channel it does not know", () => {
     assert.equal(checkBuildOrigin("stable", PROD).ok, false);
+  });
+});
+
+describe("checkBuildOrigin: spellings of the same host and the text the app reads", () => {
+  it("reads a terminal dot as the same host, so no release check is slipped past", () => {
+    for (const raw of ["https://dev.manut.xyz.", "https://edge.workers.dev.", "https://api.staging.example.com.."]) {
+      assert.equal(checkBuildOrigin("release", raw).ok, false, raw);
+    }
+    const nightly = checkBuildOrigin("release", "https://edge.example.net.", "https://edge.example.net");
+    assert.equal(nightly.ok, false);
+    assert.match(nightly.reason, /nightly/);
+    assert.equal(checkBuildOrigin("release", "https://edge.example.net", "https://edge.example.net.").ok, false);
+    assert.deepEqual(checkBuildOrigin("release", "https://api.example.com.:8443"), { ok: true, origin: "https://api.example.com:8443" });
+  });
+
+  it("refuses text without `://`, which the app would read as a different address", () => {
+    for (const raw of ["https:api.example.com", "https:/api.example.com", "api.example.com"]) {
+      const result = checkBuildOrigin("release", raw);
+      assert.equal(result.ok, false, raw);
+      assert.match(result.reason, /https:\/\//);
+      assert.equal(checkBuildOrigin("nightly", raw).ok, false, raw);
+    }
+    assert.equal(checkBuildOrigin("release", "HTTPS://api.example.com/").ok, true);
   });
 });
 

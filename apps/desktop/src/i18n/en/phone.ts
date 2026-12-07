@@ -119,4 +119,8 @@ export const phone = {
   "phone.search": "Search",
   "phone.settings": "Settings",
   "phone.account": "Account",
+  // the morning brief (item 350a): Home's first card, its dismiss button, and the mark on it in the Manut thread
+  "phone.brief": "Morning brief",
+  "phone.briefDismiss": "Dismiss the morning brief",
+  "phone.briefMark": "Daily summary",
 };

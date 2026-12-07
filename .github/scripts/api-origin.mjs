@@ -37,6 +37,7 @@ export function checkBuildOrigin(channel, raw, nightlyRaw = "") {
   const parsed = parse(value);
   if (!parsed.ok) return parsed;
   if (channel === "nightly") return parsed;
+  // `parsed.origin` is already without a terminal dot, so the host and the nightly comparison below are too.
   const host = new URL(parsed.origin).hostname;
   if (DEV_API_HOSTS.includes(host)) return { ok: false, reason: `a release must not carry the dev API (${host})` };
   if (host.endsWith(".workers.dev")) return { ok: false, reason: `a release must not carry a workers.dev address (${host})` };
@@ -53,6 +54,9 @@ export function checkBuildOrigin(channel, raw, nightlyRaw = "") {
 
 /** A bare https origin, in the shape `parseOrigin` in apps/desktop/src/runtime/setting.ts accepts, without loopback. */
 function parse(value) {
+  // The workflows hand the original text to Vite, and the app's `parseOrigin` adds `https://` to any text without `://`.
+  // `new URL` would accept `https:host` and `https:/host` as https, so the check requires the explicit form the app reads.
+  if (!/^https:\/\//i.test(value)) return { ok: false, reason: "the address must start with https://" };
   let url;
   try {
     url = new URL(value);
@@ -67,11 +71,20 @@ function parse(value) {
   if (url.pathname !== "/" || url.search || url.hash || value.endsWith("?") || value.endsWith("#")) {
     return { ok: false, reason: "the address must be an origin, with no path, query or fragment" };
   }
-  const host = url.hostname;
-  if (host === "localhost" || host.endsWith(".localhost") || host === "[::1]" || /^127\./.test(host) || host === "0.0.0.0") {
+  // A terminal dot names the same DNS host (`edge.example.net.`), so drop it before any comparison; otherwise the dotted
+  // spelling of the dev host, a workers.dev host or the nightly's address would slip past every release check.
+  const host = url.hostname.replace(/\.+$/, "");
+  const port = url.port ? `:${url.port}` : "";
+  // `URL` writes an IPv4-mapped IPv6 address in hex (`[::ffff:127.0.0.1]` becomes `[::ffff:7f00:1]`), so the 127.0.0.0/8
+  // range and 0.0.0.0 are matched in that form too, along with the unspecified address `[::]`.
+  const mappedLoopback = /^\[::ffff:(7f[0-9a-f]{2}|0):[0-9a-f]{1,4}\]$/.test(host);
+  if (
+    host === "localhost" || host.endsWith(".localhost") || host === "[::1]" || host === "[::]" ||
+    /^127\./.test(host) || host === "0.0.0.0" || mappedLoopback
+  ) {
     return { ok: false, reason: "a shipped build must not carry a loopback address" };
   }
-  return { ok: true, origin: `${url.protocol}//${url.host}` };
+  return { ok: true, origin: `${url.protocol}//${host}${port}` };
 }
 
 function main(argv, env) {

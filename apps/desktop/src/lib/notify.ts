@@ -14,7 +14,7 @@ import { t } from "../i18n";
 import { outsideSettings, presentOutside, routeAction, type Outside, type PresentContext, type Shown, type ShownAction } from "./outside";
 import { askTold, toldReady } from "./askTold";
 import { bringChatForward, bringLaneForward } from "../windows/holder";
-import { isMacPlatform } from "./power";
+import { isMacPlatform } from "./platform";
 import { revealHidden, showCommand } from "./secrets";
 
 export interface Note {

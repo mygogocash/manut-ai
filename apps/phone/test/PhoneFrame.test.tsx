@@ -9,7 +9,7 @@
 import type { MacBackend, MacLink, Message } from "@manut/machine-client";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { practiceBackend, type PracticeBackend } from "../../web/src/app/mac/practice";
+import { practiceBackend, type PracticeBackend } from "@manut/mobile-ui";
 import { grantFloor } from "../src/grantFloor";
 import { haptics as makeHaptics, type PluginCall } from "../src/haptics";
 import { PhoneFrame, SETTLE_MS, type PhoneDevice } from "../src/host";

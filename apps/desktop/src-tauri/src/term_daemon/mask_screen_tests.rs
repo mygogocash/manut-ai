@@ -833,3 +833,146 @@ fn apostrophes_inside_an_open_quoted_value_do_not_hide_its_opening_quote() {
     let shown = row(&page(&out), 1);
     assert!(!shown.contains("รหัส") && !shown.contains("ลับ"), "{shown}");
 }
+
+/// What `old` hands over: its flush (the last bytes the ring gets) and a successor resumed from the whole ring, with the
+/// scanner's place carried as the manifest carries it (item 205f).
+fn hand_over(old: &mut ScreenMasker, ring: &mut Vec<u8>) -> ScreenMasker {
+    ring.extend(old.flush());
+    let mut next = ScreenMasker::resumed(SIZE, ring, old.alternate(), old.drawing());
+    if let Some(s) = old.scanning() {
+        next.resume_scanning(s);
+    }
+    next
+}
+
+/// Item 205f: a key whose head was drawn before a handover and whose tail after it. The successor's shadow holds the head
+/// as cells, so the tail is read as the rest of the key they stand for, on the same row and on the next row when the head
+/// ends at the screen's edge.
+#[test]
+fn a_tail_drawn_after_a_handover_beside_its_masked_head_is_masked() {
+    for key in keys() {
+        let half = key.len() / 2;
+        let (head, tail) = key.split_at(half);
+        // the same row, and the head ending at the last column with the tail on the next row by a cursor move
+        let edge = SIZE.cols - half as u16;
+        for (at, then) in [(cup(4, 6), cup(4, 6 + half as u16)), (cup(4, edge), cup(5, 0))] {
+            let start = Instant::now();
+            let (mut old, mut ring) = on_alt(start);
+            ring.extend(old.feed(format!("{at}{head}").as_bytes(), start));
+            let mut next = hand_over(&mut old, &mut ring);
+            assert!(shows_no_part_of(&ring, &key), "the head crossed in the clear");
+            let more = [next.feed(format!("{then}{tail}").as_bytes(), start), next.flush()].concat();
+            assert!(!String::from_utf8_lossy(&more).contains(&tail[..6]), "{key}: the tail reached the page");
+            assert!(shows_no_part_of(&[ring.as_slice(), &more].concat(), &key), "{key}");
+        }
+    }
+}
+
+/// A word glued to a program's own `•` is masked too after this item: the rule cannot tell those cells from a key's. A word
+/// with a space after the bullet is not.
+#[test]
+fn a_word_after_a_bullet_and_a_space_is_shown() {
+    let out = run(&[format!("{}• notes here", cup(2, 0))], Duration::ZERO);
+    assert_eq!(row(&page(&out), 2).trim_end(), "• notes here");
+}
+
+/// Item 205f answers 205c's question: a control sequence cut at a handover is read by the successor as the rest of that
+/// sequence, as the page reads it. Here the switch to the alternate screen is cut, so without the scanner's place the
+/// successor would take `49h` for text, stay on the normal screen, and hand a key drawn by cursor moves to the page.
+#[test]
+fn a_switch_cut_at_a_handover_still_switches_the_successor() {
+    let key = &keys()[0];
+    let start = Instant::now();
+    let mut old = ScreenMasker::new(SIZE);
+    let mut ring = old.feed(b"$ vim\r\n\x1b[?10", start);
+    let mut next = hand_over(&mut old, &mut ring);
+    let chars: Vec<char> = key.chars().collect();
+    let backwards: String = (0..chars.len()).rev().map(|i| format!("{}{}", cup(7, 10 + i as u16), chars[i])).collect();
+    let more = [next.feed(format!("49h{backwards}").as_bytes(), start), next.flush()].concat();
+    assert!(next.alternate(), "the successor did not see the switch");
+    let shown = [ring.as_slice(), &more].concat();
+    assert!(shows_no_part_of(&shown, key));
+    let p = page(&shown);
+    assert!(p.screen().alternate_screen());
+    assert_eq!(row(&p, 7).trim().chars().filter(|&c| c == '•').count(), chars.len());
+}
+
+/// On the alternate screen the start of a cut sequence never left the predecessor: a CSI is rebuilt from its parameters
+/// and handed on whole when it ends, so a cut switch back to the normal screen still leaves it on the page and no `49l`
+/// is drawn as text.
+#[test]
+fn a_switch_back_cut_at_a_handover_leaves_the_alternate_screen_on_the_page() {
+    let start = Instant::now();
+    let (mut old, mut ring) = on_alt(start);
+    ring.extend(old.feed(format!("{}menu\x1b[?10", cup(0, 0)).as_bytes(), start));
+    let mut next = hand_over(&mut old, &mut ring);
+    assert!(next.alternate());
+    let more = [next.feed(b"49l$ done\r\n", start), next.flush()].concat();
+    assert!(!next.alternate());
+    let p = page(&[ring.as_slice(), &more].concat());
+    assert!(!p.screen().alternate_screen(), "the page stayed on the alternate screen");
+    assert!(!p.screen().contents().contains("49l"));
+    assert!(p.screen().contents().contains("$ done"));
+}
+
+/// The payload of an OSC cut at a handover does not travel (a title or the clipboard may hold text), and the successor drops
+/// its rest instead of drawing it as text; what follows the OSC is drawn.
+#[test]
+fn the_rest_of_an_osc_cut_at_a_handover_is_dropped_not_drawn() {
+    let start = Instant::now();
+    let (mut old, mut ring) = on_alt(start);
+    ring.extend(old.feed(format!("{}\x1b]52;c;cGFydC1vbmUt", cup(1, 0)).as_bytes(), start));
+    let carried = old.scanning().expect("inside a sequence");
+    assert_eq!((carried.state, carried.sequence.as_deref()), (State::Osc, None), "an OSC's payload travelled");
+    let mut next = hand_over(&mut old, &mut ring);
+    let more = [next.feed(b"cGFydC10d28=\x07shown", start), next.flush()].concat();
+    let p = page(&[ring.as_slice(), &more].concat());
+    assert!(!p.screen().contents().contains("cGFydC10d28"), "the payload's rest was drawn");
+    assert!(row(&p, 1).starts_with("shown"));
+}
+
+/// The scanner's place carries no text, and a place that would (an OSC's payload, letters among a CSI's parameters, a
+/// character half read) is refused by the manifest's check and ignored by a masker.
+#[test]
+fn the_carried_scanner_state_holds_no_text() {
+    let snap = |state, sequence: Option<&str>| ScannerSnapshot {
+        state,
+        sequence: sequence.map(str::to_owned),
+        utf8_remaining: 0,
+        utf8_lead: 0,
+    };
+    assert!(records::valid_scanning(&snap(State::Csi, Some("?10;2"))));
+    assert!(records::valid_scanning(&snap(State::Escape, Some("("))));
+    assert!(records::valid_scanning(&snap(State::Osc, None)));
+    for bad in [
+        snap(State::Ground, None),
+        snap(State::Osc, Some("0;title")),
+        snap(State::String, Some("q")),
+        snap(State::Csi, Some("hunter2")),
+        snap(State::Csi, Some(&"1".repeat(257))),
+        ScannerSnapshot { utf8_remaining: 1, utf8_lead: 0xe2, ..snap(State::Csi, Some("")) },
+    ] {
+        assert!(!records::valid_scanning(&bad), "{bad:?}");
+        let mut m = ScreenMasker::new(SIZE);
+        m.resume_scanning(bad);
+        assert_eq!(m.feed(b"plain", Instant::now()), b"", "held, read from text");
+        assert_eq!(m.flush(), b"plain");
+    }
+    // In text nothing is carried, so a manifest from a handover in text is byte for byte what it was before this item.
+    let start = Instant::now();
+    let mut m = ScreenMasker::new(SIZE);
+    m.feed(b"$ ls\r\nfile", start);
+    assert!(m.scanning().is_none());
+}
+
+/// 205d's pull request listed underline among the styles the alternate screen loses. vt100 0.18.1 keeps underline (and
+/// bold, dim, italic and inverse), so the render draws it; only blink and strike-through are lost (item 205f).
+#[test]
+fn underline_bold_and_inverse_reach_the_page_from_the_alternate_screen() {
+    let out = run(&[format!("{}\x1b[4mu\x1b[0;1mb\x1b[0;7mi\x1b[0m", cup(0, 0))], Duration::ZERO);
+    let p = page(&out);
+    let cell = |c| p.screen().cell(0, c).unwrap().clone();
+    assert!(cell(0).underline() && !cell(0).bold());
+    assert!(cell(1).bold() && !cell(1).underline());
+    assert!(cell(2).inverse());
+}
