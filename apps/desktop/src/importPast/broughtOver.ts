@@ -84,18 +84,26 @@ const NO_SEARCH: PastForSearch = { chats: NO_PAST, failed: NO_FAILED, loading: f
 
 /** The conversations the search reads the messages of: up to PAST_SEARCH_PER_AGENT of each agent, listed only once words are typed
  *  (`active`), so an empty box reads nothing. Kept for this run of the app per folder set, and a late answer for folders that
- *  changed meanwhile is dropped. `loading` is true from the first typed word until that list lands for these folders. */
+ *  changed meanwhile is dropped. ``loading` is true from the first typed word until a read for these folders lands in this run of the search, even when an earlier
+ *  search's answer is kept and shown meanwhile. */
 export function usePastForSearch(active: boolean, host: Pick<SessionHost, "pastRecent"> = getHost()): PastForSearch {
   const rec = useImportRecord();
   const prefs = useFolderPrefs();
   const key = historyFolders(rec, prefs).join("\n");
   const [got, setGot] = useState<{ key: string; chats: PastChat[]; failed: readonly PastChat["agent"][] } | null>(() => (keptSearch ? { key: keptSearch.key, chats: keptSearch.got.chats, failed: keptSearch.got.failed } : null));
+  // the folder set whose read has landed in this run of the search; the kept answer of an earlier search is shown meanwhile, but is
+  // not final, because conversations may have come since
+  const [fresh, setFresh] = useState<string | null>(null);
   useEffect(() => {
     if (!active || !key) return;
     let live = true;
+    setFresh(null);
     void readBroughtOver(host, key.split("\n"), PAST_SEARCH_PER_AGENT).then((g) => {
       keptSearch = { key, got: { chats: g.chats, failed: g.failed } };
-      if (live) setGot({ key, chats: g.chats, failed: g.failed });
+      if (live) {
+        setGot({ key, chats: g.chats, failed: g.failed });
+        setFresh(key);
+      }
     });
     return () => {
       live = false;
@@ -103,13 +111,33 @@ export function usePastForSearch(active: boolean, host: Pick<SessionHost, "pastR
   }, [active, key, host]);
   // a list read for other folders is never shown for these
   if (!active || !key) return NO_SEARCH;
-  return got?.key === key ? { chats: got.chats, failed: got.failed, loading: false } : { chats: NO_PAST, failed: NO_FAILED, loading: true };
+  return pastForSearchState(got, fresh, key);
+}
+
+/** What the hook returns for `key` (pure, so it is tested): another folder set's list is never shown, and a list for these folders
+ *  is still `loading` until a read of this run lands (`fresh`), so a kept empty answer does not look final. */
+export function pastForSearchState(got: { key: string; chats: PastChat[]; failed: readonly PastChat["agent"][] } | null, fresh: string | null, key: string): PastForSearch {
+  if (got?.key !== key) return { chats: NO_PAST, failed: NO_FAILED, loading: true };
+  return { chats: got.chats, failed: got.failed, loading: fresh !== key };
+}
+
+/** The note under History's list: "newest" says each agent shows only its newest HISTORY_PER_AGENT; "partial" says that, with words
+ *  typed, an agent's larger read failed so older chats of it are left out of the search (the other agent's list may be longer, so
+ *  the note does not say 30 of each); none says nothing is left out that the person could not see. */
+export function pastNote(more: boolean, typed: boolean, found: Pick<PastForSearch, "loading" | "failed">): "none" | "newest" | "partial" {
+  if (!more) return "none";
+  if (!typed || found.loading) return "newest";
+  return found.failed.length > 0 ? "partial" : "none";
 }
 
 /** The conversations the page searches and shows for typed words: the larger list for each agent whose read worked, and that
  *  agent's own rows from History's list where its larger read failed (a failed read is not "there are none"). */
 export function searchedPast(normal: readonly PastChat[], found: PastForSearch): PastChat[] {
-  if (found.loading) return [...normal];
+  // while the read is pending, a kept answer of an earlier search may be older than the normal list, so neither replaces the other
+  if (found.loading) {
+    const seen = new Set(normal.map((c) => `${c.agent}:${c.id}`));
+    return [...normal, ...found.chats.filter((c) => !seen.has(`${c.agent}:${c.id}`))].sort((a, b) => b.at - a.at);
+  }
   const failed = new Set(found.failed);
   if (!failed.size) return found.chats;
   return [...found.chats, ...normal.filter((c) => failed.has(c.agent))].sort((a, b) => b.at - a.at);

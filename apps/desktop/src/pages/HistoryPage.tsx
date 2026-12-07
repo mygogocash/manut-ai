@@ -42,7 +42,7 @@ import { AgentMark } from "../sessions/AgentMark";
 import { folderName } from "../sessions/agents";
 import { getSessions } from "../sessions/sessions";
 import { PROVIDER_NAME } from "../sidebar/usageFormat";
-import { HISTORY_PER_AGENT, searchedPast, useBroughtOver, usePastForSearch } from "../importPast/broughtOver";
+import { HISTORY_PER_AGENT, pastNote, searchedPast, useBroughtOver, usePastForSearch } from "../importPast/broughtOver";
 import { canImport } from "../importPast/ImportPast";
 import { openImport } from "../importPast/offer";
 import { jumpTo } from "../chat/parts/jump";
@@ -346,7 +346,7 @@ export function HistoryView({
   onNeeds,
   select = NO_SELECT,
   onImport,
-  pastMore = false,
+  pastMore = "none",
   reading = false,
 }: {
   /** Older chats are still being read for the search: a quiet line says the list may grow (item 302). */
@@ -354,7 +354,7 @@ export function HistoryView({
   /** Bring over… (item 101e): opens the offer of Claude Code and Codex work; not drawn without it */
   onImport?: () => void;
   /** History lists fewer past conversations of an agent than the folders brought over hold: a line under the list says so */
-  pastMore?: boolean;
+  pastMore?: "none" | "newest" | "partial";
   /** The shop shown, when the person only helps there: its past work and its activity log are its owner's, so the page says
    *  whose they are in place of the list, the search and the log's button. */
   helped?: Pick<ShopRow, "name" | "owner"> | null;
@@ -541,9 +541,9 @@ export function HistoryView({
             {t("history.reading")}
           </p>
         )}
-        {pastMore && (
+        {pastMore !== "none" && (
           <p className="none" data-testid="history-past-more">
-            {t("history.pastMore", { n: HISTORY_PER_AGENT })}
+            {pastMore === "partial" ? t("history.pastPartial") : t("history.pastMore", { n: HISTORY_PER_AGENT })}
           </p>
         )}
         {gptMore && (
@@ -662,7 +662,7 @@ export function HistoryPage() {
       helped={helpedShop(s.shops)}
       onNeeds={() => s.openPage("needs")}
       onImport={canImport() ? () => openImport() : undefined}
-      pastMore={past.more && !(typed && !pastFound.loading && pastFound.failed.length < 2)}
+      pastMore={pastNote(past.more, typed, pastFound)}
       reading={reading}
     />
   );

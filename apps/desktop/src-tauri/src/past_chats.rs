@@ -512,16 +512,63 @@ pub fn rollout_id(root: &Path, path: &Path) -> Option<String> {
 }
 
 /// The last messages of Codex thread `id` (its rollout found by name; the folder is checked against `cwd`).
+/// How long one walk of a Codex home's rollout files is reused to find conversations by id. History's search reads the
+/// messages of hundreds of conversations one after another, and each read used to walk every rollout file of the home to find
+/// its own (CodeRabbit on #716), which is hundreds of full walks for one search.
+const CODEX_PATHS_TTL: std::time::Duration = std::time::Duration::from_secs(30);
+/// Codex homes whose walk is kept at once; a real run has one, and past this the oldest are dropped.
+const CODEX_PATHS_HOMES: usize = 8;
+
+struct CodexPaths {
+    at: std::time::Instant,
+    /// conversation id to its rollout file (the newest file when an id has two)
+    by_id: std::collections::HashMap<String, PathBuf>,
+    /// walks made for this home, which a test reads to see that a second read did not walk again
+    walks: usize,
+}
+
+static CODEX_PATHS: std::sync::Mutex<Vec<(PathBuf, CodexPaths)>> = std::sync::Mutex::new(Vec::new());
+
+/// The conversation id a rollout file name ends with (`rollout-<time>-<uuid>.jsonl` or `.jsonl.zst`).
+fn rollout_file_id(name: &str) -> Option<&str> {
+    let stem = name.strip_suffix(".jsonl.zst").or_else(|| name.strip_suffix(".jsonl"))?;
+    let id = stem.get(stem.len().checked_sub(36)?..)?;
+    (is_uuid(id) && stem[..stem.len() - 36].ends_with('-')).then_some(id)
+}
+
+/// The rollout file of conversation `id` under `root`. A walk is reused for CODEX_PATHS_TTL; a miss, or a file that is gone,
+/// walks again so a conversation made a moment ago is still found. The caller still checks the path lies inside `root` and that
+/// the file's own head names this id and folder, so a reused walk grants nothing.
+fn codex_path_for(root: &Path, id: &str) -> Option<PathBuf> {
+    let mut homes = CODEX_PATHS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, c)) = homes.iter().find(|(r, _)| r == root) {
+        if c.at.elapsed() < CODEX_PATHS_TTL {
+            if let Some(p) = c.by_id.get(id).filter(|p| p.is_file()) {
+                return Some(p.clone());
+            }
+        }
+    }
+    let mut by_id = std::collections::HashMap::new();
+    for p in codex_rollouts(root, usize::MAX) {
+        if let Some(i) = p.file_name().and_then(|x| x.to_str()).and_then(rollout_file_id) {
+            by_id.entry(i.to_string()).or_insert(p);
+        }
+    }
+    let found = by_id.get(id).cloned();
+    let walks = homes.iter().find(|(r, _)| r == root).map_or(0, |(_, c)| c.walks) + 1;
+    homes.retain(|(r, _)| r != root);
+    if homes.len() >= CODEX_PATHS_HOMES {
+        homes.remove(0);
+    }
+    homes.push((root.to_path_buf(), CodexPaths { at: std::time::Instant::now(), by_id, walks }));
+    found
+}
+
 pub fn codex_messages(root: &Path, id: &str, cwd: &str) -> Result<Vec<PastMsg>, String> {
     if !is_uuid(id) {
         return Err("not a conversation id".into());
     }
-    let (plain, packed) = (format!("-{id}.jsonl"), format!("-{id}.jsonl.zst"));
-    let path = codex_rollouts(root, usize::MAX)
-        .into_iter()
-        .find(|p| p.file_name().and_then(|x| x.to_str()).is_some_and(|x| x.ends_with(&plain) || x.ends_with(&packed)))
-        .and_then(|p| inside(root, &p))
-        .ok_or("no such conversation")?;
+    let path = codex_path_for(root, id).and_then(|p| inside(root, &p)).ok_or("no such conversation")?;
     match codex_meta(&head(&path)) {
         Some((tid, seen)) if tid == id && same_folder(&seen, cwd) => {}
         _ => return Err("no such conversation".into()),
@@ -1182,6 +1229,36 @@ mod tests {
         let (ma, mb) = (codex_messages(&plain, C1, &cwds[0]).unwrap(), codex_messages(&packed, C1, &cwds[0]).unwrap());
         assert_eq!(ma.len(), 2);
         assert_eq!(mb.iter().map(|m| (m.role, m.text.clone(), m.ts)).collect::<Vec<_>>(), ma.iter().map(|m| (m.role, m.text.clone(), m.ts)).collect::<Vec<_>>());
+        for d in [plain, packed] {
+            let _ = std::fs::remove_dir_all(d);
+        }
+    }
+
+    fn walks_of(root: &Path) -> usize {
+        CODEX_PATHS.lock().unwrap().iter().find(|(r, _)| r == root).map_or(0, |(_, c)| c.walks)
+    }
+
+    #[test]
+    fn many_reads_of_one_codex_home_walk_it_once_and_a_new_or_removed_file_is_still_seen() {
+        let (plain, packed) = codex_twins("walk-once");
+        let cwd = "/Users/you/code/api";
+        assert_eq!(walks_of(&plain), 0);
+        for _ in 0..5 {
+            assert_eq!(codex_messages(&plain, C1, cwd).unwrap().len(), 2);
+        }
+        // five reads, one walk
+        assert_eq!(walks_of(&plain), 1);
+        // a file that is gone is not served from the kept walk
+        let gone = plain.join("sessions/2026/11/20").join(format!("rollout-2026-11-20T11-50-00-{C1}.jsonl"));
+        std::fs::remove_file(&gone).unwrap();
+        assert!(codex_messages(&plain, C1, cwd).is_err());
+        assert_eq!(walks_of(&plain), 2);
+        // a conversation made after the walk is found by walking again
+        std::fs::write(&gone, crate::zst::tests::PLAIN).unwrap();
+        assert_eq!(codex_messages(&plain, C1, cwd).unwrap().len(), 2);
+        assert_eq!(walks_of(&plain), 3);
+        assert_eq!(rollout_file_id(&format!("rollout-2026-11-20T11-50-00-{C1}.jsonl.zst")), Some(C1));
+        assert_eq!(rollout_file_id("rollout-x.jsonl"), None);
         for d in [plain, packed] {
             let _ = std::fs::remove_dir_all(d);
         }
