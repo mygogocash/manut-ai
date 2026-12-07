@@ -6,7 +6,7 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 13, ready to build 28, waiting on another item 2, waiting on the owner 23, later 30, parked 4.
+In flight 13, ready to build 28, waiting on another item 3, waiting on the owner 23, later 30, parked 4.
 
 ## In flight (13)
 
@@ -63,10 +63,11 @@ Everything each depends on is done, and nothing waits on the owner.
 | 333c | Manut's daily summary, the rest (#535): the desktop sends the owner's language (`runtime/http/updates.ts:118` sends it only when a caller passes one; the API keeps `en` ... | Sonnet |
 | 341g | The phone reads the workspace, the rest (#571): replying to a task chat from the phone, what a feed post opens and older pages of the feed. Size M | Sonnet |
 
-## Waiting on another item (2)
+## Waiting on another item (3)
 
 | Item | What | Waits for | Model |
 | --- | --- | --- | --- |
+| 218b | What 218 and 219 left (`docs/decisions/218b-leftovers.md`): a pull request's link in the outbox, built (the recorder keeps a turn's `gh pr create` and `glab mr create` ... | 218, 219 | Opus |
 | 264 | Grok, OpenCode and pi beside the others (rows 101d, 106b): use outside Manut AI read for each (Grok's fields once real files show whether they are per turn or running ... | 184 | Sonnet |
 | 279 | Manut AI's MCP server past threads (`docs/paradev-parity.md:200`, row 103): tools for terminals, tasks and hosts, each held to the same asks as the app's own buttons. ... | 285 | Opus |
 
