@@ -214,7 +214,8 @@ jobs:
           app="$(find apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/macos -maxdepth 1 -name '*.app' | head -n 1)"
           test -d "$app"
           codesign --verify --deep --strict --verbose=2 "$app"
-          codesign -dv "$app" 2>&1 | grep -q "Authority=Developer ID Application"
+          # Read whole before grep, so grep -q stopping early cannot fail codesign's pipe under pipefail (shellcheck SC2337).
+          grep -q "Authority=Developer ID Application" <<<"$(codesign -dv "$app" 2>&1)"
           xcrun stapler validate "$app"
           spctl --assess --type execute --verbose=2 "$app"
           echo "Checked: Developer ID signature, stapled notarization ticket and Gatekeeper's assessment." >> "$GITHUB_STEP_SUMMARY"
