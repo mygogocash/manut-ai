@@ -750,9 +750,24 @@ export function JobCanvas({ canvas, covers = false }: { canvas: CanvasRef; cover
   const [reads, setReads] = useState(0);
   // Moves on when another job is shown or a new correction starts, so a request still on its way answers nobody (answerGuard).
   const guard = useRef(answerGuard()).current;
+  // The layout as the latest render has it: an answer that lands after the layout moved reads this, not the render that sent it.
+  const coversNow = useRef(covers);
+  coversNow.current = covers;
+  // The panel the latest render shows, for a save that settles after another panel was opened.
+  const panelNow = useRef<JobPanel | null>(null);
   // A correction's own: reopening Something was wrong moves only this on, so a Stop, a replay or a routine still on its way keeps its
   // ticket and settles (CodeRabbit on #527).
   const correction = useRef(answerGuard()).current;
+  // A canvas that goes (its job closed, another job shown, the app left) answers nobody: its pending requests would otherwise
+  // still pass their tickets and move focus in whatever the person is looking at by then (CodeRabbit on #615).
+  useEffect(
+    () => () => {
+      guard.next();
+      correction.next();
+    },
+    [guard, correction],
+  );
+  panelNow.current = panel;
   // Pausing or resuming the team moves a running job to paused and back, so the canvas reads the job again.
   const paused = s.bots.some((b) => b.paused);
 
@@ -835,13 +850,17 @@ export function JobCanvas({ canvas, covers = false }: { canvas: CanvasRef; cover
     store.dispatch({ type: "error", message: null });
     // A new conversation with whoever the runtime says takes questions about the job: the member, or Manut on Connected,
     // where a member has no conversations (item 238g's `askTo`).
+    // The canvas that sent the question is the only one its answer may close: one that went (unmounted, or another job shown) must not
+    // close the canvas that replaced it (CodeRabbit on #726).
+    const current = guard.ticket();
+    const jobAsked = job.id;
     const sent = await sendAsk(s, { to: "thread", bot: job.askTo ?? job.bot }, jobQuestion(job.title, words));
     asking.current = false;
     if (!sent) setAskError(store.getState().lastError || t("card.notTaken"));
     // The question's thread opens behind a canvas that covers the page, where its answer and its send error could not be seen, so the
     // canvas gives the page back, as a page opened from it does; beside the chat it stays, and a thread that was not made keeps it open
     // (CodeRabbit on #527).
-    else if (covers && sent.to === "thread") s.closeCanvas();
+    else if (coversNow.current && sent.to === "thread" && current() && shown.current === jobAsked) s.closeCanvas();
     return !!sent;
   };
 
@@ -916,9 +935,13 @@ export function JobCanvas({ canvas, covers = false }: { canvas: CanvasRef; cover
     routineDispatch(step.action);
     if (step.action.type === "done") {
       setRoutineAdded(true);
-      setPanel(null);
-      // the form and its focused Add button go: the focus returns to the canvas, as for every other form that closes
-      focusInCanvas("job-again");
+      // The save is settled, but the panel closes only while it is still the routine form: a person who opened Something was wrong
+      // meanwhile keeps that form and its focus (CodeRabbit on #615).
+      if (panelNow.current === "again") {
+        setPanel(null);
+        // the form and its focused Add button go: the focus returns to the canvas, as for every other form that closes
+        focusInCanvas("job-again");
+      }
     }
   };
 

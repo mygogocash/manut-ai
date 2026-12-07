@@ -271,6 +271,97 @@ describe("the job canvas, mounted", () => {
     expect(document.activeElement).toBe(q("job-again"));
   });
 
+  it("reads the layout when the question's thread opens, not when it was sent (CodeRabbit on #615)", async () => {
+    const job = await demoJob("late-parcels");
+    vi.spyOn(getStore().actions, "missionJob").mockResolvedValue(job);
+    const thread = vi.spyOn(getStore().actions, "newThreadWith");
+    for (const [before, after] of [[false, true], [true, false]] as const) {
+      let open: (id: string | null) => void = () => {};
+      thread.mockImplementation(() => new Promise((yes) => (open = yes)));
+      refresh();
+      getStore().actions.openCanvas({ kind: "job", job: job.id });
+      act(() => root.render(<JobCanvas canvas={{ kind: "job", job: job.id }} covers={before} />));
+      await settle();
+      type(host.querySelector("textarea")!, "Why Tuesday?");
+      act(() => {
+        host.querySelector("textarea")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      });
+      // the layout moves while the question is on its way
+      act(() => root.render(<JobCanvas canvas={{ kind: "job", job: job.id }} covers={after} />));
+      await act(async () => {
+        open("t1");
+        for (let i = 0; i < 5; i++) await Promise.resolve();
+      });
+      expect(getStore().getSnapshot().ui.canvas === null, String([before, after])).toBe(after);
+      thread.mockReset();
+      act(() => root.render(null));
+    }
+  });
+
+  it("does not close the canvas that replaced the one that asked, when the question's thread opens late (CodeRabbit on #726)", async () => {
+    const job = await demoJob("late-parcels");
+    vi.spyOn(getStore().actions, "missionJob").mockResolvedValue(job);
+    const thread = vi.spyOn(getStore().actions, "newThreadWith");
+    let open: (id: string | null) => void = () => {};
+    thread.mockImplementation(() => new Promise((yes) => (open = yes)));
+    refresh();
+    getStore().actions.openCanvas({ kind: "job", job: job.id });
+    act(() => root.render(<JobCanvas canvas={{ kind: "job", job: job.id }} covers={true} />));
+    await settle();
+    type(host.querySelector("textarea")!, "Why Tuesday?");
+    act(() => {
+      host.querySelector("textarea")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    });
+    // the asking canvas goes and another opens before the thread does
+    act(() => root.render(null));
+    getStore().actions.openCanvas({ kind: "job", job: job.id });
+    await act(async () => {
+      open("t1");
+      for (let i = 0; i < 5; i++) await Promise.resolve();
+    });
+    expect(getStore().getSnapshot().ui.canvas).not.toBeNull();
+    thread.mockReset();
+  });
+
+  it("keeps the correction form and its focus when a routine save settles after Something was wrong was reopened", async () => {
+    let finish: (v: unknown) => void = () => {};
+    vi.spyOn(getStore().actions, "routineCreate").mockImplementation(() => new Promise((yes) => (finish = yes)) as never);
+    await sentWrong(await demoJob("late-parcels"));
+    act(() => q("job-remember-no")!.click());
+    act(() => q("job-again")!.click());
+    act(() => q("routine-add")!.click());
+    // the routine is still being saved when the owner opens Something was wrong again
+    act(() => q("job-wrong")!.click());
+    q("job-wrong-text")!.focus();
+    await act(async () => {
+      finish({ routine: { id: "rt-1", name: "x" } });
+      for (let i = 0; i < 5; i++) await Promise.resolve();
+    });
+    expect(q("job-wrong-text")).not.toBeNull();
+    expect(document.activeElement).toBe(q("job-wrong-text"));
+  });
+
+  it("moves no focus when the canvas that saved a routine is gone before the save settles", async () => {
+    let finish: (v: unknown) => void = () => {};
+    const create = vi.spyOn(getStore().actions, "routineCreate").mockImplementation(() => new Promise((yes) => (finish = yes)) as never);
+    refresh();
+    await mount(await demoJob("late-parcels"));
+    act(() => q("job-again")!.click());
+    act(() => q("routine-add")!.click());
+    // the save is really on its way, so the later steps can fail
+    expect(create).toHaveBeenCalledTimes(1);
+    act(() => root.render(null));
+    const elsewhere = document.createElement("textarea");
+    document.body.append(elsewhere);
+    elsewhere.focus();
+    await act(async () => {
+      finish({ routine: { id: "rt-1", name: "x" } });
+      for (let i = 0; i < 5; i++) await Promise.resolve();
+    });
+    expect(document.activeElement).toBe(elsewhere);
+    elsewhere.remove();
+  });
+
   it("keeps a Stop that failed settling when Something was wrong is reopened meanwhile", async () => {
     const working = await demoJob("weekend-replies");
     let fail: (e: Error) => void = () => {};
