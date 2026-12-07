@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { ME, REPO, ghCalls, pullRequest, pullState, setOpen, setPull, standInGh } from "./stand-in-gh.mjs";
+import { ME, REPO, ghCalls, pullRequest, pullState, setBased, setOpen, setPull, standInGh } from "./stand-in-gh.mjs";
 
 const scripts = dirname(fileURLToPath(import.meta.url));
 const scratch = mkdtempSync(join(tmpdir(), "item-pr-"));
@@ -241,6 +241,82 @@ describe("open-pr.sh", () => {
   });
 });
 
+describe("open-pr.sh for a stacked pull request (item 299f)", () => {
+  /** open-pr.sh's world with feat/parent on GitHub, its open pull request #30, and feat/x branched from it. */
+  function world(name) {
+    const home = join(scratch, name);
+    mkdirSync(home, { recursive: true });
+    const env = gitEnv(home);
+    const origin = join(home, "origin.git");
+    git(env, home, "init", "-q", "--bare", origin);
+    const work = join(home, "work");
+    git(env, home, "clone", "-q", origin, work);
+    commit(env, work, "base.txt", "base\n");
+    git(env, work, "push", "-q", "origin", "HEAD:refs/heads/alpha");
+    git(env, work, "checkout", "-q", "-b", "feat/parent");
+    const parent = commit(env, work, "parent.txt", "parent\n");
+    git(env, work, "push", "-q", "-u", "origin", "feat/parent");
+    git(env, work, "checkout", "-q", "-b", "feat/x");
+    const head = commit(env, work, "item.txt", "item\n");
+    git(env, work, "push", "-q", "-u", "origin", "feat/x");
+    const gh = standInGh(join(home, "gh"));
+    // The first read is feat/x's own open pull requests (none), the second feat/parent's.
+    setOpen(gh, [pullRequest({ number: 30, branch: "feat/parent", sha: parent })], 2);
+    const body = join(home, "body.md");
+    writeFileSync(body, "Lane diff b.\n\nNeeds the owner: nothing.\n");
+    const open = (...args) => run(join(scripts, "open-pr.sh"), args, { cwd: work, env: { ...env, PATH: `${gh}:${process.env.PATH}` } });
+    return { env, work, head, gh, body, open, calls: () => ghCalls(gh) };
+  }
+
+  it("opens a draft based on the parent's branch, its body first saying which pull request it is stacked on", () => {
+    const w = world("open-stacked");
+    const { status, out } = w.open("feat/x", "34", "[72] Lane diff b", w.body, "feat/parent");
+    assert.equal(status, 0, out);
+    const calls = w.calls();
+    assert.deepEqual(calls.slice(0, 2).map((c) => c[1]), [
+      `repos/${REPO}/pulls?head=mygogocash:feat/x&state=open&per_page=100`,
+      `repos/${REPO}/pulls?head=mygogocash:feat/parent&state=open&per_page=100`,
+    ]);
+    assert.deepEqual(fields(calls[2]), {
+      title: "[72] Lane diff b", head: "feat/x", base: "feat/parent", draft: "true",
+      body: "Stacked on #30\n\nLane diff b.\n\nNeeds the owner: nothing.\n\nCloses #34",
+    });
+    assert.match(out, /opened #41, a draft from feat\/x into feat\/parent for #34\n/);
+    // alpha named is the same as none
+    const a = world("open-stacked-alpha");
+    assert.equal(a.open("feat/x", "-", "t", a.body, "alpha").status, 0);
+    assert.equal(fields(a.calls()[1]).base, "alpha");
+  });
+
+  it("refuses a base that is main, a pilot branch, the branch itself, not plain, not on GitHub, or without exactly one open pull request", () => {
+    const w = world("open-stacked-refused");
+    for (const base of ["main", "pilot/week-1", "refs/heads/alpha"]) {
+      assert.match(w.open("feat/x", "-", "t", w.body, base).out, new RegExp(`open-pr refused: ${base} is never a stacked pull request's base`));
+    }
+    assert.match(w.open("feat/x", "-", "t", w.body, "feat/x").out, /open-pr refused: feat\/x cannot be its own base/);
+    assert.match(w.open("feat/x", "-", "t", w.body, "feat/a&b").out, /feat\/a&b is not a plain branch name/);
+    assert.match(w.open("feat/x", "-", "t", w.body, "feat/gone").out, /open-pr refused: feat\/gone, the base named, is not on GitHub/);
+    assert.deepEqual(w.calls(), [], "all refused before asking GitHub anything");
+    const none = world("open-stacked-orphan");
+    setOpen(none.gh, [], 2);
+    const n = none.open("feat/x", "-", "t", none.body, "feat/parent");
+    assert.equal(n.status, 1);
+    assert.match(n.out, /feat\/parent must have exactly one open pull request to stack on; with none, open this one into alpha/);
+    assert.ok(!none.calls().some((c) => c[2] === "POST"));
+  });
+
+  it("takes a branch's open pull request into the base named, and says so when it is into another", () => {
+    const w = world("open-stacked-exists");
+    setOpen(w.gh, [pullRequest({ number: 12, base: "feat/parent", sha: w.head })], 1);
+    assert.equal(w.open("feat/x", "-", "t", w.body, "feat/parent").status, 0);
+    const other = world("open-stacked-exists-alpha");
+    setOpen(other.gh, [pullRequest({ number: 12, base: "feat/parent", sha: other.head })], 1);
+    const o = other.open("feat/x", "-", "t", other.body);
+    assert.equal(o.status, 1);
+    assert.match(o.out, /#12 https:\/\/github\.com\/mygogocash\/manut-ai\/pull\/12 \(into feat\/parent\)\nfinish-item\.sh merges an item only through exactly one open pull request into alpha/);
+  });
+});
+
 describe("finish-item.sh and the item's pull request", () => {
   /** The lead's and an item's worktrees where finish-item.sh expects them, the item's branch pushed to a local origin
    *  with one open pull request (`pr` changes it), and the script beside a stand-in ci-wait.sh that records itself among
@@ -327,6 +403,16 @@ exit "\${WAIT_VERDICT:-0}"
       assert.deepEqual(w.steps(), ["read"]);
       untouched(w, before);
     }
+  });
+
+  it("refuses a stacked pull request until its base is alpha, saying what it waits for (item 299f)", () => {
+    const w = world("fin-stacked", { base: "feat/parent" });
+    const before = w.leadHead();
+    const { status, out } = w.finish({}, "--ci");
+    assert.equal(status, 1);
+    assert.match(out, /#41 \(https:\/\/github\.com\/mygogocash\/manut-ai\/pull\/41\) is stacked on feat\/parent, not into alpha: it merges after feat\/parent's pull request does/);
+    assert.deepEqual(w.steps(), ["read"]);
+    untouched(w, before);
   });
 
   it("never takes alpha, the working branch, as an item's branch", () => {
@@ -555,8 +641,37 @@ describe("delete-merged.sh", () => {
     assert.equal(status, 0, out);
     assert.match(out, /deleted feat\/x, #41's branch, on GitHub; #41 shows merged/);
     assert.equal(w.onGitHub(), "");
-    // Who the scripts act as, read once, then #41 until it shows merged.
-    assert.deepEqual(w.calls().map((c) => c[1]), ["user", `repos/${REPO}/pulls/41`, `repos/${REPO}/pulls/41`]);
+    // Who the scripts act as, read once, then #41 until it shows merged, then the pull requests stacked on its branch.
+    assert.deepEqual(w.calls().map((c) => c.filter((a, i) => a !== "--jq" && c[i - 1] !== "--jq").slice(1).join(" ")),
+      ["user", `repos/${REPO}/pulls/41`, `repos/${REPO}/pulls/41`, `--paginate repos/${REPO}/pulls?base=feat/x&state=open&per_page=100`]);
+  });
+
+  it("bases the pull requests stacked on the merged branch on alpha before deleting it, and keeps it when it cannot (item 299f)", () => {
+    const w = world("del-stacked");
+    setPull(w.gh, 41, pullState({ sha: w.head }));
+    setBased(w.gh, "feat/x", [50, 51]);
+    const { status, out } = w.remove("41");
+    assert.equal(status, 0, out);
+    assert.match(out, /#50 was stacked on feat\/x: its base is now alpha\n#51 was stacked on feat\/x: its base is now alpha\ndeleted feat\/x/);
+    assert.deepEqual(w.calls().filter((c) => c[2] === "PATCH"), [50, 51].map((n) => ["api", "-X", "PATCH", `repos/${REPO}/pulls/${n}`, "-f", "base=alpha", "--silent"]));
+    assert.equal(w.onGitHub(), "");
+    // one GitHub would not change: the branch stays, or deleting it would close that one unmerged
+    const refused = world("del-stacked-refused");
+    setPull(refused.gh, 41, pullState({ sha: refused.head }));
+    setBased(refused.gh, "feat/x", [50, 51]);
+    writeFileSync(join(refused.gh, "retarget-51.fail"), "");
+    const r = refused.remove("41");
+    assert.equal(r.status, 1);
+    assert.match(r.out, /feat\/x is still the base of #51, whose base GitHub would not change to alpha: it is kept/);
+    assert.notEqual(refused.onGitHub(), "");
+    // and when GitHub cannot say which are stacked on it
+    const blind = world("del-stacked-unread");
+    setPull(blind.gh, 41, pullState({ sha: blind.head }));
+    writeFileSync(join(blind.gh, "based.fail"), "");
+    const b = blind.remove("41");
+    assert.equal(b.status, 1);
+    assert.match(b.out, /could not read which pull requests are stacked on feat\/x: it is kept/);
+    assert.notEqual(blind.onGitHub(), "");
   });
 
   it("counts a branch GitHub deleted itself as done, whether before its read or during its own deletion", () => {
@@ -717,5 +832,48 @@ describe("item-pr.test.mjs's own git", () => {
     writeFileSync(join(home, "xdg", "git", "config"), "[commit]\n\tgpgSign = true\n");
     const read = spawnSync("git", ["config", "--get", "commit.gpgSign"], { env: { ...gitEnv(home), XDG_CONFIG_HOME: join(home, "xdg") }, encoding: "utf8" });
     assert.equal(read.status, 1, read.stdout);
+  });
+});
+
+describe("start-item.sh for a stacked item (item 299f)", () => {
+  /** HOME holds the clone the script works in (Developer/manut-ai) of an origin with alpha and feat/parent, fetched. */
+  function world(name) {
+    const home = join(scratch, name);
+    const env = gitEnv(home);
+    const origin = join(home, "origin.git");
+    mkdirSync(join(home, "Developer"), { recursive: true });
+    git(env, home, "init", "-q", "--bare", origin);
+    const repo = join(home, "Developer", "manut-ai");
+    git(env, home, "clone", "-q", origin, repo);
+    commit(env, repo, "base.txt", "base\n");
+    git(env, repo, "push", "-q", "origin", "HEAD:refs/heads/alpha");
+    git(env, repo, "checkout", "-q", "-b", "feat/parent");
+    commit(env, repo, "parent.txt", "parent\n");
+    git(env, repo, "push", "-q", "-u", "origin", "feat/parent");
+    git(env, repo, "checkout", "-q", "alpha");
+    const gh = standInGh(join(home, "gh"));
+    const bin = join(home, "bin");
+    mkdirSync(bin);
+    writeFileSync(join(bin, "pnpm"), "#!/bin/bash\nexit 0\n");
+    chmodSync(join(bin, "pnpm"), 0o755);
+    const start = (...args) => run(join(scripts, "start-item.sh"), args, { cwd: home, env: { ...env, PATH: `${bin}:${gh}:${process.env.PATH}` } });
+    return { env, home, origin, repo, start };
+  }
+
+  it("starts from the parent that is on GitHub", () => {
+    const w = world("start-parent");
+    const { status, out } = w.start("72", "b", "feat/b", "feat/parent");
+    assert.equal(status, 0, out);
+    assert.ok(existsSync(join(w.home, ".t3", "worktrees", "manut-ai", "cc-item72-b", "parent.txt")), "the worktree has the parent's work");
+  });
+
+  it("refuses a parent GitHub deleted, though a fetch that does not prune still holds its tracking ref", () => {
+    const w = world("start-stale");
+    assert.ok(git(w.env, w.repo, "rev-parse", "--verify", "refs/remotes/origin/feat/parent"), "the clone has the tracking ref");
+    git(w.env, w.origin, "update-ref", "-d", "refs/heads/feat/parent");
+    const { status, out } = w.start("72", "b", "feat/b", "feat/parent");
+    assert.equal(status, 1, out);
+    assert.match(out, /feat\/parent is not on GitHub \(origin\/feat\/parent\): no worktree made/);
+    assert.ok(!existsSync(join(w.home, ".t3", "worktrees", "manut-ai", "cc-item72-b")), "no worktree");
   });
 });

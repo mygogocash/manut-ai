@@ -38,9 +38,9 @@ export interface RuntimeCapabilities {
    *  model the person does not pick: on Connected the API chooses it, under the shop's cap, so there is nothing to pick
    *  and nothing missing. */
   models: boolean;
-  /** Renaming a team member, the name the person reads (`bots.rename`): the look editor's name (item 322). Off on
-   *  Connected, which does not change a member yet (`rt.notYet`), so the editor shows the name as it is, says why, and
-   *  still keeps a look, which lives on this computer. */
+  /** Renaming a team member, the name the person reads (`bots.rename`): the look editor's name (item 322). On for
+   *  Connected too since item 238h, which sends the name to the API (`POST /v1/team/name`); a runtime that cannot rename
+   *  members has it off, and the editor then shows the name as it is, says why, and still keeps a look. */
   rename: boolean;
 }
 

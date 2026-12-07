@@ -223,7 +223,7 @@ exit "\${WAIT_VERDICT:-0}"
     const asked = () => (existsSync(join(bin, "asked")) ? readFileSync(join(bin, "asked"), "utf8") : "");
     const leadHead = () => git(env, lead, "rev-parse", "HEAD");
     const portsRan = () => (existsSync(join(home, "ports-ran")) ? readFileSync(join(home, "ports-ran"), "utf8") : "");
-    return { env, repo, lead, item, head, finish, asked, leadHead, portsRan };
+    return { env, repo, lead, item, head, gh, finish, asked, leadHead, portsRan };
   }
 
   it("merges the exact commit CI passed, then removes the item's worktree and local branch, keeping it on GitHub", () => {
@@ -261,6 +261,25 @@ exit "\${WAIT_VERDICT:-0}"
     assert.equal(status, 1);
     assert.match(out, /GitHub has feat\/x at .*, the worktree at .*: push it/);
     assert.equal(w.asked(), "");
+  });
+
+  it("refuses a head other than the one the merge queue's CodeRabbit check passed (EXPECT_HEAD), however green", () => {
+    const w = world("expect-head");
+    const before = w.leadHead();
+    // A later commit, pushed and shown as the pull request's head, whose CI would pass: only EXPECT_HEAD stops it.
+    const late = commit(w.env, w.item, "late.txt", "late\n");
+    git(w.env, w.item, "push", "-q", "origin", "feat/x");
+    setOpen(w.gh, [pullRequest({ sha: late })]);
+    const { status, out } = w.finish({ EXPECT_HEAD: w.head }, "--ci");
+    assert.equal(status, 1);
+    assert.match(out, new RegExp(`feat/x moved to ${late.slice(0, 7)} after the queue checked ${w.head.slice(0, 7)}: nothing merged`));
+    assert.equal(w.asked(), "", "refused before CI was asked");
+    assert.equal(w.leadHead(), before);
+    // The head it checked merges.
+    const v = world("expect-head-same");
+    const same = v.finish({ EXPECT_HEAD: v.head }, "--ci");
+    assert.equal(same.status, 0, same.out);
+    assert.equal(git(v.env, v.lead, "rev-parse", "HEAD^2"), v.head);
   });
 
   it("refuses when the branch moved on GitHub while CI ran", () => {
@@ -416,6 +435,36 @@ describe("start-item.sh", () => {
     assert.notEqual(w.alpha, w.frozen);
     assert.equal(git(w.env, wt, "rev-parse", "HEAD"), w.alpha);
     assert.equal(git(w.env, wt, "branch", "--show-current"), "chore/x");
+  });
+
+  it("starts a stacked item's worktree from its parent's branch on GitHub, and refuses a parent that cannot be one (item 299f)", () => {
+    const w = world("start-stacked");
+    git(w.env, w.repo, "checkout", "-q", "-b", "feat/parent");
+    const parent = commit(w.env, w.repo, "parent.txt", "parent\n");
+    git(w.env, w.repo, "push", "-q", "origin", "HEAD:refs/heads/feat/parent");
+    git(w.env, w.repo, "checkout", "-q", "main");
+    const { status, out } = w.start("199", "child", "feat/child", "feat/parent");
+    assert.equal(status, 0, out);
+    const wt = join(w.worktrees, "cc-item199-child");
+    assert.equal(out, `${wt}\n`);
+    assert.equal(git(w.env, wt, "rev-parse", "HEAD"), parent);
+    assert.equal(git(w.env, wt, "branch", "--show-current"), "feat/child");
+    // alpha named as the parent is the same as none
+    const a = w.start("200", "plain", "feat/plain", "alpha");
+    assert.equal(a.status, 0, a.out);
+    assert.equal(git(w.env, join(w.worktrees, "cc-item200-plain"), "rev-parse", "HEAD"), w.alpha);
+    for (const [parentName, said] of [
+      ["main", "main is never a parent to stack on (main or a pilot/ branch, by any name)"],
+      ["pilot/week-1", "pilot/week-1 is never a parent to stack on (main or a pilot/ branch, by any name)"],
+      ['feat/x"y', 'feat/x"y is not a plain branch name (letters, digits, dots, underscores, hyphens and slashes)'],
+      ["feat/new", "feat/new cannot stack on itself"],
+      ["feat/gone", "feat/gone is not on GitHub (origin/feat/gone)"],
+    ]) {
+      const r = w.start("201", "no", "feat/new", parentName);
+      assert.equal(r.status, 1, `${parentName}: ${r.out}`);
+      assert.equal(r.out, `${said}: no worktree made\n`);
+    }
+    assert.ok(!existsSync(join(w.worktrees, "cc-item201-no")));
   });
 
   it("gives the worktree a Paradev workspace's setup, env files from the clone and a port slot, and still prints only its path", () => {

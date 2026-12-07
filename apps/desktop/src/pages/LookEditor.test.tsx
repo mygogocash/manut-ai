@@ -80,22 +80,18 @@ describe("the look editor", () => {
     expect(html).not.toContain('data-testid="look-save"');
   });
 
-  it("on a runtime that cannot rename members (Connected, for now): the name as it is, read-only, says why, and Save stays open for a look", () => {
+  it("on Connected, which renames through the API since item 238h: the name is a field, and Save is open", () => {
     // the app started on Connected, as runtime.test.ts starts it: the saved choice read once at start
     const saved = new Map<string, string>([[RUNTIME_KEY, JSON.stringify({ mode: "connected", origin: "https://dev.manut.xyz" })]]);
     vi.stubGlobal("localStorage", { getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, v: string) => void saved.set(k, v), removeItem: (k: string) => void saved.delete(k) });
     forgetStartedRuntime();
     const html = draw("nam");
-    expect(html).toMatch(/<input class="le-in" maxLength="64" placeholder="nam" readOnly="" data-testid="look-name" value="Nam"\/>/);
-    expect(html).toContain('data-testid="look-name-fixed">Connected mode can&#x27;t rename members yet. The look still saves.<');
-    expect(words(html)).not.toContain("Its ID stays");
-    // the colours and the things are still there to choose, and Save is open: the look is kept on this computer
+    expect(html).toMatch(/<input class="le-in" maxLength="64" placeholder="nam" data-testid="look-name" value="Nam"\/>/);
+    expect(html).not.toContain("look-name-fixed");
     expect(html).toMatch(/<fieldset class="le-set"><legend>Colour/);
     expect(html).toMatch(/<button type="button" class="upd-dlg-btn primary" aria-keyshortcuts="Meta\+Enter Control\+Enter" data-testid="look-save">Save<\/button>/);
-    // and on the runtime it started with, which renames, the name is a field again
     forgetStartedRuntime();
     vi.unstubAllGlobals();
-    expect(draw("nam")).toMatch(/<input class="le-in" maxLength="64" placeholder="nam" data-testid="look-name" value="Nam"\/>/);
   });
 
   it("for Manut: the logo as it is, read by its name, with nothing to choose, since it cannot be changed", () => {

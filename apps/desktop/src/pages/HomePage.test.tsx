@@ -512,11 +512,11 @@ describe("Home on the demo runtime", () => {
     const rows = needsYouRows(store.getSnapshot(), [{ bot: "nam", id: approval.item.id }], {}, Date.now(), noop);
     expect(rows.map((r) => [r.who, r.settled, !!r.approve])).toEqual([
       ["Pim", null, false],
-      ["Nam", "Allowed once", false],
+      ["Nam", "Approved", false],
     ]);
     expect(rows[0].title).toBe(CLARIFY_SEED.question);
     const html = draw({ asks: rows, waiting: selectAsks(store.getState()).length });
-    expect(words(html)).toMatch(/Allowed once/);
+    expect(words(html)).toMatch(/Approved/);
     expect(html).toMatch(/data-testid="home-see-all"[^>]*>See all 1</);
   });
 

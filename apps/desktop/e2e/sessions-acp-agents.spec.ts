@@ -360,7 +360,7 @@ for (const [lang, line] of [
   });
 }
 
-test("a generic ACP agent signed in: a chat whose card offers Deny and Allow once only", async ({ page }) => {
+test("a generic ACP agent signed in: a chat whose card offers Deny and Approve only", async ({ page }) => {
   await open(page, ["claude", "qwen"], "dark", ["qwen"]);
   await plus(page);
   await page.getByTestId("session-agent-qwen").click();
@@ -370,7 +370,7 @@ test("a generic ACP agent signed in: a chat whose card offers Deny and Allow onc
   await page.keyboard.press("Enter");
   const card = page.getByTestId("card-approval");
   await expect(card).toBeVisible();
-  expect(await card.locator(".card-btn").allInnerTexts()).toEqual(["Deny", "Allow once"]);
+  expect(await card.locator(".card-btn").allInnerTexts()).toEqual(["Not now", "Approve"]);
   expect((await calls(page)).find((c) => c.op === "chat.start")!.agent).toBe("qwen");
 });
 

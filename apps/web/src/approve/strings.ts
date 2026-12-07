@@ -129,7 +129,7 @@ export const en: OwnerStrings = {
   replyLabel: (member) => `${member}'s reply, exactly as it will be sent`,
   approve: "Approve",
   approving: "Approving",
-  no: "No",
+  no: "Not now",
   declining: "Saying no",
   expiresHint: (when) => `If nobody answers by ${when}, nothing is sent.`,
   whenToday: (clock) => `${clock} today`,

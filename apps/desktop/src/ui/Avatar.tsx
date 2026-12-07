@@ -9,12 +9,15 @@ import { faceStateIn, lookIn, personFace, wearsDot } from "./face";
 import "./face.css";
 
 // The bot's own picture (Hermes keeps it in the profile as assets/avatar.*), fetched once per revision
-// and shared by every <Avatar> of that bot.
+// and shared by every <Avatar> of that bot. Keyed by the shop as well, since member ids repeat across shops and the API gives
+// each shop its own revisions, so two shops can hold the same member at the same revision with different pictures.
 const cache = new Map<string, Promise<string | null>>();
 const ready = new Map<string, string | null>();
 
-function pictureOf(bot: string, rev: number): Promise<string | null> {
-  const key = `${bot}:${rev}`;
+const pictureKey = (shop: string | null, bot: string, rev: number) => `${shop ?? ""}\n${bot}:${rev}`;
+
+function pictureOf(shop: string | null, bot: string, rev: number): Promise<string | null> {
+  const key = pictureKey(shop, bot, rev);
   let p = cache.get(key);
   if (!p) {
     p = getStore()
@@ -22,7 +25,10 @@ function pictureOf(bot: string, rev: number): Promise<string | null> {
       .then((r) => r.data)
       .catch(() => null)
       .then((d) => {
-        ready.set(key, d);
+        // Only a picture that was read is kept. A read that failed or answered none for a revision that says there is a picture
+        // (the link was down, the face changed meanwhile) is forgotten, so the next mount or the next revision asks again.
+        if (d === null) cache.delete(key);
+        else ready.set(key, d);
         return d;
       });
     cache.set(key, p);
@@ -37,21 +43,24 @@ function useOwnPicture(bot: string): string | null {
   const st = getStore();
   const revOf = () => st.getSnapshot().bots.find((b) => b.name === bot)?.avatar_rev ?? null;
   const rev = useSyncExternalStore(st.subscribe, revOf, revOf);
-  const [own, setOwn] = useState<string | null>(rev === null ? null : ready.get(`${bot}:${rev}`) ?? null);
+  // The shop in view, so a switch to a shop with the same member at the same revision reads that shop's picture, not this one's.
+  const shopNow = () => st.getSnapshot().shops.current;
+  const shop = useSyncExternalStore(st.subscribe, shopNow, shopNow);
+  const [own, setOwn] = useState<string | null>(rev === null ? null : ready.get(pictureKey(shop, bot, rev)) ?? null);
   useEffect(() => {
     if (rev === null) {
       setOwn(null);
       return;
     }
     let live = true;
-    setOwn(ready.get(`${bot}:${rev}`) ?? null);
-    void pictureOf(bot, rev).then((d) => {
+    setOwn(ready.get(pictureKey(shop, bot, rev)) ?? null);
+    void pictureOf(shop, bot, rev).then((d) => {
       if (live) setOwn(d);
     });
     return () => {
       live = false;
     };
-  }, [bot, rev]);
+  }, [shop, bot, rev]);
   return own;
 }
 

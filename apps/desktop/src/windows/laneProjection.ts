@@ -1,4 +1,5 @@
 import { computerWords } from "../chat/cards/computerCard";
+import { plainAsk } from "../chat/cards/plain";
 import { ALLOW_LABEL, ANSWER_BUTTONS, buttonId, type CardButton } from "../chat/cards/respond";
 import { computerAsk } from "../computer/computer";
 import { t } from "../i18n";
@@ -63,19 +64,26 @@ function clip(text: string, max: number): string {
 function approvalLines(item: ApprovalItem): string[] {
   const comp = computerAsk(item.tool?.computer);
   const said = comp ? computerWords(comp) : null;
-  const lines = [item.plan ? t("card.startPlan") : said ? said.title : revealHidden(item.title) || t("card.approvalNeeded")];
+  // a coding agent's step is one plain sentence (item 309), and its exact action follows as on the card: every file it
+  // names, then the whole command; the agent's own words come last, before the folder, as they sit under the card's Details
+  const plain = plainAsk(item);
+  // the same text the card shows when the shell sent the command only in its step's line (CodeRabbit, #466)
+  const command = item.command || (item.tool?.kind === "command" ? item.tool.line ?? item.tool.shownLine ?? "" : "");
+  const lines = [item.plan ? t("card.startPlan") : said ? said.title : revealHidden(plain.title) || t("card.approvalNeeded")];
+  lines.push(...plain.files.map(revealHidden));
   if (said) lines.push(said.lines);
-  else if (item.command && item.whole) {
-    const whole = revealHidden(item.command);
+  else if (command && item.whole) {
+    const whole = revealHidden(command);
     lines.push(whole);
-    if (whole !== item.command) lines.push(t("card.cmdHidden"));
-  } else if (item.command) {
-    const shown = showCommand(item.command);
+    if (whole !== command) lines.push(t("card.cmdHidden"));
+  } else if (command) {
+    const shown = showCommand(command);
     lines.push(shown.text);
     if (shown.unmasked) lines.push(t("card.cmdMayHoldKey"));
     if (shown.hidden) lines.push(t("card.cmdHidden"));
   }
   if (item.plan) lines.push(revealHidden(item.plan));
+  if (plain.reworded && item.title.trim()) lines.push(t("card.askedAs", { title: revealHidden(item.title) }));
   if (item.cwd) lines.push(t("card.inCwd", { cwd: revealHidden(item.cwd) }));
   return lines;
 }
@@ -84,7 +92,7 @@ const approvalWords = (item: ApprovalItem): string => approvalLines(item).join("
 /** What the window needs to draw an ask as a card with buttons: the card's title, the whole of what it asks for, and the choices it
  *  may offer, with the card's own words for each. Null for an ask that stays words only: one this build cannot answer, one that
  *  needs a helper to pass it on to its owner, one of a shop whose role limits what may be decided, and one with no choice to offer
- *  the window. The window offers every button main's card shows for it (item 265): Deny, Allow once, Allow for the session, and a coding
+ *  the window. The window offers every button main's card shows for it (item 265): Deny, Approve, Allow for the rest of this chat, and a coding
  *  session's Always allow in this project. `rule` is the rule Always allow would keep, which is part of what is answered. */
 export interface AskParts {
   readonly title: string;

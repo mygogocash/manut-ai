@@ -78,7 +78,7 @@ for (const source of ["click", "keyboard"] as const) test(`${source} opens the a
     await page.keyboard.press("Enter");
   }
   await expect(page.getByTestId("card-approval")).toBeInViewport();
-  await expect(page.getByTestId("card-approval").locator("button")).toHaveText(["No", "Allow once", "Always allow in this project"]);
+  await expect(page.getByTestId("card-approval").locator("button")).toHaveText(["Not now", "Approve", "Always allow in this project"]);
   await expect(page.getByTestId(`menu-lane-${asking}`)).toHaveAttribute("data-status", "needs_you");
   expect(await writes(page)).toEqual(before);
 });

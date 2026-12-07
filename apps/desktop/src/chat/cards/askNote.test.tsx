@@ -60,3 +60,14 @@ describe("the words an answer from a notification left", () => {
     expect(renderToString(<Cards bot="buddy" item={ask()} />)).toContain(t("card.notSent", { error: "x" }, "ko"));
   });
 });
+
+describe("a card's state belongs to one generation of its ask (CodeRabbit, PR 428)", () => {
+  it("is keyed by the request id and the stamp, so a question opened again starts with no old selections", () => {
+    const q = (gen?: number) => ({ kind: "clarify" as const, id: "clarify-q1", ts: 1, request_id: "q1", question: "Which?", choices: ["a", "b"], multi: true, ...(gen === undefined ? {} : { ask_gen: gen }) });
+    const keyOf = (item: Parameters<typeof Cards>[0]["item"]) => (Cards({ bot: "agent:s1", item }) as { key: string }).key;
+    expect(keyOf(q(1))).not.toBe(keyOf(q(2)));
+    // a replay of the same generation, or of an unstamped ask, keeps the card's own state
+    expect(keyOf(q(1))).toBe(keyOf(q(1)));
+    expect(keyOf(q())).toBe(keyOf(q()));
+  });
+});

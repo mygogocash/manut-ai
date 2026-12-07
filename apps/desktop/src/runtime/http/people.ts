@@ -19,7 +19,7 @@
 // - While only a kept read of the shop is shown (the API cannot be reached), nothing here is sent: the kept read holds no
 //   people, and a change made blind could act on a list that moved on.
 import { t } from "../../i18n";
-import { helperNameOf, identityOk, MAX_HELPER_NAME, MAX_HELPERS, type HelperSees, type PeopleOps, type PersonIdentity, type ShopAway, type ShopHelper, type ShopInvite, type ShopPeople } from "../people";
+import { helperNameOf, hoursOk, identityOk, MAX_HELPER_NAME, MAX_HELPERS, type HelperDevice, type HelperDeviceKind, type HelperSees, type PeopleOps, type PersonIdentity, type ShopAway, type ShopHelper, type ShopInvite, type ShopPeople, type ShopSecurity } from "../people";
 import { OpError } from "../mock/host";
 import type { OwnerLink } from "./connections";
 import type { ShopAnswer } from "./shops";
@@ -31,6 +31,11 @@ export const CANCEL_INVITE_PATH = "/v1/people/invites/revoke";
 export const REMOVE_HELPER_PATH = "/v1/people/remove";
 export const AWAY_PATH = "/v1/people/away";
 export const CLEAR_AWAY_PATH = "/v1/people/away/clear";
+export const GRANTS_PATH = "/v1/people/grants";
+export const SECURITY_PATH = "/v1/people/security";
+export const SIGN_OUT_DEVICE_PATH = "/v1/people/devices/sign-out";
+export const MINE_PATH = "/v1/people/me";
+export const MY_HOURS_PATH = "/v1/people/me/hours";
 export const ACCESS_PATH = "/v1/people/access";
 
 /** What a helper may see as the API says it: each switch on only when it says exactly true, so an API that says nothing, or
@@ -67,7 +72,36 @@ export function decodeHelper(v: unknown): ShopHelper | null {
   const identity = decodeIdentity(v.identity);
   const joinedAt = seconds(v.joinedAt);
   if (!identity || joinedAt === undefined || typeof v.devices !== "number" || !Number.isInteger(v.devices) || v.devices < 0) return null;
-  return { id: v.id, name: nameOf(v.name), identity, joinedAt, devices: v.devices, sees: decodeSees(v.sees) };
+  // An API from before item 237k says neither: no hours, and no grant, which is what it means.
+  return { id: v.id, name: nameOf(v.name), identity, joinedAt, devices: v.devices, hours: hoursOk(v.hours), mayHours: mayHoursOf(v.grants),
+    sees: decodeSees(v.sees) };
+}
+
+/** Whether a helper's grants (`{ hours }`) say the owner let them write their usual hours: only an exact true does. */
+const mayHoursOf = (grants: unknown): boolean => isObj(grants) && grants.hours === true;
+
+const DEVICE_KINDS: readonly string[] = ["app", "mac", "windows", "linux", "iphone", "ipad", "android", "other"];
+
+/** One device of the Security page's answer, or null when this build cannot read it whole. A kind it does not know is no kind. */
+export function decodeDevice(v: unknown): HelperDevice | null {
+  if (!isObj(v) || !text(v.id, 256)) return null;
+  const signedInAt = seconds(v.signedInAt);
+  const lastSeenAt = seconds(v.lastSeenAt);
+  if (signedInAt === undefined || lastSeenAt === undefined) return null;
+  const kind = typeof v.kind === "string" && DEVICE_KINDS.includes(v.kind) ? (v.kind as HelperDeviceKind) : null;
+  return { id: v.id, kind, signedInAt, lastSeenAt };
+}
+
+/** The Security page of a `GET /v1/people/security` answer, or null when it is not one. A helper or device it cannot read is left
+ *  out, so a device is never offered to sign out on a guess. */
+export function securityOf(json: unknown, shop: string): ShopSecurity | null {
+  if (!isObj(json) || !Array.isArray(json.helpers)) return null;
+  const helpers = json.helpers.flatMap((h) => {
+    if (!isObj(h) || !text(h.id, 256) || !Array.isArray(h.devices)) return [];
+    const devices = h.devices.map(decodeDevice).filter((d): d is HelperDevice => d !== null).sort((a, b) => b.lastSeenAt - a.lastSeenAt);
+    return [{ id: h.id, name: nameOf(h.name), devices }];
+  });
+  return { shop, helpers };
 }
 
 /** A link the owner can send: an http or https address, which is all the API makes (`${WEB_ORIGIN}/join/<token>`). Anything
@@ -140,13 +174,16 @@ const REFUSED: Record<string, () => string> = {
   not_pending: () => t("people.err.notPending"),
   not_a_helper: () => t("people.err.notHelper"),
   bad_date: () => t("people.err.date"),
+  helper_only: () => t("people.err.helperOnly"),
+  bad_hours: () => t("people.err.hours"),
+  unknown_device: () => t("people.err.deviceGone"),
 };
 
 const refusal = (code: string): OpError => new OpError(code, (REFUSED[code] ?? (() => t("people.err.failed")))());
 
 type Handlers = { [K in keyof PeopleOps]: (p: PeopleOps[K]["params"]) => Promise<PeopleOps[K]["result"]> };
 
-/** The seven People ops over `link`. */
+/** The People ops over `link`. */
 export function peopleHandlers(link: OwnerLink): Handlers {
   /** The JSON of an answer that did what it said, or the refusal to throw. `changing`: the request made a change, so an API that
    *  does not answer leaves it unknown whether it was made, which the words say (the page reads the list again to see). */
@@ -244,6 +281,62 @@ export function peopleHandlers(link: OwnerLink): Handlers {
       const json = ok(await link.write(shop, CLEAR_AWAY_PATH, {}), shop, true);
       if (!isObj(json) || json.away !== null) throw unreadable();
       return { away: null };
+    },
+
+    // Item 237k: the owner's grant of usual hours to one helper, the Security page and its sign-out, and a helper's own hours.
+    "people.allowHours": async (p) => {
+      link.live();
+      const shop = target(p.shop);
+      const helperId = id(p.helper, "not_a_helper");
+      if (typeof p.allowed !== "boolean") throw refusal("invalid_request");
+      const json = ok(await link.write(shop, GRANTS_PATH, { helperId, grant: "hours", allowed: p.allowed }), shop, true);
+      if (!isObj(json) || json.helperId !== helperId || !isObj(json.grants) || typeof json.grants.hours !== "boolean") throw unreadable();
+      return { helper: helperId, mayHours: json.grants.hours };
+    },
+
+    "people.security": async () => {
+      link.live();
+      const viewed = await link.viewed();
+      if (!viewed) throw refusal("no_shop");
+      if (viewed.role !== "owner") throw refusal("owner_only");
+      const security = securityOf(ok(await link.read(viewed.shop, SECURITY_PATH), viewed.shop), viewed.shop);
+      if (!security) throw unreadable();
+      return security;
+    },
+
+    "people.signOutDevice": async (p) => {
+      link.live();
+      const shop = target(p.shop);
+      const helperId = id(p.helper, "not_a_helper");
+      const deviceId = id(p.device, "unknown_device");
+      const json = ok(await link.write(shop, SIGN_OUT_DEVICE_PATH, { helperId, deviceId }), shop, true);
+      if (!isObj(json) || json.helperId !== helperId || json.signedOut !== deviceId) throw unreadable();
+      return { helper: helperId, device: deviceId };
+    },
+
+    // A helper's own hours go with their helper session of that shop: the owner has none here (`helper_only`), and nothing is sent.
+    "people.mine": async () => {
+      link.live();
+      const viewed = await link.viewed();
+      if (!viewed) throw refusal("no_shop");
+      if (viewed.role !== "helper") throw refusal("helper_only");
+      const json = ok(await link.read(viewed.shop, MINE_PATH), viewed.shop);
+      if (!isObj(json)) throw unreadable();
+      return { shop: viewed.shop, hours: hoursOk(json.hours), mayHours: mayHoursOf(json.grants) };
+    },
+
+    "people.setHours": async (p) => {
+      link.live();
+      const role = typeof p.shop === "string" ? link.roleAt(p.shop) : undefined;
+      if (!role) throw refusal("not_found");
+      if (role !== "helper") throw refusal("helper_only");
+      const hours = p.hours === null ? null : hoursOk(p.hours);
+      if (p.hours !== null && !hours) throw refusal("bad_hours");
+      const json = ok(await link.write(p.shop, MY_HOURS_PATH, { hours }), p.shop, true);
+      if (!isObj(json) || !Object.hasOwn(json, "hours")) throw unreadable();
+      const kept = json.hours === null ? null : hoursOk(json.hours);
+      if (json.hours !== null && !kept) throw unreadable();
+      return { hours: kept };
     },
 
     "people.setAccess": async (p) => {
