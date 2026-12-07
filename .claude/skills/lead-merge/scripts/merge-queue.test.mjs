@@ -388,6 +388,83 @@ describe("the merge queue's lookahead and disjoint merges (item 299c)", () => {
     assert.deepEqual(l.dispatchedRefs(), ["feat/1"]);
   });
 
+  // Nearly every item marks its plan row and nearly every merge changes the plan, so the plan and the backlog written from
+  // it do not count as meeting (the owner, 6 Dec 2026: merges were taking hours, 10 of 128 merges disjoint that day).
+  const PLAN = Array.from({ length: 10 }, (_, i) => `| row ${i + 1} | open |`).join("\n") + "\n";
+  const planWith = (row, state) => PLAN.replace(`| row ${row} | open |`, `| row ${row} | ${state} |`);
+
+  it("merges with no new run when alpha and the entry changed only different rows of the plan, the backlog written again", () => {
+    const l = lane("disjoint-plan");
+    l.alpha({ "docs/plan.md": PLAN, "docs/backlog.md": `backlog of: ${PLAN}` });
+    const head = l.item(1, { "item-1.txt": "1\n", "docs/plan.md": planWith(1, "done"), "docs/backlog.md": `backlog of: ${planWith(1, "done")}` });
+    const later = planWith(10, "done");
+    const before = l.alpha({ "c.txt": "c\n", "docs/plan.md": later, "docs/backlog.md": `backlog of: ${later}` });
+    l.queue(1);
+    l.runs([ghRun({ id: 14, branch: "feat/1", sha: head })]);
+    const p = l.pass();
+    assert.equal(p.rc, 0, p.err);
+    assert.match(p.log, /merging #41 \(299z\): green on its head [0-9a-f]{8}, alpha's changes since are disjoint/);
+    assert.deepEqual(l.dispatchedRefs(), []);
+    assert.equal(l.remote("alpha^1"), before);
+    assert.equal(l.remote("alpha^2"), head);
+    const merged = PLAN.replace("| row 1 | open |", "| row 1 | done |").replace("| row 10 | open |", "| row 10 | done |");
+    assert.equal(l.git("show", "origin/alpha:docs/plan.md") + "\n", merged);
+    assert.equal(l.git("show", "origin/alpha:docs/backlog.md") + "\n", `backlog of: ${merged}`, "the backlog is written from the merged plan");
+  });
+
+  it("merges with no new run when only the backlog conflicts, writing it again from the merged plan", () => {
+    const l = lane("disjoint-backlog-conflict");
+    const head = l.item(1, { "item-1.txt": "1\n", "docs/backlog.md": "backlog of: item\n" });
+    l.alpha({ "docs/plan.md": "plan\nalpha's row\n", "docs/backlog.md": "backlog of: alpha\n" });
+    l.queue(1);
+    l.runs([ghRun({ id: 17, branch: "feat/1", sha: head })]);
+    const p = l.pass();
+    assert.equal(p.rc, 0, p.err);
+    assert.match(p.log, /alpha's changes since are disjoint/);
+    assert.equal(l.git("show", "origin/alpha:docs/backlog.md"), "backlog of: plan\nalpha's row");
+  });
+
+  it("leaves the lead's worktree clean on alpha when the backlog cannot be written, and takes alpha in", () => {
+    const l = lane("disjoint-backlog-fails");
+    const head = l.item(1, { "item-1.txt": "1\n", "docs/backlog.md": "backlog of: item\n" });
+    const before = l.alpha({ "docs/plan.md": "plan\nalpha's row\n", "docs/backlog.md": "backlog of: alpha\n" });
+    writeFileSync(join(l.bin, "backlog.fail-after"), "");
+    l.queue(1);
+    l.runs([ghRun({ id: 18, branch: "feat/1", sha: head })]);
+    l.pass();
+    assert.equal(l.remote("alpha"), before, "nothing merged");
+    assert.equal(l.git("rev-parse", "HEAD"), before);
+    assert.equal(l.git("status", "--porcelain"), "");
+    assert.equal(spawnSync("git", ["-C", l.lead, "rev-parse", "-q", "--verify", "MERGE_HEAD"]).status, 1, "no merge left going");
+  });
+
+  it("takes alpha in, as before, when the plan's changes conflict", () => {
+    const l = lane("disjoint-plan-conflict");
+    l.alpha({ "docs/plan.md": PLAN });
+    const head = l.item(1, { "docs/plan.md": planWith(5, "done") });
+    const before = l.alpha({ "docs/plan.md": planWith(5, "dropped") });
+    l.queue(1);
+    l.runs([ghRun({ id: 15, branch: "feat/1", sha: head })]);
+    const p = l.pass();
+    assert.equal(p.rc, 0, p.err);
+    assert.match(p.log, /#41: green on its head [0-9a-f]{8} but not merged without a run \(the merge does not apply cleanly\)/);
+    assert.equal(l.remote("alpha"), before, "nothing merged");
+    assert.equal(l.git("status", "--porcelain"), "", "the lead's worktree is left clean on alpha");
+  });
+
+  it("still takes alpha in when a code file meets, though the plan met too", () => {
+    const l = lane("disjoint-plan-and-code");
+    l.alpha({ "docs/plan.md": PLAN });
+    const head = l.item(1, { "a.txt": TEN_LINES.replace("line 1\n", "line one\n"), "docs/plan.md": planWith(1, "done") });
+    l.alpha({ "a.txt": TEN_LINES.replace("line 10\n", "line ten\n"), "docs/plan.md": planWith(10, "done") });
+    l.queue(1);
+    l.runs([ghRun({ id: 16, branch: "feat/1", sha: head })]);
+    const p = l.pass();
+    assert.equal(p.rc, 0, p.err);
+    assert.match(p.log, /alpha and the item both changed these .* a\.txt\); taking alpha in/);
+    assert.doesNotMatch(p.log, /docs\/plan\.md\); taking alpha in/);
+  });
+
   it("takes alpha in when the merged tree fails the type check, leaving the lead's worktree clean on alpha", () => {
     const l = lane("typecheck");
     const head = l.item(1);
@@ -445,13 +522,14 @@ describe("the merge queue's lookahead and disjoint merges (item 299c)", () => {
 });
 
 describe("a conflict in docs/backlog.md alone (item 299d)", () => {
-  /** Item 1 and alpha each change the backlog (and the plan, cleanly), and item 1 is green on its head. */
+  /** Item 1 and alpha each change the backlog (and the plan, cleanly), and item 1 has no run yet, so the queue takes alpha
+   *  in. Green on its head, the same entry would now merge with no new run (merge-disjoint.sh leaves the plan and the
+   *  backlog out of what meets), which the lookahead's tests cover. */
   const both = (name, itemFiles = {}) => {
     const l = lane(name);
-    const head = l.item(1, { "docs/backlog.md": "backlog of: item\n", "item-1.txt": "1\n", ...itemFiles });
+    l.item(1, { "docs/backlog.md": "backlog of: item\n", "item-1.txt": "1\n", ...itemFiles });
     const before = l.alpha({ "docs/backlog.md": "backlog of: alpha\n", "docs/plan.md": "plan\nalpha's row\n", "a.txt": TEN_LINES.replace("line 10\n", "line ten\n") });
     l.queue(1);
-    l.runs([ghRun({ id: 21, branch: "feat/1", sha: head })]);
     return { l, before };
   };
 
