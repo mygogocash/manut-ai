@@ -642,7 +642,7 @@ export class RemoteMac {
     this.#challenges = this.#deps.core?.challenges?.(rp.origin) ?? new DecisionChallenges(this.#deps.random ? { random: this.#deps.random } : {});
     // In the desktop app the shell holds K and every session (item 206c, coreGate.ts `shellSessions`), ending what an
     // earlier server held; elsewhere the page answers with the K its vault holds, as before.
-    this.#sessions = this.#deps.core?.sessions?.() ?? pageSessions(() => this.#vault?.identity?.hostId ?? null, (id) => this.#vault?.secretFor(id));
+    this.#sessions = this.#deps.core?.sessions?.(!hooksOnly) ?? pageSessions(() => this.#vault?.identity?.hostId ?? null, (id) => this.#vault?.secretFor(id));
     const link = new Roads({
       onOpen: (stream, device) => this.#onOpen(stream, device),
       onFrame: (stream, payload) => this.#onFrame(stream, payload),

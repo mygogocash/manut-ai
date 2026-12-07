@@ -357,6 +357,9 @@ pub struct Sessions {
     secrets: HashMap<String, Zeroizing<[u8; 32]>>,
     sessions: HashMap<u64, State>,
     next: u64,
+    /// Whether the server now running serves phones: false in the webhook-only mode (item 274) and after a reset, so a
+    /// hello is refused until a new server says it is the whole one.
+    phones: bool,
 }
 
 fn k_bytes(hex: &str) -> Option<Zeroizing<[u8; 32]>> {
@@ -395,6 +398,45 @@ impl Sessions {
     /// Ends every session (a new server, or the switch off), keeping what was learned.
     pub fn reset(&mut self) {
         self.sessions.clear();
+        self.phones = false;
+    }
+
+    /// Begins a new server: every session ends, and phones are admitted only if it is the whole mode.
+    pub fn begin(&mut self, phones: bool) {
+        self.reset();
+        self.phones = phones;
+    }
+
+    /// A hello from the page, admitted only while the switch is on and the server serves phones. The caller reads the
+    /// switch while it holds this table's lock, so a reset that follows the switch's turning off always runs after this
+    /// check and clears whatever it inserted.
+    pub fn hello_for_phones(&mut self, switch_on: bool, hello: &[u8]) -> Result<(u64, Vec<u8>), &'static str> {
+        if !switch_on || !self.phones {
+            return Err(word::OFF);
+        }
+        self.hello(hello)
+    }
+
+    /// Opens a frame given as base64. Text that cannot be decoded ends the session as any other refusal does.
+    pub fn open_b64(&mut self, id: u64, frame: &str) -> Result<Option<Vec<u8>>, &'static str> {
+        match from_b64(frame, MAX_FRAME_BYTES) {
+            Ok(bytes) => self.open(id, &bytes),
+            Err(refusal) => {
+                self.close(id);
+                Err(refusal)
+            }
+        }
+    }
+
+    /// Checks a finish given as base64; text that cannot be decoded ends the session, as a wrong finish does.
+    pub fn finish_b64(&mut self, id: u64, finish: &str) -> Result<String, &'static str> {
+        match from_b64(finish, FINISH_BYTES) {
+            Ok(bytes) => self.finish(id, &bytes),
+            Err(refusal) => {
+                self.close(id);
+                Err(refusal)
+            }
+        }
     }
 
     fn take_id(&mut self) -> u64 {
@@ -513,9 +555,10 @@ pub struct Welcome {
 #[tauri::command]
 pub async fn remote_channel_hello(hello: String) -> Result<Welcome, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        crate::remote_keys::gate().require_on().map_err(|_| word::OFF)?;
         let bytes = from_b64(&hello, HELLO_BYTES)?;
-        with(|s| s.hello(&bytes)).map(|(id, welcome)| Welcome { id, welcome: b64(&welcome) })
+        // The switch is read inside the table's lock (the gate's lock is never held while this one is taken, so the
+        // order is safe), so no reset can fall between the check and the insert.
+        with(|s| s.hello_for_phones(crate::remote_keys::gate().is_on(), &bytes)).map(|(id, welcome)| Welcome { id, welcome: b64(&welcome) })
     })
     .await
     .map_err(|_| word::INVALID.to_string())?
@@ -526,8 +569,7 @@ pub async fn remote_channel_hello(hello: String) -> Result<Welcome, String> {
 #[tauri::command]
 pub async fn remote_channel_finish(id: u64, finish: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let bytes = from_b64(&finish, FINISH_BYTES)?;
-        with(|s| s.finish(id, &bytes))
+        with(|s| s.finish_b64(id, &finish))
     })
     .await
     .map_err(|_| word::INVALID.to_string())?
@@ -538,8 +580,7 @@ pub async fn remote_channel_finish(id: u64, finish: String) -> Result<String, St
 #[tauri::command]
 pub async fn remote_channel_open(id: u64, frame: String) -> Result<Option<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let bytes = from_b64(&frame, MAX_FRAME_BYTES)?;
-        with(|s| s.open(id, &bytes)).map(|m| m.map(|m| b64(&Zeroizing::new(m))))
+        with(|s| s.open_b64(id, &frame)).map(|m| m.map(|m| b64(&Zeroizing::new(m))))
     })
     .await
     .map_err(|_| word::INVALID.to_string())?
@@ -564,10 +605,11 @@ pub fn remote_channel_close(id: u64) {
     with(|s| s.close(id));
 }
 
-/// Ends every session, as a new server begins with none.
+/// Ends every session, as a new server begins with none. `phones` is false for the webhook-only mode, whose hellos the
+/// shell then refuses itself, whatever the page sends.
 #[tauri::command]
-pub fn remote_channel_reset() {
-    reset();
+pub fn remote_channel_reset(phones: bool) {
+    with(|s| s.begin(phones));
 }
 
 #[cfg(test)]
@@ -812,6 +854,57 @@ mod tests {
     }
 
     #[test]
+    fn a_hello_needs_the_switch_and_a_server_that_serves_phones() {
+        let mut s = Sessions::default();
+        s.learn(&doc(vec![device(DEVICE, 1)]));
+        let (hello, _) = phone(DEVICE, 1).hello();
+        // No server has begun: refused, as in the webhook-only mode.
+        assert_eq!(s.hello_for_phones(true, &hello), Err(word::OFF));
+        s.begin(false);
+        assert_eq!(s.hello_for_phones(true, &hello), Err(word::OFF));
+        s.begin(true);
+        assert_eq!(s.hello_for_phones(false, &hello), Err(word::OFF));
+        assert!(s.hello_for_phones(true, &hello).is_ok());
+        // The switch turning off resets: a hello after it is refused until a new server begins.
+        s.reset();
+        assert_eq!(s.len(), 0);
+        assert_eq!(s.hello_for_phones(true, &hello), Err(word::OFF));
+    }
+
+    #[test]
+    fn a_frame_or_finish_that_cannot_be_decoded_ends_its_session() {
+        let mut s = Sessions::default();
+        s.learn(&doc(vec![device(DEVICE, 1)]));
+        let (id, _) = open_session(&mut s, &phone(DEVICE, 1));
+        assert_eq!(s.open_b64(id, "!!!!"), Err(word::MALFORMED));
+        assert_eq!(s.len(), 0);
+        let (id, _) = open_session(&mut s, &phone(DEVICE, 1));
+        assert_eq!(s.open_b64(id, &"A".repeat(MAX_FRAME_BYTES.div_ceil(3) * 4 + 4)), Err(word::TOO_LARGE));
+        assert_eq!(s.len(), 0);
+        let (hello, _) = phone(DEVICE, 1).hello();
+        let (id, _) = s.hello(&hello).unwrap();
+        assert_eq!(s.finish_b64(id, "!!!!"), Err(word::MALFORMED));
+        assert_eq!(s.len(), 0);
+    }
+
+    #[test]
+    fn the_receive_counter_ends_one_past_its_limit() {
+        let mut s = Sessions::default();
+        s.learn(&doc(vec![device(DEVICE, 1)]));
+        let (id, mut phone) = open_session(&mut s, &phone(DEVICE, 1));
+        if let Some(State::Open(c)) = s.sessions.get_mut(&id) {
+            c.record_limit = 2;
+        }
+        for _ in 0..2 {
+            let frame = phone.seal(b"a").unwrap().remove(0);
+            assert_eq!(s.open(id, &frame).unwrap().as_deref(), Some(&b"a"[..]));
+        }
+        let frame = phone.seal(b"a").unwrap().remove(0);
+        assert_eq!(s.open(id, &frame), Err(word::EXHAUSTED));
+        assert_eq!(s.len(), 0);
+    }
+
+    #[test]
     fn the_record_counter_ends_at_its_limit() {
         let mut s = Sessions::default();
         s.learn(&doc(vec![device(DEVICE, 1)]));
@@ -850,5 +943,11 @@ mod tests {
         let mut mac = pending.finish(&finish).unwrap();
         assert_eq!(mac.open(&hex("phoneRecord")).unwrap(), Some(v["phoneMessage"].as_str().unwrap().as_bytes().to_vec()));
         assert_eq!(mac.seal(v["macMessage"].as_str().unwrap().as_bytes()).unwrap(), vec![hex("macRecord")]);
+        // The production responder, on the fixture's hello with a random key of its own: its welcome has the fixture's
+        // two header bytes and length (its key and proof differ, as the key does).
+        let own = EphemeralPrivateKey::generate(&ECDH_P256, &ring::rand::SystemRandom::new()).unwrap();
+        let (made, _) = accept_with(&hello, &host, |_| Some(Zeroizing::new(secret)), own).unwrap();
+        assert_eq!(made[..2], welcome[..2]);
+        assert_eq!(made.len(), welcome.len());
     }
 }

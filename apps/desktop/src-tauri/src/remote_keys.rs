@@ -543,7 +543,16 @@ pub fn without_device(mut doc: Doc, id: &str) -> Doc {
 pub fn read() -> Result<Option<Zeroizing<String>>, String> {
     let with_k = false;
     #[cfg(target_os = "macos")]
-    return mac::read(&crate::api_link::mac::default_keychain()?, with_k).map_err(String::from);
+    return match crate::api_link::mac::default_keychain() {
+        Ok(keychain) => mac::read(&keychain, with_k).map_err(String::from),
+        // An item that cannot be looked up cannot be read either, so what an earlier read taught the gate and the
+        // sessions is dropped, as `forget_on_failure` does; a later read that succeeds learns the record again.
+        Err(error) => {
+            crate::remote_gate::learn(None);
+            crate::remote_channel::learn(None);
+            Err(error)
+        }
+    };
     #[cfg(not(target_os = "macos"))]
     return {
         let _ = with_k;

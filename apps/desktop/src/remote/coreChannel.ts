@@ -79,9 +79,10 @@ export function pageSessions(hostId: () => string | null, secretFor: (id: string
 }
 
 /** The shell's sessions over Tauri's `invoke`. Made once for each server: every session the last server held ends first,
- *  so none outlives the page that began it. */
-export function shellSessions(invoke: Invoke): Sessions {
-  const begun = invoke("remote_channel_reset").then(() => true, () => false);
+ *  so none outlives the page that began it. `phones` is false for the webhook-only mode (item 274), where the shell
+ *  refuses every hello itself and does not rely on the page to hold them back. */
+export function shellSessions(invoke: Invoke, phones: boolean): Sessions {
+  const begun = invoke("remote_channel_reset", { phones }).then(() => true, () => false);
   return {
     async hello(bytes) {
       if (!(await begun)) throw new RemoteChannelError("closed");

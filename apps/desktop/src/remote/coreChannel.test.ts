@@ -53,7 +53,8 @@ describe("the session's bytes", () => {
     };
     const want = `${JSON.stringify(vector, null, 2)}\n`;
     if (process.env.UPDATE_CHANNEL_VECTOR === "1") writeFileSync(FILE, want);
-    expect(readFileSync(FILE, "utf8")).toBe(want);
+    // Parsed, so a checkout that wrote the file with CRLF line endings still compares the same bytes.
+    expect(JSON.parse(readFileSync(FILE, "utf8"))).toEqual(vector);
   });
 });
 
@@ -113,7 +114,7 @@ describe("shellSessions", () => {
       if (cmd === "remote_channel_seal") return [toBase64(Uint8Array.of(9)), toBase64(Uint8Array.of(8))];
       return undefined;
     });
-    const sessions = shellSessions(invoke);
+    const sessions = shellSessions(invoke, true);
     const { welcome, session } = await sessions.hello(Uint8Array.of(0x20, 0x01));
     expect([...welcome]).toEqual([1, 2, 3]);
     expect(await session.finish(Uint8Array.of(0x22))).toBe(DEVICE);
@@ -123,7 +124,7 @@ describe("shellSessions", () => {
     session.close();
     await Promise.resolve();
     expect(said).toEqual([
-      ["remote_channel_reset", undefined],
+      ["remote_channel_reset", { phones: true }],
       ["remote_channel_hello", { hello: "IAE=" }],
       ["remote_channel_finish", { id: 4, finish: "Ig==" }],
       ["remote_channel_open", { id: 4, frame: "MA==" }],
@@ -139,7 +140,7 @@ describe("shellSessions", () => {
       if (cmd === "remote_channel_finish") throw fail;
       return undefined;
     });
-    const sessions = shellSessions(invoke);
+    const sessions = shellSessions(invoke, true);
     const { session } = await sessions.hello(new Uint8Array(1));
     await expect(session.finish(new Uint8Array(1))).rejects.toMatchObject({ problem: "unauthenticated" });
     expect(said.filter(([c]) => c === "remote_channel_close")).toEqual([["remote_channel_close", { id: 1 }]]);
@@ -153,24 +154,30 @@ describe("shellSessions", () => {
     expect(String((error as Error).message)).not.toContain("someone");
   });
 
+  it("tells the shell a webhook-only server serves no phone, so the shell refuses its hellos itself", async () => {
+    const { said, invoke } = fakeShell(() => undefined);
+    shellSessions(invoke, false);
+    expect(said).toEqual([["remote_channel_reset", { phones: false }]]);
+  });
+
   it("refuses a hello the shell refused or answered oddly, and a shell that could not begin answers nothing", async () => {
-    const off = shellSessions(fakeShell((cmd) => { if (cmd === "remote_channel_hello") throw "off"; }).invoke);
+    const off = shellSessions(fakeShell((cmd) => { if (cmd === "remote_channel_hello") throw "off"; }).invoke, true);
     await expect(off.hello(new Uint8Array(1))).rejects.toMatchObject({ problem: "closed" });
-    const busy = shellSessions(fakeShell((cmd) => { if (cmd === "remote_channel_hello") throw "busy"; }).invoke);
+    const busy = shellSessions(fakeShell((cmd) => { if (cmd === "remote_channel_hello") throw "busy"; }).invoke, true);
     await expect(busy.hello(new Uint8Array(1))).rejects.toMatchObject({ problem: "busy" });
     for (const odd of [null, { id: "1", welcome: "" }, { id: 1.5, welcome: "" }, { id: 1 }, { id: 1, welcome: "%%%%" }]) {
-      const s = shellSessions(fakeShell((cmd) => (cmd === "remote_channel_hello" ? odd : undefined)).invoke);
+      const s = shellSessions(fakeShell((cmd) => (cmd === "remote_channel_hello" ? odd : undefined)).invoke, true);
       await expect(s.hello(new Uint8Array(1))).rejects.toMatchObject({ problem: "malformed" });
     }
     const unbegun = fakeShell((cmd) => { if (cmd === "remote_channel_reset") throw "gone"; return { id: 1, welcome: "" }; });
-    await expect(shellSessions(unbegun.invoke).hello(new Uint8Array(1))).rejects.toMatchObject({ problem: "closed" });
+    await expect(shellSessions(unbegun.invoke, true).hello(new Uint8Array(1))).rejects.toMatchObject({ problem: "closed" });
     expect(unbegun.said.map(([c]) => c)).toEqual(["remote_channel_reset"]);
   });
 
   it("ends a session whose answer is not the shape it should be", async () => {
     for (const [cmd, odd] of [["remote_channel_finish", 5], ["remote_channel_open", 5], ["remote_channel_seal", [1]], ["remote_channel_seal", "x"]] as const) {
       const shell = fakeShell((c) => (c === "remote_channel_hello" ? { id: 2, welcome: "" } : c === cmd ? odd : undefined));
-      const { session } = await shellSessions(shell.invoke).hello(new Uint8Array(1));
+      const { session } = await shellSessions(shell.invoke, true).hello(new Uint8Array(1));
       const step = cmd === "remote_channel_finish" ? session.finish(new Uint8Array(1)) : cmd === "remote_channel_open" ? session.open(new Uint8Array(1)) : session.seal(new Uint8Array(1));
       await expect(step).rejects.toMatchObject({ problem: "malformed" });
       expect(shell.said.at(-1)).toEqual(["remote_channel_close", { id: 2 }]);

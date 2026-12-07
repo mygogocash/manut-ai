@@ -60,7 +60,7 @@ export interface CoreGate {
   challenges?(origin: string): Challenges;
   /** The shell's sessions for a new server (item 206c): it holds K and answers every hello. Left out by a gate that has
    *  none, where the page answers with `@manut/remote-channel` itself. */
-  sessions?(): Sessions;
+  sessions?(phones: boolean): Sessions;
 }
 
 /** The words the shell refuses an answer with: `DecisionChallenges.verify`'s, and `unknown_device` for a phone its record
@@ -185,6 +185,6 @@ export function shellGate(invoke: Invoke): CoreGate {
       }
     },
     challenges: (origin) => shellChallenges(invoke, origin),
-    sessions: () => shellSessions(invoke),
+    sessions: (phones) => shellSessions(invoke, phones),
   };
 }
