@@ -406,7 +406,7 @@ mod disk {
                 // Only a kernel or volume that cannot exchange falls back. Any other failure (the file removed or
                 // renamed by a local writer, an interrupted call) must not turn into an unconditional rename that
                 // would discard that writer's change.
-                Err(e) if matches!(e, libc::ENOSYS | libc::EINVAL | libc::ENOTSUP | libc::EOPNOTSUPP) => {
+                Err(libc::ENOSYS | libc::EINVAL | libc::ENOTSUP | libc::EOPNOTSUPP) => {
                     return self.replace().map(|_| None);
                 }
                 Err(_) => return Err("unwritten".into()),
