@@ -1,7 +1,7 @@
 # apps/phone
 
-Manut AI for the iPhone and the iPad (item 240, `docs/ios-design.md`): Tauri 2's iOS target hosting the web app's Your
-Mac pages (`apps/web/src/app/mac`) and the phone channel as they are, imported from where they live rather than
+Manut AI for the iPhone and the iPad (item 240, `docs/ios-design.md`): Tauri 2's iOS target hosting the Your
+Mac pages (`packages/mobile-ui/src/mac`, which the web app draws too) and the phone channel as they are, imported from where they live rather than
 copied. What the app adds is small: its frame, which opens on the chat with a drawer for everything else and each
 approval as a bottom sheet (`src/frame`, item 330), Practice mode's door (`src/PhoneApp.tsx`), the paired Macs kept in
 the iOS Keychain behind Face ID (`src-tauri/vault`, `src/keychain.ts`), Apple's notifications and the Live Activity on

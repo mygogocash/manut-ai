@@ -211,7 +211,7 @@ describe("mock session host", () => {
     await host.chatInput(id, { kind: "send", text: "hi" });
     await wait(900);
     expect(ev.map((e) => e.event)).toEqual(expect.arrayContaining(["turn.start", "tool.start", "tool.end", "delta", "message", "turn.end"]));
-    expect(ev.find((e) => e.event === "message")?.text).toBe("(mock Claude Code) You said: hi");
+    expect(ev.find((e) => e.event === "message")?.text).toBe("(Claude Code, Practice) You said: hi");
     ev.length = 0;
     await host.chatInput(id, { kind: "send", text: "/approve" });
     await wait(200);

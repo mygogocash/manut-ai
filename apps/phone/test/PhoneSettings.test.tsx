@@ -4,7 +4,7 @@
 import type { MacBackend, MacLink, Message } from "@manut/machine-client";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { practiceBackend } from "../../web/src/app/mac/practice";
+import { practiceBackend } from "@manut/mobile-ui";
 import { grantFloor } from "../src/grantFloor";
 import { createMemoryPrefsStore } from "@manut/mobile-ui/prefs";
 import { PhoneFrame, type PhoneFrameProps } from "../src/host";

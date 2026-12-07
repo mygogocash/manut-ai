@@ -12,8 +12,19 @@ const SHOP = /\bshop(?:s|'s|’s)?\b/i;
 /** A token with a slash or an underscore is a route, a path or a code, not a word. */
 const INTERNAL = /\S*[/_]\S*/g;
 
-/** Every source file of the web app, as text, but for the samples that are the console's pretend world (below). */
-const SOURCES = import.meta.glob(["../src/**/*.ts", "../src/**/*.tsx"], { query: "?raw", import: "default", eager: true }) as Record<string, string>;
+/** Every source file of the web app, as text, but for the samples that are the console's pretend world (below), and the files
+ *  it drew from its own folder until item rfd2 moved them to @manut/mobile-ui: the app's string table, the Your Mac tab, its
+ *  panels and Practice mode. They are read still, so moving them took no word out of this rule's reach. */
+const SOURCES = import.meta.glob(
+  [
+    "../src/**/*.ts",
+    "../src/**/*.tsx",
+    "../../../packages/mobile-ui/src/strings/app.ts",
+    "../../../packages/mobile-ui/src/mac/{MacTab,Management,Preview,Terminal,Simulators,Files}.tsx",
+    "../../../packages/mobile-ui/src/mac/{practice,scan}.ts",
+  ],
+  { query: "?raw", import: "default", eager: true },
+) as Record<string, string>;
 
 /** The sentences in a source file: its string and template literals and its JSX text, with a space in them. */
 // JSX text is read only from a .tsx file: in a .ts file a generic such as `call<T>(api, shop: string, ...): Promise<` sits between
@@ -43,14 +54,14 @@ describe("no word of the web app says shop", () => {
   it("reads every source file, so a new one is covered too", () => {
     const paths = Object.keys(SOURCES);
     expect(paths.length).toBeGreaterThan(60);
-    for (const must of ["/app/strings.ts", "/join/strings.ts", "/approve/strings.ts", "/delete/strings.ts", "/paid/strings.ts", "/ops/words.ts"]) {
+    for (const must of ["/strings/app.ts", "/mac/MacTab.tsx", "/mac/practice.ts", "/join/strings.ts", "/approve/strings.ts", "/delete/strings.ts", "/paid/strings.ts", "/ops/words.ts"]) {
       expect(paths.some((path) => path.endsWith(must)), must).toBe(true);
     }
   });
 
   it("in any sentence of any page, string table or console view", () => {
     const found = Object.entries(SOURCES).flatMap(([path, source]) =>
-      prose(source, path.endsWith(".tsx")).filter(says).map((text) => `${path.replace("../src/", "")}: ${text.slice(0, 120)}`));
+      prose(source, path.endsWith(".tsx")).filter(says).map((text) => `${path.replace(/^(\.\.\/)+(src\/|packages\/mobile-ui\/src\/)/, "")}: ${text.slice(0, 120)}`));
     expect(found).toEqual([]);
   });
 
@@ -65,7 +76,7 @@ describe("no word of the web app says shop", () => {
     const found = tables.flatMap(([path, source]) => {
       const lang = /strings\.(th|ja|ko|zh)\.ts$/.exec(path)?.[1] as string;
       const code = source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
-      return code.split("\n").filter((line) => (SHOP_WORDS[lang] as RegExp).test(line)).map((line) => `${path.replace("../src/", "")}: ${line.trim().slice(0, 80)}`);
+      return code.split("\n").filter((line) => (SHOP_WORDS[lang] as RegExp).test(line)).map((line) => `${path.replace(/^(\.\.\/)+(src\/|packages\/mobile-ui\/src\/)/, "")}: ${line.trim().slice(0, 80)}`);
     });
     expect(found).toEqual([]);
   });
