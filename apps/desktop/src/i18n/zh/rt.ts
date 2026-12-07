@@ -146,6 +146,7 @@ export const rt: Record<keyof typeof en, string> = {
   "rt.chat.disabled": "Manut 的聊天在这个工作区里还没有开启。",
   "rt.chat.notConfigured": "Manut cannot answer yet: the team's model is not set up.",
   "rt.chat.budget": "这个工作区本月的花费上限已到，所以 Manut 要到下个月才能回答。",
+  "rt.chat.budgetFree": "这个请求会超出这个工作区本月的免费 AI 额度。有空余额度后，例如下个月，或在 Manut AI 团队把这个工作区加入试点后更早，Manut 就可以再回答。",
   "rt.chat.notCountedIn": "Manut 还不能在这个工作区回答：Manut AI 团队还没有把它加入试点。",
   "rt.chat.ownerOnly": "只有 {owner} 能在 {shop} 与 Manut 聊天：每次回答都从工作区的月度上限中支付。",
   "rt.chat.consent": "在这个工作区允许云端工作之前，Manut 无法回答：你的消息和团队所知道的内容会发送给模型。",

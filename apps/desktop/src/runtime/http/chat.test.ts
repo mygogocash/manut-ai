@@ -269,6 +269,9 @@ describe("a refused message", () => {
     [{ status: 403, json: OF("feature_disabled", { feature: "buddyChat" }) }, "feature_disabled", () => t("rt.chat.disabled")],
     [{ status: 503, json: OF("not_configured", { setting: "ANTHROPIC_API_KEY" }) }, "not_configured", () => t("rt.chat.notConfigured")],
     [{ status: 402, json: OF("budget_exceeded", { month: "2026-11", capSatang: 50_000, spentSatang: 49_900, heldSatang: 0, neededSatang: 300 }) }, "budget_exceeded", () => t("rt.chat.budget")],
+    // A workspace that waits to be counted in reached its free allowance (item 305c); only exactly `true` says so.
+    [{ status: 402, json: OF("budget_exceeded", { month: "2026-11", capSatang: 2_000, spentSatang: 1_990, heldSatang: 0, neededSatang: 300, freeCap: true }) }, "budget_exceeded", () => t("rt.chat.budgetFree")],
+    [{ status: 402, json: OF("budget_exceeded", { month: "2026-11", capSatang: 2_000, spentSatang: 1_990, heldSatang: 0, neededSatang: 300, freeCap: "yes" }) }, "budget_exceeded", () => t("rt.chat.budget")],
     [{ status: 403, json: OF("not_counted_in") }, "not_counted_in", () => t("rt.chat.notCountedIn")],
     [{ status: 403, json: OF("owner_only") }, "owner_only", () => t("rt.chat.ownerOnly", { owner: "Fon", shop: "Northlight Studio" })],
     [{ status: 403, json: OF("consent_required") }, "consent_required", () => t("rt.chat.consent")],

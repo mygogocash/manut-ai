@@ -146,6 +146,7 @@ export const rt: Record<keyof typeof en, string> = {
   "rt.chat.disabled": "이 워크스페이스에서는 Manut 채팅이 아직 켜져 있지 않아요.",
   "rt.chat.notConfigured": "Manut cannot answer yet: the team's model is not set up.",
   "rt.chat.budget": "이 워크스페이스의 이번 달 사용 한도에 도달해서 Manut는 다음 달까지 답할 수 없어요.",
+  "rt.chat.budgetFree": "이 요청은 이 워크스페이스의 이번 달 무료 AI 한도를 넘어요. 한도에 여유가 생기면, 예를 들어 다음 달에, 또는 Manut AI 팀이 워크스페이스를 파일럿에 추가하면 그보다 일찍 Manut가 다시 답할 수 있어요.",
   "rt.chat.notCountedIn": "Manut는 아직 이 워크스페이스에서 답할 수 없어요. Manut AI 팀이 파일럿에 추가하지 않았어요.",
   "rt.chat.ownerOnly": "{shop}에서 Manut와 채팅할 수 있는 사람은 {owner} 님뿐이에요. 답변마다 워크스페이스의 월 한도에서 비용이 나가요.",
   "rt.chat.consent": "이 워크스페이스가 클라우드 작업을 허용할 때까지 Manut는 답할 수 없어요. 내 메시지와 팀이 아는 내용이 모델로 전달돼요.",
