@@ -113,6 +113,8 @@ export interface Msg {
   role: "user" | "assistant";
   text: string;
   ts: number;
+  /** user rows of a Connected conversation that carried a kept text file (item 238d2): its name and length in characters. */
+  files?: { name: string; chars: number }[];
   /** user rows sent with "Reply there": the thread the person pointed the bot at. */
   reply_to?: ReplyRef | null;
   /** assistant rows: the answer to an automation's delivered result (its inbound row is not sent). */

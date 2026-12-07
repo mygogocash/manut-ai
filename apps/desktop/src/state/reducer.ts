@@ -206,12 +206,12 @@ export type Action =
   | { type: "turn.reasonMoved"; bot: string; error: string }
   /** A page of older messages read for a conversation (Show older, item 102l-6): its rows go above everything the chat holds, the
    *  ones it already holds skipped, and `older` is the cursor of the page before them (null: these reach the first message). */
-  | { type: "chat.older"; bot: string; messages: { id: string; role: "user" | "assistant"; text: string; ts: number }[]; older: string | null }
+  | { type: "chat.older"; bot: string; messages: { id: string; role: "user" | "assistant"; text: string; ts: number; files?: { name: string; chars: number }[] }[]; older: string | null }
   /** Messages the journal kept after the last one a chat shows, put at its end (only where the chat could not be taken up live). */
   | {
       type: "chat.newer";
       bot: string;
-      messages: { id: string; role: "user" | "assistant"; text: string; ts: number }[];
+      messages: { id: string; role: "user" | "assistant"; text: string; ts: number; files?: { name: string; chars: number }[] }[];
       /** The ids the chat showed before this fill began. A tail message is dropped only when one of these has its id, and not because
        *  the same fill's `chat.older` put a message with that id above (page ids such as `local-s1` start over with each run). */
       known?: readonly string[];
@@ -781,7 +781,7 @@ export function reduce(state: AppState, a: Action): AppState {
       if (!state.chats[a.bot]) return state;
       return touchChat(state, a.bot, (c) => {
         const have = new Set(c.items.map((i) => i.id));
-        const rows: MessageItem[] = a.messages.filter((m) => !have.has(m.id)).map((m) => ({ kind: m.role, id: m.id, ts: m.ts, text: m.text }));
+        const rows: MessageItem[] = a.messages.filter((m) => !have.has(m.id)).map((m) => ({ kind: m.role, id: m.id, ts: m.ts, text: m.text, ...(m.role === "user" && m.files?.length ? { kept: m.files } : {}) }));
         const { older: _older, ...rest } = withItems(c, [...rows, ...c.items]);
         return a.older === null ? rest : { ...rest, older: a.older };
       });
@@ -800,7 +800,7 @@ export function reduce(state: AppState, a: Action): AppState {
           let id = taken.has(m.id) ? `${m.id}~${m.ts}` : m.id;
           while (taken.has(id)) id = `${id}~`;
           taken.add(id);
-          rows.push({ kind: m.role, id, ts: m.ts, text: m.text });
+          rows.push({ kind: m.role, id, ts: m.ts, text: m.text, ...(m.role === "user" && m.files?.length ? { kept: m.files } : {}) });
         }
         return withItems(c, [...c.items, ...rows]);
       });
