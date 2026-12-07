@@ -1669,6 +1669,26 @@ describe("a workflow's webhook address (item 109)", () => {
       expect(t.wf.hookDesk.wanted().has(made.id)).toBe(false);
     });
 
+    it("says unsaved, and tells the relay nothing, when this Mac's storage did not keep the removal", async () => {
+      const t = await setup({ files: [{ name: "nightly.json", text: text({ webhook: PR }) }] });
+      const r = road();
+      const made = await t.wf.makeHook("nightly.json", r.road);
+      if (!made.ok) throw new Error("not made");
+      const store = globalThis.localStorage as unknown as { setItem: (k: string, v: string) => void };
+      const write = store.setItem;
+      store.setItem = (k, v) => {
+        if (k === "manut.workflows.hooks") throw new Error("QuotaExceededError");
+        write(k, v);
+      };
+      try {
+        expect(t.wf.stopHookOfFile("nightly.json", r.road)).toBe("unsaved");
+      } finally {
+        store.setItem = write;
+      }
+      expect(r.dropped).toEqual([]);
+      expect(t.wf.hookDesk.wanted().has(made.id)).toBe(true);
+    });
+
     it("does nothing for a file with no address, and a second stop of the same file is none, with no second drop", async () => {
       const t = await setup({ files: [{ name: "nightly.json", text: text({ webhook: PR }) }] });
       const r = road();

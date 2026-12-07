@@ -135,8 +135,9 @@ export type AllowRefusal = AllowWhy;
 export type HookRefusal = Exclude<HookAnswer, "kept"> | "not_allowed" | "no_webhook" | "exists" | "bad_secret" | "gone" | "binding_save_failed";
 
 /** What stopping an address came to (item 271d): it had none, the relay was told, or it was forgotten here and the relay
- *  could not be reached, so it lets the address go at its next ready. */
-export type HookStopped = "none" | "stopped" | "relay_unreached";
+ *  could not be reached, so it lets the address go at its next ready (only while the relay's hooks are on). "unsaved": this
+ *  Mac's storage did not keep the removal, so the address is still listed here and nobody was told it stopped. */
+export type HookStopped = "none" | "stopped" | "relay_unreached" | "unsaved";
 
 /** What making an address, or a new secret for one, came to. `secret` is GitHub's, to show once; a Stripe address has none
  *  yet, and waits for the person to paste Stripe's. `ask`, for a new secret only, is the version it was kept under, which
@@ -805,6 +806,9 @@ export function createWorkflows(deps: WorkflowDeps) {
     if (!bindings[id]) return "none";
     delete bindings[id];
     saveHooks(bindings);
+    // a write that failed leaves the old binding in storage, where `wanted()` would keep the address alive at every ready, so
+    // neither "stopped" nor "relay_unreached" may be said, and the relay is not told to drop what this Mac still lists
+    if (readHookBindings()[id]) return "unsaved";
     return road.drop(id) ? "stopped" : "relay_unreached";
   };
 

@@ -54,7 +54,7 @@ export type HookShown = { id: string; ask: string };
 
 /** Item 271d: the words for a delete or a rename by what became of the file's webhook address: none (the base key), stopped,
  *  or forgotten here with the relay not reached. */
-export const moveKey = (base: "wfform.deleted" | "wfform.renamed", h: HookStopped) => (h === "none" ? base : h === "stopped" ? `${base}.hook` : `${base}.hookLate`) as Key;
+export const moveKey = (base: "wfform.deleted" | "wfform.renamed", h: HookStopped) => (h === "none" ? base : h === "stopped" ? `${base}.hook` : h === "unsaved" ? `${base}.hookKept` : `${base}.hookLate`) as Key;
 
 /** What a card's webhook panel says now (item 109): GitHub's secret to show once (with the keep that gave it, for a new
  *  secret: item 109c), why a press did not work, or a press under way. */

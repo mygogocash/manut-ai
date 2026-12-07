@@ -114,14 +114,19 @@ describe("Settings › Workflows", () => {
     expect(words(draw({ note: t("wfform.deleted", { file: "a.json" }) }))).toContain("Deleted a.json.");
     // item 271d: what became of the address is said in plain words, and a relay that could not be reached is never hidden
     expect(t(moveKey("wfform.deleted", "none"), { file: "a.json" })).toBe("Deleted a.json.");
-    expect(t(moveKey("wfform.deleted", "stopped"), { file: "a.json" })).toContain("webhook address was stopped");
+    expect(t(moveKey("wfform.deleted", "stopped"), { file: "a.json" })).toContain("request to stop its webhook address was sent");
     expect(t(moveKey("wfform.deleted", "relay_unreached"), { file: "a.json" })).toContain("relay could not be reached");
     expect(t(moveKey("wfform.renamed", "relay_unreached"), { from: "a.json", to: "b.json" })).toContain("relay could not be reached");
-    expect(t(moveKey("wfform.renamed", "stopped"), { from: "a.json", to: "b.json" })).toContain("old name was stopped");
+    // the pre-confirmation words promise no relay stop, a late stop is said to depend on hooks being on, and a failed save is never "stopped"
+    expect(t("wfform.delete.ask", { file: "a.json" })).toContain("at the relay when it can be reached");
+    expect(t(moveKey("wfform.deleted", "relay_unreached"), { file: "a.json" })).toContain("only while webhook addresses are on");
+    expect(t(moveKey("wfform.deleted", "unsaved"), { file: "a.json" })).toContain("could not save");
+    expect(t(moveKey("wfform.renamed", "unsaved"), { from: "a.json", to: "b.json" })).toContain("could not save");
+    expect(t(moveKey("wfform.renamed", "stopped"), { from: "a.json", to: "b.json" })).toContain("request to stop the webhook address made for the old name was sent");
   });
 
   it("has every delete and rename word in every language, and ja, ko and zh are not the English (item 271c)", () => {
-    const keys = ["wfform.rename", "wfform.rename.aria", "wfform.rename.label", "wfform.rename.go", "wfform.rename.note", "wfform.rename.same", "wfform.renamed", "wfform.delete", "wfform.delete.aria", "wfform.delete.ask", "wfform.delete.go", "wfform.delete.keep", "wfform.deleted", "wfform.move.err.changed", "wfform.move.err.missing", "wfform.move.err.unwritable"] as const;
+    const keys = ["wfform.rename", "wfform.rename.aria", "wfform.rename.label", "wfform.rename.go", "wfform.rename.note", "wfform.rename.same", "wfform.renamed", "wfform.delete", "wfform.delete.aria", "wfform.delete.ask", "wfform.delete.go", "wfform.delete.keep", "wfform.deleted", "wfform.deleted.hookKept", "wfform.renamed.hookKept", "wfform.move.err.changed", "wfform.move.err.missing", "wfform.move.err.unwritable"] as const;
     for (const l of LANGS) {
       setLang(l);
       for (const k of keys) expect(t(k, { name: "A", file: "a.json", from: "a.json", to: "b.json" }), `${l} ${k}`).not.toBe(k);
