@@ -56,6 +56,7 @@ import { customizeApi, readBudget, scheduledApi } from "./controls";
 import { accountOnlyDataApi, dataApi, hasHeldDeletion, sitesApi } from "./sites";
 import { MacTab } from "./mac/MacTab";
 import type { Ask } from "./needs";
+import { createActiveWorkspaceStore, type ActiveWorkspaceStore } from "./activeWorkspace";
 import { createWebPrefsStore } from "./prefs";
 import { isAppChatPath } from "../open/chatLink";
 import type { PracticeBackend } from "./mac/practice";
@@ -147,6 +148,8 @@ export interface OwnerShellProps {
   mode?: ApiMode;
   /// A store to keep the pins in, for a test; else this app's own (src/app/prefs.ts).
   prefs?: MobilePrefsStore;
+  /// A store to keep the chosen workspace in, for a test; else this app's own (src/app/activeWorkspace.ts, item 344c).
+  workspaceStore?: ActiveWorkspaceStore;
   /// The requests that wait, for Search to look through (Search reads what is loaded and asks for nothing).
   asks?: readonly Ask[];
   /// What Settings shows of the person: their name and workspace, and signing out. Nothing while signed out.
@@ -215,6 +218,8 @@ export function OwnerShell(props: OwnerShellProps) {
   // One store for as long as the mode stays the same, so the pins are read once and Practice's stay in memory.
   const { mac, mode, prefs: given } = props;
   const prefs = useMemo(() => given ?? createWebPrefsStore({ mode: mode ?? "live" }), [given, mode]);
+  const { workspaceStore: givenWorkspace } = props;
+  const workspaceStore = useMemo(() => givenWorkspace ?? createActiveWorkspaceStore({ mode: mode ?? "live" }), [givenWorkspace, mode]);
   // Settings or Search, over the page: either is modal, and closing it only closes it.
   const [top, setTop] = useState<"settings" | "search" | null>(null);
   const voice = useMemo(() => webSpeechVoice(), []);
@@ -224,16 +229,31 @@ export function OwnerShell(props: OwnerShellProps) {
   );
   return (
     <MobileHostProvider host={host}>
-      <Shell {...props} top={top} setTop={setTop} />
+      <Shell {...props} workspaceStore={workspaceStore} top={top} setTop={setTop} />
     </MobileHostProvider>
   );
 }
 
-function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, asks = [], account, workspaces, onAccountDeleted, thread = null, linkedChat = false, top, setTop }: OwnerShellProps & { top: "settings" | "search" | null; setTop: (top: "settings" | "search" | null) => void }) {
+function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, asks = [], account, workspaces, onAccountDeleted, thread = null, linkedChat = false, workspaceStore, top, setTop }: OwnerShellProps & { workspaceStore: ActiveWorkspaceStore; top: "settings" | "search" | null; setTop: (top: "settings" | "search" | null) => void }) {
   const w = s.shell;
   // The workspace Scheduled, Customize and Budget work on (item 344a): the one the person chose in Settings, else the first they own.
   // It is this page's own state and sends nothing; a workspace the person is no longer in falls back to the default.
-  const [chosen, setChosen] = useState<string | null>(null);
+  // It starts as the one kept across a reload (item 344c). A kept id the person is not in, or that has not loaded yet, only falls back
+  // to the default below and is not erased, so a slow or failed read of the list cannot lose the choice.
+  const [chosen, setChosenState] = useState<string | null>(() => workspaceStore.get());
+  const setChosen = useCallback((id: string) => {
+    setChosenState(id);
+    workspaceStore.set(id);
+  }, [workspaceStore]);
+  // Signing out forgets it, once, when the session ends (a page that opens signed out has nothing to forget).
+  const wasSignedIn = useRef(signedIn);
+  useEffect(() => {
+    if (wasSignedIn.current && !signedIn) {
+      workspaceStore.set(null);
+      setChosenState(null);
+    }
+    wasSignedIn.current = signedIn;
+  }, [signedIn, workspaceStore]);
   // One empty list for a page with no workspaces, so what follows the list does not change at every drawing.
   const shops = workspaces?.shops ?? NO_SHOPS;
   const active = shops.find((one) => one.id === chosen) ?? defaultWorkspace(shops);
