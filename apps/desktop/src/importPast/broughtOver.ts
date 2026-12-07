@@ -123,7 +123,9 @@ export function pastForSearchState(got: { key: string; chats: PastChat[]; failed
 
 /** The note under History's list: "newest" says each agent shows only its newest HISTORY_PER_AGENT; "partial" says that, with words
  *  typed, an agent's larger read failed so older chats of it are left out of the search (the other agent's list may be longer, so
- *  the note does not say 30 of each); none says nothing is left out that the person could not see. */
+ *  the note does not say 30 of each); none says nothing is left out that the person could not see, except that when no agent has more
+ *  than its normal list (`more` is false) and an agent's larger read failed too, nothing is said, since the normal list is then the
+ *  most that is known and may itself be missing that agent's chats. */
 export function pastNote(more: boolean, typed: boolean, found: Pick<PastForSearch, "loading" | "failed">): "none" | "newest" | "partial" {
   if (!more) return "none";
   if (!typed || found.loading) return "newest";

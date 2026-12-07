@@ -124,6 +124,14 @@ describe("the page", () => {
     expect(view(row())).not.toContain("history-reading");
   });
 
+  it("puts the reading and the partial-search notes in one polite status region", () => {
+    const html = renderToString(<HistoryView days={[{ key: "d", label: "Today", date: null, rows: [row()] }]} query="refunds" hasThreads onQuery={() => {}} pastMore="partial" />);
+    const region = html.slice(html.indexOf('data-testid="history-search-status"'));
+    expect(html).toContain('role="status" aria-live="polite" data-testid="history-search-status"');
+    expect(region.indexOf("history-past-more")).toBeGreaterThan(0);
+    expect(html.match(/role="status"/g)?.length).toBe(1);
+  });
+
   it("names its search box for every message, in all four languages", () => {
     const ph = (lang: "en" | "ja" | "ko" | "zh") => {
       setLang(lang);

@@ -678,6 +678,9 @@ pub fn recent(root: &Path, agent: &str, cwds: &[String], max: usize) -> Result<V
             Ok(newest_n(rows, max))
         }
         "codex" => {
+            // The listing is about to show whatever rollouts exist now, so a kept walk of this home is dropped: otherwise a newer
+            // rollout of a cached id would be listed while its messages were read from the older file that still exists.
+            CODEX_PATHS.lock().unwrap_or_else(|e| e.into_inner()).retain(|(r, _)| r != root);
             let names = codex_names(root);
             let rows = codex_rollouts(root, CODEX_FILES_MAX).iter().filter_map(|p| inside(root, p)).filter_map(|p| codex_row(&p, &cwds, &names)).collect();
             Ok(newest_n(rows, max))
@@ -1257,6 +1260,11 @@ mod tests {
         std::fs::write(&gone, crate::zst::tests::PLAIN).unwrap();
         assert_eq!(codex_messages(&plain, C1, cwd).unwrap().len(), 2);
         assert_eq!(walks_of(&plain), 3);
+        // listing the home again drops its kept walk, so the next read sees the files the listing saw
+        recent(&plain, "codex", &[cwd.to_string()], 10).unwrap();
+        assert_eq!(walks_of(&plain), 0);
+        assert_eq!(codex_messages(&plain, C1, cwd).unwrap().len(), 2);
+        assert_eq!(walks_of(&plain), 1);
         assert_eq!(rollout_file_id(&format!("rollout-2026-11-20T11-50-00-{C1}.jsonl.zst")), Some(C1));
         assert_eq!(rollout_file_id("rollout-x.jsonl"), None);
         for d in [plain, packed] {

@@ -536,16 +536,19 @@ export function HistoryView({
         ) : (
           <Empty icon={<MenuIcon row="history" />} title={t("history.emptyTitle")} text={t("history.emptyText")} testId="history-empty" />
         )}
-        {reading && (
-          <p className="none" role="status" data-testid="history-reading">
-            {t("history.reading")}
-          </p>
-        )}
-        {pastMore !== "none" && (
-          <p className="none" data-testid="history-past-more">
-            {pastMore === "partial" ? t("history.pastPartial") : t("history.pastMore", { n: HISTORY_PER_AGENT })}
-          </p>
-        )}
+        {/* One polite region that stays mounted, so the move from "reading" to "partial" is announced once. */}
+        <div role="status" aria-live="polite" data-testid="history-search-status">
+          {reading && (
+            <p className="none" data-testid="history-reading">
+              {t("history.reading")}
+            </p>
+          )}
+          {pastMore !== "none" && (
+            <p className="none" data-testid="history-past-more">
+              {pastMore === "partial" ? t("history.pastPartial") : t("history.pastMore", { n: HISTORY_PER_AGENT })}
+            </p>
+          )}
+        </div>
         {gptMore && (
           <p className="none" data-testid="history-gpt-more">
             {t("gpt.more", { n: GPT_LISTED })}
