@@ -26,6 +26,15 @@ const statuses = new Map<string, { runtime: string; shop: string; jobId: string;
 const bgTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const listeners = new Set<() => void>();
 let statusVersion = 0;
+// Moves on every time the queue is reset (sign-out, expiry, leaving the workspace), so a Stop begun in an earlier session can
+// tell, when its answer or retry timer arrives, that the session it belonged to is over even if the same workspace is reopened.
+let stopEpoch = 0;
+
+/** The current session's marker; capture it before a Stop's `await` and compare it with `isStopEpoch` after. */
+export const currentStopEpoch = (): number => stopEpoch;
+
+/** Whether `epoch` is still the session in force, so nothing from a closed session changes state or sends a request. */
+export const isStopEpoch = (epoch: number): boolean => epoch === stopEpoch;
 
 const normShop = (shop: string | null) => shop ?? "";
 const keyOf = (runtime: string, shop: string | null, jobId: string) => `${runtime}\0${normShop(shop)}\0${jobId}`;
@@ -145,6 +154,8 @@ export function stopStatusesForShop(shop: string | null): BackgroundStopEntry[] 
 
 /** Clears every queued stop, held background status, and pending background retry timer (sign-out and test teardown). */
 export function resetStopQueue(): void {
+  // A Stop request still on its way from the closed session answers nobody: its holder compares this epoch after the await.
+  stopEpoch += 1;
   let changed = queued.size > 0 || statuses.size > 0;
   for (const timer of bgTimers.values()) clearTimeout(timer);
   bgTimers.clear();

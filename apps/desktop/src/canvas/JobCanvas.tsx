@@ -951,6 +951,13 @@ export function JobView(p: JobViewProps) {
   );
 }
 
+/** The refusals that mean this person may no longer read the job (it is gone, or the owner's access or the session ended), as
+ *  against a failed request that may succeed on the next read. Only a transient failure keeps the job already on screen; a
+ *  refusal drops it, so a private draft is never drawn after the account check says no (a 403 on an owner-only read is an
+ *  account check, not an empty list). Anything not listed here is kept, because the app cannot tell it from a flaky read. */
+const REFUSED_FOR_GOOD: ReadonlySet<string> = new Set(["not_found", "owner_only", "not_permitted", "not_a_helper", "no_shop", "signed_out", "forbidden", "unauthorized"]);
+const refusedForGood = (code: string): boolean => REFUSED_FOR_GOOD.has(code);
+
 export function JobCanvas({
   canvas,
   covers = false,
@@ -1075,7 +1082,7 @@ export function JobCanvas({
       // A poll that started after this read is newer, or the workspace changed, so a slow answer here never replaces it.
       // Preserve an already-loaded ready job if a post-Stop or pause refresh fails, so retry/error banners stay visible.
       if (live && readGen.current === gen && shopRef.current === forShop) {
-        setState((prev) => (r.kind === "ready" || prev.kind !== "ready" ? r : prev));
+        setState((prev) => (r.kind === "ready" || prev.kind !== "ready" || (r.kind === "unavailable" && refusedForGood(r.code)) ? r : prev));
       }
     });
     return () => {

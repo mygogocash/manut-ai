@@ -12,7 +12,7 @@ import { MockHost, MockRuntime } from "../runtime/mock";
 import { getStore } from "../state/store";
 import { CanvasHost } from "./CanvasHost";
 import { ESC_STOP_MS, JobCanvas, STOP_RETRY_MS } from "./JobCanvas";
-import { isStopQueued, queueStop, resetStopQueue } from "./stopQueue";
+import { getStopStatus, isStopQueued, queueStop, resetStopQueue } from "./stopQueue";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -934,5 +934,126 @@ describe("the job canvas, mounted", () => {
       act(() => stageRoot.unmount());
       stage.remove();
     }
+  });
+  // CodeRabbit on #761: a Stop begun in a closed session or a workspace no longer open must neither act nor be lost.
+  describe("background Stop across sign-out and a workspace switch", () => {
+    const openHost = async () => {
+      const working = await demoJob("weekend-replies");
+      const done = await demoJob("late-parcels");
+      vi.spyOn(getStore().actions, "missionJob").mockImplementation(async (jobId) => (jobId === working.id ? working : done));
+      vi.spyOn(getStore().actions, "missionJobs").mockResolvedValue({ jobs: [] });
+      act(() => getStore().actions.openJob(done.id));
+      const stage = document.createElement("div");
+      document.body.append(stage);
+      const stageRoot = createRoot(stage);
+      act(() => stageRoot.render(<CanvasHost />));
+      await settle();
+      return { working, done, stage, stageRoot };
+    };
+
+    it("sends no retry and shows no banner when the Stop's rejection lands after sign-out", async () => {
+      vi.useFakeTimers();
+      const { working, stage, stageRoot } = await openHost();
+      try {
+        let reject!: (e: Error) => void;
+        const stop = vi.spyOn(getStore().actions, "missionStop").mockImplementation(() => new Promise((_, no) => (reject = no)));
+        act(() => queueStop(null, working.id));
+        await settle();
+        expect(stop).toHaveBeenCalledTimes(1);
+        act(() => resetStopQueue());
+        reject(new Error("late"));
+        await settle();
+        await act(async () => {
+          vi.advanceTimersByTime(STOP_RETRY_MS * 2);
+        });
+        await settle();
+        expect(stop).toHaveBeenCalledTimes(1);
+        expect(getStopStatus(null, working.id)).toBeNull();
+        expect(stage.querySelector('[data-testid="canvas-bg-stop-retrying"]')).toBeNull();
+      } finally {
+        act(() => stageRoot.unmount());
+        stage.remove();
+      }
+    });
+
+    it("queues the Stop for its own workspace, with no stale banner, when the retry fires after a switch", async () => {
+      vi.useFakeTimers();
+      const { working, stage, stageRoot } = await openHost();
+      try {
+        const stop = vi.spyOn(getStore().actions, "missionStop").mockRejectedValue(new Error("down"));
+        act(() => queueStop(null, working.id));
+        await settle();
+        expect(getStopStatus(null, working.id)).toEqual({ kind: "retrying" });
+        act(() => getStore().dispatch({ type: "shops", list: [], current: "other", left: [] }));
+        await act(async () => {
+          vi.advanceTimersByTime(STOP_RETRY_MS);
+        });
+        await settle();
+        expect(stop).toHaveBeenCalledTimes(1);
+        expect(getStopStatus(null, working.id)).toBeNull();
+        expect(isStopQueued(null, working.id)).toBe(true);
+      } finally {
+        act(() => getStore().dispatch({ type: "shops", list: [], current: null, left: [] }));
+        act(() => stageRoot.unmount());
+        stage.remove();
+      }
+    });
+
+    it("refreshes the stopped job's tab metadata once a background Stop settles", async () => {
+      const { working, stage, stageRoot } = await openHost();
+      try {
+        vi.spyOn(getStore().actions, "missionStop").mockResolvedValue({ already: false } as never);
+        const jobs = vi.mocked(getStore().actions.missionJobs);
+        const before = jobs.mock.calls.length;
+        act(() => queueStop(null, working.id));
+        await settle();
+        await settle();
+        expect(jobs.mock.calls.length).toBe(before + 1);
+      } finally {
+        act(() => stageRoot.unmount());
+        stage.remove();
+      }
+    });
+
+    it("announces background Stop banners through one polite status region", async () => {
+      vi.useFakeTimers();
+      const { working, done, stage, stageRoot } = await openHost();
+      try {
+        vi.spyOn(getStore().actions, "missionStop").mockRejectedValue(new Error("down"));
+        act(() => {
+          queueStop(null, working.id);
+          queueStop(null, "another-job");
+        });
+        await settle();
+        expect(done.id).not.toBe(working.id);
+        const live = stage.querySelectorAll('[data-testid="canvas-bg-stop-live"]');
+        expect(live).toHaveLength(1);
+        expect(live[0]!.getAttribute("role")).toBe("status");
+        expect(live[0]!.querySelectorAll('[data-testid="canvas-bg-stop-retrying"]').length).toBeGreaterThan(1);
+        expect(live[0]!.querySelectorAll('[role="status"], [role="alert"]')).toHaveLength(0);
+      } finally {
+        act(() => stageRoot.unmount());
+        stage.remove();
+      }
+    });
+  });
+
+  it("stops drawing a loaded job and its draft when a refresh is refused for good, but keeps it through a transient failure", async () => {
+    const job = await demoJob("teaser-post");
+    const read = vi.spyOn(getStore().actions, "missionJob").mockResolvedValueOnce(job).mockRejectedValueOnce(new Error("flaky"));
+    act(() => root.render(<JobCanvas canvas={{ kind: "draft", job: job.id }} />));
+    await settle();
+    expect(q("canvas-draftbox")).not.toBeNull();
+    // A transient failed refresh (a re-read started by the workspace's answer changing) keeps the job on screen.
+    act(() => getStore().dispatch({ type: "shops", list: [], current: "refresh-1", left: [] }));
+    await settle();
+    expect(q("canvas-draftbox")).not.toBeNull();
+    // The next refresh is refused for good (owner access lost): the private draft must go.
+    read.mockRejectedValue({ code: "not_found", message: "gone" });
+    act(() => getStore().dispatch({ type: "shops", list: [], current: "refresh-2", left: [] }));
+    await settle();
+    expect(q("job-unavailable")).not.toBeNull();
+    expect(q("canvas-draftbox")).toBeNull();
+    act(() => getStore().dispatch({ type: "shops", list: [], current: null, left: [] }));
   });
 });
