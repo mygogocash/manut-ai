@@ -303,7 +303,7 @@ export function OwnerApp({ cloud: transport }: {
       outcome = await decideAsk(api, ask, effect);
       // An answer that was out when a sign-in ended is dropped whole, so it neither puts its card back nor reads again.
       if (session !== sessionSeq.current) return;
-      const words = outcomeWords(s, outcome, ask);
+      const words = outcomeWords(s, outcome, ask, Date.now(), mode === "fake");
       setAnswered((current) => new Map(current).set(id, { ask, outcome, ...words }));
     } finally {
       inFlight.current = false;
