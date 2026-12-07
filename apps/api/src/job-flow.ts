@@ -39,7 +39,8 @@ import { callModel, type ModelGatewayEnv } from "./model-gateway";
 import { readRoutines } from "./routine-setup";
 import { pauseHold } from "./routine-store";
 import type { UsageState } from "./model-meter";
-import { bangkokMonth, effectiveCap, floorSatang, gatewaySettings, MILLISATANG_PER_SATANG } from "./model-price";
+import { bangkokMonth, floorSatang, gatewaySettings, MILLISATANG_PER_SATANG } from "./model-price";
+import { shownCap } from "./self-serve-cap";
 import type { ChatRequest, ChatUsage, ModelProvider } from "./model-provider";
 import {
   issueSignInGrant,
@@ -288,7 +289,8 @@ async function remainingSatang(env: JobFlowEnv, tenant: string, nowMs: number): 
     .catch(() => null);
   if (!response?.ok) return null;
   const state = (await response.json()) as UsageState;
-  const cap = effectiveCap(state.capOverride, settings.settings.defaultCapSatang);
+  // The same cap the reserve holds the team to and `GET /v1/budget` shows (self-serve-cap.ts).
+  const cap = shownCap(env, settings.settings.defaultCapSatang, state);
   const held = state.holds.reduce((sum, hold) => sum + hold.worstMillisatang, 0);
   const left = cap.capSatang * MILLISATANG_PER_SATANG - state.totals.spentMillisatang - held;
   return left > 0 ? floorSatang(left) : 0;
