@@ -2155,12 +2155,15 @@ async fn preview_secrets_kept(root: String, names: Vec<String>) -> Result<Vec<St
 /// `bad_root`, `bad_file`, `too_large`, `unsupported`, `no_key`, `not_quoted`, `bad_name`.
 #[tauri::command]
 async fn secret_move_ask(moves: State<'_, Arc<secret_move::Moves>>, root: String, file: String, name: Option<String>) -> Result<secret_move::MoveAsk, String> {
+    let home = user_home()?;
     let m = Arc::clone(&moves);
-    tauri::async_runtime::spawn_blocking(move || m.ask(&root, &file, name.as_deref())).await.map_err(|e| e.to_string())?
+    // The folder is held from the lane's own record when one names it, not from the page's string.
+    tauri::async_runtime::spawn_blocking(move || m.ask(&secret_move::folder_of(&home, &root), &file, name.as_deref())).await.map_err(|e| e.to_string())?
 }
 
-/// The person's answer to move ask `id`, once approval-core settled it on the page: a No moves nothing; a Yes keeps the value
-/// in the keychain for the lane's project, then writes the file with the key replaced, once. Only the id and the answer cross.
+/// The person's answer to move ask `id`: approval-core's rules in the shell decide its request first (the page's card settled
+/// its own copy before this), and only a decision that settled it moves anything. A No moves nothing; a Yes keeps the value in
+/// the keychain for the lane's project, then writes the file with the key replaced, once. Only the id and the answer cross.
 #[tauri::command]
 async fn secret_move_settle(moves: State<'_, Arc<secret_move::Moves>>, id: String, yes: bool) -> Result<Option<secret_move::MoveDone>, String> {
     let home = user_home()?;

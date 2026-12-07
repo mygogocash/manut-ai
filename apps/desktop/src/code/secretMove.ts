@@ -1,7 +1,9 @@
 // Move it out (item 293b): a key found in Kit's code moved into this Mac's keychain, on the page's side. The shell does the move
 // (src-tauri/src/secret_move.rs) and writes down the exact move as an ask: the file, the line, the variable's name. This file opens
 // that ask as an approval-core request and settles it there, once, by approval-core's own rules, as `runtime/skillInstallAsks.ts`
-// does for an install. Only a request approval-core settled reaches the shell's `secret_move_settle`, which acts on the id alone.
+// does for an install. Only a request approval-core settled reaches the shell's `secret_move_settle`, which acts on the id alone,
+// and which decides its own copy of the request under approval-core's rules in Rust before it moves anything, so a call that
+// skipped this file's store is still held to them.
 //
 // The page never holds the key: an ask carries the line with the key masked and the line as it will be. Nothing here logs, keeps or
 // shows a value. What it keeps is which file moved which name, in memory, so the note on the Code page can say so.

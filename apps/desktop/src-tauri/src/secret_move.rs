@@ -6,13 +6,19 @@
 //! to move it, and what Kit reads goes to the model. The page never holds the key either. It learns the file, the line's
 //! number, the line with the key masked, the line as it will be, and the variable's name.
 //!
-//! The ask settles once. [`Moves::ask`] writes down the exact move (the file, its hash, the line, the name) and answers it
-//! with an id; the page opens that as an approval-core request whose words name the file and the variable, and only a request
-//! approval-core settled reaches [`Moves::settle`], which acts on the id alone, once. Nothing the page sends at settlement can
-//! change what is moved or where. The value is read again from the file at settlement, held in a `Zeroizing` string, written to
-//! the keychain through `preview_secrets::save` and never logged or handed back.
+//! The ask settles once. [`Moves::ask`] writes down the exact move (the file, its hash, the line, the name), opens it as a
+//! request in approval-core's rules in the shell (`session_core::asks`, the Rust twin of `packages/approval-core`), and answers
+//! it with that request's id. The page opens the same id as its own approval-core request, for the card. [`Moves::settle`]
+//! decides the shell's request under approval-core's rules first, and only a decision that settled it makes the [`Settled`]
+//! proof the one function that writes ([`apply`]) cannot run without. So code in the page that calls the ask and then the
+//! settlement with a Yes still goes through approval-core: an expired, withdrawn or already decided request is refused there and
+//! nothing is moved. Nothing the page sends at settlement can change what is moved or where. The value is read again from the
+//! file at settlement, held in `Zeroizing` buffers, written to the keychain through `preview_secrets::save` and never logged or
+//! handed back.
 
+use crate::session_core::asks::{ApprovalOption, DecideResult, Decision, InMemoryApprovalStore, NewApprovalRequest, OpenResult, SettledDecision, Stamp};
 use std::collections::HashMap;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -138,10 +144,11 @@ fn name_before(before: &str) -> Option<String> {
     (!out.is_empty() && crate::preview_secrets::check_name(&out).is_ok()).then_some(out)
 }
 
-/// `text` with the key's quoted string replaced by the read of `name`, and the value that was there.
-fn moved(text: &str, found: &Found, name: &str) -> (String, Zeroizing<String>) {
+/// `text` with the key's quoted string replaced by the read of `name`, and the value that was there. The new text is zeroized
+/// too, since another key on the same line or elsewhere in the file stays in it.
+fn moved(text: &str, found: &Found, name: &str) -> (Zeroizing<String>, Zeroizing<String>) {
     let value = Zeroizing::new(text[found.quoted.start + 1..found.quoted.end - 1].to_string());
-    let mut out = String::with_capacity(text.len());
+    let mut out = Zeroizing::new(String::with_capacity(text.len()));
     out.push_str(&text[..found.quoted.start]);
     out.push_str(&found.lang.read(name));
     out.push_str(&text[found.quoted.end..]);
@@ -163,7 +170,7 @@ pub struct MoveAsk {
     pub name: String,
     /// The line as it is, the key masked.
     pub before: String,
-    /// The line as it will be.
+    /// The line as it will be, masked as `before` is: a second key on the line stays in the file and must not reach the page.
     pub after: String,
 }
 
@@ -175,23 +182,56 @@ pub struct MoveDone {
 
 struct Pending {
     made: Instant,
-    root: String,
+    /// The folder as a real path, resolved by the shell at the ask: what the keychain's entry is kept under.
+    root: PathBuf,
     path: PathBuf,
     file: String,
     name: String,
     hash: [u8; 32],
 }
 
-/// The moves asked in this run of the app, by id.
+/// The proof that approval-core's rules in the shell settled a move's request with a Yes: only [`Moves::settle`] makes one,
+/// from the store's own `Settled` answer, and [`apply`] cannot run without it.
+struct Settled(SettledDecision);
+
+/// The moves asked in this run of the app, by id, each with its approval-core request in `store`.
 pub struct Moves {
     asks: Mutex<HashMap<String, Pending>>,
+    store: InMemoryApprovalStore,
     life: Duration,
 }
 
 impl Default for Moves {
     fn default() -> Moves {
-        Moves { asks: Mutex::new(HashMap::new()), life: ASK_LIFE }
+        Moves { asks: Mutex::new(HashMap::new()), store: InMemoryApprovalStore::with_system_clock(), life: ASK_LIFE }
     }
+}
+
+/// The options of a move's request: one Yes, one No, and no "always".
+fn options() -> Vec<ApprovalOption> {
+    vec![
+        ApprovalOption { id: "yes".into(), label: Some("yes".into()), effect: "approve".into() },
+        ApprovalOption { id: "no".into(), label: Some("no".into()), effect: "decline".into() },
+    ]
+}
+
+fn now_ms() -> f64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as f64).unwrap_or(0.0)
+}
+
+/// The folder a move works in, from a record the shell keeps when one names `root`: a lane's own worktree (its record,
+/// `lane.rs`), rather than the string the page sent. A folder no lane's record names (the project's own Code page) is the
+/// page's folder as a real path, and [`resolve`] still holds the file inside it.
+pub fn folder_of(home: &Path, root: &str) -> String {
+    let given = Path::new(root);
+    let Ok(real) = given.canonicalize() else { return root.to_string() };
+    crate::lane::records(home)
+        .into_iter()
+        .map(|(_, r)| crate::lane::real(Path::new(&r.worktree)))
+        .find(|w| real.starts_with(w))
+        .unwrap_or(real)
+        .to_string_lossy()
+        .into_owned()
 }
 
 fn hash(bytes: &[u8]) -> [u8; 32] {
@@ -201,7 +241,7 @@ fn hash(bytes: &[u8]) -> [u8; 32] {
 
 /// The file `file` names inside the folder `root`, as a real path: a regular file within the folder, no link leading out.
 /// Err `bad_root`, `bad_file` (outside, missing, not a file) or `too_large`.
-fn resolve(root: &str, file: &str) -> Result<PathBuf, String> {
+fn resolve(root: &str, file: &str) -> Result<(PathBuf, PathBuf), String> {
     let root = Path::new(root);
     if !root.is_absolute() {
         return Err("bad_root".into());
@@ -220,12 +260,14 @@ fn resolve(root: &str, file: &str) -> Result<PathBuf, String> {
     if meta.len() > FILE_MAX {
         return Err("too_large".into());
     }
-    Ok(real)
+    Ok((root, real))
 }
 
-fn read(path: &Path) -> Result<(Vec<u8>, String), String> {
-    let bytes = std::fs::read(path).map_err(|_| "bad_file")?;
-    let text = String::from_utf8(bytes.clone()).map_err(|_| "unsupported")?;
+/// The file's bytes and its text, both zeroized when dropped since they hold the key. The text is made from a borrow of the
+/// bytes, so a file that is not UTF-8 leaves no unzeroized copy in the error.
+fn read(path: &Path) -> Result<(Zeroizing<Vec<u8>>, Zeroizing<String>), String> {
+    let bytes = Zeroizing::new(std::fs::read(path).map_err(|_| "bad_file")?);
+    let text = Zeroizing::new(std::str::from_utf8(&bytes).map_err(|_| "unsupported")?.to_string());
     Ok((bytes, text))
 }
 
@@ -238,62 +280,121 @@ impl Moves {
     /// Asks to move the first key in `file` of the folder `root` into the keychain as `name` (or the name the code suggests).
     /// Writes nothing. Err as [`resolve`] and [`find`], or `bad_name`.
     pub fn ask(&self, root: &str, file: &str, name: Option<&str>) -> Result<MoveAsk, String> {
-        let path = resolve(root, file)?;
+        let (root, path) = resolve(root, file)?;
         let (bytes, text) = read(&path)?;
         let found = find(&path, &text)?;
         let name = name.map(str::to_string).unwrap_or_else(|| found.suggested.clone());
         crate::preview_secrets::check_name(&name)?;
         let (after_text, _value) = moved(&text, &found, &name);
         let before = crate::mask::mask_secrets(line_of(&text, found.line));
-        let after = line_of(&after_text, found.line).to_string();
+        let after = crate::mask::mask_secrets(line_of(&after_text, found.line));
         let id = crate::skill_links::new_id();
+        let ask = MoveAsk { id: id.clone(), file: file.to_string(), line: found.line, name: name.clone(), before, after };
+        // The request approval-core's rules will settle, waiting at most the ask's life. Its detail is what the page is shown.
+        let request = NewApprovalRequest {
+            id: id.clone(),
+            kind: "command".into(),
+            options: options(),
+            stamp: Stamp::default(),
+            expires_at: Some(now_ms() + self.life.as_millis() as f64),
+            detail: serde_json::to_value(&ask).ok(),
+        };
+        if !matches!(self.store.open(&request), OpenResult::Opened(_)) {
+            return Err("invalid".into());
+        }
         let mut m = self.asks.lock().unwrap_or_else(|e| e.into_inner());
         let life = self.life;
         m.retain(|_, p| p.made.elapsed() <= life);
-        m.insert(id.clone(), Pending { made: Instant::now(), root: root.to_string(), path, file: file.to_string(), name: name.clone(), hash: hash(&bytes) });
-        Ok(MoveAsk { id, file: file.to_string(), line: found.line, name, before, after })
+        m.insert(id, Pending { made: Instant::now(), root, path, file: file.to_string(), name, hash: hash(&bytes) });
+        Ok(ask)
     }
 
-    /// The person's answer to move `id`, once approval-core settled it on the page. The ask is used up either way. A No moves
-    /// nothing. A Yes reads the file again (`changed` if it is not the file asked about), keeps the value through `keep`
-    /// first, then writes the file with the one string replaced. Err `not_found`, `expired`, `changed`, or `keep`'s refusal.
+    /// The person's answer to move `id`. approval-core's rules decide the shell's request first; a refusal there (`not_found`,
+    /// `expired`, `already_decided`, `superseded`) moves nothing and leaves the ask as it was. A decision that settled it uses
+    /// the ask up. A No moves nothing. A Yes, with the proof the decision made, reads the file again (`changed` if it is not
+    /// the file asked about), keeps the value through `keep` first, then writes the file with the one string replaced.
     pub fn settle(&self, id: &str, yes: bool, keep: impl FnOnce(&str, &str, &str) -> Result<(), String>) -> Result<Option<MoveDone>, String> {
+        let decision = Decision { request_id: id.to_string(), option_id: if yes { "yes" } else { "no" }.into(), seen_revision: 1, decided_by: "this-mac".into(), role: "owner".into() };
+        let proof = match self.store.decide(&decision, &Stamp::default()) {
+            DecideResult::Settled(d) => Settled(d),
+            refused => return Err(refused.to_json().get("refused").and_then(serde_json::Value::as_str).unwrap_or("not_found").to_string()),
+        };
         let p = self.asks.lock().unwrap_or_else(|e| e.into_inner()).remove(id).ok_or("not_found")?;
-        if p.made.elapsed() > self.life {
-            return Err("expired".into());
-        }
         if !yes {
             return Ok(None);
         }
-        let (bytes, text) = read(&p.path)?;
-        if hash(&bytes) != p.hash {
-            return Err("changed".into());
-        }
-        let found = find(&p.path, &text)?;
-        let (out, value) = moved(&text, &found, &p.name);
-        keep(&p.root, &p.name, &value)?;
-        write_over(&p.path, out.as_bytes()).map_err(|_| "write")?;
-        Ok(Some(MoveDone { file: p.file, name: p.name }))
+        apply(proof, id, p, keep)
     }
 
-    /// Takes a waiting move back, so a later answer to it moves nothing.
+    /// Takes a waiting move back in approval-core and here, so a later answer to it moves nothing.
     pub fn withdraw(&self, id: &str) {
+        let _ = self.store.withdraw(id);
         self.asks.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
     }
 }
 
-/// Writes `bytes` over `path` through a file beside it renamed over it, keeping the file's permissions, so a failure part way
-/// leaves the old file whole.
+/// Runs a settled Yes: the one place a move writes. It needs the proof approval-core settled exactly this request with a Yes
+/// (`not_settled` otherwise, with nothing read, kept or written).
+fn apply(proof: Settled, id: &str, p: Pending, keep: impl FnOnce(&str, &str, &str) -> Result<(), String>) -> Result<Option<MoveDone>, String> {
+    if proof.0.request_id != id || proof.0.option_id != "yes" {
+        return Err("not_settled".into());
+    }
+    let (bytes, text) = read(&p.path)?;
+    if hash(&bytes) != p.hash {
+        return Err("changed".into());
+    }
+    let found = find(&p.path, &text)?;
+    let (out, value) = moved(&text, &found, &p.name);
+    keep(&p.root.to_string_lossy(), &p.name, &value)?;
+    write_over(&p.path, out.as_bytes()).map_err(|_| "write")?;
+    Ok(Some(MoveDone { file: p.file, name: p.name }))
+}
+
+/// How many fresh names a write tries beside the file before it gives up: each is 128 random bits, so a second is needed only
+/// when something planted the first, which a name nobody can guess makes all but impossible.
+const TMP_TRIES: usize = 8;
+
+/// Writes `bytes` over `path` through a new file beside it renamed over it, keeping the file's permissions, so a failure part
+/// way leaves the old file whole.
 fn write_over(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let name = path.file_name().ok_or(std::io::ErrorKind::NotFound)?.to_string_lossy().into_owned();
+    write_over_named(path, bytes, std::iter::repeat_with(|| format!(".{name}.{}.manut-move", crate::skill_links::new_id())).take(TMP_TRIES))
+}
+
+/// [`write_over`] through the first of `names` (file names in `path`'s folder) that nothing is at. Each is made new
+/// (`create_new`, O_EXCL), which refuses anything already there, a link included, so a link planted at the name can never send
+/// the file elsewhere; the permissions are set on the open file, not through its name, and it is flushed to disk before the
+/// rename puts it in the file's place.
+fn write_over_named(path: &Path, bytes: &[u8], names: impl IntoIterator<Item = String>) -> std::io::Result<()> {
     let dir = path.parent().ok_or(std::io::ErrorKind::NotFound)?;
-    let name = path.file_name().ok_or(std::io::ErrorKind::NotFound)?.to_string_lossy();
-    let tmp = dir.join(format!(".{name}.manut-move"));
     let perms = std::fs::metadata(path)?.permissions();
-    std::fs::write(&tmp, bytes)?;
-    std::fs::set_permissions(&tmp, perms)?;
-    std::fs::rename(&tmp, path).inspect_err(|_| {
-        let _ = std::fs::remove_file(&tmp);
-    })
+    for n in names {
+        let tmp = dir.join(n);
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            // only this account reads it until its own permissions are set
+            options.mode(0o600);
+        }
+        let mut f = match options.open(&tmp) {
+            Ok(f) => f,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        };
+        let done = f.write_all(bytes).and_then(|()| f.set_permissions(perms.clone())).and_then(|()| f.sync_all());
+        drop(f);
+        let done = done.and_then(|()| std::fs::rename(&tmp, path));
+        if done.is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        } else if let Ok(d) = std::fs::File::open(dir) {
+            // the rename itself on disk too, so a crash just after leaves the new file rather than the old one or none
+            let _ = d.sync_all();
+        }
+        return done;
+    }
+    Err(std::io::ErrorKind::AlreadyExists.into())
 }
 
 #[cfg(test)]
@@ -380,7 +481,7 @@ mod tests {
         let kept = std::cell::RefCell::new(Vec::<(String, String)>::new());
         let ask2 = moves.ask(d.to_str().unwrap(), "src/pay.ts", Some("PAY_KEY")).unwrap();
         assert_eq!(moves.settle(&ask2.id, false, |_, _, _| unreachable!()), Ok(None));
-        assert_eq!(moves.settle(&ask2.id, true, |_, _, _| unreachable!()), Err("not_found".into()));
+        assert_eq!(moves.settle(&ask2.id, true, |_, _, _| unreachable!()), Err("already_decided".into()));
         // a Yes keeps the value first, for the folder asked about, then writes the file
         let done = moves.settle(&ask.id, true, |root, name, value| {
             kept.borrow_mut().push((format!("{root}|{name}"), value.to_string()));
@@ -390,7 +491,73 @@ mod tests {
         assert_eq!(kept.borrow().as_slice(), [(format!("{}|STRIPE_KEY", d.to_str().unwrap()), KEY.to_string())]);
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "const stripeKey = (process.env.STRIPE_KEY ?? \"\");\n");
         // settled once: the same id again moves nothing
-        assert_eq!(moves.settle(&ask.id, true, |_, _, _| unreachable!()), Err("not_found".into()));
+        assert_eq!(moves.settle(&ask.id, true, |_, _, _| unreachable!()), Err("already_decided".into()));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_settlement_without_approval_core_s_proof_is_refused_and_changes_nothing() {
+        let d = dir("proof");
+        let file = d.join("src/pay.ts");
+        let first = format!("const stripeKey = \"{KEY}\";\n");
+        std::fs::write(&file, &first).unwrap();
+        let moves = Moves::default();
+        let pending = || {
+            let (root, path) = resolve(d.to_str().unwrap(), "src/pay.ts").unwrap();
+            let bytes = std::fs::read(&path).unwrap();
+            Pending { made: Instant::now(), root, path, file: "src/pay.ts".into(), name: "STRIPE_KEY".into(), hash: hash(&bytes) }
+        };
+        // A move written down with no approval-core request behind it (as a page skipping the ask would want): the Yes is
+        // refused by approval-core's rules, and nothing is kept or written.
+        moves.asks.lock().unwrap().insert("forged".into(), pending());
+        assert_eq!(moves.settle("forged", true, |_, _, _| unreachable!()), Err("not_found".into()));
+        // A request withdrawn in approval-core: a Yes after it is refused there.
+        let ask = moves.ask(d.to_str().unwrap(), "src/pay.ts", None).unwrap();
+        moves.store.withdraw(&ask.id);
+        moves.asks.lock().unwrap().insert(ask.id.clone(), pending());
+        assert_eq!(moves.settle(&ask.id, true, |_, _, _| unreachable!()), Err("superseded".into()));
+        // The one function that writes runs only on a proof for exactly this request with a Yes.
+        let other = SettledDecision { request_id: "another".into(), option_id: "yes".into(), seen_revision: 1, decided_by: "this-mac".into(), role: "owner".into(), decided_at: 0.0 };
+        assert_eq!(apply(Settled(other.clone()), "forged", pending(), |_, _, _| unreachable!()), Err("not_settled".into()));
+        let no = SettledDecision { request_id: "forged".into(), option_id: "no".into(), ..other };
+        assert_eq!(apply(Settled(no), "forged", pending(), |_, _, _| unreachable!()), Err("not_settled".into()));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), first);
+        assert_eq!(std::fs::read_dir(d.join("src")).unwrap().count(), 1);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_planted_at_a_guessed_name_is_passed_over_and_written_through_never() {
+        let d = dir("guessed");
+        let outside = dir("guessed-outside");
+        let victim = outside.join("src/victim.txt");
+        std::fs::write(&victim, "outside, as it was\n").unwrap();
+        let file = d.join("src/pay.ts");
+        std::fs::write(&file, "old\n").unwrap();
+        std::os::unix::fs::symlink(&victim, d.join("src/.guessed")).unwrap();
+        // every name planted: nothing is written anywhere
+        assert!(write_over_named(&file, b"new\n", [".guessed".to_string()]).is_err());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "old\n");
+        // the planted name is passed over for the next one
+        write_over_named(&file, b"new\n", [".guessed".to_string(), ".free".to_string()]).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "new\n");
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "outside, as it was\n");
+        assert!(!std::fs::symlink_metadata(&file).unwrap().file_type().is_symlink());
+        assert!(!d.join("src/.free").exists());
+        let _ = std::fs::remove_dir_all(&d);
+        let _ = std::fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn a_folder_no_lane_names_is_held_as_its_real_path() {
+        let d = dir("folder-of");
+        let home = d.join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        let src = d.join("src");
+        let dotted = format!("{}/../src", src.to_str().unwrap());
+        assert_eq!(folder_of(&home, &dotted), src.to_str().unwrap());
+        assert_eq!(folder_of(&home, "/no/such/folder"), "/no/such/folder");
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -411,6 +578,46 @@ mod tests {
         // no file beside it is left behind
         assert_eq!(std::fs::read_dir(d.join("src")).unwrap().count(), 1);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn two_keys_on_one_line_reach_the_page_masked_before_and_after() {
+        const KEY2: &str = "ghp_Z9y8X7w6V5u4T3s2R1q0P9o8N7m6L5k4J3i2";
+        let d = dir("two-keys");
+        std::fs::write(d.join("src/pay.ts"), format!("const a = \"{KEY}\", b = \"{KEY2}\";\n")).unwrap();
+        let moves = Moves::default();
+        let ask = moves.ask(d.to_str().unwrap(), "src/pay.ts", None).unwrap();
+        let shown = serde_json::to_string(&ask).unwrap();
+        for k in [KEY, KEY2, "A1b2C3d4", "Z9y8X7w6"] {
+            assert!(!shown.contains(k), "{k} reached the page: {shown}");
+        }
+        // the first key is the one moved; the second stays in the file, masked on the page
+        assert!(ask.after.starts_with(&format!("const a = (process.env.{} ?? \"\"), b = \"", ask.name)), "{}", ask.after);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_planted_where_the_old_file_beside_it_was_writes_nothing_outside() {
+        let d = dir("planted");
+        let outside = dir("planted-outside");
+        let victim = outside.join("src/victim.txt");
+        std::fs::write(&victim, "outside, as it was\n").unwrap();
+        let file = d.join("src/pay.ts");
+        std::fs::write(&file, format!("const stripeKey = \"{KEY}\";\n")).unwrap();
+        // the old fixed name, linked to a file outside the project
+        let planted = d.join("src/.pay.ts.manut-move");
+        std::os::unix::fs::symlink(&victim, &planted).unwrap();
+        let moves = Moves::default();
+        let ask = moves.ask(d.to_str().unwrap(), "src/pay.ts", None).unwrap();
+        moves.settle(&ask.id, true, |_, _, _| Ok(())).unwrap();
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "outside, as it was\n");
+        // the file is a file of its own again, holding the move, and the planted link is left as it was
+        assert!(!std::fs::symlink_metadata(&file).unwrap().file_type().is_symlink());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "const stripeKey = (process.env.STRIPE_KEY ?? \"\");\n");
+        assert!(std::fs::symlink_metadata(&planted).unwrap().file_type().is_symlink());
+        let _ = std::fs::remove_dir_all(&d);
+        let _ = std::fs::remove_dir_all(&outside);
     }
 
     #[test]

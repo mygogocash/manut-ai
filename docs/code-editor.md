@@ -3402,7 +3402,8 @@ goes. Not now hides that name in that chat until the app starts again; the Sampl
 Where the value goes: only to processes the shell starts (a preview today, `for_start`). Kit's own commands never get it: they
 run in the agent's process, and anything that process can read it can print into Kit's context. So Kit writes code that reads
 the name, and the preview runs it with the value. Nothing is sent to Kit after Keep: the person says so if they want, and Kit
-hears only what they type.
+hears only what they type. The card's note says the other half plainly: a preview runs Kit's code with the real value, so code
+Kit wrote can use it (send it somewhere, print it into a page), and the person reads Kit's change before a preview runs it.
 
 **Move it out, for a key found in the code.** A key in Kit's changes is found and named on the Code page (`kit-key`), and a
 commit or push then asks at every level. Move it out takes the key out of the file and into the keychain, and the code then
@@ -3419,15 +3420,24 @@ model's. The page never holds the key either.
 2. The name is the variable's or the field's before the string (`stripeKey = "..."` gives `STRIPE_KEY`), else `SECRET_KEY`,
    and must be one a preview may set (`check_name`). The person can change it: a new name is a new ask, the old one withdrawn.
 3. The shell answers an ask: an id, the file, the line's number, the name, the line as it is with the key masked and the line
-   as it will be. It keeps the file's hash; no value leaves it and nothing is logged.
-4. The page opens it as an approval-core request (kind `command`, Yes or No), whose words name the exact file and variable:
-   "Move the key in src/pay.ts, line 12, into this Mac's keychain as STRIPE_KEY?". Yes settles it once through approval-core,
-   and only then does the shell's `secret_move_settle` act, by the id alone. Cancel withdraws it on both sides.
+   as it will be, masked too (a second key on the same line stays in the file and never reaches the page). It keeps the
+   file's hash and the folder it resolved (a lane's own worktree from its record, else the page's folder as a real path); no
+   value leaves it and nothing is logged. It opens the move as a request in approval-core's rules in the shell
+   (`session_core::asks`, the Rust twin), kind `command`, Yes or No, waiting at most 30 minutes.
+4. The page opens it as an approval-core request too (kind `command`, Yes or No), whose words name the exact file and
+   variable: "Move the key in src/pay.ts, line 12, into this Mac's keychain as STRIPE_KEY?". Yes settles it once there, and
+   only then does the page call `secret_move_settle`, by the id alone. The shell then decides its own request under the same
+   rules, and only a decision that settled it makes the proof (`Settled`) the one function that writes needs: code in the page
+   that calls the ask and then the settlement with a Yes still goes through approval-core, and an expired, withdrawn or decided
+   request moves nothing. Cancel withdraws it on both sides.
 5. On Yes the shell reads the file again and refuses (`changed`) if it is not what it asked about. It keeps the value in the
    keychain first (`preview_secrets::save`, for the project the lane was made from) and then writes the file with the one line
-   changed (a file beside it, renamed over it). A keychain that refuses leaves the file as it was.
+   changed: a new file beside it with a name nobody can guess, made with `create_new` (so a link planted there is refused, never
+   followed), its permissions set on the open file, flushed to disk and renamed over the file. A keychain that refuses leaves
+   the file as it was. The file's bytes and text are zeroized when dropped.
 6. The note then says "Moved to this Mac's keychain as STRIPE_KEY." The key still counts for the commit and push asks: nothing
-   is taken away (item 117), since a key that was there may already be in a commit, and the note says so.
+   is taken away (item 117), since a key that was there may already be in a commit, and the note says so. Its words say that a
+   preview runs Kit's code with the real value, so code Kit wrote can use it.
 
 Left, each a call of its own: moving a key out of a file of another kind (Go, a `.env`, JSON), more than one key in a file at
 once, and handing a kept secret to commands other than the preview (a project command, a test run), which would need each
