@@ -16,7 +16,7 @@ import { sameIdentity } from "@manut/people-rules";
 import { hhmm, sameDay } from "../app/time";
 import { lang, locale, t, type Key } from "../i18n";
 import { isBridgeError, type ShopRow } from "../lib/protocol";
-import { MAX_HELPER_NAME, MAX_HELPERS, helperNameOf, identityOk, type HelperAccess, type HelperSees, type PersonIdentity, type ShopAway, type ShopHelper, type ShopInvite, type ShopPeople, type ShopRemoval } from "../runtime/people";
+import { MAX_HELPER_NAME, MAX_HELPERS, helperNameOf, hoursOk, identityOk, type HelperAccess, type HelperDevice, type HelperDeviceKind, type HelperSees, type PersonIdentity, type ShopAway, type ShopHelper, type ShopInvite, type ShopPeople, type ShopRemoval, type UsualHours } from "../runtime/people";
 import { dayText } from "./memory";
 
 // ---- what the page says -----------------------------------------------------------------------------------------------------
@@ -38,7 +38,7 @@ export function weekdayDay(sec: number, nowMs: number): string {
 }
 
 /** "today at 14:20", or "22 November at 14:20" on another day: a time from yesterday is never taken for one from this morning. */
-function whenText(sec: number, nowMs: number): string {
+export function whenText(sec: number, nowMs: number): string {
   const time = hhmm(new Date(sec * 1000));
   return sameDay(sec, nowMs / 1000) ? t("people.inv.today", { time }) : t("people.inv.on", { day: dayText(sec, nowMs), time });
 }
@@ -69,6 +69,32 @@ export const ownerLine = (people: Pick<ShopPeople, "owner">): string => (people.
 /** The lines under a helper's name: since when, and the account they signed in with and where. */
 export function helperLines(h: ShopHelper, nowMs: number): [string, string] {
   return [t("people.helperSince", { day: dayText(h.joinedAt, nowMs) }), t("people.helperLine", { who: identityText(h.identity), devices: devicesLine(h.devices) })];
+}
+
+/** "Usually online 18:00 to 22:00", the hours a helper wrote for themselves, or null when they wrote none. Words only: nothing on
+ *  the page or in the app reads them to decide anything (item 237k). */
+export const hoursLine = (hours: UsualHours | null): string | null => (hours ? t("people.hours.line", { from: hours.from, to: hours.to }) : null);
+
+/** Whether the helper's two time fields can be saved: two different times of day, as the shop's record keeps them. */
+export const hoursReady = (from: string, to: string): boolean => hoursOk({ from, to }) !== null;
+
+const DEVICE_WORDS: Record<HelperDeviceKind, Key> = {
+  app: "people.dev.app",
+  mac: "people.dev.mac",
+  windows: "people.dev.windows",
+  linux: "people.dev.linux",
+  iphone: "people.dev.iphone",
+  ipad: "people.dev.ipad",
+  android: "people.dev.android",
+  other: "people.dev.other",
+};
+
+/** A device as the owner recognises it: "iPhone", "Manut AI app". One the API kept no kind for is "Another device". */
+export const deviceName = (kind: HelperDeviceKind | null): string => t(DEVICE_WORDS[kind ?? "other"]);
+
+/** The two lines under a device on the Security page: when it signed in, and when it was last seen. */
+export function deviceLines(d: HelperDevice, nowMs: number): [string, string] {
+  return [t("people.sec.signedIn", { day: dayText(d.signedInAt, nowMs) }), t("people.sec.lastSeen", { when: whenText(d.lastSeenAt, nowMs) })];
 }
 
 /** The lines under an invite's name. One that waits says when it was made and until when it works; for a LINE ID it says too that
@@ -314,6 +340,9 @@ const REFUSALS = new Map<string, () => string>([
   ["not_pending", () => t("people.err.notPending")],
   ["not_a_helper", () => t("people.err.notHelper")],
   ["bad_date", () => t("people.err.date")],
+  ["helper_only", () => t("people.err.helperOnly")],
+  ["bad_hours", () => t("people.err.hours")],
+  ["unknown_device", () => t("people.err.deviceGone")],
 ]);
 
 export function refusalText(code: string, message: string): string {
@@ -322,7 +351,7 @@ export function refusalText(code: string, message: string): string {
 
 /** The refusals that mean the list the owner is looking at is out of date: the page reads it again, so what they see is how things
  *  stand. A change whose outcome is unknown (the API did not answer, or answered in a way this build cannot read) is one too. */
-const MOVED_ON = new Set(["unknown_invite", "not_pending", "not_a_helper", "already_invited", "already_helper", "helper_limit", "unavailable"]);
+export const MOVED_ON = new Set(["unknown_invite", "not_pending", "not_a_helper", "already_invited", "already_helper", "helper_limit", "unknown_device", "unavailable"]);
 
 /** What a shop the person helps at says in place of the list: only its owner sees and changes it. */
 export const helperShopWords = (shop: Pick<ShopRow, "name" | "owner">): string =>
@@ -330,13 +359,14 @@ export const helperShopWords = (shop: Pick<ShopRow, "name" | "owner">): string =
 
 // ---- changes ------------------------------------------------------------------------------------------------------------------------
 
-/** The six changes, which the page sends through its own client of the runtime. */
+/** The changes, which the page sends through its own client of the runtime. */
 export interface PeopleCalls {
   invite(shop: string, name: string, identity: PersonIdentity): Promise<{ invite: ShopInvite }>;
   cancelInvite(shop: string, invite: string): Promise<{ invite: string }>;
   remove(shop: string, helper: string): Promise<ShopRemoval>;
   setAway(shop: string, helper: string, until: number): Promise<{ away: ShopAway }>;
   clearAway(shop: string): Promise<{ away: null }>;
+  allowHours(shop: string, helper: string, allowed: boolean): Promise<{ helper: string; mayHours: boolean }>;
   setAccess(shop: string, helper: string, access: HelperAccess, on: boolean): Promise<{ helper: string; sees: HelperSees }>;
 }
 
@@ -346,6 +376,7 @@ export type PeopleDo =
   | { what: "remove"; helper: string }
   | { what: "away"; helper: string; until: number }
   | { what: "back" }
+  | { what: "allowHours"; helper: string; allowed: boolean }
   | { what: "access"; helper: string; access: HelperAccess; on: boolean };
 
 export interface PeopleStep {
@@ -389,6 +420,13 @@ export async function peopleDo(calls: PeopleCalls, data: ShopPeople, todo: Peopl
       case "back": {
         await calls.clearAway(data.shop);
         return { data: { ...data, away: null }, action: { type: "done", notice: t("people.away.endDone") }, reread: false };
+      }
+      case "allowHours": {
+        const name = nameOrHelper(data.helpers.find((h) => h.id === todo.helper)?.name ?? "");
+        const { mayHours } = await calls.allowHours(data.shop, todo.helper, todo.allowed);
+        // Turning it off takes away the hours the helper wrote under it, as the shop's record does.
+        const helpers = data.helpers.map((h) => (h.id === todo.helper ? { ...h, mayHours, hours: mayHours ? h.hours : null } : h));
+        return { data: { ...data, helpers }, action: { type: "done", notice: t(mayHours ? "people.hours.allowed" : "people.hours.disallowed", { name }) }, reread: false };
       }
       case "access": {
         const helper = data.helpers.find((h) => h.id === todo.helper);

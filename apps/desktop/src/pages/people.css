@@ -446,6 +446,19 @@
   }
 }
 
+/* A helper's usual-hours switch sits under their lines, its words beside it (item 237k): the switch names the helper for a screen
+   reader, so the words beside it are only for the eye. */
+.people .hoursgrant {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+/* The helper's own hours reuse the cover's form; its sentences (the note, what was saved, the hours now) each take a whole row. */
+.people .coverform > p {
+  flex: 1 1 100%;
+  margin: 0;
+}
 /* The desktop's own (item 237i): what the owner lets one helper see, two switches under the helper's row, indented to the
    name so they read as that helper's. */
 .people .helper {
