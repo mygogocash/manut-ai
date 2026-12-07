@@ -6,7 +6,7 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 18, ready to build 17, waiting on another item 8, waiting on the owner 20, later 18, parked 4.
+In flight 18, ready to build 16, waiting on another item 8, waiting on the owner 20, later 18, parked 4.
 
 ## In flight (18)
 
@@ -33,7 +33,7 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | 348 | `feat/search-api` | Full-text global search API (mobile redesign Phase 3): `POST /v1/search` and `POST /v1/web/search` (the words in a body, never a URL; rate-limited, tenant and role ... | Opus |
 | 349 | `feat/cloud-push` | Cloud shop push notifications and notification prefs (mobile redesign Phase 3): extend APNs and Web Push from `RelayObject` (Macs) to `TenantObject` shop events ... | Opus |
 
-## Ready to build (17)
+## Ready to build (16)
 
 Everything each depends on is done, and nothing waits on the owner.
 
@@ -50,7 +50,6 @@ Everything each depends on is done, and nothing waits on the owner.
 | 238ib | Connected's `models` capability for Buddy at a team the person owns, and the menu with each model's price (`GET /v1/chat/model` answers `inputSatangPerMillion` and ... | Sonnet |
 | 238j2 | The gateway and the Anthropic provider carry one file (`docs/buddy-files.md`): `attachment` `{ measure, mediaType, data }` on the newest user message only, `sendable` ... | Sonnet |
 | 247 | What each runtime reports, drawn where the canvas puts it: the chat header's Answer, Used and Steps tabs and its cost line (row 85f, "Not built"), a lane's trace with ... | Opus |
-| 268b | The approved MCP servers of a kept ACP lane (left by #389, `docs/decisions/268-kept-lanes-acp.md`): they stay out of the seed, so the lane's first `session/new` carries ... | Opus |
 | 278g | Changing a role from afar (part 14, question 10): `set_role` with Work and Manage and a passkey each time naming the new role, added to `REQUEST_TABLE` with its ... | Opus |
 | 278j | The browser page's editor (part 15, question 11): CodeMirror 6 in `apps/web`, pinned as 165's is, for 278i's saves, with the same banner and words. The owner said yes to ... | Sonnet |
 | 287 | The asking questions the security reviews left for the owner, answered on 6 Dec (`docs/decisions/2026-12-06-owner-answers.md`). To build, each in the asking table with ... | Opus |

@@ -327,6 +327,12 @@ pub trait Adapter: Send {
     }
     /// An idle turn alone does not prove that a background command or helper is finished.
     fn safe_idle(&self) -> bool { false }
+    /// The MCP servers to hand the agent at the next conversation it opens, read by the app now (item 268b): a kept ACP lane's
+    /// adapter is made from its seed, which holds no server, so its start and each reopening hand them in memory this way. Only
+    /// an ACP adapter opens conversations with servers; every other ignores them.
+    // the helper that keeps lanes is macOS's alone (`agent_chat::daemon`)
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    fn hand_servers(&mut self, _servers: crate::acp_mcp::Approved) {}
     /// Whether a page that loads may take this chat up again (item 213): only an adapter whose [`Adapter::pending_requests`] is
     /// every request its agent still waits on, since an adoption replays exactly those asks and no other. An adapter that cannot
     /// say so keeps today's rule: its chat stops when the page loads.
