@@ -1,8 +1,8 @@
 // What panel-max.spec.ts and the panel-max-slide-*.spec.ts files share: the panel's controls, the window's rects, the
-// recorded presses, and the restore slide's real-click cases (slideClickCases). The cases take about forty seconds
-// each on CI's runners, twelve of them nearly eight minutes, and CI's shards each take whole spec files, so one file
-// holding all twelve kept one shard running for nine minutes while the others waited (item 180). Four files of three
-// let the shards run them side by side; the cases, their titles and their checks are the ones panel-max.spec.ts had.
+// recorded presses, and the restore slide's real-click cases (slideClickCases). Each case takes about 32 to 39 seconds
+// on CI's runners, twelve of them over seven minutes, and CI's shards each take whole spec files. Twelve single-case
+// files let the eight shards pack them cleanly around long single-worker files like chat-drawing.spec.ts (perf item 12,
+// building on item 180's four-file split); every case keeps its original title and checks.
 import { expect, test, type Page } from "@playwright/test";
 import { motionDone } from "./motion";
 import { chatOpen } from "./start";
