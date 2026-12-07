@@ -79,7 +79,9 @@ export function MachineEditorPanel({ m, remote, name, chat }: { m: MacStrings; r
     if (pendingGone) {
       turn.current += 1;
       inFlight.current = null;
-      returnFocus.current = false;
+      // The stale confirmation is suppressed, but the card is still here and its Open button was disabled under the
+      // person's focus, so focus recovery stays pending (the next effect only acts if focus is still on the card or lost).
+      returnFocus.current = shown;
     }
     if (projectGone) setProject("");
     if (editorGone) setEditor("");

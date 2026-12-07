@@ -140,6 +140,42 @@ it("returns focus to Open once busy clears after a disabled commit, and also aft
   expect(document.activeElement).toBe(button);
 });
 
+it("returns focus to Open when a pending opening loses its editor or project but the card stays", async () => {
+  const s = stand(["vscode", "zed"], {});
+  const { rerender } = render(s.panel());
+  const button = screen.getByTestId("machine-editor-open") as HTMLButtonElement;
+
+  // The pending editor vanishes while another remains: the stale answer is dropped, and focus must not be left on the card.
+  fireEvent.change(screen.getByTestId("machine-editor-pick"), { target: { value: "zed" } });
+  button.focus();
+  fireEvent.submit(button.closest("form")!);
+  expect(document.activeElement).toBe(screen.getByTestId("machine-editor"));
+  s.state.busy = true;
+  s.state.editors = ["vscode"];
+  rerender(s.panel());
+  s.state.busy = false;
+  rerender(s.panel());
+  await act(async () => s.pending[0]!.resolve({ t: "done" }));
+  expect(screen.queryByTestId("machine-editor-opened")).toBeNull();
+  expect(document.activeElement).toBe(button);
+
+  // The same for a pending project that vanishes while another stays listed.
+  s.state.editors = ["vscode", "zed"];
+  rerender(s.panel());
+  fireEvent.change(screen.getByTestId("machine-editor-project"), { target: { value: "p-till" } });
+  button.focus();
+  fireEvent.submit(button.closest("form")!);
+  expect(document.activeElement).toBe(screen.getByTestId("machine-editor"));
+  s.state.busy = true;
+  s.state.projects = [PROJECTS[0]!];
+  rerender(s.panel());
+  s.state.busy = false;
+  rerender(s.panel());
+  await act(async () => s.pending[1]!.resolve({ t: "done" }));
+  expect(screen.queryByTestId("machine-editor-opened")).toBeNull();
+  expect(document.activeElement).toBe(button);
+});
+
 it("moves focus to an enabled control beside the card when the editor list empties under the focused select", () => {
   const s = stand();
   const { rerender } = render(<div><button type="button" data-testid="beside">Beside</button>{s.panel()}</div>);
