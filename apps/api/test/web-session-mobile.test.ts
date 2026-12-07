@@ -1,6 +1,6 @@
 import { createExecutionContext, runInDurableObject, waitOnExecutionContext } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { codeKey, emailAccount, emailTenant } from "../src/email-code";
+import { CODE_DAY_KEY, codeKey, emailAccount, emailTenant } from "../src/email-code";
 import { testOutbox } from "../src/email-sender";
 import worker, { type Env } from "../src/index";
 import { proposeFact } from "../src/memory";
@@ -72,8 +72,9 @@ function codeFor(email: string): string {
 
 async function forgetSends(email: string): Promise<void> {
   const key = codeKey(await emailAccount(email));
+  // Reset both the per-account send log and the shared daily counter so cumulative test sign-ins never hit ALL_DAILY_CODES (503 codes_paused).
   await runInDurableObject(bindings.AUTH.get(bindings.AUTH.idFromName("auth")), async (_instance, state) => {
-    await state.storage.delete(key);
+    await state.storage.delete([key, CODE_DAY_KEY]);
   });
 }
 
