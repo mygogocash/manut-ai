@@ -259,7 +259,7 @@ describe("a job's depth for developers", () => {
     const text = words(html);
     expect(text).toMatch(/invoices\.list overdue > 14 days, 3 found 0\.8 s/);
     expect(text).toMatch(/calendar\.check × 3 new due day: Friday 1\.9 s/);
-    expect(text).toMatch(/draft_reply demo-standard, 1,412 tokens 31 s ฿0\.98/);
+    expect(text).toMatch(/draft_reply claude-sonnet-5-5, 1,412 tokens 31 s ฿0\.98/);
     expect(text).toMatch(/approval\.wait allow once, by you 4 min/);
     expect(text).toMatch(/email\.send × 3 3 accepted 1\.1 s/);
     expect(text).toMatch(/verify\.delivery 3 of 3 delivered 5\.0 s ฿0\.22 pass/);

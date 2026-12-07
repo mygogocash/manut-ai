@@ -42,7 +42,7 @@ describe("controls.css", () => {
   // button showed white on white in light (CodeRabbit on #470).
   it("keeps a held button's resting fill under the pointer, whatever its kind", () => {
     for (const [kind, fill] of [
-      ["k-primary", "var(--aui-primary)"],
+      ["k-primary", "var(--aui-subtle)"],
       ["k-quiet", "transparent"],
       ["k-danger", "var(--k-danger)"],
     ] as const) {
@@ -53,6 +53,16 @@ describe("controls.css", () => {
     // and the danger fill it gives back is the resting 88%, not the 80% of the hover
     const resting = selectorsSetting("--k-danger", "color-mix(in srgb, var(--aui-red) 88%, #000)").join(",");
     expect(resting).toContain(".k-btn.k-danger:disabled:hover");
+  });
+
+  // QA of 7 Dec: Add on My team, a primary held for a reason, was white on ink at 45%, about 2 to 1. It takes the band and the
+  // second-line words at full strength (contrast.test.ts holds the ratio), and keeps them under the pointer.
+  it("draws an unavailable primary in the band's fill and the second-line words, not faded", () => {
+    const own = ['.k-btn.k-primary:disabled', '.k-btn.k-primary[aria-disabled="true"]:not([aria-busy="true"])'];
+    for (const [prop, value] of [["opacity", "1"], ["background", "var(--aui-subtle)"], ["color", "var(--aui-muted)"]] as const) {
+      const sel = selectorsSetting(prop, value).join(",");
+      for (const c of own) expect(sel, `${prop} of ${c}`).toContain(c);
+    }
   });
 
   it("draws an unavailable control at 45%, a busy one at its full colour", () => {

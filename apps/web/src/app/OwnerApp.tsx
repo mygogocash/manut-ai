@@ -269,7 +269,7 @@ export function OwnerApp({ cloud: transport }: {
     let outcome: Outcome;
     try {
       outcome = await decideAsk(api, ask, effect);
-      const words = outcomeWords(s, outcome, ask);
+      const words = outcomeWords(s, outcome, ask, Date.now(), mode === "fake");
       if (session === sessionSeq.current) setAnswered((current) => new Map(current).set(id, { ask, outcome, ...words }));
     } finally {
       inFlight.current = false;

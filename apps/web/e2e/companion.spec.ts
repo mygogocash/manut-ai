@@ -77,7 +77,7 @@ test("answers a request only by its own buttons: scrolling and swiping answer no
   expect(decisions).toEqual([]);
 
   await late.getByRole("button", { name: "Approve" }).tap();
-  await expect(receipt(page, "practice-bm-late", "Approved and sent.", /Approved by/)).toBeVisible();
+  await expect(receipt(page, "practice-bm-late", "Approved. Practice sends nothing.", /Approved by/)).toBeVisible();
   await expect(page.locator("[data-ask='practice-bm-late']").getByRole("button", { name: "Approve" })).toHaveCount(0);
 });
 
