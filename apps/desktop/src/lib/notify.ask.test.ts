@@ -50,7 +50,7 @@ async function opened(
   vi.stubGlobal("window", { __TAURI_INTERNALS__: {}, addEventListener: () => {} });
   vi.stubGlobal("navigator", { platform: "MacIntel" });
   const data: Record<string, string> = { ...settings };
-  vi.stubGlobal("localStorage", { getItem: (k: string) => (k in data ? data[k] : null), setItem: (k: string, v: string) => void (data[k] = v), removeItem: (k: string) => void delete data[k] });
+  vi.stubGlobal("localStorage", { getItem: (k: string) => (k in data ? data[k] : null), setItem: (k: string, v: string) => { data[k] = v; }, removeItem: (k: string) => { delete data[k]; } });
   const kit = await import("../runtime/http/testkit");
   const { createStore, notifySessionEvent } = await import("../state/store");
   if (hold) (await import("../windows/askDisplay")).holdAsks(hold);
@@ -209,7 +209,7 @@ describe("Approve on a notification", () => {
   });
 
   it("answers once, however many times the system reports the button", async () => {
-    const { api, store, kit } = await opened({ approvals: [await ofKind("reply")], tasks: [] });
+    const { api, store } = await opened({ approvals: [await ofKind("reply")], tasks: [] });
     await shown(1);
     api.on("POST", "/v1/approvals/req-reply/decision", { status: 200, json: { result: { ok: true } } });
     const id = lastId();
@@ -217,7 +217,6 @@ describe("Approve on a notification", () => {
     await press("approve", id);
     expect(api.to("POST", "/v1/approvals/req-reply/decision")).toHaveLength(1);
     expect(card(store, "req-reply@1")).toMatchObject({ resolved: "once" });
-    void kit;
   });
 
   it("answers nothing for money, a post, a payment, a command or a kind it does not know, whatever the system reports", async () => {
@@ -241,7 +240,7 @@ describe("Approve on a notification", () => {
   });
 
   it("brings the app forward on the card, with the API's words under it, when the answer was refused", async () => {
-    const { api, store, kit } = await opened({ approvals: [await ofKind("reply")], tasks: [] });
+    const { api, store } = await opened({ approvals: [await ofKind("reply")], tasks: [] });
     await shown(1);
     // the owner's own session may decide a reply; this refusal is the shop's consent, which leaves the card open
     api.on("POST", "/v1/approvals/req-reply/decision", { status: 403, json: { error: "consent_required", result: { ok: false, refused: "consent_required" } } });
@@ -253,7 +252,6 @@ describe("Approve on a notification", () => {
     expect(store.getState().ui.focusAsk).toMatchObject({ bot: "buddy", id: "approval-req-reply@1" });
     // the card is still waiting for the owner, and says why under its buttons
     expect(card(store, "req-reply@1")?.resolved).toBeUndefined();
-    void kit;
   });
 
   it("closes the card in the API's words, and brings the app forward on it, when someone decided first", async () => {
@@ -272,14 +270,13 @@ describe("Approve on a notification", () => {
   });
 
   it("brings the app forward on the card, saying it is being checked, when no word came back", async () => {
-    const { api, store } = await opened(
+    const { store } = await opened(
       { approvals: [await ofKind("reply")], tasks: [] },
       (fake) => async (url, init) => {
         if (init.method === "POST") throw new Error("the network dropped");
         return fake.fetch(url, init);
       },
     );
-    void api;
     await shown(1);
     await press("approve", lastId());
     const { askNoteOf } = await import("../chat/cards/askNote");

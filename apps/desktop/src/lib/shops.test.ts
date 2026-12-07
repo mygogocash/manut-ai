@@ -7,7 +7,7 @@ import { canPickTeamModel, canStopJobs, helpedShop, leftWords, onlyOwnerWords, o
 
 const SUNDAY = Date.UTC(2026, 10, 22, 3, 0, 0) / 1000;
 const HELPED = { id: "pilot:b", name: "Ran Pa Noi", owner: "Noi", role: "helper" as const };
-const OWNED = { id: "pilot:a", name: "Baan Mali", owner: "Fon", role: "owner" as const };
+const OWNED = { id: "pilot:a", name: "Northlight Studio", owner: "Fon", role: "owner" as const };
 
 beforeEach(() => setLang("en"));
 
@@ -22,9 +22,9 @@ describe("a shop the person's place in ended", () => {
   });
 
   it("says an unlinking with its date, and a shop that is gone from the list", () => {
-    expect(leftWords({ name: "Baan Mali", owner: "Fon", why: "unlinked", at: SUNDAY })).toBe("You no longer have access to Baan Mali. Your account was unlinked from it on Sunday, November 22");
-    expect(leftWords({ name: "Baan Mali", owner: "Fon", why: "unlinked", at: null })).toBe("You no longer have access to Baan Mali. Your account was unlinked from it");
-    expect(leftWords({ name: "Baan Mali", owner: "Fon", why: "gone", at: null })).toBe("Baan Mali is no longer one of your workspaces");
+    expect(leftWords({ name: "Northlight Studio", owner: "Fon", why: "unlinked", at: SUNDAY })).toBe("You no longer have access to Northlight Studio. Your account was unlinked from it on Sunday, November 22");
+    expect(leftWords({ name: "Northlight Studio", owner: "Fon", why: "unlinked", at: null })).toBe("You no longer have access to Northlight Studio. Your account was unlinked from it");
+    expect(leftWords({ name: "Northlight Studio", owner: "Fon", why: "gone", at: null })).toBe("Northlight Studio is no longer one of your workspaces");
     expect(leftWords({ name: "", owner: "", why: "gone", at: null })).toBe("a workspace is no longer one of your workspaces");
   });
 

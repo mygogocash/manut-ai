@@ -100,7 +100,7 @@ test("the owner's app: Approve sends a reply, Decline says no, and a helper's bo
   await page.getByRole("link", { name: "Needs you", exact: true }).tap();
   const card = (request: string) => page.locator(`[data-ask="${request}"]`);
   await card("practice-bm-late").getByRole("button", { name: "Approve", exact: true }).tap();
-  await expect(card("practice-bm-late").getByText("Approved and sent.")).toBeVisible();
+  await expect(card("practice-bm-late").getByText("Approved. Practice sends nothing.")).toBeVisible();
   await card("practice-ksn-hours").getByRole("button", { name: "Decline", exact: true }).tap();
   await expect(card("practice-ksn-hours").getByText("You said no. Nothing was sent.")).toBeVisible();
   // Ton's books at the shop Noi helps at: approval-core's rule leaves them to the owner, so there is nothing to press.

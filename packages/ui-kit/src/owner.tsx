@@ -36,3 +36,15 @@ export function Pulse() {
     />
   );
 }
+
+export function Loading({ label }: { label: string }) {
+  return (
+    <div className="box" style={OWNER_CARD} role="status" aria-busy="true">
+      <span className="vh">{label}</span>
+      <div className="skel" style={{ width: "45%", height: 14 }} />
+      <div className="skel" style={{ width: "90%", height: 20 }} />
+      <div className="skel" style={{ width: "100%", height: 72 }} />
+      <div className="skel" style={{ width: "100%", height: 44 }} />
+    </div>
+  );
+}

@@ -40,7 +40,7 @@ const NOW = T0 + 600_000;
 let served = NOW;
 const OWNER_A = shopToken(SHOP_A.id, "owner");
 
-/** Baan Mali's work: Nam's reply draft (done, ฿0.38), Pim's post being written now, Ton's summary that failed on the
+/** Northlight Studio's work: Nam's reply draft (done, ฿0.38), Pim's post being written now, Ton's summary that failed on the
  *  budget; Ton's morning brief and Pim's weekly post as routines, each with its clock in the schedule object, and one
  *  schedule of the shop's own; one attention item. */
 function work(over: Partial<ShopWorkJson> = {}): Partial<ShopWorkJson> {
@@ -672,7 +672,7 @@ describe("a change names the shop its list was read for", () => {
   it("sends a change to the shop it names, with that shop's own session, although the switcher shows another by now", async () => {
     const { api, shops, req } = await two();
     const listedForA = await req("routine.list", {});
-    // the person switches shops after the page read Baan Mali's routines, and then flips one of its switches
+    // the person switches shops after the page read Northlight Studio's routines, and then flips one of its switches
     await req("shops.switch", { shop: SHOP_C.id });
     const paused = await req("routine.pause", { shop: listedForA.shop, routine: "rt-0001-brief" });
     expect(writes(api).at(-1)).toEqual(["POST", "/v1/routines/pause", OWNER_A, { routineId: "rt-0001-brief" }]);
@@ -683,7 +683,7 @@ describe("a change names the shop its list was read for", () => {
     expect(nowViewing.shop).toBe(SHOP_C.id);
     expect(nowViewing.routines.map((r: { id: string; enabled: boolean }) => [r.id, r.enabled])).toEqual([["rt-c-0001", true]]);
     expect(api.calls.filter((c) => c.path === "/v1/routines/pause").map((c) => c.bearer)).toEqual([OWNER_A]);
-    // and Baan Mali, once shown again, has the change
+    // and Northlight Studio, once shown again, has the change
     await req("shops.switch", { shop: SHOP_A.id });
     expect((await req("routine.list", {})).routines.find((r: { id: string }) => r.id === "rt-0001-brief")).toMatchObject({ enabled: false });
     expect(api.to("POST", "/v1/routines/pause").every((c) => c.bearer !== OWNER_C)).toBe(true);
@@ -692,7 +692,7 @@ describe("a change names the shop its list was read for", () => {
   it("refuses, sending nothing, a routine the named shop does not list, although another shop does", async () => {
     const { api, req } = await two();
     const before = writes(api).length;
-    // rt-c-0001 is Baan Suk's, so asked of Baan Mali it is not there
+    // rt-c-0001 is Baan Suk's, so asked of Northlight Studio it is not there
     expect(await refusal(req("routine.pause", { shop: SHOP_A.id, routine: "rt-c-0001" }))).toMatchObject({ code: "not_found" });
     expect(await refusal(req("routine.resume", { shop: SHOP_C.id, routine: "rt-0001-brief" }))).toMatchObject({ code: "not_found" });
     expect(writes(api).slice(before)).toEqual([]);
@@ -718,7 +718,7 @@ describe("a change names the shop its list was read for", () => {
     const { rt, req } = await two();
     const heard: string[] = [];
     rt.on("routines.update", () => heard.push("routines.update"));
-    // viewing Baan Mali: a change to Baan Suk leaves what is shown as it is
+    // viewing Northlight Studio: a change to Baan Suk leaves what is shown as it is
     await req("routine.pause", { shop: SHOP_C.id, routine: "rt-c-0001" });
     // the read that follows a change is waited for, so the next change is not read over by one made before it
     await vi.advanceTimersByTimeAsync(5);

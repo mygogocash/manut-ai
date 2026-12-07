@@ -26,6 +26,7 @@ import {
 } from "@manut/shop-memory";
 import type {
   ApprovalChoice,
+  Automation,
   Bot,
   BridgeEvent,
   ClarifyQuestion,
@@ -716,6 +717,31 @@ export class MockHost {
     return this.routineView(stored);
   }
 
+  /** A routine as the Automations page lists it: one of Buddy's, paused when it is switched off. A routine has no prompt of its own,
+   *  so its name says what it does (as on the connected runtime). */
+  private automationView(stored: StoredRoutine): Automation {
+    const row = this.routineView(stored);
+    return {
+      id: row.id,
+      name: row.name,
+      schedule: row.when,
+      next_run_at: row.next,
+      last_run_at: null,
+      last_status: null,
+      enabled: row.enabled,
+      time_zone: row.timeZone,
+      bot: "buddy",
+      paused: !row.enabled,
+      prompt: "",
+      script: null,
+      deliver: "",
+      origin: null,
+      created_at: null,
+      last_error: null,
+      repeat: { times: null, completed: 0 },
+    };
+  }
+
   private switchRoutine(id: unknown, enabled: boolean): RoutineRow {
     const key = this.needText(id, "routine");
     const stored = this.routines.find((r) => r.routine.id === key);
@@ -1357,10 +1383,12 @@ export class MockHost {
     },
     "links.places": (p) => (this.needBot(p), { places: { slack: {}, discord: {} } }),
     "routines.list": (p) => (this.needBot(p), { routines: [] }),
-    "automations.list": () => ({ automations: [] }),
+    // Automations is the same list Customize shows, read as the connected runtime reads it (http/view.ts `automationRows`): the
+    // team's routines, so the two pages never disagree. Pause and resume switch the routine itself.
+    "automations.list": () => ({ automations: this.routines.map((r) => this.automationView(r)) }),
     "automations.add": () => this.unsupported(),
-    "automations.pause": () => this.unsupported(),
-    "automations.resume": () => this.unsupported(),
+    "automations.pause": (p) => ({ job: this.switchRoutine(p.job, false).id }),
+    "automations.resume": (p) => ({ job: this.switchRoutine(p.job, true).id }),
     "automations.remove": () => this.unsupported(),
     "plugins.list": (p) => (this.needBot(p), { plugins: [] }),
     "plugins.catalog": (p) => (this.needBot(p), { total: 0, matched: 0, entries: [], categories: {}, generated_at: null }),
@@ -1691,6 +1719,12 @@ export class MockHost {
       if (typeof p.cloudWork !== "boolean") throw new OpError("invalid_request", "Say true to allow cloud work or false to take it back.");
       return this.consent.set(p.shop, p.cloudWork, this.now());
     }),
+
+    // ---- The side menu's budget pill (item 247b): Practice calls no paid model and keeps no budget, so it has none to show, and a
+    // made-up month would be a figure nobody spent.
+    "budget.read": () => {
+      throw new OpError("no_budget", "Practice spends nothing from an AI budget.");
+    },
   };
 
   /** The person's shops as the switcher lists them: the ones they own first (their own sample shop, then each one they made

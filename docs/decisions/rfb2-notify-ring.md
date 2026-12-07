@@ -1,0 +1,6 @@
+# Item rfb2: break the desktop notify, power and sessions ring
+
+| Date | Decision | Why | By | Undo |
+|---|---|---|---|---|
+| 7 Dec 2026 | Move `isMacPlatform` from `lib/power.ts` to a new leaf module `lib/platform.ts`, and point every importer at it (`notify.ts`, `computer.ts`, `badge.ts`, `voice/engine.ts`, `Settings.slot.tsx`). No re-export is left in `power.ts`. | The ring ran through two edges only: `notify.ts` > `power.ts` (for `isMacPlatform`) and `computer.ts` > `power.ts` (the same function), while `power.ts` reaches `notify.ts` and `sessions.ts` by `import()`. Moving the one function that both sides wanted removes both static edges, and nothing needs an interface or a registration, so module start-up order does not change: the function has no side effect and runs only when called. It is the smallest change, and it took the desktop's madge cycles from 22 to 14. | Claude | Move the function back into `power.ts` and revert the five imports. |
+| 7 Dec 2026 | Leave the `sessions.ts` > `contextReader.ts` > `scope.ts` cycle and the dynamic imports in `power.ts` as they are. | The first does not pass through `power.ts` (it is C7's), and making the dynamic imports real is B3. | Claude | n/a |

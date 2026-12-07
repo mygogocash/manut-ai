@@ -40,7 +40,7 @@ describe("the list of shops", () => {
     expect(await listShops(session)).toEqual({
       ok: true,
       shops: [
-        { id: SHOP_A.id, name: "Baan Mali", owner: "Fon", role: "owner" },
+        { id: SHOP_A.id, name: "Northlight Studio", owner: "Fon", role: "owner" },
         { id: SHOP_B.id, name: "Ran Pa Noi", owner: "Noi", role: "helper" },
       ],
     });

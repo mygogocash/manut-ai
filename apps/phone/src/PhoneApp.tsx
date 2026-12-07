@@ -5,8 +5,8 @@
 // after the person closed it.
 import { Button } from "@manut/ui-kit";
 import { useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
-import type { AppStrings } from "../../web/src/app/strings";
-import { useColorScheme } from "../../web/src/ui/marks";
+import type { AppStrings } from "@manut/mobile-ui";
+import { useColorScheme } from "@manut/ui-kit";
 import { BareFrame, PhoneFrame } from "./host";
 import { createPhonePrefsStore } from "./prefs";
 import type { PhoneSetup, VaultWatch } from "./setup";

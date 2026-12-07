@@ -126,6 +126,15 @@
   // read (docs/turning-on.md, "Stripe payments (test mode first)").
   "main": "src/index.ts",
   "compatibility_date": "2026-09-16",
+  // The bundle ships minified (item rfa1: about half the bytes to upload and
+  // parse at a cold start), with its source map uploaded so a stack trace in
+  // Workers Logs still names the original file and line. Both settings are
+  // inherited by every environment below, so none repeats them. Nothing reads
+  // a function's or class's name at run time: the error classes that carry a
+  // name set it as a string (docs/decisions/rfa1-worker-minify.md), and the
+  // Durable Object classes keep their export names, which Wrangler binds.
+  "minify": true,
+  "upload_source_maps": true,
   // One origin for the pilot (docs/pilot-api.md): this Worker is the front
   // door. It answers /v1/* and /relay/* and hands every other path to the
   // pages Worker (wrangler.web.jsonc) over the WEB service binding, so the
