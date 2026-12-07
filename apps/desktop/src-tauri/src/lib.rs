@@ -78,6 +78,7 @@ mod local_door;
 mod local_socket;
 mod remote_keys;
 mod remote_gate;
+mod remote_passkey;
 #[cfg(all(test, unix))]
 mod pty_bench;
 mod pty_open;
@@ -3359,6 +3360,11 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         remote_gate::remote_gate_end,
         remote_gate::remote_gate_reset,
         remote_gate::remote_gate_file,
+        remote_gate::remote_passkey_begin,
+        remote_gate::remote_passkey_issue,
+        remote_gate::remote_passkey_verify,
+        remote_gate::remote_passkey_spend,
+        remote_gate::remote_passkey_revoke,
         remote_pairing,
         remote_host_make,
         remote_host_sign,

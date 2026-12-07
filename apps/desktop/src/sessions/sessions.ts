@@ -818,7 +818,11 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   };
 
   const handleAgentEvent = (id: string, proc: ChatProc, replayVerdicts: Map<string, DialVerdict>) => (ev: ChatEvent) => {
-    if (procs.get(id) !== proc && ev.event !== "exit") return; // an old process of this session (Terminal toggle)
+    if (procs.get(id) !== proc && ev.event !== "exit") {
+      // an old process of this session (Terminal toggle); one whose close is pending keeps what it says in case the close is refused
+      proc.closeBuffer?.push(ev);
+      return;
+    }
     // A lane the terminal helper keeps says so before anything else (`session.kept`, item 153h), so a process whose first event is
     // another runs in the app and the session is kept no longer. This is where its flag goes after a start: until then it stays,
     // through any failure, so a Resume never runs a second agent beside a lane the helper may keep (train 18 review).
@@ -1121,13 +1125,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         // what the lane's work has shown: its test runs read from their output, and the files that changed
         noteLaneEvent(keys.get(id) ?? "", ev, Date.now(), laneWhere(id));
         // a pull request the chat opened itself, by a command that printed its address: linked once checked (item 100)
-        if (ev.event === "tool.end" && typeof ev.command === "string") {
-          const tasks = pulls();
-          const w = laneWhere(id);
-          // the chat's own branch: a lane's own, else the one its folder had when it was read (item 120)
-          const own = rec(id)?.lane?.name ?? state.live[id]?.branch;
-          if (tasks && w) void noteChatPull(tasks, keys.get(id) ?? "", ev, { cwd: w.root, root: w.root, ...(w.home ? { home: w.home } : {}), ...(own ? { branch: own } : {}) }).catch(() => undefined);
-        }
+        if (ev.event === "tool.end" && typeof ev.command === "string") void linkPull(id, ev);
         if (ev.event === "turn.end") afterTurn(id, ev.outcome === "interrupted");
         // a turn the agent answered says it is signed in, for the agents the app has no other way to ask (item 260b)
         if (ev.event === "turn.end") reportTurnSignin(rec(id)?.agent ?? "", ev, proc.signedOut === true);
@@ -1183,11 +1181,30 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     if (said && key) notify?.({ ...said, bot: key } as unknown as BridgeEvent);
   };
 
+  /** A command's end `ev` of session `id` that may have opened a pull request: the chat is linked to it once checked (item 100,
+   *  `chatPull.ts`). Linking records the same request again, so a command heard live and again from the outbox links it once. */
+  const linkPull = async (id: string, ev: ChatEvent): Promise<void> => {
+    const tasks = pulls();
+    const w = laneWhere(id);
+    // the chat's own branch: a lane's own, else the one its folder had when it was read (item 120)
+    const own = rec(id)?.lane?.name ?? state.live[id]?.branch;
+    if (tasks && w) await noteChatPull(tasks, keys.get(id) ?? "", ev, { cwd: w.root, root: w.root, ...(w.home ? { home: w.home } : {}), ...(own ? { branch: own } : {}) }).catch(() => undefined);
+  };
+
+  /** The commands a `pull_link` effect carries (item 218b, `session_core/turn_end.rs`): each a `tool.end` with its command and the end
+   *  of its output. Anything else in the payload is passed over. */
+  const pullCommands = (payload: unknown): ChatEvent[] => {
+    const commands = payload && typeof payload === "object" ? (payload as { commands?: unknown }).commands : undefined;
+    return Array.isArray(commands)
+      ? commands.filter((c): c is ChatEvent => !!c && typeof c === "object" && (c as ChatEvent).event === "tool.end" && typeof (c as ChatEvent).command === "string")
+      : [];
+  };
+
   /** Take session `id`'s turn-end work from the core's outbox and run it (item 219, `session_core/outbox.rs`): each effect is marked
    *  taken by this page before it is handed over, and done once it has run, so a page that goes in between leaves the core to say
    *  what happens to it. `late`: the chat was just taken up after a reload, so what it is handed belongs to turns that ended while no
-   *  page listened, which say in one line that the follow-ups not yet in the outbox (Start helpers, a reach, a workflow's next step,
-   *  test lines, a pull request's link) may not have run. Their notification is the core's notice where the host keeps notices (item 216b, `takeNotice`), given
+   *  page listened, which say in one line that the follow-ups not yet in the outbox (Start helpers, a reach, a workflow's next step)
+   *  may not have run. A pull request's link is in it since item 218b, and a lane's test lines come back with the replay (item 267). Their notification is the core's notice where the host keeps notices (item 216b, `takeNotice`), given
    *  once, so none is sent from here then. Every effect run here only reads or records what is already so, so one handed over again after
    *  a reload changes nothing. */
   const workOutbox = async (id: string, late: boolean, attempt = 0, again = false): Promise<void> => {
@@ -1223,6 +1240,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       else if (e.kind === "agent_title") runs.push(readAgentTitle(id));
       else if (e.kind === "branch") runs.push(readBranch(id));
       else if (e.kind === "title_run") runs.push(writeTitle(id));
+      // a pull request the turn's commands opened (item 218b): linked from what the core kept of them, so a request opened while no
+      // page heard the command is linked too; one this page already linked live is linked again, which changes nothing
+      else if (e.kind === "pull_link") for (const c of pullCommands(e.payload)) runs.push(linkPull(id, c));
       done.push(e.id);
     }
     if (late && key)
@@ -2748,11 +2768,19 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     histBack,
     adopts,
   });
-  const { termRuns, disposeTerm, attach, mount, previewHistory, typeAllowed, dropOnTerminal, setLook } = terminals;
+  const { termRuns, disposeTerm, closeTermChecked, attach, mount, previewHistory, typeAllowed, dropOnTerminal, setLook } = terminals;
+
+  /** The close of each chat's process that is pending (`closeChatChecked`), so closing the row meanwhile waits for it. */
+  const closingChat = new Map<string, Promise<boolean>>();
 
   const stopChat = async (id: string) => {
     const p = procs.get(id);
-    if (!p) return;
+    if (!p) {
+      // A process that is out of `procs` because its close is pending is still running until that settles: the row's closing waits for it
+      // and the close ends it, or ends it again if it was refused (CodeRabbit on #526).
+      await closingChat.get(id);
+      return;
+    }
     p.stopping = true;
     procs.delete(id);
     endLiveTurn(id, "interrupted");
@@ -2762,7 +2790,13 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
 
   /** Close chat `id`'s process and say whether it is closed. A refused close (macOS refuses one it cannot confirm) puts the process back
    *  and returns false: that chat still records, so a second process must not be started on its conversation. */
-  const closeChatChecked = async (id: string): Promise<boolean> => {
+  const closeChatChecked = (id: string): Promise<boolean> => {
+    const pending = closeChatNow(id);
+    closingChat.set(id, pending);
+    void pending.finally(() => { if (closingChat.get(id) === pending) closingChat.delete(id); });
+    return pending;
+  };
+  const closeChatNow = async (id: string): Promise<boolean> => {
     const p = procs.get(id);
     if (!p || p.kind !== "agent" || p.hostId === undefined) {
       await stopChat(id);
@@ -2772,16 +2806,31 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     // "interrupted": the person switched views, nothing failed. So the process is out of `procs` while it closes (the page hears
     // nothing from an old process, as after Stop), and a refused close puts it back.
     p.stopping = true;
+    p.closeBuffer = [];
     procs.delete(id);
     try {
       await host.chatClose(p.hostId);
     } catch (error) {
+      if (!rec(id)) {
+        // the row was closed while this waited: nothing is left to own the process, so it is closed again instead of put back, and a
+        // second refusal leaves nothing the page could stop (CodeRabbit on #526)
+        p.closeBuffer = undefined;
+        await host.chatClose(p.hostId).catch(() => undefined);
+        return false;
+      }
       p.stopping = false;
+      const held = p.closeBuffer ?? [];
+      p.closeBuffer = undefined;
       procs.set(id, p);
       note(id, errText(error));
+      // what the process said while the close waited reaches the page now: a `session.kept` that says its history is missing is what
+      // shows Stop and Resume, and the close that was refused leaves the process running to need them
+      const handle = handleAgentEvent(id, p, new Map());
+      for (const ev of held) handle(ev);
       return false;
     }
     // closed: it was forgotten as stopChat does, without a second close
+    p.closeBuffer = undefined;
     endLiveTurn(id, "interrupted");
     return true;
   };
@@ -2813,9 +2862,19 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       if (view === "terminal") {
         // a refused close leaves the chat running, so the view stays on the chat: two writers must never share one conversation
         if (!(await closeChatChecked(id))) return;
+        if (!rec(id)) return; // the row was closed while the close waited
+        // the chat's process is closed, so the place an issue lane held for its first turn is free: its exit never reaches the queue
+        giveBack(id);
         disposeTerm(id); // a fresh terminal each time, resuming the conversation as it is now
         patchRec(id, { view });
       } else {
+        // The terminal's program must be closed before the chat resumes its conversation, or both write to it. A refused close keeps
+        // the view on the terminal, as the chat's refused close keeps it on the chat (CodeRabbit on #526).
+        if (!(await closeTermChecked(id))) {
+          note(id, tr("ss.termCloseRefused"));
+          return;
+        }
+        if (!rec(id)) return;
         disposeTerm(id);
         patchRec(id, { view, status: "starting" });
         await startAgentChat(id, r.agentSession);

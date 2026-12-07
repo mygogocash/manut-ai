@@ -230,6 +230,41 @@ describe("a night reply under the allowance", () => {
     expect(posts.body.posts.map((one) => one.kind)).not.toContain("night.replied");
   });
 
+  // CodeRabbit on #525: the feed's count was stamped after the audit write, so an audit that ended after Bangkok's noon moved
+  // a reply confirmed just before it into the next night. The audit's binding here moves the clock past noon as it answers.
+  it("counts a reply on the night it was confirmed in, even when the audit write ends after noon", async () => {
+    const { shop, owner } = await nightShop();
+    await orderPaid(shop, "ORD-3001");
+    const routine = await replyRoutine(owner, { kind: "window", from: "23:59", to: "23:58" });
+    await grant(owner, routine.id);
+    await customerWrites(shop, "Where is my order ORD-3001?");
+    // Noon in Bangkok is 05:00 UTC; the reply is confirmed 100 ms before it.
+    const noon = Math.ceil((Date.now() + 5 * DAY) / DAY) * DAY + 5 * 3_600_000;
+    const before = noon - 100;
+    let now = before;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+    const tenant = flowEnv.TENANT;
+    const slowAudit = { ...flowEnv, TENANT: {
+      idFromName: (name: string) => tenant.idFromName(name),
+      get: (id: DurableObjectId) => {
+        const stub = tenant.get(id);
+        return { fetch: async (request: Request) => {
+          // Only the allowance's own entry is slow; the audit writes of the send itself, earlier, answer at once.
+          const slow = new URL(request.url).pathname.endsWith("/audit") && (await request.clone().text()).includes("reply.allowed");
+          const answer = await stub.fetch(request);
+          if (slow) now = noon + 1_000;
+          return answer;
+        } };
+      },
+    } } as unknown as typeof flowEnv;
+    expect(await runRoutineOccurrence(slowAudit, { tenant: shop.tenant, routineId: routine.id, instant: before,
+      late: false }, { flags: ON })).toMatchObject({ status: "done" });
+    expect(now).toBe(noon + 1_000);
+    clock.mockRestore();
+    const posts = await asSession<{ posts: { kind: string; at: string }[] }>(owner, "GET", "/v1/feed");
+    expect(Date.parse(posts.body.posts.find((one) => one.kind === "night.replied")!.at)).toBeLessThan(noon);
+  });
+
   it("sends nothing once the owner turned it off: the reply stays a draft, as before", async () => {
     const { shop, owner } = await nightShop();
     await orderPaid(shop, "ORD-2001");

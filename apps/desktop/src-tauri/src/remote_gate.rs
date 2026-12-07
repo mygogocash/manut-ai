@@ -11,8 +11,12 @@
 //! - Each phone's level is the one in its keychain record, learned by the shell each time it reads or writes that
 //!   record (`learn`, called from `remote_keys.rs`), never a level the page or the phone sends. A phone the shell has
 //!   not learned is refused everything.
-//! - Work's grace is kept here for each channel, on the shell's own monotonic clock: renewed when the page says an act
-//!   was done, ended with the channel, and forgotten whole when the switch turns off or the page builds its server again.
+//! - Work's grace is kept here for each channel, on the shell's own monotonic clock: begun only by a passkey answer this
+//!   shell checked for a Work act on that channel (item 206b, `remote_passkey.rs`), renewed while it holds when the page
+//!   says an act was done, ended with the channel, and forgotten whole when the switch turns off or the page builds its
+//!   server again.
+//! - Since item 206b the passkey challenges live here too: issued, checked against each phone's own record and spent here,
+//!   and dropped for a phone the record no longer keeps or holds narrower.
 //!
 //! The page still makes all of its own checks, and a request is done only when both say yes; where the two disagree on a
 //! passkey the stricter one is asked. So this slice can only refuse more than the page did, never less. What it cannot do
@@ -25,6 +29,7 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use crate::remote_keys::{Doc, Level};
+use crate::remote_passkey::{Answer, Binding, Challenges, Issued, Rp, StoredPasskey};
 
 /// Work's grace: the first Work request of a channel, and the first after this long without one, asks for the passkey
 /// (`WORK_IDLE_MS` in `src/remote/work.ts`).
@@ -154,8 +159,22 @@ pub fn covers(grant: Grant, rule: Rule) -> bool {
     }
 }
 
-/// The shell's own state for the phone sessions: each phone's grant as its record says, and each channel's grace.
-#[derive(Debug, Default)]
+/// Whether `now` takes away anything `before` held: a lower level, or Terminal or Manage gone.
+fn narrower(before: Grant, now: Grant) -> bool {
+    rank(now.level) < rank(before.level) || (before.terminal && !now.terminal) || (before.manage && !now.manage)
+}
+
+/// The request id a Work act's challenge is bound to on one channel (serve.ts: `askBinding("machine-work", sessionKey)`,
+/// with `sessionKey` the JSON of the device and the session). The two are JSON arrays of strings, written as the page's
+/// `JSON.stringify` writes them.
+pub fn work_binding(device: &str, session: &str) -> String {
+    let key = serde_json::to_string(&[device, session]).unwrap_or_default();
+    serde_json::to_string(&["machine-work", key.as_str()]).unwrap_or_default()
+}
+
+/// The shell's own state for the phone sessions: each phone's grant and passkey as its record says, each channel's grace,
+/// the open passkey challenges (item 206b), and the passkey answers it checked that may begin a grace.
+#[derive(Default)]
 pub struct Gate {
     /// `None` until the shell has read or written the keychain's record; every request is refused until then.
     grants: Option<HashMap<String, Grant>>,
@@ -163,6 +182,14 @@ pub struct Gate {
     /// Counts every change of what the phones hold (a level, a permission, a phone gone) and every reset. A renewal
     /// carries the count read before its act, so an act that began under a grant since changed renews nothing.
     epoch: u64,
+    /// Each phone's passkey from its record, the only one its answers are checked against.
+    passkeys: HashMap<String, StoredPasskey>,
+    challenges: Challenges,
+    /// The relying party of the server the page last built; `None` before one, which checks no answer as right.
+    rp: Option<Rp>,
+    /// A Work act's passkey answer this shell checked, by device and the request id its challenge was bound to, with the
+    /// count it was checked under: the one thing that may begin a channel's grace (`renew`). Spent by that renewal.
+    proofs: HashMap<(String, String), (u64, Instant)>,
 }
 
 impl Gate {
@@ -170,23 +197,94 @@ impl Gate {
         Gate::default()
     }
 
-    /// Learns every phone's grant from the record as it is kept now. A phone no longer kept, or no longer at Work, loses
-    /// its channels' grace at once.
+    /// Learns every phone's grant and passkey from the record as it is kept now. A phone no longer kept, or no longer at
+    /// Work, loses its channels' grace at once; one no longer kept, or narrowed, loses its open challenges and the answers
+    /// it proved (item 206b): what it was asked under is no longer what it holds.
     pub fn learn(&mut self, doc: &Doc) {
         let grants: HashMap<String, Grant> =
             doc.devices.iter().map(|d| (d.id.clone(), Grant { level: d.level, terminal: d.terminal, manage: d.manage })).collect();
         self.graces.retain(|(device, _), _| grants.get(device).is_some_and(|g| g.level == Level::Work));
+        if let Some(before) = &self.grants {
+            for (device, held) in before {
+                if grants.get(device).is_none_or(|now| narrower(*held, *now)) {
+                    self.challenges.revoke(device);
+                    self.proofs.retain(|(d, _), _| d != device);
+                }
+            }
+        }
         if self.grants.as_ref() != Some(&grants) {
             self.epoch += 1;
         }
         self.grants = Some(grants);
+        self.passkeys = doc
+            .devices
+            .iter()
+            .filter_map(|d| StoredPasskey::of_record(&d.credential_id, &d.public_key, d.sign_count).map(|p| (d.id.clone(), p)))
+            .collect();
     }
 
     /// Learns that nothing is kept: no phone may do anything.
     pub fn learn_none(&mut self) {
         self.grants = Some(HashMap::new());
         self.graces.clear();
+        self.passkeys.clear();
+        self.challenges.clear();
+        self.proofs.clear();
         self.epoch += 1;
+    }
+
+    /// The page built its server for an API origin: its relying party is the one every answer is checked against from now
+    /// on, and nothing the last server issued or proved is kept.
+    pub fn begin(&mut self, rp: Rp) {
+        self.rp = Some(rp);
+        self.challenges.clear();
+        self.proofs.clear();
+    }
+
+    /// A challenge for one decision, refused for a phone the shell does not keep.
+    pub fn issue(&mut self, binding: Binding, nonce: [u8; 32], now: Instant, wall_ms: u64) -> Result<Issued, &'static str> {
+        if !self.grants.as_ref().is_some_and(|g| g.contains_key(&binding.device_id)) {
+            return Err("unknown_device");
+        }
+        self.challenges.issue(binding, nonce, now, wall_ms)
+    }
+
+    pub fn spend(&mut self, id: &str, device: &str) -> bool {
+        self.challenges.spend(id, device)
+    }
+
+    pub fn revoke(&mut self, device: &str) -> usize {
+        self.proofs.retain(|(d, _), _| d != device);
+        self.challenges.revoke(device)
+    }
+
+    /// Checks one answer against the phone's own passkey and this server's relying party, spending its challenge: what
+    /// it was bound to, the counter to store, and the count it was checked under (for `prove`).
+    pub fn verify(&mut self, answer: &Answer, device: &str, now: Instant) -> Result<(Binding, u32, u64), &'static str> {
+        let (binding, count) = self.challenges.verify(answer, device, self.passkeys.get(device), self.rp.as_ref(), now)?;
+        Ok((binding, count, self.epoch))
+    }
+
+    /// Notes a checked answer to a Work act, once its counter is stored, so the renewal after that act may begin the
+    /// channel's grace; only when nothing the phones hold changed since it was checked, and only for a phone at Work.
+    pub fn prove(&mut self, binding: &Binding, epoch: u64, now: Instant) {
+        if epoch != self.epoch || !binding.request_id.starts_with(r#"["machine-work","#)
+            || !self.grants.as_ref().and_then(|g| g.get(&binding.device_id)).is_some_and(|g| g.level == Level::Work) {
+            return;
+        }
+        let key = (binding.device_id.clone(), binding.request_id.clone());
+        if !self.proofs.contains_key(&key) && self.proofs.len() >= GRACES_MAX {
+            if let Some(oldest) = self.proofs.iter().min_by_key(|(_, (_, at))| *at).map(|(k, _)| k.clone()) {
+                self.proofs.remove(&oldest);
+            }
+        }
+        self.proofs.insert(key, (epoch, now));
+    }
+
+    /// Spends this channel's proof, if one waits that was checked under the current count less than `WORK_IDLE` ago.
+    fn take_proof(&mut self, device: &str, session: &str, now: Instant) -> bool {
+        let Some((epoch, at)) = self.proofs.remove(&(device.to_owned(), work_binding(device, session))) else { return false };
+        epoch == self.epoch && now.checked_duration_since(at).is_some_and(|gone| gone < WORK_IDLE)
     }
 
     /// The count a renewal must carry to be taken.
@@ -217,10 +315,16 @@ impl Gate {
     }
 
     /// Starts or renews this channel's grace, only for a phone kept at Work and only when `epoch` is the count the act
-    /// began under: an act that finished after its phone was narrowed and restored must not skip the passkey.
+    /// began under: an act that finished after its phone was narrowed and restored must not skip the passkey. Since item
+    /// 206b a grace is only begun by a passkey answer this shell checked for a Work act on this very channel (`prove`),
+    /// and otherwise only renewed while it still holds, so a page that says an act was done can keep a grace going but
+    /// never start one the person did not prove.
     pub fn renew(&mut self, device: &str, session: &str, epoch: u64, now: Instant) -> bool {
         if epoch != self.epoch
             || !self.grants.as_ref().and_then(|g| g.get(device)).is_some_and(|g| g.level == Level::Work) {
+            return false;
+        }
+        if !self.in_grace(device, session, now) && !self.take_proof(device, session, now) {
             return false;
         }
         let key = (device.to_owned(), session.to_owned());
@@ -236,12 +340,15 @@ impl Gate {
     /// A channel's grace never outlives it.
     pub fn end(&mut self, device: &str, session: &str) {
         self.graces.remove(&(device.to_owned(), session.to_owned()));
+        self.proofs.remove(&(device.to_owned(), work_binding(device, session)));
     }
 
-    /// Forgets every channel's grace: the switch went off, or the page built its server again and every channel it knew
-    /// is gone.
+    /// Forgets every channel's grace, every open challenge and every proof: the switch went off, or the page built its
+    /// server again and every channel it knew is gone.
     pub fn reset(&mut self) {
         self.graces.clear();
+        self.challenges.clear();
+        self.proofs.clear();
         self.epoch += 1;
     }
 }
@@ -354,6 +461,85 @@ pub fn remote_gate_file(name: String, text: String) -> Result<SentFile, String> 
     check_file(&name, &text).map_err(String::from)
 }
 
+fn wall_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+/// The page built its server for this API origin (item 206b): answers are checked against its relying party from now on,
+/// and every challenge the last server issued is spent. `invalid` for an origin that is not one a phone's page lives at.
+#[tauri::command]
+pub fn remote_passkey_begin(origin: String) -> Result<(), String> {
+    let rp = Rp::of_origin(&origin).ok_or("invalid")?;
+    with(|g| g.begin(rp));
+    Ok(())
+}
+
+/// A new challenge for one decision, from the system's own generator: its id (the nonce) and when it expires. `busy`
+/// while the Mac's or this device's share is full, `invalid` for a binding it cannot bind, `unknown_device` for a phone
+/// not kept.
+#[tauri::command]
+pub fn remote_passkey_issue(binding: Binding) -> Result<Issued, String> {
+    let mut nonce = [0u8; 32];
+    ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut nonce).map_err(|_| "busy")?;
+    with(|g| g.issue(binding, nonce, Instant::now(), wall_ms())).map_err(String::from)
+}
+
+/// What a checked answer was bound to, and its counter, as the page is told.
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Verified {
+    pub binding: Binding,
+    pub sign_count: u32,
+}
+
+/// Checks a phone's passkey answer against its own record's passkey, spending its challenge, and stores a counter that
+/// moved on in the keychain before saying yes; otherwise the page's word for why not (`DecisionChallenges.verify`'s, and
+/// `counter` for one the keychain would not take). Nothing of the answer is logged.
+#[tauri::command]
+pub fn remote_passkey_verify(device: String, answer: Answer) -> Result<Verified, String> {
+    let checked = check_answer(&GATE, &device, &answer)?;
+    finish_answer(&GATE, checked, |count| crate::remote_keys::store_answer_count(&device, wall_ms(), count))
+        .map_err(String::from)
+}
+
+/// What a checked answer was bound to, its counter, and the count of grants it was checked under.
+type Checked = (Binding, u32, u64);
+
+/// The first half of `remote_passkey_verify`: the answer checked against the passkey the gate learned, under its lock.
+fn check_answer(lock: &Mutex<Option<Gate>>, device: &str, answer: &Answer) -> Result<Checked, &'static str> {
+    let mut held = lock.lock().unwrap_or_else(|e| e.into_inner());
+    held.get_or_insert_with(Gate::new).verify(answer, device, Instant::now())
+}
+
+/// The second half: the counter stored, then the answer noted as proved. The store runs outside the gate's lock, since
+/// the write learns the record again (`remote_keys::change`) and that takes it, so the check above and this store are
+/// not one step. Two answers from one phone checked against the same stored count could both reach here (item 206b-f).
+/// What makes it atomic is the store: it reads the count again inside the keychain's one read-and-write and refuses a
+/// counter that does not move on (`with_answer_count`), so the second is refused. It is called for every answer, a
+/// passkey that never counts (0 each time) included, so no answer is let through on a cached count alone.
+fn finish_answer(
+    lock: &Mutex<Option<Gate>>,
+    (binding, sign_count, epoch): Checked,
+    store: impl FnOnce(u32) -> Result<(), String>,
+) -> Result<Verified, &'static str> {
+    store(sign_count).map_err(|_| "counter")?;
+    let mut held = lock.lock().unwrap_or_else(|e| e.into_inner());
+    held.get_or_insert_with(Gate::new).prove(&binding, epoch, Instant::now());
+    Ok(Verified { binding, sign_count })
+}
+
+/// Spends, unchecked, the challenge a refused answer names when it waits for this device (item 108m).
+#[tauri::command]
+pub fn remote_passkey_spend(id: String, device: String) -> bool {
+    with(|g| g.spend(&id, &device))
+}
+
+/// Drops every challenge that waits for this device, and what it proved (Unpair).
+#[tauri::command]
+pub fn remote_passkey_revoke(device: String) -> usize {
+    with(|g| g.revoke(&device))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -387,6 +573,179 @@ mod tests {
         let mut g = Gate::new();
         g.learn(&doc(devices));
         g
+    }
+
+    /// Notes a checked passkey answer to a Work act on this channel, as `remote_passkey_verify` does once it holds.
+    fn prove(g: &mut Gate, device: &str, session: &str, now: Instant) {
+        let binding = Binding { device_id: device.into(), request_id: work_binding(device, session), revision: 1, option_id: "o".into() };
+        g.prove(&binding, g.epoch(), now);
+    }
+
+    /// A Work act proved by the passkey and then done: the renewal after it begins the channel's grace.
+    fn start(g: &mut Gate, device: &str, session: &str, now: Instant) -> bool {
+        prove(g, device, session, now);
+        g.renew(device, session, g.epoch(), now)
+    }
+
+    /// A device whose record holds a stand-in authenticator's real passkey.
+    fn keyed(id: &str, level: Level, a: &crate::remote_passkey::testing::Authenticator) -> Device {
+        let mut d = device(id, level, false, false);
+        d.credential_id = crate::remote_keys::b64url(&a.passkey.credential_id);
+        d.public_key = crate::remote_keys::b64url(&a.passkey.public_key);
+        d.sign_count = a.passkey.sign_count;
+        d
+    }
+
+    /// The page reads a Work act's binding as `JSON.stringify(["machine-work", JSON.stringify([device, session])])`.
+    #[test]
+    fn the_work_binding_is_the_pages() {
+        assert_eq!(work_binding(A, "7"), format!(r#"["machine-work","[\"{A}\",\"7\"]"]"#));
+    }
+
+    /// A page that says an act was done can keep a grace going, but never begin one: only a passkey answer this shell
+    /// checked for a Work act on that very channel does, once, and only under the count it was checked at.
+    #[test]
+    fn only_a_passkey_the_shell_checked_begins_a_grace() {
+        let mut g = gate_with(vec![device(A, Level::Work, false, false)]);
+        let t0 = Instant::now();
+        assert!(!g.renew(A, "1", g.epoch(), t0), "no proof, no grace");
+        assert!(!g.in_grace(A, "1", t0));
+        // A proof for another channel, or for an Allow, begins nothing here.
+        prove(&mut g, A, "2", t0);
+        let allow = Binding { device_id: A.into(), request_id: r#"["chat-1","ask-1"]"#.into(), revision: 1, option_id: "once".into() };
+        g.prove(&allow, g.epoch(), t0);
+        assert!(!g.renew(A, "1", g.epoch(), t0));
+        // This channel's proof begins it, and is spent: once the grace lapses a page's word cannot begin it again.
+        prove(&mut g, A, "1", t0);
+        assert!(g.renew(A, "1", g.epoch(), t0));
+        assert!(g.renew(A, "1", g.epoch(), t0 + Duration::from_secs(60)), "renewed while it holds");
+        let later = t0 + Duration::from_secs(60) + WORK_IDLE;
+        assert!(!g.in_grace(A, "1", later));
+        assert!(!g.renew(A, "1", g.epoch(), later));
+        // A proof checked before a grant changed, or past the grace's length, begins nothing.
+        let mut g = gate_with(vec![device(A, Level::Work, false, false)]);
+        prove(&mut g, A, "1", t0);
+        g.learn(&doc(vec![device(A, Level::Work, true, false)]));
+        assert!(!g.renew(A, "1", g.epoch(), t0));
+        prove(&mut g, A, "1", t0);
+        assert!(!g.renew(A, "1", g.epoch(), t0 + WORK_IDLE));
+        // Nor one from before the channel ended, or before a reset.
+        prove(&mut g, A, "1", t0);
+        g.end(A, "1");
+        assert!(!g.renew(A, "1", g.epoch(), t0));
+        prove(&mut g, A, "1", t0);
+        g.reset();
+        assert!(!g.renew(A, "1", g.epoch(), t0));
+        // A phone below Work proves nothing.
+        let mut g = gate_with(vec![device(B, Level::Answer, false, false)]);
+        prove(&mut g, B, "1", t0);
+        assert!(g.proofs.is_empty());
+    }
+
+    /// The whole road in the shell: a challenge issued for a Work act, answered with the record's own passkey, proves the
+    /// channel; the same answer again, another phone's key or a phone not kept proves nothing.
+    #[test]
+    fn a_challenge_issued_and_answered_here_checks_against_the_records_passkey() {
+        use crate::remote_passkey::testing::{assertion, authenticator, rp, Shape};
+        use crate::remote_passkey::decision_challenge;
+        let phone = authenticator(0xc1, 0);
+        let mut g = gate_with(vec![keyed(A, Level::Work, &phone)]);
+        let t0 = Instant::now();
+        let binding = Binding { device_id: A.into(), request_id: work_binding(A, "1"), revision: 1, option_id: "answer:x".into() };
+        // A phone the shell does not keep is issued nothing.
+        assert_eq!(g.issue(Binding { device_id: B.into(), ..binding.clone() }, [1; 32], t0, 0), Err("unknown_device"));
+        // Before the page names its server's origin, no answer is right.
+        let issued = g.issue(binding.clone(), [2; 32], t0, 0).unwrap();
+        let signed = assertion(&phone, &decision_challenge(&[2; 32], &binding).unwrap(), &Shape { origin: Some("https://manut.xyz"), ..Shape::default() });
+        assert_eq!(g.verify(&signed.answer(&issued.id, &binding), A, t0).map(|v| v.1), Err("wrong_origin"));
+        g.begin(rp());
+        let issued = g.issue(binding.clone(), [3; 32], t0, 0).unwrap();
+        let signed = assertion(&phone, &decision_challenge(&[3; 32], &binding).unwrap(), &Shape::default());
+        let answer = signed.answer(&issued.id, &binding);
+        let (bound, count, epoch) = g.verify(&answer, A, t0).unwrap();
+        assert_eq!((bound.clone(), count), (binding.clone(), 0));
+        assert_eq!(g.verify(&answer, A, t0).map(|v| v.1), Err("unknown"));
+        g.prove(&bound, epoch, t0);
+        assert!(g.renew(A, "1", g.epoch(), t0));
+        // Another phone's key, sent as this phone's, is checked against this phone's record and fails.
+        let thief = authenticator(0xc1, 0);
+        let issued = g.issue(binding.clone(), [4; 32], t0, 0).unwrap();
+        let forged = assertion(&thief, &decision_challenge(&[4; 32], &binding).unwrap(), &Shape::default());
+        assert_eq!(g.verify(&forged.answer(&issued.id, &binding), A, t0).map(|v| v.1), Err("bad_signature"));
+        // Unpaired while its answer was on its way, its challenge is gone.
+        let issued = g.issue(binding.clone(), [5; 32], t0, 0).unwrap();
+        g.learn(&doc(vec![]));
+        let late = assertion(&phone, &decision_challenge(&[5; 32], &binding).unwrap(), &Shape::default());
+        assert_eq!(g.verify(&late.answer(&issued.id, &binding), A, t0).map(|v| v.1), Err("unknown"));
+    }
+
+    /// Two answers from one phone carrying the same counter, both checked against the same stored count before either is
+    /// stored (as they could be if these commands ever ran at once), cannot both succeed: the store reads the count again
+    /// and refuses the one that does not move on, in either order (item 206b-f). Each store writes a stand-in record and
+    /// teaches the gate from it, as `remote_keys::change` does with the keychain's.
+    #[test]
+    fn two_answers_with_the_same_counter_cannot_both_succeed() {
+        use crate::remote_passkey::decision_challenge;
+        use crate::remote_passkey::testing::{assertion, authenticator, rp, Shape};
+        use std::cell::RefCell;
+        for first_stored in [0usize, 1] {
+            let phone = authenticator(0xc1, 5);
+            let record = RefCell::new(doc(vec![keyed(A, Level::Work, &phone)]));
+            let lock: Mutex<Option<Gate>> = Mutex::new(Some(gate_with(record.borrow().devices.clone())));
+            let t0 = Instant::now();
+            lock.lock().unwrap().as_mut().unwrap().begin(rp());
+            // Two Allows on two asks, each with its own challenge, both signed with the phone's next counter, 6.
+            let answers: Vec<Answer> = [7u8, 8]
+                .into_iter()
+                .map(|nonce| {
+                    let binding = Binding { device_id: A.into(), request_id: format!(r#"["chat-1","ask-{nonce}"]"#), revision: 1, option_id: "once".into() };
+                    let issued = lock.lock().unwrap().as_mut().unwrap().issue(binding.clone(), [nonce; 32], t0, 0).unwrap();
+                    let shape = Shape { sign_count: Some(6), ..Shape::default() };
+                    assertion(&phone, &decision_challenge(&[nonce; 32], &binding).unwrap(), &shape).answer(&issued.id, &binding)
+                })
+                .collect();
+            let mut checked: Vec<Option<Checked>> = Vec::new();
+            for answer in &answers {
+                checked.push(Some(check_answer(&lock, A, answer).expect("both pass the check against the stored 5")));
+            }
+            let store = |count: u32| -> Result<(), String> {
+                let next = crate::remote_keys::with_answer_count(record.borrow().clone(), A, 1, count)?;
+                lock.lock().unwrap().as_mut().unwrap().learn(&next);
+                *record.borrow_mut() = next;
+                Ok(())
+            };
+            let second = 1 - first_stored;
+            let a = finish_answer(&lock, checked[first_stored].take().unwrap(), store);
+            let b = finish_answer(&lock, checked[second].take().unwrap(), store);
+            assert_eq!(a.map(|v| v.sign_count), Ok(6));
+            assert_eq!(b.map(|v| v.sign_count), Err("counter"), "the same counter is not taken twice");
+            assert_eq!(record.borrow().devices[0].sign_count, 6);
+        }
+    }
+
+    /// A phone narrowed loses its open challenges and what it proved; one widened, or learned again unchanged, keeps
+    /// them. A reset, a new server and Unpair each spend every challenge they cover.
+    #[test]
+    fn narrowing_unpairing_a_reset_and_a_new_server_spend_challenges() {
+        let mut g = gate_with(vec![device(A, Level::Work, false, false), device(B, Level::Answer, false, false)]);
+        let t0 = Instant::now();
+        let b = |d: &str, n: &str| Binding { device_id: d.into(), request_id: n.into(), revision: 1, option_id: "o".into() };
+        g.issue(b(A, "1"), [1; 32], t0, 0).unwrap();
+        g.issue(b(B, "1"), [2; 32], t0, 0).unwrap();
+        g.learn(&doc(vec![device(A, Level::Work, true, false), device(B, Level::Answer, false, false)]));
+        assert_eq!(g.challenges.len(), 2, "widened and unchanged keep theirs");
+        g.learn(&doc(vec![device(A, Level::Answer, false, false), device(B, Level::Answer, false, false)]));
+        assert_eq!(g.challenges.len(), 1, "narrowed loses its own");
+        assert_eq!(g.revoke(B), 1);
+        g.issue(b(A, "2"), [3; 32], t0, 0).unwrap();
+        g.reset();
+        assert_eq!(g.challenges.len(), 0);
+        g.issue(b(A, "3"), [4; 32], t0, 0).unwrap();
+        g.begin(crate::remote_passkey::testing::rp());
+        assert_eq!(g.challenges.len(), 0);
+        g.issue(b(A, "4"), [5; 32], t0, 0).unwrap();
+        g.learn_none();
+        assert_eq!(g.challenges.len(), 0);
     }
 
     /// The compiled table reads whole, and holds every request the page serves, each with the rule `levels.ts` gives.
@@ -473,7 +832,7 @@ mod tests {
         let mut g = gate_with(vec![device(A, Level::Work, false, false), device(B, Level::Answer, false, false)]);
         let t0 = Instant::now();
         assert!(!g.in_grace(A, "1", t0));
-        assert!(g.renew(A, "1", g.epoch(), t0));
+        assert!(start(&mut g, A, "1", t0));
         assert!(g.in_grace(A, "1", t0 + Duration::from_secs(60)));
         assert!(!g.in_grace(A, "2", t0 + Duration::from_secs(60)), "another channel of the same phone");
         assert!(g.in_grace(A, "1", t0 + WORK_IDLE - Duration::from_millis(1)));
@@ -494,8 +853,8 @@ mod tests {
     fn narrowing_unpairing_and_the_switch_end_the_grace() {
         let mut g = gate_with(vec![device(A, Level::Work, false, false), device(B, Level::Work, false, false)]);
         let t0 = Instant::now();
-        g.renew(A, "1", g.epoch(), t0);
-        g.renew(B, "1", g.epoch(), t0);
+        start(&mut g, A, "1", t0);
+        start(&mut g, B, "1", t0);
         g.learn(&doc(vec![device(A, Level::Answer, false, false), device(B, Level::Work, false, false)]));
         g.learn(&doc(vec![device(A, Level::Work, false, false), device(B, Level::Work, false, false)]));
         assert!(!g.in_grace(A, "1", t0));
@@ -517,9 +876,10 @@ mod tests {
         let began = g.epoch();
         g.learn(&doc(vec![device(A, Level::Answer, false, false)]));
         g.learn(&doc(vec![device(A, Level::Work, false, false)]));
+        prove(&mut g, A, "1", t0);
         assert!(!g.renew(A, "1", began, t0));
         assert!(!g.in_grace(A, "1", t0));
-        assert!(g.renew(A, "1", g.epoch(), t0));
+        assert!(start(&mut g, A, "1", t0));
         // A record learned again with nothing changed leaves the count alone.
         let same = g.epoch();
         g.learn(&doc(vec![device(A, Level::Work, false, false)]));
@@ -534,7 +894,7 @@ mod tests {
         let mut g = gate_with(vec![device(A, Level::Work, false, false)]);
         let t0 = Instant::now();
         for n in 0..GRACES_MAX + 3 {
-            g.renew(A, &n.to_string(), g.epoch(), t0 + Duration::from_millis(n as u64));
+            start(&mut g, A, &n.to_string(), t0 + Duration::from_millis(n as u64));
         }
         assert_eq!(g.graces.len(), GRACES_MAX);
         assert!(!g.in_grace(A, "0", t0 + Duration::from_secs(1)));
@@ -573,7 +933,7 @@ mod tests {
         let t0 = Instant::now();
         assert_eq!(g.admit(A, "send_file", Form::Full), Ok(Passkey::Session));
         assert!(!g.in_grace(A, "1", t0), "a fresh channel asks for the passkey");
-        assert!(g.renew(A, "1", g.epoch(), t0));
+        assert!(start(&mut g, A, "1", t0));
         assert!(g.in_grace(A, "1", t0 + Duration::from_secs(1)));
         assert!(!g.in_grace(A, "1", t0 + WORK_IDLE), "and again after 15 idle minutes");
         assert_eq!(g.admit(B, "send_file", Form::Full), Err("level"));

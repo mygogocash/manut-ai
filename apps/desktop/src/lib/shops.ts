@@ -1,6 +1,6 @@
 // Words about the person's shops that more than one place says: the notice above the account row, and the line an ask's
 // card closes with, when the person's place in a shop ended (docs/several-shops.md). They follow the design canvas's
-// People board ("You no longer have access to Baan Mali. Fon removed you on Sunday 22 November. Ask Fon if this is a
+// People board ("You no longer have access to Northlight Studio. Fon removed you on Sunday 22 November. Ask Fon if this is a
 // mistake."). Pure, so tests read them without a page.
 import type { ApprovalKind } from "@manut/approval-core";
 import { longDay } from "../app/time";

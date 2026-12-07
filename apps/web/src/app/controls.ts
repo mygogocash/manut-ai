@@ -13,7 +13,7 @@
 //
 // Nothing here keeps a token (the session is in cookies the page cannot read), and nothing is logged.
 import { ALLOWANCE_SCOPES, decodeDecision, decodeRequest, grantAllowance, toKnownRequest, type ApprovalRequest } from "@manut/approval-core";
-import type { ControlsWords, CustomizeApi, Done, FactItem, ForgetAsk, RoutineItem, ScheduledApi } from "@manut/mobile-ui/shell";
+import type { ControlsWords, CustomizeApi, Done, FactItem, ForgetAsk, RoutineAsk, RoutineItem, ScheduledApi } from "@manut/mobile-ui/shell";
 import type { PilotApi, WebAnswer, WebShopRoute } from "../api";
 
 export const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -64,6 +64,7 @@ function routineOf(raw: unknown, rules: Map<string, Rule>): RoutineItem | null {
  *  (`owner_only`), and the app then draws no tile for it. */
 export function scheduledApi(api: PilotApi, shop: string, now: () => number = Date.now): ScheduledApi {
   const rules = new Map<string, Rule>();
+  const held = new Map<string, Held>();
   const one = (body: unknown) => (isRecord(body) ? routineOf(body.routine, rules) : null);
   const change = (route: WebShopRoute, id: string, extra: Record<string, unknown> = {}) => call(api, shop, route, { routineId: id, ...extra }, one);
   return {
@@ -85,7 +86,55 @@ export function scheduledApi(api: PilotApi, shop: string, now: () => number = Da
       return change("POST /v1/web/routines/allowance", id, { scope: ALLOWANCE_SCOPES[0] });
     },
     stop: (id) => change("POST /v1/web/routines/allowance/revoke", id),
-    remove: (id) => call(api, shop, "POST /v1/web/routines/remove", { routineId: id }, (body) => (isRecord(body) && body.removed === id ? id : null)),
+
+    // Step 1: the ask the API opens must be a command naming this routine and its exact name, in this workspace, offering Remove (approve)
+    // and Keep (decline), and not already over. Anything else is not shown as the person's ask.
+    openRemoval: (routine) =>
+      call(api, shop, "POST /v1/web/routines/removal", { routineId: routine.id, name: routine.name }, (body): RoutineAsk | null => {
+        try {
+          const request = isRecord(body) ? toKnownRequest(decodeRequest(body.request)) : undefined;
+          const detail = request && isRecord(request.detail) ? request.detail : null;
+          if (!request || request.kind !== "command" || !detail || !request.expiresAt || request.expiresAt <= now()) return null;
+          if (detail.action !== "routine.remove" || detail.routineId !== routine.id || detail.name !== routine.name || detail.tenant !== shop) return null;
+          if (!request.options.some((o) => o.id === "remove" && o.effect === "approve") || !request.options.some((o) => o.id === "keep" && o.effect === "decline")) return null;
+          held.set(request.id, { request, subject: routine.id, approved: false, spent: false });
+          return { id: request.id, revision: request.revision };
+        } catch {
+          return null;
+        }
+      }),
+
+    // Step 2: only an ask step 1 opened, at the revision the person saw, answered by the owner for this ask with the option pressed.
+    async decideRemoval(ask, approve) {
+      const mine = held.get(ask.id);
+      if (!mine || mine.request.revision !== ask.revision) return { ok: false, code: "approval_required" };
+      const got = await call(api, shop, "POST /v1/web/routines/removal/decision", { approval: ask.id, seenRevision: ask.revision, approve }, (body) => {
+        try {
+          const decision = isRecord(body) ? decodeDecision(body.decision) : null;
+          if (!decision || decision.requestId !== ask.id || decision.seenRevision !== ask.revision || decision.role !== "owner" || !decision.decidedBy) return null;
+          return decision.optionId === (approve ? "remove" : "keep") ? approve : null;
+        } catch {
+          return null;
+        }
+      });
+      if (!got.ok) return got;
+      mine.approved = approve;
+      return { ok: true, value: null };
+    },
+
+    // Step 3: never without step 2's yes for this very ask and routine, and not after it ran out or was used. The API's body is
+    // exactly `{ routineId, approval }`.
+    async remove(id, ask) {
+      const mine = held.get(ask.id);
+      if (!mine || mine.subject !== id || !mine.approved) return { ok: false, code: "approval_required" };
+      if (mine.spent) return { ok: false, code: "approval_consumed" };
+      if (mine.request.expiresAt !== undefined && mine.request.expiresAt <= now()) return { ok: false, code: "approval_expired" };
+      const got = await call(api, shop, "POST /v1/web/routines/remove", { routineId: id, approval: ask.id }, (body) => (isRecord(body) && body.removed === id ? id : null));
+      if (!got.ok) return got;
+      mine.spent = true;
+      held.delete(ask.id);
+      return got;
+    },
   };
 }
 
@@ -100,8 +149,8 @@ function factOf(raw: unknown, words: Pick<ControlsWords, "sourceOwner" | "source
   return { id, text: body, status: raw.status, source: source === "owner" ? words.sourceOwner : words.sourceLearned, corrected: typeof raw.correctedAt === "number" };
 }
 
-/** What a held ask is: the request the API opened, the fact and words it names, and whether the owner's yes for it was settled. */
-type Held = { request: ApprovalRequest; fact: string; approved: boolean; spent: boolean };
+/** What a held ask is: the request the API opened, the fact or routine (`subject`) and words it names, and whether the owner's yes for it was settled. */
+type Held = { request: ApprovalRequest; subject: string; approved: boolean; spent: boolean };
 
 /** Customize for one owned workspace, with its three-step Forget. */
 export function customizeApi(api: PilotApi, shop: string, words: Pick<ControlsWords, "sourceOwner" | "sourceLearned">, now: () => number = Date.now): CustomizeApi {
@@ -128,7 +177,7 @@ export function customizeApi(api: PilotApi, shop: string, words: Pick<ControlsWo
           if (!request || request.kind !== "command" || !detail || !request.expiresAt || request.expiresAt <= now()) return null;
           if (detail.action !== "memory.forget" || detail.factId !== fact.id || detail.text !== fact.text || detail.tenant !== shop) return null;
           if (!request.options.some((o) => o.id === "remove" && o.effect === "approve") || !request.options.some((o) => o.id === "keep" && o.effect === "decline")) return null;
-          held.set(request.id, { request, fact: fact.id, approved: false, spent: false });
+          held.set(request.id, { request, subject: fact.id, approved: false, spent: false });
           return { id: request.id, revision: request.revision };
         } catch {
           return null;
@@ -157,7 +206,7 @@ export function customizeApi(api: PilotApi, shop: string, words: Pick<ControlsWo
     // Step 3: never without step 2's yes for this very ask and fact, and not after it ran out or was used.
     async forget(fact, ask) {
       const mine = held.get(ask.id);
-      if (!mine || mine.fact !== fact.id || !mine.approved) return { ok: false, code: "approval_required" };
+      if (!mine || mine.subject !== fact.id || !mine.approved) return { ok: false, code: "approval_required" };
       if (mine.spent) return { ok: false, code: "approval_consumed" };
       if (mine.request.expiresAt !== undefined && mine.request.expiresAt <= now()) return { ok: false, code: "approval_expired" };
       const got = await call(api, shop, "POST /v1/web/memory/forget", { id: fact.id, approval: ask.id }, (body) => (isRecord(body) && body.id === fact.id ? fact.id : null));

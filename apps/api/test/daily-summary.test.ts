@@ -290,7 +290,23 @@ describe("the daily run", () => {
     expect((await clockOf(shop.tenant))?.hour).toBe(8);
   });
 
-  it("answers a committed turn-on as kept when only the second clock request fails", async () => {
+  it("never answers a turn-on as on with no clock: it puts the switch back off and says it failed when the clock cannot be made twice", async () => {
+    const { owner } = await ownedShop();
+    let clocks = 0;
+    const down = viaHooks({ schedule: async (request, call) => {
+      if (request.method === "POST" && new URL(request.url).pathname === "/summary-clock" && ++clocks >= 2) {
+        throw new Error("connection lost");
+      }
+      return call();
+    } });
+    const answer = await post(owner, down, { on: true, hour: 9 });
+    expect(answer?.status).toBe(503);
+    expect(await answer!.json()).toEqual({ error: "summary_unavailable" });
+    // The owner's app reads the switch again after a failed save: it is off, so what it shows is what runs.
+    expect((await read(owner)).body.on).toBe(false);
+  });
+
+  it("answers a committed turn-on as kept when only the second clock request fails, the third making it", async () => {
     const { shop, owner } = await ownedShop();
     let clocks = 0;
     const flaky = viaHooks({ schedule: async (request, call) => {

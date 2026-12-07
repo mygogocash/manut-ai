@@ -36,7 +36,8 @@ export const thread: Record<keyof typeof en, string> = {
   "thread.empty": "아직 메시지 없음",
   "thread.cmdList": "새 채팅 명령",
   "thread.cmdHint": "{name}와 새 채팅",
-  "thread.cmdFiles": "파일로는 채팅을 시작할 수 없어요. ./thread를 먼저 보내고 채팅에서 첨부해 주세요.",
+  "thread.cmdOld": "{name}의 예전 이름이에요. 지금도 쓸 수 있어요",
+  "thread.cmdFiles": "파일로는 채팅을 시작할 수 없어요. ./chat을 먼저 보내고 채팅에서 첨부해 주세요.",
   "thread.newWith": "{name}와 새 채팅",
   // a thread the connected runtime marks (item 102l-2): a conversation with Manut, or the team's work on a task
   "thread.kind.chat": "채팅",

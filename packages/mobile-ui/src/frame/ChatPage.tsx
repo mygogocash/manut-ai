@@ -97,9 +97,12 @@ function Bubble({ m, words, message, member, remote, when, style, receipt }: { m
     const said = receipt === "seen" ? words["phone.seen"] : receipt === "queued" ? words["phone.queued"] : null;
     return (
       <>
-        <article className="pf-you" aria-label={`${m.you}, ${when}${said ? `, ${said}` : ""}`} data-message={message.id}>
-          {text}
-        </article>
+        {/* A file sent with no words (item 343c) has no bubble of an empty line: the file's name below is the message. */}
+        {(message.text.trim() !== "" || !message.files?.length) && (
+          <article className="pf-you" aria-label={`${m.you}, ${when}${said ? `, ${said}` : ""}`} data-message={message.id}>
+            {text}
+          </article>
+        )}
         {message.files?.map((f, i) => (
           // The file by its name alone: its words stay on the Mac.
           <p key={i} className="pc-receipt" data-testid="chat-file">
@@ -143,9 +146,11 @@ function Sent({ m, words, out, why, final, confirm, again }: { m: MacStrings; wo
   const receipt = out.receipt === "sending" ? words["phone.sending"] : out.receipt === "queued" ? words["phone.queued"] : words["phone.notSent"];
   return (
     <div className="pc-out" data-receipt={out.receipt} data-testid="chat-outgoing">
-      <article className="pf-you" aria-label={`${m.you}, ${receipt}`}>
-        <Words m={m} words={words} message={{ id: `out-${out.key}`, text: out.text }} remote={null} />
-      </article>
+      {(out.text.trim() !== "" || !out.file) && (
+        <article className="pf-you" aria-label={`${m.you}, ${receipt}`}>
+          <Words m={m} words={words} message={{ id: `out-${out.key}`, text: out.text }} remote={null} />
+        </article>
+      )}
       {out.file && (
         <p className="pc-receipt" data-testid="chat-outgoing-file">
           {`${out.file.name}, ${m.attach.chars([...out.file.text].length)}`}
@@ -443,6 +448,7 @@ export function ChatPage({ s, words, remote, place, now, companion = false, call
                 // Until the chat is loaded there is no baseline of what it already holds, and an older message with the same words would be taken for this send arriving.
                 locked={paired.operation.busy || !!paired.operation.confirm || !open?.loaded}
                 attach={takesFile ? plus : null}
+                hasFile={takesFile && file !== null}
                 send={(text) => send(text)}
                 // Until the chat is loaded and current, an ask may already wait on the Mac that this view has not read yet, so the
                 // microphone stays off (the draft is kept, and dictation under way is cancelled).

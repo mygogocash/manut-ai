@@ -24,7 +24,7 @@ const WORDS = ["Reply to Khun Mali", "New candles are in!", "U4af4980629c9a9d1e3
 /** What the stand-in shell holds: its one file by name, its keychain's key (null when none), and the cache's calls to it. */
 type Held = { disk: Record<string, string>; key: string | null; log: string[] };
 
-/** The desktop shell, stood in the page for a person who owns one shop, Baan Mali, with one task in it: a draft Nam wrote and a
+/** The desktop shell, stood in the page for a person who owns one shop, Northlight Studio, with one task in it: a draft Nam wrote and a
  *  LINE reply waiting for the owner. `disk` is what an earlier run left; `offline` starts the run with no way to the API. */
 async function stubShell(page: Page, seed: { disk?: Record<string, string>; offline?: boolean } = {}) {
   await page.addInitScript(
@@ -41,7 +41,7 @@ async function stubShell(page: Page, seed: { disk?: Record<string, string>; offl
       const log = (entry: string) => store.setItem("stub.log", JSON.stringify([...(JSON.parse(store.getItem("stub.log") ?? "[]") as string[]), entry]));
       const now = Date.now();
       const iso = (ms: number) => new Date(ms).toISOString();
-      const shop = { id: "pilot:shop-a", name: "Baan Mali", ownerName: "Fon" };
+      const shop = { id: "pilot:shop-a", name: "Northlight Studio", ownerName: "Fon" };
       const reply = (status: number, json: unknown) => ({ status, body: JSON.stringify(json) });
       const [title, draft, lineId, words4] = words;
       const listed = {
@@ -180,7 +180,7 @@ export function sealedCacheCases(): void {
     const text = disk[FILE];
     // one line that says its version before anything is opened, and none of the shop's words, nor who the shop is
     expect(text).toMatch(/^\{"v":6,"iv":"[A-Za-z0-9_-]{16}","sealed":"[A-Za-z0-9_-]+"\}$/);
-    for (const word of [...WORDS, ORIGIN, TENANT, "Baan Mali", "access-1", "mos1.shop-a"]) expect(text, word).not.toContain(word);
+    for (const word of [...WORDS, ORIGIN, TENANT, "Northlight Studio", "access-1", "mos1.shop-a"]) expect(text, word).not.toContain(word);
     // the key was made for the first read kept, asked for once, and the file opens with it as this sign-in's, and as no other's
     expect(key).toMatch(/^[0-9a-f]{64}$/);
     expect(log.filter((l) => l.startsWith("shop_cache_seal_key"))).toEqual(["shop_cache_seal_key true"]);
