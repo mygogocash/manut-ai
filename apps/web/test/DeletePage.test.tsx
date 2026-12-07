@@ -46,7 +46,8 @@ describe("the owner's deletion page", () => {
     expect(keepButton().className).toBe("btn ghost");
     expect(within(card).getByText(/^If you do not answer by \d\d:\d\d (today|tomorrow), nothing is deleted\.$/))
       .toBeTruthy();
-    expect(document.title).toBe("Delete your workspace's data");
+    // The title is set in a passive effect, which can run just after the content is in the page.
+    await waitFor(() => expect(document.title).toBe("Delete your workspace's data"));
   });
 
   it("names only what the workspace has, one at a time", async () => {
