@@ -96,6 +96,29 @@ describe("ApiGate", () => {
     expect(document.activeElement).toBe(screen.getByTestId("page"));
   });
 
+  it("keeps focus on a field the loaded page focused itself when a retry succeeds", async () => {
+    const second = deferred<ApiSetup>();
+    mocks.createPracticeApi.mockRejectedValueOnce(new Error("x")).mockReturnValueOnce(second.promise);
+    render(
+      <ApiGate>
+        {() => (
+          <div>
+            <main data-testid="page">
+              <input aria-label="email" autoFocus />
+            </main>
+          </div>
+        )}
+      </ApiGate>,
+    );
+    const retry = await screen.findByRole("button", { name: GATE_WORDS.retry });
+    retry.focus();
+    fireEvent.click(retry);
+    await waitFor(() => expect(screen.getByText(GATE_WORDS.loading)).toBeTruthy());
+    second.resolve(setup("fake"));
+    await waitFor(() => expect(screen.getByTestId("page")).toBeTruthy());
+    expect(document.activeElement).toBe(screen.getByLabelText("email"));
+  });
+
   it("does not steal focus on success when the person has moved it elsewhere", async () => {
     const chunk = deferred<ApiSetup>();
     mocks.createPracticeApi.mockReturnValue(chunk.promise);

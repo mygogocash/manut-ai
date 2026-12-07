@@ -35,7 +35,10 @@ function PracticeGate({ children }: { children: (setup: ApiSetup) => ReactNode }
   useEffect(() => {
     if (!loaded || !ownedFocus.current) return;
     ownedFocus.current = false;
-    // The gate's `main` is gone, so focus would fall to the document. The loaded page's first `main` takes it instead.
+    // The gate's `main` is gone, so focus would fall to the document. The loaded page's first `main` takes it instead,
+    // unless the page already put focus somewhere (an `autoFocus` field), which is kept.
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== document.documentElement) return;
     const target = document.querySelector<HTMLElement>("main");
     if (!target) return;
     if (!target.hasAttribute("tabindex")) target.tabIndex = -1;
