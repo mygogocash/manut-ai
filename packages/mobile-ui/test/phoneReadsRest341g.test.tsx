@@ -57,6 +57,16 @@ describe("replying to a task chat", () => {
     expect(await replyToTask(client, "t_1", "cht-1", "Hi")).toEqual({ ok: false, kind: "refused", why });
   });
 
+  it("says a 503 chat_unavailable as unknown, since the commit may have stored both messages", async () => {
+    const { client } = stand(() => ({ status: 503, body: { error: "chat_unavailable" } }));
+    expect(await replyToTask(client, "t_1", "cht-1", "Hi")).toEqual({ ok: false, kind: "unknown" });
+  });
+
+  it.each([[null], [[]], ["ok"], [7]])("takes a 200 whose body is %j as written with nothing trusted", async (body) => {
+    const { client } = stand(() => ({ status: 200, body }));
+    expect(await replyToTask(client, "t_1", "cht-1", "Hi")).toEqual({ ok: true, written: [], thread: "" });
+  });
+
   it("says an answer that never came as unknown, never as refused, and sends nothing a second time", async () => {
     const { client, sent } = stand(() => ({ error: "offline" }));
     expect(await replyToTask(client, "t_1", "cht-1", "Hi")).toEqual({ ok: false, kind: "unknown" });
@@ -107,6 +117,71 @@ describe("the task chat's box", () => {
     await type("Second");
     expect((await screen.findByTestId("cloud-reply-error")).textContent).toBe(cloudReadsEn.replyUnknown);
     expect((screen.getByLabelText(cloudReadsEn.replyLabel) as HTMLTextAreaElement).value).toBe("Second");
+  });
+
+  it("reads the chat again after an unknown reply, keeping the box, the draft and the notice, and Send locked until then", async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((go) => (release = go));
+    let gets = 0;
+    const { client } = stand(async (r) => {
+      if (r.method === "POST") return { error: "offline" };
+      gets += 1;
+      if (gets === 2) await gate;
+      return GOOD_THREAD(r);
+    });
+    render(chat(client));
+    await type("Second");
+    const box = screen.getByLabelText(cloudReadsEn.replyLabel) as HTMLTextAreaElement;
+    await waitFor(() => expect(gets).toBe(2));
+    // A newer draft typed while the read is pending is kept, and the box is never unmounted.
+    fireEvent.change(box, { target: { value: "Third" } });
+    expect((screen.getByLabelText(cloudReadsEn.send) as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => release());
+    await waitFor(() => expect((screen.getByLabelText(cloudReadsEn.send) as HTMLButtonElement).disabled).toBe(false));
+    expect(screen.getByLabelText(cloudReadsEn.replyLabel)).toBe(box);
+    expect(box.value).toBe("Third");
+    expect(screen.getByTestId("cloud-reply-error").textContent).toBe(cloudReadsEn.replyUnknown);
+  });
+
+  it("keeps the box and the notice when the read after an unknown reply fails", async () => {
+    let gets = 0;
+    const { client } = stand((r) => {
+      if (r.method === "POST") return { error: "offline" };
+      gets += 1;
+      return gets === 1 ? GOOD_THREAD(r) : { status: 503, body: {} };
+    });
+    render(chat(client));
+    await type("Second");
+    await waitFor(() => expect(gets).toBe(2));
+    await waitFor(() => expect((screen.getByLabelText(cloudReadsEn.send) as HTMLButtonElement).disabled).toBe(false));
+    expect(screen.getByTestId("cloud-reply-error").textContent).toBe(cloudReadsEn.replyUnknown);
+    expect(screen.getByLabelText(cloudReadsEn.replyLabel)).toBeTruthy();
+  });
+
+  it("reads the chat again after a 200 with an unreadable body", async () => {
+    let gets = 0;
+    const { client } = stand((r) => {
+      if (r.method === "POST") return { status: 200, body: null };
+      gets += 1;
+      return gets === 1 ? GOOD_THREAD(r) : { status: 200, body: { thread: { id: "cht-1" }, messages: [{ id: "m1", from: "owner", text: "First", at: iso(0) }, { id: "m2", from: "owner", text: "Second", at: iso(1) }], next: null } };
+    });
+    render(chat(client));
+    await type("Second");
+    expect(await screen.findByText("Second")).toBeTruthy();
+    expect(gets).toBe(2);
+  });
+
+  it("moves focus off Send before the box locks it, and limits the words to what the API takes", async () => {
+    const { client } = stand((r) => (r.method === "GET" ? GOOD_THREAD(r) : new Promise<CloudReply>(() => undefined)));
+    render(chat(client));
+    const box = (await screen.findByLabelText(cloudReadsEn.replyLabel)) as HTMLTextAreaElement;
+    expect(box.maxLength).toBe(8000);
+    fireEvent.change(box, { target: { value: "Second" } });
+    const send = screen.getByLabelText(cloudReadsEn.send) as HTMLButtonElement;
+    send.focus();
+    fireEvent.submit(send.form!);
+    await waitFor(() => expect(send.disabled).toBe(true));
+    expect(document.activeElement).toBe(box);
   });
 
   it("asks the account to check the session when the reply finds it over", async () => {
@@ -246,6 +321,12 @@ describe("older pages of the feed", () => {
     await act(async () => result.current.readEarlierFeed());
     expect(result.current.feed.state === "ok" && result.current.feed.value).toHaveLength(FEED_HOLD_MAX);
     expect(result.current.feedNext).toBeNull();
+  });
+
+  it("keeps Show earlier updates when the page held no post but the API has a cursor", () => {
+    render(<FeedCard feed={{ state: "ok", value: [] }} words={WORDS} w={cloudReadsEn} s={phoneStrings()} now={Date.UTC(2026, 11, 5, 4)} retry={() => undefined} more={{ next: "u1", state: "idle", read: () => undefined }} />);
+    expect(screen.getByTestId("feed-more")).toBeTruthy();
+    expect(screen.queryByText(WORDS["mfeed.empty"])).toBeNull();
   });
 
   it("shows more of what is held first, and reads a page only when all of it is shown", () => {

@@ -121,13 +121,18 @@ export async function replyToTask(client: CloudClient, workspace: string, thread
   const sent = await client.chatSend(workspace, thread, text);
   if (!sent.ok) return { ok: false, kind: "unknown" };
   const { status, body } = sent.value;
-  if (status === 200 && isObj(body)) {
-    const written = [messageOf(body.message), messageOf(body.answer)].filter((one): one is CloudMessage => one !== null);
-    const named = isObj(body.thread) && typeof body.thread.id === "string" ? body.thread.id : null;
-    // A 200 whose words cannot be read is still a write that happened; the caller reads the chat to see it.
+  if (status === 200) {
+    // A 200 whose body is not an object (null, an array, a number) is still a write that happened: nothing in it is trusted
+    // and the caller reads the chat to see it (CodeRabbit rule 9: every input shape).
+    const obj = isObj(body) ? body : {};
+    const written = [messageOf(obj.message), messageOf(obj.answer)].filter((one): one is CloudMessage => one !== null);
+    const named = isObj(obj.thread) && typeof obj.thread.id === "string" ? obj.thread.id : null;
     return { ok: true, written, thread: named ?? "" };
   }
   const error = isObj(body) && typeof body.error === "string" ? body.error : "";
+  // The API turns a failed commit into this 503 after the model answered, so the two messages may already be stored: it
+  // does not prove the reply was refused, and the person must read the chat before trying again (CodeRabbit rule 7).
+  if (status === 503 && error === "chat_unavailable") return { ok: false, kind: "unknown" };
   if (status === 404 && error === "thread_not_found") return { ok: false, kind: "refused", why: "thread_gone" };
   if (status === 409 && error === "thread_full") return { ok: false, kind: "refused", why: "thread_full" };
   return { ok: false, kind: "refused", why: refusalOf({ status, body }) };

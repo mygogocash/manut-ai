@@ -312,7 +312,8 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
     endedOnce.current = false;
     setFeedMore("busy");
     const result = await client.feed(shop, feedNext);
-    if (!live.current || mine !== generation.current) return;
+    // The workspace is compared as well: it changes during render, before the load effect advances the generation.
+    if (!live.current || mine !== generation.current || shop !== shopNow.current) return;
     const read = readAnswer(result, feedOf);
     if (!read.ok) {
       if (read.why === "ended") over();

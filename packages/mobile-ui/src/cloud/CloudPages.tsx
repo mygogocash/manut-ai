@@ -21,6 +21,8 @@ import { askKey, mayAnswerHere, offlineReadOf, type KeepWords, type Part, type W
 
 /** How many posts the feed card shows at first, and how many more each Show earlier updates adds. */
 const FEED_SHOWN = 5;
+/** The most a message to a cloud chat may hold: the API refuses text above 8,000 code points (apps/api/src/chat-store.ts `MAX_TEXT_CHARS`). The box counts UTF-16 units, which are never fewer than code points, so what it takes the API takes. */
+export const CLOUD_MESSAGE_MAX = 8000;
 const PLACE_WORD = (w: CloudReadsWords, place: FeedPlace): string => (place === "manut" ? w.opensManut : place === "more" ? w.opensMore : w.opensSettings);
 
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -328,27 +330,40 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
     setReplyError(null);
     const result = await replyToTask(client, workspace.id, thread, text);
     if (!live.current || mine !== reading.current) return false;
-    setSending(false);
-    if (!result.ok) {
-      if (result.kind === "unknown") {
-        setReplyError("unknown");
-        return false;
-      }
+    if (!result.ok && result.kind === "refused") {
+      setSending(false);
       if (replyEndsSession(result.why)) ended();
       setReplyError(result.why);
       return false;
     }
-    // The words are written. What the server wrote is added by id; a answer naming another chat, or none that can be read,
-    // is not trusted and the chat is read again instead.
-    if (result.thread !== thread || result.written.length === 0) {
-      void load();
+    // Sending stays locked through the read below, so the person cannot send the same words again before seeing whether
+    // they were written, and the box stays mounted so a newer draft is never lost (CodeRabbit on #705).
+    const trusted = result.ok && result.thread === thread && result.written.length > 0;
+    if (result.ok && trusted) {
+      // The words are written. What the server wrote is added by id.
+      const held = new Set(part.value.messages.map((m) => m.id));
+      const messages = [...part.value.messages, ...result.written.filter((m) => !held.has(m.id))];
+      setSending(false);
+      setPart({ state: "ok", value: { messages, next: part.value.next } });
+      keep(messages);
       return true;
     }
-    const held = new Set(part.value.messages.map((m) => m.id));
-    const messages = [...part.value.messages, ...result.written.filter((m) => !held.has(m.id))];
-    setPart({ state: "ok", value: { messages, next: part.value.next } });
-    keep(messages);
-    return true;
+    if (!result.ok) setReplyError("unknown");
+    await reconcile(mine);
+    if (live.current && mine === reading.current) setSending(false);
+    return result.ok;
+  };
+  /** Reads the chat again after a reply whose outcome is not known or not readable, without leaving the ok state: the box and
+   *  the notice stay where they are, and a failed read changes nothing shown. */
+  const reconcile = async (mine: number) => {
+    const read = readAnswer(await client.thread(workspace.id, thread, { limit: 50 }), threadPageOf);
+    if (!live.current || mine !== reading.current) return;
+    if (!read.ok) {
+      if (read.why === "ended") ended();
+      return;
+    }
+    setPart({ state: "ok", value: { messages: [...read.value.messages], next: read.value.next } });
+    keep(read.value.messages);
   };
   let body: ReactNode;
   if (part.state === "ok") {
@@ -383,13 +398,13 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
       {workspace.role === "owner" && part.state === "ok" && (
         <footer className="pf-foot">
           {replyError && (
-            <p className="pc-receipt" role="alert" data-testid="cloud-reply-error">
+            <p className="pc-receipt" role="status" data-testid="cloud-reply-error">
               {replyError === "unknown" ? w.replyUnknown : w.sendFailed(replyError)}
             </p>
           )}
           <div className="pf-box">
             <div className="pf-send">
-              <Composer label={w.replyLabel} sendLabel={w.send} locked={sending} send={reply} />
+              <Composer label={w.replyLabel} sendLabel={w.send} locked={sending} send={reply} max={CLOUD_MESSAGE_MAX} />
             </div>
           </div>
         </footer>
@@ -416,7 +431,8 @@ export function FeedCard({ feed, words, w, s, now, retry, more, open }: {
   let body: ReactNode;
   if (feed.state === "loading") body = <Skeleton label={words["mfeed.loading"]} lines={["100%", "72%"]} />;
   else if (feed.state === "failed") body = <ReadError w={w} offline={feed.offline} retry={retry} testId="feed-error" />;
-  else if (feed.value.length === 0) body = <p className="hint">{words["mfeed.empty"]}</p>;
+  // A page can hold a cursor and no post this phone can show; the control stays so the older posts can still be reached.
+  else if (feed.value.length === 0 && more?.next == null) body = <p className="hint">{words["mfeed.empty"]}</p>;
   else {
     const held = feed.value.length;
     const canMore = held > shown || more?.next != null;
@@ -457,7 +473,7 @@ export function FeedCard({ feed, words, w, s, now, retry, more, open }: {
           })}
         </ul>
         {more?.state === "failed" && (
-          <p role="alert" data-testid="feed-more-error">
+          <p role="status" data-testid="feed-more-error">
             {w.earlierUpdatesFailed}
           </p>
         )}
