@@ -6,6 +6,7 @@ import { MAX_OWNER_SESSIONS, type PeopleRecord } from "../src/people-store";
 import { relaySourceGroup } from "../src/relay";
 import { tenantStub } from "../src/tenant-data";
 import { asSession, bindings, joinHelper, setupShop, signIn, type SignedIn } from "./people-fixtures";
+import { withinRateLimitWindow } from "./rate-limit-window";
 import { sourceWorker } from "./source-worker";
 
 // The limits on what a signed-in person can make the backend do over and over (docs/pilot-api.md, "Sessions" and "Opening
@@ -95,17 +96,21 @@ describe("deleting one's own data", () => {
 
   it("limits the retired deletion route without deleting a stranger's data", async () => {
     // Retirement does not read or end a session, and the existing ingress budget still bounds repeated requests.
-    const fill = async () => {
-      const ip = address();
-      const strangers: SignedIn[] = [];
-      for (let n = 0; n < 11; n++) strangers.push(await signIn());
-      const statuses: number[] = [];
-      for (const stranger of strangers) statuses.push((await send(deletion(stranger.headers, ip))).status);
-      return { statuses, last: strangers[10]! };
-    };
-    // The real limiter counts in 60-second windows, so a run that crosses into a new one is repeated once.
-    let run = await fill();
-    if (run.statuses[10] !== 429) run = await fill();
+    const run = await withinRateLimitWindow(
+      async () => {
+        const ip = address();
+        const strangers: SignedIn[] = [];
+        for (let n = 0; n < 11; n++) strangers.push(await signIn());
+        const statuses: number[] = [];
+        for (const stranger of strangers) {
+          const response = await send(deletion(stranger.headers, ip));
+          statuses.push(response.status);
+          await response.body?.cancel();
+        }
+        return { statuses, last: strangers[10]! };
+      },
+      (attempt) => attempt.statuses[10] === 429,
+    );
     expect(run.statuses.slice(0, 10)).toEqual(Array(10).fill(410));
     expect(run.statuses[10]).toBe(429);
     // The refused stranger's session was not even read, let alone wiped: it still works elsewhere.
@@ -136,21 +141,24 @@ describe("opening a shop session", () => {
   });
 
   it("lets one person open 20 a minute, and no more, without touching anyone else's", async () => {
-    const fill = async () => {
-      const person = await signIn();
-      const { shop } = await ownShop(person);
-      const statuses: number[] = [];
-      for (let n = 0; n < 21; n++) {
-        statuses.push((await asSession(person.headers, "POST", "/v1/shops/session", { shop })).status);
-      }
-      return { person, shop, statuses };
-    };
-    let run = await fill();
-    if (run.statuses[20] !== 429) run = await fill();
+    const run = await withinRateLimitWindow(
+      async () => {
+        const person = await signIn();
+        const { shop } = await ownShop(person);
+        const statuses: number[] = [];
+        for (let n = 0; n < 21; n++) {
+          statuses.push((await asSession(person.headers, "POST", "/v1/shops/session", { shop })).status);
+        }
+        // The helper's route shares the person's bucket; check it inside the same window so a minute boundary right
+        // after the 21st call cannot reset the counter before this check runs.
+        const helperStatus = (await asSession(person.headers, "POST", "/v1/people/session", { shop })).status;
+        return { person, shop, statuses, helperStatus };
+      },
+      (attempt) => attempt.statuses[20] === 429 && attempt.helperStatus === 429,
+    );
     expect(run.statuses.slice(0, 20)).toEqual(Array(20).fill(200));
     expect(run.statuses[20]).toBe(429);
-    // The helper's route shares the person's bucket.
-    expect((await asSession(run.person.headers, "POST", "/v1/people/session", { shop: run.shop })).status).toBe(429);
+    expect(run.helperStatus).toBe(429);
     // Someone else is not limited by it.
     const other = await signIn();
     expect((await asSession(other.headers, "POST", "/v1/shops/session", { shop: run.shop })).status).toBe(404);

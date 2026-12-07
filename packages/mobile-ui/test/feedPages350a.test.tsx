@@ -44,6 +44,19 @@ const readsOf = (client: ReturnType<typeof cloudClient>) =>
   renderHook(() => useWorkspaceReads({ client, workspace: OWNER, ended: () => undefined, offline: null, keepWords: { you: "You", manut: "Manut" }, feedWords: WORDS, reason: "r" }));
 
 describe("the phone's feed read follows next", () => {
+  it("drops the last workspace's feed when the next one reads none (CodeRabbit on #766)", async () => {
+    const { client } = feedRoutes(1);
+    const hook = renderHook(
+      ({ ws, words }: { ws: typeof OWNER; words: typeof WORDS | null }) =>
+        useWorkspaceReads({ client, workspace: ws, ended: () => undefined, offline: null, keepWords: { you: "You", manut: "Manut" }, feedWords: words, reason: "r" }),
+      { initialProps: { ws: OWNER, words: WORDS as typeof WORDS | null } },
+    );
+    await waitFor(() => expect(hook.result.current.feed.state).toBe("ok"));
+    hook.rerender({ ws: { ...OWNER, id: "t_other" }, words: null });
+    await waitFor(() => expect(hook.result.current.feed.state).toBe("none"));
+    expect(hook.result.current.feedPartial).toBe(false);
+  });
+
   it("reads past the first page to a summary five pages down", async () => {
     const { client, asked } = feedRoutes(5);
     const hook = readsOf(client);

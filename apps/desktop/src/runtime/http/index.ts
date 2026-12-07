@@ -13,7 +13,7 @@
 import { t } from "../../i18n";
 import type { BridgeError, BridgeEvent, EventName, EventOf, Op, OpParams, OpResult } from "../../lib/protocol";
 import type { RuntimeAdapter, RuntimeCapabilities, RuntimeStatus } from "../adapter";
-import { OpError } from "../mock/host";
+import { OpError } from "../opError";
 import { readRuntimeSetting } from "../setting";
 import { ShopCache } from "./cache";
 import type { OwnerLink } from "./connections";

@@ -56,6 +56,7 @@ impl Turns {
     }
 
     /// How many chats are mid-turn now.
+    #[cfg(test)]
     pub fn busy(&self) -> usize {
         self.inner().busy.len()
     }
