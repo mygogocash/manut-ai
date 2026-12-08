@@ -358,6 +358,8 @@ export type MockGlobals = MockTurnGlobals & LocalKeepGlobals & {
   /** e2e: what git says of each folder for the main branch moving (src/code/moved.ts; none = the canvas's project, a
    *  lane whose main moved; a folder left out: nothing to say) */
   __manutMoved?: Record<string, GitView>;
+  /** The branches main moved under, when a spec wants only some of a project's lanes moved (item 353); none: every branch the answer is asked for. */
+  __manutMovedOnly?: string[];
   /** e2e: these agents are an old version that never answers in chat mode (the shell's start deadline ends them) */
   __manutMockNoChat?: AgentId[];
   /** ACP agents the mock host treats as signed in (the others of MOCK_SIGNED_OUT answer -32000). */
@@ -1767,6 +1769,7 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
     // a lane's folder is a worktree of the developer's repository: the base moved there as it did for the developer
     const v = (this.g.__manutMoved ?? { [MOCK_MOVED_ROOT]: MOCK_MOVED })[this.repoOf(cwd)];
     if (!v) return null;
+    if (this.g.__manutMovedOnly && !this.g.__manutMovedOnly.includes(o.branch ?? "")) return null;
     // the diffs of the paths asked for, as the shell gives them (only a path both sides changed)
     const both = (o.show ?? []).flatMap((p) => v.both.filter((b) => b.path === p));
     // as the shell reads it: the branch the folder has checked out now (a lane's own in its folder), against the branch the
