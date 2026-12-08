@@ -17,7 +17,7 @@ import { t } from "../i18n";
 import { composing } from "../lib/ime";
 import type { TeamState } from "../runtime/mission";
 import { getStore, useStore } from "../state/store";
-import { AddRaced, AddUnsure } from "../state/teamAdd";
+import { AddRaced, AddSuperseded, AddUnsure } from "../state/teamAdd";
 import { useDialogFocus } from "../ui/ConfirmDialog";
 import { Avatar } from "../ui";
 import { Icon } from "../ui/icons";
@@ -73,6 +73,9 @@ export function AddMemberCard({ offer, first, onClose, onTeam, onAdded }: AddMem
   const [failed, setFailed] = useState<{ text: string; why: string } | null>(null);
   // Set when another device added this role first (`AddRaced`), so the dialog keeps that device's name and blocks a blind retry.
   const [raced, setRaced] = useState<string | null>(null);
+  // Set when our lost-reply add committed and was later removed (`AddSuperseded`), ending retries for that rejected addId
+  // until the owner explicitly starts a new attempt.
+  const [superseded, setSuperseded] = useState<string | null>(null);
   // Set when an attempt ended unsure (`AddUnsure`), so a background refresh removing the role or filling `memberLimit` still allows
   // confirming with the same `addId` (telling our own lost-reply add from another device's race).
   const [unsureRole, setUnsureRole] = useState<string | null>(null);
@@ -98,13 +101,15 @@ export function AddMemberCard({ offer, first, onClose, onTeam, onAdded }: AddMem
   useDialogFocus(box, startFocus, close);
 
   const racedText = raced && chosen && raced === chosen.name ? t("addm.raced", { name: chosen.displayName }) : null;
+  const supersededText = superseded && chosen && superseded === chosen.name ? t("addm.superseded", { name: chosen.displayName }) : null;
   const goneText = gone && chosen ? t("addm.gone", { name: chosen.displayName }) : null;
   const retryingUnsure =
     step !== "role" &&
     !!chosen &&
     unsureRole === chosen.name &&
     attemptRef.current?.role === chosen.name &&
-    !racedText;
+    !racedText &&
+    !supersededText;
   // A role no longer offered is on the team under its own name, so normally its name is not checked against the team. During an
   // uncertain retry (`retryingUnsure`), keep checking the typed name against every OTHER member (dropping only this member's own
   // current display name if already in `s.bots`), so a retry can keep its own name without ever colliding with another member's name
@@ -131,7 +136,7 @@ export function AddMemberCard({ offer, first, onClose, onTeam, onAdded }: AddMem
   // When retrying an uncertain add with the same `addId`, allow confirming even if a refresh removed the role from `offer.roles`
   // or filled `memberLimit` (our own lost-reply add may have succeeded), while still honoring offline and name checks.
   const offerWhy = retryingUnsure && offer.atLimit && s.conn === "open" ? null : offer.why;
-  const blocked = offerWhy ?? (step === "role" ? null : (racedText ?? (retryingUnsure ? null : goneText) ?? problemText ?? null));
+  const blocked = offerWhy ?? (step === "role" ? null : (supersededText ?? racedText ?? (retryingUnsure ? null : goneText) ?? problemText ?? null));
 
   const pick = (r: AddRole) => {
     // Back keeps the choice, and a second role starts from its own name and its own idempotency id.
@@ -142,14 +147,16 @@ export function AddMemberCard({ offer, first, onClose, onTeam, onAdded }: AddMem
     }
     setFailed(null);
     setRaced(null);
+    setSuperseded(null);
     setUnsureRole(null);
     setStep("name");
   };
   const back = () => {
     setFailed(null);
     setRaced(null);
+    setSuperseded(null);
     // Keep `unsureRole` when stepping back from Connect to Name to fix a taken name on an uncertain retry; clear it when returning to Role.
-    const toName = step === "connect" && (!gone || retryingUnsure) && !racedText;
+    const toName = step === "connect" && (!gone || retryingUnsure) && !racedText && !supersededText;
     if (!toName) setUnsureRole(null);
     setStep(toName ? "name" : "role");
   };
@@ -188,7 +195,16 @@ export function AddMemberCard({ offer, first, onClose, onTeam, onAdded }: AddMem
         onTeam?.(e.team);
         attemptRef.current = null;
         setUnsureRole(null);
+        setSuperseded(null);
         setRaced(chosen.name);
+        setFailed({ text: addFailureText(e, chosen.displayName), why: "" });
+      } else if (e instanceof AddSuperseded) {
+        // Our lost-reply add committed and another device removed the member: end retries for this rejected addId
+        // and require an explicit new attempt before generating another id.
+        attemptRef.current = null;
+        setUnsureRole(null);
+        setRaced(null);
+        setSuperseded(chosen.name);
         setFailed({ text: addFailureText(e, chosen.displayName), why: "" });
       } else {
         // What the person chose and its `addId` are kept: Try again retries the same attempt. A refusal made nothing, while an add
@@ -210,7 +226,7 @@ export function AddMemberCard({ offer, first, onClose, onTeam, onAdded }: AddMem
       onClick={() => (onLast ? void add(false) : setStep("connect"))}
       testId="addm-add"
     >
-      {failed && (retryingUnsure || !goneText) && !racedText ? t("addm.again") : onLast ? t("addm.add", { name: shown }) : t("addm.next")}
+      {failed && (retryingUnsure || !goneText) && !racedText && !supersededText ? t("addm.again") : onLast ? t("addm.add", { name: shown }) : t("addm.next")}
     </Button>
   );
 
@@ -330,19 +346,19 @@ export function AddMemberCard({ offer, first, onClose, onTeam, onAdded }: AddMem
         {/* A role the team read took off the offer while the dialog was open: said on the step, where Add, Connect and Later are held for
             it, and not while an add is under way, whose own answer takes the role off the offer as it lands. It stands in for the failure
             before it, since a Try again would be refused. */}
-        {step !== "role" && goneText && !retryingUnsure && !racedText && !busy && (
+        {step !== "role" && goneText && !retryingUnsure && !racedText && !supersededText && !busy && (
           <div className="am-err" role="alert" data-testid="addm-gone">
             <strong>{goneText}</strong>
           </div>
         )}
 
-        {step === "connect" && problemText && (!goneText || retryingUnsure) && !racedText && (
+        {step === "connect" && problemText && (!goneText || retryingUnsure) && !racedText && !supersededText && (
           <div className="am-err" role="alert" data-testid="addm-name-problem">
             <strong>{problemText}</strong>
           </div>
         )}
 
-        {failed && (!goneText || retryingUnsure || racedText) && (
+        {failed && (!goneText || retryingUnsure || racedText || supersededText) && (
           <div className="am-err" role="alert" data-testid="addm-error">
             <strong>{failed.text}</strong>
             {failed.why && <span> {failed.why}</span>}

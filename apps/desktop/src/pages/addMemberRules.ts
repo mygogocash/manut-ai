@@ -8,7 +8,7 @@
 import { mayChoose, powersOf, standingAnswer, type Capability, type PowerAnswer } from "@manut/member-grants";
 import { t, type Key } from "../i18n";
 import { MEMBER_TEMPLATES, type TeamState } from "../runtime/mission";
-import { AddRaced, AddUnsure } from "../state/teamAdd";
+import { AddRaced, AddSuperseded, AddUnsure } from "../state/teamAdd";
 import { nameKey } from "./teamTiles";
 
 /** The most characters a member's name has ("Names are 1 to 20 characters, Thai or Latin; emoji are dropped"). */
@@ -284,10 +284,17 @@ export function afterAdd(i: {
   return { customize, later: i.signIn && !customize };
 }
 
-/** What the dialog says of an add that did not go through: that another device already added the member (`AddRaced`), that it
- *  is not known because the reply was lost and the team could not be read (`AddUnsure`), or that nothing was created. */
+/** What the dialog says of an add that did not go through: that our lost-reply add was later removed (`AddSuperseded`),
+ *  that another device already added the member (`AddRaced`), that it is not known because the reply was lost and the team
+ *  could not be read (`AddUnsure`), or that nothing was created. */
 export const addFailureText = (error: unknown, name: string): string =>
-  error instanceof AddRaced ? t("addm.raced", { name }) : error instanceof AddUnsure ? t("addm.unsure", { name }) : t("addm.failed", { name });
+  error instanceof AddSuperseded
+    ? t("addm.superseded", { name })
+    : error instanceof AddRaced
+      ? t("addm.raced", { name })
+      : error instanceof AddUnsure
+        ? t("addm.unsure", { name })
+        : t("addm.failed", { name });
 
 /** Where a removal's Undo stands on the toast shelf: one place for each member of each shop. A removal of the same member in the same shop
  *  takes the place of the one before, and the member's return, by an add, takes it away, so no Undo is left standing for a removal that is

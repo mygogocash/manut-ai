@@ -7,7 +7,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLang } from "../i18n";
 import type { TeamState } from "../runtime/mission";
-import { AddUnsure } from "../state/teamAdd";
+import { AddSuperseded, AddUnsure } from "../state/teamAdd";
 import type { AddMemberOffer } from "./addMemberRules";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -137,5 +137,40 @@ describe("AddMemberCard uncertain retry name validation (item 327b)", () => {
     expect(fixture.teamAdd.mock.calls[1]).toEqual(["nam", firstAddId]);
     expect(fixture.teamRename).toHaveBeenCalledWith("nam", "Nok");
     expect(onAdded).toHaveBeenCalledWith("nam", "Nok", true);
+  });
+
+  it("handles AddSuperseded as terminal for that addId and mints a fresh addId only after explicitly starting a new attempt", async () => {
+    const addedTeam: TeamState = { paused: false, since: null, members: ["nam"], routines: 0, running: [], holds: "team", templates: ["pim"] };
+    fixture.teamAdd.mockRejectedValueOnce(new AddSuperseded("Already decided")).mockResolvedValueOnce(addedTeam);
+    fixture.teamRename.mockResolvedValue({});
+    const onAdded = vi.fn();
+
+    await act(async () => root.render(<AddMemberCard offer={baseOffer()} first="nam" onClose={() => undefined} onAdded={onAdded} />));
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="addm-add"]')!.click());
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="addm-later"]')!.click());
+
+    expect(fixture.teamAdd).toHaveBeenCalledTimes(1);
+    const rejectedAddId = fixture.teamAdd.mock.calls[0]?.[1];
+    expect(typeof rejectedAddId).toBe("string");
+    expect(host.querySelector('[data-testid="addm-error"]')?.textContent).toBe("Nam was added and then removed. Start again to add this member.");
+    expect(host.querySelector('[data-testid="addm-later"]')?.getAttribute("aria-disabled")).toBe("true");
+    expect(host.querySelector('[data-testid="addm-connect"]')?.getAttribute("aria-disabled")).toBe("true");
+    expect(host.textContent).not.toContain("Try again");
+
+    // Clicking disabled Later while superseded must not retry with the rejected addId.
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="addm-later"]')!.click());
+    expect(fixture.teamAdd).toHaveBeenCalledTimes(1);
+
+    // Explicitly stepping Back returns to Role, clears superseded state, and picking the role starts a fresh attempt with a new addId.
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="addm-back"]')!.click());
+    expect(host.querySelector('[data-testid="addm-error"]')).toBeNull();
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="addm-role-nam"]')!.click());
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="addm-add"]')!.click());
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="addm-later"]')!.click());
+    expect(fixture.teamAdd).toHaveBeenCalledTimes(2);
+    const nextAddId = fixture.teamAdd.mock.calls[1]?.[1];
+    expect(typeof nextAddId).toBe("string");
+    expect(nextAddId).not.toBe(rejectedAddId);
+    expect(onAdded).toHaveBeenCalledWith("nam", "Nam", true);
   });
 });

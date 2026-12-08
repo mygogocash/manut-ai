@@ -4,7 +4,7 @@
 import { powersOf } from "@manut/member-grants";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { setLang } from "../i18n";
-import { AddRaced, AddUnsure } from "../state/teamAdd";
+import { AddRaced, AddSuperseded, AddUnsure } from "../state/teamAdd";
 import { MEMBER_TEMPLATES } from "../runtime/mission";
 import { addFailureText, addMemberOffer, addsAt, addTeamMember, afterAdd, finalName, focusStart, heldRole, makeAddId, MAX_MEMBER_NAME, memberNeedsSignIn, nameLength, nameProblem, needsSignIn, otherMemberNames, powerRows, stepsFor, typedName, undoKey, undoRemoval } from "./addMemberRules";
 
@@ -447,6 +447,17 @@ describe("what the dialog says of an add that did not go through (CodeRabbit, 5 
     const text = addFailureText(new AddUnsure({ message: "No reply from the API." }), "Mali");
     expect(text).toBe("Couldn't tell whether Mali was added. Check your team, then try again.");
     expect(text).not.toContain("Nothing was created");
+  });
+
+  it("says a lost-reply add that was later removed needs starting again (`AddSuperseded`), across all 4 locales", () => {
+    setLang("en");
+    expect(addFailureText(new AddSuperseded("Already decided"), "Nam")).toBe("Nam was added and then removed. Start again to add this member.");
+    setLang("ja");
+    expect(addFailureText(new AddSuperseded(), "Nam")).toContain("削除");
+    setLang("ko");
+    expect(addFailureText(new AddSuperseded(), "Nam")).toContain("삭제");
+    setLang("zh");
+    expect(addFailureText(new AddSuperseded(), "Nam")).toContain("移除");
   });
 
   it("says each in the other languages too, in that language's own words, so a dictionary that fell back to English is caught (CodeRabbit, 5 Dec 2026)", () => {

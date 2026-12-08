@@ -2,7 +2,7 @@
 // the refusal leaves the member's place open, and a member the read lists is one the add made (CodeRabbit, 5 Dec 2026).
 import { describe, expect, it, vi } from "vitest";
 import type { TeamState } from "../runtime/mission";
-import { AddRaced, AddUnsure, settledAdd, settledAddWithId } from "./teamAdd";
+import { AddRaced, AddSuperseded, AddUnsure, settledAdd, settledAddWithId } from "./teamAdd";
 
 const team = (members: string[]): TeamState => ({ paused: false, since: null, members, routines: 0, running: [], holds: "team", templates: [] });
 const refusal = (code: string, message = "No reply from the API. Checking whether it changed.") => Object.assign(new Error(message), { code });
@@ -122,15 +122,21 @@ describe("settledAddWithId (item 327b idempotent addId)", () => {
     expect((err as AddRaced).team).toBe(latest);
   });
 
-  it("rethrows already_decided instead of AddUnsure when another device removed the member after our lost-reply add committed", async () => {
+  it("throws AddSuperseded on already_decided (directly or on lost-reply retry) when a retained addId was removed after commit", async () => {
     const decidedErr = refusal("already_decided", "Already decided");
     const retry = vi.fn(async () => {
       throw decidedErr;
     });
     const reread = vi.fn();
-    await expect(settledAddWithId("nam", refusal("unavailable", "Dropped"), retry, reread)).rejects.toBe(decidedErr);
+    const fromRetry = await settledAddWithId("nam", refusal("unavailable", "Dropped"), retry, reread).catch((e) => e);
+    expect(fromRetry).toBeInstanceOf(AddSuperseded);
+    expect((fromRetry as AddSuperseded).message).toBe("Already decided");
     expect(retry).toHaveBeenCalledTimes(1);
     expect(reread).not.toHaveBeenCalled();
+
+    const fromInitial = await settledAddWithId("nam", decidedErr, retry, reread).catch((e) => e);
+    expect(fromInitial).toBeInstanceOf(AddSuperseded);
+    expect((fromInitial as AddSuperseded).message).toBe("Already decided");
   });
 
   it("throws AddUnsure when the lost-reply retry fails with any non-already_on error including signed_out", async () => {

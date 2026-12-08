@@ -615,7 +615,9 @@ const WRITES: Readonly<Record<string, Write>> = {
   /// `{ member, addId? }`: the owner adds a member to the team from its template (item 237e, item 327b). When `addId`
   /// is given, a replay with the exact `addId` that put the member on answers 200 `{ team, alreadyAddedByThisRequest: true }`
   /// with nothing written or logged again, while any other add while the member is on is refused 409 `already_on` so a
-  /// device that lost a race is told apart from its own earlier try. When `memberLimit` is set on the team and reached,
+  /// device that lost a race is told apart from its own earlier try. Up to the last 32 retained `addId`s per member are kept in
+  /// `Team.pastAddIds` (replay protection covers only retained IDs, not permanently); resubmitting a retained `addId` after the
+  /// member was removed returns 409 `already_decided`. When `memberLimit` is set on the team and reached,
   /// adding is refused 409 `member_limit` with `{ limit }`.
   "POST /routines/team/add": (kv, tenant, body, actor) => {
     if (!isMember(body.member)) return refuse(400, "invalid_request");
