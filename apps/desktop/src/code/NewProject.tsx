@@ -10,7 +10,7 @@
 // `NewProjectView` draws a given step so a test can draw each one; `NewProject` keeps the step and talks to the host it is given.
 import { Button } from "@manut/ui-kit";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { cloneTarget, readGithubRepo } from "./cloneFrom";
+import { cloneTarget, filterGithubRepos, readGithubRepo, type CloneProgress, type GithubRepoList } from "./cloneFrom";
 import { t, type Key } from "../i18n";
 import type { SessionHost } from "../sessions/host";
 import { maskSecrets } from "../lib/secrets";
@@ -20,15 +20,24 @@ import { answerReviewAsk, openReviewAsk, withdrawReviewAsk } from "./reviewAsk";
 import type { NewProjectMade, RepoAsk, ReviewDone } from "./source";
 import "./review.css";
 
-export type NewProjectHost = Pick<SessionHost, "projectNew" | "projectClone" | "repoAsk" | "reviewSettle" | "reviewWithdraw" | "pickFolder" | "home">;
+export type NewProjectHost = Pick<
+  SessionHost,
+  "projectNew" | "projectClone" | "projectGithubRepos" | "repoAsk" | "reviewSettle" | "reviewWithdraw" | "pickFolder" | "home"
+>;
+
+/** State of reading the signed-in person's GitHub repositories for the clone picker (item 258b). */
+export type RepoPickerState =
+  | { readonly kind: "idle" }
+  | { readonly kind: "loading" }
+  | { readonly kind: "loaded"; readonly list: GithubRepoList };
 
 export type NewStep =
   | { at: "closed" }
   | { at: "form"; path: string; busy: boolean; why: string | null }
   | { at: "made"; made: NewProjectMade }
-  // an existing project from GitHub (item 258): the address, the folder (`own` once the person has typed or chosen it, so the address stops
-  // naming it), and the clone running
-  | { at: "clone"; url: string; path: string; own: boolean; parent?: string; busy: boolean; why: string | null }
+  // An existing project from GitHub (item 258 & 258b): the address, the folder (`own` once the person has typed or chosen it,
+  // so the address stops naming it), the clone running, and git's latest streamed percentage stage.
+  | { at: "clone"; url: string; path: string; own: boolean; parent?: string; busy: boolean; progress?: CloneProgress | null; why: string | null }
   | { at: "cloned"; made: NewProjectMade }
   | { at: "repo"; made: NewProjectMade; name: string; isPublic: boolean; busy: boolean; why: string | null }
   | { at: "ask"; made: NewProjectMade; ask: RepoAsk; busy: boolean; why: string | null }
@@ -85,6 +94,10 @@ export interface NewProjectViewProps {
   step: NewStep;
   /** The host can clone (a build with no shell cannot, and the link to it is not drawn). */
   canClone?: boolean;
+  /** State of the signed-in GitHub repository list shown in the clone step (item 258b). */
+  repoPicker?: RepoPickerState;
+  /** Current search filter for the GitHub repository picker. */
+  repoFilter?: string;
   home: string | null;
   onPath: (path: string) => void;
   onChoose: () => void;
@@ -92,6 +105,9 @@ export interface NewProjectViewProps {
   onFromGithub: () => void;
   onFromFolder: () => void;
   onUrl: (url: string) => void;
+  onRepoFilter?: (query: string) => void;
+  onPickRepo?: (fullName: string) => void;
+  onRetryRepos?: () => void;
   onClone: () => void;
   onGithub: () => void;
   onName: (name: string) => void;
@@ -104,18 +120,168 @@ export interface NewProjectViewProps {
   onOpenUrl: (url: string) => void;
 }
 
-/** What a clone shows while it runs: git's own progress is not streamed, so the page says what is happening and how long it has been. */
-function CloneWait({ name }: { name: string }) {
+/** What a clone shows while it runs: git's streamed `--progress` stage and percentage bar once available, and an honest
+ *  waiting line with elapsed seconds while git is still negotiating the connection. */
+function CloneWait({ name, progress }: { name: string; progress?: CloneProgress | null }) {
   const [secs, setSecs] = useState(0);
   useEffect(() => {
     const at = Date.now();
     const id = setInterval(() => setSecs(Math.floor((Date.now() - at) / 1000)), 1000);
     return () => clearInterval(id);
   }, []);
+  if (progress) {
+    const stage = t(`proj.stage.${progress.stage}` as Key);
+    const summary = t("proj.cloningStage", { name, stage, percent: progress.percent });
+    // Expose percentage progress through the progressbar role (`aria-valuetext`) instead of `role="status"` so every 1%
+    // tick does not flood screen readers with live-region announcements.
+    return (
+      <div className="np-progress" data-testid="np-clone-wait">
+        <p className="mut">{summary}</p>
+        <div
+          className="np-bar"
+          role="progressbar"
+          aria-label={t("proj.cloneProgress")}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={progress.percent}
+          aria-valuetext={summary}
+          data-testid="np-clone-bar"
+          data-stage={progress.stage}
+        >
+          <div className="np-bar-fill" style={{ width: `${progress.percent}%` }} />
+        </div>
+      </div>
+    );
+  }
   return (
     <p className="mut" role="status" data-testid="np-clone-wait">
       {t("proj.cloning", { name, secs })}
     </p>
+  );
+}
+
+/** Signed-in GitHub repository list for the clone step (item 258b): lets the person filter and pick one of their own
+ *  repositories in a click, or explains cleanly when `gh` is missing or signed out while manual entry stays available below. */
+function RepoPicker({
+  picker,
+  filter,
+  selected,
+  busy,
+  onFilter,
+  onPick,
+  onRetry,
+  focusFallback,
+}: {
+  picker: RepoPickerState;
+  filter: string;
+  selected: string | null;
+  busy: boolean;
+  onFilter?: (query: string) => void;
+  onPick?: (fullName: string) => void;
+  onRetry?: () => void;
+  focusFallback?: () => void;
+}) {
+  if (picker.kind === "idle") return null;
+  const list = picker.kind === "loaded" ? picker.list : null;
+  const showList = list !== null && list.state === "ready" && list.repos.length > 0;
+  const failed = list !== null && list.state === "failed";
+  const shown = showList ? filterGithubRepos(list.repos, filter) : [];
+
+  // Keep one persistent polite live region mounted across all repository-list states so screen readers announce
+  // loading, outcomes, errors, and empty filter matches once per change while clone percentage ticks stay outside it.
+  let statusText: string | null = null;
+  let statusTestId: string | undefined;
+  if (picker.kind === "loading") {
+    statusText = t("proj.reposLoading");
+    statusTestId = "np-repos-loading";
+  } else if (list?.state === "not_installed") {
+    statusText = t("proj.reposNotInstalled");
+    statusTestId = "np-repos-note";
+  } else if (list?.state === "not_signed_in") {
+    statusText = t("proj.reposNotSignedIn");
+    statusTestId = "np-repos-note";
+  } else if (failed) {
+    statusText = t("proj.reposFailed", { error: maskSecrets(list.error) });
+  } else if (list && list.repos.length === 0) {
+    statusText = t("proj.reposEmpty");
+    statusTestId = "np-repos-empty";
+  } else if (showList && shown.length === 0) {
+    statusText = t("proj.reposNoMatch");
+    statusTestId = "np-repos-nomatch";
+  }
+
+  return (
+    <div
+      className={showList ? "np-repos" : failed ? "np-repos-fail" : undefined}
+      data-testid={showList ? "np-repos" : failed ? "np-repos-note" : undefined}
+    >
+      {showList && (
+        <label>
+          <span>{t("proj.reposHeading")}</span>
+          <input
+            type="text"
+            value={filter}
+            disabled={busy}
+            onChange={(e) => onFilter?.(e.currentTarget.value)}
+            placeholder={t("proj.reposFilterPlaceholder")}
+            aria-label={t("proj.reposFilter")}
+            spellCheck={false}
+            autoComplete="off"
+            data-testid="np-repos-filter"
+          />
+        </label>
+      )}
+      <p
+        className={statusText ? "mut" : "np-repos-sr"}
+        role="status"
+        aria-live="polite"
+        data-testid={failed ? undefined : statusTestId}
+      >
+        {statusText ?? ""}
+      </p>
+      {failed && onRetry && (
+        <button
+          type="button"
+          className="lk"
+          disabled={busy}
+          onClick={() => {
+            // Move focus before retrying unmounts this button so keyboard focus stays inside the clone panel.
+            focusFallback?.();
+            onRetry();
+          }}
+          data-testid="np-repos-retry"
+        >
+          {t("proj.reposRetry")}
+        </button>
+      )}
+      {showList && shown.length > 0 && (
+        <ul className="np-repo-list" data-testid="np-repos-list">
+          {shown.map((repo) => {
+            const picked = selected !== null && selected.toLowerCase() === repo.fullName.toLowerCase();
+            return (
+              <li key={repo.fullName}>
+                <button
+                  type="button"
+                  className="np-repo-item"
+                  data-testid="np-repo-item"
+                  data-repo={repo.fullName}
+                  data-selected={picked || undefined}
+                  aria-pressed={picked}
+                  disabled={busy}
+                  onClick={() => onPick?.(repo.fullName)}
+                >
+                  <span className="np-repo-head">
+                    <span className="np-repo-name mono">{repo.fullName}</span>
+                    <span className="np-repo-vis">{t(repo.private ? "proj.reposPrivate" : "proj.reposPublic")}</span>
+                  </span>
+                  {repo.description && <span className="np-repo-desc">{repo.description}</span>}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
   );
 }
 
@@ -144,6 +310,7 @@ function doneLine(d: ReviewDone): string {
 }
 
 export function NewProjectView(p: NewProjectViewProps) {
+  const cloneUrlRef = useRef<HTMLInputElement>(null);
   const s = p.step;
   if (s.at === "closed") return null;
   if (s.at === "form") {
@@ -181,12 +348,25 @@ export function NewProjectView(p: NewProjectViewProps) {
   }
   if (s.at === "clone") {
     const known = readGithubRepo(s.url);
+    const selectedRepo = known ? `${known.owner}/${known.repo}` : null;
     return (
       <div className="review np" data-testid="np-panel">
         <div className="rv-panel" role="group" aria-label={t("proj.fromGithub")} data-testid="np-clone">
+          {p.repoPicker && (
+            <RepoPicker
+              picker={p.repoPicker}
+              filter={p.repoFilter ?? ""}
+              selected={selectedRepo}
+              busy={s.busy}
+              {...(p.onRepoFilter ? { onFilter: p.onRepoFilter } : {})}
+              {...(p.onPickRepo ? { onPick: p.onPickRepo } : {})}
+              {...(p.onRetryRepos ? { onRetry: p.onRetryRepos } : {})}
+              focusFallback={() => cloneUrlRef.current?.focus()}
+            />
+          )}
           <label>
             <span>{t("proj.cloneUrl")}</span>
-            <input type="text" value={s.url} disabled={s.busy} onChange={(e) => p.onUrl(e.currentTarget.value)} spellCheck={false} autoComplete="off" data-testid="np-clone-url" />
+            <input ref={cloneUrlRef} type="text" value={s.url} disabled={s.busy} onChange={(e) => p.onUrl(e.currentTarget.value)} spellCheck={false} autoComplete="off" data-testid="np-clone-url" />
           </label>
           <p className="mut">{t("proj.cloneUrlHint")}</p>
           <label>
@@ -199,7 +379,7 @@ export function NewProjectView(p: NewProjectViewProps) {
             </span>
           </label>
           <p className="mut">{t("proj.cloneFolderHint")}</p>
-          {s.busy && <CloneWait name={known?.repo ?? ""} />}
+          {s.busy && <CloneWait name={known?.repo ?? ""} progress={s.progress} />}
           <Why why={s.why} />
           <div className="rv-actions">
             <Button kind="primary" disabled={!known || s.path.trim() === ""} busy={s.busy} onClick={p.onClone} testId="np-clone-go">
@@ -362,8 +542,35 @@ export interface NewProjectProps {
 export function NewProject({ host, home: given, open, onClose, onMade, onHold }: NewProjectProps) {
   const [step, setStep] = useState<NewStep>({ at: "closed" });
   const asked = useRef<string | null>(null);
-  // which clone the panel is waiting on: a clone that ends after the panel was closed or another clone began is not shown (CodeRabbit on #526)
+  // Which clone the panel is waiting on: a clone that ends after the panel was closed or another clone began is not shown (CodeRabbit on #526).
   const cloning = useRef(0);
+  // Generation counter for `projectGithubRepos` so a stale list answer never updates a closed or switched panel.
+  const reposGen = useRef(0);
+  const [repoPicker, setRepoPicker] = useState<RepoPickerState>({ kind: "idle" });
+  const [repoFilter, setRepoFilter] = useState("");
+  const loadRepos = useCallback(() => {
+    if (!host.projectGithubRepos) {
+      setRepoPicker({ kind: "idle" });
+      return;
+    }
+    const mine = ++reposGen.current;
+    setRepoPicker({ kind: "loading" });
+    void host
+      .projectGithubRepos()
+      .then(
+        (list) => {
+          if (reposGen.current !== mine) return;
+          setRepoPicker({ kind: "loaded", list });
+        },
+        (e) => {
+          if (reposGen.current !== mine) return;
+          setRepoPicker({
+            kind: "loaded",
+            list: { state: "failed", repos: [], error: e instanceof Error ? e.message : String(e) },
+          });
+        },
+      );
+  }, [host]);
   // the home folder, as the sessions know it, else asked of the host once (the sessions read it only once an agent list is read)
   const [homeRead, setHomeRead] = useState<string | null>(null);
   const home = given ?? homeRead;
@@ -392,9 +599,19 @@ export function NewProject({ host, home: given, open, onClose, onMade, onHold }:
     else {
       drop();
       cloning.current++;
+      reposGen.current++;
+      setRepoPicker({ kind: "idle" });
+      setRepoFilter("");
       setStep({ at: "closed" });
     }
   }, [open, home, drop]);
+  useEffect(
+    () => () => {
+      cloning.current++;
+      reposGen.current++;
+    },
+    [],
+  );
   // The page holds what would take this panel away for as long as it cannot safely go. One effect says so and lets go: its cleanup runs
   // when the hold ends and when the panel is gone, so a panel that is taken away by some other way never leaves the page held.
   const holding = cannotStop(step);
@@ -409,6 +626,9 @@ export function NewProject({ host, home: given, open, onClose, onMade, onHold }:
   const close = () => {
     drop();
     cloning.current++;
+    reposGen.current++;
+    setRepoPicker({ kind: "idle" });
+    setRepoFilter("");
     setStep({ at: "closed" });
     onClose();
   };
@@ -437,13 +657,18 @@ export function NewProject({ host, home: given, open, onClose, onMade, onHold }:
   };
   const fromGithub = () => {
     if (step.at !== "form") return;
-    setStep({ at: "clone", url: "", path: home ? "~/" : "", own: false, busy: false, why: null });
+    setRepoFilter("");
+    setStep({ at: "clone", url: "", path: home ? "~/" : "", own: false, busy: false, progress: null, why: null });
+    loadRepos();
   };
   const fromFolder = () => {
     if (step.at !== "clone" || step.busy) return;
+    reposGen.current++;
+    setRepoPicker({ kind: "idle" });
+    setRepoFilter("");
     setStep({ at: "form", path: home ? "~/" : "", busy: false, why: null });
   };
-  // the folder follows the repository's name until the person types or chooses one
+  // The folder follows the repository's name until the person types or chooses one.
   const typeUrl = (url: string) =>
     setStep((s) => (s.at === "clone" ? { ...s, url, path: cloneTarget(url, s.own, s.parent ?? null, s.path, home ? "~/" : ""), why: null } : s));
   const clone = async () => {
@@ -451,14 +676,17 @@ export function NewProject({ host, home: given, open, onClose, onMade, onHold }:
     const url = step.url.trim();
     const path = expandHome(step.path, home).replace(/\/+$/, "");
     const mine = ++cloning.current;
-    setStep({ ...step, busy: true, why: null });
+    setStep({ ...step, busy: true, progress: null, why: null });
     try {
-      const made = await host.projectClone(url, path);
-      // the folder is listed whichever panel is showing; only the panel's own state belongs to the attempt that is still current
+      const made = await host.projectClone(url, path, (progress) => {
+        if (cloning.current !== mine) return;
+        setStep((s) => (s.at === "clone" && s.busy ? { ...s, progress } : s));
+      });
+      // The folder is listed whichever panel is showing; only the panel's own state belongs to the attempt that is still current.
       onMade(made.folder);
       if (cloning.current === mine) setStep({ at: "cloned", made });
     } catch (e) {
-      if (cloning.current === mine) setStep({ ...step, busy: false, why: e instanceof Error ? e.message : String(e) });
+      if (cloning.current === mine) setStep({ ...step, busy: false, progress: null, why: e instanceof Error ? e.message : String(e) });
     }
   };
   const github = () => {
@@ -499,10 +727,15 @@ export function NewProject({ host, home: given, open, onClose, onMade, onHold }:
       step={step}
       home={home}
       canClone={!!host.projectClone}
+      repoPicker={repoPicker}
+      repoFilter={repoFilter}
       onPath={(path) => setStep((s) => (s.at === "form" ? { ...s, path, why: null } : s.at === "clone" ? { ...s, path, own: true, parent: undefined, why: null } : s))}
       onFromGithub={fromGithub}
       onFromFolder={fromFolder}
       onUrl={typeUrl}
+      onRepoFilter={setRepoFilter}
+      onPickRepo={typeUrl}
+      onRetryRepos={loadRepos}
       onClone={() => void clone()}
       onChoose={() => void choose()}
       onMake={() => void make()}

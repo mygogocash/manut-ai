@@ -9,7 +9,12 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { chatOpen, openCode, settingsFromMenu } from "./start";
+import { codeTab, chatOpen, openCode as openCodePage, settingsFromMenu } from "./start";
+/** The Code page on its Terminals tab (item 351), where the terminals' list is since the Developer view became one workspace. */
+async function openCode(page: Page): Promise<void> {
+  await openCodePage(page);
+  await codeTab(page, "terminals");
+}
 import { MOCK_PORT } from "./mockPort";
 
 const MOCK = MOCK_PORT;
@@ -253,7 +258,7 @@ test.skip("Add writes it; it appears in the + menu after the generic ACP agents 
   await expect(page.getByTestId("session-own-approvals")).toHaveText("Approvals follow this agent's own settings");
   await page.getByTestId("composer").fill("hello");
   await page.getByTestId("composer").press("Enter");
-  await expect(page.locator("[data-testid=timeline]")).toContainText("(mock Stub ACP) You said: hello", { timeout: 10_000 });
+  await expect(page.locator("[data-testid=timeline]")).toContainText("(Stub ACP, Practice) You said: hello", { timeout: 10_000 });
   expect((await calls(page)).find((c) => c.op === "chat.start")).toMatchObject({ agent: "stub-acp" });
   // said once in the session view
   await expect(page.getByTestId("session-own-approvals")).toHaveCount(1);

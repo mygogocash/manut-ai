@@ -80,7 +80,9 @@ const modOf = (mac: boolean) => (mac ? { meta: true } : { ctrl: true });
 export function defaultKeys(mac: boolean): Keys {
   const m = modOf(mac);
   return {
-    search: [chord("KeyK", m)],
+    // ⌘K, and ⇧⌘P as AI editors open their commands (the owner, 8 Dec 2026, item 354); Ctrl+Shift+P on Windows and Linux. The second
+    // gives way to a key the person saved for another action (`givesWay`), as New chat's does.
+    search: [chord("KeyK", m), chord("KeyP", { ...m, shift: true })],
     "quick-open": [chord("KeyP", m)],
     // find in the chat in view (item 150); a terminal's own find has the same keys and keeps them while a terminal has the keyboard
     find: [chord("KeyF", m)],
@@ -531,10 +533,10 @@ export function takeKey(action: KeyAction, chord: Chord, mac: boolean = isMacHer
 }
 
 /** Whether `action`'s chord `c` is a default that gives way (item 301b): the two newest chat actions have defaults (⌘N for New chat,
- *  ⇧⌘N for New session) that can land on a key the person had saved for another action before, such as New session on ⌘N. The saved
- *  key wins when a key is pressed (`shortcutFor` asks this), so a hint must not offer the default that would never act. */
+ *  ⇧⌘N for New session), and Search's two, ⌘K and ⇧⌘P (item 354), can land on a key the person had saved for another action before,
+ *  such as New session on ⌘N. The saved key wins when a key is pressed (`shortcutFor` asks this), so a hint must not offer the default that would never act. */
 export function givesWay(keys: Keys, action: KeyAction, c: Chord, mac: boolean): boolean {
-  if (action !== "new-session" && action !== "new-chat") return false;
+  if (action !== "new-session" && action !== "new-chat" && action !== "search") return false;
   const defaults = defaultKeys(mac);
   const isDefault = (a: KeyAction, k: Chord) => defaults[a].some((d) => sameChord(k, d));
   return isDefault(action, c) && KEY_ACTIONS.some((o) => o !== action && keys[o].some((d) => sameChord(c, d)) && !isDefault(o, c));

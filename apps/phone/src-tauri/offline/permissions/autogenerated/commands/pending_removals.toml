@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-pending-removals"
+description = "Enables the pending_removals command without any pre-configured scope."
+commands.allow = ["pending_removals"]
+
+[[permission]]
+identifier = "deny-pending-removals"
+description = "Denies the pending_removals command without any pre-configured scope."
+commands.deny = ["pending_removals"]

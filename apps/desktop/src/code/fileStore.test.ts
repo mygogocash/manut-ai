@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { filesState, loadFiles, showFile, toggleFolder } from "./fileStore";
+import { closeFileTab, dropFileTab, filesState, isUnsaved, loadFiles, renameFileTab, showFile, toggleFolder } from "./fileStore";
 import type { FileView, LaneFiles } from "./fileRead";
 const file = (path: string): FileView => ({ path, kind: "text", content: path, cut: false });
 it("remembers successful opens in each lane and ignores an old read that finishes last", async () => {
@@ -100,5 +100,69 @@ describe("the folders of the tree", () => {
     expect(filesState(dir).open.size).toBe(0);
     // each lane's folders are its own
     expect(filesState("/test/tree-other").open.size).toBe(0);
+  });
+});
+describe("the tabs of a lane's Files (item 352)", () => {
+  const read = { laneFile: async (_: string, path: string) => file(path) };
+  it("a single click opens a preview tab that the next replaces, and a double click keeps it", async () => {
+    const dir = "/test/tabs-preview";
+    await showFile(dir, "a", read, "preview");
+    await showFile(dir, "b", read, "preview");
+    expect(filesState(dir).tabs).toEqual([{ path: "b", preview: true }]);
+    await showFile(dir, "b", read, "keep");
+    await showFile(dir, "c", read, "preview");
+    expect(filesState(dir).tabs).toEqual([{ path: "b", preview: false }, { path: "c", preview: true }]);
+  });
+  it("tabs belong to their folder: two lanes keep their own", async () => {
+    await showFile("/test/tabs-one", "a", read, "keep");
+    await showFile("/test/tabs-two", "z", read, "keep");
+    expect(filesState("/test/tabs-one").tabs.map((t) => t.path)).toEqual(["a"]);
+    expect(filesState("/test/tabs-two").tabs.map((t) => t.path)).toEqual(["z"]);
+    closeFileTab("/test/tabs-one", "a", false, read);
+    expect(filesState("/test/tabs-one").tabs).toEqual([]);
+    expect(filesState("/test/tabs-two").tabs).toHaveLength(1);
+  });
+  it("a late answer makes no tab: opening A then B quickly leaves B's tab with B's file", async () => {
+    const dir = "/test/tabs-late";
+    let finish!: (f: FileView) => void;
+    const host = { laneFile: (_: string, path: string) => path === "a" ? new Promise<FileView>((r) => { finish = r; }) : Promise.resolve(file(path)) };
+    const slow = showFile(dir, "a", host, "keep");
+    await showFile(dir, "b", host, "keep");
+    finish(file("a")); await slow;
+    expect(filesState(dir).tabs.map((t) => t.path)).toEqual(["b"]);
+    expect(filesState(dir).file?.path).toBe("b");
+  });
+  it("at the limit the oldest clean tab closes, and a tab with unsaved edits is refused its close", async () => {
+    const dir = "/test/tabs-limit";
+    const { openBuffer, forgetBuffers } = await import("./editBuffers");
+    forgetBuffers();
+    for (const p of "abcdefgh") await showFile(dir, p, read, "keep");
+    const flow = openBuffer(dir, { ...file("a"), hash: "a".repeat(64) }, { laneFileSave: async () => ({ status: "saved", hash: "h" }) } as never);
+    flow.begin(); flow.change("typed");
+    expect(isUnsaved(dir, "a")).toBe(true);
+    expect(closeFileTab(dir, "a", false, read)).toBe(false);
+    expect(filesState(dir).tabs.map((t) => t.path)).toContain("a");
+    await showFile(dir, "i", read, "keep");
+    expect(filesState(dir).tabs.map((t) => t.path)).toEqual(["a", "c", "d", "e", "f", "g", "h", "i"]);
+    // given up on, it closes
+    expect(closeFileTab(dir, "a", true, read)).toBe(true);
+    forgetBuffers();
+  });
+  it("closing the open tab opens its neighbour, and the last one leaves the view empty", async () => {
+    const dir = "/test/tabs-close";
+    await showFile(dir, "a", read, "keep");
+    await showFile(dir, "b", read, "keep");
+    closeFileTab(dir, "b", false, read);
+    await vi.waitFor(() => expect(filesState(dir).file?.path).toBe("a"));
+    closeFileTab(dir, "a", false, read);
+    expect(filesState(dir)).toMatchObject({ file: null, selected: null, tabs: [] });
+  });
+  it("a renamed file keeps its tab's place and a deleted file's tab goes", async () => {
+    const dir = "/test/tabs-rename";
+    for (const p of ["a", "b", "c"]) await showFile(dir, p, read, "keep");
+    renameFileTab(dir, "b", "x");
+    expect(filesState(dir).tabs.map((t) => t.path)).toEqual(["a", "x", "c"]);
+    dropFileTab(dir, "x");
+    expect(filesState(dir).tabs.map((t) => t.path)).toEqual(["a", "c"]);
   });
 });

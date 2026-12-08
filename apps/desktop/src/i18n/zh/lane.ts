@@ -161,9 +161,12 @@ export const lane: Record<keyof typeof en, string> = {
   "lane.preview.why.bad_env": "无法设置某个密钥的名称。",
   "lane.preview.why.changed": "读取之后 package.json 变了。请再看一下命令，然后点“开始”。",
   "lane.preview.why.running": "这个泳道的预览已经在运行。",
+  "lane.preview.why.unconfirmed": "无法确认这个文件夹的预览是否已在运行。请再按一次开始。",
   "lane.preview.why.unsupported": "预览目前只在 macOS 和 Linux 上运行。",
   "lane.preview.why.missing": "这台电脑上没有安装 {manager}。",
   "lane.preview.why.other": "{words}",
+  "lane.preview.showPane": "显示预览面板",
+  "lane.preview.hidePane": "隐藏预览面板",
   "lane.away": "已稍后提醒和已归档 ({n})",
   "lane.pr": "拉取请求 #{n}（{state}）",
   "lane.prTip": "在任务中打开",
@@ -331,4 +334,9 @@ export const lane: Record<keyof typeof en, string> = {
   "lane.fixAsk": "拉取请求 #{n} 的检查失败了。请看看哪里失败了，修好它，然后告诉我你改了什么。",
   "lane.free": "不占用 AI 预算。",
   "lane.atLimit": "已在套餐上限处停止。不使用 AI 预算。",
+  // item 353: a lane as one row in the list
+  "lane.row.moved": "Kit 工作期间 {base} 已更改",
+  "lane.row.details": "显示详情",
+  "lane.row.diff": "新增 {added} 行，删除 {removed} 行",
+  "lane.row.changed": "最后更改于 {time}",
 };

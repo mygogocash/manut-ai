@@ -4,14 +4,14 @@
 import { t, type Key } from "../../i18n";
 
 const RULES: [RegExp, Key][] = [
-  [/\brm\s+(-[a-zA-Z]*[rf][a-zA-Z]*\s+)+/, "risk.delete"],
+  [/\brm\s+-[a-eg-qs-zA-Z]*[rf][a-zA-Z]*\s+/, "risk.delete"],
   [/\b(rmdir|del|rd)\s+\/s\b|Remove-Item\b[^\n]*-Recurse/i, "risk.delete"],
   [/\bsudo\b|\bdoas\b|\brunas\b/, "risk.admin"],
   [/\bgit\s+push\b[^\n]*(--force\b|--force-with-lease\b|\s-f\b)/, "risk.force"],
-  [/\bgit\s+(reset\s+--hard|clean\s+-[a-zA-Z]*[fdx])/, "risk.discard"],
+  [/\bgit\s+(reset\s+--hard|clean\s+-[a-ceg-wyzA-Z]*[fdx])/, "risk.discard"],
   [/\b(mkfs|diskutil\s+erase|format\s+[a-z]:)/i, "risk.erase"],
   [/\bdd\s+[^\n]*\bof=\/dev\//, "risk.rawDisk"],
-  [/\b(chmod|chown)\s+(-R\s+)?[0-7]*\s*\/(\s|$)|\bchmod\s+-R\s+777\b/, "risk.perms"],
+  [/\b(chmod|chown)\s+(?:-R\s+)?(?:[0-7]+\s*)?\/(?:\s|$)|\bchmod\s+-R\s+777\b/, "risk.perms"],
   [/\b(DROP\s+(TABLE|DATABASE)|TRUNCATE\s+TABLE)\b/i, "risk.db"],
   [/\b(curl|wget|iwr|Invoke-WebRequest)\b[^\n|]*\|\s*(sudo\s+)?(sh|bash|zsh|iex|python)\b/i, "risk.pipe"],
   [/\bkubectl\s+delete\b|\bterraform\s+destroy\b/, "risk.infra"],

@@ -20,7 +20,7 @@
 //   a state that moved on.
 import { t } from "../../i18n";
 import { MONTH, type BooksSheet, type GoogleBooks, type GoogleOps, type GoogleState, type SentMonth } from "../google";
-import { OpError } from "../mock/host";
+import { OpError } from "../opError";
 import type { OwnerLink } from "./connections";
 import type { ShopAnswer } from "./shops";
 import { isObj } from "../../lib/guards";

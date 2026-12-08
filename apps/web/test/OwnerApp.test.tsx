@@ -10,7 +10,7 @@ import { outcomeWords } from "../src/app/AskCard";
 import { decodeApprovals, type Outcome } from "../src/app/asks";
 import type { Ask } from "../src/app/needs";
 import { OwnerApp, tabOf } from "../src/app/OwnerApp";
-import { en as s } from "../src/app/strings";
+import { appEn as s } from "@manut/mobile-ui";
 import { approvalJson, decided, HELPED, listing, OWNED, T0 } from "./appKit";
 import { renderWithApi, stubApi } from "./helpers";
 
@@ -386,6 +386,8 @@ describe("every answer, in words", () => {
 
   it("says what became of the send, and of a no", () => {
     expect(words({ kind: "decided", approved: true, action: "confirmed" })).toBe("Approved and sent.");
+    // Practice sends nothing, so it never says it did.
+    expect(outcomeWords(s, { kind: "decided", approved: true, action: "confirmed" }, line, T0, true).text).toBe("Approved. Practice sends nothing.");
     expect(words({ kind: "decided", approved: true, action: "dispatching" })).toBe("Approved. It's being sent now, once.");
     expect(words({ kind: "decided", approved: true, action: "approved" })).toBe("Approved. It's being sent now, once.");
     expect(words({ kind: "decided", approved: true, action: "failed" })).toBe("You approved, but LINE did not accept the reply. Nothing was sent.");
@@ -433,11 +435,35 @@ describe("what the app keeps", () => {
     expect(await screen.findByRole("heading", { name: GREETING })).toBeTruthy();
     await openNeeds();
     fireEvent.click(within(card("practice-bm-late")).getByRole("button", { name: "Approve" }));
-    expect(await screen.findByText(s.sent)).toBeTruthy();
+    expect(await screen.findByText(s.practiceSent)).toBeTruthy();
     expect(localStorage.length).toBe(0);
     expect(sessionStorage.length).toBe(0);
     expect(document.cookie).toBe("");
     expect(window.location.pathname + window.location.search).toBe("/app/");
     expect(window.location.hash).toBe("#needs");
+  });
+});
+
+describe("returning to a link page after signing in (item 331c)", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  function openedWith(search: string) {
+    const replace = vi.fn();
+    vi.stubGlobal("location", { ...window.location, pathname: "/app/", search, hash: "", replace });
+    renderWithApi(<OwnerApp />, twoShops().api);
+    return replace;
+  }
+
+  it("goes back to the receipt that asked for the sign-in once the person is in", async () => {
+    const replace = openedWith("?next=%2Freceipt%2Fdemo-receipt");
+    expect(await screen.findByRole("heading", { name: GREETING })).toBeTruthy();
+    await waitFor(() => expect(replace).toHaveBeenCalledWith("/receipt/demo-receipt"));
+    expect(replace).toHaveBeenCalledTimes(1);
+  });
+
+  it("stays where it is for an address that is not one of those pages", async () => {
+    const replace = openedWith("?next=https%3A%2F%2Fevil.example%2Freceipt%2Fx");
+    expect(await screen.findByRole("heading", { name: GREETING })).toBeTruthy();
+    expect(replace).not.toHaveBeenCalled();
   });
 });

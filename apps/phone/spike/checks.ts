@@ -7,7 +7,7 @@
 //   the pairing channel), then a session opened with K and records sealed and opened both ways, then one decision
 //   answered with a passkey laid out as WebAuthn lays one out, which the Mac's side checks. The Mac's side is the
 //   channel package's own (`macPairing`, `acceptSession`, `DecisionChallenges`), in the page, as a pretend Mac.
-// - The shared client (`@manut/machine-client`) against Practice mode's pretend Mac (apps/web/src/app/mac/practice.ts):
+// - The shared client (`@manut/machine-client`) against Practice mode's pretend Mac (packages/mobile-ui/src/mac/practice.ts):
 //   pair, see the chats, open one, Allow once with the pretend passkey, and see the ask settle.
 //
 // The same checks run in Node under vitest (test/spike.test.ts), so a failure in the web view is the platform's and not
@@ -30,8 +30,8 @@ import {
   startSession,
   toBase64Url,
 } from "@manut/remote-channel";
-import { Machines, type MacRemote, type MacView } from "@manut/machine-client";
-import { practiceBackend } from "../../web/src/app/mac/practice";
+import { Machines, systemTimers, type MacRemote, type MacView, type Timers } from "@manut/machine-client";
+import { practiceBackend } from "@manut/mobile-ui";
 
 export interface Check {
   readonly name: string;
@@ -186,9 +186,11 @@ function until(remote: MacRemote, ready: (view: MacView) => boolean, waitingFor:
   });
 }
 
-// The shared client the Your Mac pages are drawn from, against Practice mode's pretend Mac.
-async function practice(): Promise<string> {
-  const backend = practiceBackend({ relay: "on" });
+// The shared client the Your Mac pages are drawn from, against Practice mode's pretend Mac. `practiceTimers` lets Node
+// unit tests eliminate the pretend Mac's simulated delays while keeping real `systemTimers` for `Machines` and for iOS runs.
+async function practice(practiceTimers?: Timers): Promise<string> {
+  const pretend = practiceBackend(practiceTimers ? { relay: "on", timers: practiceTimers } : { relay: "on" });
+  const backend = practiceTimers ? { ...pretend, timers: systemTimers } : pretend;
   const machines = new Machines(backend);
   try {
     await machines.start();
@@ -199,7 +201,7 @@ async function practice(): Promise<string> {
     await until(pairing, (v) => v.phase === "unpaired", "the code form");
     void pairing.pair("any text pairs in practice");
     await until(pairing, (v) => v.phase === "pairing" && v.step.step === "digits", "the four digits");
-    backend.typeDigits();
+    pretend.typeDigits();
     const passkey = await until(pairing, (v) => v.phase === "pairing" && v.step.step === "passkey", "the passkey step");
     if (passkey.phase === "pairing" && passkey.step.step === "passkey") passkey.step.make();
     await until(pairing, (v) => v.phase === "paired" && v.link === "live" && (v.chats?.length ?? 0) > 0, "a live link with chats");
@@ -218,7 +220,7 @@ async function practice(): Promise<string> {
   }
 }
 
-export async function runChecks(): Promise<Check[]> {
+export async function runChecks(options?: { practiceTimers?: Timers }): Promise<Check[]> {
   const checks: Check[] = [];
   const check = async <T>(name: string, run: () => Promise<T>, detail: (value: T) => string): Promise<T | null> => {
     try {
@@ -236,6 +238,6 @@ export async function runChecks(): Promise<Check[]> {
     await check("session and records", () => sessionRecords(made), (d) => d);
     await check("decision with a passkey's answer", () => decision(made.deviceId), (d) => d);
   }
-  await check("practice mode's pretend Mac", practice, (d) => d);
+  await check("practice mode's pretend Mac", () => practice(options?.practiceTimers), (d) => d);
   return checks;
 }

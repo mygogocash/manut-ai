@@ -63,6 +63,7 @@ test("lists the owner, Mint and Beam under the members' tiles", async ({ page })
   await expect(mint(page)).toContainText("Mint");
   await expect(mint(page).getByTestId("team-people-since")).toHaveText(/^Helper since \d{1,2} \w+/);
   await expect(mint(page)).toContainText("mint@example.com. Signed in on 2 devices.");
+  await expect(mint(page).getByTestId("team-people-last-here")).toContainText("Last here ");
   const beam = page.locator('[data-testid="team-people-invite"]');
   await expect(beam).toHaveCount(1);
   await expect(beam).toContainText("Beam");
@@ -171,6 +172,26 @@ test("the invite is a dialog: its focus, what makes it ready, the link to send, 
   await expect(make).not.toHaveAttribute("aria-disabled", "true");
   await shot(page, "invite-ready");
   await make.click();
+  // Opening the approval card puts focus on the safe Cancel button; Escape declines cleanly without creating an invite.
+  const approval = page.getByTestId("team-people-invite-approval");
+  await expect(approval).toBeVisible();
+  await expect(approval).toContainText("Approve this invite?");
+  await expect(approval).toContainText("Tum");
+  await expect(approval).toContainText("tum@example.com");
+  await expect(page.getByTestId("team-people-approve-cancel")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(approval).toHaveCount(0);
+  await expect(page.locator('[data-testid="team-people-invite"]')).toHaveCount(1);
+
+  // Re-open, review, and approve to create the one-time link.
+  await open.click();
+  await page.getByTestId("team-people-name").fill("Tum");
+  await page.getByTestId("team-people-contact").fill("tum@example.com");
+  await make.click();
+  await expect(approval).toBeVisible();
+  await expect(page.getByTestId("team-people-approve-cancel")).toBeFocused();
+  await page.getByTestId("team-people-approve-send").click();
+  await expect(approval).toHaveCount(0);
   await expect(form).toHaveCount(0);
   await expect(page.getByTestId("people-who-notice")).toHaveText("The invite for Tum is ready.");
   const tum = page.locator('[data-testid="team-people-invite"]').first();

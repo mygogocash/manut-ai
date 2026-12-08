@@ -274,11 +274,28 @@ describe("the account card around sign-out", () => {
     await act(async () => {
       await hook.result.current.check();
     });
-    expect(wipes).toBe(3);
+    // The retry follows the API's word that the device is signed out; it is not made before the read.
+    expect(wipes).toBe(2);
     await act(async () => {
       await hook.result.current.check();
     });
-    expect(wipes).toBe(4);
+    expect(wipes).toBe(3);
+  });
+
+  it("does not retry a refused wipe against a newer session the API reports as signed in (CodeRabbit on #766)", async () => {
+    let wipes = 0;
+    const { hook } = account(async () => (wipes += 1, { ok: false, refusal: "failed" }));
+    await waitFor(() => expect(hook.result.current.phase.name).toBe("in"));
+    await act(async () => {
+      await hook.result.current.signOut();
+    });
+    expect(wipes).toBe(1);
+    // The person signed in again: the account is signed in at the next check, and the copy kept now belongs to it.
+    await act(async () => {
+      await hook.result.current.check();
+    });
+    expect(hook.result.current.phase.name).toBe("in");
+    expect(wipes).toBe(1);
   });
 });
 
@@ -313,7 +330,7 @@ describe("a second round of review of pull request #571", () => {
     const { result } = reads(api.client, OWNER, () => void (asked += 1));
     await waitFor(() => expect(result.current.companion.state).toBe("ok"));
     const before = asked;
-    await act(async () => void (await result.current.send("Hello")));
+    await act(async () => { await result.current.send("Hello"); });
     expect(asked).toBe(before + 1);
     const shown = result.current.companion;
     expect(shown.state === "ok" && shown.value.messages.some((one) => one.text === "Hello")).toBe(true);

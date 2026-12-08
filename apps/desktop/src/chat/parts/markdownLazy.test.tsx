@@ -15,7 +15,7 @@ it("before the renderer is in, the message's own text shows in a paragraph that 
 
 it("a failed load leaves the plain text with a Try again button, and the button asks for the load again", () => {
   let tries = 0;
-  const out = renderToStaticMarkup(<PlainMarkdown text="kept text" onRetry={() => void tries++} />);
+  const out = renderToStaticMarkup(<PlainMarkdown text="kept text" onRetry={() => { tries++; }} />);
   expect(out).toContain("kept text");
   expect(out).toContain('data-testid="md-retry"');
   expect(out).toContain("Try again");

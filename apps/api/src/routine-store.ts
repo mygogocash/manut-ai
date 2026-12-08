@@ -37,7 +37,7 @@ import { readJsonBody } from "./body";
 import { isValidTenant } from "./companies";
 import { rememberWithin } from "./memory-store";
 import { checkFace, cleanName, MAX_FACE_BODY_BYTES } from "./team-face";
-import { OWNER_SESSION } from "./people";
+import { OWNER_SESSION } from "./owner-session";
 import { shopSessionWorks } from "./people-store";
 import { memberRemoval, routineRemoval } from "./removal-approval";
 import { NOT_COUNTED_IN, teamWaits } from "./shop-waits";
@@ -56,6 +56,9 @@ const MEMBER_NAMES: Readonly<Record<WorkerMember, string>> = { nam: "Nam", pim: 
 /// Ids this backend mints for routines (`rt-` and a sortable id): no colon, so one routine's run keys never share a
 /// prefix with another's.
 export const ROUTINE_ID = /^rt-[0-9a-z-]{1,64}$/;
+/// An idempotency key a client sends on `POST /v1/team/add` (item 327b) so a retried add after a lost reply is told
+/// apart from another device winning the race.
+export const ADD_ID = /^[a-zA-Z0-9._-]{1,64}$/;
 /// A template's id or a question's: lower-case letters and digits, as the shop-templates package and this file make them.
 const SHORT_ID = /^[a-z][a-z0-9_-]{0,31}$/;
 /// A run's reason: a code, never words.
@@ -111,6 +114,14 @@ export type Team = {
   /// is held exactly as Pause everyone holds the whole team (`heldFor`): its routines skip their runs and nothing new
   /// starts for it, a job already running finishes, and its requests keep waiting for the owner.
   pausedMembers?: Partial<Record<WorkerMember, string>>;
+  /// The client add id that last added each currently-on member (item 327b), cleared when the member is removed so a
+  /// retried add from an earlier stint never matches. Never exposed outside the store.
+  addIds?: Partial<Record<WorkerMember, string>>;
+  /// All completed client add ids per member (bounded), preserved across removals so a lost-reply retry never re-adds a removed member.
+  pastAddIds?: Partial<Record<WorkerMember, string[]>>;
+  /// Optional plan limit on how many team members may be on this shop at once (item 327b). Absent or null means no
+  /// plan cap is configured on the record beyond the roster itself.
+  memberLimit?: number;
 };
 
 export type Question = {
@@ -477,6 +488,11 @@ const WRITES: Readonly<Record<string, Write>> = {
     const index = state.routines.findIndex((routine) => routine.id === routineId);
     const before = state.routines[index];
     if (!before) return refuse(404, "not_found");
+    // The owner confirmed one window; if the routine's own has changed since, nothing is granted and the phone shows the new one.
+    if (body.from !== undefined || body.to !== undefined) {
+      const trigger = before.trigger;
+      if (trigger.kind !== "window" || trigger.from !== body.from || trigger.to !== body.to) return refuse(409, "window_changed");
+    }
     if (activeAllowance(before)) return changed(kv, tenant, state, before);
     const granted = grantAllowance({ id: `alw-${crypto.randomUUID()}`, routine: before, role, grantedBy, now: nowMs });
     if (!granted.ok) {
@@ -596,15 +612,46 @@ const WRITES: Readonly<Record<string, Write>> = {
     return ok({ team: state.team });
   },
 
-  /// `{ member }`: the owner adds a member to the team from its template (item 237e). A member already on is refused
-  /// `already_on`, so a second press changes nothing and writes no second entry. The member's routines, if it had any
-  /// before it was removed, run again from their next instant, as a member's routines always have while it is on.
+  /// `{ member, addId? }`: the owner adds a member to the team from its template (item 237e, item 327b). When `addId`
+  /// is given, a replay with the exact `addId` that put the member on answers 200 `{ team, alreadyAddedByThisRequest: true }`
+  /// with nothing written or logged again, while any other add while the member is on is refused 409 `already_on` so a
+  /// device that lost a race is told apart from its own earlier try. Up to the last 32 retained `addId`s per member are kept in
+  /// `Team.pastAddIds` (replay protection covers only retained IDs, not permanently); resubmitting a retained `addId` after the
+  /// member was removed returns 409 `already_decided`. When `memberLimit` is set on the team and reached,
+  /// adding is refused 409 `member_limit` with `{ limit }`.
   "POST /routines/team/add": (kv, tenant, body, actor) => {
     if (!isMember(body.member)) return refuse(400, "invalid_request");
+    const addId = body.addId;
+    if (addId !== undefined && (typeof addId !== "string" || !ADD_ID.test(addId))) return refuse(400, "invalid_request");
     const member = body.member;
     const state = readState(kv, tenant);
-    if (memberOn(state.team, member)) return refuse(409, "already_on");
-    state.team = { ...state.team, members: membersWith(state.team, member, true) };
+    if (memberOn(state.team, member)) {
+      if (addId !== undefined && state.team.addIds?.[member] === addId) {
+        return ok({ team: state.team, alreadyAddedByThisRequest: true });
+      }
+      return refuse(409, "already_on");
+    }
+    if (addId !== undefined && state.team.pastAddIds?.[member]?.includes(addId)) {
+      return refuse(409, "already_decided");
+    }
+    const limit = state.team.memberLimit;
+    if (typeof limit === "number" && Number.isSafeInteger(limit) && limit >= 0) {
+      const count = (state.team.members ?? MEMBERS).length;
+      if (count >= limit) return { status: 409, body: { error: "member_limit", limit } };
+    }
+    const addIds = addId !== undefined ? { ...state.team.addIds, [member]: addId } : state.team.addIds;
+    const pastAddIds = addId !== undefined
+      ? {
+        ...state.team.pastAddIds,
+        [member]: [...(state.team.pastAddIds?.[member] ?? []).filter((x) => x !== addId), addId].slice(-32),
+      }
+      : state.team.pastAddIds;
+    state.team = {
+      ...state.team,
+      members: membersWith(state.team, member, true),
+      ...(addIds && Object.keys(addIds).length > 0 ? { addIds } : {}),
+      ...(pastAddIds && Object.keys(pastAddIds).length > 0 ? { pastAddIds } : {}),
+    };
     kv.put(keys.state(tenant), state);
     audit(kv, tenant, actor, { action: "team.member_added", subject: { memberId: member }, outcome: "ok" });
     return ok({ team: state.team });
@@ -637,8 +684,16 @@ const WRITES: Readonly<Record<string, Write>> = {
     const state = readState(kv, tenant);
     if (!memberOn(state.team, member)) return refuse(404, "not_on_team");
     kv.put(memberRemoval.key(tenant, body.approval), memberRemoval.consumed(permission.stored, now));
-    // A removed member's own pause goes with it, so a member added again starts at work, as a new member does.
-    state.team = { ...withMemberPause(state.team, member, null), members: membersWith(state.team, member, false) };
+    // A removed member's own pause and prior addId go with it, so a member added again starts at work and an old
+    // retried addId from before the removal can never match.
+    const { addIds: priorAddIds, ...withoutAddIds } = withMemberPause(state.team, member, null);
+    const nextAddIds = priorAddIds ? { ...priorAddIds } : undefined;
+    if (nextAddIds) delete nextAddIds[member];
+    state.team = {
+      ...withoutAddIds,
+      ...(nextAddIds && Object.keys(nextAddIds).length > 0 ? { addIds: nextAddIds } : {}),
+      members: membersWith(state.team, member, false),
+    };
     kv.put(keys.state(tenant), state);
     audit(kv, tenant, actor, { action: "team.member_removed", subject: { memberId: member }, outcome: "ok" });
     return ok({ team: state.team });

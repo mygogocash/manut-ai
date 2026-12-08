@@ -16,6 +16,9 @@
 .window.panel-open {
   grid-template-columns: var(--side-w) minmax(0, 1fr) var(--panel-w);
 }
+/* Focus parks here (tabindex -1) when a failed page's Retry removes the button that held it; it is never a tab stop, so it draws no ring. */
+.main:focus { outline: none; }
+
 .main {
   display: flex;
   flex-direction: column;
@@ -96,8 +99,11 @@
   width: 3px;
   background: color-mix(in srgb, var(--accent) 60%, transparent);
 }
+/* The handle is a Tab stop (arrows resize it), so it shows the app's own keyboard ring, drawn inside its 6px strip so the menu's
+   edge does not cut it. It had `outline: none` and only a faint line (QA of 7 Dec). */
 .side-resizer:focus-visible {
-  outline: none;
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
 }
 /* a hidden menu is a column of no width: nothing of it shows or spills over, its padding and edge included */
 .window.side-hidden .sb {
@@ -272,4 +278,9 @@
   padding: 18px 28px;
   font-size: var(--fs-12);
   color: var(--muted);
+}
+/* Holds column space while a lazy-loaded secondary page chunk resolves and shrinks cleanly above an open terminal panel (Perf Plan #9). */
+.page-loading {
+  flex: 1 1 auto;
+  min-height: 0;
 }

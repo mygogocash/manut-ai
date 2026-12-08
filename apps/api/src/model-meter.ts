@@ -39,7 +39,8 @@ import { auditPutSync, type AuditAction } from "./audit-log";
 import { readJsonBody } from "./body";
 import { CAP_THRESHOLDS, capNoticeKey, queueCapNotice, type CapCrossing, type CapPercent } from "./model-alerts";
 import { ceilSatang, effectiveCap, isMonth, MAX_CAP_SATANG, MILLISATANG_PER_SATANG, bangkokMonth } from "./model-price";
-import { sortableId } from "./pilot-store";
+import { isFreeCap, SELF_SERVE_FREE_CAP_OFF, teamCap } from "./self-serve-cap";
+import { sortableId } from "./storage-ids";
 import { NOT_COUNTED_IN, teamWaits } from "./shop-waits";
 import { postSync } from "./update-store";
 
@@ -102,6 +103,10 @@ type MonthTotals = {
   /// measures as a write would. Absent on a month kept before the meter
   /// remembered caps, which notes nothing until its next reservation.
   capSatang?: number;
+  /// True when `capSatang` is a waiting team's free cap (item 305c). An operator's count-in ends that cap without a write
+  /// here, so crossings are not measured against it once the team no longer waits: the next reservation or cap write
+  /// reseeds the month with the counted-in cap and measures then.
+  capFree?: true;
   /// The thresholds the month's charged spend has reached, lowest first.
   crossings?: CapCrossing[];
 };
@@ -121,6 +126,9 @@ type Hold = {
 /// default cap and rounds for people (model-gateway.ts).
 export type UsageState = {
   capOverride: CapOverride | null;
+  /// Present, and true, only for a team its owner made that no operator has counted in (shop-waits.ts), read in the same
+  /// read as the month, so a reader applies the free cap exactly as the reserve does (self-serve-cap.ts, `shownCap`).
+  teamWaits?: true;
   totals: MonthTotals;
   holds: Hold[];
   calls: MeterRecord[];
@@ -216,6 +224,8 @@ function checkCrossings(kv: SyncKvStorage, tenant: string, month: string, nowMs:
   const totals = readTotals(kv, tenant, month);
   const capSatang = totals.capSatang;
   if (capSatang === undefined || capSatang === 0) return;
+  // A free cap the team has since been counted out of is stale (see `MonthTotals.capFree`): measure nothing against it.
+  if (totals.capFree === true && !teamWaits(kv, tenant)) return;
   const before = totals.crossings ?? [];
   const after: CapCrossing[] = [];
   for (const percent of CAP_THRESHOLDS) {
@@ -244,10 +254,11 @@ function checkCrossings(kv: SyncKvStorage, tenant: string, month: string, nowMs:
 
 /// Records the effective cap the month is now measured against, and measures
 /// it, when it differs from the one the month last saw.
-function seeCap(kv: SyncKvStorage, tenant: string, month: string, capSatang: number, nowMs: number): void {
+function seeCap(kv: SyncKvStorage, tenant: string, month: string, capSatang: number, nowMs: number, freeCap: boolean): void {
   const totals = readTotals(kv, tenant, month);
-  if (totals.capSatang === capSatang) return;
-  kv.put(keys.month(tenant, month), { ...totals, capSatang } satisfies MonthTotals);
+  if (totals.capSatang === capSatang && (totals.capFree === true) === freeCap) return;
+  const { capFree: _was, ...rest } = totals;
+  kv.put(keys.month(tenant, month), { ...rest, capSatang, ...(freeCap ? { capFree: true as const } : {}) } satisfies MonthTotals);
   checkCrossings(kv, tenant, month, nowMs);
 }
 
@@ -364,24 +375,32 @@ export async function modelTenantRoute(storage: DurableObjectStorage, request: R
 /// month's spend, the holds still open in it and this worst case together would
 /// pass the cap. Reaching the cap exactly is allowed. The time comes from the
 /// Worker, which also prices the call; both are trusted, and only the Worker
-/// can reach this path.
+/// can reach this path. `freeCapSatang` is the self-serve free cap the Worker
+/// read (self-serve-cap.ts); absent is off, as a Worker from before item 305c
+/// sends.
 function reserve(storage: DurableObjectStorage, tenant: string, body: Record<string, unknown>): Response {
   const { model, worstMillisatang, defaultCapSatang, nowMs } = body;
+  // Absent is off, as a Worker from before item 305c sends; anything present must be a free cap, null included.
+  const freeCapSatang = "freeCapSatang" in body ? body.freeCapSatang : SELF_SERVE_FREE_CAP_OFF;
   if (!bounded(model, 128) || !isAmount(worstMillisatang) || worstMillisatang === 0 || !isTime(nowMs) ||
       typeof defaultCapSatang !== "number" || !Number.isSafeInteger(defaultCapSatang) || defaultCapSatang < 0 ||
-      defaultCapSatang > MAX_CAP_SATANG) {
+      defaultCapSatang > MAX_CAP_SATANG || !isFreeCap(freeCapSatang)) {
     return json({ error: "invalid_request" }, 400);
   }
   const answer = storage.transactionSync(() => {
     const kv = storage.kv;
-    // A shop its owner made spends nothing until an operator counts it in (shop-waits.ts), whatever its cap: refused
-    // before anything is held, and not counted as a refusal at the cap.
-    if (teamWaits(kv, tenant)) return { status: 403, body: { error: NOT_COUNTED_IN } };
+    // A shop its owner made spends nothing until an operator counts it in (shop-waits.ts), unless the owner has set a
+    // free cap (item 305c), which it then spends within: with it off, refused before anything is held, and not counted
+    // as a refusal at the cap. The record is read here, in the transaction that holds, so a count-in or a free cap
+    // decides this call and no other.
+    const cap = teamCap({ teamWaits: teamWaits(kv, tenant), capOverride: kv.get<CapOverride>(keys.cap(tenant)),
+      defaultCapSatang, freeCapSatang });
+    if (cap === null) return { status: 403, body: { error: NOT_COUNTED_IN } };
     closeExpired(kv, tenant, nowMs);
     const month = bangkokMonth(nowMs);
-    const { capSatang } = effectiveCap(kv.get<CapOverride>(keys.cap(tenant)), defaultCapSatang);
+    const { capSatang } = cap;
     // The month keeps the cap it is measured against, for the sweep and for crossings (`checkCrossings`).
-    seeCap(kv, tenant, month, capSatang, nowMs);
+    seeCap(kv, tenant, month, capSatang, nowMs, cap.freeCap);
     const totals = readTotals(kv, tenant, month);
     const heldMillisatang = readHolds(kv, tenant)
       .filter((hold) => hold.month === month)
@@ -397,6 +416,8 @@ function reserve(storage: DurableObjectStorage, tenant: string, body: Record<str
           spentMillisatang: totals.spentMillisatang,
           heldMillisatang,
           neededMillisatang: worstMillisatang,
+          // The waiting team's free cap is what it reached, so the chat can say that, not "the month's limit".
+          ...(cap.freeCap ? { freeCap: true } : {}),
         },
       };
     }
@@ -476,11 +497,14 @@ function isCap(value: unknown): value is number {
 /// measure; its first reservation records the cap.
 function setCap(storage: DurableObjectStorage, tenant: string, body: Record<string, unknown>): Response {
   const { capSatang, setBy, defaultCapSatang, nowMs } = body;
+  // Absent is off, as a Worker from before item 305c sends; anything present must be a free cap, null included.
+  const freeCapSatang = "freeCapSatang" in body ? body.freeCapSatang : SELF_SERVE_FREE_CAP_OFF;
   if ((capSatang !== null && !isCap(capSatang)) || (setBy !== null && !bounded(setBy)) ||
-      (defaultCapSatang !== undefined && !isCap(defaultCapSatang)) || (nowMs !== undefined && !isTime(nowMs))) {
+      (defaultCapSatang !== undefined && !isCap(defaultCapSatang)) || (nowMs !== undefined && !isTime(nowMs)) ||
+      !isFreeCap(freeCapSatang)) {
     return json({ error: "invalid_request" }, 400);
   }
-  const capOverride = storage.transactionSync((): CapOverride | null => {
+  const written = storage.transactionSync((): { capOverride: CapOverride | null; teamWaits?: true } => {
     const kv = storage.kv;
     const actor = { kind: "operator" as const, email: setBy };
     let override: CapOverride | null = null;
@@ -497,12 +521,18 @@ function setCap(storage: DurableObjectStorage, tenant: string, body: Record<stri
       const at = nowMs ?? Date.now();
       const month = bangkokMonth(at);
       if (kv.get<MonthTotals>(keys.month(tenant, month))) {
-        seeCap(kv, tenant, month, effectiveCap(override, defaultCapSatang).capSatang, at);
+        // The cap the reserve would now hold the team to (self-serve-cap.ts): a waiting team's free cap when it has one.
+        // A waiting team with the free cap off spends nothing, and keeps the counted-in cap as its month's, as before.
+        const cap = teamCap({ teamWaits: teamWaits(kv, tenant), capOverride: override, defaultCapSatang, freeCapSatang }) ??
+          { ...effectiveCap(override, defaultCapSatang), freeCap: false };
+        seeCap(kv, tenant, month, cap.capSatang, at, cap.freeCap);
       }
     }
-    return override;
+    // Whether the team waits, from the same transaction, so the Worker answers the operator with the cap the reserve
+    // now holds the team to (self-serve-cap.ts, `shownCap`).
+    return { capOverride: override, ...(teamWaits(kv, tenant) ? { teamWaits: true as const } : {}) };
   });
-  return json({ capOverride });
+  return json(written);
 }
 
 /// One month as stored: the cap override, the month's total, the holds open in
@@ -511,6 +541,7 @@ function setCap(storage: DurableObjectStorage, tenant: string, body: Record<stri
 function readUsage(kv: SyncKvStorage, tenant: string, month: string): UsageState {
   return {
     capOverride: kv.get<CapOverride>(keys.cap(tenant)) ?? null,
+    ...(teamWaits(kv, tenant) ? { teamWaits: true as const } : {}),
     totals: readTotals(kv, tenant, month),
     holds: readHolds(kv, tenant).filter((hold) => hold.month === month),
     calls: [...kv.list<MeterRecord>({ prefix: keys.callsIn(tenant, month), reverse: true, limit: MAX_LISTED_CALLS })].map(

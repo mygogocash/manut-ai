@@ -24,7 +24,7 @@
 
 import { readJsonBody } from "./body";
 import { isValidTenant } from "./companies";
-import { sortableId } from "./pilot-store";
+import { sortableId } from "./storage-ids";
 import { tenantCall, type TenantDataEnv } from "./tenant-data";
 
 /// What happened. Fixed, so the log can be read without parsing sentences, and so the console has words for each.
@@ -60,6 +60,9 @@ export const AUDIT_ACTIONS = [
   "memory.confirmed",
   "memory.corrected",
   "memory.forgotten",
+  // Memory's doubts (item 237w): the owner picked one side of a disagreement, and a worker saw a fact's source change.
+  "memory.picked",
+  "memory.doubted",
   // The team's routines and setup (routine-store.ts): changes by an operator or the shop's own session, each run of a
   // routine by the system, a shop template applied, and a first-week question answered. Each names a routine, a
   // template, a question or a fact by its id, never a routine's name, a question or an answer.
@@ -195,6 +198,10 @@ export const AUDIT_ACTIONS = [
   "chat.thread_unpinned",
   // The owner choosing the model Buddy answers with (item 238i); its subject names the model, a key of the gateway's price table.
   "chat.model_changed",
+  // The owner turning Manut's daily summary on or off (item 333c, summary-store.ts): the summary spends the shop's model budget
+  // every day it is on, so the switch is logged. Neither names a word, an hour or a language: the switch's own record holds those.
+  "summary.turned_on",
+  "summary.turned_off",
   // Stripe payment links for the shop's subscription (stripe-payments.ts): an operator makes a link, which sends nothing;
   // a payment Stripe reports is written as `subscription_payment.recorded` by the system, and a signed report that cannot
   // count (a checkout the shop never made, another currency or amount) as refused, with why. Each names the checkout by

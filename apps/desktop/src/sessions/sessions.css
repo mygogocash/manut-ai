@@ -595,7 +595,6 @@ body.side-resizing * {
   text-overflow: ellipsis;
   min-width: 0;
 }
-
 /* the pull request the chat opened itself (item 100): a quiet link on the header's second line, in its colour and size */
 .ss-head-pr {
   padding: 0;
@@ -1018,6 +1017,13 @@ body.split-dragging .xterm {
   overflow: hidden;
   text-overflow: ellipsis;
   min-width: 0;
+}
+/* the terminal view's note is an instruction to act on, so it wraps whole instead of being clipped to one line */
+.ss-ended-t.ss-ended-wrap {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
 }
 /* the command to run, as inline code the way an answer shows one */
 .ss-ended-t code {
@@ -2131,4 +2137,24 @@ body.split-dragging .xterm {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+}
+/* Item 355: a mode that skips every ask, in the menu and on the chip outside the box's row, in the warning ink */
+.ss-mode.skip,
+.ss-mode-row.skip .ss-ic {
+  color: var(--needs);
+}
+/* the lane's header mark while Bypass or Full access is on: the chip's words on the warning ground */
+.ss-head-skip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 8px;
+  padding: 1px 8px;
+  border: 1px solid var(--needs);
+  border-radius: var(--rad-pill);
+  background: var(--warnbg);
+  color: var(--needs);
+  font-size: var(--fs-12);
+  font-weight: 600;
+  white-space: nowrap;
 }

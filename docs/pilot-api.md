@@ -860,11 +860,12 @@ type Memory = {
 type Fact = {
   id: string;               // "f1", "f2", ...: counted per shop and never reused, not even after Forget
   text: string;             // trimmed, 1 to 280 characters (counted by characters, Thai included)
-  status: "confirmed" | "waiting";   // a waiting fact is not used until the owner confirms it
+  status: "confirmed" | "waiting" | "disputed" | "stale" | "overruled";   // only confirmed is used (below)
   createdAt: number;        // epoch milliseconds, as the package keeps them: not the ISO strings used elsewhere here
   updatedAt: number;
   correctedAt?: number;     // set once the owner corrected it
   source: FactSource;       // "Where it came from"
+  disputes?: string;        // a disputed fact's other side, which names it back
 };
 
 type FactSource =
@@ -875,6 +876,27 @@ type FactSource =
   | { kind: "connection"; name: string; detail: string } // "From your cost sheet in Google Sheets"
   | { kind: "customer"; chat: string };                  // something a customer said, by chat reference
 ```
+
+**The states (item 237w, Memory's doubts).** A fact's state is one of a closed set, and only `confirmed` is ever used in a
+reply (the package's `usable`, which `usableFacts` and every prompt builder in `@manut/agent-prompts` read):
+
+- `waiting`: a customer said it. "It's true" makes it confirmed.
+- `disputed`: it and the fact named by `disputes` disagree, and both are held back until the owner picks one
+  (`POST /v1/memory/pick`). A worker makes a disagreement by proposing a fact `against` another (`proposeFact`'s option);
+  from a customer's words that never happens: they wait as any customer's words do, and the other fact is untouched.
+- `stale`: where it came from changed (`doubtFact`, a worker's function with no route). Still true (`confirm`) or
+  Correct makes it confirmed.
+- `overruled`: the side the owner did not pick. Never used, and kept until the owner forgets it through Forget's own
+  approval, since a pick is not a removal.
+
+A state read from storage or the wire that is not one of these reads as `stale`, never as confirmed, and so does a
+disputed fact whose other side is missing or does not name it back (the package's `statusOf` and `normalise`). Records
+written before item 237w hold only `confirmed` and `waiting` and read back unchanged. Only the owner settles a doubt: a
+pick is a route of the owner's session alone, and a confirm, correction or remember that would settle a fact that is
+`disputed`, `stale` or `overruled` (or of a state not known) is refused 403 `owner_only` unless the actor is the owner,
+checked inside the shop's object in the same transaction as the change. "It's true" and Correct on one side of a
+disagreement, and "It's true" on an overruled fact, answer 409 `wrong_state`. Forgetting one side of a disagreement makes
+the other `stale`, not confirmed. The audit log records `memory.picked` and `memory.doubted` by the fact's id.
 
 **What each route does**
 
@@ -897,12 +919,14 @@ Each answers the fact on success (`Fact`, status 200; Forget answers `{ id }`), 
 | --- | --- | --- |
 | 400 | `invalid_text` | The words are missing, not text, blank or over 280 characters |
 | 400 | `invalid_source` | A proposal's source cannot be kept (never from an operator route) |
-| 400 | `invalid_request` | The body is not an object, or `id` is missing, not text or over 64 characters |
+| 400 | `invalid_request` | The body is not an object, or `id` (or a proposal's `against`) is missing, not text or over 64 characters |
+| 403 | `owner_only` | The change would settle a doubt and does not come from the owner's own session (item 237w) |
 | 400 | `tenant_required`, `invalid_json` | No valid tenant; a body that is not JSON |
 | 404 | `not_found` | The shop has no fact with that id |
 | 409 | `already_known` | The shop holds the same words (see below) |
 | 409 | `forgotten` | A proposal for words the owner had the team forget (never from an operator route) |
 | 409 | `full` | The shop already holds 200 facts. Forget one to make room |
+| 409 | `wrong_state` | The fact is not in a state the change applies to: a pick of a fact that is not disputed, "It's true" or Correct on one side of a disagreement, "It's true" on an overruled fact |
 | 413 | `body_too_large` | The body is over 16 KB |
 | 503 | `memory_unavailable` | The shop's object could not be reached or did not answer as it should |
 
@@ -914,6 +938,7 @@ Each answers the fact on success (`Fact`, status 200; Forget answers `{ id }`), 
 | `GET /v1/memory` | none | `Memory` |
 | `POST /v1/memory/remember` | `{ text }` | `Fact` |
 | `POST /v1/memory/confirm` | `{ id }` | `Fact` |
+| `POST /v1/memory/pick` | `{ id }` | `{ fact, overruled }`: "Which is right?", the owner's session only; a helper's session is 403 `owner_only`, and the operator has no route |
 | `POST /v1/memory/correct` | `{ id, text }` | `Fact` |
 | `POST /v1/memory/removal` | `{ id, text }` | `{ request }`, an approval-core `command` naming the fact |
 | `POST /v1/memory/removal/decision` | `{ approval, seenRevision, approve }` | `{ decision }`, the owner's answer settled once |
@@ -1969,7 +1994,9 @@ covers the console and the operator routes. They are two Workers, both deployed 
   manifest, icons and service worker (`docs/web-app.md`).
   The four link pages (approve, delete, join and the payment's thanks) are each one centred card (item 331), in the
   browser's language: English, Thai, Japanese, Korean or Chinese. The API names no language for a link, so the page reads
-  the browser's, and every page has a table of words for each (`strings.<language>.ts` beside it). Two more paths are
+  the browser's, and every page has a table of words for each (`strings.<language>.ts` beside it). The one exception is the
+  join page: the desktop adds the inviter's language to the invite's link as `?lang=<en|ko|ja|zh>` when it shows or copies it,
+  and the page opens in that language, ignoring a value it does not know (item 331c). Two more paths are
   drawn **only in practice mode** (`/receipt/{token}`, a payment's receipt, and `/open/{token}`, the hand-off to the app):
   no route in this API reads a payment back for a page, and the desktop takes only `manut://terminal/<id>`, so a live
   environment answers both as a path that does not exist. When a real route is added for either, the rules below for a
@@ -1980,7 +2007,7 @@ covers the console and the operator routes. They are two Workers, both deployed 
 - **Page headers**, set in `src/pages.ts`: no framing (`X-Frame-Options: DENY`, `frame-ancestors 'none'`), so
   no other site can trick an owner into pressing Approve; `Referrer-Policy: no-referrer`;
   `X-Content-Type-Options: nosniff`; `X-Robots-Tag: noindex, nofollow`; approval, deletion and join pages also
-  `Cache-Control: no-store`, since each carries a token in its path. They never apply to the API's answers.
+  `Cache-Control: no-store`, since each carries a token in its path (a receipt's and the hand-off's, `/receipt/` and `/open/`, too, item 331c). They never apply to the API's answers.
 - **Every page's script policy** (`src/app-policy.ts`). Any script running anywhere on the one origin could use what the
   origin holds while it runs: the web app's cookies, and the operator key the console keeps in `sessionStorage`, on
   pages that show what customers wrote. So every page has a Content-Security-Policy that runs only this origin's
@@ -2383,6 +2410,11 @@ AI budget only while the owner has it on (the owner, 5 Dec 2026).
   gateway's settings cannot be read). `POST { on?, hour?, minute?, language?, timeZone? }` (at least one key; a body without `on` leaves the switch as it is) sets it: `hour` 0 to 23, `minute`
   0, 15, 30 or 45, `language` one of `en`, `ja`, `ko`, `zh`, `th`, `timeZone` an IANA zone; what is left out stays as it was.
   `GET /v1/tenant/export` carries it as `dailySummary`, and every wipe of the tenant removes it and its clock.
+  The desktop sends the language it is shown in (`en`, `ja`, `ko` or `zh`) with every save (item 333c), so the summary is
+  written in the words the owner reads the app in; an app that names none leaves the language as it was. Turning the switch
+  on or off writes `summary.turned_on` or `summary.turned_off` to the shop's audit log, by the owner's session, in the same
+  storage write as the switch, with an empty subject: never the hour, the language or a word. The same value again, and an
+  edit of the hour or language alone, write no entry. The actor is the Worker's own: a body naming one is refused 400.
 - **Who.** The owner's own shop session alone: a helper is refused 403 `owner_only` whatever the owner lets them see, and a
   `summary` post is the owner's alone in the feed. Order: who is asking (401 or 503), the role (403), the method (`GET` or
   `POST`, else 405), the query (any: 400) and the body (400 `invalid_request`, 413), then the shop (404 for a person's own
@@ -2647,6 +2679,7 @@ type People = {
   tenant: string;
   owner: { name: string; account: OwnerAccountView | null };   // the account linked as the owner's ("Several shops")
   helpers: { id: string; name: string; identity: Identity; joinedAt: string; devices: number;   // devices: sessions open now
+    lastSeenAt: string | null;                    // newest session seenAt across open helper devices, or null when none (item 327b)
     hours: { from: string; to: string } | null;   // the usual hours the helper wrote, words only (item 237k)
     grants: { hours: boolean };                   // what the owner let them do beyond every helper; off by default
     sees: { sales: boolean; chats: boolean } }[];   // what the owner lets them see (item 237i), both false until set
@@ -2678,7 +2711,9 @@ no `tenant`. Each makes its change through the same operation of the shop's reco
 | Method and path | Body | Answer |
 | --- | --- | --- |
 | `GET /v1/people` | none | `People` |
-| `POST /v1/people/invites` | `{ name, identity }` | `{ invite: InviteView, inviteUrl }` |
+| `POST /v1/people/invites/approval` | `{ name, identity }` | `{ request }`: an approval-core `message` ask for ten minutes (`action: "people.invite"`, `{ tenant, shopName, name, identity }`) after running the same invite preflight checks (`bad_identity`, `already_invited`, `already_helper`, `helper_limit`); nothing is invited yet (item 327b) |
+| `POST /v1/people/invites/approval/decision` | `{ approval, seenRevision, approve }` | `{ decision }`, settled once by the owner (`approval_not_found`, `approval_owner_mismatch`, `already_decided`, `approval_expired`) |
+| `POST /v1/people/invites` | `{ name, identity, approval? }` | `{ invite: InviteView, inviteUrl }`. When `approval` is named, the approved ask for the exact `name` and normalized `identity` is verified and consumed in the same `transactionSync` (`approval_required`, `approval_declined`, `approval_mismatch`, `approval_consumed`, `approval_expired`, `approval_owner_mismatch`) |
 | `POST /v1/people/invites/revoke` | `{ inviteId }` | `{ invite: InviteView }`; 404 `unknown_invite`; 409 `not_pending` |
 | `POST /v1/people/remove` | `{ helperId }` | `{ removed, sessionsEnded, invitesRevoked, coverEnded }`; 404 `not_a_helper` |
 | `POST /v1/people/away` | `{ helperId, until }` | `{ away: AwayView }`; 400 `bad_date`; 404 `not_a_helper` |
@@ -2937,12 +2972,14 @@ no operator route:
 
 | Route | Body | Answer |
 | --- | --- | --- |
-| `POST /v1/team/add` | `{ member }` (`nam`, `pim` or `ton`) | `{ team: Team }`; 400 `invalid_request` (a value that is not a member, or any other key in the body); 409 `already_on`; logged `team.member_added` with `{ memberId }` |
-| `POST /v1/team/removal` | `{ member }` | `{ request }`: the shared removal approval (`removal-approval.ts`, kind `member`, action `team.member.remove`, `{ tenant, shopName, memberId, name }`, ten minutes); 404 `not_on_team` |
-| `POST /v1/team/removal/decision` | `{ approval, seenRevision, approve }` | `{ decision }`, settled once by the owner |
-| `POST /v1/team/remove` | `{ member, approval }` | `{ team }`, only with a yes for exactly that member, consumed in the same write (403 `approval_owner_mismatch`; 404 `not_on_team`; 409 `approval_required`, `approval_declined`, `approval_mismatch`, `approval_consumed`; 410 `approval_expired`); logged `team.member_removed`. Nothing of the member's is deleted, and a member paused alone is no longer paused once removed |
-| `POST /v1/team/member/pause` | `{ member }` | `{ team }`, with `pausedMembers: { [member]: since }` (ISO); 404 `not_on_team`; logged `team.member_paused`. Pausing a paused member changes nothing, keeps its `since` and logs nothing |
-| `POST /v1/team/member/resume` | `{ member }` | `{ team }`, `pausedMembers` left out once nobody is paused alone; 404 `not_on_team`; logged `team.member_resumed`. Resuming a member that is not paused changes nothing |
+| `POST /v1/team/add` | `{ member, addId?, expectedShop? }` (`member` is `nam`, `pim` or `ton`; optional `addId` matching `/^[a-zA-Z0-9._-]{1,64}$/`) | `{ team: Team, alreadyAddedByThisRequest?: true }`; 400 `invalid_request` (bad member, bad `addId`, bad `expectedShop`, `tenant`, or any other key); 409 `shop_mismatch` when `expectedShop` does not match the session's shop; replaying an `addId` succeeds only when it matches the member's current `addId` (returning 200 with `alreadyAddedByThisRequest: true` and writing no duplicate audit entry), while any request without `addId` or with a nonmatching `addId` (including a previously retained `addId` after a re-add) returns 409 `already_on` when the member is on, and 409 `already_decided` applies only while the member is off when a retained `addId` is resubmitted (retention in `pastAddIds` is bounded to the last 32 retained IDs per member, so replay protection covers only retained IDs, not permanently); 409 `{ error: "member_limit", limit }` when the shop's configured `memberLimit` is full (item 327b); logged `team.member_added` with `{ memberId }` |
+| `POST /v1/team/removal` | `{ member, expectedShop? }` | `{ request }`: the shared removal approval (`removal-approval.ts`, kind `member`, action `team.member.remove`, `{ tenant, shopName, memberId, name }`, ten minutes); 404 `not_on_team`; 409 `shop_mismatch` |
+| `POST /v1/team/removal/decision` | `{ approval, seenRevision, approve, expectedShop? }` | `{ decision }`, settled once by the owner; 409 `shop_mismatch` |
+| `POST /v1/team/remove` | `{ member, approval, expectedShop? }` | `{ team }`, only with a yes for exactly that member, consumed in the same write (403 `approval_owner_mismatch`; 404 `not_on_team`; 409 `approval_required`, `approval_declined`, `approval_mismatch`, `approval_consumed`, `shop_mismatch`; 410 `approval_expired`); logged `team.member_removed`. Nothing of the member's is deleted, and a member paused alone (and its `addId`) goes with it |
+| `POST /v1/team/member/pause` | `{ member, expectedShop? }` | `{ team }`, with `pausedMembers: { [member]: since }` (ISO); 404 `not_on_team`; 409 `shop_mismatch`; logged `team.member_paused`. Pausing a paused member changes nothing, keeps its `since` and logs nothing |
+| `POST /v1/team/member/resume` | `{ member, expectedShop? }` | `{ team }`, `pausedMembers` left out once nobody is paused alone; 404 `not_on_team`; 409 `shop_mismatch`; logged `team.member_resumed`. Resuming a member that is not paused changes nothing |
+
+Every owner `/v1/team/*` write (`pause`, `resume`, `add`, `removal`, `removal/decision`, `remove`, `member/pause`, `member/resume`, `name`, `face`) also accepts an optional `expectedShop` naming the workspace the screen intended to change (item 327b): a valid `expectedShop` that differs from the session's own tenant is refused `409 shop_mismatch` without writing, while `null` or a malformed `expectedShop` is refused `400 invalid_request` (`tenant` in the body is still refused `400 invalid_request`). `Team` exposes optional `memberLimit` only when a non-negative integer cap is configured on the shop.
 
 **Pausing one member (the redesign's "Pause or remove one member", 5 Dec 2026).** It is Pause everyone's hold for one member,
 by the same rules (`heldFor` and `pauseHold` in `routine-store.ts`): its routines skip their runs (`member_paused`), the
@@ -2966,7 +3003,7 @@ session answers 403 `owner_only`. Every routine starts without one, a template's
 
 | Method and path | Body, exactly | Answer |
 | --- | --- | --- |
-| `POST /v1/routines/allowance` | `{ routineId, scope: "order_status_reply" }` | `{ routine }` with its `allowance`. 409 `not_a_reply_routine` or `not_a_night_window` (the window must cross midnight); one already on answers unchanged and logs nothing |
+| `POST /v1/routines/allowance` | `{ routineId, scope: "order_status_reply" }`, plus optionally `from` and `to`, the night window the owner confirmed (both or neither; 409 `window_changed` when the routine's window no longer matches) | `{ routine }` with its `allowance`. 409 `not_a_reply_routine` or `not_a_night_window` (the window must cross midnight); with no pair, or a pair that matches the routine's window, one already on answers unchanged and logs nothing (a stale pair answers 409 `window_changed` even then) |
 | `POST /v1/routines/allowance/revoke` | `{ routineId }` | `{ routine }` with `allowance: null`, from that instant; none on answers unchanged |
 
 Each routine in `RoutinesView` carries `allowance: { id, scope, from, to, timeZone, grantedAt } | null` (the window copied when
@@ -3160,7 +3197,7 @@ A new shop can start from one of `@manut/shop-templates`' three templates: `hand
 type ShopTemplate = {
   id: string;
   name: string;
-  fits: string;                  // one line saying which shops it fits
+  fits: string;                  // one line saying which businesses it fits
   team: string[];                // the members it turns on; Buddy is always on
   routines: { when: string; does: string; asksFirst: boolean }[];
   questions: string[];           // what Buddy asks the owner in the first week
@@ -3557,8 +3594,15 @@ type ListedTask = {
 its owner and for a helper the owner let see sales, the AI budget and the plan.
 
 ```ts
-type Budget = { month: string; capSatang: number; spentSatang: number; heldSatang: number; remainingSatang: number };
+type Budget = { month: string; capSatang: number; spentSatang: number; heldSatang: number; remainingSatang: number;
+  freeCap?: true };
 ```
+
+- **The free allowance** (item 305c, `apps/api/src/self-serve-cap.ts`). For a workspace its owner made that no operator
+  has counted in yet, while `SELF_SERVE_FREE_CAP_SATANG` is set to a whole number from 1 to 20000, `capSatang` is the
+  smaller of that number and the cap the workspace would have if counted in, and `freeCap: true` says so: it is the cap
+  the meter's reserve holds the workspace to. With the var unset, 0 or unreadable (no environment sets it), the answer
+  is exactly as before: no `freeCap`, and the counted-in cap, while the meter refuses every call `not_counted_in`.
 
 - **What it says.** The same month the operator's `GET /v1/admin/model/usage` reads, rounded the same way (spend and
   holds up, what is left down, never below 0), in whole satang. Only these sums: never a call, a model, a hold or a
@@ -3858,13 +3902,13 @@ settle-once rules run identically to the desktop.
 | `POST /v1/web/routines/removal` | `{ shop, routineId, name }` | `POST /v1/routines/removal` (owner only; approval-core step 1) |
 | `POST /v1/web/routines/removal/decision` | `{ shop, approval, seenRevision, approve }` | `POST /v1/routines/removal/decision` (owner only; approval-core step 2) |
 | `POST /v1/web/routines/remove` | `{ shop, routineId, approval }` | `POST /v1/routines/remove` (owner only; approval-core step 3) |
-| `POST /v1/web/routines/allowance` | `{ shop, routineId, scope }` | `POST /v1/routines/allowance` (owner only; approval-core allowance) |
+| `POST /v1/web/routines/allowance` | `{ shop, routineId, scope[, from, to] }` | `POST /v1/routines/allowance` (owner only; approval-core allowance) |
 | `POST /v1/web/routines/allowance/revoke` | `{ shop, routineId }` | `POST /v1/routines/allowance/revoke` (owner only; approval-core revoke) |
 | `POST /v1/web/team/pause` | `{ shop }` | `POST /v1/team/pause` (owner only) |
 | `POST /v1/web/team/resume` | `{ shop }` | `POST /v1/team/resume` (owner only) |
 | `POST /v1/web/team/member/pause` | `{ shop, member }` | `POST /v1/team/member/pause` (owner only) |
 | `POST /v1/web/team/member/resume` | `{ shop, member }` | `POST /v1/team/member/resume` (owner only) |
-| `POST /v1/web/team/add` | `{ shop, member }` | `POST /v1/team/add` (owner only) |
+| `POST /v1/web/team/add` | `{ shop, member, addId? }` | `POST /v1/team/add` (owner only) |
 | `POST /v1/web/team/removal` | `{ shop, member }` | `POST /v1/team/removal` (owner only; approval-core step 1) |
 | `POST /v1/web/team/removal/decision` | `{ shop, approval, seenRevision, approve }` | `POST /v1/team/removal/decision` (owner only; approval-core step 2) |
 | `POST /v1/web/team/remove` | `{ shop, member, approval }` | `POST /v1/team/remove` (owner only; approval-core step 3) |
@@ -4286,19 +4330,48 @@ default, and while it is off the desktop sends nothing, a read included.
 
 **The owner's routes.** Each takes the shop's session as the owner's other routes do (`callerOf`). The order is who is asking
 (401 or 503), the method (405), the query (400 if it names `shop`, `tenant` or `role`), the body (exact fields, 400
-`invalid_request`), the role, then for a new link the switch and the origin, and only then the shop's record.
+`invalid_request`), the role, then for a share ask or its decision the switch and the origin, and only then the shop's record.
 
 - `GET /v1/chat-links` answers `{ publishing, links }` with `cache-control: no-store`. `publishing` is `"on"`,
   `"feature_disabled"` or `"web_origin_not_configured"`. `links` are the shop's live links, newest first: `{ id, thread,
   title, includeDetails, by, createdAt, expiresAt, opens, messages }`, times in Unix milliseconds. A helper's list holds only
   the links that helper made, which today is none. Listing stays open while the switch is off.
-- `POST /v1/chat-links` with exactly `{ thread, includeDetails }`: `thread` a `cht-…` id of the shop's chat. A helper session
-  answers 403 `not_yours`, since Buddy's chats are the owner's. Then 403 `{ error: "feature_disabled", feature: "chatLinks" }`,
-  503 `web_origin_not_configured`, 404 `thread_not_found`, and 409 `{ error: "too_many", max: 50 }` once the shop has 50 live
-  links. Answers `{ link }` as listed, plus `url`, `<WEB_ORIGIN>/shared/<key>`, with `cache-control: no-store`. The URL is
-  answered this once: only the SHA-256 of its secret is kept, so it can never be shown again. The desktop sends this only
-  with an approval-core ask the owner settled with a yes, once, naming the exact chat and the details choice, as an artifact's
-  publish does.
+- A link is made only by the owner's yes to a server-held approval-core ask (item 331f, docs/decisions/331f-share-ask.md), so
+  the phone, which has no runtime of its own to ask, shares through the same ask as the desktop. `POST /v1/chat-links` makes
+  nothing: it answers 405 `method_not_allowed` with `allow: GET`, whatever its body.
+- `POST /v1/chat-links/ask` with exactly `{ thread, includeDetails }`: `thread` a `cht-…` id of the shop's chat. A helper
+  session answers 403 `not_yours`, since Buddy's chats are the owner's. Then 403 `{ error: "feature_disabled", feature:
+  "chatLinks" }`, 503 `web_origin_not_configured`, 404 `thread_not_found`, 409 `{ error: "too_many", max: 50 }` while the shop
+  has 50 live links, and 409 `{ error: "too_many_asks", max: 50 }` while 50 of its asks are waiting (undecided and not expired). Settled
+  and expired asks do not count: they are kept until a day after their own expiry, at most 500 per shop. A replayed
+  decision on a decided ask is 409 `already_decided`; a decision on an unanswered ask whose ten minutes have passed (its
+  record still kept) is 410 `approval_expired`; past 500 the ones that expire first go, and a decision on one of those is
+  404 `approval_not_found`, which makes nothing. Answers `{ request }`, approval-core's request with `cache-control: no-store`: `kind: "public_post"`,
+  `revision: 1`, `expiresAt` ten minutes on, the options `share` (approve) and `keep` (decline), and `detail` naming exactly
+  what a yes makes: `{ action: "chat.link.create", tenant, shopName, threadId, title, messages, includeDetails, access:
+  "anyone_with_link", readOnly: true, linkLastsMs: 604800000, copiesNewest: 200 }`. `title` is the title the link will show
+  (masked, with amounts and recipients hidden unless details are included); `messages` is the chat's size now. Nothing is
+  made yet.
+- `POST /v1/chat-links/ask/decision` with exactly `{ approval, seenRevision, approve }`: settles the ask once, by approval-core's
+  rules, for the owner who opened it. The shop's object checks that owner again inside the transaction (the shop's own
+  session, or a linked owner whose session still works), so another owner, the shop's own session for an account's ask, or
+  an owner unlinked while the request was on its way is refused 403 `approval_owner_mismatch`. A helper is refused 403
+  `not_yours` and the switch and origin are checked first, as for the ask. A no answers `{ decision }` and is audited `approval.decided`, outcome `declined`, naming the ask (`requestId`) and the
+  chat (`threadId`) by id. A yes makes the link
+  in the same transaction that writes the decision and answers `{ decision, link }`, `link` as listed plus `url`,
+  `<WEB_ORIGIN>/shared/<key>`, with `cache-control: no-store`. The URL is answered this once: only the SHA-256 of its secret
+  is kept, with the link and not with the ask, so it can never be shown again. When the yes cannot make the link (404
+  `thread_not_found`, 409 `thread_changed` when the title the ask named is no longer the one the link would show or the chat no longer
+  holds the number of messages the ask named (`messages`), so a message added after the ask is never shared unseen, 409
+  `too_many`), nothing is written and the ask stays waiting. Other refusals: 404 `approval_not_found`, 410 `approval_expired`,
+  409 `changed` for a revision the owner did not see, and 409 `already_decided` for a second answer, with `linkId` when the
+  first was a yes, so a device whose answer was lost learns a link exists and can stop it. Deleting the chat takes its title
+  out of its asks, keeping their decisions.
+- The desktop opens and settles this ask itself after the person's yes to its own approval-core ask (`askToShareChat`), and
+  answers the server's ask no when it names another chat or another details choice than the one the person agreed to.
+- Through the web app's session (the phone and `/app/`): `GET /v1/web/chat-links?shop=`, `POST /v1/web/chat-links/ask`,
+  `POST /v1/web/chat-links/ask/decision` and `POST /v1/web/chat-links/stop`, each with the same fields plus `shop`, proxied to
+  the routes here (`packages/mobile-ui`'s cloud client: `chatLinks`, `chatLinkAsk`, `chatLinkDecide`, `chatLinkStop`).
 - `POST /v1/chat-links/stop` with exactly `{ id }` ends a link at once and answers `{ id }`; 404 `not_found` for a link that is
   not the shop's or already ended. It needs no ask, since it only takes something away, and stays open with the switch off.
 
@@ -4307,7 +4380,10 @@ Each make and stop writes an audit entry, `chat.link_created` or `chat.link_stop
 
 **The copy.** Made inside one transaction from the chat as it is: its title and at most its newest 200 messages (`cut` says
 the chat had more), each passed through `@manut/mask-secrets`. Without "Include details", amounts of money and recipients
-(email addresses, phone numbers, @handles and long digit runs such as account numbers) are replaced by `•••`; names alone are
+(email addresses, phone numbers, @handles and long digit runs such as account numbers) are replaced by `•••`, in time linear
+in a message's length (item maskline: everything the one pattern before it hid is still hidden, found by a fast pass and
+the old pattern tried only where its extra starts succeed, and the rest of a run a detail ends inside is hidden too when a
+domain follows it, so `USD 500.orders@example.com` and `฿500@example.com` lose both parts); names alone are
 not caught, which the dialog's hint says. A file's words are never copied, and its name only with details. Messages sent
 later are not in it.
 
@@ -4586,7 +4662,7 @@ question and its reason. Every step uses the owner session of the shop the conve
 the switcher shows now. A refusal leaves the row until a fresh read reconciles it. Nothing is retried or newly approved automatically;
 a repeated consumption reuses the same approval. One made in the desktop and never sent to is dropped locally with nothing sent. `thread.open` reads
 the newest page with no query, and `thread.older` reads `GET /v1/chat/threads/{id}?before=<the `next` of the page shown>&limit=50` with the same
-session, for Show older; an answer whose `next` is neither null nor a message id is not read as a page. The reach cards
+session, for Show older; an answer whose `next` is neither null nor a message id is not read as a page. A message that carried a file reads back from either as `files: [{ name, chars }]` on the person's message (item 238d2), drawn as the name alone, since the words are never read back and a length in characters is no size in bytes. The reach cards
 over conversations (item 102l-3, `docs/connected-chat.md`, "What 102l-3 built") use these routes and nothing more: a read, a message
 sent on and a new conversation are each one `POST /v1/chat/messages` the owner pressed for. Their lines are the message's `note` and
 `sentOnFrom` fields (item 102l-5), never part of its words: the desktop posts the words as `text`, Buddy's note as `note` and, for words

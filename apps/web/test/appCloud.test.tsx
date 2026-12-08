@@ -2,13 +2,12 @@
 // and signs out through @manut/mobile-ui's `webTransport` on the browser's fetch, with this origin's cookies and the
 // app's header and no credential of its own; in practice mode and the tests, `pilotTransport` answers those calls from
 // the `PilotApi` as the API would, refusals included, so the app reads both alike.
-import { cloudClient, webTransport } from "@manut/mobile-ui";
+import { cloudClient, webTransport, appEn as s } from "@manut/mobile-ui";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ApiError } from "../src/api";
 import { apiErrorOf, pilotTransport } from "../src/app/cloud";
 import { OwnerApp } from "../src/app/OwnerApp";
-import { en as s } from "../src/app/strings";
 import { OWNED } from "./appKit";
 import { renderWithApi, stubApi } from "./helpers";
 
@@ -55,7 +54,8 @@ describe("the live app's sign-in, workspaces and sign-out", () => {
     const paths = sent.map((r) => new URL(r.url).pathname);
     expect(paths).toEqual(["/v1/web/shops", "/v1/web/shops", "/v1/web/sign-in", "/v1/web/shops", "/v1/web/sign-out"]);
     for (const { url, init } of sent) {
-      expect(url.startsWith(ORIGIN)).toBe(true);
+      // Compare parsed origins rather than a string prefix so an arbitrary host suffix cannot match ORIGIN.
+      expect(new URL(url).origin).toBe(ORIGIN);
       expect(init.credentials).toBe("same-origin");
       expect(init.headers).toMatchObject({ "x-manut-web": "1" });
       expect(Object.keys(init.headers as Record<string, string>).map((h) => h.toLowerCase())).not.toContain("authorization");

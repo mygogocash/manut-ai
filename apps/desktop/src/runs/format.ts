@@ -1,4 +1,5 @@
 // Small display helpers shared by the Runs panel and the full view.
+import { endsWithAsciiCI } from "../lib/linearText";
 import type { RunNode } from "../lib/runs";
 import type { Key } from "../i18n";
 
@@ -8,11 +9,36 @@ import type { Key } from "../i18n";
  *  "Haiku 5"), "us.anthropic." in front, and behind it a context tag ("[1m]"), an effort or revision (":high",
  *  "-v1:0") or a date ("-20261001", "-2026-08-01"). An id of neither shape stays as it is (a display name such
  *  as "Opus 5.5" passes through). */
+const SPEED_TIERS = ["-ultrafast", "-flash", "-turbo", "-fast"] as const;
+
+/** Strips a trailing `[...]` context tag in O(n) without regex backtracking on repeated `[`. */
+function stripTrailingTag(s: string): string {
+  if (!s.endsWith("]")) return s;
+  const open = s.lastIndexOf("[");
+  if (open < 0 || s.indexOf("]", open + 1) !== s.length - 1) return s;
+  return s.slice(0, open);
+}
+
+/** Strips repeated trailing speed tiers (`-flash`, `-ultrafast`, `-turbo`, `-fast`) in O(n). */
+function stripSpeedTiers(s: string): string {
+  let end = s.length;
+  while (end > 0) {
+    let cut = 0;
+    for (const tier of SPEED_TIERS) {
+      if (endsWithAsciiCI(s, end, tier)) {
+        cut = tier.length;
+        break;
+      }
+    }
+    if (cut === 0) break;
+    end -= cut;
+  }
+  return end === s.length ? s : s.slice(0, end);
+}
+
 export function modelName(model: string): string {
   const raw = model.slice(model.lastIndexOf("/") + 1).trim();
-  const id = raw
-    .replace(/^(?:[a-z]{2}\.)?anthropic\./, "")
-    .replace(/\[[^\]]*\]$/, "")
+  const id = stripTrailingTag(raw.replace(/^(?:[a-z]{2}\.)?anthropic\./, ""))
     .replace(/:[^:]*$/, "")
     .replace(/-v\d+$/, "")
     .replace(/-(?:\d{8}|\d{4}-\d{2}-\d{2})$/, "");
@@ -25,7 +51,7 @@ export function modelName(model: string): string {
   const gemini = /^gemini-(\d+(?:\.\d+)?)((?:-[a-z][a-z0-9.]*)*)$/i.exec(id);
   if (gemini) return `Gemini ${gemini[1]}${words(gemini[2])}`;
   // open models served at several speeds: the tier ("-flash", "-ultrafast") is how it was served, not the model
-  const open = id.replace(/(?:-(?:flash|ultrafast|turbo|fast))+$/i, "");
+  const open = stripSpeedTiers(id);
   const glm = /^glm-(\d+(?:\.\d+)?)((?:-[a-z][a-z0-9.]*)*)$/i.exec(open);
   if (glm) return `GLM-${glm[1]}${words(glm[2])}`;
   const kimi = /^kimi-k(\d+(?:\.\d+)?)((?:-[a-z][a-z0-9.]*)*)$/i.exec(open);

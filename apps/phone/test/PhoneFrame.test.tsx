@@ -9,7 +9,7 @@
 import type { MacBackend, MacLink, Message } from "@manut/machine-client";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { practiceBackend, type PracticeBackend } from "../../web/src/app/mac/practice";
+import { practiceBackend, type PracticeBackend } from "@manut/mobile-ui";
 import { grantFloor } from "../src/grantFloor";
 import { haptics as makeHaptics, type PluginCall } from "../src/haptics";
 import { PhoneFrame, SETTLE_MS, type PhoneDevice } from "../src/host";
@@ -18,6 +18,13 @@ import { fill, phoneStrings, phoneWords } from "../src/strings";
 import { openDrawer } from "../src/tour";
 
 const s = phoneStrings();
+// The pretend Mac's own waits (a connect 300 ms, a request 200 ms, its journal 150 ms) made immediate. They are its pace, not what
+// this file proves. Only the Mac gets them: the phone keeps its own delays (an open request is slow after 3 s, the list is read every
+// 5 s), so the phone is in the same states it is on a device. A macrotask does not keep its order against what a test does next, so
+// a test that depends on that order waits for what it needs.
+const quick = { set: (run: () => void) => setTimeout(run, 0), clear: (h: unknown) => clearTimeout(h as ReturnType<typeof setTimeout>) };
+// What the phone's link reads as its clocks: the real ones, whatever the pretend Mac was given.
+const normal = { set: (run: () => void, ms: number) => setTimeout(run, ms), clear: (h: unknown) => clearTimeout(h as ReturnType<typeof setTimeout>) };
 const m = s.mac;
 const f = phoneWords.frame;
 
@@ -74,12 +81,12 @@ function show(options: { machines?: number; relay?: "on" | "off"; unreachable?: 
   // Only the date is faked: the pretend Mac's timers and the page's waits are real.
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(Date.parse("2026-12-05T03:00:00Z"));
-  const pretend: PracticeBackend = practiceBackend({ paired: true, machines: options.machines ?? 1, ...(options.relay ? { relay: options.relay } : {}) });
+  const pretend: PracticeBackend = practiceBackend({ paired: true, timers: quick, machines: options.machines ?? 1, ...(options.relay ? { relay: options.relay } : {}) });
   const sent: Message[] = [];
   const reached = recording(refusing(grantFloor(pretend), options.refuse), sent, options.hold);
   // A phone that is online while its Mac does not answer: the connect itself ends "lost".
   const backend: MacBackend = options.unreachable ? { ...reached, connect: async () => ({ ok: false, end: { why: "lost" } }) } : reached;
-  const view = render(<PhoneFrame s={s} words={phoneWords} backend={backend} practice={pretend} {...(options.device ? { device: options.device } : {})} />);
+  const view = render(<PhoneFrame s={s} words={phoneWords} backend={{ ...backend, timers: normal }} practice={pretend} {...(options.device ? { device: options.device } : {})} />);
   return { sent, pretend, view };
 }
 
@@ -436,6 +443,9 @@ describe("the swipe in from the edge", () => {
     fireEvent.click(screen.getByTestId("shell-tab-home"));
     fireEvent.click(await screen.findByTestId("phone-home-needs"));
     const back = await screen.findByTestId("shell-back");
+    // Opening the card puts its approval up again, as it does on a device. With the Mac answering at once, that sheet can be up before the
+    // swipe and holds the focus, so the test closes it first, and the focus then goes where it was before the drawer.
+    await dismissSheet();
     expect(screen.queryByTestId("phone-menu")).toBeNull();
     swipe(screen.getByTestId("phone-frame"), [5, 300], [120, 304]);
     await waitFor(() => expect(drawerOpen()).toBe(true));

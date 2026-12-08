@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { setLang } from "../i18n";
 import type { MemberMenuItem, MemberStatus } from "./team";
 import type { TeamLine } from "./teamLine";
-import { MANY_MEMBERS, TILE_TONE, columnsOf, keepTileCount, lastTileCount, memberMenu, mendsByRetry, nameKey, nextTile, offlineLine, orderTiles, removable, sameNames, saidChanges, teamLoad, tileDetail, tileName, tileSentence, tileWord } from "./teamTiles";
+import { MANY_MEMBERS, TILE_TONE, columnsOf, keepTileCount, lastTileCount, memberAsOfLine, memberMenu, mendsByRetry, nameKey, nextTile, offlineLine, orderTiles, removable, sameNames, saidChanges, teamLoad, tileDetail, tileName, tileSentence, tileWord } from "./teamTiles";
 
 const NOW = new Date(2026, 11, 5, 12, 0, 0).getTime();
 const at = (h: number, m: number, day = 5) => new Date(2026, 11, day, h, m).getTime() / 1000;
@@ -172,6 +172,9 @@ describe("the offline line", () => {
     setLang("en");
     expect(offlineLine(new Date(2026, 11, 5, 14, 2).getTime())).toBe("Offline. Showing the team as of 14:02.");
     expect(offlineLine(null)).toBe("Offline. Showing the team as it was last known.");
+    expect(memberAsOfLine(new Date(2026, 11, 5, 14, 2).getTime())).toBe("As of 14:02");
+    expect(memberAsOfLine(null)).toBeNull();
+    expect(tileSentence({ name: "Nam", role: "Customer replies", status: "idle", detail: null, extra: ["Needs LINE", "As of 14:02"] })).toBe("Nam, Customer replies, Free, Needs LINE, As of 14:02");
   });
 });
 
@@ -292,7 +295,7 @@ describe("a member's menu in the flow's order", () => {
   it("offers Pause for a member at work and Resume for one paused alone, each running what the page gave it", () => {
     setLang("en");
     let ran = 0;
-    const entry = (paused: boolean) => memberMenu({ own: [], look: null, pause: { paused, run: () => void ran++ }, remove: null, offline: false })[0];
+    const entry = (paused: boolean) => memberMenu({ own: [], look: null, pause: { paused, run: () => { ran++; } }, remove: null, offline: false })[0];
     expect(entry(false)).toMatchObject({ action: "pause" });
     expect(entry(false).why).toBeUndefined();
     expect(entry(true)).toMatchObject({ action: "resume" });

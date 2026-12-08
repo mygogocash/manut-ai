@@ -19,9 +19,11 @@ import { addToList } from "../addbot/bots";
 import { appSounds, setSoundsEnabled, soundsEnabled } from "../lib/sounds";
 import { LANG_NAMES, LANGS, t, type Key, type Lang } from "../i18n";
 import { Avatar, ModelIcon, SourceIcon } from "../ui";
+import { runtimeKind } from "../runtime";
 import { shownId } from "../ui/face";
 import { Modes, Toggle } from "./window/controls";
 import { SoundsRows } from "./SoundsRows";
+import { NotifyStatus } from "./NotifyStatus";
 import { reasoningLabel } from "../chat/model/levels";
 import { APP_PAGES, HOOD_PAGES, LIST_ICON, inHood } from "./pages";
 import { GROUPS, mayOpen, pagesOf, type Viewer } from "./window/groups";
@@ -107,7 +109,12 @@ const HoodChevron = () => <Icon name="chevron-down" className="st-ic st-hood-ic"
 
 const STATUS: Record<string, Key> = { online: "bot.online", offline: "bot.offline", starting: "bot.starting" };
 /** A bot's status in words; a status manut does not know stays as the bridge wrote it. */
-export const statusText = (status: string) => (STATUS[status] ? t(STATUS[status]) : status);
+export const statusText = (status: string) => (isPractice(status) ? t("dev.practice") : STATUS[status] ? t(STATUS[status]) : status);
+/** A member of Practice's sample workspace is "online" only in the sense that the sample answers: shown as Connected in green it
+ *  read as the Connected mode, which Practice is not (QA of 7 Dec), so it says Practice and its dot is not green. */
+const isPractice = (status: string) => status === "online" && runtimeKind() === "mock";
+/** The class of a member's status dot: working, or the status, but never `online` (green) in Practice. */
+const dotOf = (status: string, live: boolean) => (live ? "working" : isPractice(status) ? "practice" : status);
 
 /** The page a Settings link names: Agents and Accounts are parts of Providers since item 74. */
 export const pageOf = (page: string): string => (page === "agents" || page === "accounts" ? "providers" : page);
@@ -152,6 +159,15 @@ export default function Settings({ page }: SlotProps["settings"]) {
     body.current?.scrollTo?.({ top: 0 });
   }, [query]);
   useEffect(() => () => scopeTo(null), []);
+  // When Settings resolves lazily inside an already-mounted SettingsWindow, SettingsWindow focused its own dialog box
+  // while the tab list was still loading. Move focus onto the selected tab once mounted so arrow keys work right away,
+  // without stealing focus if a sub-page or the user has already focused another control inside the window.
+  useEffect(() => {
+    const win = document.querySelector<HTMLElement>('[data-testid="settings-window"]');
+    if (win && document.activeElement === win) {
+      win.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
+    }
+  }, []);
   const sought = useRef<string | null>(null);
   const was = useRef(marked);
   useEffect(() => {
@@ -362,7 +378,7 @@ function BotPage({ bot }: { bot: Bot }) {
         <div className="be-id">
           <NameEditor bot={bot} />
           <span className="be-sub">
-            <i className={`st-dot ${live ? "working" : bot.status}`} aria-hidden="true" />
+            <i className={`st-dot ${dotOf(bot.status, live)}`} aria-hidden="true" />
             {live ? t("bot.working") : statusText(bot.status)}
           </span>
           {bot.description && <p className="be-desc">{bot.description}</p>}
@@ -492,7 +508,7 @@ function BotCard({ bot }: { bot: Bot }) {
         <span className="bc-id">
           <b>{bot.display_name}</b>
           <span>
-            <i className={`st-dot ${live ? "working" : bot.status}`} aria-hidden="true" />
+            <i className={`st-dot ${dotOf(bot.status, live)}`} aria-hidden="true" />
             {live ? t("bot.working") : statusText(bot.status)}
             {shownId(bot.name) !== bot.display_name.toLowerCase() && <code>{shownId(bot.name)}</code>}
           </span>
@@ -817,6 +833,7 @@ function GeneralPage() {
         <SavedRow title={t("set.notify")} hint={t("set.notifyHint")}>
           <NotifySeg />
         </SavedRow>
+        <NotifyStatus />
         <SavedRow title={t("set.notifyErrors")} hint={t("set.notifyErrorsHint")}>
           <NotifyErrorsSeg />
         </SavedRow>

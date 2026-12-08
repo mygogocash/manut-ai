@@ -1890,7 +1890,7 @@ front) and `localRoad.test.ts` (one device by the relay and by the local door, e
 #### What 278c built (4 Dec 2026)
 
 The client's half of "What is kept where", and "What a person sees and does" on the web page and the desktop's sheet,
-in `packages/machine-client/src/remote.ts` (shared by both), `work.ts`, `apps/web/src/app/mac/MacTab.tsx` and
+in `packages/machine-client/src/remote.ts` (shared by both), `work.ts`, `packages/mobile-ui/src/mac/MacTab.tsx` and
 `apps/desktop/src/machines/MachineChat.tsx`. Sending only `state` events of a chat out of front (point 1) is still
 278b's, and "Still loading" after 3 seconds is 278d's, so a machine that has not got 278b yet still sends every event of
 every chat it watches, and the client takes only the front chat's. The decisions are in
@@ -2209,7 +2209,7 @@ Reading only: no `file_save`, `editor_open` or CodeMirror, which are 278i, 278k 
   the greyed view's clear and Forget; a list or a read still on its way when the chat was opened again or the level fell
   lands nowhere. It reads only a path the list holds, through the one path every passkey request takes, and the sheet
   says "read files on Studio Mac". A list or a read the machine refuses as `no_lane` closes the files.
-- The desktop's Files (`apps/desktop/src/machines/Files.tsx`) and the browser page's (`apps/web/src/app/mac/Files.tsx`)
+- The desktop's Files (`apps/desktop/src/machines/Files.tsx`) and the browser page's (`packages/mobile-ui/src/mac/Files.tsx`)
   are a card under a coding chat's preview: Show files lists on the press, a flat list with Find as item 149's Files has
   it rather than a tree, 200 paths at a time on the desktop and 100 on a phone, and a file read only: text and markdown
   as plain text, a picture as its data, nothing of any other file, and a cut file says so.
@@ -2220,8 +2220,12 @@ Reading only: no `file_save`, `editor_open` or CodeMirror, which are 278i, 278k 
 
 #### What 278k built (4 Dec 2026)
 
-Open on that machine, on the machine and in the desktop. The browser page does not offer it yet; it knows the two new
-refusal words. Decisions in `docs/decisions/278k-editor-open.md`.
+Open on that machine, on the machine and in the desktop. The browser page did not offer it then; it knew the two new
+refusal words. Item 278o added its card (`packages/mobile-ui/src/mac/Editor.tsx`, originally for an open coding chat's lane
+only), and item 278p extended that same card to take a project from the machine's `projects` list on the machine overview in
+`packages/mobile-ui/src/mac/MacTab.tsx` (when no chat is open, sitting above `OperationNote`, and hidden when the machine
+lists no projects or no editors). Decisions in `docs/decisions/278k-editor-open.md`, `docs/decisions/278o-editor-web.md`,
+and `docs/decisions/278p-editor-web-project.md`.
 
 - `editor_open` is a row of `REQUEST_TABLE` (Work and Terminal, a passkey each time, as `term_open`), with its cells in
   `levels.test.ts`. Its fields are `chat` or `project`, exactly one, `editor` and `passkey`; the passkey binds the target and

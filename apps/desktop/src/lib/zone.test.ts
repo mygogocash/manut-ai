@@ -2,7 +2,7 @@
 // the machine it runs on: the computer's zone is pinned each time (src/testSetup.ts pins Bangkok for every other test).
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { setLang } from "../i18n";
-import { computerZone, pinComputerZone, withZone, zoneName, zoneNote } from "./zone";
+import { MAX_ZONE_FORMATTERS, computerZone, pinComputerZone, withZone, zoneName, zoneNote } from "./zone";
 
 /** Sunday 22 November 2026, 10:00 in Bangkok: winter in the north, summer in the south. */
 const NOW = Date.UTC(2026, 10, 22, 3, 0);
@@ -95,5 +95,19 @@ describe("how a zone is named", () => {
     expect(withZone("Every day at 09:00", "+05:30", NOW)).toBe("Every day at 09:00 (GMT+5:30)");
     // An offset zone equal to the computer's clock needs no naming.
     expect(zoneNote("+07:00", NOW)).toBeNull();
+  });
+
+  it("evicts oldest cached formatters past MAX_ZONE_FORMATTERS without breaking valid or invalid zones", () => {
+    pinComputerZone("Europe/London");
+    // Fill well past MAX_ZONE_FORMATTERS using distinct invalid zones and valid offset zones so FIFO eviction runs.
+    for (let i = 0; i < MAX_ZONE_FORMATTERS + 10; i++) {
+      expect(zoneNote(`Invalid/Zone_${i}`, NOW)).toBeNull();
+      expect(zoneName(`Invalid/Short_${i}`, NOW)).toBe(`Short ${i} time`);
+    }
+    // Earlier valid and invalid zones still compute exact results after cache eviction.
+    expect(zoneNote("Asia/Bangkok", NOW)).toBe("Bangkok time");
+    expect(withZone("Every day at 09:00", "+05:30", NOW)).toBe("Every day at 09:00 (GMT+5:30)");
+    expect(zoneNote("Invalid/Zone_0", NOW)).toBeNull();
+    expect(zoneName("Etc/GMT-7", NOW)).toBe("GMT+7");
   });
 });

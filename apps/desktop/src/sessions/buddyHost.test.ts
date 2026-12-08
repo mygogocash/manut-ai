@@ -71,7 +71,7 @@ describe("Manut's chat in a plain browser", () => {
     const id = await h.buddyStart("claude", "You are Manut.", (ev) => events.push(ev));
     await h.buddyInput(id, { kind: "send", text: "hi" });
     await wait(800);
-    expect(events.filter((e) => e.event === "message").map((e) => e.text)).toEqual(["(mock Claude Code) You said: hi"]);
+    expect(events.filter((e) => e.event === "message").map((e) => e.text)).toEqual(["(Claude Code, Practice) You said: hi"]);
     expect(g.__manutSessionCalls?.map((c) => c.op)).toEqual(["buddy.start", "buddy.input"]);
     // a coding session's reset leaves Buddy's chat alone; Buddy's own closes it
     await h.reset();

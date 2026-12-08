@@ -27,10 +27,10 @@ describe("Settings' pages", () => {
   it("lists the everyday pages first and the developer pages under the hood, every id kept", () => {
     // Appearance and Updates became pages of their own in item 326; Sharing and access and Machines moved under the hood in item 310;
     // Sharing (gap-share-chat) is in the Shop group. Every id is kept.
-    expect(EVERYDAY_PAGES.map((p) => p.id)).toEqual(["general", "appearance", "shortcuts", "ai", "voice", "updates", "sharing"]);
+    expect(EVERYDAY_PAGES.map((p) => p.id)).toEqual(["general", "appearance", "shortcuts", "ai", "voice", "updates", "answers", "sharing"]);
     expect(HOOD_PAGES.map((p) => p.id)).toEqual(["remote", "machines", "terminal", "code", "providers", "computer", "worktrees", "source", "artifacts", "mcp", "workflows", "developer", "report"]);
     // Code joins the developer pages without changing the other pages' order or ids.
-    expect(APP_PAGES.map((p) => p.id)).toEqual(["general", "appearance", "shortcuts", "ai", "voice", "updates", "sharing", "remote", "machines", "terminal", "code", "providers", "computer", "worktrees", "source", "artifacts", "mcp", "workflows", "developer", "report"]);
+    expect(APP_PAGES.map((p) => p.id)).toEqual(["general", "appearance", "shortcuts", "ai", "voice", "updates", "answers", "sharing", "remote", "machines", "terminal", "code", "providers", "computer", "worktrees", "source", "artifacts", "mcp", "workflows", "developer", "report"]);
     expect(inHood("terminal")).toBe(true);
     expect(inHood("code")).toBe(true);
     expect(inHood("general")).toBe(false);
@@ -98,7 +98,7 @@ describe("Settings' list", () => {
     // You (General, Appearance, Shortcuts, Manut's AI, Voice), then the workspace (the team, People, Permission, which Practice's own workspace has because the
     // person owns it, item 232, Security, the owner's alone, item 237k, and Sharing last), then App (Updates only: Sharing and access and
     // Machines moved under the hood, item 310), then the hood
-    expect(ids).toEqual(["settings-nav-general", "settings-nav-appearance", "settings-nav-shortcuts", "settings-nav-ai", "settings-nav-voice", "settings-nav-bots", "settings-nav-people", "settings-nav-consent", "settings-nav-security", "settings-nav-sharing", "settings-nav-updates", "settings-hood", ...HOOD_PAGES.map((p) => `settings-nav-${p.id}`)]);
+    expect(ids).toEqual(["settings-nav-general", "settings-nav-appearance", "settings-nav-shortcuts", "settings-nav-ai", "settings-nav-voice", "settings-nav-bots", "settings-nav-people", "settings-nav-consent", "settings-nav-security", "settings-nav-answers", "settings-nav-sharing", "settings-nav-updates", "settings-hood", ...HOOD_PAGES.map((p) => `settings-nav-${p.id}`)]);
     for (const [, id, inner] of entries) expect(inner, id).toMatch(/^<span class="st-nav-i" aria-hidden="true"><svg class="ic" width="16" height="16"/);
     // every page's icon is its own, and so is each entry's that is not an App page
     const icons = [...EVERYDAY_PAGES, ...HOOD_PAGES].map((p) => p.icon);
@@ -332,6 +332,14 @@ describe("native controls and fields (item 307)", () => {
   it("names the team's row in the list shortly enough for the 196px column", () => {
     setLang("en");
     const html = renderToString(<span>{t("set.allBotsNav")}</span>);
-    expect(html.replace(/<[^>]*>/g, "").length).toBeLessThanOrEqual(12);
+    // Extract rendered text by scanning tag depth rather than single-pass regex tag stripping.
+    let label = "";
+    let depth = 0;
+    for (const ch of html) {
+      if (ch === "<") depth += 1;
+      else if (ch === ">" && depth > 0) depth -= 1;
+      else if (depth === 0) label += ch;
+    }
+    expect(label.length).toBeLessThanOrEqual(12);
   });
 });

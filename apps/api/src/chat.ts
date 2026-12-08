@@ -48,6 +48,7 @@ import { buildBuddyChat, type ChatAttached, type ChatFile } from "@manut/agent-p
 // masked the same way on every surface.
 import { maskSecrets } from "@manut/mask-secrets";
 import { emptyState } from "@manut/shop-memory";
+import { readWorkspaceAnswerStyle } from "./answer-style";
 import { sha256Hex } from "./auth";
 import { readJsonBody } from "./body";
 import { CHAT_FILE_MEDIA_TYPES, chatFileBytes, MAX_CHAT_FILE_BASE64_CHARS, MAX_CHAT_FILE_BYTES, measureChatFile } from "./chat-files";
@@ -75,7 +76,8 @@ import type { ChatAttachment } from "./model-attachment";
 import { callModel, type ModelCallResult, type ModelGatewayEnv } from "./model-gateway";
 import { gatewaySettings, MODEL_PRICES, priceOf } from "./model-price";
 import type { ModelProvider } from "./model-provider";
-import { bearer, callerOf, hasExactly, ownerActor, OWNER_SESSION, queryNamesSession, readShop, type Caller, type PeopleEnv } from "./people";
+import { bearer, callerOf, hasExactly, ownerActor, queryNamesSession, readShop, type Caller, type PeopleEnv } from "./people";
+import { OWNER_SESSION } from "./owner-session";
 import { tenantCall } from "./tenant-data";
 
 export type ChatEnv = PeopleEnv & ModelGatewayEnv;
@@ -351,6 +353,8 @@ async function sendMessage(request: Request, url: URL, env: ChatEnv, flags: Chat
   if (!consented) return json({ error: "consent_required" }, 403);
   const facts = await usableFacts(env, caller.shop);
   if (!facts.ok) return json({ error: "chat_unavailable" }, 503);
+  const answerStyle = await readWorkspaceAnswerStyle(env, caller.shop);
+  if (!answerStyle.ok) return json({ error: "chat_unavailable" }, 503);
 
   const model = await modelOf(env, caller.shop);
   if (model === null) return json({ error: "chat_unavailable" }, 503);
@@ -383,6 +387,7 @@ async function sendMessage(request: Request, url: URL, env: ChatEnv, flags: Chat
     model,
     maxOutputTokens: CHAT_MAX_OUTPUT_TOKENS,
     mask: maskSecrets,
+    ...(answerStyle.style.updatedAt !== null ? { answerStyle: answerStyle.style } : {}),
   });
   // The owner's message is capped far below the request's limit, so this is the builder refusing input it was never meant
   // to be given, not anything the owner did.
@@ -541,7 +546,7 @@ async function removeThread(request: Request, url: URL, env: ChatEnv, caller: Ow
   const bounded = (v: unknown): v is string => typeof v === "string" && /^[a-zA-Z0-9._-]{1,64}$/.test(v);
   if (!isRecord(body) || !hasExactly(body, opening ? ["id", "title"] : deciding ? ["approval", "seenRevision", "approve"] : ["id", "approval"]) ||
       (!deciding && !bounded(body.id)) || (!opening && !bounded(body.approval)) ||
-      (opening && (typeof body.title !== "string" || [...body.title].length < 1 || [...body.title].length > 120 || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(body.title))) ||
+      (opening && (typeof body.title !== "string" || [...body.title].length < 1 || [...body.title].length > 120)) ||
       (deciding && (typeof body.approve !== "boolean" || !Number.isSafeInteger(body.seenRevision) || Number(body.seenRevision) < 1))) {
     return json({ error: "invalid_request" }, 400);
   }

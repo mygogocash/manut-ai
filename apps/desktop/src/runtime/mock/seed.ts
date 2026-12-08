@@ -18,18 +18,22 @@ export interface BotSeed {
   reasoning: string;
 }
 
-const DEMO_PROVIDER = "demo";
+/** The sample team's members answer with real Claude model names, so Practice shows one name for a member that matches what a chat
+ *  with it says (Kit: Opus 5.5, high), and never a model that exists nowhere ("demo-careful", QA of 7 Dec). */
+const DEMO_PROVIDER = "anthropic";
+const STANDARD = "claude-sonnet-5-5";
+const CAREFUL = "claude-opus-5-5";
 
 export const BOT_SEED: readonly BotSeed[] = [
   // Buddy's model is whatever answers it, the person's own coding agent (host.ts reads it from buddy.ts), never a demo one
   { name: "buddy", display_name: "Manut", is_default: true, description: "Your assistant", status: "online", model: "", provider: "", reasoning: "" },
-  { name: "nam", display_name: "Nam", is_default: false, description: "Customer messages", status: "online", model: "demo-standard", provider: DEMO_PROVIDER, reasoning: "low" },
-  { name: "pim", display_name: "Pim", is_default: false, description: "Content", status: "online", model: "demo-standard", provider: DEMO_PROVIDER, reasoning: "medium" },
-  { name: "ton", display_name: "Ton", is_default: false, description: "Invoices", status: "online", model: "demo-careful", provider: DEMO_PROVIDER, reasoning: "high" },
-  { name: "kit", display_name: "Kit", is_default: false, description: "Engineer", status: "online", model: "demo-careful", provider: DEMO_PROVIDER, reasoning: "high" },
+  { name: "nam", display_name: "Nam", is_default: false, description: "Customer messages", status: "online", model: STANDARD, provider: DEMO_PROVIDER, reasoning: "low" },
+  { name: "pim", display_name: "Pim", is_default: false, description: "Content", status: "online", model: STANDARD, provider: DEMO_PROVIDER, reasoning: "medium" },
+  { name: "ton", display_name: "Ton", is_default: false, description: "Invoices", status: "online", model: CAREFUL, provider: DEMO_PROVIDER, reasoning: "high" },
+  { name: "kit", display_name: "Kit", is_default: false, description: "Engineer", status: "online", model: CAREFUL, provider: DEMO_PROVIDER, reasoning: "high" },
 ];
 
-export const PROVIDERS: readonly ModelProvider[] = [{ slug: DEMO_PROVIDER, name: "Demo runtime", models: ["demo-standard", "demo-careful"] }];
+export const PROVIDERS: readonly ModelProvider[] = [{ slug: DEMO_PROVIDER, name: "Anthropic", models: [STANDARD, CAREFUL] }];
 export const REASONING_LEVELS: readonly string[] = ["none", "low", "medium", "high"];
 
 /** [role, text, seconds ago], and for an answer about one of the team's jobs the job it is about (item 325): its card opens the
@@ -163,7 +167,7 @@ export const JOB_SEED: readonly JobSeed[] = [
     trace: [
       step("invoices.list", "overdue > 14 days, 3 found", 800),
       step("calendar.check × 3", "new due day: Friday", 1_900),
-      step("draft_reply", "demo-standard, 1,412 tokens", 31_200, { costSatang: 98, tokens: 1_412 }),
+      step("draft_reply", `${STANDARD}, 1,412 tokens`, 31_200, { costSatang: 98, tokens: 1_412 }),
       step("approval.wait", "allow once, by you", 240_000),
       step("email.send × 3", "3 accepted", 1_100),
       step("verify.delivery", "3 of 3 delivered", 5_000, { costSatang: 22, tokens: 552, result: "pass" }),
@@ -190,7 +194,7 @@ export const JOB_SEED: readonly JobSeed[] = [
     tookSeconds: null,
     trace: [
       step("inbox.search", "3 clients asked about project dates", 700),
-      step("draft_reply", "demo-standard, 903 tokens", 18_400, { costSatang: 45, tokens: 903 }),
+      step("draft_reply", `${STANDARD}, 903 tokens`, 18_400, { costSatang: 45, tokens: 903 }),
       step("email.send × 3", "1 of 3 accepted", 400, { result: "running" }),
     ],
   },
@@ -224,7 +228,7 @@ export const JOB_SEED: readonly JobSeed[] = [
     tookSeconds: 9,
     trace: [
       step("invoices.list", "6 invoices yesterday", 2_100),
-      step("write_summary", "demo-careful, 311 tokens", 6_900, { costSatang: 14, tokens: 311 }),
+      step("write_summary", `${CAREFUL}, 311 tokens`, 6_900, { costSatang: 14, tokens: 311 }),
     ],
   },
   {
@@ -238,7 +242,7 @@ export const JOB_SEED: readonly JobSeed[] = [
     recipients: [],
     costSatang: 28,
     tookSeconds: 11,
-    trace: [step("draft_post", "demo-standard, 588 tokens", 11_000, { costSatang: 28, tokens: 588 })],
+    trace: [step("draft_post", `${STANDARD}, 588 tokens`, 11_000, { costSatang: 28, tokens: 588 })],
     draft: "The spring portfolio is almost here. Join the list to see it first.",
   },
   {
@@ -261,8 +265,56 @@ export const JOB_SEED: readonly JobSeed[] = [
     trace: [
       step("inbox.search", "5 project questions", 900),
       step("tracker.status × 5", "5 projects found", 3_100),
-      step("draft_reply", "demo-standard, 1,044 tokens", 16_000, { costSatang: 85, tokens: 1_044 }),
+      step("draft_reply", `${STANDARD}, 1,044 tokens`, 16_000, { costSatang: 85, tokens: 1_044 }),
       step("email.send × 5", "5 accepted", 2_000),
+    ],
+  },
+  // Two jobs that ended badly (item 237o), so what a job offers next can be seen and tried: one whose send failed and sent
+  // nothing, and one that sent part of its messages. Neither is retried by itself; each waits for the owner's press.
+  {
+    id: "deposit-reminder",
+    title: "Deposit reminder to Kla",
+    goal: "Remind Kla that the deposit for the logo project is due.",
+    again: null,
+    bot: "nam",
+    steps: [
+      ["proposed", 2 * HOUR + 20 * MIN],
+      ["approved", 2 * HOUR + 15 * MIN],
+      ["failed", 2 * HOUR + 15 * MIN],
+    ],
+    summary: "Nam wrote Kla a reminder about the deposit, and after you approved it the email server refused it. Nothing was sent.",
+    recipients: [{ name: "Kla", status: "failed" }],
+    costSatang: 18,
+    tookSeconds: 12,
+    trace: [
+      step("invoices.find", "deposit for the logo project, due Friday", 600),
+      step("draft_reply", `${STANDARD}, 402 tokens`, 9_800, { costSatang: 18, tokens: 402 }),
+      step("email.send", "the email server refused it, nothing was sent", 1_400, { result: "fail" }),
+    ],
+  },
+  {
+    id: "thank-you-notes",
+    title: "Thank-you notes to 3 clients",
+    goal: "Thank the clients whose projects finished this week.",
+    again: "a project finishes",
+    bot: "nam",
+    steps: [
+      ["proposed", 26 * HOUR],
+      ["approved", 25 * HOUR],
+      ["partly", 25 * HOUR],
+    ],
+    summary: "Nam wrote 3 thank-you notes and sent them after you approved. 2 were delivered; the one to June bounced.",
+    recipients: [
+      { name: "Fon", status: "delivered" },
+      { name: "Gift", status: "read" },
+      { name: "June", status: "failed" },
+    ],
+    costSatang: 52,
+    tookSeconds: 31,
+    trace: [
+      step("projects.list", "3 finished this week", 700),
+      step("draft_reply", `${STANDARD}, 1,180 tokens`, 24_000, { costSatang: 52, tokens: 1_180 }),
+      step("email.send × 3", "2 of 3 accepted; June's address bounced", 1_600, { result: "fail" }),
     ],
   },
 ];
@@ -311,10 +363,15 @@ export interface MemorySeed {
   text: string;
   source: FactSource;
   ago: number;
+  /** The words of an earlier seed fact this one disagrees with: the two are held back together until the owner picks (item 237w). */
+  against?: string;
+  /** Where it came from changed after it was learned: it is held back until Still true or Correct (item 237w). */
+  sourceChanged?: true;
 }
 
 /** What the design canvas's Customize board shows: four facts the team may use, each with where it came from, and one that a
- *  customer said and the owner has not confirmed. */
+ *  customer said and the owner has not confirmed. And the StatesSafety board's doubts (item 237w): two facts about the opening
+ *  hours that disagree, and a fact whose project plan changed. None of the three is used until the owner settles it. */
 export const MEMORY_SEED: readonly MemorySeed[] = [
   // Noon UTC, so that the day reads as 3 November in every time zone from -12 to +11.
   { text: "Rush work costs 25% more", source: { kind: "document", name: "rate card", date: Date.UTC(2026, 10, 3, 12) }, ago: 20 * DAY },
@@ -322,4 +379,8 @@ export const MEMORY_SEED: readonly MemorySeed[] = [
   { text: "Brand identity is the most asked for project", source: { kind: "orders", days: 90 }, ago: 3 * DAY },
   { text: "A logo project takes about 12 hours", source: { kind: "connection", name: "Google Sheets", detail: "time sheet" }, ago: 2 * DAY },
   { text: "Closed on Mondays", source: { kind: "customer", chat: "line-chat-3" }, ago: 5 * HOUR },
+  // The doubts come after the five above, so those keep the ids (f1 to f5) the canvas and the tests name.
+  { text: "A website takes about 3 weeks", source: { kind: "document", name: "project plan", date: Date.UTC(2026, 10, 5, 12) }, ago: 15 * DAY, sourceChanged: true },
+  { text: "Open until 6 pm on weekdays", source: { kind: "document", name: "opening hours", date: Date.UTC(2026, 10, 10, 12) }, ago: 12 * DAY },
+  { text: "Open until 8 pm on weekdays", source: { kind: "connection", name: "Google Calendar", detail: "studio calendar" }, ago: 1 * DAY, against: "Open until 6 pm on weekdays" },
 ];

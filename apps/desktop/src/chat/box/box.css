@@ -134,6 +134,30 @@
 .composer-row.bx-row .bx-away {
   align-self: center;
 }
+/* A box narrower than its chips (a lane's chat beside its pane, a small window): each chip shrinks with the wrapper it sits in
+   and cuts its own name with an ellipsis, so none is drawn over the next. Before, a chip kept its whole width (`.ss-pick`'s
+   `flex: none`, and a button's least width being its words) while its wrapper shrank, and the agent, the model and the
+   approval level were painted over one another. The + and Send keep their size, and so does the approval level, the one chip
+   that says what the agent may do without asking: its wrapper no longer shrinks under it either. The agent's name in a lane
+   that has started (.ss-cont) gives way first, since the model chip's mark names the agent too, and Helpers keeps at least its
+   mark. The full name is still the button's own text, which is what is read out. */
+.composer-row.bx-row .ss-pick:not(.own, .bx-approval),
+.composer-row.bx-row .mp.bx-pick {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+.composer-row.bx-row > .bx-w:has(> .ss-cont) {
+  flex-shrink: 4;
+  /* its mark and the chip's padding: the name goes, the mark stays */
+  min-width: 30px;
+}
+.composer-row.bx-row .ss-pick.bx-helpers {
+  min-width: 34px;
+}
+.composer-row.bx-row .ss-pick-w:has(> .bx-approval) {
+  flex-shrink: 0;
+}
 .bx-gap {
   flex: 1;
   min-width: 0;
@@ -225,4 +249,14 @@
 .mn-btn:disabled {
   opacity: 0.55;
   cursor: default;
+}
+/* Item 355: Bypass or Full access in force. The chip names the mode on the warning ground with the warning ink and a ring, so it is
+   never read as the quiet chip of a level that still asks. */
+.composer-row .ss-pick.bx-approval.skip,
+.composer-row .ss-pick.bx-approval.skip:not(:disabled):hover,
+.composer-row .ss-pick.bx-approval.skip[aria-expanded="true"] {
+  background: var(--warnbg);
+  border-color: var(--needs);
+  color: var(--needs);
+  font-weight: 600;
 }

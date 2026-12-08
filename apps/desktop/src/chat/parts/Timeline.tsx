@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { RestartAction, RestartLine } from "../../sidebar/RestartLine";
 import type { Bot } from "../../lib/protocol";
-import { answerSlot, answerSoFar, askOpen, getStore, selectTimeline, turnHasActivity, useStore, type TimelineItem } from "../../state/store";
+import { answerSlot, answerSoFar, askOpen, getStore, liveLabel, selectTimeline, turnHasActivity, useStore, type TimelineItem } from "../../state/store";
 import { getDraft } from "../../app/drafts";
 import { editBack } from "../../state/queue";
 import { slots } from "../../features";
@@ -19,6 +19,8 @@ export interface SessionQueue {
 }
 import { quoteFor } from "./answers";
 import { lastAnswerOf, startWatch, watchAnswers } from "./answered";
+import { sayWorking, startWorkingSay } from "./workingSay";
+import { drawnItems, flipTo, handoverTo, lastUserShown, noteRegen, previousShown, recallChat, rememberChat, sentMark, shownVersion, versionsOf, withSentMark, jumpTarget, type ChatMemory } from "./answerVersions";
 import { TurnEndLine } from "./TurnEndLine";
 import { endWords, hearEnds, replayTarget, startHeard, turnEnds } from "./turnEnd";
 import { silentSince } from "./slow";
@@ -74,6 +76,7 @@ export function Timeline({
   hideOpenAsks = false,
   answersOnSend = false,
   before,
+  after,
 }: {
   bot: Bot;
   face?: ReactNode;
@@ -96,6 +99,8 @@ export function Timeline({
   /** What the column starts with, above its first row: a conversation's Show older (item 102l-6). Its height must not change while
    *  older rows come in, since the view is kept where it was by the first row's place. */
   before?: ReactNode;
+  /** Optional row rendered at the bottom of a loaded chat, such as Manut's one-time skipped-question follow-up (item 329b). */
+  after?: ReactNode;
 }) {
   const s = useStore();
   const items = selectTimeline(s, bot.name);
@@ -127,8 +132,39 @@ export function Timeline({
   const pinned = useRef(true);
   const lastTop = useRef(0);
   const lastBot = useRef<string | null>(null);
-  // the person's last message, when the chat can take it back (a SESSIONS agent's own rewind)
-  const lastUser = onEditLast ? [...items].reverse().find((i) => i.kind === "user") : undefined;
+  // The answers a regenerated answer replaced, one flip away ("1 / 2", answerVersions.ts). Each press of Regenerate is remembered, for this
+  // window: in a store outside this component, by chat, so that another chat and back keeps them, and only a reload clears them. `picks`
+  // is the version the person flipped to, by the shown answer's id; a flip is a look and sends nothing.
+  const [, redraw] = useState(0);
+  const mem = recallChat(bot.name);
+  const flips = mem.picks;
+  const versions = useMemo(() => versionsOf(items, mem.marks, !!chat?.turn), [items, mem, chat?.turn]);
+  const remember = (next: ChatMemory) => {
+    rememberChat(bot.name, next);
+    redraw((n) => n + 1);
+  };
+  // the person's last message, when the chat can take it back (a SESSIONS agent's own rewind): the last one drawn, since a message sent
+  // again for a regeneration is hidden
+  const lastUser = onEditLast ? lastUserShown(items, versions.hidden) : undefined;
+  // The row the focus is in, kept so that a row the column stops drawing (a replaced answer) hands its focus on instead of dropping it to
+  // the page: React cannot move focus before a derived removal, so the handover happens right after it, while the page still holds none.
+  const focusRow = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const id = focusRow.current;
+    if (!id || !versions.hidden.has(id)) return;
+    focusRow.current = null;
+    const active = document.activeElement;
+    // the person already moved elsewhere (the box, another row): leave the focus where they put it
+    if (active && active !== document.body) return;
+    const shown = handoverTo(versions, id);
+    if (shown) ref.current?.querySelector<HTMLElement>(`[data-row="${CSS.escape(shown)}"] button:not(:disabled)`)?.focus();
+  }, [versions]);
+  // the one press of Regenerate: remembered for the flip, then the very send a typed message takes (the handler given by the chat)
+  const regenerateAnswer = (r: { answer: string; text: string }) => {
+    const cur = recallChat(bot.name);
+    remember({ ...cur, marks: noteRegen(cur.marks, { from: r.answer, text: r.text }) });
+    onRegenerate?.(r.text);
+  };
   // the answer that carries Regenerate, or Try again when it was cut short (regenerate.ts); not one whose turn was lost from view
   const regen = onRegenerate ? replayTarget(items) : null;
   // the chat's last answer: its row of Copy, Regenerate and the cost stays shown (item 324), the cost only under an answer to
@@ -151,6 +187,25 @@ export function Timeline({
     if (next.say === "answered") setSaid(t("ans.answered", { name: bot.display_name }));
     else if (next.say === "quiet") setSaid("");
   }, [bot.name, bot.display_name, sayable, working]);
+  // The working line is said politely too, at most every 5 seconds (workingSay.ts): the line changes with each tool, and a screen reader
+  // that spoke every change would talk over the person. The line is the one the screen shows (`liveLabel`), and only once the turn has
+  // an activity line at all, since before that the typing dots stand alone. The timer is cleared with the effect, so a late tick of a
+  // turn that ended or a chat left says nothing.
+  const turn = chat?.turn;
+  const live = turn && turnHasActivity(turn) ? liveLabel(turn) : null;
+  const workLine = live ? [live.verb.replace(/…$/, ""), live.code].filter(Boolean).join(" ") : "";
+  const saidWork = useRef(startWorkingSay(bot.name));
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const run = () => {
+      const next = sayWorking(saidWork.current, bot.name, workLine, Date.now());
+      saidWork.current = next.state;
+      if (next.say !== null) setSaid(t("ans.working", { name: bot.display_name, line: next.say }));
+      if (next.wait > 0) timer = setTimeout(run, next.wait);
+    };
+    run();
+    return () => clearTimeout(timer);
+  }, [bot.name, bot.display_name, workLine]);
   // a turn that ends stopped or failed while the person is here is said once, politely, in the same region: what the line says. A
   // turn already ended when the chat opened is history and is never said, and neither is one in the history that arrives after it
   // opened (`chat.loaded`): the endings there when it arrives are marked as heard, not said, and nothing is said while it is read.
@@ -164,9 +219,13 @@ export function Timeline({
   // taking it back rewinds the conversation only: when its turn changed files, the Edit control says they stay
   const lastUserAt = lastUser ? items.indexOf(lastUser) : -1;
   // the person's last message that went out: it carries the messenger-style "Read" mark
-  const lastSent = [...items].reverse().find((i) => i.kind === "user" && (!i.held || i.autoSteer) && !i.error && !i.steerUnknown)?.id;
+  const sent = sentMark(items, versions.hidden);
+  const lastSent = sent.id;
   // the way back: the Jump to latest pill and the pinned own message (TimelineJump.tsx)
-  const nav = useTimelineNav(ref, items, bot.name, pinned);
+  // It is handed the rows that are drawn: a message sent again for a regeneration is hidden, and as the "latest own message" it would
+  // have no row to measure, so the pinned prompt and its way back would vanish while the regenerated answer is read.
+  const drawn = useMemo(() => drawnItems(items, versions.hidden), [items, versions.hidden]);
+  const nav = useTimelineNav(ref, drawn, bot.name, pinned);
   const { measure } = nav;
   const keptFiles =
     lastUserAt >= 0 && items.slice(lastUserAt + 1).some((i) => i.kind === "activity" && i.turn.steps.some((st) => st.diff?.length));
@@ -199,6 +258,10 @@ export function Timeline({
     const ro = new ResizeObserver(() => {
       if (pinned.current) el.scrollTop = el.scrollHeight;
     });
+    // The column itself too: it gets shorter when the box under it grows with a long message, the terminal opens below it (⌃`)
+    // or the window does. Its scrollTop stays as it was then, so without this the newest lines of a column at its bottom went
+    // under the box, and no scroll event came to say so.
+    ro.observe(el);
     // and each turn's activity: a fan-out card grows after its turn ended, as its subagents report back
     for (const row of el.querySelectorAll(".row-assistant, .row-activity")) ro.observe(row);
     return () => ro.disconnect();
@@ -221,7 +284,7 @@ export function Timeline({
     if (!el) return;
     el.scrollIntoView({ block: "center", behavior: "smooth" });
     el.classList.remove("lit");
-    void el.offsetWidth;
+    el.getBoundingClientRect();
     el.classList.add("lit");
     window.setTimeout(() => el.classList.remove("lit"), 1400);
   }, []);
@@ -229,17 +292,26 @@ export function Timeline({
   // History opened this chat at a message (item 302, jump.ts): bring that row into view and light it, once its row is drawn. The view
   // is unpinned from the bottom first, or the next arrival would take it back down.
   useEffect(() => {
-    const id = takeJump(bot.name, (m) => !!ref.current?.querySelector(`[data-row="${CSS.escape(m)}"]`));
-    if (!id) return;
-    const el = ref.current?.querySelector<HTMLElement>(`[data-row="${CSS.escape(id)}"]`);
+    // A message the column does not draw (a replaced answer) is looked for at the answer that stands for it, with the flip opened on it.
+    const drawnRow = (m: string) => jumpTarget(versions, m).row;
+    const asked = takeJump(bot.name, (m) => !!ref.current?.querySelector(`[data-row="${CSS.escape(drawnRow(m))}"]`));
+    if (!asked) return;
+    const target = jumpTarget(versions, asked);
+    const el = ref.current?.querySelector<HTMLElement>(`[data-row="${CSS.escape(target.row)}"]`);
     if (!el) return;
+    if (target.version !== undefined) {
+      const cur = recallChat(bot.name);
+      remember({ ...cur, picks: { ...cur.picks, [target.row]: target.version } });
+    }
     pinned.current = false;
     el.scrollIntoView({ block: "center" });
     el.classList.remove("lit");
-    void el.offsetWidth;
+    el.getBoundingClientRect();
     el.classList.add("lit");
     window.setTimeout(() => el.classList.remove("lit"), 1400);
-  }, [bot.name, items]);
+    // `remember` only stores and redraws, so it is left out of the dependencies on purpose
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [bot.name, items, versions]);
 
   const render = (it: TimelineItem, prev?: TimelineItem, at = -1): ReactNode => {
     switch (it.kind) {
@@ -247,7 +319,7 @@ export function Timeline({
         const off = queue ? queue.off(it) : (it.held && !it.autoSteer) || it.steerUnknown ? {} : null;
         return (
           <Bubble
-            item={it}
+            item={withSentMark(it, sent)}
             onEdit={it === lastUser && !it.error && !it.wait && !it.held ? onEditLast : undefined}
             editKeepsFiles={it === lastUser && keptFiles}
             onQueue={off ? (queue ? (c: QueueChoice) => queue.pick(it.id, c) : queuePick(it.id)) : undefined}
@@ -260,7 +332,7 @@ export function Timeline({
           />
         );
       }
-      case "assistant":
+      case "assistant": {
         // the face shows on the first bot bubble after something else (the user, a day line, a card); an automation's
         // answer has its "Watch · <name>" line above it
         if (it.watch)
@@ -271,7 +343,13 @@ export function Timeline({
             </>
           );
         // a finished answer's html and svg blocks offer a drawing by this chat's member or agent (src/chat/drawing/)
-        return <Bubble item={it} bot={bot.name} face={!botSpoke(prev)} faceEl={face} quote={quoteFor(items, at)} onQuote={showMessage} drawingsBy={bot.display_name} who={bot.display_name} last={it.id === lastAnswer} cost={it.id === lastAnswer && costShown} onRegenerate={regen?.answer === it.id ? () => onRegenerate?.(regen.text) : undefined} onStop={regen?.answer === it.id && chat?.turn ? onStop : undefined} />;
+        const chain = versions.byAnswer.get(it.id);
+        const at1 = chain ? shownVersion(chain.length, flips[it.id]) : 0;
+        // an answer that replaced others shows the version the person flipped to (the newest at first), in the same bubble
+        const body = chain ? (items.find((x) => x.id === chain[at1]) as MessageItem | undefined) ?? it : it;
+        const flip = chain && chain.length > 1 ? { n: at1 + 1, m: chain.length, onPrev: () => { const cur = recallChat(bot.name); remember({ ...cur, picks: { ...cur.picks, [it.id]: flipTo(chain.length, at1, -1) } }); }, onNext: () => { const cur = recallChat(bot.name); remember({ ...cur, picks: { ...cur.picks, [it.id]: flipTo(chain.length, at1, 1) } }); } } : undefined;
+        return <Bubble item={body} flip={flip} bot={bot.name} face={!botSpoke(prev)} faceEl={face} quote={quoteFor(items, at)} onQuote={showMessage} drawingsBy={bot.display_name} who={bot.display_name} last={it.id === lastAnswer} cost={it.id === lastAnswer && costShown} onRegenerate={regen?.answer === it.id ? () => regenerateAnswer(regen) : undefined} onStop={regen?.answer === it.id && chat?.turn ? onStop : undefined} />;
+      }
       case "activity": {
         const C = slots.activity ?? ActivityFallback;
         return <C bot={bot.name} item={it} live={chat?.turn?.id === it.turn.id} waiting={waits && chat?.turn?.id === it.turn.id} />;
@@ -365,6 +443,13 @@ export function Timeline({
       data-testid="timeline"
       // focusable by a click, so End / ⌘↓ (Ctrl+End off macOS) can take the view back to the bottom
       tabIndex={-1}
+      onFocus={(e) => {
+        focusRow.current = (e.target as HTMLElement).closest<HTMLElement>("[data-row]")?.dataset.row ?? null;
+      }}
+      // focus that went to another control is not lost; a null destination is a removal or the window's own blur, which the effect tells apart
+      onBlur={(e) => {
+        if (e.relatedTarget) focusRow.current = null;
+      }}
       onKeyDown={(e) => {
         const tgt = e.target as HTMLElement;
         if (tgt.closest("input, textarea, select, [contenteditable]")) return;
@@ -418,10 +503,12 @@ export function Timeline({
             <TurnEndLine end={end} member={member} onRetry={end.retry !== undefined && onRegenerate ? () => onRegenerate(end.retry as string) : undefined} />
           </div>
         );
+        // a replaced answer and the message sent again for it are not drawn: the answer that replaced it carries both (answerVersions.ts)
+        if (versions.hidden.has(it.id)) return endLine ? <Fragment key={it.id}>{endLine}</Fragment> : null;
         // the live activity line with nothing to say yet: the typing bubble below stands in for it
         if (it.kind === "activity" && chat?.turn?.id === it.turn.id && !turnHasActivity(it.turn)) return endLine ? <Fragment key={it.id}>{endLine}</Fragment> : null;
         if (hideOpenAsks && (it.kind === "approval" || it.kind === "clarify") && askOpen(chat?.items ?? [], it)) return endLine ? <Fragment key={it.id}>{endLine}</Fragment> : null;
-        const label = divider(items[i - 1], it);
+        const label = divider(previousShown(items, i, versions.hidden), it);
         // the live activity line holds the face between the typing bubble and the answer, and keeps the typing
         // bubble's height until the turn ends, so neither hand-over moves it
         const liveLine = it.kind === "activity" && chat?.turn?.id === it.turn.id && (faceRow === "activity" || faceRow === "streaming");
@@ -446,6 +533,7 @@ export function Timeline({
       })}
       {!slotId && writingRow}
       {!slotId && !aboveLine && typingRow}
+      {chat?.loaded && !chat.openError && after}
       <JumpPill nav={nav} />
     </div>
     {/* ⌘F in this chat (src/chat/find): a bar at the column's top right while it is open. Looking at a match is the person's own

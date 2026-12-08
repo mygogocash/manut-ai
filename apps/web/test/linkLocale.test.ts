@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { LINK_LANG_TAG, LINK_LOCALES, linkLocale, pickLinkLocale } from "../src/ui/locale";
+import { inviterLocale, joinLocale, LINK_LANG_TAG, LINK_LOCALES, linkLocale, pickLinkLocale } from "../src/ui/locale";
 
 describe("the language the link pages are written in", () => {
   it("takes the first preferred language Manut AI has words for", () => {
@@ -41,5 +41,37 @@ describe("the language of this browser", () => {
     vi.spyOn(navigator, "languages", "get").mockReturnValue([]);
     vi.spyOn(navigator, "language", "get").mockReturnValue("ko-KR");
     expect(linkLocale()).toBe("ko");
+  });
+});
+
+describe("the inviter's language on a join link", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    window.history.replaceState(null, "", "/");
+  });
+
+  it("reads each of the five languages, as the browser's tags are read", () => {
+    expect(inviterLocale("?lang=th")).toBe("th");
+    expect(inviterLocale("?lang=en")).toBe("en");
+    expect(inviterLocale("?lang=zh-CN")).toBe("zh");
+    expect(inviterLocale("?lang=zh-Hans-CN")).toBe("zh");
+    expect(inviterLocale("?x=1&lang=KO")).toBe("ko");
+    expect(inviterLocale("?lang=ja_JP")).toBe("ja");
+  });
+
+  it("ignores anything else, so a hand-edited link opens in the browser's language", () => {
+    for (const search of ["", "?lang=", "?lang=fr", "?lang=thai", "?lang=th&lang=ja", "?lang=<script>", "?language=th", "?lang=%00"]) {
+      expect(inviterLocale(search), search).toBeNull();
+    }
+  });
+
+  it("wins over the browser's list on the join page, and the browser's holds without one", () => {
+    vi.spyOn(navigator, "languages", "get").mockReturnValue(["ko-KR"]);
+    window.history.replaceState(null, "", "/join/inv_1?lang=th");
+    expect(joinLocale()).toBe("th");
+    window.history.replaceState(null, "", "/join/inv_1?lang=klingon");
+    expect(joinLocale()).toBe("ko");
+    window.history.replaceState(null, "", "/join/inv_1");
+    expect(joinLocale()).toBe("ko");
   });
 });

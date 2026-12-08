@@ -7,12 +7,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { standIn } from "../../../packages/mobile-ui/test/voiceStandIn";
 import { practiceCompanion } from "../src/api/practiceCompanion";
 import { PRACTICE_SHOPS, practiceOwner } from "../src/api/practiceOwner";
-import { practiceBackend } from "../src/app/mac/practice";
+import { practiceBackend, MobileHostProvider, appEn as s } from "@manut/mobile-ui";
 import { mayAnswer, readNeeds, type NeedsRead } from "../src/app/needs";
-import { MobileHostProvider } from "@manut/mobile-ui";
 import { ManutThread } from "../src/app/ManutThread";
 import { OwnerShell, type ShellView } from "../src/app/OwnerShell";
-import { en as s } from "../src/app/strings";
 import { stubApi } from "./helpers";
 
 const held = vi.hoisted(() => ({ engines: null as unknown }));

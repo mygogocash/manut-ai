@@ -5,6 +5,8 @@
 // colon followed by a space is (`@hermes: check this`). Names are ASCII, so Korean particles after a name stay
 // outside it (`@kami도`). Pure: the caller passes the lookup.
 
+import { trimEndChars } from "../../lib/linearText";
+
 export interface MentionBot {
   name: string;
   display_name: string;
@@ -52,7 +54,7 @@ export function findMentions(text: string, resolve: (name: string) => string | n
     if (at > 0 && JOINS_BEFORE.test(text[at - 1])) continue;
     if (skip.some(([s, e]) => at >= s && at < e)) continue;
     // a name ends on a letter or digit: `@hermes-` is `@hermes` and a hyphen
-    const name = m[1].replace(/[-_]+$/, "");
+    const name = trimEndChars(m[1], "-_");
     const end = at + 1 + name.length;
     const next = text[end] ?? "";
     const after = text[end + 1] ?? "";

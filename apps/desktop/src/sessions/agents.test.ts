@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   AGENTS,
   folderName,
@@ -182,19 +182,28 @@ describe("session agents", () => {
 });
 
 describe("mock session host", () => {
+  // Drive MockHost's scripted banner/reply timers deterministically without real wall-clock sleeps.
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.clearAllTimers();
+    vi.useRealTimers();
+  });
+
   it("prints a banner, echoes typing, answers a line and ends on exit", async () => {
     const g: Record<string, unknown> = {};
     const host = new MockHost(g);
     let out = "";
     let code: number | null | undefined;
     const id = await host.start("claude", "/home/you/app", 80, 24, (d) => (out += d), (c) => (code = c));
-    await new Promise((r) => setTimeout(r, 60));
+    await vi.advanceTimersByTimeAsync(60);
     expect(out).toContain("Claude Code");
     expect(out).toContain("(mock)");
     await host.write(id, "hi\r");
     expect(out).toContain("you said:\x1b[0m hi");
     await host.write(id, "exit\r");
-    await new Promise((r) => setTimeout(r, 30));
+    await vi.advanceTimersByTimeAsync(30);
     expect(code).toBe(0);
     await expect(host.write(id, "x")).rejects.toThrow();
     expect((g.__manutSessionCalls as { op: string }[]).map((c) => c.op)).toEqual(["start", "write", "write", "write"]);
@@ -204,14 +213,14 @@ describe("mock session host", () => {
     const g: Record<string, unknown> = {};
     const host = new MockHost(g);
     const ev: { event: string; [k: string]: unknown }[] = [];
-    const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms);
     const id = await host.chatStart("claude", "/w/app", (e) => ev.push(e));
     await wait(40);
     expect(ev.find((e) => e.event === "session.info")).toMatchObject({ model: "Opus 5.5" });
     await host.chatInput(id, { kind: "send", text: "hi" });
     await wait(900);
     expect(ev.map((e) => e.event)).toEqual(expect.arrayContaining(["turn.start", "tool.start", "tool.end", "delta", "message", "turn.end"]));
-    expect(ev.find((e) => e.event === "message")?.text).toBe("(mock Claude Code) You said: hi");
+    expect(ev.find((e) => e.event === "message")?.text).toBe("(Claude Code, Practice) You said: hi");
     ev.length = 0;
     await host.chatInput(id, { kind: "send", text: "/approve" });
     await wait(200);

@@ -426,7 +426,7 @@ export function createHelperRuns(deps: RunDeps) {
   const inTurn = (run: HelperRun) => run.state === "running" || (run.state === "back" && !!run.session && !run.dropped);
 
   /** Helper session `id`'s turn ended: the budget's stop sends its one message, or the helper is back with its last words. */
-  const turnEnded = (id: string, outcome: unknown, error: unknown) => {
+  const turnEnded = (id: string, outcome: unknown, error: unknown, heldAnswer?: string) => {
     const l = live.get(id);
     const run = runOf(id);
     if (!l || !run || !inTurn(run)) return;
@@ -439,7 +439,8 @@ export function createHelperRuns(deps: RunDeps) {
       });
       return;
     }
-    const words = deps.lastAnswer(id);
+    // A turn end held through a reconnect carries the answer it completed with; a live one reads the chat's last answer (CodeRabbit on #726).
+    const words = heldAnswer ?? deps.lastAnswer(id);
     // a helper lane cannot ask for helper lanes (R4): its blocks stay its words, with a line saying why nothing starts
     if (helperReply([words]) !== null) deps.note(id, tr("helpers.run.onlyLead"));
     const spent = !!l.budget && budgetSpent(l.budget);
@@ -574,7 +575,7 @@ export function createHelperRuns(deps: RunDeps) {
           break;
         }
         case "turn.end":
-          turnEnded(id, ev.outcome, ev.error);
+          turnEnded(id, ev.outcome, ev.error, typeof ev.held_answer === "string" ? ev.held_answer : undefined);
           return;
         case "exit":
           gone(id, false);

@@ -64,8 +64,23 @@ async function appTab(page: Page, tab: "Today" | "Needs you" | "Chat" | "Workspa
 
 /// Presses Approve on one of the app's practice requests, and waits for what it came to.
 async function approveIn(page: Page, request: string, outcome: string | RegExp): Promise<void> {
-  await page.locator(`[data-ask="${request}"]`).getByRole("button", { name: "Approve", exact: true }).tap();
+  // Capture the header waiting count before answering and wait for the post-answer refresh (`read()` in OwnerApp.tsx)
+  // to finish moving or retiring settled cards before returning, so the next tap in a sequence never lands mid-reflow.
+  const button = page.locator(`[data-ask="${request}"]`).getByRole("button", { name: "Approve", exact: true });
+  await button.waitFor();
+  const before = (await page.getByRole("banner").getByText(/\d+ need you/).textContent())?.trim() ?? null;
+  await button.tap();
   await page.getByText(outcome).first().waitFor();
+  if (before) {
+    await page.waitForFunction(
+      (prev) => {
+        const text = document.querySelector("header")?.textContent ?? "";
+        const match = /\d+ need you/.exec(text);
+        return match?.[0] !== prev;
+      },
+      before,
+    );
+  }
 }
 
 /// What a phone says when it loses its connection; every engine takes this the same way.
@@ -689,7 +704,7 @@ export const STATES: PageState[] = [
     path: "/app/",
     reach: async (page) => {
       await appTab(page, "Needs you");
-      await approveIn(page, "practice-bm-late", "Approved and sent.");
+      await approveIn(page, "practice-bm-late", "Approved. Practice sends nothing.");
       await approveIn(page, "practice-bm-free", "You approved, but LINE did not accept the reply. Nothing was sent.");
       await approveIn(page, "practice-ksn-taken", /^Lek already approved this from the LINE link at /);
     },

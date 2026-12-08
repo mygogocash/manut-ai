@@ -161,9 +161,12 @@ export const lane = {
   "lane.preview.why.bad_env": "a secret's name could not be set.",
   "lane.preview.why.changed": "package.json changed after it was read. Look at the command again and press Start.",
   "lane.preview.why.running": "a preview of this lane is running already.",
+  "lane.preview.why.unconfirmed": "we could not confirm whether a preview of this folder is already running. Press Start to try again.",
   "lane.preview.why.unsupported": "the preview runs on macOS and Linux for now.",
   "lane.preview.why.missing": "{manager} is not installed on this computer.",
   "lane.preview.why.other": "{words}",
+  "lane.preview.showPane": "Show preview pane",
+  "lane.preview.hidePane": "Hide preview pane",
   "lane.away": "Snoozed and archived ({n})",
   "lane.pr": "Pull request #{n} ({state})",
   "lane.prTip": "Open it in Tasks",
@@ -331,5 +334,10 @@ export const lane = {
   "lane.fixAsk": "The checks on pull request #{n} failed. Please read what failed, fix it, and tell me what you changed.",
   "lane.free": "Costs nothing from the AI budget.",
   // item 293: the lane's last turn stopped because the person's plan is at its limit; it waits, and never moves to the budget
-  "lane.atLimit": "Stopped at your plan's limit. Nothing comes from the AI budget."
+  "lane.atLimit": "Stopped at your plan's limit. Nothing comes from the AI budget.",
+  // item 353: a lane as one row in the list
+  "lane.row.moved": "{base} changed while Kit worked",
+  "lane.row.details": "Show details",
+  "lane.row.diff": "{added} lines added, {removed} removed",
+  "lane.row.changed": "Last change at {time}",
 };

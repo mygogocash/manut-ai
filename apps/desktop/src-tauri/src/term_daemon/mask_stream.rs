@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 use regex::Regex;
 use unicode_width::UnicodeWidthChar;
 
-use super::scanner::{ControlSequence, ControlSequenceScanner, State};
+use super::scanner::{ControlSequence, ControlSequenceScanner, ScannerSnapshot, State};
 use crate::mask;
 
 /// The most text held back at the end of a batch. A key a program writes at once nearly always lands in one batch (the
@@ -110,8 +110,9 @@ impl StreamMasker {
         }
     }
 
-    /// A masker for a terminal adopted in a handover, from the masked bytes its ring holds. The predecessor's state does not
-    /// travel, so what the ring's last line shows is read for it: a line of only `•` is taken for a key block's row, so
+    /// A masker for a terminal adopted in a handover, from the masked bytes its ring holds. The predecessor's line state does
+    /// not travel (only its scanner's place inside a control sequence does, item 205f), so what the ring's last line shows is
+    /// read for it: a line of only `•` is taken for a key block's row, so
     /// the body rows after it are masked as one, and an unended line that ends in `•` is taken for a value still arriving,
     /// so what follows it up to a space or a quote stays masked. This hides more than it must, never less.
     pub fn resumed(replay: &[u8]) -> Self {
@@ -139,6 +140,13 @@ impl StreamMasker {
         // The name came last and no quote has: the value's first byte is still to come and may be its opening quote.
         m.pending = m.cont && m.quote.is_none() && !last.ends_with(mark);
         m
+    }
+
+    /// The predecessor stopped inside a control sequence whose start its flush handed to the page (item 205f): the scanner
+    /// is put where it stood, so the sequence's rest is passed on as it comes and is never read as text.
+    pub(super) fn resume_scanning(&mut self, s: ScannerSnapshot) {
+        self.scanner.restore(s);
+        self.run_sent = true;
     }
 
     /// One batch of a terminal's output, read at `now`: what may be handed on now, masked. The end of the current line is
@@ -311,8 +319,14 @@ impl StreamMasker {
     fn line_end(&mut self, out: &mut Vec<u8>) {
         let body = self.block && block_body(&self.line);
         self.block &= body;
-        let spans = if body { vec![0..self.line.trim_end_matches(['\r', '\n']).len()] } else { self.line_spans() };
-        self.emit(&spans, self.line.len(), out);
+        // Pass a stack-backed single span for key-block body lines to avoid allocating a Vec per PTY line.
+        if body {
+            let span = 0..self.line.trim_end_matches(['\r', '\n']).len();
+            self.emit(std::slice::from_ref(&span), self.line.len(), out);
+        } else {
+            let spans = self.line_spans();
+            self.emit(&spans, self.line.len(), out);
+        }
         if !body && mask::opens_key_block(&self.line) {
             self.block = true;
         }
@@ -388,16 +402,17 @@ impl StreamMasker {
     /// The current line's text not yet handed on, masked as a flush masks it.
     fn flush_text(&mut self, out: &mut Vec<u8>) {
         let len = self.line.len();
-        let spans = if self.sent == len {
-            Vec::new()
+        if self.sent == len {
+            self.emit(&[], len, out);
         } else if self.block {
-            vec![self.sent..len]
+            let span = self.sent..len;
+            self.emit(std::slice::from_ref(&span), len, out);
         } else {
             let mut all = self.line_spans();
             all.extend(probed(&self.line).into_iter().filter(|s| s.start < len).map(|s| s.start..s.end.min(len)));
-            merged(all)
-        };
-        self.emit(&spans, len, out);
+            let spans = merged(all);
+            self.emit(&spans, len, out);
+        }
     }
 
     /// `line[sent..end]` handed on, with each part of `spans` in it written as cells, and the transparent controls up to
@@ -414,8 +429,9 @@ impl StreamMasker {
             }
             self.esc = quote_end(&self.line[self.sent + skip..end], self.quote, self.esc).1;
         }
-        let mut cell = [0; 4];
-        let cell = mask::mask_mark().chars().next().unwrap_or('*').encode_utf8(&mut cell).as_bytes().to_vec();
+        // Keep the encoded mask character on the stack so emitting PTY chunks never allocates a temporary Vec.
+        let mut cell_buf = [0u8; 4];
+        let cell = mask::mask_mark().chars().next().unwrap_or('*').encode_utf8(&mut cell_buf).as_bytes();
         let mut ctls = std::mem::take(&mut self.ctls).into_iter().peekable();
         let mut spans = spans.iter().filter(|s| s.end > self.sent && s.start < end && s.start < s.end).peekable();
         let mut i = self.sent;

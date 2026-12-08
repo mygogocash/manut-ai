@@ -21,6 +21,7 @@ const thai = params.get("lang") === "th";
 const down = params.get("link") === "down";
 const fail = params.get("send") === "fail";
 const reads = params.get("reads") === "1";
+const practice = params.get("practice") === "1";
 const chat = companion ? "buddy" : "agent:7";
 const now = Date.parse("2026-12-05T03:00:00Z");
 const sec = now / 1000;
@@ -117,6 +118,8 @@ function Screen() {
         onTab={() => redraw((n) => n + 1)}
         title={<ChatTitle companion={companion} name={frameEn["phone.manut"]} title={words.title} />}
         float
+        menu={practice ? { open: false, controls: "drawer", onOpen: () => undefined } : null}
+        practice={practice ? { note: frameEn["phone.practiceNote"], exit: () => undefined } : null}
         keyboard={0}
         wide={false}
         modal={false}

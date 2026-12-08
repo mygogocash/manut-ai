@@ -28,7 +28,7 @@ describe("Practice's people", () => {
     expect(await rt.request("people.list", {})).toEqual({
       shop: OWN_SHOP,
       owner: { name: "Fon", devices: 1 },
-      helpers: [{ id: "practice-helper-mint", name: "Mint", identity: { kind: "email", address: "mint@example.com" }, joinedAt: T0 - 22 * DAY, devices: 2, hours: { from: "18:00", to: "22:00" }, mayHours: true, sees: { sales: false, chats: false } }],
+      helpers: [{ id: "practice-helper-mint", name: "Mint", identity: { kind: "email", address: "mint@example.com" }, joinedAt: T0 - 22 * DAY, devices: 2, lastSeenAt: T0 - 12 * 60, hours: { from: "18:00", to: "22:00" }, mayHours: true, sees: { sales: false, chats: false } }],
       invites: [
         {
           id: "practice-invite-beam",
@@ -217,5 +217,46 @@ describe("Practice's people", () => {
     expect((await rt.request("people.mine", {})).hours).toEqual({ from: "18:00", to: "22:00" });
     expect(await refusal(rt.request("people.setHours", { shop: HELPED_SHOP, hours: { from: "18:00", to: "18:00" } }))).toBe("bad_hours");
     expect(await rt.request("people.setHours", { shop: HELPED_SHOP, hours: null })).toEqual({ hours: null });
+  });
+
+  it("updates lastSeenAt when devices are signed out and clears it to null when none remain (item 327b)", async () => {
+    const { rt } = await open();
+    expect((await rt.request("people.list", {})).helpers[0]?.lastSeenAt).toBe(T0 - 12 * 60);
+    await rt.request("people.signOutDevice", { shop: OWN_SHOP, helper: "practice-helper-mint", device: "practice-session-mint-1" });
+    expect((await rt.request("people.list", {})).helpers[0]?.lastSeenAt).toBe(T0 - 2 * DAY);
+    await rt.request("people.signOutDevice", { shop: OWN_SHOP, helper: "practice-helper-mint", device: "practice-session-mint-2" });
+    expect((await rt.request("people.list", {})).helpers[0]?.lastSeenAt).toBeNull();
+  });
+
+  it("opens, settles once, and consumes an approval-core invite approval (item 327b)", async () => {
+    const { rt } = await open();
+    const id = { kind: "email" as const, address: "tum@example.com" };
+    const { approval } = await rt.request("people.inviteApproval", { shop: OWN_SHOP, name: "Tum", identity: id });
+    expect(approval.revision).toBe(1);
+    // Unapproved token cannot mint an invite.
+    expect(await refusal(rt.request("people.invite", { shop: OWN_SHOP, name: "Tum", identity: id, approval: approval.id }))).toBe("approval_required");
+    await rt.request("people.inviteApprovalDecision", { shop: OWN_SHOP, approval, approve: true });
+    // Second decision on the same approval is refused (settles strictly once).
+    expect(await refusal(rt.request("people.inviteApprovalDecision", { shop: OWN_SHOP, approval, approve: false }))).toBe("already_decided");
+    // Identity or name mismatch is refused.
+    expect(await refusal(rt.request("people.invite", { shop: OWN_SHOP, name: "Other", identity: id, approval: approval.id }))).toBe("approval_mismatch");
+    // Exact match succeeds and consumes the approval.
+    const made = await rt.request("people.invite", { shop: OWN_SHOP, name: "Tum", identity: id, approval: approval.id });
+    expect(made.invite.name).toBe("Tum");
+    expect(await refusal(rt.request("people.invite", { shop: OWN_SHOP, name: "Tum", identity: id, approval: approval.id }))).toBe("approval_consumed");
+    // Declined approval never creates an invite.
+    await rt.request("people.cancelInvite", { shop: OWN_SHOP, invite: made.invite.id });
+    const second = await rt.request("people.inviteApproval", { shop: OWN_SHOP, name: "Tum", identity: id });
+    await rt.request("people.inviteApprovalDecision", { shop: OWN_SHOP, approval: second.approval, approve: false });
+    expect(await refusal(rt.request("people.invite", { shop: OWN_SHOP, name: "Tum", identity: id, approval: second.approval.id }))).toBe("approval_declined");
+    // Late invite refusal does not consume the approved ask prematurely (atomic consume on success only).
+    const third = await rt.request("people.inviteApproval", { shop: OWN_SHOP, name: "Tum", identity: id });
+    await rt.request("people.inviteApprovalDecision", { shop: OWN_SHOP, approval: third.approval, approve: true });
+    // Another invite grabs the same account first, so using `third` refuses `already_invited` without marking it consumed.
+    const raced = await rt.request("people.invite", { shop: OWN_SHOP, name: "Tum", identity: id });
+    expect(await refusal(rt.request("people.invite", { shop: OWN_SHOP, name: "Tum", identity: id, approval: third.approval.id }))).toBe("already_invited");
+    await rt.request("people.cancelInvite", { shop: OWN_SHOP, invite: raced.invite.id });
+    const retried = await rt.request("people.invite", { shop: OWN_SHOP, name: "Tum", identity: id, approval: third.approval.id });
+    expect(retried.invite.name).toBe("Tum");
   });
 });

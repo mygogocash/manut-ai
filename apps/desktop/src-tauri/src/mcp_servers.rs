@@ -223,6 +223,12 @@ pub struct Shown {
     /// which a person cannot forget.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub held_in: Option<String>,
+    /// With `agent_folder` and no `held_in`: the first folder of the app's own lanes ([`lane_folders`]: a lane's folder, the project it
+    /// was made from, or the folder of lanes) that alone holds the server back, by its real path. The page names it so a person knows
+    /// where the program must not live, with no button: such a folder is not in [`FOLDERS`], so there is nothing to forget, and it
+    /// holds the server back for as long as the lane (or the project's lane) exists (item 298d).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub held_by: Option<String>,
     /// The entry as the page was shown it ([`recipient`], which a save changes every time): an Edit sends it back in its draft.
     pub digest: String,
 }
@@ -1046,8 +1052,13 @@ pub fn list(cx: &Context) -> Listing {
                 .then(|| (cx.runnable)(&e.program).and_then(|found| noted.iter().find(|f| runs_where_an_agent_works(cx, &e, &found, std::slice::from_ref(*f)))))
                 .flatten()
                 .and_then(|f| f.to_str().map(str::to_string));
+            // a server a noted folder does not hold back alone is held by one of the lanes' folders, which has no button
+            let held_by = (withheld == Some("agent_folder") && held_in.is_none())
+                .then(|| (cx.runnable)(&e.program).and_then(|found| lane_folders(cx).into_iter().find(|f| runs_where_an_agent_works(cx, &e, &found, std::slice::from_ref(f)))))
+                .flatten()
+                .and_then(|f| f.to_str().map(str::to_string));
             let digest = recipient(&e);
-            Shown { name: e.name, kind: e.kind, program: e.program, args: e.args, address: e.address, bearer: e.bearer, secrets, on: e.on, added: e.added, changed: e.changed, withheld, held_in, digest }
+            Shown { name: e.name, kind: e.kind, program: e.program, args: e.args, address: e.address, bearer: e.bearer, secrets, on: e.on, added: e.added, changed: e.changed, withheld, held_in, held_by, digest }
         })
         .collect();
     Listing { available: true, readable: true, keychain, servers }
@@ -1161,7 +1172,7 @@ pub fn save(cx: &Context, draft: &Draft) -> Checked<Listing> {
         secrets: names.clone(),
         sealed: String::new(),
         generation,
-        on: old.as_ref().map_or(true, |o| o.on),
+        on: old.as_ref().is_none_or(|o| o.on),
         added: old.as_ref().map_or(now, |o| o.added),
         changed: now.max(old.as_ref().map_or(0, |o| o.added)),
         mark: String::new(),
@@ -1619,7 +1630,17 @@ pub fn scratch_folder(cx: &Context) -> Option<String> {
 fn agent_folders(cx: &Context, session: Option<&Path>) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = session.map(real_as_far_as_there).into_iter().collect();
     out.extend(noted_folders(cx));
-    out.push(real_as_far_as_there(&crate::lane::lanes_dir(&cx.home)));
+    out.extend(lane_folders(cx));
+    out.retain(|p| p.is_absolute());
+    out
+}
+
+/// The folders of the app's own lanes, each by its real path as far as it is there, which a person cannot forget because none is in
+/// [`FOLDERS`]: the folder of lanes (`lane::lanes_dir`), every lane's folder and the project it was made from (`lane::records`).
+/// Only absolute paths count. [`agent_folders`] holds them back with the noted ones, and [`Shown::held_by`] names the one that
+/// alone holds a server back.
+fn lane_folders(cx: &Context) -> Vec<PathBuf> {
+    let mut out = vec![real_as_far_as_there(&crate::lane::lanes_dir(&cx.home))];
     for (_, r) in crate::lane::records(&cx.home) {
         out.push(real_as_far_as_there(Path::new(&r.worktree)));
         out.push(real_as_far_as_there(Path::new(&r.project)));
@@ -3969,6 +3990,24 @@ mod tests {
         let alone = f.home.join("alone");
         std::fs::create_dir_all(&alone).unwrap();
         assert_eq!(hand_over(&f.cx, &alone).names(), vec!["in-tools"]);
+        // item 298d: no folder of these is in the file, so no row has `held_in`; each names the lane folder that alone holds it
+        // (`held_by`), and the one in `tools` has neither
+        let real = |p: &Path| real_as_far_as_there(p).to_str().unwrap().to_string();
+        let rows: Vec<_> = list(&f.cx).servers.into_iter().map(|s| (s.name, s.held_in, s.held_by)).collect();
+        assert_eq!(
+            rows,
+            vec![
+                ("in-lane".into(), None, Some(real(&crate::lane::lanes_dir(&f.home)))),
+                ("in-chosen".into(), None, Some(real(&chosen))),
+                ("in-project".into(), None, Some(real(&project))),
+                ("in-tools".into(), None, None),
+            ]
+        );
+        // a noted folder that holds a server back is `held_in`, never also `held_by`
+        std::fs::create_dir_all(&lanes).unwrap();
+        assert!(note_folder(&f.cx, &lanes));
+        let lane_row = list(&f.cx).servers.into_iter().find(|s| s.name == "in-lane").unwrap();
+        assert_eq!((lane_row.held_in, lane_row.held_by), (Some(real(&lanes)), None));
     }
 
     /// A session in the home folder: the folder every program runs in is inside it, so an agent there could put what a program

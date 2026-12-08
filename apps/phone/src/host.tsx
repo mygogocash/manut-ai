@@ -2,18 +2,16 @@
 // as this app draws it.
 //
 // The frame asks a host for the Your Mac page (pairing, the Macs and their controls) and, since item 346a, the phone's voice
-// (src/voice.ts). That page is the web app's own tab (apps/web/src/app/mac/MacTab.tsx), drawn here with this app's words, its backend (live, through the iOS
+// (src/voice.ts). That page is the web app's own tab (packages/mobile-ui/src/mac/MacTab.tsx), drawn here with this app's words, its backend (live, through the iOS
 // Keychain, or Practice mode's pretend Mac) and Practice mode, as it was before the move: its pairing, passkeys, camera and
 // terminal are the platform's, and it stays in the web app until a later item moves it (docs/decisions/335b-mobile-ui.md).
 import type { MacBackend } from "@manut/machine-client";
-import { MobileHostProvider, type CloudTransport, type HostSettings, type MobileHost, type MobilePrefsStore, type OfflineStore, type PinnedTab, type ShellStart, type YourMacProps } from "@manut/mobile-ui";
+import { MobileHostProvider, type CloudControlsFactory, type CloudTransport, type HostSettings, type MobileHost, type MobilePrefsStore, type OfflineStore, type PinnedTab, type ShellStart, type YourMacProps, MacTab, type PracticeBackend, type AppStrings } from "@manut/mobile-ui";
 import { PhoneFrame as SharedFrame, type FrameProps } from "@manut/mobile-ui/frame";
 import { useMemo } from "react";
+import { phoneControls } from "./controls";
 import { haptics as deviceHaptics } from "./haptics";
 import { pairingScanner, type PairingScanner } from "./scanner";
-import { MacTab } from "../../web/src/app/mac/MacTab";
-import type { PracticeBackend } from "../../web/src/app/mac/practice";
-import type { AppStrings } from "../../web/src/app/strings";
 import { APP_VERSION } from "./version";
 import { phoneVoice } from "./voice";
 
@@ -31,9 +29,15 @@ function realDevice(): PhoneDevice {
   return (device ??= { scanner: pairingScanner(), haptics: deviceHaptics() });
 }
 
+let defaultControls: CloudControlsFactory | null = null;
+/** The live phone's cloud controls factory, built once so the frame never remounts controls on unrelated renders. */
+function realControls(): CloudControlsFactory {
+  return (defaultControls ??= phoneControls());
+}
+
 /** This app's host: the Your Mac page drawn from the app's own words, backend and Practice mode, with this phone's reader and
- *  haptics, the cloud through the API plugin (item 341c) and the sealed offline copy through the offline plugin (item 345),
- *  neither of which practice has. */
+ *  haptics, the cloud through the API plugin (item 341c), the live More and Settings cloud controls once signed in (item
+ *  344d), and the sealed offline copy through the offline plugin (item 345), none of which practice has. */
 export function phoneHost(
   s: AppStrings,
   backend: MacBackend,
@@ -45,6 +49,7 @@ export function phoneHost(
   prefs?: MobilePrefsStore,
   settings?: HostSettings,
   phone: PhoneDevice = realDevice(),
+  controls: CloudControlsFactory | null = realControls(),
 ): MobileHost {
   function YourMac({ machines, chats, now }: YourMacProps) {
     // The reader is the host's, handed to the page as a prop, so apps/web never imports the phone's module.
@@ -52,7 +57,10 @@ export function phoneHost(
   }
   // The phone's own listening and reading aloud (item 346a), for the screens that show a microphone (items 337 and 338).
   return {
-    YourMac, voice: phoneVoice(), voicePlatform: "iphone", cloud: practice ? null : cloud, offline: practice ? null : offline,
+    YourMac, voice: phoneVoice(), voicePlatform: "iphone",
+    cloud: practice ? null : cloud,
+    controls: practice || !cloud ? null : controls,
+    offline: practice ? null : offline,
     ...(phone.haptics ? { haptics: phone.haptics } : {}),
     ...(start ? { start } : {}), ...(pinnedTabs ? { pinnedTabs } : {}), ...(prefs ? { prefs } : {}), ...(settings ? { settings } : {}),
   };
@@ -76,16 +84,18 @@ export interface PhoneFrameProps extends Omit<FrameProps, "s" | "practice"> {
   prefs?: MobilePrefsStore;
   /** The reader and haptics; the device's own unless a test gives others. */
   device?: PhoneDevice;
+  /** The live More and Settings cloud controls factory (item 344d); the phone's own unless a test injects seams. */
+  controls?: CloudControlsFactory | null;
 }
 
 /** The shared frame inside this app's host. */
-export function PhoneFrame({ s, backend, practice, cloud = null, offline = null, start, pinnedTabs, prefs, device: given, ...rest }: PhoneFrameProps) {
-  // One host for as long as the words, the backend, Practice mode, the cloud, the copy, the device and the starting place stay
-  // the same, so the Your Mac page is not drawn anew on every render of the frame.
+export function PhoneFrame({ s, backend, practice, cloud = null, offline = null, start, pinnedTabs, prefs, device: given, controls, ...rest }: PhoneFrameProps) {
+  // One host for as long as the words, the backend, Practice mode, the cloud, the copy, the device, the controls and the
+  // starting place stay the same, so the Your Mac page is not drawn anew on every render of the frame.
   const startHost = start?.host, startChat = start?.chat;
   // What Settings shows that only this app knows: its version, its language (English today), and, with the real vault and not
-  // Practice's pretend Mac, that Face ID guards the keys to the paired Macs. It has no sign-in, workspace or budget yet
-  // (items 341 and 344), so those rows are not drawn; the look prefs are the store above, read by the frame.
+  // Practice's pretend Mac, that Face ID guards the keys to the paired Macs. Signed-in workspace switching, Budget, Data
+  // controls and Sign out join through `controls` once the person signs in to the cloud (item 344d).
   const live = practice === null;
   const host = useMemo(
     () =>
@@ -93,8 +103,8 @@ export function PhoneFrame({ s, backend, practice, cloud = null, offline = null,
         version: APP_VERSION,
         language: "English",
         ...(live ? { faceId: true } : {}),
-      }, given),
-    [s, backend, practice, cloud, startHost, startChat, pinnedTabs, offline, prefs, live, given],
+      }, given, controls === undefined ? realControls() : controls),
+    [s, backend, practice, cloud, startHost, startChat, pinnedTabs, offline, prefs, live, given, controls],
   );
   return (
     <MobileHostProvider host={host}>

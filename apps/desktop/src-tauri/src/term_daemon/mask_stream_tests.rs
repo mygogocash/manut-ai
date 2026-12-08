@@ -239,7 +239,7 @@ fn a_key_block_is_masked_a_line_at_a_time() {
     }
     // a body line cut by a read and a time out is masked at the flush, its rest after it
     let body = g.body();
-    assert_eq!(m.feed(body[..30].as_bytes(), t0), b"");
+    assert_eq!(m.feed(&body.as_bytes()[..30], t0), b"");
     assert_eq!(String::from_utf8(m.poll(t0 + HOLD_TIME)).unwrap(), "•".repeat(30));
     assert_eq!(String::from_utf8(m.feed(format!("{}\r\n", &body[30..64]).as_bytes(), t0)).unwrap(), format!("{}\r\n", "•".repeat(34)));
     assert_eq!(m.feed(b"-----END RSA PRIVATE KEY-----\r\n", t0), b"-----END RSA PRIVATE KEY-----\r\n");

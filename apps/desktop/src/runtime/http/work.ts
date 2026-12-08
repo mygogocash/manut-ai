@@ -108,7 +108,7 @@ function lastMsOf(task: ShopTask, readAt: number): number {
 function jobRowOf(task: ShopTask, s: ShopSnapshot, waiting: Set<string>): JobRow & { steps: JobStep[] } {
   const stage = stageOf(task, waiting.has(task.id), s.readAt);
   const steps = stepsOf(task, stage, lastMsOf(task, s.readAt));
-  return { id: task.id, title: titleOf(task), bot: memberOf(task), stage, at: steps.at(-1)?.at ?? sec(s.readAt), steps };
+  return { id: task.id, title: titleOf(task), bot: memberOf(task), stage, at: steps.at(-1)?.at ?? sec(s.readAt), ...(task.rev != null ? { rev: task.rev } : {}), steps };
 }
 
 /** Every task as a job, newest moved first (`jobs.list`): the newest read and, once Show older has read them, the older tasks
@@ -117,7 +117,7 @@ export function jobRows(s: ShopSnapshot): JobRow[] {
   const waiting = waitingTasks(s);
   return shownTasks(s)
     .map((task) => jobRowOf(task, s, waiting))
-    .map(({ id, title, bot, stage, at }) => ({ id, title, bot, stage, at }))
+    .map(({ id, title, bot, stage, at, rev }) => ({ id, title, bot, stage, at, ...(rev !== undefined ? { rev } : {}) }))
     .sort((a, b) => b.at - a.at);
 }
 
@@ -294,5 +294,6 @@ export function teamStateOf(s: ShopSnapshot): TeamState | null {
     templates: ROSTER_ORDER.filter((m) => !s.team!.members.includes(m)),
     // Who the owner paused alone, in seconds as `since` is. Always present here, empty when nobody is: the API pauses one member.
     pausedMembers: Object.fromEntries(Object.entries(s.team.pausedMembers ?? {}).map(([m, at]) => [m, sec(at)])),
+    ...(s.team.memberLimit !== undefined ? { memberLimit: s.team.memberLimit } : {}),
   };
 }

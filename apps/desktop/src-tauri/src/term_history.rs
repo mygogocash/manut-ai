@@ -86,7 +86,8 @@ fn no_links(home: &Path, file: &Path) -> Result<(), String> {
 /// [`clear`] is dropped, writing nothing.
 pub fn save(home: &Path, key: &str, text: &str, since: f64) -> Result<(), String> {
     let cleared = CLEARED_AT.lock().unwrap_or_else(|e| e.into_inner());
-    if !(since > *cleared) {
+    // Reject NaN as well as timestamps at or before the last clear so malformed values never bypass clear().
+    if since.partial_cmp(&cleared) != Some(std::cmp::Ordering::Greater) {
         return Ok(());
     }
     let file = file_of(home, key)?;
@@ -180,7 +181,7 @@ mod tests {
             assert!(valid_key(ok), "{ok}");
         }
         for bad in ["", "s", "s1234567890", "panel-", "panel-x", "x1", "../s1", "s1/..", "s1.txt", "panel-1/../../a", "S1", " s1", "panel-1 "] {
-            assert!(valid_key(bad) == false, "{bad}");
+            assert!(!valid_key(bad), "{bad}");
         }
     }
 
@@ -196,6 +197,9 @@ mod tests {
             assert_eq!(fs::metadata(&f).unwrap().permissions().mode() & 0o777, 0o600);
         }
         save(&h, "s3", "three", ON).unwrap();
+        assert_eq!(read(&h, "s3").unwrap().unwrap().0, "three");
+        // NaN timestamps must be ignored just like timestamps at or before the last clear.
+        save(&h, "s3", "should-not-write", f64::NAN).unwrap();
         assert_eq!(read(&h, "s3").unwrap().unwrap().0, "three");
         assert!(read(&h, "s4").unwrap().is_none());
         save(&h, "panel-2", "p", ON).unwrap();

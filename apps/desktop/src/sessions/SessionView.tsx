@@ -18,7 +18,8 @@ import { CheckIcon } from "../chat/model/CheckIcon";
 import "../chat/model/model.css";
 import { ArrowUp, ChatIcon, ChevronDown, Popover, TerminalIcon, capsuleOf } from "../ui";
 import { composing } from "../lib/ime";
-import { modesOf, queueOff, steersOf, usageText } from "./controls";
+import { modeHint, modeLabel, modesOf, queueOff, skipsEveryAsk, steersOf, usageText } from "./controls";
+import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { ModelMenu } from "../chat/box/ModelMenu";
 import { ApprovalMenu, DialRows } from "../chat/box/ApprovalMenu";
 import { KIT_LEVELS } from "@manut/member-grants";
@@ -59,10 +60,14 @@ import { groupOf, useSplit } from "./splitState";
 import { isCopyLinkKey, LINK_COPIED_EVENT } from "./termLink";
 import { TermShareCards } from "./TermShareCard";
 import { LanePane, ownFolderOf } from "../code/LanePane";
+import { TerminalLaneSplit, TerminalPreviewToggle, terminalLanePreview, terminalOwnerPreviewKey } from "../code/TerminalPreviewPane";
+import { SecretNeed } from "../code/SecretNeed";
 import { LaneOpens } from "../code/LaneOpens";
 import { PaneEdge, PaneToggle } from "../code/PaneEdge";
+import { paneWidthIn, useWorkspaceSizes, type SizeScope } from "../code/workspaceSizes";
 import { usePane } from "../code/paneState";
 import { LaneHeadTags, LaneTop } from "../code/LaneStep";
+import { LaneMovedBox } from "../code/LaneMovedBox";
 import { useCodeView, type CodeView } from "../code/codeView";
 import { LaneSplitView, OwnerPreview, boxChips, ownerLane } from "../code/ownerLane";
 import { showsCode } from "../code/viewChoice";
@@ -248,6 +253,8 @@ function ChatPaneBody({ rec, chatKey }: { rec: SessionRec; chatKey: string }) {
       <ContinueLines rec={rec} />
       {/* a message kept to send when this chat's account resets (item 95) */}
       <WaitingRow chatKey={chatKey} />
+      {/* a secret Kit's change reads that the project keeps no value for: asked here, kept in the keychain (item 293b) */}
+      {takesFiles && <SecretNeed key={`${chatKey}\n${rec.lane?.dir || rec.cwd || ""}`} chat={chatKey} folder={rec.lane?.dir || rec.cwd || null} />}
       <Composer
         key={chatKey}
         bot={bot}
@@ -310,22 +317,36 @@ function ChatPaneBody({ rec, chatKey }: { rec: SessionRec; chatKey: string }) {
  *  over the chat and the pane. The step is drawn in both views, so that a switch of view never takes back an ask that waits. */
 function LaneSplit({ rec, chatKey, chat, slot, view }: { rec: SessionRec; chatKey: string; chat: Chat | undefined; slot: Element | null; view: CodeView }) {
   const pane = usePane();
+  // the pane's width is this workspace and project's own (item 351, code/workspaceSizes.ts), else the Mac-wide one
+  const scope: SizeScope = { workspace: useStore().shops.current ?? "", project: rec.cwd ?? "" };
+  useWorkspaceSizes();
+  const kept = paneWidthIn(scope);
   const [drag, setDrag] = useState<number | null>(null);
   // While the lane is in its own window (item 163g, 163h) the window holds its pane as well as its chat: the lane has one interactive
   // display, so main's pane is not drawn and cannot edit a file or show a preview beside the window's. The edit buffers it showed stay in
   // main (code/editBuffers.ts), and the pane is drawn again, with what was unsaved, when the lane is back.
   const away = useLaneAway(rec.id);
+  // the branch the lane's folder is on now, which the main-moved box reads with the lane's own (as its row does)
+  const live = useSessions().live[rec.id];
   return (
     <LaneSplitView
       view={view}
       paneOff={pane.hidden || away}
       // a new key for each lane, so each walks its own steps and an ask left waiting is taken back when the lane goes
-      top={rec.lane?.worktree && <LaneTop key={chatKey} root={rec.cwd} worktree={rec.lane.worktree} branch={rec.lane.name} title={pickTitle(rec, folderName(rec.cwd)).title} slot={slot} view={view} />}
+      top={
+        rec.lane?.worktree && (
+          <>
+            <LaneTop key={chatKey} root={rec.cwd} worktree={rec.lane.worktree} branch={rec.lane.name} title={pickTitle(rec, folderName(rec.cwd)).title} slot={slot} view={view} />
+            {/* the list's row has only a mark for main having moved; the full box is here, once, in the open lane (item 353) */}
+            {showsCode(view) && <LaneMovedBox key={`moved-${chatKey}`} rec={rec} branchNow={live?.branch} />}
+          </>
+        )
+      }
       chat={<ChatPane rec={rec} chatKey={chatKey} />}
-      edge={<PaneEdge width={drag ?? pane.width} onDrag={setDrag} />}
+      edge={<PaneEdge width={drag ?? kept} onDrag={setDrag} scope={scope} />}
       // A lane keeps its selected chip; a preview runs only in the lane's own folder. A session with no lane of its own works in the
       // developer's folder: its Diff is read there with git, by when it began (item 249).
-      pane={<LanePane key={chatKey} chatKey={chatKey} chat={chat} laneDir={rec.lane?.dir || null} worktree={rec.lane?.worktree || null} own={ownFolderOf(rec)} width={drag ?? pane.width} />}
+      pane={<LanePane key={chatKey} chatKey={chatKey} chat={chat} laneDir={rec.lane?.dir || null} worktree={rec.lane?.worktree || null} own={ownFolderOf(rec)} width={drag ?? kept} />}
     />
   );
 }
@@ -532,7 +553,8 @@ function LiveFoot({ rec }: { rec: SessionRec }) {
 }
 
 /** The session's approval level in the chat box (item 80): the agent's own preset, a quiet label in the composer row
- *  whose menu lists the modes manut offers for the agent (never one that skips approvals or lifts the sandbox), and
+ *  whose menu lists the modes manut offers for the agent (a lane's include Bypass or Full access since item 355: picking one
+ *  opens a card once per lane, `SkipCard`, and the chip takes the warning tone while it is on), and
  *  under them Kit's dial for the session's project, the same setting as the Code page's (code/KitPanel.tsx). An agent
  *  with no presets shows the dial's level. */
 function SessionApproval({ rec, modes: showModes = true }: { rec: SessionRec; modes?: boolean }) {
@@ -540,7 +562,19 @@ function SessionApproval({ rec, modes: showModes = true }: { rec: SessionRec; mo
   const live = rec.status === "running";
   const cur = ss.live[rec.id]?.mode ?? rec.mode;
   // the owner's box (item 251c) lists no mode of the agent's own: its button says the dial's level, as an agent with no presets does
-  const modes = showModes ? modesOf(rec.agent) : [];
+  const modes = showModes ? getSessions().modesFor(rec.id) : [];
+  // the mode that skips every ask the person picked, waiting on its card (item 355); null while no card is open
+  const [asking, setAsking] = useState<string | null>(null);
+  // the chip, which takes the focus back on every way out of the card: the menu row that opened it went with the menu
+  const chip = useRef<HTMLSpanElement>(null);
+  const closeCard = () => {
+    setAsking(null);
+    requestAnimationFrame(() => chip.current?.querySelector<HTMLButtonElement>("button[data-testid]")?.focus());
+  };
+  const pick = (m: string) => {
+    if (skipsEveryAsk(rec.agent, m) && !getSessions().skipConfirmed(rec.id)) setAsking(m);
+    else void getSessions().setMode(rec.id, m);
+  };
   // the agent's own setting, when it asks for nothing or reaches the whole disk: said where the mode is
   const own = ownSetting({ ...ss.live[rec.id], mode: cur });
   const project = useKitProject(rec.cwd);
@@ -552,12 +586,26 @@ function SessionApproval({ rec, modes: showModes = true }: { rec: SessionRec; mo
   // a helper lane runs in its agent's Ask mode, set by the job: its box says so and offers no other (item 102h, rule R3)
   const helper = !!rec.helperOf;
   return (
+    <>
+    {asking && (
+      <SkipCard
+        agent={rec.agent}
+        mode={asking}
+        onCancel={closeCard}
+        onConfirm={() => {
+          closeCard();
+          void getSessions().confirmSkip(rec.id, asking);
+        }}
+      />
+    )}
     <ApprovalMenu
+      wrapRef={chip}
       modes={helper ? [] : modes}
+      agent={rec.agent}
       current={cur}
       own={own ? { words: own, from: t("ctl.own.from", { agent: agentDef(rec.agent).label }) } : null}
       live={!helper && (live || !modes.length)}
-      onPick={(m) => void getSessions().setMode(rec.id, m)}
+      onPick={pick}
       label={helper ? t("helpers.run.modeSet") : t(`kit.level.${careful ? carefulLevel : project.level}`)}
       foot={rec.agent === "codex" ? t("ctl.modeFoot") : undefined}
       testId={modes.length ? "session-mode" : "session-approval"}
@@ -581,6 +629,35 @@ function SessionApproval({ rec, modes: showModes = true }: { rec: SessionRec; mo
         )
       }
     />
+    </>
+  );
+}
+
+/** The card that turns on a mode that skips every ask for one lane (item 355): what then runs unasked, that Kit is not asked, and
+ *  that Manut's own approvals still ask. The focus starts on Cancel; Cancel, Esc and a click outside leave the mode as it was, and
+ *  only Turn on sets it. Exported for its keyboard test. */
+export function SkipCard({ agent, mode, onCancel, onConfirm }: { agent: string; mode: string; onCancel: () => void; onConfirm: () => void }) {
+  const name = modeLabel(mode, agent);
+  return (
+    <ConfirmDialog
+      title={t("ctl.skip.title", { mode: name })}
+      testId="skip-card"
+      onCancel={onCancel}
+      buttons={(primary) => (
+        <>
+          <button ref={primary} type="button" className="upd-dlg-btn primary" onClick={onCancel} data-testid="skip-card-cancel">
+            {t("ctl.skip.cancel")}
+          </button>
+          <button type="button" className="upd-dlg-btn" onClick={onConfirm} data-testid="skip-card-on">
+            {t("ctl.skip.on", { mode: name })}
+          </button>
+        </>
+      )}
+    >
+      <p>{t("ctl.skip.body", { agent: agentDef(agent as SessionRec["agent"]).label })}</p>
+      <p>{t("ctl.skip.still")}</p>
+      <p>{t("ctl.skip.after")}</p>
+    </ConfirmDialog>
   );
 }
 
@@ -669,6 +746,16 @@ const isEnded = (rec: SessionRec) => rec.status === "exited" || rec.status === "
 function againTip(rec: SessionRec): string {
   const agent = agentDef(rec.agent).label;
   return continues(rec.agent) && rec.agentSession ? tr("ss.restartContinue", { agent }) : tr("ss.restartFolder", { agent });
+}
+
+/** The note a session carries (a refusal of Back to chat), drawn beside the terminal where the chat's composer is not mounted. */
+export function TermNote({ text }: { text: string | null | undefined }) {
+  // The region stays mounted while empty, so a refusal that arrives later is a change inside a live region and is announced.
+  return (
+    <div className={text ? "ss-ended" : undefined} role="status" data-testid="session-term-note">
+      {text ? <span className="ss-ended-t ss-ended-wrap">{text}</span> : null}
+    </div>
+  );
 }
 
 /** An ended session (chat or terminal): one quiet line, and Restart, which starts its agent again in the same folder
@@ -864,6 +951,19 @@ function SessionModel({ rec, options, note }: { rec: SessionRec; options: ModelO
   );
 }
 
+/** Move focus to an enabled header control when the terminal moves away, or to its moved-terminal placeholder. */
+export function focusTerminalAwayFallback(toggle: HTMLButtonElement | null): void {
+  const headerBtn = toggle?.parentElement?.querySelector<HTMLElement>("button:not(:disabled)");
+  if (headerBtn) {
+    headerBtn.focus();
+    return;
+  }
+  toggle
+    ?.closest("header")
+    ?.parentElement?.querySelector<HTMLElement>('[data-testid="session-terminal-moved"] button:not(:disabled)')
+    ?.focus();
+}
+
 export function SessionView() {
   const s = useStore();
   const ss = useSessions();
@@ -875,6 +975,8 @@ export function SessionView() {
   const rec = ss.list.find((r) => r.id === s.ui.session) ?? null;
   // the header's place for a lane's next step (code/LaneStep.tsx), which the lane's split fills
   const [stepSlot, setStepSlot] = useState<HTMLSpanElement | null>(null);
+  // Header toggle ref for restoring focus when closing the preview pane beside a lane running in its own terminal.
+  const termPreviewToggleRef = useRef<HTMLButtonElement | null>(null);
   // looking at a session sees what its row carried for the person (it rang, it finished): at once when it is opened,
   // and when the window comes back to it
   const shown = rec?.id ?? null;
@@ -946,6 +1048,9 @@ export function SessionView() {
   // In the owner's view a lane's header is Kit's: its title, its state and the one button (item 251b). What it drops is the code's, and
   // the person asks for it with Settings › Under the hood › Code › Show the code. Only a lane is changed, and only in this view.
   const ownerHead = ownerLane(codeView, lane);
+  // A lane running in its own terminal gets a toggleable Preview pane in the developer's view, or the owner's one-line status when live (item 269b).
+  const termPreview = terminalLanePreview(rec, chatKey, showChat, codeView);
+  const termOwnerKey = terminalOwnerPreviewKey(rec, chatKey, showChat, codeView);
   // an approval or question of this chat is still open (the Needs-you model: answered, expired or its turn over closes it)
   const needs = !!chatKey && asksIn(s, chatKey).length > 0;
   // What the agent says is left in the background. Its count can hold a command, which has no row, so nothing is
@@ -971,6 +1076,9 @@ export function SessionView() {
   // open, so it is never "not looked at" here.
   const laneMark = lane && rec.status === "running" && !rec.paused ? laneMarkOf(laneStatus(laneFactsOf(rec, laneOf(chatKey), turn, needs ? 1 : 0)), false, capsuleOf(c?.turn)) : null;
   const termMark = mode === "terminal" ? terminalMark(rec, ss.unseen[rec.id]) : null;
+  // the mode in force, as the box's chip reads it, when it skips every ask and the agent runs (item 355)
+  const modeNow = ss.live[rec.id]?.mode ?? rec.mode;
+  const skipMode = rec.status === "running" && skipsEveryAsk(rec.agent, modeNow) ? modeNow : undefined;
   const status = rec.paused
     ? t("resume.pausedShort")
     : rec.view === "terminal" && canToggle
@@ -1004,6 +1112,12 @@ export function SessionView() {
           <span className="head-title" data-testid="session-title" title={name}>
             {name}
           </span>
+          {/* Bypass or Full access in force (item 355): the chip's words, marked beside the lane's name while it is on */}
+          {skipMode && (
+            <span className="ss-head-skip" data-testid="session-skip-mark" data-mode={skipMode} title={modeHint(skipMode, rec.agent)}>
+              {modeLabel(skipMode, rec.agent)}
+            </span>
+          )}
           {/* the same order as the row's second line: where, then which agent; the owner's header has neither, nor the request's link */}
           {!ownerHead && (
             <span className="ss-head-path" title={rec.cwd}>
@@ -1056,12 +1170,22 @@ export function SessionView() {
         {lane && <span className="ss-step-slot" ref={setStepSlot} />}
         {/* the owner has no pane, so a running preview's state and its Stop are said here, in one line */}
         {ownerHead && <OwnerPreview chatKey={chatKey!} />}
-        {(showRight || lane) && (
+        {!ownerHead && termOwnerKey && <OwnerPreview chatKey={termOwnerKey} />}
+        {(showRight || lane || !!termPreview) && (
           <div className="head-right ss-head-right" data-testid="head-right">
             {lane && showChat && !ownerHead && <ForkLaneAction id={rec.id} />}
             {/* only while the switch is on and the lane is here (item 163n) */}
             {lane && showChat && !ownerHead && <OpenLaneAction laneId={rec.id} />}
             {lane && showChat && !ownerHead && <PaneToggle />}
+            {termPreview && (
+              <TerminalPreviewToggle
+                previewKey={termPreview.key}
+                away={termAway}
+                buttonRef={(el) => {
+                  termPreviewToggleRef.current = el;
+                }}
+              />
+            )}
             {canToggle && !rec.forkFrom && !ownerHead && (
               <button
                 type="button"
@@ -1080,32 +1204,53 @@ export function SessionView() {
           </div>
         )}
       </header>
-      {mode === "terminal" && !showChat && groupOf(sp.groups, rec.id) ? (
-        // a TERMINALS session in a split: every pane shows, each as its session is (running, paused, ended)
-        <SplitView main={rec} pane={(r) => <SplitPane rec={r} />} />
-      ) : showChat ? (
-        lane ? <LaneSplit rec={rec} chatKey={chatKey!} chat={c} slot={stepSlot} view={codeView} /> : <ChatPane rec={rec} chatKey={chatKey!} />
-      ) : rec.paused || ((rec.status === "exited" || rec.status === "failed") && !getSessions().hasTerm(rec.id)) ? (
-        <TerminalIdle rec={rec} />
-      ) : rec.view === "chat" && mode !== "terminal" ? (
-        // a Hermes folder chat between its first message and the bridge's chat id: not a reason to start a terminal
-        <div className="pane ss-chat" data-testid="session-chat">
-          <div className="thread" data-testid="timeline">
-            <div className="day">{rec.status === "failed" ? (rec.error ? tr("ss.couldNotStartWhy", { agent: label, error: rec.error }) : tr("ss.agentCouldNotStart", { agent: label })) : tr("ss.startingAgent", { agent: label })}</div>
-          </div>
-        </div>
-      ) : (
-        <>
-          {/* a new key after Restart: a fresh terminal for the program started again. A TERMINALS session can split
-              (once split, the branch above draws every pane) */}
-          {mode === "terminal" ? (
-            <TerminalPane key={`${rec.id}-term-${getSessions().termRun(rec.id)}`} rec={rec} splits />
+      {(() => {
+        const body =
+          mode === "terminal" && !showChat && groupOf(sp.groups, rec.id) ? (
+            // a TERMINALS session in a split: every pane shows, each as its session is (running, paused, ended)
+            <SplitView main={rec} pane={(r) => <SplitPane rec={r} />} />
+          ) : showChat ? (
+            lane ? <LaneSplit rec={rec} chatKey={chatKey!} chat={c} slot={stepSlot} view={codeView} /> : <ChatPane rec={rec} chatKey={chatKey!} />
+          ) : rec.paused || ((rec.status === "exited" || rec.status === "failed") && !getSessions().hasTerm(rec.id)) ? (
+            <TerminalIdle rec={rec} />
+          ) : rec.view === "chat" && mode !== "terminal" ? (
+            // a Hermes folder chat between its first message and the bridge's chat id: not a reason to start a terminal
+            <div className="pane ss-chat" data-testid="session-chat">
+              <div className="thread" data-testid="timeline">
+                <div className="day">{rec.status === "failed" ? (rec.error ? tr("ss.couldNotStartWhy", { agent: label, error: rec.error }) : tr("ss.agentCouldNotStart", { agent: label })) : tr("ss.startingAgent", { agent: label })}</div>
+              </div>
+            </div>
           ) : (
-            <TerminalPane key={`${rec.id}-term-${getSessions().termRun(rec.id)}`} rec={rec} />
-          )}
-          {!canToggle && isEnded(rec) && <Ended rec={rec} />}
-        </>
-      )}
+            <>
+              {/* a new key after Restart: a fresh terminal for the program started again. A TERMINALS session can split
+                  (once split, the branch above draws every pane) */}
+              {/* the refusal of Back to chat (its program could not be closed): the chat's composer, which shows a session's note, is not
+                  mounted in this view, so without this the button would seem to do nothing (CodeRabbit on #615) */}
+              {rec.view === "terminal" && canToggle && <TermNote text={ss.notes[rec.id]} />}
+              {mode === "terminal" ? (
+                <TerminalPane key={`${rec.id}-term-${getSessions().termRun(rec.id)}`} rec={rec} splits />
+              ) : (
+                <TerminalPane key={`${rec.id}-term-${getSessions().termRun(rec.id)}`} rec={rec} />
+              )}
+              {!canToggle && isEnded(rec) && <Ended rec={rec} />}
+            </>
+          );
+        return termPreview ? (
+          <TerminalLaneSplit
+            previewKey={termPreview.key}
+            laneDir={termPreview.dir}
+            away={termAway}
+            onRestoreFocus={() => termPreviewToggleRef.current?.focus()}
+            // the toggle is disabled while the terminal is in another window, so focus goes to an enabled header control or
+            // falls back to a surviving button in the moved-terminal placeholder
+            onAwayFocus={() => focusTerminalAwayFallback(termPreviewToggleRef.current)}
+          >
+            {body}
+          </TerminalLaneSplit>
+        ) : (
+          body
+        );
+      })()}
     </>
   );
 }

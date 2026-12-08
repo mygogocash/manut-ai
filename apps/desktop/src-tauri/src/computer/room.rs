@@ -373,7 +373,13 @@ fn secret_spans(word: &str) -> Vec<(usize, usize)> {
     let Some((decoded, from)) = decode_all(raw) else { return vec![(0, raw.len())] };
     let norm = normalized(&decoded);
     let token = |b: u8| b.is_ascii_alphanumeric() || b"-._~%".contains(&b);
-    let find = |at: usize, path: &str| norm[at..].windows(path.len()).position(|w| w == path.as_bytes()).map(|i| at + i);
+    // Guard slice bounds and non-empty path length so `windows` can never panic even on edge offsets.
+    let find = |at: usize, path: &str| {
+        if path.is_empty() {
+            return None;
+        }
+        norm.get(at..)?.windows(path.len()).position(|w| w == path.as_bytes()).map(|i| at + i)
+    };
     let mut spans = Vec::new();
     let mut at = 0;
     while let Some((p, path)) = LINK_PATHS.iter().filter_map(|path| find(at, path).map(|p| (p, path))).min_by_key(|(p, _)| *p) {
@@ -602,8 +608,8 @@ pub struct Ask {
 pub enum Decision {
     /// Nothing to ask: listing the apps, or looking at an app already allowed in this chat.
     Free,
-    /// A card for the person.
-    Card(Ask),
+    /// A card for the person (boxed so `Free` and `Refuse` stay compact on the stack).
+    Card(Box<Ask>),
     /// Never: computer use does not do it, and says why.
     Refuse(String),
 }
@@ -849,7 +855,7 @@ impl Room {
                 if self.state.lock().unwrap().allowed.contains(&key) {
                     return Ok(Decision::Free);
                 }
-                Ok(Decision::Card(Ask { shown: shown("look"), target: Target::App { key } }))
+                Ok(Decision::Card(Box::new(Ask { shown: shown("look"), target: Target::App { key } })))
             }
             CLICK | SET => {
                 let i = index_arg(args, "element_index").ok_or("Name the control by its `element_index` from the latest `get_app_state`.")?;
@@ -890,7 +896,7 @@ impl Room {
                 }
                 s.picture = self.card_picture(&place);
                 let target = Target::Node { pid: app.pid, role: n.role, label: n.label, handle, value: s.text.clone(), held, place };
-                Ok(Decision::Card(Ask { shown: s, target }))
+                Ok(Decision::Card(Box::new(Ask { shown: s, target })))
             }
             KEY => {
                 let chord = keys::parse(text_arg(args, "key").ok_or("Name the key (`key`), for example \"Return\" or \"Cmd+S\".")?)?;
@@ -910,7 +916,7 @@ impl Room {
                     return Err("The keyboard is in a password field, and computer use never types into one.".into());
                 }
                 let s = Shown { window: Some(focus.window.title.clone()), control: focus.control.as_ref().map(|(n, _)| control_name(n)), keys: Some(chord.shown()), ..shown("key") };
-                Ok(Decision::Card(Ask { shown: s, target: Target::Key { pid: app.pid, aim: Aim::of(&focus), chord, code } }))
+                Ok(Decision::Card(Box::new(Ask { shown: s, target: Target::Key { pid: app.pid, aim: Aim::of(&focus), chord, code } })))
             }
             MENU => {
                 let path: Vec<String> = args
@@ -931,7 +937,7 @@ impl Room {
                 }
                 self.front_not_own(app.pid)?;
                 let s = Shown { menu: Some(path.clone()), ..shown("menu") };
-                Ok(Decision::Card(Ask { shown: s, target: Target::Menu { pid: app.pid, path } }))
+                Ok(Decision::Card(Box::new(Ask { shown: s, target: Target::Menu { pid: app.pid, path } })))
             }
             other => Err(format!("{other} is not a computer use tool.")),
         }
@@ -1195,7 +1201,7 @@ mod tests {
 
     fn card(r: &Room, tool: &str, args: &Value) -> Ask {
         match r.ask(tool, args) {
-            Decision::Card(a) => a,
+            Decision::Card(a) => *a,
             Decision::Free => panic!("{tool} was free"),
             Decision::Refuse(w) => panic!("{tool} was refused: {w}"),
         }
@@ -1919,7 +1925,7 @@ mod tests {
             include_str!("../../../../web/src/approve/strings.ts"),
             include_str!("../../../../web/src/delete/strings.ts"),
             include_str!("../../../../web/src/join/strings.ts"),
-            include_str!("../../../../web/src/app/strings.ts"),
+            include_str!("../../../../../packages/mobile-ui/src/strings/app.ts"),
         ] {
             titles.extend(src.lines().filter(|l| l.trim_start().starts_with("documentTitle: \"")).map(|l| l.split('"').nth(1).unwrap().to_string()));
         }
@@ -1973,5 +1979,13 @@ mod tests {
         assert_eq!(role_words("AXTextArea"), "text area");
         assert_eq!(role_words("AXButton"), "button");
         assert_eq!(role_words(""), "element");
+    }
+
+    #[test]
+    fn decision_boxes_ask_to_stay_compact_on_the_stack() {
+        assert!(std::mem::size_of::<Decision>() <= 32, "Decision grew to {} bytes", std::mem::size_of::<Decision>());
+        assert!(secret_spans("").is_empty());
+        assert!(secret_spans("/approve/").is_empty());
+        assert_eq!(secret_spans("/approve/secret-token-123").len(), 1);
     }
 }

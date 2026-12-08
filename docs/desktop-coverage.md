@@ -27,6 +27,9 @@ Nothing here changes the plan. The rows proposed at the end are for the lead to 
   Comparing its boards with this list is one of the proposed rows. Row 237 (4 Dec) compared the boards the documents
   and the code quote and added plan rows 237a to 237h (`docs/decisions/237-canvas-audit.md`); the boards no document
   quotes are row 237d's. Its two finds here were the job page and the activity log; row 237a (4 Dec) added the job page's three answers to "not yet" under Sessions and history, and the activity log is not in the tables yet.
+  Row 237d (7 Dec) read every board with the canvas open, against these tables, the code and the chat-first redesign:
+  its gaps are plan rows 237l to 237x, the canvas's own fixes are row 237y and the To review boards no row builds are
+  the owner's row 237z (`docs/decisions/237d-canvas-rest.md`). The tables' counts are not changed, as row 237 left them.
 
 ## How to read it
 
@@ -731,7 +734,7 @@ project, pictures of a preview), and `:126` (Report a problem, 105). `:73` is st
 | Several windows | done | `docs/paradev-parity.md:228` | `src/windows/secondWindowSetting.ts` (key `manut.secondWindow`), `src/windows/laneProjection.ts` | 163, 191 |  |
 | Source control page: git, gh and glab versions and sign-in | done | `docs/code-editor.md:1970` | `src/settings/SourceControlPage.tsx`; `src-tauri/src/source_tools.rs`; `src-tauri/src/gh_me.rs` | 75 |  |
 | Source control page: git, gh and glab with versions and accounts, how pull requests merge | done | `docs/code-editor.md:265` | `src/settings/SourceControlPage.tsx`; `src-tauri/src/source_tools.rs`; `src/lib/sourceControl.ts` | 75, 100b |  |
-| Stop is Esc and can have other keys | done | `docs/keys.md:22-23` | `src/app/keys.ts` (`stop`) | 99 |  |
+| Stop is Esc and can have other keys (a bare Esc leaves a turn that waits on an ask alone, item 357) | done | `docs/keys.md:22-23` | `src/app/keys.ts` (`stop`) | 99 |  |
 | Submodules never entered by automatic runs; their config is read first | done | `docs/code-editor.md:2153` | `src-tauri/src/lane.rs` risky_setting:394; `src-tauri/src/lane_diff.rs` | 90 |  |
 | Team faces move by the kit's keyframes | done | `docs/motion.md:111-113` | `src/ui/Avatar.tsx`, `e2e/faces.spec.ts` | 85a |  |
 | Team's Pause everyone is a quiet button, not red | done | `docs/design-audit.md:90` | unchecked (the component and its style were not opened; the doc says fixed in 85i) | 85i |  |
@@ -899,7 +902,7 @@ project, pictures of a preview), and `:126` (Report a problem, 105). `:73` is st
 | The App Store edition | owner | `docs/app-store.md` | `src-tauri/src/app_store.rs`, `src/appStore.ts` | 119, 123, 124 | the owner's steps (`docs/app-store.md:151-158`) |
 | A macOS desktop app | done | `docs/paradev-parity.md:71` | `src-tauri/Info.plist`, `src-tauri/Entitlements.plist` | none |  |
 | A nightly channel | done | `docs/releasing.md:71` | `.github/workflows/nightly-desktop.yml` builds alpha (`BRANCH: alpha`) | 111d, 195 | `docs/releasing.md:71`, `:79` and `:178` still name pilot/week-1 |
-| Five tones from the Android Open Source Project, shipped with notices | done | `docs/sounds.md:29-34` | `src/assets/sounds/` (5 WAV and `AndroidSoundSources.json`), `THIRD_PARTY_NOTICES.md`, `CREDITS.md` | 131 |  |
+| Five tones from the Android Open Source Project, shipped with notices | done | `docs/sounds.md:29-34` | `src/assets/sounds/` (5 AAC `.m4a` and `AndroidSoundSources.json`), `THIRD_PARTY_NOTICES.md`, `CREDITS.md` | 131 |  |
 | Open source, on the person's own agents and plans | done | `docs/paradev-parity.md:70` | `LICENSE` (repo root, MIT), `THIRD_PARTY_NOTICES.md` | 111a |  |
 | The licence | done | row 111a | `LICENSE` (MIT) | 111a | `README.md:139` says there is none; the owner confirms the legal name |
 | The microphone and speech usage lines and the audio-input entitlement | done | `docs/voice.md:77-80` | `src-tauri/Info.plist`, `src-tauri/Entitlements.plist` | 81 |  |

@@ -8,7 +8,9 @@ import type { Machines } from "@manut/machine-client";
 import type { Platform, VoiceEngines } from "@manut/voice";
 import { createContext, useContext, useMemo, useState, type ComponentType, type ReactNode } from "react";
 import type { CloudTransport } from "./cloud/client";
+import type { CloudControlsFactory } from "./controls/cloudControls";
 import type { OfflineStore } from "./offline/model";
+import type { RemoveChatWords } from "./strings/removeChat";
 import type { HostSettings } from "./settings/model";
 import { createMemoryPrefsStore, type MobilePrefsStore } from "./prefsSchema";
 import type { PinnedTab } from "./shell/model";
@@ -56,11 +58,17 @@ export interface WorkspaceChats {
   readonly chats: readonly WorkspaceChat[];
   pin(id: string, pinned: boolean): Promise<boolean>;
   open(id: string): void;
+  /** Opens the shared approval-core removal flow for a cloud chat (owner only; omitted for helpers). */
+  remove?: (chat: { readonly id: string; readonly title: string }) => void;
+  /** True while offline: Remove stays disabled so no removal can start without a connection. */
+  offline?: boolean;
+  /** Optional localized copy for the Remove action; defaults to `removeChatEn`. */
+  removeWords?: Pick<RemoveChatWords, "remove" | "removeNamed" | "offline">;
 }
 
 export interface MobileHost {
   /** The Your Mac page: pairing with a Mac, the Macs paired, and each one's controls. It is the web app's own tab
-   *  (apps/web/src/app/mac/MacTab.tsx), which the host draws with its own words, backend and Practice mode, since its
+   *  (packages/mobile-ui/src/mac/MacTab.tsx), which the host draws with its own words, backend and Practice mode, since its
    *  pairing, passkeys, camera and terminal are each the platform's. The frame shows it before any Mac is paired and on
    *  its More page. */
   YourMac: ComponentType<YourMacProps>;
@@ -76,6 +84,10 @@ export interface MobileHost {
    *  frame's account card signs in and lists the workspaces through it, beside the Your Mac page. Null where there is no
    *  cloud to reach: a build with no API, and practice, which reaches nothing. */
   cloud?: CloudTransport | null;
+  /** Live More and Settings controls for a signed-in workspace (item 344d): workspace switcher, Budget, Scheduled,
+   *  Customize, Sites and Data controls through the host's cloud client once signed in, with owner vs helper scoping.
+   *  Null or absent leaves them off (Practice mode, unpaired/signed-out Mac-only hosts). */
+  controls?: CloudControlsFactory | null;
   /** The sealed offline copy (item 345): the iPhone's `manut-offline` plugin (apps/phone/src/offline.ts), which keeps
    *  nothing until the person turns it on in Settings › Storage. None, or null, where chats live in memory only: the web at
    *  `/app/`, practice, and a build with no plugin. Signing out clears it. */

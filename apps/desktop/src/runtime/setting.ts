@@ -9,6 +9,11 @@
 
 export const RUNTIME_KEY = "manut.runtime";
 
+/** How a shop made in Practice begins its id, numbered from 1 again at every start (mock/host.ts `makeShop`): such a
+ *  shop lasts one run, so what the app keeps for it does too (runtime/index.ts `teamLasts`). Kept here so `runtime/index.ts`
+ *  can check `teamLasts` without statically pulling `runtime/mock/shops.ts` into the first-load bundle. */
+export const MADE_SHOP = "practice:made-";
+
 export type RuntimeSetting = { mode: "practice" } | { mode: "connected"; origin: string };
 
 export type OriginRefusal = "empty" | "not_url" | "not_https" | "has_path" | "has_credentials";

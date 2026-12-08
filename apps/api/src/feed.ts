@@ -90,6 +90,7 @@ type Ticket = { tenant: string; session: string; role: "owner" | "helper"; at: n
 
 const FEED_TAG = "feed";
 const SHA256_HEX = /^[0-9a-f]{64}$/;
+const encoder = new TextEncoder();
 const sessionTag = (session: string) => `session:${session}`;
 
 function json(data: unknown, status = 200, headers: Record<string, string> = {}): Response {
@@ -153,7 +154,7 @@ async function mintTicket(request: Request, url: URL, env: PeopleEnv, flags: Fee
   if (kept?.status === 429) return kept;
   await kept?.body?.cancel();
   if (!kept?.ok) return json({ error: "feed_unavailable" }, 503);
-  const ticket = `${base64url(new TextEncoder().encode(caller.shop))}.${secret}`;
+  const ticket = `${base64url(encoder.encode(caller.shop))}.${secret}`;
   return json({ feed: "on", protocol: FEED_PROTOCOL, ticket, expiresIn: Math.floor(ShopFeed.ticketMs / 1000) }, 200,
     { "cache-control": "no-store" });
 }
