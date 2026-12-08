@@ -2123,6 +2123,12 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
         ? practiceChatByLink(PRACTICE_SHOPS, shop, thread, now())
         : { status: 401, body: { error: "signed_out", emailSignIn: !signInOff() } };
     },
+    // Practice mode draws its receipts from sample data (receipt/demo.ts) and never asks the API; a pretend workspace has no
+    // payments, so any read is the one refusal.
+    webReceipt: async () => {
+      await quiet(() => undefined);
+      return { status: 404, body: { error: "receipt_not_found" } };
+    },
     // Practice mode keeps the toggle in memory, and has no push key: nothing can reach a phone from a pretend workspace.
     webNotify: async (shop) => {
       await quiet(() => undefined);
