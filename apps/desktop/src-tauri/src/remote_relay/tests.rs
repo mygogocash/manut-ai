@@ -8,6 +8,10 @@ use std::sync::mpsc;
 
 const DEVICE: &str = "D1E2F3A4-B5C6-4D7E-8F90-A1B2C3D4E5F6";
 const STRANGER: &str = "0A0B0C0D-0E0F-4A1B-8C2D-3E4F5A6B7C8D";
+fn b64(bytes: &[u8]) -> String {
+    data_encoding::BASE64.encode(bytes)
+}
+
 const HASH: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
 fn key_pair() -> EcdsaKeyPair {
@@ -159,10 +163,7 @@ fn handshake(link: &mut Link, env: &FakeEnv, stream: u32) -> (TestPhone, u64) {
     assert_eq!(frames.len(), 1, "the welcome");
     let finish = phone.finish(&frames[0].1).unwrap();
     link.on_binary(&bin(stream, &finish), env);
-    let session = match link.streams.get(&stream) {
-        Some(Stream::Open { id, .. }) => *id,
-        other => panic!("not open: {other:?}"),
-    };
+    let session = link.streams.session_of(stream).expect("open");
     (phone, session)
 }
 

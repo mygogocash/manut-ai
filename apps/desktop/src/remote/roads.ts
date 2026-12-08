@@ -9,9 +9,10 @@
 //   keeps its own number when no other stream has it, and otherwise is given one that is free. A frame or a close the host
 //   sends goes back down the road its stream came by, under that road's own number.
 // - A road taken away closes every stream that came by it, as its phones see their socket close.
-// - A road whose socket the shell holds (the relay's since item 206d, shellRelay.ts) hands the host a phone's session
-//   already open (`onSession`) and each whole message on it (`onMessage`), and takes each message to send whole
-//   (`sendMessage`): its frames never reach the page. The pairing door's streams still come as frames.
+// - A road whose streams end in the shell (the relay's since item 206d, shellRelay.ts, and the doors' since item 206g,
+//   door.ts) hands the host a phone's session already open (`onSession`) and each whole message on it (`onMessage`), and
+//   takes each message to send whole (`sendMessage`): its frames never reach the page. The pairing door's streams still
+//   come as frames.
 import type { ApnsTarget } from "@manut/remote-channel";
 import type { LinkEvents, RelayPresence } from "./link";
 import type { LiveCounts } from "./live";

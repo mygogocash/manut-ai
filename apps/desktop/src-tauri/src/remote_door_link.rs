@@ -1,0 +1,210 @@
+//! The shell's end of a door's streams (item 206g; docs/remote-access.md, "The doors' streams in the core"). Until it, the tailnet's
+//! door (`remote_door.rs`) and the local network's door (`local_door.rs`) handed the page every stream's `open`, each raw
+//! frame and its `close` over a Tauri channel, and the page passed each frame to the shell's session table and back. So
+//! every frame of a phone's session crossed the page twice, and a reload of the page, which made the door again, ended
+//! every phone on it. Now a door's events come here, and are handled exactly as the relay's socket handles its own
+//! (`remote_streams.rs`, shared with `remote_relay.rs`):
+//!
+//! - A stream for a phone the record keeps is answered here: its hello (admitted only while the switch is on, read inside
+//!   the session table's lock, and only while the server now running serves phones), its finish, and every record. The
+//!   page is handed the open session and each whole message, and hands back each whole message to send.
+//! - A stream for any other device is the pairing door's: its raw frames still reach the page, which makes a new phone's K
+//!   until row 206h, and the page may send raw frames on that stream only.
+//! - The door outlives a reload of the page. Main's page beginning to load another lets go of its channel (`detach_page`),
+//!   events queue meanwhile within the same limits as the relay's, and the next page's `tailscale_door_on` or
+//!   `local_door_on` for the same host attaches to the running door instead of making a new one, and is handed the
+//!   sessions still open and what waited.
+//!
+//! A door's events come from its phones' threads, one of them while that door holds its own table of phones (a newer
+//! socket replacing an older one). So this never calls into the door while it holds its own lock: what it sends is
+//! gathered first (`Pending`) and handed to the door after the lock is let go, and a stream the door closed asks nothing of
+//! the door. Nothing here is logged, and no error names a key, a token, a frame or a message.
+
+use std::sync::{Arc, Mutex};
+
+use serde_json::Value;
+
+use crate::lock::LockOrRecover;
+use crate::remote_channel::Sessions;
+use crate::remote_door::{DoorEvents, DoorWire};
+use crate::remote_streams::{Road, Sink, Snapshot, Streams};
+
+/// What the hub reads from the shell at the moment of use. The real one reads the switch and the process's session table;
+/// a test's hands in its own.
+pub trait Env: Send + Sync + 'static {
+    fn switch_on(&self) -> bool;
+    fn sessions(&self) -> &Mutex<Sessions>;
+}
+
+pub struct ShellEnv;
+
+impl Env for ShellEnv {
+    fn switch_on(&self) -> bool {
+        crate::remote_keys::gate().is_on()
+    }
+
+    fn sessions(&self) -> &Mutex<Sessions> {
+        &crate::remote_channel::SESSIONS
+    }
+}
+
+/// One thing for the door to do, gathered while the hub holds its lock.
+enum Wire {
+    Frame(u32, Vec<u8>),
+    Close(u32),
+}
+
+/// The door's side of the streams' `Road`, gathered and handed to the door once the hub's lock is let go. It holds what one
+/// event or one command sends, at most one whole message's frames (`remote_channel::MAX_MESSAGE_BYTES`) and a close. A door
+/// is always up, and bounds what waits for each phone itself (`remote_door::OUT_BYTES_MAX`, four of the largest messages): past it the
+/// door shuts that phone's socket, and the hub hears the stream close.
+#[derive(Default)]
+struct Pending(Vec<Wire>);
+
+impl Road for Pending {
+    fn frame(&mut self, stream: u32, payload: &[u8]) -> bool {
+        self.0.push(Wire::Frame(stream, payload.to_vec()));
+        true
+    }
+
+    fn room(&self, _frames: &[Vec<u8>]) -> bool {
+        true
+    }
+
+    fn close(&mut self, stream: u32) {
+        self.0.push(Wire::Close(stream));
+    }
+
+    fn up(&self) -> bool {
+        true
+    }
+}
+
+pub struct Hub {
+    streams: Mutex<Streams>,
+    wire: Mutex<Option<DoorWire>>,
+    env: Arc<dyn Env>,
+}
+
+impl Hub {
+    pub fn new(env: Arc<dyn Env>) -> Arc<Hub> {
+        Arc::new(Hub { streams: Mutex::new(Streams::new("data")), wire: Mutex::new(None), env })
+    }
+
+    /// The door this hub sends through, given once the door is made (`Door::with_hub`).
+    pub fn set_wire(&self, wire: DoorWire) {
+        *self.wire.lock_or_recover() = Some(wire);
+    }
+
+    /// Hands what was gathered to the door, with no lock of the hub's held. A door that is gone takes nothing.
+    fn flush(&self, out: Pending) {
+        if out.0.is_empty() {
+            return;
+        }
+        let Some(wire) = self.wire.lock_or_recover().clone() else { return };
+        for w in out.0 {
+            match w {
+                Wire::Frame(stream, payload) => {
+                    wire.send(stream, payload);
+                }
+                Wire::Close(stream) => {
+                    wire.close(stream);
+                }
+            }
+        }
+    }
+
+    /// Runs `f` on the streams under their lock with a fresh `Pending`, then hands the door what it gathered.
+    fn with<T>(&self, f: impl FnOnce(&mut Streams, &mut Pending, &Mutex<Sessions>) -> T) -> T {
+        let mut out = Pending::default();
+        let result = {
+            let mut streams = self.streams.lock_or_recover();
+            f(&mut streams, &mut out, self.env.sessions())
+        };
+        self.flush(out);
+        result
+    }
+
+    /// A page attaches: the pairing door's streams end, and it is handed the phones' sessions still open on this door and
+    /// the messages queued for them. Nothing else queued is handed again: the opens and closes are what the snapshot says.
+    pub fn attach(&self, page: Sink) -> Snapshot {
+        self.with(|s, out, sessions| s.attach(page, &|_| false, out, sessions))
+    }
+
+    /// The page is going: what arrives now waits for the next.
+    pub fn detach(&self) {
+        self.streams.lock_or_recover().detach();
+    }
+
+    /// One whole message for the phone whose session `session` is open on `stream` (`Streams::page_message`).
+    pub fn page_message(&self, stream: u32, session: u64, message: &[u8]) -> Result<(), &'static str> {
+        self.with(|s, out, sessions| s.page_message(stream, session, message, out, sessions))
+    }
+
+    /// One frame of the pairing door's stream; refused for a phone's session and for a stream the door did not open.
+    pub fn page_frame(&self, stream: u32, payload: &[u8]) -> Result<bool, &'static str> {
+        self.with(|s, out, _| s.page_frame(stream, payload, out))
+    }
+
+    /// The page ends a stream it was handed; false for any other number, which is left alone.
+    pub fn page_close(&self, stream: u32) -> bool {
+        self.with(|s, out, sessions| s.page_close(stream, out, sessions))
+    }
+
+    /// Every stream ends on the Mac's side (the switch went off, or a different origin was kept); the door stays, and a
+    /// phone's next hello meets the switch as it then is.
+    pub fn end_all(&self) {
+        self.with(|s, out, sessions| s.end_all("closed", out, sessions));
+    }
+
+    /// How many events wait for a page, for the tests.
+    #[cfg(test)]
+    pub fn queued(&self) -> usize {
+        self.streams.lock_or_recover().queued()
+    }
+
+    /// The door stopped: every session ends, and nothing more reaches any page.
+    pub fn stop(&self) {
+        self.streams.lock_or_recover().stop(self.env.sessions());
+    }
+}
+
+impl DoorEvents for Hub {
+    fn open(&self, stream: u32, device: &str) {
+        // Read at the moment the stream opens: a webhook-only server, or one reset by the switch, serves no phone.
+        let allow = self.env.switch_on() && self.env.sessions().lock_or_recover().serves_phones();
+        self.with(|s, out, sessions| s.on_open(stream, device.to_owned(), allow, out, sessions));
+    }
+
+    fn frame(&self, stream: u32, payload: &[u8]) {
+        let env = self.env.clone();
+        let switch_on = move || env.switch_on();
+        self.with(|s, out, sessions| s.on_frame(stream, payload, &switch_on, out, sessions));
+    }
+
+    fn close(&self, stream: u32, reason: &str) {
+        // The door may hold its table of phones here, so nothing is asked of it: `closed_by_road` gathers nothing.
+        self.streams.lock_or_recover().closed_by_road(stream, reason, self.env.sessions());
+    }
+}
+
+/// The page's channel as a sink: false once it cannot be reached.
+pub fn page_sink(events: tauri::ipc::Channel<Value>) -> Sink {
+    Box::new(move |event| events.send(event.clone()).is_ok())
+}
+
+/// What a page that opened or attached to a door is handed with the door's own answer.
+#[derive(serde::Serialize, Debug)]
+pub struct Attached {
+    pub sessions: Vec<Value>,
+    pub queued: Vec<Value>,
+}
+
+impl From<Snapshot> for Attached {
+    fn from(s: Snapshot) -> Self {
+        Attached { sessions: s.sessions, queued: s.queued }
+    }
+}
+
+#[cfg(test)]
+mod tests;
