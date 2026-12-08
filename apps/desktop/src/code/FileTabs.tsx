@@ -52,14 +52,31 @@ export function FileTabs({ dir, tabs, selected, leading, onOpen }: { dir: string
   const hold = (path: string, el: HTMLElement | null) => { if (el) held.current.set(path, el); else held.current.delete(path); };
   // A close that waited (an auto save) is dropped when the lane changed or the row went away meanwhile.
   const generation = useRef(0);
-  useEffect(() => { const g = generation; setAsking(null); setFailed(null); return () => { g.current++; }; }, [dir]);
+  // A Save and close in flight: another answer would race it (Discard would drop the tab while the save may still fail), so an answer that
+  // arrives meanwhile is refused. The buttons stay enabled so the focus is never lost from the one the person pressed.
+  const [answering, setAnswering] = useState(false);
+  const answeringNow = useRef(false);
+  const rowRef = useRef<HTMLDivElement>(null);
+  useEffect(() => { const g = generation; setAsking(null); setFailed(null); answeringNow.current = false; setAnswering(false); return () => { g.current++; }; }, [dir]);
+  // Where focus goes when no tab is left to take it: the control that opens the folded tree, or the tree's own first button.
+  const fallback = () => rowRef.current?.closest(".lf")?.querySelector<HTMLElement>('.lf-fold, [data-testid="lane-files-quick"]') ?? null;
   const focusAfter = useRef<string | null>(null);
   useEffect(() => {
     const want = focusAfter.current;
     if (want === null) return;
     focusAfter.current = null;
-    (held.current.get(want) ?? held.current.get(selected ?? "") ?? [...held.current.values()][0])?.focus();
+    (held.current.get(want) ?? held.current.get(selected ?? "") ?? [...held.current.values()][0] ?? fallback())?.focus();
   });
+  // The last tab's own control is what holds focus, so focus moves to the fallback before that tab goes (a close that will succeed).
+  const leaveLast = () => { if (tabs.length <= 1) fallback()?.focus(); };
+  // A tab that closed cleanly ends its edit session and lets its buffer go, so the file is read afresh when it is opened again: a held
+  // buffer that is still `editing` would refuse the newer words from disk.
+  const settle = (path: string) => {
+    const flow = heldBuffer(dir, path);
+    if (!flow || isUnsaved(dir, path)) return;
+    flow.close();
+    releaseBuffer(dir, path, flow);
+  };
 
   const close = async (path: string) => {
     setFailed(null);
@@ -69,24 +86,32 @@ export function FileTabs({ dir, tabs, selected, leading, onOpen }: { dir: string
       await heldBuffer(dir, path)?.autoSave();
       if (gen !== generation.current) return;
     }
-    if (closeFileTab(dir, path, false, getHost())) { focusAfter.current = selected ?? ""; return; }
+    if (!isUnsaved(dir, path)) leaveLast();
+    if (closeFileTab(dir, path, false, getHost())) { settle(path); focusAfter.current = selected ?? ""; return; }
     setAsking(path);
   };
   const answer = async (path: string, how: "save" | "discard" | "cancel") => {
+    // One answer at a time: while a save is going, Discard and Cancel are refused (a refused Discard once closed a tab whose words were
+    // still held), and a Discard of a buffer that is busy is refused too, so the tab only closes when its words really went.
+    if (answeringNow.current) return;
     const flow = heldBuffer(dir, path);
+    if (how === "discard" && flow?.get().busy) return;
     const gen = ++generation.current;
     if (how === "cancel" || !flow) { setAsking(null); focusAfter.current = path; return; }
     if (how === "discard") {
       flow.discard();
+      leaveLast();
       closeFileTab(dir, path, true, getHost());
       releaseBuffer(dir, path, flow);
       setAsking(null); focusAfter.current = selected ?? "";
       return;
     }
-    await flow.save();
+    answeringNow.current = true; setAnswering(true);
+    try { await flow.save(); } finally { if (gen === generation.current) { answeringNow.current = false; setAnswering(false); } }
     if (gen !== generation.current) return;
     setAsking(null);
-    if (closeFileTab(dir, path, false, getHost())) focusAfter.current = selected ?? "";
+    if (!isUnsaved(dir, path)) leaveLast();
+    if (closeFileTab(dir, path, false, getHost())) { settle(path); focusAfter.current = selected ?? ""; }
     else { setFailed(path); focusAfter.current = path; }
   };
   const onKey = (e: React.KeyboardEvent, path: string) => {
@@ -98,23 +123,23 @@ export function FileTabs({ dir, tabs, selected, leading, onOpen }: { dir: string
     else if (e.key === "End") go(tabs.length - 1);
     else if (e.key === "Delete") { e.preventDefault(); void close(path); }
   };
-  return <div className="lf-tabrow" data-testid="lane-file-tabrow">
+  return <div className="lf-tabrow" data-testid="lane-file-tabrow" ref={rowRef}>
     {leading}
     <div role="tablist" aria-label={t("files.tabs")} className="lf-tabs">
       {tabs.map((tab) => <Tab key={tab.path} dir={dir} tab={tab} active={tab.path === selected} hold={hold} onKey={onKey}
         onOpen={onOpen} onClose={(p) => void close(p)} />)}
     </div>
-    {asking && <CloseAsk path={asking} onAnswer={(how) => void answer(asking, how)} />}
+    {asking && <CloseAsk path={asking} busy={answering} onAnswer={(how) => void answer(asking, how)} />}
     {failed && <p role="alert" className="lf-tab-failed">{t("files.closeSaveFailed", { name: nameOf(failed) })}</p>}
   </div>;
 }
 
 /** The question a tab with unsaved edits asks. It is not modal (the file stays readable), Save has the focus, and Escape is Cancel. */
-function CloseAsk({ path, onAnswer }: { path: string; onAnswer(how: "save" | "discard" | "cancel"): void }) {
+function CloseAsk({ path, busy, onAnswer }: { path: string; busy: boolean; onAnswer(how: "save" | "discard" | "cancel"): void }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => { ref.current?.querySelector<HTMLElement>("[data-first]")?.focus(); }, []);
-  return <div ref={ref} role="alertdialog" aria-modal="false" aria-label={t("files.closeAsk", { name: nameOf(path) })} className="lf-closeask" data-testid="lane-file-tab-ask"
-    onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onAnswer("cancel"); } }}>
+  return <div ref={ref} role="alertdialog" aria-modal="false" aria-busy={busy || undefined} aria-label={t("files.closeAsk", { name: nameOf(path) })} className="lf-closeask" data-testid="lane-file-tab-ask"
+    onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); if (!busy) onAnswer("cancel"); } }}>
     <p>{t("files.closeAsk", { name: nameOf(path) })}</p>
     <div className="lf-bar">
       <Button kind="primary" data-first testId="lane-file-tab-ask-save" onClick={() => onAnswer("save")}>{t("files.closeSave")}</Button>
