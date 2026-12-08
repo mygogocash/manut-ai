@@ -43,6 +43,9 @@ export interface JobRow {
   stage: JobStage;
   /** when it last moved: the time of its latest step */
   at: number;
+  /** the task document's revision, when the API gave one: it rises on every committed write, so History's search reads a job
+   *  again after an edit that moved neither `at` nor `stage` */
+  rev?: number;
 }
 
 /** How a message to one customer stands. `waiting` has not gone out yet. */
