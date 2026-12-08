@@ -2,7 +2,7 @@
 // over the last ten characters, and the chips that Skip leaves unanswered.
 import { describe, expect, it } from "vitest";
 import { EMPTY_SHOP, NAME_LIMIT, type ShopProfile } from "./shop";
-import { firstRunEntry, flowReduce, isFirstRunOpen, nameFrom, namePlace, problemsOf, startFlow, unanswered, type FlowEvent, type FlowState } from "./flow";
+import { firstRunEntry, flowReduce, isFirstRunOpen, nameFrom, namePlace, parseFirstRunAsk, parseFirstRunResume, problemsOf, startFlow, unanswered, type FlowEvent, type FlowState } from "./flow";
 
 const run = (s: FlowState, ...events: FlowEvent[]) => events.reduce(flowReduce, s);
 const fresh = () => startFlow("welcome", EMPTY_SHOP);
@@ -103,5 +103,60 @@ describe("the chips", () => {
     expect(unanswered(d)).toBe(true);
     expect(unanswered({ does: ["food"], places: [] })).toBe(false);
     expect(unanswered({ does: [], places: ["line"] })).toBe(false);
+  });
+});
+
+describe("resuming a mid-way first run and tracking skipped questions (item 329b)", () => {
+  it("parses a saved mid-way screen and draft, preserving mid-typing spaces and clamping name length", () => {
+    const saved: ShopProfile = { ...EMPTY_SHOP, shop: "Saved Name" };
+    expect(parseFirstRunResume(null, saved)).toBeNull();
+    expect(parseFirstRunResume("", saved)).toBeNull();
+    expect(parseFirstRunResume("{bad json", saved)).toBeNull();
+    expect(parseFirstRunResume("[]", saved)).toBeNull();
+    expect(parseFirstRunResume(JSON.stringify({ screen: "bogus", draft: {} }), saved)).toBeNull();
+
+    const mid = parseFirstRunResume(
+      JSON.stringify({ screen: "name", draft: { shop: " Northlight\nStudio ", does: ["food", "bad"], places: ["line", "nope"] } }),
+      saved,
+    );
+    expect(mid).toEqual({
+      screen: "name",
+      draft: { ...EMPTY_SHOP, shop: " Northlight Studio ", does: ["food"], places: ["line"] },
+    });
+
+    // Limit + 1 on the draft workspace name is cut to NAME_LIMIT.
+    const over = parseFirstRunResume(JSON.stringify({ screen: "name", draft: { shop: "a".repeat(NAME_LIMIT + 1) } }), saved);
+    expect(Array.from(over!.draft.shop)).toHaveLength(NAME_LIMIT);
+  });
+
+  it("keeps an intentionally cleared draft name and falls back to savedShop only when draft omits shop", () => {
+    const saved: ShopProfile = { ...EMPTY_SHOP, shop: "Northlight Studio" };
+    const cleared = parseFirstRunResume(JSON.stringify({ screen: "name", draft: { shop: "" } }), saved);
+    expect(cleared).toEqual({ screen: "name", draft: { ...EMPTY_SHOP, shop: "" } });
+
+    const missing = parseFirstRunResume(JSON.stringify({ screen: "about", draft: { does: ["service"] } }), saved);
+    expect(missing).toEqual({ screen: "about", draft: { ...EMPTY_SHOP, shop: "Northlight Studio", does: ["service"] } });
+  });
+
+  it("clamps an about resume snapshot with a blank name back to name so the user is never stranded", () => {
+    const empty = parseFirstRunResume(JSON.stringify({ screen: "about", draft: { shop: "   ", does: ["food"] } }), EMPTY_SHOP);
+    expect(empty).toEqual({ screen: "name", draft: { ...EMPTY_SHOP, shop: "   ", does: ["food"] } });
+  });
+
+  it("reopens on the saved mid-way screen until onboarded, then never opens on its own", () => {
+    const onName = parseFirstRunResume(JSON.stringify({ screen: "name", draft: { shop: "North" } }), EMPTY_SHOP);
+    const onAbout = parseFirstRunResume(JSON.stringify({ screen: "about", draft: { shop: "North", does: ["food"] } }), EMPTY_SHOP);
+    expect(firstRunEntry(null, onName)).toBe("name");
+    expect(firstRunEntry(null, onAbout)).toBe("about");
+    expect(firstRunEntry("1", onAbout)).toBeNull();
+  });
+
+  it("marks the in-chat skipped-question follow-up pending only when onboarded, explicitly pending, and still unanswered", () => {
+    expect(parseFirstRunAsk("pending", { does: [], places: [] }, "1")).toBe("pending");
+    expect(parseFirstRunAsk("pending", { does: [], places: [] }, null)).toBeNull();
+    expect(parseFirstRunAsk("done", { does: [], places: [] }, "1")).toBeNull();
+    expect(parseFirstRunAsk(null, { does: [], places: [] }, "1")).toBeNull();
+    expect(parseFirstRunAsk("pending", { does: ["food"], places: [] }, "1")).toBeNull();
+    expect(parseFirstRunAsk("pending", { does: [], places: ["line"] }, "1")).toBeNull();
   });
 });

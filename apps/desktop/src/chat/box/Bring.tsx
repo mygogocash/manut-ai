@@ -4,7 +4,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { t } from "../../i18n";
 import { composing } from "../../lib/ime";
-import { historyDays } from "../../pages/HistoryPage";
+import { historyDays } from "../../pages/historyDays";
 import { getStore, type Actions, type AppState } from "../../state/store";
 import { getSessions } from "../../sessions/sessions";
 import { getHost } from "../../sessions/host";

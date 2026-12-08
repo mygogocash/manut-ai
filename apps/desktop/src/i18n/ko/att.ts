@@ -24,4 +24,6 @@ export const att: Record<keyof typeof en, string> = {
   "att.manyShow": "파일 {n}개, {size}. 하나씩 보기",
   "att.manyHide": "파일 {n}개, {size}. 목록 닫기",
   "att.manyLeft": "{n}개는 첨부되지 않아요",
+  "att.smaller": "축소해서 보냄",
+  "att.shrinkFailed": "그림을 더 작게 만들지 못했어요",
 };

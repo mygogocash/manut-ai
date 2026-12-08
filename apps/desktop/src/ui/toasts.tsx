@@ -4,6 +4,7 @@
 // screen-reader sentence are the kit's (packages/ui-kit/src/Toast.tsx).
 import { useSyncExternalStore } from "react";
 import { ToastShelf, type ToastNote } from "@manut/ui-kit";
+import { maskSecrets } from "../lib/secrets";
 
 let notes: ToastNote[] = [];
 let next = 1;
@@ -18,9 +19,19 @@ const emit = () => listeners.forEach((l) => l());
  *  (CodeRabbit, 5 Dec 2026). */
 export function sayToast(text: string, extra?: (() => void) | Pick<ToastNote, "action" | "say">, key?: string): number {
   const id = next++;
-  const more: Partial<ToastNote> = typeof extra === "function" ? { undo: extra } : (extra ?? {});
+  // Mask visible and screen-reader toast strings at the single shelf entry point so accidental secrets in error or status messages never surface.
+  const safeText = maskSecrets(text);
+  const more: Partial<ToastNote> =
+    typeof extra === "function"
+      ? { undo: extra }
+      : extra
+        ? {
+            ...(extra.say !== undefined ? { say: maskSecrets(extra.say) } : {}),
+            ...(extra.action ? { action: { ...extra.action, label: maskSecrets(extra.action.label) } } : {}),
+          }
+        : {};
   const older = key === undefined ? undefined : keyed.get(key);
-  notes = [...notes.filter((n) => n.id !== older), { id, text, ...more }];
+  notes = [...notes.filter((n) => n.id !== older), { id, text: safeText, ...more }];
   if (key !== undefined) keyed.set(key, id);
   emit();
   return id;

@@ -1,4 +1,4 @@
-import { memo, type ReactNode } from "react";
+import { memo, useLayoutEffect, useRef, type ReactNode } from "react";
 import type { MessageItem } from "../../state/store";
 import { Avatar, SourceIcon } from "../../ui";
 import { LiveFace } from "./Typing";
@@ -47,6 +47,7 @@ export const Bubble = memo(function Bubble({
   onQuote,
   drawingsBy,
   onRegenerate,
+  flip,
   onStop,
   who,
   onRetry,
@@ -89,6 +90,8 @@ export const Bubble = memo(function Bubble({
   drawingsBy?: string;
   /** The chat's last answer (regenerate.ts): Regenerate beside Copy, which is Stop while the new answer is being written. */
   onRegenerate?: () => void;
+  /** The "1 / 2" flip between this answer and the ones it replaced (answerVersions.ts): `n` is the one shown, 1-based, of `m`. */
+  flip?: { n: number; m: number; onPrev: () => void; onNext: () => void };
   /** Stops the answer being written; the control is Stop in place of Regenerate while it is given and one is. */
   onStop?: () => void;
   /** An answer: the member who said it, by the name the team uses. The answer is an article named so (item 324). */
@@ -103,6 +106,25 @@ export const Bubble = memo(function Bubble({
    *  memoized. */
   queuedFor?: string;
 }) {
+  // The flip's two buttons. A step that leaves the focused arrow disabled hands focus to the other arrow, which is itself disabled until
+  // the step lands (at "2 / 2" Next is off), so the hand-over is noted here and made in the layout effect once the buttons have
+  // their new state, before the browser paints: a keyboard person is never dropped to the page. Hooks stay above the user bubble's
+  // early return.
+  const prevBtn = useRef<HTMLButtonElement>(null);
+  const nextBtn = useRef<HTMLButtonElement>(null);
+  const handOver = useRef<"prev" | "next" | null>(null);
+  const at = flip?.n;
+  useLayoutEffect(() => {
+    const to = handOver.current;
+    handOver.current = null;
+    (to === "next" ? nextBtn : to === "prev" ? prevBtn : null)?.current?.focus();
+  }, [at]);
+  const step = (dir: -1 | 1) => {
+    if (!flip) return;
+    const to = flip.n + dir;
+    if (dir < 0 ? to <= 1 : to >= flip.m) handOver.current = dir < 0 ? "next" : "prev";
+    (dir < 0 ? flip.onPrev : flip.onNext)();
+  };
   if (item.kind === "user") {
     // one being steered into the running answer reads as a plain sent message (messenger style), not a held one
     const held = !!item.held && !item.autoSteer;
@@ -232,10 +254,24 @@ export const Bubble = memo(function Bubble({
   // the answer's row (item 324, the design system's Message): Copy, then Regenerate (Stop while the new answer is written),
   // then the turn's cost. Always shown under the chat's last answer, on hover or focus under an earlier one. No runtime
   // reports a turn's cost to the chat yet, so the row says so, as the flow asks of a runtime that reports none.
-  const acts = !streaming && (shown.trim() || onRegenerate) && (
+  // a version with only media lines has no words to copy, but its flip must stay: the row is kept for it
+  const acts = !streaming && (shown.trim() || onRegenerate || (flip && flip.m > 1)) && (
     <div className={`msg-acts${last ? " last" : ""}`} role="group" aria-label={t("ans.acts")} data-testid="answer-acts">
       {/* "Copied" on the button for 2 seconds and in the box's toast for 4 (the flow's Copy); a copy the system blocked says only on
           the button, in its own words */}
+      {flip && flip.m > 1 && (
+        <span className="msg-flip" role="group" aria-label={t("ans.versionOf", { n: flip.n, m: flip.m })} data-testid="answer-flip">
+          <button type="button" className="msg-act" ref={prevBtn} onClick={() => step(-1)} disabled={flip.n <= 1} aria-label={t("ans.versionPrev")} data-testid="answer-flip-prev">
+            <Icon name="chevron-left" />
+          </button>
+          <span aria-hidden="true" data-testid="answer-flip-at">
+            {flip.n} / {flip.m}
+          </span>
+          <button type="button" className="msg-act" ref={nextBtn} onClick={() => step(1)} disabled={flip.n >= flip.m} aria-label={t("ans.versionNext")} data-testid="answer-flip-next">
+            <Icon name="chevron-right" />
+          </button>
+        </span>
+      )}
       {shown.trim() && <CopyButton className="msg-act" words text={() => shown} testId="copy-answer" onDone={bot ? () => sayInBox(bot, t("copy.done")) : undefined} />}
       {onRegenerate && (
         <button

@@ -1445,6 +1445,13 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
   async projectClone(url: string, path: string, onProgress?: (progress: CloneProgress) => void): Promise<NewProjectMade> {
     const m = url.trim().match(/^(?:https:\/\/(?:www\.)?github\.com\/)?([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9._-]{1,100}?)(?:\.git)?\/?$/);
     if (!m || m[2] === "." || m[2] === "..") throw new Error("not_github");
+    // What the folder held before the attempt, so a failure puts back exactly that: a folder that was empty stays empty, and only a
+    // branch this attempt made goes (CodeRabbit on #615).
+    const key = path.replace(/\/+$/, "");
+    const folderWas = this.g.__manutFolders?.[key];
+    // The fixture's own repository counts as having its branch even while the map is unset, as `branch()` and `laneWorktree()` read it.
+    const branchWas = this.g.__manutBranches ? this.g.__manutBranches[key]
+      : key === "/home/you/code/manut" ? "feat/session-controls" : undefined;
     const made = await this.projectNew(path);
     const g = this.g as unknown as {
       __manutCloneFails?: string[];
@@ -1467,8 +1474,11 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
       if (g.__manutCloneEmit === emit) delete g.__manutCloneEmit;
     }
     if (g.__manutCloneFails?.includes(`${m[1]}/${m[2]}`)) {
-      delete this.g.__manutFolders?.[made.folder];
-      if (!made.existed) delete this.g.__manutBranches?.[made.folder];
+      if (this.g.__manutFolders) {
+        if (folderWas === undefined) delete this.g.__manutFolders[made.folder];
+        else this.g.__manutFolders[made.folder] = folderWas;
+      }
+      if (this.g.__manutBranches && branchWas === undefined) delete this.g.__manutBranches[made.folder];
       throw new Error("clone_failed:fatal: repository not found");
     }
     this.log({ op: "project.clone", path: made.folder, name: `${m[1]}/${m[2]}` });

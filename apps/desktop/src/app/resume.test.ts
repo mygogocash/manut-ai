@@ -497,4 +497,29 @@ describe("a job's lanes (Ask several agents, item 102a)", () => {
     expect(parseResume(JSON.stringify({ ...good, sessions: [{ ...good.sessions[0], job: 7 }] }))!.sessions[0].job).toBeUndefined();
     expect(parseResume(JSON.stringify(buildResume(input(), T)))!.sessions[0].job).toBeUndefined();
   });
+
+  it("drops __proto__ while keeping legitimate bot names like prototype when parsing drafts and unsent words", () => {
+    const raw = JSON.stringify({
+      v: RESUME_VERSION,
+      at: T,
+      bot: "buddy",
+      view: "chat",
+      session: null,
+      panelOpen: false,
+      panelTab: "details",
+      runsFull: false,
+      runId: null,
+      drafts: { buddy: "hello" },
+      unsent: { buddy: "attached words" },
+      sessions: [],
+    }).replace('"drafts":{"buddy":"hello"}', '"drafts":{"__proto__":"pwn","prototype":"bot draft","buddy":"hello"}')
+      .replace('"unsent":{"buddy":"attached words"}', '"unsent":{"__proto__":"pwn","prototype":"bot words","buddy":"attached words"}');
+    const snap = parseResume(raw);
+    expect(snap).not.toBeNull();
+    expect(Object.keys(snap!.drafts)).toEqual(["prototype", "buddy"]);
+    expect(Object.getPrototypeOf(snap!.drafts)).toBe(Object.prototype);
+    expect(Object.prototype.hasOwnProperty.call(snap!.drafts, "__proto__")).toBe(false);
+    expect(Object.keys(snap!.unsent ?? {})).toEqual(["prototype", "buddy"]);
+    expect(Object.getPrototypeOf(snap!.unsent)).toBe(Object.prototype);
+  });
 });

@@ -236,8 +236,10 @@ export interface CloudClient {
   chatLinkAsk(workspace: string, thread: string, includeDetails: boolean): Promise<CloudResult<CloudShareAsk>>;
   /** `POST /v1/web/chat-links/ask/decision` with exactly `{ shop, approval, seenRevision, approve }`: the person's answer, settled
    *  once; a yes makes the link. Refusals: 409 `already_decided` (with `linkId` when that earlier yes made one), 410
-   *  `approval_expired`, 403 `approval_owner_mismatch`, 409 `changed`, 404 `thread_not_found`, 409 `too_many`. An answer
-   *  that is lost (`offline`, `failed`) is not known to have made nothing: read `chatLinks` before asking again. */
+   *  `approval_expired`, 403 `approval_owner_mismatch`, 409 `changed`, 404 `thread_not_found`, 409 `thread_changed` (the
+   *  chat's title or number of messages is no longer what the ask named, so nothing was shared and the ask is still
+   *  waiting: ask again to share the chat as it is now; item 331g), 409 `too_many`. An answer that is lost (`offline`,
+   *  `failed`) is not known to have made nothing: read `chatLinks` before asking again. */
   chatLinkDecide(input: { workspace: string; approval: string; seenRevision: number; approve: boolean }):
     Promise<CloudResult<CloudShareDecision>>;
   /** `POST /v1/web/chat-links/stop` with exactly `{ shop, id }`: the link says it was switched off from then on. */
@@ -663,7 +665,10 @@ function headerSeconds(value: string | null): number | undefined {
  *  this origin's cookies and the app's header (`x-manut-web: 1`), without which the API refuses it; the sign-in's open
  *  route sends neither, as the join page's call to it never has. No route carries a token. */
 export function webTransport(options: { origin: string; fetch?: typeof fetch }): CloudTransport {
-  const origin = options.origin.replace(/\/+$/, "");
+  // Strip trailing slashes in a linear backward scan rather than `/\/+$/` to avoid polynomial regex backtracking (CodeQL #69).
+  let end = options.origin.length;
+  while (end > 0 && options.origin.charCodeAt(end - 1) === 47) end -= 1;
+  const origin = options.origin.slice(0, end);
   const doFetch = options.fetch ?? ((input: RequestInfo | URL, init?: RequestInit) => globalThis.fetch(input, init));
   return {
     send: async (request) => {

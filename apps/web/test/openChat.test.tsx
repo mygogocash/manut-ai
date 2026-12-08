@@ -1,7 +1,7 @@
 import { act, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { appPath, appRefOf, desktopLink, isChatRef, openPath, openRefOf } from "../src/open/chatLink";
-import { BROWSER_AFTER_MS, OpenChatPage } from "../src/open/OpenPage";
+import { BROWSER_AFTER_MS, isSafeDesktopChatLink, OpenChatPage } from "../src/open/OpenPage";
 import { openStrings } from "../src/open/strings";
 import { matchRoute } from "../src/router";
 import { renderWithApi, stubApi } from "./helpers";
@@ -105,5 +105,25 @@ describe("the live hand-off page", () => {
       expect(words.tabOpeningChat).toContain("Manut AI");
       expect(words.tabOpeningChat).not.toBe(s.tabOpeningChat);
     }
+  });
+
+  it("rejects malformed or injected ChatRefs and non-chat desktop URLs at the OpenChatPage boundary", () => {
+    expect(isSafeDesktopChatLink(`manut://chat/${CHAT.workspace}/${CHAT.chat}`)).toBe(true);
+    for (const bad of [
+      "javascript:alert(1)",
+      "https://evil.example/open",
+      "manut://chat/../../evil/cht-mq3k9x2ab-7fd-1a2b3c4d",
+      `manut://chat/${CHAT.workspace}/${CHAT.chat}?next=evil`,
+      `manut://chat/${CHAT.workspace}/${CHAT.chat}\n`,
+    ]) {
+      expect(isSafeDesktopChatLink(bad), bad).toBe(false);
+    }
+
+    vi.useFakeTimers();
+    const tryApp = vi.fn();
+    renderWithApi(<OpenChatPage chat={{ workspace: "../evil", chat: "javascript:alert(1)" }} tryApp={tryApp} />, stubApi({}), "live");
+    expect(screen.getByRole("article", { name: s.missingTitle })).toBeTruthy();
+    act(() => vi.advanceTimersByTime(BROWSER_AFTER_MS));
+    expect(tryApp).not.toHaveBeenCalled();
   });
 });

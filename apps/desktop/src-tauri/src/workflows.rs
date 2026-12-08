@@ -1220,7 +1220,7 @@ mod tests {
         let d = put(&home, "nightly.json", &text);
         lane::own_dir(&home.join(".manut")).unwrap();
         let lock = home.join(".manut").join(ALLOW_LOCK);
-        let other = fs::OpenOptions::new().read(true).write(true).create(true).open(&lock).unwrap();
+        let other = fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&lock).unwrap();
 
         let (h, w) = (home.clone(), s(&web));
         let (meanwhile, allowed) = while_held(&other, &home, move || allow(&h, "nightly.json", &d, &w, 7).map(|_| ()));

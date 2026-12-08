@@ -39,6 +39,25 @@ describe("back and forward in this run (item 167k)", () => {
     expect(store.getState()).toBe(end);
   });
 
+  it("restores the page Settings covered, so a restored Settings entry closes onto its own page", () => {
+    const { store } = fixture();
+    const a = store.actions;
+    a.openUpdates();
+    a.openSettings();
+    expect(store.getState().ui.under).toBe("updates");
+    a.closeSettings(true);
+    a.openPlugins("bot");
+    a.openSettings();
+    expect(store.getState().ui.under).toBe("plugins");
+    // Back to the first Settings entry: the page it covered is the one in the entry, not whatever `under` the state holds now.
+    // Settings over plugins, plugins, updates, then the first Settings entry.
+    for (let n = 0; n < 3; n++) a.navigateHistory(-1);
+    expect(store.getState().ui.view).toBe("settings");
+    expect(store.getState().ui.under).toBe("updates");
+    a.closeSettings(true);
+    expect(store.getState().ui.view).toBe("updates");
+  });
+
   it("drops the forward part on a new visit, and ignores opening the same place again", () => {
     const { store } = fixture();
     const a = store.actions;

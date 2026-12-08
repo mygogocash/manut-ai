@@ -23,4 +23,7 @@ export const cmp = {
   "cmp.plus.teammate": "Team member",
   "cmp.plus.skills": "Skills",
   "cmp.plus.actions": "Actions",
+  "cmp.asFileRoom": "There is no room to attach these words as a file: the box already holds {n} files. Take one out and try again.",
+  "cmp.asFileOne": "A message can carry one text file here, and this box already has one. Send it or take it out first.",
+  "cmp.asFileLong": "Manut can read at most {max} characters of a file, and these words are longer. Shorten them, or send them in parts.",
 };
