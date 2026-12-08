@@ -49,6 +49,8 @@ export async function openChat(page: Page, bot: string, name?: string): Promise<
   await leaveSettings(page);
   await page.getByTestId("menu-team").click();
   await page.getByTestId(`team-${bot}`).click();
+  // a tile opens the member's own page (item 237l); Message there opens the chat
+  await page.getByTestId("member-message").click();
   await chatOpen(page, bot, name);
 }
 

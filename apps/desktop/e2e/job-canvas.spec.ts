@@ -48,6 +48,8 @@ async function pimChat(page: Page) {
   await page.goto("/");
   await page.getByTestId("menu-team").click();
   await page.getByTestId("team-pim").click();
+  // a tile opens the member's own page; Message there opens the chat (item 237l)
+  await page.getByTestId("member-message").click();
   await expect(page.getByTestId("draft-card")).toBeVisible();
 }
 

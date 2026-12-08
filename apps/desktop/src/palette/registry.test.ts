@@ -217,6 +217,24 @@ describe("an action that needs a place that is not open is not listed", () => {
     row.run();
     expect(calls).toEqual(["newThread(buddy)"]);
   });
+
+  it("offers Make with Kit as a new chat with Kit, and nothing while Kit cannot be reached (item 237l)", () => {
+    expect(doRows(ctx()).map((r) => r.id)).not.toContain("do:new-chat-kit");
+    expect(doRows(ctx({ kit: null })).map((r) => r.id)).not.toContain("do:new-chat-kit");
+    const row = doRows(ctx({ kit: { name: "kit", displayName: "Kit" } })).find((r) => r.id === "do:new-chat-kit")!;
+    expect(row.label).toBe("Make with Kit");
+    row.run();
+    expect(calls).toEqual(["newThread(kit)"]);
+  });
+
+  it("offers Add a member only where the page has an Add, and it opens that page's dialog (item 237l)", () => {
+    expect(doRows(ctx()).map((r) => r.id)).not.toContain("do:add-member");
+    const row = doRows(ctx({ addMember: spy("addMember") })).find((r) => r.id === "do:add-member")!;
+    expect(row.label).toBe("Add a member");
+    row.run();
+    // one call to the page's own opener: the palette adds nobody
+    expect(calls).toEqual(["addMember()"]);
+  });
 });
 
 describe("a row shows the key of its action (item 167d)", () => {
