@@ -2,8 +2,8 @@
 //! the page held each phone's K as a Web Crypto key, answered every hello, and sealed and opened every record, so a
 //! script injected into the window held what opens every phone's session. Now the shell learns each K from the phone's own
 //! keychain record (`learn`, beside `remote_gate::learn`), answers the hello, checks the finish and keeps the open
-//! channel, and no keychain read hands the page K. The one exception is pairing, which still makes a new phone's K in the
-//! page (`RemoteVault.add`), where it stays in memory until the phone is removed or the page reloads. Since item 206d the
+//! channel, and no keychain read hands the page K. Since item 206h pairing makes a new phone's K in the shell too
+//! (`remote_pairing.rs`), so the desktop app's page never holds one. Since item 206d the
 //! relay's socket is the shell's (`remote_relay.rs`), and since item 206g the doors' streams end in the shell too
 //! (`remote_door_link.rs`): each feeds its streams to this table directly, and those sessions are the shell's own, which
 //! the page's commands cannot name and its reset does not end. The page's own commands below stay for a page that hands
@@ -453,7 +453,7 @@ impl Sessions {
     }
 
     /// Whether `device` is a phone the record keeps, as a road asks when a stream opens: a stream for any other
-    /// device is the pairing door's, whose frames the page still reads.
+    /// device is the shell's own pairing door's (`remote_pairing.rs`), or is closed.
     pub fn knows(&self, device: &str) -> bool {
         self.secrets.contains_key(device)
     }
