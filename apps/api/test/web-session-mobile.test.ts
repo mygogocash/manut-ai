@@ -4,7 +4,8 @@ import { CODE_DAY_KEY, codeKey, emailAccount, emailTenant } from "../src/email-c
 import { testOutbox } from "../src/email-sender";
 import worker, { type Env } from "../src/index";
 import { proposeFact } from "../src/memory";
-import { tenantCall } from "../src/tenant-data";
+import { RECEIPT_TOKEN_LENGTH, receiptToken } from "../src/receipt";
+import { tenantCall, tenantStub } from "../src/tenant-data";
 import { forgetChatLinkSwitch } from "../src/chat-links";
 import { ACCESS_COOKIE, SHOP_COOKIE_PREFIX, SIGN_IN_COOKIE, shopCookieName } from "../src/web-session";
 import { callbackPath, googleEnv, installGoogle, lastMonth, world } from "./google-fixtures";
@@ -1606,5 +1607,127 @@ describe("sharing a chat from a device with no desktop runtime (item 331f)", () 
     // Where the person only helps, they can share none of the owner's conversations.
     expect(await browser.send("POST", "/v1/web/chat-links/ask", { shop: helped.tenant, thread, includeDetails: false }))
       .toMatchObject({ status: 403, body: { error: "not_yours" } });
+  });
+});
+
+describe("a receipt's read (item 331j): only the workspace's owner reads it, and every refusal answers alike", () => {
+  const readPath = (token: string) => `/v1/web/receipt?token=${encodeURIComponent(token)}`;
+  const REFUSED = { error: "receipt_not_found" };
+
+  /// A payment recorded for `tenant`, as the operator does once the money is seen, and its receipt token.
+  async function paid(tenant: string, amountSatang = 49900): Promise<{ id: string; token: string }> {
+    const made = await admin<{ id: string }>("POST", "/v1/admin/pilot/subscription-payments",
+      { tenant, amountSatang, slipRef: `KB-${crypto.randomUUID()}`, slipNote: "private note from the slip" });
+    expect(made.status).toBe(200);
+    const token = receiptToken(tenant, made.body.id);
+    expect(token).not.toBeNull();
+    return { id: made.body.id, token: token! };
+  }
+
+  it("reads a recorded payment for its owner, with only what a receipt shows, in whole satang", async () => {
+    const { owned, browser } = await ownerAndHelper();
+    const { id, token } = await paid(owned.tenant);
+    expect(token).toHaveLength(RECEIPT_TOKEN_LENGTH);
+
+    const read = await browser.send("GET", readPath(token));
+    expect(read.status).toBe(200);
+    expect(read.body).toEqual({
+      receipt: {
+        reference: id,
+        item: "subscription",
+        amountSatang: 49900,
+        currency: "thb",
+        paidAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
+        business: "Baan Mali",
+      },
+    });
+    expect(Number.isInteger((read.body.receipt as { amountSatang: number }).amountSatang)).toBe(true);
+    // Nothing of the slip, the shop's other records or a credential goes out with it.
+    expect(read.text).not.toMatch(/KB-|private note|slipRef|pi_|cs_|tenant|pilot:/);
+    expect(read.text).not.toMatch(SHOP_TOKEN);
+  });
+
+  it("answers a signed-out visitor, a malformed token, an unknown payment and another workspace's payment with one 404", async () => {
+    const { owned, helped, browser } = await ownerAndHelper();
+    const mine = await paid(owned.tenant);
+    const theirs = await paid(helped.tenant);
+    const other = await setupShop("Som Tam Corner");
+    const strangers = await paid(other.tenant);
+    const unknown = receiptToken(owned.tenant, "sub-000000000-000-00000000")!;
+    // A payment of the helped workspace named under the owned one's id, and the owned payment under another workspace's.
+    const crossed = receiptToken(owned.tenant, theirs.id)!;
+
+    const refusals: [string, string][] = [
+      ["unknown payment", readPath(unknown)],
+      ["another workspace's payment under its own workspace", readPath(strangers.token)],
+      ["a payment id of another workspace under mine", readPath(crossed)],
+      ["no token", "/v1/web/receipt"],
+      ["empty token", readPath("")],
+      ["one character short", readPath(mine.token.slice(0, -1))],
+      ["one character long", readPath(`${mine.token}0`)],
+      ["upper case", readPath(mine.token.toUpperCase())],
+      ["no dot", readPath(mine.token.replace(".", "-"))],
+      ["a payment id alone", readPath(mine.id)],
+      ["a path in it", readPath(`../${mine.token.slice(3)}`)],
+      ["a second key", `${readPath(mine.token)}&shop=${encodeURIComponent(owned.tenant)}`],
+      ["the token twice", `${readPath(mine.token)}&token=${mine.token}`],
+    ];
+    for (const [label, path] of refusals) {
+      const refused = await browser.send("GET", path);
+      expect([label, refused.status, refused.body]).toEqual([label, 404, REFUSED]);
+    }
+    const signedOut = await new Browser().send("GET", readPath(mine.token));
+    expect([signedOut.status, signedOut.body]).toEqual([404, REFUSED]);
+    // The owner still reads their own, so none of the above was the route being closed.
+    expect((await browser.send("GET", readPath(mine.token))).status).toBe(200);
+  });
+
+  it("refuses a helper of the workspace, with every grant on, exactly as it refuses a stranger", async () => {
+    const { helped, browser, helperId } = await ownerAndHelper();
+    const theirs = await paid(helped.tenant);
+    const refused = await browser.send("GET", readPath(theirs.token));
+    expect([refused.status, refused.body]).toEqual([404, REFUSED]);
+
+    const ownerEmail = address("helped-owner");
+    const ownerPerson = await lifted(ownerEmail);
+    await linkAccount(helped, ownerPerson);
+    const owner = new Browser();
+    expect((await owner.signIn(ownerEmail)).status).toBe(200);
+    expect((await owner.shops()).status).toBe(200);
+    const opened = await asSession<{ session: { accessToken: string } }>(
+      ownerPerson.headers, "POST", "/v1/shops/session", { shop: helped.tenant },
+    );
+    const ownerHeaders = { authorization: `Bearer ${opened.body.session.accessToken}` };
+    for (const access of ["sales", "chats"]) {
+      expect((await asSession(ownerHeaders, "POST", "/v1/people/access", { helperId, access, on: true })).status).toBe(200);
+    }
+    expect((await browser.send("GET", readPath(theirs.token))).body).toEqual(REFUSED);
+    expect((await owner.send("GET", readPath(theirs.token))).status).toBe(200);
+  });
+
+  it("keeps whole satang for any amount and refuses a stored amount that is not whole", async () => {
+    const { owned, browser } = await ownerAndHelper();
+    for (const amountSatang of [1, 24900, 49900, 1234567]) {
+      const { token } = await paid(owned.tenant, amountSatang);
+      const read = await browser.send("GET", readPath(token));
+      expect((read.body.receipt as { amountSatang: number }).amountSatang).toBe(amountSatang);
+      expect(read.text).toContain(`"amountSatang":${amountSatang},`);
+    }
+    // A record that somehow holds a fraction is not a receipt: money here is never a float.
+    const bad = await paid(owned.tenant);
+    await runInDurableObject(tenantStub(bindings, owned.tenant), async (_instance, state) => {
+      const key = `pilot-sub:${encodeURIComponent(owned.tenant)}:${bad.id}`;
+      const record = (await state.storage.get<Record<string, unknown>>(key))!;
+      await state.storage.put(key, { ...record, amountSatang: 499.5 });
+    });
+    expect((await browser.send("GET", readPath(bad.token))).body).toEqual(REFUSED);
+  });
+
+  it("is a read only: any other method is refused and nothing is changed", async () => {
+    const { owned, browser } = await ownerAndHelper();
+    const { token } = await paid(owned.tenant);
+    for (const method of ["POST", "PUT", "DELETE"]) {
+      expect((await browser.send(method, readPath(token))).status).toBe(405);
+    }
   });
 });

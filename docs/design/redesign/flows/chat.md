@@ -92,7 +92,7 @@ Pull requests that built today's version: #291 #443. Drawn on: C2, Composer in t
 - IME composing (Thai, Japanese): Enter confirms the composition and never sends mid-word.
 - Two windows on the same chat: the draft follows the last one typed in.
 
-**Keyboard and screen reader:** Enter sends, Shift+Enter new line, ↑ in an empty box recalls your last message, ⌘S keeps a draft, Esc stops a running turn. The box is labelled “Message Manut”; chips are buttons that read their value (“Approval level: asks first”). The + menu is a menu with menuitems and their shortcut letters.
+**Keyboard and screen reader:** Enter sends, Shift+Enter new line, ↑ in an empty box recalls your last message, ⌘S keeps a draft, Esc stops a running turn (not one that waits on your answer: Esc then moves focus to the ask). The box is labelled “Message Manut”; chips are buttons that read their value (“Approval level: asks first”). The + menu is a menu with menuitems and their shortcut letters.
 
 **Desktop and phone:** Desktop: box under the thread, max 696px. Phone: the box rides the keyboard; model and approval chips move into +; the microphone stays.
 
@@ -153,7 +153,7 @@ Pull requests that built today's version: #423 #384 item167. Drawn on: C1, C2.
 1. **Working.** You see: The member's face types (the only loop) beside one shimmer line that says what it is doing now; under it, helpers and time. The sidebar row has the blue dot. You do: Read, scroll, or keep typing. Then: The line changes as the work moves: Reading 3 earlier chats → Writing the reply. Words: Reading 3 earlier chats with คุณฝน… · 2 helpers · 0:14
 2. **A plan appears (longer jobs).** You see: A plan card in the thread: steps with ticks as they finish. You do: Click Details on the chat title for every step and tool. Then: A side panel lists steps with times; closing it keeps your place.
 3. **Queue another message.** You see: Send is Stop now, but the box still takes text. You do: Type and press Enter. Then: Your message waits in a blue Queued chip above the box, with Edit and ×. It sends when the turn ends. Words: Queued: sends when Mali finishes · อยู่ในคิว
-4. **Stop.** You see: Hovering Stop shows the pointer and a tooltip. You do: Click Stop, or press Esc in the box. Then: The member stops at the next safe point. A send you already approved finishes first, and nothing after it starts. One quiet line says what happened: “Nothing was sent” only when nothing was, otherwise what was already sent, with the sent item still shown. Words: You stopped this turn. Nothing was sent. · คุณหยุดงานนี้ ยังไม่มีอะไรถูกส่ง / You stopped this turn. 1 message was already sent. · คุณหยุดงานนี้ ส่งไปแล้ว 1 ข้อความ
+4. **Stop.** You see: Hovering Stop shows the pointer and a tooltip. You do: Click Stop, or press Esc in the box (while the turn waits on an ask, Esc leaves it alone and moves focus to the ask; Stop still ends it). Then: The member stops at the next safe point. A send you already approved finishes first, and nothing after it starts. One quiet line says what happened: “Nothing was sent” only when nothing was, otherwise what was already sent, with the sent item still shown. Words: You stopped this turn. Nothing was sent. · คุณหยุดงานนี้ ยังไม่มีอะไรถูกส่ง / You stopped this turn. 1 message was already sent. · คุณหยุดงานนี้ ส่งไปแล้ว 1 ข้อความ
 5. **The answer arrives.** You see: Text streams in; the working line goes; the answer row appears under it. You do: — Then: If the app is in the background, one notification per turn.
 
 **States**
@@ -181,7 +181,7 @@ Pull requests that built today's version: #423 #384 item167. Drawn on: C1, C2.
 - A turn longer than 10 minutes: the working line adds the elapsed time in minutes and the notification repeats once at the end only.
 - Laptop sleeps: keep-awake holds while a turn runs on this Mac; on wake the turn is still there.
 
-**Keyboard and screen reader:** Esc stops. The working line is an aria-live polite region updated at most every 5s. The finished answer is announced “Manut answered”. Stop is the send button with its name changed to “Stop”.
+**Keyboard and screen reader:** Esc stops (not a turn that waits on an ask: Esc moves focus to the ask, and Stop ends it). The working line is an aria-live polite region updated at most every 5s. The finished answer is announced “Manut answered”. Stop is the send button with its name changed to “Stop”.
 
 **Desktop and phone:** Phone: the working line sits above the box; Stop takes send's place. If the app is closed, the Live Activity carries the status (Machines and phone).
 

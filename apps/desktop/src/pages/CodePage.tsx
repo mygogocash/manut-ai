@@ -13,6 +13,11 @@
 // New project, the terminals and their helper's card, Tasks, the phone simulators and the coding plans are not drawn. The view
 // changes what is drawn and never what may be done or who decides, so a switch of it in Settings redraws this page at once.
 //
+// Since item 351 (docs/design/351-dev-workspace.md) the Developer view no longer stacks those bands down a reading column: it is one
+// workspace the full height of the window, whose tabs (Lanes, Terminals, Phone simulators, Plans) show one at a time, each scrolling
+// on its own, with the Tasks row at the tab strip's end and the shell's terminals in the bottom panel (terminal/Panel.tsx). The
+// lanes' own list is the side menu's.
+//
 // Since item 328 the page is the Code room of the redesign (docs/design/redesign/flows/code.md): the owner's view is its Simple view,
 // the developer's its Developer view, and the switch between the two sits at the right of the top bar once the first visit is over
 // (its fourth card asks the same). The room has its own states around Kit's panel: a line while the window is offline, and the
@@ -45,6 +50,9 @@ import { SimulatorsBand } from "../simulators/SimulatorsBand";
 import { CodeViewSwitch } from "../code/CodeViewSwitch";
 import { RoomGuard, RoomOffline } from "../code/roomStates";
 import { useOnline } from "../lib/online";
+import { useStore } from "../state/store";
+import { DevTabs } from "../code/DevTabs";
+import { simulatorShell } from "../simulators/shell";
 
 /** A press on the section itself, not on a row, a control or a menu: what opens the section's own menu. */
 const sessionBackground = (target: EventTarget) =>
@@ -86,6 +94,21 @@ export function CodePage() {
     setDraft(BOX_KEY, a.text);
     openNewSessionMenu({ chat: true, folder: a.cwd, again: a.picks });
   };
+  // whose tab the Developer view shows: the workspace's (item 351)
+  const workspace = useStore().shops.current ?? "";
+  // the phone simulators' shell, made once for the page's life: a new one at each render would start its listing over (SimulatorsBand)
+  const [sims] = useState(simulatorShell);
+  // the first visit's choices while they last, then Kit's panel: the Simple view's whole body and the Developer view's Lanes tab
+  const lanes =
+    SESSIONS_ENTRY &&
+    (firstVisit ? (
+      <CodePreferences visit />
+    ) : (
+      // the lanes run in the shell whatever this panel does, so a panel that threw says so and is drawn again on Try again
+      <RoomGuard>
+        <KitPanel onJobView={setSeveral} />
+      </RoomGuard>
+    ));
   if (several)
     return (
       <MenuPageFrame page="code" title={t("menu.code")}>
@@ -109,59 +132,90 @@ export function CodePage() {
         ) : undefined
       }
     >
-      <div className="col" ref={col} data-view={owner ? "owner" : "developer"}>
-        {/* Kit's coding agents need the internet; the lanes stay as they are on this Mac, and nothing is held back by the line */}
-        {SESSIONS_ENTRY && !online && <RoomOffline />}
-        {/* a terminal helper whose terminals cannot reach Apple's certificate service (item 153i): only while its switch is on */}
-        {!owner && <HelperCard />}
-        {offerNew && <NewProject host={host} home={home} open={making} onClose={() => setMaking(false)} onMade={listFolder} onHold={setHolding} />}
-        {SESSIONS_ENTRY &&
-          (firstVisit ? (
-            <CodePreferences visit />
-          ) : (
-            // the lanes run in the shell whatever this panel does, so a panel that threw says so and is drawn again on Try again
-            <RoomGuard>
-              <KitPanel onJobView={setSeveral} />
-            </RoomGuard>
-          ))}
-        {!owner && SESSIONS_ENTRY && (
-          // It keeps the sidebar section's test id, so what found TERMINALS there finds it here.
-          <section
-            className="terms"
-            data-testid="side-sessions"
-            tabIndex={-1}
-            onPointerDown={(e) => {
-              // Keep the previous focus for Escape, before the right press can blur it.
-              if (e.button === 2 && sessionBackground(e.target)) e.preventDefault();
-            }}
-            onContextMenu={(e) => {
-              // Rows own their menu, and controls and text fields keep their native one.
-              if (!sessionBackground(e.target)) return;
-              e.preventDefault();
-              const focus = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : e.currentTarget;
-              const box = e.currentTarget.getBoundingClientRect();
-              setMenu({ x: e.clientX || box.left + 8, y: e.clientY || box.top + 8, focus });
-            }}
-          >
-            <SessionsHeader />
-            <SessionList />
-            {menu && <SessionBackgroundMenu at={menu} onClose={closeMenu} />}
-          </section>
-        )}
-        {!owner && <TasksBar />}
-        {/* This Mac's phone simulators (item 110): closed until opened, and absent where there is no shell to ask. */}
-        {!owner && <SimulatorsBand />}
-        {/* The coding CLIs' subscription usage, which only a runtime that reads their logins has. */}
-        {!owner && can("accounts") && (
-          <section className="code-plans" aria-labelledby="code-plans-h" data-testid="code-plans">
-            <div className="band" id="code-plans-h">
-              {t("menu.plans")}
-            </div>
-            <Usage named />
-            <OutsideUse list={list} />
-          </section>
-        )}
-      </div>
+      {owner ? (
+        <div className="col" ref={col} data-view="owner">
+          {/* Kit's coding agents need the internet; the lanes stay as they are on this Mac, and nothing is held back by the line */}
+          {SESSIONS_ENTRY && !online && <RoomOffline />}
+          {lanes}
+        </div>
+      ) : (
+        // The Developer view is one workspace (item 351): the tabs below the top bar, the full height of the window, and the
+        // terminals in the bottom panel under it, which the terminal key shows and hides.
+        <DevTabs
+          workspace={workspace}
+          col={col}
+          end={
+            <>
+              <TasksBar />
+              {/* New session's + and its menu, on every tab: New lane, ⇧⌘N and the palette open it wherever the page is */}
+              {SESSIONS_ENTRY && <SessionsHeader label={false} align="right" />}
+            </>
+          }
+          top={
+            <>
+              {SESSIONS_ENTRY && !online && <RoomOffline />}
+              {/* a terminal helper whose terminals cannot reach Apple's certificate service (item 153i): only while its switch is on */}
+              <HelperCard />
+              {offerNew && <NewProject host={host} home={home} open={making} onClose={() => setMaking(false)} onMade={listFolder} onHold={setHolding} />}
+            </>
+          }
+          tabs={[
+            ...(SESSIONS_ENTRY ? [{ id: "lanes" as const, label: t("lane.title"), body: lanes }] : []),
+            ...(SESSIONS_ENTRY
+              ? [
+                  {
+                    id: "terminals" as const,
+                    label: t("nav.terminals"),
+                    body: (
+                      // It keeps the sidebar section's test id, so what found TERMINALS there finds it here.
+                      <section
+                        className="terms"
+                        data-testid="side-sessions"
+                        tabIndex={-1}
+                        onPointerDown={(e) => {
+                          // Keep the previous focus for Escape, before the right press can blur it.
+                          if (e.button === 2 && sessionBackground(e.target)) e.preventDefault();
+                        }}
+                        onContextMenu={(e) => {
+                          // Rows own their menu, and controls and text fields keep their native one.
+                          if (!sessionBackground(e.target)) return;
+                          e.preventDefault();
+                          const focus = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : e.currentTarget;
+                          const box = e.currentTarget.getBoundingClientRect();
+                          setMenu({ x: e.clientX || box.left + 8, y: e.clientY || box.top + 8, focus });
+                        }}
+                      >
+                        <SessionsHeader plus={false} />
+                        <SessionList />
+                        {menu && <SessionBackgroundMenu at={menu} onClose={closeMenu} />}
+                      </section>
+                    ),
+                  },
+                ]
+              : []),
+            // This Mac's phone simulators (item 110): closed until opened, and no tab where there is no shell to ask.
+            ...(sims ? [{ id: "phones" as const, label: t("sims.title"), body: <SimulatorsBand shell={sims} /> }] : []),
+            // The coding CLIs' subscription usage, which only a runtime that reads their logins has.
+            ...(can("accounts")
+              ? [
+                  {
+                    id: "plans" as const,
+                    label: t("room.tab.plans"),
+                    body: (
+                      <section className="code-plans" aria-labelledby="code-plans-h" data-testid="code-plans">
+                        <div className="band" id="code-plans-h">
+                          {t("menu.plans")}
+                        </div>
+                        <Usage named />
+                        <OutsideUse list={list} />
+                      </section>
+                    ),
+                  },
+                ]
+              : []),
+          ]}
+        />
+      )}
     </MenuPageFrame>
   );
 }

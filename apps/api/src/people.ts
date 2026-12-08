@@ -37,8 +37,9 @@ import type { AuditActor } from "./audit-log";
 import { sha256Hex } from "./auth";
 import { readJsonBody } from "./body";
 import { isValidTenant } from "./companies";
+import { OWNER_SESSION } from "./owner-session";
 import { operatorIdentity } from "./pilot";
-import { keptIdentity, keptName, OWNER_SESSION, type DeviceKind, type OwnerSessionCheck, type PeopleView, type SessionCheck,
+import { keptIdentity, keptName, type DeviceKind, type OwnerSessionCheck, type PeopleView, type SessionCheck,
   type UsualHours } from "./people-store";
 export { OWNER_SESSION };
 import type { PilotShopRecord } from "./pilot-store";

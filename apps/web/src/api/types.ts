@@ -1174,6 +1174,10 @@ export interface PilotApi {
   /// `webApprovals` does: 200 `{ thread, messages, next }`, 401 `signed_out`, and one 404 `chat_not_found` for a chat that
   /// is not there and one the person may not see alike.
   webChatByLink(shop: string, thread: string, before?: string): Promise<WebAnswer>;
+  /// `GET /v1/web/receipt?token=` (item 331j): one payment's receipt, for the owner of the workspace it belongs to. Resolves as
+  /// `webApprovals` does: 200 `{ receipt }`, and one 404 `receipt_not_found` for a signed-out visitor, a helper, another
+  /// workspace's payment, an unknown or unconfirmed one and a malformed token alike.
+  webReceipt(token: string): Promise<WebAnswer>;
   /// Workspace notifications (item 349; docs/pilot-api.md, "Workspace notifications"), each resolving as `webApprovals`
   /// does: `GET /v1/web/notify?shop=`, the person's settings and this browser's registration; `PUT /v1/web/notify/prefs`
   /// with exactly `{ shop, on }`; and `POST /v1/web/notify/device` with exactly `{ shop, web }`, this browser's

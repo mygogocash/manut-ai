@@ -4,7 +4,12 @@
 // notification. Splitting, closing or moving a pane while zoomed shows every pane again (tmux).
 // Off macOS: MANUT_E2E_PLATFORM=Win32.
 import { expect, test, type Page } from "@playwright/test";
-import { openCode } from "./start";
+import { codeTab, openCode as openCodePage } from "./start";
+/** The Code page on its Terminals tab (item 351), where the terminals' list is since the Developer view became one workspace. */
+async function openCode(page: Page): Promise<void> {
+  await openCodePage(page);
+  await codeTab(page, "terminals");
+}
 import { mock, openApp, platformIsMac } from "./term-find-helpers";
 import { splitBeside, type Side } from "./split-drag-helpers";
 

@@ -140,6 +140,8 @@ test("a round of three on an 8 GB Mac: two run in their Ask mode and one waits, 
   await openCode(page);
   const under = page.getByTestId(`lane-helpers-${lead}`);
   await expect(under).toBeVisible();
+  // whose helper a lane is says its row's line, behind the chevron of each of the two
+  for (const chev of await under.getByTestId("lane-expand").all()) await chev.click();
   await expect(under.getByTestId("lane-helper-of")).toHaveCount(2);
   await expect(under.getByTestId("lane-helper-of").first()).toHaveText(/^Helper 1 of /);
   await expect(page.locator(`[data-testid^="lane-s"][data-helper-of="${lead}"]`)).toHaveCount(2);

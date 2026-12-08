@@ -83,7 +83,8 @@ the design canvas draws its ask box: the text, then a + for Add context, the mod
 - **Approval.** Ask (Claude Code's `default`, where everything that acts asks first; every conversation starts there) or Plan
   (`plan`: Claude Code says what it would do, changes nothing, and asks to start on its plan, whose card shows the plan whole).
   Nothing else: never `acceptEdits`, which would change files unasked in a folder the person names, and never a mode that skips
-  the asks. A plan the person says yes to takes Claude Code back to Ask by itself, and the box follows. The menu's last line says
+  the asks (item 355 gave coding lanes Auto, Bypass and Full access, `docs/code-editor.md`, "A lane's approval levels"; Buddy
+  keeps these two until the owner says otherwise). A plan the person says yes to takes Claude Code back to Ask by itself, and the box follows. The menu's last line says
   the person's own Claude Code settings can still let a tool run unasked, as Buddy's start always allowed.
 - **What the shell takes** (`buddy_chat::check`): an approval level of `BUDDY_MODES` (`default`, `plan`), an effort of Claude
   Code's own levels (`CLAUDE_EFFORTS`), and a model only when that very process listed it at its start (`Adapter::models`, which
