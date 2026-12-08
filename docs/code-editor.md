@@ -837,6 +837,9 @@ The Code page's + menu (the Terminals header's +, the empty section's New sessio
 - **What opens in the lane (item 167g).** A chat draft, a lane once its first message goes, lists under its note what opens there,
   each with the person's key in 167d's caps and a press that does what the key does: Open a terminal, Open Details, Open the command
   palette and Show every shortcut (`code/LaneOpens.tsx`).
+- **The palette's lane commands (item 354).** ⇧⌘P (Ctrl+Shift+P off a Mac) opens the palette as ⌘K does. With a lane open it also offers
+  Put up for review (the header button's own flow, while that button is Put up for review) and, anywhere, Show or Hide terminals (⌃` by
+  default); see `docs/paradev-ux.md`, "The palette and the keys".
 - **Not signed in, said before the first message.** Where the app already reads a sign-in, the row (in both parts of the menu)
   says "Not signed in" beside the name, and its tooltip says to sign in with the agent's own command in a terminal
   (`claude auth login`, `codex login`) and that it can still start. The row stays pickable: signing in is the person's own

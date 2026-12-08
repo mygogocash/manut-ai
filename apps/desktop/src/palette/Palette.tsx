@@ -49,6 +49,9 @@ import { useSecondWindowOn } from "../windows/secondWindowSetting";
 import { isLaneChat } from "../code/laneStore";
 import { getSessions } from "../sessions/sessions";
 import { useDisplayState } from "../windows/displayState";
+import { useLaneReview } from "../code/laneReview";
+import { useTermPanel } from "../terminal/state";
+import { toggleTerminalPanel } from "../terminal/togglePanel";
 
 const LIST_ID = "palette-list";
 const optionId = (i: number) => `palette-opt-${i}`;
@@ -198,6 +201,8 @@ function OpenPalette({ leaving, mode }: { leaving: boolean; mode: "commands" | "
   const away = display.away;
   const windowOn = useSecondWindowOn();
   const codeView = useCodeView();
+  const review = useLaneReview();
+  const term = useTermPanel();
   const files = useFiles(places.laneFiles?.dir ?? null, "", mode === "files");
   const editor = useEditorChoice(getHost(), places.editorSession?.folder ?? places.editorProject?.folder);
   const { jobs } = useJobList();
@@ -236,6 +241,9 @@ function OpenPalette({ leaving, mode }: { leaving: boolean; mode: "commands" | "
       // the lane in view, its pane on Diff, Preview or Tests: the chip's press, while the pane is beside its chat in this window (item 249)
       // and the view is the developer's, since the owner's view draws no pane (item 251b)
       lanePane: inView && laneRows.some((r) => r.id === inView) && paneInMain(laneStores.ss.list.find((r) => r.id === inView), away && display.laneId === inView, codeView) ? { show: (view) => openLaneView(inView, view) } : null,
+      // the lane header's Put up for review, while its button is offered for the lane in view (item 354)
+      laneReview: inView && review && review.lane === laneStores.ss.list.find((r) => r.id === inView)?.lane?.worktree ? { start: review.press } : null,
+      terminals: { open: term.open, toggle: toggleTerminalPanel },
       // the lane that is open in its own window, while there is one: the same Return as its More menu's (item 163g)
       laneAway: away ? { back: () => void returnLaneToMain() } : null,
       // the lane in view, opened in its own window, only while the switch is on and no lane is away (item 163n)
@@ -279,7 +287,7 @@ function OpenPalette({ leaving, mode }: { leaving: boolean; mode: "commands" | "
     const chats = chatRows(s, jobs, marks, Date.now());
     return { groups: buildGroups(ctx, query, chats), searched: chats.length };
     // the store's state is the whole of what these rows read
-  }, [s, places, editor, jobs, marks, query, wf, wfOn, laneStores, mode, files, scripts, away, display.laneId, windowOn, codeView]);
+  }, [s, places, editor, jobs, marks, query, wf, wfOn, laneStores, mode, files, scripts, away, display.laneId, windowOn, codeView, review, term.open]);
   const rows = flat(groups);
   const at = Math.min(cursor, Math.max(0, rows.length - 1));
 

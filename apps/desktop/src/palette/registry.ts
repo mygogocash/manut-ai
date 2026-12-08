@@ -41,6 +41,11 @@ export interface PaletteCtx {
   /** The lane in view, whose pane shows Diff, Preview or Tests (item 249): `show` is the press of the pane's chip, of its key and of the
    *  lane row's menu. null while no lane in view has its pane in this window (none open, its terminal showing, or it is in its own window). */
   lanePane?: { show(view: LookView): void } | null;
+  /** The lane in view's "Put up for review", the press of its header button (code/laneReview.ts, item 354): present only while that
+   *  button is offered and its step is closed. `start` opens the lane's own flow (the draft, then its one ask); the palette sends nothing. */
+  laneReview?: { start(): void } | null;
+  /** The bottom terminal panel, shown or hidden as its key does (item 354): `open` says which word the row has. */
+  terminals?: { open: boolean; toggle(): void };
   /** The lane that is open in its own window brought back here, while there is one (item 163g); null when none is away. */
   laneAway?: { back(): void } | null;
   /** The lane in view, offered in its own window while the switch in Settings › Under the hood › Developer is on and the lane is here
@@ -202,6 +207,19 @@ export const ACTIONS: ActionDef[] = [
     id: "lane-pane",
     elsewhere: "openLaneView(row.id, view)",
     offer: (c) => (c.lanePane ? LOOK_VIEWS.map((view) => ({ id: `do:lane-pane:${view}`, label: t(`lane.show.${view}` satisfies Key), icon: LOOK_ICON[view], keyAction: `pane-${view}` as const, run: () => c.lanePane!.show(view) })) : []),
+  },
+  {
+    // the lane header's Put up for review (code/LaneStep.tsx): the same flow, so its draft and its one ask are the lane's own; the lane's
+    // button has no key, so this row shows none (item 354)
+    id: "lane-review",
+    elsewhere: "lane-step-button",
+    offer: (c) => (c.laneReview ? [{ id: "do:lane-review", label: t("review.start"), icon: "git-pull-request", run: () => c.laneReview!.start() }] : []),
+  },
+  {
+    // the bottom terminal panel: ⌃` does the same, and the row shows the key as the person has set it (item 354)
+    id: "terminals",
+    elsewhere: "toggleTerminalPanel()",
+    offer: (c) => (c.terminals ? [{ id: "do:terminals", label: t(c.terminals.open ? "pal.terminalsHide" : "pal.terminalsShow"), icon: "terminal", keyAction: "terminal", run: () => c.terminals!.toggle() }] : []),
   },
   {
     // the side menu's Hide button and the top left button that shows it again: the same switch as ⇧⌘S
