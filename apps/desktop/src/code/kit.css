@@ -534,6 +534,13 @@
 }
 /* The open lane's main-moved box (LaneMovedBox.tsx): it sits above the lane's chat outside the Code page, so it carries the panel's
    own class for the banner's styles, and stands in from the lane's edges. */
+.kitp .kitm-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
 .kitp.lane-moved-box {
   margin: 8px 12px 0;
   max-height: 40vh;

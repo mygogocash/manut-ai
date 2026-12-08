@@ -14,7 +14,7 @@ export function LaneMovedBox({ rec, branchNow }: { rec: Pick<SessionRec, "id" | 
   if (!note) return null;
   return (
     <div className="kitp lane-moved-box" data-testid="lane-moved-box">
-      <MainMoved root={rec.cwd} {...(own.dir ? { dir: own.dir } : {})} base={note.base} branch={note.branch} lane={rec.id} />
+      <MainMoved compact root={rec.cwd} {...(own.dir ? { dir: own.dir } : {})} base={note.base} branch={note.branch} lane={rec.id} />
     </div>
   );
 }
