@@ -29,4 +29,7 @@ export const pal: Record<keyof typeof en, string> = {
   "pal.noneIn": "{n} 件のチャットに「{q}」に一致するものはありません",
   "pal.noneIn1": "1 件のチャットに「{q}」に一致するものはありません",
   "pal.askManut": "代わりに Manut に聞く",
+  // the bottom terminal panel's row, worded by its state (item 354)
+  "pal.terminalsShow": "ターミナルを表示",
+  "pal.terminalsHide": "ターミナルを非表示",
 };

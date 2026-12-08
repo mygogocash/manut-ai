@@ -78,7 +78,7 @@ test("⌘/ opens the key sheet over the page: every key by group, a search that 
   const settable = await page.locator('[data-row^="key:"]').count();
   expect(settable).toBeGreaterThanOrEqual(12);
   await expect(page.locator("[data-testid=keysheet-change]")).toHaveCount(settable);
-  await expect(sheet.locator('[data-row="key:search"]').getByTestId("keysheet-keys")).toHaveText(shown("K"));
+  await expect(sheet.locator('[data-row="key:search"]').getByTestId("keysheet-keys")).toHaveText(shown("K") + (shown("P").startsWith("⌘") ? "⇧⌘P" : "Ctrl+Shift+P")); // ⌘K, and ⇧⌘P as an editor opens its commands (item 354)
   await expect(sheet.locator('[data-row="key:key-sheet"]').getByTestId("keysheet-keys")).toHaveText(shown("/"));
   for (const [action, label, key] of [["nav-back", "Go back", "["], ["nav-forward", "Go forward", "]"]]) {
     const row = page.getByTestId("keysheet-group-go").locator(`[data-row="key:${action}"]`);

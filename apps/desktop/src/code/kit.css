@@ -387,6 +387,12 @@
 .kitp .lane-column .k-tag, .kitp .lane-column .lane-branch { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .kitp .lane-column .lline { overflow-wrap: anywhere; }
 .kitp .lane-board-empty { font-size: var(--fs-12); padding: 0 10px; }
+/* Board's seven columns side by side did not fit the room's reading column (menuPages.css, 736px): it showed two and a half of
+   them, and the rest sat behind a scroll that macOS draws only while it moves, so a lane in Checked or a later column could not
+   be seen at all. While Board is shown the room takes the page's whole width, and a column with no lane in it is only as wide as
+   its name and its "No lanes here.", so the columns that hold lanes keep their width. */
+.mpage .col:has(.kitp .lane-board) { max-width: none; }
+.kitp .lane-column:has(> .lane-board-empty) { flex-basis: 112px; }
 /* The owner's view of Kit's work is cards since item 328: room.css draws them. */
 
 /* Kit needing a secret, above a coding chat's box (item 293b, SecretNeed.tsx): the panel's links and lines, in the thread's width,

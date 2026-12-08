@@ -32,8 +32,10 @@ state that needs the owner: a real GitHub account, money, a real sign-in or real
 
 The Lanes band has List and Board, remembered on this Mac as `manut.lanes.view`. List starts as before. Board
 shows columns in the switcher’s order of what needs the person: Needs you, Not looked at, Working, Checked or
-Tests failed, In review, Merged, Removed. Empty columns say “No lanes here.” quietly. The columns scroll
-horizontally within the band when they do not fit.
+Tests failed, In review, Merged, Removed. Empty columns say “No lanes here.” quietly and are only 112px wide, so the
+columns that hold lanes keep their 280px. While Board is shown the room takes the page's whole width instead of its
+736px reading column (8 Dec 2026), so at 1440 wide all seven columns show; the columns scroll horizontally within
+the band when they still do not fit.
 
 The first three columns and the latest-movement order come from `code/switcherCycle.ts` (`bucketLanes`, item
 167c). The remaining lanes split by the request the app has read: merged first, then open or draft in In review,
@@ -837,6 +839,9 @@ The Code page's + menu (the Terminals header's +, the empty section's New sessio
 - **What opens in the lane (item 167g).** A chat draft, a lane once its first message goes, lists under its note what opens there,
   each with the person's key in 167d's caps and a press that does what the key does: Open a terminal, Open Details, Open the command
   palette and Show every shortcut (`code/LaneOpens.tsx`).
+- **The palette's lane commands (item 354).** ⇧⌘P (Ctrl+Shift+P off a Mac) opens the palette as ⌘K does. With a lane open it also offers
+  Put up for review (the header button's own flow, while that button is Put up for review) and, anywhere, Show or Hide terminals (⌃` by
+  default); see `docs/paradev-ux.md`, "The palette and the keys".
 - **Not signed in, said before the first message.** Where the app already reads a sign-in, the row (in both parts of the menu)
   says "Not signed in" beside the name, and its tooltip says to sign in with the agent's own command in a terminal
   (`claude auth login`, `codex login`) and that it can still start. The row stays pickable: signing in is the person's own

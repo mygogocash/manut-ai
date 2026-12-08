@@ -29,4 +29,7 @@ export const pal: Record<keyof typeof en, string> = {
   "pal.noneIn": "在 {n} 个聊天中没有与“{q}”匹配的内容",
   "pal.noneIn1": "在 1 个聊天中没有与“{q}”匹配的内容",
   "pal.askManut": "改为问 Manut",
+  // the bottom terminal panel's row, worded by its state (item 354)
+  "pal.terminalsShow": "显示终端",
+  "pal.terminalsHide": "隐藏终端",
 };

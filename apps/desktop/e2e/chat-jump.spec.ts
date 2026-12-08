@@ -100,6 +100,27 @@ test("End and ⌘↓ / Ctrl+End in the timeline go to the bottom; in the compose
   await expect.poll(() => gap(page)).toBeLessThan(40);
 });
 
+test("at the bottom, a column that gets shorter keeps the newest line in view; scrolled up, it stays where the person left it", async ({ page }) => {
+  // The column gets shorter when the window does, when the terminal opens under it (⌃`) or when the box grows with a long message.
+  // Its scrollTop stays as it was, and no scroll event comes, so the timeline has to see the change itself.
+  await longAnswer(page);
+  await expect.poll(() => gap(page)).toBeLessThan(40);
+  const tall = await tl(page).evaluate((el) => el.clientHeight);
+  await page.setViewportSize({ width: 1280, height: 520 });
+  await expect.poll(() => tl(page).evaluate((el) => el.clientHeight)).toBeLessThan(tall - 200);
+  await expect.poll(() => gap(page)).toBeLessThan(40);
+  await expect(tl(page).getByText("Paragraph 40:")).toBeInViewport();
+  // scrolled up to read, a shorter window leaves the view where it was: nothing pulls the person back down
+  await tl(page).hover();
+  await page.mouse.wheel(0, -1500);
+  await expect(page.getByTestId("jump-bottom")).toBeVisible();
+  const read = await tl(page).evaluate((el) => el.scrollTop);
+  await page.setViewportSize({ width: 1280, height: 480 });
+  await expect.poll(() => tl(page).evaluate((el) => el.clientHeight)).toBeLessThan(tall - 240);
+  expect(Math.abs((await tl(page).evaluate((el) => el.scrollTop)) - read)).toBeLessThan(4);
+  await expect(page.getByTestId("jump-bottom")).toBeVisible();
+});
+
 test("the pinned own message: one line at the top while the answer below it is read; a click brings it back; gone at the top", async ({ page }) => {
   await longAnswer(page);
   const pin = page.getByTestId("pinned-own");

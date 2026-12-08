@@ -11,7 +11,7 @@
 //   or sends asks first; and a routine runs at its own time, never because of a press here.
 // - Replay as a test: `jobs.replay`, which does the job again as a new job that drafts and sends nothing. Practice answers it;
 //   the connected runtime says Not yet in its own words.
-import { t } from "../i18n";
+import { t, type Key } from "../i18n";
 import type { Job } from "../runtime/mission";
 import type { Actions } from "../state/store";
 import { sendAsk } from "./home";
@@ -69,6 +69,28 @@ export type WrongAction =
   | { type: "failed"; message: string }
   /** another job is shown, or the owner starts a new correction once the last one went */
   | { type: "reset" };
+
+/** Something was wrong's three quick picks (flows/team.md, "Stop, do it again, something was wrong, replay", step 3: the tone,
+ *  wrong facts, should not have done it), in the order they stand. Each has a short label for its chip and the words it puts in
+ *  the box, which the owner then changes as they like (item 237o). */
+export const WRONG_PICKS = [
+  { id: "tone", label: "job.pick.tone", words: "job.pick.toneWords" },
+  { id: "facts", label: "job.pick.facts", words: "job.pick.factsWords" },
+  { id: "notThis", label: "job.pick.notThis", words: "job.pick.notThisWords" },
+] as const satisfies readonly { id: string; label: Key; words: Key }[];
+
+export type WrongPick = (typeof WRONG_PICKS)[number]["id"];
+
+/** The box's words after a pick. An empty box, or one that holds only another pick's words, takes the pick's words; words the
+ *  owner typed are kept, and the pick's words go after them on a line of their own; a pick whose words are already there
+ *  changes nothing. The box stays editable whatever it holds. */
+export function pickWords(text: string, pick: WrongPick): string {
+  const words = t(WRONG_PICKS.find((p) => p.id === pick)!.words);
+  const typed = text.trim();
+  if (!typed || WRONG_PICKS.some((p) => t(p.words) === typed)) return words;
+  if (typed.includes(words)) return text;
+  return `${text.trimEnd()}\n${words}`;
+}
 
 /** Moves Something was wrong along: typing, telling the member, then the offer to remember. One request at a time, and the
  *  owner's words stay through a refusal so they can try again. */
