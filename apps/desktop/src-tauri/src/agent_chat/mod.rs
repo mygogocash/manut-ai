@@ -72,7 +72,8 @@ pub enum Input {
     /// A string, or per-question answers (`{qid: text|null}`) for several questions at once.
     Clarify { request_id: String, answer: Value },
     Model { model: String },
-    /// The session's permission mode, one of [`modes_for`] (never one that skips approvals or lifts the sandbox).
+    /// The session's permission mode, one of [`modes_for`]. One that skips every ask is taken only from the main window
+    /// (`chat_input` in lib.rs), and Claude Code's Bypass never this way: it needs a new process ([`start_mode_confirmed`]).
     Mode { mode: String },
     /// Reasoning effort, one of the levels the agent itself reported (`session.efforts`).
     Effort { effort: String },
@@ -91,16 +92,34 @@ pub enum Input {
     Steer { id: String, text: String },
 }
 
-/// The permission modes a person can pick for agent `id`: Claude Code's own `default` (ask), `plan` and
-/// `acceptEdits`; Codex's read-only, ask and auto-in-the-workspace presets ([`codex_mode`]). No agent is offered a
-/// mode that skips every approval (`bypassPermissions`, `dontAsk`, `auto`) or lifts the sandbox
-/// (`danger-full-access`); the rpc agents have no mode here.
+/// The permission modes a person can pick for a coding lane of agent `id`: Claude Code's own `default` (ask), `plan`,
+/// `acceptEdits`, `auto` (it runs the tool calls it judges safe and asks for the rest) and `bypassPermissions` (nothing
+/// asks); Codex's read-only, ask and auto-in-the-workspace presets and full access ([`codex_mode`]). Item 355 replaced,
+/// for coding lanes only, the 25 Nov 2026 rule that no mode which skips the asks is offered: the two that skip every ask
+/// ([`skips_every_ask`]) are never a start's mode ([`start_mode`]), and only the main window's own approval menu sets
+/// them (`chat_input`, `chat_start` in lib.rs). Buddy keeps its own two (`buddy_chat::BUDDY_MODES`), a person's own ACP
+/// agent its own rule (`acp_chat::SKIPS_ASKS`), and `dontAsk` is offered to nobody. The rpc agents have no mode here.
 pub fn modes_for(id: &str) -> &'static [&'static str] {
     match id {
-        "claude" => &["default", "plan", "acceptEdits"],
-        "codex" => &["read-only", "ask", "auto"],
+        "claude" => &["default", "plan", "acceptEdits", "auto", "bypassPermissions"],
+        "codex" => &["read-only", "ask", "auto", "full-access"],
         _ => &[],
     }
+}
+
+/// Whether `mode` of agent `id` skips every ask: Claude Code's `bypassPermissions`, and Codex's `full-access` (approval
+/// `never` with no sandbox). Mirrors `skipsEveryAsk` in src/sessions/controls.ts (item 355).
+pub fn skips_every_ask(id: &str, mode: &str) -> bool {
+    matches!((id, mode), ("claude", "bypassPermissions") | ("codex", "full-access"))
+}
+
+/// The flag a Claude Code process must start with to take `bypassPermissions` (`claude --help`, 2.1.339: "Enable bypassing
+/// all permission checks as an option, without it being enabled by default"). Only a Bypass start carries it (item 355).
+pub const CLAUDE_BYPASS_ALLOW: &str = "--allow-dangerously-skip-permissions";
+
+/// The refusal of a mode that skips every ask on any path but the main window's own approval menu (item 355).
+pub fn skip_refused(mode: &str) -> String {
+    format!("{mode} is turned on only from the lane's own approval menu in the main window, and never at a start")
 }
 
 /// The careful mode a chat of agent `id` starts in when the page names none: the one that asks before anything acts
@@ -116,8 +135,28 @@ fn careful_mode(id: &str) -> Option<&'static str> {
 /// The permission mode a chat of agent `id` starts in (item 89): `mode` when it is one of [`modes_for`] that agent, its
 /// careful mode when the page named none, and nothing for an agent with no modes here. A mode the agent does not offer,
 /// or any mode for an agent without modes, refuses the start, so no text from the page reaches a command line and nothing
-/// falls back to a looser mode than the one named.
+/// falls back to a looser mode than the one named. A mode that skips every ask ([`skips_every_ask`]) refuses too (item
+/// 355): a new lane, a restart, a workflow's lane, a copy and a lane the terminal helper keeps all start in a mode that
+/// asks, and only [`start_mode_confirmed`] takes Bypass.
 pub fn start_mode(id: &str, mode: Option<&str>) -> Result<Option<&'static str>, String> {
+    if let Some(m) = mode.filter(|m| skips_every_ask(id, m)) {
+        return Err(skip_refused(m));
+    }
+    offered_mode(id, mode)
+}
+
+/// [`start_mode`] for the one start that may take Bypass (item 355, call 6): a Claude Code lane the person moved to Bypass in
+/// the main window's own approval menu, started again on its own conversation because Claude Code takes `bypassPermissions`
+/// only on a process started with `--allow-dangerously-skip-permissions`. Codex's full access is never a start's mode (it goes
+/// with each turn), so it refuses here as in [`start_mode`].
+pub fn start_mode_confirmed(id: &str, mode: Option<&str>) -> Result<Option<&'static str>, String> {
+    match mode {
+        Some("bypassPermissions") if id == "claude" => offered_mode(id, mode),
+        _ => start_mode(id, mode),
+    }
+}
+
+fn offered_mode(id: &str, mode: Option<&str>) -> Result<Option<&'static str>, String> {
     let offered = modes_for(id);
     match mode {
         None => Ok(careful_mode(id)),
@@ -143,19 +182,22 @@ pub fn project_config_off(id: &str) -> &'static [(&'static str, &'static str)] {
     }
 }
 
-/// A Codex mode as its per-turn approval policy and sandbox (`turn/start` `approvalPolicy`, `sandboxPolicy.type`).
+/// A Codex mode as its per-turn approval policy and sandbox (`turn/start` `approvalPolicy`, `sandboxPolicy.type`). Full
+/// access is `never` with `dangerFullAccess` (`AskForApproval` and `SandboxPolicy` in `codex app-server
+/// generate-json-schema`, Codex 0.174.0).
 fn codex_mode(mode: &str) -> Option<(&'static str, &'static str)> {
     match mode {
         "read-only" => Some(("on-request", "readOnly")),
         "ask" => Some(("untrusted", "workspaceWrite")),
         "auto" => Some(("on-request", "workspaceWrite")),
+        "full-access" => Some(("never", "dangerFullAccess")),
         _ => None,
     }
 }
 
 /// The mode a Codex thread reports (approval policy and sandbox type), when it is one of ours.
 fn codex_mode_of(policy: &str, sandbox: &str) -> Option<&'static str> {
-    ["read-only", "ask", "auto"].into_iter().find(|m| codex_mode(m) == Some((policy, sandbox)))
+    modes_for("codex").iter().copied().find(|m| codex_mode(m) == Some((policy, sandbox)))
 }
 
 /// One entry of `session.commands`: a command or skill the agent itself reported, typed after `prefix`.
@@ -757,36 +799,72 @@ mod tests {
         Input::Send { text: text.into(), images: vec![], id: id.into() }
     }
 
+    /// Item 355: a coding lane offers Claude Code's Auto and Bypass and Codex's full access, and only those two skip every ask.
     #[test]
-    fn modes_never_include_one_that_skips_approvals_or_lifts_the_sandbox() {
-        assert_eq!(modes_for("claude"), ["default", "plan", "acceptEdits"]);
-        assert_eq!(modes_for("codex"), ["read-only", "ask", "auto"]);
-        for id in ["omo", "pi", "omp", "dsh", "grok", "omh", ""] {
+    fn lanes_offer_auto_and_the_two_that_skip_every_ask_and_nothing_else() {
+        assert_eq!(modes_for("claude"), ["default", "plan", "acceptEdits", "auto", "bypassPermissions"]);
+        assert_eq!(modes_for("codex"), ["read-only", "ask", "auto", "full-access"]);
+        for id in ["omo", "pi", "omp", "dsh", "grok", "omh", "opencode", "gemini", ""] {
             assert!(modes_for(id).is_empty(), "{id}");
         }
-        for m in ["bypassPermissions", "dontAsk", "auto", "danger-full-access", "dangerFullAccess", "never"] {
+        // dontAsk (deny unless allowed) and Codex's own spellings stay unoffered
+        for m in ["dontAsk", "manual", "danger-full-access", "dangerFullAccess", "never"] {
             assert!(!modes_for("claude").contains(&m), "{m}");
         }
-        // Codex's "auto" is manut's name for auto inside the workspace sandbox (checked below), not a bypass
         for m in ["bypassPermissions", "danger-full-access", "dangerFullAccess", "never", "full-auto"] {
             assert!(!modes_for("codex").contains(&m), "{m}");
         }
+        let skipping: Vec<(&str, &str)> = ["claude", "codex"].iter().flat_map(|id| modes_for(id).iter().map(move |m| (*id, *m))).filter(|(id, m)| skips_every_ask(id, m)).collect();
+        assert_eq!(skipping, [("claude", "bypassPermissions"), ("codex", "full-access")]);
+        // the name is the agent's own: Codex has no bypassPermissions, Claude Code no full-access, and Buddy's agent is not a lane
+        assert!(!skips_every_ask("codex", "bypassPermissions") && !skips_every_ask("claude", "full-access") && !skips_every_ask("buddy", "bypassPermissions"));
         let mut c = claude_up();
-        for bad in ["bypassPermissions", "dontAsk", "auto", "manual", "PLAN", ""] {
+        for bad in ["dontAsk", "manual", "PLAN", "", "bypassPermissions "] {
             assert!(c.on_input(Input::Mode { mode: bad.into() }).is_err(), "{bad}");
         }
         let mut x = codex_up();
-        for bad in ["danger-full-access", "dangerFullAccess", "never", "full", ""] {
+        for bad in ["danger-full-access", "dangerFullAccess", "never", "full", "Full-access", ""] {
             assert!(x.on_input(Input::Mode { mode: bad.into() }).is_err(), "{bad}");
         }
-        // every Codex preset keeps a sandbox and an approval policy that can ask
-        for m in modes_for("codex") {
+        // every Codex preset but full access keeps a sandbox and an approval policy that can ask
+        for m in modes_for("codex").iter().filter(|m| !skips_every_ask("codex", m)) {
             let (policy, sandbox) = codex_mode(m).unwrap();
             assert_ne!(policy, "never");
             assert_ne!(sandbox, "dangerFullAccess");
         }
         let mut p = pi_up("OmO", &[]);
         assert!(p.on_input(Input::Mode { mode: "plan".into() }).is_err());
+    }
+
+    /// Item 355, call 2: no start takes a mode that skips every ask; only the one confirmed start takes Claude Code's Bypass.
+    #[test]
+    fn a_start_never_takes_a_mode_that_skips_every_ask_but_the_confirmed_bypass() {
+        assert_eq!(start_mode("claude", None), Ok(Some("default")));
+        assert_eq!(start_mode("codex", None), Ok(Some("ask")));
+        assert_eq!(start_mode("claude", Some("auto")), Ok(Some("auto")));
+        assert_eq!(start_mode("codex", Some("auto")), Ok(Some("auto")));
+        for (id, m) in [("claude", "bypassPermissions"), ("codex", "full-access")] {
+            let e = start_mode(id, Some(m)).unwrap_err();
+            assert!(e.contains("only from the lane's own approval menu"), "{e}");
+        }
+        assert_eq!(start_mode_confirmed("claude", Some("bypassPermissions")), Ok(Some("bypassPermissions")));
+        assert_eq!(start_mode_confirmed("claude", Some("plan")), Ok(Some("plan")));
+        assert!(start_mode_confirmed("codex", Some("full-access")).is_err());
+        assert!(start_mode_confirmed("claude", Some("dontAsk")).is_err());
+        assert!(start_mode_confirmed("opencode", Some("bypassPermissions")).is_err());
+    }
+
+    #[test]
+    fn codex_full_access_is_never_with_no_sandbox_both_ways() {
+        assert_eq!(codex_mode("full-access"), Some(("never", "dangerFullAccess")));
+        assert_eq!(codex_mode_of("never", "dangerFullAccess"), Some("full-access"));
+        for m in modes_for("codex") {
+            let (p, s) = codex_mode(m).unwrap();
+            assert_eq!(codex_mode_of(p, s), Some(*m));
+        }
+        // never inside the workspace sandbox, or full disk with asks, is none of ours
+        assert_eq!(codex_mode_of("never", "workspaceWrite"), None);
+        assert_eq!(codex_mode_of("on-request", "dangerFullAccess"), None);
     }
 
     // -- every recorded stream ends with the turn over --

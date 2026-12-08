@@ -194,8 +194,11 @@ impl Codex {
 
     /// This chat's thread starts (or continues) in `mode`, one of [`modes_for`]`("codex")`, and every turn carries it, so
     /// neither Codex's own configuration nor a project's `.codex/config.toml` chooses how it asks (item 89). Anything
-    /// else leaves the adapter as it was; [`start_mode`] has already refused it.
+    /// else leaves the adapter as it was; [`start_mode`] has already refused it. Full access is never a thread's starting
+    /// mode (item 355): it starts in Ask instead, so a seed or a caller that skipped [`start_mode`] still starts in a mode that
+    /// asks rather than in whatever Codex's own configuration says.
     pub fn starting_in(mut self, mode: &str) -> Codex {
+        let mode = if skips_every_ask("codex", mode) { "ask" } else { mode };
         if let Some(m) = codex_mode(mode) {
             self.mode = Some(m);
         }
@@ -1591,6 +1594,17 @@ mod tests {
         assert!(e[0].1.contains("not signed in") && !e[0].1.contains("cf-ray"), "{e:?}");
     }
 
+    /// Item 355: a thread never starts in full access, whatever it is handed; Ask instead.
+    #[test]
+    fn a_codex_thread_never_starts_in_full_access() {
+        let mut x = Codex::new("/w/proj", None).starting_in("full-access");
+        assert_eq!(x.mode, Some(("untrusted", "workspaceWrite")));
+        let start = written(&x.start()).into_iter().find(|w| w["method"] == "thread/start");
+        if let Some(t) = start {
+            assert_eq!((s(&t["params"], "approvalPolicy"), s(&t["params"], "sandbox")), ("untrusted".to_string(), "workspace-write".to_string()));
+        }
+    }
+
     #[test]
     fn codex_mode_and_effort_go_with_every_turn() {
         let mut x = codex_up();
@@ -1612,7 +1626,7 @@ mod tests {
         assert_eq!(t["params"]["sandboxPolicy"], json!({"type": "readOnly"}));
         assert_eq!(t["params"]["effort"], level.as_str());
         assert_eq!(t["params"]["clientUserMessageId"], "local-s7");
-        for (mode, policy, sandbox) in [("ask", "untrusted", "workspaceWrite"), ("auto", "on-request", "workspaceWrite")] {
+        for (mode, policy, sandbox) in [("ask", "untrusted", "workspaceWrite"), ("auto", "on-request", "workspaceWrite"), ("full-access", "never", "dangerFullAccess"), ("ask", "untrusted", "workspaceWrite")] {
             x.on_input(Input::Mode { mode: mode.into() }).unwrap();
             run(&mut x, &[r#"{"method":"turn/completed","params":{"turn":{"id":"t","status":"completed"}}}"#.into()]);
             let t = written(&x.on_input(Input::send("next")).unwrap())[0].clone();
@@ -1636,7 +1650,8 @@ mod tests {
         let st = run(&mut x, &[r#"{"id":2,"result":{"thread":{"id":"t"},"model":"m","approvalPolicy":"on-request","sandbox":{"type":"readOnly"}}}"#.into()]);
         let _ = st;
         assert_eq!(codex_mode_of("on-request", "readOnly"), Some("read-only"));
-        assert_eq!(codex_mode_of("never", "dangerFullAccess"), None);
+        // item 355: never with no sandbox is manut's Full access now, marked on the lane while it is on
+        assert_eq!(codex_mode_of("never", "dangerFullAccess"), Some("full-access"));
         let st = run(&mut x, &[r#"{"method":"thread/tokenUsage/updated","params":{"threadId":"t","turnId":"u","tokenUsage":{"last":{"totalTokens":41250,"inputTokens":41000,"cachedInputTokens":0,"outputTokens":250,"reasoningOutputTokens":0},"total":{"totalTokens":90000,"inputTokens":1,"cachedInputTokens":0,"outputTokens":1,"reasoningOutputTokens":0},"modelContextWindow":258400}}}"#.into()]);
         assert_eq!(of(&st.events, "session.usage")[0], &json!({"event": "session.usage", "used": 41250, "max": 258400}));
         let st = run(&mut x, &[r#"{"id":4,"result":{"data":[{"cwd":"/w/proj","skills":[{"name":"review","description":"Long text","shortDescription":"Review a change","enabled":true,"path":"/home/u/.codex/skills/review/SKILL.md","scope":"user"},{"name":"off","description":"x","enabled":false,"path":"/p","scope":"user"}],"errors":[]}]}}"#.into()]);

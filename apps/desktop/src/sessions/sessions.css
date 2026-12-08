@@ -2138,3 +2138,23 @@ body.split-dragging .xterm {
   align-items: center;
   gap: 8px;
 }
+/* Item 355: a mode that skips every ask, in the menu and on the chip outside the box's row, in the warning ink */
+.ss-mode.skip,
+.ss-mode-row.skip .ss-ic {
+  color: var(--needs);
+}
+/* the lane's header mark while Bypass or Full access is on: the chip's words on the warning ground */
+.ss-head-skip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 8px;
+  padding: 1px 8px;
+  border: 1px solid var(--needs);
+  border-radius: var(--rad-pill);
+  background: var(--warnbg);
+  color: var(--needs);
+  font-size: var(--fs-12);
+  font-weight: 600;
+  white-space: nowrap;
+}
