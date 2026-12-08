@@ -95,4 +95,18 @@ export const team: Record<keyof typeof en, string> = {
   "team.people.to": "終了",
   "team.people.hoursWhy": "{name}の時間設定はまだできないので、{name}が手伝える時間は制限されません。",
   "team.people.empty": "あなただけです。手伝ってくれる人を招待しましょう。",
+  // Item 327b: plan member limit, phone top menu, per-member offline time, Needs LINE prompt, helper last here, add from chat
+  "team.why.limit": "このワークスペースはチームメンバーの上限（{max}人）に達しています。",
+  "team.why.limitReached": "このワークスペースはチームメンバーの上限に達しています。",
+  "team.topMenu": "チームの操作",
+  "team.tile.asOf": "{time}時点",
+  "team.tile.needsLine": "LINEが必要",
+  "team.tile.needsSignIn": "サインインが必要",
+  "team.tile.connect": "つなぐ",
+  "team.people.lastHere": "前回の利用: {when}",
+  "team.fromChat.role": "{name}（{role}）をチームに追加しますか？",
+  "team.fromChat.any": "チームにメンバーを追加しますか？",
+  "team.fromChat.openRole": "{name}を追加",
+  "team.fromChat.open": "メンバーを追加",
+  "team.fromChat.dismiss": "今はしない",
 };

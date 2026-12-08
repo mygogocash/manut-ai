@@ -223,6 +223,8 @@ export function initialState(): AppState {
       shop,
       firstRun: entry ? startFlow(entry, resume?.draft ?? shop) : null,
       hello: null,
+      addMemberDraft: null,
+      customizeTab: null,
       firstRunAsk,
     },
   };

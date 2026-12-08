@@ -95,4 +95,18 @@ export const team: Record<keyof typeof en, string> = {
   "team.people.to": "到",
   "team.people.hoursWhy": "暂时还不能设置 {name} 的时间，所以 {name} 什么时候能帮忙不受限制。",
   "team.people.empty": "只有你一个人。邀请别人来帮忙吧。",
+  // Item 327b: plan member limit, phone top menu, per-member offline time, Needs LINE prompt, helper last here, add from chat
+  "team.why.limit": "这个工作区已达到 {max} 位团队成员的上限。",
+  "team.why.limitReached": "这个工作区已达到团队成员上限。",
+  "team.topMenu": "团队操作",
+  "team.tile.asOf": "截至 {time}",
+  "team.tile.needsLine": "需要 LINE",
+  "team.tile.needsSignIn": "需要登录",
+  "team.tile.connect": "连接",
+  "team.people.lastHere": "上次来过：{when}",
+  "team.fromChat.role": "要把 {name}（{role}）添加到你的团队吗？",
+  "team.fromChat.any": "要给你的团队添加成员吗？",
+  "team.fromChat.openRole": "添加 {name}",
+  "team.fromChat.open": "添加成员",
+  "team.fromChat.dismiss": "暂不",
 };

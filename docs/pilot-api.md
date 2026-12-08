@@ -2654,6 +2654,7 @@ type People = {
   tenant: string;
   owner: { name: string; account: OwnerAccountView | null };   // the account linked as the owner's ("Several shops")
   helpers: { id: string; name: string; identity: Identity; joinedAt: string; devices: number;   // devices: sessions open now
+    lastSeenAt: string | null;                    // newest session seenAt across open helper devices, or null when none (item 327b)
     hours: { from: string; to: string } | null;   // the usual hours the helper wrote, words only (item 237k)
     grants: { hours: boolean };                   // what the owner let them do beyond every helper; off by default
     sees: { sales: boolean; chats: boolean } }[];   // what the owner lets them see (item 237i), both false until set
@@ -2685,7 +2686,9 @@ no `tenant`. Each makes its change through the same operation of the shop's reco
 | Method and path | Body | Answer |
 | --- | --- | --- |
 | `GET /v1/people` | none | `People` |
-| `POST /v1/people/invites` | `{ name, identity }` | `{ invite: InviteView, inviteUrl }` |
+| `POST /v1/people/invites/approval` | `{ name, identity }` | `{ request }`: an approval-core `message` ask for ten minutes (`action: "people.invite"`, `{ tenant, shopName, name, identity }`) after running the same invite preflight checks (`bad_identity`, `already_invited`, `already_helper`, `helper_limit`); nothing is invited yet (item 327b) |
+| `POST /v1/people/invites/approval/decision` | `{ approval, seenRevision, approve }` | `{ decision }`, settled once by the owner (`approval_not_found`, `approval_owner_mismatch`, `already_decided`, `approval_expired`) |
+| `POST /v1/people/invites` | `{ name, identity, approval? }` | `{ invite: InviteView, inviteUrl }`. When `approval` is named, the approved ask for the exact `name` and normalized `identity` is verified and consumed in the same `transactionSync` (`approval_required`, `approval_declined`, `approval_mismatch`, `approval_consumed`, `approval_expired`, `approval_owner_mismatch`) |
 | `POST /v1/people/invites/revoke` | `{ inviteId }` | `{ invite: InviteView }`; 404 `unknown_invite`; 409 `not_pending` |
 | `POST /v1/people/remove` | `{ helperId }` | `{ removed, sessionsEnded, invitesRevoked, coverEnded }`; 404 `not_a_helper` |
 | `POST /v1/people/away` | `{ helperId, until }` | `{ away: AwayView }`; 400 `bad_date`; 404 `not_a_helper` |
@@ -2944,12 +2947,14 @@ no operator route:
 
 | Route | Body | Answer |
 | --- | --- | --- |
-| `POST /v1/team/add` | `{ member }` (`nam`, `pim` or `ton`) | `{ team: Team }`; 400 `invalid_request` (a value that is not a member, or any other key in the body); 409 `already_on`; logged `team.member_added` with `{ memberId }` |
-| `POST /v1/team/removal` | `{ member }` | `{ request }`: the shared removal approval (`removal-approval.ts`, kind `member`, action `team.member.remove`, `{ tenant, shopName, memberId, name }`, ten minutes); 404 `not_on_team` |
-| `POST /v1/team/removal/decision` | `{ approval, seenRevision, approve }` | `{ decision }`, settled once by the owner |
-| `POST /v1/team/remove` | `{ member, approval }` | `{ team }`, only with a yes for exactly that member, consumed in the same write (403 `approval_owner_mismatch`; 404 `not_on_team`; 409 `approval_required`, `approval_declined`, `approval_mismatch`, `approval_consumed`; 410 `approval_expired`); logged `team.member_removed`. Nothing of the member's is deleted, and a member paused alone is no longer paused once removed |
-| `POST /v1/team/member/pause` | `{ member }` | `{ team }`, with `pausedMembers: { [member]: since }` (ISO); 404 `not_on_team`; logged `team.member_paused`. Pausing a paused member changes nothing, keeps its `since` and logs nothing |
-| `POST /v1/team/member/resume` | `{ member }` | `{ team }`, `pausedMembers` left out once nobody is paused alone; 404 `not_on_team`; logged `team.member_resumed`. Resuming a member that is not paused changes nothing |
+| `POST /v1/team/add` | `{ member, addId?, expectedShop? }` (`member` is `nam`, `pim` or `ton`; optional `addId` matching `/^[a-zA-Z0-9._-]{1,64}$/`) | `{ team: Team, alreadyAddedByThisRequest?: true }`; 400 `invalid_request` (bad member, bad `addId`, bad `expectedShop`, `tenant`, or any other key); 409 `shop_mismatch` when `expectedShop` does not match the session's shop; replaying an `addId` succeeds only when it matches the member's current `addId` (returning 200 with `alreadyAddedByThisRequest: true` and writing no duplicate audit entry), while any request without `addId` or with a nonmatching `addId` (including a previously retained `addId` after a re-add) returns 409 `already_on` when the member is on, and 409 `already_decided` applies only while the member is off when a retained `addId` is resubmitted (retention in `pastAddIds` is bounded to the last 32 retained IDs per member, so replay protection covers only retained IDs, not permanently); 409 `{ error: "member_limit", limit }` when the shop's configured `memberLimit` is full (item 327b); logged `team.member_added` with `{ memberId }` |
+| `POST /v1/team/removal` | `{ member, expectedShop? }` | `{ request }`: the shared removal approval (`removal-approval.ts`, kind `member`, action `team.member.remove`, `{ tenant, shopName, memberId, name }`, ten minutes); 404 `not_on_team`; 409 `shop_mismatch` |
+| `POST /v1/team/removal/decision` | `{ approval, seenRevision, approve, expectedShop? }` | `{ decision }`, settled once by the owner; 409 `shop_mismatch` |
+| `POST /v1/team/remove` | `{ member, approval, expectedShop? }` | `{ team }`, only with a yes for exactly that member, consumed in the same write (403 `approval_owner_mismatch`; 404 `not_on_team`; 409 `approval_required`, `approval_declined`, `approval_mismatch`, `approval_consumed`, `shop_mismatch`; 410 `approval_expired`); logged `team.member_removed`. Nothing of the member's is deleted, and a member paused alone (and its `addId`) goes with it |
+| `POST /v1/team/member/pause` | `{ member, expectedShop? }` | `{ team }`, with `pausedMembers: { [member]: since }` (ISO); 404 `not_on_team`; 409 `shop_mismatch`; logged `team.member_paused`. Pausing a paused member changes nothing, keeps its `since` and logs nothing |
+| `POST /v1/team/member/resume` | `{ member, expectedShop? }` | `{ team }`, `pausedMembers` left out once nobody is paused alone; 404 `not_on_team`; 409 `shop_mismatch`; logged `team.member_resumed`. Resuming a member that is not paused changes nothing |
+
+Every owner `/v1/team/*` write (`pause`, `resume`, `add`, `removal`, `removal/decision`, `remove`, `member/pause`, `member/resume`, `name`, `face`) also accepts an optional `expectedShop` naming the workspace the screen intended to change (item 327b): a valid `expectedShop` that differs from the session's own tenant is refused `409 shop_mismatch` without writing, while `null` or a malformed `expectedShop` is refused `400 invalid_request` (`tenant` in the body is still refused `400 invalid_request`). `Team` exposes optional `memberLimit` only when a non-negative integer cap is configured on the shop.
 
 **Pausing one member (the redesign's "Pause or remove one member", 5 Dec 2026).** It is Pause everyone's hold for one member,
 by the same rules (`heldFor` and `pauseHold` in `routine-store.ts`): its routines skip their runs (`member_paused`), the
@@ -3878,7 +3883,7 @@ settle-once rules run identically to the desktop.
 | `POST /v1/web/team/resume` | `{ shop }` | `POST /v1/team/resume` (owner only) |
 | `POST /v1/web/team/member/pause` | `{ shop, member }` | `POST /v1/team/member/pause` (owner only) |
 | `POST /v1/web/team/member/resume` | `{ shop, member }` | `POST /v1/team/member/resume` (owner only) |
-| `POST /v1/web/team/add` | `{ shop, member }` | `POST /v1/team/add` (owner only) |
+| `POST /v1/web/team/add` | `{ shop, member, addId? }` | `POST /v1/team/add` (owner only) |
 | `POST /v1/web/team/removal` | `{ shop, member }` | `POST /v1/team/removal` (owner only; approval-core step 1) |
 | `POST /v1/web/team/removal/decision` | `{ shop, approval, seenRevision, approve }` | `POST /v1/team/removal/decision` (owner only; approval-core step 2) |
 | `POST /v1/web/team/remove` | `{ shop, member, approval }` | `POST /v1/team/remove` (owner only; approval-core step 3) |

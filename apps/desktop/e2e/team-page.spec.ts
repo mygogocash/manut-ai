@@ -411,7 +411,7 @@ test.describe("Add a member", () => {
     await expect(dialog).toHaveCount(0);
     const added = await calls("team.add");
     expect(added).toHaveLength(1);
-    expect(added[0]!.params).toEqual({ member: "pim" });
+    expect(added[0]!.params).toEqual({ member: "pim", addId: expect.any(String) });
     // the template adds it, and the name is then the member's own where the runtime renames
     await expect.poll(async () => (await calls("bots.rename")).map((c) => c.params)).toEqual([{ bot: "pim", name: "Nok" }]);
     await expect(page.getByTestId("team-row-pim")).toBeVisible();
@@ -501,8 +501,12 @@ test.describe("Add a member", () => {
     // the team, read again, lists Nam: the add is not called refused ("Nothing was created" would be false), and Connect goes on to Customize
     await expect(page.getByTestId("page-customize")).toBeVisible();
     await expect(page.getByTestId("addm-error")).toHaveCount(0);
-    // one add was sent, and it is not sent again: a second would be refused as the member is there
-    expect(await calls("team.add")).toHaveLength(1);
+    // With idempotent addId (item 327b), the lost-reply retry sends the exact same addId, the server recognises our own add and
+    // confirms it, so renaming to Mali is safe and Connect goes on to Customize.
+    const addCalls = await calls("team.add");
+    expect(addCalls).toHaveLength(2);
+    expect(addCalls[0]!.params.addId).toBeTruthy();
+    expect(addCalls[1]!.params.addId).toBe(addCalls[0]!.params.addId);
     await page.getByTestId("menu-team").click();
     await expect(page.getByTestId("team-row-nam")).toBeVisible({ timeout: 10_000 });
     await expect(page.getByTestId("team-nam").locator(".tt-name")).toHaveText("Mali");
@@ -536,9 +540,8 @@ test.describe("Add a member", () => {
     await page.getByTestId("addm-role-nam").click();
     await page.getByTestId("addm-name").fill("Mali");
     await page.getByTestId("addm-add").click();
-    // from here the add gets no reply, and the read that follows it is refused too. Nothing else asks for the team in between, so the
-    // refusal of `team.state` is the dialog's own read.
-    await mock("mock.teamRefuse", { which: "team.add", code: "unavailable", message: "No reply from the API. Checking whether it changed." });
+    // Both the initial add and its one idempotent retry get no reply, and the team cannot be read either: the dialog says it is not known.
+    await mock("mock.teamRefuse", { which: "team.add", code: "unavailable", message: "No reply from the API. Checking whether it changed.", times: 2 });
     await mock("mock.teamRefuse", { which: "team.state", code: "unavailable", message: "No reply from the API." });
     await page.getByTestId("addm-connect").click();
     const error = page.getByTestId("addm-error");
@@ -548,11 +551,14 @@ test.describe("Add a member", () => {
     await expect(error).toContainText("No reply from the API. Checking whether it changed.");
     await expect(page.getByTestId("addm-connect")).toHaveAccessibleName("Connect a sign-in");
     await shot(page, "add-unsure");
-    expect(await calls("team.add")).toHaveLength(1);
-    // the refusals were for one call each: Connect again adds the same member, which was not made, and goes on to Customize
+    const firstTry = await calls("team.add");
+    expect(firstTry).toHaveLength(2);
+    // Pressing Connect again reuses the exact same addId and succeeds once the refusals are spent.
     await page.getByTestId("addm-connect").click();
     await expect(page.getByTestId("page-customize")).toBeVisible();
-    expect(await calls("team.add")).toHaveLength(2);
+    const afterRetry = await calls("team.add");
+    expect(afterRetry).toHaveLength(3);
+    expect(afterRetry[2]!.params.addId).toBe(firstTry[0]!.params.addId);
   });
 
   test("the focus follows the dialog's steps: to Connect after Next, and to the name again after Back, never to the page behind", async ({ page }) => {
@@ -609,7 +615,7 @@ test.describe("Add a member", () => {
     await expect(page.getByTestId("addm-later")).not.toHaveAttribute("aria-disabled", "true");
     await page.getByTestId("addm-later").click();
     await expect(page.getByTestId("team-row-ton")).toBeVisible();
-    expect((await calls("team.add")).map((c) => c.params)).toEqual([{ member: "ton" }]);
+    expect((await calls("team.add")).map((c) => c.params)).toEqual([expect.objectContaining({ member: "ton", addId: expect.any(String) })]);
   });
 
   test("offline, Add says why and opens nothing", async ({ page }) => {
@@ -927,7 +933,7 @@ test.describe("Remove a member", () => {
     await toasts(page).first().getByRole("button", { name: "Undo" }).click();
     await expect(page.getByTestId("team-row-friren")).toBeVisible();
     await expect(toasts(page).last()).toContainText("Friren is back on the team.");
-    expect((await calls("team.add")).map((c) => c.params)).toEqual([{ member: "friren" }]);
+    expect((await calls("team.add")).map((c) => c.params)).toEqual([expect.objectContaining({ member: "friren", addId: expect.any(String) })]);
     // the member is the one it was: its own model, and not the lead's that a member made from a template starts on (CodeRabbit, 5 Dec 2026)
     expect(await modelOf("friren")).toBe("Sonnet 5.5");
   });
@@ -1120,7 +1126,9 @@ test.describe("two shops of one owner", () => {
     const record = (await mock("mock.calls")).calls as Call[];
     const lastSwitch = record.map((c) => c.op).lastIndexOf("shops.switch");
     expect(record[lastSwitch]!.params).toEqual({ shop: MALI.id });
-    expect(record.slice(lastSwitch + 1).filter((c) => c.op === "team.add").map((c) => c.params)).toEqual([{ member: "friren" }]);
+    expect(record.slice(lastSwitch + 1).filter((c) => c.op === "team.add").map((c) => c.params)).toEqual([
+      expect.objectContaining({ member: "friren", shop: MALI.id, addId: expect.any(String) }),
+    ]);
     expect(await calls("team.add")).toHaveLength(1);
     // the one Undo is for the one removal: the elsewhere toast is gone from the shelf once it has been used
     await expect(elsewhere).toHaveCount(0);
@@ -1146,5 +1154,122 @@ test.describe("two shops of one owner", () => {
       return store.getStore().getState().selectedBot;
     });
     expect(chosen).not.toBe("pim");
+  });
+});
+
+test.describe("Item 327b: phone layout, plan limit, Needs LINE, chat pre-fill, per-member offline time, and addId race", () => {
+  test("phone width (<= 520px) shows 2 tiles per row, top-bar overflow menu with Escape focus recovery, and full-height Add sheet", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openTeam(page);
+    await expect(page.getByTestId("team-add-open")).toBeHidden();
+    await expect(page.getByTestId("pause-open")).toBeHidden();
+    const trigger = page.getByTestId("team-top-menu-open");
+    await expect(trigger).toBeVisible();
+    const trigBox = await trigger.boundingBox();
+    expect(trigBox!.width).toBeGreaterThanOrEqual(44);
+    expect(trigBox!.height).toBeGreaterThanOrEqual(44);
+    // Two tiles on row 1, third tile wraps onto row 2.
+    const t0 = await tiles(page).nth(0).boundingBox();
+    const t1 = await tiles(page).nth(1).boundingBox();
+    const t2 = await tiles(page).nth(2).boundingBox();
+    expect(Math.abs(t0!.y - t1!.y)).toBeLessThanOrEqual(2);
+    expect(t2!.y).toBeGreaterThan(t0!.y + 20);
+    // Overflow menu opens, Escape restores focus to trigger, and Add opens a full-width sheet.
+    await trigger.click();
+    const menu = page.getByTestId("team-top-menu");
+    await expect(menu).toBeVisible();
+    await expect(page.getByTestId("team-top-menu-pause")).toBeVisible();
+    await expect(page.getByTestId("team-top-menu-add")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+    await trigger.click();
+    await page.getByTestId("team-top-menu-add").click();
+    const dlg = page.getByTestId("addm");
+    await expect(dlg).toBeVisible();
+    const dlgBox = await dlg.boundingBox();
+    expect(dlgBox!.width).toBeGreaterThanOrEqual(388);
+    expect(dlgBox!.height).toBeGreaterThanOrEqual(840);
+  });
+
+  test("plan member limit holds Add proactively and explains the workspace limit", async ({ page }) => {
+    await mock("mock.team", { on: true, memberLimit: 2 });
+    await openTeam(page);
+    await expect(page.getByTestId("team-add-open")).toHaveAttribute("aria-disabled", "true");
+    await expect(page.getByTestId("team-add-tile")).toHaveAttribute("aria-disabled", "true");
+    await expect(page.getByTestId("team-add-why")).toHaveText("This workspace has reached its limit of 2 team members.");
+  });
+
+  test("adding Nam with Later shows a persistent Needs LINE line with Connect opening Customize on Connections", async ({ page }) => {
+    await openTeam(page);
+    await page.getByTestId("team-add-open").click();
+    await page.getByTestId("addm-role-nam").click();
+    await page.getByTestId("addm-add").click();
+    await page.getByTestId("addm-later").click();
+    await expect(page.getByTestId("team-needs-signin-nam")).toContainText("Needs LINE");
+    await page.getByTestId("team-connect-nam").click();
+    await expect(page.getByTestId("page-customize")).toBeVisible();
+    await expect(page.getByTestId("customize-tab-connections")).toHaveAttribute("aria-selected", "true");
+  });
+
+  test("asking in chat to add a member for LINE customer replies offers an inline shortcut pre-filled on Nam without silent adding", async ({ page }) => {
+    await page.goto("/");
+    await chatOpen(page);
+    const input = page.locator("textarea").first();
+    await input.fill("Add a team member for customer replies on LINE");
+    await input.press("Enter");
+    const suggest = page.getByTestId("chat-add-member-suggest");
+    await expect(suggest).toBeVisible();
+    await expect(suggest).toContainText("Nam");
+    expect(await calls("team.add")).toHaveLength(0);
+    await page.getByTestId("chat-add-member-open").click();
+    await expect(page.getByTestId("page-team")).toBeVisible();
+    await expect(page.getByTestId("addm")).toBeVisible();
+    await expect(page.getByTestId("addm")).toHaveAttribute("data-step", "name");
+    await expect(page.getByTestId("addm-name")).toHaveValue("Nam");
+    expect(await calls("team.add")).toHaveLength(0);
+  });
+
+  test("asking in a thread to add a member for LINE customer replies offers an inline shortcut pre-filled on Nam", async ({ page }) => {
+    await page.goto("/");
+    await chatOpen(page);
+    await page.getByTestId("composer").click();
+    await page.keyboard.type("./chat Team check");
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("thread-chat")).toBeVisible();
+    const threadInput = page.getByTestId("composer");
+    await threadInput.fill("Add a team member for customer replies on LINE");
+    await threadInput.press("Enter");
+    const suggest = page.getByTestId("chat-add-member-suggest");
+    await expect(suggest).toBeVisible();
+    await expect(suggest).toContainText("Nam");
+    expect(await calls("team.add")).toHaveLength(0);
+    await page.getByTestId("chat-add-member-open").click();
+    await expect(page.getByTestId("page-team")).toBeVisible();
+    await expect(page.getByTestId("addm")).toBeVisible();
+    await expect(page.getByTestId("addm")).toHaveAttribute("data-step", "name");
+    await expect(page.getByTestId("addm-name")).toHaveValue("Nam");
+    expect(await calls("team.add")).toHaveLength(0);
+  });
+
+  test("offline tiles show per-member As of HH:MM alongside the page offline banner", async ({ page }) => {
+    await openTeam(page);
+    await bridgeGoes();
+    await expect(page.getByTestId("team-offline")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId("team-asof-friren")).toHaveText(/^As of \d{2}:\d{2}$/);
+  });
+
+  test("another device winning the add race (already_on with distinct addId) never overwrites its custom name", async ({ page }) => {
+    await openTeam(page);
+    await page.getByTestId("team-add-open").click();
+    await page.getByTestId("addm-role-nam").click();
+    await page.getByTestId("addm-name").fill("Mali");
+    await page.getByTestId("addm-add").click();
+    // Simulate another device adding Nam right before our distinct addId lands: Nam is on the team when reread and the call gets already_on.
+    await mock("mock.teamRefuse", { which: "team.add", code: "already_on", message: "This member is already on the team.", after: true });
+    await page.getByTestId("addm-later").click();
+    await expect(page.getByTestId("addm-error")).toContainText("Nam was just added on another device.");
+    // The dialog never called bots.rename over the member that another device added.
+    expect(await calls("bots.rename")).toHaveLength(0);
   });
 });
