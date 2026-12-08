@@ -8,7 +8,8 @@
 // Test-control ops (not part of the protocol): mock.calls, mock.submits, mock.emit {events}, mock.reset,
 // mock.shops {shops, current} (the person's shops, which `shops.list` answers; none until set, and none after a reset),
 // mock.cliTitle {agent, session, title} (the title a CLI wrote in its own session files),
-// mock.ask {bot, kind: approval|clarify|interview, timeout_ms?} (raise an ask on any bot, e.g. one not open),
+// mock.ask {bot, kind: approval|reply|clarify|interview, timeout_ms?} (raise an ask on any bot, e.g. one not open; `reply` is one whose
+// words Change can edit and that Ask again can prepare again once it timed out, item 237n),
 // mock.demo (Kami's live "Docs dark mode" plan on top of his list, its nodes' PRs in mixed states; `--demo` seeds it
 // at start and on every reset), mock.botMade {bot, kind: routine|plugin} (the bot made an automation or installed a
 // plugin from its chat: the bridge's poll would emit routines.update + routine.added, or plugin.added + plugins.update),
@@ -642,6 +643,12 @@ let bots, history, models, turns, pending, idSeq, queues, avatars, folders, runs
  *  gives up, which does nothing once the ask was answered, cancelled or its turn ended. A spec that must make something happen before an ask
  *  gives up holds the moment instead of racing a timer on a slow machine (CodeRabbit, 5 Dec 2026). */
 const heldExpiries = new Map();
+/** Reply asks whose words can be changed (item 237n), by request id: { bot, words, revision }. Kept after they settle or time out. */
+const replyAsks = new Map();
+/** Reply asks that timed out, by request id: { bot, words }, for `approval.ask_again`. */
+const timedOutReplies = new Map();
+/** `approval.ask_again`'s record: the old request id to the new ask's, so asking again twice for one ask makes one new ask. */
+const askedAgain = new Map();
 // Automations and plugins: what the pages read and change (reset with everything else).
 let automations, plugins, inspected, offlineWrites;
 /** bots.restart: what the next restart answers per bot, which bot refused last (for "Restart anyway"). */
@@ -833,6 +840,9 @@ function acctFind(p) {
 }
 
 function reset() {
+  replyAsks.clear();
+  timedOutReplies.clear();
+  askedAgain.clear();
   updatePosts = [];
   summarySwitch = { ...SUMMARY_OFF };
   held = false;
@@ -1650,10 +1660,54 @@ const OPS = {
       withdrawNever(id, wait);
       throw new OpError("never", neverLine(wait.power.id));
     }
+    const reply = replyAsks.get(id);
+    // a reply ask is taken only at the revision it holds now; an answer naming none was given to the first words (item 237n)
+    if (reply && (p.revision ?? 1) !== reply.revision) throw new OpError("changed", "It changed since you saw it.");
     pending.delete(id);
     clearTimeout(wait.timer);
+    if (reply) {
+      if (choice === "deny") endTurn(target, "interrupted");
+      else
+        schedule(target, [
+          ...tool(target, nextId("tool"), "send_reply", replyCommand(reply.words), 100, 300),
+          [400, () => say(target, `Sent the reply "${reply.words}" (approved: ${choice}).`)],
+          [500, () => endTurn(target, "done")],
+        ]);
+      return {};
+    }
     resumeApproval(target, choice);
     return {};
+  },
+  // Change (item 237n): a waiting reply ask's words, from the revision the person saw.
+  "approval.revise": (p) => {
+    const b = needBot(p);
+    const id = needStr(p, "request_id");
+    const wait = pending.get(id);
+    const reply = replyAsks.get(id);
+    if (!wait || wait.bot !== b.name || !reply) throw new OpError("not_found", `no pending approval ${id}`);
+    if (p.revision !== reply.revision) throw new OpError("changed", "It changed since you saw it.");
+    const words = typeof p.words === "string" ? p.words.trim() : "";
+    if (!words || words.length > ASK_WORDS_MAX) throw new OpError("bad_request", "bad words");
+    reply.words = words;
+    reply.revision += 1;
+    ev(b.name, "approval.request", replyEvent(id, reply));
+    return { revision: reply.revision, words, command: replyCommand(words) };
+  },
+  // Ask again (item 237n): a reply ask that timed out is prepared again as a new ask, in a new turn; the old one stays timed out.
+  "approval.ask_again": (p) => {
+    const b = needBot(p);
+    const id = needStr(p, "request_id");
+    if (askedAgain.has(id)) return { request_id: askedAgain.get(id) };
+    const old = timedOutReplies.get(id);
+    if (!old || old.bot !== b.name) throw new OpError("not_found", `no timed-out ask ${id}`);
+    if (laneBusy(b.name)) throw new OpError("busy", `${b.name} is busy`);
+    turns[b.name] = { timers: [], text: "(ask again)" };
+    bots[b.name].running = true;
+    ev(b.name, "bot.status", { status: bots[b.name].status, running: true });
+    ev(b.name, "turn.start");
+    const request_id = raiseReply(b.name, 0, old.words);
+    askedAgain.set(id, request_id);
+    return { request_id };
   },
   // Several shops: the list, a switch (which says `shops.update`, as the app's runtimes do), and a helper passing an ask
   // on to the owner, which this bridge only records (mock.calls) and answers as taken.
@@ -2507,7 +2561,7 @@ const OPS = {
   "mock.ask": (p) => {
     const b = needBot(p);
     const kind = p.kind ?? "approval";
-    if (!["approval", "clarify", "interview"].includes(kind)) throw new OpError("bad_request", "kind is approval, clarify or interview");
+    if (!["approval", "reply", "clarify", "interview"].includes(kind)) throw new OpError("bad_request", "kind is approval, reply, clarify or interview");
     if (laneBusy(b.name)) throw new OpError("bad_request", `${b.name} is busy`);
     turns[b.name] = { timers: [], text: `(${kind})` };
     bots[b.name].running = true;
@@ -2515,8 +2569,17 @@ const OPS = {
     ev(b.name, "turn.start");
     // "held": the ask gives up only when the test says so (`mock.expire`)
     const timeout = p.timeout_ms === "held" ? "held" : Number.isInteger(p.timeout_ms) && p.timeout_ms > 0 ? p.timeout_ms : 0;
-    const request_id = kind === "approval" ? raiseApproval(b.name, timeout) : kind === "clarify" ? raiseClarify(b.name, timeout) : raiseInterview(b.name, timeout);
+    const request_id = kind === "approval" ? raiseApproval(b.name, timeout) : kind === "reply" ? raiseReply(b.name, timeout) : kind === "clarify" ? raiseClarify(b.name, timeout) : raiseInterview(b.name, timeout);
     return { request_id };
+  },
+  // A reply ask's words changed by someone else with no event to the page (item 237n): the page still shows the old revision, so a
+  // Change it makes is refused by the runtime as `changed`.
+  "mock.reviseQuiet": (p) => {
+    const reply = replyAsks.get(needStr(p, "request_id"));
+    if (!reply) throw new OpError("not_found", "no such reply ask");
+    reply.words = needStr(p, "words");
+    reply.revision += 1;
+    return { revision: reply.revision };
   },
   // The moment a held ask (`mock.ask` with `timeout_ms: "held"`) gives up. `expired` says whether it still could: false when the ask was
   // answered or cancelled first, or its turn ended.
@@ -2949,6 +3012,9 @@ function expireLater(bot, request_id, timeout) {
     heldExpiries.delete(request_id);
     if (!pending.has(request_id) || turns[bot] !== t) return false;
     pending.delete(request_id);
+    // a reply ask that timed out can be asked again, in the words it had last (item 237n)
+    const reply = replyAsks.get(request_id);
+    if (reply) timedOutReplies.set(request_id, { bot, words: reply.words });
     ev(bot, "prompt.expired", { request_id, reason: "timeout" });
     say(bot, "No answer, so I left it as it was.");
     endTurn(bot, "done");
@@ -2961,6 +3027,23 @@ function expireLater(bot, request_id, timeout) {
   const h = setTimeout(giveUp, timeout);
   t.timers.push(h);
   return h;
+}
+
+// A reply ask whose words can be changed (item 237n), as Practice's /approve is: Change revises it (`approval.revise`) and an answer is
+// taken only at the revision the ask holds now; once it times out, `approval.ask_again` prepares it again as a new ask. The app's own
+// Practice runtime does this through approval-core (runtime/mock/host.ts); this stand-in keeps the same rules in a few lines.
+const REPLY_FIRST_WORDS = "Your order ships tomorrow.";
+const ASK_WORDS_MAX = 2000; // src/lib/askWords.ts
+const replyCommand = (words) => `Reply to Mali by email: "${words}"`;
+function replyEvent(request_id, { words, revision }) {
+  return { request_id, title: "Send a reply to a client", command: replyCommand(words), choices: ["once", "session", "always", "deny"], words, revision, ask_again: true };
+}
+function raiseReply(bot, timeout, words = REPLY_FIRST_WORDS) {
+  const request_id = nextId("reply");
+  replyAsks.set(request_id, { bot, words, revision: 1 });
+  pending.set(request_id, { bot, kind: "approval", timer: expireLater(bot, request_id, timeout) });
+  ev(bot, "approval.request", { ...replyEvent(request_id, replyAsks.get(request_id)), ...(timeout ? { timeout_s: timeout === "held" ? 86400 : timeout / 1000 } : {}) });
+  return request_id;
 }
 
 function raiseApproval(bot, timeout) {

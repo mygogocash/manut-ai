@@ -111,7 +111,7 @@ describe("the in-process runtime", () => {
     // a second answer, from a second window say, finds nothing to settle
     await expect(rt.request("approval.respond", { bot: "nam", request_id: ask.request_id, choice: "deny" })).rejects.toMatchObject({ code: "not_found" });
     await vi.advanceTimersByTimeAsync(1_000);
-    expect(events.filter((e) => e.event === "message").map((e) => (e.event === "message" ? e.text : ""))).toEqual(["Sent the reply (approved: once)."]);
+    expect(events.filter((e) => e.event === "message").map((e) => (e.event === "message" ? e.text : ""))).toEqual(["Sent the reply \"Your logo files will arrive tomorrow morning.\" (approved: once)."]);
     expect(events.filter((e) => e.event === "turn.end")).toEqual([expect.objectContaining({ outcome: "done" })]);
   });
 
@@ -356,6 +356,6 @@ describe("the app's store on the in-process runtime", () => {
     const after = store.getState();
     expect(selectAsks(after)).toEqual([]);
     expect(after.chats.buddy.turn).toBeNull();
-    expect(after.chats.buddy.items.at(-1)).toMatchObject({ kind: "assistant", text: "Sent the reply (approved: once)." });
+    expect(after.chats.buddy.items.at(-1)).toMatchObject({ kind: "assistant", text: "Sent the reply \"Your logo files will arrive tomorrow morning.\" (approved: once)." });
   });
 });

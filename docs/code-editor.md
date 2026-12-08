@@ -1798,7 +1798,9 @@ thing it starts is the lane's preview, when the person presses Start.
     never in storage. A single click on a row or a found line opens a preview tab (its name in italics) that the next single
     click replaces; a double click, a click on the preview tab's name, Quick open and an edit keep it. At most
     `FILES_TABS_MAX` (8) tabs are kept: opening another closes the oldest tab with nothing unsaved, and when every tab has
-    unsaved edits nothing closes and the new file opens as a preview beyond the limit (so at most one tab is over it). A tab
+    unsaved edits nothing closes and the new file opens as a preview beyond the limit. That preview is itself replaced by the next
+    single click until an edit keeps it, so the count is over the limit by the tabs the person has edited and left unsaved, and is
+    not capped at one over: with eight unsaved tabs, editing a ninth and opening another file makes a tenth. A tab
     with edits not yet saved (the buffer's words differ from the saved ones, or a save is going; `editBuffers.ts`) shows a dot
     that a screen reader hears as words, and `closeFileTab` refuses to close it. Its x saves first when auto save is on and
     otherwise asks: Save and close, Discard changes or Cancel (Escape), with Save focused; a save that fails leaves the tab open
@@ -1806,7 +1808,9 @@ thing it starts is the lane's preview, when the person presses Start.
     the tab beside it. A tab's keys are Left, Right, Home and End to move, and Delete to close; Command+W is not offered, as
     `app/keys.ts` leaves it to the system. Below `FILES_FOLD_PX` (560) of the view's own width (measured on the view, not the
     window) the tree folds behind a Files button in the tab row, which opens it over the file column with the focus in it; a
-    pick closes it and puts the focus in the file, Escape closes it and gives the focus back to the button. In a wide
+    pick closes it and puts the focus in the file (a single click opens the preview at once and the tree closes `DOUBLE_CLICK_MS`
+    (350) later, so a double click still reaches the row and keeps the tab; a double click closes it at once), Escape closes it and
+    gives the focus back to the button, and focus moving to anything but the tree or that button closes it. In a wide
     window the lane pane takes its wide width while Files is shown so the two columns fit. The tree's keys and Quick open
     work as in item 255.
   - **The tree and git's marks (item 255).** The page builds folders from the sorted list (`code/fileTree.ts`) and draws
