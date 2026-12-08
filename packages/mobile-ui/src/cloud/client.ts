@@ -665,7 +665,10 @@ function headerSeconds(value: string | null): number | undefined {
  *  this origin's cookies and the app's header (`x-manut-web: 1`), without which the API refuses it; the sign-in's open
  *  route sends neither, as the join page's call to it never has. No route carries a token. */
 export function webTransport(options: { origin: string; fetch?: typeof fetch }): CloudTransport {
-  const origin = options.origin.replace(/\/+$/, "");
+  // Strip trailing slashes in a linear backward scan rather than `/\/+$/` to avoid polynomial regex backtracking (CodeQL #69).
+  let end = options.origin.length;
+  while (end > 0 && options.origin.charCodeAt(end - 1) === 47) end -= 1;
+  const origin = options.origin.slice(0, end);
   const doFetch = options.fetch ?? ((input: RequestInfo | URL, init?: RequestInit) => globalThis.fetch(input, init));
   return {
     send: async (request) => {

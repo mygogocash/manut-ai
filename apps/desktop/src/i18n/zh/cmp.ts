@@ -13,8 +13,9 @@ export const cmp: Record<keyof typeof en, string> = {
   "cmp.send": "发送",
   "cmp.regen": "重新生成",
   "cmp.regenTip": "再发送一次你的最后一条消息，生成新的回答",
-  // The box's offline chip, length counter and + menu (item 324)
+  // The box's offline and server-trouble chips, length counter and + menu (item 324, 237v)
   "cmp.away": "离线 · 已存为草稿",
+  "cmp.trouble": "Manut AI 暂时遇到问题 · 已存为草稿",
   "cmp.count": "{n} / {max}",
   "cmp.countSay": "{n} / {max} 个字符",
   "cmp.tooLong": "超过了消息的长度上限（{max} 个字符）。请改为作为文件附加。",

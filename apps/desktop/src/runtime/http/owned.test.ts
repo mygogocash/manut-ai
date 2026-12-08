@@ -434,6 +434,17 @@ describe("the owner's everyday writes", () => {
     expect((await req("bots.list", {})).bots.filter((b: { paused?: boolean }) => b.paused).map((b: { name: string }) => b.name)).toEqual(["nam", "pim"]);
   });
 
+  // CodeRabbit on #613: with every member already held alone, Pause everyone changes no member's flag, so only the team's own state moves.
+  // The page's Resume everyone control reads that state, so the change must still be told.
+  it("tells the pages when only the team's own Pause everyone changes", async () => {
+    const held = { nam: new Date(NOW).toISOString(), pim: new Date(NOW).toISOString(), ton: new Date(NOW).toISOString() };
+    const { rt, req } = await opened({ team: { paused: false, since: null, members: ["nam", "pim", "ton"], pausedMembers: held } });
+    const seen: string[] = [];
+    rt.onAny((ev) => seen.push(ev.event));
+    expect((await req("team.pause", {})).paused).toBe(true);
+    expect(seen.filter((e) => e === "bots.update")).toHaveLength(1);
+  });
+
   it("refuses here, sending nothing, a pause of Manut, of a member not on the team, and a helper's", async () => {
     const { api, req } = await opened({ team: { paused: false, since: null, members: ["nam"] } });
     const before = writes(api).length;

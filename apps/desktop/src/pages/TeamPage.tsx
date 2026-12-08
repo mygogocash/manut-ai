@@ -44,6 +44,7 @@ import { MenuIcon } from "../sidebar/menuIcons";
 import { getRestarts } from "../sidebar/restart";
 import { sayToast, withdrawToast } from "../ui/toasts";
 import { BUDDY } from "../ui/face";
+import { useTeamReread } from "./useTeamReread";
 import { LOADING, load, type Load } from "./load";
 import { useFocusBack } from "./focusBack";
 import { LookEditor } from "./LookEditor";
@@ -737,6 +738,9 @@ function ShopTeam({ shop }: { shop: string | null }) {
   // not read" (CodeRabbit, 5 Dec 2026). A read that failed with the connection open is the page's Try again, not a loop.
   // And a switch of shops whose end the app has not seen: the runtime may show the other shop meanwhile, so the team is read once the shop is
   // known again, and a read on its way as the switcher was pressed is let go (state/createStore.ts `whileShown`, CodeRabbit, 5 Dec 2026).
+  const unsure = s.shops.switching !== null;
+  // A change of the team's own Pause everyone moves none of the dependencies below, so the host's word of it reads the team again.
+  const teamHeard = useTeamReread(getStore().actions.onBridgeEvent);
   useEffect(() => {
     if (helped || !online || unsure) return;
     let live = true;
@@ -755,7 +759,7 @@ function ShopTeam({ shop }: { shop: string | null }) {
     };
     // `helped` is read by its id: a new object for the same shop reads nothing again. `reads` is Try again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [held, memberKey, helped?.id, reads, online, unsure]);
+  }, [held, memberKey, helped?.id, reads, teamHeard, online, unsure]);
   // Whatever the page learns of the team, the banner over every page learns with it: a read in the step that checks it is still the newest
   // word (above), an operation by `settled`. And the other way: what another place settles or reads for this shop's team, the banner's Resume above all, is the team as the runtime
   // has it, and the page takes it. A pause that holds routines alone flags no member, so no flag changes to make the page read again, and it

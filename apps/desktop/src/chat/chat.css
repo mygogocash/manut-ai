@@ -33,6 +33,14 @@
   font-weight: 600;
   color: var(--ink);
 }
+/* Server-trouble banner above a chat timeline (account.md, item 237v): aligned to the reading column. */
+.chat-banner {
+  width: 100%;
+  max-width: 736px;
+  margin: 0 auto;
+  padding: 10px 16px 0;
+  flex: none;
+}
 /* An empty member chat's welcome (Greeting.tsx, item 306): face, name, role and three starters, centred in the thread's column.
    It is a thread child, so the column's own width and gap apply; it holds no motion, so Reduce Motion has nothing to turn off. */
 .thread > .greet {

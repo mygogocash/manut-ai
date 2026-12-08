@@ -43,6 +43,7 @@ const TIMEOUT_MS = 15_000;
 const MAX_ANSWER_BYTES = 256 * 1024;
 /// What a spreadsheet id is: letters, digits, `-` and `_` (`@manut/sheets-rows` checks the same before an append).
 const SPREADSHEET_ID = /^[A-Za-z0-9_-]{1,128}$/;
+const encoder = new TextEncoder();
 
 /// Where Google lives for one environment. Production always uses Google's own hosts; only a test configuration may
 /// name a fake one (`TEST_GOOGLE_ORIGIN`, below).
@@ -113,7 +114,7 @@ function base64url(bytes: Uint8Array): string {
 
 /// PKCE's S256 challenge for a verifier.
 export async function pkceChallenge(verifier: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
+  const digest = await crypto.subtle.digest("SHA-256", encoder.encode(verifier));
   return base64url(new Uint8Array(digest));
 }
 
@@ -155,7 +156,7 @@ async function call(fetchImpl: FetchImpl, url: string, init: RequestInit): Promi
   let body: Record<string, unknown> | null = null;
   try {
     const text = await response.text();
-    if (new TextEncoder().encode(text).byteLength <= MAX_ANSWER_BYTES && text.length > 0) {
+    if (encoder.encode(text).byteLength <= MAX_ANSWER_BYTES && text.length > 0) {
       const parsed = JSON.parse(text) as unknown;
       if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
         body = parsed as Record<string, unknown>;

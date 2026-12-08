@@ -13,11 +13,11 @@
 // to answer "not yet" (Something was wrong, Do this whenever, Replay as a test) are jobActions.ts's, each a short exchange
 // here that ends in a step the owner takes on purpose. A job the runtime says can be done again offers Do it again with a
 // note, sent once and read again when it ends.
-import { Fragment, useEffect, useReducer, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useReducer, useRef, useState, type KeyboardEvent } from "react";
 import "../pages/mission.css";
 import { Button, Tag } from "@manut/ui-kit";
 import { t } from "../i18n";
-import { holdImeEnter } from "../lib/ime";
+import { composing, holdImeEnter } from "../lib/ime";
 import type { Job } from "../runtime/mission";
 import { isBridgeError } from "../lib/protocol";
 import { canStopJobs } from "../lib/shops";
@@ -40,10 +40,23 @@ import { Loading } from "../pages/Loading";
 import { Icon } from "../ui/icons";
 import { memberName } from "../lib/lead";
 import { useConnection } from "../app/connection";
-import { canvasSteps, canvasTag, foldSteps, jobEnded, liveStep, stepSaid, type CanvasStep } from "./steps";
+import { canvasSteps, canvasTag, foldSteps, jobEnded, liveStep, replaySteps, stepSaid, type CanvasStep, type ReplayStep } from "./steps";
+import { claimStopFlight, clearStopStatus, currentStopEpoch, isStopEpoch, queueStop, setStopStatus, takeQueuedStopAttempt, unqueueStop, useStopQueued, useStopStatus } from "./stopQueue";
 
 /** A job still going is read again this often while its canvas is open, so its steps tick as they finish. */
 export const REREAD_MS = 5_000;
+/** How long after a failed stop before the canvas tries once more automatically ("Trying again…", item 325b). */
+export const STOP_RETRY_MS = 1_500;
+/** Maximum automatic retries after a failed stop before offering Pause everyone. */
+export const STOP_MAX_RETRIES = 1;
+/** Window for pressing Esc twice on a working job to stop it (item 325b). */
+export const ESC_STOP_MS = 2_000;
+
+/** Hooks CanvasPane's Escape listener into JobCanvas so Esc twice stops a working job even when focus is on the pane. */
+export interface CanvasEscapeControl {
+  onEscape: (e: KeyboardEvent<HTMLElement>) => boolean;
+  onOtherKey: () => void;
+}
 
 export interface JobViewProps {
   load: Load<Job>;
@@ -89,6 +102,11 @@ export interface JobViewProps {
   replay: ReplayUi;
   onReplay: () => void;
   onOpenReplay: (job: string) => void;
+  /** Step-by-step Replay scrubber position (0-based into executed trace steps), or null when closed (item 325b). */
+  scrubber?: number | null;
+  onScrubber?: (step: number | null) => void;
+  /** Standalone keydown fallback when JobView is rendered outside CanvasHost/CanvasPane. */
+  onFrameKeyDown?: (e: KeyboardEvent<HTMLElement>) => void;
   /** a question about the job, typed in the chat's box: true once it went (the box then clears), false when it did not (the
    *  box keeps its words), and why the last one did not go */
   onAsk: (text: string) => Promise<boolean>;
@@ -110,12 +128,17 @@ export interface JobViewProps {
 }
 
 /** What Stop shows. `note` is how the last stop went and stays after the read shows the job cancelled; `error` is the runtime's
- *  own words when the stop did not go (the job is then still shown as it was read). */
+ *  own words when the stop did not go (the job is then still shown as it was read); `queued` means Stop is held while offline
+ *  to send on reconnect; `retrying` means a failed stop is trying once more automatically; `escArmed` means one Esc was pressed. */
 export interface StopProps {
   onStop: () => void;
   stopping: boolean;
   note: "stopped" | "already" | null;
   error: string | null;
+  queued?: boolean;
+  onUnqueue?: () => void;
+  retrying?: boolean;
+  escArmed?: boolean;
 }
 
 /** Do it again with a note on the job view: whether the note box is open, its words, and how the last ask went (`going` while the
@@ -142,13 +165,14 @@ function Chevron() {
   return <Icon name="chevron-right" />;
 }
 
-/** The mark in front of a step: a tick, the current dot, the wait, a cross, or a struck line. Words carry the state too. */
+/** The mark in front of a step: a tick, the current dot, the wait, a cross, a struck line, or a hollow circle for a planned step. */
 const STEP_ICON: Record<CanvasStep["state"], "check" | "circle-alert" | "circle-x" | "minus" | null> = {
   done: "check",
   current: null,
   waiting: "circle-alert",
   failed: "circle-x",
   stopped: "minus",
+  planned: null,
 };
 
 /** Gives the focus to the header's button that opened a form, once the form closes: its field goes with it, which would leave
@@ -325,12 +349,139 @@ function NeedsLink({ onNeeds }: { onNeeds: () => void }) {
   );
 }
 
+/** Step-by-step Replay scrubber for an ended job (item 325b): a native range slider with step names as its aria-valuetext,
+ *  arrow-key and button stepping, and a read-only preview of what each step did or saw. Never changes the job. */
+function ReplayScrubber({
+  steps,
+  index,
+  onChange,
+  onClose,
+}: {
+  steps: readonly ReplayStep[];
+  index: number;
+  onChange: (next: number) => void;
+  onClose: () => void;
+}) {
+  const sliderRef = useRef<HTMLInputElement>(null);
+  // Move focus to the slider when Replay opens so arrow keys scrub immediately and Esc closes Replay first.
+  useEffect(() => {
+    sliderRef.current?.focus({ preventScroll: true });
+  }, []);
+  const at = Math.min(Math.max(index, 0), steps.length - 1);
+  const step = steps[at];
+  const close = () => {
+    onClose();
+    focusInCanvas("canvas-replay");
+  };
+  const meta = [step.tool, step.time && t("canvas.stepTook", { time: step.time }), step.cost && t("canvas.stepCost", { cost: step.cost }), step.tokens]
+    .filter(Boolean)
+    .join(" · ");
+  return (
+    <section
+      className="cv-scrub"
+      aria-label={t("canvas.replay")}
+      data-testid="canvas-scrubber"
+      onKeyDown={(e) => {
+        if (e.key !== "Escape" || composing(e)) return;
+        e.preventDefault();
+        close();
+      }}
+    >
+      <div className="cv-scrub-head">
+        <span className="cv-scrub-title">{t("canvas.replay")}</span>
+        <span className="mut" data-testid="canvas-scrubber-count">
+          {t("canvas.replayStep", { n: at + 1, total: steps.length })}
+        </span>
+        <IconButton label={t("canvas.replayClose")} className="cv-scrub-close" onClick={close} data-testid="canvas-scrubber-close">
+          <Icon name="x" size={14} />
+        </IconButton>
+      </div>
+      <p className="hint" data-testid="canvas-scrubber-note">
+        {t("canvas.replayNote")}
+      </p>
+      <div className="cv-scrub-bar">
+        <Button
+          kind="quiet"
+          disabled={at <= 0}
+          onClick={() => {
+            const next = at - 1;
+            // Move focus to the slider before disabling Previous on step 0 so focus never falls to document.body.
+            if (next <= 0) sliderRef.current?.focus({ preventScroll: true });
+            onChange(next);
+          }}
+          aria-label={t("canvas.replayPrev")}
+          testId="canvas-scrubber-prev"
+        >
+          <Icon name="chevron-left" size={14} />
+        </Button>
+        <input
+          ref={sliderRef}
+          type="range"
+          className="cv-scrub-range"
+          min={0}
+          max={steps.length - 1}
+          step={1}
+          value={at}
+          aria-label={t("canvas.replayScrub")}
+          aria-valuemin={1}
+          aria-valuemax={steps.length}
+          aria-valuenow={at + 1}
+          aria-valuetext={t("canvas.replayAt", { n: at + 1, total: steps.length, words: step.words })}
+          onChange={(e) => onChange(Number(e.target.value))}
+          data-testid="canvas-scrubber-slider"
+        />
+        <Button
+          kind="quiet"
+          disabled={at >= steps.length - 1}
+          onClick={() => {
+            const next = at + 1;
+            // Move focus to the slider before disabling Next on the final step so focus never falls to document.body.
+            if (next >= steps.length - 1) sliderRef.current?.focus({ preventScroll: true });
+            onChange(next);
+          }}
+          aria-label={t("canvas.replayNext")}
+          testId="canvas-scrubber-next"
+        >
+          <Icon name="chevron-right" size={14} />
+        </Button>
+      </div>
+      <div className="cv-scrub-detail" data-testid="canvas-scrubber-detail">
+        <p className="cv-scrub-words" aria-live="polite" data-testid="canvas-scrubber-words">
+          {stepSaid(step)}
+        </p>
+        {meta && (
+          <p className="hint cv-scrub-meta" data-testid="canvas-scrubber-meta">
+            {meta}
+          </p>
+        )}
+        {step.saw && (
+          <p className="cv-scrub-saw" data-testid="canvas-scrubber-saw">
+            {step.saw}
+          </p>
+        )}
+      </div>
+    </section>
+  );
+}
+
 /** The job's steps, an ordered list: each reads its state first, a finished long job's steps fold into a count, and a step opens
- *  in place to say how long it took and what it cost. */
-function Steps({ p, j }: { p: JobViewProps; j: Job }) {
+ *  in place to say how long it took and what it cost. Upcoming planned steps render hollow and are not expandable. */
+function Steps({
+  p,
+  j,
+  scrubIndex,
+  onScrubStep,
+}: {
+  p: JobViewProps;
+  j: Job;
+  scrubIndex: number | null;
+  onScrubStep?: (index: number) => void;
+}) {
   const steps = canvasSteps(j);
   const live = liveStep(steps);
-  const { folded, rest } = foldSteps(steps, p.allSteps);
+  const scrubbing = scrubIndex !== null;
+  // Unfold every step while scrubbing so the person sees the full step sequence as they drag the slider.
+  const { folded, rest } = foldSteps(steps, p.allSteps || scrubbing);
   const going = !jobEnded(j.stage);
   return (
     <section className="cv-stepsbox" aria-label={t("canvas.steps")}>
@@ -356,17 +507,44 @@ function Steps({ p, j }: { p: JobViewProps; j: Job }) {
             const i = k + folded;
             const open = p.openStep === i;
             const icon = STEP_ICON[s.state];
+            const isTraceStep = i < j.trace.length;
+            const scrubMark = scrubbing && isTraceStep ? (i === scrubIndex ? "current" : i < scrubIndex ? "past" : "after") : undefined;
             return (
-              <li key={i} className="cv-step" data-state={s.state} data-testid="canvas-step">
-                <button type="button" className="cv-steph" aria-expanded={open} onClick={() => p.onStep(open ? null : i)}>
-                  <span className={`cv-mark${s.state === "current" ? " mo-loading" : ""}`} aria-hidden="true">
-                    {icon && <Icon name={icon} size={14} />}
-                  </span>
-                  <span className="vh">{stepSaid(s)}</span>
-                  <span className="cv-words" aria-hidden="true">
-                    {s.words}
-                  </span>
-                </button>
+              <li
+                key={i}
+                className="cv-step"
+                data-state={s.state}
+                data-scrub={scrubMark}
+                aria-current={scrubMark === "current" ? "step" : undefined}
+                data-testid="canvas-step"
+              >
+                {s.state === "planned" ? (
+                  <div className="cv-steph cv-step-planned">
+                    <span className="cv-mark" aria-hidden="true" />
+                    <span className="vh">{stepSaid(s)}</span>
+                    <span className="cv-words" aria-hidden="true">
+                      {s.words}
+                    </span>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    className="cv-steph"
+                    aria-expanded={open}
+                    onClick={() => {
+                      if (scrubbing && isTraceStep && onScrubStep) onScrubStep(i);
+                      else p.onStep(open ? null : i);
+                    }}
+                  >
+                    <span className={`cv-mark${s.state === "current" ? " mo-loading" : ""}`} aria-hidden="true">
+                      {icon && <Icon name={icon} size={14} />}
+                    </span>
+                    <span className="vh">{stepSaid(s)}</span>
+                    <span className="cv-words" aria-hidden="true">
+                      {s.words}
+                    </span>
+                  </button>
+                )}
                 {s.slow && (
                   <p className="hint cv-slow" data-testid="canvas-slow">
                     {t("canvas.slow")}
@@ -377,8 +555,8 @@ function Steps({ p, j }: { p: JobViewProps; j: Job }) {
                     {[s.time && t("canvas.stepTook", { time: s.time }), s.cost && t("canvas.stepCost", { cost: s.cost })].filter(Boolean).join(" · ")}
                   </p>
                 )}
-                {/* the way to the request sits once, on the owner's wait, which is the last row; a run that waits with it has none */}
-                {s.state === "waiting" && i === steps.length - 1 && <NeedsLink onNeeds={p.onNeeds} />}
+                {/* the way to the request sits once, on the explicit approval wait row at j.trace.length even when plannedSteps follow it */}
+                {s.state === "waiting" && i === j.trace.length && <NeedsLink onNeeds={p.onNeeds} />}
               </li>
             );
           })}
@@ -435,13 +613,24 @@ export function JobView(p: JobViewProps) {
   const tag = job ? canvasTag(job.stage) : null;
   const ended = job ? jobEnded(job.stage) : false;
   const working = job?.stage === "working";
+  const replayRows = job ? replaySteps(job) : [];
+  const canScrub = ended && Boolean(p.onScrubber) && replayRows.length > 0;
+  // ReplayScrubber only renders on the steps view, so draft view treats scrubIndex as closed so aria-expanded and Replay clicks stay accurate.
+  const scrubIndex = canScrub && p.kind === "job" && p.scrubber != null ? Math.min(Math.max(p.scrubber, 0), replayRows.length - 1) : null;
   const toggle = (which: JobPanel) => p.onPanel(p.panel === which ? null : which);
 
   const acts = job && (
     <>
       {p.stop && working && (
-        <Button kind="secondary" onClick={p.stop.onStop} busy={p.stop.stopping} busyLabel={t("job.stopping")} testId="job-stop">
-          {t("job.stop")}
+        <Button
+          kind="secondary"
+          onClick={p.stop.onStop}
+          busy={p.stop.stopping}
+          busyLabel={t("job.stopping")}
+          disabled={p.stop.queued}
+          testId="job-stop"
+        >
+          {p.stop.queued ? t("canvas.stopWaiting") : t("job.stop")}
         </Button>
       )}
       {ended && job.redo && p.redo && (
@@ -453,8 +642,27 @@ export function JobView(p: JobViewProps) {
         {t("job.wrong")}
       </Button>
       {ended && (
-        <Button kind="quiet" busy={p.replay.busy} title={t("job.replayHint")} onClick={p.onReplay} testId="canvas-replay">
-          {t("job.replay")}
+        <Button
+          kind="quiet"
+          busy={!canScrub && p.replay.busy}
+          aria-expanded={canScrub ? scrubIndex !== null : undefined}
+          title={canScrub ? t("canvas.replayNote") : t("job.replayHint")}
+          onClick={() => {
+            if (canScrub) {
+              if (scrubIndex !== null) {
+                p.onScrubber?.(null);
+                focusInCanvas("canvas-replay");
+              } else {
+                if (p.kind !== "job") p.onKind("job");
+                p.onScrubber?.(0);
+              }
+            } else {
+              p.onReplay();
+            }
+          }}
+          testId="canvas-replay"
+        >
+          {canScrub ? t("canvas.replay") : t("job.replay")}
         </Button>
       )}
     </>
@@ -481,8 +689,21 @@ export function JobView(p: JobViewProps) {
       </IconButton>
     </header>
   );
+  // The polite region stays mounted, empty, before any failure, and the error is put inside it when it comes: a live region that arrives already holding its text is not announced by some screen readers, and the person would not learn the job is still running.
+  const stopErrorStatus = (
+    <div role="status" data-testid="job-stop-status">
+      {p.stop?.error && !p.stop?.retrying && (
+        <div className="cv-banner err" data-testid="job-stop-error">
+          <span>{t("canvas.stopFailed", { error: p.stop.error })}</span>
+          <Button kind="secondary" onClick={p.onPauseAll} testId="canvas-pause-all">
+            {t("canvas.pauseAll")}
+          </Button>
+        </div>
+      )}
+    </div>
+  );
   const frame = (body: React.ReactNode) => (
-    <div className="mpage jobv cv" data-kind={p.kind} data-testid="page-job">
+    <div className="mpage jobv cv" data-kind={p.kind} data-testid="page-job" onKeyDown={p.onFrameKeyDown}>
       {head}
       {body}
     </div>
@@ -501,6 +722,8 @@ export function JobView(p: JobViewProps) {
           <h2>{t("job.unavailable")}</h2>
           <p>{p.load.message}</p>
         </div>
+        {/* A Stop sent with no job loaded can fail and the read after it fail too; the person still needs to see that Stop did not go through, and Pause everyone. It is a polite status, not a second alert beside the unavailable message, so the two are not announced over each other. */}
+        {stopErrorStatus}
       </div>,
     );
 
@@ -520,19 +743,37 @@ export function JobView(p: JobViewProps) {
             {t("canvas.offline", { who: p.who || j.bot })}
           </p>
         )}
+        {working && p.stop?.escArmed && (
+          <p className="cv-banner" role="status" data-testid="canvas-esc-stop">
+            {t("canvas.escAgain")}
+          </p>
+        )}
+        {working && p.stop?.queued && (
+          <div className="cv-banner" role="status" data-testid="job-stop-queued">
+            <span>{t("canvas.stopQueued")}</span>
+            {p.stop.onUnqueue && (
+              <button
+                type="button"
+                className="lk"
+                onClick={() => p.stop?.onUnqueue?.()}
+                data-testid="canvas-stop-unqueue"
+              >
+                {t("job.cancel")}
+              </button>
+            )}
+          </div>
+        )}
+        {working && p.stop?.retrying && (
+          <p className="cv-banner" role="status" data-testid="job-stop-retrying">
+            {t("canvas.stopRetrying")}
+          </p>
+        )}
         {p.stop?.note && (
           <p className="hint" role="status" data-testid="job-stop-note">
             {t(p.stop.note === "stopped" ? "job.stopped" : "job.stopAlready")}
           </p>
         )}
-        {p.stop?.error && (
-          <div className="cv-banner err" role="alert" data-testid="job-stop-error">
-            <span>{t("canvas.stopFailed", { error: p.stop.error })}</span>
-            <Button kind="secondary" onClick={p.onPauseAll} testId="canvas-pause-all">
-              {t("canvas.pauseAll")}
-            </Button>
-          </div>
-        )}
+        {stopErrorStatus}
         {j.redo && p.redo && <RedoBox redo={p.redo} who={p.who || j.bot} onRedo={p.onRedo} onRedoNote={p.onRedoNote} />}
         {p.panel === "wrong" && <WrongPanel p={p} who={p.who} />}
         {p.replay.made && (
@@ -570,7 +811,10 @@ export function JobView(p: JobViewProps) {
                 </Fragment>
               ))}
             </div>
-            <Steps p={p} j={j} />
+            {scrubIndex !== null && p.onScrubber && (
+              <ReplayScrubber steps={replayRows} index={scrubIndex} onChange={p.onScrubber} onClose={() => p.onScrubber?.(null)} />
+            )}
+            <Steps p={p} j={j} scrubIndex={scrubIndex} onScrubStep={p.onScrubber} />
             <div className="prose" data-testid="job-summary">
               <p>{j.summary}</p>
             </div>
@@ -715,7 +959,26 @@ export function JobView(p: JobViewProps) {
   );
 }
 
-export function JobCanvas({ canvas, covers = false }: { canvas: CanvasRef; covers?: boolean }) {
+/** The refusals that mean this person may no longer read the job (it is gone, or the owner's access or the session ended), as
+ *  against a failed request that may succeed on the next read. Only a transient failure keeps the job already on screen; a
+ *  refusal drops it, so a private draft is never drawn after the account check says no (a 403 on an owner-only read is an
+ *  account check, not an empty list). Anything not listed here is kept, because the app cannot tell it from a flaky read. */
+const REFUSED_FOR_GOOD: ReadonlySet<string> = new Set(["not_found", "owner_only", "not_permitted", "not_a_helper", "no_shop", "signed_out", "forbidden", "unauthorized"]);
+const refusedForGood = (code: string): boolean => REFUSED_FOR_GOOD.has(code);
+
+export function JobCanvas({
+  canvas,
+  covers = false,
+  registerEscape,
+  onJobLoaded,
+  onHandoffStopRetry,
+}: {
+  canvas: CanvasRef;
+  covers?: boolean;
+  registerEscape?: (ctrl: CanvasEscapeControl | null) => void;
+  onJobLoaded?: (job: Job, shop: string | null) => void;
+  onHandoffStopRetry?: (shop: string | null, jobId: string, epoch: number) => void;
+}) {
   const s = useStore();
   // A page opened from a canvas that covers the page would stay hidden under it, so the canvas closes; beside the page it stays
   // open (CodeRabbit on #527).
@@ -724,11 +987,16 @@ export function JobCanvas({ canvas, covers = false }: { canvas: CanvasRef; cover
     if (covers) s.closeCanvas();
   };
   const id = canvas.job;
+  const shop = s.shops.current;
+  const switchingShop = s.shops.switching !== null;
+  const switchingRef = useRef(switchingShop);
+  switchingRef.current = switchingShop;
   const conn = useConnection();
   const [state, setState] = useState<Load<Job>>(LOADING);
   const [hood, setHood] = useState(false);
   const [openStep, setOpenStep] = useState<number | null>(null);
   const [allSteps, setAllSteps] = useState(false);
+  const [scrubber, setScrubber] = useState<number | null>(null);
   const [panel, setPanel] = useState<JobPanel | null>(null);
   const [wrong, wrongDispatch] = useReducer(wrongReduce, WRONG_START);
   const [routine, routineDispatch] = useReducer(routinesReduce, ROUTINES_START);
@@ -739,20 +1007,63 @@ export function JobCanvas({ canvas, covers = false }: { canvas: CanvasRef; cover
   const [copy, setCopy] = useState<"idle" | "done" | "failed">("idle");
   const [copyDraft, setCopyDraft] = useState<"idle" | "done" | "failed">("idle");
   const [stopping, setStopping] = useState(false);
+  const [stopRetrying, setStopRetrying] = useState(false);
   const [stopNote, setStopNote] = useState<"stopped" | "already" | null>(null);
   const [stopError, setStopError] = useState<string | null>(null);
+  const [escArmed, setEscArmed] = useState(false);
+  const stopQueued = useStopQueued(shop, id);
+  const bgStop = useStopStatus(shop, id);
   // A stop has the job read again, whatever the runtime answered, so the canvas shows what it now holds.
   const [redo, setRedo] = useState<RedoState>(REDO_IDLE);
-  // The job the canvas shows now, for a redo that settles after the person moved to another one.
+  // Latest workspace, job and stop flags in refs so async callbacks and timers never read stale closures.
   const shown = useRef<string | null>(id);
   shown.current = id;
+  const shopRef = useRef<string | null>(shop);
+  shopRef.current = shop;
+  const connRef = useRef(conn);
+  connRef.current = conn;
+  const onHandoffStopRetryRef = useRef(onHandoffStopRetry);
+  onHandoffStopRetryRef.current = onHandoffStopRetry;
+  const stopRetryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const escTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const escArmedRef = useRef(false);
+  escArmedRef.current = escArmed;
+  const stoppingRef = useRef(false);
+  stoppingRef.current = stopping;
+  const stopQueuedRef = useRef(false);
+  stopQueuedRef.current = stopQueued;
+  // A retry the host holds for this job (handed off, or armed before the canvas reopened) already owns the sequence.
+  const bgStopRetryingRef = useRef(false);
+  bgStopRetryingRef.current = bgStop?.kind === "retrying";
+  const scrubberOpenRef = useRef(false);
+  scrubberOpenRef.current = scrubber !== null;
+  // The session epoch the armed Stop retry began in, handed to CanvasHost so a sign-out between arming and unmount drops it.
+  const stopRetryEpoch = useRef(currentStopEpoch());
+  // Set when activating Stop while offline or Cancel on a queued Stop so focus moves cleanly after React commits the disabled/mounted button.
+  const focusUnqueueAfterQueue = useRef(false);
+  const focusStopAfterUnqueue = useRef(false);
   // Each ask to do it again reads the job once more when it ends, so the canvas shows the new draft, or what the read says now.
   const [reads, setReads] = useState(0);
   // Moves on when another job is shown or a new correction starts, so a request still on its way answers nobody (answerGuard).
   const guard = useRef(answerGuard()).current;
+  // The layout as the latest render has it: an answer that lands after the layout moved reads this, not the render that sent it.
+  const coversNow = useRef(covers);
+  coversNow.current = covers;
+  // The panel the latest render shows, for a save that settles after another panel was opened.
+  const panelNow = useRef<JobPanel | null>(null);
   // A correction's own: reopening Something was wrong moves only this on, so a Stop, a replay or a routine still on its way keeps its
   // ticket and settles (CodeRabbit on #527).
   const correction = useRef(answerGuard()).current;
+  // A canvas that goes (its job closed, another job shown, the app left) answers nobody: its pending requests would otherwise
+  // still pass their tickets and move focus in whatever the person is looking at by then (CodeRabbit on #615).
+  useEffect(
+    () => () => {
+      guard.next();
+      correction.next();
+    },
+    [guard, correction],
+  );
+  panelNow.current = panel;
   // Pausing or resuming the team moves a running job to paused and back, so the canvas reads the job again.
   const paused = s.bots.some((b) => b.paused);
 
@@ -760,30 +1071,117 @@ export function JobCanvas({ canvas, covers = false }: { canvas: CanvasRef; cover
   // for) is dropped when it lands: an old "working" never replaces the "stopped" that came after it (CodeRabbit on #527).
   const readGen = useRef(0);
 
-  // CanvasHost draws one of these per job (its key), so another job starts afresh, from its loading state, with no panel open.
+  const clearStopRetry = useCallback(() => {
+    if (stopRetryTimer.current !== null) {
+      clearTimeout(stopRetryTimer.current);
+      stopRetryTimer.current = null;
+    }
+    setStopRetrying(false);
+  }, []);
+
+  const disarmEsc = useCallback(() => {
+    if (escTimer.current !== null) {
+      clearTimeout(escTimer.current);
+      escTimer.current = null;
+    }
+    if (escArmedRef.current) {
+      escArmedRef.current = false;
+      setEscArmed(false);
+    }
+  }, []);
+
+  // Invalidate in-flight guards and clear timers on unmount so a late-settling request can never update state or schedule
+  // a new retry timer after unmount or workspace switch; an already-armed Stop retry hands off to CanvasHost.
+  useEffect(() => {
+    return () => {
+      guard.next();
+      correction.next();
+      if (stopRetryTimer.current !== null) {
+        clearTimeout(stopRetryTimer.current);
+        stopRetryTimer.current = null;
+        if (shown.current && isStopEpoch(stopRetryEpoch.current)) onHandoffStopRetryRef.current?.(shopRef.current, shown.current, stopRetryEpoch.current);
+      }
+      if (escTimer.current !== null) clearTimeout(escTimer.current);
+    };
+  }, [guard, correction]);
+
+  // CanvasHost draws one of these per workspace and job (its key), so another job starts afresh, from its loading state, with no panel open.
   useEffect(() => {
     const gen = ++readGen.current;
+    const forShop = shop;
     let live = true;
     void load(() => getStore().actions.missionJob(id)).then((r) => {
-      // A poll that started after this read is newer, so a slow answer here never replaces it (CodeRabbit on #527).
-      if (live && readGen.current === gen) setState(r);
+      // A poll that started after this read is newer, or the workspace changed, so a slow answer here never replaces it.
+      // Preserve an already-loaded ready job if a post-Stop or pause refresh fails, so retry/error banners stay visible.
+      if (live && readGen.current === gen && shopRef.current === forShop) {
+        // A failed refresh that keeps the shown job is remembered, so the connection coming back reads it again.
+        staleRead.current = r.kind !== "ready";
+        setState((prev) => (r.kind === "ready" || prev.kind !== "ready" || (r.kind === "unavailable" && refusedForGood(r.code)) ? r : prev));
+      }
     });
     return () => {
       live = false;
     };
-  }, [id, paused, reads]);
+  }, [id, shop, paused, reads]);
 
   // A job that could not be read stays unavailable, with nothing left to read it again, so the connection coming back reads it once
-  // more (CodeRabbit on #527). Only the read: a Stop that failed is not tried again.
+  // more (CodeRabbit on #527). Only the read: a Stop that failed is not tried again here (failed Stop uses its own bounded retry).
   const wasOpen = useRef(conn.open);
+  // A refresh that failed while the draft stayed on screen is a read that still owes an answer: tracked apart from what is shown.
+  const staleRead = useRef(false);
   useEffect(() => {
-    if (conn.open && !wasOpen.current && state.kind === "unavailable") setReads((n) => n + 1);
+    if (conn.open && !wasOpen.current && (state.kind === "unavailable" || staleRead.current)) setReads((n) => n + 1);
     wasOpen.current = conn.open;
   }, [conn.open, state.kind]);
 
   const job = state.kind === "ready" ? state.value : null;
   const who = job ? memberName(s.bots, job.bot) : "";
   const going = job !== null && !jobEnded(job.stage);
+  const working = job?.stage === "working";
+  const workingRef = useRef(false);
+  workingRef.current = working;
+  const jobLoadedRef = useRef(false);
+  jobLoadedRef.current = job !== null;
+
+  // Report loaded job title and stage back to CanvasHost so multi-job chat tabs stay sorted and named accurately.
+  useEffect(() => {
+    if (job) onJobLoaded?.(job, shop);
+  }, [job, shop, onJobLoaded]);
+
+  // Once a loaded job confirms it is no longer working (including proposed, paused or ended), disarm any pending Esc-twice
+  // window, retry timer or queued stop. A failed refresh (`job === null`) does not prove the job stopped and never cancels a retry.
+  useEffect(() => {
+    if (job && !working) {
+      clearStopRetry();
+      disarmEsc();
+      if (stopQueued) unqueueStop(shop, id);
+      if (bgStop?.kind === "retrying") clearStopStatus(shop, id);
+    }
+  }, [working, job, stopQueued, bgStop, shop, id, clearStopRetry, disarmEsc]);
+
+  // If a background Stop for this job settled while the canvas is open, refresh the job read so its stage updates.
+  const prevBgKind = useRef(bgStop?.kind ?? null);
+  useEffect(() => {
+    const nextKind = bgStop?.kind ?? null;
+    if (nextKind === "note" && prevBgKind.current !== "note") setReads((n) => n + 1);
+    prevBgKind.current = nextKind;
+  }, [bgStop?.kind]);
+
+  // Move focus cleanly to Cancel after queueing Stop offline, and back to Stop after unqueue re-enables it.
+  useEffect(() => {
+    if (stopQueued && focusUnqueueAfterQueue.current) {
+      focusUnqueueAfterQueue.current = false;
+      focusInCanvas("canvas-stop-unqueue");
+    } else if (!stopQueued && focusStopAfterUnqueue.current) {
+      focusStopAfterUnqueue.current = false;
+      focusInCanvas("job-stop");
+    }
+  }, [stopQueued]);
+
+  // Close the Replay scrubber if the canvas switches to Draft view, or if the job starts working again or has no executed trace steps left.
+  useEffect(() => {
+    if (canvas.kind !== "job" || !job || !jobEnded(job.stage) || job.trace.length === 0) setScrubber(null);
+  }, [canvas.kind, job]);
 
   // While the job goes on, the canvas reads it again now and then, so finished steps tick and a new one shows. A read that fails
   // keeps what was shown, as the offline state promises ("this view will catch up").
@@ -835,36 +1233,210 @@ export function JobCanvas({ canvas, covers = false }: { canvas: CanvasRef; cover
     store.dispatch({ type: "error", message: null });
     // A new conversation with whoever the runtime says takes questions about the job: the member, or Manut on Connected,
     // where a member has no conversations (item 238g's `askTo`).
+    // The canvas that sent the question is the only one its answer may close: one that went (unmounted, or another job shown) must not
+    // close the canvas that replaced it (CodeRabbit on #726).
+    const current = guard.ticket();
+    const jobAsked = job.id;
     const sent = await sendAsk(s, { to: "thread", bot: job.askTo ?? job.bot }, jobQuestion(job.title, words));
     asking.current = false;
     if (!sent) setAskError(store.getState().lastError || t("card.notTaken"));
     // The question's thread opens behind a canvas that covers the page, where its answer and its send error could not be seen, so the
     // canvas gives the page back, as a page opened from it does; beside the chat it stays, and a thread that was not made keeps it open
     // (CodeRabbit on #527).
-    else if (covers && sent.to === "thread") s.closeCanvas();
+    else if (coversNow.current && sent.to === "thread" && current() && shown.current === jobAsked) s.closeCanvas();
     return !!sent;
   };
 
   // A shop the person only helps at has its jobs' stops with its owner, and a connected person with no shop has no team to stop.
   const mayStop = canStopJobs(s.shops, runtimeKind() === "http");
-  const stopJob = async () => {
-    if (!job || stopping) return;
-    setStopping(true);
-    // a re-read already on its way saw the job before the stop, so it is dropped when it lands; the read after the stop shows it
-    readGen.current += 1;
-    const current = guard.ticket();
-    setStopNote(null);
-    setStopError(null);
-    try {
-      const r = await getStore().actions.missionStop(job.id);
-      if (current()) setStopNote(r.already ? "already" : "stopped");
-    } catch (e) {
-      if (current()) setStopError(isBridgeError(e) && typeof e.message === "string" && e.message ? e.message : t("rt.change.noReply"));
+  const mayStopRef = useRef(mayStop);
+  mayStopRef.current = mayStop;
+
+  // Sends Stop once, automatically retrying once after STOP_RETRY_MS ("Trying again…") before surfacing the error and
+  // Pause everyone. If the connection drops offline while waiting to retry, the stop moves into the offline queue.
+  const sendStop = useCallback(
+    async (jobId: string, sentShop: string | null, attempt: number) => {
+      if (stoppingRef.current) return;
+      // One Stop request per job across the canvas and the host: a request the host still has out (this job was reopened while it
+      // was) owns the sequence, so this one sends nothing and shows what the host's answer settles.
+      const release = claimStopFlight(sentShop, jobId);
+      if (!release) return;
+      clearStopRetry();
+      clearStopStatus(sentShop, jobId);
+      disarmEsc();
+      stoppingRef.current = true;
+      setStopping(true);
+      // The session this Stop began in: once sign-out ends it, nothing below sends, queues or arms a retry for it.
+      const epoch = currentStopEpoch();
+      stopRetryEpoch.current = epoch;
+      // a re-read already on its way saw the job before the stop, so it is dropped when it lands; the read after the stop shows it
+      readGen.current += 1;
+      const current = guard.ticket();
+      setStopNote(null);
+      setStopError(null);
+      try {
+        const r = await getStore().actions.missionStop(jobId);
+        if (!current() || shopRef.current !== sentShop || shown.current !== jobId) return;
+        stoppingRef.current = false;
+        setStopping(false);
+        // A sign-out while the request was out ended the session: no note, and no read started for it.
+        if (!isStopEpoch(epoch)) return;
+        setStopNote(r.already ? "already" : "stopped");
+        setReads((n) => n + 1);
+      } catch (e) {
+        const failure = isBridgeError(e) && typeof e.message === "string" && e.message ? e.message : t("rt.change.noReply");
+        if (!current()) {
+          // This canvas closed (a tab switch or a close) while the request was out. The old canvas sends and shows nothing more,
+          // but the failure is not lost: the host takes it over under the workspace and attempt it began with, as a retry when
+          // one remains and as the final error when not.
+          if (!isStopEpoch(epoch)) return;
+          if (attempt < STOP_MAX_RETRIES) onHandoffStopRetryRef.current?.(sentShop, jobId, epoch);
+          else setStopStatus(sentShop, jobId, { kind: "error", message: failure });
+          return;
+        }
+        if (shopRef.current !== sentShop || shown.current !== jobId) return;
+        stoppingRef.current = false;
+        setStopping(false);
+        // A session that ended while the request was out leaves nothing to retry, queue or read for it.
+        if (!isStopEpoch(epoch)) return;
+        setReads((n) => n + 1);
+        // The last attempt failed: show the error even if the link has since dropped, and queue nothing, so reconnecting never
+        // sends one more Stop than the limit allows.
+        if (attempt >= STOP_MAX_RETRIES) {
+          setStopRetrying(false);
+          setStopError(failure);
+          return;
+        }
+        // A retry remains, so offline it waits in the queue as the next attempt, not the one that just failed.
+        if (connRef.current.offline) {
+          queueStop(sentShop, jobId, attempt + 1);
+          return;
+        }
+        setStopRetrying(true);
+        stopRetryTimer.current = setTimeout(() => {
+          stopRetryTimer.current = null;
+          if (!isStopEpoch(epoch)) {
+            setStopRetrying(false);
+            return;
+          }
+          if (shopRef.current !== sentShop || shown.current !== jobId) {
+            setStopRetrying(false);
+            return;
+          }
+          // Offline, a closed link (`offline` lags it by up to 1.5 s), or a workspace switch under way (the runtime may already
+          // point at the other workspace while this one still reads as current): keep the retry for this workspace's return
+          // instead of sending through the wrong runtime. This is checked before `working`, because a read refused during the
+          // switch clears the job, and that must not silently drop a Stop the person asked for.
+          if (!connRef.current.open || connRef.current.offline || switchingRef.current) {
+            setStopRetrying(false);
+            queueStop(sentShop, jobId, attempt + 1);
+            return;
+          }
+          // Only a job read as no longer working ends the retry. One that is not loaded (a read refused during a switch cleared
+          // it) is unknown, so the Stop the person asked for is still sent rather than dropped without a word.
+          if (jobLoadedRef.current && !workingRef.current) {
+            setStopRetrying(false);
+            return;
+          }
+          void sendStop(jobId, sentShop, attempt + 1);
+        }, STOP_RETRY_MS);
+      } finally {
+        release();
+      }
+    },
+    [clearStopRetry, disarmEsc, guard],
+  );
+
+  // Entry point for clicking Stop or pressing Esc twice: queues while offline, otherwise sends now.
+  const requestStop = useCallback(() => {
+    if (!workingRef.current || !mayStopRef.current || stoppingRef.current || stopQueuedRef.current || bgStopRetryingRef.current) return;
+    const jobId = shown.current;
+    if (!jobId) return;
+    // A switch under way may already point the runtime at the other workspace, so a Stop for this one is not sent now.
+    if (switchingRef.current) return;
+    clearStopRetry();
+    disarmEsc();
+    // `offline` lags a closed link by up to 1.5 s, and a request on a closed link is refused before it is sent, so either one
+    // queues the first attempt as attempt 0 and the retry the person was promised stays whole.
+    if (!connRef.current.open || connRef.current.offline) {
+      // Move focus off Stop before React disables it so focus never drops to document.body while the Cancel control mounts.
+      if (document.activeElement?.getAttribute("data-testid") === "job-stop") {
+        focusUnqueueAfterQueue.current = true;
+        document.querySelector<HTMLElement>('[data-testid="canvas"]')?.focus();
+      }
+      setStopNote(null);
+      setStopError(null);
+      clearStopStatus(shopRef.current, jobId);
+      queueStop(shopRef.current, jobId);
+      return;
     }
-    if (!current()) return;
-    setStopping(false);
-    setReads((n) => n + 1);
-  };
+    void sendStop(jobId, shopRef.current, 0);
+  }, [clearStopRetry, disarmEsc, sendStop]);
+
+  // Flush a stop queued while offline the moment this workspace's connection returns and the job is still working.
+  useEffect(() => {
+    // A job that is loaded and not working has its queued Stop cleared by the effect above. One that is not loaded (a read refused
+    // during a switch dropped it, and nothing re-reads it) is unknown, so the Stop waits for no read that may never come.
+    if (!conn.open || conn.offline || switchingShop || !stopQueued || (job !== null && !working) || !mayStop) return;
+    // Cancel is about to go with the queue entry: move focus to the pane first, unless focus has already moved elsewhere.
+    if (document.activeElement?.getAttribute("data-testid") === "canvas-stop-unqueue") {
+      document.querySelector<HTMLElement>('[data-testid="canvas"]')?.focus();
+    }
+    const attempt = takeQueuedStopAttempt(shop, id);
+    if (attempt === null) return;
+    void sendStop(id, shop, attempt);
+  }, [conn.open, conn.offline, switchingShop, stopQueued, working, job, mayStop, shop, id, sendStop]);
+
+  // Esc twice to stop a working job (item 325b): first Esc arms a 2-second window with a status hint, second distinct
+  // Esc triggers Stop (ignoring key repeat so holding Esc never stops by accident). Non-working jobs, helpers, and
+  // already stopping or queued jobs return false so CanvasPane closes on the first Esc as before.
+  const handleEscape = useCallback(
+    (e: KeyboardEvent<HTMLElement>): boolean => {
+      // An open Replay closes first from anywhere in the canvas (the trace-step list sits outside the scrubber's own handler),
+      // and focus returns to its button; with Replay closed the next Esc closes the canvas as before.
+      if (scrubberOpenRef.current) {
+        e.preventDefault();
+        setScrubber(null);
+        focusInCanvas("canvas-replay");
+        return true;
+      }
+      if (!workingRef.current || !mayStopRef.current || stoppingRef.current || stopQueuedRef.current || bgStopRetryingRef.current) return false;
+      if (e.repeat) return true;
+      if (escArmedRef.current) {
+        disarmEsc();
+        requestStop();
+        return true;
+      }
+      escArmedRef.current = true;
+      setEscArmed(true);
+      if (escTimer.current !== null) clearTimeout(escTimer.current);
+      escTimer.current = setTimeout(() => {
+        escTimer.current = null;
+        escArmedRef.current = false;
+        setEscArmed(false);
+      }, ESC_STOP_MS);
+      return true;
+    },
+    [disarmEsc, requestStop],
+  );
+
+  useEffect(() => {
+    if (!registerEscape) return;
+    registerEscape({ onEscape: handleEscape, onOtherKey: disarmEsc });
+    return () => registerEscape(null);
+  }, [registerEscape, handleEscape, disarmEsc]);
+
+  const onFrameKeyDown = registerEscape
+    ? undefined
+    : (e: KeyboardEvent<HTMLElement>) => {
+        if (composing(e)) return;
+        if (e.key !== "Escape") {
+          disarmEsc();
+          return;
+        }
+        if (e.defaultPrevented) return;
+        if (handleEscape(e)) e.preventDefault();
+      };
 
   /** Opens one panel and closes the other. Something was wrong starts afresh once its last correction went; Do this whenever
    *  opens Customize's form filled in from the job, and nothing else: the routine is made only by the form's Add routine. */
@@ -916,9 +1488,13 @@ export function JobCanvas({ canvas, covers = false }: { canvas: CanvasRef; cover
     routineDispatch(step.action);
     if (step.action.type === "done") {
       setRoutineAdded(true);
-      setPanel(null);
-      // the form and its focused Add button go: the focus returns to the canvas, as for every other form that closes
-      focusInCanvas("job-again");
+      // The save is settled, but the panel closes only while it is still the routine form: a person who opened Something was wrong
+      // meanwhile keeps that form and its focus (CodeRabbit on #615).
+      if (panelNow.current === "again") {
+        setPanel(null);
+        // the form and its focused Add button go: the focus returns to the canvas, as for every other form that closes
+        focusInCanvas("job-again");
+      }
     }
   };
 
@@ -960,7 +1536,10 @@ export function JobCanvas({ canvas, covers = false }: { canvas: CanvasRef; cover
     <JobView
       load={state}
       kind={canvas.kind}
-      onKind={(kind) => s.openCanvas({ kind, job: id })}
+      onKind={(kind) => {
+        if (kind !== "job") setScrubber(null);
+        s.openCanvas({ kind, job: id });
+      }}
       who={who}
       nowMs={Date.now()}
       onClose={() => s.closeCanvas()}
@@ -986,6 +1565,9 @@ export function JobCanvas({ canvas, covers = false }: { canvas: CanvasRef; cover
       replay={replay}
       onReplay={() => void replayJob()}
       onOpenReplay={(to) => s.openJob(to)}
+      scrubber={scrubber}
+      onScrubber={setScrubber}
+      onFrameKeyDown={onFrameKeyDown}
       onAsk={submit}
       askError={askError}
       scope={chatScope(`job:${id}`, s.shops.current, null, null)}
@@ -993,7 +1575,26 @@ export function JobCanvas({ canvas, covers = false }: { canvas: CanvasRef; cover
       copy={copy}
       onCopyDraft={() => void copyTheDraft()}
       copyDraft={copyDraft}
-      stop={!mayStop ? undefined : { onStop: () => void stopJob(), stopping, note: stopNote, error: stopError }}
+      stop={
+        !mayStop
+          ? undefined
+          : {
+              onStop: requestStop,
+              stopping,
+              note: stopNote ?? (bgStop?.kind === "note" ? bgStop.note : null),
+              error: stopError ?? (bgStop?.kind === "error" ? bgStop.message : null),
+              queued: stopQueued,
+              onUnqueue: () => {
+                focusStopAfterUnqueue.current = true;
+                if (document.activeElement?.getAttribute("data-testid") === "canvas-stop-unqueue") {
+                  document.querySelector<HTMLElement>('[data-testid="canvas"]')?.focus();
+                }
+                unqueueStop(shop, id);
+              },
+              retrying: stopRetrying || bgStop?.kind === "retrying",
+              escArmed,
+            }
+      }
       redo={redo}
       onRedo={(change) => {
         if (change === "open") setRedo({ ...REDO_IDLE, open: true });

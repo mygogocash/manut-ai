@@ -53,4 +53,15 @@ export const out = {
   "out.switch": "Count use outside Manut AI",
   "out.switchLine": "Reads Claude Code's and Codex's own files on this Mac for the tokens used in sessions you run elsewhere. Only numbers, dates and a folder's name are kept. Nothing is changed or sent.",
   "out.switchOf": "Count use outside Manut AI",
+  // Manut AI's own pre-prompt before macOS asks for notifications, and clear status lines when notifications are off (item 237v)
+  "out.askTitle": "Allow notifications when your team needs you?",
+  "out.askNextMac": "Manut AI will ask macOS next so approvals and replies can alert you while the app is in the background.",
+  "out.askNext": "Manut AI will ask your system next so approvals and replies can alert you while the app is in the background.",
+  "out.askAllow": "Allow notifications",
+  "out.askNotNow": "Not now",
+  "out.statusOffApp": "Notifications are off in Manut AI. Requests still wait in Needs you.",
+  "out.statusDeclined": "Notifications are off until you allow them. Requests still wait in Needs you.",
+  "out.statusDeniedMac": "Notifications are off in macOS System Settings. Turn them on for Manut AI there; requests still wait in Needs you.",
+  "out.statusDenied": "Notifications are off in your system or browser settings. Requests still wait in Needs you.",
+  "out.statusUnsupported": "Notifications are not available here. Requests still wait in Needs you.",
 };
