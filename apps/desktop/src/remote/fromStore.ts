@@ -5,6 +5,7 @@
 // answer at a time through for an ask: a phone that presses while the Mac's card, a notification or another window is answering
 // the same ask waits and hears what became of it (item 163e). An answer goes
 // through `respondClarify`, and Stop through `interrupt`, for that chat.
+import { phonePlain } from "../chat/cards/plain";
 import { settleApproval, settleQuestionOutcome } from "../chat/cards/respond";
 import type { ClarifyAnswers } from "../lib/protocol";
 import { type AppState, type ApprovalItem, type ClarifyItem, type Store, askFrom, askOpen } from "../state/store";
@@ -14,12 +15,16 @@ import { splitMedia, fileName } from "../chat/parts/mediaLines";
 
 function approvalOf(chat: AppState["chats"][string], item: ApprovalItem): SourceItem {
   const from = item.subagent?.name ?? item.shop?.name;
+  // The card's plain sentence as a phone may be told it (item 309c): built from the title and the step's kind alone, so no
+  // path of the step reaches the phone that its title did not already carry.
+  const plain = phonePlain(item);
   return {
     kind: "approval",
     id: item.request_id,
     ts: item.ts,
     open: askOpen(chat.items, item),
     title: item.title,
+    ...(plain ? { plain } : {}),
     command: item.command,
     ...(item.cwd ? { cwd: item.cwd } : {}),
     ...(item.plan ? { plan: item.plan } : {}),

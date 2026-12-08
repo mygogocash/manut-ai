@@ -17,6 +17,7 @@
 // it shows changes or anything it was built from changes, a key the masker hides included, so an Allow the phone sends
 // counts only for the very command the person saw (approval-core's `seenRevision`).
 import type { SearchText } from "@manut/machine-client";
+import type { PlainWords } from "../chat/cards/plainSays";
 import { maskSecrets, revealHidden, showCommand } from "../lib/secrets";
 
 type ChatState = "working" | "needs_you" | "done";
@@ -41,6 +42,8 @@ export interface SourceApproval {
   /** Still waiting on the person (the store's `askOpen`). */
   readonly open: boolean;
   readonly title: string;
+  /** The card's plain sentence as a phone may be told it (chat/cards/plain.ts `phonePlain`), when the card rewords. */
+  readonly plain?: PlainWords;
   readonly command: string;
   readonly cwd?: string;
   readonly plan?: string;
@@ -106,6 +109,17 @@ interface MessageView {
 /** What a phone may answer an approval with. */
 type PhoneOption = "once" | "deny";
 
+/** Which plain sentence an approval's card says (`says`, the dictionaries' `card.plain.<says>`), with the one name it holds
+ *  and the names shown above the buttons, for the phone to say in its own words (item 309c). Every text in it is a part of
+ *  the ask's title, masked as the title is, so it carries nothing the title did not. */
+export interface PlainView {
+  readonly says: string;
+  readonly file?: string;
+  readonly n?: number;
+  readonly tool?: string;
+  readonly files?: readonly string[];
+}
+
 export type AskView =
   | {
       readonly kind: "approval";
@@ -114,6 +128,9 @@ export type AskView =
       readonly open: boolean;
       readonly ts: number;
       readonly title: string;
+      /** The card's plain sentence (item 309c), for a phone to say in its own words in place of `title`. Absent when the card
+       *  keeps the title, and on a Mac older than this field: the phone then draws `title` as before. */
+      readonly plain?: PlainView;
       readonly command: string;
       /** The command is longer than a phone is sent: `command` is its start, and it is allowed only on the Mac. */
       readonly long?: true;
@@ -187,6 +204,25 @@ export function chatRow(source: ChatSource): ChatRow {
 const shown = (text: string): string => revealHidden(maskSecrets(text));
 const mask = (text: string | undefined): string | undefined => (text === undefined ? undefined : shown(text));
 
+/** The plain sentence as a phone is sent it, or null to send none. Each name is masked as the title is, and the field is
+ *  dropped unless every name is a part of the title the phone is sent: the phone then draws the title, as an older Mac's
+ *  ask, and nothing reaches it that the title did not carry (item 309c). */
+function plainView(plain: PlainWords | undefined, title: string): PlainView | null {
+  if (!plain) return null;
+  const s = plain.says;
+  const file = "file" in s ? shown(s.file) : undefined;
+  const tool = "tool" in s ? shown(s.tool) : undefined;
+  const files = plain.files.map(shown);
+  if ([file, tool, ...files].some((x) => x !== undefined && (x === "" || !title.includes(x)))) return null;
+  return {
+    says: s.says,
+    ...(file !== undefined ? { file } : {}),
+    ...("n" in s ? { n: s.n } : {}),
+    ...(tool !== undefined ? { tool } : {}),
+    ...(files.length ? { files } : {}),
+  };
+}
+
 function approvalView(item: SourceApproval): Omit<Extract<AskView, { kind: "approval" }>, "revision"> {
   const cmd = showCommand(item.command);
   const folder = item.cwd === undefined ? undefined : showCommand(item.cwd);
@@ -199,12 +235,17 @@ function approvalView(item: SourceApproval): Omit<Extract<AskView, { kind: "appr
   const cwd = keyed ? undefined : folder?.text;
   const plan = mask(item.plan);
   const from = mask(item.from);
+  const title = shown(item.title);
+  // A sentence that leans on the command block ("Run a command on this Mac?") is sent only when the phone gets the whole
+  // command: a command kept on the Mac or cut short leaves the title as the phone's one copy of what runs, so it stays.
+  const plain = keyed || long ? null : plainView(item.plain, title);
   return {
     kind: "approval",
     id: item.id,
     open: item.open,
     ts: item.ts,
-    title: shown(item.title),
+    title,
+    ...(plain ? { plain } : {}),
     command: long ? start(whole, PHONE_COMMAND_CHARS) : whole,
     ...(long ? { long: true as const } : {}),
     ...(keyed ? { keyed: true as const } : {}),

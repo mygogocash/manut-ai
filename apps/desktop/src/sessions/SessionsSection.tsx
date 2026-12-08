@@ -31,9 +31,9 @@ import { agentDef, agentLabel, asksFirst, chatAgents, draftFolder, folderChoices
 import { TermRowMark } from "./TermRowMark";
 import { terminalMark, TerminalStateMark } from "./terminalState";
 import { laneMarkOf, finishedWords } from "../code/laneMark";
-import { SplitGlyph, splitWith, useSplit, useSplitPrune } from "./SplitView";
+import { SplitGlyph, splitWith, useSplitPrune } from "./splitActions";
 import { pressToSplit } from "./splitDrag";
-import { groupOf, groupSessions, paneOf } from "./splitState";
+import { groupOf, groupSessions, paneOf, useSplit } from "./splitState";
 import type { Layout } from "../terminal/layout";
 import { usePendingRequests } from "./termShare";
 import { countRender, useAnyFlowing, useTermFace } from "./termActivity";

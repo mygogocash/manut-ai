@@ -19,11 +19,11 @@ import { addTerminalTab, closePane, closeTerminalTab, equalizePanes, focusBefore
 import { attachTerm, disposeTerm, dropOnPane, focusTerm, relookTerms, showTerm, wireFileDrop } from "./terms";
 import { clampRatio, isPane, MAX_PANES, panesOf, PANE_MIN_ROWS, PANE_MIN_W, type Layout } from "./layout";
 import { readTermSettings } from "../sessions/term/settings";
-import { useDimStyle } from "../sessions/SplitView";
+import { useDimStyle } from "../sessions/splitActions";
 import { isMac } from "../app/shortcuts";
 import { keyedProps, useKeyShown } from "../app/keyHints";
 import { composing } from "../lib/ime";
-import { markPaneClosed } from "../app/menuClose";
+import { markPaneClosed } from "../app/paneClosed";
 import { fgName, TermRowMark } from "../sessions/TermRowMark";
 import { Icon } from "../ui/icons";
 import { panelPaneKey } from "./panelKeys";

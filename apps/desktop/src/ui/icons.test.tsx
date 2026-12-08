@@ -25,7 +25,7 @@ const NOT_ICONS: Record<string, string> = {
   "sidebar/Usage.tsx": "a usage meter's ring, a measure rather than a drawing",
   "threads/StatusGlyph.tsx": "a thread's state mark (running arc, done, failed) inside its status chip",
   "sessions/SessionsSection.tsx": "a session row's state marks (running arc, done, failed, needs you) inside its status slot",
-  "sessions/SplitView.tsx": "a map of the split's panes, drawn to the layout",
+  "sessions/splitActions.tsx": "a map of the split's panes, drawn to the layout",
   "runs/RunGraphDrawing.tsx": "the run graph: its edges, sized by the graph's geometry",
   "runs/graphParts.tsx": "the run graph's status glyph for each box's state, sized by the graph's geometry",
 };
