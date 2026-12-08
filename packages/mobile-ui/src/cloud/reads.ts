@@ -88,7 +88,14 @@ export function threadPresenceOf(result: CloudResult<CloudAnswer>): ThreadPresen
   const answer = result.value;
   if (endsSession(answer)) return "ended";
   if (answer.status === 404 && isObj(answer.body) && answer.body.error === "thread_not_found") return "gone";
-  if (answer.status === 200 && isObj(answer.body) && threadPageOf(answer.body) !== null) return "exists";
+  if (
+    answer.status === 200 &&
+    isObj(answer.body) &&
+    Array.isArray(answer.body.messages) &&
+    answer.body.messages.every((m) => messageOf(m) !== null)
+  ) {
+    return "exists";
+  }
   return "unknown";
 }
 

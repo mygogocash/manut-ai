@@ -141,10 +141,16 @@ public final class OfflineCopy {
   }
 
   /// Clear, and signing out: the copy is deleted and its key wiped; the switch stays as the person set it, so the next
-  /// read is kept under a new key.
-  public func clear() throws -> OfflineStatus {
+  /// read is kept under a new key. When `workspace` is given, clears only if the persisted scope matches it (and `person`
+  /// when given), failing closed so a removal in one workspace never wipes another workspace's persisted copy after a restart.
+  public func clear(workspace: String? = nil, person: String? = nil) throws -> OfflineStatus {
     lock.lock()
     defer { lock.unlock() }
+    if let workspace {
+      guard let kept = toggle.scope, kept.workspace == workspace, person == nil || kept.person == person else {
+        return OfflineStatus(on: toggle.on, bytes: size())
+      }
+    }
     try forget()
     return OfflineStatus(on: toggle.on, bytes: 0)
   }

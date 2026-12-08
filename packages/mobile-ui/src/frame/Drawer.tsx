@@ -136,9 +136,16 @@ function ChatItem({
   const actsBox = useRef<HTMLDivElement>(null);
   const removeBtn = useRef<HTMLButtonElement>(null);
   const [removeDisabled, setRemoveDisabled] = useState(removeOffline);
+  const focusTrayOnOpen = useRef(false);
   const canRemove = onRemove !== undefined;
   const actionCount = (canPin ? 1 : 0) + (canRemove ? 1 : 0);
   const hasActions = actionCount > 0;
+  // When ArrowLeft opened the tray, move focus to its first enabled action once inert clears (keep row focus if all disabled).
+  useEffect(() => {
+    if (!open || !focusTrayOnOpen.current) return;
+    focusTrayOnOpen.current = false;
+    actsBox.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
+  }, [open]);
   // Move focus back to the row before disabling the focused Remove button when going offline so focus never drops to body.
   useLayoutEffect(() => {
     if (removeOffline && removeBtn.current && document.activeElement === removeBtn.current) {
@@ -162,7 +169,12 @@ function ChatItem({
     if (!hasActions) return;
     if (e.key === "ArrowLeft") {
       e.preventDefault();
-      setOpen(true);
+      if (open) {
+        actsBox.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
+      } else {
+        focusTrayOnOpen.current = true;
+        setOpen(true);
+      }
     } else if (e.key === "ArrowRight" || e.key === "Escape") {
       if (open) {
         e.preventDefault();
@@ -303,10 +315,25 @@ export function Drawer({ m, words, chats, cloud = null, page, now, canStart, mul
   inert?: boolean;
 }) {
   const panel = useRef<HTMLDivElement>(null);
+  const navRef = useRef<HTMLElement>(null);
   const base = useId();
   const { onSearch, onSettings, workspace } = useMobileHost();
   const { prefs, update } = usePrefs();
   const [swiped, setSwiped] = useState<string | null>(null);
+  const setSwipe = (key: string, on: boolean) => {
+    // Move focus out of an outgoing tray onto its row (or another drawer row) before switching `swiped` makes it inert.
+    if (on && swiped !== null && swiped !== key) {
+      const active = navRef.current?.ownerDocument.activeElement;
+      const tray = active instanceof HTMLElement ? active.closest<HTMLElement>(".pf-swipe-acts") : null;
+      if (tray && navRef.current?.contains(tray)) {
+        const target =
+          tray.closest(".pf-swipe")?.querySelector<HTMLElement>(".pf-chat:not(:disabled)") ??
+          navRef.current.querySelector<HTMLElement>(".pf-row:not(:disabled)");
+        target?.focus();
+      }
+    }
+    setSwiped(on ? key : (was) => (was === key ? null : was));
+  };
   const [all, setAll] = useState(false);
   const [said, setSaid] = useState("");
   const waiting = chats.filter((c) => c.row.state === "needs_you").length;
@@ -370,7 +397,7 @@ export function Drawer({ m, words, chats, cloud = null, page, now, canStart, mul
           removeOffline={workspace?.offline ?? false}
           {...(workspace?.removeWords ? { removeWords: workspace.removeWords } : {})}
           open={swiped === key}
-          setOpen={(on) => setSwiped(on ? key : (was) => (was === key ? null : was))}
+          setOpen={(on) => setSwipe(key, on)}
           go={() => {
             // A Mac's chat closes the drawer through `moveTo`; this one does not pass through it, so the modal drawer is shut
             // here, and a tablet's sidebar stays (CodeRabbit on #532).
@@ -394,14 +421,14 @@ export function Drawer({ m, words, chats, cloud = null, page, now, canStart, mul
         pinned={pinId !== null && prefs.pinnedIds.includes(pinId)}
         canPin={pinId !== null}
         open={swiped === key}
-        setOpen={(on) => setSwiped(on ? key : (was) => (was === key ? null : was))}
+        setOpen={(on) => setSwipe(key, on)}
         go={() => go({ kind: "chat", place: placeOf(chat) })}
         pin={() => pinOf(chat)}
       />
     );
   };
   const nav = (
-    <nav aria-label={words["phone.menu"]} className="pf-nav">
+    <nav ref={navRef} aria-label={words["phone.menu"]} className="pf-nav">
       <div className="pf-dhead">
         <BrandMark />
         <span className="pf-dname">Manut AI</span>
@@ -463,21 +490,26 @@ export function Drawer({ m, words, chats, cloud = null, page, now, canStart, mul
           <ul className="pf-rows">{rows.map(item)}</ul>
         </section>
       ))}
-      {cloud?.failed && (
-        <div className="pf-line" role="alert" data-testid="phone-cloud-chats-error">
-          <p>{cloud.failed.text}</p>
-          <button type="button" className="pf-row" onClick={cloud.failed.retry} data-testid="phone-cloud-chats-retry">
-            {cloud.failed.retryLabel}
-          </button>
-        </div>
-      )}
-      {cloud?.pending && !cloud.failed && (
-        <div className="pf-line" data-testid="phone-cloud-chats-pending">
-          <p role="status" aria-live="polite" aria-atomic="true">
-            {cloud.pending.text}
-          </p>
-          <button type="button" className="pf-row" onClick={cloud.pending.retry} data-testid="phone-cloud-chats-retry">
-            {cloud.pending.retryLabel}
+      {(cloud?.failed || cloud?.pending) && (
+        <div
+          className="pf-line"
+          role={cloud.failed ? "alert" : undefined}
+          data-testid={cloud.failed ? "phone-cloud-chats-error" : "phone-cloud-chats-pending"}
+        >
+          {cloud.failed ? (
+            <p>{cloud.failed.text}</p>
+          ) : (
+            <p role="status" aria-live="polite" aria-atomic="true">
+              {cloud.pending!.text}
+            </p>
+          )}
+          <button
+            type="button"
+            className="pf-row"
+            onClick={(cloud.failed ?? cloud.pending!).retry}
+            data-testid="phone-cloud-chats-retry"
+          >
+            {(cloud.failed ?? cloud.pending!).retryLabel}
           </button>
         </div>
       )}
@@ -502,7 +534,7 @@ export function Drawer({ m, words, chats, cloud = null, page, now, canStart, mul
                   removeOffline={cloud.offline ?? false}
                   {...(cloud.removeWords ? { removeWords: cloud.removeWords } : {})}
                   open={swiped === key}
-                  setOpen={(on) => setSwiped(on ? key : (was) => (was === key ? null : was))}
+                  setOpen={(on) => setSwipe(key, on)}
                   go={() => go({ kind: "cloud", thread: chat.id })}
                   pin={() => undefined}
                   testId="phone-cloud-chat"

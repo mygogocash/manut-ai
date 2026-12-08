@@ -29,7 +29,19 @@ type Busy = null | "confirm" | "keep";
 function sayFailure(w: RemoveChatWords, result: Extract<ChatRemovalDone<unknown>, { ok: false }>): string {
   if (result.uncertain) return w.uncertain;
   if (result.offline) return w.offline;
-  return w.refusal[result.code] ?? w.failed;
+  const own = Object.hasOwn(w.refusal, result.code) ? w.refusal[result.code] : undefined;
+  return typeof own === "string" ? own : w.failed;
+}
+
+function findSurvivingControl(doc: Document, exclude: HTMLElement | null): HTMLElement | null {
+  const candidates = doc.querySelectorAll<HTMLElement>("button:not(:disabled), a[href], [tabindex]:not([tabindex='-1'])");
+  for (const el of candidates) {
+    if (exclude?.contains(el)) continue;
+    if (el.closest("[inert], [hidden]")) continue;
+    if (el.getAttribute("aria-hidden") === "true") continue;
+    return el;
+  }
+  return null;
 }
 
 export interface RemoveChatSheetProps {
@@ -42,10 +54,16 @@ export interface RemoveChatSheetProps {
   words?: RemoveChatWords;
   /** Called once step 3 succeeds and the chat is gone. */
   onRemoved: (id: string) => void;
+  /** Called if step 3 succeeded after the sheet already unmounted or switched workspaces, so local cleanup still runs. */
+  onBackgroundRemoved?: (id: string, workspace: string) => void;
   /** Called when step 3 left the device with no clear answer so the host refreshes its chat list from the server. */
   onUncertain?: () => void;
+  /** Called if step 3 ended uncertain after the sheet unmounted or switched workspaces. */
+  onBackgroundUncertain?: (id: string, workspace: string) => void;
   /** Called when any step answers with a session-ending 401 or 403. */
   onSessionEnded?: () => void;
+  /** Host-provided focus target when closing after the original opener disappeared or went inert. */
+  fallbackFocus?: () => HTMLElement | null;
   /** Closes the sheet without removing the chat. */
   close: () => void;
 }
@@ -57,8 +75,11 @@ export function RemoveChatSheet({
   online,
   words: w = removeChatEn,
   onRemoved,
+  onBackgroundRemoved,
   onUncertain,
+  onBackgroundUncertain,
   onSessionEnded,
+  fallbackFocus,
   close,
 }: RemoveChatSheetProps) {
   const [phase, setPhase] = useState<Phase>({ kind: "opening" });
@@ -79,6 +100,12 @@ export function RemoveChatSheet({
   sessionEndedRef.current = onSessionEnded;
   const uncertainRef = useRef(onUncertain);
   uncertainRef.current = onUncertain;
+  const backgroundRemovedRef = useRef(onBackgroundRemoved);
+  backgroundRemovedRef.current = onBackgroundRemoved;
+  const backgroundUncertainRef = useRef(onBackgroundUncertain);
+  backgroundUncertainRef.current = onBackgroundUncertain;
+  const fallbackFocusRef = useRef(fallbackFocus);
+  fallbackFocusRef.current = fallbackFocus;
   const closeRef = useRef(close);
   closeRef.current = close;
 
@@ -106,15 +133,31 @@ export function RemoveChatSheet({
   });
 
   // Focus the sheet container as it opens so screen readers announce the title and exact chat name before the buttons, and
-  // return focus to the opener on unmount only when it is still connected and not inside an inert container.
+  // return focus to the opener on unmount when connected and non-inert, else to the host fallback or a surviving control.
   useEffect(() => {
     liveRef.current = true;
-    const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    box.current?.focus();
+    const sheetEl = box.current;
+    const ownerDoc = sheetEl?.ownerDocument ?? document;
+    const before = ownerDoc.activeElement instanceof HTMLElement ? ownerDoc.activeElement : null;
+    sheetEl?.focus();
     return () => {
       liveRef.current = false;
       genRef.current += 1;
-      if (before?.isConnected && !before.closest("[inert]")) before.focus();
+      const canRestore =
+        before?.isConnected &&
+        !before.closest("[inert], [hidden]") &&
+        before.getAttribute("aria-hidden") !== "true" &&
+        !(before instanceof HTMLButtonElement && before.disabled);
+      if (canRestore) {
+        before.focus();
+        return;
+      }
+      const fallback = fallbackFocusRef.current?.() ?? null;
+      if (fallback?.isConnected && !fallback.closest("[inert], [hidden]")) {
+        fallback.focus();
+        return;
+      }
+      findSurvivingControl(ownerDoc, sheetEl)?.focus();
     };
   }, []);
 
@@ -127,9 +170,11 @@ export function RemoveChatSheet({
     setBusy(null);
     setError(null);
     if (!onlineRef.current) {
+      keepFocusInSheet();
       setPhase({ kind: "failed", message: w.offline });
       return;
     }
+    keepFocusInSheet();
     setPhase({ kind: "opening" });
     void Promise.resolve()
       .then(() => api.open({ id: chatId, title: chatTitle }))
@@ -160,6 +205,7 @@ export function RemoveChatSheet({
   async function confirm() {
     if (busyRef.current !== null || !onlineRef.current || phase.kind !== "ready") return;
     const mine = genRef.current;
+    const stepWorkspace = workspace;
     const { ask, approved } = phase;
     busyRef.current = "confirm";
     setBusy("confirm");
@@ -175,6 +221,12 @@ export function RemoveChatSheet({
             close();
             return;
           }
+          if (decided.uncertain) {
+            // Step 2 never reached step 3, so require a fresh ask instead of retrying or triggering step-3 reconciliation.
+            keepFocusInSheet();
+            setPhase({ kind: "failed", message: sayFailure(w, { ok: false, code: "changed" }) });
+            return;
+          }
           if (isTerminalRemovalCode(decided.code)) {
             keepFocusInSheet();
             setPhase({ kind: "failed", message: sayFailure(w, decided) });
@@ -188,7 +240,11 @@ export function RemoveChatSheet({
       }
 
       const removed = await api.remove({ id: chatId, title: chatTitle }, ask);
-      if (!liveRef.current || genRef.current !== mine) return;
+      if (!liveRef.current || genRef.current !== mine) {
+        if (removed.ok) backgroundRemovedRef.current?.(chatId, stepWorkspace);
+        else if (removed.uncertain) backgroundUncertainRef.current?.(chatId, stepWorkspace);
+        return;
+      }
       if (!removed.ok) {
         if (removed.ended) {
           onSessionEnded?.();
@@ -213,13 +269,17 @@ export function RemoveChatSheet({
       }
       onRemoved(chatId);
     } catch {
-      if (!liveRef.current || genRef.current !== mine) return;
+      if (!liveRef.current || genRef.current !== mine) {
+        if (settledYes) backgroundUncertainRef.current?.(chatId, stepWorkspace);
+        return;
+      }
       if (settledYes) {
         keepFocusInSheet();
         uncertainRef.current?.();
         setPhase({ kind: "failed", message: w.uncertain });
       } else {
-        setError(w.failed);
+        keepFocusInSheet();
+        setPhase({ kind: "failed", message: sayFailure(w, { ok: false, code: "changed" }) });
       }
     } finally {
       if (liveRef.current && genRef.current === mine) {
@@ -245,6 +305,11 @@ export function RemoveChatSheet({
           close();
           return;
         }
+        if (decided.uncertain) {
+          keepFocusInSheet();
+          setPhase({ kind: "failed", message: sayFailure(w, { ok: false, code: "changed" }) });
+          return;
+        }
         if (isTerminalRemovalCode(decided.code)) {
           close();
           return;
@@ -255,7 +320,8 @@ export function RemoveChatSheet({
       close();
     } catch {
       if (!liveRef.current || genRef.current !== mine) return;
-      setError(w.failed);
+      keepFocusInSheet();
+      setPhase({ kind: "failed", message: sayFailure(w, { ok: false, code: "changed" }) });
     } finally {
       if (liveRef.current && genRef.current === mine) {
         busyRef.current = null;

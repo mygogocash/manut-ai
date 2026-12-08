@@ -19,15 +19,17 @@ describe("threadPresenceOf", () => {
     ).toBe("exists");
   });
 
-  it("treats other 404s, malformed 200s, 5xx, transport errors as unknown, and 401/403 as ended", () => {
+  it("treats other 404s, malformed 200s, 5xx, transport errors as unknown, and 401/non-owner_only 403 as ended", () => {
     expect(threadPresenceOf({ ok: true, value: { status: 404, body: { error: "not_found" } } })).toBe("unknown");
     expect(threadPresenceOf({ ok: true, value: { status: 404, body: null } })).toBe("unknown");
     expect(threadPresenceOf({ ok: true, value: { status: 200, body: null } })).toBe("unknown");
     expect(threadPresenceOf({ ok: true, value: { status: 200, body: {} } })).toBe("unknown");
+    expect(threadPresenceOf({ ok: true, value: { status: 200, body: { thread: { id: "cht-1" }, messages: [null], next: null } } })).toBe("unknown");
     expect(threadPresenceOf({ ok: true, value: { status: 503, body: { error: "chat_unavailable" } } })).toBe("unknown");
     expect(threadPresenceOf({ ok: true, value: { status: 403, body: { error: "owner_only" } } })).toBe("unknown");
     expect(threadPresenceOf({ ok: false, refusal: { kind: "offline" } })).toBe("unknown");
     expect(threadPresenceOf({ ok: true, value: { status: 401, body: { error: "session_ended" } } })).toBe("ended");
+    expect(threadPresenceOf({ ok: true, value: { status: 403, body: { error: "session_ended" } } })).toBe("ended");
   });
 });
 
@@ -96,6 +98,7 @@ describe("retryThreads and checkThread (useWorkspaceReads)", () => {
         if (id === "cht-gone") return { status: 404, body: { error: "thread_not_found" } };
         if (id === "cht-other-404") return { status: 404, body: { error: "not_found" } };
         if (id === "cht-ended") return { status: 401, body: { error: "session_ended" } };
+        if (id === "cht-forbidden") return { status: 403, body: { error: "forbidden" } };
         return new Promise<CloudReply>((resolve) => {
           gateResolve = resolve;
         });
@@ -110,6 +113,16 @@ describe("retryThreads and checkThread (useWorkspaceReads)", () => {
     expect(await hook.result.current.checkThread("t_1", "cht-ended")).toBe("unknown");
     expect(onEnded).toHaveBeenCalledTimes(1);
     expect(sent.find((r) => r.path === "/v1/web/chat/threads/cht-gone")?.query).toEqual({ shop: "t_1" });
+
+    // A fresh hook verifies a non-owner_only 403 also triggers the account check (since `over()` is one-shot per load).
+    const onForbiddenEnded = vi.fn();
+    const forbiddenSetup = setup({
+      onEnded: onForbiddenEnded,
+      onThread: () => ({ status: 403, body: { error: "forbidden" } }),
+    });
+    await waitFor(() => expect(forbiddenSetup.hook.result.current.threads.state).toBe("ok"));
+    expect(await forbiddenSetup.hook.result.current.checkThread("t_1", "cht-forbidden")).toBe("unknown");
+    expect(onForbiddenEnded).toHaveBeenCalledTimes(1);
 
     // A probe from t_1 that resolves after switching to t_2 returns "unknown".
     let late: string | undefined;

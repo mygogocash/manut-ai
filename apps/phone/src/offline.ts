@@ -66,6 +66,7 @@ export function phoneOffline(call: PluginCall = invoke): OfflineStore {
     turnOn: (reason) => status("turn_on", { reason }),
     turnOff: () => status("turn_off"),
     clear: () => status("clear"),
+    clearScope: (scope) => status("clear", { workspace: scope.workspace, ...(scope.person !== null ? { person: scope.person } : {}) }),
     put: (scope, entries, now, reason) =>
       status("put", {
         reason,

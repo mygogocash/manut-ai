@@ -367,6 +367,34 @@ extension OfflineCopyTests {
     XCTAssertNil(try restarted.read())
     XCTAssertNil(try restarted.read(scope: scope))
   }
+
+  func testScopedClearFailsClosedWhenPersistedScopeDiffersOrIsMissingAndErasesWhenMatched() throws {
+    let keys = MemoryKeys()
+    let toggle = MemorySwitch()
+    let c = makeCopy(keys: keys, toggle: toggle)
+    let shopB = OfflineScope(person: "person_1", workspace: "shop_2")
+    _ = try c.turnOn()
+    _ = try c.put([entry("m1", at: 1)], scope: shopB, now: 1)
+
+    // Clearing for workspace shop_1 or another person leaves shop_2's sealed copy, scope and key intact.
+    _ = try c.clear(workspace: "shop_1", person: "person_1")
+    _ = try c.clear(workspace: "shop_2", person: "person_2")
+    XCTAssertTrue(FileManager.default.fileExists(atPath: c.file.path))
+    XCTAssertEqual(toggle.scope, shopB)
+    XCTAssertNotNil(keys.held)
+
+    // Clearing for the matching workspace and person erases the copy, scope and key.
+    _ = try c.clear(workspace: "shop_2", person: "person_1")
+    XCTAssertFalse(FileManager.default.fileExists(atPath: c.file.path))
+    XCTAssertNil(toggle.scope)
+    XCTAssertNil(keys.held)
+
+    // With no persisted scope left on disk, scoped clear is a no-op (fails closed).
+    _ = try c.put([entry("m2", at: 2)], scope: shopB, now: 2)
+    toggle.scope = nil
+    _ = try c.clear(workspace: "shop_2", person: "person_1")
+    XCTAssertTrue(FileManager.default.fileExists(atPath: c.file.path))
+  }
 }
 
 final class KeychainSealKeyTests: XCTestCase {

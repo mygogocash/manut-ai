@@ -15,7 +15,7 @@ import {
   type ApprovalOption,
   type ApprovalRequest,
 } from "@manut/approval-core";
-import type { CloudClient } from "./client";
+import type { CloudAnswer, CloudClient } from "./client";
 import { endsSession } from "./reads";
 
 /** The longest thread id the removal endpoints accept (apps/api/src/chat.ts `bounded`). */
@@ -102,11 +102,23 @@ interface HeldAsk {
   spent: boolean;
 }
 
-/** Validates a decoded step-1 request against the workspace, chat id, exact title, options and clock. */
-function verifyRemovalRequest(raw: unknown, workspace: string, chat: RemovalChat, now: number): ApprovalRequest | null {
+/** Reads the HTTP/session failure if the step ended the owner's workspace session, exempting owner-mismatch approval refusals. */
+function endedResult(value: CloudAnswer): ChatRemovalDone<never> | null {
+  const refusal = errorCodeOf(value.body, value.status);
+  if (endsSession(value) && !(value.status === 403 && isTerminalRemovalCode(refusal))) {
+    return { ok: false, code: refusal, ended: true };
+  }
+  return null;
+}
+
+/** Validates raw id/revision and decoded step-1 request against workspace, chat id, exact title, options and optional expiry clock. */
+function verifyRemovalRequest(raw: unknown, workspace: string, chat: RemovalChat, minExpiry?: number): ApprovalRequest | null {
   try {
+    if (!isObj(raw) || typeof raw.id !== "string" || !PLAIN_ID.test(raw.id)) return null;
+    if (typeof raw.revision !== "number" || !Number.isSafeInteger(raw.revision) || raw.revision < 1) return null;
     const request = toKnownRequest(decodeRequest(raw));
-    if (!request || request.kind !== "command" || request.expiresAt === undefined || request.expiresAt <= now) return null;
+    if (!request || request.kind !== "command" || request.expiresAt === undefined) return null;
+    if (minExpiry !== undefined && request.expiresAt <= minExpiry) return null;
     const detail = isObj(request.detail) ? request.detail : null;
     if (!detail || detail.action !== "chat.thread.remove" || detail.threadId !== chat.id || detail.title !== chat.title || detail.tenant !== workspace) {
       return null;
@@ -136,7 +148,7 @@ function verifyRemovalDecision(raw: unknown, ask: ChatRemovalAsk, approve: boole
 }
 
 /** Live cloud removal over the shared `CloudClient`, scoped to one owned workspace. */
-export function cloudChatRemoval(client: CloudClient, workspace: string, now: () => number = Date.now): ChatRemovalApi {
+export function cloudChatRemoval(client: CloudClient, workspace: string, _now: () => number = Date.now): ChatRemovalApi {
   // Keeps recent removal approvals for this workspace so step 2 and step 3 check them locally before touching the wire.
   const held = new Map<string, HeldAsk>();
   const remember = (id: string, entry: HeldAsk) => {
@@ -156,11 +168,12 @@ export function cloudChatRemoval(client: CloudClient, workspace: string, now: ()
       if (!res.ok) {
         return res.refusal.kind === "offline" ? { ok: false, code: "offline", offline: true } : { ok: false, code: "failed" };
       }
-      if (endsSession(res.value)) return { ok: false, code: errorCodeOf(res.value.body, res.value.status), ended: true };
+      const ended = endedResult(res.value);
+      if (ended) return ended;
       if (res.value.status !== 200 || !isObj(res.value.body)) {
         return { ok: false, code: errorCodeOf(res.value.body, res.value.status) };
       }
-      const request = verifyRemovalRequest(res.value.body.request, workspace, chat, now());
+      const request = verifyRemovalRequest(res.value.body.request, workspace, chat);
       if (!request || request.expiresAt === undefined) return { ok: false, code: "bad_response" };
       remember(request.id, { request, chatId: chat.id, decision: null, deciding: false, removing: false, spent: false });
       return { ok: true, value: { id: request.id, revision: request.revision, title: chat.title, expiresAt: request.expiresAt } };
@@ -173,25 +186,45 @@ export function cloudChatRemoval(client: CloudClient, workspace: string, now: ()
       // Settle-once guard: once this ask has a settled decision or an in-flight decision call, refuse locally without hitting the wire.
       if (mine.decision !== null) return { ok: false, code: "already_decided" };
       if (mine.deciding) return { ok: false, code: "in_flight" };
-      if (mine.request.expiresAt !== undefined && mine.request.expiresAt <= now()) {
-        mine.spent = true;
-        return { ok: false, code: "approval_expired" };
-      }
       mine.deciding = true;
       try {
         const res = await client.decideChatRemoval(workspace, ask.id, ask.revision, approve);
         if (!res.ok) {
-          return res.refusal.kind === "offline" ? { ok: false, code: "offline", offline: true } : { ok: false, code: "failed" };
+          // A dropped step-2 reply may have already settled on the server; mark spent so no repeat decision POST is offered.
+          mine.spent = true;
+          return res.refusal.kind === "offline"
+            ? { ok: false, code: "offline", offline: true, uncertain: true }
+            : { ok: false, code: "failed", uncertain: true };
         }
-        if (endsSession(res.value)) return { ok: false, code: errorCodeOf(res.value.body, res.value.status), ended: true };
+        const ended = endedResult(res.value);
+        if (ended) return ended;
         if (res.value.status !== 200 || !isObj(res.value.body)) {
           const code = errorCodeOf(res.value.body, res.value.status);
+          if (
+            code === "already_decided" &&
+            isObj(res.value.body) &&
+            "decision" in res.value.body &&
+            verifyRemovalDecision(res.value.body.decision, ask, approve)
+          ) {
+            mine.decision = approve ? "remove" : "keep";
+            return { ok: true, value: null };
+          }
+          if (res.value.status >= 500) {
+            mine.spent = true;
+            return { ok: false, code, uncertain: true };
+          }
           if (isTerminalRemovalCode(code)) mine.spent = true;
           return { ok: false, code };
         }
-        if (!verifyRemovalDecision(res.value.body.decision, ask, approve)) return { ok: false, code: "bad_response" };
+        if (!verifyRemovalDecision(res.value.body.decision, ask, approve)) {
+          mine.spent = true;
+          return { ok: false, code: "bad_response", uncertain: true };
+        }
         mine.decision = approve ? "remove" : "keep";
         return { ok: true, value: null };
+      } catch {
+        mine.spent = true;
+        return { ok: false, code: "failed", uncertain: true };
       } finally {
         mine.deciding = false;
       }
@@ -204,10 +237,6 @@ export function cloudChatRemoval(client: CloudClient, workspace: string, now: ()
       if (mine.removing) return { ok: false, code: "in_flight" };
       if (mine.decision === "keep") return { ok: false, code: "approval_declined" };
       if (mine.decision !== "remove") return { ok: false, code: "approval_required" };
-      if (mine.request.expiresAt !== undefined && mine.request.expiresAt <= now()) {
-        mine.spent = true;
-        return { ok: false, code: "approval_expired" };
-      }
       mine.removing = true;
       try {
         const res = await client.removeChat(workspace, chat.id, ask.id);
@@ -218,7 +247,8 @@ export function cloudChatRemoval(client: CloudClient, workspace: string, now: ()
             ? { ok: false, code: "offline", offline: true, uncertain: true }
             : { ok: false, code: "failed", uncertain: true };
         }
-        if (endsSession(res.value)) return { ok: false, code: errorCodeOf(res.value.body, res.value.status), ended: true };
+        const ended = endedResult(res.value);
+        if (ended) return ended;
         if (res.value.status !== 200) {
           const code = errorCodeOf(res.value.body, res.value.status);
           if (isTerminalRemovalCode(code) || res.value.status >= 500) mine.spent = true;
@@ -254,7 +284,7 @@ export interface PracticeRemovalOptions {
   /** Returns the current live chats in the practice list. */
   readonly chats: () => readonly RemovalChat[];
   /** Called only when step 3 consumes a valid owner approval. */
-  readonly onRemove: (id: string) => void;
+  readonly onRemove: (id: string) => void | Promise<void>;
 }
 
 /** Practice-mode chat removal backed by `@manut/approval-core`'s `InMemoryApprovalStore`. Nothing leaves the device, and
@@ -264,38 +294,46 @@ export function practiceChatRemoval(options: PracticeRemovalOptions): ChatRemova
   const role = options.role ?? "owner";
   const actor = options.actor ?? "practice-owner";
   const now = options.now ?? Date.now;
-  const store = new InMemoryApprovalStore({ now });
-  const held = new Map<string, { chatId: string; spent: boolean }>();
+  // Each held ask owns its own InMemoryApprovalStore so reclaiming expired or spent asks frees both entries together.
+  const held = new Map<string, { store: InMemoryApprovalStore; chatId: string; expiresAt: number; spent: boolean }>();
   let seq = 0;
 
   return {
     async open(chat) {
       if (role !== "owner") return { ok: false, code: "owner_only" };
       if (!removalInputValid(chat)) return { ok: false, code: "invalid_request" };
+      const at = now();
+      for (const [id, entry] of held) {
+        if (entry.spent || entry.expiresAt <= at) held.delete(id);
+      }
+      if (held.size >= MAX_HELD_ASKS) return { ok: false, code: "rate_limited" };
       const live = options.chats().find((c) => c.id === chat.id);
       if (!live) return { ok: false, code: "thread_not_found" };
       if (live.title !== chat.title) return { ok: false, code: "thread_changed" };
+      const liveId = live.id;
+      const liveTitle = live.title;
       const id = `practice-chat-removal-${++seq}`;
+      const store = new InMemoryApprovalStore({ now });
       const opened = await store.open({
         id,
         kind: "command",
         options: PRACTICE_OPTIONS,
-        expiresAt: now() + REMOVAL_TTL_MS,
-        detail: { action: "chat.thread.remove", tenant: workspace, shopName: workspace, threadId: live.id, title: live.title },
+        expiresAt: at + REMOVAL_TTL_MS,
+        detail: { action: "chat.thread.remove", tenant: workspace, shopName: workspace, threadId: liveId, title: liveTitle },
       });
       if (!opened.ok) return { ok: false, code: "approval_mismatch" };
       // Round-trip through encode/decode just as the live HTTP boundary does so wire invariants are exercised in Practice too.
-      const request = verifyRemovalRequest(encodeRequest(opened.request), workspace, chat, now());
+      const request = verifyRemovalRequest(encodeRequest(opened.request), workspace, { id: liveId, title: liveTitle }, now());
       if (!request || request.expiresAt === undefined) return { ok: false, code: "bad_response" };
-      held.set(request.id, { chatId: live.id, spent: false });
-      return { ok: true, value: { id: request.id, revision: request.revision, title: live.title, expiresAt: request.expiresAt } };
+      held.set(request.id, { store, chatId: liveId, expiresAt: request.expiresAt, spent: false });
+      return { ok: true, value: { id: request.id, revision: request.revision, title: liveTitle, expiresAt: request.expiresAt } };
     },
 
     async decide(ask, approve) {
       if (role !== "owner") return { ok: false, code: "owner_only" };
       const entry = held.get(ask.id);
       if (!entry) return { ok: false, code: "approval_not_found" };
-      const result = await store.decide(
+      const result = await entry.store.decide(
         {
           requestId: ask.id,
           optionId: approve ? "remove" : "keep",
@@ -326,20 +364,24 @@ export function practiceChatRemoval(options: PracticeRemovalOptions): ChatRemova
       const entry = held.get(ask.id);
       if (!entry) return { ok: false, code: "approval_not_found" };
       if (entry.chatId !== chat.id) return { ok: false, code: "approval_mismatch" };
-      const record = await store.get(ask.id);
+      const record = await entry.store.get(ask.id);
       if (!record) return { ok: false, code: "approval_not_found" };
       if (record.request.expiresAt !== undefined && record.request.expiresAt <= now()) return { ok: false, code: "approval_expired" };
       if (record.status !== "decided") return { ok: false, code: "approval_required" };
       if (record.decision.optionId !== "remove") return { ok: false, code: "approval_declined" };
       if (entry.spent) return { ok: false, code: "approval_consumed" };
-      const live = options.chats().find((c) => c.id === chat.id);
+      const live = options.chats().find((c) => c.id === entry.chatId);
       if (!live) return { ok: false, code: "thread_not_found" };
       // Recheck the live chat's title against the title approved in step 1 so a renamed chat cannot be deleted under a stale ask.
       const approvedTitle = isObj(record.request.detail) && typeof record.request.detail.title === "string" ? record.request.detail.title : null;
       if (approvedTitle === null || live.title !== approvedTitle) return { ok: false, code: "thread_changed" };
       entry.spent = true;
-      options.onRemove(chat.id);
-      return { ok: true, value: null };
+      try {
+        await options.onRemove(entry.chatId);
+        return { ok: true, value: null };
+      } catch {
+        return { ok: false, code: "failed", uncertain: true };
+      }
     },
   };
 }

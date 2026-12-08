@@ -16,6 +16,11 @@ struct ReadArgs: Decodable {
   let workspace: String?
 }
 
+struct ClearArgs: Decodable {
+  let workspace: String?
+  let person: String?
+}
+
 struct PutArgs: Decodable {
   let reason: String
   let person: String
@@ -57,7 +62,10 @@ class OfflinePlugin: Plugin {
   }
 
   @objc public func clear(_ invoke: Invoke) {
-    run(invoke) { try self.copy.clear() }
+    run(invoke) {
+      let args = try? invoke.parseArgs(ClearArgs.self)
+      return try self.copy.clear(workspace: args?.workspace, person: args?.person)
+    }
   }
 
   @objc public func put(_ invoke: Invoke) {

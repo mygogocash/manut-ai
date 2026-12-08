@@ -41,6 +41,12 @@ export type OfflineRefusal = "off" | "cancelled" | "locked" | "invalid" | "faile
 
 export type OfflineResult<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly refusal: OfflineRefusal };
 
+/** Scope filter for a deletion-triggered clear so the native store checks persisted ownership under its lock. */
+export interface OfflineClearScope {
+  readonly workspace: string;
+  readonly person: string | null;
+}
+
 /** What a platform gives the page. Every call answers; none throws. */
 export interface OfflineStore {
   /** Whether it is on and its size. Reads no key, so asks for no Face ID. */
@@ -51,6 +57,8 @@ export interface OfflineStore {
   turnOff(): Promise<OfflineResult<OfflineStatus>>;
   /** Clear, and signing out: the copy is deleted and its key wiped; the switch stays. */
   clear(): Promise<OfflineResult<OfflineStatus>>;
+  /** Clears only when the native store's persisted scope matches `scope`, failing closed when another owns it. */
+  clearScope?(scope: OfflineClearScope): Promise<OfflineResult<OfflineStatus>>;
   /** Adds what was read; refused (`off`) while the switch is off. */
   put(scope: OfflineScope, entries: readonly OfflineEntry[], now: number, reason: string): Promise<OfflineResult<OfflineStatus>>;
   /** The copy, under `scope` or, with none, under the scope it was kept for (offline at launch); null when none opens. */

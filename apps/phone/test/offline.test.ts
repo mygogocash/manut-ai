@@ -36,6 +36,8 @@ describe("the offline plugin's page side", () => {
     expect(await store.turnOn("Unlock")).toEqual({ ok: true, value: status });
     expect(await store.turnOff()).toEqual({ ok: true, value: { on: false, bytes: 0 } });
     expect(await store.clear()).toEqual({ ok: true, value: { on: true, bytes: 0 } });
+    expect(await store.clearScope?.({ workspace: "t_1", person: "owner-1" })).toEqual({ ok: true, value: { on: true, bytes: 0 } });
+    expect(await store.clearScope?.({ workspace: "t_1", person: null })).toEqual({ ok: true, value: { on: true, bytes: 0 } });
     const entry = Object.assign({ kind: "feed" as const, id: "f1", at: 5, body: "{}" }, { extra: "not sent" });
     expect(await store.put(SCOPE, [entry], 9, "Unlock")).toEqual({ ok: true, value: status });
     expect(await store.read("Unlock")).toEqual({ ok: true, value: null });
@@ -45,6 +47,8 @@ describe("the offline plugin's page side", () => {
       { command: "plugin:manut-offline|turn_on", args: { reason: "Unlock" } },
       { command: "plugin:manut-offline|turn_off", args: undefined },
       { command: "plugin:manut-offline|clear", args: undefined },
+      { command: "plugin:manut-offline|clear", args: { workspace: "t_1", person: "owner-1" } },
+      { command: "plugin:manut-offline|clear", args: { workspace: "t_1" } },
       { command: "plugin:manut-offline|put", args: { reason: "Unlock", person: "owner-1", workspace: "t_1", now: 9, entries: [{ kind: "feed", id: "f1", at: 5, body: "{}" }] } },
       { command: "plugin:manut-offline|read", args: { reason: "Unlock" } },
       { command: "plugin:manut-offline|read", args: { reason: "Unlock", person: "owner-1", workspace: "t_1" } },
