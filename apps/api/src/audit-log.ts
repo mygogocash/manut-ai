@@ -118,6 +118,12 @@ export const AUDIT_ACTIONS = [
   "helper.hours_set",
   "helper.hours_cleared",
   "helper.device_signed_out",
+  // The owner's own devices on the Security page (item 237u, people-store.ts): one of their other devices signed out, or
+  // every other one at once. Each names the account by its link id, never a device or a name.
+  "owner.device_signed_out",
+  "owner.devices_signed_out",
+  // The owner renamed the workspace from Settings (item 237u, pilot-store.ts). Names nothing: never the old or the new name.
+  "shop.renamed",
   // Owner messages on LINE (owner-line.ts, owner-line-store.ts): an operator gets a link code for the shop's owner, the owner
   // sends it to Manut AI's LINE account and is linked, and an operator unlinks them. Whoever is linked receives the shop's
   // approval cards, with its customers' words, so each change is logged; none names the code, the LINE account or its user

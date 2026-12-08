@@ -53,6 +53,7 @@ import { notifyRoute } from "./notify";
 import { answerStyleRoute } from "./answer-style";
 import { summaryRoute } from "./daily-summary";
 import { shopsRoute } from "./shops";
+import { WORKSPACE_DELETION_PATH, workspaceRoute } from "./workspace-settings";
 import { listTasks } from "./task-list";
 import { TaskObject, type TaskRecordJSON } from "./task-object";
 import { authCall, credStub, scheduleStub, tenantCall, tenantExport, tenantPrune } from "./tenant-data";
@@ -323,6 +324,9 @@ async function ingressRateGate(request: Request, pathname: string, env: Env, art
   // Deleting one's own account (account-deletion.ts, and its web proxy in web-session.ts) counts in the same bucket,
   // any method, for the same reasons: it reads the session and then deletes the person's shops, places and sessions.
   else if (pathname === ACCOUNT_DELETION_PATH || pathname === WEB_ACCOUNT_DELETION_PATH) binding = env.TENANT_DELETE_LIMITER;
+  // Asking for a workspace's deletion link by mail (workspace-settings.ts, item 237u) counts there too: it reads the session,
+  // opens a confirmation and sends an email.
+  else if (pathname === WORKSPACE_DELETION_PATH) binding = env.TENANT_DELETE_LIMITER;
   // Buddy's chat (chat.ts, and its web proxy in web-session.ts) checks the owner's session before anything else, which
   // wakes the AuthObject or the shop's object for every call, so every try under /v1/chat/ or /v1/web/chat/ counts, any
   // method and any path, before the session is read: past the limit nothing is read, and the gateway is never asked.
@@ -1055,6 +1059,10 @@ export default {
     // which need the person's own session; a shop session's sign-out, and its consent and export on the lifted routes'
     // paths below, which answer every other credential; and the operator's link and unlink of an owner's account, under
     // the gate above.
+    // The owner's own workspace from Settings (workspace-settings.ts, item 237u): renaming it with its owner session, and
+    // asking for the link that deletes it to be mailed to them, with their sign-in. Its ingress limit ran above.
+    const workspace = await workspaceRoute(request, url, env);
+    if (workspace) return workspace;
     const shops = await shopsRoute(request, url, env, ctx);
     if (shops) return shops;
     // The shop's AI spend and budget this month (shop-budget.ts), for its owner and a helper the owner lets see it.
