@@ -4,7 +4,12 @@
 // syllable is sent as the next one starts, before the program's echo moves the cursor, so the new preview sat on the
 // cell where that syllable was then drawn and hid it, and jumped two cells right on the next keystroke.
 import { expect, test, type Page } from "@playwright/test";
-import { openCode, startDone } from "./start";
+import { codeTab, openCode as openCodePage, startDone } from "./start";
+/** The Code page on its Terminals tab (item 351), where the terminals' list is since the Developer view became one workspace. */
+async function openCode(page: Page): Promise<void> {
+  await openCodePage(page);
+  await codeTab(page, "terminals");
+}
 import { MOCK_PORT } from "./mockPort";
 
 const MOCK = MOCK_PORT;

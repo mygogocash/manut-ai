@@ -6,7 +6,7 @@
 // session runs as a chat, and most tests start it through the sessions store, which is what the + menu's Chat with Kit
 // calls; the first test starts one from the menu itself, as a person does.
 import { expect, test, type Page } from "@playwright/test";
-import { openCode } from "./start";
+import { codeTab, openCode } from "./start";
 import { showDetails } from "./lane-rows";
 
 const ROOT = "/home/you/code/northlight-portal";
@@ -56,6 +56,7 @@ test("the + menu's Chat with Kit starts a lane: a New session chat in the chip's
   await openCode(page);
   // no lane yet: the band is not drawn, and the empty terminals section opens the same + menu
   await expect(page.getByTestId("lanes")).toHaveCount(0);
+  await codeTab(page, "terminals");
   await page.getByTestId("session-new").or(page.getByTestId("session-start")).first().click();
   const menu = page.getByTestId("session-menu");
   await expect(menu).toBeVisible();
@@ -88,6 +89,8 @@ test("the + menu's Chat with Kit starts a lane: a New session chat in the chip's
 
   // on the Code page, the Lanes band lists it, and its row opens it again; TERMINALS does not list it
   await openCode(page);
+  // the page keeps the Terminals tab picked above, so the lanes' rows are a tab away
+  await codeTab(page, "lanes");
   const id = await page.evaluate(() => (window as any).__manutSessions.getState().list[0].id as string);
   const row = lane(page, id);
   await expect(row).toContainText("Add a PromptPay QR to the checkout");

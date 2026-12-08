@@ -4,7 +4,12 @@
 // split shows no drop zone and takes nothing. A split pane's grip (top centre) drags the pane itself to another pane's
 // side, and a click on it opens the pane's menu (zoom, even out, close, each with its key). One pane alone has no grip.
 import { expect, test, type Page } from "@playwright/test";
-import { openCode } from "./start";
+import { codeTab, openCode as openCodePage } from "./start";
+/** The Code page on its Terminals tab (item 351), where the terminals' list is since the Developer view became one workspace. */
+async function openCode(page: Page): Promise<void> {
+  await openCodePage(page);
+  await codeTab(page, "terminals");
+}
 import { mock, openApp, platformIsMac } from "./term-find-helpers";
 import { dragGripOnto, dragRowOnto, NO_ROW_DRAG, splitBeside } from "./split-drag-helpers";
 

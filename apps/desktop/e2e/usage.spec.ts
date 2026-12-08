@@ -4,7 +4,12 @@ import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
-import { chatOpen, openCode } from "./start";
+import { chatOpen, codeTab, openCode as openCodePage } from "./start";
+/** The Code page on its Coding plans tab (item 351), where the coding tools' use is since the Developer view became one workspace. */
+async function openCode(page: Page): Promise<void> {
+  await openCodePage(page);
+  await codeTab(page, "plans");
+}
 import { MOCK_PORT } from "./mockPort";
 
 const MOCK = MOCK_PORT;

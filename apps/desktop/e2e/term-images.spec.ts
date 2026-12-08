@@ -3,7 +3,12 @@
 // nothing is printed as text. With Settings > Terminal > Show images off, the add-on is not loaded and the same
 // bytes leave no picture (and still no text). The store is capped at 32 MB a terminal.
 import { expect, test, type Page } from "@playwright/test";
-import { openCode, settingsFromMenu } from "./start";
+import { codeTab, openCode as openCodePage, settingsFromMenu } from "./start";
+/** The Code page on its Terminals tab (item 351), where the terminals' list is since the Developer view became one workspace. */
+async function openCode(page: Page): Promise<void> {
+  await openCodePage(page);
+  await codeTab(page, "terminals");
+}
 import { feed, mock, newTerminal, openApp } from "./term-find-helpers";
 
 test.beforeEach(async () => {

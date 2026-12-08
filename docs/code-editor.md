@@ -6,7 +6,8 @@ coding engineer. A shop owner sees a note and a button; a developer sees the lan
 terminal.
 
 The desktop's Code page (`apps/desktop/src/pages/CodePage.tsx`) is the fork's coding sessions and terminals, grouped by
-folder (`src/sessions/`), then the Tasks row (`src/tasks/`). A coding session runs the developer's own agent (Claude
+folder (`src/sessions/`), and the Tasks row (`src/tasks/`), each reached from the Developer view's tabs since item 351 ("The Developer
+view as one workspace" below). A coding session runs the developer's own agent (Claude
 Code, Codex, oh-my-pi and others) in a folder on this Mac, through the shell (`src-tauri/src/agent_chat.rs`). pi and OmO are
 not offered or started until they have an approval path (item 170).
 
@@ -1700,7 +1701,9 @@ thing it starts is the lane's preview, when the person presses Start.
   side pane goes under the page under 920px: a top rule, at most 45% of the window's height, a scroll of its own, so the chat
   keeps its box for typing. The width is the session view's own (a container query), not the window's, since the side menu and
   the Plans panel take theirs first. `e2e/lane-pane.spec.ts` measures both.
-- **Width and keys (167f).** Drag the pane's left edge to keep a width on this Mac, between 240 and 880px and fitted to leave
+- **Width and keys (167f).** Drag the pane's left edge to keep a width for this workspace and project (item 351,
+  `src/code/workspaceSizes.ts`; it was one width for the Mac until then, and a project never sized starts from the last width set
+  anywhere), between 240 and 880px and fitted to leave
   the chat 360px. Double-click the edge, or press Return with it focused, to restore the automatic width described above
   (and the wider side-by-side Diff below). Left and Right resize it by 16px, Shift by 64px. The vertical edge hides in the
   narrow layout. The lane header's pane button and Command+L show or hide it. Command+Option+D/P/T show Diff, Preview and
@@ -5119,3 +5122,33 @@ what each may do is as before, and no lane does anything new.
   as they were, and so does the Design panel (`designFrame.tsx`), which the lane's own window draws too and which may not import the kit.
 - **Not built here.** A commit box with a suggested message, Looks good, Put it online and Live (row 293), Thai (item 334) and the
   phone's room (item 330).
+
+## The Developer view as one workspace (item 351)
+
+Built on 8 Dec 2026 (`docs/design/351-dev-workspace.md`, with the before and after pictures in `docs/design/351-shots/`; calls in
+`docs/decisions/351-dev-workspace.md`). The Developer view was a 736px column whose bands (the lanes, the coding sessions, Tasks, the
+phone simulators, the coding plans) stacked down it. It is now laid out as AI IDEs lay theirs out. Simple view is as it was.
+
+- **The lanes' list is the side menu's.** It already lists each project's lanes, is there while a lane is open and resizes on its own
+  edge, so the Code page draws no second column of them. The page's Lanes tab is their overview (Kit's panel, with the merge, review
+  and kept lanes the side menu's one-line rows have no room for).
+- **The Code page** (`src/code/DevTabs.tsx`) fills the window's height below its top bar and does not scroll: a strip of tabs, Lanes,
+  Terminals (the coding sessions with their + menu), Phone simulators (only where the shell can list them) and Plans (only where the
+  runtime reads the plans' logins), with the Tasks row and New session's + at the strip's end, and under it the chosen tab's body,
+  which scrolls on its own. The + is on every tab, so New lane, ⇧⌘N and the palette open its menu (aligned to its right edge) without
+  leaving the tab; the Terminals list's header keeps its name and Collapse all.
+  The strip is a tab list: one Tab stop, the arrow keys and Home and End move and pick. The tab is kept per workspace (not per project: adding a folder from the Terminals tab changes the project shown), and a
+  tab whose tools have left the Mac falls back to the first.
+- **An open lane** is the chat in the centre with the pane on the right, as before (167f).
+- **The terminals** are the bottom panel on every page (`src/terminal/Panel.tsx`), which ⌃` shows (starting a first terminal when
+  there is none) and hides. Its top edge says its least (120px) and most (the window less 160px, and never past 1600px) to a screen
+  reader, and its height is kept per workspace and project, as the pane's width is.
+- **Sizes** (`src/code/workspaceSizes.ts`, `manut.code.workspace`): keyed by the shop shown and the project's folder, at most 64 pairs
+  with the least recently set dropped first. A project never sized starts from the Mac-wide value, which is still written to
+  `manut.lane.pane` and `manut.termpanel.h` on every set. A damaged store or value is the default; a number out of range is brought
+  inside it. The project is the open lane's folder, the Code page's shown project, or none elsewhere. The side menu keeps one width for
+  the Mac, since it is the app's and shown in every room.
+- **Tests.** `src/code/workspaceSizes.test.ts`, `src/pages/CodePage.test.tsx` (the tabs, one body at a time, the kept tab and a damaged
+  one) and `e2e/dev-workspace.spec.ts` (at 1440x900 and 1024x720 no two regions overlap and the window never scrolls; the newest chat line
+  stays in view when the panel opens and when the pane's edge moves; each edge by a drag and by its keys within its limits; each
+  project's sizes, and the workspace's tab, after a reload; ⌃` on the Code page; a keyboard-only pass of the strip; Simple view as it was).
