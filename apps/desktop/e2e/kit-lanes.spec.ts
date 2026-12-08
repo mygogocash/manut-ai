@@ -281,8 +281,9 @@ test("the lane's states are in the owner's language", async ({ page }) => {
   const id = await startIn(page, "Add a PromptPay QR to the checkout.");
   await send(page, id, "/kit fail");
   await page.evaluate(async () => {
-    const i18n = (await import(/* @vite-ignore */ "/src/i18n/index.ts" as string)) as { setLang(l: string): void };
-    i18n.setLang("zh");
+    // The app loads a language's dictionary before it switches (item rfb1), so the spec switches the same way.
+    const i18n = (await import(/* @vite-ignore */ "/src/i18n/index.ts" as string)) as { switchLang(l: string): Promise<boolean> };
+    if (!(await i18n.switchLang("zh"))) throw new Error("zh did not load");
   });
   await openCode(page);
   await expect(lane(page, id).getByTestId("lane-state")).toHaveText("测试未通过");

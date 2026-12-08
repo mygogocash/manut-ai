@@ -17,7 +17,7 @@ import type { Bot, ModelOptions } from "../lib/protocol";
 import { getStore, notifyEnabled, notifyErrorsEnabled, setNotifyEnabled, setNotifyErrorsEnabled, useStore } from "../state/store";
 import { addToList } from "../addbot/bots";
 import { appSounds, setSoundsEnabled, soundsEnabled } from "../lib/sounds";
-import { LANG_NAMES, LANGS, t, type Key, type Lang } from "../i18n";
+import { LANG_NAMES, LANGS, t, usePreloadLangs, type Key, type Lang } from "../i18n";
 import { Avatar, ModelIcon, SourceIcon } from "../ui";
 import { runtimeKind } from "../runtime";
 import { shownId } from "../ui/face";
@@ -803,6 +803,7 @@ function FollowUpSeg() {
 
 function GeneralPage() {
   const s = useStore();
+  usePreloadLangs();
   const setting = machineSetting();
   const machine = useSyncExternalStore(setting.subscribe, setting.snapshot, setting.snapshot).status?.on === true;
   const h = s.hello;

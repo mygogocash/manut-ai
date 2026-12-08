@@ -21,7 +21,7 @@ function deferred() {
 async function boot(saved: string | null, loaders: Record<string, () => Promise<Words>>) {
   vi.resetModules();
   vi.stubGlobal("localStorage", { getItem: (k: string) => (k === "manut.lang" ? saved : "1"), setItem: () => {} });
-  vi.doMock("./dictionaries", () => ({ startDictionaries: () => ({ en }), loaders: { en: async () => en, ...loaders } }));
+  vi.doMock("./dictionaries", () => ({ startDictionaries: () => ({ en }), loaders: { en: async () => en, ja: async () => word("ja"), ko: async () => word("ko"), zh: async () => word("zh"), ...loaders } }));
   return import("./index");
 }
 
@@ -105,6 +105,56 @@ describe("a change of language", () => {
     ko.resolve(word("ko"));
     await expect(first).resolves.toBe(false);
     expect(i18n.lang()).toBe("ja");
+  });
+
+  it("switches before it returns when the picker preloaded the language, with no raw key names after", async () => {
+    const ko = vi.fn(async () => word("ko"));
+    const i18n = await boot("en", { ko });
+    i18n.preloadLangs();
+    await i18n.loadLang("ko");
+    expect(i18n.lang(), "a preload switches to nothing").toBe("en");
+    const done = i18n.switchLang("ko");
+    // The settings spec reads the language straight after the click, before any await of the page's has run.
+    expect(i18n.lang()).toBe("ko");
+    await expect(done).resolves.toBe(true);
+    expect(ko).toHaveBeenCalledTimes(1);
+    const raw = (Object.keys(en) as (keyof typeof en)[]).filter((k) => i18n.t(k) === k);
+    expect(raw).toEqual([]);
+  });
+
+  it("lets a newer pick of a language in place win over an older pick still loading", async () => {
+    const ko = deferred();
+    const i18n = await boot("en", { ko: () => ko.promise });
+    const first = i18n.switchLang("ko");
+    await expect(i18n.switchLang("en")).resolves.toBe(true);
+    ko.resolve(word("ko"));
+    await expect(first).resolves.toBe(false);
+    expect(i18n.lang()).toBe("en");
+  });
+
+  it("preloads every language once, and a failed preload is read again when that language is picked", async () => {
+    let tries = 0;
+    const ja = vi.fn(async () => word("ja"));
+    const zh = vi.fn(async () => word("zh"));
+    const i18n = await boot("en", {
+      ja,
+      zh,
+      ko: async () => {
+        if (++tries === 1) throw new Error("offline");
+        return word("ko");
+      },
+    });
+    i18n.preloadLangs();
+    i18n.preloadLangs();
+    expect(tries, "the second preload shares the first one's reads").toBe(1);
+    // One macrotask lets every loader's settled promise, and the forgetting of the failed one, run out.
+    await new Promise((r) => setTimeout(r, 0));
+    expect(ja).toHaveBeenCalledTimes(1);
+    expect(zh).toHaveBeenCalledTimes(1);
+    expect(i18n.DICT.ko).toBeUndefined();
+    await expect(i18n.switchLang("ko")).resolves.toBe(true);
+    expect(tries).toBe(2);
+    expect(i18n.lang()).toBe("ko");
   });
 
   it("fetches a language once for two callers at the same time", async () => {

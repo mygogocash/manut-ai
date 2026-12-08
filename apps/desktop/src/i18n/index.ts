@@ -3,7 +3,7 @@
 // not onboarded yet) the language comes from the system's preferred languages and is saved; after that it comes
 // from `manut.lang`, which Settings › General › Language (and the first-run setup's Welcome) writes through the store's
 // setLanguage, so the app re-renders without a restart. literals.test.ts fails on new hard-coded English.
-import { Fragment, createElement, type ReactNode } from "react";
+import { Fragment, createElement, useEffect, type ReactNode } from "react";
 import { en } from "./en";
 import { loaders, startDictionaries } from "./dictionaries";
 
@@ -92,13 +92,32 @@ export const setLang = (l: Lang) => {
 
 let switchGen = 0;
 /** Load `l`, then switch to it. False, with the current language kept, when the dictionary could not be read or a later
- *  call to this function (a newer pick) has taken over while this one waited. */
-export async function switchLang(l: Lang): Promise<boolean> {
+ *  call to this function (a newer pick) has taken over while this one waited. A dictionary already in place switches
+ *  before this returns, so a pick from a picker that preloaded (`usePreloadLangs`) shows at once. */
+export function switchLang(l: Lang): Promise<boolean> {
   const gen = ++switchGen;
-  const ok = await loadLang(l);
-  if (!ok || gen !== switchGen) return false;
-  setLang(l);
-  return true;
+  if (DICT[l]) {
+    setLang(l);
+    return Promise.resolve(true);
+  }
+  return loadLang(l).then((ok) => {
+    if (!ok || gen !== switchGen) return false;
+    setLang(l);
+    return true;
+  });
+}
+
+/** Fetch every dictionary not yet in place, without switching to any. A failure here is ignored: `switchLang` tries the
+ *  read again when that language is picked, and keeps the current one if it fails again. */
+export function preloadLangs(): void {
+  for (const l of LANGS) void loadLang(l);
+}
+
+/** Preload the dictionaries while a language picker shows (Settings › General, the account menu's languages, the first
+ *  run's Welcome), so the language a person picks there switches at once, as it did before item rfb1, while a window
+ *  that never shows a picker never fetches them. */
+export function usePreloadLangs(): void {
+  useEffect(preloadLangs, []);
 }
 
 /** Settles when the language the person chose is in place. A window waits for it before its first render, so `t()`,

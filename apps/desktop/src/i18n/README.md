@@ -11,7 +11,8 @@ object, `Key` is still every key, and nothing that imports `t`, `Key` or `DICT` 
 
 At run time only English is in the bundle's start path. The chosen language is loaded before a window's first render
 (`ready`, awaited by `windows/bootstrap.ts`), and a change of language loads first and then switches (`switchLang`;
-`dictionaries.ts`). A unit test sees all four at once, through `dictionaries.eager.ts`; `lazy.test.ts` tests the loading.
+`dictionaries.ts`). A language picker calls `usePreloadLangs()` (or `preloadLangs()` as it opens), so the pick it offers
+is in place and switches at once; a pick that comes before its load still waits for it. A unit test sees all four at once, through `dictionaries.eager.ts`; `lazy.test.ts` tests the loading.
 A script outside the app that reads `DICT.ko` calls `loadLang("ko")` first (item rfb1).
 
 Until item 128 (26 Nov 2026) each language was one object, and every feature added its keys at its end, so two items
