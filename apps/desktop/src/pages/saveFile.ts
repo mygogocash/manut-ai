@@ -11,7 +11,24 @@ import { getHost } from "../sessions/host";
 
 export type SaveResult = "saved" | "cancelled" | "failed" | "not_yet";
 
-type SaveHost = { kind?: string; saveCsv?: (name: string, text: string) => Promise<"saved" | "cancelled"> };
+type SaveHost = {
+  kind?: string;
+  saveCsv?: (name: string, text: string) => Promise<"saved" | "cancelled">;
+  saveJson?: (name: string, text: string) => Promise<"saved" | "cancelled">;
+};
+
+/** The workspace's export before a deletion (item 237u), saved as `.json` through the shell's own dialog, with the same four
+ *  answers and the same rule for the plain browser's stand-in as `saveCsv` below. */
+export async function saveJson(name: string, text: string, host?: SaveHost): Promise<SaveResult> {
+  const h: SaveHost = host ?? getHost();
+  const simulated = !host && h.kind === "mock" && (globalThis as { __manutSaveCsv?: string }).__manutSaveCsv === undefined;
+  if (simulated || !h.saveJson) return "not_yet";
+  try {
+    return await h.saveJson(name, text);
+  } catch {
+    return "failed";
+  }
+}
 
 export async function saveCsv(name: string, text: string, host?: SaveHost): Promise<SaveResult> {
   // A plain browser's host is the stand-in, whose save only records the text. Reporting that as a saved file would be false,

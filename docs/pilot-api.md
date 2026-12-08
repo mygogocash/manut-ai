@@ -2779,8 +2779,13 @@ type Devices = { devices: { id: string; helperId: string; name: string; openedAt
   ```ts
   type Security = { helpers: { id: string; name: string; devices: { id: string;
     kind: "app" | "mac" | "windows" | "linux" | "iphone" | "ipad" | "android" | "other" | null;
-    signedInAt: string; lastSeenAt: string }[] }[] };
+    signedInAt: string; lastSeenAt: string }[] }[];
+    owner: { devices: { id: string; kind: "app" | "mac" | "windows" | "linux" | "iphone" | "ipad" | "android" | "other" | null; signedInAt: string; lastSeenAt: string; current: boolean }[] } | null };
   ```
+
+  `owner` (item 237u) is the asking owner's own sessions of this workspace, the one asking first with `current: true`, then
+  the rest last seen first; null when the asking session is the workspace's own lifted session, which has no owner session
+  to list. See "The owner's workspace" below.
 
   `id` is the session's id, as `GET /v1/people/devices` names it: no credential. `kind` is read from the User-Agent of the
   request that opened the session (`app` for none, and for `ManutAI-App`, which is what the desktop's shell sends), null for a session opened
@@ -3700,6 +3705,64 @@ type OwnerAccountView = { id: string; linkedAt: string; devices: number };   // 
   link and every owner session with the rest of its people, and takes the shop out of every person's index. A person who
   deletes their own data keeps their links, which are their shops' records, and loses a code they had not used yet. A
   person who deletes their account deletes their shops with it ("Deleting your own account", below).
+
+## The owner's workspace
+
+Item 237u: renaming the workspace, asking for the link that deletes it, and the owner's own signed-in devices. Settings ›
+General and Settings › Security on the desktop use these (docs/decisions/237u-settings-workspace.md).
+
+### Renaming
+
+**`POST /v1/shops/rename`** with an owner session and exactly `{ name }`. The workspace is the session's, never one named in
+the body or the query (a query naming a session is 400 `invalid_request`, any other field 400 `invalid_request`). `name`
+is kept NFC with outer spaces off, 1 to `MAX_NAME` (80) Unicode code points with no control characters; anything else,
+the limit plus one included, is 400 `invalid_name`. The answer is `{ shop: { id, name } }`. The same name again writes and
+logs nothing; otherwise the log has `shop.renamed` by the owner, never the names. A helper's session is 403 `owner_only`,
+no session 401 `unauthorized`, another method 405, and a store that does not answer 503 `shop_unavailable`.
+
+### Asking for the deletion link
+
+**`POST /v1/shops/deletion`** with the person's sign-in (the lifted auth's session, whose `email` is the verified address)
+and exactly `{ shop }`. It deletes nothing: it opens the workspace's deletion confirmation (the one `GET /v1/pilot/deletions/{token}`
+and its decision answer, the web's deletion page) with a life of `MAILED_DELETION_TTL_MS` (one hour), and mails its link to
+that address. The link's token is single use (approval-core settles the confirmation once), expires with the confirmation,
+and is bound to the workspace and to the account that asked: deciding it checks that account is still the workspace's
+linked owner (`claimDeletion`), and is 404 `link_invalid` otherwise. The link never appears in an answer, a log or a URL
+the API logs; the mail is sent with the idempotency key `workspace-deletion/<confirmation>/<nonce>`.
+
+| Answer | When |
+| --- | --- |
+| 202 `{ status: "sent", expiresAt }` | The provider took the mail |
+| 200 `{ status: "already_sent", expiresAt }` | A mail for the open confirmation was already claimed: nothing is sent again |
+| 401 `unauthorized` | No sign-in |
+| 404 `not_found` | Not a workspace, or the sign-in is not its linked owner (a helper and a stranger alike) |
+| 409 `no_email` | The sign-in has no verified address |
+| 409 `deletion_waiting` | Another account's deletion of it waits |
+| 409 `already_confirmed` | Its deletion is confirmed already |
+| 409 `deletion_closed` | The confirmation closed between opening and the claim |
+| 429 `rate_limited` | `TENANT_DELETE_LIMITER`, counted before the session is read |
+| 503 `send_refused` | The provider refused it: the claim is let go, and a new ask may mail |
+| 503 `not_configured`, `email_not_configured`, `shop_unavailable`, `audit_unavailable` | Nothing was mailed |
+| 502 `send_unconfirmed` | The provider's answer was lost: the mail may have gone, the claim is kept, and asking again answers `already_sent` |
+
+The mail is claimed in the store before it is sent, so two asks at once, or a retry, mail once. The log has
+`deletion.requested` by the owner when the confirmation is opened.
+
+### The owner's own devices
+
+The devices are the owner's sessions of the workspace (`mos1.`), each kept with its kind, when it opened and when it was
+last seen. `GET /v1/people/security` lists them under `owner` (above).
+
+| Route | Body | Answer |
+| --- | --- | --- |
+| `POST /v1/people/devices/mine/sign-out` | `{ deviceId }` | `{ signedOut }`; 409 `this_device` for the asking session; 404 `unknown_device` for a session that is not this account's or no longer signed in |
+| `POST /v1/people/devices/mine/sign-out-others` | `{}` | `{ signedOut: number }`: every other session of the owner ends, and the asking one stays |
+
+- **Who.** An owner session only. The workspace's own lifted session is 403 `owner_session_only`, a helper's 403
+  `owner_only`, and the operator has no route for either.
+- A session id of another account, a helper's included, is refused exactly as one that does not exist: 404 `unknown_device`.
+- The log has `owner.device_signed_out` for one, and one `owner.devices_signed_out` for the rest; signing out the others
+  when there are none answers `{ signedOut: 0 }` and logs nothing.
 
 ## Deleting your own account
 

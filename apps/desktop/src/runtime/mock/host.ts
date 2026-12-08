@@ -71,6 +71,8 @@ import { PracticeHelperPlace, PracticePeople, type PeopleResult } from "./people
 import { PracticeGoogle, readPracticeGoogleStart, type GoogleResult } from "./google";
 import { PracticeAnswerStyle } from "./answerStyle";
 import { PracticeConsent } from "./consent";
+import { MockWorkspace } from "./workspace";
+import { workspaceNameOf } from "../workspace";
 import { isShopTemplateId, MADE_SHOPS_LIMIT, shopNameOf } from "../makeShop";
 import { OWNER_CODE_LIFE_MS } from "../ownerCode";
 import { PracticeVault, type VaultResult } from "./vault";
@@ -316,6 +318,8 @@ export class MockHost {
   private consent = new PracticeConsent(OWN_SHOP, 0);
   /** Per-workspace answer style (tone, length, bounded instructions) for Settings › How Manut answers (item 237x). */
   private answerStyle = new PracticeAnswerStyle(OWN_SHOP, HELPED_SHOP, 0);
+  /** Settings › General's workspace and Security's own devices (item 237u, workspace.ts). */
+  private workspace = new MockWorkspace(OWN_SHOP);
   /** Each member's powers as the owner chose them, by workspace (item 237m). */
   private readonly powers: PracticePowers;
 
@@ -428,6 +432,7 @@ export class MockHost {
     this.helped = new PracticeHelperPlace();
     this.google = new PracticeGoogle(boot, readPracticeGoogleStart());
     this.consent = new PracticeConsent(OWN_SHOP, boot);
+    this.workspace = new MockWorkspace(OWN_SHOP);
     this.answerStyle = new PracticeAnswerStyle(OWN_SHOP, HELPED_SHOP, boot);
     this.powers.reset();
     this.routines = ROUTINE_SEED.map((input) => {
@@ -2177,13 +2182,53 @@ export class MockHost {
     "budget.read": () => {
       throw new OpError("no_budget", "Practice spends nothing from an AI budget.");
     },
+
+    // ---- Settings › General's workspace and Security's own devices (item 237u). Only a workspace the person owns here: Noi
+    // Photography, which they help at, is refused as the API refuses a helper. Practice has no email, so no deletion link is
+    // ever said to be sent.
+    "workspace.rename": (p) => {
+      const shop = this.ownedHere(p.shop);
+      const name = workspaceNameOf(p.name);
+      if (!name) throw new OpError("invalid_name", t("wsx.err.failed"));
+      this.workspace.rename(shop, name);
+      const made = this.made.find((one) => one.id === shop);
+      if (made) made.name = name;
+      this.soon(() => this.broadcast({ event: "shops.update", bot: "buddy" }));
+      return { shop, name };
+    },
+    "workspace.export": (p) => {
+      const shop = this.ownedHere(p.shop);
+      const name = this.shopRows().find((one) => one.id === shop)?.name ?? "";
+      return { shop, text: this.workspace.exportOf(shop, name, this.now()) };
+    },
+    "workspace.askDeletion": (p) => {
+      this.ownedHere(p.shop);
+      throw new OpError("practice", t("wsx.err.failed"));
+    },
+    "workspace.devices": () => ({ ...this.workspace.list(this.ownedHere(this.shop), this.now()) }),
+    "workspace.signOutDevice": (p) => {
+      const done = this.workspace.signOut(this.ownedHere(p.shop), p.device, this.now());
+      if (done !== "ok") throw new OpError(done, t("wsx.err.failed"));
+      return { device: p.device };
+    },
+    "workspace.signOutOthers": (p) => ({ signedOut: this.workspace.signOutOthers(this.ownedHere(p.shop), this.now()) }),
   };
+
+  /** `shop` when the person owns it here, or the refusal the API would give: `owner_only` at Noi Photography, `not_found` else. */
+  private ownedHere(shop: unknown): string {
+    const row = this.shopRows().find((one) => one.id === shop);
+    if (!row) throw new OpError("not_found", t("rt.notFound"));
+    if (row.role !== "owner") throw new OpError("owner_only", t("wsx.err.failed"));
+    return row.id;
+  }
 
   /** The person's shops as the switcher lists them: the ones they own first (their own sample shop, then each one they made
    *  here, oldest first), then Noi Photography, which they help at, as the API lists a person's shops. */
   private shopRows(): ShopRow[] {
     const [own, ...helped] = sampleShops();
-    return [own!, ...this.made.map((shop) => ({ ...shop })), ...helped];
+    // A rename in Settings (item 237u) is kept for as long as the page, as everything in Practice is.
+    const renamed = this.workspace.nameOf(own!.id);
+    return [renamed ? { ...own!, name: renamed } : own!, ...this.made.map((shop) => ({ ...shop })), ...helped];
   }
 
   /** Make your shop, in Practice: a shop of the person's own, named as they typed, with no network. It refuses as the API
