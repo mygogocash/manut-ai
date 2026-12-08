@@ -556,6 +556,11 @@ export interface Ui {
   firstRun: FlowState | null;
   /** The first chat's hello, shown once after a first run (src/onboarding/flow.ts `FirstHello`), or null. */
   hello: FirstHello | null;
+  /** Pre-filled Add-member handoff opened from chat (item 327b): opens My team with AddMember on `template` for `shop`,
+   *  never adding silently and always cleared on workspace switch. */
+  addMemberDraft: { template: string | null; shop: string | null; seq: number } | null;
+  /** One-shot Customize tab hint when opening Customize directly to Connections (e.g. from a tile's Connect button). */
+  customizeTab: "connections" | null;
   /** Whether Manut still owes its one-time in-chat follow-up for chip questions skipped during the first run (item 329b). */
   firstRunAsk: FirstRunAskState;
 }

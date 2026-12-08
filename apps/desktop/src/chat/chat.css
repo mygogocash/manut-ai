@@ -1501,3 +1501,61 @@
 .chat-stuck-act:hover {
   background: var(--hov);
 }
+
+/* Inline owner-only suggestion above the composer when chat asks to add a team member (item 327b). */
+.chat-add-suggest {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  max-width: 736px;
+  width: calc(100% - 24px);
+  margin: 0 auto 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-lg, var(--r));
+  background: var(--aui-surface, var(--pop));
+  color: var(--ink);
+  font-size: var(--fs-13);
+}
+.chat-add-suggest-text {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+.chat-add-suggest-acts {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+.chat-add-suggest-open {
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r);
+  background: var(--ink);
+  color: var(--bg);
+  font-size: var(--fs-12-5);
+  font-weight: 500;
+  cursor: pointer;
+}
+.chat-add-suggest-open:focus-visible,
+.chat-add-suggest-dismiss:focus-visible {
+  outline: 2px solid var(--focus, var(--accent));
+  outline-offset: 2px;
+}
+.chat-add-suggest-dismiss {
+  min-height: 32px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--r);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--fs-12-5);
+  cursor: pointer;
+}
+.chat-add-suggest-dismiss:hover {
+  background: var(--hov);
+  color: var(--ink);
+}

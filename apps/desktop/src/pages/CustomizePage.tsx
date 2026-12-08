@@ -538,7 +538,13 @@ const itemsOf = <T,>(l: Load<Listed<T>>): Load<T[]> => (l.kind === "ready" ? { k
 
 export function CustomizePage() {
   const s = useStore();
-  const [tab, setTab] = useState<CustomizeTab>("memory");
+  const [tab, setTab] = useState<CustomizeTab>(() => (s.ui.customizeTab === "connections" ? "connections" : "memory"));
+  useEffect(() => {
+    if (s.ui.customizeTab !== "connections") return;
+    setTab("connections");
+    s.clearCustomizeTab();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [s.ui.customizeTab]);
   const outpost = useOutpost(s.shops.current, s.shops.list);
   const vault = useConnections(tab === "connections", s.shops.current);
   const google = useGoogle(tab === "connections", s.shops.current, () => s.openPage("needs"));

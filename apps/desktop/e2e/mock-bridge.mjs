@@ -926,9 +926,17 @@ function needTeam(op) {
 /** The pause of the shop the runtime shows now. The team ops name no shop, they act on the one shown (`shops.switch`), so a person with two
  *  shops has one pause for each: the one `mock.team {shops}` gave that shop, or the one every other shop shares. */
 const pauseNow = () => team.byShop.get(shops.current ?? "") ?? team;
+/** Verifies an optional `shop` named on any team op or `bots.rename` matches the currently viewed shop (item 327b). */
+function checkTeamShop(expectedShop) {
+  if (typeof expectedShop === "string" && shops.current !== null && expectedShop !== shops.current) {
+    throw new OpError("shop_moved", "You switched to another workspace.");
+  }
+}
 /** The members the owner paused one at a time in the shop shown (team.pauseMember), each with when it began, as the connected runtime
  *  flags each one whatever its Pause everyone holds. */
 const aloneNow = () => (pauseNow().alone ??= new Map());
+/** Per-shop `addId` tracking so a lost-reply retry with the same `addId` tells our own add from another device's race win. */
+const addIdsNow = () => (pauseNow().addIds ??= new Map());
 function teamState() {
   const shown = pauseNow();
   return {
@@ -940,6 +948,7 @@ function teamState() {
     holds: team.holds,
     templates: [...new Set([...team.templates, ...team.kept.keys()])].filter((n) => !bots[n]),
     pausedMembers: Object.fromEntries([...aloneNow()].filter(([n]) => bots[n]).map(([n, since]) => [n, since])),
+    ...(typeof team.memberLimit === "number" ? { memberLimit: team.memberLimit } : {}),
   };
 }
 /** What the runtime adds a member from: a ready role on offer, or the template of a member taken off the team, which the runtime keeps. */
@@ -973,9 +982,21 @@ function teamPauseOne(member, on) {
   broadcast({ event: "bots.update", bot: member });
   return teamState();
 }
-function teamAdd(member) {
+function teamAdd(member, addId) {
   const lose = needTeam("team.add");
+  const ids = addIdsNow();
+  // Only enter the idempotent retry / race-detection path when the caller passed a non-empty `addId`; callers without
+  // `addId` fall through to `teamTemplate(member, false)` (`not_found`), matching `HttpHost.teamMember`.
+  if (typeof addId === "string" && addId && typeof member === "string" && bots[member]) {
+    if (ids.get(member) === addId) {
+      return { ...teamState(), alreadyAddedByThisRequest: true };
+    }
+    throw new OpError("already_on", "This member is already on the team.");
+  }
   teamTemplate(member, false);
+  if (typeof team.memberLimit === "number" && teamNames().length >= team.memberLimit) {
+    throw new OpError("member_limit", "Your plan's team limit is full.");
+  }
   const t = templateOf(member);
   // the lead's model as it is now: `chat.set_model` moves `models.default`, and `bots.list` reports that, not the record the bot began with
   const lead = models.default;
@@ -988,6 +1009,7 @@ function teamAdd(member) {
     : { name: member, display_name: t.display_name, is_default: false, model: lead.model, provider: lead.provider, description: t.description, status: "online", running: false, reasoning: "medium" };
   models[member] ??= { model: lead.model, provider: lead.provider, reasoning: "medium" };
   history[member] ??= [];
+  if (typeof addId === "string" && addId) ids.set(member, addId);
   broadcast({ event: "bots.update", bot: member });
   lose?.();
   return teamState();
@@ -1036,8 +1058,9 @@ function teamRemove(member, approval) {
   }
   team.kept.set(member, { display_name: bots[member].display_name, description: bots[member].description, bot: { ...bots[member] } });
   delete bots[member];
-  // Removal clears the member's own pause, as the API's removal does, so adding it again brings it back working.
+  // Removal clears the member's own pause and stored addId, as the API's removal does, so adding it again brings it back working.
   aloneNow().delete(member);
+  addIdsNow().delete(member);
   broadcast({ event: "bots.update", bot: member });
   return teamState();
 }
@@ -1717,6 +1740,7 @@ const OPS = {
     return { messages: rows.slice(-limit), total: Math.max(away.message_count, rows.length) };
   },
   "bots.rename": (p) => {
+    checkTeamShop(p?.shop);
     const b = needBot(p);
     if (typeof p.name !== "string") throw new OpError("bad_request", "name must be text");
     const name = p.name.split(/\s+/).filter(Boolean).join(" ");
@@ -1745,15 +1769,15 @@ const OPS = {
     broadcast({ event: "bots.update", bot: b.name });
     return { avatar_rev: avatars[b.name]?.rev ?? null };
   },
-  "team.state": () => (needTeam("team.state"), teamState()),
-  "team.pause": () => teamPause(true),
-  "team.resume": () => teamPause(false),
-  "team.pauseMember": (p) => teamPauseOne(p.member, true),
-  "team.resumeMember": (p) => teamPauseOne(p.member, false),
-  "team.add": (p) => teamAdd(p.member),
-  "team.removal": (p) => teamRemoval(p.member),
-  "team.removalDecision": (p) => teamDecision(p.approval, p.approve),
-  "team.remove": (p) => teamRemove(p.member, p.approval),
+  "team.state": (p) => (checkTeamShop(p?.shop), needTeam("team.state"), teamState()),
+  "team.pause": (p) => (checkTeamShop(p?.shop), teamPause(true)),
+  "team.resume": (p) => (checkTeamShop(p?.shop), teamPause(false)),
+  "team.pauseMember": (p) => (checkTeamShop(p?.shop), teamPauseOne(p.member, true)),
+  "team.resumeMember": (p) => (checkTeamShop(p?.shop), teamPauseOne(p.member, false)),
+  "team.add": (p) => (checkTeamShop(p?.shop), teamAdd(p.member, p.addId)),
+  "team.removal": (p) => (checkTeamShop(p?.shop), teamRemoval(p.member)),
+  "team.removalDecision": (p) => (checkTeamShop(p?.shop), teamDecision(p.approval, p.approve)),
+  "team.remove": (p) => (checkTeamShop(p?.shop), teamRemove(p.member, p.approval)),
   "bots.info": (p) => {
     const b = needBot(p);
     const i = INFO_SEED[b.name] ?? { places: {}, first: null, skills: 0 };
@@ -2308,7 +2332,8 @@ const OPS = {
     // `shops`: { <shop id>: { paused } }, the pause each of the person's shops has of its own; a shop not named shares `paused`
     const own = p.shops && typeof p.shops === "object" ? Object.entries(p.shops) : [];
     const byShop = new Map(own.map(([id, s]) => [id, { paused: s?.paused === true, since: s?.paused === true ? now() : null }]));
-    team = p.on === false ? null : { paused: p.paused === true, since: p.paused === true ? now() : null, holds: p.holds === "routines" ? "routines" : "team", byShop, templates, removals: new Map(), refuse: new Map(), kept: new Map() };
+    const memberLimit = typeof p.memberLimit === "number" && Number.isSafeInteger(p.memberLimit) && p.memberLimit >= 0 ? p.memberLimit : undefined;
+    team = p.on === false ? null : { paused: p.paused === true, since: p.paused === true ? now() : null, holds: p.holds === "routines" ? "routines" : "team", byShop, templates, removals: new Map(), refuse: new Map(), kept: new Map(), ...(memberLimit !== undefined ? { memberLimit } : {}) };
     broadcast({ event: "bots.update", bot: "" });
     return {};
   },

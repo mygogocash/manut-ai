@@ -172,7 +172,8 @@ export type Action =
   /** Manut's update feed (item 333a), returning to where it was opened from. */
   | { type: "ui.updates" }
   /** A page of the side menu fills the main column; `find` also asks History's search box for the focus. */
-  | { type: "ui.page"; page: MenuPage; find?: boolean; query?: string }
+  | { type: "ui.page"; page: MenuPage; find?: boolean; query?: string; tab?: "memory" | "connections" }
+  | { type: "ui.customizeTab.clear" }
   /** A history move restores navigation fields only. It never replays the action that opened the place. */
   | { type: "ui.navigate"; place: Place }
   | { type: "ui.lang"; lang: Lang }
@@ -203,6 +204,9 @@ export type Action =
   /** A sidebar row moved (drag or ⌥↑/⌥↓): the pin list and roster in their new order. */
   | { type: "ui.order"; pinned: string[]; roster: string[] }
   | { type: "ui.focusAsk"; bot: string; id: string }
+  /** Opens My team with AddMember pre-filled on a role from chat (item 327b); never adds silently. */
+  | { type: "ui.addMemberDraft"; template: string | null; shop: string | null }
+  | { type: "ui.addMemberDraft.clear" }
   | { type: "ui.session"; id: string | null }
   /** After a restart: the panel, Plans view and open session as they were (resume.ts). */
   | { type: "ui.restore"; ui: Pick<Ui, "panelOpen" | "panelTab" | "runId"> & { runsFull: boolean; session: string | null } }
@@ -1041,8 +1045,8 @@ function reduceApp(state: AppState, a: Action): AppState | undefined {
       const chats = Object.fromEntries(
         Object.entries(state.chats).map(([k, c]) => [k, withItems(emptyChat(), c.items.filter((i) => i.kind === "approval" && !!i.shop))]),
       );
-      // A job of the last shop is not one of this shop's, so its canvas closes.
-      const ui = { ...state.ui, thread: null, canvas: null };
+      // A job of the last shop is not one of this shop's, so its canvas and any Add-member draft close.
+      const ui = { ...state.ui, thread: null, canvas: null, addMemberDraft: null, customizeTab: null };
       return { ...state, chats, threads: {}, routines: {}, automations: null, elsewhere: {}, peeks: {}, unread: {}, replyTo: {}, ui };
     }
     case "elsewhere":
@@ -1120,7 +1124,18 @@ function reduceUi(state: AppState, a: Action): AppState | undefined {
     case "ui.page":
       // A menu page is a place of its own, not a page in front of one, so it keeps no way back: the shortcuts that
       // leave a page for the chat (⌘., ⌘⇧G) call closeSettings, and from here that must land on the chat.
-      return { ...state, ui: { ...state.ui, view: a.page, back: "chat", ...(a.find ? { findSeq: state.ui.findSeq + 1, findQuery: a.query ?? "" } : {}) } };
+      return {
+        ...state,
+        ui: {
+          ...state.ui,
+          view: a.page,
+          back: "chat",
+          ...(a.find ? { findSeq: state.ui.findSeq + 1, findQuery: a.query ?? "" } : {}),
+          ...(a.page === "customize" ? { customizeTab: a.tab === "connections" ? "connections" : null } : {}),
+        },
+      };
+    case "ui.customizeTab.clear":
+      return state.ui.customizeTab === null ? state : { ...state, ui: { ...state.ui, customizeTab: null } };
     case "ui.lang":
       return { ...state, ui: { ...state.ui, lang: a.lang } };
     case "ui.shop":
@@ -1193,6 +1208,18 @@ function reduceUi(state: AppState, a: Action): AppState | undefined {
       return { ...state, ui: { ...state.ui, pinned: a.pinned, roster: a.roster } };
     case "ui.focusAsk":
       return { ...state, ui: { ...state.ui, focusAsk: { bot: a.bot, id: a.id, seq: (state.ui.focusAsk?.seq ?? 0) + 1 } } };
+    case "ui.addMemberDraft":
+      return {
+        ...state,
+        ui: {
+          ...state.ui,
+          view: "team",
+          back: "chat",
+          addMemberDraft: { template: a.template, shop: a.shop, seq: (state.ui.addMemberDraft?.seq ?? 0) + 1 },
+        },
+      };
+    case "ui.addMemberDraft.clear":
+      return state.ui.addMemberDraft === null ? state : { ...state, ui: { ...state.ui, addMemberDraft: null } };
     default:
       return undefined;
   }

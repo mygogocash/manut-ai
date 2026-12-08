@@ -495,3 +495,54 @@ describe("in every language", () => {
     }
   });
 });
+
+describe("Item 327b tile additions (Needs LINE, per-member offline time, phone top menu)", () => {
+  it("renders persistent Needs LINE / Needs a sign-in outside .tt-main with a Connect button and includes it in the tile label", () => {
+    setLang("en");
+    const html = draw(
+      <TeamView
+        members={[
+          lead,
+          member({ name: "nam", displayName: "Nam", needsSignIn: "line", onConnect: noop }),
+          member({ name: "pim", displayName: "Pim", needsSignIn: "other", onConnect: noop }),
+        ]}
+        pause={ready()}
+      />,
+    );
+    expect(html).toContain('data-testid="team-needs-signin-nam"');
+    expect(words(html)).toContain("Needs LINE");
+    expect(html).toContain('data-testid="team-connect-nam"');
+    expect(html).toContain('data-testid="team-needs-signin-pim"');
+    expect(words(html)).toContain("Needs a sign-in");
+    expect(tag(html, "team-nam")).toContain("Needs LINE");
+    // Connect button must sit OUTSIDE .tt-main (never nested inside the tile button).
+    const namRow = html.slice(html.indexOf('data-testid="team-row-nam"'), html.indexOf('data-testid="team-row-pim"'));
+    expect(namRow.indexOf("</button>")).toBeLessThan(namRow.indexOf('data-testid="team-connect-nam"'));
+  });
+
+  it("renders per-member offline As of HH:MM on tiles only while offline, and renders the phone overflow trigger", () => {
+    setLang("en");
+    const t1 = new Date(2026, 11, 5, 14, 2).getTime();
+    const t2 = new Date(2026, 11, 5, 13, 45).getTime();
+    const offHtml = draw(
+      <TeamView
+        members={[
+          { ...lead, asOf: t1 },
+          member({ name: "nam", displayName: "Nam", asOf: t2 }),
+        ]}
+        load="offline"
+        asOf={t1}
+        pause={ready()}
+        add={add}
+      />,
+    );
+    expect(after(offHtml, 'data-testid="team-asof-buddy"')).toMatch(/^As of 14:02/);
+    expect(after(offHtml, 'data-testid="team-asof-nam"')).toMatch(/^As of 13:45/);
+    expect(tag(offHtml, "team-nam")).toContain("As of 13:45");
+    expect(offHtml).toContain('data-testid="team-top-menu-open"');
+    const onlineHtml = draw(
+      <TeamView members={[{ ...lead, asOf: t1 }, member({ name: "nam", displayName: "Nam", asOf: t2 })]} load="ready" pause={ready()} add={add} />,
+    );
+    expect(onlineHtml).not.toContain('data-testid="team-asof-nam"');
+  });
+});
