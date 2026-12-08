@@ -26,7 +26,7 @@ import { beginMachineInput, machineUpdateHeld } from "../remote/updateGate";
 import { useSyncExternalStore } from "react";
 import { readTermSettings } from "./term/settings";
 import { forgetHistory, pruneHistory, watchHistorySetting } from "./term/history";
-import { savedPanelKeys } from "../terminal/state";
+import { onPanelReady, onPendingPanelClose, savedPanelDaemons, savedPanelKeys } from "../terminal/state";
 import { LINK_COPIED_EVENT, newLinkId, termLinkUrl } from "./termLink";
 import { acpRow, agentDef, agentLabel, asksFirst, continues, draftAgent, draftFolder, draftOpen, hermesOnly, installLine, isAgentId, isBuiltin, isGone, isShell, isTerminalRec, OPEN_KEY, opensAs, pushRecent, savedOpen, RECENT_KEY, registerAcp, SHELL, sessionMode, folderName, type AgentId, type OpenAs, type Unseen, type SessionRec } from "./agents";
 import { clearSuggestion, noteSuggestion } from "../chat/suggestion";
@@ -61,7 +61,8 @@ import { startOf, worktreeSettings } from "../lib/worktrees";
 import { forgetLane, keptLanesChanged, noteKeptAtClose, noteLaneEvent } from "../code/laneStore";
 import { forgetChatPull, noteChatPull } from "../code/chatPull";
 import { taskHost, type TaskHost } from "../tasks/host";
-import { forgetPreview } from "../code/previewStore";
+import { adoptPreviews as adoptRunningPreviews, forgetPreview, holdPreviewAdoption, previewKeyFor, releasePreviewAdoptionHold } from "../code/previewStore";
+import { forgetTermPreview } from "../code/termPreviewPane";
 import { requestLaneScripts, withdrawLaneSetup } from "../code/laneScripts";
 import { continuesItself, flushResume, MAX_QUEUED_FIRST, MAX_QUEUED_TOTAL, type SavedQueued, type SavedSession } from "../app/resume";
 import { accountGroups } from "../settings/accounts/useAccounts";
@@ -587,7 +588,18 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   let adoptKeep: string[] = [];
   /** The names of the app's own terminals this page takes up from the app's process (item 214), set beside `adoptKeep`. */
   let adoptTerms: string[] = [];
-  const ready = () => (resetDone ??= (adoptTerms.length ? host.reset(adoptKeep, adoptTerms) : adoptKeep.length ? host.reset(adoptKeep) : host.reset()).catch(() => undefined));
+  /** The lane folders whose live previews this page keeps across a webview reload to re-adopt (item 269b). */
+  let adoptPreviewDirs: string[] = [];
+  const ready = () =>
+    (resetDone ??= (
+      adoptPreviewDirs.length
+        ? host.reset(adoptKeep, adoptTerms, adoptPreviewDirs)
+        : adoptTerms.length
+          ? host.reset(adoptKeep, adoptTerms)
+          : adoptKeep.length
+            ? host.reset(adoptKeep)
+            : host.reset()
+    ).catch(() => undefined));
 
   const loadAgents = async () => {
     try {
@@ -738,52 +750,71 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   /** Who hears a chat's events after the session has handled them (`onChatEvent`): a workflow's run (src/workflows/) moves to its
    *  next step when a turn ends. Only the session's own process is heard, never an old one's. */
   const chatWatchers = new Set<(id: string, ev: ChatEvent) => void>();
+  /** The process and ordinal a `daemon_event` of the form `<process>:<n>` names, or null for an event without a valid one. */
+  const daemonOrdinal = (ev: ChatEvent): { process: string; n: number } | null => {
+    if (typeof ev.daemon_event !== "string") return null;
+    const split = ev.daemon_event.lastIndexOf(":");
+    const n = Number(ev.daemon_event.slice(split + 1));
+    return split > 0 && Number.isSafeInteger(n) && n > 0 ? { process: ev.daemon_event.slice(0, split), n } : null;
+  };
+  /** A helper lane's budget, its Stop and its end read its events once the chat has them (item 102h), and so do the chat's watchers. */
+  const deliverToConsumers = (id: string, ev: ChatEvent) => {
+    runs.event(id, ev);
+    for (const w of [...chatWatchers]) w(id, ev);
+  };
+  /** Whether a reconnect's replay is running, read from the events that mark it: one rule for the live path and the refused-close drain,
+   *  since a reconnect can begin while a close waits (CodeRabbit on #726). */
+  const trackReconnect = (proc: ChatProc, ev: ChatEvent) => {
+    if (ev.event === "session.kept") proc.reconnectReplay = ev.reconnecting === true || (proc.reconnectReplay === true && ev.history_missing !== true);
+    if (ev.event === "session.live") proc.reconnectReplay = false;
+  };
+  /** The one daemon ordinal rule for the live path and the refused-close drain: an event at or below the process's mark is "seen" and
+   *  skipped, one above it advances the mark ("unseen"), and the first replayed event of a process puts the saved messages of a
+   *  restored chat back before anything is applied, so a drain that records the ordinal cannot leave a later reconnect to skip the
+   *  event that would have reset the chat (CodeRabbit on #726). An event with no valid ordinal is "none". */
+  const admitDaemonEvent = (id: string, ev: ChatEvent): "seen" | "unseen" | "none" => {
+    const ordinal = daemonOrdinal(ev);
+    if (!ordinal) return "none";
+    if (ordinal.n <= (daemonEventHigh.get(ordinal.process) ?? 0)) return "seen";
+    daemonEventHigh.set(ordinal.process, ordinal.n);
+    if (ev.replay === true && !daemonReplayStarted.has(ordinal.process)) {
+      daemonReplayStarted.add(ordinal.process);
+      const messages = daemonSavedMessages.get(id);
+      if (messages) {
+        // A kept process reuses its native message ids. Ordinary Resume still prefixes the saved ids because
+        // its fresh process starts its counters again. Replaying cannot duplicate an already saved answer.
+        const key = keys.get(id);
+        if (key) {
+          // `chat.forget` drops the whole record, the Land and Report to Kit card of a restored lead among it (CodeRabbit on #422)
+          const restart = store().getState().chats[key]?.items.find((item) => item.kind === "helpersRestart");
+          store().dispatch({ type: "chat.forget", bot: key });
+          openChat(id, rec(id)?.model, messages);
+          if (restart) store().dispatch({ type: "helpers.restart", bot: key, item: restart });
+        }
+        daemonSavedMessages.delete(id);
+      }
+    }
+    return "unseen";
+  };
   const onAgentEvent = (id: string, proc: ChatProc) => {
     const handle = handleAgentEvent(id, proc, new Map());
     return (ev: ChatEvent) => {
       const current = procs.get(id) === proc;
       // A reconnect (item 267) begins with `session.kept` saying `reconnecting`, its replay's own `session.kept` keeps it, and it ends at
       // `session.live` or at a `session.kept` that says the reconnect failed.
-      if (current && ev.event === "session.kept") proc.reconnectReplay = ev.reconnecting === true || (proc.reconnectReplay === true && ev.history_missing !== true);
-      if (current && ev.event === "session.live") proc.reconnectReplay = false;
+      if (current) trackReconnect(proc, ev);
       let unseen = false;
-      if (current && typeof ev.daemon_event === "string") {
-        const split = ev.daemon_event.lastIndexOf(":");
-        const process = ev.daemon_event.slice(0, split);
-        const ordinal = Number(ev.daemon_event.slice(split + 1));
-        if (split > 0 && Number.isSafeInteger(ordinal) && ordinal > 0) {
-          if (ordinal <= (daemonEventHigh.get(process) ?? 0)) return;
-          daemonEventHigh.set(process, ordinal);
-          unseen = true;
-          if (ev.replay === true && !daemonReplayStarted.has(process)) {
-            daemonReplayStarted.add(process);
-            const messages = daemonSavedMessages.get(id);
-            if (messages) {
-              // A kept process reuses its native message ids. Ordinary Resume still prefixes the saved ids because
-              // its fresh process starts its counters again. Replaying cannot duplicate an already saved answer.
-              const key = keys.get(id);
-              if (key) {
-                // `chat.forget` drops the whole record, the Land and Report to Kit card of a restored lead among it (CodeRabbit on #422)
-                const restart = store().getState().chats[key]?.items.find((item) => item.kind === "helpersRestart");
-                store().dispatch({ type: "chat.forget", bot: key });
-                openChat(id, rec(id)?.model, messages);
-                if (restart) store().dispatch({ type: "helpers.restart", bot: key, item: restart });
-              }
-              daemonSavedMessages.delete(id);
-            }
-          }
-        }
+      if (current) {
+        const admitted = admitDaemonEvent(id, ev);
+        if (admitted === "seen") return;
+        unseen = admitted === "unseen";
       }
       handle(ev);
       // A replayed event is history, except in a reconnect's replay one this page never saw: a turn that ended or an ask that came
       // while the connection was down, in this very run, which a workflow step (its item 272 `asked` marker) or a helper run's end
       // and budget still wait for (267b review). Its notification stays the replay's to skip, as `handleAgentEvent` decides.
       const gap = ev.replay === true && proc.reconnectReplay === true && unseen;
-      const deliver = (one: ChatEvent) => {
-        // a helper lane's budget, its Stop and its end read its events once the chat has them (item 102h)
-        runs.event(id, one);
-        for (const w of [...chatWatchers]) w(id, one);
-      };
+      const deliver = (one: ChatEvent) => deliverToConsumers(id, one);
       if (current && ev.event === "session.live") {
         // The lane takes input now (`handle` cleared `replaying`), so what the replay held may send its next step or interrupt.
         const held = proc.gapHeld ?? [];
@@ -806,15 +837,21 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       if (gap && proc.replaying) {
         // A turn end carries the answer it completed with: by the drain a later turn of the outage may have replaced the chat's last
         // answer, and a workflow's `if` step must branch on this turn's (CodeRabbit on #600).
-        const key = keys.get(id);
-        const msgs = key ? (store().getState().chats[key]?.messages ?? []) : [];
-        let answer: string | undefined;
-        if (ev.event === "turn.end") for (let i = msgs.length - 1; i >= 0 && answer === undefined; i--) if (msgs[i].role === "assistant") answer = msgs[i].text;
-        (proc.gapHeld ??= []).push(answer === undefined ? ev : { ...ev, held_answer: answer });
+        (proc.gapHeld ??= []).push(withHeldAnswer(id, ev));
         return;
       }
       deliver(ev);
     };
+  };
+
+  /** `ev` with the chat's last assistant answer as it stands now, for a turn end: held for a later delivery, it must carry the answer it
+   *  completed with, since a later turn may replace the chat's last one by then (CodeRabbit on #600, #726). */
+  const withHeldAnswer = (id: string, ev: ChatEvent): ChatEvent => {
+    if (ev.event !== "turn.end") return ev;
+    const key = keys.get(id);
+    const msgs = key ? (store().getState().chats[key]?.messages ?? []) : [];
+    for (let i = msgs.length - 1; i >= 0; i--) if (msgs[i].role === "assistant") return { ...ev, held_answer: msgs[i].text };
+    return ev;
   };
 
   const handleAgentEvent = (id: string, proc: ChatProc, replayVerdicts: Map<string, DialVerdict>) => (ev: ChatEvent) => {
@@ -2398,6 +2435,29 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     return id;
   };
 
+  /** Stop a kept terminal whose row or panel tab was closed before this page adopted it (item 214b). Waiting for `ready()`
+   *  first ensures `session_close_all` has detached the terminal before we adopt and close it, avoiding a race with reload. */
+  const stopPendingKept = (daemonId: string): void => {
+    if (!host.daemonAdopt) return;
+    const isLocal = daemonId.startsWith("local-");
+    if (!resetDone && isLocal) {
+      adoptTerms = adoptTerms.filter((name) => name !== daemonId);
+      return;
+    }
+    if (!isLocal) closingKept.set(daemonId, Date.now());
+    void ready().then(async () => {
+      let adopted = false;
+      try {
+        const a = await host.daemonAdopt!(daemonId, () => undefined, () => undefined);
+        adopted = true;
+        await host.close(a.id);
+      } catch {
+        // If adopting a helper-kept terminal failed before `close` ran, clear `closingKept` so it stays visible for recovery.
+        if (!isLocal && !adopted) closingKept.delete(daemonId);
+      }
+    });
+  };
+
   /** Stop a kept program the page has no row for: only ever a press. It is taken up for a moment and then closed, as any
    *  terminal is, so the helper hangs it up and then kills it after a grace period. False when the helper no longer has it. */
   const stopKept = async (held: DaemonHeld): Promise<boolean> => {
@@ -2826,7 +2886,35 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       // what the process said while the close waited reaches the page now: a `session.kept` that says its history is missing is what
       // shows Stop and Resume, and the close that was refused leaves the process running to need them
       const handle = handleAgentEvent(id, p, new Map());
-      for (const ev of held) handle(ev);
+      // Every event this drain delivers is history from before anything a watcher sends while it runs, so each carries one drain number:
+      // a workflow takes only the first turn end of a drain as its step's, as after a reconnect (CodeRabbit on #726).
+      const drain = ++drainSeq;
+      for (const ev of held) {
+        // A watcher that closes the session on the first event leaves the rest with no process to hear them (CodeRabbit on #726).
+        if (procs.get(id) !== p) break;
+        // The same ordinal rule as `onAgentEvent`: a reconnect's replay can hand back events the page has just applied from this list, and
+        // an event at or below the process's high-water mark is one it has seen (CodeRabbit on #615).
+        const admitted = admitDaemonEvent(id, ev);
+        if (admitted === "seen") continue;
+        const ordinal = admitted === "unseen";
+        trackReconnect(p, ev);
+        handle(ev);
+        // Recording the ordinal makes a later replay of this event skip as seen, so this drain is the only chance the consumers (a
+        // helper run, a workflow step) have of it: a turn end that came during the refused close must still end the step. A replayed
+        // event waits for `session.live` like `onAgentEvent`'s, and one of an old history is not delivered (CodeRabbit on #726).
+        if (ev.event === "session.live") {
+          // The reconnect went live while the close waited (`handle` cleared `replaying`), so what it held may act now, as `onAgentEvent` does.
+          const waiting = p.gapHeld ?? [];
+          p.gapHeld = undefined;
+          for (const one of waiting) {
+            if (procs.get(id) !== p) break;
+            deliverToConsumers(id, { ...one, held_drain: drain });
+          }
+        } else if (ev.replay === true) {
+          // The answer is the one this end completed with, as `onAgentEvent` holds it: a later turn in the same replay must not be read.
+          if (p.reconnectReplay === true && p.replaying && ordinal) (p.gapHeld ??= []).push(withHeldAnswer(id, ev));
+        } else if (ev.event !== "session.kept") deliverToConsumers(id, { ...withHeldAnswer(id, ev), held_drain: drain });
+      }
       return false;
     }
     // closed: it was forgotten as stopChat does, without a second close
@@ -2866,6 +2954,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         // the chat's process is closed, so the place an issue lane held for its first turn is free: its exit never reaches the queue
         giveBack(id);
         disposeTerm(id); // a fresh terminal each time, resuming the conversation as it is now
+        // a refusal from an earlier try is not about this terminal (CodeRabbit on #726)
+        note(id, null);
         patchRec(id, { view });
       } else {
         // The terminal's program must be closed before the chat resumes its conversation, or both write to it. A refused close keeps
@@ -2876,6 +2966,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         }
         if (!rec(id)) return;
         disposeTerm(id);
+        note(id, null);
         patchRec(id, { view, status: "starting" });
         await startAgentChat(id, r.agentSession);
         // Claude Code's own terminal titles the conversation; the chat continues it under that title
@@ -3007,7 +3098,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   const restore = (saved: SavedSession[], manual = false, closedAt?: number, listKnown = true) => {
     if (restored || state.list.length > 0) return;
     restored = true;
+    // Bottom panel shells kept locally across a page load are named to `session_close_all` even when SESSIONS has no rows (item 214b).
+    const panelKeep = manual ? [] : savedPanelDaemons();
     if (!saved.length) {
+      adoptTerms = panelKeep;
       // The core's list could not be read, so an empty one is not known to be empty: what its sessions saved stays until a boot that
       // reads the list can say which are gone (CodeRabbit on #422).
       if (!listKnown) return;
@@ -3208,9 +3302,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     }
     // named before the first `ready()` below, so the reset that runs then stops every chat but these
     adoptKeep = [...takeUps];
-    // the app's own terminals the rows below will take up (their saved name starts as the shell's names for them do, `local-`); the
-    // helper's names are not named here, since the helper keeps those whatever a page load does
-    adoptTerms = [...adopts.values()].map((a) => a.daemon).filter((name) => name.startsWith("local-"));
+    // the app's own terminals the rows and bottom panel below will take up (`local-...`); the helper's names are not named here
+    adoptTerms = [...new Set([...[...adopts.values()].map((a) => a.daemon).filter((name) => name.startsWith("local-")), ...panelKeep])];
+    // Lane folders of restored sessions whose live previews survive a reload and are re-adopted once reset settles (item 269b).
+    adoptPreviewDirs = [...new Set(list.map((r) => r.lane?.dir).filter((d): d is string => !!d))];
     // each keeps its link (a session saved before links existed, or a clash, gets a fresh one)
     const taken = new Set(state.list.map((r) => r.linkId).filter((x): x is string => !!x));
     for (const [i, r] of list.entries()) {
@@ -3248,6 +3343,19 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     void ready().then(() => turns.prune(ids));
     // the kept history of terminals that are gone goes (the bottom panel's tabs keep theirs)
     void ready().then(() => pruneHistory(host, [...ids, ...savedPanelKeys()]));
+    // Re-adopt any live or detached-exited previews kept by the shell for restored lanes (item 269b).
+    if (adoptPreviewDirs.length) {
+      // Held now, before the shell is ready, so a Start pressed in the meantime waits for the adoption instead of replacing the
+      // retained preview (previewStore.ts `holdPreviewAdoption`).
+      holdPreviewAdoption();
+      void ready()
+        .then(() =>
+          adoptRunningPreviews(() =>
+            state.list.flatMap((r) => (r.lane?.dir ? [{ key: previewKeyFor(r.id, keys.get(r.id) ?? null), dir: r.lane.dir }] : [])),
+          ),
+        )
+        .catch(() => releasePreviewAdoptionHold());
+    }
     sentFiles.keepOnly(ids);
     // a lead's helper rounds open when the app closed come back held, with their card (item 102j-2)
     for (const s of saved) if (s.helperRounds && rec(s.id) && keys.has(s.id)) restoreHelperRounds(s.id, s.helperRounds, saved);
@@ -3495,6 +3603,12 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     histOf.delete(id);
     histBack.delete(id);
     termAgain.delete(id);
+    // A kept terminal whose row closes before adoption finishes must end on this page instead of waiting for the next load (item 214b).
+    const pending = adopts.get(id);
+    if (pending) {
+      adopts.delete(id);
+      stopPendingKept(pending.daemon);
+    }
     if (r && isTerminalRec(state.agents, { ...r, status: "exited" })) forgetHistory(host, id);
     disposeTerm(id);
     // the lane's folder goes once its agent has stopped, when nothing in it would be lost
@@ -3521,6 +3635,12 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       forgetChatPull(key);
       // the lane's preview stops with its session, so no dev server of a closed lane runs on unseen
       forgetPreview(key);
+      forgetTermPreview(key);
+    } else {
+      // A lane that ran without a chat key still stops its preview and drops its toggle preference on close.
+      const termKey = previewKeyFor(id, null);
+      forgetPreview(termKey);
+      forgetTermPreview(termKey);
     }
     keys.delete(id);
     const was = state.list;
@@ -3549,6 +3669,11 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         picked.delete(r.id);
         patchRec(r.id, { agent: draftAgent(state.recent, (state.agents ?? []).filter((a) => a.id !== agent)) });
         continue;
+      }
+      const pending = adopts.get(r.id);
+      if (pending) {
+        adopts.delete(r.id);
+        stopPendingKept(pending.daemon);
       }
       disposeTerm(r.id);
       if (procs.has(r.id)) await stopChat(r.id);
@@ -3719,6 +3844,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     keptIds,
     openKept,
     stopKept,
+    /** Stop a kept terminal whose row or bottom panel tab closed before adoption ran (item 214b). */
+    stopPendingKept,
+    /** Resolves once the page-load reset (`session_close_all`) has detached kept terminals. */
+    whenReady: ready,
     setSessionFg,
     /** The pty id session `id`'s terminal runs on (the `session-fg` event's id), null before it started. */
     ptyOf: (id: string): number | null => terms.get(id)?.hostId ?? null,
@@ -3933,6 +4062,8 @@ export function getSessions(): SessionsStore {
     watchOpenFolder(getStore(), s);
     s.setNotify((ev) => notifySessionEvent(ev, getStore().getState()));
     s.setNotifyState((id, n) => notifySessionNote(id, n, getStore().getState()));
+    onPanelReady(() => s.whenReady());
+    onPendingPanelClose((daemon) => s.stopPendingKept(daemon));
   }
   return singleton;
 }

@@ -59,7 +59,11 @@ vi.mock("../state/store", async (original) => {
     },
     getStore: () => ({
       getState: () => fixture.st,
-      actions: { teamState: vi.fn(async () => fixture.team), teamAdd: vi.fn(async () => fixture.team) },
+      actions: {
+        teamState: vi.fn(async () => fixture.team),
+        teamAdd: vi.fn(async () => fixture.team),
+        onBridgeEvent: vi.fn(() => () => undefined),
+      },
     }),
     can: () => true,
   };
@@ -80,8 +84,8 @@ vi.mock("../runtime", async (original) => ({
 }));
 vi.mock("../ui", async (original) => ({ ...(await original<typeof import("../ui")>()), Avatar: () => null }));
 vi.mock("./TeamPeople", () => ({ TeamPeople: () => null }));
-vi.mock("../jobs/useJobs", () => ({ useJobs: () => [] }));
-vi.mock("../palette/place", () => ({ usePlace: () => undefined }));
+vi.mock("./RecentWork", async (original) => ({ ...(await original<typeof import("./RecentWork")>()), useJobs: () => [] }));
+vi.mock("../palette/places", async (original) => ({ ...(await original<typeof import("../palette/places")>()), usePlace: () => undefined }));
 
 const { TeamPage } = await import("./TeamPage");
 
@@ -107,16 +111,16 @@ describe("TeamPage connections.list refresh failure (item 327b)", () => {
     host.remove();
   });
 
-  it("clears stale Needs LINE coverage back to unknown when a reconnect refresh fails", async () => {
+  it("clears stale Needs a sign-in coverage back to unknown when a reconnect refresh fails", async () => {
     fixture.connHandler
       .mockResolvedValueOnce({ shop: "pilot:a", signIns: [] })
       .mockRejectedValueOnce(new Error("unavailable"));
 
     await act(async () => root.render(<TeamPage />));
     await vi.waitFor(() => expect(host.querySelector('[data-testid="team-needs-signin-nam"]')).not.toBeNull());
-    expect(host.querySelector('[data-testid="team-needs-signin-nam"]')?.textContent).toContain("Needs LINE");
+    expect(host.querySelector('[data-testid="team-needs-signin-nam"]')?.textContent).toContain("Needs a sign-in");
 
-    // Drop offline and reconnect: the refresh fails, so stale signIns is cleared to null and Needs LINE disappears.
+    // Drop offline and reconnect: the refresh fails, so stale signIns is cleared to null and Needs a sign-in disappears.
     await act(async () => {
       fixture.st.conn = "offline";
       emit();

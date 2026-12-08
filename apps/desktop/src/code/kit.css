@@ -157,6 +157,16 @@
 .kitp .lane .lline {
   padding: 0 10px 2px;
 }
+/* Named pull request checks on a lane's row (item 237r): semantic state tones matching LaneStep and PullsView. */
+.kitp .lane .lpull-checks[data-tone="ok"] {
+  color: var(--aui-success);
+}
+.kitp .lane .lpull-checks[data-tone="fail"] {
+  color: var(--aui-danger);
+}
+.kitp .lane .lpull-checks[data-tone="run"] {
+  color: var(--aui-info);
+}
 /* A lane whose turn ended while the person was elsewhere (item 167b): its title in weight 600, the brand's one emphasis, until they open
    the lane. It has no colour of its own: the tag keeps the state's, and the line says when the turn finished. */
 .kitp .lane .l1.unread {
@@ -378,3 +388,40 @@
 .kitp .lane-column .lline { overflow-wrap: anywhere; }
 .kitp .lane-board-empty { font-size: var(--fs-12); padding: 0 10px; }
 /* The owner's view of Kit's work is cards since item 328: room.css draws them. */
+
+/* Kit needing a secret, above a coding chat's box (item 293b, SecretNeed.tsx): the panel's links and lines, in the thread's width,
+   tinted as the panel's warning note is, since the preview runs on a sample until it is answered. */
+.kitp.kit-need {
+  width: min(var(--thread-w), calc(100% - 56px));
+  margin: 0 auto 8px;
+  flex: none;
+  padding: 10px 12px;
+  border-radius: var(--rad-lg);
+  background: var(--warnbg);
+  font-size: var(--fs-13);
+}
+.kitp.kit-need .rowl {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.kitp.kit-need .grow {
+  flex: 1;
+  min-width: 0;
+}
+.kitp.kit-need .kit-need-line {
+  margin: 0 0 6px;
+}
+/* the note under the rows starts where they do, not indented as the panel's own lines are */
+.kitp.kit-need > .mut {
+  margin-top: 6px;
+  padding: 0;
+}
+/* Move it out's lines, the key masked and the read that takes its place (item 293b, MoveOut.tsx) */
+.kitp .kit-move-line {
+  margin: 4px 0;
+  padding: 6px 8px;
+  border-radius: var(--rad);
+  background: var(--aui-subtle);
+  white-space: pre-wrap;
+}

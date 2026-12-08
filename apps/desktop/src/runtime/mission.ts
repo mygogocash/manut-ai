@@ -69,6 +69,9 @@ export interface TraceStep {
   /** tokens a model step used, or null */
   tokens: number | null;
   result: TraceResult | null;
+  /** what the member saw at this step, in plain words, when the runtime keeps step snapshots for Replay (item 325b);
+   *  absent when the runtime only records the summary in `found` */
+  saw?: string;
 }
 
 /** A job, whole: what the owner reads on top of its page and what a developer reads under the hood. */
@@ -96,6 +99,10 @@ export interface Job extends JobRow {
    *  beside the chat shows at full size (item 325). Absent when it drafted nothing. A draft is never sent from there: anything
    *  that goes out asks first, through the approval the member's own work raises. */
   draft?: string;
+  /** plain-word labels for steps the member plans to take next, when the runtime knows them (item 325b). Drawn hollow
+   *  after the current step while the job is still going; absent when the runtime does not report upcoming steps, and
+   *  never invented by the page. */
+  plannedSteps?: string[];
 }
 
 /** The kinds the activity log filters by, in the order its chips show them. */

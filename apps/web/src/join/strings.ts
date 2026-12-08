@@ -1,8 +1,11 @@
 import { linkLocale, type LinkLocale } from "../ui/locale";
+import { signInEn, type SignInStrings } from "../signin/strings.en";
 import { ja } from "./strings.ja";
 import { ko } from "./strings.ko";
 import { th } from "./strings.th";
 import { zh } from "./strings.zh";
+
+export type { SignInStrings };
 
 /// Every word on the join page, in one table, as the owner's pages keep theirs (approve/strings.ts): one table for each
 /// language (strings.th.ts, .ja.ts, .ko.ts and .zh.ts beside this one), all of this type. Sentences that hold a name or a number are functions, because Thai puts them in a different
@@ -11,43 +14,6 @@ import { zh } from "./strings.zh";
 /// the names the page cannot know: the API names the shop and its owner only after a signed-in accept, and never the
 /// account an invite is for. The endings and the checking state are the redesign's (docs/design/redesign/flows/weblinks.md,
 /// "Join link"), in the code's own words where they say what the flow says.
-
-/// What the sign-in steps say, which the join page and the owner's app (`/app/`) share. The app keeps its own words in
-/// English, so it reads this table in English only (`joinStrings("en")`).
-export type SignInStrings = {
-  practiceCode: (code: string) => string;
-
-  emailLabel: string;
-  emailHelp: string;
-  sendCode: string;
-  sendingCode: string;
-
-  codeTitle: string;
-  /// The address partly hidden, and how long the code works.
-  codeSentTo: (masked: string, life: string) => string;
-  newCodeSent: string;
-  codeLabel: string;
-  signIn: string;
-  signingIn: string;
-  resendIn: (clock: string) => string;
-  resend: string;
-  resending: string;
-  anotherEmail: string;
-
-  /// A wrong code, with the tries it has left, or null when the answer did not say. At 0 it has ended.
-  wrongCode: (triesLeft: number | null) => string;
-  codeEnded: string;
-  /// The address had a code in the last minute, or ten in a day.
-  tooManyCodes: (wait: string) => string;
-  /// Too many asks from one network.
-  tooManyTries: (wait: string) => string;
-  offline: string;
-  badAddress: string;
-  badCode: string;
-  failed: string;
-  minutes: (n: number) => string;
-  hours: (n: number) => string;
-};
 
 export type JoinStrings = SignInStrings & {
   /// The tab's title while the page asks for the address and the code. Each ending has its own (its heading).
@@ -100,43 +66,12 @@ export type JoinStrings = SignInStrings & {
 };
 
 export const en: JoinStrings = {
+  ...signInEn,
   documentTitle: "Join a workspace",
   practiceMode: "Practice mode. This page uses sample data and sends no email.",
-  practiceCode: (code) => `Practice mode: no email was sent. Your code is ${code}.`,
 
   inviteTitle: "You've been invited to help with a workspace on Manut AI",
   inviteBody: "Sign in with the email address the invite was sent to. Then you'll see whose workspace it is.",
-  emailLabel: "Email",
-  emailHelp: "We email you a 6-digit code. There is no password.",
-  sendCode: "Send code",
-  sendingCode: "Sending code",
-
-  codeTitle: "Check your email",
-  codeSentTo: (masked, life) => `We sent a code to ${masked}. It works for ${life}.`,
-  newCodeSent: "We sent a new code. The one before no longer works.",
-  codeLabel: "6-digit code",
-  signIn: "Sign in",
-  signingIn: "Signing in",
-  resendIn: (clock) => `You can ask for a new code in ${clock}.`,
-  resend: "Send a new code",
-  resending: "Sending a new code",
-  anotherEmail: "Use another email",
-
-  wrongCode: (triesLeft) =>
-    triesLeft === null
-      ? "That code does not match. Check the newest email from Manut AI."
-      : triesLeft <= 0
-        ? "That code does not match, and it can't be tried again. Send a new code."
-        : `That code does not match. ${triesLeft === 1 ? "1 try" : `${triesLeft} tries`} left. Check the newest email from Manut AI.`,
-  codeEnded: "This code no longer works. Codes last 10 minutes, and five wrong tries end one. Send a new code.",
-  tooManyCodes: (wait) => `Too many codes for this address. Try again in ${wait}.`,
-  tooManyTries: (wait) => `Too many tries from this network. Try again in ${wait}.`,
-  offline: "You're offline, or Manut AI can't be reached. Check your connection and try again.",
-  badAddress: "Manut AI did not accept that address. Check it and try again.",
-  badCode: "Manut AI did not accept that code. Check it and try again.",
-  failed: "Something went wrong at Manut AI. Try again in a moment.",
-  minutes: (n) => (n === 1 ? "1 minute" : `${n} minutes`),
-  hours: (n) => (n === 1 ? "1 hour" : `${n} hours`),
 
   offTitle: "Joining by email isn't on yet",
   offBody: "Manut AI can't sign you in with an email code yet, so this invite can't be used today. Ask the workspace's owner to try again later.",

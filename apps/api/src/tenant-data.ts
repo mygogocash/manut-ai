@@ -159,6 +159,13 @@ async function assembleExport(env: TenantDataEnv, tenant: string): Promise<Respo
   const summaryResp = await tenantCall(env, tenant, `/summary?${query}`);
   if (!summaryResp.ok) failed.push("dailySummary");
   const dailySummary: unknown = summaryResp.ok ? await summaryResp.json() : null;
+  // The workspace's answer style: tone, length and bounded style instructions (item 237x, answer-style-store.ts).
+  const answerStyleResp = await tenantCall(env, tenant, `/answer-style?${query}`);
+  if (!answerStyleResp.ok) {
+    failed.push("answerStyle");
+    await answerStyleResp.body?.cancel();
+  }
+  const answerStyle: unknown = answerStyleResp.ok ? await answerStyleResp.json() : null;
   const schedResp = await scheduleStub(env, tenant).fetch(new Request("https://schedules/schedules", { headers }));
   if (!schedResp.ok) failed.push("schedules");
   const schedules = (schedResp.ok ? await schedResp.json() : {}) as { schedules?: unknown[] };
@@ -194,6 +201,7 @@ async function assembleExport(env: TenantDataEnv, tenant: string): Promise<Respo
     chatLinks: chatLinks.links ?? [],
     updates: updates.posts ?? [],
     dailySummary,
+    answerStyle,
     ...(tomb.tombstone ? { deletedAt: tomb.tombstone.deletedAt } : {}),
   });
 }

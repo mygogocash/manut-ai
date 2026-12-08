@@ -1,6 +1,7 @@
 # Bundled fonts
 
-Bundled unmodified; licences beside them and in `../../../THIRD_PARTY_NOTICES.md`.
+Licences sit beside each font and in `../../../THIRD_PARTY_NOTICES.md`. JetBrains Mono and the interface fonts are
+bundled unmodified; Symbols Nerd Font Mono is subset to terminal and prompt glyphs (`SymbolsNerdFontSubset.json`).
 
 ## Terminal fonts
 
@@ -9,7 +10,7 @@ From the projects' own releases (inherited from Oh My Hermes' omher).
 | File | From | Licence |
 | --- | --- | --- |
 | `JetBrainsMono-{Regular,Bold,Italic,BoldItalic}.woff2` | JetBrains/JetBrainsMono v2.304, `JetBrainsMono-2.304.zip` `fonts/webfonts/` (sha256 of the zip `6f6376c6ed2960ea8a963cd7387ec9d76e3f629125bc33d1fdcd7eb7012f7bbf`) | SIL OFL 1.1, `JetBrainsMono-OFL.txt` |
-| `SymbolsNerdFontMono-Regular.woff2` | ryanoasis/nerd-fonts v3.5.1, `NerdFontsSymbolsOnly.zip` `SymbolsNerdFontMono-Regular.ttf` (sha256 of the zip `fdca3682534f6f65e1ccb2345b0362ccf67d9b8eca7c8025330946e93e2473bc`), converted with `fonttools ttLib.woff2 compress` | MIT, `SymbolsNerdFont-LICENSE.txt` |
+| `SymbolsNerdFontMono-Regular.woff2` | ryanoasis/nerd-fonts v3.5.1, `NerdFontsSymbolsOnly.zip` `SymbolsNerdFontMono-Regular.ttf` (sha256 of the zip `fdca3682534f6f65e1ccb2345b0362ccf67d9b8eca7c8025330946e93e2473bc`), subset to terminal and prompt icon sets with `apps/desktop/scripts/subset-nerd-font.py` and `SymbolsNerdFontSubset.json` (`pyftsubset --flavor=woff2 --name-IDs=*`) | MIT, `SymbolsNerdFont-LICENSE.txt` |
 
 ## Interface fonts
 

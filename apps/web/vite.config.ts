@@ -32,6 +32,29 @@ export default defineConfig({
       },
       output: {
         entryFileNames: (chunk) => (chunk.name === SERVICE_WORKER ? "app/sw.js" : "assets/[name]-[hash].js"),
+        // Name the shared chunks explicitly instead of letting Rolldown lump everything into one `fonts-*.js` file.
+        // Keep `/app/` modules (`src/app/`, `machine-client`, `remote-channel`, `mobile-ui`) out of `web-shared` so
+        // standalone link pages on `/` never load `/app/` or `machine-client`, and keep `OwnerShell` / `OpsConsole` lazy.
+        codeSplitting: {
+          groups: [
+            {
+              name: "react-vendor",
+              test: /[\\/]node_modules[\\/](?:react|react-dom|scheduler)[\\/]/,
+              priority: 40,
+            },
+            {
+              name: "machine-client",
+              test: /[\\/]packages[\\/](?:machine-client|remote-channel)[\\/]/,
+              priority: 30,
+            },
+            {
+              name: "web-shared",
+              test: /[\\/](?:apps[\\/]web[\\/]src[\\/](?:api|ui|signin|app\.css|fonts\.ts|format\.ts|router\.tsx)|packages[\\/](?:ui-kit|approval-core|format|people-rules|routine-rules|shop-memory)[\\/])/,
+              minShareCount: 2,
+              priority: 20,
+            },
+          ],
+        },
       },
     },
   },

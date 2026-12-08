@@ -6,7 +6,7 @@ import { LANGS, setLang, t } from "../i18n";
 import { pinComputerZone } from "../lib/zone";
 import { readFolder } from "./file";
 import { WORKFLOW_DEFAULTS } from "./settings";
-import { askNewSecret, HandedSecrets, HooksOnlySheet, keptOf, WorkflowsView, type HookNote, type WorkflowsViewProps } from "./WorkflowsPage";
+import { askNewSecret, HandedSecrets, HooksOnlySheet, keptOf, moveKey, stopFailedOf, WorkflowsView, type HookNote, type WorkflowsViewProps } from "./WorkflowsPage";
 import { runLine, whenWords } from "./words";
 import type { RunRec } from "./history";
 import type { HookRoad } from "./hooks";
@@ -59,6 +59,7 @@ function draw(over: Partial<WorkflowsViewProps> = {}) {
       unreadableHooks={[]}
       origin="https://dev.manut.xyz"
       hookNotes={{}}
+      stopFailed={{}}
       onMakeHook={noop}
       onNewHookSecret={noop}
       onHookShown={noop}
@@ -112,10 +113,21 @@ describe("Settings › Workflows", () => {
     expect(draw()).not.toContain("workflows-note");
     expect(words(draw({ note: t("wfform.renamed", { from: "a.json", to: "b.json" }) }))).toContain("Renamed a.json to b.json. Read its steps and allow it to run again.");
     expect(words(draw({ note: t("wfform.deleted", { file: "a.json" }) }))).toContain("Deleted a.json.");
+    // item 271d: what became of the address is said in plain words, and a relay that could not be reached is never hidden
+    expect(t(moveKey("wfform.deleted", "none"), { file: "a.json" })).toBe("Deleted a.json.");
+    expect(t(moveKey("wfform.deleted", "stopped"), { file: "a.json" })).toContain("request to stop its webhook address was sent");
+    expect(t(moveKey("wfform.deleted", "relay_unreached"), { file: "a.json" })).toContain("relay could not be reached");
+    expect(t(moveKey("wfform.renamed", "relay_unreached"), { from: "a.json", to: "b.json" })).toContain("relay could not be reached");
+    // the pre-confirmation words promise no relay stop, a late stop is said to depend on hooks being on, and a failed save is never "stopped"
+    expect(t("wfform.delete.ask", { file: "a.json" })).toContain("at the relay when it can be reached");
+    expect(t(moveKey("wfform.deleted", "relay_unreached"), { file: "a.json" })).toContain("only while webhook addresses are on");
+    expect(t(moveKey("wfform.deleted", "unsaved"), { file: "a.json" })).toContain("could not save");
+    expect(t(moveKey("wfform.renamed", "unsaved"), { from: "a.json", to: "b.json" })).toContain("could not save");
+    expect(t(moveKey("wfform.renamed", "stopped"), { from: "a.json", to: "b.json" })).toContain("request to stop the webhook address made for the old name was sent");
   });
 
   it("has every delete and rename word in every language, and ja, ko and zh are not the English (item 271c)", () => {
-    const keys = ["wfform.rename", "wfform.rename.aria", "wfform.rename.label", "wfform.rename.go", "wfform.rename.note", "wfform.rename.same", "wfform.renamed", "wfform.delete", "wfform.delete.aria", "wfform.delete.ask", "wfform.delete.go", "wfform.delete.keep", "wfform.deleted", "wfform.move.err.changed", "wfform.move.err.missing", "wfform.move.err.unwritable"] as const;
+    const keys = ["wfform.rename", "wfform.rename.aria", "wfform.rename.label", "wfform.rename.go", "wfform.rename.note", "wfform.rename.same", "wfform.renamed", "wfform.delete", "wfform.delete.aria", "wfform.delete.ask", "wfform.delete.go", "wfform.delete.keep", "wfform.deleted", "wfform.deleted.hookKept", "wfform.renamed.hookKept", "wfform.move.err.changed", "wfform.move.err.missing", "wfform.move.err.unwritable"] as const;
     for (const l of LANGS) {
       setLang(l);
       for (const k of keys) expect(t(k, { name: "A", file: "a.json", from: "a.json", to: "b.json" }), `${l} ${k}`).not.toBe(k);
@@ -472,6 +484,11 @@ describe("Settings › Workflows", () => {
       expect(html).toContain('data-testid="workflow-hook-done"');
     });
 
+    it("says so, and keeps Stop as the retry, when storage did not keep a manual Stop (CodeRabbit on #750)", () => {
+      expect(stopFailedOf("unsaved")).toBe(true);
+      for (const done of ["none", "stopped", "relay_unreached"] as const) expect(stopFailedOf(done)).toBe(false);
+    });
+
     it("asks for Stripe's signing secret until the relay keeps it, and says why a press did not work", () => {
       const hooks = { [ID]: { file: "pay.json", event: "stripe.payment_intent.succeeded" as const, at: 1, kept: false } };
       const html = card(draw({ files: hookFiles, allowed: allowedHooks, hooks, relayHooks: [] }), "pay.json");
@@ -483,6 +500,7 @@ describe("Settings › Workflows", () => {
         ["down", "The relay link is not up just now."], ["hook_failed", "The server could not keep the address."],
         ["bad_secret", "A Stripe signing secret starts with whsec_"], ["hooks_off", "does not take webhooks yet"],
         ["binding_save_failed", "This Mac could not keep the address."],
+        ["stop_unsaved", "could not save that the address was stopped"],
       ] as const) {
         expect(words(card(draw({ files: hookFiles, allowed: allowedHooks, hooks, relayHooks: [], hookNotes: { "pay.json": { why } } }), "pay.json"))).toContain(said);
       }
@@ -522,6 +540,31 @@ describe("Settings › Workflows", () => {
       expect(text).toContain("Webhook addresses with no workflow");
       expect(text).toContain("gone.json");
       expect(draw({ files: hookFiles, hooks })).toContain('data-testid="workflow-hook-orphan-stop"');
+    });
+
+    it("says beside an orphan's Stop that storage could not save it, and keeps the button", () => {
+      const hooks = { [ID]: { file: "gone.json", event: "github.pull_request.opened" as const, at: 1, kept: true } };
+      const html = draw({ files: hookFiles, hooks, relayHooks: [ID], stopFailed: { "gone.json": true } });
+      expect(html).toContain('data-testid="workflow-hook-orphan-refused"');
+      // a panel note for the same file (a secret update's answer) never hides or replaces the failed Stop's line
+      const both = draw({ files: hookFiles, hooks, relayHooks: [ID], stopFailed: { "gone.json": true }, hookNotes: { "gone.json": { why: "hook_failed" } } });
+      expect(words(both)).toContain("could not save that the address was stopped");
+      expect(words(html)).toContain("could not save that the address was stopped");
+      expect(html).toContain('data-testid="workflow-hook-orphan-stop"');
+      expect(draw({ files: hookFiles, hooks, relayHooks: [ID] })).not.toContain("workflow-hook-orphan-refused");
+    });
+
+    it("says on a readable workflow's card that storage could not save its Stop, beside a secret note, and keeps the button", () => {
+      const hooks = { [ID]: { file: "pr.json", event: "github.pull_request.opened" as const, at: 1, kept: true } };
+      const base = { settings: { ...WORKFLOW_DEFAULTS, on: true }, files: hookFiles, allowed: allowedHooks, hooks, relayHooks: [ID] };
+      const failed = card(draw({ ...base, stopFailed: { "pr.json": true } }), "pr.json");
+      expect(failed).toContain('data-testid="workflow-hook-stop-refused"');
+      expect(words(failed)).toContain("could not save that the address was stopped");
+      expect(failed).toContain('data-testid="workflow-hook-stop"');
+      const both = card(draw({ ...base, stopFailed: { "pr.json": true }, hookNotes: { "pr.json": { why: "hook_failed" } } }), "pr.json");
+      expect(both).toContain('data-testid="workflow-hook-stop-refused"');
+      expect(both).toContain('data-testid="workflow-hook-refused"');
+      expect(card(draw(base), "pr.json")).not.toContain("workflow-hook-stop-refused");
     });
 
     it("says in the history which event started a run, or was kept as skipped", () => {
@@ -568,7 +611,7 @@ describe("Settings › Workflows", () => {
       const reverted: [string, string][] = [];
       const road: HookRoad = {
         keep: async () => "kept",
-        drop: noop,
+        drop: () => true,
         confirm: (id, ask) => void confirmed.push([id, ask]),
         revert: (id, ask) => void reverted.push([id, ask]),
       };

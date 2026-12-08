@@ -93,9 +93,12 @@ export function webPushKey(env: WebPushEnv): string | null {
   return webPushConfig(env)?.publicKey ?? null;
 }
 
+const encoder = new TextEncoder();
+
 /// Signed tokens kept for this isolate, by push service and key, so each relay object does not sign one per push.
 /// Only the token is kept, never the key, and it signs nothing: it names one push service and runs out by itself.
 const tokens = new Map<string, { jwt: string; exp: number }>();
+const MAX_VAPID_TOKENS = 32;
 
 /// The `Authorization` value for a push to `audience` (a push service's origin), signed now or reused while more than an
 /// hour of it is left.
@@ -103,13 +106,21 @@ async function vapidAuthorization(config: WebPushConfig, audience: string, now =
   const cacheKey = `${audience}|${config.publicKey}|${config.subject}`;
   let token = tokens.get(cacheKey);
   if (!token || token.exp - now < JWT_REFRESH_SECONDS) {
-    const encoder = new TextEncoder();
     const exp = now + JWT_SECONDS;
     const head = base64url(encoder.encode(JSON.stringify({ typ: "JWT", alg: "ES256" })));
     const claims = base64url(encoder.encode(JSON.stringify({ aud: audience, exp, sub: config.subject })));
     const key = await crypto.subtle.importKey("jwk", config.jwk, { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]);
     const signature = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, encoder.encode(`${head}.${claims}`));
     token = { jwt: `${head}.${claims}.${base64url(signature)}`, exp };
+    if (!tokens.has(cacheKey)) {
+      for (const [entryKey, entry] of tokens) {
+        if (entry.exp - now < JWT_REFRESH_SECONDS) tokens.delete(entryKey);
+      }
+      if (tokens.size >= MAX_VAPID_TOKENS) {
+        const oldest = tokens.keys().next().value;
+        if (oldest !== undefined) tokens.delete(oldest);
+      }
+    }
     tokens.set(cacheKey, token);
   }
   return `vapid t=${token.jwt}, k=${config.publicKey}`;

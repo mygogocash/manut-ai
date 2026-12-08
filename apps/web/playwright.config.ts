@@ -5,13 +5,14 @@ import { loadWorkspacePorts } from "../../.paradev/portsEnv.mjs";
 // opens them from a LINE message on a phone, so these specs open every state of each on four phone-sized screens, in
 // light and in dark, and at larger text sizes (docs/phone-pass.md says what they cover and what only a real phone can).
 //
-// The pages run in practice mode: the dev server below has no VITE_API_ORIGIN, so the app uses its in-memory fake and
-// every demo link of the practice home page works with no backend. Each test gets a fresh browser context, so the
-// fake starts from its sample world every time and tests never see each other's answers.
+// The pages run in practice mode: `e2e/serve.mjs` pre-builds the practice bundles once (both shell-off and shell-on
+// for `/app/?shell=1`, plus every `e2e/*.html` phone fixture and `/src/app/mac/vault.ts`) with no VITE_API_ORIGIN so
+// the app uses its in-memory fake and every demo link works with no backend. Each test gets a fresh browser context,
+// so the fake starts from its sample world every time and tests never see each other's answers.
 //
 // The server has a port of its own, so it never collides with the desktop's (5307, 5308) and a second run says so
 // instead of quietly testing another checkout's server: `reuseExistingServer` is off. If a run was killed and left
-// its server behind, stop it with `pkill -f "vite --host 127.0.0.1 --port 5417"`. `MANUT_WEB_PORT` picks another port,
+// its server behind, stop it with `pkill -f "e2e/serve.mjs --port 5417"`. `MANUT_WEB_PORT` picks another port,
 // for a run beside one that already has 5417; in a Paradev workspace it defaults to the workspace's own
 // (.paradev/portsEnv.mjs).
 loadWorkspacePorts(process.env);
@@ -29,6 +30,9 @@ export default defineConfig({
     // The page's own CSS stops every animation and transition under this setting, so a box is measured where it
     // settles and never half way through the rise or pop the cards play. Layout is the same either way.
     reducedMotion: "reduce",
+    // The dev server had no service worker to register (src/app/main.tsx); blocking workers on the pre-built E2E server
+    // keeps every context isolated with no background cache fetches or cross-mode shell caching.
+    serviceWorkers: "block",
     screenshot: "only-on-failure",
   },
   // Playwright's own device list gives each phone's screen size, pixel density, touch input and user agent, and the
@@ -44,7 +48,7 @@ export default defineConfig({
     { name: "Android 360x740 (Chromium)", use: { ...devices["Galaxy S8"] } },
   ],
   webServer: {
-    command: `pnpm exec vite --host 127.0.0.1 --port ${port} --strictPort`,
+    command: `node e2e/serve.mjs --port ${port}`,
     port,
     reuseExistingServer: false,
   },

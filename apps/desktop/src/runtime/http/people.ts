@@ -22,7 +22,7 @@ import { decodeDecision, decodeRequest, toKnownRequest, type ApprovalRequest } f
 import { sameIdentity } from "@manut/people-rules";
 import { lang, t } from "../../i18n";
 import { helperNameOf, hoursOk, identityOk, MAX_HELPER_NAME, MAX_HELPERS, type HelperDevice, type HelperDeviceKind, type HelperSees, type InviteApproval, type PeopleOps, type PersonIdentity, type ShopAway, type ShopHelper, type ShopInvite, type ShopPeople, type ShopSecurity } from "../people";
-import { OpError } from "../mock/host";
+import { OpError } from "../opError";
 import type { OwnerLink } from "./connections";
 import type { ShopAnswer } from "./shops";
 import { isObj } from "../../lib/guards";

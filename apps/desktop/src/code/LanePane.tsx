@@ -24,6 +24,7 @@ import { SessionRunning } from "../running/SessionRunning";
 import { CostLine } from "../chat/parts/Header";
 import "./lanepane.css";
 import { LaneFiles } from "./LaneFiles";
+import { runSamples } from "./runSamples";
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { keyedProps, keyShown, useKeys } from "../app/keyHints";
 import { currentKeys, isMacHere, type Keys } from "../app/keys";
@@ -48,7 +49,8 @@ import { laneTests, type LaneTests } from "./lane";
 import { laneOf, useLanesVersion } from "./laneStore";
 import { LanePreviewView, type LanePreviewProps } from "./LanePreview";
 import { PreviewSampleFor, PreviewSampleView } from "./PreviewSample";
-import { usePreviewVault } from "./previewVault";
+import { usePreviewVault, vaultCheck } from "./previewVault";
+import { useMovedVersion, withMoved } from "./secretMove";
 import { needsOfChat, onSample, usePreviewVersion, type Need } from "./preview";
 import { frameHere, framePlan } from "./previewFrame";
 import { useDesignPreview } from "./useDesignPreview";
@@ -338,18 +340,22 @@ export function LanePane({ chatKey, chat, laneDir = null, worktree = null, own =
   useEffect(() => {
     if (view === "preview" && laneDir && !live) void readPreview(chatKey, laneDir);
   }, [view, laneDir, chatKey, live]);
-  const all = needsOfChat(chatKey);
+  // the moved-out names are part of the needs: the moved code reads them by name
+  useMovedVersion();
+  const all = laneDir ? withMoved(laneDir, needsOfChat(chatKey)) : needsOfChat(chatKey);
   // the names a preview runs with, from Kit's changes and the folder's `.env.example`: which of them the project keeps in the keychain
   const vault = usePreviewVault(laneDir, previewSecrets(all, record.project?.envExample ?? null).map(([name]) => name));
   // The page starts the preview with every secret on its sample; the shell puts a value the project keeps in this Mac's keychain over
   // its sample as the process starts (item 293, preview_secrets.rs), so the page never holds a real one.
+  const sampleNow = vault.ready && !vault.checked ? [] : previewSecrets(all, record.project?.envExample ?? null).map(([name]) => name).filter((name) => !vault.kept.includes(name));
   const preview: LanePreviewProps = {
     dir: laneDir,
     record,
     // a secret the project keeps in the keychain runs with its real value, so it is not named as a sample
-    samples: previewSecrets(all, record.project?.envExample ?? null).map(([name]) => name).filter((name) => !vault.kept.includes(name)),
+    // while the folder's keychain read has not answered, nothing is known to be missing, so no sample is claimed
+    samples: runSamples(record, sampleNow),
     onStart: () => {
-      if (laneDir) void startPreview(chatKey, laneDir, all);
+      if (laneDir) void startPreview(chatKey, laneDir, all, vaultCheck(vault));
     },
     onStop: () => void stopPreview(chatKey),
     onOpen: () => void openPreview(chatKey),

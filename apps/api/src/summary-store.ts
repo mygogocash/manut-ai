@@ -81,7 +81,8 @@ export async function summaryTenantRoute(storage: DurableObjectStorage, request:
   const body = parsed.value;
   if (!isRecord(body) || !isValidTenant(body.tenant) || (body.on !== undefined && typeof body.on !== "boolean") ||
       (body.hour !== undefined && !isHour(body.hour)) || (body.minute !== undefined && !isMinute(body.minute)) ||
-      (body.timeZone !== undefined && !isTimeZone(body.timeZone)) || (body.language !== undefined && !isLanguage(body.language))) {
+      (body.timeZone !== undefined && !isTimeZone(body.timeZone)) || (body.language !== undefined && !isLanguage(body.language)) ||
+      (body.ifUpdatedAt !== undefined && (typeof body.ifUpdatedAt !== "string" || body.ifUpdatedAt.length > 64))) {
     return json({ error: "invalid_request" }, 400);
   }
   // A field the body leaves out keeps the value the store holds at this very moment. The read and the put below have no await
@@ -91,23 +92,32 @@ export async function summaryTenantRoute(storage: DurableObjectStorage, request:
   const actor = actorOr(body.actor, { kind: "owner" });
   if (!actor) return json({ error: "invalid_request" }, 400);
   const tenant = body.tenant;
+  const ifUpdatedAt = body.ifUpdatedAt;
   // Narrowed here, since a closure below would lose what the checks above proved about the body.
   const { on, hour, minute, timeZone, language } = body as { on?: boolean; hour?: number; minute?: number; timeZone?: string;
     language?: SummaryLanguage };
   // The switch and its audit entry are one write, so an entry exists exactly when the change does. Only a change of `on` is
   // logged: an edit of the hour or language, or the same value again, writes none.
-  const record = storage.transactionSync((): SummarySwitch => {
+  const result = storage.transactionSync((): { record: SummarySwitch; stale: boolean } => {
     const held = readSwitch(storage.kv, tenant);
+    // A write that names `ifUpdatedAt` (the rollback of a turn-on whose clock could not be made) lands only while the record's
+    // stamp is still the very one the caller wrote, so a newer save from another device is never turned off by a rollback that
+    // read the record before it. The held record comes back with 409 for the caller.
+    if (ifUpdatedAt !== undefined && held.updatedAt !== ifUpdatedAt) return { record: held, stale: true };
+    // The stamp is the revision token, so it must be strictly later than the one held: the later of now and one millisecond past
+    // the held stamp. Reusing a stamp for a third save in the same millisecond would let an older rollback match a newer save.
+    const heldMs = held.updatedAt === null ? Number.NaN : Date.parse(held.updatedAt);
+    const stampMs = Number.isNaN(heldMs) ? Date.now() : Math.max(Date.now(), heldMs + 1);
     const next: SummarySwitch = { on: on ?? held.on, hour: hour ?? held.hour, minute: minute ?? held.minute,
-      timeZone: timeZone ?? held.timeZone, language: language ?? held.language, updatedAt: new Date().toISOString() };
+      timeZone: timeZone ?? held.timeZone, language: language ?? held.language, updatedAt: new Date(stampMs).toISOString() };
     storage.kv.put(key(tenant), next);
     if (next.on !== held.on) {
       const action = next.on ? "summary.turned_on" : "summary.turned_off";
       auditPutSync(storage.kv, tenant, { actor, action, subject: {}, outcome: "ok" }, action);
     }
-    return next;
+    return { record: next, stale: false };
   });
-  return json(record);
+  return result.stale ? json(result.record, 409) : json(result.record);
 }
 
 /// Part of the TenantObject's tenant wipe: the switch.

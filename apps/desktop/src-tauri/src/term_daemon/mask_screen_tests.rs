@@ -114,7 +114,7 @@ fn a_key_drawn_out_of_order_by_cursor_moves_is_never_shown() {
         let tail = format!("{}{}", cup(9, 10 + half as u16), chars[half..].iter().collect::<String>());
         let head = format!("{}{}", cup(9, 10), chars[..half].iter().collect::<String>());
         for drawing in [&backwards, &outwards] {
-            let out = run(&[drawing.clone()], Duration::ZERO);
+            let out = run(std::slice::from_ref(drawing), Duration::ZERO);
             assert!(shows_no_part_of(&out, &key), "one read");
             assert_eq!(row(&page(&out), 7).trim().chars().filter(|&c| c == '•').count(), chars.len());
         }
@@ -720,11 +720,11 @@ fn typing_along_the_bottom_row_reads_the_screen_once_per_batch() {
     m.feed(format!("{}-----BEGIN PRIVATE KEY-----", cup(0, 0)).as_bytes(), start);
     let bottom = SIZE.rows - 1;
     assert!(m.may_change_rows(b'a', true, m.drawing.margins) || m.shadow.screen().cursor_position().0 < bottom);
-    m.feed(format!("{}", cup(bottom, 0)).as_bytes(), start);
+    m.feed(cup(bottom, 0).as_bytes(), start);
     m.process();
     assert!(!m.may_change_rows(b'a', true, m.drawing.margins), "a character in the middle of the row cannot scroll");
     assert!(!m.may_change_rows(b'a', false, m.drawing.margins), "a control's payload cannot scroll");
-    m.feed(format!("{}", cup(bottom, SIZE.cols - 1)).as_bytes(), start);
+    m.feed(cup(bottom, SIZE.cols - 1).as_bytes(), start);
     m.process();
     assert!(!m.may_change_rows(b'a', true, m.drawing.margins), "the last cell is written without wrapping");
     m.feed(b"b", start);

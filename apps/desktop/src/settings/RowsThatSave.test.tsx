@@ -8,8 +8,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLang } from "../i18n";
 import { forgetIndex } from "./search/find";
 import Settings from "./Settings.slot";
+import { HowAnswersView } from "./HowAnswersPage";
 import { SoundsRowsView } from "./SoundsRows";
 import { VoiceView } from "./VoicePage";
+import { DEFAULT_ANSWER_STYLE } from "../runtime/answerStyle";
 import { DEFAULT_PREFS } from "../voice/voice";
 
 const page = (html: string): ParentNode => new DOMParser().parseFromString(html, "text/html").body;
@@ -71,6 +73,15 @@ describe("the rows that change a setting each have a place for Saved", () => {
     const host = page(renderToString(<VoiceView offered prefs={DEFAULT_PREFS} statuses={{}} voices={[]} onLang={() => {}} onWhere={() => {}} onVoice={() => {}} />));
     for (const id of ["voice-lang", "voice-where", "voice-voice"]) expect(saves(host, id), id).toBe(true);
     for (const row of host.querySelectorAll('[data-testid="voice-works"] .st-row')) expect(row.querySelector('[data-testid="row-save"]'), row.textContent ?? "").toBeNull();
+  });
+
+  it("on How Manut answers: tone, length and instructions each stand in a SavedRow", () => {
+    const host = page(
+      renderToString(
+        <HowAnswersView style={DEFAULT_ANSWER_STYLE} editable offline={false} loadError={null} onTone={() => {}} onLength={() => {}} onInstructions={() => {}} />,
+      ),
+    );
+    for (const id of ["ans-tone", "ans-length", "ans-instructions"]) expect(saves(host, id), id).toBe(true);
   });
 
   it("draws every place empty, so nothing says Saved until a change is made", () => {

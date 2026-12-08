@@ -29,16 +29,32 @@ function highlights(): { reg: Registry; Highlight: HighlightCtor } | null {
   return g.CSS?.highlights && typeof g.Highlight === "function" ? { reg: g.CSS.highlights, Highlight: g.Highlight } : null;
 }
 
-/** A match as a Range over the text nodes it was read from, or null when the page moved under it since. */
+/** A match as a Range over the text nodes it was read from, or null when the page moved under it since. Binary-searches
+ *  the sorted segment list so long highlighted blocks stay O(log segs) per match instead of rescanning from segment 0. */
 export function rangeOf(b: Block, start: number, end: number): Range | null {
-  let first: Block["segs"][number] | undefined;
-  let lastSeg: Block["segs"][number] | undefined;
-  for (const s of b.segs) {
-    if (!first && s.end > start) first = s;
-    if (s.start < end) lastSeg = s;
-    else break;
+  const segs = b.segs;
+  if (!segs.length) return null;
+  // Find the first segment whose end lies strictly past `start`.
+  let lo = 0;
+  let hi = segs.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (segs[mid]!.end <= start) lo = mid + 1;
+    else hi = mid;
   }
-  if (!first || !lastSeg) return null;
+  if (lo >= segs.length) return null;
+  const first = segs[lo]!;
+  // Find the last segment whose start lies strictly before `end`.
+  let endLo = lo;
+  let endHi = segs.length;
+  while (endLo < endHi) {
+    const mid = (endLo + endHi) >>> 1;
+    if (segs[mid]!.start < end) endLo = mid + 1;
+    else endHi = mid;
+  }
+  const lastIdx = endLo - 1;
+  if (lastIdx < lo) return null;
+  const lastSeg = segs[lastIdx]!;
   try {
     const a = first.node as unknown as Text;
     const z = lastSeg.node as unknown as Text;

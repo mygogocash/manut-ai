@@ -219,10 +219,14 @@ describe("item 327b: expectedShop, idempotent addId, and memberLimit", () => {
     expect(await asSession(shop.owner, "POST", "/v1/team/add", { member: "nam" }))
       .toEqual({ status: 409, body: { error: "already_on" } });
 
-    // Removing the member clears its stored addId so a fresh add with a new id succeeds and the old id is no longer a replay.
+    // Removing the member clears active addId and rejects a superseded lost-reply retry without re-adding,
+    // while a fresh addId still succeeds intentionally.
     const ask = await open(shop.owner, "nam");
     expect((await settle(shop.owner, ask)).status).toBe(200);
     expect((await remove(shop.owner, "nam", ask.id)).status).toBe(200);
+    expect(await asSession(shop.owner, "POST", "/v1/team/add", { member: "nam", addId: "add_req-1" }))
+      .toEqual({ status: 409, body: { error: "already_decided" } });
+    expect((await teamOf(shop.owner)).members).toEqual([]);
     expect((await asSession(shop.owner, "POST", "/v1/team/add", { member: "nam", addId: "add_req-2" })).status).toBe(200);
     expect(await asSession(shop.owner, "POST", "/v1/team/add", { member: "nam", addId: "add_req-1" }))
       .toEqual({ status: 409, body: { error: "already_on" } });

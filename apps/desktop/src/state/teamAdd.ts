@@ -32,6 +32,15 @@ export class AddRaced extends Error {
   }
 }
 
+/** A lost-reply add with our `addId` committed and was later removed (the API kept the retired `addId` and returned
+ *  `already_decided`). Terminal for this `addId`: retries must stop and only an explicit new attempt may mint a fresh id. */
+export class AddSuperseded extends Error {
+  constructor(message = "") {
+    super(message);
+    this.name = "AddSuperseded";
+  }
+}
+
 /** Codes for which an add with an idempotent `addId` may safely retry once to tell our own lost-reply commit from another
  *  device's race win. */
 const RETRY_WITH_ID = new Set(["unavailable", "disconnected"]);
@@ -39,9 +48,10 @@ const RETRY_WITH_ID = new Set(["unavailable", "disconnected"]);
 /** What an add with an idempotent `addId` came to when the first call failed (item 327b):
  *  - `already_on` on a call that carried our `addId` proves ANOTHER device won the race -> reread `team.state` and throw `AddRaced`
  *    only when the reread still lists `member` (otherwise another device removed it since, so rethrow the refusal).
+ *  - `already_decided` means this `addId` committed earlier and was then removed -> throw `AddSuperseded` (terminal for that `addId`).
  *  - `unavailable` / `disconnected` retries `team.add` ONCE with the exact same `addId`: 200 (`alreadyAddedByThisRequest` or fresh)
- *    proves it was ours (safe to apply our custom name); `already_on` proves another device won (`AddRaced` if still on team); any
- *    other retry failure (including `signed_out`) throws `AddUnsure` because the first call may already have created the member. */
+ *    proves it was ours (safe to apply our custom name); `already_on` proves another device won (`AddRaced` if still on team);
+ *    `already_decided` throws `AddSuperseded`; any other retry failure (including `signed_out`) throws `AddUnsure` because the first call may already have created the member. */
 export async function settledAddWithId(
   member: string,
   refusal: unknown,
@@ -50,6 +60,7 @@ export async function settledAddWithId(
 ): Promise<TeamState> {
   const code = (refusal as { code?: unknown } | null)?.code;
   const msg = typeof (refusal as { message?: unknown } | null)?.message === "string" ? (refusal as { message: string }).message : "";
+  if (code === "already_decided") throw new AddSuperseded(msg);
   if (code === "already_on") {
     let team: TeamState;
     try {
@@ -65,6 +76,7 @@ export async function settledAddWithId(
     return await retryWithSameId();
   } catch (retryErr) {
     const retryCode = (retryErr as { code?: unknown } | null)?.code;
+    const retryMsg = typeof (retryErr as { message?: unknown } | null)?.message === "string" ? (retryErr as { message: string }).message : msg;
     if (retryCode === "already_on") {
       let team: TeamState;
       try {
@@ -73,12 +85,12 @@ export async function settledAddWithId(
         throw new AddUnsure(retryErr);
       }
       if (team.members.includes(member)) {
-        const retryMsg = typeof (retryErr as { message?: unknown } | null)?.message === "string" ? (retryErr as { message: string }).message : msg;
         throw new AddRaced(team, retryMsg);
       }
       throw retryErr;
     }
-    // The first call lost its reply, so any non-`already_on` failure on the retry leaves the outcome unknown: never claim nothing was created.
+    if (retryCode === "already_decided") throw new AddSuperseded(retryMsg);
+    // The first call lost its reply, so any other non-`already_on` failure on the retry leaves the outcome unknown: never claim nothing was created.
     throw new AddUnsure(retryErr);
   }
 }

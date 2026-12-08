@@ -65,6 +65,13 @@ export type { RecentItem } from "./ChatList";
 /** A row that opens a place (Search opens ⌘K and More its menu, so they are not among these). */
 export type PlaceRow = Exclude<SideRow, "search" | "more">;
 
+/** Highest visible number drawn in the Needs you pill (matches the Dock badge cap); higher counts show "99+" while the
+ *  button's accessible name keeps the exact count (item 237v). */
+export const NEEDS_CAP = 99;
+
+/** Visible text of the Needs you count pill: exact up to 99, then "99+". */
+export const needsCountText = (n: number): string => (n > NEEDS_CAP ? `${NEEDS_CAP}+` : String(n));
+
 const WORDS: Record<Exclude<SideRow, "more">, Key> = {
   new: "menu.newChat",
   manut: "menu.manut",
@@ -176,12 +183,14 @@ export function SideMenu({
   const row = (r: Exclude<SideRow, "more">) => {
     const words = t(WORDS[r]);
     const key = ROW_KEY[r];
+    const needsLabel = r === "needs" && needs > 0 ? t(needs === 1 ? "menu.needsAriaOne" : "menu.needsAria", { label: words, n: needs }) : undefined;
     return (
       <button
         key={r}
         type="button"
         className="nav"
         aria-current={current === r ? "page" : undefined}
+        aria-label={needsLabel}
         {...(key ? keyed(words, key) : {})}
         onClick={() => (r === "search" ? onSearch() : onRow(r))}
         data-testid={`menu-${r}`}
@@ -191,7 +200,7 @@ export function SideMenu({
         <span className="nav-t">{words}</span>
         {r === "needs" && needs > 0 && (
           <span className="cnt" data-testid="menu-needs-count">
-            {needs}
+            {needsCountText(needs)}
           </span>
         )}
       </button>

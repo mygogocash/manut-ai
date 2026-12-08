@@ -4,7 +4,7 @@
 import { powersOf } from "@manut/member-grants";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { setLang } from "../i18n";
-import { AddRaced, AddUnsure } from "../state/teamAdd";
+import { AddRaced, AddSuperseded, AddUnsure } from "../state/teamAdd";
 import { MEMBER_TEMPLATES } from "../runtime/mission";
 import { addFailureText, addMemberOffer, addsAt, addTeamMember, afterAdd, finalName, focusStart, heldRole, makeAddId, MAX_MEMBER_NAME, memberNeedsSignIn, nameLength, nameProblem, needsSignIn, otherMemberNames, powerRows, stepsFor, typedName, undoKey, undoRemoval } from "./addMemberRules";
 
@@ -449,6 +449,17 @@ describe("what the dialog says of an add that did not go through (CodeRabbit, 5 
     expect(text).not.toContain("Nothing was created");
   });
 
+  it("says a lost-reply add that was later removed needs starting again (`AddSuperseded`), across all 4 locales", () => {
+    setLang("en");
+    expect(addFailureText(new AddSuperseded("Already decided"), "Nam")).toBe("Nam was added and then removed. Start again to add this member.");
+    setLang("ja");
+    expect(addFailureText(new AddSuperseded(), "Nam")).toContain("削除");
+    setLang("ko");
+    expect(addFailureText(new AddSuperseded(), "Nam")).toContain("삭제");
+    setLang("zh");
+    expect(addFailureText(new AddSuperseded(), "Nam")).toContain("移除");
+  });
+
   it("says each in the other languages too, in that language's own words, so a dictionary that fell back to English is caught (CodeRabbit, 5 Dec 2026)", () => {
     const said = {
       ja: ["Maliを追加できませんでした。何も作られていません。", "Maliが追加されたかどうか確認できませんでした。チームを確認してから、もう一度試してください。"],
@@ -496,8 +507,9 @@ describe("Item 327b rules (plan limit, Needs LINE, makeAddId, AddRaced)", () => 
   it("decides persistent Needs LINE / Needs a sign-in from vault sign-ins and session Later adds", () => {
     // Working sign-in covers the member -> nothing needed.
     expect(memberNeedsSignIn("nam", [{ members: ["nam"], state: "working" }], new Set(["nam"]))).toBeNull();
-    // Broken or missing sign-in -> Nam gets "line", Pim gets "other", Buddy gets null.
-    expect(memberNeedsSignIn("nam", [{ members: ["nam"], state: "broken" }], new Set())).toBe("line");
+    // Broken or missing website sign-ins -> generic "other" ("Needs a sign-in"), never "line" (e.g. when LINE is connected with an empty vault).
+    expect(memberNeedsSignIn("nam", [], new Set())).toBe("other");
+    expect(memberNeedsSignIn("nam", [{ members: ["nam"], state: "broken" }], new Set())).toBe("other");
     expect(memberNeedsSignIn("pim", [], new Set())).toBe("other");
     expect(memberNeedsSignIn("buddy", [], new Set(["buddy"]))).toBeNull();
     // Unknown sign-ins (null): only members explicitly added with Later show the line.

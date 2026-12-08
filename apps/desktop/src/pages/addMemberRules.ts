@@ -8,7 +8,7 @@
 import { mayChoose, powersOf, standingAnswer, type Capability, type PowerAnswer } from "@manut/member-grants";
 import { t, type Key } from "../i18n";
 import { MEMBER_TEMPLATES, type TeamState } from "../runtime/mission";
-import { AddRaced, AddUnsure } from "../state/teamAdd";
+import { AddRaced, AddSuperseded, AddUnsure } from "../state/teamAdd";
 import { nameKey } from "./teamTiles";
 
 /** The most characters a member's name has ("Names are 1 to 20 characters, Thai or Latin; emoji are dropped"). */
@@ -110,8 +110,8 @@ export function needsSignIn(member: string): boolean {
   return powersOf(member).some((c) => c.needsConnection);
 }
 
-/** Whether a member on the team still needs a sign-in connected ("line" for Nam, "other" for other connection-backed roles,
- *  or null when covered by a working sign-in or when sign-ins are unknown and the member was not just added with Later). */
+/** Whether a member on the team still needs a sign-in connected ("other" when vault sign-ins were read and none is
+ *  working for this member, or when sign-ins are unknown and the member was added with Later: "line" for Nam, "other" for others). */
 export function memberNeedsSignIn(
   member: string,
   signIns: readonly { members: readonly string[]; state: "working" | "broken" }[] | null,
@@ -120,8 +120,9 @@ export function memberNeedsSignIn(
   if (!needsSignIn(member)) return null;
   if (signIns !== null) {
     const covered = signIns.some((s) => s.state === "working" && s.members.includes(member));
-    if (covered) return null;
-    return member === "nam" ? "line" : "other";
+    // connections.list reads only /v1/vault/sign-ins (website credentials), never LINE provider readiness,
+    // so an empty or uncovered vault returns the generic "other" ("Needs a sign-in") prompt rather than "Needs LINE".
+    return covered ? null : "other";
   }
   if (!laterAdded.has(member)) return null;
   return member === "nam" ? "line" : "other";
@@ -284,10 +285,17 @@ export function afterAdd(i: {
   return { customize, later: i.signIn && !customize };
 }
 
-/** What the dialog says of an add that did not go through: that another device already added the member (`AddRaced`), that it
- *  is not known because the reply was lost and the team could not be read (`AddUnsure`), or that nothing was created. */
+/** What the dialog says of an add that did not go through: that our lost-reply add was later removed (`AddSuperseded`),
+ *  that another device already added the member (`AddRaced`), that it is not known because the reply was lost and the team
+ *  could not be read (`AddUnsure`), or that nothing was created. */
 export const addFailureText = (error: unknown, name: string): string =>
-  error instanceof AddRaced ? t("addm.raced", { name }) : error instanceof AddUnsure ? t("addm.unsure", { name }) : t("addm.failed", { name });
+  error instanceof AddSuperseded
+    ? t("addm.superseded", { name })
+    : error instanceof AddRaced
+      ? t("addm.raced", { name })
+      : error instanceof AddUnsure
+        ? t("addm.unsure", { name })
+        : t("addm.failed", { name });
 
 /** Where a removal's Undo stands on the toast shelf: one place for each member of each shop. A removal of the same member in the same shop
  *  takes the place of the one before, and the member's return, by an add, takes it away, so no Undo is left standing for a removal that is

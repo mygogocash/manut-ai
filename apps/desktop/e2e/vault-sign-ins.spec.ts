@@ -81,7 +81,7 @@ test("adds a sign-in: https only, said plainly, a page's address kept as its sit
   await expect(add).toBeEnabled();
   await add.click();
 
-  await expect(page.getByTestId("vault-notice")).toHaveText("Added Lazada Seller Center to the vault. Nam and Ton may use it from now on.");
+  await expect(page.getByTestId("vault-notice")).toHaveText("Added Lazada Seller Center to saved sign-ins. Nam and Ton may use it from now on.");
   await expect(form).toHaveCount(0);
   await expect(page.getByTestId("signin")).toHaveCount(3);
   const added = row(page, "Lazada Seller Center");
@@ -173,13 +173,13 @@ test("changes a sign-in's addresses: a new one waits for the password typed agai
   await addresses.nth(2).fill("https://studio.board.example/portal/sale?type=toship");
   await expect(form.getByTestId("change-address-kept")).toHaveText("Kept as https://studio.board.example");
   await expect(form.getByTestId("change-password-help")).toHaveText(
-    "A new account or a new address needs the password typed here too, so the vault never types the saved one somewhere new.",
+    "A new account or a new address needs the password typed here too, so a saved password is never typed somewhere new.",
   );
   await expect(save).toBeDisabled();
   await form.getByTestId("password-input").fill(PASSWORD);
   await expect(save).toBeEnabled();
   await save.click();
-  await expect(page.getByTestId("vault-notice")).toHaveText("Saved. The vault signs in to Project board with this account and these addresses from now on.");
+  await expect(page.getByTestId("vault-notice")).toHaveText("Saved. Sign-ins to Project board use this account and these addresses from now on.");
   await expect(form).toHaveCount(0);
   await expect(page.locator('input[type="password"]')).toHaveCount(0);
   expect(await page.content()).not.toContain(PASSWORD);
@@ -189,10 +189,10 @@ test("changes a sign-in's addresses: a new one waits for the password typed agai
   await expect(addresses).toHaveCount(3);
   await form.getByTestId("change-address-remove").nth(1).click();
   await expect(addresses).toHaveCount(2);
-  await expect(form.getByTestId("change-password-help")).toHaveText("The vault keeps it sealed and types it in for your team. The AI never sees it.");
+  await expect(form.getByTestId("change-password-help")).toHaveText("Kept sealed and typed in for your team. The AI never sees it.");
   await expect(save).toBeEnabled();
   await save.click();
-  await expect(page.getByTestId("vault-notice")).toHaveText("Saved. The vault no longer types the password for Project board at the addresses you took away.");
+  await expect(page.getByTestId("vault-notice")).toHaveText("Saved. The password for Project board is no longer typed at the addresses you took away.");
   await shopee.getByTestId("signin-change").click();
   await expect(addresses).toHaveCount(2);
   await expect(addresses.nth(0)).toHaveValue("https://board.example");

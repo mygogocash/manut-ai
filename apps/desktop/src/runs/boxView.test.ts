@@ -7,6 +7,7 @@ import {
   BOX_OPEN,
   boxHeight,
   boxText,
+  createStatusIndex,
   estimate,
   factLines,
   factsOf,
@@ -1362,5 +1363,74 @@ describe("the lines", () => {
       for (const h of levels)
         if (h.net !== v.net && h.x1 < v.x1 - 0.5 && v.x1 < h.x2 - 0.5 && v.y1 < h.y1 - 0.5 && h.y1 < v.y2 - 0.5 && h.x2 - h.x1 > G.r) throw new Error(`${v.net} crosses ${h.net} at ${v.x1},${h.y1} without a gap`);
     expect(now.pts).toEqual(skip.pts); // it did not move
+  });
+});
+
+describe("indexed statusOf, Kahn layering, and memoized waitRows", () => {
+  it("matches unindexed statusOf across every node state and reflects in-place mutations when unindexed", () => {
+    const run = dag([
+      node("done", [], { state: "done", started: 1, ended: 2 }),
+      node("run", ["done"], { state: "running", model: "claude", started: 2 }),
+      node("handed", ["done"], { state: "running" }),
+      node("failed-fixed", [], { state: "failed", started: 1, ended: 2 }),
+      node("fix-failed", [], { state: "done", repairOf: "failed-fixed" }),
+      node("failed-open", [], { state: "failed", started: 1, ended: 2 }),
+      node("blocked-fixed", [], { state: "blocked" }),
+      node("fix-blocked", [], { state: "done", repairOf: "blocked-fixed" }),
+      node("parked", [], { state: "parked" }),
+      node("cancelled", [], { state: "cancelled" }),
+      node("wait-zero", [], { state: "waiting" }),
+      node("wait-mixed", ["done", "failed-fixed", "failed-open", "run"], { state: "waiting" }),
+      node("wait-retry", ["failed-open"], { state: "waiting", attempts: [{ n: 1, outcome: "failed" }] }),
+    ]);
+    const idx = createStatusIndex(run.nodes);
+    for (const n of run.nodes) {
+      expect(statusOf(n, run, idx)).toEqual(statusOf(n, run));
+    }
+    // Mutating a dependency in place must be visible to unindexed callers without stale cache reads.
+    const waiter = run.nodes.find((n) => n.id === "wait-mixed")!;
+    expect(statusOf(waiter, run).word).toContain("2");
+    run.nodes.find((n) => n.id === "run")!.state = "done";
+    expect(statusOf(waiter, run).word).toContain("1");
+
+    // Empty-string target ids agree between indexed and unindexed statusOf.
+    const emptyRun = dag([node("", [], { state: "failed", started: 1, ended: 2 }), node("fix-empty", [], { state: "done", repairOf: "" })]);
+    const emptyIdx = createStatusIndex(emptyRun.nodes);
+    expect(statusOf(emptyRun.nodes[0]!, emptyRun, emptyIdx)).toEqual(statusOf(emptyRun.nodes[0]!, emptyRun));
+    expect(statusOf(emptyRun.nodes[0]!, emptyRun, emptyIdx).tone).toBe("repaired");
+  });
+
+  it("handles deep chains and cascading cap overflow in frontiers", () => {
+    // Wide root row (5 nodes) with staggered downstream depths so capping at 2 cascades across layers.
+    const nodes: RunNode[] = [
+      node("r0"),
+      node("r1"),
+      node("r2"),
+      node("r3"),
+      node("r4"),
+      node("m1", ["r0"]),
+      node("m2", ["m1", "r1"]),
+      node("m3", ["m2", "r2"]),
+      node("m4", ["m3", "r3", "r4"]),
+    ];
+    const capped = frontiers(nodes, 2);
+    expect(capped.looped).toBe(false);
+    expect(capped.rows.flat().sort()).toEqual(nodes.map((n) => n.id).sort());
+    for (const e of capped.edges) {
+      expect(capped.layer.get(e.from)!).toBeLessThan(capped.layer.get(e.to)!);
+    }
+  });
+
+  it("memoizes reachability cleanly across multi-diamond and cyclic waitRows graphs", () => {
+    const diamond = frontiers([
+      node("a"),
+      node("b", ["a"]),
+      node("c", ["a"]),
+      node("d", ["a", "b", "c"]),
+      node("e", ["a", "b", "c", "d"]),
+    ]);
+    const rows = waitRows(diamond);
+    expect(rows.find((r) => r.id === "d")).toEqual({ id: "d", on: [{ id: "b", kind: "dep" }, { id: "c", kind: "dep" }], through: ["a"] });
+    expect(rows.find((r) => r.id === "e")).toEqual({ id: "e", on: [{ id: "d", kind: "dep" }], through: ["a", "b", "c"] });
   });
 });

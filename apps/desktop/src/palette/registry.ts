@@ -7,7 +7,7 @@
 import { openQuickOpen } from "./state";
 import { LANG_NAMES, LANGS, t, type Key, type Lang } from "../i18n";
 import type { MenuPage } from "../state/store";
-import { APP_PAGES, LIST_ICON } from "../settings/pages";
+import { APP_PAGES, LIST_ICON } from "../settings/pageList";
 import { MENU_ROWS, moreEntries, rowPage, type MenuRow } from "../sidebar/menu";
 import type { Places } from "./places";
 import type { IconName } from "../ui/icons";

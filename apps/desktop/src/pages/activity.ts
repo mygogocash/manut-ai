@@ -165,9 +165,11 @@ export interface ExportState {
   text: boolean;
   /** saving the file was asked for and was not done: this host has no way to save ("not_yet"), or the save failed ("failed") */
   note: "not_yet" | "failed" | null;
+  /** true once an Activity CSV finished saving in this workspace, for the polite "Downloaded" confirmation (item 237v) */
+  saved: boolean;
 }
 
-export const EXPORT_START: ExportState = { open: false, range: "7", from: "", to: "", kinds: [...ACTIVITY_KINDS], text: false, note: null };
+export const EXPORT_START: ExportState = { open: false, range: "7", from: "", to: "", kinds: [...ACTIVITY_KINDS], text: false, note: null, saved: false };
 
 export type ExportAction =
   | { type: "open" }
@@ -177,7 +179,9 @@ export type ExportAction =
   | { type: "to"; to: string }
   | { type: "kind"; kind: ActivityKind }
   | { type: "text" }
-  | { type: "note"; note: "not_yet" | "failed" };
+  | { type: "note"; note: "not_yet" | "failed" }
+  | { type: "saved" }
+  | { type: "clearSaved" };
 
 /** Saving was asked for and this host has no way to do it. */
 export const SAVE_NOT_YET: ExportAction = { type: "note", note: "not_yet" };
@@ -189,7 +193,7 @@ export const SAVE_FAILED: ExportAction = { type: "note", note: "failed" };
 export function exportReduce(x: ExportState, a: ExportAction): ExportState {
   switch (a.type) {
     case "open":
-      return { ...x, open: true, text: false, note: null };
+      return { ...x, open: true, text: false, note: null, saved: false };
     case "close":
       return { ...x, open: false, note: null };
     case "range":
@@ -208,6 +212,10 @@ export function exportReduce(x: ExportState, a: ExportAction): ExportState {
       return { ...x, text: !x.text, note: null };
     case "note":
       return { ...x, note: a.note };
+    case "saved":
+      return { ...x, open: false, note: null, saved: true };
+    case "clearSaved":
+      return x.saved ? { ...x, saved: false } : x;
   }
 }
 

@@ -50,6 +50,7 @@ import { ScheduleObject } from "./schedule-object";
 import { signUpsOpen } from "./self-serve";
 import { budgetRoute } from "./shop-budget";
 import { notifyRoute } from "./notify";
+import { answerStyleRoute } from "./answer-style";
 import { summaryRoute } from "./daily-summary";
 import { shopsRoute } from "./shops";
 import { listTasks } from "./task-list";
@@ -545,8 +546,8 @@ export type FeatureFlags = {
   /// Skill links (artifacts.ts, docs/pilot-api.md "Skill links"): a bundle of skills is refused 403 `feature_disabled` and its
   /// link answers 404 until this is on as well as `artifactLinks`, so pages can be allowed and skills not.
   skillLinks: boolean;
-  /// Chat links (chat-links.ts, docs/pilot-api.md "Chat links"): `POST /v1/chat-links` answers 403 `feature_disabled` and every
-  /// link answers 404 until it is on.
+  /// Chat links (chat-links.ts, docs/pilot-api.md "Chat links"): `POST /v1/chat-links/ask` and its decision answer 403
+  /// `feature_disabled` and every link answers 404 until it is on.
   chatLinks: boolean;
   /// Buddy's chat on the owner's session (chat.ts, docs/pilot-api.md "Chat"): `POST /v1/chat/messages` answers 403
   /// `feature_disabled` until it is on, so no message makes a model call. Reading and deleting what was kept stay open.
@@ -1066,6 +1067,9 @@ export default {
     // The owner's switch for Manut's daily summary (daily-summary.ts), which spends from that budget only while it is on.
     const summary = await summaryRoute(request, url, env);
     if (summary) return summary;
+    // The workspace's answer style (item 237x, Settings › How Manut answers): tone, length and bounded instructions.
+    const answerStyle = await answerStyleRoute(request, url, env);
+    if (answerStyle) return answerStyle;
     // The vault's site sign-ins and the outposts (browser-control.ts). The admin gate above already required both
     // credentials and the exact method for the operator's routes; an outpost's own routes need its credential.
     // Sealing one shop's vault again under the current key after a rotation (vault-reseal.ts), under the gate above.
@@ -1454,8 +1458,8 @@ export default {
     const artifacts = await artifactsRoute(request, url, env, () => featureFlags(env));
     if (artifacts) return artifacts;
 
-    // Chat links (chat-links.ts): the owner's list, a new link after the desktop's ask and a stop, with the shop's session, and
-    // the public read of a link, with none. Making one is off until `chatLinks` is on.
+    // Chat links (chat-links.ts): the owner's list, the server-held ask whose yes makes a link (item 331f) and a stop, with the
+    // shop's session, and the public read of a link, with none. Making one is off until `chatLinks` is on.
     const chatLinks = await chatLinksRoute(request, url, env, () => featureFlags(env));
     if (chatLinks) return chatLinks;
 

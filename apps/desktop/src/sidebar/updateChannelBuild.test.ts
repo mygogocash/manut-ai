@@ -59,9 +59,10 @@ it("marks the page from the nightly workflow's existing Tauri version override",
   ] as const) {
     vi.stubEnv("TAURI_CONFIG", override);
     vi.resetModules();
-    const config = (await import("../../vite.config")).default as { define: Record<string, string> };
+    const raw = (await import("../../vite.config")).default as unknown as (env: { command: "build" | "serve"; mode: string }) => { define: Record<string, string> };
+    const config = raw({ command: "build", mode: "production" });
     expect(config.define.__MANUT_NIGHTLY__, override).toBe(String(nightly));
-    expect(Object.keys(config.define).sort()).toEqual(["__MANUT_ALPHA_KEY__", "__MANUT_API_ORIGIN__", "__MANUT_APP_STORE__", "__MANUT_NIGHTLY__"]);
+    expect(Object.keys(config.define).sort()).toEqual(["__MANUT_ALPHA_KEY__", "__MANUT_API_ORIGIN__", "__MANUT_APP_STORE__", "__MANUT_MOCKS__", "__MANUT_NIGHTLY__"]);
   }
 });
 
@@ -78,7 +79,8 @@ it("holds the alpha key only for a non-empty key that is not the stable one", as
     if (key === undefined) vi.stubEnv("NIGHTLY_UPDATER_PUBKEY", undefined);
     else vi.stubEnv("NIGHTLY_UPDATER_PUBKEY", key);
     vi.resetModules();
-    const config = (await import("../../vite.config")).default as { define: Record<string, string> };
+    const raw = (await import("../../vite.config")).default as unknown as (env: { command: "build" | "serve"; mode: string }) => { define: Record<string, string> };
+    const config = raw({ command: "build", mode: "production" });
     expect(config.define.__MANUT_ALPHA_KEY__, JSON.stringify(key)).toBe(String(holds));
   }
 });

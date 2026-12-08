@@ -15,7 +15,7 @@
 import { useCallback, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import type { AgentRun } from "../lib/runs";
 import { t } from "../i18n";
-import { GEOMETRY, layoutBoxes, movedLines, statusOf, type BoxLayout, type Rect } from "./boxView";
+import { createStatusIndex, GEOMETRY, layoutBoxes, movedLines, statusOf, type BoxLayout, type Rect } from "./boxView";
 import { reducedMotion } from "./format";
 import { GraphDrawing } from "./RunGraphDrawing";
 import { GraphSections } from "./RunGraphSections";
@@ -91,7 +91,8 @@ export function RunGraph({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [run, width, mode, opened, bot?.model, bot?.provider],
   );
-  const byId = useMemo(() => new Map(run.nodes.map((n) => [n.id, n])), [run.nodes]);
+  const statusIndex = useMemo(() => createStatusIndex(run.nodes), [run.nodes]);
+  const byId = statusIndex.byId;
 
   // full view: dragged positions override the layout's, per run
   const [over, setOver] = useState<Pos>(() => (mode === "full" ? loadPos(run.id) : {}));
@@ -114,10 +115,10 @@ export function RunGraph({
         lay,
         rect,
         new Set(Object.keys(over).filter((id) => lay.at.has(id))),
-        (id) => statusOf(byId.get(id)!, run).tone,
+        (id) => statusOf(byId.get(id)!, run, statusIndex).tone,
         (id) => byId.get(id)!.state === "running",
       ),
-    [lay, rect, over, byId, run],
+    [lay, rect, over, byId, run, statusIndex],
   );
 
   // entrance: the boxes one by one in frontier order, each gap's lines once the boxes under it are in
@@ -138,8 +139,8 @@ export function RunGraph({
   // hovering a box lights its own lines and steps the rest back
   const [hover, setHover] = useState<string | null>(null);
 
-  const drawing = <GraphDrawing run={run} lay={lay} byId={byId} edges={edges} rect={rect} mode={mode} open={open} onOpen={onOpen} nowS={nowS} bot={bot} hover={hover} setHover={setHover} lifted={lifted} animate={animate} step={step} onDown={onDown} setOpened={setOpened} />;
-  const sections = <GraphSections run={run} lay={lay} byId={byId} mode={mode} open={open} onOpen={onOpen} nowS={nowS} bot={bot} detail={detail} hover={hover} setHover={setHover} allDeps={allDeps} setAllDeps={setAllDeps} />;
+  const drawing = <GraphDrawing run={run} lay={lay} byId={byId} statusIndex={statusIndex} edges={edges} rect={rect} mode={mode} open={open} onOpen={onOpen} nowS={nowS} bot={bot} hover={hover} setHover={setHover} lifted={lifted} animate={animate} step={step} onDown={onDown} setOpened={setOpened} />;
+  const sections = <GraphSections run={run} lay={lay} byId={byId} statusIndex={statusIndex} mode={mode} open={open} onOpen={onOpen} nowS={nowS} bot={bot} detail={detail} hover={hover} setHover={setHover} allDeps={allDeps} setAllDeps={setAllDeps} />;
 
   const vars = { "--bv-line": `${GEOMETRY.line}px` } as CSSProperties;
   const data = {

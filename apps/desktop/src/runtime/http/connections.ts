@@ -39,7 +39,7 @@ import {
   type ShopOutpost,
   type VaultSignIn,
 } from "../connections";
-import { OpError } from "../mock/host";
+import { OpError } from "../opError";
 import type { FetchLike } from "./shell";
 import type { Departure, ShopAnswer } from "./shops";
 import { isObj } from "../../lib/guards";
@@ -143,7 +143,9 @@ export interface OwnerLink {
   inShops(): boolean;
   /** A read or a write with `shop`'s own session (null: the sign-in), as every other request of that shop goes. */
   read(shop: string | null, path: string): Promise<ShopAnswer>;
-  write(shop: string | null, path: string, body: unknown): Promise<ShopAnswer>;
+  /** `signal`, when given and `shop` is a workspace, stops the request before it leaves (a refusal `not_sent`); once it has left,
+   *  nothing stops it. A write with `shop` null (the sign-in's) ignores `signal`: no caller needs it there. */
+  write(shop: string | null, path: string, body: unknown, signal?: AbortSignal): Promise<ShopAnswer>;
   /** A PUT with `shop`'s own session, never the sign-in's: the owner giving or withdrawing the shop's consent (consent.ts),
    *  which is a shop's and no person's own. */
   put(shop: string, path: string, body: unknown): Promise<ShopAnswer>;

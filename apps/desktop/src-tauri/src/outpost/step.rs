@@ -389,7 +389,7 @@ const kindOf = (el) => {
 };
 const group = (el) => el.name === "" ? [el] :
   Array.from(el.getRootNode().querySelectorAll('input[type="radio"]')).filter((r) => r.name === el.name && r.form === el.form);
-const plain = (text) => text.replace(/\r\n?/g, "\n").replace(/ /g, " ").replace(/[​﻿]/g, "");
+const plain = (text) => text.replace(/\r\n?/g, "\n").replace(/\u00a0/g, " ").replace(/[\u200b\ufeff]/g, "");
 const editorText = (el) => {
   let out = "";
   const walk = (node) => {
@@ -1554,7 +1554,7 @@ mod tests {
         let flipping = FakeBrowser::at(Some(&format!("{ACCOUNTS}/seller/login")), Box::new(move |name, _| match name {
             "form" => json_answer(serde_json::json!({ "f": "password", "a": "x" })),
             "type" => json_answer(serde_json::json!({ "r": "typed" })),
-            _ => json_answer(serde_json::json!({ "s": if flips.fetch_add(1, Ordering::SeqCst) % 2 == 0 { "refused" } else { "in" } })),
+            _ => json_answer(serde_json::json!({ "s": if flips.fetch_add(1, Ordering::SeqCst).is_multiple_of(2) { "refused" } else { "in" } })),
         }));
         assert_eq!(run(&sign_in_step(), &flipping, &api), Outcome::Failed(Failure::TimedOut));
     }
@@ -1816,7 +1816,7 @@ mod tests {
                 typed();
                 json_answer(json!({ "r": "typed" }))
             }
-            (2, "check") => after.clone().and_then(|s| json_answer(json!({ "s": s }))),
+            (2, "check") => after.and_then(|s| json_answer(json!({ "s": s }))),
             _ => unreachable!("{name} in frame {frame}"),
         }))
     }
@@ -2089,7 +2089,7 @@ mod tests {
         let flipping = FakeBrowser::at(None, Box::new(move |name, _| match name {
             "set" => json_answer(json!({ "r": "set" })),
             "press" => json_answer(json!({ "r": "pressed", "a": PAGE })),
-            _ => json_answer(json!({ "s": if flips.fetch_add(1, Ordering::SeqCst) % 2 == 0 { "refused" } else { "sent" } })),
+            _ => json_answer(json!({ "s": if flips.fetch_add(1, Ordering::SeqCst).is_multiple_of(2) { "refused" } else { "sent" } })),
         }));
         assert_eq!(run(&write(), &flipping, &api), Outcome::Failed(Failure::TimedOut));
     }
@@ -2375,5 +2375,12 @@ mod tests {
                     .any(|fixed| answer.starts_with(fixed)), "{answer}");
             }
         }
+    }
+
+    #[test]
+    fn fields_script_uses_unicode_escapes_without_raw_invisible_characters() {
+        assert!(!FIELDS.contains('\u{00A0}') && !FIELDS.contains('\u{200B}') && !FIELDS.contains('\u{FEFF}'));
+        assert!(FIELDS.contains(r"/\u00a0/g"));
+        assert!(FIELDS.contains(r"/[\u200b\ufeff]/g"));
     }
 }

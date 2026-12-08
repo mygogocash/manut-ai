@@ -68,7 +68,7 @@ import type { NodeSessionResult } from "../../harness/session";
 import type { ThreadEvent, ThreadOps } from "../../threads/types";
 import { isObj } from "../../lib/guards";
 import { factTextRefusal } from "../memory";
-import { OpError } from "../mock/host";
+import { OpError } from "../opError";
 import { decisionPath, outcomeOf, type Closing, type Outcome } from "./answer";
 import { answerable, isAsk, optionFor, parseAskId, parseShopAskId, type ShopApproval } from "./approvals";
 import { CACHE_MAX_AGE_MS, type CachedRead, type ShopCache } from "./cache";
@@ -76,6 +76,7 @@ import { CHAT_MODEL_PATH, decodeChatModel, MODEL_PROVIDER, modelOptions } from "
 import { BuddyChat, isChatId, isConversationId, type ChatLink } from "./chat";
 import { connectionHandlers, type OwnerLink } from "./connections";
 import { budgetHandlers } from "./budget";
+import { answerStyleHandlers } from "./answerStyle";
 import { consentHandlers } from "./consent";
 import { googleHandlers } from "./google";
 import { shopRoutines, teamRoutineRow } from "./customize";
@@ -273,8 +274,11 @@ const scheduleSig = (s: ShopSnapshot) =>
     (s.routines ?? []).map((r) => [r.id, r.name, r.member, r.when, r.paused, r.next, r.asksFirst, r.allowance?.grantedAt ?? null, r.allowable]),
   ]);
 
-/** The signature of what the team shows: who is on it, and each one's status, work and pause. */
-const teamSig = (s: ShopSnapshot | null) => JSON.stringify(team(s).map((b) => [b.name, b.display_name, b.avatar_rev, b.status, b.running, b.paused ?? false]));
+/** The signature of what the team shows: who is on it, and each one's status, work and pause, and the team's own Pause everyone. The
+ *  team's own state is in it because every member can already read as held (each paused alone) while Pause everyone is off or on, and
+ *  the Team page's Resume everyone control reads that state, so a change of it alone must still reach the page (CodeRabbit on #613). */
+const teamSig = (s: ShopSnapshot | null) =>
+  JSON.stringify([s?.team?.paused ?? false, team(s).map((b) => [b.name, b.display_name, b.avatar_rev, b.status, b.running, b.paused ?? false])]);
 
 /** The API's refusals of a change to who is on the team (item 237e), in words; null for one the general words cover. */
 const memberWords = (code: string): string | null =>
@@ -1897,7 +1901,7 @@ export class HttpHost {
       },
       inShops: () => !!this.snapshot?.shops,
       read: (shop, path) => (shop === null ? this.session.read(path) : this.shopSessions.read(shop, path)),
-      write: (shop, path, body) => (shop === null ? this.session.write(path, body) : this.shopSessions.write(shop, path, body)),
+      write: (shop, path, body, signal) => (shop === null ? this.session.write(path, body) : this.shopSessions.write(shop, path, body, signal)),
       put: (shop, path, body) => this.shopSessions.put(shop, path, body),
       writeVia: (shop, path, body, through) =>
         shop === null ? this.session.writeVia(path, body, through) : this.shopSessions.writeVia(shop, path, body, through),
@@ -2207,6 +2211,8 @@ export class HttpHost {
       }),
       // Settings › Permission: the shop's consent to cloud work, read, given and withdrawn with the owner's session (consent.ts).
       ...consentHandlers(this.ownerLink()),
+      // Settings › How Manut answers: per-workspace tone, length and bounded instructions (item 237x, answerStyle.ts).
+      ...answerStyleHandlers(this.ownerLink()),
       // The owner's link code, asked for with the sign-in and handed to the page that asked: held nowhere here (ownerCode.ts).
       ...ownerCodeHandlers(this.ownerLink()),
       // The Artifacts page: the shop's public links, each publish and removal only after its ask settled with a yes, and nothing

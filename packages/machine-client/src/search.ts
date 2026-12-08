@@ -73,6 +73,17 @@ export function readLimit(value: unknown): number | null {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 1 && value <= SEARCH_MAX_LIMIT ? value : null;
 }
 
+/// Which texts of a machine's chats a search reads: everything (`all`), only waiting asks (`waiting`), or only non-waiting
+/// chat content (`chats`, titles, messages and settled asks). Filtering before counting hits toward `limit` prevents waiting
+/// asks from starving chat history when the caller asked for Chats alone.
+export type MacSearchScope = "all" | "waiting" | "chats";
+
+/// A request's `scope`: absent is `"all"`; otherwise `"all"`, `"waiting"`, or `"chats"`, or null.
+export function readScope(value: unknown): MacSearchScope | null {
+  if (value === undefined) return "all";
+  return value === "all" || value === "waiting" || value === "chats" ? value : null;
+}
+
 /// Where `needle` (already folded) first appears among `chars`, as character indices, or null.
 function locate(chars: readonly string[], needle: string): { start: number; end: number } | null {
   let folded = "";
@@ -153,10 +164,19 @@ export interface SearchChat {
   readonly texts: readonly SearchText[];
 }
 
-/// Searches `chats` for `q`: every waiting ask first, newest first, then everything else newest first across every chat,
-/// merged by time so no chat is read ahead of a newer text in another. It stops when `limit` hits are found (not partial),
-/// or at a bound with texts unread (partial). `now` is the machine's clock in milliseconds; `mask` is the app's masker.
-export function searchChats(chats: readonly SearchChat[], q: string, options: { limit: number; now: () => number; mask: (text: string) => string }): SearchFound {
+/// Searches `chats` for `q`: under `"all"` (the default), every waiting ask first, newest first, then everything else newest
+/// first across every chat, merged by time so no chat is read ahead of a newer text in another. Under `"waiting"` only waiting
+/// asks are read; under `"chats"` waiting asks are skipped before counting hits toward `limit` so matching chat history is
+/// never crowded out by waiting asks. Stops when `limit` hits are found (not partial), or at a bound with texts unread
+/// (partial). `now` is the machine's clock in milliseconds; `mask` is the app's masker.
+export function searchChats(
+  chats: readonly SearchChat[],
+  q: string,
+  options: { limit: number; scope?: MacSearchScope; now: () => number; mask: (text: string) => string },
+): SearchFound {
+  const scope = options.scope ?? "all";
+  const wantWaiting = scope !== "chats";
+  const wantRest = scope !== "waiting";
   const needle = foldQuery(q);
   const began = options.now();
   const waiting: { chat: string; at: SearchText }[] = [];
@@ -165,8 +185,11 @@ export function searchChats(chats: readonly SearchChat[], q: string, options: { 
   for (const c of chats) {
     const others: SearchText[] = [];
     for (const t of c.texts) {
-      if (t.kind === "ask" && t.waiting) waiting.push({ chat: c.chat, at: t });
-      else others.push(t);
+      if (t.kind === "ask" && t.waiting) {
+        if (wantWaiting) waiting.push({ chat: c.chat, at: t });
+      } else if (wantRest) {
+        others.push(t);
+      }
     }
     others.sort((a, b) => a.ts - b.ts);
     if (others.length) rest.push({ chat: c.chat, texts: others });

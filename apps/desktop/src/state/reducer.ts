@@ -3,7 +3,7 @@
 import type { BridgeStatus } from "../lib/bridge";
 import type { Place } from "./navigation";
 import { t as tr, type Lang } from "../i18n";
-import type { FirstHello, FlowState } from "../onboarding/flow";
+import type { FirstHello, FirstRunAskState, FlowState } from "../onboarding/flow";
 import type { ShopProfile } from "../onboarding/shop";
 import type { FacePick } from "@manut/faces";
 import type {
@@ -182,6 +182,8 @@ export type Action =
   /** The first-run setup moved, opened again from Settings, or ended (null). */
   | { type: "ui.firstRun"; flow: FlowState | null }
   | { type: "ui.hello"; hello: FirstHello | null }
+  /** Manut's one-time in-chat follow-up for skipped first-run chip questions became pending or settled (item 329b). */
+  | { type: "ui.firstRunAsk"; ask: FirstRunAskState }
   | { type: "models"; bot: string; options: ModelOptions }
   | { type: "agentBox"; key: string; box: AgentBox | null }
   | { type: "model.set"; bot: string; current: ModelCurrent }
@@ -1142,6 +1144,8 @@ function reduceUi(state: AppState, a: Action): AppState | undefined {
       return { ...state, ui: { ...state.ui, firstRun: a.flow } };
     case "ui.hello":
       return { ...state, ui: { ...state.ui, hello: a.hello } };
+    case "ui.firstRunAsk":
+      return { ...state, ui: { ...state.ui, firstRunAsk: a.ask } };
     case "ui.panel": {
       const open = a.open ?? !state.ui.panelOpen;
       // closing the panel also restores it: it opens again at its own width

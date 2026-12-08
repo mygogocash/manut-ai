@@ -30,11 +30,41 @@ describe("matchAddFromChat", () => {
     expect(matchAddFromChat("Add another one to the invoice")).toBeNull();
     expect(matchAddFromChat("Please don't add a new team member yet")).toBeNull();
     expect(matchAddFromChat("Don\u2019t add Nam")).toBeNull();
+    expect(matchAddFromChat("Please do not ever add Nam")).toBeNull();
+    expect(matchAddFromChat("Never really add a new team member")).toBeNull();
+    expect(matchAddFromChat("Don't just add Pim yet")).toBeNull();
     expect(matchAddFromChat("I don't need a teammate for accounting.")).toBeNull();
     expect(matchAddFromChat("Don\u2019t want a new assistant for Instagram")).toBeNull();
     expect(matchAddFromChat("I do not need a team member for LINE")).toBeNull();
     expect(matchAddFromChat("ไม่ต้องเพิ่มสมาชิกตอนนี้")).toBeNull();
     expect(matchAddFromChat("メンバーを追加しないで")).toBeNull();
+    expect(matchAddFromChat("メンバーを追加しません")).toBeNull();
+    expect(matchAddFromChat("メンバーを追加したくない")).toBeNull();
+    expect(matchAddFromChat("メンバーを追加せず、このまま続けます")).toBeNull();
+    // Negative forms of the other accepted add verbs (作成, 雇, 入れ, 만들, 고용, เอา) must refuse too.
+    expect(matchAddFromChat("アシスタントを作成しないで")).toBeNull();
+    expect(matchAddFromChat("アシスタントを作成せず")).toBeNull();
+    expect(matchAddFromChat("メンバーを雇わないで")).toBeNull();
+    expect(matchAddFromChat("メンバーを入れないで")).toBeNull();
+    expect(matchAddFromChat("회계 담당자를 만들지 마세요")).toBeNull();
+    expect(matchAddFromChat("회계 담당자를 만들지 말고")).toBeNull();
+    expect(matchAddFromChat("담당자를 고용하지 마세요")).toBeNull();
+    expect(matchAddFromChat("อย่าเอาผู้ช่วยตอนนี้")).toBeNull();
+    // Positive forms stay eligible.
+    expect(matchAddFromChat("アシスタントを作成して")).toEqual({ template: null });
+    expect(matchAddFromChat("회계 담당자를 만들어 주세요")).toEqual({ template: "ton" });
+    expect(matchAddFromChat("不用创建成员")).toBeNull();
+    expect(matchAddFromChat("别创建成员")).toBeNull();
+    // "分别创建" means "create separately", so its 别 is not a negation.
+    expect(matchAddFromChat("请分别创建客服成员和财务成员")).toEqual({ template: null });
+    // "各区分别" ("for each district, separately") stays a positive request.
+    expect(matchAddFromChat("请给各区分别创建成员")).toEqual({ template: null });
+    // 分 that ends a word (部分, "part") leaves 别 as a refusal.
+    expect(matchAddFromChat("这部分别创建成员")).toBeNull();
+    // Mixed positive 分别 followed by a real 别 refusal still blocks.
+    expect(matchAddFromChat("请分别创建客服成员，不过别增加机器人")).toBeNull();
+    expect(matchAddFromChat("创建成员")).toEqual({ template: null });
+    expect(matchAddFromChat("メンバーを追加して")).toEqual({ template: null });
     expect(matchAddFromChat("Invite a helper to approve messages")).toBeNull();
     expect(matchAddFromChat(`Add a team member ${"x".repeat(500)}`)).toBeNull();
   });

@@ -1,10 +1,10 @@
 import type { outposts as en } from "../en/outposts";
 
 export const outposts: Record<keyof typeof en, string> = {
-  "outposts.title": "ワークスペースのアウトポスト",
+  "outposts.title": "ワークスペースの作業用コンピュータ",
   "outposts.hint": "ワークスペースのすべてのマシンを、付けた名前で表示します。見分けやすいように名前を変えましょう。削除すると、そのマシンの作業はすぐに止まります。",
-  "outposts.empty": "アウトポストはまだありません。",
-  "outposts.noOther": "ほかのアウトポストはまだありません。",
+  "outposts.empty": "作業用コンピュータはまだありません。",
+  "outposts.noOther": "ほかの作業用コンピュータはまだありません。",
   "outposts.mac": "アプリの入ったMac、{day}に追加",
   "outposts.cloud": "作業が来ると起動します。スリープ中は費用がかかりません。",
   "outposts.rename": "名前を変更",

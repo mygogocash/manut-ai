@@ -117,6 +117,8 @@ export type Team = {
   /// The client add id that last added each currently-on member (item 327b), cleared when the member is removed so a
   /// retried add from an earlier stint never matches. Never exposed outside the store.
   addIds?: Partial<Record<WorkerMember, string>>;
+  /// All completed client add ids per member (bounded), preserved across removals so a lost-reply retry never re-adds a removed member.
+  pastAddIds?: Partial<Record<WorkerMember, string[]>>;
   /// Optional plan limit on how many team members may be on this shop at once (item 327b). Absent or null means no
   /// plan cap is configured on the record beyond the roster itself.
   memberLimit?: number;
@@ -486,6 +488,11 @@ const WRITES: Readonly<Record<string, Write>> = {
     const index = state.routines.findIndex((routine) => routine.id === routineId);
     const before = state.routines[index];
     if (!before) return refuse(404, "not_found");
+    // The owner confirmed one window; if the routine's own has changed since, nothing is granted and the phone shows the new one.
+    if (body.from !== undefined || body.to !== undefined) {
+      const trigger = before.trigger;
+      if (trigger.kind !== "window" || trigger.from !== body.from || trigger.to !== body.to) return refuse(409, "window_changed");
+    }
     if (activeAllowance(before)) return changed(kv, tenant, state, before);
     const granted = grantAllowance({ id: `alw-${crypto.randomUUID()}`, routine: before, role, grantedBy, now: nowMs });
     if (!granted.ok) {
@@ -608,7 +615,9 @@ const WRITES: Readonly<Record<string, Write>> = {
   /// `{ member, addId? }`: the owner adds a member to the team from its template (item 237e, item 327b). When `addId`
   /// is given, a replay with the exact `addId` that put the member on answers 200 `{ team, alreadyAddedByThisRequest: true }`
   /// with nothing written or logged again, while any other add while the member is on is refused 409 `already_on` so a
-  /// device that lost a race is told apart from its own earlier try. When `memberLimit` is set on the team and reached,
+  /// device that lost a race is told apart from its own earlier try. Up to the last 32 retained `addId`s per member are kept in
+  /// `Team.pastAddIds` (replay protection covers only retained IDs, not permanently); resubmitting a retained `addId` after the
+  /// member was removed returns 409 `already_decided`. When `memberLimit` is set on the team and reached,
   /// adding is refused 409 `member_limit` with `{ limit }`.
   "POST /routines/team/add": (kv, tenant, body, actor) => {
     if (!isMember(body.member)) return refuse(400, "invalid_request");
@@ -622,13 +631,27 @@ const WRITES: Readonly<Record<string, Write>> = {
       }
       return refuse(409, "already_on");
     }
+    if (addId !== undefined && state.team.pastAddIds?.[member]?.includes(addId)) {
+      return refuse(409, "already_decided");
+    }
     const limit = state.team.memberLimit;
     if (typeof limit === "number" && Number.isSafeInteger(limit) && limit >= 0) {
       const count = (state.team.members ?? MEMBERS).length;
       if (count >= limit) return { status: 409, body: { error: "member_limit", limit } };
     }
     const addIds = addId !== undefined ? { ...state.team.addIds, [member]: addId } : state.team.addIds;
-    state.team = { ...state.team, members: membersWith(state.team, member, true), ...(addIds && Object.keys(addIds).length > 0 ? { addIds } : {}) };
+    const pastAddIds = addId !== undefined
+      ? {
+        ...state.team.pastAddIds,
+        [member]: [...(state.team.pastAddIds?.[member] ?? []).filter((x) => x !== addId), addId].slice(-32),
+      }
+      : state.team.pastAddIds;
+    state.team = {
+      ...state.team,
+      members: membersWith(state.team, member, true),
+      ...(addIds && Object.keys(addIds).length > 0 ? { addIds } : {}),
+      ...(pastAddIds && Object.keys(pastAddIds).length > 0 ? { pastAddIds } : {}),
+    };
     kv.put(keys.state(tenant), state);
     audit(kv, tenant, actor, { action: "team.member_added", subject: { memberId: member }, outcome: "ok" });
     return ok({ team: state.team });

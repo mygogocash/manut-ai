@@ -71,6 +71,38 @@ describe("export", () => {
   });
 });
 
+describe("export that needs a second tap (CodeRabbit on #766)", () => {
+  it("moves focus to Save a copy before Share the file goes, on a keyboard activation (CodeRabbit on #766)", async () => {
+    const { api } = host();
+    const finishExport = vi.fn(async (): Promise<Done<string>> => ok("manut-ai-export-a-2026-12-05.json"));
+    api.exportData.mockResolvedValueOnce(no("export_ready"));
+    await draw({ ...api, finishExport });
+    fireEvent.click(screen.getByTestId("export"));
+    const share = await screen.findByTestId("export-share");
+    share.focus();
+    expect(document.activeElement).toBe(share);
+    fireEvent.click(share);
+    await waitFor(() => expect(screen.queryByTestId("export-share")).toBeNull());
+    expect(document.activeElement).toBe(screen.getByTestId("export"));
+  });
+
+  it("shows Share the file after export_ready, and the second tap hands the prepared file over once", async () => {
+    const { api } = host();
+    const finishExport = vi.fn(async (): Promise<Done<string>> => ok("manut-ai-export-a-2026-12-05.json"));
+    const withShare: DataApi = { ...api, finishExport };
+    api.exportData.mockResolvedValueOnce(no("export_ready"));
+    await draw(withShare);
+    expect(screen.queryByTestId("export-share")).toBeNull();
+    fireEvent.click(screen.getByTestId("export"));
+    await waitFor(() => expect(screen.getByTestId("export-error").textContent).toBe(w.refusal.export_ready));
+    expect(finishExport).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("export-share"));
+    await waitFor(() => expect(screen.getByTestId("export-said").textContent).toBe("Saved as manut-ai-export-a-2026-12-05.json."));
+    expect(finishExport).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("export-share")).toBeNull();
+  });
+});
+
 describe("deleting a chat", () => {
   it("opens the question naming the chat exactly, then decides yes, then removes, in that order", async () => {
     const { api, calls, sent } = host();
@@ -103,12 +135,42 @@ describe("deleting a chat", () => {
     fireEvent.click(within(chat("cht-1")).getByTestId("chat-delete"));
     await screen.findByTestId("chat-delete-ask");
     fireEvent.keyDown(document, { key: "Escape" });
-    expect(screen.queryByTestId("chat-delete-ask")).toBeNull();
+    await waitFor(() => expect(screen.queryByTestId("chat-delete-ask")).toBeNull());
     fireEvent.click(within(chat("cht-1")).getByTestId("chat-delete"));
     await screen.findByTestId("chat-delete-ask");
     view.unmount();
     await act(async () => {});
     expect(sent()).toEqual(["openChatRemoval", "openChatRemoval"]);
+  });
+
+  it("handles Escape as soon as the delete ask commits to the DOM, before passive effects flush", async () => {
+    const { api, sent } = host();
+    const view = await draw(api);
+    let sawAsk = false;
+    let done: () => void = () => {};
+    const dispatched = new Promise<void>((resolve) => {
+      done = resolve;
+    });
+    // MutationObserver runs on the microtask right after React commits the DOM, before React's scheduled
+    // passive useEffect macrotask flushes; a listener attached in useEffect misses this Escape.
+    const observer = new MutationObserver(() => {
+      if (screen.queryByTestId("chat-delete-ask")) {
+        sawAsk = true;
+        observer.disconnect();
+        fireEvent.keyDown(document, { key: "Escape" });
+        done();
+      }
+    });
+    try {
+      observer.observe(view.container, { childList: true, subtree: true });
+      fireEvent.click(within(chat("cht-1")).getByTestId("chat-delete"));
+      await dispatched;
+    } finally {
+      observer.disconnect();
+    }
+    expect(sawAsk).toBe(true);
+    expect(screen.queryByTestId("chat-delete-ask")).toBeNull();
+    expect(sent()).toEqual(["openChatRemoval"]);
   });
 
   it("never removes when the yes did not settle", async () => {

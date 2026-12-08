@@ -2,9 +2,11 @@
 // inside fenced code; the bridge parses the same way (bridge/manut_bridge.py `media_paths`), so every path
 // shown here is one `media.read` will serve.
 
+import { trimEndChars } from "../../lib/linearText";
+
 export type MediaKind = "image" | "video" | "audio" | "file";
 
-const LINE = /^[ \t]*MEDIA:[ \t]*(.+?)[ \t]*$/;
+const LINE = /^[ \t]*MEDIA:[ \t]*(.+)$/;
 const ABS = /^(?:\/|~\/|[A-Za-z]:[\\/])/;
 const FENCE = /^[ \t]*(```|~~~)/;
 
@@ -27,7 +29,8 @@ const KINDS: Record<string, MediaKind> = {
 function pathOf(line: string): string | null {
   const m = LINE.exec(line);
   if (!m) return null;
-  let p = m[1];
+  let p = trimEndChars(m[1], " \t");
+  if (!p) return null;
   if (p.length >= 2 && p[0] === p[p.length - 1] && "`\"'".includes(p[0])) p = p.slice(1, -1).trim();
   return ABS.test(p) ? p : null;
 }
