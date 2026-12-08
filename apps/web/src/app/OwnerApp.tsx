@@ -409,7 +409,7 @@ export function OwnerApp({ cloud: transport }: {
       // after complete reads alone.
       if (readInFull(published)) {
         const listed = new Set(published.asks.map((ask) => askId(ask.approval)));
-        setAnswered((current) => reconcileAnswered(current, listed));
+        setAnswered((current) => reconcileAnswered(next.shops ? filterAnswered(current, next.shops) : current, listed));
       } else if (next.shops) {
         setAnswered((current) => filterAnswered(current, next.shops!));
       }

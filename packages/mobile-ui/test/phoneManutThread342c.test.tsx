@@ -2975,6 +2975,8 @@ describe("PhoneFrame focus restoration and workspace-scoped daily briefs (#759 C
           step += 1;
           return { status: 200, body: { state: "open", approvals: step === 1 ? [req] : [] } };
         }
+        // Keep the intermediate post-unclear refresh incomplete so it cannot remove req-offline-confirm by absence.
+        if (phase === "after_unclear") return { status: 500, body: {} };
         return { status: 200, body: { state: "recent", approvals: [] } };
       }
       if (r.method === "POST") return { error: "offline" };
@@ -3001,6 +3003,8 @@ describe("PhoneFrame focus restoration and workspace-scoped daily briefs (#759 C
     await act(async () => {
       await hook.result.current.answer(ask, "approve");
     });
+    expect(hook.result.current.answered.get(scopedAskKey(ask))?.outcome.kind).toBe("unclear");
+    expect(viewOf({ savedAt: T0, entries: [...entries.values()] }).feed.some((f) => f.id === "ask/req-offline-confirm")).toBe(true);
     phase = "settled_after_first_open";
     await act(async () => {
       await hook.result.current.retry();
@@ -3044,5 +3048,128 @@ describe("PhoneFrame focus restoration and workspace-scoped daily briefs (#759 C
     // Reconnect: first reconnect read fails offline, then the armed one-shot retry succeeds automatically.
     hook.rerender({ live: true });
     await waitFor(() => expect(hook.result.current.needs?.ok).toBe(true));
+  });
+
+  it("focuses the composer textarea when closing the attach sheet after losing connectivity disables +", async () => {
+    const { client } = makeClient(async (r) => {
+      if (r.path === "/v1/web/chat/companion") return { status: 200, body: { current: { id: "cmp-1", segment: 1 }, earlier: [] } };
+      if (r.path === "/v1/web/chat/threads/cmp-1") return { status: 200, body: { messages: [], next: null } };
+      return { status: 200, body: {} };
+    });
+    const appS = appStringsFrom(phoneStrings(), phoneWords.frame);
+    const props = {
+      s: appS,
+      client,
+      workspaces: [WS_A],
+      needsState: { needs: { ok: true as const, asks: [], recent: [], settledIds: [], recentRead: [], problems: [], unreadable: 0, shops: null }, answered: new Map(), busy: null, retry: async () => undefined, answer: async () => undefined },
+      visible: true,
+      now: T0,
+      briefs: [],
+      offline: null,
+      keepWords: { you: "You", manut: "Manut" },
+      reason: "r",
+      ended: () => undefined,
+    };
+    const view = render(<PhoneManutThread {...props} live />);
+    const plus = await screen.findByTestId("chat-attach");
+    fireEvent.click(plus);
+    const sheet = await screen.findByTestId("chat-attach-sheet");
+    const chooseBtn = within(sheet).getByTestId("chat-attach-file");
+    expect(document.activeElement).toBe(chooseBtn);
+
+    // Connectivity drops while focus stays inside the open attach sheet, disabling the + opener.
+    view.rerender(<PhoneManutThread {...props} live={false} />);
+    expect((plus as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId("chat-attach-sheet")).toBeTruthy();
+
+    fireEvent.keyDown(chooseBtn, { key: "Escape" });
+    expect(screen.queryByTestId("chat-attach-sheet")).toBeNull();
+    expect(document.activeElement).toBe(screen.getByLabelText(appS.companion.messageLabel));
+
+    // Closing via Cancel while + stays disabled also lands focus on the enabled composer textarea.
+    view.rerender(<PhoneManutThread {...props} live />);
+    fireEvent.click(plus);
+    const reopened = await screen.findByTestId("chat-attach-sheet");
+    view.rerender(<PhoneManutThread {...props} live={false} />);
+    const cancelBtn = within(reopened).getByTestId("chat-attach-cancel");
+    cancelBtn.focus();
+    fireEvent.click(cancelBtn);
+    expect(screen.queryByTestId("chat-attach-sheet")).toBeNull();
+    expect(document.activeElement).toBe(screen.getByLabelText(appS.companion.messageLabel));
+  });
+
+  it("does not remove saved offline approvals by absence when open listing has unreadable entries, while still removing positively settled ones", async () => {
+    const entries = new Map<string, OfflineEntry>();
+    const done = { ok: true as const, value: { on: true, bytes: 100 } };
+    const store: OfflineStore = {
+      status: async () => done,
+      turnOn: async () => done,
+      turnOff: async () => done,
+      clear: async () => (entries.clear(), done),
+      put: async (_scope, batch) => {
+        for (const item of batch) entries.set(`${item.kind}:${item.id}`, item);
+        return done;
+      },
+      read: async () => ({ ok: true, value: { scope: { person: "o-a", workspace: WS_A.id }, savedAt: T0, entries: [...entries.values()] } }),
+    };
+    let phase: "initial" | "unreadable_open" = "initial";
+    const reqKeep = approval("req-keep-unreadable", { text: "Keep while unreadable" });
+    const reqSettled = approval("req-settled-recent", { text: "Settled positively" });
+    const { client } = makeClient(async (r) => {
+      if (r.path === "/v1/web/approvals" && r.method === "GET") {
+        if (phase === "initial") {
+          return { status: 200, body: { state: r.query?.state, approvals: r.query?.state === "open" ? [reqKeep, reqSettled] : [] } };
+        }
+        if (r.query?.state === "open") {
+          return { status: 200, body: { state: "open", approvals: [{ bad: true }] } };
+        }
+        return {
+          status: 200,
+          body: {
+            state: "recent",
+            approvals: [
+              approval("req-settled-recent", {
+                text: "Settled positively",
+                standing: {
+                  state: "decided",
+                  reason: "decided",
+                  decision: { requestId: "req-settled-recent", optionId: "approve", seenRevision: 1, role: "owner", decidedBy: "o-a", decidedAt: T0 },
+                },
+              }),
+            ],
+          },
+        };
+      }
+      return { status: 200, body: {} };
+    });
+    const hook = renderHook(() =>
+      useCloudNeeds({
+        client,
+        workspaces: [WS_A],
+        live: true,
+        s: appEn,
+        ended: async () => true,
+        offline: store,
+        keepWords: { you: "You", manut: "Manut" },
+        reason: "test",
+        clock: () => T0,
+      }),
+    );
+    await waitFor(() => {
+      const feed = viewOf({ savedAt: T0, entries: [...entries.values()] }).feed;
+      expect(feed.some((f) => f.id === "ask/req-keep-unreadable")).toBe(true);
+      expect(feed.some((f) => f.id === "ask/req-settled-recent")).toBe(true);
+    });
+
+    phase = "unreadable_open";
+    await act(async () => {
+      await hook.result.current.retry();
+    });
+    await waitFor(() => {
+      const feed = viewOf({ savedAt: T0, entries: [...entries.values()] }).feed;
+      expect(feed.some((f) => f.id === "ask/req-settled-recent")).toBe(false);
+      expect(feed.some((f) => f.id === "ask/req-keep-unreadable")).toBe(true);
+    });
+    expect(hook.result.current.needs?.ok && hook.result.current.needs.unreadable).toBe(1);
   });
 });

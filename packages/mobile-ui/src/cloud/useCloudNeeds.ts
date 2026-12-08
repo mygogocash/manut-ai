@@ -165,7 +165,7 @@ export function useCloudNeeds({ client, workspaces, live, s, ended, offline, off
             if (!openIds.has(reqId)) settledAsks.add(reqId);
           }
         }
-        const complete = !next.problems.some((p) => p.shop.id === target.id);
+        const complete = !next.problems.some((p) => p.shop.id === target.id) && next.unreadable === 0;
         let storeMap = savedAsksRef.current.get(offline);
         let prevSaved = storeMap?.get(storeScopeKey);
         if (complete && prevSaved === undefined) {

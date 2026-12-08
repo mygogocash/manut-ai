@@ -808,6 +808,7 @@ function Thread({
     held: file !== null,
     onAttach: setFile,
     onAfterAttach: () => composerInput.current?.focus(),
+    onCloseFocus: () => composerInput.current?.focus(),
   });
   // Seen is shown once, under the person's newest message, and only when the server says it let that message through to the
   // model (`seenAt`, item 343). A message without one shows nothing: Seen is never assumed, and never on a timer.

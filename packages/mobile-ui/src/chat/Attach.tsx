@@ -28,20 +28,23 @@ export interface AttachWords {
 
 /** The + and its sheet's state, for a page that takes a file: `plus` goes in the composer before the box, `sheet` in the foot
  *  above it. `held` is a file already attached: the + then waits, since a message carries one. */
-export function useAttach({ words, disabled, held, onAttach, onAfterAttach }: {
+export function useAttach({ words, disabled, held, onAttach, onAfterAttach, onCloseFocus }: {
   words: AttachWords;
   disabled: boolean;
   held: boolean;
   onAttach: (file: Attachment) => void;
   /** Moves focus to an enabled control (such as the composer input) right before attaching disables the `+` opener. */
   onAfterAttach?: () => void;
+  /** Moves focus to an enabled fallback control (such as the composer input) if `+` is disabled when closing. */
+  onCloseFocus?: () => void;
 }): { plus: ReactNode; sheet: ReactNode } {
   const [open, setOpen] = useState(false);
   const plusRef = useRef<HTMLButtonElement>(null);
   const sheetId = useId();
   const close = () => {
     setOpen(false);
-    plusRef.current?.focus();
+    if ((disabled || held || plusRef.current?.disabled) && onCloseFocus) onCloseFocus();
+    else plusRef.current?.focus();
   };
   const plus = (
     <button

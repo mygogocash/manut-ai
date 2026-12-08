@@ -77,6 +77,7 @@ describe("an answer still out when the person signs out", () => {
   it("keeps the signed-in view when one workspace's session is refused but the account is still signed in", async () => {
     window.history.replaceState(null, "", "/app/?shell=1#chat");
     let shopsCalls = 0;
+    let sendCalls = 0;
     let notifyCheckStarted: (() => void) | null = null;
     const checkStarted = new Promise<void>((resolve) => {
       notifyCheckStarted = resolve;
@@ -85,7 +86,8 @@ describe("an answer still out when the person signs out", () => {
     const api = stubApi({
       webShops: async () => {
         shopsCalls += 1;
-        if (shopsCalls === 1) return { signedIn: true, shops: [OWNED] };
+        // Call 1 is initial load; call 2 is sendToCompanion's automatic reopen() before retrying send.
+        if (shopsCalls <= 2) return { signedIn: true, shops: [OWNED] };
         notifyCheckStarted?.();
         return new Promise<{ signedIn: true; shops: typeof OWNED[] }>((resolve) => {
           releaseCheck = resolve;
@@ -97,14 +99,19 @@ describe("an answer still out when the person signs out", () => {
         status: 200,
         body: { messages: [{ id: "m1", from: "owner", text: "Private companion note", at: new Date(T0).toISOString() }], next: null },
       }),
-      webCompanionSend: async () => ({ status: 401, body: { error: "session_ended" } }),
+      webCompanionSend: async () => {
+        sendCalls += 1;
+        return { status: 401, body: { error: "session_ended" } };
+      },
     });
     renderWithApi(<OwnerApp />, api);
     await screen.findByText("Private companion note");
     fireEvent.change(screen.getByLabelText("Message Manut"), { target: { value: "Trigger session_ended" } });
     fireEvent.click(screen.getByTestId("chat-send"));
-    // Observe the actual confirmSession workspace check triggered by session_ended rather than sleeping a fixed delay.
+    // Observe the actual confirmSession workspace check triggered after automatic reopen + retry still return session_ended.
     await checkStarted;
+    expect(sendCalls).toBe(2);
+    expect(shopsCalls).toBe(3);
     await act(async () => {
       releaseCheck({ signedIn: true, shops: [OWNED] });
       await Promise.resolve();
@@ -231,14 +238,16 @@ describe("an answer still out when the person signs out", () => {
     window.history.replaceState(null, "", "/app/?shell=1#chat");
     const OWNED_B = { ...OWNED, id: "t_b", name: "Khao Soi" };
     let shopsCalls = 0;
+    let sendCalls = 0;
     let triggerReopen = false;
     let releaseStaleCheck: (reply: { signedIn: true; shops: (typeof OWNED)[] }) => void = () => undefined;
     const companionShops: string[] = [];
     const api = stubApi({
       webShops: async () => {
         shopsCalls += 1;
-        if (shopsCalls === 1) return { signedIn: true, shops: [OWNED, OWNED_B] };
-        if (shopsCalls === 2) {
+        // Call 1 is initial load; call 2 is sendToCompanion's automatic reopen() before retrying send.
+        if (shopsCalls <= 2) return { signedIn: true, shops: [OWNED, OWNED_B] };
+        if (shopsCalls === 3) {
           return new Promise((resolve) => {
             releaseStaleCheck = resolve;
           });
@@ -257,15 +266,19 @@ describe("an answer still out when the person signs out", () => {
         return { status: 200, body: { current: { id: "cmp-1", segment: 1 }, earlier: [] } };
       },
       webChatThread: async () => ({ status: 200, body: { messages: [], next: null } }),
-      webCompanionSend: async () => ({ status: 401, body: { error: "session_ended" } }),
+      webCompanionSend: async () => {
+        sendCalls += 1;
+        return { status: 401, body: { error: "session_ended" } };
+      },
     });
     renderWithApi(<OwnerApp />, api);
     await waitFor(() => expect(companionShops).toEqual([OWNED.id]));
 
-    // Start confirmSession from companion's session_ended while it stays pending.
+    // Start confirmSession from companion's session_ended (after automatic reopen + retry) while confirmSession stays pending.
     fireEvent.change(screen.getByLabelText("Message Manut"), { target: { value: "Trigger check" } });
     fireEvent.click(screen.getByTestId("chat-send"));
-    await waitFor(() => expect(shopsCalls).toBe(2));
+    await waitFor(() => expect(shopsCalls).toBe(3));
+    expect(sendCalls).toBe(2);
 
     // Meanwhile, trigger a Needs read that reopens via webShops and publishes [OWNED_B].
     triggerReopen = true;
@@ -494,6 +507,7 @@ describe("an answer still out when the person signs out", () => {
   it("releases the decision lock on manual sign-out so the next sign-in can answer approvals immediately", async () => {
     window.history.replaceState(null, "", "/app/?shell=1#chat");
     let signedIn = true;
+    let signIns = 1;
     let decideCalls = 0;
     let releaseFirstDecision: (answer: WebAnswer) => void = () => undefined;
     let releaseSecondDecision: (answer: WebAnswer) => void = () => undefined;
@@ -505,9 +519,9 @@ describe("an answer still out when the person signs out", () => {
           : listing(
               "open",
               approvalJson({
-                id: `req-signout-${signedIn ? "1" : "2"}`,
+                id: `req-signout-${signIns}`,
                 createdAt: T0,
-                detail: { actionId: "a1", operationType: "line.message.push", targetResourceId: "bot", recipient: "U-1", text: REPLY },
+                detail: { actionId: `a-${signIns}`, operationType: "line.message.push", targetResourceId: "bot", recipient: "U-1", text: REPLY },
               }),
             ),
       webDecide: () => {
@@ -527,6 +541,7 @@ describe("an answer still out when the person signs out", () => {
       requestEmailCode: async () => ({ sent: true as const, expiresIn: 600, resendIn: 60 }),
       webSignIn: async () => {
         signedIn = true;
+        signIns += 1;
       },
       webCompanion: async () => ({ status: 200, body: { current: { id: "cmp-1", segment: 1 }, earlier: [] } }),
       webChatThread: async () => ({ status: 200, body: { messages: [], next: null } }),
@@ -564,9 +579,52 @@ describe("an answer still out when the person signs out", () => {
       await Promise.resolve();
     });
     expect(decideCalls).toBe(2);
+    expect((approve2 as HTMLButtonElement).disabled).toBe(true);
+    expect(approve2.getAttribute("aria-busy")).toBe("true");
     await act(async () => {
       releaseSecondDecision({ status: 200, body: { result: { ok: true }, action: "confirmed" } });
       await Promise.resolve();
     });
+    await screen.findByText("Approved and sent.");
+  });
+
+  it("drops retained unclear answers of removed workspaces even when the remaining read completes in full", async () => {
+    window.history.replaceState(null, "", "/app/?shell=1#home");
+    const OWNED_B = { ...OWNED, id: "t_b", name: "Khao Soi" };
+    let phase: "initial" | "removed_a" = "initial";
+    let shopsCalls = 0;
+    const api = stubApi({
+      webShops: async () => {
+        shopsCalls += 1;
+        return { signedIn: true, shops: phase === "initial" ? [OWNED, OWNED_B] : [OWNED_B] };
+      },
+      webApprovals: async (shop, state): Promise<WebAnswer> => {
+        if (phase === "removed_a" && shop === OWNED.id) return { status: 401, body: { error: "session_ended" } };
+        if (state === "recent" || shop === OWNED_B.id) return listing(state);
+        return listing(
+          "open",
+          approvalJson({
+            id: "req-unclear-a",
+            createdAt: T0,
+            detail: { actionId: "a-unclear", operationType: "line.message.push", targetResourceId: "bot", recipient: "U-a", text: "Secret unclear from A" },
+          }),
+        );
+      },
+      webDecide: async () => {
+        phase = "removed_a";
+        throw new ApiError(0, "offline");
+      },
+      webCompanion: async () => ({ status: 200, body: { current: { id: "cmp-1", segment: 1 }, earlier: [] } }),
+      webChatThread: async () => ({ status: 200, body: { messages: [], next: null } }),
+    });
+    renderWithApi(<OwnerApp />, api);
+    await screen.findByText("Secret unclear from A");
+
+    const approve = Array.from(document.querySelectorAll("[data-ask] button")).find((b) => b.textContent === "Approve") as HTMLElement;
+    fireEvent.click(approve);
+
+    await waitFor(() => expect(shopsCalls).toBe(2));
+    await waitFor(() => expect(document.body.textContent).not.toContain("Secret unclear from A"));
+    expect(document.body.textContent).not.toContain("Do not send it again");
   });
 });
