@@ -4,7 +4,12 @@
 // seed and the many-rows seed (12 bots x 6 threads, 15 terminals); MANUT_MEASURE=<file> appends them as JSON lines.
 import { expect, test, type Page } from "@playwright/test";
 import { appendFileSync } from "node:fs";
-import { homeOpen, openCode } from "./start";
+import { codeTab, homeOpen, openCode as openCodePage } from "./start";
+/** The Code page on its Terminals tab (item 351), where the terminals' list is since the Developer view became one workspace. */
+async function openCode(page: Page): Promise<void> {
+  await openCodePage(page);
+  await codeTab(page, "terminals");
+}
 import { MOCK_PORT } from "./mockPort";
 
 const MOCK = MOCK_PORT;

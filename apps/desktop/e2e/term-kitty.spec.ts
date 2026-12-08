@@ -3,7 +3,12 @@
 // that does not ask, or any program with the setting off, gets `\r` as before. A terminal parked and made again
 // keeps what its program asked for. Option+drag selects inside a program that reports the mouse (macOS).
 import { expect, test, type Page } from "@playwright/test";
-import { openCode, settingsFromMenu } from "./start";
+import { codeTab, openCode as openCodePage, settingsFromMenu } from "./start";
+/** The Code page on its Terminals tab (item 351), where the terminals' list is since the Developer view became one workspace. */
+async function openCode(page: Page): Promise<void> {
+  await openCodePage(page);
+  await codeTab(page, "terminals");
+}
 import { feed, mock, newTerminal, openApp, platformIsMac, pointAt, settle, typed } from "./term-find-helpers";
 
 test.beforeEach(async () => {
