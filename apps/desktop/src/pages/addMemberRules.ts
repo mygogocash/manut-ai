@@ -110,8 +110,8 @@ export function needsSignIn(member: string): boolean {
   return powersOf(member).some((c) => c.needsConnection);
 }
 
-/** Whether a member on the team still needs a sign-in connected ("line" for Nam, "other" for other connection-backed roles,
- *  or null when covered by a working sign-in or when sign-ins are unknown and the member was not just added with Later). */
+/** Whether a member on the team still needs a sign-in connected ("other" when vault sign-ins were read and none is
+ *  working for this member, or when sign-ins are unknown and the member was added with Later: "line" for Nam, "other" for others). */
 export function memberNeedsSignIn(
   member: string,
   signIns: readonly { members: readonly string[]; state: "working" | "broken" }[] | null,
@@ -120,8 +120,9 @@ export function memberNeedsSignIn(
   if (!needsSignIn(member)) return null;
   if (signIns !== null) {
     const covered = signIns.some((s) => s.state === "working" && s.members.includes(member));
-    if (covered) return null;
-    return member === "nam" ? "line" : "other";
+    // connections.list reads only /v1/vault/sign-ins (website credentials), never LINE provider readiness,
+    // so an empty or uncovered vault returns the generic "other" ("Needs a sign-in") prompt rather than "Needs LINE".
+    return covered ? null : "other";
   }
   if (!laterAdded.has(member)) return null;
   return member === "nam" ? "line" : "other";

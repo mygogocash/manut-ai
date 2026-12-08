@@ -111,16 +111,16 @@ describe("TeamPage connections.list refresh failure (item 327b)", () => {
     host.remove();
   });
 
-  it("clears stale Needs LINE coverage back to unknown when a reconnect refresh fails", async () => {
+  it("clears stale Needs a sign-in coverage back to unknown when a reconnect refresh fails", async () => {
     fixture.connHandler
       .mockResolvedValueOnce({ shop: "pilot:a", signIns: [] })
       .mockRejectedValueOnce(new Error("unavailable"));
 
     await act(async () => root.render(<TeamPage />));
     await vi.waitFor(() => expect(host.querySelector('[data-testid="team-needs-signin-nam"]')).not.toBeNull());
-    expect(host.querySelector('[data-testid="team-needs-signin-nam"]')?.textContent).toContain("Needs LINE");
+    expect(host.querySelector('[data-testid="team-needs-signin-nam"]')?.textContent).toContain("Needs a sign-in");
 
-    // Drop offline and reconnect: the refresh fails, so stale signIns is cleared to null and Needs LINE disappears.
+    // Drop offline and reconnect: the refresh fails, so stale signIns is cleared to null and Needs a sign-in disappears.
     await act(async () => {
       fixture.st.conn = "offline";
       emit();

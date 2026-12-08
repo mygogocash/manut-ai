@@ -1230,6 +1230,28 @@ test.describe("Item 327b: phone layout, plan limit, Needs LINE, chat pre-fill, p
     expect(await calls("team.add")).toHaveLength(0);
   });
 
+  test("asking in a thread to add a member for LINE customer replies offers an inline shortcut pre-filled on Nam", async ({ page }) => {
+    await page.goto("/");
+    await chatOpen(page);
+    await page.getByTestId("composer").click();
+    await page.keyboard.type("./chat Team check");
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("thread-chat")).toBeVisible();
+    const threadInput = page.getByTestId("composer");
+    await threadInput.fill("Add a team member for customer replies on LINE");
+    await threadInput.press("Enter");
+    const suggest = page.getByTestId("chat-add-member-suggest");
+    await expect(suggest).toBeVisible();
+    await expect(suggest).toContainText("Nam");
+    expect(await calls("team.add")).toHaveLength(0);
+    await page.getByTestId("chat-add-member-open").click();
+    await expect(page.getByTestId("page-team")).toBeVisible();
+    await expect(page.getByTestId("addm")).toBeVisible();
+    await expect(page.getByTestId("addm")).toHaveAttribute("data-step", "name");
+    await expect(page.getByTestId("addm-name")).toHaveValue("Nam");
+    expect(await calls("team.add")).toHaveLength(0);
+  });
+
   test("offline tiles show per-member As of HH:MM alongside the page offline banner", async ({ page }) => {
     await openTeam(page);
     await bridgeGoes();

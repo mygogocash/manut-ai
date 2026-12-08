@@ -507,8 +507,9 @@ describe("Item 327b rules (plan limit, Needs LINE, makeAddId, AddRaced)", () => 
   it("decides persistent Needs LINE / Needs a sign-in from vault sign-ins and session Later adds", () => {
     // Working sign-in covers the member -> nothing needed.
     expect(memberNeedsSignIn("nam", [{ members: ["nam"], state: "working" }], new Set(["nam"]))).toBeNull();
-    // Broken or missing sign-in -> Nam gets "line", Pim gets "other", Buddy gets null.
-    expect(memberNeedsSignIn("nam", [{ members: ["nam"], state: "broken" }], new Set())).toBe("line");
+    // Broken or missing website sign-ins -> generic "other" ("Needs a sign-in"), never "line" (e.g. when LINE is connected with an empty vault).
+    expect(memberNeedsSignIn("nam", [], new Set())).toBe("other");
+    expect(memberNeedsSignIn("nam", [{ members: ["nam"], state: "broken" }], new Set())).toBe("other");
     expect(memberNeedsSignIn("pim", [], new Set())).toBe("other");
     expect(memberNeedsSignIn("buddy", [], new Set(["buddy"]))).toBeNull();
     // Unknown sign-ins (null): only members explicitly added with Later show the line.
