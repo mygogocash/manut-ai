@@ -122,6 +122,17 @@ describe("settledAddWithId (item 327b idempotent addId)", () => {
     expect((err as AddRaced).team).toBe(latest);
   });
 
+  it("rethrows already_decided instead of AddUnsure when another device removed the member after our lost-reply add committed", async () => {
+    const decidedErr = refusal("already_decided", "Already decided");
+    const retry = vi.fn(async () => {
+      throw decidedErr;
+    });
+    const reread = vi.fn();
+    await expect(settledAddWithId("nam", refusal("unavailable", "Dropped"), retry, reread)).rejects.toBe(decidedErr);
+    expect(retry).toHaveBeenCalledTimes(1);
+    expect(reread).not.toHaveBeenCalled();
+  });
+
   it("throws AddUnsure when the lost-reply retry fails with any non-already_on error including signed_out", async () => {
     const retryUnavailable = vi.fn(async () => {
       throw refusal("unavailable", "Still down");

@@ -969,6 +969,7 @@ function teamMemberRoutes(api: FakeApi, owned: Owned, now: () => number): void {
     Object.keys(body).length === keys.length && keys.every((k) => k in body);
   const removals = new Map<string, { shop: string; record: ApprovalRecord; consumed: boolean }>();
   const addIdsByShop = new Map<string, Map<string, string>>();
+  const pastAddIdsByShop = new Map<string, Map<string, Set<string>>>();
   let seq = 0;
   api.on("POST", "/v1/team/add", (req) => owned(req, (shop, w) => {
     const parsed = stripExpected(req.body, shop);
@@ -983,13 +984,21 @@ function teamMemberRoutes(api: FakeApi, owned: Owned, now: () => number): void {
     const member = body.member as string;
     const shopIds = addIdsByShop.get(shop) ?? new Map<string, string>();
     addIdsByShop.set(shop, shopIds);
+    const pastIds = pastAddIdsByShop.get(shop) ?? new Map<string, Set<string>>();
+    pastAddIdsByShop.set(shop, pastIds);
     if (w.team.members.includes(member)) {
       if (addId !== undefined && shopIds.get(member) === addId) return { status: 200, json: { team: w.team, alreadyAddedByThisRequest: true } };
       return { status: 409, json: { error: "already_on" } };
     }
+    if (addId !== undefined && pastIds.get(member)?.has(addId)) return { status: 409, json: { error: "already_decided" } };
     const limit = (w.team as { memberLimit?: number }).memberLimit;
     if (typeof limit === "number" && w.team.members.length >= limit) return { status: 409, json: { error: "member_limit", limit } };
-    if (addId !== undefined) shopIds.set(member, addId);
+    if (addId !== undefined) {
+      shopIds.set(member, addId);
+      const seen = pastIds.get(member) ?? new Set<string>();
+      seen.add(addId);
+      pastIds.set(member, seen);
+    }
     w.team = { ...w.team, members: ROSTER.filter((m) => m === member || w.team.members.includes(m)) };
     return { status: 200, json: { team: w.team } };
   }));

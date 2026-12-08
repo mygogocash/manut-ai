@@ -78,7 +78,8 @@ export async function settledAddWithId(
       }
       throw retryErr;
     }
-    // The first call lost its reply, so any non-`already_on` failure on the retry leaves the outcome unknown: never claim nothing was created.
+    if (retryCode === "already_decided") throw retryErr;
+    // The first call lost its reply, so any other non-`already_on` failure on the retry leaves the outcome unknown: never claim nothing was created.
     throw new AddUnsure(retryErr);
   }
 }
