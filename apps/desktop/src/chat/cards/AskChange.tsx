@@ -31,9 +31,13 @@ export function ChangeEditor({ bot, item, onClose }: { bot: string; item: Approv
       g.current += 1;
     };
   }, []);
+  const box = useRef<HTMLTextAreaElement>(null);
   const save = async () => {
     if (busy) return;
     const mine = ++gen.current;
+    // The buttons are disabled while the save is on its way, so the focus moves to the box first, which stays read-only and keeps it:
+    // after a refusal the person is back in their words with the reason beside them.
+    box.current?.focus();
     setBusy(true);
     setErr(null);
     try {
@@ -65,8 +69,10 @@ export function ChangeEditor({ bot, item, onClose }: { bot: string; item: Approv
         value={text}
         rows={3}
         maxLength={ASK_WORDS_MAX}
+        ref={box}
         autoFocus
-        disabled={busy}
+        readOnly={busy}
+        aria-busy={busy}
         aria-label={t("card.change.label")}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
@@ -140,7 +146,8 @@ export function AskAgain({ bot, item }: { bot: string; item: ApprovalItem }) {
   }
   return (
     <div className="card-acts">
-      <button type="button" className="card-btn soft" disabled={busy || asked !== null} onClick={() => void press()} data-testid="card-ask-again">
+      {/* aria-disabled, not disabled, while it asks: a disabled button would drop the focus, and `press` ignores a press meanwhile */}
+      <button type="button" className="card-btn soft" aria-disabled={busy || asked !== null} onClick={() => void press()} data-testid="card-ask-again">
         {busy || asked ? t("card.again.asking") : t("card.again")}
       </button>
       {err && (
