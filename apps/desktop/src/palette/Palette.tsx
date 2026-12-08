@@ -28,7 +28,7 @@ import { getHost } from "../sessions/host";
 import { keyResult } from "./filter";
 import { chatRows } from "./chats";
 import { buildGroups, flat, noneWords, resultCount, type Group } from "./groups";
-import { HOME_BOX } from "../pages/home";
+import { HOME_BOX, kitOf } from "../pages/home";
 import { moreRoutes, type PaletteCtx, type Row } from "./registry";
 import { helpedShop } from "../lib/shops";
 import { Icon } from "../ui/icons";
@@ -233,6 +233,14 @@ function OpenPalette({ leaving, mode }: { leaving: boolean; mode: "commands" | "
       bots: listed.map((b) => ({ name: b.name, displayName: b.display_name })),
       // a new thread needs a member the runtime can reach that does not run on another computer, as the Team page's menu does
       buddy: leadBot && leadBot.status !== "offline" && !leadBot.host ? { name: leadBot.name, displayName: leadBot.display_name } : null,
+      // Kit by the name the team and the runtime use for Kit (home.ts `kitOf`), on the same terms as Buddy above
+      kit: (() => {
+        const kit = kitOf(listed.map((b) => b.name));
+        const bot = kit ? s.bots.find((b) => b.name === kit) : undefined;
+        return bot && bot.status !== "offline" && !bot.host ? { name: bot.name, displayName: bot.display_name } : null;
+      })(),
+      // the Team page's own Add dialog opens (the store's openAddMember shows the page); a person who only helps has none
+      addMember: helpedShop(s.shops) ? undefined : () => s.openAddMember(null),
       people: peopleOffered(),
       consent: consentOffered(s.shops.list.find((r) => r.id === s.shops.current) ?? null),
       places,

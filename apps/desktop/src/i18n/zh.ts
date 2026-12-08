@@ -89,6 +89,7 @@ import { make } from "./zh/make";
 import { mark } from "./zh/mark";
 import { mcp } from "./zh/mcp";
 import { md } from "./zh/md";
+import { member } from "./zh/member";
 import { memory } from "./zh/memory";
 import { mention } from "./zh/mention";
 import { menu } from "./zh/menu";
@@ -291,6 +292,7 @@ export const zh: Record<Key, string> = {
   ...mark,
   ...mcp,
   ...md,
+  ...member,
   ...memory,
   ...mention,
   ...menu,
