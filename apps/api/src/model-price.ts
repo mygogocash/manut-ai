@@ -114,7 +114,7 @@ export type AttachmentMeasure =
 /// Anthropic's vision guide gives a picture's cost as about width × height ÷ 750
 /// tokens (https://docs.claude.com/en/docs/build-with-claude/vision, "Calculate
 /// image costs"). The division rounds up.
-export const IMAGE_PIXELS_PER_TOKEN = 750;
+const IMAGE_PIXELS_PER_TOKEN = 750;
 /// The provider shrinks a picture past its largest size before reading it, so
 /// what a picture costs stops growing there. The vision guide puts that near
 /// 1,600 tokens (a long edge of 1,568 pixels, about 1.15 megapixels), and newer
@@ -125,11 +125,11 @@ export const IMAGE_TOKEN_CEILING = 5_000;
 /// the page again as a picture (https://docs.claude.com/en/docs/build-with-claude/pdf-support,
 /// "Estimate your costs"). A dense page can pass the guide's range, so the text
 /// is held at 4,000, a third above its top.
-export const PDF_PAGE_TEXT_TOKENS = 4_000;
+const PDF_PAGE_TEXT_TOKENS = 4_000;
 /// What each page is held at: its text and its picture at the largest size.
 export const PDF_PAGE_TOKENS = PDF_PAGE_TEXT_TOKENS + IMAGE_TOKEN_CEILING;
 /// Room for the block that carries each file in the request, as each message has.
-export const ATTACHMENT_OVERHEAD_TOKENS = 16;
+const ATTACHMENT_OVERHEAD_TOKENS = 16;
 /// The largest picture the gateway takes, on either edge: the provider refuses
 /// a larger one, and the bound keeps width × height a small safe integer.
 export const MAX_IMAGE_EDGE_PX = 8_000;

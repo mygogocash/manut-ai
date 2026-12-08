@@ -29,7 +29,8 @@ import { sha256Hex } from "./auth";
 import { readJsonBody } from "./body";
 import { CHAT_LINK_ID } from "./chat-link-store";
 import { THREAD_ID } from "./chat-store";
-import { bearer, callerOf, hasExactly, OWNER_SESSION, ownerActor, queryNamesSession, readShop, type PeopleEnv } from "./people";
+import { bearer, callerOf, hasExactly, ownerActor, queryNamesSession, readShop, type PeopleEnv } from "./people";
+import { OWNER_SESSION } from "./owner-session";
 import { tenantCall } from "./tenant-data";
 
 export type ChatLinkEnv = PeopleEnv & { WEB_ORIGIN?: string };
@@ -48,9 +49,9 @@ const BODY_FIELDS: Readonly<Record<string, readonly string[]>> = {
 /// An ask's id, as the shop's object mints it (chat-link-store.ts, `openAsk`).
 const ASK_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /// Where a link's copy is read, by the web page, with no sign-in.
-export const PUBLIC_CHAT_PREFIX = "/v1/public/chats/";
+const PUBLIC_CHAT_PREFIX = "/v1/public/chats/";
 /// Where the web app draws a link: the path a link names, on the web app's origin.
-export const WEB_CHAT_PREFIX = "/shared/";
+const WEB_CHAT_PREFIX = "/shared/";
 /// A link's last part: the shop's object id (32 bytes) and the secret (24 bytes), each in base64url.
 const LINK = /^([A-Za-z0-9_-]{43})\.([A-Za-z0-9_-]{32})$/;
 const MAX_BODY_BYTES = 4 * 1024;

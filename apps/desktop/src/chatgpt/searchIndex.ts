@@ -11,7 +11,7 @@ import type { ImportedChat } from "./conversation";
 import type { ChatHead } from "./store";
 
 /** How many chats are read at the same moment. */
-export const GPT_READ_AT_ONCE = 4;
+const GPT_READ_AT_ONCE = 4;
 /** The most text one chat adds to the index; later messages of a longer chat are not searched. */
 export const GPT_CHAT_CHARS = 200_000;
 /** The most text the whole index holds; chats after it are searched by title and last message only. */

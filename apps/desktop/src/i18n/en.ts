@@ -59,6 +59,7 @@ import { gate } from "./en/gate";
 import { gathered } from "./en/gathered";
 import { google } from "./en/google";
 import { gpt } from "./en/gpt";
+import { gptoffer } from "./en/gptoffer";
 import { graph } from "./en/graph";
 import { harness } from "./en/harness";
 import { head } from "./en/head";
@@ -89,6 +90,7 @@ import { make } from "./en/make";
 import { mark } from "./en/mark";
 import { mcp } from "./en/mcp";
 import { md } from "./en/md";
+import { member } from "./en/member";
 import { memory } from "./en/memory";
 import { mention } from "./en/mention";
 import { menu } from "./en/menu";
@@ -123,6 +125,7 @@ import { plan } from "./en/plan";
 import { plans } from "./en/plans";
 import { plug } from "./en/plug";
 import { pn } from "./en/pn";
+import { powers } from "./en/powers";
 import { pr } from "./en/pr";
 import { proj } from "./en/proj";
 import { prov } from "./en/prov";
@@ -261,6 +264,7 @@ export const en = {
   ...gathered,
   ...google,
   ...gpt,
+  ...gptoffer,
   ...graph,
   ...harness,
   ...head,
@@ -291,6 +295,7 @@ export const en = {
   ...mark,
   ...mcp,
   ...md,
+  ...member,
   ...memory,
   ...mention,
   ...menu,
@@ -325,6 +330,7 @@ export const en = {
   ...plans,
   ...plug,
   ...pn,
+  ...powers,
   ...pr,
   ...proj,
   ...prov,

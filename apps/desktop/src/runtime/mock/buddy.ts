@@ -4,7 +4,8 @@
 // that can, Buddy says so and what to do, in the person's language, and never makes up an answer.
 //
 // The agent runs through the shell's Buddy chat (src-tauri/src/buddy_chat.rs) with the person's own MCP servers, skills
-// and settings, in the careful mode where everything that acts asks first. Each ask comes back here and goes on to the
+// and settings, starting in the careful mode where everything that acts asks first (the person may pick Plan, Auto or, after
+// a card for that chat, Bypass: item 356, `BUDDY_MODES`). Each ask comes back here and goes on to the
 // runtime (host.ts), which shows it as Buddy's card and settles it once through approval-core before the answer goes to
 // the agent. Nothing here answers an ask.
 //
@@ -64,9 +65,30 @@ interface BuddyAsk {
 
 /** Buddy's approval levels, Claude Code's own permission modes and the only ones the shell takes for Buddy
  *  (`BUDDY_MODES` in src-tauri/src/buddy_chat.rs): `default`, where everything that acts asks first and every
- *  conversation starts, and `plan`, where the agent says what it would do and changes nothing until the person says yes
- *  to the plan. Never `acceptEdits` or a mode that skips the asks. */
-export const BUDDY_MODES: readonly string[] = ["default", "plan"];
+ *  conversation starts; `plan`, where the agent says what it would do and changes nothing until the person says yes to
+ *  the plan; `auto`, where it runs what it judges safe and asks for the rest; and `bypassPermissions`, where nothing asks
+ *  (item 356, on item 355's rules). Bypass is confirmed on a card once per chat (chat/box/BuddySkip.tsx), is never a
+ *  start's level unless the person picked it for that very chat in this run, is never kept past a restart (`KEPT_MODES`),
+ *  and starts the conversation's process again (`set`), since Claude Code takes it only at a start. Never `acceptEdits`
+ *  or `dontAsk`. */
+export const BUDDY_MODES: readonly string[] = ["default", "plan", "auto", "bypassPermissions"];
+
+/** Buddy's Bypass, the one level that skips every ask (`BUDDY_BYPASS` in buddy_chat.rs). */
+export const BUDDY_BYPASS = "bypassPermissions";
+
+/** The levels a conversation's choice may be kept at past a restart (item 248): every one but Bypass, so a chat that comes
+ *  back after the app restarts never comes back in it. */
+export const KEPT_MODES: readonly string[] = BUDDY_MODES.filter((m) => m !== BUDDY_BYPASS);
+
+/** Manut's own MCP server for computer use, which a Bypass start does not hand over (buddy_chat.rs `BYPASS_DENIED`): left out
+ *  of the servers the card names, which says so on a line of its own. */
+export const COMPUTER_SERVER = "manut-computer";
+
+/** The folder Buddy's agent works in, under the person's home (`chat_dir` in buddy_chat.rs), in the home's own separator. */
+export function buddyFolder(home: string): string {
+  const sep = home.includes("\\") && !home.includes("/") ? "\\" : "/";
+  return [home.replace(/[\\/]+$/, ""), ".manut", "buddy", "chat"].join(sep);
+}
 
 /** A choice in a conversation's box: a model the agent listed, one of its effort levels, an approval level. */
 export interface BuddyChoice {
@@ -86,7 +108,7 @@ export const PICKS_MAX = 50;
 const NAME_MAX = 100;
 
 /** What a page storage offers: a `Storage`, or a stand-in for one in a test. */
-export type PickStore = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+type PickStore = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
 /** How and for which conversations the choices are kept. `lasts` says whether a conversation exists again when the app
  *  starts anew: only those are kept, since a choice kept under the key of one that does not would land on whichever
@@ -105,14 +127,21 @@ export function pageKeeping(lasts: (key: string) => boolean): PickKeeping | unde
   }
 }
 
-/** One conversation's choices as kept, each field read as `set` would take it. An approval level Buddy does not offer is
- *  dropped, so one written by hand (`acceptEdits`, a mode that skips the asks) never comes back as a choice. */
+/** One conversation's choices as kept, each field read as `set` would take it. An approval level that is not kept
+ *  (`KEPT_MODES`) is dropped, so one written by hand (`acceptEdits`, Bypass) never comes back as a choice. */
 function pickOf(o: Record<string, unknown>): BuddyChoice {
   const name = (x: unknown) => (typeof x === "string" && x.length > 0 && x.length <= NAME_MAX ? x : undefined);
   const model = name(o.model);
   const effort = name(o.effort);
-  const approval = typeof o.approval === "string" && BUDDY_MODES.includes(o.approval) ? o.approval : undefined;
+  const approval = typeof o.approval === "string" && KEPT_MODES.includes(o.approval) ? o.approval : undefined;
   return { ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(approval ? { approval } : {}) };
+}
+
+/** A conversation's choices as they may be kept past a restart: all but an approval level that is not kept (Bypass). */
+function keptOf(pick: BuddyChoice): BuddyChoice {
+  if (pick.approval === undefined || KEPT_MODES.includes(pick.approval)) return pick;
+  const { approval: _gone, ...rest } = pick;
+  return rest;
 }
 
 /** The choices kept in `raw` (what the storage held), oldest chosen first: only for conversations that `lasts`, only fields
@@ -188,6 +217,15 @@ export interface BuddyMind {
   /** Keeps a copy of a file the person attached and gives its path (the shell's `buddy_file_save`). */
   saveFile(name: string, data: Uint8Array): Promise<string>;
 }
+
+/** The MCP servers a Bypass card names: `names`, and whether the agent connected more than the card lists. */
+export interface BuddyServers {
+  names: string[];
+  more: boolean;
+}
+
+/** The most MCP server names kept for Bypass's card; past it the card says there are others (rule 6). */
+export const SERVERS_MAX = 30;
 
 /** The line a message carries for each file attached to it in Buddy's chat: the copy's path, which the agent reads with
  *  its own tools and asks before it does (the copy is outside the folder it runs in). English, as the agent reads it. */
@@ -280,6 +318,8 @@ interface Chat {
   mode: string;
   asked: string;
   confirmed: boolean;
+  /** started in Bypass (item 356): when it goes, so does the conversation's Bypass (`ended`) */
+  bypass: boolean;
 }
 
 /** How long a new process may take to list its models before a message waiting on a model choice goes anyway. */
@@ -321,6 +361,10 @@ export class AgentBuddy implements BuddyMind {
   /** What the agent listed last, in any of Buddy's processes: its models, effort levels, commands and skills. */
   private listed: { models: AgentBox["models"]; efforts: string[]; commands: AgentCommand[] } = { models: [], efforts: [], commands: [] };
   private readonly boxListeners = new Set<() => void>();
+  /** The level each conversation was at when Bypass was picked for it, to go back to when the shell refuses the start. */
+  private readonly before = new Map<string, string>();
+  /** The MCP servers the agent last said it connected (its `session.info` `mcp`), names only; null before it said. */
+  private mcp: BuddyServers | null = null;
 
   /** `keeping`: where the choices are kept between runs of the app. Without it they last for this run only. */
   constructor(
@@ -355,7 +399,11 @@ export class AgentBuddy implements BuddyMind {
   private save(): void {
     const keeping = this.keeping;
     if (!keeping) return;
-    const kept = [...this.picks].filter(([key, pick]) => keeping.lasts(key) && Object.keys(pick).length).slice(-PICKS_MAX);
+    // Bypass is never kept (item 356): a conversation that comes back after a restart comes back in Ask
+    const kept = [...this.picks]
+      .map(([key, pick]): [string, BuddyChoice] => [key, keptOf(pick)])
+      .filter(([key, pick]) => keeping.lasts(key) && Object.keys(pick).length)
+      .slice(-PICKS_MAX);
     try {
       if (kept.length) keeping.store.setItem(PICKS_KEY, JSON.stringify({ v: PICKS_VERSION, picks: kept }));
       else keeping.store.removeItem(PICKS_KEY);
@@ -430,13 +478,18 @@ export class AgentBuddy implements BuddyMind {
       approvals: [...BUDDY_MODES],
       // what the agent says it runs, once it has said so; until then what this conversation chose
       approval: live?.confirmed ? live.mode : (pick.approval ?? "default"),
+      // what the agent last said it connected, in any of Buddy's processes (the same agent, account and settings connect the same)
+      servers: this.mcp ? { names: [...this.mcp.names], more: this.mcp.more } : null,
     };
   }
 
   set(key: string, choice: BuddyChoice): AgentBox {
     const next: BuddyChoice = { ...this.picks.get(key) };
+    const bypass = choice.approval === BUDDY_BYPASS;
     if (choice.approval !== undefined) {
       if (!BUDDY_MODES.includes(choice.approval)) throw new Error(`not an approval level Manut offers: ${choice.approval}`);
+      // Bypass starts the conversation's process again, which would end an answer and its asks: between answers only (item 356)
+      if (bypass && this.chats.get(key)?.out) throw new Error(t("box.bypassBusy"));
       next.approval = choice.approval;
     }
     if (choice.effort !== undefined) {
@@ -447,11 +500,32 @@ export class AgentBuddy implements BuddyMind {
       if (!this.listed.models.some((m) => m.id === choice.model)) throw new Error(`not a model the agent offers: ${choice.model}`);
       next.model = choice.model;
     }
+    if (bypass) {
+      // Claude Code takes Bypass only at a start (buddy_chat.rs `claude_argv`): the idle process goes, and the conversation's
+      // next message starts one in Bypass, handed what was said before as any new process is. The level it was at is kept,
+      // so a start the shell refuses puts the conversation back on it (`run`).
+      this.before.set(key, this.box(key).approval);
+      this.close(key);
+      const { approval: _bypass, ...rest } = choice;
+      this.choose(key, next);
+      this.changed();
+      if (Object.keys(rest).length) return this.set(key, rest);
+      return this.box(key);
+    }
     this.choose(key, next);
     const chat = this.chats.get(key);
     if (chat && !chat.dead) void this.apply(key, chat, choice);
     this.changed();
     return this.box(key);
+  }
+
+  /** Conversation `key`'s process `chat` went (closed, ended or refused). A process started in Bypass takes the conversation's
+   *  Bypass with it (item 356): its next process starts in Ask, as a restart does, and the person turns Bypass on again in
+   *  the box, with no second card for the same chat. */
+  private ended(key: string, chat: Chat): void {
+    const pick = this.picks.get(key);
+    if (!chat.bypass || pick?.approval !== BUDDY_BYPASS) return;
+    this.choose(key, { ...pick, approval: "default" });
   }
 
   onBox(fn: () => void): () => void {
@@ -538,20 +612,34 @@ export class AgentBuddy implements BuddyMind {
     const fresh = !chat || chat.dead || chat.agent !== agent;
     if (fresh) {
       if (chat) this.close(turn.key);
-      chat = this.start(turn.key, agent, turn.prompt);
+      // Bypass, picked for this very conversation in this run, is a start's level; every other one is set once it runs
+      chat = this.start(turn.key, agent, turn.prompt, this.picks.get(turn.key)?.approval === BUDDY_BYPASS);
     }
     const live = chat!;
     live.out = out;
     live.stopped = null;
     live.used = ++this.tick;
-    const id = await live.id;
+    let id: number;
+    try {
+      id = await live.id;
+    } catch (e) {
+      if (!live.bypass || live.out !== out) throw e;
+      // The shell refused the Bypass start (another window, say): the conversation goes back to the level it was at, says
+      // why, and this message is answered there (rule 2). Bypass is no longer the pick, so this runs once.
+      const was = this.before.get(turn.key);
+      this.choose(turn.key, { ...this.picks.get(turn.key), approval: was && was !== BUDDY_BYPASS ? was : "default" });
+      this.changed();
+      // said in the answer, where it stays, and not as a passing status line
+      out.say(t("box.bypassNot", { error: errText(e) }));
+      return this.run(turn, out);
+    }
     // stopped, or closed, while the agent started
     if (live.out !== out) return;
-    // a new process is set to this conversation's choices before its first message (it starts in `default` already)
+    // a new process is set to this conversation's choices before its first message (it starts in `default`, or in Bypass)
     const pick = this.picks.get(turn.key);
     if (fresh && pick) {
       const { approval, ...rest } = pick;
-      await this.apply(turn.key, live, approval && approval !== "default" ? pick : rest);
+      await this.apply(turn.key, live, approval && approval !== "default" && approval !== BUDDY_BYPASS ? pick : rest);
       if (live.out !== out) return;
     }
     // a slash command (one of the person's own skills) goes as typed, since the agent reads it only at the start of a message
@@ -559,14 +647,16 @@ export class AgentBuddy implements BuddyMind {
     await this.host().buddyInput(id, { kind: "send", text: first ? withBefore(turn.before, turn.text) : turn.text });
   }
 
-  private start(key: string, agent: AgentId, prompt: string): Chat {
+  private start(key: string, agent: AgentId, prompt: string, bypass = false): Chat {
     this.spare();
     const host = this.host();
     this.cleared ??= host.buddyCloseAll().catch(noop);
     let onListed: () => void = noop;
     const listed = new Promise<void>((done) => (onListed = done));
-    const chat: Chat = { agent, id: Promise.resolve(0), out: null, stopped: null, used: ++this.tick, dead: false, model: "", effort: "", offered: [], listed, onListed, mode: "default", asked: "default", confirmed: false };
-    chat.id = this.cleared.then(() => host.buddyStart(agent, prompt, (ev) => this.onEvent(chat, ev)));
+    const mode = bypass ? BUDDY_BYPASS : "default";
+    const chat: Chat = { agent, id: Promise.resolve(0), out: null, stopped: null, used: ++this.tick, dead: false, model: "", effort: "", offered: [], listed, onListed, mode, asked: mode, confirmed: false, bypass };
+    // the mode is named only for Bypass, so every other start calls the shell exactly as before
+    chat.id = this.cleared.then(() => (bypass ? host.buddyStart(agent, prompt, (ev) => this.onEvent(chat, ev), BUDDY_BYPASS) : host.buddyStart(agent, prompt, (ev) => this.onEvent(chat, ev))));
     chat.id.catch(() => {
       chat.dead = true;
       if (this.chats.get(key) === chat) this.chats.delete(key);
@@ -608,6 +698,12 @@ export class AgentBuddy implements BuddyMind {
         if (typeof ev.model === "string" && ev.model) chat.model = ev.model;
         if (typeof ev.effort === "string" && ev.effort) chat.effort = ev.effort;
         if (typeof ev.mode === "string" && ev.mode) this.reportedMode(chat, ev.mode);
+        // the servers it connected, by name, for Bypass's card; computer use is Manut's own and goes with Ask (buddy_chat.rs)
+        if (Array.isArray(ev.mcp)) {
+          const names = ev.mcp.flatMap((s) => (isObj(s) && typeof s.name === "string" && s.name && s.status === "connected" && s.name !== COMPUTER_SERVER ? [s.name] : []));
+          const all = [...new Set(names)];
+          this.mcp = { names: all.slice(0, SERVERS_MAX), more: all.length > SERVERS_MAX };
+        }
         this.changed();
         return;
       case "session.models": {
@@ -667,7 +763,11 @@ export class AgentBuddy implements BuddyMind {
       case "exit":
         chat.dead = true;
         chat.onListed();
-        for (const [k, c] of this.chats) if (c === chat) this.chats.delete(k);
+        for (const [k, c] of this.chats)
+          if (c === chat) {
+            this.chats.delete(k);
+            this.ended(k, chat);
+          }
         this.changed();
         if (!out) return;
         chat.out = null;
@@ -709,6 +809,7 @@ export class AgentBuddy implements BuddyMind {
     const chat = this.chats.get(key);
     if (!chat) return;
     this.chats.delete(key);
+    this.ended(key, chat);
     chat.dead = true;
     chat.out = null;
     chat.onListed();

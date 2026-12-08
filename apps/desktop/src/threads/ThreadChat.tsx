@@ -14,7 +14,7 @@ import { threadKey } from "./types";
 import { kindWord } from "./kind";
 import { rowStatus } from "./ThreadTree";
 import { StatusGlyph } from "./StatusGlyph";
-import { AgentBoxTools, pickFolder, resumeTeam, stateOf, teammates, useAgentBox } from "../chat/box/AgentBox";
+import { AgentBoxTools, BuddySkipMark, pickFolder, resumeTeam, stateOf, teammates, useAgentBox } from "../chat/box/AgentBox";
 import { chatScope } from "../chat/box/scope";
 import { answersOnSend, runtimeKind } from "../runtime";
 import { BuddyMayReach } from "../jobs/MayReach";
@@ -51,6 +51,8 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
         <span className="head-title th-head-title" data-testid="thread-title" title={title}>
           {title}
         </span>
+        {/* Bypass on in this thread (item 356), as its main chat's header marks it */}
+        <BuddySkipMark box={box} />
         {/* a conversation with Buddy or the team's work, where the runtime lists both (Connected), so neither is taken for the other */}
         {row && kindWord(row.kind) && (
           <span className="th-head-kind" data-testid="thread-kind" data-kind={row.kind}>

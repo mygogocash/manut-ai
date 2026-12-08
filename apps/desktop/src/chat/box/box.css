@@ -250,3 +250,21 @@
   opacity: 0.55;
   cursor: default;
 }
+/* Item 355: Bypass or Full access in force. The chip names the mode on the warning ground with the warning ink and a ring, so it is
+   never read as the quiet chip of a level that still asks. */
+.composer-row .ss-pick.bx-approval.skip,
+.composer-row .ss-pick.bx-approval.skip:not(:disabled):hover,
+.composer-row .ss-pick.bx-approval.skip[aria-expanded="true"] {
+  background: var(--warnbg);
+  border-color: var(--needs);
+  color: var(--needs);
+  font-weight: 600;
+}
+
+/* The approval menu has five levels and, under them, Kit's dial. With Auto and Bypass (item 355) and a language whose lines wrap
+   (ja was 626px tall) it grew past the room above its chip and its first level, Ask, sat above the top of the window where no one
+   could reach it. It now stops short of the window's top and scrolls inside itself. */
+.ss-pick-w > .ss-dpop.ui-pop-top {
+  max-height: calc(100vh - 200px);
+  overflow-y: auto;
+}

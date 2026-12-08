@@ -79,6 +79,7 @@ mod local_door;
 mod local_socket;
 mod remote_keys;
 mod remote_channel;
+mod remote_relay;
 mod remote_gate;
 mod remote_passkey;
 #[cfg(all(test, unix))]
@@ -778,16 +779,34 @@ async fn remote_keys_read() -> Result<Option<String>, String> {
 }
 
 /// The shell's own record of "Reach this Mac from your phone": the page turns it on after the person's consent and off
-/// with the switch. Off, the shell gives no K, signs nothing and adds no phone.
+/// with the switch. Off, the shell gives no K, signs nothing, adds no phone and keeps no relay socket. Turned on, it keeps
+/// `origin` as the one API origin the relay's socket and the passkey check bind to (item 206d, remote_relay.rs), until it
+/// turns off; an origin the relay does not live at is refused (`invalid`) and the switch stays as it was. A different
+/// origin while on ends everything bound to the old one, as turning off and on again would.
 #[tauri::command]
-fn remote_switch(on: bool) {
-    remote_keys::gate().set_switch(on);
-    // Work's grace never outlives the switch (item 206, remote_gate.rs): turned on again, every channel asks anew.
-    if !on {
-        remote_gate::reset();
-        // Nor does any session (item 206c): turned on again, every phone says its hello anew.
-        remote_channel::reset();
+fn remote_switch(webview: tauri::Webview, on: bool, origin: Option<String>) -> Result<(), String> {
+    remote_relay::main_only(&webview)?;
+    if on {
+        let origin = origin.ok_or_else(|| remote_channel::word::INVALID.to_string())?;
+        if remote_relay::keep_origin(&origin)? {
+            end_remote_sessions();
+        }
+        remote_keys::gate().set_switch(true);
+        return Ok(());
     }
+    remote_keys::gate().set_switch(false);
+    remote_relay::forget_origin();
+    end_remote_sessions();
+    Ok(())
+}
+
+/// Everything a switch's turning off ends: Work's grace (item 206, remote_gate.rs), every session (item 206c) and the
+/// relay's socket with its sessions (item 206d). Turned on again, every channel asks anew and every phone says its hello
+/// anew.
+fn end_remote_sessions() {
+    remote_relay::stop();
+    remote_gate::reset();
+    remote_channel::reset();
 }
 
 /// Opens (for at most five minutes, only while the switch is on) or closes the shell's window for adding one phone, while
@@ -1061,7 +1080,9 @@ async fn terminal_state(shell: State<'_, Shell>, id: u32) -> Result<Option<termi
 /// one) cross from the UI.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
-async fn chat_start(shell: State<'_, Shell>, agent: String, cwd: String, resume: Option<String>, account: Option<String>, session: Option<String>, suggest: Option<bool>, mode: Option<String>, fork: Option<bool>, adopt_only: Option<bool>, kept: Option<bool>, on_event: Channel<serde_json::Value>) -> Result<u32, String> {
+async fn chat_start(webview: tauri::Webview, shell: State<'_, Shell>, agent: String, cwd: String, resume: Option<String>, account: Option<String>, session: Option<String>, suggest: Option<bool>, mode: Option<String>, fork: Option<bool>, adopt_only: Option<bool>, kept: Option<bool>, on_event: Channel<serde_json::Value>) -> Result<u32, String> {
+    // Item 355: a mode that skips every ask is the main window's alone, checked here in the handler and not only in its page
+    skip_from_main(&webview, &agent, mode.as_deref())?;
     let chats = shell.chats.clone();
     tauri::async_runtime::spawn_blocking(move || {
         // The same account as a terminal session of this agent: its home variable, or nothing ("This computer"), with the
@@ -1091,7 +1112,13 @@ async fn chat_start(shell: State<'_, Shell>, agent: String, cwd: String, resume:
 /// `{kind:"approve", request_id, choice}`, `{kind:"clarify", request_id, answer}`, `{kind:"model", model}`,
 /// `{kind:"mode", mode}` (one of `agent_chat::modes_for`), `{kind:"effort", effort}`.
 #[tauri::command]
-async fn chat_input(shell: State<'_, Shell>, id: u32, input: agent_chat::Input) -> Result<(), String> {
+async fn chat_input(webview: tauri::Webview, shell: State<'_, Shell>, id: u32, input: agent_chat::Input) -> Result<(), String> {
+    // Item 355: a mode that skips every ask is set from the main window's own approval menu alone. The name is checked as either
+    // lane agent's, so no page word about which agent runs the chat decides it; the chat's own adapter then refuses a mode its
+    // agent does not offer (and Claude Code's Bypass, which starts the lane again instead).
+    if let agent_chat::Input::Mode { mode } = &input {
+        skip_from_main(&webview, "", Some(mode))?;
+    }
     let chats = shell.chats.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let mut input = input;
@@ -2382,15 +2409,18 @@ async fn chat_close(shell: State<'_, Shell>, id: u32) -> Result<(), String> {
 /// Start Buddy's chat through `agent` (only Claude Code answers as Buddy, buddy_chat.rs) with Buddy's instructions
 /// `prompt`, which the shell writes to a file of Buddy's own and passes by its path. Events come on `on_event` as for
 /// `chat_start`, and once `{event:"exit", code, error}`. The chat runs as the account picked for new sessions of that
-/// agent, else the CLI's own, in `~/.manut/buddy/chat`.
+/// agent, else the CLI's own, in `~/.manut/buddy/chat`. `mode`: none or `default` starts in Ask; `bypassPermissions` starts
+/// in Bypass (item 356), only when the call came from the main window, checked here in the handler
+/// (`buddy_chat::bypass_at_start`); a second window, the outpost or any other webview is refused with the reason.
 #[tauri::command]
-async fn buddy_start(shell: State<'_, Shell>, agent: String, prompt: String, on_event: Channel<serde_json::Value>) -> Result<u32, String> {
+async fn buddy_start(webview: tauri::Webview, shell: State<'_, Shell>, agent: String, prompt: String, mode: Option<String>, on_event: Channel<serde_json::Value>) -> Result<u32, String> {
+    let bypass = buddy_bypass_from(webview.label(), mode.as_deref())?;
     let buddy = shell.buddy.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let home = user_home()?;
         let account_env = accounts::session_env_for(&home, &agent, None);
         accounts::prepare(&home, &agent, &account_env);
-        buddy_chat::start(&buddy, &home, &agent, &prompt, &account_env, move |out| {
+        buddy_chat::start(&buddy, &home, &agent, &prompt, &account_env, bypass, move |out| {
             let _ = on_event.send(match out {
                 ChatOut::Event(e) => e,
                 ChatOut::Exit(code, error) => serde_json::json!({"event": "exit", "code": code, "error": error}),
@@ -2629,6 +2659,26 @@ async fn core_sessions_save(webview: tauri::Webview, shell: State<'_, Shell>, at
 
 /// The journal's commands answer main's page only: the second window shows sessions main owns, and reads them through main
 /// until row 221 lets it read the core for the sessions it shows.
+/// Item 355: a mode of `agent` that skips every ask (`agent_chat::skips_every_ask`) is taken only from the main window, whose own
+/// approval menu confirms it once per lane. Any other webview (the second window, the outpost, the preview, a forged label) is
+/// refused with the reason. An empty `agent` checks the mode as either lane agent's (`chat_input`, which names no agent).
+fn skip_from_main(webview: &tauri::Webview, agent: &str, mode: Option<&str>) -> Result<(), String> {
+    skip_from_label(webview.label(), agent, mode)
+}
+
+fn skip_from_label(label: &str, agent: &str, mode: Option<&str>) -> Result<(), String> {
+    let Some(m) = mode else { return Ok(()) };
+    // an unknown agent is checked as both lanes' agents, so a chat the shell lost track of still refuses both names elsewhere
+    let skips = if agent.is_empty() { ["claude", "codex"].iter().any(|a| agent_chat::skips_every_ask(a, m)) } else { agent_chat::skips_every_ask(agent, m) };
+    if skips && label != MAIN { Err(agent_chat::skip_refused(m)) } else { Ok(()) }
+}
+
+/// Item 356, call 6: whether Buddy's chat starts in Bypass, for a call from the webview labelled `label`. Only the main window,
+/// whose approval menu confirms it on its card once per chat, may ask for it; every other webview is refused with the reason.
+fn buddy_bypass_from(label: &str, mode: Option<&str>) -> Result<bool, String> {
+    buddy_chat::bypass_at_start(label == MAIN, mode)
+}
+
 fn main_only(webview: &tauri::Webview) -> Result<(), String> {
     if webview.label() == MAIN { Ok(()) } else { Err("only the main window reads the journal or takes up a chat".into()) }
 }
@@ -3204,7 +3254,7 @@ pub fn run() {
 }
 
 /// The label of the app's own window (tauri.conf.json's window, which names none).
-const MAIN: &str = "main";
+pub(crate) const MAIN: &str = "main";
 
 /// Whether the window `label` may call an application command: the main window, and a registered secondary window for the
 /// bridge commands its registry lists. The windows that show someone else's pages (the outpost's and a machine's preview) never
@@ -3276,6 +3326,8 @@ fn chat_pages<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
                     // what the page took from the outbox and had not finished is now uncertain (item 219)
                     shell.outbox.page_gone(webview.label());
                 }
+                // Item 206d: the relay's socket and its phones' sessions outlive the page, and queue for the next one.
+                remote_relay::detach_page();
             }
             // item 217: a window's journal subscriptions go with the page that made them, whichever window it is
             if payload.event() == tauri::webview::PageLoadEvent::Started {
@@ -3567,6 +3619,12 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         remote_gate::remote_gate_reset,
         remote_gate::remote_gate_file,
         remote_gate::remote_passkey_begin,
+        remote_relay::remote_relay_start,
+        remote_relay::remote_relay_stop,
+        remote_relay::remote_relay_send,
+        remote_relay::remote_relay_message,
+        remote_relay::remote_relay_frame,
+        remote_relay::remote_relay_close,
         remote_gate::remote_passkey_issue,
         remote_gate::remote_passkey_verify,
         remote_gate::remote_passkey_spend,
@@ -3652,6 +3710,41 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{allowed_external, past_home_in};
+
+    /// Item 355, call 5: a mode that skips every ask is taken from the main window alone, in `chat_start` and `chat_input` both,
+    /// whichever agent the call names or none; every other mode passes this check as before.
+    #[test]
+    fn only_the_main_window_sets_a_mode_that_skips_every_ask() {
+        use super::skip_from_label;
+        for label in ["secondary", "outpost", "preview", "main-forged", "Main", ""] {
+            for (agent, mode) in [("claude", "bypassPermissions"), ("codex", "full-access"), ("", "bypassPermissions"), ("", "full-access")] {
+                let e = skip_from_label(label, agent, Some(mode)).unwrap_err();
+                assert!(e.contains("only from the lane's own approval menu in the main window"), "{label} {agent} {mode}: {e}");
+            }
+            for (agent, mode) in [("claude", "auto"), ("codex", "auto"), ("claude", "default"), ("codex", "bypassPermissions"), ("", "plan")] {
+                assert_eq!(skip_from_label(label, agent, Some(mode)), Ok(()), "{label} {agent} {mode}");
+            }
+            assert_eq!(skip_from_label(label, "claude", None), Ok(()));
+        }
+        for (agent, mode) in [("claude", "bypassPermissions"), ("codex", "full-access"), ("", "full-access")] {
+            assert_eq!(skip_from_label("main", agent, Some(mode)), Ok(()));
+        }
+    }
+
+    /// Item 356, call 6: Buddy's chat starts in Bypass only for a call from the main window; every other webview is refused with
+    /// the reason, and a start with no mode, or Ask, is anyone's as before.
+    #[test]
+    fn only_the_main_window_starts_buddys_chat_in_bypass() {
+        use super::buddy_bypass_from;
+        for label in ["secondary", "outpost", "preview", "main-forged", "Main", ""] {
+            let e = buddy_bypass_from(label, Some("bypassPermissions")).unwrap_err();
+            assert!(e.contains("only from this chat's own approval menu in the main window"), "{label}: {e}");
+            assert_eq!(buddy_bypass_from(label, None), Ok(false));
+            assert_eq!(buddy_bypass_from(label, Some("default")), Ok(false));
+        }
+        assert_eq!(buddy_bypass_from("main", Some("bypassPermissions")), Ok(true));
+        assert_eq!(buddy_bypass_from("main", None), Ok(false));
+    }
 
     /// Rule S12: the page reaches the terminal helper by a read-only status and by one stop that names a count (item 153i),
     /// and otherwise only by item 153f's adoption, switch and quit answer, and by no other command: Stop everything and a

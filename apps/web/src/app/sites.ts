@@ -116,7 +116,7 @@ export function sitesApi(api: PilotApi, shop: string): SitesApi {
 }
 
 /** Saves `text` as a file the person keeps, through the browser's own download. */
-export function downloadFile(name: string, body: string): void {
+function downloadFile(name: string, body: string): void {
   const url = URL.createObjectURL(new Blob([body], { type: "application/json" }));
   const link = document.createElement("a");
   link.href = url;

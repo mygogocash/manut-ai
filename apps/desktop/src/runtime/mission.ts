@@ -43,6 +43,9 @@ export interface JobRow {
   stage: JobStage;
   /** when it last moved: the time of its latest step */
   at: number;
+  /** the task document's revision, when the API gave one: it rises on every committed write, so History's search reads a job
+   *  again after an edit that moved neither `at` nor `stage` */
+  rev?: number;
 }
 
 /** How a message to one customer stands. `waiting` has not gone out yet. */
@@ -251,4 +254,20 @@ export interface MissionOps {
   "team.removal": { params: { member: string; shop?: string }; result: RemovalApproval };
   "team.removalDecision": { params: { approval: RemovalApproval; approve: boolean; shop?: string }; result: Record<string, never> };
   "team.remove": { params: { member: string; approval: string; shop?: string }; result: TeamState };
+  /** One member's powers as the owner chose them in the viewed shop (item 237m): the powers set to Never. Owner only. A runtime
+   *  that keeps no choice answers `unknown_op`, and the member's page then shows no choice at all. */
+  "team.powers": { params: { member: string; shop?: string }; result: MemberPowers };
+  /** Sets one power of one member to Never, or back to Asks first (`ask`). Owner only; Allowed is never taken for a write
+   *  (`mayChoose` in @manut/member-grants). Setting Never withdraws that power's asks still waiting, so none of them can be
+   *  approved after it (`prompt.expired`, `cancelled`). The same choice made twice changes nothing. */
+  "team.setPower": { params: { member: string; power: string; answer: PowerChoice; shop?: string }; result: MemberPowers };
+}
+
+/** What a person can choose for one of a member's write powers today (item 237m). */
+export type PowerChoice = "ask" | "never";
+
+/** One member's choices as the runtime keeps them: the powers set to Never, in the roster's order. */
+export interface MemberPowers {
+  member: string;
+  never: string[];
 }

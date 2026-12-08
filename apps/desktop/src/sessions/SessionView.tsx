@@ -18,7 +18,8 @@ import { CheckIcon } from "../chat/model/CheckIcon";
 import "../chat/model/model.css";
 import { ArrowUp, ChatIcon, ChevronDown, Popover, TerminalIcon, capsuleOf } from "../ui";
 import { composing } from "../lib/ime";
-import { modesOf, queueOff, steersOf, usageText } from "./controls";
+import { modeHint, modeLabel, modesOf, queueOff, skipsEveryAsk, steersOf, usageText } from "./controls";
+import { SkipCard } from "../chat/box/SkipCard";
 import { ModelMenu } from "../chat/box/ModelMenu";
 import { ApprovalMenu, DialRows } from "../chat/box/ApprovalMenu";
 import { KIT_LEVELS } from "@manut/member-grants";
@@ -53,8 +54,9 @@ import { t } from "../i18n";
 import { wireFileDrop, isWindows } from "../terminal/terms";
 import { isMac } from "../app/shortcuts";
 import { enterName } from "../app/keyHints";
-import { SplitView, useSplit, useSplitKeys } from "./SplitView";
-import { groupOf } from "./splitState";
+import { SplitView } from "./SplitView";
+import { useSplitKeys } from "./splitActions";
+import { groupOf, useSplit } from "./splitState";
 import { isCopyLinkKey, LINK_COPIED_EVENT } from "./termLink";
 import { TermShareCards } from "./TermShareCard";
 import { LanePane, ownFolderOf } from "../code/LanePane";
@@ -62,8 +64,10 @@ import { TerminalLaneSplit, TerminalPreviewToggle, terminalLanePreview, terminal
 import { SecretNeed } from "../code/SecretNeed";
 import { LaneOpens } from "../code/LaneOpens";
 import { PaneEdge, PaneToggle } from "../code/PaneEdge";
+import { paneWidthIn, useWorkspaceSizes, type SizeScope } from "../code/workspaceSizes";
 import { usePane } from "../code/paneState";
 import { LaneHeadTags, LaneTop } from "../code/LaneStep";
+import { LaneMovedBox } from "../code/LaneMovedBox";
 import { useCodeView, type CodeView } from "../code/codeView";
 import { LaneSplitView, OwnerPreview, boxChips, ownerLane } from "../code/ownerLane";
 import { showsCode } from "../code/viewChoice";
@@ -313,22 +317,36 @@ function ChatPaneBody({ rec, chatKey }: { rec: SessionRec; chatKey: string }) {
  *  over the chat and the pane. The step is drawn in both views, so that a switch of view never takes back an ask that waits. */
 function LaneSplit({ rec, chatKey, chat, slot, view }: { rec: SessionRec; chatKey: string; chat: Chat | undefined; slot: Element | null; view: CodeView }) {
   const pane = usePane();
+  // the pane's width is this workspace and project's own (item 351, code/workspaceSizes.ts), else the Mac-wide one
+  const scope: SizeScope = { workspace: useStore().shops.current ?? "", project: rec.cwd ?? "" };
+  useWorkspaceSizes();
+  const kept = paneWidthIn(scope);
   const [drag, setDrag] = useState<number | null>(null);
   // While the lane is in its own window (item 163g, 163h) the window holds its pane as well as its chat: the lane has one interactive
   // display, so main's pane is not drawn and cannot edit a file or show a preview beside the window's. The edit buffers it showed stay in
   // main (code/editBuffers.ts), and the pane is drawn again, with what was unsaved, when the lane is back.
   const away = useLaneAway(rec.id);
+  // the branch the lane's folder is on now, which the main-moved box reads with the lane's own (as its row does)
+  const live = useSessions().live[rec.id];
   return (
     <LaneSplitView
       view={view}
       paneOff={pane.hidden || away}
       // a new key for each lane, so each walks its own steps and an ask left waiting is taken back when the lane goes
-      top={rec.lane?.worktree && <LaneTop key={chatKey} root={rec.cwd} worktree={rec.lane.worktree} branch={rec.lane.name} title={pickTitle(rec, folderName(rec.cwd)).title} slot={slot} view={view} />}
+      top={
+        rec.lane?.worktree && (
+          <>
+            <LaneTop key={chatKey} root={rec.cwd} worktree={rec.lane.worktree} branch={rec.lane.name} title={pickTitle(rec, folderName(rec.cwd)).title} slot={slot} view={view} />
+            {/* the list's row has only a mark for main having moved; the full box is here, once, in the open lane (item 353) */}
+            {showsCode(view) && <LaneMovedBox key={`moved-${chatKey}`} rec={rec} branchNow={live?.branch} />}
+          </>
+        )
+      }
       chat={<ChatPane rec={rec} chatKey={chatKey} />}
-      edge={<PaneEdge width={drag ?? pane.width} onDrag={setDrag} />}
+      edge={<PaneEdge width={drag ?? kept} onDrag={setDrag} scope={scope} />}
       // A lane keeps its selected chip; a preview runs only in the lane's own folder. A session with no lane of its own works in the
       // developer's folder: its Diff is read there with git, by when it began (item 249).
-      pane={<LanePane key={chatKey} chatKey={chatKey} chat={chat} laneDir={rec.lane?.dir || null} worktree={rec.lane?.worktree || null} own={ownFolderOf(rec)} width={drag ?? pane.width} />}
+      pane={<LanePane key={chatKey} chatKey={chatKey} chat={chat} laneDir={rec.lane?.dir || null} worktree={rec.lane?.worktree || null} own={ownFolderOf(rec)} width={drag ?? kept} />}
     />
   );
 }
@@ -535,7 +553,8 @@ function LiveFoot({ rec }: { rec: SessionRec }) {
 }
 
 /** The session's approval level in the chat box (item 80): the agent's own preset, a quiet label in the composer row
- *  whose menu lists the modes manut offers for the agent (never one that skips approvals or lifts the sandbox), and
+ *  whose menu lists the modes manut offers for the agent (a lane's include Bypass or Full access since item 355: picking one
+ *  opens a card once per lane, `SkipCard`, and the chip takes the warning tone while it is on), and
  *  under them Kit's dial for the session's project, the same setting as the Code page's (code/KitPanel.tsx). An agent
  *  with no presets shows the dial's level. */
 function SessionApproval({ rec, modes: showModes = true }: { rec: SessionRec; modes?: boolean }) {
@@ -543,7 +562,19 @@ function SessionApproval({ rec, modes: showModes = true }: { rec: SessionRec; mo
   const live = rec.status === "running";
   const cur = ss.live[rec.id]?.mode ?? rec.mode;
   // the owner's box (item 251c) lists no mode of the agent's own: its button says the dial's level, as an agent with no presets does
-  const modes = showModes ? modesOf(rec.agent) : [];
+  const modes = showModes ? getSessions().modesFor(rec.id) : [];
+  // the mode that skips every ask the person picked, waiting on its card (item 355); null while no card is open
+  const [asking, setAsking] = useState<string | null>(null);
+  // the chip, which takes the focus back on every way out of the card: the menu row that opened it went with the menu
+  const chip = useRef<HTMLSpanElement>(null);
+  const closeCard = () => {
+    setAsking(null);
+    requestAnimationFrame(() => chip.current?.querySelector<HTMLButtonElement>("button[data-testid]")?.focus());
+  };
+  const pick = (m: string) => {
+    if (skipsEveryAsk(rec.agent, m) && !getSessions().skipConfirmed(rec.id)) setAsking(m);
+    else void getSessions().setMode(rec.id, m);
+  };
   // the agent's own setting, when it asks for nothing or reaches the whole disk: said where the mode is
   const own = ownSetting({ ...ss.live[rec.id], mode: cur });
   const project = useKitProject(rec.cwd);
@@ -555,12 +586,27 @@ function SessionApproval({ rec, modes: showModes = true }: { rec: SessionRec; mo
   // a helper lane runs in its agent's Ask mode, set by the job: its box says so and offers no other (item 102h, rule R3)
   const helper = !!rec.helperOf;
   return (
+    <>
+    {asking && (
+      <SkipCard
+        agent={rec.agent}
+        mode={asking}
+        scope="lane"
+        onCancel={closeCard}
+        onConfirm={() => {
+          closeCard();
+          void getSessions().confirmSkip(rec.id, asking);
+        }}
+      />
+    )}
     <ApprovalMenu
+      wrapRef={chip}
       modes={helper ? [] : modes}
+      agent={rec.agent}
       current={cur}
       own={own ? { words: own, from: t("ctl.own.from", { agent: agentDef(rec.agent).label }) } : null}
       live={!helper && (live || !modes.length)}
-      onPick={(m) => void getSessions().setMode(rec.id, m)}
+      onPick={pick}
       label={helper ? t("helpers.run.modeSet") : t(`kit.level.${careful ? carefulLevel : project.level}`)}
       foot={rec.agent === "codex" ? t("ctl.modeFoot") : undefined}
       testId={modes.length ? "session-mode" : "session-approval"}
@@ -584,6 +630,7 @@ function SessionApproval({ rec, modes: showModes = true }: { rec: SessionRec; mo
         )
       }
     />
+    </>
   );
 }
 
@@ -1002,6 +1049,9 @@ export function SessionView() {
   // open, so it is never "not looked at" here.
   const laneMark = lane && rec.status === "running" && !rec.paused ? laneMarkOf(laneStatus(laneFactsOf(rec, laneOf(chatKey), turn, needs ? 1 : 0)), false, capsuleOf(c?.turn)) : null;
   const termMark = mode === "terminal" ? terminalMark(rec, ss.unseen[rec.id]) : null;
+  // the mode in force, as the box's chip reads it, when it skips every ask and the agent runs (item 355)
+  const modeNow = ss.live[rec.id]?.mode ?? rec.mode;
+  const skipMode = rec.status === "running" && skipsEveryAsk(rec.agent, modeNow) ? modeNow : undefined;
   const status = rec.paused
     ? t("resume.pausedShort")
     : rec.view === "terminal" && canToggle
@@ -1035,6 +1085,12 @@ export function SessionView() {
           <span className="head-title" data-testid="session-title" title={name}>
             {name}
           </span>
+          {/* Bypass or Full access in force (item 355): the chip's words, marked beside the lane's name while it is on */}
+          {skipMode && (
+            <span className="ss-head-skip" data-testid="session-skip-mark" data-mode={skipMode} title={modeHint(skipMode, rec.agent)}>
+              {modeLabel(skipMode, rec.agent)}
+            </span>
+          )}
           {/* the same order as the row's second line: where, then which agent; the owner's header has neither, nor the request's link */}
           {!ownerHead && (
             <span className="ss-head-path" title={rec.cwd}>

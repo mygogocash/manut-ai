@@ -49,6 +49,8 @@ export async function openChat(page: Page, bot: string, name?: string): Promise<
   await leaveSettings(page);
   await page.getByTestId("menu-team").click();
   await page.getByTestId(`team-${bot}`).click();
+  // a tile opens the member's own page (item 237l); Message there opens the chat
+  await page.getByTestId("member-message").click();
   await chatOpen(page, bot, name);
 }
 
@@ -68,6 +70,13 @@ export async function openCode(page: Page): Promise<void> {
   await leaveSettings(page);
   await page.getByTestId("menu-code").click();
   await expect(page.getByTestId("page-code")).toBeVisible();
+}
+
+/** A tab of the Code page's Developer view (item 351, src/code/DevTabs.tsx): Lanes, Terminals (the coding sessions with their + menu),
+ *  Phone simulators or Plans. What was stacked down the page is one tab at a time since then; the Tasks row stays at the strip's end. */
+export async function codeTab(page: Page, tab: "lanes" | "terminals" | "phones" | "plans"): Promise<void> {
+  await page.getByTestId(`dev-tab-${tab}`).click();
+  await expect(page.getByTestId(`dev-tab-${tab}`)).toHaveAttribute("aria-selected", "true");
 }
 
 /** A page of the sidebar's More (item 323): Artifacts and Customize were rows of their own before, and Activity and

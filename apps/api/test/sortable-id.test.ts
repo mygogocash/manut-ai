@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { sortableId } from "../src/pilot-store";
+import { sortableId } from "../src/storage-ids";
 
 // Lists read newest first by walking keys backwards, so ids must sort in the order they were made. Two calls in
 // the same millisecond used to be ordered by a random tail: wrong about half the time, which made the payments

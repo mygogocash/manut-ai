@@ -49,6 +49,7 @@ export const shr = {
   "shr.keep": "Keep it",
   // why a chat link was not made, read, or stopped
   "shr.err.create": "Couldn't create the link.",
+  "shr.err.unconfirmed": "Manut AI could not confirm whether the link was made. Open Settings › Sharing to see your open links, and stop it there if it is not wanted.",
   "shr.err.list": "Couldn't read what is shared.",
   "shr.err.stop": "Couldn't stop sharing it. Try again.",
   "shr.err.unavailable": "Couldn't reach Manut AI to read the chat links.",

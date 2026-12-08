@@ -5,7 +5,7 @@ import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
-import { chatOpen, openCode, openSettings, settingsFromMenu } from "./start";
+import { chatOpen, codeTab, openCode, openSettings, settingsFromMenu } from "./start";
 import { MOCK_PORT } from "./mockPort";
 
 const MOCK = MOCK_PORT;
@@ -51,6 +51,7 @@ async function openOnCode(page: Page, theme: "dark" | "light", on: boolean) {
   await page.goto("/");
   await chatOpen(page);
   await openCode(page);
+  await codeTab(page, "plans");
   await expect(page.getByTestId("code-plans")).toBeVisible();
 }
 

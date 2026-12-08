@@ -228,7 +228,87 @@ export const attachEn: AttachWords = {
   },
 };
 
+/// An approval card's plain sentence (item 309c): the Mac tells the phone which of its card's sentences it says
+/// (`ApprovalAsk.plain`), and the phone says it in these words. They are the Mac's own (`card.plain.*` in
+/// apps/desktop/src/i18n/<lang>/card.ts), so an ask reads the same on both. The tab draws English, as the rest of its table
+/// does; the other three are here so a phone in another language says the sentence the Mac's card says in it, the day the tab
+/// takes a language.
+export type PlainWords = {
+  run: string;
+  change: (file: string) => string;
+  changeN: (n: number) => string;
+  changeAny: string;
+  delete: (file: string) => string;
+  deleteN: (n: number) => string;
+  deleteAny: string;
+  read: (file: string) => string;
+  readN: (n: number) => string;
+  readAny: string;
+  fetch: string;
+  tool: (tool: string) => string;
+};
+
+export const plainWords: Record<"en" | "ja" | "ko" | "zh", PlainWords> = {
+  en: {
+    run: "Run a command on this Mac?",
+    change: (file) => `Change the file ${file}?`,
+    changeN: (n) => `Change ${n} files?`,
+    changeAny: "Change files on this Mac?",
+    delete: (file) => `Delete the file ${file}?`,
+    deleteN: (n) => `Delete ${n} files?`,
+    deleteAny: "Delete files on this Mac?",
+    read: (file) => `Read the file ${file}?`,
+    readN: (n) => `Read ${n} files?`,
+    readAny: "Read files on this Mac?",
+    fetch: "Open a page on the web?",
+    tool: (tool) => `Use the tool ${tool}?`,
+  },
+  ja: {
+    run: "この Mac でコマンドを実行しますか？",
+    change: (file) => `ファイル ${file} を変更しますか？`,
+    changeN: (n) => `${n} 個のファイルを変更しますか？`,
+    changeAny: "この Mac のファイルを変更しますか？",
+    delete: (file) => `ファイル ${file} を削除しますか？`,
+    deleteN: (n) => `${n} 個のファイルを削除しますか？`,
+    deleteAny: "この Mac のファイルを削除しますか？",
+    read: (file) => `ファイル ${file} を読みますか？`,
+    readN: (n) => `${n} 個のファイルを読みますか？`,
+    readAny: "この Mac のファイルを読みますか？",
+    fetch: "Web のページを開きますか？",
+    tool: (tool) => `ツール ${tool} を使いますか？`,
+  },
+  ko: {
+    run: "이 Mac에서 명령을 실행할까요?",
+    change: (file) => `${file} 파일을 바꿀까요?`,
+    changeN: (n) => `파일 ${n}개를 바꿀까요?`,
+    changeAny: "이 Mac의 파일을 바꿀까요?",
+    delete: (file) => `${file} 파일을 삭제할까요?`,
+    deleteN: (n) => `파일 ${n}개를 삭제할까요?`,
+    deleteAny: "이 Mac의 파일을 삭제할까요?",
+    read: (file) => `${file} 파일을 읽을까요?`,
+    readN: (n) => `파일 ${n}개를 읽을까요?`,
+    readAny: "이 Mac의 파일을 읽을까요?",
+    fetch: "웹 페이지를 열까요?",
+    tool: (tool) => `${tool} 도구를 사용할까요?`,
+  },
+  zh: {
+    run: "在这台 Mac 上运行一条命令？",
+    change: (file) => `修改文件 ${file}？`,
+    changeN: (n) => `修改 ${n} 个文件？`,
+    changeAny: "修改这台 Mac 上的文件？",
+    delete: (file) => `删除文件 ${file}？`,
+    deleteN: (n) => `删除 ${n} 个文件？`,
+    deleteAny: "删除这台 Mac 上的文件？",
+    read: (file) => `读取文件 ${file}？`,
+    readN: (n) => `读取 ${n} 个文件？`,
+    readAny: "读取这台 Mac 上的文件？",
+    fetch: "打开一个网页？",
+    tool: (tool) => `使用工具 ${tool}？`,
+  },
+};
+
 export type MacStrings = {
+  plain: PlainWords;
   preview: typeof previewWords;
   sims: typeof simWords;
   files: typeof fileWords;
@@ -472,6 +552,7 @@ export type MacStrings = {
 
 /// The English table. The iPhone app changes the few lines that speak of a browser (apps/phone/src/strings.ts).
 export const macEn: MacStrings = {
+  plain: plainWords.en,
   preview: previewWords,
   sims: simWords,
   files: fileWords,

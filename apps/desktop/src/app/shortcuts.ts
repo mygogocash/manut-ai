@@ -34,7 +34,9 @@ import { terminalScriptIndex } from "./keys";
 import { getPlaces } from "../palette/places";
 import { folderGroups, getFolderPrefs, orderFolders } from "../sessions/folders";
 import { useEffect } from "react";
-import { getStore, selectAsks, selectSidebarBots, type Ask, type FocusAsk } from "../state/store";
+import { t as tr } from "../i18n";
+import { announce } from "../sidebar/pinnedDrag";
+import { askFrom, asksIn, getStore, selectAsks, selectSidebarBots, type Ask, type AppState, type FocusAsk } from "../state/store";
 import { getSessions } from "../sessions/sessions";
 import { openNewSessionMenu } from "../sessions/newMenu";
 import { requestNewChat } from "./newChat";
@@ -115,6 +117,18 @@ export function shortcutFor(
   // quietly take that away too.
   if (isBareEsc(e)) return { kind: "restore" };
   return null;
+}
+
+/** A turn that waits on the person is left alone by a bare Esc (item 357): an Esc meant to close a menu must not end the work and mark
+ *  its ask "Not answered". Instead the focus goes to the newest open ask of chat `key`, and the page says so. The asks are read from `s`,
+ *  the state at this key press, so an ask answered a moment before lets Esc stop the turn as before. Stop's button never asks this. */
+function keepWaitingAsk(s: AppState, key: string): boolean {
+  const waiting = asksIn(s, key);
+  const newest = waiting[waiting.length - 1];
+  if (!newest) return false;
+  void getStore().actions.jumpToAsk(key, newest.item.id, { button: true });
+  announce(tr("ask.escWaiting", { name: askFrom(s, key) }));
+  return true;
 }
 
 /** The session ⌘⇧] / ⌘⇧[ goes to from `current` (none open: the first, or the last going back), wrapping. */
@@ -320,6 +334,7 @@ export function onShortcutKey(e: KeyboardEvent): void {
     const bot = s.selectedBot;
     if (s.ui.view === "chat" && bot && s.chats[bot]?.turn) {
       e.preventDefault();
+      if (isBareEsc(e) && keepWaitingAsk(s, bot)) return;
       void a.interrupt();
     } else if (s.ui.view === "session" && s.ui.session) {
       // a SESSIONS chat: Esc is the agent's own interrupt (Claude Code `interrupt`, Codex `turn/interrupt`,
@@ -327,6 +342,7 @@ export function onShortcutKey(e: KeyboardEvent): void {
       const key = getSessions().chatKey(s.ui.session);
       if (key && s.chats[key]?.turn) {
         e.preventDefault();
+        if (isBareEsc(e) && keepWaitingAsk(s, key)) return;
         void getSessions().interrupt(s.ui.session);
       }
     }

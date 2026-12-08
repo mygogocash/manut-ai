@@ -66,8 +66,9 @@ test.describe("Kit's chat", () => {
     await expect(mode).toHaveText("Ask");
     await mode.click();
     const menu = page.getByTestId("session-mode-menu");
-    await expect(page.getByTestId("session-mode-opt")).toHaveText([/^Ask/, /^Plan/, /^Accept edits/]);
-    await expect(menu).not.toContainText(/bypass|skip|danger/i);
+    // item 355: Claude Code's Auto and Bypass follow its three; Bypass opens a card first (e2e/lane-skip-modes.spec.ts)
+    await expect(page.getByTestId("session-mode-opt")).toHaveText([/^Ask/, /^Plan/, /^Accept edits/, /^Auto/, /^Bypass/]);
+    await expect(menu).not.toContainText(/danger|dontAsk/i);
     await expect(menu.getByTestId("kit-box-level")).toContainText("How much Kit does alone · northlight-portal");
     await expect(page.getByTestId("kit-box-level-asks_every_time")).toHaveAttribute("aria-pressed", "true");
     await expect(menu).toContainText("Going live always asks, at every level.");
@@ -167,11 +168,16 @@ test.describe("Manut's chat in Practice", () => {
     await page.keyboard.press("Escape");
     await expect(box(page).getByTestId("model-label")).toHaveText("Haiku 5.5");
     await expect(box(page).getByTestId("reasoning-label")).toHaveText("Low");
-    // approval: Ask and Plan only, in plain words; never a level that skips asking
+    // approval: Ask, Plan, Auto and Bypass (item 356), in plain words; never Accept edits or Claude Code's own flags
     await page.getByTestId("box-approval").click();
     const menu = page.getByTestId("box-approval-menu");
-    await expect(page.getByTestId("box-approval-opt")).toHaveText([/^AskAsks you before it changes, sends or runs anything/, /^PlanSays what it would do, and changes nothing until you say yes/]);
-    await expect(menu).not.toContainText(/Accept edits|bypass|skip|danger/i);
+    await expect(page.getByTestId("box-approval-opt")).toHaveText([
+      /^AskAsks you before it changes, sends or runs anything/,
+      /^PlanSays what it would do, and changes nothing until you say yes/,
+      /^AutoDoes what it judges safe without asking; asks you for the rest/,
+      /^BypassAsks nothing: commands, files, the internet and your MCP servers' tools all run/,
+    ]);
+    await expect(menu).not.toContainText(/Accept edits|skip-permissions|danger|dontAsk/i);
     await page.getByTestId("box-approval-opt").filter({ hasText: "Plan" }).click();
     await expect(page.getByTestId("box-approval")).toHaveText("Plan");
     await expect(page.getByTestId("box-approval")).toHaveAttribute("aria-label", "Approval level: Plan");

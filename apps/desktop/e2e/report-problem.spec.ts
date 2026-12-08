@@ -5,7 +5,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { motionDone } from "./motion";
-import { chatOpen, openCode, openSettings } from "./start";
+import { chatOpen, codeTab, openCode, openSettings } from "./start";
 import { MOCK_PORT } from "./mockPort";
 
 const MOCK = MOCK_PORT;
@@ -109,6 +109,8 @@ test("the page tells the shell how its start went, once each, and makes no reque
   // not drawn it and tells nothing of it
   expect((await marks()).filter((m) => m.kind === "list")).toEqual([]);
   await openCode(page);
+  // the list is the Developer view's Terminals tab (item 351), kept as the page's tab when the page comes back
+  await codeTab(page, "terminals");
   await expect(page.getByTestId("side-sessions")).toBeVisible();
   await expect.poll(async () => (await marks()).filter((m) => m.kind === "list").length, { timeout: 10_000 }).toBe(1);
   // leaving the page and coming back draws the list again, which is not another start

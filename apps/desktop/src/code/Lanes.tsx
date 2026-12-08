@@ -26,7 +26,6 @@ import { LanePorts, lanePorts } from "../running/LanePorts";
 import { useLanePorts } from "../running/ports";
 import { portSource } from "../running/portSources";
 import type { LanePort } from "../running/portTypes";
-import { dragRef } from "../chat/box/threadContext";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Chip } from "@manut/ui-kit";
 import { elapsed, hhmm } from "../app/time";
@@ -46,6 +45,7 @@ import { failedNames, laneFactsOf, laneLine, laneStatus, passedOf, testState, ty
 import { changedFiles } from "./changes";
 import { finishedWords, laneMarkOf, markWords } from "./laneMark";
 import { LaneTag } from "./LaneTag";
+import { LaneRowOne, LaneRowView } from "./LaneRowLine";
 import { isLaneChat, laneOf, useLanesVersion } from "./laneStore";
 import { LOOK_ICON, LOOK_VIEWS, setPaneView, type LookView } from "./paneState";
 import { useLaneAway } from "../windows/displayState";
@@ -112,6 +112,10 @@ export interface LaneRow {
   /** How far a running turn has got through the agent's own todo list (item 328): what the owner's card says as "Building · 3 of 5"
    *  and draws as its bar. Only while the lane is working and its agent keeps such a list, so a bar never moves without a real step. */
   progress?: Progress;
+  /** What the lane's chat added and removed, in lines, summed over the files it changed (`changedFiles`): the row's `+N -M`. None for a
+   *  lane that changed nothing or that has no folder of its own to read a change from. */
+  added?: number;
+  removed?: number;
   /** The session's own words for how it ended in an error. */
   error: string;
   /** The open pull request made from the lane's branch, when the app has read one (tasks/pulls.ts); set by `useLaneRows`. */
@@ -158,6 +162,8 @@ export interface LaneRowInput {
   /** How many files the lane's chat changed (`changedFiles`), which the line of a Checked lane says ("Edited 3 files and ran 14 tests").
    *  Read only for a lane whose last run passed; none counts as no file. */
   files?: number;
+  /** What the lane's chat added and removed, in lines (see `LaneRow.added`); none counts as no change. */
+  diff?: { added: number; removed: number };
   /** The chat's running turn, if one runs, with the agent's own todo list as it last stood (`Turn.plan`), when it keeps one. */
   turn: { status: string; startedAt: number; plan?: readonly Pick<PlanItem, "status">[] | undefined } | null;
   /** The words of each ask that waits, oldest first. */
@@ -199,15 +205,18 @@ export function laneNoteBase(row: Pick<LaneRow, "branch">): { branch: string; ba
   return laneBase(row);
 }
 
+/** The branch a lane's row shows, from the lane's own record and the branch its folder is on now (as last read; "" when unread): the
+ *  open lane's main-moved box reads the same tag as its row does, so the two never name different branches. */
+export function branchTagOf(own: { name: string; base: string; dir?: string } | undefined, now: string): LaneBranchTag | null {
+  if (own) return now && now !== own.name ? { name: now, kind: "moved", base: own.base, lane: own.name } : { name: own.name, kind: "own", base: own.base, ...(own.dir ? { dir: own.dir } : {}) };
+  return now ? { name: now, kind: "folder" } : null;
+}
+
 /** The row of one lane. `time` writes a time of day. */
 export function laneRowOf(i: LaneRowInput, time: (ms: number) => string = (ms) => hhmm(new Date(ms))): LaneRow {
   const { rec, lane, turn } = i;
   const own = rec.lane;
-  // the branch of the folder the lane works in (its own), as last read
-  const now = i.live?.branch ?? "";
-  let branch: LaneBranchTag | null = null;
-  if (own) branch = now && now !== own.name ? { name: now, kind: "moved", base: own.base, lane: own.name } : { name: own.name, kind: "own", base: own.base, ...(own.dir ? { dir: own.dir } : {}) };
-  else if (now) branch = { name: now, kind: "folder" };
+  const branch = branchTagOf(own, i.live?.branch ?? "");
 
   const status = laneStatus(laneFactsOf(rec, lane, !!turn, i.asks.length));
   // the count the Checked tag says; only a lane that is Checked has one
@@ -243,6 +252,7 @@ export function laneRowOf(i: LaneRowInput, time: (ms: number) => string = (ms) =
     since: turn?.startedAt ?? null,
     testing: testState(lane) === "running",
     ...(progress ? { progress } : {}),
+    ...(i.diff && (i.diff.added > 0 || i.diff.removed > 0) ? { added: i.diff.added, removed: i.diff.removed } : {}),
     error,
     // only a rewind that put the files back has files to bring back: the agent's own rewind of the last message left them
     canBringBack: status === "reverted" && lane.revertedFiles === true && i.canBringBack === true,
@@ -288,6 +298,11 @@ export function laneStoresNow(): LaneStores {
   return { ss: sessions.getState(), app: getStore().getState(), backs: sessions.turns.getState().backs, chatKey: sessions.chatKey };
 }
 
+/** The lines a set of changed files added and removed, in all. */
+function diffCounts(files: readonly { added: number; removed: number }[]): { added: number; removed: number } {
+  return files.reduce((n, f) => ({ added: n.added + f.added, removed: n.removed + f.removed }), { added: 0, removed: 0 });
+}
+
 /** The lanes among the sessions `keep` keeps: the coding sessions that run as a chat, in the sessions' order (newest first). No pull
  *  request is read here: `useLaneRows` adds them for the band. */
 export function laneRowsFrom({ ss, app, backs, chatKey }: LaneStores, keep: (rec: SessionRec) => boolean): LaneRow[] {
@@ -310,6 +325,8 @@ export function laneRowsFrom({ ss, app, backs, chatKey }: LaneStores, keep: (rec
         lane,
         // the files the chat changed, which only the line of a lane whose last run passed says: the others do not walk the chat for it
         ...(testState(lane) === "passed" ? { files: changedFiles(app.chats[key]).length } : {}),
+        // the row's +N -M, read only for a lane with a folder of its own, since the others have no change of their own to count
+        ...(rec.lane ? { diff: diffCounts(changedFiles(app.chats[key])) } : {}),
         turn: turn ? { status: turn.status, startedAt: turn.startedAt, plan: turn.plan } : null,
         // the ask as plain words: its command sits between backticks for a place that draws markdown
         asks: asks.filter((a) => a.bot === key).map((a) => maskSecrets(askText(a.item)).replaceAll("`", "")),
@@ -386,6 +403,9 @@ export interface LanesProps {
   /** The kept folders use their existing controls in Removed; no session is started by showing them. */
   removed?: ReactNode;
   rows: LaneRow[];
+  /** The project's folder, which a list row reads its main-moved mark and starts its review in. None (a test's list): a row reads no git and
+   *  offers no review. */
+  root?: string;
   /** The time now (ms), for the time a turn has run. */
   now: number;
   onOpen: (id: string) => void;
@@ -402,7 +422,7 @@ export interface LanesProps {
   backOpen?: string | null;
   onBack?: (id: string) => void;
   /** What a row shows under its line: Bring it back's panel (the Code page fills it, since the panel reads the stores). */
-  below?: (row: LaneRow) => ReactNode;
+  below?: (row: LaneRow, board: boolean) => ReactNode;
   /** What the person did to each row (sidebar/rows.ts), by the session's row key; none: every lane is where it was. */
   marks?: RowMarks;
   /** The line that opens the snoozed and archived lanes is open, and the link that opens or closes it. */
@@ -414,6 +434,9 @@ export interface LanesProps {
   /** The jobs whose lanes are shown under their row, and the press that opens or closes one. */
   jobOpen?: readonly string[];
   onJob?: (job: string) => void;
+  /** The lanes whose details (their lines under the row, item 353) are shown, and the press of the chevron that shows or hides them. */
+  detailsOpen?: readonly string[];
+  onDetails?: (id: string) => void;
   /** The job's row was pressed: its side-by-side view opens (item 102b). Without it the press shows or hides the lanes, as the chevron does. */
   onJobView?: (job: string) => void;
 }
@@ -541,7 +564,7 @@ function JobItem({ group, now, open, onToggle, onView, lane }: { group: JobGroup
 
 /** What a lane's branch tag says when pointed at: where the branch was made, or why the folder is on another (the lane's header too,
  *  LaneStep.tsx). */
-export function branchTitle(b: LaneBranchTag): string {
+function branchTitle(b: LaneBranchTag): string {
   switch (b.kind) {
     case "own":
       return b.dir ? t("lane.madeFromIn", { base: b.base, folder: b.dir }) : t("lane.madeFrom", { base: b.base });
@@ -562,56 +585,18 @@ export function BranchName({ branch, testId }: { branch: LaneBranchTag; testId: 
   );
 }
 
-function LaneItem({ row, now, onOpen, onPull, onFix, backOpen, onBack, below, place, mark, board = false }: { row: LaneRow; now: number; onOpen: (id: string) => void; onPull?: LanesProps["onPull"]; onFix?: LanesProps["onFix"]; place: RowPlace; mark: RowMark | undefined; board?: boolean } & Pick<LanesProps, "onBack" | "below"> & { backOpen: boolean }) {
-  // one mark a lane (laneMark.ts): the tag is the kit's, with the state's words and its tone, and only the working one moves
-  const lm = laneMarkOf(row.status, row.notLooked, null, row.passed);
+/** What a lane's card says under its title line, and a list row says in its details: the sparse fallback, the ports, which lead a helper
+ *  works for, the pull request with its checks, what a turn costs, the stop at the plan's limit, why a settled lane was put away, the
+ *  line for what the state means, and the names of the tests that failed. `answer`: the line carries Answer Kit (the board's card);
+ *  a list row has that step on its own line, as its one button. */
+export function LaneLines({ row, now, onOpen, onPull, onFix, backOpen, onBack, place, mark, answer = true }: { row: LaneRow; now: number; onOpen: (id: string) => void; onPull?: LanesProps["onPull"]; onFix?: LanesProps["onFix"]; place: RowPlace; mark: RowMark | undefined; answer?: boolean } & Pick<LanesProps, "onBack"> & { backOpen: boolean }) {
   const line = row.status === "failed" ? row.error : row.line ? t(row.line.key, row.line.vars) : "";
   // a lane whose turn ended while the person was elsewhere says when, in front of what its state says
   const finished = finishedWords(row.notLooked, row.finishedAt, now);
   // named pull request checks carried on the list read so the row names failing checks without another request (item 237r)
   const pullChecks = row.pull ? checksLine(row.pull.checks) : null;
   return (
-    <div
-      className={`lane${place === "settled" ? " settled" : ""}${row.helper ? " lane-helper" : ""}`}
-      data-testid={`lane-${row.id}`}
-      data-row-key={laneKey(row)}
-      data-status={row.status}
-      data-place={place}
-      data-not-looked={row.notLooked || undefined}
-      {...(row.helper ? { "data-helper-of": row.helper.lead } : {})}
-    >
-      {/* dragged onto an open chat's box, the lane brings its context (item 97) */}
-      <button type="button" className="rowl" data-lane-open={board ? row.id : undefined} onClick={() => onOpen(row.id)} title={t("lane.open")} {...(board ? {} : dragRef({ kind: "session", id: row.id }))}>
-        {place === "pinned" && (
-          <span className="lane-pin" role="img" aria-label={t("row.pinned")} title={t("row.pinned")} data-testid="lane-pin">
-            ◆
-          </span>
-        )}
-        <span className={`grow l1${row.notLooked ? " unread" : ""}`} data-testid="lane-title">
-          {row.title}
-        </span>
-        <span className="mut who">
-          {row.agentId && <AgentMark agent={row.agentId} size={16} />}
-          {t("lane.who", { agent: row.agent })}
-          {row.effort && (
-            <span className="lane-effort" data-testid="lane-effort">
-              {" · "}
-              {effortTitle(row.effort)}
-            </span>
-          )}
-        </span>
-        {row.branch && <BranchName branch={row.branch} testId="lane-branch" />}
-        <LaneTag tone={lm.tone} testId="lane-state">
-          {row.status === "working" ? (
-            <>
-              {row.testing ? t("lane.testing") : row.step || markWords(lm)}
-              {row.since !== null && <span className="when">{elapsed(now - row.since)}</span>}
-            </>
-          ) : (
-            markWords(lm)
-          )}
-        </LaneTag>
-      </button>
+    <>
       {row.sparseError && <p className="mut lline" data-testid="lane-sparse-fallback">{t("lane.sparseFallback", { error: row.sparseError })}</p>}
       <LanePorts ports={row.ports} />
       {row.helper && (
@@ -672,7 +657,7 @@ function LaneItem({ row, now, onOpen, onPull, onFix, backOpen, onBack, below, pl
           {finished && <span data-testid="lane-finished">{finished}</span>}
           {finished && line && " "}
           {line}
-          {row.status === "needs_you" && (
+          {answer && row.status === "needs_you" && (
             <>
               {" "}
               <button type="button" className="lk" onClick={() => onOpen(row.id)}>
@@ -698,7 +683,61 @@ function LaneItem({ row, now, onOpen, onPull, onFix, backOpen, onBack, below, pl
           {row.failed.more > 0 && <li className="mut">{t("lane.moreNames", { n: row.failed.more })}</li>}
         </ul>
       )}
-      {below?.(row)}
+    </>
+  );
+}
+
+function LaneItem({ row, now, onOpen, onPull, onFix, backOpen, onBack, below, place, mark, root, detailsOpen = false, onDetails, board = false }: { detailsOpen?: boolean; onDetails?: LanesProps["onDetails"]; row: LaneRow; now: number; onOpen: (id: string) => void; onPull?: LanesProps["onPull"]; onFix?: LanesProps["onFix"]; place: RowPlace; mark: RowMark | undefined; root?: string; board?: boolean } & Pick<LanesProps, "onBack" | "below"> & { backOpen: boolean }) {
+  // a list draws each lane as one row (item 353, LaneRowLine.tsx); the Board keeps the card, with each lane's lines under its title
+  // with no project folder (a test's list) the row reads no git and holds no review, so it is drawn as the plain function of its props
+  if (!board && !root) return <LaneRowView row={row} now={now} onOpen={onOpen} onPull={onPull} onFix={onFix} backOpen={backOpen} onBack={onBack} detailsOpen={detailsOpen} onDetails={onDetails} place={place} mark={mark} below={below?.(row, false)} />;
+  if (!board) return <LaneRowOne row={row} now={now} onOpen={onOpen} onPull={onPull} onFix={onFix} backOpen={backOpen} onBack={onBack} below={below} place={place} mark={mark} root={root} detailsOpen={detailsOpen} onDetails={onDetails} />;
+  // one mark a lane (laneMark.ts): the tag is the kit's, with the state's words and its tone, and only the working one moves
+  const lm = laneMarkOf(row.status, row.notLooked, null, row.passed);
+  return (
+    <div
+      className={`lane${place === "settled" ? " settled" : ""}${row.helper ? " lane-helper" : ""}`}
+      data-testid={`lane-${row.id}`}
+      data-row-key={laneKey(row)}
+      data-status={row.status}
+      data-place={place}
+      data-not-looked={row.notLooked || undefined}
+      {...(row.helper ? { "data-helper-of": row.helper.lead } : {})}
+    >
+      {/* dragged onto an open chat's box, the lane brings its context (item 97) */}
+      <button type="button" className="rowl" data-lane-open={row.id} onClick={() => onOpen(row.id)} title={t("lane.open")}>
+        {place === "pinned" && (
+          <span className="lane-pin" role="img" aria-label={t("row.pinned")} title={t("row.pinned")} data-testid="lane-pin">
+            ◆
+          </span>
+        )}
+        <span className={`grow l1${row.notLooked ? " unread" : ""}`} data-testid="lane-title">
+          {row.title}
+        </span>
+        <span className="mut who">
+          {row.agentId && <AgentMark agent={row.agentId} size={16} />}
+          {t("lane.who", { agent: row.agent })}
+          {row.effort && (
+            <span className="lane-effort" data-testid="lane-effort">
+              {" · "}
+              {effortTitle(row.effort)}
+            </span>
+          )}
+        </span>
+        {row.branch && <BranchName branch={row.branch} testId="lane-branch" />}
+        <LaneTag tone={lm.tone} testId="lane-state">
+          {row.status === "working" ? (
+            <>
+              {row.testing ? t("lane.testing") : row.step || markWords(lm)}
+              {row.since !== null && <span className="when">{elapsed(now - row.since)}</span>}
+            </>
+          ) : (
+            markWords(lm)
+          )}
+        </LaneTag>
+      </button>
+      <LaneLines row={row} now={now} onOpen={onOpen} onPull={onPull} onFix={onFix} backOpen={backOpen} onBack={onBack} place={place} mark={mark} />
+      {below?.(row, true)}
       <LaneMore row={row} mark={mark} />
     </div>
   );
@@ -748,8 +787,9 @@ function LaneLookActions({ row, done }: { row: Pick<LaneRow, "id">; done: () => 
 
 /** A lane's menu (Pin, Snooze, Done for now, Archive): the one part of a row that keeps state, so the rest of the view stays a
  *  function of its props. It draws the quiet "more" button, and a right-click anywhere on the row opens the menu too. `className`
- *  is the button's: the band's `lane-more`, or the side menu's `rec-more` for a lane listed there (item 167a). */
-export function LaneMore({ row, mark, className = "lane-more" }: { row: LaneRow; mark: RowMark | undefined; className?: string }) {
+ *  is the button's: the band's `lane-more`, or the side menu's `rec-more` for a lane listed there (item 167a). `lead`: the entries a list
+ *  row puts first, which act on state the row holds (LaneRowLine.tsx). */
+export function LaneMore({ row, mark, className = "lane-more", lead }: { row: LaneRow; mark: RowMark | undefined; className?: string; lead?: (done: () => void) => ReactNode }) {
   // Open in <editor>, for the lane's own folder (never the developer's), only while an editor is installed here (code/editor.ts)
   const folder = row.folder ?? row.dir;
   const editor = useEditorChoice(getHost(), folder);
@@ -762,6 +802,8 @@ export function LaneMore({ row, mark, className = "lane-more" }: { row: LaneRow;
     working: row.status === "working",
     extra: (done) => (
       <>
+        {/* what a list row's card used to carry as buttons: Let Kit merge, Put up for review, Remove (item 353, LaneRowLine.tsx) */}
+        {lead?.(done)}
         {/* what the pane beside the lane shows, a press from the row as it is from the pane and its keys (item 249) */}
         <LaneLookActions row={row} done={done} />
         <ForkLaneAction id={row.id} menu done={done} onError={setWhy} />
@@ -821,7 +863,7 @@ function awayWord(mark: RowMark | undefined, now: number): string {
 }
 
 
-export function LanesView({ rows, now, onOpen, onPull, onFix, onNew, newKey = null, backOpen = null, onBack, below, marks = {}, away = false, onAway, machines, jobOpen = [], onJob, onJobView, view = "list", onView, removed }: LanesProps) {
+export function LanesView({ rows, root, now, onOpen, onPull, onFix, onNew, newKey = null, backOpen = null, onBack, below, marks = {}, away = false, onAway, machines, jobOpen = [], onJob, onJobView, detailsOpen = [], onDetails, view = "list", onView, removed }: LanesProps) {
   if (rows.length === 0 && !onNew) return machines ?? null;
   // pinned on top, in the order pinned, then the rest, then the settled ones, small and quiet. Snoozed and archived lanes are put
   // away: a line under the list counts them and opens them. A lane that asks something is never put away (rows.ts `placeOf`).
@@ -841,7 +883,7 @@ export function LanesView({ rows, now, onOpen, onPull, onFix, onNew, newKey = nu
   // a helper lane is drawn indented under its lead's row while that row is listed here (item 102h); one whose lead is not is a row
   const helpers = helperGroups(shown.map((x) => x.r));
   const isShown = (id: string) => !jobs.skip.has(id) && !helpers.under.has(id);
-  const one = (r: LaneRow, place: RowPlace) => <LaneItem key={r.id} row={r} now={now} onOpen={onOpen} onPull={onPull} onFix={onFix} backOpen={backOpen === r.id} onBack={onBack} below={below} place={place} mark={marks[laneKey(r)]} board={view === "board"} />;
+  const one = (r: LaneRow, place: RowPlace) => <LaneItem key={r.id} row={r} now={now} onOpen={onOpen} onPull={onPull} onFix={onFix} backOpen={backOpen === r.id} onBack={onBack} below={below} place={place} mark={marks[laneKey(r)]} root={root} detailsOpen={detailsOpen.includes(r.id)} onDetails={onDetails} board={view === "board"} />;
   const item = (r: LaneRow, place: RowPlace) => {
     const mine = helpers.of.get(r.id);
     if (!mine) return one(r, place);

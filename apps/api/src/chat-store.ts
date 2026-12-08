@@ -61,13 +61,13 @@
 
 import { MAX_CHAT_FILE_BYTES } from "./chat-files";
 import { MAX_IMAGE_EDGE_PX, MAX_PDF_PAGES, priceOf } from "./model-price";
-import { OWNER_SESSION } from "./people";
+import { OWNER_SESSION } from "./owner-session";
 import { shopSessionWorks } from "./people-store";
 import { chatRemoval } from "./removal-approval";
 import { actorOr, auditPutSync, type AuditActor } from "./audit-log";
 import { readJsonBody } from "./body";
 import { isValidTenant } from "./companies";
-import { keyPages, sortableId } from "./pilot-store";
+import { keyPages, sortableId } from "./storage-ids";
 // The two stores call each other's functions only when a request runs, never as they load, so the cycle is safe: a chat link
 // copies a conversation (`threadSnapshot`), and deleting a conversation ends its links (`endThreadLinks`).
 import { maskSecrets } from "@manut/mask-secrets";
@@ -176,7 +176,7 @@ export type MessageView = {
 };
 /// A message as the tenant export carries it: as it is read back, but with a text file's words. A picture or a PDF is its
 /// name and measure, as it is read back, since nothing more of it was kept.
-export type ExportedMessage = Omit<MessageView, "file"> & { file?: KeptFile };
+type ExportedMessage = Omit<MessageView, "file"> & { file?: KeptFile };
 
 const enc = encodeURIComponent;
 const keys = {
@@ -269,7 +269,7 @@ const isWhole = (value: unknown, min: number, max: number): value is number =>
 /// Whether `file` is a picture's or a PDF's record as the Worker sends it (item 238j3): exactly the name, the kind, the bytes
 /// sent and the measure, each inside the limits the measuring holds. A record with any other field is refused, so a file's
 /// bytes (`data`) can never be written here, whoever writes.
-export function isKeptMediaFile(file: unknown): file is KeptMediaFile {
+function isKeptMediaFile(file: unknown): file is KeptMediaFile {
   if (!isRecord(file) || !isFileName(file.name) || !isWhole(file.bytes, 1, MAX_CHAT_FILE_BYTES)) return false;
   const keys = Object.keys(file).sort().join(",");
   if (file.kind === "pdf") return keys === "bytes,kind,name,pages" && isWhole(file.pages, 1, MAX_PDF_PAGES);
@@ -359,7 +359,7 @@ function historyOf(kv: SyncKvStorage, tenant: string, threads: ThreadRecord[], t
 }
 
 /// The shop's companion: its live segment, or null before the first message, and every earlier one, newest first.
-export function companionOf(kv: SyncKvStorage, tenant: string): { current: ThreadView | null; earlier: ThreadView[] } {
+function companionOf(kv: SyncKvStorage, tenant: string): { current: ThreadView | null; earlier: ThreadView[] } {
   const segments = companionSegments(readThreads(kv, tenant));
   return { current: segments[0] ? threadView(segments[0]) : null, earlier: segments.slice(1).map(threadView) };
 }

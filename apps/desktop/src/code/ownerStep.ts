@@ -116,7 +116,7 @@ const GL_WAIT: Readonly<Record<string, OwnerWait>> = {
 
 /** What GitLab's `detailed_merge_status` waits for, when it is not `mergeable`. A word the table has no case for (a value GitLab adds
  *  later) is unknown, and an own-property check keeps `constructor` and its kin from reading the prototype. */
-export function glWait(status: string): OwnerWait {
+function glWait(status: string): OwnerWait {
   return Object.hasOwn(GL_WAIT, status) ? GL_WAIT[status]! : "unknown";
 }
 

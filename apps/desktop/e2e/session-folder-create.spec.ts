@@ -21,7 +21,12 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { chatOpen, homeOpen, openCode } from "./start";
+import { chatOpen, homeOpen, codeTab, openCode as openCodePage } from "./start";
+/** The Code page on its Terminals tab (item 351), where the terminals' list and its folder groups are. */
+async function openCode(page: Page): Promise<void> {
+  await openCodePage(page);
+  await codeTab(page, "terminals");
+}
 import { MOCK_PORT } from "./mockPort";
 
 const MOCK = MOCK_PORT;

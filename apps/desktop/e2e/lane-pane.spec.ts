@@ -309,3 +309,47 @@ test("beside the pane in a narrow window the box's chips never paint over one an
   await expect(level).toBeVisible();
   expect(await level.evaluate((b) => [...b.querySelectorAll<HTMLElement>(".ss-pick-n")].every((n) => n.scrollWidth <= n.clientWidth))).toBe(true);
 });
+
+for (const lang of ["en", "ja", "ko", "zh"]) {
+  test(`beside the pane in a narrow window, ${lang}: every approval level (Ask, Plan, Auto, Bypass) reads whole and no chip is drawn over another`, async ({ page }) => {
+    await page.addInitScript((l) => localStorage.setItem("manut.lang", l), lang);
+    await page.reload();
+    await expect(page.locator("html")).toHaveAttribute("lang", lang === "zh" ? "zh-CN" : lang);
+    await page.setViewportSize({ width: 1024, height: 720 });
+    const id = await startIn(page, "Add a PromptPay QR to the checkout.");
+    await send(page, id, "/kit pass");
+    await openSession(page, id);
+    await expect(pane(page)).toBeVisible();
+    // the header's words are the language's, so wait on the lane's state and not on an English word
+    await expect(page.getByTestId("session-status")).toHaveAttribute("data-lane-status", "checked");
+    const row = page.getByTestId("session-chat").locator(".composer-row.bx-row");
+    const mode = row.getByTestId("session-mode");
+    await expect(mode).toBeVisible();
+    for (const value of ["plan", "auto", "bypassPermissions", "default"]) {
+      // a menu still closing from the last pick would take this click as its own close, so wait for it
+      await expect(mode).toHaveAttribute("aria-expanded", "false");
+      await mode.click();
+      // the menu opens inside the window: its first level is not above the top of the page
+      expect((await page.locator("[data-testid=session-mode-menu]").evaluate((m) => m.parentElement!.getBoundingClientRect().top)), `${lang}: the menu starts above the window`).toBeGreaterThanOrEqual(0);
+      await page.locator(`[data-testid=session-mode-opt][data-mode="${value}"]`).click();
+      // Bypass opens its card once per lane: Turn on is the second button
+      const card = page.getByTestId("skip-card");
+      if (value === "bypassPermissions") await card.getByTestId("skip-card-on").click();
+      await expect(mode).toHaveAttribute("data-mode", value);
+      const drawn = await row.evaluate((el) =>
+        [...el.children]
+          .map((c) => {
+            const r = c.getBoundingClientRect();
+            const chip = c.matches(".bx-w, .ss-pick-w") ? c.firstElementChild?.getBoundingClientRect() : undefined;
+            return { name: String(c.className), left: r.left, right: Math.max(r.right, chip?.right ?? r.right), width: r.width };
+          })
+          .filter((b) => b.width > 0),
+      );
+      expect(drawn.length, `${lang} ${value}`).toBeGreaterThanOrEqual(6);
+      for (let i = 1; i < drawn.length; i++) {
+        expect(drawn[i].left, `${lang} ${value}: ${drawn[i - 1].name} is drawn over ${drawn[i].name}`).toBeGreaterThanOrEqual(drawn[i - 1].right - 0.5);
+      }
+      expect(await mode.evaluate((b) => [...b.querySelectorAll<HTMLElement>(".ss-pick-n")].every((n) => n.scrollWidth <= n.clientWidth))).toBe(true);
+    }
+  });
+}

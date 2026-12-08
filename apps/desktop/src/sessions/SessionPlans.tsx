@@ -22,7 +22,7 @@ import { getSessions, useSessions } from "./sessions";
 import type { SessionRec } from "./agents";
 import { folderName, splitPaneName, termMarkAgent } from "./agents";
 import { TermRowMark } from "./TermRowMark";
-import { focusSplitPane } from "./SplitView";
+import { focusSplitPane } from "./splitActions";
 import { groupOf, sessionOf, useSplit } from "./splitState";
 import { paneRects } from "../terminal/layout";
 import { pickTitle } from "./titles";

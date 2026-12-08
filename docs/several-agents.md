@@ -55,7 +55,7 @@ button that named it.
   answers an ask ("Waiting for you at step 2 of 3"), and a lane nobody started by a press is read careful.
 - **Buddy's chat.** Claude Code in `~/.manut/buddy/chat`, never in a project, its own list in the shell, at most two
   processes at once: "Each is a whole Claude Code, and the smallest Mac this runs on has 8 GB" (`LIVE = 2` in
-  `runtime/mock/buddy.ts`). Ask and Plan only.
+  `runtime/mock/buddy.ts`). Ask, Plan, Auto and, after a card for that chat, Bypass (item 356).
 - **Usage and limits.** The Accounts page reads each account's state and `resets_at`; a message to a limited account can
   wait for the reset (item 95, `chat/box/later.ts`), and nothing guesses a reset from usage numbers.
 - **Keep the computer awake while agents work** (`src-tauri/src/power.rs`), on by default.

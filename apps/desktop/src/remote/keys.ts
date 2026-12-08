@@ -90,8 +90,10 @@ export interface Keyring {
   /** The relay's challenge (`challengeMessage` in link.ts) signed with the relay key, a raw P-256 ECDSA signature as
    *  base64url. The shell signs nothing else, and only while the switch is on. */
   signHost(message: string): Promise<string>;
-  /** The shell's own record of the switch: on only after the consent, off with the switch. */
-  setSwitch(on: boolean): Promise<void>;
+  /** The shell's own record of the switch: on only after the consent, off with the switch. Turned on, it is given the API
+   *  origin, which the shell keeps (item 206d) as the one its relay socket dials and its passkey check binds to, until it
+   *  turns off; the shell refuses an origin the relay does not live at. */
+  setSwitch(on: boolean, origin?: string | null): Promise<void>;
   /** Opens (at most five minutes, only while the switch is on) or closes the shell's window for adding one phone. */
   setPairing(open: boolean): Promise<void>;
   /** Refused for an id or a passkey already held, past the most phones, and unless a pairing is open, which it spends. */

@@ -48,4 +48,6 @@ export const addm: Record<keyof typeof en, string> = {
   "addm.cap.send_books": "帳簿を送る",
   "addm.cap.ask_refund": "返金を依頼する",
   "addm.cap.append_books": "1か月分の帳簿をシートに追記する",
+  "addm.cap.route_work": "作業を適切なメンバーに振り分ける",
+  "addm.cap.run_command": "あなたのコンピューターでコマンドを実行する",
 };

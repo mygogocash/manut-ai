@@ -76,7 +76,7 @@ export class ProviderError extends Error {
 /// What the stand-in counts for an attached file: one token per 1,000 bytes of it,
 /// and never more than the gateway held for it, as a real provider shrinks a large
 /// picture before reading it. The base64 is three bytes per four characters.
-export const STAND_IN_FILE_BYTES_PER_TOKEN = 1_000;
+const STAND_IN_FILE_BYTES_PER_TOKEN = 1_000;
 
 function standInFileTokens(attachment: ChatAttachment): number {
   // Integer steps only: the base64's length is a multiple of four, as the gateway checked.

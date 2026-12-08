@@ -123,6 +123,7 @@ function taskOf(task: ShopTask) {
     state: task.state,
     createdAt: task.createdAt,
     updatedAt: task.updatedAt,
+    ...(task.rev != null ? { rev: task.rev } : {}),
     actions: task.actions.map((a) => ({
       id: a.id,
       taskId: a.taskId,
@@ -270,7 +271,8 @@ function readTask(v: unknown): ShopTask | null {
   const attempts = every(v.attempts, readAttempt);
   const draft = readDraft(v.draft);
   if (!actions || !attempts || draft === undefined) return null;
-  return { id, title, objective, state, createdAt, updatedAt, actions, attempts, draft, raw: null };
+  // an older saved copy has no revision: it reads as none, never as a failed read
+  return { id, title, objective, state, createdAt, updatedAt, ...(isNum(v.rev) ? { rev: v.rev } : {}), actions, attempts, draft, raw: null };
 }
 
 function readSchedule(v: unknown): ShopSchedule | null {

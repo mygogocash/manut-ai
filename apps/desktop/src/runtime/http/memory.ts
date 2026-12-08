@@ -88,7 +88,7 @@ export function decodeFact(v: unknown): MemoryFact | null {
 
 /** The list with every disagreement whole: a disputed fact whose partner is not in the list, or does not name it back, is
  *  read as `stale`, since a pair with one side cannot be picked. The package's `normalise`, said over the protocol's facts. */
-export function wholePairs(facts: readonly MemoryFact[]): MemoryFact[] {
+function wholePairs(facts: readonly MemoryFact[]): MemoryFact[] {
   const byId = new Map(facts.map((f) => [f.id, f]));
   return facts.map((f) => {
     if (f.status !== "disputed") return f;

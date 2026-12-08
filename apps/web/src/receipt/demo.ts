@@ -1,12 +1,10 @@
 /// The receipts the practice pages show (item 331, docs/design/redesign/flows/weblinks.md, "A payment's receipt page").
 ///
-/// There is no receipt in the API yet: a payment is recorded only when Stripe confirms it (docs/pilot-api.md, "Stripe payment
-/// links"), and nothing reads one back for a page. So this page is a preview of the drawn page, shown in practice mode only
-/// (App.tsx does not draw it for a live API), and no link in a live environment opens it. A real receipt page needs a
-/// capability the pages Worker does not have today, and the day it does, it also needs the one-origin Worker's rules for a
-/// path that carries a token (no-store, no other origin; apps/api/scripts/one-origin-contract.mjs).
+/// This is the practice page's data. A live environment reads a receipt from the API instead (receipt/live.ts, item 331j),
+/// for the one payment a receipt exists for there: the workspace's subscription. The one-origin Worker's rules for a path that
+/// carries a token (no-store, no other origin; apps/api/scripts/one-origin-contract.mjs) already cover `/receipt/`.
 
-export type ReceiptStatus = "paid" | "pending" | "refunded";
+type ReceiptStatus = "paid" | "pending" | "refunded";
 
 export type ReceiptView = {
   status: ReceiptStatus;
@@ -20,11 +18,15 @@ export type ReceiptView = {
   approvedBy: string | null;
   /// When it was refunded, for a refunded receipt.
   refundedAt: string | null;
+  /// Only on a live receipt (receipt/live.ts): the receipt is for the workspace's subscription, not a domain, and says who was
+  /// paid and its own reference. No PDF is made for it, so the page offers no download.
+  live?: { business: string; reference: string };
 };
 
-/// What a visitor is shown: the receipt, or only a sign-in, which is all a visitor with no right to a receipt may see (a
-/// missing receipt looks the same, so the page confirms nothing).
-export type ReceiptOutcome = { kind: "receipt"; receipt: ReceiptView } | { kind: "signIn" };
+/// What a visitor is shown: the receipt; in practice only a sign-in, which is all a visitor with no right to a receipt may see (a
+/// missing receipt looks the same, so the page confirms nothing); and live, one "not found" for every refusal, which also
+/// leads to the sign-in.
+export type ReceiptOutcome = { kind: "receipt"; receipt: ReceiptView } | { kind: "signIn" } | { kind: "notFound" };
 
 /// The practice links, one for each state the flow draws. `loading` never answers and `error` always fails, as the other
 /// pages' practice links do, so each state is there to open. `refundedNextYear` is the one the flow does not draw and the Home

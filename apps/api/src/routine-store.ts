@@ -38,7 +38,7 @@ import { readJsonBody } from "./body";
 import { isValidTenant } from "./companies";
 import { rememberWithin } from "./memory-store";
 import { checkFace, cleanName, MAX_FACE_BODY_BYTES } from "./team-face";
-import { OWNER_SESSION } from "./people";
+import { OWNER_SESSION } from "./owner-session";
 import { shopSessionWorks } from "./people-store";
 import { memberRemoval, routineRemoval } from "./removal-approval";
 import { NOT_COUNTED_IN, teamWaits } from "./shop-waits";
@@ -236,7 +236,7 @@ export function newShopState(setup: TemplateSetup | null, ownerMade: boolean): R
 }
 
 /// Whether a member is on: every worker is on in a shop kept from before members were chosen (`members` null).
-export function memberOn(team: Team, member: WorkerMember): boolean {
+function memberOn(team: Team, member: WorkerMember): boolean {
   return team.members === null || team.members.includes(member);
 }
 

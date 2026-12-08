@@ -143,7 +143,7 @@ export function SecurityView({ p }: { p: SecurityProps }) {
 }
 
 /** The list without one device. */
-export function withoutDevice(data: ShopSecurity, helper: string, device: string): ShopSecurity {
+function withoutDevice(data: ShopSecurity, helper: string, device: string): ShopSecurity {
   return { ...data, helpers: data.helpers.map((h) => (h.id === helper ? { ...h, devices: h.devices.filter((d) => d.id !== device) } : h)) };
 }
 
