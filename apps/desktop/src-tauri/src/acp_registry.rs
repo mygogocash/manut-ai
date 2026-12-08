@@ -13,9 +13,12 @@
 //!   it starts an agent the person added by hand. An entry is offered only when that command, its arguments and its
 //!   install line pass [`custom_agents::check`] and what a bot's draft is held to besides ([`custom_agents::bot_refusal`]:
 //!   no shell, interpreter or built-in agent's program); when its arguments are one of the start lines read here
-//!   ([`STARTS`], words that only start its ACP server, so the registry can never add an option that skips an ask); when
-//!   it needs no environment variable (a person's own agent gets none); and when the registry's own checks have not set
-//!   it aside (its `quarantine.json`).
+//!   ([`STARTS`], words that only start its ACP server, so the registry can never add an option that skips an ask); and
+//!   when the registry's own checks have not set it aside (its `quarantine.json`).
+//! - **Variables the person fills (item 263c).** An entry may name environment variables ([`Offer::env`]). No value the
+//!   registry gives is ever applied: the person types each on the page's card, the shell keeps it in the keychain
+//!   (`acp_env.rs`), and Add is refused until every name has a value. The registry's own value is shown only as a
+//!   suggestion ([`EnvVar::suggested`]).
 //! - **No second way in.** This module writes nothing. Add on the confirm card is the same `custom_agent_confirm` the
 //!   form's card uses, which checks the entry again and writes it into `~/.manut/custom-agents.json`. From there it is a
 //!   person's own agent like any other: its asks come through `session/request_permission` to the one ask path, and the
@@ -110,8 +113,9 @@ pub struct Launch {
     /// npx and uvx: the package spec; a binary: the command inside the archive.
     pub cmd: String,
     pub args: Vec<String>,
-    /// The environment variables it sets (names only: a person's own agent gets none).
-    pub env: Vec<String>,
+    /// The environment variables it names, each with the value the registry writes for it (shown as a suggestion only;
+    /// never applied).
+    pub env: Vec<(String, String)>,
     /// A binary's archive (https) and its SHA-256 when the registry gives one.
     pub archive: String,
     pub sha256: String,
@@ -134,8 +138,15 @@ pub struct Entry {
     pub binary: BTreeMap<String, Launch>,
 }
 
+/// The longest variable name read, in bytes. A name longer is not an agent entry's.
+pub const ENV_NAME_MAX: usize = 128;
+/// At most this many variables per launch.
+pub const ENV_MAX: usize = 32;
+/// The registry's own value is shown as a suggestion only up to this many bytes, and only when it is printable ASCII.
+pub const SUGGESTED_MAX: usize = 64;
+
 /// `^[a-z0-9][a-z0-9._-]{0,63}$`
-fn id_ok(id: &str) -> bool {
+pub fn id_ok(id: &str) -> bool {
     let b = id.as_bytes();
     (1..=64).contains(&b.len()) && (b[0].is_ascii_lowercase() || b[0].is_ascii_digit()) && b.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'.' | b'_' | b'-'))
 }
@@ -160,8 +171,14 @@ fn https(v: &Value, k: &str) -> String {
     text(v, k, 2048).filter(|s| s.starts_with("https://") && s.len() > 8 && !s.chars().any(|c| c.is_whitespace() || c.is_control())).unwrap_or_default()
 }
 
+/// Whether `k` is a variable's name as the registry may write one: 1 to [`ENV_NAME_MAX`] bytes of `[A-Za-z0-9_]`, not
+/// starting with a digit.
+pub fn env_name_ok(k: &str) -> bool {
+    (1..=ENV_NAME_MAX).contains(&k.len()) && k.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_') && !k.as_bytes()[0].is_ascii_digit()
+}
+
 /// A launch's `args` and `env`: a list of strings, and an object of strings whose names are plain.
-fn args_env(v: &Value) -> Option<(Vec<String>, Vec<String>)> {
+fn args_env(v: &Value) -> Option<(Vec<String>, Vec<(String, String)>)> {
     let args = match v.get("args") {
         None | Some(Value::Null) => Vec::new(),
         Some(Value::Array(a)) if a.len() <= 32 => a.iter().map(|x| x.as_str().map(str::to_string)).collect::<Option<Vec<_>>>()?,
@@ -169,12 +186,15 @@ fn args_env(v: &Value) -> Option<(Vec<String>, Vec<String>)> {
     };
     let env = match v.get("env") {
         None | Some(Value::Null) => Vec::new(),
-        Some(Value::Object(m)) if m.len() <= 32 => {
-            let plain = |k: &str| (1..=128).contains(&k.len()) && k.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_') && !k.as_bytes()[0].is_ascii_digit();
-            if !m.iter().all(|(k, val)| plain(k) && val.is_string()) {
-                return None;
+        Some(Value::Object(m)) if m.len() <= ENV_MAX => {
+            let mut out = Vec::new();
+            for (k, val) in m {
+                match val.as_str() {
+                    Some(s) if env_name_ok(k) => out.push((k.clone(), s.to_string())),
+                    _ => return None,
+                }
             }
-            m.keys().cloned().collect()
+            out
         }
         _ => return None,
     };
@@ -288,7 +308,8 @@ pub enum State {
     Quarantine,
     /// No way to run it on this computer.
     Platform,
-    /// It needs environment variables (`note`: their names), which a person's own agent does not get.
+    /// It names a variable manut never fills (`acp_env::name_ok`: `PATH`, `HOME`, `DYLD_*`, an account's home folder;
+    /// `note`: those names), so it could never start with what it needs.
     Env,
     /// Its arguments are not a start line read here ([`STARTS`]; `note`: the arguments).
     Start,
@@ -320,6 +341,89 @@ pub struct Offer {
     /// A binary's archive for this computer and its SHA-256, shown for the person to download (manut never does).
     pub archive: String,
     pub sha256: String,
+    /// The environment variables the way picked for this computer names (item 263c), in the registry's order of names:
+    /// each must have a value the person kept before Add, and only these are ever filled at a start. Listed for an entry
+    /// that is offered or already the person's own, so the card can replace or remove what is kept.
+    pub env: Vec<EnvVar>,
+}
+
+/// One variable a registry entry names.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct EnvVar {
+    pub name: String,
+    /// The value the registry writes for it, shown beside the field as its suggestion: public text of the compiled-in copy,
+    /// never applied by itself. Empty when it is longer than [`SUGGESTED_MAX`] bytes or not printable ASCII.
+    pub suggested: String,
+}
+
+impl EnvVar {
+    fn of((name, value): &(String, String)) -> EnvVar {
+        let printable = value.len() <= SUGGESTED_MAX && value.bytes().all(|c| (0x20..0x7f).contains(&c));
+        EnvVar { name: name.clone(), suggested: if printable { value.clone() } else { String::new() } }
+    }
+}
+
+/// The way entry `e` runs on `target` and `os`: how, its launch, the program and the install line. `Err(true)` when
+/// its only way was an npm package whose command is not in the pin, `Err(false)` when there is none for this computer.
+fn pick<'a>(e: &'a Entry, pin: &Pin, target: &str, os: Os) -> Result<(Via, &'a Launch, String, String), bool> {
+    // A command npm installs on Windows is a .cmd file, which only a shell starts and manut never starts, so there only
+    // an archive or uv's command is taken; elsewhere an install line the person can run comes before a download.
+    let order: &[Via] = if os == Os::Windows { &[Via::Binary, Via::Uvx] } else { &[Via::Npx, Via::Uvx, Via::Binary] };
+    let mut no_bin = false;
+    for via in order {
+        match via {
+            Via::Npx => {
+                if let Some(l) = &e.npx {
+                    match pin.bins.get(&l.cmd) {
+                        Some(bin) => return Ok((*via, l, bin.clone(), format!("npm install -g {}", l.cmd))),
+                        None => no_bin = true,
+                    }
+                }
+            }
+            Via::Uvx => {
+                if let Some(l) = &e.uvx {
+                    let (program, install) = uv_tool(&l.cmd);
+                    return Ok((*via, l, program, install));
+                }
+            }
+            Via::Binary => {
+                if let Some(l) = e.binary.get(target) {
+                    return Ok((*via, l, file_name(&l.cmd), String::new()));
+                }
+            }
+            Via::None => {}
+        }
+    }
+    Err(no_bin)
+}
+
+/// What entry `id` of `registry` names for this computer, for the agent `c` added from it: the variables' names, when
+/// `c` still runs the entry's program with exactly its arguments. `None` when the entry is gone, has no way to run here,
+/// or `c` runs something else: then no value is filled (`acp_env::declared_for` refuses the start).
+pub fn declared_in(registry: &str, pin: &Pin, target: &str, os: Os, id: &str, c: &CustomAgent) -> Option<Vec<String>> {
+    let (entries, _) = read(registry);
+    let e = entries.iter().find(|e| e.id == id)?;
+    let (_, l, program, _) = pick(e, pin, target, os).ok()?;
+    let same = custom_agents::program_base(&c.program) == custom_agents::program_base(&program) && c.args == l.args;
+    same.then(|| l.env.iter().map(|(n, _)| n.clone()).collect())
+}
+
+/// [`declared_in`] on this computer, from the compiled-in copy.
+pub fn declared_here(id: &str, c: &CustomAgent) -> Option<Vec<String>> {
+    declared_in(REGISTRY, &Pin::parse(PIN), &target_here(), Os::current(), id, c)
+}
+
+/// The names entry `id` names for this computer, whatever agent runs it: what the card may keep. `None` for an id the
+/// pinned copy does not list, or one with no way to run here.
+pub fn names_here(id: &str) -> Option<Vec<String>> {
+    names_in(REGISTRY, &Pin::parse(PIN), &target_here(), Os::current(), id)
+}
+
+pub fn names_in(registry: &str, pin: &Pin, target: &str, os: Os, id: &str) -> Option<Vec<String>> {
+    let (entries, _) = read(registry);
+    let e = entries.iter().find(|e| e.id == id)?;
+    let (_, l, _, _) = pick(e, pin, target, os).ok()?;
+    Some(l.env.iter().map(|(n, _)| n.clone()).collect())
 }
 
 /// An agent manut already offers: its id, program and name.
@@ -393,7 +497,9 @@ pub fn offer(e: &Entry, pin: &Pin, target: &str, os: Os, rows: &[Row], mine: &[C
         via: Via::None,
         archive: String::new(),
         sha256: String::new(),
+        env: Vec::new(),
     };
+    let picked = pick(e, pin, target, os);
     let progs = programs(e, pin);
     let same = SAME_AS.iter().find(|(r, _)| *r == e.id).and_then(|(_, id)| rows.iter().find(|r| r.0 == *id));
     if let Some(r) = same.or_else(|| rows.iter().find(|r| r.0 == e.id || progs.iter().any(|p| p == r.1 || p == r.0))) {
@@ -404,6 +510,10 @@ pub fn offer(e: &Entry, pin: &Pin, target: &str, os: Os, rows: &[Row], mine: &[C
     if let Some(c) = mine.iter().find(|c| progs.contains(&custom_agents::program_base(&c.program))) {
         o.state = State::Yours;
         o.note = c.label.clone();
+        // the card stays reachable for the person's own one, to replace or remove what is kept for the entry
+        if let Ok((_, l, _, _)) = &picked {
+            o.env = l.env.iter().map(EnvVar::of).collect();
+        }
         return o;
     }
     if let Some(why) = pin.quarantine.get(&e.id) {
@@ -411,71 +521,43 @@ pub fn offer(e: &Entry, pin: &Pin, target: &str, os: Os, rows: &[Row], mine: &[C
         o.note = clip(why, 200);
         return o;
     }
-    // A command npm installs on Windows is a .cmd file, which only a shell starts and manut never starts, so there only
-    // an archive or uv's command is taken; elsewhere an install line the person can run comes before a download.
-    let order: &[Via] = if os == Os::Windows { &[Via::Binary, Via::Uvx] } else { &[Via::Npx, Via::Uvx, Via::Binary] };
-    let mut no_bin = false;
-    let mut picked: Option<&Launch> = None;
-    for via in order {
-        match via {
-            Via::Npx => {
-                if let Some(l) = &e.npx {
-                    match pin.bins.get(&l.cmd) {
-                        Some(bin) => {
-                            o.program = bin.clone();
-                            o.install = format!("npm install -g {}", l.cmd);
-                        }
-                        None => {
-                            no_bin = true;
-                            continue;
-                        }
-                    }
-                    picked = Some(l);
-                }
+    let l = match picked {
+        Ok((via, l, program, install)) => {
+            o.via = via;
+            o.program = program;
+            o.install = install;
+            if via == Via::Binary {
+                o.archive = l.archive.clone();
+                o.sha256 = l.sha256.clone();
             }
-            Via::Uvx => {
-                if let Some(l) = &e.uvx {
-                    (o.program, o.install) = uv_tool(&l.cmd);
-                    picked = Some(l);
-                }
-            }
-            Via::Binary => {
-                if let Some(l) = e.binary.get(target) {
-                    o.program = file_name(&l.cmd);
-                    o.archive = l.archive.clone();
-                    o.sha256 = l.sha256.clone();
-                    picked = Some(l);
-                }
-            }
-            Via::None => {}
+            l
         }
-        if picked.is_some() {
-            o.via = *via;
-            break;
+        Err(no_bin) => {
+            o.state = if no_bin { State::Bin } else { State::Platform };
+            return o;
         }
-    }
-    let Some(l) = picked else {
-        o.state = if no_bin { State::Bin } else { State::Platform };
-        return o;
     };
     o.label = label_of(&e.name, &e.id);
     o.args = l.args.clone();
-    if !l.env.is_empty() {
-        o.state = State::Env;
-        o.note = l.env.join(", ");
-        return o;
-    }
     if !STARTS.iter().any(|s| s.iter().copied().eq(l.args.iter().map(String::as_str))) {
         o.state = State::Start;
         o.note = l.args.join(" ");
         return o;
     }
     // the checks a bot's draft gets, then every check of a person's own agent (the id is the card's to choose)
-    let probe = CustomAgent { id: "acp-registry-entry".into(), label: o.label.clone(), program: o.program.clone(), args: o.args.clone(), install: o.install.clone() };
+    let probe = CustomAgent { id: "acp-registry-entry".into(), label: o.label.clone(), program: o.program.clone(), args: o.args.clone(), install: o.install.clone(), registry: String::new() };
     if let Some(why) = custom_agents::bot_refusal(&probe.program).or_else(|| custom_agents::check(&probe, os, |_: &Path| false).err()) {
         o.state = State::Refused;
         o.note = why.code();
+        return o;
     }
+    let never: Vec<&str> = l.env.iter().map(|(n, _)| n.as_str()).filter(|n| !crate::acp_env::name_ok(n)).collect();
+    if !never.is_empty() {
+        o.state = State::Env;
+        o.note = never.join(", ");
+        return o;
+    }
+    o.env = l.env.iter().map(EnvVar::of).collect();
     o
 }
 
@@ -540,7 +622,11 @@ pub struct RegistryPreview {
 /// The card for `o` in `home`: refused unless it is offered, then drafted as a bot's draft is (the custom-agent checks,
 /// no shell, interpreter or built-in program, an id free in the person's file) and its command resolved in `dirs`.
 /// Writes nothing; Add is the form's `custom_agent_confirm`. A refusal is `why:<code>`.
-pub fn preview_in<X: Fn(&Path) -> bool>(home: &Path, o: &Offer, tag: &str, dirs: &[PathBuf], os: Os, is_program: X) -> Result<RegistryPreview, String> {
+///
+/// An entry that names variables (item 263c) has a card only once `kept` says every name has a value (`why:env`
+/// otherwise; a keychain that cannot be read is `keychain`, never taken as nothing kept), and its entry carries the
+/// registry's id, which is what lets a start fill those values.
+pub fn preview_in<X: Fn(&Path) -> bool>(home: &Path, o: &Offer, tag: &str, dirs: &[PathBuf], os: Os, is_program: X, kept: impl Fn(&str) -> Result<bool, String>) -> Result<RegistryPreview, String> {
     match o.state {
         State::Offered => {}
         State::There => return Err("why:builtin".into()),
@@ -548,7 +634,15 @@ pub fn preview_in<X: Fn(&Path) -> bool>(home: &Path, o: &Offer, tag: &str, dirs:
         State::Refused => return Err(format!("why:{}", o.note)),
         _ => return Err("why:registry".into()),
     }
-    let entry = custom_agents::bot_draft(home, &o.label, &o.program, &o.args, &o.install, os, &is_program).map_err(|w| format!("why:{}", w.code()))?;
+    for v in &o.env {
+        if !kept(&v.name)? {
+            return Err("why:env".into());
+        }
+    }
+    let mut entry = custom_agents::bot_draft(home, &o.label, &o.program, &o.args, &o.install, os, &is_program).map_err(|w| format!("why:{}", w.code()))?;
+    if !o.env.is_empty() {
+        entry.registry = o.id.clone();
+    }
     let command = custom_agents::command(&entry, dirs, &is_program, os);
     let registry = Source {
         id: o.id.clone(),
@@ -572,7 +666,7 @@ pub fn preview_here(id: &str) -> Result<RegistryPreview, String> {
     let pin = Pin::parse(PIN);
     let list = list_here();
     let o = list.agents.iter().find(|o| o.id == id).ok_or("why:registry")?;
-    preview_in(&home, o, &pin.tag, &crate::sessions::host_dirs(), Os::current(), crate::sessions::is_program_file)
+    preview_in(&home, o, &pin.tag, &crate::sessions::host_dirs(), Os::current(), crate::sessions::is_program_file, |name| crate::acp_env::kept_one(id, name))
 }
 
 #[cfg(test)]
@@ -756,11 +850,17 @@ mod tests {
         };
         assert_eq!(not("kilo", State::Refused), "kilo");
         assert_eq!(not("vtcode", State::Quarantine), "Missing windows builds");
-        assert_eq!(not("auggie", State::Env), "AUGMENT_DISABLE_AUTO_UPDATE");
-        assert_eq!(not("factory-droid", State::Env), "DROID_DISABLE_AUTO_UPDATE, FACTORY_DROID_AUTO_UPDATE_ENABLED");
+        // item 263c: an entry that names variables is offered with their names and the registry's values as suggestions;
+        // one whose start line is not read here stays not offered, its variables unlisted
+        let auggie = state_of(&l, "auggie");
+        assert_eq!((auggie.state, auggie.env.clone()), (State::Offered, vec![EnvVar { name: "AUGMENT_DISABLE_AUTO_UPDATE".into(), suggested: "1".into() }]));
+        assert_eq!(not("factory-droid", State::Start), "exec --output-format acp-daemon");
+        assert!(state_of(&l, "factory-droid").env.is_empty());
         // Muse Code needs a variable to speak ACP, unless an agent of manut's runs `muse` (item 101b)
         let muse = state_of(&l, "muse-code");
-        assert!(muse.state == State::Env || muse.state == State::There, "{muse:?}");
+        assert!((muse.state == State::Offered && muse.env[0].name == "MUSE_EXPERIMENTAL_ACP") || muse.state == State::There, "{muse:?}");
+        // an entry with no variables lists none
+        assert!(state_of(&l, "goose").env.is_empty());
         // Windows: npm's commands there are .cmd files, which manut never starts
         let w = list_for(REGISTRY, &pin, "windows-x86_64", Os::Windows, &rows(), &[]);
         assert_eq!(state_of(&w, "dirac").state, State::Platform);
@@ -801,7 +901,21 @@ mod tests {
         for bad in [&["--yolo"][..], &["acp", "--dangerously-skip-permissions"], &["--acp", "--approval-mode=yolo"], &["acp;rm"], &["-x"]] {
             assert_eq!(state(&one("Acme", "./acme", bad, None)).0, State::Start, "{bad:?}");
         }
-        assert_eq!(state(&one("Acme", "./acme", &["acp"], Some(json!({"ACME_YOLO": "1"})))), (State::Env, "ACME_YOLO".into()));
+        // item 263c: a variable is the person's to fill, never the registry's value applied; one manut never sets (the
+        // search path, the home folder, the loader's, an account's home) keeps the entry from being offered
+        let l = list_for(&one("Acme", "./acme", &["acp"], Some(json!({"ACME_YOLO": "1", "ACME_KEY": "x".repeat(SUGGESTED_MAX + 1), "ACME_TAB": "a\tb"}))), &Pin::default(), MAC, Os::Unix, &rows(), &[]);
+        assert_eq!(l.agents[0].state, State::Offered);
+        let suggested: Vec<(&str, &str)> = l.agents[0].env.iter().map(|v| (v.name.as_str(), v.suggested.as_str())).collect();
+        assert_eq!(suggested, [("ACME_KEY", ""), ("ACME_TAB", ""), ("ACME_YOLO", "1")]);
+        let at_max = list_for(&one("Acme", "./acme", &["acp"], Some(json!({"ACME_KEY": "x".repeat(SUGGESTED_MAX)}))), &Pin::default(), MAC, Os::Unix, &rows(), &[]);
+        assert_eq!(at_max.agents[0].env[0].suggested.len(), SUGGESTED_MAX);
+        for never in ["PATH", "HOME", "DYLD_INSERT_LIBRARIES", "CLAUDE_CONFIG_DIR"] {
+            assert_eq!(state(&one("Acme", "./acme", &["acp"], Some(json!({"ACME_KEY": "", never: "1"})))), (State::Env, never.to_string()), "{never}");
+        }
+        // a name of ENV_NAME_MAX bytes is read, one byte more makes the entry unreadable
+        let long = format!("A{}", "B".repeat(ENV_NAME_MAX - 1));
+        assert_eq!(state(&one("Acme", "./acme", &["acp"], Some(json!({ long.clone(): "" })))).0, State::Offered);
+        assert!(read(&one("Acme", "./acme", &["acp"], Some(json!({ format!("{long}C"): "" })))).0.is_empty());
         // an install line with a shell character is refused, never shown as something to paste
         let text = json!({"agents": [{"id": "probe", "name": "Probe", "distribution": {"npx": {"package": "probe@1;rm", "args": ["--acp"]}}}]}).to_string();
         let pin = Pin { bins: BTreeMap::from([("probe@1;rm".to_string(), "probe".to_string())]), ..Pin::default() };
@@ -825,13 +939,14 @@ mod tests {
         let l = list_for(REGISTRY, &pin, MAC, Os::Unix, &rows(), &[]);
         let goose = state_of(&l, "goose");
         let dirs = vec![PathBuf::from("/opt/homebrew/bin")];
-        let card = preview_in(&home, goose, &pin.tag, &dirs, Os::Unix, |p: &Path| p == Path::new("/opt/homebrew/bin/goose")).unwrap();
-        assert_eq!(card.entry, CustomAgent { id: "goose".into(), label: "goose".into(), program: "goose".into(), args: vec!["acp".into()], install: String::new() });
+        let none_kept = |_: &str| -> Result<bool, String> { panic!("an entry with no variables asked the keychain") };
+        let card = preview_in(&home, goose, &pin.tag, &dirs, Os::Unix, |p: &Path| p == Path::new("/opt/homebrew/bin/goose"), none_kept).unwrap();
+        assert_eq!(card.entry, CustomAgent { id: "goose".into(), label: "goose".into(), program: "goose".into(), args: vec!["acp".into()], install: String::new(), registry: String::new() });
         assert_eq!(card.command, Some(format!("{} acp", Path::new("/opt/homebrew/bin").join("goose").display())));
         assert_eq!((card.registry.id.as_str(), card.registry.via, card.registry.tag.as_str()), ("goose", Via::Binary, pin.tag.as_str()));
         assert!(card.registry.archive.starts_with("https://"));
         // not installed yet: the card still shows every argument and says so (the UI's cardCommand)
-        assert_eq!(preview_in(&home, goose, &pin.tag, &dirs, Os::Unix, |_: &Path| false).unwrap().command, None);
+        assert_eq!(preview_in(&home, goose, &pin.tag, &dirs, Os::Unix, |_: &Path| false, none_kept).unwrap().command, None);
         assert!(!custom_agents::store_path(&home).exists(), "the card wrote the file");
         // Add: the custom-agent flow's one writer, which checks it again
         custom_agents::confirm_add(&home, &card.entry, Os::Unix, any).unwrap();
@@ -842,21 +957,71 @@ mod tests {
         assert!(row.holds_opening && row.asks_in.is_empty() && row.settings.is_empty() && row.ask_switches.is_empty() && row.rules.is_none());
         let after = list_for(REGISTRY, &pin, MAC, Os::Unix, &rows(), &mine);
         assert_eq!((state_of(&after, "goose").state, state_of(&after, "goose").note.as_str()), (State::Yours, "goose"));
-        assert_eq!(preview_in(&home, state_of(&after, "goose"), &pin.tag, &dirs, Os::Unix, any).unwrap_err(), "why:dup");
+        let kept = |_: &str| Ok(true);
+        assert_eq!(preview_in(&home, state_of(&after, "goose"), &pin.tag, &dirs, Os::Unix, any, kept).unwrap_err(), "why:dup");
         // a person's own agent running the same program from a path of its own is the same agent
-        let mine2 = vec![CustomAgent { id: "my-dirac".into(), label: "My Dirac".into(), program: "/opt/x/dirac".into(), args: vec![], install: String::new() }];
+        let mine2 = vec![CustomAgent { id: "my-dirac".into(), label: "My Dirac".into(), program: "/opt/x/dirac".into(), args: vec![], install: String::new(), registry: String::new() }];
         assert_eq!(state_of(&list_for(REGISTRY, &pin, MAC, Os::Unix, &rows(), &mine2), "dirac").state, State::Yours);
         // only an offered entry has a card
-        assert_eq!(preview_in(&home, state_of(&l, "claude-acp"), &pin.tag, &dirs, Os::Unix, any).unwrap_err(), "why:builtin");
-        assert_eq!(preview_in(&home, state_of(&l, "kilo"), &pin.tag, &dirs, Os::Unix, any).unwrap_err(), "why:kilo");
-        assert_eq!(preview_in(&home, state_of(&l, "auggie"), &pin.tag, &dirs, Os::Unix, any).unwrap_err(), "why:registry");
+        assert_eq!(preview_in(&home, state_of(&l, "claude-acp"), &pin.tag, &dirs, Os::Unix, any, kept).unwrap_err(), "why:builtin");
+        assert_eq!(preview_in(&home, state_of(&l, "kilo"), &pin.tag, &dirs, Os::Unix, any, kept).unwrap_err(), "why:kilo");
+        assert_eq!(preview_in(&home, state_of(&l, "factory-droid"), &pin.tag, &dirs, Os::Unix, any, kept).unwrap_err(), "why:registry");
         // an entry changed in the page's hands is checked again by the card
         let mut forged = goose.clone();
         forged.program = "sh".into();
-        assert_eq!(preview_in(&home, &forged, &pin.tag, &dirs, Os::Unix, any).unwrap_err(), "why:interp");
+        assert_eq!(preview_in(&home, &forged, &pin.tag, &dirs, Os::Unix, any, kept).unwrap_err(), "why:interp");
         forged.program = "goose".into();
         forged.args = vec!["-c".into(), "rm -rf ~".into()];
-        assert_eq!(preview_in(&home, &forged, &pin.tag, &dirs, Os::Unix, any).unwrap_err(), "why:args");
+        assert_eq!(preview_in(&home, &forged, &pin.tag, &dirs, Os::Unix, any, kept).unwrap_err(), "why:args");
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    /// Item 263c: an entry that names variables has a card only once every name is kept; a keychain that cannot be read
+    /// is a failure, never "nothing kept"; its card's entry carries the registry's id, Add takes it only while it runs what
+    /// the entry names, and a start then reads exactly the entry's names. A hand-made agent is never tied to an entry.
+    #[test]
+    fn an_entry_with_variables_is_added_once_they_are_kept() {
+        let home = tmp("env");
+        let (_, pin) = pinned();
+        let any = |_: &Path| true;
+        let dirs = vec![PathBuf::from("/opt/homebrew/bin")];
+        let l = list_for(REGISTRY, &pin, MAC, Os::Unix, &rows(), &[]);
+        let auggie = state_of(&l, "auggie");
+        assert_eq!(preview_in(&home, auggie, &pin.tag, &dirs, Os::Unix, any, |_| Ok(false)).unwrap_err(), "why:env");
+        assert_eq!(preview_in(&home, auggie, &pin.tag, &dirs, Os::Unix, any, |_| Err("keychain".into())).unwrap_err(), "keychain");
+        let asked = std::cell::RefCell::new(Vec::new());
+        let card = preview_in(&home, auggie, &pin.tag, &dirs, Os::Unix, any, |n| {
+            asked.borrow_mut().push(n.to_string());
+            Ok(true)
+        })
+        .unwrap();
+        assert_eq!(*asked.borrow(), ["AUGMENT_DISABLE_AUTO_UPDATE"]);
+        assert_eq!((card.entry.registry.as_str(), card.entry.program.as_str(), card.entry.args.clone()), ("auggie", "auggie", vec!["--acp".to_string()]));
+        // what a start reads for it: the entry's names, while the agent runs the entry's program and arguments
+        let declared = |c: &CustomAgent| declared_in(REGISTRY, &pin, MAC, Os::Unix, &c.registry, c);
+        assert_eq!(declared(&card.entry), Some(vec!["AUGMENT_DISABLE_AUTO_UPDATE".to_string()]));
+        for changed in [
+            CustomAgent { program: "goose".into(), ..card.entry.clone() },
+            CustomAgent { args: vec!["--acp".into(), "--yolo".into()], ..card.entry.clone() },
+            CustomAgent { registry: "no-such-entry".into(), ..card.entry.clone() },
+        ] {
+            assert_eq!(declared(&changed), None, "{changed:?}");
+            assert_eq!(custom_agents::confirm_add_with(&home, &changed, Os::Unix, any, declared), Err(custom_agents::Why::Shape), "{changed:?}");
+        }
+        // a hand-made agent tied by the page to an entry with no variables is refused too
+        let goose_tied = CustomAgent { id: "goose".into(), label: "goose".into(), program: "goose".into(), args: vec!["acp".into()], install: String::new(), registry: "goose".into() };
+        assert_eq!(custom_agents::confirm_add_with(&home, &goose_tied, Os::Unix, any, declared), Err(custom_agents::Why::Shape));
+        assert!(!custom_agents::store_path(&home).exists());
+        // Add: the card's entry is written with the registry's id and no value
+        custom_agents::confirm_add_with(&home, &card.entry, Os::Unix, any, declared).unwrap();
+        let text = std::fs::read_to_string(custom_agents::store_path(&home)).unwrap();
+        assert!(text.contains("\"registry\": \"auggie\"") && !text.contains("AUGMENT_DISABLE_AUTO_UPDATE"), "{text}");
+        assert_eq!(custom_agents::load(&home, Os::Unix, any).agents, vec![card.entry.clone()]);
+        // once the person's own, its row still lists the names, so the card can replace or remove what is kept
+        let after = list_for(REGISTRY, &pin, MAC, Os::Unix, &rows(), &[card.entry.clone()]);
+        assert_eq!((state_of(&after, "auggie").state, state_of(&after, "auggie").env.len()), (State::Yours, 1));
+        assert_eq!(names_in(REGISTRY, &pin, MAC, Os::Unix, "auggie"), Some(vec!["AUGMENT_DISABLE_AUTO_UPDATE".to_string()]));
+        assert_eq!(names_in(REGISTRY, &pin, MAC, Os::Unix, "no-such-entry"), None);
         std::fs::remove_dir_all(home).unwrap();
     }
 
@@ -866,7 +1031,7 @@ mod tests {
     fn the_module_writes_nothing_and_fetches_nothing() {
         let src = include_str!("acp_registry.rs");
         let code = src.split("#[cfg(test)]").next().unwrap();
-        for word in ["fs::write", "File::create", "confirm_add(", "save(", "Command::new", "http://", "TcpStream", "reqwest", "ureq"] {
+        for word in ["fs::write", "File::create", "confirm_add(", "save(", "Command::new", "http://", "TcpStream", "reqwest", "ureq", "write_in(", "read_in(", "api_link"] {
             assert!(!code.contains(word), "{word}");
         }
     }

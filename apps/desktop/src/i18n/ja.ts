@@ -85,6 +85,7 @@ import { local } from "./ja/local";
 import { look } from "./ja/look";
 import { machine } from "./ja/machine";
 import { machines } from "./ja/machines";
+import { made } from "./ja/made";
 import { make } from "./ja/make";
 import { mark } from "./ja/mark";
 import { mcp } from "./ja/mcp";
@@ -290,6 +291,7 @@ export const ja: Record<Key, string> = {
   ...look,
   ...machine,
   ...machines,
+  ...made,
   ...make,
   ...mark,
   ...mcp,
