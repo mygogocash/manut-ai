@@ -56,6 +56,37 @@ test("Board keeps the columns, one mark per card, quiet empty columns and the vi
   await expect(page.getByTestId("lane-view-list")).toHaveAttribute("aria-pressed", "true");
 });
 
+test("Board takes the page's width: in a wide window every column, and every lane in it, is in view with no sideways scroll", async ({ page }) => {
+  // Seven columns of lanes once sat in the room's reading column (736px): two and a half showed, and a lane in Checked or a later
+  // column was behind a scroll that macOS draws only while it moves.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const ids: string[] = [];
+  for (const [first, then] of [["Add a PromptPay QR to the checkout.", "/kit pass"], ["Round the price list to whole baht.", "/kit fail"], ["Explain how checkout works.", ""]] as const) {
+    const id = await startIn(page, first);
+    if (then) await send(page, id, then);
+    ids.push(id);
+  }
+  await openCode(page);
+  await page.getByTestId("lane-view-board").click();
+  const board = page.getByTestId("lane-board");
+  await expect(board).toBeVisible();
+  for (const id of ids) await expect(board.getByTestId(`lane-${id}`)).toBeVisible();
+  expect(await board.evaluate((b) => b.scrollWidth - b.clientWidth)).toBeLessThanOrEqual(1);
+  for (const column of ["needs", "unseen", "working", "checked", "review", "merged", "removed"]) {
+    await expect(page.getByTestId(`lane-column-${column}`).locator("h3")).toBeInViewport({ ratio: 1 });
+  }
+  for (const id of ids) {
+    const at = (await board.getByTestId(`lane-${id}`).boundingBox())!;
+    expect(at.x).toBeGreaterThanOrEqual(0);
+    expect(at.x + at.width).toBeLessThanOrEqual(1440);
+  }
+  // the list is the reading column again: Board's width is Board's alone
+  await page.getByTestId("lane-view-list").click();
+  await expect(page.getByTestId("lanes")).toBeVisible();
+  const col = await page.getByTestId("page-code").locator(".col").boundingBox();
+  expect(col!.width).toBeLessThanOrEqual(736 + 1);
+});
+
 for (const source of ["click", "keyboard"] as const) test(`${source} opens the asking lane with its card in view and nothing answered, sent or started`, async ({ page }) => {
   const done = await startIn(page, "Add a PromptPay QR to the checkout.");
   await send(page, done, "/kit pass");

@@ -276,3 +276,36 @@ test("at a narrow width the pane goes under the chat, which keeps its box for ty
   const wideSide = await box(page, "lane-pane");
   expect(wideSide.x).toBeGreaterThanOrEqual(wideChat.x + wideChat.width - 2);
 });
+
+test("beside the pane in a narrow window the box's chips never paint over one another, and the approval level reads whole", async ({ page }) => {
+  // 1024 wide keeps the pane beside the chat, which leaves the chat's box narrower than its chips at their full width: the agent's
+  // name, the model, the approval level and Helpers. Before, each chip kept its width while the wrapper it sits in shrank, and they
+  // were drawn over one another.
+  await page.setViewportSize({ width: 1024, height: 720 });
+  const id = await startIn(page, "Add a PromptPay QR to the checkout.");
+  await send(page, id, "/kit pass");
+  await openSession(page, id);
+  await expect(pane(page)).toBeVisible();
+  await ready(page);
+  const row = page.getByTestId("session-chat").locator(".composer-row.bx-row");
+  await expect(row).toBeVisible();
+  // each of the row's own boxes as it is drawn: a wrapper's chip can reach past the wrapper, so the right edge is the wider of the two
+  const drawn = await row.evaluate((el) =>
+    [...el.children]
+      .map((c) => {
+        const r = c.getBoundingClientRect();
+        const chip = c.matches(".bx-w, .ss-pick-w") ? c.firstElementChild?.getBoundingClientRect() : undefined;
+        return { name: String(c.className), left: r.left, right: Math.max(r.right, chip?.right ?? r.right), width: r.width };
+      })
+      .filter((b) => b.width > 0),
+  );
+  // the agent, the model, the approval level and Helpers are all there to be checked
+  expect(drawn.length).toBeGreaterThanOrEqual(6);
+  for (let i = 1; i < drawn.length; i++) {
+    expect(drawn[i].left, `${drawn[i - 1].name} is drawn over ${drawn[i].name}`).toBeGreaterThanOrEqual(drawn[i - 1].right - 0.5);
+  }
+  // the one chip that says what Kit may do without asking is never cut
+  const level = row.getByRole("button", { name: /^Approval level:/ });
+  await expect(level).toBeVisible();
+  expect(await level.evaluate((b) => [...b.querySelectorAll<HTMLElement>(".ss-pick-n")].every((n) => n.scrollWidth <= n.clientWidth))).toBe(true);
+});
