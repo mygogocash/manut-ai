@@ -23,8 +23,16 @@ import { LazyBoundary, PageFallback, retryableLazy } from "./PageFallback";
 
 const SRC = join(__dirname, "..");
 const readSrc = (rel: string) => readFileSync(join(SRC, rel), "utf8");
+const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
 
 describe("route-level lazy desktop pages (Perf Plan #9)", () => {
+  it("escapes regex metacharacters cleanly in import path checks", () => {
+    const pattern = new RegExp(`import\\(["']${escapeRegExp("../pages/A+B")}["']\\)`);
+    expect('import("../pages/A+B")').toMatch(pattern);
+    expect('import("../pages/AAB")').not.toMatch(pattern);
+    expect('import("../pages/AB")').not.toMatch(pattern);
+  });
+
   it("keeps secondary pages and CanvasHost behind retryableLazy() in App.tsx with no static imports", () => {
     const app = readSrc("app/App.tsx");
     const lazyPaths = [
@@ -42,7 +50,7 @@ describe("route-level lazy desktop pages (Perf Plan #9)", () => {
       "../canvas/CanvasHost",
     ];
     for (const path of lazyPaths) {
-      const escaped = path.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+      const escaped = escapeRegExp(path);
       expect(app, `static import of ${path}`).not.toMatch(new RegExp(`^import\\s+[^\\n]*from\\s+["']${escaped}["']`, "m"));
       expect(app, `lazy import of ${path}`).toMatch(new RegExp(`retryableLazy(?:<[^>]+>)?\\(\\(\\)\\s*=>\\s*import\\(["']${escaped}["']\\)`));
     }
