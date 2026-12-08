@@ -52,6 +52,15 @@
   align-items: center;
   gap: 8px;
 }
+/* A quiet line among the acts (Customize's "You can read, correct and remove all of it"): the canvas's .mut and .small, which a
+   page's own sheet scopes under its body (customize.css's .brain), so the bar above the body draws them too. Unstyled, the
+   line was the bar's largest and darkest words, above the page's own tabs. */
+.mpage .acts .mut {
+  color: var(--aui-muted);
+}
+.mpage .acts .small {
+  font-size: var(--fs-13);
+}
 /* The desktop's own: the page scrolls under its top bar, which stays. */
 .mpage-body {
   flex: 1;

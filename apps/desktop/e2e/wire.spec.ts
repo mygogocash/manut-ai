@@ -24,7 +24,12 @@ import { join } from "node:path";
 const NO_BOT_ROW = "a bot's row in the sidebar left with the sidebar (BotRow.tsx is no longer rendered): the BOTS list, its scroll, its slide to the top on a click, and the threads under it have no place in the side menu";
 const NO_DOCK = "the dock of bot tiles left with the sidebar (Dock.tsx is no longer rendered), so its tiles, rings and entrance have nothing to show";
 const NO_REGIONS = "the sidebar's BOTS and TERMINALS regions, each with its own scroll and divider, left with the sidebar: TERMINALS is one list on the Code page, which takes the main column while a terminal is open";
-import { openCode, startDone } from "./start";
+import { codeTab, openCode as openCodePage, startDone } from "./start";
+/** The Code page on its Terminals tab (item 351), where the terminals' list is since the Developer view became one workspace. */
+async function openCode(page: Page): Promise<void> {
+  await openCodePage(page);
+  await codeTab(page, "terminals");
+}
 import { MOCK_PORT } from "./mockPort";
 
 const MOCK = MOCK_PORT;
@@ -858,8 +863,9 @@ test("one running colour: a working thread's spinner is the running terminals' a
 
 test("the usage meter's state is a short bar, never a dot (a red dot means a failed turn only)", async ({ page }) => {
   await open(page);
-  // the marks left the side menu's foot for the Code page (item 85i)
+  // the marks left the side menu's foot for the Code page (item 85i), on its Coding plans tab since item 351
   await page.getByTestId("menu-code").click();
+  await codeTab(page, "plans");
   const marks = page.locator(".usage-dot");
   await expect(page.getByTestId("usage")).toBeVisible();
   for (const el of await marks.all()) {

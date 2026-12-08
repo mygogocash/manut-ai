@@ -734,7 +734,7 @@ project, pictures of a preview), and `:126` (Report a problem, 105). `:73` is st
 | Several windows | done | `docs/paradev-parity.md:228` | `src/windows/secondWindowSetting.ts` (key `manut.secondWindow`), `src/windows/laneProjection.ts` | 163, 191 |  |
 | Source control page: git, gh and glab versions and sign-in | done | `docs/code-editor.md:1970` | `src/settings/SourceControlPage.tsx`; `src-tauri/src/source_tools.rs`; `src-tauri/src/gh_me.rs` | 75 |  |
 | Source control page: git, gh and glab with versions and accounts, how pull requests merge | done | `docs/code-editor.md:265` | `src/settings/SourceControlPage.tsx`; `src-tauri/src/source_tools.rs`; `src/lib/sourceControl.ts` | 75, 100b |  |
-| Stop is Esc and can have other keys | done | `docs/keys.md:22-23` | `src/app/keys.ts` (`stop`) | 99 |  |
+| Stop is Esc and can have other keys (a bare Esc leaves a turn that waits on an ask alone, item 357) | done | `docs/keys.md:22-23` | `src/app/keys.ts` (`stop`) | 99 |  |
 | Submodules never entered by automatic runs; their config is read first | done | `docs/code-editor.md:2153` | `src-tauri/src/lane.rs` risky_setting:394; `src-tauri/src/lane_diff.rs` | 90 |  |
 | Team faces move by the kit's keyframes | done | `docs/motion.md:111-113` | `src/ui/Avatar.tsx`, `e2e/faces.spec.ts` | 85a |  |
 | Team's Pause everyone is a quiet button, not red | done | `docs/design-audit.md:90` | unchecked (the component and its style were not opened; the doc says fixed in 85i) | 85i |  |

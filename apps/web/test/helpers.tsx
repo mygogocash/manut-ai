@@ -84,6 +84,7 @@ export function stubApi(overrides: Partial<PilotApi>): PilotApi {
     webSearch: missing("webSearch"),
     webSignOut: missing("webSignOut"),
     webChatByLink: missing("webChatByLink"),
+    webReceipt: missing("webReceipt"),
     webNotify: missing("webNotify"),
     webNotifyPrefs: missing("webNotifyPrefs"),
     webNotifyDevice: missing("webNotifyDevice"),

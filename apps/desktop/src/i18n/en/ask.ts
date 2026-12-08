@@ -8,4 +8,5 @@ export const ask = {
   "ask.allowThis": "Allow this command?",
   "ask.questions": "{n} questions: {first}",
   "ask.sessionEnded": "this chat has ended",
+  "ask.escWaiting": "{name} is waiting for your answer",
 };

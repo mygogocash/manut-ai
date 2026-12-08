@@ -140,7 +140,8 @@ const fresh = async (page: import("@playwright/test").Page) => {
 };
 
 test("an action can have more keys, a key another action has can be used here instead, and Reset all puts it all back (item 99)", async ({ page }) => {
-  const { mod, shown } = await fresh(page);
+  const { mac, mod, shown } = await fresh(page);
+  const command = mac ? "⇧⌘P" : "Ctrl+Shift+P";
   await page.keyboard.press(`${mod}+,`);
   await shortcutsPage(page);
   const row = page.getByTestId("keys-details");
@@ -168,14 +169,13 @@ test("an action can have more keys, a key another action has can be used here in
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("keys-done")).toHaveText(`${shown("K")} is now for this, and no longer for Command palette: go anywhere, do anything.`);
   await expect(row.getByTestId("keys-now")).toHaveText([shown("B"), shown("K")]);
-  await expect(palette.getByTestId("keys-now")).toHaveText("None");
-  await expect(palette.getByTestId("keys-change")).toHaveText("Set a key");
-  await expect(palette.getByTestId("keys-add")).toHaveCount(0);
+  // Search keeps ⇧⌘P (Ctrl+Shift+P), its second default, which nobody took (item 354)
+  await expect(palette.getByTestId("keys-now")).toHaveText(command);
 
   // Reset on the palette's row is refused while Details has its key: the row says which, and the palette is left as it was
   await palette.getByTestId("keys-reset").click();
   await expect(page.getByTestId("keys-refused")).toHaveText(`${shown("K")} is already used for Show or hide Details.`);
-  await expect(palette.getByTestId("keys-now")).toHaveText("None");
+  await expect(palette.getByTestId("keys-now")).toHaveText(command);
 
   // the new keys work at once, and the palette's old key opens Details now
   await page.keyboard.press(`${mod}+,`);
@@ -192,7 +192,7 @@ test("an action can have more keys, a key another action has can be used here in
   await shortcutsPage(page);
   await page.getByTestId("keys-reset-all").click();
   await expect(page.getByTestId("keys-details").getByTestId("keys-now")).toHaveText(shown("."));
-  await expect(page.getByTestId("keys-search").getByTestId("keys-now")).toHaveText(shown("K"));
+  await expect(page.getByTestId("keys-search").getByTestId("keys-now")).toHaveText([shown("K"), command]);
   await expect(page.getByTestId("keys-reset-all")).toHaveCount(0);
 });
 

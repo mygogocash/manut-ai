@@ -23,22 +23,18 @@ interface Shown {
   open: KeptOpen;
 }
 
-export function LaneFolderRemove({ worktree, status }: { worktree: string; status: LaneStatus }) {
+/** What Remove is, apart from where its button is drawn: the card's link and a row's menu entry both press `press`, and both show `panel`
+ *  under the lane. `offered` is false while the shell cannot remove or the agent is at work (`folderRemovable`), and the folder is `gone`
+ *  once it is removed. */
+export function useFolderRemove(worktree: string, status: LaneStatus) {
   const home = useSessions().home;
   const [shown, setShown] = useState<Shown | null>(null);
   const [gone, setGone] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const host = getHost();
-  if (!host.laneStatus || !host.laneRemove || !folderRemovable(status)) return null;
-  if (gone) {
-    return (
-      <p className="mut lline" role="status" data-testid="lane-folder-gone">
-        {t("lane.folder.gone")}
-      </p>
-    );
-  }
+  const offered = !!host.laneStatus && !!host.laneRemove && folderRemovable(status);
 
-  const ask = async () => {
+  const press = async () => {
     if (shown) {
       setShown(null);
       return;
@@ -73,13 +69,13 @@ export function LaneFolderRemove({ worktree, status }: { worktree: string; statu
     }
   };
 
-  return (
+  const panel = (
     <>
-      <p className="mut lline" data-testid="lane-folder">
-        <button type="button" className="lk" aria-expanded={!!shown} onClick={() => void ask()} data-testid="lane-folder-remove">
-          {t("lane.folder.remove")}
-        </button>
-      </p>
+      {gone && (
+        <p className="mut lline" role="status" data-testid="lane-folder-gone">
+          {t("lane.folder.gone")}
+        </p>
+      )}
       {error && (
         <p className="mut lline" role="alert" data-testid="lane-folder-error">
           {t("lane.folder.unread", { error })}
@@ -95,6 +91,23 @@ export function LaneFolderRemove({ worktree, status }: { worktree: string; statu
           onCancel={() => setShown(null)}
         />
       )}
+    </>
+  );
+  return { offered, gone, expanded: !!shown, press: () => void press(), panel };
+}
+
+export function LaneFolderRemove({ worktree, status }: { worktree: string; status: LaneStatus }) {
+  const r = useFolderRemove(worktree, status);
+  if (!r.offered) return null;
+  if (r.gone) return r.panel;
+  return (
+    <>
+      <p className="mut lline" data-testid="lane-folder">
+        <button type="button" className="lk" aria-expanded={r.expanded} onClick={r.press} data-testid="lane-folder-remove">
+          {t("lane.folder.remove")}
+        </button>
+      </p>
+      {r.panel}
     </>
   );
 }

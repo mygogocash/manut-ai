@@ -18,6 +18,7 @@
 import { Button } from "@manut/ui-kit";
 import { RequestStackChip } from "../tasks/StackChip";
 import "./lanestep.css";
+import { useEffect } from "react";
 import { createPortal } from "react-dom";
 import { t } from "../i18n";
 import { titlesFor, useTitleModel } from "../lib/titleModel";
@@ -38,6 +39,7 @@ import { flowProps, ReviewView, useReviewFlow, type ReviewFlow } from "./Review"
 import { OwnerStepView, OwnerWho, useOwnerClock, useOwnerRead } from "./ownerButton";
 import { ownerStep } from "./ownerStep";
 import { showsCode, type CodeView } from "./viewChoice";
+import { offerLaneReview } from "./laneReview";
 
 /** The two steps a lane's branch can be at, each one ask (item 75). */
 export type StepButton = "review" | "merge";
@@ -192,6 +194,10 @@ export function LaneTop({ root, worktree, branch, title, slot, view = "developer
   const judged = (now: number) => ownerStep({ next, source: pull?.source ?? null, read: reads.read, failed: reads.failed, refused: flow.refusedRead, now });
   const now = useOwnerClock(owner ? judged(Date.now()).until : null);
   const os = judged(now);
+  // The palette's "Put up for review" presses this same button's flow (item 354): offered only while the button is Put up for review
+  // and its step is closed, so a second press never starts a draft over one on screen. `flow` is one object per lane.
+  const offered = flow.can && next.button === "review" && flow.get().at === "closed";
+  useEffect(() => (offered ? offerLaneReview({ lane: worktree, press: () => pressStep(flow, "review") }) : undefined), [offered, flow, worktree]);
   if (owner) {
     // read when Ask makes the merge's ask: with no Merge offered there is no mark, and the owner's flow then asks nothing
     flow.mark = os.mark;
