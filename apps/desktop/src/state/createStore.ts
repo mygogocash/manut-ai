@@ -242,6 +242,9 @@ export interface Actions {
   /** The Artifacts page (item 83): the shop's public links, and a publish or a removal of one by the id of the ask the person
    *  settled with a yes (src/runtime/artifactAsks.ts). Nothing else can publish or remove a link. */
   artifactsList(): Promise<OpMap["artifacts.list"]["result"]>;
+  /** What the team made (item 237q, runtime/made.ts): a page of the viewed workspace's posts, pages, sheets and files, newest
+   *  first, after the item `after` names. */
+  madeList(after: string | null): Promise<OpMap["made.list"]["result"]>;
   /** Manut's update feed (item 333a): a page of the posts of the shop the switcher shows, newest first, older than `before`. */
   updatesList(before?: string): Promise<OpMap["updates.list"]["result"]>;
   /** Manut's daily summary switch (item 333b), the owner's alone: `summary` is null for a helper. */
@@ -1677,6 +1680,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     routineAllowNightReplies: (shop, routine) => bridge.request("routine.allowNightReplies", { shop, routine }),
     routineStopNightReplies: (shop, routine) => bridge.request("routine.stopNightReplies", { shop, routine }),
     artifactsList: () => bridge.request("artifacts.list", {}),
+    madeList: (after) => bridge.request("made.list", after ? { after } : {}),
     updatesList: (before) => bridge.request("updates.list", before === undefined ? {} : { before }),
     updatesSummary: () => bridge.request("updates.summary", {}),
     updatesSetSummary: (p) => bridge.request("updates.setSummary", p),

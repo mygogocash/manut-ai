@@ -86,6 +86,7 @@ import { local } from "./en/local";
 import { look } from "./en/look";
 import { machine } from "./en/machine";
 import { machines } from "./en/machines";
+import { made } from "./en/made";
 import { make } from "./en/make";
 import { mark } from "./en/mark";
 import { mcp } from "./en/mcp";
@@ -290,6 +291,7 @@ export const en = {
   ...look,
   ...machine,
   ...machines,
+  ...made,
   ...make,
   ...mark,
   ...mcp,
