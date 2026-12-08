@@ -7,6 +7,7 @@
         "ACRE / Agoragentic"
       ],
       "description": "Agent marketplace with 174+ AI capabilities. Browse, invoke, and pay for agent services settled in USDC on Base L2.",
+      "env": [],
       "id": "agoragentic-acp",
       "install": "",
       "label": "",
@@ -28,6 +29,7 @@
         "tao12345666333"
       ],
       "description": "ACP wrapper for Amp - the frontier coding agent",
+      "env": [],
       "id": "amp-acp",
       "install": "",
       "label": "Amp",
@@ -49,6 +51,7 @@
         "Google LLC"
       ],
       "description": "Google’s AI coding agent",
+      "env": [],
       "id": "antigravity-acp",
       "install": "",
       "label": "",
@@ -72,16 +75,22 @@
         "Augment Code <support@augmentcode.com>"
       ],
       "description": "Augment Code's powerful software agent, backed by industry-leading context engine",
+      "env": [
+        {
+          "name": "AUGMENT_DISABLE_AUTO_UPDATE",
+          "suggested": "1"
+        }
+      ],
       "id": "auggie",
       "install": "npm install -g @augmentcode/auggie@0.37.0",
       "label": "Auggie CLI",
       "license": "proprietary",
       "name": "Auggie CLI",
-      "note": "AUGMENT_DISABLE_AUTO_UPDATE",
+      "note": "",
       "program": "auggie",
       "repository": "https://github.com/augmentcode/auggie",
       "sha256": "",
-      "state": "env",
+      "state": "offered",
       "version": "0.37.0",
       "via": "npx",
       "website": "https://www.augmentcode.com/"
@@ -95,6 +104,7 @@
         "Autohand AI"
       ],
       "description": "Autohand Code CLI with native ACP support",
+      "env": [],
       "id": "autohand",
       "install": "",
       "label": "Autohand Code",
@@ -118,6 +128,7 @@
         "IBM"
       ],
       "description": "IBM Bob is your AI-Powered Development Partner",
+      "env": [],
       "id": "bob",
       "install": "npm install -g @ibm/bob@2.1.0",
       "label": "Bob",
@@ -141,6 +152,7 @@
         "JetBrains"
       ],
       "description": "ACP wrapper for Anthropic's Claude",
+      "env": [],
       "id": "claude-acp",
       "install": "",
       "label": "",
@@ -162,6 +174,7 @@
         "Cline Bot Inc."
       ],
       "description": "Autonomous coding agent CLI - capable of creating/editing files, running commands, using the browser, and more",
+      "env": [],
       "id": "cline",
       "install": "",
       "label": "",
@@ -185,6 +198,7 @@
         "Tencent Cloud"
       ],
       "description": "Tencent Cloud's official intelligent coding tool",
+      "env": [],
       "id": "codebuddy-code",
       "install": "npm install -g @tencent-ai/codebuddy-code@2.187.0",
       "label": "Codebuddy Code",
@@ -208,6 +222,7 @@
         "Zed Industries"
       ],
       "description": "ACP adapter for OpenAI's coding assistant",
+      "env": [],
       "id": "codex-acp",
       "install": "",
       "label": "",
@@ -232,6 +247,7 @@
         "Snowflake"
       ],
       "description": "Snowflake's Cortex Code coding agent",
+      "env": [],
       "id": "cortex-code",
       "install": "",
       "label": "Cortex Code",
@@ -253,6 +269,7 @@
         "Corust AI <support@corust.ai>"
       ],
       "description": "Co-building with a seasoned Rust partner.",
+      "env": [],
       "id": "corust-agent",
       "install": "",
       "label": "Corust Agent",
@@ -276,6 +293,7 @@
         "Thomas Wood"
       ],
       "description": "Minimal ACP Native Coding Agent",
+      "env": [],
       "id": "crow-cli",
       "install": "",
       "label": "crow-cli",
@@ -297,6 +315,7 @@
         "Cursor"
       ],
       "description": "Cursor's coding agent",
+      "env": [],
       "id": "cursor",
       "install": "",
       "label": "",
@@ -318,6 +337,7 @@
         "LangChain"
       ],
       "description": "Batteries-included AI coding and general purpose agent powered by LangChain.",
+      "env": [],
       "id": "deepagents",
       "install": "",
       "label": "",
@@ -341,6 +361,7 @@
         "Cognition"
       ],
       "description": "Devin CLI coding agent by Cognition",
+      "env": [],
       "id": "devin",
       "install": "",
       "label": "Devin",
@@ -364,6 +385,7 @@
         "ArcShips"
       ],
       "description": "A coding agent that puts leading models at your command.",
+      "env": [],
       "id": "dimcode",
       "install": "npm install -g dimcode@0.5.35",
       "label": "DimCode",
@@ -387,6 +409,7 @@
         "Dirac Delta Labs"
       ],
       "description": "Reduces API costs by more than 50%, produces better and faster work. Uses Hash anchored parallel edits, AST manipulation and a whole lot of neat optimizations. Fully Open Source.",
+      "env": [],
       "id": "dirac",
       "install": "npm install -g dirac-cli@0.6.2",
       "label": "Dirac",
@@ -412,16 +435,17 @@
         "Factory AI"
       ],
       "description": "Factory Droid - AI coding agent powered by Factory AI",
+      "env": [],
       "id": "factory-droid",
       "install": "npm install -g droid@1.21.1",
       "label": "Factory Droid",
       "license": "proprietary",
       "name": "Factory Droid",
-      "note": "DROID_DISABLE_AUTO_UPDATE, FACTORY_DROID_AUTO_UPDATE_ENABLED",
+      "note": "exec --output-format acp-daemon",
       "program": "droid",
       "repository": "",
       "sha256": "",
-      "state": "env",
+      "state": "start",
       "version": "1.21.1",
       "via": "npx",
       "website": "https://factory.ai/product/cli"
@@ -433,6 +457,7 @@
         "enquiries@fast-agent.ai"
       ],
       "description": "Code and build agents with comprehensive multi-provider support",
+      "env": [],
       "id": "fast-agent",
       "install": "",
       "label": "",
@@ -454,6 +479,7 @@
         "Google"
       ],
       "description": "Google's official CLI for Gemini",
+      "env": [],
       "id": "gemini",
       "install": "",
       "label": "",
@@ -475,6 +501,7 @@
         "GitHub"
       ],
       "description": "GitHub's AI pair programmer",
+      "env": [],
       "id": "github-copilot-cli",
       "install": "",
       "label": "",
@@ -496,6 +523,7 @@
         "Stefan de Vogelaere"
       ],
       "description": "ACP agent powered by Zhipu AI's GLM Coding Plan models (glm-5.1, glm-5-turbo, glm-4.7, glm-4.5-air). Supports streaming, tool calls, mid-session model switching, image input via Z.AI Coding Plan Vision MCP, and session load/fork/resume with on-disk persistence.",
+      "env": [],
       "id": "glm-acp-agent",
       "install": "npm install -g glm-acp-agent@1.17.1",
       "label": "GLM Agent",
@@ -519,6 +547,7 @@
         "Block"
       ],
       "description": "A local, extensible, open source AI agent that automates engineering tasks",
+      "env": [],
       "id": "goose",
       "install": "",
       "label": "goose",
@@ -540,6 +569,7 @@
         "xAI"
       ],
       "description": "xAI's coding agent and CLI",
+      "env": [],
       "id": "grok-build",
       "install": "",
       "label": "",
@@ -564,6 +594,7 @@
         "Burin Labs"
       ],
       "description": "Harn runs .harn agent pipelines as a native ACP coding agent over stdio.",
+      "env": [],
       "id": "harn",
       "install": "",
       "label": "Harn",
@@ -587,6 +618,7 @@
         "JetBrains"
       ],
       "description": "AI Coding Agent by JetBrains",
+      "env": [],
       "id": "junie",
       "install": "",
       "label": "Junie",
@@ -610,6 +642,7 @@
         "Kilo Code"
       ],
       "description": "The open source coding agent",
+      "env": [],
       "id": "kilo",
       "install": "npm install -g @kilocode/cli@7.8.32",
       "label": "Kilo",
@@ -634,6 +667,7 @@
         "Kimchi"
       ],
       "description": "Coding agent powered by multi-model orchestration",
+      "env": [],
       "id": "kimchi",
       "install": "",
       "label": "Kimchi",
@@ -655,6 +689,7 @@
         "Moonshot AI"
       ],
       "description": "Archived by Moonshot AI. Use Kimi Code instead",
+      "env": [],
       "id": "kimi",
       "install": "",
       "label": "",
@@ -676,6 +711,7 @@
         "Moonshot AI"
       ],
       "description": "Moonshot AI's next-gen coding agent",
+      "env": [],
       "id": "kimi-code",
       "install": "",
       "label": "",
@@ -699,6 +735,7 @@
         "Amazon"
       ],
       "description": "The Kiro coding agent",
+      "env": [],
       "id": "kiro",
       "install": "",
       "label": "Kiro CLI",
@@ -722,6 +759,7 @@
         "MiniMax"
       ],
       "description": "MiniMax Code is an AI coding agent with Agent Client Protocol support.",
+      "env": [],
       "id": "minimax-code",
       "install": "npm install -g @minimax-ai/code-acp@0.7.10",
       "label": "MiniMax Code",
@@ -743,6 +781,7 @@
         "femto"
       ],
       "description": "An enhanced AI code assistant built on the Minion framework with rich development tools",
+      "env": [],
       "id": "minion-code",
       "install": "",
       "label": "",
@@ -764,6 +803,7 @@
         "Mistral AI"
       ],
       "description": "Mistral's open-source coding assistant",
+      "env": [],
       "id": "mistral-vibe",
       "install": "",
       "label": "Mistral Vibe",
@@ -787,16 +827,22 @@
         "Meta"
       ],
       "description": "Meta's coding agent, built for Muse Spark",
+      "env": [
+        {
+          "name": "MUSE_EXPERIMENTAL_ACP",
+          "suggested": "on"
+        }
+      ],
       "id": "muse-code",
       "install": "",
       "label": "Muse Code",
       "license": "proprietary",
       "name": "Muse Code",
-      "note": "MUSE_EXPERIMENTAL_ACP",
+      "note": "",
       "program": "muse",
       "repository": "",
       "sha256": "51224e835fccf2ba8c1abe9c2957b187252050a0b7315e0b1ee4cdcd2f090494",
-      "state": "env",
+      "state": "offered",
       "version": "1.4.24",
       "via": "binary",
       "website": "https://dev.meta.ai/docs/muse-code"
@@ -810,6 +856,7 @@
         "Compass AI"
       ],
       "description": "Nova by Compass AI - a fully-fledged software engineer at your command",
+      "env": [],
       "id": "nova",
       "install": "npm install -g @compass-ai/nova@1.1.69",
       "label": "Nova",
@@ -831,6 +878,7 @@
         "Anomaly"
       ],
       "description": "The open source coding agent",
+      "env": [],
       "id": "opencode",
       "install": "",
       "label": "",
@@ -852,6 +900,7 @@
         "Anomaly"
       ],
       "description": "Compatibility entry for existing opencode-v2 installations. Select OpenCode (opencode) for new installations.",
+      "env": [],
       "id": "opencode-v2",
       "install": "",
       "label": "",
@@ -873,6 +922,7 @@
         "Sergii Kozak <svkozak@gmail.com>"
       ],
       "description": "ACP adapter for pi coding agent",
+      "env": [],
       "id": "pi-acp",
       "install": "",
       "label": "",
@@ -896,6 +946,7 @@
         "Poolside <feedback@poolside.ai>"
       ],
       "description": "Poolside's coding agent",
+      "env": [],
       "id": "poolside",
       "install": "",
       "label": "Poolside",
@@ -919,6 +970,7 @@
         "Qoder AI"
       ],
       "description": "AI coding assistant with agentic capabilities",
+      "env": [],
       "id": "qoder",
       "install": "npm install -g @qoder-ai/qodercli@1.1.99",
       "label": "Qoder CLI",
@@ -940,6 +992,7 @@
         "Alibaba Qwen Team"
       ],
       "description": "Alibaba's Qwen coding assistant",
+      "env": [],
       "id": "qwen-code",
       "install": "",
       "label": "",
@@ -961,6 +1014,7 @@
         "smbCloud"
       ],
       "description": "Local-first coding agent. Runs entirely on your machine with optional on-device LLM inference via Onde.",
+      "env": [],
       "id": "sigit",
       "install": "npm install -g @smbcloud/sigit@1.7.10",
       "label": "siGit Code",
@@ -984,6 +1038,7 @@
         "Stakpak Team <contact@stakpak.dev>"
       ],
       "description": "Open-source DevOps agent in Rust with enterprise-grade security",
+      "env": [],
       "id": "stakpak",
       "install": "",
       "label": "Stakpak",
@@ -1005,6 +1060,7 @@
         "vinhnx"
       ],
       "description": "An open-source coding agent with LLM-native code understanding and robust shell safety. Supports multiple LLM providers with automatic failover and efficient context management.",
+      "env": [],
       "id": "vtcode",
       "install": "",
       "label": "",

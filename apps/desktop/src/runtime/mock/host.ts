@@ -43,6 +43,7 @@ import type {
 import type { NodeSessionResult } from "../../harness/session";
 import { firstWords, type ThreadEvent, type ThreadOps } from "../../threads/types";
 import type { MemoryFact, MemorySource } from "../memory";
+import { pageOf, type MadeItem, type MadeStatus } from "../made";
 import type { ActivityEvent, Job, JobNextAct, JobStage, PausedJob, TeamState } from "../mission";
 import { MAX_ROUTINES, MAX_WORDS, newRoutineRefusal, type NewRoutineRefusal, type RoutineLastRun, type RoutineRow } from "../routines";
 import { proposeFromWords, type WordsRefusal } from "./routineWords";
@@ -679,6 +680,25 @@ export class MockHost {
 
   /** A job as the runtime reports it now: one that Pause everyone stopped reads "paused" from the moment of the pause. A job
    *  that ended badly lists what Practice can do next for it (item 237o). */
+  /** Everything the sample jobs made (item 237q), each with its job's stage and time now: still working with nothing to show is
+   *  `making`; a post or page that went out is `live`; one that went only to the owner or was checked is `done`; anything else
+   *  waits for the owner, `draft`. The chat is the job's member's, with the job beside it. */
+  private madeItems(): MadeItem[] {
+    const seeds = new Map(JOB_SEED.map((s) => [s.id, s.made ?? []] as const));
+    return this.jobs.flatMap((raw) => {
+      const job = this.jobView(raw);
+      return (seeds.get(job.id) ?? []).map((m, i): MadeItem => {
+        const status: MadeStatus = !m.body
+          ? "making"
+          : job.stage === "sent" || job.stage === "checked"
+            ? (m.kind === "post" || m.kind === "page") && job.recipients.length > 0 ? "live" : "done"
+            : "draft";
+        return { id: `${job.id}:${i}`, kind: m.kind, title: m.title, who: job.bot, at: job.at, status, body: m.body ? copy(m.body) : null,
+          chat: { bot: job.bot, job: job.id } };
+      });
+    });
+  }
+
   private jobView(j: Job): Job {
     const since = this.heldSince(j);
     if (since === null) {
@@ -1869,6 +1889,13 @@ export class MockHost {
     // Practice's lists hold everything the sample shop has and never say there is more, so no screen asks; if one did, there is
     // nothing older to read.
     "jobs.older": () => ({ older: "end" as const }),
+    // What the team made (item 237q): read from the sample jobs and what each made (seed.ts `made`), so an item's status and time
+    // are its job's as the job view says them now. Only the sample workspace's team made these: any other workspace the person
+    // views (one they help at, one they made) lists nothing of them. Practice keeps every kind, so nothing is missing.
+    "made.list": (p) => {
+      const all = this.shop === OWN_SHOP ? this.madeItems() : [];
+      return { shop: this.shop, ...pageOf(all, typeof p?.after === "string" ? p.after : null), missing: [] };
+    },
     // Practice's demo jobs are told, not run by a model, so there is nothing to do again: no job view offers it, and an op sent
     // anyway is "not yet" (docs/connected-writes.md, 5: Practice's job view asks the member's demo thread instead).
     "jobs.redo": () => { throw new OpError("not_yet", t("rt.notYet")); },

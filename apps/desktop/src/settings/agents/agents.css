@@ -213,6 +213,49 @@
   max-width: 260px;
   text-align: right;
 }
+/* item 263c: a row with variables wraps, so its card takes the row's whole width under the name */
+.areg-row:has(.areg-env) {
+  flex-wrap: wrap;
+}
+.areg-acts {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.areg-env {
+  flex: 1 0 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 4px 0 2px 26px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.areg-env-note {
+  margin: 0;
+}
+.areg-env-var {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.areg-env-name {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.areg-env-row {
+  display: flex;
+  gap: 6px;
+}
+.areg-env-row .ag-in {
+  flex: 1;
+}
+.areg-env-sug,
+.areg-env-err {
+  font-size: var(--fs-12);
+}
 .areg-foot {
   margin: 6px 10px 0;
   font-size: var(--fs-12);

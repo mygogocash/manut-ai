@@ -4006,7 +4006,7 @@ fn decide_on(rules: &[(String, String, String)], tool: &str, input: &str, fold: 
     /// A person's own agent's row (item 263): added by hand or from the ACP registry, both made by
     /// `custom_agents::adapter_row`.
     fn mine() -> &'static AcpAgent {
-        crate::custom_agents::adapter_row(&crate::custom_agents::CustomAgent { id: "goose".into(), label: "goose".into(), program: "goose".into(), args: vec!["acp".into()], install: String::new() })
+        crate::custom_agents::adapter_row(&crate::custom_agents::CustomAgent { id: "goose".into(), label: "goose".into(), program: "goose".into(), args: vec!["acp".into()], install: String::new(), registry: String::new() })
     }
 
     /// Opens a conversation of `a` with a message waiting, answering `session/new` with `new`'s result; what manut wrote.

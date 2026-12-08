@@ -33,7 +33,19 @@ export interface RegistryOffer {
   via: RegistryVia;
   archive: string;
   sha256: string;
+  /** offered / yours: the variables the entry names (item 263c), each needing a value the person keeps before Add */
+  env: RegistryEnvVar[];
 }
+
+/** One variable a registry entry names (acp_registry.rs `EnvVar`): its name, and the registry's own value as a suggestion
+ *  (public text of the pinned copy, "" when it is long or not printable). Never a value the person kept. */
+export interface RegistryEnvVar {
+  name: string;
+  suggested: string;
+}
+
+/** The longest value kept for a variable, in UTF-8 bytes (acp_env.rs `VALUE_MAX`). */
+export const ACP_ENV_VALUE_MAX = 4096;
 
 /** Where the pinned copy came from (acp_registry.rs `PinInfo`). */
 export interface RegistryPin {
@@ -150,6 +162,8 @@ export function registryError(e: unknown): string {
   const text = e instanceof Error ? e.message : String(e ?? "");
   if (text === "why:registry") return t("acpreg.gone");
   if (text === "why:interp") return t("acpreg.interp");
+  if (text === "why:env") return t("acpreg.envNeeded");
+  if (text === "keychain") return t("acpreg.envUnread");
   return whyText(e);
 }
 

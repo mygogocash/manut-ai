@@ -13,7 +13,11 @@ import { RemovalIntent } from "../runtime/removalIntent";
 // stops the publish and is named (a key never shown). Otherwise the ask shows every file with its size and each script marked, and
 // its Yes is held back until every file was opened or "I have looked at every file" is ticked (runtime/fileReview.ts). While Settings
 // › Artifacts › Allow sharing skills by link is off, or the API does not publish skills, the picker says why and reads nothing.
-import { useCallback, useEffect, useRef, useState } from "react";
+//
+// What the team made (item 237q, MadeList.tsx) is listed above the links: every post, page, sheet and file of the workspace shown,
+// opened in a canvas beside the list. Its Share… opens the same publish ask with the item's own text, never a link by itself; in
+// Practice the ask is shown with its Yes off, since Practice publishes nothing. Its read is dropped when the workspace changes.
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { t } from "../i18n";
 import { artifactSettings, useArtifactSettings } from "../lib/artifactLinks";
 import { openExternal } from "../lib/openExternal";
@@ -23,7 +27,12 @@ import type { ArtifactLink, RemovePlan, SharePlan } from "../runtime/artifacts";
 import { useSignIn } from "../runtime/link";
 import { askToShareSkills, reviewOf } from "../runtime/artifactAsks";
 import type { FileReview } from "../runtime/fileReview";
-import { bundleWords } from "../runtime/http/artifacts";
+import { bundleWords, refusal } from "../runtime/http/artifacts";
+import { memberName } from "../runtime/http/view";
+import { copyText, sharePlanOf, type MadeItem } from "../runtime/made";
+import { shareRefusal } from "../runtime/artifacts";
+import { MadeLoader, type MadeChip, type MadeState } from "./made";
+import { MadeView } from "./MadeList";
 import type { ReadSkill, SkillsPlan } from "../runtime/skillBundle";
 import { getHost } from "../sessions/host";
 import { agentLabel } from "../sessions/agents";
@@ -36,7 +45,7 @@ import "./artifacts.css";
 
 /** The ask on screen: to publish a page, or to remove a link. */
 export type ArtifactAsk =
-  | { kind: "share"; id: string; plan: SharePlan }
+  | { kind: "share"; id: string; plan: SharePlan; practice?: boolean }
   | { kind: "remove"; id: string; plan: RemovePlan }
   | { kind: "skills"; id: string; plan: SkillsPlan };
 
@@ -74,6 +83,8 @@ export interface ArtifactsViewProps {
   onRemove: (link: ArtifactLink) => void;
   onSettings: () => void;
   onRetry: () => void;
+  /** what the team made (item 237q), drawn above the links; absent where a surface has none */
+  made?: ReactNode;
   /** sharing skills (item 84); absent where a surface has none */
   picking?: SkillPick | null;
   skills?: SkillsReview;
@@ -196,8 +207,13 @@ function AskPanel({ ask, busy, onAnswer, skills }: { ask: ArtifactAsk; busy: boo
         <p className="art-warn" data-testid="art-ask-public">
           {t("art.ask.public")}
         </p>
+        {ask.practice && (
+          <p className="art-warn" data-testid="art-ask-practice">
+            {t("made.practiceAsk")}
+          </p>
+        )}
         <div className="art-btns">
-          <button type="button" className="btn dark" disabled={busy} onClick={() => onAnswer(true)} data-testid="art-ask-yes">
+          <button type="button" className="btn dark" disabled={busy || ask.practice === true} onClick={() => onAnswer(true)} data-testid="art-ask-yes">
             {t("art.ask.yes")}
           </button>
           <button type="button" className="btn" autoFocus disabled={busy} onClick={() => onAnswer(false)} data-testid="art-ask-no">
@@ -274,6 +290,7 @@ export function ArtifactsView(p: ArtifactsViewProps) {
             {p.notice}
           </p>
         )}
+        {p.made}
         {ready && p.links.length === 0 && (
           <Empty
             icon={<MenuIcon row="artifacts" />}
@@ -350,6 +367,7 @@ export function ArtifactsPage() {
   const signIn = useSignIn(origin);
   // Links are made only through the API: Practice, and the WebSocket bridge used in development, have none to make.
   const before = gate(settings.publish, kind !== "http" || origin === null, signIn);
+  const blocked = before?.kind ?? null;
   const [state, setState] = useState<ArtifactsState>({ kind: "reading" });
   const [links, setLinks] = useState<ArtifactLink[]>([]);
   const [ask, setAsk] = useState<ArtifactAsk | null>(null);
@@ -367,6 +385,40 @@ export function ArtifactsPage() {
   const removalIntent = useRef<RemovalIntent | null>(null);
   const askRef = useRef<ArtifactAsk | null>(null);
   askRef.current = ask;
+  const bots = useStore().bots;
+  // What the team made (item 237q): read for the workspace shown, again when it changes; a read for the one before is dropped.
+  const [made, setMade] = useState<MadeState>({ kind: "reading" });
+  const [chip, setChip] = useState<MadeChip>("all");
+  const [openItem, setOpenItem] = useState<string | null>(null);
+  const [madeCopied, setMadeCopied] = useState(false);
+  const [madeNote, setMadeNote] = useState<string | null>(null);
+  const loader = useRef<MadeLoader | null>(null);
+  loader.current ??= new MadeLoader((after) => getStore().actions.madeList(after), setMade);
+  // The workspace a Share… began for, read again after its ask is opened; and where focus goes back when its ask closes.
+  const viewingRef = useRef(viewing);
+  viewingRef.current = viewing;
+  const shareOpener = useRef<HTMLElement | null>(null);
+  const madeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    const l = loader.current;
+    if (!l) return;
+    setChip("all");
+    setOpenItem(null);
+    setMadeNote(null);
+    setMadeCopied(false);
+    void l.reload();
+    return () => l.drop();
+    // Read again for another workspace, and when the sign-in or the switch changes, so nothing read before a sign-out stays shown.
+  }, [viewing, blocked]);
+
+  // Focus goes back to the Share… that opened an ask once the ask closes, whichever way it closed.
+  useEffect(() => {
+    if (ask !== null || !shareOpener.current) return;
+    const el = shareOpener.current;
+    shareOpener.current = null;
+    if (el.isConnected) el.focus();
+  }, [ask]);
 
   const load = useCallback(async () => {
     // Read again at the moment of sending: the switch may have gone off since the page drew.
@@ -382,7 +434,6 @@ export function ArtifactsPage() {
     }
   }, []);
 
-  const blocked = before?.kind ?? null;
   useEffect(() => {
     // Another shop, or the switch or sign-in gone: an ask about what was shown before is taken back, so it can settle nothing.
     const open = askRef.current;
@@ -411,6 +462,7 @@ export function ArtifactsPage() {
     else if (askRef.current) void withdrawArtifactAsk(askRef.current.id);
     removalIntent.current = null;
     if (timer.current) clearTimeout(timer.current);
+    if (madeTimer.current) clearTimeout(madeTimer.current);
   }, []);
 
   const shown: ArtifactsState = before ?? state;
@@ -474,6 +526,52 @@ export function ArtifactsPage() {
   };
 
   const review = ask?.kind === "skills" ? reviewOf(ask.id) : null;
+
+  /** Share… on something the team made: the publish ask, showing exactly the page it would be, or why it cannot be asked now.
+   *  In Practice the ask is shown with its Yes off. Nothing is published here: only a yes to the ask reaches the runtime. */
+  const shareMade = async (item: MadeItem) => {
+    if (ask || busy || picking || made.kind !== "ready") return;
+    setMadeNote(null);
+    setError(null);
+    setNotice(null);
+    const practice = shown.kind === "practice";
+    const why = blockedReason(shown);
+    if (why !== null && !practice) return setMadeNote(why);
+    // The links and the list must be the same workspace's: a page of one is never published as the other's.
+    const target = practice ? made.shop : shop;
+    if (target === null || (made.shop !== null && made.shop !== target)) return setMadeNote(t("made.err.moved"));
+    const plan = sharePlanOf(item, target);
+    if (!plan) return;
+    const refused = shareRefusal(plan);
+    if (refused) return setMadeNote(refusal(refused).message);
+    const at = viewingRef.current;
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const id = await askToShare(plan);
+    // The workspace changed, or another ask opened, while this one was opened: it is taken back, so it can settle nothing.
+    if (viewingRef.current !== at || askRef.current !== null) {
+      void withdrawArtifactAsk(id);
+      return;
+    }
+    shareOpener.current = opener;
+    setAsk({ kind: "share", id, plan, ...(practice ? { practice: true } : {}) });
+  };
+
+  const copyMade = (item: MadeItem) => {
+    const text = copyText(item);
+    if (text === null) return;
+    setMadeNote(null);
+    const at = viewingRef.current;
+    const done = (ok: boolean) => {
+      if (viewingRef.current !== at) return;
+      if (!ok) return setMadeNote(t("made.copyFailed"));
+      setMadeCopied(true);
+      if (madeTimer.current) clearTimeout(madeTimer.current);
+      madeTimer.current = setTimeout(() => setMadeCopied(false), COPIED_MS);
+    };
+    const clip = navigator.clipboard;
+    if (!clip) return done(false);
+    void clip.writeText(text).then(() => done(true), () => done(false));
+  };
 
   const answer = async (yes: boolean) => {
     if (!ask || busy) return;
@@ -615,6 +713,39 @@ export function ArtifactsPage() {
           setState({ kind: "reading" });
           void load();
         }}
+        made={
+          <MadeView
+            state={made}
+            chip={chip}
+            open={openItem}
+            nowMs={Date.now()}
+            copied={madeCopied}
+            note={madeNote}
+            canShare={ask === null && !busy && !picking}
+            nameOf={(bot) => bots.find((b) => b.name === bot)?.display_name || memberName(bot)}
+            onChip={(c) => setChip(c)}
+            onOpen={(id) => {
+              setOpenItem(id);
+              setMadeCopied(false);
+              setMadeNote(null);
+            }}
+            onRetry={() => void loader.current?.reload()}
+            onMore={() => void loader.current?.more()}
+            onChat={(item) => {
+              const c = item.chat;
+              if (!c) return;
+              const store = getStore();
+              const at = store.getState().shops.current;
+              // The job opens beside the chat only if the workspace it belongs to is still the one shown once the chat loaded.
+              void store.actions.selectBot(c.bot).then(() => {
+                if (c.job && store.getState().shops.current === at) store.actions.openJob(c.job);
+              });
+            }}
+            onCopy={copyMade}
+            onShare={(item) => void shareMade(item)}
+            onAsk={() => void getStore().actions.selectBot("buddy")}
+          />
+        }
       />
     </>
   );

@@ -186,6 +186,15 @@ where
 /// The command a chat runs: `argv` in `cwd` on pipes, with the child `PATH` and the chosen account's home
 /// variable (`account_env`, empty for the CLI's own login), the same env a terminal session gets. Nothing
 /// else is added.
+/// A custom agent's environment: the account's, then its registry entry's kept values (`acp_env::for_start`), moved into
+/// one buffer that is wiped when dropped. A registry name never repeats an account's variable (`acp_env::name_ok` refuses
+/// every account home variable), so neither covers the other.
+fn with_registry_env(account_env: &[(String, String)], mut kept: zeroize::Zeroizing<Vec<(String, String)>>) -> zeroize::Zeroizing<Vec<(String, String)>> {
+    let mut env = zeroize::Zeroizing::new(account_env.to_vec());
+    env.append(&mut kept);
+    env
+}
+
 pub(crate) fn command_for(argv: &[OsString], cwd: &Path, path_env: Option<OsString>, account_env: &[(String, String)]) -> Result<Command, String> {
     let (prog, rest) = argv.split_first().ok_or("empty argv")?;
     let mut cmd = Command::new(prog);
@@ -1171,6 +1180,10 @@ impl ChatSessions {
         let mcp = acp_servers(&c.id, cwd, &crate::mcp_servers::hand_over_from(self.app_servers.as_ref(), cwd), account_env);
         let adapter: Box<dyn Adapter> = Box::new(Acp::new(crate::custom_agents::adapter_row(c), &cwd.to_string_lossy(), thread).with_mcp(mcp.clone()));
         let (argv, path_env) = crate::custom_agents::launch_here(c, dirs)?;
+        // Item 263c: an agent added from an ACP registry entry that names variables starts with the values the person kept
+        // for that entry, read from the keychain now and held in a buffer wiped when dropped; any missing or unreadable
+        // value refuses the start here. A hand-added agent gets none (`acp_env::env_in`).
+        let env = with_registry_env(account_env, crate::acp_env::for_start(c)?);
         #[cfg(target_os = "macos")]
         if let Some(seed) = lane
             .filter(|s| super::daemon::valid_lane_key(s))
@@ -1180,12 +1193,12 @@ impl ChatSessions {
             let client = self.daemon.lock().unwrap().as_mut().and_then(|backend| backend.get());
             if let Some(client) = client {
                 self.free_lane_key(&client, lane.unwrap())?;
-                return self.spawn_lane(seed, Some(mcp), argv, cwd, Some(path_env), account_env, client, sink);
+                return self.spawn_lane(seed, Some(mcp), argv, cwd, Some(path_env), &env, client, sink);
             }
         }
         #[cfg(not(target_os = "macos"))]
         let _ = lane;
-        self.spawn(argv, cwd, Some(path_env), account_env, adapter, sink)
+        self.spawn(argv, cwd, Some(path_env), &env, adapter, sink)
     }
 
     /// Start `argv` on pipes in `cwd` with `adapter`. Crate-internal: the app reaches it only through
@@ -3660,7 +3673,7 @@ mod tests {
         let first = dir.join("stdin.txt");
         let stub = dir.join("bin").join("stub-agent");
         crate::test_programs::write_program(&stub, format!("#!/bin/sh\nfor a in \"$0\" \"$@\"; do printf '%s\\n' \"$a\"; done > '{}'\nread l; printf '%s\\n' \"$l\" > '{}'\nexit 0\n", rec.display(), first.display()), 0o755);
-        let c = crate::custom_agents::CustomAgent { id: "stub".into(), label: "Stub".into(), program: "stub-agent".into(), args: vec!["acp".into(), "--model=x:y".into(), "a/b=c".into()], install: String::new() };
+        let c = crate::custom_agents::CustomAgent { id: "stub".into(), label: "Stub".into(), program: "stub-agent".into(), args: vec!["acp".into(), "--model=x:y".into(), "a/b=c".into()], install: String::new(), registry: String::new() };
         let chats = ChatSessions::default();
         let (out, sink) = collect();
         chats.start_custom(&c, &[dir.join("bin")], &dir, None, &[], sink).unwrap();
@@ -3682,6 +3695,34 @@ mod tests {
         assert!(chats.start_custom(&bad, &[dir.join("bin")], &dir, None, &[], sink).is_err());
         // a custom id the file does not hold is an unknown agent
         assert_eq!(chats.start_agent("stub-not-there", &dir, None, &[], None, |_| {}).unwrap_err(), "unknown agent \"stub-not-there\"");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Item 263c: an agent tied to an ACP registry entry that no longer lists it (or that it no longer matches) is refused
+    /// before a process starts and before the keychain is opened; and the values kept for an entry reach the agent's
+    /// process as its environment, after the account's, and nothing else is added.
+    #[cfg(unix)]
+    #[test]
+    fn a_registry_agent_starts_with_its_kept_values_or_not_at_all() {
+        let dir = std::env::temp_dir().canonicalize().unwrap().join(format!("manut-custom-env-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("bin")).unwrap();
+        let ran = dir.join("ran.txt");
+        let stub = dir.join("bin").join("stub-agent");
+        crate::test_programs::write_program(&stub, format!("#!/bin/sh\nprintf '%s|%s|%s\\n' \"$ACME_KEY\" \"$ACCOUNT_VAR\" \"${{UNDECLARED-unset}}\" > '{}'\nexit 0\n", ran.display()), 0o755);
+        let c = crate::custom_agents::CustomAgent { id: "stub".into(), label: "Stub".into(), program: "stub-agent".into(), args: vec!["acp".into()], install: String::new(), registry: "no-such-entry".into() };
+        let chats = ChatSessions::default();
+        let (_o, sink) = collect();
+        assert_eq!(chats.start_custom(&c, &[dir.join("bin")], &dir, None, &[], sink).unwrap_err(), crate::acp_env::changed_text("Stub"));
+        assert!(!ran.exists(), "the agent started without its values");
+        // the values kept for its entry, as `acp_env::for_start` hands them over, are in its environment
+        let kept = zeroize::Zeroizing::new(vec![("ACME_KEY".to_string(), "made-up-1".to_string())]);
+        let env = with_registry_env(&[("ACCOUNT_VAR".to_string(), "acct".to_string())], kept);
+        assert_eq!(*env, vec![("ACCOUNT_VAR".to_string(), "acct".to_string()), ("ACME_KEY".to_string(), "made-up-1".to_string())]);
+        let (out, sink) = collect();
+        chats.spawn(vec![stub.clone().into_os_string()], &dir, None, &env, Box::new(Claude::default()), sink).unwrap();
+        assert!(wait_for(|| out.lock().unwrap().iter().any(|o| matches!(o, ChatOut::Exit(..))), 10));
+        assert_eq!(std::fs::read_to_string(&ran).unwrap(), "made-up-1|acct|unset\n");
         let _ = std::fs::remove_dir_all(dir);
     }
 
