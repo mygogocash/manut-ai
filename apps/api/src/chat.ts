@@ -545,7 +545,7 @@ async function removeThread(request: Request, url: URL, env: ChatEnv, caller: Ow
   const bounded = (v: unknown): v is string => typeof v === "string" && /^[a-zA-Z0-9._-]{1,64}$/.test(v);
   if (!isRecord(body) || !hasExactly(body, opening ? ["id", "title"] : deciding ? ["approval", "seenRevision", "approve"] : ["id", "approval"]) ||
       (!deciding && !bounded(body.id)) || (!opening && !bounded(body.approval)) ||
-      (opening && (typeof body.title !== "string" || [...body.title].length < 1 || [...body.title].length > 120 || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(body.title))) ||
+      (opening && (typeof body.title !== "string" || [...body.title].length < 1 || [...body.title].length > 120)) ||
       (deciding && (typeof body.approve !== "boolean" || !Number.isSafeInteger(body.seenRevision) || Number(body.seenRevision) < 1))) {
     return json({ error: "invalid_request" }, 400);
   }

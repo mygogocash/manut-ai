@@ -3,7 +3,7 @@
 // bound to the person and workspace, and keeps nothing until the person turns it on in Settings › Storage. This reads its
 // answers field by field into the shared views' `OfflineStore` (@manut/mobile-ui), and turns every refusal, and a plugin
 // that is not there (a browser preview of the app), into a code the views read.
-import type { OfflineEntry, OfflineOpened, OfflineRefusal, OfflineResult, OfflineStatus, OfflineStore } from "@manut/mobile-ui";
+import type { OfflineEntry, OfflineOpened, OfflinePendingRemoval, OfflineRefusal, OfflineResult, OfflineStatus, OfflineStore } from "@manut/mobile-ui";
 import { invoke } from "@tauri-apps/api/core";
 import type { PluginCall } from "./api";
 
@@ -31,6 +31,35 @@ function statusOf(answer: unknown): OfflineStatus | null {
   const bytes = answer.bytes;
   if (typeof bytes !== "number" || !Number.isSafeInteger(bytes) || bytes < 0) return null;
   return { on: answer.on, bytes };
+}
+
+function pendingRemovalOf(value: unknown): OfflinePendingRemoval | null {
+  if (!isRecord(value)) return null;
+  const { workspace, person, chatId, stage, existsCount, confirmed } = value;
+  if (typeof workspace !== "string" || !workspace || workspace.length > 200) return null;
+  if (person !== null && person !== undefined && (typeof person !== "string" || !person || person.length > 200)) return null;
+  if (typeof chatId !== "string" || !chatId || chatId.length > 200) return null;
+  if (stage !== "pending" && stage !== "watch" && stage !== "cleanup") return null;
+  if (typeof existsCount !== "number" || !Number.isSafeInteger(existsCount) || existsCount < 0 || existsCount > 10) return null;
+  if (confirmed !== undefined && confirmed !== null && typeof confirmed !== "boolean") return null;
+  return {
+    workspace,
+    person: person ?? null,
+    chatId,
+    stage,
+    existsCount,
+    ...(typeof confirmed === "boolean" ? { confirmed } : {}),
+  };
+}
+
+function pendingRemovalsOf(answer: unknown): readonly OfflinePendingRemoval[] | null {
+  if (!isRecord(answer) || !Array.isArray(answer.records)) return null;
+  const out: OfflinePendingRemoval[] = [];
+  for (const item of answer.records) {
+    const parsed = pendingRemovalOf(item);
+    if (parsed) out.push(parsed);
+  }
+  return out;
 }
 
 function entryOf(value: unknown): OfflineEntry | null {
@@ -66,6 +95,7 @@ export function phoneOffline(call: PluginCall = invoke): OfflineStore {
     turnOn: (reason) => status("turn_on", { reason }),
     turnOff: () => status("turn_off"),
     clear: () => status("clear"),
+    clearScope: (scope) => status("clear", { workspace: scope.workspace, ...(scope.person !== null ? { person: scope.person } : {}) }),
     put: (scope, entries, now, reason) =>
       status("put", {
         reason,
@@ -78,6 +108,31 @@ export function phoneOffline(call: PluginCall = invoke): OfflineStore {
       try {
         const opened = openedOf(await call(command("read"), { reason, ...(scope ? { person: scope.person, workspace: scope.workspace } : {}) }));
         return opened === undefined ? no("failed") : ok(opened);
+      } catch (error) {
+        return no(refusalOf(error));
+      }
+    },
+    pendingRemovals: async () => {
+      try {
+        const parsed = pendingRemovalsOf(await call(command("pending_removals")));
+        return parsed === null ? no("failed") : ok(parsed);
+      } catch (error) {
+        return no(refusalOf(error));
+      }
+    },
+    savePendingRemovals: async (records) => {
+      try {
+        await call(command("save_pending_removals"), {
+          records: records.map(({ workspace, person, chatId, stage, existsCount, confirmed }) => ({
+            workspace,
+            person,
+            chatId,
+            stage,
+            existsCount,
+            ...(typeof confirmed === "boolean" ? { confirmed } : {}),
+          })),
+        });
+        return ok(null);
       } catch (error) {
         return no(refusalOf(error));
       }

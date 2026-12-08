@@ -758,6 +758,13 @@ describe("the drawer's swipe actions", () => {
   it("hides Pin while the row is closed, since the row over it is transparent", () => {
     expect(rule(frame, ".pf-swipe:not([data-open]) .pf-swipe-acts")["visibility"]).toBe("hidden");
   });
+
+  it("unclips the keyboard Actions button and draws its focus ring on :focus-visible", () => {
+    const focused = rule(frame, ".pf-act-sr.k-vh:focus-visible");
+    expect(focused["clip-path"]).toBe("none");
+    expect(focused["overflow"]).toBe("visible");
+    expect(focused["outline"]).toBe("2px solid var(--aui-focus)");
+  });
 });
 
 describe("the phone-only shell rules of qaios2", () => {

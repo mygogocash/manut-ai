@@ -16,8 +16,9 @@ export function useOnline(beforeOffline?: () => void): boolean {
   const beforeRef = useRef(beforeOffline);
   beforeRef.current = beforeOffline;
   useEffect(() => {
+    if (typeof window === "undefined") return;
     const update = () => {
-      const next = navigator.onLine !== false;
+      const next = typeof navigator === "undefined" ? true : navigator.onLine !== false;
       if (!next) beforeRef.current?.();
       setOnline(next);
     };

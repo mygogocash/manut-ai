@@ -4,8 +4,22 @@
 // lives, Home shows Manut's updates in the desktop's words, every read that succeeds is kept offline with only the fields
 // the offline page draws, a failed read says so with Try again and is never read again by itself, and a 401 ends the session
 // the way the account card does, deleting the offline copy.
-import { encodeRecord, decodeRecord, encodeStanding } from "@manut/approval-core";
-import { type CloudReply, type CloudRequest, type CloudTransport, type OfflineEntry, type OfflineScope, type OfflineStore, cloudReadsEn as w, cloudEn, OfflineCopyView, offlineEn, practiceBackend, viewOf } from "@manut/mobile-ui";
+import { InMemoryApprovalStore, decodeRecord, encodeDecision, encodeRecord, encodeRequest, encodeStanding } from "@manut/approval-core";
+import {
+  type CloudReply,
+  type CloudRequest,
+  type CloudTransport,
+  type OfflineEntry,
+  type OfflineScope,
+  type OfflineStore,
+  cloudReadsEn as w,
+  cloudEn,
+  OfflineCopyView,
+  offlineEn,
+  practiceBackend,
+  removeChatEn,
+  viewOf,
+} from "@manut/mobile-ui";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { grantFloor } from "../src/grantFloor";
@@ -65,10 +79,17 @@ function approval(
 /** The API's side for one workspace, every request written down. */
 function cloud(role: "owner" | "helper" = "owner") {
   const sent: CloudRequest[] = [];
+  const removalStore = new InMemoryApprovalStore({ now: () => Date.now() });
+  const removalThreads = new Map<string, { threadId: string; spent: boolean }>();
+  let removalSeq = 0;
   const state = {
     signedIn: true,
     live: messages(4, T0 - 10 * 60_000, "Live"),
     earlier: messages(40, T0 - 100 * 60_000, "Earlier"),
+    threads: [
+      { id: "cht-1", title: "Restock jasmine rice", createdAt: iso(T0 - 3600_000), updatedAt: iso(T0 - 1800_000), messageCount: 2 },
+      { id: "cmp-2", title: "Live 1", createdAt: iso(T0), updatedAt: iso(T0), messageCount: 4, companion: true, segment: 2 },
+    ] as Record<string, unknown>[],
     feedStatus: 200,
     threadsStatus: 200,
     // Posts put above the three every feed read has: the morning brief's tests' daily summaries (item 350a).
@@ -94,12 +115,7 @@ function cloud(role: "owner" | "helper" = "owner") {
         if (state.threadsStatus !== 200) return { status: state.threadsStatus, body: { error: "unavailable" } };
         return {
           status: 200,
-          body: {
-            threads: [
-              { id: "cht-1", title: "Restock jasmine rice", createdAt: iso(T0 - 3600_000), updatedAt: iso(T0 - 1800_000), messageCount: 2 },
-              { id: "cmp-2", title: "Live 1", createdAt: iso(T0), updatedAt: iso(T0), messageCount: 4, companion: true, segment: 2 },
-            ],
-          },
+          body: { threads: state.threads },
         };
       case "GET /v1/web/chat/companion":
         return { status: 200, body: { current: { id: "cmp-2", segment: 2, companion: true }, earlier: [{ id: "cmp-1", segment: 1, companion: true }] } };
@@ -158,6 +174,50 @@ function cloud(role: "owner" | "helper" = "owner") {
       case "POST /v1/web/approvals/action-1/decision":
         state.decided += 1;
         return { status: 200, body: { result: { ok: true }, action: "approved" } };
+      case "POST /v1/web/chat/threads/removal": {
+        if (role !== "owner") return { status: 403, body: { error: "owner_only" } };
+        const body = r.body as { shop: string; id: string; title: string };
+        const target = state.threads.find((t) => t.id === body.id && !t.companion);
+        if (!target) return { status: 404, body: { error: "thread_not_found" } };
+        if (target.title !== body.title) return { status: 409, body: { error: "thread_changed" } };
+        const id = `rem-${++removalSeq}`;
+        const opened = await removalStore.open({
+          id,
+          kind: "command",
+          options: [
+            { id: "remove", label: "Remove conversation", effect: "approve" },
+            { id: "keep", label: "Cancel", effect: "decline" },
+          ],
+          expiresAt: Date.now() + 10 * 60_000,
+          detail: { action: "chat.thread.remove", tenant: body.shop, shopName: "Baan Mali", threadId: body.id, title: body.title },
+        });
+        if (!opened.ok) return { status: 409, body: { error: "approval_mismatch" } };
+        removalThreads.set(id, { threadId: body.id, spent: false });
+        return { status: 200, body: { request: encodeRequest(opened.request) } };
+      }
+      case "POST /v1/web/chat/threads/removal/decision": {
+        if (role !== "owner") return { status: 403, body: { error: "owner_only" } };
+        const body = r.body as { approval: string; seenRevision: number; approve: boolean };
+        const decided = await removalStore.decide(
+          { requestId: body.approval, optionId: body.approve ? "remove" : "keep", seenRevision: body.seenRevision, decidedBy: "o-1", role: "owner" },
+          { running: {} },
+        );
+        if (!decided.ok) return { status: 409, body: { error: decided.refused === "expired" ? "approval_expired" : decided.refused } };
+        return { status: 200, body: { decision: encodeDecision(decided.decision) } };
+      }
+      case "POST /v1/web/chat/threads/remove": {
+        if (role !== "owner") return { status: 403, body: { error: "owner_only" } };
+        const body = r.body as { id: string; approval: string };
+        const entry = removalThreads.get(body.approval);
+        const rec = await removalStore.get(body.approval);
+        if (!entry || entry.threadId !== body.id || !rec || rec.status !== "decided" || rec.decision.optionId !== "remove") {
+          return { status: 409, body: { error: "approval_required" } };
+        }
+        if (entry.spent) return { status: 409, body: { error: "approval_consumed" } };
+        entry.spent = true;
+        state.threads = state.threads.filter((t) => t.id !== body.id);
+        return { status: 200, body: { id: body.id } };
+      }
       case "POST /v1/web/sign-out":
         state.signedIn = false;
         return { status: 200, body: { signedOut: true } };
@@ -197,6 +257,12 @@ function copy() {
     turnOn: status,
     turnOff: status,
     clear: async () => ((state.cleared += 1), status()),
+    clearScope: async (scope) => {
+      if (state.scope && state.scope.workspace === scope.workspace && (scope.person === null || state.scope.person === scope.person)) {
+        state.cleared += 1;
+      }
+      return status();
+    },
     put: async (scope, entries) => ((state.scope = scope), state.puts.push([...entries]), status()),
     read: async () => ({ ok: true, value: null }),
   };
@@ -290,7 +356,7 @@ describe("the chat list", () => {
     const macRows = await within(drawer).findAllByTestId("phone-chat-item", {}, { timeout: 3000 });
     expect(macRows.length).toBeGreaterThan(0);
     expect(within(macRows[0]!).getByText(/^On /)).toBeTruthy();
-    fireEvent.click(within(cloudRow).getByRole("button"));
+    fireEvent.click(within(cloudRow).getByRole("button", { name: /^Restock jasmine rice/ }));
     expect(await within(await screen.findByTestId("cloud-chat")).findByText("Rice 2")).toBeTruthy();
   });
 
@@ -670,9 +736,61 @@ describe("CodeRabbit's findings on #571 (item crfb)", () => {
     fireEvent.click(await screen.findByTestId("phone-menu"));
     const drawer = await screen.findByRole("dialog", { name: f["phone.menu"] });
     const cloudRow = await within(drawer).findByTestId("phone-cloud-chat");
-    fireEvent.click(within(cloudRow).getByRole("button"));
+    fireEvent.click(within(cloudRow).getByRole("button", { name: /^Restock jasmine rice/ }));
     // The chat's read answered 401 and the account check found the phone signed out: the page says so and is not blank.
     expect(await screen.findByTestId("cloud-signed-out")).toBeTruthy();
     expect(screen.getByText(w.signedOutChat)).toBeTruthy();
+  });
+});
+
+describe("removing a cloud chat from the drawer (item 339b)", () => {
+  it("walks an owner through the 3-step approval sheet, clears the offline copy, and returns from the removed chat", async () => {
+    const { api, kept } = show({ paired: true });
+    fireEvent.click(await screen.findByTestId("phone-menu"));
+    const drawer = await screen.findByRole("dialog", { name: f["phone.menu"] });
+    const cloudRow = await within(drawer).findByTestId("phone-cloud-chat");
+    fireEvent.click(within(cloudRow).getByRole("button", { name: /^Restock jasmine rice/ }));
+    expect(await within(await screen.findByTestId("cloud-chat")).findByText("Rice 2")).toBeTruthy();
+
+    fireEvent.click(await screen.findByTestId("phone-menu"));
+    const openDrawer = await screen.findByRole("dialog", { name: f["phone.menu"] });
+    const row = await within(openDrawer).findByTestId("phone-cloud-chat");
+    fireEvent.click(within(row).getByRole("button", { name: /Actions for Restock jasmine rice/ }));
+    fireEvent.click(within(row).getByTestId("phone-chat-remove"));
+
+    const sheet = await screen.findByTestId("phone-remove-sheet");
+    expect(sheet.className).toContain("pf-sheet");
+    expect(sheet.className).toContain("mo-fade");
+    expect(within(sheet).getByTestId("phone-remove-title").textContent).toContain("Restock jasmine rice");
+    const confirm = await within(sheet).findByTestId("phone-remove-confirm");
+    fireEvent.click(confirm);
+
+    await waitFor(() => {
+      expect(screen.queryByTestId("phone-remove-sheet")).toBeNull();
+      expect(screen.queryByTestId("cloud-chat")).toBeNull();
+      expect(screen.getByTestId("companion-slot").style.display).toBe("contents");
+    });
+    expect(await screen.findByTestId("companion-thread")).toBeTruthy();
+    expect(kept.state.cleared).toBeGreaterThanOrEqual(1);
+    const removalPaths = api.paths().filter((p) => p.includes("/chat/threads/remov"));
+    expect(removalPaths).toEqual([
+      "POST /v1/web/chat/threads/removal",
+      "POST /v1/web/chat/threads/removal/decision",
+      "POST /v1/web/chat/threads/remove",
+    ]);
+    // Re-opening the drawer no longer lists the removed cloud chat.
+    fireEvent.click(await screen.findByTestId("phone-menu"));
+    const afterDrawer = await screen.findByRole("dialog", { name: f["phone.menu"] });
+    expect(within(afterDrawer).queryByTestId("phone-cloud-chat")).toBeNull();
+    expect(screen.getAllByText(removeChatEn.removed).length).toBeGreaterThan(0);
+  });
+
+  it("never renders Remove in the drawer for a helper and hits no removal routes", async () => {
+    const { api } = show({ role: "helper" });
+    await screen.findByText(s.companion.noOwned);
+    fireEvent.click(await screen.findByTestId("phone-menu"));
+    const drawer = await screen.findByRole("dialog", { name: f["phone.menu"] });
+    expect(within(drawer).queryByTestId("phone-chat-remove")).toBeNull();
+    expect(api.paths().some((p) => p.includes("/removal") || p.endsWith("/remove"))).toBe(false);
   });
 });
