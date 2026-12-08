@@ -10,8 +10,10 @@
 //!
 //! Lifted out of the outpost's browser (item 269), where it was first written for the outpost's guard, so the app's own
 //! windows can hold the window to the app's pages and the frame beside a lane to loopback pages (lib.rs
-//! `app_window_guard`, preview.rs `app_window_may_load_for`). Elsewhere than macOS it is not put in place, and wry's hook
-//! alone judges.
+//! `app_window_guard`, preview.rs `app_window_may_load_for`). On Linux (item 269b) the hook connects to WebKitGTK's
+//! `decide-policy` signal, using `ResponsePolicyDecision::is_main_frame_main_resource` to tell the main window from an
+//! embedded frame before any document response commits, refusing disallowed new-window actions, and closing wry's
+//! fall-through on navigation actions that lack a URI. On Windows it is not put in place, and wry's hook alone judges.
 
 use std::sync::Arc;
 use tauri::Url;
@@ -80,16 +82,174 @@ impl<T: Clone> FrameRegistry<T> {
     }
 }
 
-/// Puts the hook in front of the navigation delegate wry gave `window`'s webview, once per webview (macOS only).
+/// What a WebKitGTK `decide-policy` signal hands the Linux hook, separated from GTK's types so the policy rules are
+/// tested on every platform (macOS and Linux CI).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum PolicyEvent<'a> {
+    /// A navigation action (WebKitGTK does not expose `is_main_frame` on navigation actions; wry's handler runs first
+    /// when a URI is present, and this closes its fall-through when the URI is missing or no wry handler ran).
+    NavigationAction { uri: Option<&'a str> },
+    /// A request to open a new window, which counts as the page (matching macOS when `targetFrame` is nil).
+    NewWindowAction { uri: Option<&'a str> },
+    /// A frame document response, where `main_frame_main_resource` tells the window (`Page`) from an embedded frame
+    /// (`Frame`). Both the request URI and the final response URI (after any redirect) are checked before commit.
+    Response {
+        request_uri: Option<&'a str>,
+        response_uri: Option<&'a str>,
+        main_frame_main_resource: bool,
+    },
+    /// Any other policy decision type unknown to this hook.
+    Other,
+}
+
+/// What the Linux `decide-policy` callback does after inspecting a [`PolicyEvent`].
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PolicyOutcome {
+    /// Refuse the navigation or response (`webkit_policy_decision_ignore`) and stop signal emission (`true`).
+    Ignore,
+    /// Do not decide here (`false`), letting WebKitGTK's default response handler (MIME/download) or wry proceed.
+    Pass,
+}
+
+/// Pure policy evaluation for WebKitGTK's `decide-policy` signal, matching the macOS hook's fail-closed rules.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn decide_gtk_policy(event: PolicyEvent<'_>, decide: &Decide) -> PolicyOutcome {
+    match event {
+        PolicyEvent::Response { request_uri, response_uri, main_frame_main_resource } => {
+            let navigating = if main_frame_main_resource { Navigating::Page } else { Navigating::Frame };
+            let req_url = request_uri.and_then(|u| Url::parse(u).ok());
+            if !decide(req_url.as_ref(), navigating) {
+                return PolicyOutcome::Ignore;
+            }
+            if let Some(resp) = response_uri {
+                if Some(resp) != request_uri {
+                    let resp_url = Url::parse(resp).ok();
+                    if !decide(resp_url.as_ref(), navigating) {
+                        return PolicyOutcome::Ignore;
+                    }
+                }
+            }
+            PolicyOutcome::Pass
+        }
+        PolicyEvent::NewWindowAction { uri } => {
+            let url = uri.and_then(|u| Url::parse(u).ok());
+            if decide(url.as_ref(), Navigating::Page) {
+                PolicyOutcome::Pass
+            } else {
+                PolicyOutcome::Ignore
+            }
+        }
+        PolicyEvent::NavigationAction { uri } => {
+            let Some(url) = uri.and_then(|u| Url::parse(u).ok()) else {
+                let _ = decide(None, Navigating::Page);
+                return PolicyOutcome::Ignore;
+            };
+            // WebKitGTK does not tell main-frame and subframe navigation actions apart here; check `Page` first so normal
+            // window loads and outpost origins short-circuit in one call, and allow `Frame`-only URLs (loopback preview)
+            // through to the `Response` check, which enforces the exact role before any document commits.
+            if decide(Some(&url), Navigating::Page) || decide(Some(&url), Navigating::Frame) {
+                PolicyOutcome::Pass
+            } else {
+                PolicyOutcome::Ignore
+            }
+        }
+        PolicyEvent::Other => PolicyOutcome::Pass,
+    }
+}
+
+/// Puts the frame-aware navigation hook on `webview`, once per webview (macOS via WKNavigationDelegate, Linux via
+/// WebKitGTK's `decide-policy` signal; Windows leaves wry's hook alone).
 pub fn install<R: tauri::Runtime>(webview: &tauri::Webview<R>, decide: Decide) {
     #[cfg(target_os = "macos")]
     {
         // SAFETY: Tauri runs the closure on the main thread, with the webview's WKWebView alive for the call.
         let _ = webview.with_webview(move |webview| unsafe { mac::install(webview.inner(), decide) });
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    {
+        let _ = webview.with_webview(move |webview| linux::install(&webview.inner(), decide));
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         let _ = (webview, decide);
+    }
+}
+
+/// Linux WebKitGTK hook connected to the `decide-policy` signal.
+#[cfg(target_os = "linux")]
+mod linux {
+    use super::{decide_gtk_policy, Decide, PolicyEvent, PolicyOutcome};
+    use webkit2gtk::glib::prelude::{Cast, ObjectExt};
+    use webkit2gtk::{
+        NavigationPolicyDecision, NavigationPolicyDecisionExt, PolicyDecisionExt, PolicyDecisionType,
+        ResponsePolicyDecision, ResponsePolicyDecisionExt, URIRequestExt, URIResponseExt, WebView, WebViewExt,
+    };
+
+    /// Per-webview GObject data key preventing a second `install` from connecting a duplicate handler.
+    const HOOK_KEY: &str = "manut-frame-hook";
+
+    /// Connects the `decide-policy` signal handler on `webview`, once per webview.
+    pub fn install(webview: &WebView, decide: Decide) {
+        // SAFETY: `HOOK_KEY` is only written by this module as a `bool` marker on the GTK main thread.
+        if unsafe { webview.data::<bool>(HOOK_KEY) }.is_some() {
+            return;
+        }
+        // SAFETY: as above; GObject retains the marker for the lifetime of `webview`.
+        unsafe { webview.set_data(HOOK_KEY, true) };
+        webview.connect_decide_policy(move |_view, policy_decision, policy_type| {
+            let outcome = match policy_type {
+                PolicyDecisionType::Response => {
+                    if let Some(response) = policy_decision.dynamic_cast_ref::<ResponsePolicyDecision>() {
+                        let req = response.request().and_then(|r| r.uri());
+                        let resp = response.response().and_then(|r| r.uri());
+                        decide_gtk_policy(
+                            PolicyEvent::Response {
+                                request_uri: req.as_deref(),
+                                response_uri: resp.as_deref(),
+                                main_frame_main_resource: response.is_main_frame_main_resource(),
+                            },
+                            &decide,
+                        )
+                    } else {
+                        // Fail closed if WebKitGTK ever hands a non-ResponsePolicyDecision for a Response event.
+                        decide_gtk_policy(
+                            PolicyEvent::Response {
+                                request_uri: None,
+                                response_uri: None,
+                                main_frame_main_resource: true,
+                            },
+                            &decide,
+                        )
+                    }
+                }
+                PolicyDecisionType::NewWindowAction => {
+                    let uri = policy_decision
+                        .dynamic_cast_ref::<NavigationPolicyDecision>()
+                        .and_then(|policy| policy.navigation_action())
+                        .and_then(|action| action.request())
+                        .and_then(|req| req.uri());
+                    decide_gtk_policy(PolicyEvent::NewWindowAction { uri: uri.as_deref() }, &decide)
+                }
+                PolicyDecisionType::NavigationAction => {
+                    let uri = policy_decision
+                        .dynamic_cast_ref::<NavigationPolicyDecision>()
+                        .and_then(|policy| policy.navigation_action())
+                        .and_then(|action| action.request())
+                        .and_then(|req| req.uri());
+                    decide_gtk_policy(PolicyEvent::NavigationAction { uri: uri.as_deref() }, &decide)
+                }
+                _ => decide_gtk_policy(PolicyEvent::Other, &decide),
+            };
+            match outcome {
+                PolicyOutcome::Ignore => {
+                    policy_decision.ignore();
+                    true
+                }
+                PolicyOutcome::Pass => false,
+            }
+        });
     }
 }
 
@@ -295,7 +455,16 @@ pub(crate) mod mac {
 
 #[cfg(test)]
 mod tests {
-    use super::{FrameRegistry, Lookup};
+    use super::{decide_gtk_policy, Decide, FrameRegistry, Lookup, Navigating, PolicyEvent, PolicyOutcome};
+    use std::sync::Arc;
+    use tauri::Url;
+
+    fn app_decide(dev: Option<&str>) -> Decide {
+        let dev = dev.map(str::to_owned);
+        Arc::new(move |url: Option<&Url>, navigating: Navigating| {
+            url.is_some_and(|u| crate::preview::app_window_may_load_for(u.as_str(), navigating, dev.as_deref()))
+        })
+    }
 
     #[test]
     fn a_frame_let_go_of_for_room_is_evicted_not_unknown() {
@@ -315,5 +484,246 @@ mod tests {
         let mut registry = FrameRegistry::new();
         let id = registry.keep("sign-in");
         assert_eq!(registry.lookup(id), Lookup::Found("sign-in"));
+    }
+
+    #[test]
+    fn gtk_policy_distinguishes_main_frame_and_subframe_responses_and_checks_redirects() {
+        let decide = app_decide(Some("http://localhost:5207"));
+        // Main frame allows the app's own pages, about:blank, and the debug dev server.
+        for ok in ["tauri://localhost/", "tauri://localhost/index.html", "http://localhost:5207/", "about:blank"] {
+            assert_eq!(
+                decide_gtk_policy(
+                    PolicyEvent::Response { request_uri: Some(ok), response_uri: Some(ok), main_frame_main_resource: true },
+                    &decide,
+                ),
+                PolicyOutcome::Pass,
+                "main frame should allow {ok}",
+            );
+        }
+        // Main frame refuses preview servers, other loopback addresses, and external sites.
+        for bad in [
+            "http://localhost:5173/",
+            "http://127.0.0.1:8080/",
+            "http://[::1]:5173/",
+            "https://example.com/",
+            "file:///etc/passwd",
+            "about:srcdoc",
+            "",
+        ] {
+            assert_eq!(
+                decide_gtk_policy(
+                    PolicyEvent::Response { request_uri: Some(bad), response_uri: Some(bad), main_frame_main_resource: true },
+                    &decide,
+                ),
+                PolicyOutcome::Ignore,
+                "main frame must refuse {bad}",
+            );
+        }
+        // Subframe allows loopback preview pages and empty frames, and refuses the app's own pages and debug dev server.
+        for ok in ["http://localhost:5173/", "http://localhost:5173/checkout?x=1", "http://127.0.0.1:3000/", "about:blank", "about:srcdoc"] {
+            assert_eq!(
+                decide_gtk_policy(
+                    PolicyEvent::Response { request_uri: Some(ok), response_uri: Some(ok), main_frame_main_resource: false },
+                    &decide,
+                ),
+                PolicyOutcome::Pass,
+                "subframe should allow {ok}",
+            );
+        }
+        for bad in [
+            "tauri://localhost/",
+            "tauri://localhost/settings",
+            "http://localhost:5207/",
+            "http://localhost:5207/app",
+            "https://example.com/",
+            "http://localhost.evil.example/",
+        ] {
+            assert_eq!(
+                decide_gtk_policy(
+                    PolicyEvent::Response { request_uri: Some(bad), response_uri: Some(bad), main_frame_main_resource: false },
+                    &decide,
+                ),
+                PolicyOutcome::Ignore,
+                "subframe must refuse {bad}",
+            );
+        }
+        // Redirects from an allowed request URI to a forbidden response URI (or vice versa) must fail closed.
+        assert_eq!(
+            decide_gtk_policy(
+                PolicyEvent::Response {
+                    request_uri: Some("http://localhost:5173/redirect"),
+                    response_uri: Some("https://example.com/"),
+                    main_frame_main_resource: false,
+                },
+                &decide,
+            ),
+            PolicyOutcome::Ignore,
+        );
+        assert_eq!(
+            decide_gtk_policy(
+                PolicyEvent::Response {
+                    request_uri: Some("http://localhost:5173/redirect"),
+                    response_uri: Some("tauri://localhost/"),
+                    main_frame_main_resource: false,
+                },
+                &decide,
+            ),
+            PolicyOutcome::Ignore,
+        );
+        assert_eq!(
+            decide_gtk_policy(
+                PolicyEvent::Response {
+                    request_uri: Some("http://localhost:5207/"),
+                    response_uri: Some("http://localhost:5173/"),
+                    main_frame_main_resource: true,
+                },
+                &decide,
+            ),
+            PolicyOutcome::Ignore,
+        );
+        // Missing or unparseable URIs fail closed for both main frame and subframe.
+        assert_eq!(
+            decide_gtk_policy(
+                PolicyEvent::Response { request_uri: None, response_uri: None, main_frame_main_resource: true },
+                &decide,
+            ),
+            PolicyOutcome::Ignore,
+        );
+        assert_eq!(
+            decide_gtk_policy(
+                PolicyEvent::Response { request_uri: Some("not a url"), response_uri: None, main_frame_main_resource: false },
+                &decide,
+            ),
+            PolicyOutcome::Ignore,
+        );
+        assert_eq!(
+            decide_gtk_policy(
+                PolicyEvent::Response {
+                    request_uri: Some("http://localhost:5173/"),
+                    response_uri: Some("not a url"),
+                    main_frame_main_resource: false,
+                },
+                &decide,
+            ),
+            PolicyOutcome::Ignore,
+        );
+    }
+
+    #[test]
+    fn gtk_policy_handles_new_window_and_navigation_actions_fail_closed() {
+        let decide = app_decide(None);
+        // New-window actions follow the main-page rule: preview and external URLs are refused.
+        assert_eq!(decide_gtk_policy(PolicyEvent::NewWindowAction { uri: Some("https://example.com/") }, &decide), PolicyOutcome::Ignore);
+        assert_eq!(decide_gtk_policy(PolicyEvent::NewWindowAction { uri: Some("http://localhost:5173/") }, &decide), PolicyOutcome::Ignore);
+        assert_eq!(decide_gtk_policy(PolicyEvent::NewWindowAction { uri: None }, &decide), PolicyOutcome::Ignore);
+        assert_eq!(decide_gtk_policy(PolicyEvent::NewWindowAction { uri: Some("tauri://localhost/") }, &decide), PolicyOutcome::Pass);
+        // Navigation actions with missing or external URIs fail closed; app and loopback URIs pass to Response.
+        assert_eq!(decide_gtk_policy(PolicyEvent::NavigationAction { uri: None }, &decide), PolicyOutcome::Ignore);
+        assert_eq!(decide_gtk_policy(PolicyEvent::NavigationAction { uri: Some("not-a-url") }, &decide), PolicyOutcome::Ignore);
+        assert_eq!(decide_gtk_policy(PolicyEvent::NavigationAction { uri: Some("https://example.com/") }, &decide), PolicyOutcome::Ignore);
+        assert_eq!(decide_gtk_policy(PolicyEvent::NavigationAction { uri: Some("http://localhost:5173/") }, &decide), PolicyOutcome::Pass);
+        assert_eq!(decide_gtk_policy(PolicyEvent::NavigationAction { uri: Some("tauri://localhost/") }, &decide), PolicyOutcome::Pass);
+        assert_eq!(decide_gtk_policy(PolicyEvent::Other, &decide), PolicyOutcome::Pass);
+    }
+
+    #[test]
+    fn gtk_policy_never_allows_what_app_window_may_load_refuses() {
+        let table: serde_json::Value = serde_json::from_str(include_str!("../../src/code/__fixtures__/loopback.json")).unwrap();
+        let mut urls: Vec<String> = ["ok", "bad"]
+            .into_iter()
+            .flat_map(|k| table[k].as_array().unwrap().iter().map(|v| v.as_str().unwrap().to_string()))
+            .collect();
+        for extra in [
+            "https://example.com/",
+            "tauri://localhost.evil.example/",
+            "ipc://localhost/preview_open",
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "data:text/html,<p>x</p>",
+            "http://localhost:5207/",
+            "http://localhost:5207@evil.example/",
+        ] {
+            urls.push(extra.to_owned());
+        }
+        for dev in [None, Some("http://localhost:5207")] {
+            let decide = app_decide(dev);
+            for url in &urls {
+                let canonical = Url::parse(url).ok();
+                for main in [true, false] {
+                    if decide_gtk_policy(
+                        PolicyEvent::Response { request_uri: Some(url), response_uri: Some(url), main_frame_main_resource: main },
+                        &decide,
+                    ) == PolicyOutcome::Pass
+                    {
+                        let parsed = canonical.as_ref().expect("PolicyOutcome::Pass requires a parseable URL");
+                        assert!(crate::preview::app_window_may_load(parsed.as_str()), "Response(main={main}) allowed {url}");
+                    }
+                }
+                if decide_gtk_policy(PolicyEvent::NavigationAction { uri: Some(url) }, &decide) == PolicyOutcome::Pass {
+                    let parsed = canonical.as_ref().expect("PolicyOutcome::Pass requires a parseable URL");
+                    assert!(crate::preview::app_window_may_load(parsed.as_str()), "NavigationAction allowed {url}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn gtk_policy_passes_exact_role_and_records_refusals_by_frame_or_page() {
+        use std::sync::Mutex;
+        let seen: Arc<Mutex<Vec<(Option<String>, Navigating)>>> = Arc::new(Mutex::new(Vec::new()));
+        let decide: Decide = {
+            let seen = seen.clone();
+            Arc::new(move |url: Option<&Url>, navigating| {
+                seen.lock().unwrap().push((url.map(|u| u.as_str().to_owned()), navigating));
+                url.is_some_and(|u| u.origin().ascii_serialization() == "https://shop.example")
+            })
+        };
+        assert_eq!(
+            decide_gtk_policy(
+                PolicyEvent::Response {
+                    request_uri: Some("https://shop.example/orders"),
+                    response_uri: Some("https://shop.example/orders"),
+                    main_frame_main_resource: true,
+                },
+                &decide,
+            ),
+            PolicyOutcome::Pass,
+        );
+        // Same request and response URI calls the decision function once, with Page.
+        assert_eq!(*seen.lock().unwrap(), vec![(Some("https://shop.example/orders".to_owned()), Navigating::Page)]);
+        seen.lock().unwrap().clear();
+        // A disallowed subframe response calls the decision function with Frame and refuses.
+        assert_eq!(
+            decide_gtk_policy(
+                PolicyEvent::Response {
+                    request_uri: Some("https://tracker.other/pixel"),
+                    response_uri: Some("https://tracker.other/pixel"),
+                    main_frame_main_resource: false,
+                },
+                &decide,
+            ),
+            PolicyOutcome::Ignore,
+        );
+        assert_eq!(*seen.lock().unwrap(), vec![(Some("https://tracker.other/pixel".to_owned()), Navigating::Frame)]);
+        seen.lock().unwrap().clear();
+        // A redirect checks the response URI too, with the same role.
+        assert_eq!(
+            decide_gtk_policy(
+                PolicyEvent::Response {
+                    request_uri: Some("https://shop.example/go"),
+                    response_uri: Some("https://phish.other/"),
+                    main_frame_main_resource: true,
+                },
+                &decide,
+            ),
+            PolicyOutcome::Ignore,
+        );
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec![
+                (Some("https://shop.example/go".to_owned()), Navigating::Page),
+                (Some("https://phish.other/".to_owned()), Navigating::Page),
+            ],
+        );
     }
 }

@@ -260,11 +260,11 @@ pub(crate) fn curl_program() -> PathBuf {
     PathBuf::from("curl")
 }
 
-/// The only paths the page may send a PUT to: the shop's consent to cloud work, which its owner gives and withdraws in
+/// The only paths the page may send a PUT to: the shop's consent to cloud work and its answer style, which its owner gives and withdraws in
 /// Settings and which the API takes only as a PUT (docs/pilot-api.md, "What an owner session reaches"). Every other
 /// request the page makes is a GET, a POST or a DELETE, so a PUT anywhere else is refused as any other method is: the
-/// page gains this one route and nothing more.
-const PUT_PATHS: [&str; 1] = ["/v1/consent/cloud"];
+/// page gains these two routes and nothing more.
+const PUT_PATHS: [&str; 2] = ["/v1/consent/cloud", "/v1/answers/style"];
 
 /// The path of an address `checked_url` passed, with its query: everything from the first `/` after the host.
 fn api_path(url: &str) -> &str {
@@ -741,6 +741,24 @@ mod tests {
         // And no other method reaches the consent's path.
         for method in ["PATCH", "put", "HEAD", "OPTIONS"] {
             assert_eq!(request("http://127.0.0.1:9/v1/consent/cloud", method, None, Some(body)), Err(LinkError::Failed("method")), "{method}");
+        }
+    }
+
+    #[test]
+    fn puts_the_answer_style_exactly_as_the_page_wrote_it_and_no_look_alike_path() {
+        let (origin, server) = serve_once(200, r#"{"tone":"plain","length":"short","instructions":"","updatedAt":null}"#);
+        let body = r#"{"length":"short"}"#;
+        let answer = request(&format!("{origin}/v1/answers/style"), "PUT", Some("mos1.tok-abc123"), Some(body)).unwrap();
+        assert_eq!(answer.status, 200);
+        let seen = server.join().unwrap();
+        assert!(seen.starts_with("PUT /v1/answers/style HTTP/1.1\r\n"), "{seen}");
+        assert!(seen.ends_with(&format!("\r\n\r\n{body}")), "{seen}");
+        for url in [
+            "http://127.0.0.1:9/v1/answers/style?tenant=shop-b",
+            "http://127.0.0.1:9/v1/answers/style/",
+            "http://127.0.0.1:9/v1/answers",
+        ] {
+            assert_eq!(request(url, "PUT", None, Some(body)), Err(LinkError::Failed("method")), "{url}");
         }
     }
 

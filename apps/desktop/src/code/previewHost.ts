@@ -7,12 +7,38 @@
 // stubbed shell): the page then runs the desktop's own host against it, as it runs against the real shell.
 import { portHints } from "../running/portHints";
 import { MockRunningHost, getRunningHost } from "../running/host";
-import { readProject, START_WAIT_MS, type PreviewProject } from "./previewRun";
+import { readProject, START_WAIT_MS, TAIL, type PreviewExit, type PreviewProject } from "./previewRun";
 import { inTauri } from "../lib/tauri";
 import { getScriptHost } from "./laneScripts";
 
 /** What a running preview says: lines it printed (stdout and stderr, as they arrived), and once, how it ended. */
 export type PreviewEvent = { event: "lines"; lines: string[] } | { event: "exit"; code: number | null; stopped: boolean };
+
+/** A running or recently exited preview the shell kept across a webview reload, returned by `preview_list`. Never carries
+ *  environment variables or secrets. */
+export interface ListedPreview {
+  id: number;
+  folder: string;
+  /** Caller lane folder spelling that resolved through `lane_folder` to `folder` when paths were passed to `preview_list`. */
+  matchedFolder?: string;
+  label: string;
+  since: number;
+  sessionKey: string | null;
+  exited: boolean;
+}
+
+/** What `preview_adopt` returns when a reloaded page reattaches to a shell-owned preview: its metadata, early URL-bearing lines,
+ *  the bounded tail of output printed so far, and its exit status if it ended while no page listened. */
+export interface AdoptedPreview {
+  id: number;
+  folder: string;
+  label: string;
+  since: number;
+  sessionKey: string | null;
+  urlLines: string[];
+  lines: string[];
+  exit: PreviewExit | null;
+}
 
 export interface PreviewHost {
   readonly kind: "tauri" | "mock";
@@ -22,12 +48,65 @@ export interface PreviewHost {
   read(dir: string): Promise<PreviewProject>;
   /** Start `argv` in `dir`, chosen from the package.json text `packageJson`, with the secrets `env` over the few variables a dev
    *  server needs. Its id; rejects with the shell's word (`changed`, `running`, `missing:pnpm`, …). */
-  start(dir: string, argv: string[], packageJson: string, env: [string, string][], onEvent: (ev: PreviewEvent) => void): Promise<number>;
-  startScripts?(dir: string, hash: string, env: [string, string][], onEvent: (ev: PreviewEvent) => void): Promise<number>;
+  start(dir: string, argv: string[], packageJson: string, env: [string, string][], onEvent: (ev: PreviewEvent) => void, sessionKey?: string): Promise<number>;
+  startScripts?(dir: string, hash: string, env: [string, string][], onEvent: (ev: PreviewEvent) => void, sessionKey?: string): Promise<number>;
+  /** Previews kept by the shell whose page detached on reload, ready to be adopted or reaped. */
+  list?(folders?: readonly string[]): Promise<ListedPreview[]>;
+  /** Reattach to shell-owned preview `id`, returning its buffered snapshot and streaming subsequent events to `onEvent`. */
+  adopt?(id: number, onEvent: (ev: PreviewEvent) => void): Promise<AdoptedPreview>;
   /** `stopping`, or `gone` when it had ended already. */
   stop(id: number): Promise<"stopping" | "gone">;
   /** Its address in the person's browser: only an address of this computer, which the shell checks again. */
   open(url: string): Promise<void>;
+}
+
+/** Reads a `preview_list` answer field by field, dropping malformed items rather than trusting raw shell payloads. */
+export function readListedPreviews(raw: unknown): ListedPreview[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ListedPreview[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const o = item as Record<string, unknown>;
+    if (typeof o.id !== "number" || !Number.isInteger(o.id) || o.id <= 0) continue;
+    if (typeof o.folder !== "string" || o.folder === "" || typeof o.label !== "string") continue;
+    if (typeof o.since !== "number" || !Number.isFinite(o.since) || o.since < 0) continue;
+    const matchedFolder = typeof o.matchedFolder === "string" && o.matchedFolder !== "" ? o.matchedFolder : undefined;
+    out.push({
+      id: o.id,
+      folder: o.folder,
+      ...(matchedFolder ? { matchedFolder } : {}),
+      label: o.label,
+      since: o.since,
+      sessionKey: typeof o.sessionKey === "string" && o.sessionKey !== "" ? o.sessionKey : null,
+      exited: o.exited === true,
+    });
+  }
+  return out;
+}
+
+/** Reads a `preview_adopt` answer field by field, returning null when the payload is malformed. */
+export function readAdoptedPreview(raw: unknown): AdoptedPreview | null {
+  if (!raw || typeof raw !== "object") return null;
+  const o = raw as Record<string, unknown>;
+  if (typeof o.id !== "number" || !Number.isInteger(o.id) || o.id <= 0) return null;
+  if (typeof o.folder !== "string" || o.folder === "" || typeof o.label !== "string") return null;
+  if (typeof o.since !== "number" || !Number.isFinite(o.since) || o.since < 0) return null;
+  const strings = (v: unknown) => (Array.isArray(v) ? v.filter((s): s is string => typeof s === "string") : []);
+  let exit: PreviewExit | null = null;
+  if (o.exit && typeof o.exit === "object") {
+    const e = o.exit as Record<string, unknown>;
+    exit = { code: typeof e.code === "number" && Number.isInteger(e.code) ? e.code : null, stopped: e.stopped === true };
+  }
+  return {
+    id: o.id,
+    folder: o.folder,
+    label: o.label,
+    since: o.since,
+    sessionKey: typeof o.sessionKey === "string" && o.sessionKey !== "" ? o.sessionKey : null,
+    urlLines: strings(o.urlLines),
+    lines: strings(o.lines),
+    exit,
+  };
 }
 
 
@@ -66,7 +145,7 @@ export class TauriPreviewHost implements PreviewHost {
     const scripts = await getScriptHost().read(dir);
     return scripts.source || scripts.unreadable || scripts.run ? { ...p, laneScripts: scripts } : p;
   }
-  async start(dir: string, argv: string[], packageJson: string, env: [string, string][], onEvent: (ev: PreviewEvent) => void) {
+  async start(dir: string, argv: string[], packageJson: string, env: [string, string][], onEvent: (ev: PreviewEvent) => void, sessionKey?: string) {
     const { invoke, Channel } = await this.core();
     const ch = new Channel<unknown>();
     ch.onmessage = (raw) => {
@@ -74,7 +153,41 @@ export class TauriPreviewHost implements PreviewHost {
       if (ev) onEvent(ev);
     };
     try {
-      return await invoke<number>("preview_start", { cwd: dir, argv, package: packageJson, env, onEvent: ch });
+      return await invoke<number>("preview_start", {
+        cwd: dir,
+        argv,
+        package: packageJson,
+        env,
+        ...(sessionKey ? { sessionKey } : {}),
+        onEvent: ch,
+      });
+    } catch (e) {
+      throw new Error(word(e), { cause: e });
+    }
+  }
+  async list(folders?: readonly string[]) {
+    const { invoke } = await this.core();
+    try {
+      const raw = folders?.length ? await invoke<unknown>("preview_list", { folders: [...folders] }) : await invoke<unknown>("preview_list");
+      return readListedPreviews(raw);
+    } catch (e) {
+      // A shell older than item 269b has no preview_list command, so nothing detached can be adopted: that is an answer, an empty
+      // list. Any other failure is not one, so it is thrown and the store retries instead of reading "nothing kept".
+      if (/not found|unknown command|not allowed/i.test(word(e))) return [];
+      throw new Error(word(e), { cause: e });
+    }
+  }
+  async adopt(id: number, onEvent: (ev: PreviewEvent) => void) {
+    const { invoke, Channel } = await this.core();
+    const ch = new Channel<unknown>();
+    ch.onmessage = (raw) => {
+      const ev = readEvent(raw);
+      if (ev) onEvent(ev);
+    };
+    try {
+      const got = readAdoptedPreview(await invoke<unknown>("preview_adopt", { id, onEvent: ch }));
+      if (!got) throw new Error("unreadable");
+      return got;
     } catch (e) {
       throw new Error(word(e), { cause: e });
     }
@@ -83,11 +196,11 @@ export class TauriPreviewHost implements PreviewHost {
     const { invoke } = await this.core();
     return (await invoke<unknown>("preview_stop", { id })) === "gone" ? ("gone" as const) : ("stopping" as const);
   }
-  async startScripts(dir: string, hash: string, env: [string, string][], onEvent: (ev: PreviewEvent) => void) {
+  async startScripts(dir: string, hash: string, env: [string, string][], onEvent: (ev: PreviewEvent) => void, sessionKey?: string) {
     const { invoke, Channel } = await this.core();
     const ch = new Channel<unknown>();
     ch.onmessage = (raw) => { const ev = readEvent(raw); if (ev) onEvent(ev); };
-    return invoke<number>("lane_scripts_preview_start", { cwd: dir, hash, env, onEvent: ch });
+    return invoke<number>("lane_scripts_preview_start", { cwd: dir, hash, env, ...(sessionKey ? { sessionKey } : {}), onEvent: ch });
   }
   async open(url: string) {
     const { invoke } = await this.core();
@@ -116,6 +229,8 @@ export interface MockPreviewControl {
   /** The address the fake dev server prints as where it runs (`MOCK_URL` when not given): a spec points it at a stand-in page of
    *  its own, so the frame beside the lane shows a page. */
   url?: string;
+  /** Detached previews seeded by a test to exercise reload adoption against the browser mock host. */
+  held?: AdoptedPreview[];
 }
 
 /** Where the fake dev server says it runs, unless a test says otherwise: Vite's own default. */
@@ -124,6 +239,8 @@ export const MOCK_URL = "http://localhost:5173/";
 export type MockPreviewCall =
   | { op: "read"; dir: string }
   | { op: "start"; dir: string; argv: string[]; env: [string, string][]; id?: number }
+  | { op: "list" }
+  | { op: "adopt"; id: number }
   | { op: "stop"; id: number }
   | { op: "open"; url: string };
 
@@ -150,11 +267,16 @@ const portOf = (url: string): number[] => {
 
 interface FakeRun {
   dir: string;
-  emit: (ev: PreviewEvent) => void;
+  label: string;
+  sessionKey: string | null;
+  emit: ((ev: PreviewEvent) => void) | null;
   timers: ReturnType<typeof setTimeout>[];
   pid: number;
   started: number;
   argv: string[];
+  urlLines: string[];
+  lines: string[];
+  exit: PreviewExit | null;
 }
 
 export class MockPreviewHost implements PreviewHost {
@@ -165,6 +287,23 @@ export class MockPreviewHost implements PreviewHost {
   constructor(private g: MockGlobals = globalThis as MockGlobals) {
     this.control = g.__manutMockPreview ?? { projects: {}, mode: "serve", delay: 400, readError: null, startWait: START_WAIT_MS };
     g.__manutMockPreview = this.control;
+    // Seed any detached previews a browser test staged for reload adoption.
+    for (const h of this.control.held ?? []) {
+      this.next = Math.max(this.next, h.id);
+      this.runs.set(h.id, {
+        dir: h.folder,
+        label: h.label,
+        sessionKey: h.sessionKey,
+        emit: null,
+        timers: [],
+        pid: 40_000 + h.id,
+        started: h.since,
+        argv: h.label.split(/\s+/),
+        urlLines: [...h.urlLines],
+        lines: [...h.lines].slice(-TAIL),
+        exit: h.exit ? { ...h.exit } : null,
+      });
+    }
   }
   get startWait() {
     return this.control.startWait;
@@ -177,6 +316,15 @@ export class MockPreviewHost implements PreviewHost {
     const h = getRunningHost();
     return h instanceof MockRunningHost ? h : null;
   }
+  /** Records output lines in the bounded buffer and delivers them when a page listener is attached. */
+  private pushLines(run: FakeRun, batch: string[]) {
+    for (const line of batch) {
+      if (run.urlLines.length < 4 && line.includes("://")) run.urlLines.push(line);
+      run.lines.push(line);
+    }
+    if (run.lines.length > TAIL) run.lines = run.lines.slice(-TAIL);
+    run.emit?.({ event: "lines", lines: batch });
+  }
   async read(dir: string) {
     this.log({ op: "read", dir });
     if (this.control.readError) throw new Error(this.control.readError);
@@ -184,37 +332,50 @@ export class MockPreviewHost implements PreviewHost {
     const scripts = await getScriptHost().read(dir);
     return { packageJson: p.packageJson, files: [...p.files], envExample: p.envExample, ...(scripts.source || scripts.unreadable || scripts.run ? { laneScripts: scripts } : {}) };
   }
-  async startScripts(dir: string, hash: string, env: [string, string][], onEvent: (ev: PreviewEvent) => void) {
+  async startScripts(dir: string, hash: string, env: [string, string][], onEvent: (ev: PreviewEvent) => void, sessionKey?: string) {
     const scripts = await getScriptHost().read(dir);
     if (!scripts.run?.allowed || scripts.run.hash !== hash || scripts.run.refused) throw new Error("not_allowed");
-    return this.start(dir, [], "", env, onEvent);
+    return this.start(dir, [], "", env, onEvent, sessionKey);
   }
-  async start(dir: string, argv: string[], _packageJson: string, env: [string, string][], onEvent: (ev: PreviewEvent) => void) {
+  async start(dir: string, argv: string[], _packageJson: string, env: [string, string][], onEvent: (ev: PreviewEvent) => void, sessionKey?: string) {
     const call: MockPreviewCall = { op: "start", dir, argv: [...argv], env: env.map(([k, v]) => [k, v]) };
     this.log(call);
     const mode = this.control.mode;
     if (mode.startsWith("refuse:")) throw new Error(mode.slice("refuse:".length));
-    if ([...this.runs.values()].some((r) => r.dir === dir)) throw new Error("running");
+    if ([...this.runs.values()].some((r) => r.dir === dir && r.exit === null)) throw new Error("running");
     const id = ++this.next;
     call.id = id;
     const [manager, , script] = argv;
-    const run: FakeRun = { dir, emit: onEvent, timers: [], pid: 40_000 + id, started: Date.now(), argv: ["node", `/usr/local/lib/node_modules/${manager}/bin/${manager}.cjs`, "run", script] };
+    const label = argv.length ? argv.join(" ") : "run";
+    const run: FakeRun = {
+      dir,
+      label,
+      sessionKey: sessionKey ?? null,
+      emit: onEvent,
+      timers: [],
+      pid: 40_000 + id,
+      started: Date.now(),
+      argv: ["node", `/usr/local/lib/node_modules/${manager}/bin/${manager}.cjs`, "run", script],
+      urlLines: [],
+      lines: [],
+      exit: null,
+    };
     this.runs.set(id, run);
     const later = (ms: number, fn: () => void) => run.timers.push(setTimeout(fn, ms));
-    later(0, () => onEvent({ event: "lines", lines: ["", `> northlight-portal@0.0.0 ${script} ${dir}`, "> vite", ""] }));
+    later(0, () => this.pushLines(run, ["", `> northlight-portal@0.0.0 ${script} ${dir}`, "> vite", ""]));
     if (mode === "serve") {
       const url = this.control.url ?? MOCK_URL;
       later(this.control.delay, () => {
-        onEvent({ event: "lines", lines: [`  ${ESC}[32m${ESC}[1mVITE${ESC}[22m v7.1.2${ESC}[39m  ready in 312 ms`, "", `  ${ESC}[32m➜${ESC}[39m  ${ESC}[1mLocal${ESC}[22m:   ${ESC}[36m${banner(url)}${ESC}[39m`, `  ${ESC}[2m➜  Network: use --host to expose${ESC}[22m`] });
+        this.pushLines(run, [`  ${ESC}[32m${ESC}[1mVITE${ESC}[22m v7.1.2${ESC}[39m  ready in 312 ms`, "", `  ${ESC}[32m➜${ESC}[39m  ${ESC}[1mLocal${ESC}[22m:   ${ESC}[36m${banner(url)}${ESC}[39m`, `  ${ESC}[2m➜  Network: use --host to expose${ESC}[22m`]);
         this.running()?.control.add({ kind: "preview", session: id, folder: dir, pid: run.pid, started: run.started, argv: run.argv, ports: portOf(url) });
         portHints.emit();
       });
     } else if (mode === "quiet") {
-      later(this.control.delay, () => onEvent({ event: "lines", lines: ["Compiling the first build…", "Still compiling…"] }));
+      later(this.control.delay, () => this.pushLines(run, ["Compiling the first build…", "Still compiling…"]));
       later(this.control.delay, () => this.running()?.control.add({ kind: "preview", session: id, folder: dir, pid: run.pid, started: run.started, argv: run.argv, ports: [] }));
     } else {
       later(this.control.delay, () => {
-        onEvent({ event: "lines", lines: ["Error: Cannot find module 'vite'", "Require stack:", "- loaded with STRIPE_SECRET_KEY sk-FAKE0000000000000000TEST", "    at Module._resolveFilename (node:internal/modules/cjs/loader:1145:15)"] });
+        this.pushLines(run, ["Error: Cannot find module 'vite'", "Require stack:", "- loaded with STRIPE_SECRET_KEY sk-FAKE0000000000000000TEST", "    at Module._resolveFilename (node:internal/modules/cjs/loader:1145:15)"]);
         this.end(id, 1, false);
       });
     }
@@ -222,19 +383,58 @@ export class MockPreviewHost implements PreviewHost {
     if (control) control.stopPreview = (session) => void this.stop(session);
     return id;
   }
+  async list() {
+    this.log({ op: "list" });
+    return [...this.runs.entries()]
+      .filter(([, r]) => r.emit === null)
+      .map(([id, r]) => ({ id, folder: r.dir, label: r.label, since: r.started, sessionKey: r.sessionKey, exited: r.exit !== null }));
+  }
+  async adopt(id: number, onEvent: (ev: PreviewEvent) => void) {
+    this.log({ op: "adopt", id });
+    const run = this.runs.get(id);
+    if (!run) throw new Error("gone");
+    if (run.emit !== null) throw new Error("attached");
+    const snap: AdoptedPreview = {
+      id,
+      folder: run.dir,
+      label: run.label,
+      since: run.started,
+      sessionKey: run.sessionKey,
+      urlLines: [...run.urlLines],
+      lines: [...run.lines],
+      exit: run.exit ? { ...run.exit } : null,
+    };
+    if (run.exit) {
+      this.runs.delete(id);
+    } else {
+      run.emit = onEvent;
+      const control = this.running()?.control;
+      if (control) control.stopPreview = (session) => void this.stop(session);
+    }
+    return snap;
+  }
   /** The fake run `id` ends: its timers stop, its row leaves what keeps running, and its pane hears how it ended. */
   private end(id: number, code: number | null, stopped: boolean) {
     const run = this.runs.get(id);
-    if (!run) return;
-    this.runs.delete(id);
+    if (!run || run.exit !== null) return;
     run.timers.forEach(clearTimeout);
+    run.timers = [];
     const running = this.running();
     if (running) running.control.set(running.control.rows.filter((r) => !(r.kind === "preview" && r.session === id)));
-    run.emit({ event: "exit", code, stopped });
+    if (run.emit) {
+      this.runs.delete(id);
+      run.emit({ event: "exit", code, stopped });
+    } else {
+      run.exit = { code, stopped };
+    }
   }
   async stop(id: number) {
     this.log({ op: "stop", id });
-    if (!this.runs.has(id)) return "gone" as const;
+    const run = this.runs.get(id);
+    if (!run || run.exit !== null) {
+      this.runs.delete(id);
+      return "gone" as const;
+    }
     // a hang-up a dev server ends on at once, as the shell's Stop gets from a real one
     setTimeout(() => this.end(id, null, true), 150);
     return "stopping" as const;

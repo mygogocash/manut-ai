@@ -3,7 +3,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MockRunningHost } from "../running/host";
 import { TauriHost } from "../sessions/host";
-import { MOCK_PROJECT, MOCK_URL, MockPreviewHost, readEvent, StubbedPreviewHost, TauriPreviewHost, type MockPreviewCall, type PreviewEvent, type PreviewShellStub } from "./previewHost";
+import {
+  MOCK_PROJECT,
+  MOCK_URL,
+  MockPreviewHost,
+  readAdoptedPreview,
+  readEvent,
+  readListedPreviews,
+  StubbedPreviewHost,
+  TauriPreviewHost,
+  type MockPreviewCall,
+  type PreviewEvent,
+  type PreviewShellStub,
+} from "./previewHost";
 import { findDevUrl } from "@manut/dev-url";
 import { START_WAIT_MS } from "./previewRun";
 
@@ -76,6 +88,56 @@ describe("the shell", () => {
     expect(readEvent({ event: "exit", code: null, stopped: true })).toEqual({ event: "exit", code: null, stopped: true });
     expect(readEvent({ event: "exit", code: 1.5 })).toEqual({ event: "exit", code: null, stopped: false });
     for (const bad of [null, "lines", {}, { event: "lines", lines: "x" }, { event: "start" }]) expect(readEvent(bad), JSON.stringify(bad)).toBeNull();
+  });
+
+  it("lists and adopts detached previews, passes optional sessionKey on start, and drops malformed payloads", async () => {
+    let channel: { onmessage: (m: unknown) => void } | null = null;
+    const h = new Bridged((cmd, args) => {
+      if (cmd === "preview_list") {
+        return [
+          { id: 3, folder: "/private/lanes/a/b", matchedFolder: "/lanes/a/b", label: "pnpm run dev", since: 100, sessionKey: "agent:s1", exited: false },
+          { id: -1, folder: "/lanes/bad", label: "x", since: 1 },
+          "not-an-object",
+        ];
+      }
+      if (cmd === "preview_adopt") {
+        // The shell looks the preview up by this id, so a missing or wrong one must fail here as it would there.
+        if (args?.id !== 3) throw new Error(`preview_adopt asked for id ${String(args?.id)}`);
+        channel = args?.onEvent as never;
+        return {
+          id: 3,
+          folder: "/lanes/a/b",
+          label: "pnpm run dev",
+          since: 100,
+          sessionKey: "agent:s1",
+          urlLines: ["Local: http://localhost:5173/"],
+          lines: ["ready"],
+          exit: null,
+        };
+      }
+      return 9;
+    });
+    expect(await h.list(["/lanes/a/b"])).toEqual([
+      { id: 3, folder: "/private/lanes/a/b", matchedFolder: "/lanes/a/b", label: "pnpm run dev", since: 100, sessionKey: "agent:s1", exited: false },
+    ]);
+    expect(h.calls[0]).toEqual({ cmd: "preview_list", args: { folders: ["/lanes/a/b"] } });
+    const got: PreviewEvent[] = [];
+    const adopted = await h.adopt(3, (ev) => got.push(ev));
+    expect(adopted).toMatchObject({ id: 3, folder: "/lanes/a/b", urlLines: ["Local: http://localhost:5173/"], exit: null });
+    channel!.onmessage({ event: "lines", lines: ["live line"] });
+    expect(got).toEqual([{ event: "lines", lines: ["live line"] }]);
+
+    await h.start("/lanes/a/b", ["pnpm", "run", "dev"], "{}", [], () => {}, "term:s2");
+    const { onEvent: _ch, ...sent } = h.calls.at(-1)!.args!;
+    expect(sent).toMatchObject({ sessionKey: "term:s2" });
+
+    // Older shells without preview_list resolve to an empty list rather than throwing.
+    expect(await new Bridged(() => new Error("command preview_list not found")).list()).toEqual([]);
+    // A failed read is not "nothing kept": it is thrown so the store can retry.
+    await expect(new Bridged(() => new Error("ipc channel closed")).list()).rejects.toThrow("ipc channel closed");
+    expect(readListedPreviews("bad")).toEqual([]);
+    expect(readAdoptedPreview(null)).toBeNull();
+    expect(readAdoptedPreview({ id: 0, folder: "/a", label: "x", since: 1 })).toBeNull();
   });
 });
 
