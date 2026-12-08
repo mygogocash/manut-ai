@@ -5,6 +5,8 @@ export const menu: Record<keyof typeof en, string> = {
   // Recent, and each page's empty state
   "menu.label": "주 메뉴",
   "menu.needs": "확인 필요",
+  "menu.needsAriaOne": "{label}, 1건 대기 중",
+  "menu.needsAria": "{label}, {n}건 대기 중",
   "menu.team": "팀",
   "menu.code": "코드",
   "menu.artifacts": "결과물",

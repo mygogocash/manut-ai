@@ -2942,7 +2942,8 @@ describe("owner messages on LINE in practice mode", () => {
       "return text.replace(/[๐-๙０-９]/g, (digit) => {",
       "return String(code >= 0xff10 ? code - 0xff10 : code - 0x0e50);",
       'const plain = asciiDigits(text).replace(/[\\s-]/g, "");',
-      "return new RegExp(`^[0-9]{${LINK_CODE_DIGITS}}$`).test(plain) ? plain : null;",
+      "const LINK_CODE_PATTERN = new RegExp(`^[0-9]{${LINK_CODE_DIGITS}}$`);",
+      "return LINK_CODE_PATTERN.test(plain) ? plain : null;",
     ]) {
       expect(ownerLineRulesSource).toContain(line);
     }

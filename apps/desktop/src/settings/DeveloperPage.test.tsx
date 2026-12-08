@@ -84,7 +84,7 @@ describe("Settings › Developer", () => {
   it("offers a restart when the saved choice is not the one running, and says what a restart stops", () => {
     const html = draw({ saved: CONNECTED, mode: "connected", originText: CONNECTED.origin, restart: true, signIn: { kind: "signed_out" } });
     expect(html).toMatch(/data-testid="dev-restart"[^>]*>Restart to apply</);
-    expect(words(html)).toContain("Restarting stops the bottom panel's terminals and other agents' chats; the terminals in Terminals carry on, and Claude Code and Codex chats can too, except a helper's; one that cannot is paused.");
+    expect(words(html)).toContain("Restarting stops lane scripts, other agents' chats, and extra split panes in the bottom panel; your terminals and each bottom-panel tab's active shell carry on, and Claude Code and Codex chats can too, except a helper's; one that cannot is paused.");
   });
 
   it("signs in with an identity token kept out of sight and its nonce", () => {

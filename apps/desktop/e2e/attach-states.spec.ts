@@ -237,7 +237,7 @@ test("Attach as file with twenty files already in the box makes no file and keep
   await page.getByTestId("composer-as-file").click();
   // nothing was made: the row is the twenty it was (a red chip would make it twenty-one), the words are in the box, still past the limit
   // so Send waits, and the line over the box says why
-  await expect(page.getByTestId("attach-error")).toHaveText("Over 20 files");
+  await expect(page.getByTestId("attach-error")).toHaveText("There is no room to attach these words as a file: the box already holds 20 files. Take one out and try again.");
   await expect(page.getByTestId("attach-many")).toHaveText(/^20 files · \d/);
   await expect(box).toHaveValue(words);
   await expect(box).toBeFocused();
@@ -296,7 +296,7 @@ test("Attach as file pressed in the task after a file was added counts that file
   });
   // the twenty are the twenty: no file was made for the words (it would have been the twenty-first), and they are still in the box
   await expect(page.getByTestId("attach-many")).toHaveText(/^20 files · \d/);
-  await expect(page.getByTestId("attach-error")).toHaveText("Over 20 files");
+  await expect(page.getByTestId("attach-error")).toHaveText("There is no room to attach these words as a file: the box already holds 20 files. Take one out and try again.");
   await expect(box).toHaveValue(words);
   await expect(page.getByTestId("send")).toBeDisabled();
   expect(await sendOps()).toEqual([]);

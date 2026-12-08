@@ -22,8 +22,9 @@ export interface ComputerStatus {
   signed: boolean;
 }
 
-/** A pane of System Settings › Privacy & Security the page may open, by name: the shell holds the addresses. */
-export type Pane = "accessibility" | "screen";
+/** A pane of System Settings › Privacy & Security the page may open, by name: the shell holds the addresses. `folders` is Files and
+ *  Folders, where macOS lists the folders an app was allowed or refused (item 324b). */
+export type Pane = "accessibility" | "screen" | "folders";
 
 export interface ComputerShell {
   status(): Promise<ComputerStatus>;

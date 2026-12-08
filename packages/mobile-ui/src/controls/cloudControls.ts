@@ -633,7 +633,12 @@ export function downloadExportFile(name: string, body: string): void {
 
 /** Safe export file name carrying the workspace slug and UTC date. */
 export function cloudExportName(shop: string, at: number): string {
-  const safe = shop.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "workspace";
+  const collapsed = shop.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+  let start = 0;
+  let end = collapsed.length;
+  while (start < end && collapsed[start] === "-") start += 1;
+  while (end > start && collapsed[end - 1] === "-") end -= 1;
+  const safe = collapsed.slice(start, end) || "workspace";
   return `manut-ai-export-${safe}-${new Date(at).toISOString().slice(0, 10)}.json`;
 }
 
