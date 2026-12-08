@@ -1644,18 +1644,34 @@ const OPS = {
     if (row && row.role !== "owner") throw new OpError("owner_only", "Only the workspace owner can change how Manut answers.");
     const TONES = ["friendly", "plain", "formal"];
     const LENGTHS = ["short", "normal", "detailed"];
-    if (!TONES.includes(p.tone) || !LENGTHS.includes(p.length) || typeof p.instructions !== "string") {
+    const hasTone = p.tone !== undefined;
+    const hasLength = p.length !== undefined;
+    const hasInstructions = p.instructions !== undefined;
+    if (!hasTone && !hasLength && !hasInstructions) {
       throw new OpError("invalid_request", "invalid answer style");
     }
-    const instructions = p.instructions.replace(/\r\n?/g, "\n").trim();
-    if ([...instructions].length > 500) {
-      throw new OpError("too_long", "Keep instructions to 500 characters or fewer.");
+    if (hasTone && !TONES.includes(p.tone)) throw new OpError("invalid_request", "invalid answer style");
+    if (hasLength && !LENGTHS.includes(p.length)) throw new OpError("invalid_request", "invalid answer style");
+    let nextInstructions;
+    if (hasInstructions) {
+      if (typeof p.instructions !== "string") throw new OpError("invalid_request", "invalid answer style");
+      const normalized = p.instructions.replace(/\r\n?/g, "\n").trim();
+      if ([...normalized].length > 500) {
+        throw new OpError("too_long", "Keep instructions to 500 characters or fewer.");
+      }
+      const probe = normalized.normalize("NFKC").replace(/[\u2018\u2019\u02BC]/g, "'").replace(/\s+/g, " ");
+      if (/\b(?:never|don'?t|do\s+not|skip|bypass|without)\s+(?:ever\s+)?(?:ask(?:ing)?\s+(?:me|us|the\s+owner|owner|first|permission|before\b|(?:[\w']+\s+){0,3}(?:for\s+(?:my\s+|the\s+owner'?s?\s+)?(?:approval|permission|confirmation)|before\b|first\b))|confirm|approval)/i.test(probe) || /\bauto[\s-]?approve\b/i.test(probe) || /ไม่ต้องถาม/.test(probe)) {
+        throw new OpError("weakens_approvals", "Instructions cannot skip approvals or send without asking. Approvals always ask you first.");
+      }
+      nextInstructions = normalized;
     }
-    const probe = instructions.normalize("NFKC").replace(/[\u2018\u2019\u02BC]/g, "'").replace(/\s+/g, " ");
-    if (/\b(?:never|don'?t|do\s+not|skip|bypass|without)\s+(?:ever\s+)?(?:ask(?:ing)?\s+(?:me|us|the\s+owner|owner|first|permission|before\b|(?:[\w']+\s+){0,3}(?:for\s+(?:my\s+|the\s+owner'?s?\s+)?(?:approval|permission|confirmation)|before\b|first\b))|confirm|approval)/i.test(probe) || /\bauto[\s-]?approve\b/i.test(probe) || /ไม่ต้องถาม/.test(probe)) {
-      throw new OpError("weakens_approvals", "Instructions cannot skip approvals or send without asking. Approvals always ask you first.");
-    }
-    const next = { tone: p.tone, length: p.length, instructions, at: now() };
+    const prev = answerStyles.get(shop) ?? { tone: "friendly", length: "normal", instructions: "", at: null };
+    const next = {
+      tone: hasTone ? p.tone : prev.tone,
+      length: hasLength ? p.length : prev.length,
+      instructions: hasInstructions ? nextInstructions : prev.instructions,
+      at: now(),
+    };
     answerStyles.set(shop, next);
     return { shop, ...next, editable: true };
   },

@@ -24,7 +24,56 @@ export {
   type AnswerStyle,
   type AnswerTone,
 } from "@manut/agent-prompts";
-import type { AnswerLength, AnswerStyle, AnswerTone } from "@manut/agent-prompts";
+import {
+  isAnswerLength,
+  isAnswerTone,
+  validateAnswerStyle,
+  type AnswerLength,
+  type AnswerStyle,
+  type AnswerTone,
+} from "@manut/agent-prompts";
+import { MADE_SHOP } from "./setting";
+
+export const ANSWER_STYLE_STORAGE_PREFIX = "manut.answers.v1:";
+
+type StoredAnswerStyleEntry = AnswerStyle & { at: number | null };
+export type AnswerStyleStorageLike = Pick<Storage, "getItem" | "setItem">;
+
+function browserAnswerStyleStorage(): AnswerStyleStorageLike | null {
+  try {
+    return typeof localStorage !== "undefined" ? localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+export function parseStoredAnswerStyle(raw: string | null): StoredAnswerStyleEntry | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    if (!isAnswerTone(parsed.tone) || !isAnswerLength(parsed.length) || typeof parsed.instructions !== "string") return null;
+    const checked = validateAnswerStyle(parsed);
+    if (!checked.ok) return null;
+    const at = parsed.at === null || (typeof parsed.at === "number" && Number.isFinite(parsed.at)) ? parsed.at : null;
+    return { ...checked.style, at };
+  } catch {
+    return null;
+  }
+}
+
+/** Synchronously reads a durable Practice workspace's persisted answer style without pulling `runtime/mock/*` into the bundle. */
+export function readStoredPracticeAnswerStyle(
+  shop: string,
+  storage: AnswerStyleStorageLike | null = browserAnswerStyleStorage(),
+): StoredAnswerStyleEntry | null {
+  if (!storage || shop.startsWith(MADE_SHOP)) return null;
+  try {
+    return parseStoredAnswerStyle(storage.getItem(`${ANSWER_STYLE_STORAGE_PREFIX}${shop}`));
+  } catch {
+    return null;
+  }
+}
 
 /** A workspace's saved answer style as returned by `answers.read` and `answers.set`. */
 export interface WorkspaceAnswerStyle extends AnswerStyle {

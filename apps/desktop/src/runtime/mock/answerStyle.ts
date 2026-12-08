@@ -9,23 +9,24 @@
 import { maskSecrets } from "@manut/mask-secrets";
 import { t } from "../../i18n";
 import {
+  ANSWER_STYLE_STORAGE_PREFIX,
   checkAnswerInstructions,
   DEFAULT_ANSWER_STYLE,
-  isAnswerLength,
-  isAnswerTone,
   MAX_ANSWER_INSTRUCTIONS_CHARS,
-  validateAnswerStyle,
+  parseStoredAnswerStyle as parseStored,
+  readStoredPracticeAnswerStyle,
   validateAnswerStylePatch,
   type AnswerStyle,
+  type AnswerStyleStorageLike,
   type WorkspaceAnswerStyle,
 } from "../answerStyle";
-import { OpError } from "./host";
-import { MADE_SHOP } from "./shops";
+import { OpError } from "../opError";
+import { MADE_SHOP } from "../setting";
 
-export const ANSWER_STYLE_STORAGE_PREFIX = "manut.answers.v1:";
+export { ANSWER_STYLE_STORAGE_PREFIX, readStoredPracticeAnswerStyle };
 
 type StoredEntry = AnswerStyle & { at: number | null };
-type StorageLike = Pick<Storage, "getItem" | "setItem">;
+type StorageLike = AnswerStyleStorageLike;
 
 const HELPED_STYLE: StoredEntry = {
   tone: "formal",
@@ -37,34 +38,6 @@ const HELPED_STYLE: StoredEntry = {
 function browserStorage(): StorageLike | null {
   try {
     return typeof localStorage !== "undefined" ? localStorage : null;
-  } catch {
-    return null;
-  }
-}
-
-function parseStored(raw: string | null): StoredEntry | null {
-  if (!raw) return null;
-  try {
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
-    if (!isAnswerTone(parsed.tone) || !isAnswerLength(parsed.length) || typeof parsed.instructions !== "string") return null;
-    const checked = validateAnswerStyle(parsed);
-    if (!checked.ok) return null;
-    const at = parsed.at === null || (typeof parsed.at === "number" && Number.isFinite(parsed.at)) ? parsed.at : null;
-    return { ...checked.style, at };
-  } catch {
-    return null;
-  }
-}
-
-/** Synchronously reads a durable Practice workspace's persisted answer style when available (for initial SSR/render). */
-export function readStoredPracticeAnswerStyle(
-  shop: string,
-  storage: StorageLike | null = browserStorage(),
-): StoredEntry | null {
-  if (!storage || shop.startsWith(MADE_SHOP)) return null;
-  try {
-    return parseStored(storage.getItem(`${ANSWER_STYLE_STORAGE_PREFIX}${shop}`));
   } catch {
     return null;
   }

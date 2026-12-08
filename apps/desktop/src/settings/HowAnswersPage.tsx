@@ -16,11 +16,11 @@ import {
   DEFAULT_ANSWER_STYLE,
   instructionCharCount,
   MAX_ANSWER_INSTRUCTIONS_CHARS,
+  readStoredPracticeAnswerStyle,
   type AnswerLength,
   type AnswerStyle,
   type AnswerTone,
 } from "../runtime/answerStyle";
-import { readStoredPracticeAnswerStyle } from "../runtime/mock/answerStyle";
 import { useStore } from "../state/store";
 import { Modes } from "./window/controls";
 import { useRowSave } from "./window/rowSave";

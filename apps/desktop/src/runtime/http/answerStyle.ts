@@ -21,7 +21,7 @@ import {
   type AnswerStyleOps,
   type WorkspaceAnswerStyle,
 } from "../answerStyle";
-import { OpError } from "../mock/host";
+import { OpError } from "../opError";
 import type { OwnerLink } from "./connections";
 import type { ShopAnswer } from "./shops";
 
