@@ -13,7 +13,17 @@ export type FactSource =
   | { kind: "connection"; name: string; detail: string }
   | { kind: "customer"; chat: string };
 
-export type FactStatus = "confirmed" | "waiting";
+/** Every state a fact can be in, a closed set (item 237w):
+ *  - `confirmed`: the team uses it.
+ *  - `waiting`: a customer said it, and it waits for the owner's "It's true".
+ *  - `disputed`: it and the fact named by `disputes` disagree, and the owner has not said which is right.
+ *  - `stale`: where it came from changed, and it waits for the owner's Still true or Correct.
+ *  - `overruled`: the owner picked the other side of a disagreement. It stays until the owner forgets it, since Forget is
+ *    a removal that goes through its own approval, and a pick is not one.
+ *  Only `confirmed` is ever used. A status read from storage or the wire that is not one of these is `stale` (`statusOf`):
+ *  in doubt, never confirmed. */
+export const FACT_STATUSES = ["confirmed", "waiting", "disputed", "stale", "overruled"] as const;
+export type FactStatus = (typeof FACT_STATUSES)[number];
 
 export interface Fact {
   id: string;
@@ -23,6 +33,8 @@ export interface Fact {
   updatedAt: number;
   correctedAt?: number;
   source: FactSource;
+  /** The id of the fact this one disagrees with. Only a `disputed` fact has it, and its partner names it back. */
+  disputes?: string;
 }
 
 export interface MemoryState {
@@ -33,10 +45,17 @@ export interface MemoryState {
   nextId: number;
 }
 
-export type Refusal = "invalid_text" | "invalid_source" | "already_known" | "forgotten" | "not_found" | "full";
+/** `wrong_state`: the fact is not in a state this change applies to (a pick of a fact that is not disputed, "It's true"
+ *  on one side of a disagreement, a correction of one side instead of a pick). */
+export type Refusal = "invalid_text" | "invalid_source" | "already_known" | "forgotten" | "not_found" | "full" | "wrong_state";
 
 export type Result =
   | { ok: true; state: MemoryState; fact: Fact }
+  | { ok: false; reason: Refusal; state: MemoryState };
+
+/** A pick answers both sides: the one the owner said is right, now confirmed, and the other, now overruled. */
+export type PickResult =
+  | { ok: true; state: MemoryState; fact: Fact; overruled: Fact }
   | { ok: false; reason: Refusal; state: MemoryState };
 
 export type ForgetResult =
@@ -45,6 +64,47 @@ export type ForgetResult =
 
 export function emptyState(): MemoryState {
   return { facts: [], forgotten: [], nextId: 1 };
+}
+
+const KNOWN_STATUSES: ReadonlySet<unknown> = new Set(FACT_STATUSES);
+
+/** A status as read from storage or the wire: one of the closed set, or `stale` for anything else, so a state this build
+ *  does not know is held back and shown to be checked, never used. */
+export function statusOf(value: unknown): FactStatus {
+  return KNOWN_STATUSES.has(value) ? (value as FactStatus) : "stale";
+}
+
+/** Whether the team holds a fact back until the owner settles it: one side of a disagreement, or one whose source changed.
+ *  A waiting fact is held back too, but it waits for a different answer ("It's true"). */
+export function inDoubt(fact: Pick<Fact, "status">): boolean {
+  return fact.status === "disputed" || fact.status === "stale";
+}
+
+/** A state read from storage made whole by the rules: an unknown status is `stale`, and a disputed fact whose partner is
+ *  missing, not disputed, or does not name it back is `stale` too, since a disagreement with one side cannot be picked.
+ *  Records written before item 237w hold only `confirmed` and `waiting`, and keep them: this is their migration. The state
+ *  comes back as the same object when nothing needed changing. */
+export function normalise(state: MemoryState): MemoryState {
+  const byId = new Map(state.facts.map((f) => [f.id, f]));
+  let changed = false;
+  const facts = state.facts.map((f) => {
+    let status = statusOf(f.status);
+    if (status === "disputed") {
+      const other = f.disputes === undefined ? undefined : byId.get(f.disputes);
+      if (!other || other.id === f.id || other.status !== "disputed" || other.disputes !== f.id) status = "stale";
+    }
+    if (status === f.status && (status === "disputed" || f.disputes === undefined)) return f;
+    changed = true;
+    return status === "disputed" ? { ...f, status } : withStatus(f, status);
+  });
+  return changed ? { ...state, facts } : state;
+}
+
+/** The fact in `status`, with no partner unless it stays disputed. */
+function withStatus(fact: Fact, status: FactStatus, now?: number): Fact {
+  const next: Fact = { ...fact, status, ...(now === undefined ? {} : { updatedAt: now }) };
+  if (status !== "disputed") delete next.disputes;
+  return next;
 }
 
 /** The form texts are compared in: NFC, trimmed, spaces collapsed, lower case. Thai has no case, so it only
@@ -123,77 +183,137 @@ function findByText(state: MemoryState, form: string): Fact | undefined {
 }
 
 function confirmFact(state: MemoryState, fact: Fact, now: number, forgotten = state.forgotten): Result {
-  return replace(state, { ...fact, status: "confirmed", updatedAt: now }, forgotten);
+  return replace(state, withStatus(fact, "confirmed", now), forgotten);
 }
 
-/** The owner's own fact, confirmed at once. It also lifts an earlier Forget of the same text. */
-export function remember(state: MemoryState, text: string, now: number): Result {
+/** The owner's own fact, confirmed at once. It also lifts an earlier Forget of the same text. Saying in their own words a
+ *  fact that waits or whose source changed settles it, as "It's true" or Still true would; the words of one side of a
+ *  disagreement, or of the side the owner overruled, are refused (`wrong_state`), since only a pick settles which is right. */
+export function remember(given: MemoryState, text: string, now: number): Result {
+  const state = normalise(given);
   const t = cleanText(text);
-  if (t === null) return refuse(state, "invalid_text");
+  if (t === null) return refuse(given, "invalid_text");
   const fp = fingerprint(t);
   const forgotten = state.forgotten.filter((x) => x !== fp);
   const existing = findByText(state, compareForm(t));
   if (existing) {
-    return existing.status === "waiting" ? confirmFact(state, existing, now, forgotten) : refuse(state, "already_known");
+    if (existing.status === "waiting" || existing.status === "stale") return confirmFact(state, existing, now, forgotten);
+    return refuse(given, existing.status === "confirmed" ? "already_known" : "wrong_state");
   }
   return add(state, t, "confirmed", OWNER, now, forgotten);
 }
 
-/** The team learned something. Only a customer's words wait for the owner: the rest come from the owner's data. */
-export function propose(state: MemoryState, text: string, source: FactSource, now: number): Result {
+/** The team learned something. Only a customer's words wait for the owner: the rest come from the owner's data.
+ *
+ *  `against` names a fact the new one disagrees with. Learned from the owner's own data, the two become a disagreement:
+ *  both are `disputed`, each naming the other, and neither is used until the owner picks. A customer's words never put a
+ *  fact in doubt, or anyone writing to the business could pull a fact out of every reply: they wait as any customer's words
+ *  do, and the fact they disagree with stays as it was. The fact named must be there and not already in a disagreement
+ *  or overruled (`not_found`, `wrong_state`). */
+export function propose(given: MemoryState, text: string, source: FactSource, now: number, against?: string): Result {
+  const state = normalise(given);
   const t = cleanText(text);
-  if (t === null) return refuse(state, "invalid_text");
-  if (!validSource(source)) return refuse(state, "invalid_source");
-  if (state.forgotten.includes(fingerprint(t))) return refuse(state, "forgotten");
+  if (t === null) return refuse(given, "invalid_text");
+  if (!validSource(source)) return refuse(given, "invalid_source");
+  if (state.forgotten.includes(fingerprint(t))) return refuse(given, "forgotten");
   const fromCustomer = source.kind === "customer";
   const existing = findByText(state, compareForm(t));
   if (existing) {
     // A waiting fact seen again in the owner's own data is as good as confirmed; a customer repeating it is not.
-    if (existing.status === "waiting" && !fromCustomer) return confirmFact(state, existing, now);
-    return refuse(state, "already_known");
+    if (existing.status === "waiting" && !fromCustomer && against === undefined) return confirmFact(state, existing, now);
+    return refuse(given, "already_known");
   }
-  return add(state, t, fromCustomer ? "waiting" : "confirmed", source, now, state.forgotten);
+  if (against === undefined || fromCustomer) return add(state, t, fromCustomer ? "waiting" : "confirmed", source, now, state.forgotten);
+  const other = state.facts.find((f) => f.id === against);
+  if (!other) return refuse(given, "not_found");
+  if (other.status === "disputed" || other.status === "overruled") return refuse(given, "wrong_state");
+  const added = add(state, t, "disputed", source, now, state.forgotten);
+  if (!added.ok) return refuse(given, added.reason);
+  const fact: Fact = { ...added.fact, disputes: other.id };
+  const facts = added.state.facts.map((f) =>
+    f.id === fact.id ? fact : f.id === other.id ? { ...withStatus(other, "disputed", now), disputes: fact.id } : f);
+  return { ok: true, state: { ...added.state, facts }, fact };
 }
 
-/** "It's true". Confirming a confirmed fact changes nothing. */
-export function confirm(state: MemoryState, id: string, now: number): Result {
+/** Where a fact came from changed (a document edited, a connection's sheet rewritten): a confirmed fact is held back as
+ *  `stale` until the owner says Still true or corrects it. A fact already held back for another reason keeps that reason,
+ *  and is answered as it is with the state unchanged. */
+export function sourceChanged(given: MemoryState, id: string, now: number): Result {
+  const state = normalise(given);
   const fact = state.facts.find((f) => f.id === id);
-  if (!fact) return refuse(state, "not_found");
-  return fact.status === "confirmed" ? { ok: true, state, fact } : confirmFact(state, fact, now);
+  if (!fact) return refuse(given, "not_found");
+  return fact.status === "confirmed" ? replace(state, withStatus(fact, "stale", now)) : { ok: true, state, fact };
 }
 
-/** The owner's correction: new text, confirmed, marked as corrected. The fact keeps its source. */
-export function correct(state: MemoryState, id: string, text: string, now: number): Result {
+/** "It's true" on a waiting fact, and Still true on a stale one. Confirming a confirmed fact changes nothing. One side of a
+ *  disagreement is settled only by `pick`, and an overruled fact only by Correct or Forget (`wrong_state`). */
+export function confirm(given: MemoryState, id: string, now: number): Result {
+  const state = normalise(given);
   const fact = state.facts.find((f) => f.id === id);
-  if (!fact) return refuse(state, "not_found");
+  if (!fact) return refuse(given, "not_found");
+  if (fact.status === "confirmed") return { ok: true, state, fact };
+  if (fact.status === "waiting" || fact.status === "stale") return confirmFact(state, fact, now);
+  return refuse(given, "wrong_state");
+}
+
+/** "Which is right?": the owner says `id` is. It becomes confirmed, and the fact it disagreed with becomes `overruled`,
+ *  kept but never used. Only a disputed fact can be picked (`wrong_state`). */
+export function pick(given: MemoryState, id: string, now: number): PickResult {
+  const state = normalise(given);
+  const fact = state.facts.find((f) => f.id === id);
+  if (!fact) return { ok: false, reason: "not_found", state: given };
+  const other = fact.status === "disputed" ? state.facts.find((f) => f.id === fact.disputes) : undefined;
+  // normalise() leaves a disputed fact only with a partner that names it back.
+  if (!other) return { ok: false, reason: "wrong_state", state: given };
+  const right = withStatus(fact, "confirmed", now);
+  const wrong = withStatus(other, "overruled", now);
+  const facts = state.facts.map((f) => (f.id === right.id ? right : f.id === wrong.id ? wrong : f));
+  return { ok: true, state: { ...state, facts }, fact: right, overruled: wrong };
+}
+
+/** The owner's correction: new text, confirmed, marked as corrected. The fact keeps its source. A stale or overruled fact
+ *  can be corrected; one side of a disagreement cannot, since that would settle it without saying what became of the other
+ *  (`wrong_state`: pick one instead). */
+export function correct(given: MemoryState, id: string, text: string, now: number): Result {
+  const state = normalise(given);
+  const fact = state.facts.find((f) => f.id === id);
+  if (!fact) return refuse(given, "not_found");
+  if (fact.status === "disputed") return refuse(given, "wrong_state");
   const t = cleanText(text);
-  if (t === null) return refuse(state, "invalid_text");
+  if (t === null) return refuse(given, "invalid_text");
   const form = compareForm(t);
   const other = findByText(state, form);
-  if (other && other.id !== id) return refuse(state, "already_known");
+  if (other && other.id !== id) return refuse(given, "already_known");
   const fp = fingerprint(t);
   return replace(
     state,
-    { ...fact, text: t, status: "confirmed", updatedAt: now, correctedAt: now },
+    { ...withStatus(fact, "confirmed", now), text: t, correctedAt: now },
     state.forgotten.filter((x) => x !== fp),
   );
 }
 
-/** Removes the text and keeps only its fingerprint, so `propose` of the same text answers `forgotten`. */
-export function forget(state: MemoryState, id: string): ForgetResult {
+/** Removes the text and keeps only its fingerprint, so `propose` of the same text answers `forgotten`. Forgetting one side
+ *  of a disagreement does not make the other right: it becomes `stale`, for the owner to check. */
+export function forget(given: MemoryState, id: string): ForgetResult {
+  const state = normalise(given);
   const fact = state.facts.find((f) => f.id === id);
-  if (!fact) return { ok: false, reason: "not_found", state };
+  if (!fact) return { ok: false, reason: "not_found", state: given };
   const fp = fingerprint(fact.text);
   const forgotten = state.forgotten.includes(fp) ? state.forgotten : [...state.forgotten, fp];
-  return { ok: true, state: { ...state, facts: state.facts.filter((f) => f.id !== id), forgotten } };
+  const facts = state.facts
+    .filter((f) => f.id !== id)
+    .map((f) => (fact.status === "disputed" && f.id === fact.disputes ? withStatus(f, "stale") : f));
+  return { ok: true, state: { ...state, facts, forgotten } };
 }
 
-/** What the team may use. A waiting fact is never used. */
+/** What the team may use: confirmed facts only. A waiting fact, either side of a disagreement, a fact whose source changed,
+ *  an overruled fact and a status this build does not know are never used. Every reply's facts come through here
+ *  (`@manut/agent-prompts`), so this is where a fact in doubt is held back. */
 export function usable(state: MemoryState): Fact[] {
   return state.facts.filter((f) => f.status === "confirmed");
 }
 
-/** Everything the owner can take away, waiting facts included. Fingerprints are only counted. */
+/** Everything the owner can take away, waiting and doubted facts included. Fingerprints are only counted. */
 export function exportFacts(state: MemoryState): { facts: Fact[]; forgottenCount: number } {
-  return { facts: state.facts.map((f) => ({ ...f })), forgottenCount: state.forgotten.length };
+  return { facts: normalise(state).facts.map((f) => ({ ...f })), forgottenCount: state.forgotten.length };
 }

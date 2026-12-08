@@ -200,6 +200,7 @@ export interface Actions {
   memoryList(): Promise<{ shop: string | null; facts: MemoryFact[] }>;
   memoryRemember(shop: string | null, text: string): Promise<{ fact: MemoryFact }>;
   memoryConfirm(shop: string | null, fact: string): Promise<{ fact: MemoryFact }>;
+  memoryPick(shop: string | null, fact: string): Promise<{ fact: MemoryFact; overruled: MemoryFact }>;
   memoryCorrect(shop: string | null, fact: string, text: string): Promise<{ fact: MemoryFact }>;
   memoryRemoval(shop: string | null, fact: string, text: string): Promise<OpMap["memory.removal"]["result"]>;
   memoryRemovalDecision(shop: string | null, approval: OpMap["memory.removal"]["result"], approve: boolean): Promise<Record<string, never>>;
@@ -1607,6 +1608,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     memoryList: () => bridge.request("memory.list", {}),
     memoryRemember: (shop, text) => bridge.request("memory.remember", { shop, text }),
     memoryConfirm: (shop, fact) => bridge.request("memory.confirm", { shop, fact }),
+    memoryPick: (shop, fact) => bridge.request("memory.pick", { shop, fact }),
     memoryCorrect: (shop, fact, text) => bridge.request("memory.correct", { shop, fact, text }),
     memoryRemoval: (shop, fact, text) => bridge.request("memory.removal", { shop, fact, text }),
     memoryRemovalDecision: (shop, approval, approve) => bridge.request("memory.removalDecision", { shop, approval, approve }),

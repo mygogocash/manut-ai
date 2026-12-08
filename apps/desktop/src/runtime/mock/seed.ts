@@ -315,10 +315,15 @@ export interface MemorySeed {
   text: string;
   source: FactSource;
   ago: number;
+  /** The words of an earlier seed fact this one disagrees with: the two are held back together until the owner picks (item 237w). */
+  against?: string;
+  /** Where it came from changed after it was learned: it is held back until Still true or Correct (item 237w). */
+  sourceChanged?: true;
 }
 
 /** What the design canvas's Customize board shows: four facts the team may use, each with where it came from, and one that a
- *  customer said and the owner has not confirmed. */
+ *  customer said and the owner has not confirmed. And the StatesSafety board's doubts (item 237w): two facts about the opening
+ *  hours that disagree, and a fact whose project plan changed. None of the three is used until the owner settles it. */
 export const MEMORY_SEED: readonly MemorySeed[] = [
   // Noon UTC, so that the day reads as 3 November in every time zone from -12 to +11.
   { text: "Rush work costs 25% more", source: { kind: "document", name: "rate card", date: Date.UTC(2026, 10, 3, 12) }, ago: 20 * DAY },
@@ -326,4 +331,8 @@ export const MEMORY_SEED: readonly MemorySeed[] = [
   { text: "Brand identity is the most asked for project", source: { kind: "orders", days: 90 }, ago: 3 * DAY },
   { text: "A logo project takes about 12 hours", source: { kind: "connection", name: "Google Sheets", detail: "time sheet" }, ago: 2 * DAY },
   { text: "Closed on Mondays", source: { kind: "customer", chat: "line-chat-3" }, ago: 5 * HOUR },
+  // The doubts come after the five above, so those keep the ids (f1 to f5) the canvas and the tests name.
+  { text: "A website takes about 3 weeks", source: { kind: "document", name: "project plan", date: Date.UTC(2026, 10, 5, 12) }, ago: 15 * DAY, sourceChanged: true },
+  { text: "Open until 6 pm on weekdays", source: { kind: "document", name: "opening hours", date: Date.UTC(2026, 10, 10, 12) }, ago: 12 * DAY },
+  { text: "Open until 8 pm on weekdays", source: { kind: "connection", name: "Google Calendar", detail: "studio calendar" }, ago: 1 * DAY, against: "Open until 6 pm on weekdays" },
 ];

@@ -22,7 +22,7 @@
 /// operator route leads to it (memory.ts).
 
 import * as rules from "@manut/shop-memory";
-import type { FactSource, ForgetResult, MemoryState, Refusal, Result } from "@manut/shop-memory";
+import type { FactSource, ForgetResult, MemoryState, PickResult, Refusal, Result } from "@manut/shop-memory";
 import { actorOr, auditPutSync, type AuditAction, type AuditActor, type AuditOutcome } from "./audit-log";
 import { readJsonBody } from "./body";
 import { isValidTenant } from "./companies";
@@ -53,6 +53,7 @@ const STATUS: Record<Refusal, 400 | 404 | 409> = {
   already_known: 409,
   forgotten: 409,
   full: 409,
+  wrong_state: 409,
 };
 
 function json(data: unknown, status = 200): Response {
@@ -69,8 +70,12 @@ function isTime(value: unknown): value is number {
 
 const key = (tenant: string) => `memory:${encodeURIComponent(tenant)}`;
 
+/// The shop's state as the rules read it. A record written before item 237w holds only confirmed and waiting facts and
+/// reads back unchanged; a status the rules do not know reads as `stale`, held back and shown to be checked (`normalise`).
+/// Nothing is rewritten by a read: the next change writes the state it made.
 function readState(kv: SyncKvStorage, tenant: string): MemoryState {
-  return kv.get<MemoryState>(key(tenant)) ?? rules.emptyState();
+  const stored = kv.get<MemoryState>(key(tenant));
+  return stored ? rules.normalise(stored) : rules.emptyState();
 }
 
 /// The source as it will be kept: only the fields its kind has, so nothing else can ride along into the shop's record,
@@ -99,8 +104,9 @@ function keptSource(source: unknown): FactSource | null {
   }
 }
 
-/// What a request gives an operation: the fact it names, the words and source it carries, and the time.
-type Input = { id: string; text: unknown; source: unknown; nowMs: number };
+/// What a request gives an operation: the fact it names, the words and source it carries, the time, and for a proposal the
+/// fact it disagrees with.
+type Input = { id: string; text: unknown; source: unknown; nowMs: number; against?: string };
 
 type Operation = {
   action: AuditAction;
@@ -108,29 +114,53 @@ type Operation = {
   dated: boolean;
   /// Whether the change names a fact.
   needsId: boolean;
+  /// Whether this change, on this state, would settle a doubt: a pick, or Still true, Correct or the owner's own words on a
+  /// fact held back (item 237w). Only the owner's own session settles one: anyone else is refused `owner_only` with nothing
+  /// changed. Absent for a change that never settles one.
+  settles?(state: MemoryState, input: Input): boolean;
   /// The package's rule for it. The package refuses what is not text, so the words are handed over as they came.
-  run(state: MemoryState, input: Input): Result | ForgetResult;
+  run(state: MemoryState, input: Input): Result | ForgetResult | PickResult;
 };
+
+/// Whether the fact `id` is held back for the owner's answer about it: in doubt, overruled, or of a state not known.
+function heldBack(state: MemoryState, id: string): boolean {
+  const fact = state.facts.find((f) => f.id === id);
+  return fact !== undefined && fact.status !== "confirmed" && fact.status !== "waiting";
+}
 
 const OPERATIONS: Readonly<Record<string, Operation>> = {
   "POST /memory/remember": {
     action: "memory.remembered", dated: true, needsId: false,
+    settles: (state, input) => typeof input.text === "string" &&
+      state.facts.some((f) => f.status === "stale" && rules.compareForm(f.text) === rules.compareForm(input.text as string)),
     run: (state, input) => rules.remember(state, input.text as string, input.nowMs),
   },
   "POST /memory/propose": {
     action: "memory.proposed", dated: true, needsId: false,
     run: (state, input) => {
       const source = keptSource(input.source);
-      return source ? rules.propose(state, input.text as string, source, input.nowMs) : { ok: false, reason: "invalid_source", state };
+      return source ? rules.propose(state, input.text as string, source, input.nowMs, input.against) : { ok: false, reason: "invalid_source", state };
     },
   },
   "POST /memory/confirm": {
     action: "memory.confirmed", dated: true, needsId: true,
+    settles: (state, input) => heldBack(state, input.id),
     run: (state, input) => rules.confirm(state, input.id, input.nowMs),
   },
   "POST /memory/correct": {
     action: "memory.corrected", dated: true, needsId: true,
+    settles: (state, input) => heldBack(state, input.id),
     run: (state, input) => rules.correct(state, input.id, input.text as string, input.nowMs),
+  },
+  "POST /memory/pick": {
+    action: "memory.picked", dated: true, needsId: true,
+    settles: () => true,
+    run: (state, input) => rules.pick(state, input.id, input.nowMs),
+  },
+  // A worker saw that where a fact came from changed. Like a proposal, no route leads here (memory.ts, `doubtFact`).
+  "POST /memory/doubt": {
+    action: "memory.doubted", dated: true, needsId: true,
+    run: (state, input) => rules.sourceChanged(state, input.id, input.nowMs),
   },
   "POST /memory/forget": {
     action: "memory.forgotten", dated: false, needsId: true,
@@ -209,7 +239,15 @@ function apply(storage: DurableObjectStorage, tenant: string, body: Record<strin
   if (operation.needsId && !(typeof id === "string" && id.length > 0 && id.length <= MAX_ID)) {
     return json({ error: "invalid_request" }, 400);
   }
-  const input: Input = { id: typeof id === "string" ? id : "", text: body.text, source: body.source, nowMs: isTime(nowMs) ? nowMs : 0 };
+  // The fact a proposal disagrees with, when it names one: an id like any other, or the request is not one.
+  const { against } = body;
+  if (against !== undefined && !(typeof against === "string" && against.length > 0 && against.length <= MAX_ID)) {
+    return json({ error: "invalid_request" }, 400);
+  }
+  const input: Input = {
+    id: typeof id === "string" ? id : "", text: body.text, source: body.source, nowMs: isTime(nowMs) ? nowMs : 0,
+    ...(typeof against === "string" ? { against } : {}),
+  };
   const actor = actorOr(body.actor, SYSTEM);
   const answer = storage.transactionSync(() => applyWithin(storage.kv, tenant, operation, input, actor));
   return json(answer.body, answer.status);
@@ -221,17 +259,25 @@ function apply(storage: DurableObjectStorage, tenant: string, body: Record<strin
 function applyWithin(kv: SyncKvStorage, tenant: string, operation: Operation, input: Input, actor: AuditActor | undefined):
   { status: number; body: unknown } {
   const before = readState(kv, tenant);
+  // Only the owner settles a doubt (item 237w). Decided here, inside the transaction, on the state the change would act on,
+  // so a fact that fell into doubt after the page was read is still the owner's to settle. The actor is the one the Worker
+  // set: the owner's session sends the owner, and the operator's relay the operator.
+  if (operation.settles?.(before, input) && actor?.kind !== "owner") return { status: 403, body: { error: "owner_only" } };
   const result = operation.run(before, input);
   if (!result.ok) return { status: STATUS[result.reason], body: { error: result.reason } };
   const fact = "fact" in result ? result.fact : null;
   if (result.state !== before) {
     kv.put(key(tenant), result.state);
     if (operation.action === "memory.forgotten") memoryRemoval.forgetWords(kv, tenant, input.id);
-    // A proposal that waits for the owner says so, so the log shows what is waiting on whom.
-    const outcome: AuditOutcome = operation.action === "memory.proposed" && fact?.status === "waiting" ? "awaiting_owner" : "ok";
+    // A proposal that waits for the owner says so, so the log shows what is waiting on whom: a customer's words, and both
+    // sides of a disagreement.
+    const waits = fact?.status === "waiting" || fact?.status === "disputed";
+    const outcome: AuditOutcome = operation.action === "memory.proposed" && waits ? "awaiting_owner" : "ok";
     auditPutSync(kv, tenant, actor ? { actor, action: operation.action, subject: { factId: fact?.id ?? input.id }, outcome } : null,
       operation.action);
   }
+  // A pick changed two facts, and answers both, so the page shows the one overruled without guessing.
+  if ("overruled" in result) return { status: 200, body: { fact: result.fact, overruled: result.overruled } };
   return { status: 200, body: fact ?? { id: input.id } };
 }
 

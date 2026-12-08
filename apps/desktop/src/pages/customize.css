@@ -52,6 +52,15 @@
 .brain .waits .tag {
   background: var(--aui-surface);
 }
+/* Two facts that disagree are shown together (item 237w): one framed group, its two sides one under the other. */
+.brain .pair {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-lg);
+  padding: 2px;
+}
 /* The desktop's own: a row holding a field (the Correct editor) lets the field take what the buttons leave. */
 .brain .fact .grow {
   flex: 1 1 220px;
