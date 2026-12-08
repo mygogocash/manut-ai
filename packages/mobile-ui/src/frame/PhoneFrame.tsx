@@ -47,9 +47,12 @@ import { useAskHaptics } from "./askHaptics";
 import { ChatPage } from "./ChatPage";
 import { Drawer, placeOf, type Page } from "./Drawer";
 import { RemoveChatSheet } from "./RemoveChatSheet";
+import { ShareChatSheet } from "./ShareChatSheet";
+import { cloudChatShare } from "../cloud/shareChat";
+import { shareChatEn } from "../strings/shareChat";
 import { useBackOnline, useKeyboardInset, useNow, useOnline, useSwipe, useWide } from "./hooks";
 import { voiceWords } from "../voiceui/words";
-import { CallIcon, CustomizeIcon, LockIcon, MacIcon, NeedsIcon, NewChatIcon, ScheduledIcon, VoiceIcon } from "./icons";
+import { CallIcon, CustomizeIcon, LockIcon, MacIcon, NeedsIcon, NewChatIcon, ScheduledIcon, ShareIcon, VoiceIcon } from "./icons";
 import {
   EDGE_PX,
   chatLive,
@@ -348,6 +351,13 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     () => (showReads && reads.owner && sessionClient && workspaceId !== null ? cloudChatRemoval(sessionClient, workspaceId, clock) : null),
     [showReads, reads.owner, sessionClient, workspaceId, clock],
   );
+  // The share sheet's api (item 331d), for the owner only: a helper is never given one, so Share is never drawn for them
+  // (the server refuses a helper's ask too, `not_yours`). A new one per workspace, so nothing held crosses a switch.
+  const shareApi = useMemo(
+    () => (showReads && reads.owner && sessionClient && workspaceId !== null ? cloudChatShare(sessionClient, workspaceId) : null),
+    [showReads, reads.owner, sessionClient, workspaceId],
+  );
+  const [sharing, setSharing] = useState<{ workspace: string; chat: { readonly id: string; readonly title: string } } | null>(null);
   const [removing, setRemoving] = useState<{ workspace: string; person: string | null; chat: RemovalChat } | null>(null);
   const removingNow = useRef<typeof removing>(null);
   removingNow.current = removing;
@@ -530,6 +540,13 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
       setRemoving(null);
     }
   }, [removing, showReads, reads.owner, workspaceId]);
+  // Sign-out, losing the owner's place or a workspace switch closes the share sheet; its own generation drops any late answer.
+  useEffect(() => {
+    if (sharing && (!showReads || !reads.owner || workspaceId !== sharing.workspace)) {
+      refocus.current = wideNow.current ? { sidebar: null } : "menu";
+      setSharing(null);
+    }
+  }, [sharing, showReads, reads.owner, workspaceId]);
   const [stack, setStack] = useState<Stack<Page> | null>(null);
   const [menu, setMenu] = useState(false);
   const menuOpen = useRef(false);
@@ -968,7 +985,8 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   const canShowRemove = removing !== null && showReads && removalApi !== null && workspaceId === removing.workspace;
   const drawerOpen = modal && menu;
   const removeOn = canShowRemove;
-  const modalOpen = drawerOpen || sheetOn || removeOn || top !== null;
+  const shareOn = sharing !== null && showReads && shareApi !== null && workspaceId === sharing.workspace;
+  const modalOpen = drawerOpen || sheetOn || removeOn || shareOn || top !== null;
   useEffect(() => {
     if (wide) setMenu(false);
   }, [wide]);
@@ -1211,6 +1229,16 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     setMenu(false);
     setRemoving({ workspace: workspaceId, person: workspace?.you ?? null, chat });
   };
+  const requestShareChat = (chat: { readonly id: string; readonly title: string }) => {
+    if (!online) {
+      toasts.say(shareChatEn.offline);
+      return;
+    }
+    if (!workspaceId || !reads.owner || !shareApi) return;
+    setMenu(false);
+    setSharing({ workspace: workspaceId, chat });
+  };
+  const closeShare = () => setSharing(null);
   const closeRemove = () => {
     const targetId = removeReturnChat.current;
     removeReturnChat.current = null;
@@ -1551,6 +1579,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
           where: cloudReadsEn.inCloud,
           chats: cloudChats,
           ...(reads.owner && removalApi ? { remove: requestRemoveChat, offline: !online } : {}),
+          ...(reads.owner && shareApi ? { share: requestShareChat, offline: !online } : {}),
           ...(threadsFailed ? { failed: { text: threadsFailed.offline ? cloudReadsEn.offline : cloudReadsEn.failed, retryLabel: cloudReadsEn.retry, retry: () => retryCloudThreads() } } : {}),
           ...(!threadsFailed && pendingHere ? { pending: { text: cloudReadsEn.removalUnsettled, retryLabel: cloudReadsEn.retry, retry: () => retryCloudThreads() } } : {}),
         }
@@ -1771,6 +1800,11 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
           <Button kind="icon" label={calling ? voiceWords.endCall : voiceWords.call} className="ps-round" aria-pressed={calling} onClick={() => setCalling(!calling)} testId="chat-call">
             <CallIcon />
           </Button>
+        ) : page?.kind === "cloud" && shareApi && cloudThread ? (
+          // The owner's Share for the open cloud chat (item 331d), where the desktop offers Share; a helper has no `shareApi`.
+          <Button kind="icon" label={shareChatEn.share} className="ps-round" onClick={() => requestShareChat({ id: cloudThread.id, title: cloudThread.title })} testId="chat-share">
+            <ShareIcon />
+          </Button>
         ) : page?.kind === "more" ? (
           <MoreAction words={moreWordsOf(f)} />
         ) : canStart && !chatLike && !controlPage ? (
@@ -1803,7 +1837,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
       modal={modalOpen}
       rootRef={frameRef}
       rootProps={edge}
-      sidebar={<Drawer m={m} words={f} chats={chats} cloud={cloudList} page={page} now={now} canStart={canStart} multi={markWhere} go={go} modal={false} open close={closeMenu} id={drawerId} inert={sheetOn || removeOn} />}
+      sidebar={<Drawer m={m} words={f} chats={chats} cloud={cloudList} page={page} now={now} canStart={canStart} multi={markWhere} go={go} modal={false} open close={closeMenu} id={drawerId} inert={sheetOn || removeOn || shareOn} />}
       drawer={<Drawer m={m} words={f} chats={chats} cloud={cloudList} page={page} now={now} canStart={canStart} multi={markWhere} go={go} modal open={menu} close={closeMenu} id={drawerId} />}
       overlay={
         <>
@@ -1835,6 +1869,18 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
               onSessionEnded={(reason) => void ended(reason === "signed_out" ? "signed_out" : "session_ended")}
               fallbackFocus={() => frame.current?.querySelector<HTMLElement>(wideNow.current ? ".pf-drawer.side .pf-row:not(:disabled)" : "[data-menu], [data-testid=shell-back]") ?? title.current}
               close={closeRemove}
+            />
+          )}
+          {shareOn && sharing && shareApi && (
+            <ShareChatSheet
+              key={`${sharing.workspace}\n${sharing.chat.id}`}
+              chat={sharing.chat}
+              workspace={sharing.workspace}
+              api={shareApi}
+              online={online}
+              onSessionEnded={(reason) => void ended(reason)}
+              fallbackFocus={() => frame.current?.querySelector<HTMLElement>(wideNow.current ? ".pf-drawer.side .pf-row:not(:disabled)" : "[data-menu], [data-testid=shell-back]") ?? title.current}
+              close={closeShare}
             />
           )}
           {sw && top === "settings" && <SettingsSheet words={sw} m={m} host={controls.settingsHost} machines={machines} practice={practice ? { exit: practiceNote?.exit } : null} close={closeTop} />}

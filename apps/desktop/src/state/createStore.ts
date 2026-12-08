@@ -18,7 +18,7 @@ import { getDraft } from "../app/drafts";
 import { followUp as savedFollowUp, type FollowUp } from "../chat/box/keys";
 import { mayPick } from "../chat/box/buddySkip";
 import { moveInSidebar } from "./order";
-import { LANG_KEY, setLang, t as tr, type Lang } from "../i18n";
+import { LANG_KEY, switchLang, t as tr, type Lang } from "../i18n";
 import { FIRST_RUN_ASK_KEY, FIRST_RUN_RESUME_KEY, flowReduce, ONBOARDED_KEY, problemsOf, startFlow, unanswered, type FlowEvent } from "../onboarding/flow";
 import { cleanShop, SHOP_KEY, type Channel, type Does, type ShopProfile } from "../onboarding/shop";
 import { helpedShop } from "../lib/shops";
@@ -168,8 +168,9 @@ export interface Actions {
   /** Open the Tasks page (src/tasks: issues and pull requests, read-only). */
   openTasks(): void;
   /** Open one of the side menu's pages; `find` (the palette's "Search History for ...") also focuses History's search box, with `query` in it. */
-  openPage(page: MenuPage, opts?: { find?: boolean; query?: string; tab?: "memory" | "connections" }): void;
+  openPage(page: MenuPage, opts?: { find?: boolean; query?: string; tab?: "memory" | "connections"; night?: { shop: string | null; routine: string } }): void;
   clearCustomizeTab(): void;
+  clearCustomizeNight(): void;
   /** Open one job (`jobs.list`'s id) as the canvas beside the place shown (item 325), with its steps; `openDraft` opens the
    *  same job leading with the draft it wrote; `closeCanvas` closes either. The shop's activity log is a page, and returns to
    *  where it was opened from. */
@@ -239,9 +240,14 @@ export interface Actions {
   routineRemove(shop: string | null, routine: string, approval?: string): Promise<{ routine: string }>;
   routineAllowNightReplies(shop: string | null, routine: string): Promise<{ routine: RoutineRow }>;
   routineStopNightReplies(shop: string | null, routine: string): Promise<{ routine: RoutineRow }>;
+  /** The owner's Not now on the night replies offered for a routine (item 237p): grants nothing. */
+  routineDeclineOffer(shop: string | null, routine: string): Promise<{ routine: RoutineRow }>;
   /** The Artifacts page (item 83): the shop's public links, and a publish or a removal of one by the id of the ask the person
    *  settled with a yes (src/runtime/artifactAsks.ts). Nothing else can publish or remove a link. */
   artifactsList(): Promise<OpMap["artifacts.list"]["result"]>;
+  /** What the team made (item 237q, runtime/made.ts): a page of the viewed workspace's posts, pages, sheets and files, newest
+   *  first, after the item `after` names. */
+  madeList(after: string | null): Promise<OpMap["made.list"]["result"]>;
   /** Manut's update feed (item 333a): a page of the posts of the shop the switcher shows, newest first, older than `before`. */
   updatesList(before?: string): Promise<OpMap["updates.list"]["result"]>;
   /** Manut's daily summary switch (item 333b), the owner's alone: `summary` is null for a helper. */
@@ -282,7 +288,9 @@ export interface Actions {
   pluginsUpdate(bot: string, name: string): Promise<OpMap["plugins.update"]["result"]>;
   pluginsRemove(bot: string, name: string): Promise<void>;
   /** Settings › General › Language: saved on this computer, applied at once (no restart). */
-  setLanguage(lang: Lang): void;
+  /** Loads the language's dictionary, then switches and saves the choice. A dictionary that cannot be read keeps the
+   *  current language and saves nothing; a newer pick that lands first wins. Resolves true when it switched. */
+  setLanguage(lang: Lang): Promise<boolean>;
   /** First-run setup (src/onboarding/flow.ts): one move. The name's Continue keeps what was typed so far on this
    *  computer, so quitting halfway loses nothing; Back and typing write nothing. */
   firstRunDo(e: FlowEvent): void;
@@ -1566,8 +1574,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       void loadAutomations();
     },
     openTasks: () => dispatch({ type: "ui.tasks" }),
-    openPage: (page, opts) => dispatch({ type: "ui.page", page, find: opts?.find, query: opts?.query, tab: opts?.tab }),
+    openPage: (page, opts) => dispatch({ type: "ui.page", page, find: opts?.find, query: opts?.query, tab: opts?.tab, night: opts?.night }),
     clearCustomizeTab: () => dispatch({ type: "ui.customizeTab.clear" }),
+    clearCustomizeNight: () => dispatch({ type: "ui.customizeNight.clear" }),
     openJob: (job) => dispatch({ type: "ui.canvas", canvas: { kind: "job", job } }),
     openDraft: (job) => dispatch({ type: "ui.canvas", canvas: { kind: "draft", job } }),
     openCanvas: (canvas) => dispatch({ type: "ui.canvas", canvas }),
@@ -1676,7 +1685,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     routineRemove: (shop, routine, approval) => bridge.request("routine.remove", { shop, routine, approval }),
     routineAllowNightReplies: (shop, routine) => bridge.request("routine.allowNightReplies", { shop, routine }),
     routineStopNightReplies: (shop, routine) => bridge.request("routine.stopNightReplies", { shop, routine }),
+    routineDeclineOffer: (shop, routine) => bridge.request("routine.declineOffer", { shop, routine }),
     artifactsList: () => bridge.request("artifacts.list", {}),
+    madeList: (after) => bridge.request("made.list", after ? { after } : {}),
     updatesList: (before) => bridge.request("updates.list", before === undefined ? {} : { before }),
     updatesSummary: () => bridge.request("updates.summary", {}),
     updatesSetSummary: (p) => bridge.request("updates.setSummary", p),
@@ -1750,14 +1761,15 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     async pluginsRemove(bot, name) {
       await bridge.request("plugins.remove", { bot, name });
     },
-    setLanguage(lang) {
+    async setLanguage(lang) {
+      if (!(await switchLang(lang))) return false;
       try {
         if (typeof localStorage !== "undefined") localStorage.setItem(LANG_KEY, lang);
       } catch {
         /* no storage */
       }
-      setLang(lang);
       dispatch({ type: "ui.lang", lang });
+      return true;
     },
     firstRunDo(e) {
       const cur = state.ui.firstRun;

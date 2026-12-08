@@ -189,7 +189,7 @@ async function openShop(request: Request, env: PeopleEnv, person: SignedInPerson
   const shop = await readShop(env, body.shop);
   if (!shop) return notFound();
   const named = { id: shop.tenant, name: shop.name, ownerName: shop.ownerName };
-  const asOwner = await openOwnerSession(env, person, shop.tenant);
+  const asOwner = await openOwnerSession(env, person, shop.tenant, { device: deviceKindOf(request) });
   if (asOwner === null) return json({ error: "shops_unavailable" }, 503);
   if (asOwner !== "not_the_owner") return json({ shop: named, role: "owner", ...asOwner });
   const asHelper = await openHelperSession(env, person, shop.tenant, deviceKindOf(request));

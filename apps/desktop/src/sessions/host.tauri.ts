@@ -590,6 +590,11 @@ export class TauriHost implements SessionHost, BuddyHost, OwnKeyHost {
     const got = await invoke<unknown>("save_csv_file", { name, text });
     return got === "saved" ? "saved" : "cancelled";
   }
+  async saveJson(name: string, text: string) {
+    const { invoke } = await this.core();
+    const got = await invoke<unknown>("save_json_file", { name, text });
+    return got === "saved" ? "saved" : "cancelled";
+  }
   async pastChats(agent: "claude" | "codex", cwds: string[]) {
     const { invoke } = await this.core();
     return invoke<PastChat[]>("past_chats_list", { agent, cwds });
@@ -675,6 +680,29 @@ export class TauriHost implements SessionHost, BuddyHost, OwnKeyHost {
   async acpRegistryPreview(id: string) {
     const { invoke } = await this.core();
     return invoke<CustomPreview>("acp_registry_preview", { id });
+  }
+  async acpEnvSave(entry: string, name: string, value: string) {
+    const { invoke } = await this.core();
+    try {
+      await invoke("acp_env_save", { entry, name, value });
+    } catch (e) {
+      // the shell's refusal is one word; nothing of the value is in it
+      throw new Error(typeof e === "string" ? e : "keychain", { cause: e });
+    }
+  }
+  async acpEnvRemove(entry: string, name: string) {
+    const { invoke } = await this.core();
+    try {
+      await invoke("acp_env_remove", { entry, name });
+    } catch (e) {
+      throw new Error(typeof e === "string" ? e : "keychain", { cause: e });
+    }
+  }
+  async acpEnvKept(entry: string) {
+    const { invoke } = await this.core();
+    const got = await invoke<unknown>("acp_env_kept", { entry });
+    if (!Array.isArray(got)) throw new Error("keychain");
+    return got.filter((n): n is string => typeof n === "string");
   }
   async diskWatch(warnGb: number) {
     const { invoke } = await this.core();

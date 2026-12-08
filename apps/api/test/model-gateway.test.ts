@@ -8,11 +8,13 @@ import {
   ANTHROPIC_MESSAGES_URL,
   ANTHROPIC_VERSION,
   anthropicProvider,
+  MAX_STREAM_EVENT_BYTES,
   modelProvider,
   ProviderError,
   standInProvider,
   type ChatRequest,
   type ChatResult,
+  type StreamPiece,
 } from "../src/model-provider";
 import { tenantCall, tenantDelete, tenantExport } from "../src/tenant-data";
 
@@ -634,5 +636,80 @@ describe("the Anthropic provider", () => {
       const error = await anthropicProvider("fixture-anthropic-key", fetchImpl).complete(thai).catch((caught: unknown) => caught);
       expect(error).toMatchObject({ code: "provider_error", status: 502, retryable: false, billed: true, upstreamStatus: 200 });
     }
+  });
+
+  /// A server-sent event stream of `events`, in chunks split across lines so the reader must join them.
+  const sse = (events: unknown[], tail = "") => {
+    const text = events.map((event) => `event: x\ndata: ${JSON.stringify(event)}\n\n`).join("") + tail;
+    const bytes = new TextEncoder().encode(text);
+    return new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (let i = 0; i < bytes.length; i += 7) controller.enqueue(bytes.slice(i, i + 7));
+        controller.close();
+      },
+    }), { status: 200, headers: { "content-type": "text/event-stream" } });
+  };
+
+  async function read(response: () => Response | Promise<Response>): Promise<{ pieces: StreamPiece[]; sent: Sent[] }> {
+    const { sent, fetchImpl } = stub(response);
+    const pieces: StreamPiece[] = [];
+    for await (const piece of await anthropicProvider("fixture-anthropic-key", fetchImpl).stream!(thai, new AbortController().signal)) {
+      pieces.push(piece);
+    }
+    return { pieces, sent };
+  }
+
+  const start = { type: "message_start", message: { usage: { input_tokens: 21, output_tokens: 1, cache_creation_input_tokens: 0,
+    cache_read_input_tokens: 0 } } };
+  const delta = (text: string) => ({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text } });
+  const finish = { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 9 } };
+
+  it("streams the Messages API's events as text, usage and the end, asking for a stream", async () => {
+    const { pieces, sent } = await read(() => sse([start, { type: "content_block_start" }, delta("สวัส"), { type: "ping" },
+      delta("ดีค่ะ"), { type: "content_block_stop" }, finish, { type: "message_stop" }]));
+    expect(pieces).toEqual([
+      { type: "usage", inputTokens: 21 },
+      { type: "text", text: "สวัส" },
+      { type: "text", text: "ดีค่ะ" },
+      { type: "usage", outputTokens: 9 },
+      { type: "end", stopReason: "end_turn" },
+    ]);
+    expect(JSON.parse(String(sent[0]!.init.body))).toMatchObject({ model: "claude-haiku-5-5", max_tokens: 300, stream: true });
+    expect(new Headers(sent[0]!.init.headers).get("x-api-key")).toBe("fixture-anthropic-key");
+  });
+
+  it("ends without an end on an error event, a line that is not JSON, or a stream that stops early", async () => {
+    for (const answer of [
+      () => sse([start, delta("a"), { type: "error", error: { type: "overloaded_error" } }, { type: "message_stop" }]),
+      () => sse([start, delta("a")], "data: {not json\n\n"),
+      () => sse([start, delta("a")]),
+    ]) {
+      const { pieces } = await read(answer);
+      expect(pieces.some((piece) => piece.type === "end")).toBe(false);
+      expect(pieces).toContainEqual({ type: "text", text: "a" });
+    }
+  });
+
+  it("reads an event of exactly the size limit, and ends at one byte more", async () => {
+    // The `data: ` line of one delta, padded so the held line is exactly the limit before its newline arrives.
+    const line = (size: number) => {
+      const bare = `data: ${JSON.stringify(delta(""))}`;
+      const text = "a".repeat(size - new TextEncoder().encode(bare).byteLength);
+      return `data: ${JSON.stringify(delta(text))}`;
+    };
+    const exact = line(MAX_STREAM_EVENT_BYTES);
+    expect(new TextEncoder().encode(exact).byteLength).toBe(MAX_STREAM_EVENT_BYTES);
+    const fits = await read(() => sse([start], `${exact}\n\n` + `data: ${JSON.stringify({ type: "message_stop" })}\n\n`));
+    expect(fits.pieces.at(-1)).toEqual({ type: "end", stopReason: "unknown" });
+    const over = await read(() => sse([start], `${line(MAX_STREAM_EVENT_BYTES + 1)}\n\n` +
+      `data: ${JSON.stringify({ type: "message_stop" })}\n\n`));
+    expect(over.pieces).toEqual([{ type: "usage", inputTokens: 21 }]);
+  });
+
+  it("refuses to open on an error answer, not billed, as a whole call is refused", async () => {
+    const { fetchImpl } = stub(() => Response.json({ type: "error" }, { status: 529 }));
+    const error = await anthropicProvider("fixture-anthropic-key", fetchImpl).stream!(thai, new AbortController().signal)
+      .catch((caught: unknown) => caught);
+    expect(error).toMatchObject({ code: "provider_error", status: 503, retryable: true, billed: false, upstreamStatus: 529 });
   });
 });

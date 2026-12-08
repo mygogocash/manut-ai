@@ -23,6 +23,9 @@ export function bootstrapDesktop(): Promise<void> {
         return;
       }
     }
+    // The chosen language's dictionary is in place before any window renders, so no first frame is in English.
+    // Imported on the spot, not at the top, so the page's first script still reaches only the shell's commands.
+    await (await import("../i18n")).ready;
     if (!role || role.role === "main") {
       const { startMain } = await import("./main");
       startMain();

@@ -1207,6 +1207,18 @@ change (`src/runtime/artifactAsks.ts`).
   the list unreadable rather than shown in part. Nothing is kept: the links live in the page's state only, never the store, the
   kept read of the shop, an event or a log.
 
+## What the team made
+
+Item 237q (the design is at the top of `docs/decisions/237q-artifacts-all.md`). Above the links, the Artifacts page lists every
+post, page, sheet and file the team made in the workspace shown, through one op, `made.list` (`src/runtime/made.ts`), `MADE_PAGE`
+(50) at a time newest first, with a cursor; the page holds at most `MADE_HELD_MAX` (1000) and then says it shows the newest only.
+Neither runtime keeps a new store for it: Practice reads its sample jobs (`made` on a job in `runtime/mock/seed.ts`, only in the
+sample workspace), and the connected runtime reads the drafts its read of the workspace already holds (`runtime/http/made.ts`: a
+post draft is a post, the daily summary a file; a reply's draft is not listed), and names pages and sheets as `missing`, which
+the page says. Share… on an item opens the publish ask above with the item's own text (a sheet as a Markdown table, an HTML page
+as HTML); in Practice that ask is shown with its Yes off. Copy copies what the item shows (a sheet as tab-separated rows). A read
+for a workspace no longer shown is dropped, and a failed read is said, never shown as an empty list.
+
 ## Skills shared by a link
 
 Item 84 (the routes are `docs/pilot-api.md`, "Skill links"). Behind Settings › Artifacts › Allow sharing skills by link, off by

@@ -7,7 +7,7 @@ import { adoptLocalKeep, appendLocalScreen, closeLocalKeep, exitLocalKeep, local
 import mockAcpAgents from "./mockAcpAgents.json";
 import { MockTurnFiles, type MockTurnGlobals, type TurnFilesHost } from "./turnFiles";
 import { botRefusal, mockCheck, mockNewId, type CustomEntry, type CustomList, type CustomPreview, type CustomWhy } from "./custom";
-import { withMine, type RegistryList } from "../settings/agents/acpRegistry";
+import { ACP_ENV_VALUE_MAX, withMine, type RegistryList } from "../settings/agents/acpRegistry";
 import type { AskTool } from "../lib/protocol";
 import { skipsEveryAsk, steersOf } from "./controls";
 import { withoutHelperPolicy } from "../jobs/helperPolicy";
@@ -47,6 +47,7 @@ export interface MockCall {
     | "chat.close"
     | "file.save"
     | "saveCsv"
+    | "saveJson"
     | "file.remove"
     | "file.prune"
     | "history.save"
@@ -65,6 +66,8 @@ export interface MockCall {
     | "custom.confirm"
     | "custom.remove"
     | "registry.preview"
+    | "registry.envSave"
+    | "registry.envRemove"
     | "power.busy"
     | "lane.worktree"
     | "lane.helper"
@@ -401,6 +404,10 @@ export type MockGlobals = MockTurnGlobals & LocalKeepGlobals & {
   __manutBadge?: number;
   /** e2e: the mock's copy of manut's custom-agents file (`agents` of `~/.manut/custom-agents.json`, as written) */
   __manutCustomFile?: unknown[];
+  /** Item 263c's stand-in keychain: registry entry -> the names kept for it. Never a value. */
+  __manutAcpEnv?: Record<string, string[]>;
+  /** Item 263c: the next keychain call fails with this word (`keychain`), as a locked keychain would. */
+  __manutAcpEnvFail?: string;
   /** Settings › Providers: the mock's copy of the shell's providers file, by agent id (values kept, as the shell keeps
    *  them; the page is only ever sent the names) */
   __manutProviders?: Record<string, MockProvider>;
@@ -700,6 +707,13 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
     this.log({ op: "custom.confirm", agent: entry.id });
     const why = mockCheck(entry, (p) => Object.values(this.programs()).includes(p));
     if (why) throw new Error(`why:${why}`);
+    if (entry.registry !== undefined) {
+      // custom_agents.rs `confirm_add_with`: an agent tied to a registry entry runs exactly what that entry names, and the
+      // entry names variables
+      const list = (await import("../settings/agents/mockAcpRegistry.json")).default as RegistryList;
+      const o = list.agents.find((a) => a.id === entry.registry);
+      if (!o || !o.env.length || o.program !== entry.program || o.args.join(" ") !== entry.args.join(" ")) throw new Error("why:shape");
+    }
     const file = this.g.__manutCustomFile ?? [];
     if (file.some((v) => (v as { id?: unknown })?.id === entry.id)) throw new Error("why:dup");
     this.g.__manutCustomFile = [...file, { ...entry }];
@@ -721,11 +735,55 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
     const o = list.agents.find((a) => a.id === id);
     if (!o) throw new Error("why:registry");
     if (o.state !== "offered") throw new Error(o.state === "there" ? "why:builtin" : o.state === "yours" ? "why:dup" : o.state === "refused" ? `why:${o.note}` : "why:registry");
+    if (o.env.length) {
+      const kept = await this.acpEnvKept(id);
+      if (!o.env.every((v) => kept.includes(v.name))) throw new Error("why:env");
+    }
     const why = botRefusal(o.program);
     if (why) throw new Error(`why:${why}`);
     const card = this.customCard(o.label, o.program, o.args, o.install);
     const { name, version, via, install, archive, sha256, website, repository, license } = o;
-    return { ...card, registry: { id, name, version, via, install, archive, sha256, website, repository, license, tag: list.pin.tag } };
+    const entry = o.env.length ? { ...card.entry, registry: id } : card.entry;
+    return { ...card, entry, registry: { id, name, version, via, install, archive, sha256, website, repository, license, tag: list.pin.tag } };
+  }
+  // ---- item 263c: acp_env.rs over a stand-in keychain that keeps names only, so nothing a test types is held ----------
+  private envFail() {
+    const fail = this.g.__manutAcpEnvFail;
+    if (fail) {
+      this.g.__manutAcpEnvFail = undefined;
+      throw new Error(fail);
+    }
+  }
+  private async declared(entry: string): Promise<string[] | null> {
+    const list = (await import("../settings/agents/mockAcpRegistry.json")).default as RegistryList;
+    const o = list.agents.find((a) => a.id === entry);
+    return o ? o.env.map((v) => v.name) : null;
+  }
+  async acpEnvSave(entry: string, name: string, value: string) {
+    this.log({ op: "registry.envSave", agent: entry });
+    const declared = await this.declared(entry);
+    if (!declared) throw new Error("bad_entry");
+    if (!declared.includes(name)) throw new Error("bad_name");
+    if (value.trim() === "" || new TextEncoder().encode(value).length > ACP_ENV_VALUE_MAX || value.includes("\0")) throw new Error("bad_value");
+    this.envFail();
+    const kept = this.g.__manutAcpEnv ?? {};
+    this.g.__manutAcpEnv = { ...kept, [entry]: [...new Set([...(kept[entry] ?? []), name])] };
+  }
+  async acpEnvRemove(entry: string, name: string) {
+    this.log({ op: "registry.envRemove", agent: entry });
+    const declared = await this.declared(entry);
+    if (!declared) throw new Error("bad_entry");
+    if (!declared.includes(name)) throw new Error("bad_name");
+    this.envFail();
+    const kept = this.g.__manutAcpEnv ?? {};
+    this.g.__manutAcpEnv = { ...kept, [entry]: (kept[entry] ?? []).filter((n) => n !== name) };
+  }
+  async acpEnvKept(entry: string) {
+    const declared = await this.declared(entry);
+    if (!declared) throw new Error("bad_entry");
+    this.envFail();
+    const kept = this.g.__manutAcpEnv?.[entry] ?? [];
+    return declared.filter((n) => kept.includes(n));
   }
   private disk: { level: DiskLevel; alerts: number; rev: number; heard: Set<(s: DiskState) => void> } = { level: "ok", alerts: 0, rev: 0, heard: new Set() };
   /** The shell's rules (src-tauri/src/disk.rs) on `__manutDiskFree` bytes (unset: 100 GB free): the event only when
@@ -1813,6 +1871,14 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
    *  with it; none = the person saved). The file's name and text are kept in the call log for a spec to read. */
   async saveCsv(name: string, text: string) {
     this.log({ op: "saveCsv", name, data: text });
+    const answer = this.g.__manutSaveCsv;
+    if (answer === "cancelled") return "cancelled" as const;
+    if (answer && answer !== "saved") throw new Error(answer);
+    return "saved" as const;
+  }
+  /** As the shell's JSON save (csv_save.rs `save_json_with`, item 237u), answered by the same `__manutSaveCsv` switch. */
+  async saveJson(name: string, text: string) {
+    this.log({ op: "saveJson", name, data: text });
     const answer = this.g.__manutSaveCsv;
     if (answer === "cancelled") return "cancelled" as const;
     if (answer && answer !== "saved") throw new Error(answer);

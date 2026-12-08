@@ -21,6 +21,12 @@ pub enum Saved {
 /// The suggested name, as a file name and nothing else: no folder, no control characters, and the `.csv` the dialog's
 /// filter expects. The dialog only suggests it, but a name with a separator in it would suggest a place.
 pub fn suggested_name(name: &str) -> String {
+    suggested_name_as(name, "csv", "manut-activity")
+}
+
+/// The suggested name with `ext` in place of `.csv` and `fallback` for a name with nothing left: the workspace's export before a
+/// deletion (item 237u) is saved as `.json` the same way.
+pub fn suggested_name_as(name: &str, ext: &str, fallback: &str) -> String {
     let base: String = name
         .rsplit(['/', '\\'])
         .next()
@@ -29,18 +35,28 @@ pub fn suggested_name(name: &str) -> String {
         .filter(|c| !c.is_control() && !matches!(c, ':' | '*' | '?' | '"' | '<' | '>' | '|'))
         .collect();
     let base = base.trim();
-    let stem = base.strip_suffix(".csv").unwrap_or(base).trim_start_matches('.').trim();
-    let stem = if stem.is_empty() { "manut-activity" } else { stem };
-    format!("{stem}.csv")
+    let suffix = format!(".{ext}");
+    let stem = base.strip_suffix(suffix.as_str()).unwrap_or(base).trim_start_matches('.').trim();
+    let stem = if stem.is_empty() { fallback } else { stem };
+    format!("{stem}.{ext}")
 }
 
 /// Ask `pick` (the save dialog, or a stand-in in a test) where to save, and write `text` there. Nothing is written when the
 /// person cancels, and nothing but the picked path is ever touched.
 pub fn save_with(name: &str, text: &str, pick: impl FnOnce(&str) -> Option<PathBuf>) -> Result<Saved, String> {
+    save_named(&suggested_name(name), text, pick)
+}
+
+/// `save_with` for the workspace's export (item 237u): a `.json` name, the same limit and the same guarded write.
+pub fn save_json_with(name: &str, text: &str, pick: impl FnOnce(&str) -> Option<PathBuf>) -> Result<Saved, String> {
+    save_named(&suggested_name_as(name, "json", "manut-workspace"), text, pick)
+}
+
+fn save_named(suggested: &str, text: &str, pick: impl FnOnce(&str) -> Option<PathBuf>) -> Result<Saved, String> {
     if text.len() > MAX_BYTES {
         return Err("too_large".into());
     }
-    let Some(path) = pick(&suggested_name(name)) else {
+    let Some(path) = pick(suggested) else {
         return Ok(Saved::Cancelled);
     };
     write_to(&path, text)?;
@@ -186,6 +202,25 @@ mod tests {
         assert_eq!(suggested_name(""), "manut-activity.csv");
         assert_eq!(suggested_name("/"), "manut-activity.csv");
         assert_eq!(suggested_name(".csv"), "manut-activity.csv");
+    }
+
+    #[test]
+    fn suggests_a_plain_json_name_for_the_workspace_export_and_writes_it_to_the_picked_path() {
+        assert_eq!(suggested_name_as("manut-baan-mali.json", "json", "manut-workspace"), "manut-baan-mali.json");
+        assert_eq!(suggested_name_as("../x/export", "json", "manut-workspace"), "export.json");
+        assert_eq!(suggested_name_as(".json", "json", "manut-workspace"), "manut-workspace.json");
+        let dir = scratch("json");
+        let picked = dir.join("copy.json");
+        let asked = RefCell::new(String::new());
+        let got = save_json_with("manut-baan-mali", "{\"a\":1}", |n| {
+            *asked.borrow_mut() = n.to_string();
+            Some(picked.clone())
+        });
+        assert_eq!(got, Ok(Saved::Saved));
+        assert_eq!(asked.into_inner(), "manut-baan-mali.json");
+        assert_eq!(std::fs::read_to_string(&picked).unwrap(), "{\"a\":1}");
+        let big = "x".repeat(MAX_BYTES + 1);
+        assert_eq!(save_json_with("x", &big, |_| panic!("the dialog must not open")), Err("too_large".into()));
     }
 
     #[test]

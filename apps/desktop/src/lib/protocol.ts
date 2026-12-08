@@ -9,9 +9,11 @@
 import type { AnswerStyleOps } from "../runtime/answerStyle";
 import type { ConnectionOps } from "../runtime/connections";
 import type { BudgetOps } from "../runtime/budget";
+import type { WorkspaceOps } from "../runtime/workspace";
 import type { ConsentOps } from "../runtime/consent";
 import type { GoogleOps } from "../runtime/google";
 import type { ArtifactOps } from "../runtime/artifacts";
+import type { MadeOps } from "../runtime/made";
 import type { ChatLinkOps } from "../runtime/chatLinks";
 import type { MemoryOps } from "../runtime/memory";
 import type { MissionOps } from "../runtime/mission";
@@ -423,7 +425,7 @@ export interface FolderResumeResult extends FolderOpenResult {
  *  vault and outposts, in `src/runtime/connections.ts`; Settings › People, the helpers around the shop, in
  *  `src/runtime/people.ts`; Settings › Permission, the shop's consent to cloud work, in `src/runtime/consent.ts`; and the
  *  owner's link code, in `src/runtime/ownerCode.ts`; the side menu's budget pill, in `src/runtime/budget.ts`). */
-export interface OpMap extends MissionOps, MemoryOps, RoutineOps, ConnectionOps, PeopleOps, GoogleOps, ConsentOps, AnswerStyleOps, MakeShopOps, OwnerCodeOps, ArtifactOps, ChatLinkOps, UpdateOps, BudgetOps {
+export interface OpMap extends MissionOps, MemoryOps, RoutineOps, ConnectionOps, PeopleOps, GoogleOps, ConsentOps, AnswerStyleOps, MakeShopOps, OwnerCodeOps, ArtifactOps, MadeOps, ChatLinkOps, UpdateOps, BudgetOps, WorkspaceOps {
   hello: { params: Record<string, never>; result: HelloResult };
   "bots.list": { params: Record<string, never>; result: { bots: Bot[] } };
   "chat.open": { params: { bot: string; existing_only?: boolean }; result: ChatOpenResult };

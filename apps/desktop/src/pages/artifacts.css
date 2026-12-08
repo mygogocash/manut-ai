@@ -64,3 +64,143 @@
   font-size: var(--fs-12);
   overflow-wrap: anywhere;
 }
+
+/* What the team made (item 237q, MadeList.tsx): chips over a list, and the item opened in a canvas beside it. On a narrow window
+   the canvas goes under the list, as the phone's full-screen item would. */
+.mpage .made {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.mpage .made-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.mpage .made-chips .chip {
+  padding: 4px 10px;
+  border: 1px solid var(--aui-border, var(--aui-subtle));
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font-size: var(--fs-13);
+  cursor: pointer;
+}
+.mpage .made-chips .chip.on {
+  background: var(--aui-subtle);
+  font-weight: 600;
+}
+.mpage .made-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+@media (min-width: 900px) {
+  .mpage .made-split.open {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+  }
+}
+.mpage .made-col {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.mpage .made-row {
+  cursor: pointer;
+}
+.mpage .made-row:hover,
+.mpage .made-row.on {
+  background: var(--aui-subtle);
+}
+.mpage .made-title {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.mpage .made-kind {
+  min-width: 48px;
+  color: var(--aui-muted);
+  font-size: var(--fs-13);
+}
+.mpage .made-tag {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--aui-subtle);
+  font-size: var(--fs-13);
+  white-space: nowrap;
+}
+.mpage .made-tag.live {
+  color: var(--aui-success);
+}
+.mpage .made-ring {
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--aui-muted);
+  border-right-color: transparent;
+  border-radius: 50%;
+}
+.mpage .made-skel {
+  height: 44px;
+  background: var(--aui-subtle);
+  opacity: 0.6;
+}
+.mpage .made-canvas {
+  align-self: start;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--aui-border, var(--aui-subtle));
+  border-radius: var(--rad);
+  min-width: 0;
+}
+.mpage .made-canvas-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.mpage .made-canvas-title {
+  margin: 0;
+  font-size: var(--fs-15, 15px);
+  overflow-wrap: anywhere;
+}
+.mpage .made-text {
+  margin: 0;
+  max-height: 360px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+  font-size: var(--fs-13);
+}
+.mpage .made-sheet {
+  max-height: 360px;
+  overflow: auto;
+}
+.mpage .made-sheet table {
+  border-collapse: collapse;
+  font-size: var(--fs-13);
+}
+.mpage .made-sheet th,
+.mpage .made-sheet td {
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--aui-subtle);
+  text-align: left;
+}
+.mpage .made-more {
+  align-self: flex-start;
+}
+/* A row keeps its kind, its title and its tag on one line: the menu pages' rows wrap, which put the tag under the kind. */
+.mpage .made-row {
+  flex-wrap: nowrap;
+}
+.mpage .made-row .grow {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.mpage .made-rows {
+  max-height: none;
+}

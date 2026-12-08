@@ -7,7 +7,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { DICT } from "../src/i18n";
+import { DICT, LANGS, loadLang } from "../src/i18n";
 import { openHistory as historyFromSearch } from "./start";
 
 const PORT = Number(process.env.MANUT_PORT || 5307);
@@ -295,6 +295,8 @@ test.describe("connected to a shop with more tasks than the newest 50", () => {
 
   test("speaks the owner's language: Korean, Japanese and Chinese, with nothing wider than the window", async ({ page }) => {
     await stubShell(page, 75);
+    // The app loads one dictionary a language; this spec's Node side reads all of them.
+    await Promise.all(LANGS.map(loadLang));
     for (const lang of ["ko", "ja", "zh"] as const) {
       await page.addInitScript((l) => localStorage.setItem("manut.lang", l), lang);
       await openHistory(page);
