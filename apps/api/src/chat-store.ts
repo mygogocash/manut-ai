@@ -61,13 +61,13 @@
 
 import { MAX_CHAT_FILE_BYTES } from "./chat-files";
 import { MAX_IMAGE_EDGE_PX, MAX_PDF_PAGES, priceOf } from "./model-price";
-import { OWNER_SESSION } from "./people";
+import { OWNER_SESSION } from "./owner-session";
 import { shopSessionWorks } from "./people-store";
 import { chatRemoval } from "./removal-approval";
 import { actorOr, auditPutSync, type AuditActor } from "./audit-log";
 import { readJsonBody } from "./body";
 import { isValidTenant } from "./companies";
-import { keyPages, sortableId } from "./pilot-store";
+import { keyPages, sortableId } from "./storage-ids";
 // The two stores call each other's functions only when a request runs, never as they load, so the cycle is safe: a chat link
 // copies a conversation (`threadSnapshot`), and deleting a conversation ends its links (`endThreadLinks`).
 import { maskSecrets } from "@manut/mask-secrets";

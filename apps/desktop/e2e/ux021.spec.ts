@@ -2,7 +2,12 @@
 // button, the collapsed Needs-you strip names the newest ask, same-named folders show their parent, a clean exit
 // reads "Ended" in grey, and a missing agent's tooltip carries its install line.
 import { expect, test, type Page } from "@playwright/test";
-import { chatOpen, openCode } from "./start";
+import { codeTab, chatOpen, openCode as openCodePage } from "./start";
+/** The Code page on its Terminals tab (item 351), where the terminals' list is since the Developer view became one workspace. */
+async function openCode(page: Page): Promise<void> {
+  await openCodePage(page);
+  await codeTab(page, "terminals");
+}
 import { MOCK_PORT } from "./mockPort";
 
 const MOCK = MOCK_PORT;

@@ -45,4 +45,6 @@ export const room: Record<keyof typeof en, string> = {
   "room.retry": "重试",
   "room.offline": "你已离线。Kit 需要网络连接才能继续制作。",
   "room.folderIn": "{name}（在 {parent} 中）",
+  "room.tabs": "开发者视图",
+  "room.tab.plans": "编程套餐",
 };

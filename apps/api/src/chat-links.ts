@@ -29,7 +29,8 @@ import { sha256Hex } from "./auth";
 import { readJsonBody } from "./body";
 import { CHAT_LINK_ID } from "./chat-link-store";
 import { THREAD_ID } from "./chat-store";
-import { bearer, callerOf, hasExactly, OWNER_SESSION, ownerActor, queryNamesSession, readShop, type PeopleEnv } from "./people";
+import { bearer, callerOf, hasExactly, ownerActor, queryNamesSession, readShop, type PeopleEnv } from "./people";
+import { OWNER_SESSION } from "./owner-session";
 import { tenantCall } from "./tenant-data";
 
 export type ChatLinkEnv = PeopleEnv & { WEB_ORIGIN?: string };

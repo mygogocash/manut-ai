@@ -85,11 +85,11 @@ test("Board takes the page's width: in a wide window every column, and every lan
     expect(at.x).toBeGreaterThanOrEqual(0);
     expect(at.x + at.width).toBeLessThanOrEqual(1440);
   }
-  // the list is the reading column again: Board's width is Board's alone
+  // the list is the Developer view's workspace column again (1200px, item 351): Board's unbounded width is Board's alone
   await page.getByTestId("lane-view-list").click();
   await expect(page.getByTestId("lanes")).toBeVisible();
   const col = await page.getByTestId("page-code").locator(".col").boundingBox();
-  expect(col!.width).toBeLessThanOrEqual(736 + 1);
+  expect(col!.width).toBeLessThanOrEqual(1200 + 1);
 });
 
 for (const source of ["click", "keyboard"] as const) test(`${source} opens the asking lane with its card in view and nothing answered, sent or started`, async ({ page }) => {
