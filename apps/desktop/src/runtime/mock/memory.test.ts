@@ -8,7 +8,7 @@ import type { MemoryFact } from "../memory";
 import { RemovalIntent } from "../removalIntent";
 import { MockHost, MockRuntime } from "./index";
 import { MEMORY_SEED } from "./seed";
-import { OWN_SHOP } from "./shops";
+import { HELPED_SHOP, OWN_SHOP } from "./shops";
 
 const T0 = 1_800_000_000;
 
@@ -39,6 +39,10 @@ describe("the staged memory", () => {
       ["Brand identity is the most asked for project", "confirmed"],
       ["A logo project takes about 12 hours", "confirmed"],
       ["Closed on Mondays", "waiting"],
+      // The StatesSafety board's doubts (item 237w): a fact whose source changed, and two that disagree.
+      ["A website takes about 3 weeks", "stale"],
+      ["Open until 6 pm on weekdays", "disputed"],
+      ["Open until 8 pm on weekdays", "disputed"],
     ]);
     const bySource = Object.fromEntries(all.map((f) => [f.text, f.source]));
     expect(bySource["Rush work costs 25% more"]).toMatchObject({ kind: "document", name: "rate card" });
@@ -76,7 +80,7 @@ describe("the staged memory", () => {
     first[0].text = "changed by the caller";
     first.pop();
     expect((await facts())[0].text).toBe("Rush work costs 25% more");
-    expect(await facts()).toHaveLength(5);
+    expect(await facts()).toHaveLength(MEMORY_SEED.length);
     const { fact } = await rt.request("memory.remember", { shop: OWN_SHOP, text: "We ship on weekdays" });
     fact.text = "changed too";
     expect((await facts()).find((f) => f.id === fact.id)?.text).toBe("We ship on weekdays");
@@ -89,7 +93,7 @@ describe("Remember: the owner's own fact", () => {
     const { fact } = await rt.request("memory.remember", { shop: OWN_SHOP, text: "  We ship on weekdays  " });
     expect(fact).toMatchObject({ text: "We ship on weekdays", status: "confirmed", source: { kind: "owner" }, at: T0, correctedAt: null });
     const all = await facts();
-    expect(all).toHaveLength(6);
+    expect(all).toHaveLength(MEMORY_SEED.length + 1);
     expect(all.at(-1)).toEqual(fact);
   });
 
@@ -105,9 +109,9 @@ describe("Remember: the owner's own fact", () => {
     const { rt, facts } = await open();
     for (const text of ["", "   ", "x".repeat(281)]) expect(await refusal(rt.request("memory.remember", { shop: OWN_SHOP, text })), JSON.stringify(text.slice(0, 5))).toMatchObject({ code: "invalid_text" });
     expect(await refusal(rt.request("memory.remember", { shop: OWN_SHOP, text: 42 as unknown as string }))).toMatchObject({ code: "invalid_text" });
-    expect(await facts()).toHaveLength(5);
+    expect(await facts()).toHaveLength(MEMORY_SEED.length);
     await rt.request("memory.remember", { shop: OWN_SHOP, text: "x".repeat(280) });
-    expect(await facts()).toHaveLength(6);
+    expect(await facts()).toHaveLength(MEMORY_SEED.length + 1);
   });
 
   it("counts characters, not bytes: 280 Thai letters fit and 281 do not", async () => {
@@ -121,7 +125,7 @@ describe("Remember: the owner's own fact", () => {
     const err = await refusal(rt.request("memory.remember", { shop: OWN_SHOP, text: "  rush  work costs 25%  MORE " }));
     expect(err).toMatchObject({ code: "already_known" });
     expect(err?.message.trim()).not.toBe("");
-    expect(await facts()).toHaveLength(5);
+    expect(await facts()).toHaveLength(MEMORY_SEED.length);
   });
 
   it("confirms a waiting fact instead of adding it twice when the owner says it themselves", async () => {
@@ -129,7 +133,7 @@ describe("Remember: the owner's own fact", () => {
     const { fact } = await rt.request("memory.remember", { shop: OWN_SHOP, text: "closed on mondays" });
     expect(fact).toMatchObject({ id: (await facts()).find((f) => f.text === "Closed on Mondays")?.id, status: "confirmed" });
     const all = await facts();
-    expect(all).toHaveLength(5);
+    expect(all).toHaveLength(MEMORY_SEED.length);
     expect(all.filter((f) => f.status === "waiting")).toEqual([]);
     // The words stay as the customer's chat first made them: the owner confirmed them, they did not retype them.
     expect(fact.text).toBe("Closed on Mondays");
@@ -167,7 +171,7 @@ describe("It's true: confirming a waiting fact", () => {
     now = T0 + 60;
     const { fact } = await rt.request("memory.confirm", { shop: OWN_SHOP, fact: before.id });
     expect(fact).toEqual(before);
-    expect(await facts()).toHaveLength(5);
+    expect(await facts()).toHaveLength(MEMORY_SEED.length);
   });
 
   it("refuses a fact it does not have, and a request that names none", async () => {
@@ -186,7 +190,7 @@ describe("Correct: the owner's new words for a fact", () => {
     const { fact } = await rt.request("memory.correct", { shop: OWN_SHOP, fact: before.id, text: " Rush work costs 25% more ฿1,000 " });
     expect(fact).toMatchObject({ id: before.id, text: "Rush work costs 25% more ฿1,000", status: "confirmed", source: before.source, at: T0 + 120, correctedAt: T0 + 120 });
     expect((await facts()).find((f) => f.id === before.id)).toEqual(fact);
-    expect(await facts()).toHaveLength(5);
+    expect(await facts()).toHaveLength(MEMORY_SEED.length);
   });
 
   it("confirms a waiting fact the owner corrects, since the words are now theirs", async () => {
@@ -228,7 +232,7 @@ describe("Forget: nothing of the fact stays", () => {
     });
     await expect(intent.cancel()).resolves.toBeUndefined();
     await expect(intent.approve()).rejects.toThrow();
-    expect(await facts()).toHaveLength(5);
+    expect(await facts()).toHaveLength(MEMORY_SEED.length);
   });
 
   it("removes the fact and answers with only its id", async () => {
@@ -238,7 +242,7 @@ describe("Forget: nothing of the fact stays", () => {
     expect(answer).toEqual({ fact: target.id });
     expect(JSON.stringify(answer)).not.toContain("warmly");
     expect((await facts()).map((f) => f.id)).not.toContain(target.id);
-    expect(await facts()).toHaveLength(4);
+    expect(await facts()).toHaveLength(MEMORY_SEED.length - 1);
   });
 
   it("leaves no word of it in any later answer, whatever is asked next", async () => {
@@ -295,7 +299,7 @@ describe("the memory of a runtime that starts again", () => {
     host.reset();
     const { facts } = await rt.request("memory.list", {});
     expect(facts.map((f) => f.text)).toEqual(MEMORY_SEED.map((s) => s.text));
-    expect(facts.map((f) => f.id)).toEqual(["f1", "f2", "f3", "f4", "f5"]);
+    expect(facts.map((f) => f.id)).toEqual(MEMORY_SEED.map((_, i) => `f${i + 1}`));
   });
 
   it("is shared by every client of the host, as the shop's memory is", async () => {
@@ -305,5 +309,52 @@ describe("the memory of a runtime that starts again", () => {
     await two.connect();
     await one.request("memory.remember", { shop: OWN_SHOP, text: "We ship on weekdays" });
     expect((await two.request("memory.list", {})).facts.map((f) => f.text)).toContain("We ship on weekdays");
+  });
+});
+
+describe("Memory's doubts in Practice (item 237w)", () => {
+  const byText = (all: MemoryFact[], text: string) => all.find((f) => f.text === text)!;
+
+  it("stages two facts that disagree, each naming the other, and one whose source changed", async () => {
+    const { facts } = await open();
+    const all = await facts();
+    const six = byText(all, "Open until 6 pm on weekdays");
+    const eight = byText(all, "Open until 8 pm on weekdays");
+    expect([six.status, six.disputes, eight.status, eight.disputes]).toEqual(["disputed", eight.id, "disputed", six.id]);
+    expect(byText(all, "A website takes about 3 weeks")).toMatchObject({ status: "stale", disputes: null });
+  });
+
+  it("a pick answers both sides, the pick confirmed and the other overruled, and nothing else changes", async () => {
+    const { rt, facts } = await open();
+    const before = await facts();
+    const six = byText(before, "Open until 6 pm on weekdays");
+    const eight = byText(before, "Open until 8 pm on weekdays");
+    const picked = await rt.request("memory.pick", { shop: OWN_SHOP, fact: six.id });
+    expect(picked.fact).toMatchObject({ id: six.id, status: "confirmed", disputes: null, at: T0 });
+    expect(picked.overruled).toMatchObject({ id: eight.id, status: "overruled", disputes: null });
+    const after = await facts();
+    expect(after.filter((f) => f.id !== six.id && f.id !== eight.id)).toEqual(before.filter((f) => f.id !== six.id && f.id !== eight.id));
+  });
+
+  it("refuses a pick of a fact that is not disputed, or at a workspace the person only helps at, and changes nothing", async () => {
+    const { rt, facts } = await open();
+    const before = await facts();
+    expect(await refusal(rt.request("memory.pick", { shop: OWN_SHOP, fact: "f1" }))).toMatchObject({ code: "wrong_state" });
+    expect(await refusal(rt.request("memory.pick", { shop: OWN_SHOP, fact: "f99" }))).toMatchObject({ code: "not_found" });
+    const six = byText(before, "Open until 6 pm on weekdays");
+    expect(await refusal(rt.request("memory.pick", { shop: HELPED_SHOP, fact: six.id }))).toMatchObject({ code: "owner_only" });
+    // "It's true" on one side is refused too: only a pick settles a disagreement.
+    expect(await refusal(rt.request("memory.confirm", { shop: OWN_SHOP, fact: six.id }))).toMatchObject({ code: "wrong_state" });
+    expect(await facts()).toEqual(before);
+  });
+
+  it("Still true and Correct settle a fact whose source changed", async () => {
+    const { rt, facts } = await open();
+    const website = byText(await facts(), "A website takes about 3 weeks");
+    expect((await rt.request("memory.confirm", { shop: OWN_SHOP, fact: website.id })).fact).toMatchObject({ status: "confirmed" });
+    const { rt: rt2, facts: facts2 } = await open();
+    const again = byText(await facts2(), "A website takes about 3 weeks");
+    expect((await rt2.request("memory.correct", { shop: OWN_SHOP, fact: again.id, text: "A website takes about 4 weeks" })).fact)
+      .toMatchObject({ status: "confirmed", text: "A website takes about 4 weeks" });
   });
 });
