@@ -2,6 +2,7 @@ import { createExecutionContext, runDurableObjectAlarm, runInDurableObject, wait
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { EXPORT_SNAPSHOT_CHARS, HIDDEN, hideDetails, MAX_KEPT_SHARE_ASKS, MAX_LIVE_CHAT_LINKS, MAX_SHARE_ASKS, SHARE_ASK_KEPT_MS, SHARE_ASK_MS, SNAPSHOT_MESSAGES, wipeChatLinksTenant }
   from "../src/chat-link-store";
+import { MAX_ANSWER_CHARS, MAX_TEXT_CHARS } from "../src/chat-store";
 import { forgetChatLinkSwitch } from "../src/chat-links";
 import worker, { type Env } from "../src/index";
 import { tenantCall, tenantDelete, tenantExport, tenantStub } from "../src/tenant-data";
@@ -322,6 +323,37 @@ describe("hiding details", () => {
   it("reads a long run of digits or letters in one pass, not again from each character", () => {
     expectGrowthBelow(10, (n) => hideDetails("1".repeat(n) + " " + "a".repeat(n)), 20);
     expect(hideDetails("Pay 500 baht, mail user@example.com")).toBe(`Pay ${HIDDEN}, mail ${HIDDEN}`);
+  });
+
+  // `hideDetails` has no limit of its own: the thread store's are the bound on what reaches it (item 686b). The limits are read
+  // from the store's constants, so a change to either moves this test with it.
+  it("hides an amount at the last character of the longest answer and owner's text the store keeps, and the store refuses one more", async () => {
+    const tail = " THB 500";
+    const longest = (max: number) => "a".repeat(max - tail.length) + tail;
+    const { shop, owner } = await ownedShop();
+    const ownerText = longest(MAX_TEXT_CHARS);
+    const answerText = longest(MAX_ANSWER_CHARS);
+    expect([...ownerText]).toHaveLength(MAX_TEXT_CHARS);
+    expect([...answerText]).toHaveLength(MAX_ANSWER_CHARS);
+    const thread = await keep(shop, ownerText, answerText);
+    const link = (await create(owner, thread)).body.link as Link;
+    const messages = (await visit(link.url)).body.messages as { from: string; text: string }[];
+    expect(messages.map((m) => m.from)).toEqual(["owner", "buddy"]);
+    expect(messages[0]!.text).toBe(`${"a".repeat(MAX_TEXT_CHARS - tail.length)} ${HIDDEN}`);
+    expect(messages[1]!.text).toBe(`${"a".repeat(MAX_ANSWER_CHARS - tail.length)} ${HIDDEN}`);
+
+    // One past either limit is refused by the store, so it is never in the conversation a link copies.
+    const commit = (text: string, answer: string) => tenantCall(bindings, shop.tenant, "/chat/commit", { method: "POST",
+      headers: { "content-type": "application/json", "x-chat": "1" },
+      body: JSON.stringify({ tenant: shop.tenant, thread, owner: text, sentAtMs: Date.now(), answer, stopReason: "end_turn",
+        nowMs: Date.now() }) });
+    expect((await commit("hello", `${answerText}5`)).status).toBe(400);
+    expect((await commit(`${ownerText}5`, "ok")).status).toBe(400);
+    const again = (await create(owner, thread)).body.link as Link;
+    expect(again.messages).toBe(2);
+    const copy = (await visit(again.url)).body.messages as { text: string }[];
+    expect(copy).toHaveLength(2);
+    expect(copy.map((m) => m.text)).toEqual(messages.map((m) => m.text));
   });
 });
 
