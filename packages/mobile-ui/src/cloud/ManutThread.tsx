@@ -273,6 +273,9 @@ function Thread({
   const openingRefused = useRef(false);
   const openingRecovered = useRef(false);
   const prevShop = useRef<string | null>(null);
+  // Defers a host offline-target refresh if an account-check latch is pending until recovery confirms.
+  const deferredRefresh = useRef(false);
+  const runOfflineRefreshRef = useRef<() => void>(() => undefined);
   // Records which loaded or sent messages should be handed to the host's offline copy once React commits `pager`, keeping
   // every `setPager` updater pure (StrictMode runs updaters twice). Null skips the write (e.g. when a send's reread ended).
   const pendingSave = useRef<{ shop: string; since?: number } | null>(null);
@@ -331,7 +334,11 @@ function Thread({
             if (openingRefused.current && !openingRecovered.current) {
               openingRefused.current = false;
               openingRecovered.current = true;
+              deferredRefresh.current = false;
               setAttempt((n) => n + 1);
+            } else if (deferredRefresh.current) {
+              deferredRefresh.current = false;
+              runOfflineRefreshRef.current();
             }
           } else {
             setCheckFailed(true);
@@ -362,6 +369,8 @@ function Thread({
   const parked = useRef<{ page: Pager; from: Pager; ending: number; since?: number } | null>(null);
   const nextKey = useRef(0);
   const shopId = shop?.id ?? null;
+  const shopIdRef = useRef(shopId);
+  shopIdRef.current = shopId;
   // Counts the person's tries to open the conversation again after it failed, so a try runs the opening effect once more.
   const [attempt, setAttempt] = useState(0);
   // What Manut last answered, said aloud once. Earlier pages read as the person scrolls up are never announced as new.
@@ -398,6 +407,7 @@ function Thread({
     let gone = false;
     openSeq.current += 1;
     pendingSave.current = null;
+    deferredRefresh.current = false;
     openingRefused.current = false;
     sessionEndedNow.current = false;
     setSessionOver(false);
@@ -441,14 +451,52 @@ function Thread({
     };
   }, [api, shopId, attempt, queueSave, endSession, ownerOnly]);
 
+  const runOfflineRefresh = useCallback(() => {
+    if (!shopId || sessionEndedNow.current) return;
+    const seq = openSeq.current;
+    const since = beforeReadRef.current?.();
+    const ending = endings.current;
+    void openCompanion(api, shopId).then((read) => {
+      if (!mounted.current || seq !== openSeq.current || shopIdRef.current !== shopId) return;
+      if (!read.ok) {
+        if (read.why === "signed_out" || read.why === "session_ended") endSession(read.why);
+        else if (read.why === "owner_only") ownerOnly();
+        return;
+      }
+      if (sessionEndedNow.current || ending !== endings.current) return;
+      // Preserve loaded visible pager, cursor, and scroll anchor; only populate if opening hadn't loaded yet,
+      // and hand only freshly read rows directly to the offline copy.
+      if (pagerNow.current === null) {
+        const gen = since ?? 0;
+        const map = new Map<string, { erasure: number; ending: number }>();
+        for (const m of read.value.messages) map.set(m.key, { erasure: gen, ending });
+        msgErasure.current = map;
+        setProblem(null);
+        setPager(read.value);
+      }
+      onMessagesRef.current?.(
+        shopId,
+        read.value.messages,
+        since,
+        () => mounted.current && seq === openSeq.current && !sessionEndedNow.current && endings.current === ending,
+      );
+    });
+  }, [api, shopId, endSession, ownerOnly]);
+  runOfflineRefreshRef.current = runOfflineRefresh;
+
   const lastRefresh = useRef(refreshTrigger);
   useEffect(() => {
     if (refreshTrigger !== lastRefresh.current) {
       lastRefresh.current = refreshTrigger;
-      openingRecovered.current = false;
-      setAttempt((n) => n + 1);
+      if (!shopId) return;
+      if (sessionEndedNow.current || !live) {
+        deferredRefresh.current = true;
+        return;
+      }
+      deferredRefresh.current = false;
+      runOfflineRefresh();
     }
-  }, [refreshTrigger]);
+  }, [refreshTrigger, shopId, live, runOfflineRefresh]);
 
   // Hands committed companion messages to the host's offline copy once per update, outside any React state updater.
   useEffect(() => {
@@ -554,12 +602,21 @@ function Thread({
     });
   }, [shopId, queueSave]);
 
-  const older = useCallback(() => {
+  const older = useCallback((fromButton = false) => {
     const was = pagerNow.current;
     if (!shopId || !was || was.done || loadingOlder) return;
     const seq = openSeq.current;
     const since = beforeReadRef.current?.();
     const ending = endings.current;
+    // Move focus to the scroller before disabling or removing the Show earlier messages button, leaving scroll loads alone.
+    if (
+      fromButton &&
+      scroller.current &&
+      document.activeElement instanceof HTMLElement &&
+      document.activeElement.closest('[data-testid="companion-earlier"]')
+    ) {
+      scroller.current.focus({ preventScroll: true });
+    }
     setLoadingOlder(true);
     setOlderWhy(null);
     void readOlder(api, shopId, was).then((read) => {
@@ -636,16 +693,16 @@ function Thread({
           return;
         }
         setPending((list) => list.filter((one) => one.key !== key));
-        // If a newer history open replaced the pager while this send was in flight, unlock the composer above without
-        // merging stale history over the replacement read.
-        if (stale) return;
+        // Drop only if a different workspace is now active; if an opening reload happened on this same workspace while
+        // this send was in flight, keep the committed exchange visible by merging it into the current pager.
+        if (shopIdRef.current !== shopId) return;
         // This send's own answer is announced, never another tab's answer that a reread of the newest page brought in.
         const { answer, ended, ...fresh } = read.value;
         if (answer) setAnnounce(answer.text);
+        const erasureValid = !beforeReadRef.current || since === undefined || beforeReadRef.current() === since;
         // The send committed, but its history reread found the session over (or another read hit session end while this
-        // send was in flight): check the account if needed, keep the committed receipt visible, and keep it out of
-        // `msgErasure` and offline saves.
-        if (ended || ending !== endings.current) {
+        // send was in flight, or Clear happened while stale): keep the receipt visible, and keep it out of saves.
+        if (ended || ending !== endings.current || (stale && !erasureValid)) {
           if (ended) sessionEndedNow.current = true;
         } else {
           const gen = since ?? 0;
@@ -782,16 +839,16 @@ function Thread({
 
   return (
     <>
-      <div ref={scroller} className="pf-scroll pc-scroll" onScroll={onScroll} data-testid="companion-scroll">
+      <div ref={scroller} className="pf-scroll pc-scroll" tabIndex={-1} onScroll={onScroll} data-testid="companion-scroll">
         <div className="pf-thread" data-style="bubble" data-testid="companion-thread" style={{ overflowWrap: "anywhere" }}>
           {pager && !pager.done && (
             <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 8 }}>
-              <button type="button" className="btn" style={TOUCH} onClick={older} disabled={loadingOlder} aria-busy={loadingOlder || undefined} data-testid="companion-earlier">
+              <button type="button" className="btn" style={TOUCH} onClick={() => older(true)} disabled={loadingOlder} aria-busy={loadingOlder || undefined} data-testid="companion-earlier">
                 {loadingOlder ? <Pulse /> : null}
                 {w.earlier}
               </button>
               {olderWhy && (
-                <p className="hint pf-flat" role="alert" data-testid="companion-earlier-why">
+                <p className="hint pf-flat" role="status" data-testid="companion-earlier-why">
                   {olderWhy === "offline" ? w.olderOffline : w.why[olderWhy]}
                 </p>
               )}
@@ -859,7 +916,7 @@ function Thread({
                 <p className="pf-text" lang={langOf(one.text)}>{one.text}</p>
                 {one.file && <FileLine s={s} name={one.file.name} chars={[...one.file.text].length} />}
               </article>
-              <p className="pc-receipt" role={one.state === "failed" ? "alert" : "status"} data-testid="companion-receipt">
+              <p className="pc-receipt" role="status" data-testid="companion-receipt">
                 {receiptOf(one)}
                 {one.why ? <span className="pc-why">{`. ${w.why[one.why]}`}</span> : null}
               </p>
@@ -993,7 +1050,7 @@ function Settled({ s, ask, outcome, now }: { s: AppStrings; ask: Ask; outcome: A
         {answeredWords(s, ask, now)}
       </span>
       {outcome && outcome.outcome.kind !== "unclear" && (outcome.tone === "warn" || outcome.tone === "err") && (
-        <div className={`banner ${outcome.tone}`} role="alert" data-testid="companion-settled-outcome">
+        <div className={`banner ${outcome.tone}`} role="status" data-testid="companion-settled-outcome">
           <span className="grow">{outcome.text}</span>
         </div>
       )}
@@ -1106,7 +1163,7 @@ function PassOn({
             onChange={(e) => setNote(e.target.value)}
           />
           {(state === "bad_note" || state === "failed") && (
-            <p className="hint" role="alert" style={{ margin: 0 }}>
+            <p className="hint" role="status" style={{ margin: 0 }}>
               {state === "bad_note" ? w.passOnBadNote : w.passOnFailed}
             </p>
           )}

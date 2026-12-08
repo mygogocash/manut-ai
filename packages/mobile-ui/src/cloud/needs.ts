@@ -222,13 +222,22 @@ export async function decideAsk(
   if (!request || !option) return { kind: "not_offered" };
   const input = { shop: ask.shop.id, requestId: request.id, optionId: option.id, seenRevision: request.revision };
   for (let attempt = 0; ; attempt += 1) {
+    let raw: WebAnswer;
     let outcome: Outcome;
     try {
-      outcome = readDecision(await api.decide(input), effect === "approve");
+      raw = await api.decide(input);
+      outcome = readDecision(raw, effect === "approve");
     } catch {
       return { kind: "unclear" };
     }
-    if (outcome.kind !== "session_ended" || attempt > 0 || !api.reopen) return outcome;
+    const body = raw.body;
+    const signedOut =
+      raw.status === 401 &&
+      typeof body === "object" &&
+      body !== null &&
+      !Array.isArray(body) &&
+      (body as Record<string, unknown>).error === "signed_out";
+    if (outcome.kind !== "session_ended" || signedOut || attempt > 0 || !api.reopen) return outcome;
     try {
       const session = await api.reopen();
       if (stillCurrent && !stillCurrent()) return outcome;

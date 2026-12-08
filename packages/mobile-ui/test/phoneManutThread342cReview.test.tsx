@@ -540,7 +540,9 @@ describe("what CodeRabbit's third round asked for (rules 1, 2, 4, 5, 7)", () => 
     await act(async () => {
       fireEvent.submit(form);
     });
-    expect(sent.filter((r) => r.path.endsWith("/pass-on"))).toHaveLength(1);
+    const passOnPosts = sent.filter((r) => r.path.endsWith("/pass-on"));
+    expect(passOnPosts).toHaveLength(1);
+    expect((passOnPosts[0]?.body as { note?: string } | undefined)?.note).toBe(note);
   });
 
   it("sends no second answer after an unclear one until a later read lists the request open, and hides the buttons meanwhile", async () => {

@@ -75,8 +75,22 @@ describe("an answer still out when the person signs out", () => {
   });
 
   it("keeps the signed-in view when one workspace's session is refused but the account is still signed in", async () => {
+    window.history.replaceState(null, "", "/app/?shell=1#chat");
+    let shopsCalls = 0;
+    let notifyCheckStarted: (() => void) | null = null;
+    const checkStarted = new Promise<void>((resolve) => {
+      notifyCheckStarted = resolve;
+    });
+    let releaseCheck: (reply: { signedIn: true; shops: typeof OWNED[] }) => void = () => undefined;
     const api = stubApi({
-      webShops: async () => ({ signedIn: true, shops: [OWNED] }),
+      webShops: async () => {
+        shopsCalls += 1;
+        if (shopsCalls === 1) return { signedIn: true, shops: [OWNED] };
+        notifyCheckStarted?.();
+        return new Promise<{ signedIn: true; shops: typeof OWNED[] }>((resolve) => {
+          releaseCheck = resolve;
+        });
+      },
       webApprovals: async (_shop, state): Promise<WebAnswer> => listing(state === "recent" ? "recent" : "open"),
       webCompanion: async () => ({ status: 200, body: { current: { id: "cmp-1", segment: 1 }, earlier: [] } }),
       webChatThread: async () => ({
@@ -89,7 +103,12 @@ describe("an answer still out when the person signs out", () => {
     await screen.findByText("Private companion note");
     fireEvent.change(screen.getByLabelText("Message Manut"), { target: { value: "Trigger session_ended" } });
     fireEvent.click(screen.getByTestId("chat-send"));
-    await act(async () => void (await new Promise((r) => setTimeout(r, 100))));
+    // Observe the actual confirmSession workspace check triggered by session_ended rather than sleeping a fixed delay.
+    await checkStarted;
+    await act(async () => {
+      releaseCheck({ signedIn: true, shops: [OWNED] });
+      await Promise.resolve();
+    });
     // The account check found the person signed in, so the thread and the other workspaces stay.
     expect(screen.queryByLabelText("Email")).toBeNull();
     expect(document.body.textContent).toContain("Private companion note");
@@ -125,5 +144,77 @@ describe("an answer still out when the person signs out", () => {
     // confirmSession stays signed in and passes refreshed shops to refreshShops, closing the downgraded companion view.
     await screen.findByTestId("companion-no-owned");
     expect(screen.queryByLabelText("Email")).toBeNull();
+  });
+
+  it("removes approvals of workspaces dropped by confirmSession even if the next approvals read fails, while keeping newer checks", async () => {
+    window.history.replaceState(null, "", "/app/?shell=1#chat");
+    const OWNED_B = { ...OWNED, id: "t_b", name: "Khao Soi" };
+    let shopsCalls = 0;
+    let releaseFirstCheck: (reply: { signedIn: true; shops: (typeof OWNED)[] }) => void = () => undefined;
+    let releaseSecondCheck: (reply: { signedIn: true; shops: (typeof OWNED)[] }) => void = () => undefined;
+    let failApprovalsAfter = false;
+    const api = stubApi({
+      webShops: async () => {
+        shopsCalls += 1;
+        if (shopsCalls === 1) return { signedIn: true, shops: [OWNED, OWNED_B] };
+        if (shopsCalls === 2) {
+          return new Promise((resolve) => {
+            releaseFirstCheck = resolve;
+          });
+        }
+        return new Promise((resolve) => {
+          releaseSecondCheck = resolve;
+        });
+      },
+      webApprovals: async (shop, state): Promise<WebAnswer> => {
+        if (failApprovalsAfter) throw new ApiError(0, "offline");
+        if (state === "recent") return listing("recent");
+        if (shop === OWNED.id) {
+          return listing(
+            "open",
+            approvalJson({
+              id: "req-removed-a",
+              createdAt: T0,
+              detail: { actionId: "req-removed-a", operationType: "line.message.push", targetResourceId: "bot", recipient: "U-a", text: "Secret from removed A" },
+            }),
+          );
+        }
+        return listing(
+          "open",
+          approvalJson({
+            id: "req-kept-b",
+            createdAt: T0,
+            detail: { actionId: "req-kept-b", operationType: "line.message.push", targetResourceId: "bot", recipient: "U-b", text: "Still kept in B" },
+          }),
+        );
+      },
+      webCompanion: async () => ({ status: 200, body: { current: { id: "cmp-1", segment: 1 }, earlier: [] } }),
+      webChatThread: async () => ({ status: 200, body: { messages: [], next: null } }),
+      webCompanionSend: async () => ({ status: 403, body: { error: "owner_only" } }),
+    });
+    renderWithApi(<OwnerApp />, api);
+    await screen.findByText("Secret from removed A");
+    await screen.findByText("Still kept in B");
+
+    // Start two overlapping confirmSession calls; let the newer one (B only) finish first, then resolve the stale one ([A, B]).
+    fireEvent.change(screen.getByLabelText("Message Manut"), { target: { value: "First refusal" } });
+    fireEvent.click(screen.getByTestId("chat-send"));
+    await waitFor(() => expect(shopsCalls).toBe(2));
+    fireEvent.change(screen.getByLabelText("Message Manut"), { target: { value: "Second refusal" } });
+    fireEvent.click(screen.getByTestId("chat-send"));
+    await waitFor(() => expect(shopsCalls).toBe(3));
+
+    failApprovalsAfter = true;
+    await act(async () => {
+      releaseSecondCheck({ signedIn: true, shops: [OWNED_B] });
+      await Promise.resolve();
+    });
+    await act(async () => {
+      // Stale check returning [OWNED, OWNED_B] must be ignored because checkSeq advanced.
+      releaseFirstCheck({ signedIn: true, shops: [OWNED, OWNED_B] });
+      await Promise.resolve();
+    });
+    expect(document.body.textContent).not.toContain("Secret from removed A");
+    expect(document.body.textContent).toContain("Still kept in B");
   });
 });

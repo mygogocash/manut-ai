@@ -264,10 +264,11 @@ export async function sendToCompanion(api: CompanionApi, shop: string, text: str
     read = await ask(() => api.send({ shop, text, ...(file ? { file } : {}) }));
   }
   if (!read.ok) {
-    // Only a failed commit after the model answered includes `callId` (apps/api/src/chat.ts:418), meaning the exchange may
-    // already be stored: treat it as unconfirmed ("offline"). Pre-admission 503 `chat_unavailable` carries no `callId` and
-    // stays retryable (`"unavailable"`).
-    const unconfirmed = read.status === 503 && read.error === "chat_unavailable" && Boolean(read.callId);
+    // A 200 whose receipt could not be read as an object (e.g. JSON null) or a failed commit after the model answered
+    // (503 `chat_unavailable` with `callId`) may already have stored the exchange: treat as unconfirmed ("offline").
+    // Pre-admission 503 `chat_unavailable` carries no `callId` and stays retryable (`"unavailable"`).
+    const unconfirmed =
+      read.status === 200 || (read.status === 503 && read.error === "chat_unavailable" && Boolean(read.callId));
     return { ok: false, why: unconfirmed ? "offline" : read.why };
   }
   const thread = segmentOf(read.value.thread);

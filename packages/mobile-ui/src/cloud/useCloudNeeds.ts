@@ -91,7 +91,7 @@ export function useCloudNeeds({ client, workspaces, live, s, ended, offline, off
   // Remembers which open request IDs were last written to the offline copy per workspace so settled asks omitted
   // from a later listing can be removed even when no open asks remain.
   const savedAsksRef = useRef<Map<string, Set<string>>>(new Map());
-  const lastReadRef = useRef<{ seq: number; session: number; scopeKey: string } | null>(null);
+  const lastReadRef = useRef<{ seq: number; session: number; scopeKey: string; since: number } | null>(null);
   const onlineNow = useRef(live);
   onlineNow.current = live;
   const wsKeyNow = useRef(wsKey);
@@ -147,7 +147,8 @@ export function useCloudNeeds({ client, workspaces, live, s, ended, offline, off
           if (!openIds.has(reqId)) settledAsks.add(reqId);
         }
       }
-      if (!next.problems.some((p) => p.shop.id === target.id)) {
+      const complete = !next.problems.some((p) => p.shop.id === target.id);
+      if (complete) {
         const prevSaved = savedAsksRef.current.get(target.id);
         if (prevSaved) {
           for (const reqId of prevSaved) {
@@ -171,7 +172,16 @@ export function useCloudNeeds({ client, workspaces, live, s, ended, offline, off
         stillSameScope,
       ).then(
         (kept) => {
-          if (kept && stillSameScope()) savedAsksRef.current.set(target.id, openIds);
+          if (!kept || !stillSameScope()) return;
+          if (complete) {
+            savedAsksRef.current.set(target.id, openIds);
+          } else {
+            // Preserve previously saved IDs when the listing is incomplete, dropping only IDs explicitly settled now.
+            const retained = new Set(savedAsksRef.current.get(target.id));
+            for (const reqId of settledAsks) retained.delete(reqId);
+            for (const reqId of openIds) retained.add(reqId);
+            savedAsksRef.current.set(target.id, retained);
+          }
         },
         () => false,
       );
@@ -229,7 +239,7 @@ export function useCloudNeeds({ client, workspaces, live, s, ended, offline, off
       return;
     }
     recoverOffline.current = false;
-    lastReadRef.current = { seq, session, scopeKey };
+    lastReadRef.current = { seq, session, scopeKey, since };
     setNeedsState({ scope: scopeKey, read: next });
     // A read that began after an unclear answer and lists the request still open is the proof it was not recorded: the
     // outcome is cleared and the card may be answered again. A request not listed is settled or gone, and stays as it is.
@@ -311,12 +321,17 @@ export function useCloudNeeds({ client, workspaces, live, s, ended, offline, off
     if (wsKey === "") return;
     const cur = needsNow.current;
     const meta = lastReadRef.current;
+    const currentSince = offline ? offlineErasures(offline) : 0;
     if (cur?.ok && meta && meta.session === sessionSeq.current && meta.scopeKey === wsKey) {
+      if (meta.since !== currentSince) {
+        if (onlineNow.current) void readRef.current();
+        return;
+      }
       const target = offlineWorkspaceNow.current === undefined ? workspaceOf(workspacesNow.current) : offlineWorkspaceNow.current;
       if (target && cur.problems.some((p) => p.shop.id === target.id && p.why === "unavailable") && onlineNow.current) {
         void readRef.current();
       } else {
-        keepOffline(cur, workspacesNow.current, readSeq.current, sessionSeq.current, wsKey, offline ? offlineErasures(offline) : 0);
+        keepOffline(cur, workspacesNow.current, readSeq.current, sessionSeq.current, wsKey, meta.since);
       }
     } else if (cur !== null && !cur.ok && onlineNow.current) {
       void readRef.current();
@@ -362,9 +377,20 @@ export function useCloudNeeds({ client, workspaces, live, s, ended, offline, off
           (w) => w.id === ask.shop.id && w.ready && w.role === ask.shop.role && w.you === ask.shop.you,
         );
       setBusy({ shop: ask.shop.id, ask: id, effect });
+      let signedOut = false;
       let outcome: Outcome;
       try {
-        outcome = await decideAsk(cloudNeedsApi(client, { reopen: true }), ask, effect, stillCurrent);
+        outcome = await decideAsk(
+          cloudNeedsApi(client, {
+            reopen: true,
+            onSessionEnded: (why) => {
+              if (why === "signed_out") signedOut = true;
+            },
+          }),
+          ask,
+          effect,
+          stillCurrent,
+        );
         if (!mounted.current || session !== sessionSeq.current) return;
         // The lock was released while this waited: its result must not overwrite a newer attempt's outcome, and what the
         // workspace holds is read again, since the answer may have gone.
@@ -385,8 +411,8 @@ export function useCloudNeeds({ client, workspaces, live, s, ended, offline, off
         }
       }
       if (!mounted.current || session !== sessionSeq.current) return;
-      if (outcome.kind === "left" || outcome.kind === "session_ended") {
-        void endedRef.current();
+      if (signedOut || outcome.kind === "left" || outcome.kind === "session_ended") {
+        void endedRef.current(signedOut ? "signed_out" : "session_ended");
         return;
       }
       if (isOver(outcome) || outcome.kind === "unclear") await read();

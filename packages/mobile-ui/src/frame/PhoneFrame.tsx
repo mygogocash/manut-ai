@@ -297,16 +297,24 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
         : [],
     [showReads, reads.owner, reads.feed, workspace, companionWs?.id],
   );
+  // Tracks which cloud-controlled Voice / Call header buttons are currently shown so capability changes only hand off focus
+  // when they will actually remove the focused cloud control (never touching paired-Mac Call or Voice buttons).
+  const cloudVoiceControlRef = useRef<{ shop: string | null; call: boolean; homeVoice: boolean }>({
+    shop: null,
+    call: false,
+    homeVoice: false,
+  });
   // Whether the owned workspace's companion currently allows sending, reported by `ManutThread` so Voice and Call wait for it.
   const [cloudCanSend, setCloudCanSend] = useState<{ shop: string; can: boolean | null } | null>(null);
   const onCloudCanSend = useCallback((shop: string, can: boolean | null) => {
     if (can !== true) {
+      const ctrl = cloudVoiceControlRef.current;
       const active = document.activeElement;
-      if (
-        active instanceof HTMLElement &&
-        (active.getAttribute("data-testid") === "chat-call" || active.getAttribute("data-testid") === "home-voice")
-      ) {
-        title.current?.focus();
+      if (ctrl.shop === shop && active instanceof HTMLElement) {
+        const testId = active.getAttribute("data-testid");
+        if ((testId === "chat-call" && ctrl.call) || (testId === "home-voice" && ctrl.homeVoice)) {
+          title.current?.focus();
+        }
       }
     }
     setCloudCanSend({ shop, can });
@@ -707,6 +715,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   const pill = practice ? (practiceNote ?? { note: f["phone.practiceNote"] }) : null;
   const barePractice = pill ? { words: shellWords, note: pill } : null;
   if (!machines || !ready) {
+    cloudVoiceControlRef.current = { shop: null, call: false, homeVoice: false };
     return (
       <BareFrame {...(bar ? { bar } : {})} practice={barePractice}>
         <Skeleton label={m.checking} lines={["100%", "72%"]} />
@@ -714,6 +723,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     );
   }
   if (entries.length === 0 && !hasCloudSurface) {
+    cloudVoiceControlRef.current = { shop: null, call: false, homeVoice: false };
     return (
       <BareFrame {...(bar ? { bar } : {})} practice={barePractice}>
         <YourMac machines={machines} now={clock} />
@@ -738,6 +748,11 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     onManut &&
     ((page?.kind === "chat" && remote !== null && view?.phase === "paired" && view.open?.view.chat === page.place.chat && mayTalk(remote, page.place.chat)) ||
       (cloudManut && cloudMayTalk));
+  cloudVoiceControlRef.current = {
+    shop: companionWs?.id ?? null,
+    call: Boolean(cloudManut && cloudMayTalk),
+    homeVoice: Boolean(manutTarget.kind === "manut" && cloudMayTalk),
+  };
   const startVoice = () => {
     // After moveTo, which clears the flag: the chat opens with voice mode asked for.
     onTab("manut");

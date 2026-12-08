@@ -241,6 +241,8 @@ export function OwnerApp({ cloud: transport }: {
   // Counts the sign-ins this page has ended (sign-out, a deleted account, a linked chat's 401). An answer that was out when one
   // ended must not write its request into `answered` afterwards, or the next person to sign in on this tab would see it held.
   const sessionSeq = useRef(0);
+  // Orders overlapping confirmSession account checks so an older /v1/web/shops reply can never restore stale roles/shops.
+  const checkSeq = useRef(0);
   // The Your Mac tab's backend, made once: practice mode's pretend Mac, or the relay on this origin.
   const [mac] = useState(() => macSetup(mode, s.mac.passkeyName));
   // The browser's push subscription for the workspace notifications row (item 349), made once.
@@ -344,8 +346,9 @@ export function OwnerApp({ cloud: transport }: {
       return false;
     }
     const session = sessionSeq.current;
+    const attempt = ++checkSeq.current;
     const check = await cloud.workspaces();
-    if (session !== sessionSeq.current) return false;
+    if (session !== sessionSeq.current || attempt !== checkSeq.current) return false;
     if (!check.ok) return false;
     if (check.value.signedIn) {
       refreshShops([...check.value.workspaces]);
@@ -429,6 +432,7 @@ export function OwnerApp({ cloud: transport }: {
       outcome = await decideAsk(api, ask, effect, () => session === sessionSeq.current);
       // An answer that was out when a sign-in ended is dropped whole, so it neither puts its card back nor reads again.
       if (session !== sessionSeq.current) return;
+      if (phaseNow.current.name !== "in" || !phaseNow.current.shops.some((w) => w.id === ask.shop.id && w.role === ask.shop.role)) return;
       const words = outcomeWords(s, outcome, ask, Date.now(), mode === "fake");
       setAnswered((current) => new Map(current).set(id, { ask, outcome, ...words }));
     } finally {
@@ -445,7 +449,49 @@ export function OwnerApp({ cloud: transport }: {
   }
 
   /// Applies refreshed workspace roles and membership returned by `webShops()` without reopening an ended session.
+  /// Filters `needs` and `answered` down to workspaces that remain present with the same role, and invalidates any
+  /// in-flight read when membership or roles change so stale removed-workspace approvals never reappear offline.
   function refreshShops(nextShops: WebShop[]): void {
+    const scopeNow = new Map(nextShops.map((w) => [w.id, w]));
+    const prevShops = phaseNow.current.name === "in" ? phaseNow.current.shops : null;
+    const scopeChanged =
+      prevShops !== null &&
+      (prevShops.length !== nextShops.length ||
+        prevShops.some((w) => {
+          const next = scopeNow.get(w.id);
+          return !next || next.role !== w.role || next.ready !== w.ready || next.you !== w.you;
+        }));
+    if (scopeChanged) {
+      readSeq.current += 1;
+      setReading(false);
+    }
+    setNeeds((current) => {
+      if (!current || !current.ok) return current;
+      const keep = (id: string) => scopeNow.has(id);
+      const keepAsk = (ask: Ask) => {
+        const next = scopeNow.get(ask.shop.id);
+        return next !== undefined && next.role === ask.shop.role;
+      };
+      return {
+        ...current,
+        asks: current.asks.filter(keepAsk),
+        recent: current.recent.filter(keepAsk),
+        settledIds: current.settledIds.filter((k) => keep(k.slice(0, k.indexOf("/")))),
+        recentRead: current.recentRead.filter(keep),
+        problems: current.problems.filter((p) => keep(p.shop.id)),
+        shops: current.shops ? current.shops.filter((w) => keep(w.id)) : null,
+      };
+    });
+    setAnswered((current) => {
+      let changed = false;
+      const kept = new Map<string, Answered>();
+      for (const [id, one] of current) {
+        const next = scopeNow.get(one.ask.shop.id);
+        if (next && next.role === one.ask.shop.role) kept.set(id, one);
+        else changed = true;
+      }
+      return changed ? kept : current;
+    });
     setPhase((current) => (current.name === "in" ? { name: "in", shops: nextShops } : current));
   }
 

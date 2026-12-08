@@ -164,7 +164,7 @@ describe("the Manut tab's conversation", () => {
     await act(async () => {
       fireEvent.click(within(form).getByRole("button", { name: s.companion.passOn("Lek") }));
     });
-    expect(within(form).getByRole("alert").textContent).toBe(s.companion.passOnBadNote);
+    expect(within(form).getByRole("status").textContent).toBe(s.companion.passOnBadNote);
     expect(passOn).not.toHaveBeenCalled();
   });
 
