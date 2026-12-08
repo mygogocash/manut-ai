@@ -23,7 +23,7 @@ export function chatgptRows(
   query: string,
   lane: HistoryLane | "all",
   untitled: string,
-  open: (id: string) => void,
+  open: (id: string, found?: { at: string; query: string }) => void,
   /** where a chat was found in one of its messages (searchIndex.ts), by `gptKey` */
   hits: ReadonlyMap<string, MessageHit> = new Map(),
 ): { rows: { ts: number; row: HistoryRowView }[]; more: boolean } {
@@ -42,7 +42,12 @@ export function chatgptRows(
       who: CHATGPT,
       status: "idle" as const,
       time: hhmm(new Date(h.updated * 1000)),
-      open: () => open(h.id),
+      // a chat found in one of its messages opens at that message (311c)
+      open: () => {
+        const hit = hits.get(gptKey(h.id));
+        if (hit) open(h.id, { at: hit.id, query });
+        else open(h.id);
+      },
       lane: "chat" as const,
       kind: "chatgpt" as const,
       // Remove on the row asks first (chatgpt/Chatgpt.tsx); the row only names the chat it would remove
