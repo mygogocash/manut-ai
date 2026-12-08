@@ -828,7 +828,7 @@ fn approve(id: &str, choice: &str) -> Input {
 }
 
 fn custom_seed(key: &str, cwd: &Path) -> Seed {
-    let c = crate::custom_agents::CustomAgent { id: "my-agent".into(), label: "My Agent".into(), program: "my-agent".into(), args: vec![], install: String::new() };
+    let c = crate::custom_agents::CustomAgent { id: "my-agent".into(), label: "My Agent".into(), program: "my-agent".into(), args: vec![], install: String::new(), registry: String::new() };
     Seed::new("my-agent", cwd, None, None, false, key).unwrap().with_account(&[]).with_custom(&c).with_mcp(&crate::acp_mcp::Approved::default())
 }
 fn acp_seed(agent: &str) -> Seed {

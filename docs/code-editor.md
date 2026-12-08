@@ -1215,8 +1215,8 @@ start, so a file changed by hand never starts what the page would refuse.
   - **Not offered twice, and not offered when unsafe.** An entry that is an agent manut already offers (by its id, by any
     program it could run, or as Claude's, Codex's, Antigravity's and pi's own ACP adapters) says "In Providers as ...";
     one whose program a person's own agent runs says "Added as ...". Not offered, with the reason: one the registry's
-    checks set aside, one with no way to run here, one that needs an environment variable (a person's own agent gets
-    none), one whose arguments are not one of the start lines read here (`STARTS`: none, `acp`, `--acp`, `--acp=true`,
+    checks set aside, one with no way to run here, one that names an environment variable manut never sets for an agent
+    (`PATH`, `HOME`, `TERM`, a locale, `DYLD_*`, `LD_*`, an account's home variable; `acp_env::name_ok`), one whose arguments are not one of the start lines read here (`STARTS`: none, `acp`, `--acp`, `--acp=true`,
     `acp serve`, `serve acp`, `--mode acp`; the rule turned round, so a later pin cannot bring in an option that skips an
     ask), and one the checks below refuse.
   - **The same card and the same writer.** Add… asks the shell for the card (`acp_registry_preview`), drafted as a bot's
@@ -1226,6 +1226,16 @@ start, so a file changed by hand never starts what the page would refuse.
     `custom_agent_confirm`, the one writer of `~/.manut/custom-agents.json`, which checks the entry again. The registry names
     no session modes (its schema has none), so an agent from it starts in its own default mode with no argument of manut's
     changing it, and its asks come through `session/request_permission` as any person's own agent's do.
+  - **Variables kept in the keychain (item 263c, `docs/decisions/263c-acp-env.md`).** An entry that names environment
+    variables is offered with Variables…: a card that lists each name with the registry's own value as a suggestion, a
+    field, Save (Replace once kept) and Remove, and says that the agent itself receives each value and can use it as it
+    likes. A value goes from the field to the shell once (`acp_env_save`, main window only), into the keychain (service
+    `xyz.manut.desktop.acp-env`, account `<registry id>/<NAME>`), and is never handed back: the page asks only which names
+    are kept (`acp_env_kept`). Add… shows only once every name is kept, and the shell refuses the card otherwise
+    (`why:env`). The added agent records the registry's id (`CustomAgent::registry`); just before its process starts the
+    shell reads exactly the names the pinned entry declares, while the agent still runs the entry's program with its
+    arguments, into the process's environment. A missing value refuses the start and names the variable; a keychain that
+    cannot be read refuses it with a retry; a hand-added agent gets none.
   - **Held to the mode it opened in (item 263).** An agent from the registry is a person's own agent once added, with the
     same row (`custom_agents::adapter_row`), so it is held exactly as one added by hand: to the mode its conversation
     opened in, the agent's own default (`AcpAgent::holds_opening`). Any other mode it reports later is set back as a row

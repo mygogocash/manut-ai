@@ -3,6 +3,7 @@ mod acp_agents;
 mod api_link;
 mod acp_chat;
 mod acp_mcp;
+mod acp_env;
 mod acp_registry;
 mod agent_chat;
 mod agent_signin;
@@ -476,6 +477,36 @@ async fn acp_registry_list() -> Result<acp_registry::RegistryList, String> {
 #[tauri::command]
 async fn acp_registry_preview(id: String) -> Result<acp_registry::RegistryPreview, String> {
     tauri::async_runtime::spawn_blocking(move || acp_registry::preview_here(&id)).await.map_err(|e| e.to_string())?
+}
+
+/// Item 263c: the ACP registry card's keys answer the main window only, checked here in each handler, since Settings is
+/// main's page and no other window (the second window, the outpost, a preview, a forged label) has a reason to reach one.
+fn main_window_only(label: &str) -> Result<(), String> {
+    if label == MAIN { Ok(()) } else { Err("main_only".into()) }
+}
+
+/// Keep `value` in the macOS keychain as variable `name` of ACP registry entry `entry` (acp_env.rs): only a name the
+/// pinned entry declares. The value is never handed back. Refusals: `main_only`, `bad_entry`, `bad_name`, `bad_value`,
+/// `keychain`, `unavailable`.
+#[tauri::command]
+async fn acp_env_save(webview: tauri::Webview, entry: String, name: String, value: String) -> Result<(), String> {
+    let value = zeroize::Zeroizing::new(value);
+    main_window_only(webview.label())?;
+    tauri::async_runtime::spawn_blocking(move || acp_env::exclusive(|| acp_env::save(&entry, &name, &value))).await.map_err(|e| e.to_string())?
+}
+
+/// Remove variable `name` of ACP registry entry `entry` from the keychain.
+#[tauri::command]
+async fn acp_env_remove(webview: tauri::Webview, entry: String, name: String) -> Result<(), String> {
+    main_window_only(webview.label())?;
+    tauri::async_runtime::spawn_blocking(move || acp_env::exclusive(|| acp_env::remove(&entry, &name))).await.map_err(|e| e.to_string())?
+}
+
+/// Which of ACP registry entry `entry`'s declared names have a kept value: names only, never a value.
+#[tauri::command]
+async fn acp_env_kept(webview: tauri::Webview, entry: String) -> Result<Vec<String>, String> {
+    main_window_only(webview.label())?;
+    tauri::async_runtime::spawn_blocking(move || acp_env::kept(&entry)).await.map_err(|e| e.to_string())?
 }
 
 /// The remove confirm: agent `id` leaves manut's own file (a broken entry too).
@@ -3368,6 +3399,9 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         custom_agent_remove,
         acp_registry_list,
         acp_registry_preview,
+        acp_env_save,
+        acp_env_remove,
+        acp_env_kept,
         session_start,
         shell_start,
         terminal_script_check,
@@ -3674,6 +3708,24 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{allowed_external, past_home_in};
+
+    /// Item 263c: the ACP registry card's keys (`acp_env_save`, `acp_env_remove`, `acp_env_kept`) answer the main window
+    /// alone; each handler calls this check first.
+    #[test]
+    fn only_the_main_window_reaches_a_registry_agents_keys() {
+        use super::main_window_only;
+        assert_eq!(main_window_only(super::MAIN), Ok(()));
+        for label in ["secondary", "outpost", "preview", "main-forged", "Main", ""] {
+            assert_eq!(main_window_only(label), Err("main_only".into()), "{label}");
+        }
+        let src = include_str!("lib.rs");
+        for command in ["async fn acp_env_save(", "async fn acp_env_remove(", "async fn acp_env_kept("] {
+            let body = &src[src.find(command).unwrap()..];
+            let body = &body[..body.find("\n}\n").unwrap()];
+            let check = body.find("main_window_only(webview.label())?;").unwrap_or_else(|| panic!("{command} does not check its window"));
+            assert!(check < body.find("spawn_blocking").unwrap(), "{command} checks its window after the keychain call");
+        }
+    }
 
     /// Item 355, call 5: a mode that skips every ask is taken from the main window alone, in `chat_start` and `chat_input` both,
     /// whichever agent the call names or none; every other mode passes this check as before.

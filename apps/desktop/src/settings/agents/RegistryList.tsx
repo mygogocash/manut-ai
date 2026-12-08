@@ -4,9 +4,109 @@
 // the shell offers it; every other row says why not (already in Providers, already the person's own, set aside by the
 // registry, not for this computer, ...). The pinned release and its date are said once, at the foot. Add… only asks the
 // parent for the confirm card; nothing is written from here.
+//
+// Item 263c: an entry that names environment variables shows Keys… (RegistryEnv.tsx) until each has a value kept in the
+// keychain, then Add…; once it is the person's own, Keys… stays to replace or remove a value.
+import { useEffect, useRef, useState } from "react";
 import { AgentIcon } from "../../ui";
 import { t, tx } from "../../i18n";
 import { pinnedText, registryMark, registryRows, SEARCH_MAX, stateText, type RegistryList as List, type RegistryOffer } from "./acpRegistry";
+import { EnvCard, missingNames, useEnvKept } from "./RegistryEnv";
+
+function RegistryRow({ o, busy, onAdd }: { o: RegistryOffer; busy: boolean; onAdd: (o: RegistryOffer) => void }) {
+  const needsEnv = o.env.length > 0 && (o.state === "offered" || o.state === "yours");
+  const { read, retry, set } = useEnvKept(o.id, needsEnv);
+  const [open, setOpen] = useState(false);
+  const keys = useRef<HTMLButtonElement | null>(null);
+  const wasOpen = useRef(false);
+  // the card's every close (Done, Escape) gives focus back to Keys…, which stays on the row while the card is open
+  useEffect(() => {
+    if (wasOpen.current && !open) keys.current?.focus();
+    wasOpen.current = open;
+  }, [open]);
+  const kept = read.status === "read" ? read.kept : [];
+  const missing = missingNames(o, kept);
+  const keysButton = (
+    <button
+      type="button"
+      ref={keys}
+      className="st-btn"
+      aria-expanded={open}
+      onClick={() => setOpen((v) => !v)}
+      aria-label={t("acpreg.keysOf", { name: o.name })}
+      data-testid={`acpreg-keys-${o.id}`}
+    >
+      {t("acpreg.keys")}
+    </button>
+  );
+  const addButton = (
+    <button type="button" className="st-btn" disabled={busy} onClick={() => onAdd(o)} aria-label={t("acpreg.addOf", { name: o.name })} data-testid={`acpreg-add-${o.id}`}>
+      {t("acpreg.add")}
+    </button>
+  );
+  let action;
+  if (!needsEnv) {
+    action =
+      o.state === "offered" ? (
+        addButton
+      ) : (
+        <span className="ag-quiet areg-why" data-testid={`acpreg-why-${o.id}`}>
+          {/* the registry's own reason stays in its words, as the names and descriptions do */}
+          {o.state === "quarantine" ? tx("acpreg.quarantine", { why: <span className="areg-data">{o.note}</span> }) : stateText(o)}
+        </span>
+      );
+  } else if (read.status === "reading") {
+    action = (
+      <span className="ag-quiet areg-why" data-testid={`acpreg-env-reading-${o.id}`}>
+        {t("acpreg.envReading")}
+      </span>
+    );
+  } else if (read.status === "failed") {
+    action = (
+      <>
+        <span className="ag-quiet areg-why" data-testid={`acpreg-env-unread-${o.id}`}>
+          {t("acpreg.envUnread")}
+        </span>
+        <button type="button" className="st-btn" onClick={retry} data-testid={`acpreg-env-retry-${o.id}`}>
+          {t("acpreg.envRetry")}
+        </button>
+      </>
+    );
+  } else {
+    action = (
+      <>
+        {o.state === "yours" ? (
+          <span className="ag-quiet areg-why" data-testid={`acpreg-why-${o.id}`}>
+            {stateText(o)}
+          </span>
+        ) : (
+          missing.length > 0 && (
+            <span className="ag-quiet areg-why" data-testid={`acpreg-env-missing-${o.id}`}>
+              {t("acpreg.envMissing", { names: missing.join(", ") })}
+            </span>
+          )
+        )}
+        {keysButton}
+        {o.state === "offered" && missing.length === 0 && addButton}
+      </>
+    );
+  }
+  return (
+    <div role="listitem" className={`st-row areg-row${o.state === "offered" ? "" : " held"}`} data-testid={`acpreg-row-${o.id}`} data-state={o.state}>
+      <AgentIcon id={registryMark(o.id)} title={o.name} size={16} className="ag-mark areg-mark" />
+      <div className="st-k areg-k">
+        {/* the registry's own words: a product's name, version and description are its maker's, never translated */}
+        <b className="areg-data">
+          {o.name}
+          {o.version && <span className="areg-v">{o.version}</span>}
+        </b>
+        {o.description && <span className="areg-data areg-d">{o.description}</span>}
+      </div>
+      <div className="st-v areg-acts">{action}</div>
+      {open && read.status === "read" && <EnvCard o={o} kept={read.kept} onKept={set} onClose={() => setOpen(false)} />}
+    </div>
+  );
+}
 
 export function RegistryList({
   list,
@@ -51,29 +151,7 @@ export function RegistryList({
             </div>
           )}
           {rows.map((o) => (
-            <div key={o.id} role="listitem" className={`st-row areg-row${o.state === "offered" ? "" : " held"}`} data-testid={`acpreg-row-${o.id}`} data-state={o.state}>
-              <AgentIcon id={registryMark(o.id)} title={o.name} size={16} className="ag-mark areg-mark" />
-              <div className="st-k areg-k">
-                {/* the registry's own words: a product's name, version and description are its maker's, never translated */}
-                <b className="areg-data">
-                  {o.name}
-                  {o.version && <span className="areg-v">{o.version}</span>}
-                </b>
-                {o.description && <span className="areg-data areg-d">{o.description}</span>}
-              </div>
-              <div className="st-v">
-                {o.state === "offered" ? (
-                  <button type="button" className="st-btn" disabled={busy} onClick={() => onAdd(o)} aria-label={t("acpreg.addOf", { name: o.name })} data-testid={`acpreg-add-${o.id}`}>
-                    {t("acpreg.add")}
-                  </button>
-                ) : (
-                  <span className="ag-quiet areg-why" data-testid={`acpreg-why-${o.id}`}>
-                    {/* the registry's own reason stays in its words, as the names and descriptions do */}
-                    {o.state === "quarantine" ? tx("acpreg.quarantine", { why: <span className="areg-data">{o.note}</span> }) : stateText(o)}
-                  </span>
-                )}
-              </div>
-            </div>
+            <RegistryRow key={o.id} o={o} busy={busy} onAdd={onAdd} />
           ))}
         </div>
       </div>

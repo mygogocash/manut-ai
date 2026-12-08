@@ -58,6 +58,12 @@ pub struct CustomAgent {
     pub args: Vec<String>,
     #[serde(default)]
     pub install: String,
+    /// The ACP registry entry this agent was added from, when that entry names environment variables (item 263c): the
+    /// only thing that lets a start fill the values kept for that entry (`acp_env::declared_for`). Empty for an agent the
+    /// person added by hand, which gets no variable, and for a registry entry that names none. Left out of the file when
+    /// empty, so a file written before it reads and writes the same.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub registry: String,
 }
 
 /// Why an entry was refused (the UI translates the code, `ag.why.<code>`).
@@ -213,6 +219,9 @@ pub fn check<X: Fn(&Path) -> bool>(c: &CustomAgent, os: Os, is_program: X) -> Re
     if !install_ok(&c.install) {
         return Err(Why::Install);
     }
+    if !c.registry.is_empty() && !crate::acp_registry::id_ok(&c.registry) {
+        return Err(Why::Shape);
+    }
     Ok(())
 }
 
@@ -365,7 +374,7 @@ fn draft_of<X: Fn(&Path) -> bool>(home: &Path, label: &str, program: &str, args:
         Ok(raw) => raw.iter().map(readable_id).filter(|s| !s.is_empty()).collect(),
         Err(()) => return Err(Why::File),
     };
-    let c = CustomAgent { id: new_id(label, program, &taken), label: label.to_string(), program: program.to_string(), args, install: install.trim().to_string() };
+    let c = CustomAgent { id: new_id(label, program, &taken), label: label.to_string(), program: program.to_string(), args, install: install.trim().to_string(), registry: String::new() };
     check(&c, os, is_program)?;
     if taken.len() >= MAX_AGENTS {
         return Err(Why::Many);
@@ -376,7 +385,17 @@ fn draft_of<X: Fn(&Path) -> bool>(home: &Path, label: &str, program: &str, args:
 /// The card's Add: check `c` again and add it to the file. Refused when the file cannot be read (it is left as it
 /// is), when its id is taken or when there are [`MAX_AGENTS`] already. One of the two writers of the file.
 pub fn confirm_add<X: Fn(&Path) -> bool>(home: &Path, c: &CustomAgent, os: Os, is_program: X) -> Result<(), Why> {
+    confirm_add_with(home, c, os, is_program, |c| crate::acp_registry::declared_here(&c.registry, c))
+}
+
+/// [`confirm_add`] with the registry's reading of an entry from it (`declared`, `None` when the entry is gone or `c` does
+/// not run what it names): an agent that names a registry entry (item 263c) is added only while it runs exactly what that
+/// entry says and the entry names variables, so a page cannot tie a hand-made agent to an entry's kept values.
+pub fn confirm_add_with<X: Fn(&Path) -> bool>(home: &Path, c: &CustomAgent, os: Os, is_program: X, declared: impl Fn(&CustomAgent) -> Option<Vec<String>>) -> Result<(), Why> {
     check(c, os, is_program)?;
+    if !c.registry.is_empty() && declared(c).is_none_or(|names| names.is_empty()) {
+        return Err(Why::Shape);
+    }
     let mut raw = read_raw(home).map_err(|()| Why::File)?;
     if raw.iter().any(|v| readable_id(v) == c.id) {
         return Err(Why::Dup);
@@ -564,7 +583,7 @@ mod tests {
     use super::*;
 
     fn agent(id: &str, program: &str, args: &[&str]) -> CustomAgent {
-        CustomAgent { id: id.into(), label: "Cursor Agent".into(), program: program.into(), args: args.iter().map(|s| s.to_string()).collect(), install: String::new() }
+        CustomAgent { id: id.into(), label: "Cursor Agent".into(), program: program.into(), args: args.iter().map(|s| s.to_string()).collect(), install: String::new(), registry: String::new() }
     }
 
     fn tmp(name: &str) -> PathBuf {
@@ -729,7 +748,7 @@ mod tests {
     fn add_then_remove() {
         let home = tmp("add");
         let c = draft(&home, " Acme Agent ", "acme-agent", "acp  --model=x", "", Os::Unix, ANY).unwrap();
-        assert_eq!(c, CustomAgent { id: "acme-agent".into(), label: "Acme Agent".into(), program: "acme-agent".into(), args: vec!["acp".into(), "--model=x".into()], install: "".into() });
+        assert_eq!(c, CustomAgent { id: "acme-agent".into(), label: "Acme Agent".into(), program: "acme-agent".into(), args: vec!["acp".into(), "--model=x".into()], install: "".into(), registry: String::new() });
         assert!(!store_path(&home).exists(), "the preview wrote the file");
         assert!(!home.join(".manut").exists());
         // a name in another script makes its id from the program; a taken id gets a number
@@ -810,7 +829,7 @@ mod tests {
         let home = tmp("bot");
         let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
         let c = bot_draft(&home, "Acme Agent", "acme-agent", &s(&["acp"]), "", Os::Unix, ANY).unwrap();
-        assert_eq!(c, CustomAgent { id: "acme-agent".into(), label: "Acme Agent".into(), program: "acme-agent".into(), args: s(&["acp"]), install: String::new() });
+        assert_eq!(c, CustomAgent { id: "acme-agent".into(), label: "Acme Agent".into(), program: "acme-agent".into(), args: s(&["acp"]), install: String::new(), registry: String::new() });
         for p in ["sh", "BASH", "/bin/zsh", "/usr/bin/env", "python3", "Node.exe", "pwsh", "osascript", "sudo", "open", "xargs", "/opt/homebrew/bin/deno"] {
             assert_eq!(bot_draft(&home, "X", p, &s(&["acp"]), "", Os::Unix, ANY), Err(Why::Interp), "{p}");
             // the form keeps the person's own choice
