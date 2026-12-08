@@ -19,7 +19,7 @@ import "../chat/model/model.css";
 import { ArrowUp, ChatIcon, ChevronDown, Popover, TerminalIcon, capsuleOf } from "../ui";
 import { composing } from "../lib/ime";
 import { modeHint, modeLabel, modesOf, queueOff, skipsEveryAsk, steersOf, usageText } from "./controls";
-import { ConfirmDialog } from "../ui/ConfirmDialog";
+import { SkipCard } from "../chat/box/SkipCard";
 import { ModelMenu } from "../chat/box/ModelMenu";
 import { ApprovalMenu, DialRows } from "../chat/box/ApprovalMenu";
 import { KIT_LEVELS } from "@manut/member-grants";
@@ -574,6 +574,7 @@ function SessionApproval({ rec, modes: showModes = true }: { rec: SessionRec; mo
       <SkipCard
         agent={rec.agent}
         mode={asking}
+        scope="lane"
         onCancel={closeCard}
         onConfirm={() => {
           closeCard();
@@ -614,34 +615,6 @@ function SessionApproval({ rec, modes: showModes = true }: { rec: SessionRec; mo
     />
     </span>
     </>
-  );
-}
-
-/** The card that turns on a mode that skips every ask for one lane (item 355): what then runs unasked, that Kit is not asked, and
- *  that Manut's own approvals still ask. The focus starts on Cancel; Cancel, Esc and a click outside leave the mode as it was, and
- *  only Turn on sets it. Exported for its keyboard test. */
-export function SkipCard({ agent, mode, onCancel, onConfirm }: { agent: string; mode: string; onCancel: () => void; onConfirm: () => void }) {
-  const name = modeLabel(mode, agent);
-  return (
-    <ConfirmDialog
-      title={t("ctl.skip.title", { mode: name })}
-      testId="skip-card"
-      onCancel={onCancel}
-      buttons={(primary) => (
-        <>
-          <button ref={primary} type="button" className="upd-dlg-btn primary" onClick={onCancel} data-testid="skip-card-cancel">
-            {t("ctl.skip.cancel")}
-          </button>
-          <button type="button" className="upd-dlg-btn" onClick={onConfirm} data-testid="skip-card-on">
-            {t("ctl.skip.on", { mode: name })}
-          </button>
-        </>
-      )}
-    >
-      <p>{t("ctl.skip.body", { agent: agentDef(agent as SessionRec["agent"]).label })}</p>
-      <p>{t("ctl.skip.still")}</p>
-      <p>{t("ctl.skip.after")}</p>
-    </ConfirmDialog>
   );
 }
 

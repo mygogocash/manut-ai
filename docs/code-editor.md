@@ -857,7 +857,7 @@ The Code page's + menu (the Terminals header's +, the empty section's New sessio
   the shell (`buddy_chat.rs`), in `~/.manut/buddy/chat` and never in a project, with no dial: each of its asks is a card the
   person answers, settled through approval-core (`docs/runtime-adapter.md`, "Buddy in Practice mode"). An MCP tool's ask, in a
   lane or in Buddy's chat, says the tool and its server and carries its whole input. Its chat box is a lane's box (item 80), with
-  Buddy's own approval levels (Ask and Plan only, checked again in the shell), the models its Claude Code listed, a file kept as
+  Buddy's own approval levels (Ask, Plan, Auto and Bypass since item 356, checked again in the shell), the models its Claude Code listed, a file kept as
   a copy outside its folder and named by path, and Mention a teammate.
 
 `newMenu.test.ts` pins which agents each part lists, `ChatWay.test.tsx` draws the part and presses a row, `lanes.test.ts` takes a
@@ -3326,8 +3326,8 @@ lane's box now lists:
   for the rest) and Bypass (`bypassPermissions`: nothing asks).
 - **Codex:** Read-only, Ask, Auto in folder and Full access (`full-access`: approval `never` with the `dangerFullAccess` sandbox,
   so no asks and no sandbox).
-- No other agent gains a mode. Buddy keeps Ask and Plan (`BUDDY_MODES`, `docs/runtime-adapter.md`), and a person's own ACP agent
-  stays held to the mode it opened in (`acp_chat::SKIPS_ASKS`, item 263, below), unchanged.
+- No other agent gains a mode. Buddy's chat has its own list, which item 356 widened to Ask, Plan, Auto and Bypass on these rules
+  (`BUDDY_MODES`, `docs/runtime-adapter.md`, "Buddy in Practice mode"), and a person's own ACP agent stays held to the mode it opened in (`acp_chat::SKIPS_ASKS`, item 263, below), unchanged.
 
 **Bypass and Full access, the two that skip every ask** (`skips_every_ask` in `agent_chat/mod.rs`, `skipsEveryAsk` in
 `sessions/controls.ts`):
