@@ -45,4 +45,6 @@ export const room: Record<keyof typeof en, string> = {
   "room.retry": "다시 시도",
   "room.offline": "오프라인입니다. Kit이 계속 만들려면 연결이 필요합니다.",
   "room.folderIn": "{name} ({parent} 안)",
+  "room.tabs": "개발자 보기",
+  "room.tab.plans": "코딩 요금제",
 };

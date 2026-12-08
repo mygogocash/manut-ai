@@ -296,7 +296,7 @@ project, pictures of a preview), and `:126` (Report a problem, 105). `:73` is st
 | An agent shown as a chat, its asks answered with a click | done | `docs/paradev-parity.md:122` | `src/code/kitAsks.ts`, `src/chat/cards/cards.css` | none |  |
 | An MCP tool's ask says the tool and its server and carries its whole input | done | `docs/code-editor.md:699` | `src-tauri/src/agent_chat/claude.rs`; `src/lib/protocol.ts` (:726-727) | none |  |
 | An oh-my-pi chat refuses to start when a settings layer would let a tool run unasked | done | `docs/code-editor.md:731` | `src-tauri/src/omp_asks.rs` (ASKING:92) | 139 |  |
-| Buddy's chat runs Claude Code in ~/.manut/buddy/chat, never in a project, with no dial | done | `docs/code-editor.md:696` | `src-tauri/src/buddy_chat.rs` (BUDDY_MODES:51, default and plan) | 67, 80 |  |
+| Buddy's chat runs Claude Code in ~/.manut/buddy/chat, never in a project, with no dial | done | `docs/code-editor.md:696` | `src-tauri/src/buddy_chat.rs` (BUDDY_MODES: default, plan, auto, bypassPermissions, item 356) | 67, 80 |  |
 | Claude Code chats read no project settings, hooks or .mcp.json and always start with a named permission mode | done | `docs/code-editor.md:2597` | `src-tauri/src/sessions.rs:112` (CLAUDE_CHAT_ARGS); `src-tauri/src/agent_chat/mod.rs:118` (start_mode); `src-tauri/src/agent_chat/live.rs:453` | 89 |  |
 | Claude Code suggestion requested only when the setting is on | done | `docs/code-editor.md:1269` | `src-tauri/src/sessions.rs` CLAUDE_SUGGEST_ARGS:131; `src-tauri/src/agent_chat/live.rs` suggest_args:244; `src-tauri/src/agent_chat/claude.rs`:747 | 76 |  |
 | Continue with another agent, with the session's context | done | `docs/paradev-parity.md:107` | `src/chat/box/threadContext.ts` (`CONTEXT_MAX = 6_000`), `src/lib/secrets.ts` | 97 |  |
@@ -734,7 +734,7 @@ project, pictures of a preview), and `:126` (Report a problem, 105). `:73` is st
 | Several windows | done | `docs/paradev-parity.md:228` | `src/windows/secondWindowSetting.ts` (key `manut.secondWindow`), `src/windows/laneProjection.ts` | 163, 191 |  |
 | Source control page: git, gh and glab versions and sign-in | done | `docs/code-editor.md:1970` | `src/settings/SourceControlPage.tsx`; `src-tauri/src/source_tools.rs`; `src-tauri/src/gh_me.rs` | 75 |  |
 | Source control page: git, gh and glab with versions and accounts, how pull requests merge | done | `docs/code-editor.md:265` | `src/settings/SourceControlPage.tsx`; `src-tauri/src/source_tools.rs`; `src/lib/sourceControl.ts` | 75, 100b |  |
-| Stop is Esc and can have other keys | done | `docs/keys.md:22-23` | `src/app/keys.ts` (`stop`) | 99 |  |
+| Stop is Esc and can have other keys (a bare Esc leaves a turn that waits on an ask alone, item 357) | done | `docs/keys.md:22-23` | `src/app/keys.ts` (`stop`) | 99 |  |
 | Submodules never entered by automatic runs; their config is read first | done | `docs/code-editor.md:2153` | `src-tauri/src/lane.rs` risky_setting:394; `src-tauri/src/lane_diff.rs` | 90 |  |
 | Team faces move by the kit's keyframes | done | `docs/motion.md:111-113` | `src/ui/Avatar.tsx`, `e2e/faces.spec.ts` | 85a |  |
 | Team's Pause everyone is a quiet button, not red | done | `docs/design-audit.md:90` | unchecked (the component and its style were not opened; the doc says fixed in 85i) | 85i |  |

@@ -860,11 +860,12 @@ type Memory = {
 type Fact = {
   id: string;               // "f1", "f2", ...: counted per shop and never reused, not even after Forget
   text: string;             // trimmed, 1 to 280 characters (counted by characters, Thai included)
-  status: "confirmed" | "waiting";   // a waiting fact is not used until the owner confirms it
+  status: "confirmed" | "waiting" | "disputed" | "stale" | "overruled";   // only confirmed is used (below)
   createdAt: number;        // epoch milliseconds, as the package keeps them: not the ISO strings used elsewhere here
   updatedAt: number;
   correctedAt?: number;     // set once the owner corrected it
   source: FactSource;       // "Where it came from"
+  disputes?: string;        // a disputed fact's other side, which names it back
 };
 
 type FactSource =
@@ -875,6 +876,27 @@ type FactSource =
   | { kind: "connection"; name: string; detail: string } // "From your cost sheet in Google Sheets"
   | { kind: "customer"; chat: string };                  // something a customer said, by chat reference
 ```
+
+**The states (item 237w, Memory's doubts).** A fact's state is one of a closed set, and only `confirmed` is ever used in a
+reply (the package's `usable`, which `usableFacts` and every prompt builder in `@manut/agent-prompts` read):
+
+- `waiting`: a customer said it. "It's true" makes it confirmed.
+- `disputed`: it and the fact named by `disputes` disagree, and both are held back until the owner picks one
+  (`POST /v1/memory/pick`). A worker makes a disagreement by proposing a fact `against` another (`proposeFact`'s option);
+  from a customer's words that never happens: they wait as any customer's words do, and the other fact is untouched.
+- `stale`: where it came from changed (`doubtFact`, a worker's function with no route). Still true (`confirm`) or
+  Correct makes it confirmed.
+- `overruled`: the side the owner did not pick. Never used, and kept until the owner forgets it through Forget's own
+  approval, since a pick is not a removal.
+
+A state read from storage or the wire that is not one of these reads as `stale`, never as confirmed, and so does a
+disputed fact whose other side is missing or does not name it back (the package's `statusOf` and `normalise`). Records
+written before item 237w hold only `confirmed` and `waiting` and read back unchanged. Only the owner settles a doubt: a
+pick is a route of the owner's session alone, and a confirm, correction or remember that would settle a fact that is
+`disputed`, `stale` or `overruled` (or of a state not known) is refused 403 `owner_only` unless the actor is the owner,
+checked inside the shop's object in the same transaction as the change. "It's true" and Correct on one side of a
+disagreement, and "It's true" on an overruled fact, answer 409 `wrong_state`. Forgetting one side of a disagreement makes
+the other `stale`, not confirmed. The audit log records `memory.picked` and `memory.doubted` by the fact's id.
 
 **What each route does**
 
@@ -897,12 +919,14 @@ Each answers the fact on success (`Fact`, status 200; Forget answers `{ id }`), 
 | --- | --- | --- |
 | 400 | `invalid_text` | The words are missing, not text, blank or over 280 characters |
 | 400 | `invalid_source` | A proposal's source cannot be kept (never from an operator route) |
-| 400 | `invalid_request` | The body is not an object, or `id` is missing, not text or over 64 characters |
+| 400 | `invalid_request` | The body is not an object, or `id` (or a proposal's `against`) is missing, not text or over 64 characters |
+| 403 | `owner_only` | The change would settle a doubt and does not come from the owner's own session (item 237w) |
 | 400 | `tenant_required`, `invalid_json` | No valid tenant; a body that is not JSON |
 | 404 | `not_found` | The shop has no fact with that id |
 | 409 | `already_known` | The shop holds the same words (see below) |
 | 409 | `forgotten` | A proposal for words the owner had the team forget (never from an operator route) |
 | 409 | `full` | The shop already holds 200 facts. Forget one to make room |
+| 409 | `wrong_state` | The fact is not in a state the change applies to: a pick of a fact that is not disputed, "It's true" or Correct on one side of a disagreement, "It's true" on an overruled fact |
 | 413 | `body_too_large` | The body is over 16 KB |
 | 503 | `memory_unavailable` | The shop's object could not be reached or did not answer as it should |
 
@@ -914,6 +938,7 @@ Each answers the fact on success (`Fact`, status 200; Forget answers `{ id }`), 
 | `GET /v1/memory` | none | `Memory` |
 | `POST /v1/memory/remember` | `{ text }` | `Fact` |
 | `POST /v1/memory/confirm` | `{ id }` | `Fact` |
+| `POST /v1/memory/pick` | `{ id }` | `{ fact, overruled }`: "Which is right?", the owner's session only; a helper's session is 403 `owner_only`, and the operator has no route |
 | `POST /v1/memory/correct` | `{ id, text }` | `Fact` |
 | `POST /v1/memory/removal` | `{ id, text }` | `{ request }`, an approval-core `command` naming the fact |
 | `POST /v1/memory/removal/decision` | `{ approval, seenRevision, approve }` | `{ decision }`, the owner's answer settled once |
@@ -1971,11 +1996,11 @@ covers the console and the operator routes. They are two Workers, both deployed 
   browser's language: English, Thai, Japanese, Korean or Chinese. The API names no language for a link, so the page reads
   the browser's, and every page has a table of words for each (`strings.<language>.ts` beside it). The one exception is the
   join page: the desktop adds the inviter's language to the invite's link as `?lang=<en|ko|ja|zh>` when it shows or copies it,
-  and the page opens in that language, ignoring a value it does not know (item 331c). Two more paths are
-  drawn **only in practice mode** (`/receipt/{token}`, a payment's receipt, and `/open/{token}`, the hand-off to the app):
-  no route in this API reads a payment back for a page, and the desktop takes only `manut://terminal/<id>`, so a live
-  environment answers both as a path that does not exist. When a real route is added for either, the rules below for a
-  path that carries a token (`NEVER_STORED` in `src/pages.ts`, the script policy in `src/app-policy.ts`, and
+  and the page opens in that language, ignoring a value it does not know (item 331c). Two more paths:
+  `/receipt/{token}`, a payment's receipt, is drawn in practice from sample data and live from `GET /v1/web/receipt`
+  (item 331j; the `GET /v1/web/receipt` row of the `/v1/web/*` table); `/open/{token}`, the hand-off to the app, is drawn **only in practice mode**,
+  since the desktop takes only `manut://terminal/<id>`, so a live environment answers it as a path that does not exist.
+  When a real route is added for the hand-off, the rules below for a path that carries a token (`NEVER_STORED` in `src/pages.ts`, the script policy in `src/app-policy.ts`, and
   `scripts/one-origin-contract.mjs`) must be extended in the same change.
   `wrangler dev` and `wrangler deploy` build the web app first with `VITE_API_ORIGIN=same-origin`, so the pages
   call the API that served them and a deploy never ships a missing or stale web app.
@@ -3861,6 +3886,7 @@ settle-once rules run identically to the desktop.
 | `GET /v1/web/chat/threads` | `?shop=` | `GET /v1/chat/threads` (owner only) |
 | `GET /v1/web/chat/threads/{id}` | `?shop=[&before=&limit=]` | `GET /v1/chat/threads/{id}` (owner only) |
 | `GET /v1/web/chat/link` | exactly `?shop=&thread=[&before=]` | `GET /v1/chat/threads/{thread}[?before=]` (item 331b, a chat link's read; `docs/decisions/331b-chat-link.md`). A chat link names a workspace and a chat and grants nothing, so this is the same read with the workspace's own session. Signed out is 401 `signed_out` as on every route here; a limit or an outage keeps its own answer; everything else that is not the chat (no session for that workspace, a helper's `owner_only` whatever they may see, a removed or unlinked session, whose cookie is cleared, no such chat, a malformed id) is one 404 `{ error: "chat_not_found" }`, so the answer never says whether the chat or the workspace exists |
+| `GET /v1/web/receipt` | exactly `?token=` | `GET /v1/receipt?id=` with the workspace's own session (item 331j, a receipt's read; `docs/decisions/331j-receipt-live.md`). The token is `<workspace>.<payment>`: the workspace id's 32 hex digits without dashes, a dot and the payment's 26-character id (`sub-` + 9 + `-` + 3 + `-` + 8), 59 characters, and any other shape is refused before any lookup. Only the workspace's owner reads a receipt (no route of the app shows a helper the workspace's money, so a helper is refused whatever they may see; the role is read from the session in the handler, never the request). Answer 200 `{ receipt: { reference, item: "subscription", amountSatang, currency: "thb", paidAt, business } }` and nothing more: no slip reference or note, PaymentIntent, checkout, customer email or card. `amountSatang` is a whole number (a stored amount that is not one is not a receipt). Only a recorded payment is read, and a payment is recorded only once Stripe confirms it (or the operator saw the money), so one still pending, which has no record, is a 404 like an unknown id. Everything that is not a receipt for this person is one 404 `{ error: "receipt_not_found" }`: a malformed token, signed out (the cookies are still cleared), no session for that workspace, a helper, a removed session, another workspace's payment, an unknown or unconfirmed one. An outage or a limit keeps its own answer (503 `web_unavailable`, 429). Every answer is `no-store` |
 | `GET /v1/web/chat/companion` | `?shop=` | `GET /v1/chat/companion` (owner only; item 342a). Messages to it go through `POST /v1/web/chat/messages` with `thread: "companion"` |
 | `POST /v1/web/chat/messages` | `{ shop, text, thread?, note?, sentOnFrom?, file? }` | `POST /v1/chat/messages` (owner only; up to 4,390,912 bytes + shop field since item 238j3; preserves `retry-after`) |
 | `POST /v1/web/chat/threads/removal` | `{ shop, id, title }` | `POST /v1/chat/threads/removal` (owner only; approval-core step 1) |

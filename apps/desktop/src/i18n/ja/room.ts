@@ -45,4 +45,6 @@ export const room: Record<keyof typeof en, string> = {
   "room.retry": "もう一度",
   "room.offline": "オフラインです。Kitが作業を続けるには接続が必要です。",
   "room.folderIn": "{name}（{parent} 内）",
+  "room.tabs": "開発者表示",
+  "room.tab.plans": "コーディングのプラン",
 };

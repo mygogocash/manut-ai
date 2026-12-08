@@ -4,7 +4,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { join } from "node:path";
 import { motionDone } from "./motion";
-import { openMenuPage, openMore, settingsFromMenu } from "./start";
+import { codeTab, openMenuPage, openMore, settingsFromMenu } from "./start";
 
 const SHOTS = process.env.QUIET_SHOTS;
 
@@ -34,6 +34,8 @@ test("the side menu is the canvas's 196px, its top names the shop and its foot t
     expect(box!.y + box!.height - (acct!.y + acct!.height)).toBeLessThanOrEqual(12);
   }
   await page.getByTestId("menu-code").click();
+  // the coding tools' use is the Developer view's Coding plans tab (item 351), one click from the page
+  await codeTab(page, "plans");
   await expect(page.getByTestId("page-code").getByTestId("usage")).toBeVisible();
 });
 
@@ -143,15 +145,16 @@ test("Code opens on the grey Lanes band and its next step; each coding tool is i
   // with no lane yet the band's empty state is the next step (item 167g): what Kit should build, over the lane's own chat box
   await expect(code.getByTestId("next-step")).toContainText("What should Kit build?");
   await expect(code.getByTestId("next-step").getByTestId("composer")).toBeVisible();
-  // the lanes come first; the terminals' list is under them, under a grey band in sentence case
-  const [lanes, terms] = await Promise.all([code.getByTestId("lanes-band").boundingBox(), code.getByTestId("side-sessions").boundingBox()]);
-  expect(lanes!.y).toBeLessThan(terms!.y);
+  // the lanes are the first tab; the terminals' list is the next one (item 351), under a grey band in sentence case
+  await expect(code.getByTestId("dev-tab-lanes")).toHaveAttribute("aria-selected", "true");
+  await codeTab(page, "terminals");
   const head = code.locator(".terms .side-sh");
   expect(await head.evaluate((e) => [getComputedStyle(e).textTransform, getComputedStyle(e).fontSize])).toEqual(["none", "13px"]);
   // the owner's request of 26 Nov 2026 (docs/decisions.md): each coding tool by its own logo beside its name; the task
   // sources stay words, and no other company's mark or picture is on the page
   await expect(code.locator(".tk-mark, [data-brand], img")).toHaveCount(0);
   await expect(code.getByTestId("tasks-bar-github")).toHaveText("GitHub");
+  await codeTab(page, "plans");
   await expect(code.getByTestId("usage-codex")).toContainText("Codex");
   await expect(code.getByTestId("usage-codex").locator('svg.agent-ic[data-agent="codex"]')).toHaveCount(1);
   await expect(code.locator("[data-agent]:not(.agent-ic):not([data-testid=term-row-mark])")).toHaveCount(0);

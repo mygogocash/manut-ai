@@ -45,6 +45,7 @@ import { bangkokDay } from "./pilot-gate";
 import { isExpired, RETENTION } from "./retention";
 import { newShopState, routineStateKey, templateSetupOf, type RoutineState, type TemplateSetup } from "./routine-store";
 import { pilotShopKey } from "./shop-waits";
+import { countPrefix, keyPages, sortableId } from "./storage-ids";
 import { tenantCall, type TenantDataEnv } from "./tenant-data";
 
 const MAX_BODY_BYTES = 256 * 1024;
@@ -166,6 +167,10 @@ export type SubscriptionCheckout = {
   paidAt?: string;
 };
 
+/// A subscription payment's own id, as `sortableId("sub", ...)` makes it: a prefix, nine base 36 digits of the time, three of
+/// a sequence and eight hex of a random part. Exactly 26 characters, so a receipt link's token has a fixed length.
+export const SUBSCRIPTION_PAYMENT_ID = /^sub-[0-9a-z]{9}-[0-9a-z]{3}-[0-9a-f]{8}$/;
+
 /// Stripe's ids (connectors/stripe.ts): a Checkout Session's and a PaymentIntent's.
 const CHECKOUT_ID = /^cs_[A-Za-z0-9_]{1,250}$/;
 const PAYMENT_INTENT_ID = /^pi_[A-Za-z0-9_]{1,250}$/;
@@ -210,25 +215,6 @@ const keys = {
 
 /// The key layout, for owner-line-store.ts, which keeps the owner's link, cards and briefs in these same records.
 export { keys as pilotKeys };
-
-/// The last clock and sequence an id was issued with, in this isolate.
-let lastIssued = { ms: 0, seq: -1 };
-
-/// Ids that sort by creation time: a fixed-width base-36 millisecond clock,
-/// a sequence, then randomness. Lists read newest first by walking keys
-/// backwards instead of loading and sorting everything, so ids must sort in
-/// the order they were made. Two calls in the same millisecond (Workers'
-/// clock only moves on I/O), or a clock that steps back, continue from the
-/// last id issued instead of letting the random tail decide their order.
-/// `seq` orders several ids made in one call (one webhook's messages).
-export function sortableId(prefix: string, ms: number, seq: number): string {
-  let issued = { ms, seq };
-  if (ms < lastIssued.ms || (ms === lastIssued.ms && seq <= lastIssued.seq)) {
-    issued = { ms: lastIssued.ms, seq: lastIssued.seq + 1 };
-  }
-  lastIssued = issued;
-  return `${prefix}-${issued.ms.toString(36).padStart(9, "0")}-${issued.seq.toString(36).padStart(3, "0")}-${crypto.randomUUID().slice(0, 8)}`;
-}
 
 async function putAll(storage: DurableObjectStorage, entries: [string, unknown][]): Promise<void> {
   for (let i = 0; i < entries.length; i += STORAGE_BATCH) {
@@ -299,6 +285,8 @@ export async function pilotTenantRoute(storage: DurableObjectStorage, request: R
           payments: await values<SubscriptionPayment>(storage, keys.subscriptions(tenant), { reverse: true,
             limit: MAX_LISTED_PAYMENTS }),
         });
+      case "GET /pilot/receipt":
+        return readReceipt(storage, tenant, url.searchParams.get("id") ?? "");
       case "GET /pilot/gate":
         return readGateRecords(storage, tenant);
       case "GET /pilot/export":
@@ -717,6 +705,30 @@ async function recordStripePayment(storage: DurableObjectStorage, tenant: string
   return json({ recorded: true, payment });
 }
 
+/// What a payment's receipt page shows (receipt.ts, item 331j): only the fields a receipt draws, never the slip's reference or
+/// note, the PaymentIntent, the checkout or the operator's name. A payment is stored only once it is confirmed (Stripe's
+/// webhook, or the operator who saw the money), so a pending one has no record here and answers 404 like an unknown id.
+/// Every payment here was made in Thai baht, since an amount is whole satang and a Stripe payment is recorded only at its
+/// checkout's own currency, which is checked to be the one this backend asked for.
+async function readReceipt(storage: DurableObjectStorage, tenant: string, id: string) {
+  if (!SUBSCRIPTION_PAYMENT_ID.test(id)) return json({ error: "not_found" }, 404);
+  const [payment, shop] = await Promise.all([
+    storage.get<SubscriptionPayment>(keys.subscription(tenant, id)),
+    storage.get<PilotShopRecord>(keys.shop(tenant)),
+  ]);
+  if (!payment || !shop || !Number.isSafeInteger(payment.amountSatang)) return json({ error: "not_found" }, 404);
+  return json({
+    receipt: {
+      reference: payment.id,
+      item: "subscription",
+      amountSatang: payment.amountSatang,
+      currency: "thb",
+      paidAt: payment.confirmedAt,
+      business: shop.name,
+    },
+  });
+}
+
 /// What the pilot gate reads for the shop (pilot-gate.ts): the shop with its
 /// trial start, when its owner decided replies, and its subscription
 /// payments. Every reply record is read, not the console's newest 200, so a
@@ -822,28 +834,6 @@ export async function wipePilotTenant(storage: DurableObjectStorage, tenant: str
     for await (const page of keyPages(storage, prefix)) doomed.push(...page);
   }
   await deleteAll(storage, doomed);
-}
-
-/// How many keys a page of a listing holds. A shop's payments stay until the shop is deleted, so its history is listed a page
-/// at a time to be counted or deleted, never read whole into memory at once with every record's value.
-export const LIST_PAGE = 500;
-
-/// The keys under `prefix`, a page at a time, in key order.
-export async function* keyPages(storage: Pick<DurableObjectStorage, "list">, prefix: string): AsyncGenerator<string[]> {
-  let startAfter: string | undefined;
-  for (;;) {
-    const page = [...(await storage.list({ prefix, limit: LIST_PAGE, ...(startAfter ? { startAfter } : {}) })).keys()];
-    if (page.length) yield page;
-    if (page.length < LIST_PAGE) return;
-    startAfter = page[page.length - 1];
-  }
-}
-
-/// How many keys are under `prefix`, counted a page at a time.
-export async function countPrefix(storage: Pick<DurableObjectStorage, "list">, prefix: string): Promise<number> {
-  let n = 0;
-  for await (const page of keyPages(storage, prefix)) n += page.length;
-  return n;
 }
 
 /// The AuthObject registry row for a pilot shop.

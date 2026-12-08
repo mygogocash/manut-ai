@@ -269,6 +269,8 @@ for (const theme of ["dark", "light"] as const) {
     await page.getByTestId("menu-team").click();
     await expect(page.getByTestId("team-friren")).toContainText("Not connected");
     await page.getByTestId("team-friren").click();
+    // a tile opens the member's own page; Message there opens the chat (item 237l)
+    await page.getByTestId("member-message").click();
     const note = page.getByTestId("chat-offline");
     await expect(note).toContainText("Friren is not connected.");
     await expect(note.getByTestId("chat-start")).toHaveText("Start");

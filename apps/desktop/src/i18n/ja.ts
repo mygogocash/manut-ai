@@ -58,6 +58,7 @@ import { gate } from "./ja/gate";
 import { gathered } from "./ja/gathered";
 import { google } from "./ja/google";
 import { gpt } from "./ja/gpt";
+import { gptoffer } from "./ja/gptoffer";
 import { graph } from "./ja/graph";
 import { harness } from "./ja/harness";
 import { head } from "./ja/head";
@@ -88,6 +89,7 @@ import { make } from "./ja/make";
 import { mark } from "./ja/mark";
 import { mcp } from "./ja/mcp";
 import { md } from "./ja/md";
+import { member } from "./ja/member";
 import { memory } from "./ja/memory";
 import { mention } from "./ja/mention";
 import { menu } from "./ja/menu";
@@ -259,6 +261,7 @@ export const ja: Record<Key, string> = {
   ...gathered,
   ...google,
   ...gpt,
+  ...gptoffer,
   ...graph,
   ...harness,
   ...head,
@@ -289,6 +292,7 @@ export const ja: Record<Key, string> = {
   ...mark,
   ...mcp,
   ...md,
+  ...member,
   ...memory,
   ...mention,
   ...menu,

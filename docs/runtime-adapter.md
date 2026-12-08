@@ -80,16 +80,38 @@ the design canvas draws its ask box: the text, then a + for Add context, the mod
   (`AgentBuddy.box` and `set` in `src/runtime/mock/buddy.ts`, read through the runtime's `agent.box` and `agent.set`). A running
   agent takes a choice at once; a new process is set to it before the conversation's next message, the model once that process
   has listed its models.
-- **Approval.** Ask (Claude Code's `default`, where everything that acts asks first; every conversation starts there) or Plan
-  (`plan`: Claude Code says what it would do, changes nothing, and asks to start on its plan, whose card shows the plan whole).
-  Nothing else: never `acceptEdits`, which would change files unasked in a folder the person names, and never a mode that skips
-  the asks. A plan the person says yes to takes Claude Code back to Ask by itself, and the box follows. The menu's last line says
-  the person's own Claude Code settings can still let a tool run unasked, as Buddy's start always allowed.
-- **What the shell takes** (`buddy_chat::check`): an approval level of `BUDDY_MODES` (`default`, `plan`), an effort of Claude
-  Code's own levels (`CLAUDE_EFFORTS`), and a model only when that very process listed it at its start (`Adapter::models`, which
-  the Claude adapter keeps from its `initialize` answer); before it has listed any, no model is taken. Still refused: a picture as
-  the agent's image input, a rewind, a steer, and every mode outside the list (`acceptEdits`, `bypassPermissions`, `dontAsk`,
-  `auto`, and a flag such as `--dangerously-skip-permissions` in a mode's or a model's place).
+- **Approval.** Ask (Claude Code's `default`, where everything that acts asks first; every conversation starts there), Plan
+  (`plan`: Claude Code says what it would do, changes nothing, and asks to start on its plan, whose card shows the plan whole),
+  and, since item 356 on item 355's rules (`docs/decisions/356-buddy-auto-bypass.md`), Auto (`auto`: Claude Code runs the tool
+  calls it judges safe and asks for the rest) and Bypass (`bypassPermissions`: nothing asks). Never `acceptEdits`, which the owner
+  did not ask for, and never `dontAsk`. A plan the person says yes to takes Claude Code back to Ask by itself, and the box follows.
+  The menu's last line says that at Ask and Plan the person's own Claude Code settings can still let a tool run unasked, as
+  Buddy's start always allowed.
+- **Bypass** (item 356). A card asks once per chat, keyed by the workspace and the chat (`chat/box/buddySkip.ts`, 355's memory and
+  limit), naming the folder the agent works in, each MCP server Claude Code said it connected for the chat (at most `SERVERS_MAX`
+  names, then "and others"; before any process has said, that it is not known yet), that their tools then run unasked too, and
+  that Manut's computer use is off. Focus starts on Cancel; Cancel, Esc and a click outside leave the level as it was and give the
+  focus back to the chip. While it is on, the chip takes the warning tone and the chat's header (main chat or thread) marks it.
+  Claude Code takes Bypass only at a start, so the idle process is closed and the conversation's next message starts one in Bypass
+  (`buddy_start` with `mode`), handed what was said before as any new process is; it is refused while an answer runs. Only the main
+  window may start it (`buddy_bypass_from` in lib.rs, the webview's label read in the handler); a refused start puts the chat back
+  at the level it was at, says "Bypass was not turned on: <reason>" in the answer, and answers there. It is never a default: a new
+  chat, a thread made from Home's box (whose menu does not offer it) and a chat after the app restarts start in Ask; item 248 may
+  keep Auto but never Bypass (`KEPT_MODES`); and Bypass goes with the process it started, so a chat whose process ends or is
+  closed for room (`LIVE`) goes back to Ask. Leaving Bypass is an ordinary level sent to the running process.
+- **Manut's own tools under Bypass.** Buddy's agent is handed Manut's computer use (`computer/hub.rs`), whose cards ride on Claude
+  Code's own permission prompt (`computer/tap.rs`), which Bypass never sends: a Bypass start is not handed it, and Claude Code's
+  deny list names it besides (`--disallowedTools mcp__manut-computer mcp__manut-computer__*`, `buddy_chat::BYPASS_DENIED`; its
+  Agent SDK permissions page says a deny rule matches "even in `bypassPermissions` mode", and 2.1.339's binary says Bypass
+  "auto-approves every tool call (except explicit deny rules)"). Its room refuses every action without a yes from a card anyway
+  (`room::NO_YES`). Item 103's `manut-threads` asks through approval-core inside the app for each call, whatever the agent's mode,
+  and stays. The app's own MCP list (Settings, MCP and Skills) holds the person's own servers, which the card names.
+- **What the shell takes** (`buddy_chat::check`): an approval level of `BUDDY_MODES` but Bypass (`default`, `plan`, `auto`), an
+  effort of Claude Code's own levels (`CLAUDE_EFFORTS`), and a model only when that very process listed it at its start
+  (`Adapter::models`, which the Claude adapter keeps from its `initialize` answer); before it has listed any, no model is taken.
+  Bypass on a running process is refused ("Bypass starts Manut's chat again"). Still refused: a picture as the agent's image input,
+  a rewind, a steer, and every mode outside the list (`acceptEdits`, `dontAsk`, Codex's `full-access`, and a flag such as
+  `--dangerously-skip-permissions` in a mode's or a model's place).
 - **Add context.** Files: the shell keeps a copy under `~/.manut/buddy/files` (`buddy_file_save`, outside the folder the agent
   runs in; a copy older than a day goes at the next save), and the message names it by its path (`Attached file (a copy Manut AI
   saved; open it with your tools): <path>`), so Claude Code asks before it reads it; this was checked with one real message
@@ -180,7 +202,7 @@ The protocol ops are answered from the latest read (`src/runtime/http/host.ts`, 
 | `consent.set` | the owner's switch, to `PUT /v1/consent/cloud` with exactly `{ enabled }` and the session of the shop the consent was read for (below) |
 | `budget.read` | the side menu's budget pill (item 247b): the month, spend and cap in whole satang of the shop the switcher shows, `GET /v1/budget` with that shop's own owner session. A shop the person only helps at is refused `owner_only` with nothing sent (this build is not told a helper's grants), a person in no shop is refused `no_shop` and Practice `no_budget`, each with nothing sent, and nothing is sent while only a kept read is shown. Any refusal draws no pill |
 | `chat.attach` | Manut only, for a shop the person owns: a text file (UTF-8, no NUL byte, 1 to 20,000 characters) held in memory for the chat's next message and answered with an `id`; a picture or a PDF is refused `not_text` in words, with nothing held. `chat.send` names the id in `files` (at most one), and the file is posted as the message's `file`, never inside `text`. Every held file is dropped at the next send, at a shop switch and at sign-out (item 238d; `docs/connected-writes.md`, 3) |
-| every other write (`chat.steer`, `automations.add`, `jobs.replay`, …) | refused with `not_yet` and a translated "Not yet: Connected mode answers approvals, looks after what your team knows and its routines, and manages Connections and People for now." Nothing is sent to the API. Each one an owner needs is designed, in the order an owner meets it, in `docs/connected-writes.md` (item 238) |
+| every other write (`chat.steer`, `automations.add`, `jobs.replay`, `jobs.next`, …) | refused with `not_yet` and a translated "Not yet: Connected mode answers approvals, looks after what your team knows and its routines, and manages Connections and People for now." Nothing is sent to the API. Each one an owner needs is designed, in the order an owner meets it, in `docs/connected-writes.md` (item 238) |
 
 The runtime's capabilities are `automations` only, so the Automations page shows and the screens that need a runtime on
 this computer (other places, plugins, restarts, coding-CLI logins) stay hidden. So does the chat box's model menu, and the

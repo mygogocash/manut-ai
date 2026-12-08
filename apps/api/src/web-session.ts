@@ -48,6 +48,7 @@ import { isValidTenant } from "./companies";
 import { emailExchange, emailSignIn, type EmailSignInEnv } from "./email-code";
 import { googleRoute, type GoogleRouteEnv } from "./google-connect";
 import { memoryRoute } from "./memory";
+import { parseReceiptToken, RECEIPT_REFUSED, receiptRead } from "./receipt";
 import { notifyRoute, type NotifyEnv } from "./notify";
 import { hasExactly } from "./people";
 import { routinesRoute, type RoutineEnv } from "./routines";
@@ -532,6 +533,7 @@ export async function webSessionRoute(request: Request, url: URL, env: WebSessio
       }, ctx, flags);
     }
 
+    if (url.pathname === "/v1/web/receipt") return await receiptByLink(request, url, env, jar);
     if (url.pathname === "/v1/web/chat/link") return await chatByLink(request, url, env, jar, ctx, flags);
 
     const thread = /^\/v1\/web\/chat\/threads\/([^/]+)$/.exec(url.pathname);
@@ -907,6 +909,41 @@ async function chatByLink(request: Request, url: URL, env: WebSessionEnv, jar: J
   if (response.status === 403 || response.status === 404 || error === "invalid_request") {
     return answer(CHAT_LINK_REFUSED, 404, cookies);
   }
+  return answer(body, response.status, cookies, retryHeader(response));
+}
+
+/// `GET /v1/web/receipt?token=<receipt token>`: reads one payment's receipt for its page (item 331j, receipt.ts). The token
+/// names a workspace and a payment and grants nothing, so the read is `GET /v1/receipt` under the person's own session for
+/// that workspace, which checks in its handler that they are its owner. Every way of being refused answers one 404
+/// `receipt_not_found` with no other word: a token of the wrong shape (refused before any lookup), signed out (the cookies
+/// are still cleared, as every route here does), no session for that workspace, a helper, a removed session, a payment of
+/// another workspace, one never confirmed and one that does not exist. An outage or a limit keeps its own answer, and the
+/// refreshed sign-in cookies, so the page can say it could not read the receipt and try again.
+async function receiptByLink(request: Request, url: URL, env: WebSessionEnv, jar: Jar): Promise<Response> {
+  if (request.method !== "GET") return answer({ error: "method_not_allowed" }, 405);
+  const names = [...url.searchParams.keys()];
+  if (names.length !== 1 || names[0] !== "token") return answer(RECEIPT_REFUSED, 404);
+  const named = parseReceiptToken(url.searchParams.get("token"));
+  if (!named) return answer(RECEIPT_REFUSED, 404);
+  const cookies: string[] = [];
+  if (!(await stillSignedIn(env, jar, cookies))) {
+    const ended = signedOut(env, jar);
+    return answer(RECEIPT_REFUSED, 404, ended.headers.getSetCookie());
+  }
+  const held = await heldFor(jar, named.workspace);
+  if (!held) return answer(RECEIPT_REFUSED, 404, cookies);
+  const sent = inner(url, `/v1/receipt?id=${encodeURIComponent(named.paymentId)}`, "GET", held.token);
+  let response: Response | null;
+  try {
+    response = await receiptRead(sent.request, sent.url, env);
+  } catch {
+    return answer({ error: "web_unavailable" }, 503, cookies);
+  }
+  if (!response) return answer(RECEIPT_REFUSED, 404, cookies);
+  const body = await jsonOf(response);
+  if (response.ok) return answer(body, 200, cookies);
+  if (response.status === 401) return answer(RECEIPT_REFUSED, 404, [...cookies, clearCookie(held.name)]);
+  if (response.status === 403 || response.status === 404 || response.status === 400) return answer(RECEIPT_REFUSED, 404, cookies);
   return answer(body, response.status, cookies, retryHeader(response));
 }
 

@@ -9,6 +9,7 @@ export interface ChatFoundAt {
 }
 
 export type ChatgptOpen = { seq: number } & (
+  | { kind: "offer" }
   | { kind: "import" }
   | { kind: "memory" }
   | { kind: "chat"; id: string; found?: ChatFoundAt }

@@ -369,6 +369,9 @@ export interface AgentBox {
   /** the approval levels it may run at (its own permission modes), and this chat's */
   approvals: string[];
   approval: string;
+  /** the MCP servers the agent said it connected, by name, without Manut's own computer use, for Bypass's card (item 356):
+   *  absent or null before it said; `more` when it connected others besides those named */
+  servers?: { names: string[]; more: boolean } | null;
 }
 
 // ---- requests -------------------------------------------------------------------------------

@@ -145,8 +145,13 @@ function factOf(raw: unknown, words: Pick<ControlsWords, "sourceOwner" | "source
   const id = text(raw.id);
   const body = text(raw.text);
   const source = isRecord(raw.source) ? text(raw.source.kind) : null;
-  if (id === null || body === null || source === null || (raw.status !== "confirmed" && raw.status !== "waiting")) return null;
-  return { id, text: body, status: raw.status, source: source === "owner" ? words.sourceOwner : words.sourceLearned, corrected: typeof raw.correctedAt === "number" };
+  if (id === null || body === null || source === null) return null;
+  // Only a confirmed fact is shown as used. Every other state (waiting, either side of a disagreement, a fact whose source
+  // changed, one the owner overruled, and any state this build does not know) is held back by the API and shown here as
+  // waiting for the owner (item 237w): never as used, and never dropping the whole list. Its "It's true" settles a fact to
+  // be checked; on one side of a disagreement the API refuses it, since only the desktop's "Which is right?" picks one.
+  const status = raw.status === "confirmed" ? "confirmed" : "waiting";
+  return { id, text: body, status, source: source === "owner" ? words.sourceOwner : words.sourceLearned, corrected: typeof raw.correctedAt === "number" };
 }
 
 /** What a held ask is: the request the API opened, the fact or routine (`subject`) and words it names, and whether the owner's yes for it was settled. */

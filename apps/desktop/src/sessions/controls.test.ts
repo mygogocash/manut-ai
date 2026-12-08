@@ -1,19 +1,51 @@
 // The session controls' pure parts: the modes manut offers, the agent's `/` menu, context use, and
 // a message sent while a turn runs (the reducer's message.queued / taken / dropped).
 import { describe, expect, it } from "vitest";
-import { modeLabel, modesOf, tokens, usageText } from "./controls";
+import { ASK_MODE, modeHint, modeLabel, modesOf, skipsEveryAsk, startAgain, tokens, usageText } from "./controls";
+import { setLang, type Lang } from "../i18n";
 import { commandQuery, matchCommands, MENU_MAX, parseCommands, pickText, type AgentCommand } from "../chat/parts/commands";
 import { groupModels } from "./SessionView";
 import { initialState, reduce, type Action, type AppState } from "../state/store";
 import type { BridgeEvent } from "../lib/protocol";
 
 describe("permission modes", () => {
-  it("offers only modes that keep approvals and the sandbox", () => {
-    expect(modesOf("claude")).toEqual(["default", "plan", "acceptEdits"]);
-    expect(modesOf("codex")).toEqual(["read-only", "ask", "auto"]);
-    for (const a of ["omo", "pi", "omp", "dsh", "omh", "grok"] as const) expect(modesOf(a)).toEqual([]);
-    for (const a of ["claude", "codex"] as const)
-      for (const m of ["bypassPermissions", "dontAsk", "danger-full-access", "dangerFullAccess", "never"]) expect(modesOf(a)).not.toContain(m);
+  it("item 355: a lane offers Claude Code's Auto and Bypass and Codex's Full access, and only those two skip every ask", () => {
+    expect(modesOf("claude")).toEqual(["default", "plan", "acceptEdits", "auto", "bypassPermissions"]);
+    expect(modesOf("codex")).toEqual(["read-only", "ask", "auto", "full-access"]);
+    for (const a of ["omo", "pi", "omp", "dsh", "omh", "grok", "opencode", "gemini"] as const) expect(modesOf(a)).toEqual([]);
+    for (const m of ["dontAsk", "danger-full-access", "dangerFullAccess", "never"]) for (const a of ["claude", "codex"] as const) expect(modesOf(a)).not.toContain(m);
+    expect(modesOf("codex")).not.toContain("bypassPermissions");
+    const skipping = (["claude", "codex"] as const).flatMap((a) => modesOf(a).filter((m) => skipsEveryAsk(a, m)).map((m) => `${a}:${m}`));
+    expect(skipping).toEqual(["claude:bypassPermissions", "codex:full-access"]);
+    expect(skipsEveryAsk("codex", "bypassPermissions")).toBe(false);
+    expect(skipsEveryAsk("claude", "full-access")).toBe(false);
+    expect(skipsEveryAsk("claude", undefined)).toBe(false);
+  });
+  it("item 355: neither is ever a default, a workflow's mode or carried into a restart", () => {
+    expect(ASK_MODE).toEqual({ claude: "default", codex: "ask" });
+    expect(startAgain("claude", "bypassPermissions")).toBeUndefined();
+    expect(startAgain("codex", "full-access")).toBeUndefined();
+    for (const m of ["default", "plan", "acceptEdits", "auto"]) expect(startAgain("claude", m)).toBe(m);
+    for (const m of ["read-only", "ask", "auto"]) expect(startAgain("codex", m)).toBe(m);
+    expect(startAgain("claude", undefined)).toBeUndefined();
+  });
+  it("item 355: Claude Code's Auto is named as its own, not as Codex's Auto in folder, in every language", () => {
+    const want: Record<Lang, [string, string]> = { en: ["Auto", "Runs what it judges safe; asks for the rest"], ja: ["Auto", "安全と判断したものは実行し、それ以外は確認します"], ko: ["Auto", "안전하다고 판단한 것은 실행하고, 나머지는 물어봐요"], zh: ["Auto", "直接运行它判断安全的操作，其余的先询问"] } as Record<Lang, [string, string]>;
+    try {
+      for (const lang of ["en", "ja", "ko", "zh"] as Lang[]) {
+        setLang(lang);
+        expect([modeLabel("auto", "claude"), modeHint("auto", "claude")]).toEqual(want[lang]);
+        expect(modeLabel("auto", "codex")).toBe("Auto in folder");
+        expect(modeLabel("bypassPermissions", "claude")).toBe("Bypass");
+        expect(modeLabel("full-access", "codex")).toBe("Full access");
+        expect(modeHint("bypassPermissions", "claude")).not.toBe("");
+        expect(modeHint("full-access", "codex")).not.toBe("");
+      }
+    } finally {
+      setLang("en");
+    }
+    expect(modeHint("bypassPermissions", "claude")).toBe("Asks nothing: commands, pushes and network calls run");
+    expect(modeHint("full-access", "codex")).toBe("Asks nothing and runs with no sandbox");
   });
   it("names each mode, and a mode it does not offer as the agent's own", () => {
     expect(modeLabel("plan")).toBe("Plan");

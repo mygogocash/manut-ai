@@ -45,14 +45,18 @@ describe("History's jobs", () => {
     const { store, jobs } = await demo();
     const days = historyDays(store.getSnapshot(), "", NOW, jobs);
     expect(days.map((d) => d.label)).toEqual(["Today", "Yesterday"]);
-    expect(days[0].rows.map((r) => r.title)).toEqual(["Replies about project dates", "Captions for the portfolio page", "Replies about overdue invoices", "Daily invoice summary"]);
-    expect(days[1].rows.map((r) => r.title)).toEqual(["Spring launch teaser post", "Project-status replies to 5 clients"]);
+    expect(days[0].rows.map((r) => r.title)).toEqual(["Replies about project dates", "Captions for the portfolio page", "Replies about overdue invoices", "Deposit reminder to Kla", "Daily invoice summary"]);
+    expect(days[1].rows.map((r) => r.title)).toEqual(["Spring launch teaser post", "Project-status replies to 5 clients", "Thank-you notes to 3 clients"]);
     expect(days[0].rows.map((r) => [r.who, r.time, r.kind])).toEqual([
       ["Nam", "09:51", "job"],
       ["Pim", "09:40", "job"],
       ["Nam", "09:20", "job"],
+      ["Nam", "07:45", "job"],
       ["Ton", "06:52", "job"],
     ]);
+    // a job that failed is red, and one partly done amber (item 237o's staged jobs)
+    expect(days[0].rows[3].tag).toMatchObject({ cls: "tag err" });
+    expect(days[1].rows[2].tag).toMatchObject({ cls: "tag warn" });
     // the tag is the stage's: working blue, checked green, a proposal amber
     expect(days[0].rows[0].tag).toMatchObject({ cls: "tag run" });
     expect(days[0].rows[2].tag).toMatchObject({ cls: "tag ok" });
@@ -100,7 +104,7 @@ describe("History's jobs", () => {
     const { store, jobs } = await demo();
     const days = historyDays(store.getSnapshot(), "", NOW, jobs);
     const html = renderToString(<HistoryView days={days} query="" hasThreads onQuery={noop} onActivity={noop} />);
-    expect(count(html, 'data-testid="history-row"')).toBe(6);
+    expect(count(html, 'data-testid="history-row"')).toBe(8);
     // the same chip on every row says nothing (item 307)
     expect(count(html, '<span class="tag">Job</span>')).toBe(0);
     // beside a chat the kind tells them apart, so the Job tag comes back
@@ -134,7 +138,9 @@ describe("Recent work", () => {
     expect(nam.map((r) => [r.title, r.when])).toEqual([
       ["Replies about project dates", "09:51"],
       ["Replies about overdue invoices", "09:20"],
+      ["Deposit reminder to Kla", "07:45"],
       ["Project-status replies to 5 clients", "Yesterday 14:00"],
+      ["Thank-you notes to 3 clients", "Yesterday 09:00"],
     ]);
     expect(recentRows(jobs, { nameOf, nowMs: NOW, open: noop, bot: "kit" })).toEqual([]);
   });

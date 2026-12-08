@@ -34,6 +34,7 @@ const fact = (id: string, text: string, status: MemoryFact["status"] = "confirme
   text,
   status,
   source,
+  disputes: null,
   at: day(2026, 11, 1),
   correctedAt: null,
   ...over,
@@ -57,9 +58,11 @@ describe("which facts are the team's and which wait", () => {
 
   it("keeps a fact whose status it does not know out of the facts the team uses, and waits on it instead", () => {
     const strange = fact("f9", "Something new", "archived" as MemoryFact["status"]);
-    const { known, waiting } = groupFacts([strange, fact("f1", "A")]);
+    const { known, check, waiting } = groupFacts([strange, fact("f1", "A")]);
     expect(known.map((f) => f.id)).toEqual(["f1"]);
-    expect(waiting.map((f) => f.id)).toEqual(["f9"]);
+    // In doubt (item 237w): shown to be checked, with Still true and Correct, never as used and never as a customer's words.
+    expect(check.map((f) => f.id)).toEqual(["f9"]);
+    expect(waiting).toEqual([]);
   });
 
   it("leaves no fact out and lists none twice", () => {
@@ -295,6 +298,7 @@ describe("an action the owner takes, applied to the list the page shows", () => 
       {
         memoryRemember: (shop, text) => rt.request("memory.remember", { shop, text }),
         memoryConfirm: (shop, fact) => rt.request("memory.confirm", { shop, fact }),
+        memoryPick: (shop, fact) => rt.request("memory.pick", { shop, fact }),
         memoryCorrect: (shop, fact, text) => rt.request("memory.correct", { shop, fact, text }),
         memoryForget: async (shop, fact) => {
           const text = (await rt.request("memory.list", {})).facts.find(one => one.id === fact)?.text ?? "";
@@ -311,7 +315,7 @@ describe("an action the owner takes, applied to the list the page shows", () => 
     const no = async (): Promise<never> => {
       throw { code, message };
     };
-    return { memoryRemember: no, memoryConfirm: no, memoryCorrect: no, memoryForget: no };
+    return { memoryRemember: no, memoryConfirm: no, memoryPick: no, memoryCorrect: no, memoryForget: no };
   };
 
   it("adds a fact the owner remembered at the end of the list, and ends the question", async () => {
@@ -405,6 +409,7 @@ describe("the calls the page makes name the shop its list was read for", () => {
       {
         memoryRemember: record("remember", { fact }),
         memoryConfirm: record("confirm", { fact }),
+        memoryPick: record("pick", { fact, overruled: fact }),
         memoryCorrect: record("correct", { fact }),
         memoryForget: record("forget", { fact: "f1" }),
       },
@@ -423,6 +428,7 @@ describe("the calls the page makes name the shop its list was read for", () => {
       {
         memoryRemember: async (...a) => (sent.push(a), { fact: {} as MemoryFact }),
         memoryConfirm: async (...a) => (sent.push(a), { fact: {} as MemoryFact }),
+        memoryPick: async (...a) => (sent.push(a), { fact: {} as MemoryFact, overruled: {} as MemoryFact }),
         memoryCorrect: async (...a) => (sent.push(a), { fact: {} as MemoryFact }),
         memoryForget: async (...a) => (sent.push(a), { fact: "f1" }),
       },
@@ -438,7 +444,7 @@ describe("another shop is shown, and a change whose end the page cannot tell", (
     const no = async (): Promise<never> => {
       throw { code, message };
     };
-    return { memoryRemember: no, memoryConfirm: no, memoryCorrect: no, memoryForget: no };
+    return { memoryRemember: no, memoryConfirm: no, memoryPick: no, memoryCorrect: no, memoryForget: no };
   };
   const facts = [{ id: "f1", text: "Free shipping", status: "confirmed", source: { kind: "owner" }, at: 1, correctedAt: null } as MemoryFact];
 
@@ -476,5 +482,76 @@ describe("another shop is shown, and a change whose end the page cannot tell", (
 
   it("says each of the runtime's words in every language, none empty", () => {
     for (const l of LANGS) for (const k of ["memory.err.ownerOnly", "memory.err.noShop", "memory.err.unavailable", "memory.err.unreadable", "rt.change.unreadable"] as const) expect(t(k, undefined, l).trim(), `${l} ${k}`).not.toBe("");
+  });
+});
+
+describe("Memory's doubts on the page (item 237w)", () => {
+  const six = fact("f6", "Open until 6", "disputed", { kind: "owner" }, { disputes: "f7" });
+  const seven = fact("f7", "Open until 8", "disputed", { kind: "owner" }, { disputes: "f6" });
+  const facts = [fact("f1", "Closed on Mondays"), six, fact("f5", "Web site in 3 weeks", "stale"), seven];
+  /** Calls that answer a pick with `answer`, or reject with `code`, and refuse everything else. */
+  const picking = (answer: { code: string } | { fact: MemoryFact; overruled: MemoryFact }): MemoryCalls => {
+    const no = async (): Promise<never> => {
+      throw { code: "internal", message: "" };
+    };
+    return {
+      memoryRemember: no, memoryConfirm: no, memoryCorrect: no, memoryForget: no,
+      memoryPick: async () => {
+        if ("code" in answer) throw { code: answer.code, message: "the runtime's words" };
+        return answer;
+      },
+    };
+  };
+
+  it("shows two facts that disagree together, once, apart from what the team uses", () => {
+    const g = groupFacts(facts);
+    expect(g.known.map((f) => f.id)).toEqual(["f1"]);
+    expect(g.pairs.map(([a, b]) => [a.id, b.id])).toEqual([["f6", "f7"]]);
+    expect(g.check.map((f) => f.id)).toEqual(["f5"]);
+    expect(g.waiting).toEqual([]);
+  });
+
+  it("shows a disputed fact whose other side is missing, or does not name it back, to be checked, never as a pair", () => {
+    expect(groupFacts([six]).check.map((f) => f.id)).toEqual(["f6"]);
+    expect(groupFacts([six, { ...seven, disputes: "f1" }]).pairs).toEqual([]);
+    expect(groupFacts([six, { ...seven, status: "confirmed", disputes: null }]).check.map((f) => f.id)).toEqual(["f6"]);
+    expect(groupFacts([{ ...six, disputes: "f6" }]).check.map((f) => f.id)).toEqual(["f6"]);
+  });
+
+  it("puts the side the owner did not pick apart, never with what the team uses", () => {
+    const g = groupFacts([fact("f6", "Open until 6", "overruled"), fact("f7", "Open until 8")]);
+    expect(g.overruled.map((f) => f.id)).toEqual(["f6"]);
+    expect(g.known.map((f) => f.id)).toEqual(["f7"]);
+  });
+
+  it("a pick puts both sides in their places from the runtime's answer", async () => {
+    const step = await memoryDo(picking({ fact: { ...seven, status: "confirmed", disputes: null }, overruled: { ...six, status: "overruled", disputes: null } }), facts, { what: "pick", fact: "f7" });
+    expect(step.action).toEqual({ type: "done", what: "pick" });
+    expect(step.reread).toBe(false);
+    expect(step.facts.map((f) => [f.id, f.status])).toEqual([["f1", "confirmed"], ["f6", "overruled"], ["f5", "stale"], ["f7", "confirmed"]]);
+  });
+
+  it("a refused pick leaves both in doubt exactly as they were, and says so", async () => {
+    for (const code of ["owner_only", "approval_required", "signed_out"]) {
+      const step = await memoryDo(picking({ code }), facts, { what: "pick", fact: "f7" });
+      expect(step.facts, code).toEqual(facts);
+      expect(step.action, code).toEqual({ type: "failed", message: t("memory.doubt.refused") });
+      expect(groupFacts(step.facts).pairs, code).toHaveLength(1);
+    }
+    // A fact that is gone, or not disputed any more, says the same and reads the list again to see how things stand.
+    for (const code of ["not_found", "wrong_state"]) {
+      const step = await memoryDo(picking({ code }), facts, { what: "pick", fact: "f7" });
+      expect(step.facts, code).toEqual(facts);
+      expect(step.reread, code).toBe(true);
+    }
+  });
+
+  it("a pick whose answer was lost says it could not be confirmed, changes nothing shown, and reads the list again", async () => {
+    for (const code of ["unavailable", "offline"]) {
+      const step = await memoryDo(picking({ code }), facts, { what: "pick", fact: "f7" });
+      expect(step.facts, code).toEqual(facts);
+      expect(step.action, code).toEqual({ type: "failed", message: t("memory.doubt.lost") });
+      expect(step.reread, code).toBe(true);
+    }
   });
 });

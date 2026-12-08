@@ -18,7 +18,7 @@ import "../pages/mission.css";
 import { Button, Tag } from "@manut/ui-kit";
 import { t } from "../i18n";
 import { composing, holdImeEnter } from "../lib/ime";
-import type { Job } from "../runtime/mission";
+import type { Job, JobNextAct } from "../runtime/mission";
 import { isBridgeError } from "../lib/protocol";
 import { canStopJobs } from "../lib/shops";
 import { runtimeKind } from "../runtime";
@@ -32,7 +32,7 @@ import type { Scope } from "../chat/box/carry";
 import { sendAsk } from "../pages/home";
 import { RoutineFormView } from "../pages/CustomizePage";
 import { formKeys } from "../pages/formKeys";
-import { answerGuard, rememberStep, replayStep, REPLAY_START, routineFormFor, tellStep, WRONG_START, wrongReduce, type JobPanel, type ReplayUi, type WrongAction, type WrongUi } from "../pages/jobActions";
+import { answerGuard, pickWords, rememberStep, replayStep, REPLAY_START, routineFormFor, tellStep, WRONG_PICKS, WRONG_START, wrongReduce, type JobPanel, type ReplayUi, type WrongAction, type WrongUi } from "../pages/jobActions";
 import { ROUTINES_START, routineCallsFor, routineDo, routinesReduce, type RoutinesAction, type RoutinesUi } from "../pages/routines";
 import { initialOf, recipientTag, resultWord, satangText, timeline, tokensText, tookText, traceRows, traceText, traceTotal } from "../pages/job";
 import { LOADING, load, type Load } from "../pages/load";
@@ -41,6 +41,7 @@ import { Icon } from "../ui/icons";
 import { memberName } from "../lib/lead";
 import { useConnection } from "../app/connection";
 import { canvasSteps, canvasTag, foldSteps, jobEnded, liveStep, replaySteps, stepSaid, type CanvasStep, type ReplayStep } from "./steps";
+import { jobOffers, noOfferLine, OFFER_DONE, OFFER_WORD, pressId } from "./next";
 import { claimStopFlight, clearStopStatus, currentStopEpoch, isStopEpoch, queueStop, setStopStatus, takeQueuedStopAttempt, unqueueStop, useStopQueued, useStopStatus } from "./stopQueue";
 
 /** A job still going is read again this often while its canvas is open, so its steps tick as they finish. */
@@ -125,7 +126,27 @@ export interface JobViewProps {
   redo?: RedoState;
   onRedo?: (change: "open" | "cancel" | "send") => void;
   onRedoNote?: (note: string) => void;
+  /** What the job offers after it failed, stopped part-way or was cancelled (item 237o), and how the last press went. Absent where
+   *  the canvas offers none (a helper's view, as for Stop). */
+  next?: NextState;
+  onNext?: (act: JobNextAct) => void;
+  /** opens the new run a Start it again made */
+  onOpenRun?: (job: string) => void;
 }
+
+/** How the last press of an offer went: the one on its way, the one the runtime took (and the job to show for it), or why it did
+ *  not go. `unknown` is a press whose answer was lost: it may have started, so the canvas says so and does not say it failed. */
+export interface NextState {
+  busy: JobNextAct | null;
+  done: { act: JobNextAct; job: string } | null;
+  error: { kind: "refused"; reason: string } | { kind: "unknown" } | null;
+}
+
+export const NEXT_IDLE: NextState = { busy: null, done: null, error: null };
+
+/** The errors that mean the request may have reached the runtime and its answer was lost, as against a refusal in the runtime's
+ *  own words. A lost answer is never said to have changed nothing. */
+const LOST_ANSWER: ReadonlySet<string> = new Set(["disconnected", "unknown", "timeout"]);
 
 /** What Stop shows. `note` is how the last stop went and stays after the read shows the job cancelled; `error` is the runtime's
  *  own words when the stop did not go (the job is then still shown as it was read); `queued` means Stop is held while offline
@@ -165,13 +186,15 @@ function Chevron() {
   return <Icon name="chevron-right" />;
 }
 
-/** The mark in front of a step: a tick, the current dot, the wait, a cross, a struck line, or a hollow circle for a planned step. */
-const STEP_ICON: Record<CanvasStep["state"], "check" | "circle-alert" | "circle-x" | "minus" | null> = {
+/** The mark in front of a step: a tick, the current dot, the wait, a cross, a struck line, a slashed box for a skipped step, or a
+ *  hollow circle for a planned step. */
+const STEP_ICON: Record<CanvasStep["state"], "check" | "circle-alert" | "circle-x" | "minus" | "square-slash" | null> = {
   done: "check",
   current: null,
   waiting: "circle-alert",
   failed: "circle-x",
   stopped: "minus",
+  skipped: "square-slash",
   planned: null,
 };
 
@@ -281,6 +304,26 @@ function WrongPanel({ p, who }: { p: JobViewProps; who: string }) {
             <textarea id="job-wrong-text" className="input" rows={3} value={w.text} autoFocus disabled={w.busy} onChange={(e) => p.onWrong({ type: "text", text: e.target.value })} data-testid="job-wrong-text" />
             <p className="help">{t("job.wrongHint", { who })}</p>
           </div>
+          {/* The three quick picks fill the box's words, which stay the owner's to change; typing freely still works (item 237o). */}
+          <div className="chips" role="group" aria-label={t("job.pick.label")} data-testid="job-wrong-picks">
+            {WRONG_PICKS.map((pick) => (
+              <button
+                key={pick.id}
+                type="button"
+                className="chip"
+                disabled={w.busy}
+                onClick={() => {
+                  p.onWrong({ type: "text", text: pickWords(w.text, pick.id) });
+                  // The words are the owner's to finish: the box takes the focus, at their end.
+                  const box = document.getElementById("job-wrong-text") as HTMLTextAreaElement | null;
+                  box?.focus();
+                }}
+                data-testid={`job-wrong-pick-${pick.id}`}
+              >
+                {t(pick.label)}
+              </button>
+            ))}
+          </div>
           <div className="chips">
             <Button kind="primary" type="submit" disabled={w.busy || !w.text.trim()} testId="job-wrong-send">
               {t("job.wrongSend", { who })}
@@ -331,6 +374,57 @@ function WrongPanel({ p, who }: { p: JobViewProps; who: string }) {
       {w.error && (
         <p className="msg err" role="alert" data-testid="job-wrong-error">
           {w.error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** What a job that ended badly offers next (item 237o; next.ts): Try this step again and Skip after a failure, Try this step
+ *  again after a part-way stop, Start it again after a cancel, each only where the runtime has a road for it, and otherwise a
+ *  line that says there is none yet. While one press is on its way every offer is disabled, so a second press sends nothing. */
+function NextOffers({ p, j }: { p: JobViewProps; j: Job }) {
+  const n = p.next;
+  if (!n) return null;
+  const offers = jobOffers(j);
+  const none = noOfferLine(j);
+  if (offers.length === 0 && !none && !n.done && !n.error) return null;
+  return (
+    <div className="cv-next" role="group" aria-label={t("job.next.label")} data-testid="job-next">
+      {offers.map((act) => (
+        <Button
+          key={act}
+          kind={act === "skip" ? "quiet" : "secondary"}
+          busy={n.busy === act}
+          busyLabel={t("job.next.starting")}
+          disabled={n.busy !== null && n.busy !== act}
+          onClick={() => {
+            if (n.busy === null) p.onNext?.(act);
+          }}
+          testId={`job-next-${act}`}
+        >
+          {t(OFFER_WORD[act])}
+        </Button>
+      ))}
+      {none && offers.length === 0 && (
+        <p className="hint" data-testid="job-next-none">
+          {t(none)}
+        </p>
+      )}
+      <p className="hint" role="status" tabIndex={-1} data-testid="job-next-status">
+        {n.done && t(OFFER_DONE[n.done.act])}
+        {n.done?.act === "restart" && n.done.job !== j.id && p.onOpenRun && (
+          <>
+            {" "}
+            <button type="button" className="lk" onClick={() => p.onOpenRun?.(n.done!.job)} data-testid="job-next-open">
+              {t("job.next.openRun")}
+            </button>
+          </>
+        )}
+      </p>
+      {n.error && (
+        <p className="err" role="alert" data-testid="job-next-error">
+          {n.error.kind === "refused" ? t("job.next.refused", { reason: n.error.reason }) : t("job.next.unknown")}
         </p>
       )}
     </div>
@@ -815,6 +909,7 @@ export function JobView(p: JobViewProps) {
               <ReplayScrubber steps={replayRows} index={scrubIndex} onChange={p.onScrubber} onClose={() => p.onScrubber?.(null)} />
             )}
             <Steps p={p} j={j} scrubIndex={scrubIndex} onScrubStep={p.onScrubber} />
+            <NextOffers p={p} j={j} />
             <div className="prose" data-testid="job-summary">
               <p>{j.summary}</p>
             </div>
@@ -1015,6 +1110,11 @@ export function JobCanvas({
   const bgStop = useStopStatus(shop, id);
   // A stop has the job read again, whatever the runtime answered, so the canvas shows what it now holds.
   const [redo, setRedo] = useState<RedoState>(REDO_IDLE);
+  // What a job offers after it ended badly (item 237o): how the last press went, the one in flight, and the press whose answer was
+  // lost (kept with its id, so pressing it again is the same press).
+  const [next, setNext] = useState<NextState>(NEXT_IDLE);
+  const nextBusy = useRef(false);
+  const nextPress = useRef<{ act: JobNextAct; job: string; id: string; at: number } | null>(null);
   // Latest workspace, job and stop flags in refs so async callbacks and timers never read stale closures.
   const shown = useRef<string | null>(id);
   shown.current = id;
@@ -1508,6 +1608,40 @@ export function JobCanvas({
     }
   };
 
+  /** The owner's press of an offer (item 237o): once, with the press's own id. While one is on its way nothing more is sent. A
+   *  press whose answer was lost keeps its id, so pressing the same offer again on this job is the same press, which the runtime
+   *  does at most once; a press the runtime answered, either way, is done with, and the next press is a new one. Whatever the
+   *  answer, the job is read again, so the canvas shows what it now holds. */
+  const pressNext = async (act: JobNextAct) => {
+    if (!job || nextBusy.current) return;
+    nextBusy.current = true;
+    const kept = nextPress.current;
+    const press = kept && kept.act === act && kept.job === job.id ? kept : { act, job: job.id, id: pressId(), at: job.at };
+    nextPress.current = press;
+    setNext({ busy: act, done: null, error: null });
+    const current = guard.ticket();
+    const forShop = shopRef.current;
+    // An answer for a job no longer shown, or another workspace, says nothing here: the canvas only lets go of the busy press,
+    // which is the one press there can be, so the offers of what is shown now are not held disabled.
+    const still = () => current() && shopRef.current === forShop && shown.current === press.job;
+    const drop = () => setNext(NEXT_IDLE);
+    try {
+      const r = await getStore().actions.missionNext(press.job, act, press.id, press.at);
+      nextPress.current = null;
+      if (!still()) return drop();
+      setNext({ busy: null, done: { act, job: r.job }, error: null });
+      focusInCanvas("job-next-status");
+    } catch (e) {
+      const lost = !isBridgeError(e) || LOST_ANSWER.has(e.code);
+      if (!lost) nextPress.current = null;
+      if (!still()) return drop();
+      setNext({ busy: null, done: null, error: lost ? { kind: "unknown" } : { kind: "refused", reason: e.message || t("rt.change.refused") } });
+    } finally {
+      nextBusy.current = false;
+    }
+    setReads((n) => n + 1);
+  };
+
   const replayJob = async () => {
     if (!job || replay.busy) return;
     setReplay({ busy: true, made: null, error: null });
@@ -1601,6 +1735,9 @@ export function JobCanvas({
         else if (change === "cancel") setRedo(REDO_IDLE);
         else void sendRedo();
       }}
+      next={mayStop ? next : undefined}
+      onNext={(act) => void pressNext(act)}
+      onOpenRun={(to) => s.openJob(to)}
       onRedoNote={(note) => setRedo((r) => ({ ...r, note, ...(r.state === "going" ? {} : { state: "idle" as const, message: undefined }) }))}
     />
   );

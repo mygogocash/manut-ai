@@ -31,7 +31,10 @@ import { factProblem, saveFacts, splitFacts, type SaveResult } from "./facts";
 import { importReduce, percent, START, type ImportEvent, type ImportStep } from "./flow";
 import { CHATGPT } from "./history";
 import { findHitMessage } from "./findAt";
-import { closeChatgpt, openChatgpt, useChatgptOpen, type ChatFoundAt } from "./open";
+import { chatgptOpen, closeChatgpt, openChatgpt, useChatgptOpen, type ChatFoundAt } from "./open";
+import { markChatgptOffered, setupSeen, shouldOfferChatgpt, useChatgptOfferMade, type SetupSeen } from "./offer";
+import { canImport } from "../importPast/ImportPast";
+import { storedOldProfile, storedWritesCode, useImportRecord } from "../importPast/offer";
 import { ExportError, importExport, scanExport } from "./read";
 import { chatgptHeadsNow, chatStore, reloadHeads, removeChats } from "./store";
 
@@ -621,6 +624,35 @@ function ReaderDialog({ id, found }: { id: string; found?: ChatFoundAt }) {
   return createPortal(<ReaderView chat={chat} onContinue={onContinue} onClose={closeChatgpt} found={found} />, document.body);
 }
 
+/** The first launch's offer (item 311d): one question, and nothing is read until the person says yes. Any way out of it (Not now,
+ *  Esc, a press on the veil) counts as the offer made, so it does not come back; Yes counts too and opens the import, which asks
+ *  for the export file itself. */
+export function OfferView({ onYes, onNo }: { onYes: () => void; onNo: () => void }) {
+  return (
+    <GptDialog
+      title={t("gptoffer.title")}
+      testId="gpt-offer"
+      step="ask"
+      onClose={onNo}
+      foot={
+        <>
+          <button type="button" className="imp-btn" onClick={onNo} data-testid="gpt-offer-no">
+            {t("gptoffer.no")}
+          </button>
+          <button type="button" className="imp-btn primary" onClick={onYes} data-autofocus data-testid="gpt-offer-yes">
+            {t("gptoffer.yes")}
+          </button>
+        </>
+      }
+    >
+      <p className="imp-lead">{t("gptoffer.lead")}</p>
+      <p className="imp-promise" data-testid="gpt-offer-promise">
+        {t("gptoffer.promise")}
+      </p>
+    </GptDialog>
+  );
+}
+
 // ---- removing imported chats, after a question ------------------------------------------------------------------------------
 
 export interface RemoveViewProps {
@@ -665,6 +697,43 @@ export function RemoveView({ name, busy, failed, onCancel, onConfirm }: RemoveVi
   );
 }
 
+function OfferDialog() {
+  // In a portal on the body like every other ChatGPT dialog: GptDialog makes the app's own root inert while it is open, so a
+  // dialog drawn inside that root would be inert itself and take no key or press.
+  return createPortal(
+    <OfferView
+      onNo={() => {
+        markChatgptOffered();
+        closeChatgpt();
+      }}
+      onYes={() => {
+        markChatgptOffered();
+        openChatgpt({ kind: "import" });
+      }}
+    />,
+    document.body,
+  );
+}
+
+/** Opens the offer on the launch where the first-run setup finishes, once Bring over's own offer, when this launch has one, has
+ *  been made. Someone who closes the app in the middle of the setup finishes it on a later launch and is offered then; someone
+ *  who finished it before this item is not interrupted, and has Settings › General. Another ChatGPT dialog already open is left
+ *  alone. `finished` stays set after the setup so the offer can wait for Bring over's without losing its place. */
+export function useChatgptOffer(firstRun: boolean): void {
+  const made = useChatgptOfferMade();
+  const bring = useImportRecord();
+  const [seen, setSeen] = useState<SetupSeen>({ saw: firstRun, finished: false });
+  useEffect(() => setSeen((s) => setupSeen(s, firstRun)), [firstRun]);
+  const finished = seen.finished;
+  useEffect(() => {
+    if (!finished) return;
+    const bringComes = canImport() && (storedWritesCode() || storedOldProfile());
+    if (!shouldOfferChatgpt({ firstRun, made, bring, bringComes })) return;
+    if (chatgptOpen()) return;
+    openChatgpt({ kind: "offer" });
+  }, [finished, firstRun, made, bring]);
+}
+
 function RemoveDialog({ ids, title }: { ids: readonly string[]; title: string }) {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -700,6 +769,7 @@ function RemoveDialog({ ids, title }: { ids: readonly string[]; title: string })
 export function Chatgpt() {
   const open = useChatgptOpen();
   if (!open) return null;
+  if (open.kind === "offer") return <OfferDialog key={open.seq} />;
   if (open.kind === "import") return <ImportDialog key={open.seq} />;
   if (open.kind === "memory") return <MemoryDialog key={open.seq} />;
   if (open.kind === "remove") return <RemoveDialog key={open.seq} ids={open.ids} title={open.title} />;
