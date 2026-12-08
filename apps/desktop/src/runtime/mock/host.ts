@@ -17,7 +17,9 @@ import {
   correct as correctFact,
   emptyState,
   forget as forgetFact,
+  pick as pickFact,
   propose,
+  sourceChanged,
   remember as rememberFact,
   type Fact,
   type FactSource,
@@ -165,6 +167,7 @@ const MEMORY_REFUSAL: Record<Refusal, string> = {
   forgotten: "You asked the team to forget this.",
   not_found: "No such fact.",
   full: `The team already holds ${MAX_FACTS} facts. Forget one first.`,
+  wrong_state: "This fact is waiting for a different answer.",
 };
 
 /** Where a fact came from, with a document's date in seconds as the protocol counts them. The package writes milliseconds. */
@@ -351,9 +354,15 @@ export class MockHost {
     });
     this.activity = ACTIVITY_SEED.map(({ ago, ...e }) => ({ ...e, text: e.text ? { ...e.text } : null, at: boot - ago }));
     this.memory = MEMORY_SEED.reduce((state, s) => {
-      const learned = propose(state, s.text, s.source, Math.round((boot - s.ago) * 1000));
+      const at = Math.round((boot - s.ago) * 1000);
+      const against = s.against === undefined ? undefined : state.facts.find((f) => f.text === s.against)?.id;
+      if (s.against !== undefined && against === undefined) throw new Error(`the staged fact "${s.text}" disagrees with no staged fact`);
+      const learned = propose(state, s.text, s.source, at, against);
       if (!learned.ok) throw new Error(`the staged fact "${s.text}" was refused: ${learned.reason}`);
-      return learned.state;
+      if (!s.sourceChanged) return learned.state;
+      const doubted = sourceChanged(learned.state, learned.fact.id, at);
+      if (!doubted.ok) throw new Error(`the staged fact "${s.text}" could not be doubted: ${doubted.reason}`);
+      return doubted.state;
     }, emptyState());
     this.shop = OWN_SHOP;
     this.shopAsks = new Map();
@@ -797,6 +806,7 @@ export class MockHost {
       id: f.id,
       text: f.text,
       status: f.status,
+      disputes: f.status === "disputed" && f.disputes !== undefined ? f.disputes : null,
       source: sourceView(f.source),
       at: f.updatedAt / 1000,
       correctedAt: f.correctedAt === undefined ? null : f.correctedAt / 1000,
@@ -1659,6 +1669,13 @@ export class MockHost {
     "memory.list": () => this.atTeam(this.shop, MEMORY_WORDS, () => ({ shop: this.shop, facts: this.memory.facts.map((f) => this.factView(f)) })),
     "memory.remember": (p) => this.atTeam(p.shop, MEMORY_WORDS, () => ({ fact: this.applyMemory(rememberFact(this.memory, p.text, this.nowMs())) })),
     "memory.confirm": (p) => this.atTeam(p.shop, MEMORY_WORDS, () => ({ fact: this.applyMemory(confirmFact(this.memory, this.needText(p.fact, "fact"), this.nowMs())) })),
+    // "Which is right?" (item 237w): the package's pick, which answers both sides.
+    "memory.pick": (p) => this.atTeam(p.shop, MEMORY_WORDS, () => {
+      const picked = pickFact(this.memory, this.needText(p.fact, "fact"), this.nowMs());
+      if (!picked.ok) throw new OpError(picked.reason, MEMORY_REFUSAL[picked.reason]);
+      this.memory = picked.state;
+      return { fact: this.factView(picked.fact), overruled: this.factView(picked.overruled) };
+    }),
     "memory.correct": (p) => this.atTeam(p.shop, MEMORY_WORDS, () => ({ fact: this.applyMemory(correctFact(this.memory, this.needText(p.fact, "fact"), p.text, this.nowMs())) })),
     "memory.removal": p => this.atTeam(p.shop, MEMORY_WORDS, async () => {
       const fact = this.memory.facts.find(one => one.id === p.fact);

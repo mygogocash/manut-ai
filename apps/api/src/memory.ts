@@ -7,8 +7,13 @@
 /// account (docs/several-shops.md, slice 4), and the operator relays it through the console whenever the owner asks
 /// them to, linked or not. Both make each change through the same operation of the shop's object. A worker never does these. It proposes what it learned, and
 /// what a customer said waits for the owner. So `proposeFact` is a function the job flow calls, and no route leads to it.
+///
+/// Memory's doubts (item 237w): a worker can propose a fact against one it disagrees with, or say a fact's source changed
+/// (`doubtFact`), and either holds the fact back from every reply. Only the owner settles a doubt: "Which is right?"
+/// (`/v1/memory/pick`) is the owner's session's alone, and Still true or Correct on a fact in doubt is refused to anyone
+/// else inside the shop's object (memory-store.ts, `settles`).
 
-import { emptyState, usable, type Fact, type FactSource, type Refusal } from "@manut/shop-memory";
+import { emptyState, FACT_STATUSES, normalise, usable, type Fact, type FactSource, type Refusal } from "@manut/shop-memory";
 import type { AuditActor } from "./audit-log";
 import { readJsonBody } from "./body";
 import { isValidTenant } from "./companies";
@@ -39,15 +44,29 @@ const OWNER_REMOVALS: Readonly<Record<string, Change>> = {
   "removal/decision": { path: "/memory/removal/decision", keys: ["approval", "seenRevision", "approve"] },
   forget: { path: "/memory/forget", keys: ["id", "approval"] },
 };
+// "Which is right?" (item 237w): only the owner settles a disagreement, so the pick is a change of the owner's own session
+// alone, checked here (`sessionRoute` answers anyone but the owner 403 before anything is read) and again in the shop's
+// object by the actor. The operator's relay has no path to it.
+const OWNER_SETTLES: Readonly<Record<string, Change>> = {
+  pick: { path: "/memory/pick", keys: ["id"] },
+};
+
+/// The owner session's change at `path`, or null: a removal step, a pick, or one of the changes the operator relays too.
+function ownerChangeAt(path: string): Change | null {
+  if (Object.hasOwn(OWNER_REMOVALS, path)) return OWNER_REMOVALS[path] ?? null;
+  if (Object.hasOwn(OWNER_SETTLES, path)) return OWNER_SETTLES[path] ?? null;
+  return changeAt(path);
+}
 
 /// The change at `path`, or null. Only a path the table names as its own: never a name every object inherits.
 function changeAt(path: string): Change | null {
   return Object.hasOwn(CHANGES, path) ? CHANGES[path] ?? null : null;
 }
 
-/// What the shop's object answers to a write that was understood: a fact, or a refusal. Anything else is the object
-/// failing, and is not passed on as if it were an answer.
-const ANSWERED = new Set([200, 400, 404, 409]);
+/// What the shop's object answers to a write that was understood: a fact, or a refusal (403 `owner_only` for a change
+/// that would settle a doubt from anyone but the owner). Anything else is the object failing, and is not passed on as if
+/// it were an answer.
+const ANSWERED = new Set([200, 400, 403, 404, 409]);
 
 function json(data: unknown, status = 200): Response {
   return Response.json(data, { status });
@@ -77,7 +96,7 @@ export async function memoryRoute(
   if (url.pathname === "/v1/memory") return sessionRoute(request, url, env, null);
   if (url.pathname.startsWith("/v1/memory/")) {
     const path = url.pathname.slice("/v1/memory/".length);
-    const change = Object.hasOwn(OWNER_REMOVALS, path) ? OWNER_REMOVALS[path] : changeAt(path);
+    const change = ownerChangeAt(path);
     return change ? sessionRoute(request, url, env, change) : null;
   }
   if (url.pathname !== "/v1/admin/memory" && !url.pathname.startsWith("/v1/admin/memory/")) return null;
@@ -192,13 +211,18 @@ export type ProposeResult =
   | { ok: false; reason: Refusal | "invalid_request" | "unavailable" };
 
 const REASONS: ReadonlySet<string> = new Set<Refusal | "invalid_request">([
-  "invalid_text", "invalid_source", "already_known", "forgotten", "not_found", "full", "invalid_request",
+  "invalid_text", "invalid_source", "already_known", "forgotten", "not_found", "full", "wrong_state", "invalid_request",
 ]);
 
+const STATUSES: ReadonlySet<unknown> = new Set(FACT_STATUSES);
+
+/// A whole fact of one of the closed set of states. One that is not whole, or of a state not known, is left out: `usable`
+/// would never hand it out, and `normalise` then holds back the side of any disagreement it was part of.
 function isFact(value: unknown): value is Fact {
   return isRecord(value) && typeof value.id === "string" && typeof value.text === "string" &&
-    (value.status === "confirmed" || value.status === "waiting") && typeof value.createdAt === "number" &&
-    typeof value.updatedAt === "number" && isRecord(value.source);
+    STATUSES.has(value.status) && typeof value.createdAt === "number" &&
+    typeof value.updatedAt === "number" && isRecord(value.source) &&
+    (value.disputes === undefined || typeof value.disputes === "string");
 }
 
 /// What a worker may read of a shop's memory: the facts the owner's own data says or the owner confirmed, oldest first,
@@ -223,7 +247,8 @@ export async function usableFacts(
     const answer: unknown = await response.json();
     if (!isRecord(answer) || !Array.isArray(answer.facts)) return { ok: false, error: "memory_unavailable" };
     // The package's rule, applied to the whole facts the object holds: the state around them is only what `usable` reads.
-    return { ok: true, facts: usable({ ...emptyState(), facts: answer.facts.filter(isFact) }) };
+    // A fact in doubt (either side of a disagreement, a source that changed) is not confirmed, so it never reaches a reply.
+    return { ok: true, facts: usable(normalise({ ...emptyState(), facts: answer.facts.filter(isFact) })) };
   } catch {
     return { ok: false, error: "memory_unavailable" };
   }
@@ -242,15 +267,18 @@ export async function proposeFact(
   tenant: string,
   text: string,
   source: FactSource,
-  options: { actor?: AuditActor; now?: () => number } = {},
+  options: { actor?: AuditActor; now?: () => number; against?: string } = {},
 ): Promise<ProposeResult> {
   if (!isValidTenant(tenant)) return { ok: false, reason: "invalid_request" };
   try {
+    // `against`: the fact this one disagrees with (item 237w). From the owner's own data the two are held back together
+    // until the owner picks one; a customer's words never hold a fact back (the package's rule).
     const response = await memoryWrite(env, tenant, "/memory/propose", {
       text,
       source,
       nowMs: (options.now ?? Date.now)(),
       ...(options.actor ? { actor: options.actor } : {}),
+      ...(options.against !== undefined ? { against: options.against } : {}),
     });
     // A proposal too large for the shop's object to read is not a fact or a source of any shop: it cannot be sent, which
     // is not the object failing.
@@ -258,6 +286,34 @@ export async function proposeFact(
       await response.body?.cancel();
       return { ok: false, reason: "invalid_request" };
     }
+    const answer: unknown = await response.json();
+    if (response.status === 200 && isFact(answer)) return { ok: true, fact: answer };
+    if (ANSWERED.has(response.status) && isRecord(answer) && typeof answer.error === "string" && REASONS.has(answer.error)) {
+      return { ok: false, reason: answer.error as Refusal | "invalid_request" };
+    }
+  } catch {
+    // Unavailable, below.
+  }
+  return { ok: false, reason: "unavailable" };
+}
+
+/// A worker saw that where a fact came from changed (a document edited, a connection's sheet rewritten): the fact is held
+/// back as `stale` until the owner says Still true or corrects it (item 237w). Like `proposeFact`, a function the job flow
+/// calls, with no route to it, so no operator can doubt a fact and no worker can settle one. It never throws: the answer
+/// is the fact as it now stands, a refusal of the package's (`not_found`), `invalid_request`, or `unavailable`.
+export async function doubtFact(
+  env: MemoryEnv,
+  tenant: string,
+  id: string,
+  options: { actor?: AuditActor; now?: () => number } = {},
+): Promise<ProposeResult> {
+  if (!isValidTenant(tenant)) return { ok: false, reason: "invalid_request" };
+  try {
+    const response = await memoryWrite(env, tenant, "/memory/doubt", {
+      id,
+      nowMs: (options.now ?? Date.now)(),
+      ...(options.actor ? { actor: options.actor } : {}),
+    });
     const answer: unknown = await response.json();
     if (response.status === 200 && isFact(answer)) return { ok: true, fact: answer };
     if (ANSWERED.has(response.status) && isRecord(answer) && typeof answer.error === "string" && REASONS.has(answer.error)) {
