@@ -51,7 +51,7 @@ import {
 } from "./routines";
 import { RoutineFormView } from "./RoutineFormView";
 export { RoutineFormView };
-import { lastRunLine, RunPresses, Turns, WORDS_START, answerOf, wordsProblem, wordsReduce, type WordsAction, type WordsUi } from "./routineWords";
+import { lastRunLine, ranNote, RunPresses, Turns, WORDS_START, answerOf, wordsProblem, wordsReduce, type WordsAction, type WordsUi } from "./routineWords";
 import { Icon } from "../ui/icons";
 
 /** A fact's words with each run of Thai set in its own language, as the canvas does for "ค่ะ", so it is drawn in a Thai face.
@@ -790,6 +790,9 @@ export function CustomizePage() {
   // while the other shows (the connected runtime has no memory to show a person who is in no shop, but lists their schedules).
   useEffect(() => {
     let live = true;
+    // The two guards are made once and never replaced, so the cleanup acts on the same ones the reads below were started under.
+    const turns = wordsTurns.current;
+    const runs = presses.current;
     setFacts(LOADING);
     setRows(LOADING);
     memoryDispatch({ type: "reset" });
@@ -803,6 +806,9 @@ export function CustomizePage() {
     void readRows().then((r) => live && setRows(r));
     return () => {
       live = false;
+      // Unmounting, or the switcher moving on, drops every words read, add and Run it again still on its way (rule 1).
+      turns.drop();
+      runs.reset();
     };
     // `readFacts` and `readRows` only ask the store, which is the same whenever they are called.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1043,7 +1049,7 @@ export function CustomizePage() {
       setRows((now) => (now.kind === "ready" && now.value.shop === shop
         ? { kind: "ready", value: { shop, items: now.value.items.map((r) => (r.id === row.id ? { ...r, lastRun: outcome.run } : r)) } }
         : now));
-      setRunNote({ routine: row.id, text: t("routines.run.started", { name: row.name }), bad: false });
+      setRunNote({ routine: row.id, ...ranNote(outcome.run, row.name) });
       return;
     }
     setRunNote({ routine: row.id, text: outcome.message, bad: true });

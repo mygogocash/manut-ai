@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { setLang } from "../i18n";
 import { MockHost, MockRuntime } from "../runtime/mock";
 import type { RoutineLastRun, RoutineProposal } from "../runtime/routines";
-import { lastRunLine, RunPresses, Turns, WORDS_START, wordsProblem, wordsReduce, type WordsUi } from "./routineWords";
+import { lastRunLine, ranNote, RunPresses, Turns, WORDS_START, wordsProblem, wordsReduce, type WordsUi } from "./routineWords";
 
 const BOOT = Date.UTC(2026, 10, 22, 3, 0) / 1000;
 const ZONE = "Asia/Bangkok";
@@ -124,6 +124,13 @@ describe("a routine's last run", () => {
 });
 
 describe("Run it again", () => {
+  it("says Started only for a run that started, and a run answered as failed or skipped says so with why", () => {
+    const at = Date.UTC(2026, 11, 8, 2, 0) / 1000;
+    expect(ranNote({ status: "done", at, reason: null, job: "j" }, "Menu")).toEqual({ text: "Started: Menu", bad: false });
+    expect(ranNote({ status: "skipped", at, reason: "nothing_to_answer", job: null }, "Menu", ZONE)).toEqual({ text: "Skipped 8 Dec, 09:00: there was nothing to answer", bad: true });
+    expect(ranNote({ status: "failed", at, reason: "job_error", job: null }, "Menu", ZONE)).toEqual({ text: "Failed 8 Dec, 09:00: the job stopped with an error", bad: true });
+  });
+
   it("starts one run for two quick presses: the second is held while the first is on its way", async () => {
     const presses = new RunPresses(() => "press-a");
     const answer = deferred<{ run: RoutineLastRun }>();

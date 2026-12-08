@@ -170,6 +170,58 @@ test.describe("in Practice", () => {
     expect(seen.api).toEqual([]);
   });
 
+  test("says a routine in the owner's own words, confirms its card, sees it listed, then runs it again and sees its last run (item 237t)", async ({ page }) => {
+    const seen = requests(page);
+    await openCustomize(page);
+    const before = await page.getByTestId("routine").count();
+    const said = "Every Friday at 4pm, post where the market stall will be";
+
+    // The card is only a proposal: Escape closes it, focus goes back to the words, and the list is exactly as it was.
+    await page.getByTestId("routine-words-input").fill(said);
+    await page.getByTestId("routine-words-input").press("Enter");
+    const card = page.getByTestId("routine-card");
+    await expect(card).toBeVisible();
+    await expect(page.getByTestId("routine-card-when")).toContainText("Every Friday at 16:00");
+    await expect(page.getByTestId("routine-card-asks")).toHaveText("Each time it runs, it asks you before it replies, sends, posts, pays or deletes anything.");
+    await expect(page.getByTestId("routine-card-cancel")).toBeFocused();
+    if (SHOTS) {
+      mkdirSync(SHOTS, { recursive: true });
+      await page.getByTestId("routines").screenshot({ path: join(SHOTS, "237t-routine-card.png") });
+    }
+    await page.keyboard.press("Escape");
+    await expect(card).toHaveCount(0);
+    await expect(page.getByTestId("routine-words-input")).toBeFocused();
+    await expect(page.getByTestId("routine-words-input")).toHaveValue(said);
+    await expect(page.getByTestId("routine")).toHaveCount(before);
+
+    // Read again, and add it: now it is a routine, listed, never run, still asking first.
+    await page.getByTestId("routine-words-read").click();
+    await page.getByTestId("routine-card-add").click();
+    await expect(page.getByTestId("routine")).toHaveCount(before + 1);
+    const row = routine(page, said);
+    await expect(row).toContainText("Every Friday at 16:00");
+    await expect(row).toContainText("Asks first");
+    await expect(row.getByTestId("routine-last")).toHaveText("Not run yet");
+    await expect(page.getByTestId("routine-words-input")).toHaveValue("");
+
+    // Run now: its post waits for the owner in Needs you, and the row says it ran, with See the run.
+    await row.getByTestId("routine-run").click();
+    await expect(row.getByTestId("routine-last")).toContainText("Ran 24 Nov, 10:00");
+    await expect(row.getByTestId("routine-run-note")).toHaveText(`Started: ${said}`);
+    await expect(row.getByTestId("routine-run")).toHaveText("Run it again");
+    await row.getByTestId("routine-run").click();
+    await expect(row.getByTestId("routine-run")).toBeEnabled();
+    if (SHOTS) await page.getByTestId("routines").screenshot({ path: join(SHOTS, "237t-routine-row.png") });
+    await row.getByTestId("routine-see-run").click();
+    await expect(page.getByTestId("canvas")).toBeVisible();
+    if (SHOTS) {
+      mkdirSync(SHOTS, { recursive: true });
+      await page.screenshot({ path: join(SHOTS, "237t-routine-run.png") });
+    }
+    expect(seen.api).toEqual([]);
+    expect(seen.outside).toEqual([]);
+  });
+
   test("says in the form, under the stock number, that no stock levels are connected, so that routine waits and does not run", async ({ page }) => {
     await openCustomize(page);
     await page.getByTestId("routine-new").click();

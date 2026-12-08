@@ -125,6 +125,13 @@ export function lastRunLine(lastRun: RoutineRow["lastRun"], zone?: string): { te
   return { text, bad: lastRun.status === "failed" || lastRun.status === "missed", job: lastRun.job };
 }
 
+/** What the row says after Run it again answered a run, saying only what is known (rule 7): Started for a run that started; a run the
+ *  runtime answers as failed, skipped or missed says that, with why, and never that it started. */
+export function ranNote(run: RoutineLastRun, name: string, zone?: string): { text: string; bad: boolean } {
+  if (run.status === "done" || run.status === "running") return { text: t("routines.run.started", { name }), bad: false };
+  return { text: lastRunLine(run, zone)?.text ?? t("routines.run.why.other"), bad: true };
+}
+
 // ---- Run it again -------------------------------------------------------------------------------------------------------
 
 /** How a press of Run it again went: the run, a refusal in words, or a lost answer, when it may have started. */

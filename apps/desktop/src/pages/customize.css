@@ -600,6 +600,13 @@
   color: var(--aui-danger);
 }
 /* The card Manut answers the owner's words with: what it read, laid out as two short label and value pairs. */
+.brain [data-testid="routine-card"] {
+  margin-top: 10px;
+  padding: 12px 14px;
+}
+.brain [data-testid="routine-card"] p {
+  margin: 0 0 8px;
+}
 .brain [data-testid="routine-card"] dl {
   display: grid;
   grid-template-columns: max-content 1fr;
