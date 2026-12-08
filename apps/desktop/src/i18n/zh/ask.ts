@@ -10,4 +10,5 @@ export const ask: Record<keyof typeof en, string> = {
   "ask.allowThis": "允许这条命令？",
   "ask.questions": "{n} 个问题：{first}",
   "ask.sessionEnded": "这个聊天已结束",
+  "ask.escWaiting": "{name} 正在等你的回答",
 };

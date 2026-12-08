@@ -69,7 +69,7 @@ export const key = {
   "key.needsDigit": "Hold {mods} and press a number from 1 to 9.",
   "key.limit": "An action can have {n} keys at most. Remove one first.",
   "key.familyHint": "Choose what to hold; the numbers 1 to 9 stay as they are.",
-  "key.stopHint": "A menu, field or dialog that is open takes Esc first. Reset brings Esc back.",
+  "key.stopHint": "A menu, field or dialog that is open takes Esc first. Esc does not stop a turn that waits for your answer: it moves to the question. Reset brings Esc back.",
   "key.changedTag": "Changed",
   "key.pressAdd": "Press the extra key. Esc cancels.",
   "key.reserved.pane": "{keys} is a terminal pane key that stays as it is.",
