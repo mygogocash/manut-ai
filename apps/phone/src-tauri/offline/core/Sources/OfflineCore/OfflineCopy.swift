@@ -277,7 +277,7 @@ public final class OfflineCopy {
     guard toggle.on else { throw OfflineError.off }
     guard scope.valid, entries.allSatisfy(\.valid) else { throw OfflineError.invalid }
     guard let key = try keys.key(make: true) else { throw OfflineError.failed }
-    let kept = try load(scope: scope, key: key)?.entries ?? []
+    let kept = toggle.scope == scope ? (try load(scope: scope, key: key)?.entries ?? []) : []
     var merged: [String: OfflineEntry] = [:]
     for entry in kept + entries { merged["\(entry.kind)\u{0}\(entry.id)"] = entry }
     let newestFirst = merged.values.sorted { $0.at != $1.at ? $0.at > $1.at : ($0.kind, $0.id) < ($1.kind, $1.id) }

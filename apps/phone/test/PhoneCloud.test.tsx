@@ -212,6 +212,12 @@ function copy() {
     turnOn: status,
     turnOff: status,
     clear: async () => ((state.cleared += 1), status()),
+    clearScope: async (scope) => {
+      if (state.scope && state.scope.workspace === scope.workspace && (scope.person === null || state.scope.person === scope.person)) {
+        state.cleared += 1;
+      }
+      return status();
+    },
     put: async (scope, entries) => ((state.scope = scope), state.puts.push([...entries]), status()),
     read: async () => ({ ok: true, value: null }),
   };

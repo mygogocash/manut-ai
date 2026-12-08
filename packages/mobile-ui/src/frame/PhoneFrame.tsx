@@ -485,7 +485,13 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
       sayToast(confirmedRemoval ? removeChatEn.offlineClearFailed : offlineEn.failed);
     };
     const lock = cleanupIds && cleanupIds.length > 0 ? Symbol() : null;
-    if (lock) cleaningInFlight.current.set(forWorkspace, lock);
+    if (lock) {
+      if (cleaningInFlight.current.has(forWorkspace)) {
+        cleanupQueued.current.add(forWorkspace);
+        return;
+      }
+      cleaningInFlight.current.set(forWorkspace, lock);
+    }
     void (async () => {
       try {
         await offlineWritesSettled(copy);
@@ -497,23 +503,12 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
           finishCleanup();
           return;
         }
-        if (kept === null) {
-          if (!copy.clearScope) {
-            finishCleanup();
-            return;
-          }
-          offlineErasing(copy);
-          const res = await copy.clearScope({ workspace: forWorkspace, person }).catch(() => ({ ok: false as const }));
-          if (!res.ok) {
-            failed();
-            return;
-          }
+        if (!copy.clearScope) {
           finishCleanup();
           return;
         }
         offlineErasing(copy);
-        const clearPromise = copy.clear();
-        const res = await clearPromise.catch(() => ({ ok: false as const }));
+        const res = await copy.clearScope({ workspace: forWorkspace, person }).catch(() => ({ ok: false as const }));
         if (!res.ok) {
           failed();
           return;
@@ -1093,13 +1088,15 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     tracked.ids.set(chatId, nextItem);
     const saved = await persistPendingRemovals();
     if (!saved) {
-      if (prevItem !== undefined) {
-        tracked.ids.set(chatId, prevItem);
-        tracked.person = prevPerson;
-      } else {
-        tracked.ids.delete(chatId);
-        if (!hadShop && tracked.ids.size === 0) pendingMap.delete(shop);
-        else if (hadShop) tracked.person = prevPerson;
+      if (tracked.ids.get(chatId) === nextItem) {
+        if (prevItem !== undefined) {
+          tracked.ids.set(chatId, prevItem);
+          tracked.person = prevPerson;
+        } else {
+          tracked.ids.delete(chatId);
+          if (!hadShop && tracked.ids.size === 0) pendingMap.delete(shop);
+          else if (hadShop) tracked.person = prevPerson;
+        }
       }
       syncPendingShops();
       return false;
@@ -1139,7 +1136,9 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     }
     if (add) {
       const existing = tracked.ids.get(add.id);
-      if (!existing || existing.stage !== "pending") {
+      if (existing?.stage === "cleanup" && existing.confirmed === true) {
+        // Concurrent probe already confirmed deletion; keep `"cleanup"` and let `retryCleanup` finish erasure.
+      } else if (!existing || existing.stage !== "pending") {
         tracked.ids.set(add.id, { stage: "pending", existsCount: 0, ownedBy: null });
       } else {
         tracked.ids.set(add.id, { stage: "pending", existsCount: existing.existsCount, ownedBy: null });
@@ -1223,7 +1222,8 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
       tracked.ids.set(id, { stage: "cleanup", existsCount: prevItem?.existsCount ?? 0, confirmed: true, ownedBy: null });
       syncPendingShops();
       void persistPendingRemovals();
-      eraseOfflineCopy(shop, person, true, [id]);
+      if (cleaningInFlight.current.has(shop)) cleanupQueued.current.add(shop);
+      else eraseOfflineCopy(shop, person, true, [id]);
     }
     haptics?.notification("success");
     toasts.say(removeChatEn.removed);
@@ -1245,7 +1245,8 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     tracked.ids.set(id, { stage: "cleanup", existsCount: prevItem?.existsCount ?? 0, confirmed: true, ownedBy: null });
     syncPendingShops();
     void persistPendingRemovals();
-    eraseOfflineCopy(shop, person, true, [id]);
+    if (cleaningInFlight.current.has(shop)) cleanupQueued.current.add(shop);
+    else eraseOfflineCopy(shop, person, true, [id]);
     const { session: hasSession, sessionOver: isOver, knownWorkspaces: workspacesNow } = accessNow.current;
     const ownerStillValid = workspacesNow === null || workspacesNow.some((w) => w.id === shop && w.role === "owner");
     if (!hasSession || isOver || !ownerStillValid) return;
@@ -1274,7 +1275,8 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
       tracked.ids.set(id, { stage: "cleanup", existsCount: prevItem?.existsCount ?? 0, confirmed: prevItem?.confirmed ?? false, ownedBy: null });
       syncPendingShops();
       void persistPendingRemovals();
-      eraseOfflineCopy(shop, person, false, [id]);
+      if (cleaningInFlight.current.has(shop)) cleanupQueued.current.add(shop);
+      else eraseOfflineCopy(shop, person, false, [id]);
       return;
     }
     let tracked = pendingMap.get(shop);
@@ -1285,6 +1287,10 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
       tracked.person = person;
     }
     const existing = tracked.ids.get(id);
+    if (existing?.stage === "cleanup" && existing.confirmed === true) {
+      retryCleanup(shop, true);
+      return;
+    }
     if (!existing || existing.stage !== "pending") {
       tracked.ids.set(id, { stage: "pending", existsCount: 0, ownedBy: null });
     } else {
@@ -1298,9 +1304,13 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     if (!pendingHydratedRef.current) {
       const startedShop = shop;
       void ensureHydrated().then((ok) => {
-        if (!ok || !frameMounted.current) return;
+        if (!frameMounted.current) return;
         const activeShop = workspaceNow.current;
         if (startedShop !== activeShop) return;
+        if (!ok) {
+          if (!confirm) void retryThreadsRef.current();
+          return;
+        }
         if (confirm && activeShop !== null) {
           const person = accessNow.current.knownWorkspaces?.find((w) => w.id === activeShop)?.you ?? null;
           void reconcileUncertain(activeShop, { id: confirm.id, person }, true);

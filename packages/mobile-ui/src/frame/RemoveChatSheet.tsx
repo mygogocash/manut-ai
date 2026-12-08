@@ -221,6 +221,10 @@ export function RemoveChatSheet({
     busyRef.current = "confirm";
     setBusy("confirm");
     setError(null);
+    const attemptBeforeRemove = beforeRemoveRef.current;
+    const attemptNotApplied = removeNotAppliedRef.current;
+    const attemptBackgroundRemoved = backgroundRemovedRef.current;
+    const attemptBackgroundUncertain = backgroundUncertainRef.current;
     let settledYes = approved;
     try {
       if (!settledYes) {
@@ -253,12 +257,12 @@ export function RemoveChatSheet({
       const attemptId = `${mine}-${++attemptSeqRef.current}`;
       let persisted: boolean | void = true;
       try {
-        persisted = await beforeRemoveRef.current?.(chatId, stepWorkspace, attemptId);
+        persisted = await attemptBeforeRemove?.(chatId, stepWorkspace, attemptId);
       } catch {
         persisted = false;
       }
       if (!liveRef.current || genRef.current !== mine) {
-        if (persisted !== false) removeNotAppliedRef.current?.(chatId, stepWorkspace, attemptId);
+        if (persisted !== false) attemptNotApplied?.(chatId, stepWorkspace, attemptId);
         return;
       }
       if (persisted === false) {
@@ -266,16 +270,16 @@ export function RemoveChatSheet({
         return;
       }
       if (!onlineRef.current) {
-        removeNotAppliedRef.current?.(chatId, stepWorkspace, attemptId);
+        attemptNotApplied?.(chatId, stepWorkspace, attemptId);
         return;
       }
 
       const removed = await api.remove({ id: chatId, title: chatTitle }, ask);
       if (!liveRef.current || genRef.current !== mine) {
-        if (removed.ok) backgroundRemovedRef.current?.(chatId, stepWorkspace);
-        else if (removed.uncertain) backgroundUncertainRef.current?.(chatId, stepWorkspace);
-        else if (!removed.ended && removed.code === "thread_not_found") backgroundRemovedRef.current?.(chatId, stepWorkspace);
-        else if (!removed.ended) removeNotAppliedRef.current?.(chatId, stepWorkspace, attemptId);
+        if (removed.ok) attemptBackgroundRemoved?.(chatId, stepWorkspace);
+        else if (removed.uncertain) attemptBackgroundUncertain?.(chatId, stepWorkspace);
+        else if (!removed.ended && removed.code === "thread_not_found") attemptBackgroundRemoved?.(chatId, stepWorkspace);
+        else if (!removed.ended) attemptNotApplied?.(chatId, stepWorkspace, attemptId);
         return;
       }
       if (!removed.ok) {
@@ -293,9 +297,9 @@ export function RemoveChatSheet({
           return;
         }
         if (removed.code === "thread_not_found") {
-          backgroundRemovedRef.current?.(chatId, stepWorkspace);
+          attemptBackgroundRemoved?.(chatId, stepWorkspace);
         } else {
-          removeNotAppliedRef.current?.(chatId, stepWorkspace, attemptId);
+          attemptNotApplied?.(chatId, stepWorkspace, attemptId);
         }
         if (isTerminalRemovalCode(removed.code)) {
           keepFocusInSheet();
@@ -308,7 +312,7 @@ export function RemoveChatSheet({
       onRemoved(chatId);
     } catch {
       if (!liveRef.current || genRef.current !== mine) {
-        if (settledYes) backgroundUncertainRef.current?.(chatId, stepWorkspace);
+        if (settledYes) attemptBackgroundUncertain?.(chatId, stepWorkspace);
         return;
       }
       if (settledYes) {

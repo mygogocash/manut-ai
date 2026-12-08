@@ -494,6 +494,15 @@ extension OfflineCopyTests {
     _ = try cAfterRestart.put([OfflineEntry(kind: "thread", id: "t2", at: 3, body: #"{"title":"s2"}"#)], scope: scope2, now: 3)
     _ = try cAfterRestart.clear(workspace: "shop_1", person: "person_1")
     XCTAssertEqual(try cAfterRestart.read(scope: scope2)?.snapshot.entries.map(\.id), ["t2"])
+
+    // Same-workspace replacement safety: if shop_1 clear was interrupted before unlink, a fresh put for shop_1 starts fresh
+    // instead of merging entries from the abandoned sealed file.
+    _ = try cAfterRestart.put([OfflineEntry(kind: "thread", id: "t-old", at: 4, body: #"{"title":"old"}"#)], scope: scope1, now: 4)
+    try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: dir.path)
+    XCTAssertThrowsError(try cAfterRestart.clear(workspace: "shop_1", person: "person_1"))
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dir.path)
+    _ = try cAfterRestart.put([OfflineEntry(kind: "thread", id: "t-fresh", at: 5, body: #"{"title":"fresh"}"#)], scope: scope1, now: 5)
+    XCTAssertEqual(try cAfterRestart.read(scope: scope1)?.snapshot.entries.map(\.id), ["t-fresh"])
   }
 }
 
