@@ -307,6 +307,8 @@ const AUDIT_ACTIONS: Readonly<Record<string, (entry: AuditEntry, context: AuditC
   "allowance.granted": () => "let a routine's night replies about order status go out without asking",
   "allowance.revoked": () => "turned off a routine's night replies without asking",
   "reply.allowed": () => "approved a night reply about an order's status under the owner's allowance",
+  // The owner's Not now on a routine's offered allowance (item 237p): nothing was granted or turned off.
+  "allowance.declined": () => "said not now to letting a routine's night replies go out without asking",
 };
 
 /// " in November 2026" for an entry about a month of the model meter, or nothing for one that names none.

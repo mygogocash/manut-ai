@@ -3010,10 +3010,17 @@ session answers 403 `owner_only`. Every routine starts without one, a template's
 | --- | --- | --- |
 | `POST /v1/routines/allowance` | `{ routineId, scope: "order_status_reply" }`, plus optionally `from` and `to`, the night window the owner confirmed (both or neither; 409 `window_changed` when the routine's window no longer matches) | `{ routine }` with its `allowance`. 409 `not_a_reply_routine` or `not_a_night_window` (the window must cross midnight); with no pair, or a pair that matches the routine's window, one already on answers unchanged and logs nothing (a stale pair answers 409 `window_changed` even then) |
 | `POST /v1/routines/allowance/revoke` | `{ routineId }` | `{ routine }` with `allowance: null`, from that instant; none on answers unchanged |
+| `POST /v1/routines/allowance/decline` | `{ routineId }` | `{ routine }` with `allowanceOffer: false`: the owner's Not now on the offer (item 237p). It grants and revokes nothing, starts the count again and rests the offer for 30 days; 404 `not_found` for a routine that is gone |
 
 Each routine in `RoutinesView` carries `allowance: { id, scope, from, to, timeZone, grantedAt } | null` (the window copied when
-it was granted, so changing the routine's hours never widens it) and `allowable` (a reply routine on a night window). Each change
-is `allowance.granted` or `allowance.revoked` in the audit log, naming the routine and the allowance.
+it was granted, so changing the routine's hours never widens it), `allowable` (a reply routine on a night window) and
+`allowanceOffer` (item 237p, `packages/member-grants/src/offer.ts`, `docs/decisions/237p-allowance-offer.md`): true when the
+routine is allowable, its member's work is a reply, none holds, no Not now or Turn off in the last 30 days, and its last five
+counted asks in a row were approved unchanged. An ask counts when a person's decision on a reply carrying the runner's claim
+settles in the task object, which reports it to the shop object's `POST /routines/offer/tally` (`x-routines`), counted once by its
+request id: approved at revision 1 adds one, approved after a change or declined starts the count again, and the allowance's own
+settle counts nothing. Turning the allowance on empties the count. Each change is `allowance.granted`, `allowance.revoked` or
+`allowance.declined` in the audit log, naming the routine (and the allowance, for the first two).
 
 A run of such a routine, once Nam has drafted the reply and only past the connection's practice mode with both switches on: the
 runner claims an order status only when the customer's message names exactly one order the shop has recorded a payment for, asks

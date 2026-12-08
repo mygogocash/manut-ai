@@ -98,6 +98,7 @@ describe("the team's routines on the connected runtime", () => {
         nightReplies: null,
         nightRepliesAllowable: false,
         nightWindow: null,
+        allowanceOffer: false,
       },
     ]);
   });

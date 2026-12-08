@@ -97,6 +97,7 @@ import { menu } from "./zh/menu";
 import { mode } from "./zh/mode";
 import { move } from "./zh/move";
 import { mfeed } from "./zh/mfeed";
+import { alwoffer } from "./zh/alwoffer";
 import { mp } from "./zh/mp";
 import { nav } from "./zh/nav";
 import { nc } from "./zh/nc";
@@ -303,6 +304,7 @@ export const zh: Record<Key, string> = {
   ...mode,
   ...move,
   ...mfeed,
+  ...alwoffer,
   ...mp,
   ...nav,
   ...nc,

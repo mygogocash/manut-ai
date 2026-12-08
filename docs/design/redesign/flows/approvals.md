@@ -164,7 +164,9 @@ Pull requests that built today's version: approval-core. Drawn on: C3, C27.
 
 For safe, repeated work (night order-status replies), you can say yes once for a routine, and revoke it any time.
 
-Pull requests that built today's version: #417 #421. Drawn on: C7, C17.
+Pull requests that built today's version: #417 #421. Drawn on: C7, C17. The card on the Manut page is item 237p: offered to the
+owner after five of a reply routine's asks in a row were approved as written, its Allow opens the confirm in Customize and grants
+nothing itself, and Not now rests it for 30 days (`docs/decisions/237p-allowance-offer.md`).
 
 **Ways in:** An allowance card from a member on the Manut page; Automations › a routine › Allowance
 
