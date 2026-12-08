@@ -122,6 +122,18 @@ describe("⇧⌘P opens the palette as a second default of Search (item 354)", (
     }
   });
 
+  it("leaves ⇧⌘P and Ctrl+Shift+P to a saved lane switcher on the same key without Shift, which opens it backward", () => {
+    for (const [mac, saved, mods] of [[true, "Meta+KeyP", { metaKey: true, shiftKey: true }], [false, "Ctrl+KeyP", { ctrlKey: true, shiftKey: true }]] as const) {
+      storage.clear();
+      forgetKeys();
+      storage.set(KEYS_KEY, JSON.stringify({ "quick-open": [], "lane-switcher": [saved] }));
+      forgetKeys();
+      expect(shortcutFor(press("P", "KeyP", mods), mac), String(mac)).toEqual({ kind: "lane-switcher" });
+      // Search's other default is untouched
+      expect(shortcutFor(press("k", "KeyK", mac ? { metaKey: true } : { ctrlKey: true }), mac)).toEqual({ kind: "search" });
+    }
+  });
+
   it("is replaced, not joined, when the person sets Search's own keys", () => {
     expect(setKeys("search", [c("KeyO", { meta: true })], true)).toEqual({ ok: true });
     expect(shortcutFor(press("P", "KeyP", { metaKey: true, shiftKey: true }), true)).toBeNull();
