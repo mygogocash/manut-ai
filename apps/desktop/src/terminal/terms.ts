@@ -12,7 +12,7 @@ import type { ScriptLaunch } from "./scriptTypes";
 import { scriptError } from "./scripts";
 import type { ITerminalInitOnlyOptions, ITerminalOptions, Terminal } from "@xterm/xterm";
 import type { FitAddon } from "@xterm/addon-fit";
-import { afterOpen, bracketedPaste, CELLS_EVENT, isParked, live, onVisible, PICTURE_EVENT, type Remake } from "../sessions/term/engine";
+import { afterOpen, bracketedPaste, CELLS_EVENT, isParked, live, onVisible, PICTURE_EVENT, programEnded, type Remake } from "../sessions/term/engine";
 import { setTermFolder } from "../sessions/term/engine-paths";
 import { TERM_INPUT_EVENT } from "../sessions/term/paste-guard";
 import { onCwd } from "../sessions/term/engine-marks";
@@ -20,10 +20,12 @@ import { applyLook, termOptions } from "../sessions/term/look";
 import { termFontsReady } from "../sessions/term/fonts";
 import { onTermSettings, readTermSettings } from "../sessions/term/settings";
 import { termTheme } from "../sessions/term/themes";
+import { attachFromDaemon } from "../sessions/term/daemon-attach";
+import { isDaemonId } from "../sessions/term/daemon";
 import { t } from "../i18n";
 import { sandboxSaid } from "../appStore";
 import { getShellHost } from "./host";
-import { GH_LOGIN_ENDED, closePane, paneIn, ringPane, setPaneCwd, setPaneFg, setPaneSaid } from "./state";
+import { GH_LOGIN_ENDED, claimPaneAdopt, closePane, hasPanePendingAdopt, paneIn, restorePaneAdopt, ringPane, setPaneCwd, setPaneDaemon, setPaneFg, setPaneSaid, waitPanelReady } from "./state";
 import { onSessionFg } from "../sessions/fg";
 import { getHost } from "../sessions/host";
 import { pathsTyped, shellQuote } from "../sessions/attach";
@@ -65,6 +67,8 @@ interface PanelTerm extends OwnedTerm {
   cwdOff?: () => void;
   /** its history keeping (term/history.ts), once its shell started */
   hist?: { touch: () => void; stop: () => void };
+  /** True while `adoptPanel` is running `daemonAdopt` and replaying the kept screen, so a second window cannot capture a blank pre-replay snapshot. */
+  adopting?: boolean;
 }
 
 const terms = new Map<number, PanelTerm>();
@@ -173,11 +177,122 @@ function create([{ Terminal }, { FitAddon }]: Xterm, key: number): PanelTerm {
 
 /** The history key of pane `key`. */
 const histKey = (key: number) => `panel-${key}`;
+/** The shell's `gone` refusal when a kept local shell is no longer held (for example after an app quit and relaunch). */
+const adoptGone = (e: unknown): boolean => e === "gone" || (e instanceof Error && e.message === "gone");
+/** The size the panel measured for pane `p`, falling back to xterm's current size when not yet measurable. */
+const fitted = (p: PanelTerm): { cols: number; rows: number } => {
+  const d = p.fit.proposeDimensions();
+  return d && Number.isInteger(d.cols) && Number.isInteger(d.rows) && d.cols > 0 && d.rows > 0 ? { cols: d.cols, rows: d.rows } : { cols: p.term.cols, rows: p.term.rows };
+};
+
+/** Take up a bottom-panel shell kept locally across a page load (item 214b). Returns true when handled (adopted or held on
+ *  non-`gone` refusal so no second shell starts beside it), or false on `gone` so `start` falls back to a fresh login shell. */
+async function adoptPanel(key: number, p: PanelTerm, run: number, daemon: string, want: string | null): Promise<boolean> {
+  const sessionHost = getHost();
+  if (!sessionHost.daemonAdopt) return false;
+  const owns = () => terms.get(key) === p && p.run === run;
+  // In Tauri both hosts call the same `session_*` commands; in the mock host `daemonAdopt` owns the adopted pty.
+  p.io = sessionHost;
+  p.hostId = null;
+  p.closed = false;
+  p.told = null;
+  p.adopting = true;
+  const port = p.owner.forRun(run, sessionHost);
+  const gate: { drawing: boolean; early: (Uint8Array | string)[]; exit?: { code: number | null } } = { drawing: true, early: [] };
+  const onLive = (data: Uint8Array | string) => {
+    if (!owns()) return;
+    void port.output(data);
+    p.hist?.touch();
+  };
+  const ended = (code: number | null, whileDetached: boolean) => {
+    if (!owns()) return;
+    p.closed = true;
+    setPaneFg(key, null);
+    setPaneDaemon(key, undefined);
+    programEnded(p.term, p.el, { agent: false, write: (escapes) => void p.owner.print(escapes) });
+    if (!whileDetached && termEnd({ ofChat: false, shell: true, keyed: p.typed, code }) === "close") {
+      closePane(key);
+      return;
+    }
+    const advice = shellReturnLine(p.owner, () => t("termpanel.shellReturn", { key: enterName(isMacHere()) }));
+    void p.owner.print(`\r\n\x1b[2m[${code ? t("termpanel.endedCode", { code }) : t("termpanel.ended")}]${advice ? ` ${advice}` : ""}\x1b[0m\r\n`);
+  };
+  try {
+    let a;
+    try {
+      a = await sessionHost.daemonAdopt(
+        daemon,
+        (d) => (gate.drawing ? gate.early.push(d) : onLive(d)),
+        (c) => (gate.drawing ? void (gate.exit = { code: c }) : ended(c, false)),
+      );
+    } catch (e) {
+      if (adoptGone(e)) {
+        setPaneDaemon(key, undefined);
+        return false;
+      }
+      if (!owns() || p.closed) return true;
+      // Preserve the saved daemon name and restore retryable pendingAdopt (matching `adoptKept` in terminals.ts) so Return
+      // retries adoption instead of spawning a second shell beside the still-running kept shell.
+      restorePaneAdopt(key, daemon);
+      p.closed = true;
+      const msg = e instanceof Error ? e.message : String(e);
+      if (msg !== "a newer page load began") {
+        void p.owner.print(`\x1b[31m${t("termpanel.couldNotStart", { error: sandboxSaid(msg, t) })}\x1b[0m\r\n`);
+        const advice = shellReturnLine(p.owner, () => t("termpanel.shellReturn", { key: enterName(isMacHere()) }));
+        if (advice) void p.owner.print(`${advice}\r\n`);
+      }
+      return true;
+    }
+    if (!owns() || p.closed) {
+      // The pane was closed or restarted while adoption was in flight: stop the adopted shell immediately so it never lingers.
+      void sessionHost.close(a.id).catch(() => undefined);
+      return true;
+    }
+    p.hostId = a.id;
+    port.known(a.id);
+    p.folder = want && a.folder === want ? want : (a.folder || null);
+    // Set the adopted foreground snapshot before registering the watcher so a newer change is not overwritten by an older snapshot.
+    if (a.fg) setPaneFg(key, a.fg);
+    p.fgOff = onSessionFg(a.id, (agent) => setPaneFg(key, agent));
+    p.hist = trackHistory(sessionHost, histKey(key), () => (terms.get(key) === p && !isParked(p.raw) ? p.term : null));
+    try {
+      p.term.resize(Math.max(2, a.cols), Math.max(1, a.rows));
+      const tell = a.running ? ({ cols, rows }: { cols: number; rows: number }) => sessionHost.resize(a.id, cols, rows).catch(() => undefined) : async () => undefined;
+      await attachFromDaemon({ term: p.term, el: p.el, modes: a.modes, replay: a.replay.byteLength ? [a.replay] : [], realSize: () => fitted(p), resize: tell });
+    } catch (e) {
+      if (!owns() || p.closed) return true;
+      void p.owner.print(`\x1b[31m${e instanceof Error ? e.message : String(e)}\x1b[0m\r\n`);
+    }
+    if (!owns() || p.closed) return true;
+    p.told = { cols: p.term.cols, rows: p.term.rows };
+    p.reflowed = false;
+    port.release();
+    if (a.folder) setPaneCwd(key, a.folder);
+    gate.drawing = false;
+    for (const data of gate.early.splice(0)) onLive(data);
+    if (gate.exit) {
+      ended(gate.exit.code, true);
+      return true;
+    }
+    return true;
+  } finally {
+    if (owns()) p.adopting = false;
+  }
+}
 
 async function start(key: number, p: PanelTerm, want: string | null, restored: boolean, gh?: { host: string | null }, script?: ScriptLaunch): Promise<void> {
   const host = getShellHost();
   const run = ++p.run;
   const owns = () => terms.get(key) === p && p.run === run;
+  // Wait for the page-load reset (`session_close_all`) to finish detaching kept shells before claiming and adopting a restored pane.
+  if (!gh && !script && getHost().daemonAdopt) {
+    await waitPanelReady();
+    if (!owns()) return;
+    const pending = claimPaneAdopt(key);
+    if (pending && (await adoptPanel(key, p, run, pending, want))) return;
+    if (!owns()) return;
+  }
+  p.io = host;
   // a tab put back after a restart shows what it showed before first, dimmed, under a divider
   if (restored) {
     const back = await restoredText(getHost(), histKey(key));
@@ -190,7 +305,7 @@ async function start(key: number, p: PanelTerm, want: string | null, restored: b
   const port = p.owner.forRun(run, p.io);
   const { cols, rows } = p.term;
   const begin = (onData: (d: Uint8Array | string) => void, onExit: (code: number | null) => void) =>
-    gh ? host.startGhLogin(gh.host, cols, rows, onData, onExit) : host.start(want, cols, rows, onData, onExit, undefined, script);
+    gh ? host.startGhLogin(gh.host, cols, rows, onData, onExit) : host.start(want, cols, rows, onData, onExit, undefined, script, script ? undefined : "local");
   void begin(
       (d) => {
         if (!owns()) return;
@@ -201,6 +316,7 @@ async function start(key: number, p: PanelTerm, want: string | null, restored: b
         if (!owns()) return;
         p.closed = true;
         setPaneFg(key, null);
+        setPaneDaemon(key, undefined);
         if (gh && typeof window !== "undefined") window.dispatchEvent(new CustomEvent(GH_LOGIN_ENDED));
         // as a TERMINALS shell: one that ends (exit, Ctrl+D, any code once the person typed) closes its pane and the
         // pane beside it takes the room; one that ended with an error before any typing stays, saying so
@@ -230,10 +346,20 @@ async function start(key: number, p: PanelTerm, want: string | null, restored: b
         p.reflowed = false;
         if (p.settle === null) p.owner.tellSize();
         setPaneCwd(key, started.cwd);
+        // Learn this shell's app-local keep name (`local-...`) so a page reload adopts it instead of resetting it (item 214b).
+        if (!gh && !script) {
+          void getHost()
+            .sessionLocalName?.(started.id)
+            .then((name) => {
+              if (name && name.startsWith("local-") && isDaemonId(name) && owns() && p.hostId === started.id && !p.closed) setPaneDaemon(key, name);
+            })
+            .catch(() => undefined);
+        }
       },
       (e) => {
         if (!owns()) return;
         p.closed = true;
+        setPaneDaemon(key, undefined);
         if (script) { void p.owner.print(`\x1b[31m${scriptError(e)}\x1b[0m\r\n`); return; }
         // (a terminal the App Store edition's sandbox refused is said in plain words, src/appStore.ts)
         void p.owner.print(`\x1b[31m${t("termpanel.couldNotStart", { error: sandboxSaid(e instanceof Error ? e.message : String(e), t) })}\x1b[0m\r\n`);
@@ -266,6 +392,8 @@ export function attachTerm(key: number, want: string | null, box: HTMLElement, m
           pt.typed = false;
           pt.fgOff?.();
           pt.hist?.stop();
+          // Keep the saved daemon marker when retrying a failed adoption so Return retries adoption instead of starting a second shell.
+          if (!hasPanePendingAdopt(key)) setPaneDaemon(key, undefined);
           void start(key, pt, pt.folder ?? want, false);
         });
       }, true);
@@ -304,7 +432,9 @@ export function attachTerm(key: number, want: string | null, box: HTMLElement, m
  *  string, never reaches this at all (item 163k). Null too for a pane that has no terminal yet, which is one whose box was never mounted. */
 export function paneOwner(tabId: number, paneId: number): TermOwner | null {
   if (!paneIn(tabId, paneId)) return null;
-  return terms.get(paneId)?.owner ?? null;
+  const p = terms.get(paneId);
+  // Block second-window binding while `adoptPanel` is replaying directly to `p.term`, so `TermOwner.capture` never caches a blank screen.
+  return p && !p.adopting ? p.owner : null;
 }
 
 /** Give pane `key`'s terminal the keyboard (after the panel opens, or a tab or pane is picked). */
