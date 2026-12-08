@@ -95,6 +95,7 @@ import { menu } from "./en/menu";
 import { mode } from "./en/mode";
 import { move } from "./en/move";
 import { mfeed } from "./en/mfeed";
+import { alwoffer } from "./en/alwoffer";
 import { mp } from "./en/mp";
 import { nav } from "./en/nav";
 import { nc } from "./en/nc";
@@ -296,6 +297,7 @@ export const en = {
   ...mode,
   ...move,
   ...mfeed,
+  ...alwoffer,
   ...mp,
   ...nav,
   ...nc,

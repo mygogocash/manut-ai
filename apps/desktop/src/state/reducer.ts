@@ -172,7 +172,8 @@ export type Action =
   /** Manut's update feed (item 333a), returning to where it was opened from. */
   | { type: "ui.updates" }
   /** A page of the side menu fills the main column; `find` also asks History's search box for the focus. */
-  | { type: "ui.page"; page: MenuPage; find?: boolean; query?: string; tab?: "memory" | "connections" }
+  | { type: "ui.page"; page: MenuPage; find?: boolean; query?: string; tab?: "memory" | "connections"; night?: { shop: string | null; routine: string } }
+  | { type: "ui.customizeNight.clear" }
   | { type: "ui.customizeTab.clear" }
   /** A history move restores navigation fields only. It never replays the action that opened the place. */
   | { type: "ui.navigate"; place: Place }
@@ -1046,7 +1047,7 @@ function reduceApp(state: AppState, a: Action): AppState | undefined {
         Object.entries(state.chats).map(([k, c]) => [k, withItems(emptyChat(), c.items.filter((i) => i.kind === "approval" && !!i.shop))]),
       );
       // A job of the last shop is not one of this shop's, so its canvas and any Add-member draft close.
-      const ui = { ...state.ui, thread: null, canvas: null, addMemberDraft: null, customizeTab: null };
+      const ui = { ...state.ui, thread: null, canvas: null, addMemberDraft: null, customizeTab: null, customizeNight: null };
       return { ...state, chats, threads: {}, routines: {}, automations: null, elsewhere: {}, peeks: {}, unread: {}, replyTo: {}, ui };
     }
     case "elsewhere":
@@ -1131,9 +1132,13 @@ function reduceUi(state: AppState, a: Action): AppState | undefined {
           view: a.page,
           back: "chat",
           ...(a.find ? { findSeq: state.ui.findSeq + 1, findQuery: a.query ?? "" } : {}),
-          ...(a.page === "customize" ? { customizeTab: a.tab === "connections" ? "connections" : null } : {}),
+          ...(a.page === "customize"
+            ? { customizeTab: a.tab === "connections" ? "connections" : null, customizeNight: a.night ?? null }
+            : {}),
         },
       };
+    case "ui.customizeNight.clear":
+      return state.ui.customizeNight === null ? state : { ...state, ui: { ...state.ui, customizeNight: null } };
     case "ui.customizeTab.clear":
       return state.ui.customizeTab === null ? state : { ...state, ui: { ...state.ui, customizeTab: null } };
     case "ui.lang":

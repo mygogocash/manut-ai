@@ -107,7 +107,7 @@ describe("when the allowance is offered", () => {
   it("is offered to the owner after the named count of unchanged approvals in a row, and not one before", () => {
     expect(offer()).toEqual({ offer: true });
     expect(offer({ tally: tallyOfN(OFFER_AFTER_UNCHANGED - 1) })).toEqual({ offer: false, why: "too_few" });
-    expect(offer({ tally: undefined })).toEqual({ offer: false, why: "too_few" });
+    expect(allowanceOffer({ role: "owner", routine: NIGHT, now: NOW })).toEqual({ offer: false, why: "too_few" });
   });
 
   it("is never offered to a helper", () => {
@@ -123,7 +123,7 @@ describe("when the allowance is offered", () => {
   it("is never offered for a daytime window or a trigger that is not a window", () => {
     expect(offer({ routine: { ...NIGHT, trigger: { kind: "window", from: "09:00", to: "17:00" } } }))
       .toEqual({ offer: false, why: "not_a_night_window" });
-    expect(offer({ routine: { ...NIGHT, trigger: { kind: "daily", at: "21:00" } } }))
+    expect(offer({ routine: { ...NIGHT, trigger: { kind: "daily" } } }))
       .toEqual({ offer: false, why: "not_a_night_window" });
     expect(offer({ routine: { ...NIGHT, timeZone: "Not/AZone" } })).toEqual({ offer: false, why: "not_a_night_window" });
   });
