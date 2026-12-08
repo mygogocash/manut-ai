@@ -611,6 +611,23 @@ mod tests {
     }
 
     #[test]
+    fn a_locally_kept_panel_shell_never_enters_the_helper_and_survives_a_load_that_names_it() {
+        let home = std::env::temp_dir().join(format!("manut-214b-panel-remote-{}", crate::terminal_status::new_key()));
+        std::fs::create_dir_all(&home).unwrap();
+        let s = remote();
+        let panel = s.start_shell_with(Some(home.to_str().unwrap()), None, || home.clone(), 80, 24, super::ShellKeep::Local, |_| {}).unwrap().0;
+        assert!(s.remote_session(panel).is_none(), "a panel shell never enters the helper");
+        let name = s.local_name(panel).expect("the panel shell has a local keep name");
+        s.close_unkept_keeping(&[name.clone()]);
+        assert!(s.live.lock().unwrap().contains_key(&panel), "a load naming the panel shell keeps it locally");
+        assert!(s.held_records().unwrap().is_empty(), "the helper holds nothing for the panel shell");
+        // Quit with Keep ends local-only panel shells so none ever lingers without a row.
+        s.quit(true);
+        assert!(s.live.lock().unwrap().is_empty());
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
     fn off_or_unavailable_helper_falls_back_before_open_and_direct_spawn_stays_local() {
         let home = std::env::temp_dir().join(format!(
             "manut-153e-fallback-{}",

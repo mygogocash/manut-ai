@@ -9,6 +9,17 @@ export type SealedSecret = {
   data: string;
 };
 
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+const HEX = Array.from({ length: 256 }, (_, byte) => byte.toString(16).padStart(2, "0"));
+
+type KeyEntry = { key: CryptoKey; tag: string };
+
+/// Bounded cache of imported AES-GCM keys and their 12-hex tags so sealing,
+/// opening, and vault resealing skip repeated key imports and SHA-256 digests.
+const keyCache = new Map<string, Promise<KeyEntry>>();
+const MAX_KEY_CACHE = 8;
+
 function hexToBytes(hex: string): Uint8Array {
   if (!/^[0-9a-fA-F]{64}$/.test(hex)) throw new Error("key");
   const bytes = new Uint8Array(32);
@@ -29,30 +40,45 @@ function unbase64(input: string): Uint8Array {
   return bytes;
 }
 
-async function importKey(hex: string): Promise<CryptoKey> {
-  return crypto.subtle.importKey("raw", hexToBytes(hex), { name: "AES-GCM" }, false, [
-    "encrypt",
-    "decrypt",
-  ]);
+async function keyEntry(hex: string): Promise<KeyEntry> {
+  // Validate key shape before touching the cache so malformed inputs never evict valid entries.
+  const raw = hexToBytes(hex);
+  const cacheKey = hex.toLowerCase();
+  const existing = keyCache.get(cacheKey);
+  if (existing) return existing;
+  if (keyCache.size >= MAX_KEY_CACHE) {
+    const oldest = keyCache.keys().next().value;
+    if (oldest !== undefined) keyCache.delete(oldest);
+  }
+  const pending = Promise.all([
+    crypto.subtle.importKey("raw", raw, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]),
+    crypto.subtle.digest("SHA-256", raw),
+  ]).then(([key, digest]) => {
+    let tag = "";
+    for (const byte of new Uint8Array(digest, 0, 6)) tag += HEX[byte]!;
+    return { key, tag };
+  }).catch((error) => {
+    if (keyCache.get(cacheKey) === pending) keyCache.delete(cacheKey);
+    throw error;
+  });
+  keyCache.set(cacheKey, pending);
+  return pending;
 }
 
 export async function keyTag(hex: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", hexToBytes(hex));
-  return [...new Uint8Array(digest)]
-    .map((byte) => byte.toString(16).padStart(2, "0"))
-    .join("")
-    .slice(0, 12);
+  return (await keyEntry(hex)).tag;
 }
 
 export async function sealSecret(plaintext: string, hex: string): Promise<SealedSecret> {
   const iv = new Uint8Array(12);
   crypto.getRandomValues(iv);
+  const { key, tag } = await keyEntry(hex);
   const ciphertext = await crypto.subtle.encrypt(
     { name: "AES-GCM", iv },
-    await importKey(hex),
-    new TextEncoder().encode(plaintext),
+    key,
+    encoder.encode(plaintext),
   );
-  return { keyTag: await keyTag(hex), iv: base64(iv), data: base64(new Uint8Array(ciphertext)) };
+  return { keyTag: tag, iv: base64(iv), data: base64(new Uint8Array(ciphertext)) };
 }
 
 /// Decrypts with whichever configured key matches the seal's tag: current
@@ -65,18 +91,22 @@ export async function openSecret(
   currentHex: string,
   previousHex?: string,
 ): Promise<string> {
-  const tagOf = (hex: string) => keyTag(hex).catch(() => null);
-  let hex: string | null = null;
-  if (sealed.keyTag === (await tagOf(currentHex))) hex = currentHex;
-  else if (previousHex && sealed.keyTag === (await tagOf(previousHex))) hex = previousHex;
-  if (!hex) throw new Error("key");
+  const entryOf = (hex: string) => keyEntry(hex).catch(() => null);
+  let matched: KeyEntry | null = null;
+  const current = await entryOf(currentHex);
+  if (current && sealed.keyTag === current.tag) matched = current;
+  else if (previousHex) {
+    const previous = await entryOf(previousHex);
+    if (previous && sealed.keyTag === previous.tag) matched = previous;
+  }
+  if (!matched) throw new Error("key");
   try {
     const plaintext = await crypto.subtle.decrypt(
       { name: "AES-GCM", iv: unbase64(sealed.iv) },
-      await importKey(hex),
+      matched.key,
       unbase64(sealed.data),
     );
-    return new TextDecoder().decode(plaintext);
+    return decoder.decode(plaintext);
   } catch {
     throw new Error("decrypt");
   }

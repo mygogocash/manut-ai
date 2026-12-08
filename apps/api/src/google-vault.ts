@@ -28,6 +28,7 @@
 import { readJsonBody } from "./body";
 import { openSecret, sealSecret, type SealedSecret } from "./cred-crypto";
 import type { StoredConnectionRec } from "./cred-object";
+import { timingSafeEqual } from "./timing-safe";
 
 /// The vault's provider kind for the owner's Google account, connected with `drive.file` only.
 export const GOOGLE_PROVIDER = "gsheets";
@@ -312,10 +313,13 @@ function bindSheet(storage: DurableObjectStorage, tenant: string, body: Record<s
       !(sheet.url === null || (text(sheet.url, 512) && sheet.url.startsWith("https://")))) {
     return json({ error: "invalid_request" }, 400);
   }
+  const claim = body.claim;
   return storage.transactionSync(() => {
     const record = connectionFor(storage, tenant, body.id);
     if (record instanceof Response) return record;
-    if (record.sheetClaim?.token !== body.claim) return json({ error: "claim_lost" }, 409);
+    if (!record.sheetClaim || !timingSafeEqual(record.sheetClaim.token, claim)) {
+      return json({ error: "claim_lost" }, 409);
+    }
     const { sheetClaim: _claim, ...rest } = record;
     const made: SheetRef = { id: sheet.id as string, title: sheet.title as string, tab: sheet.tab as string,
       url: sheet.url as string | null, madeAt: new Date().toISOString() };
@@ -329,10 +333,11 @@ function bindSheet(storage: DurableObjectStorage, tenant: string, body: Record<s
 /// `POST /google/sheet-release` with exactly `{ id, claim }`: gives a claim back when no sheet was made under it.
 function releaseSheet(storage: DurableObjectStorage, tenant: string, body: Record<string, unknown>): Response {
   if (!hasExactly(body, ["id", "claim"]) || typeof body.claim !== "string") return json({ error: "invalid_request" }, 400);
+  const claim = body.claim;
   return storage.transactionSync(() => {
     const record = connectionFor(storage, tenant, body.id);
     if (record instanceof Response) return record;
-    if (record.sheetClaim?.token === body.claim) {
+    if (record.sheetClaim && timingSafeEqual(record.sheetClaim.token, claim)) {
       const { sheetClaim: _claim, ...rest } = record;
       storage.kv.put(`${CONN_PREFIX}${record.id}`, rest);
     }
