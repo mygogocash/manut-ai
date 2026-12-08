@@ -143,7 +143,7 @@ describe("the dialog", () => {
     const spy = vi.fn(() => {
       throw new Error("the store must stay shut");
     });
-    setChatStoreForTests({ get: spy, heads: spy, put: spy });
+    setChatStoreForTests({ get: spy, heads: spy, put: spy, remove: spy });
     renderToString(<OfferView onYes={() => {}} onNo={() => {}} />);
     expect(spy).not.toHaveBeenCalled();
   });

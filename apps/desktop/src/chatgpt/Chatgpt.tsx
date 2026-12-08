@@ -673,7 +673,9 @@ export function RemoveView({ name, busy, failed, onCancel, onConfirm }: RemoveVi
 }
 
 function OfferDialog() {
-  return (
+  // In a portal on the body like every other ChatGPT dialog: GptDialog makes the app's own root inert while it is open, so a
+  // dialog drawn inside that root would be inert itself and take no key or press.
+  return createPortal(
     <OfferView
       onNo={() => {
         markChatgptOffered();
@@ -683,7 +685,8 @@ function OfferDialog() {
         markChatgptOffered();
         openChatgpt({ kind: "import" });
       }}
-    />
+    />,
+    document.body,
   );
 }
 
