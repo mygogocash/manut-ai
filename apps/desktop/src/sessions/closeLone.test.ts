@@ -3,7 +3,7 @@
 // brings it back, closeGrace.ts) and closes an ended one at once. With the undo window Off a running program is left
 // alone, so the key falls through to closing the window instead of ending the program with no way back.
 import { describe, expect, it } from "vitest";
-import { closeLone } from "./SplitView";
+import { closeLone } from "./splitActions";
 import type { SessionRec } from "./agents";
 
 const rec = (over: Partial<SessionRec> = {}): SessionRec => ({ id: "s1", agent: "shell", cwd: "/w/a", startedAt: 1, status: "running", view: "terminal", ...over });

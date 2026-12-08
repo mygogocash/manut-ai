@@ -232,7 +232,7 @@ export function newShopState(setup: TemplateSetup | null, ownerMade: boolean): R
 }
 
 /// Whether a member is on: every worker is on in a shop kept from before members were chosen (`members` null).
-export function memberOn(team: Team, member: WorkerMember): boolean {
+function memberOn(team: Team, member: WorkerMember): boolean {
   return team.members === null || team.members.includes(member);
 }
 

@@ -36,7 +36,7 @@ const STEP: Readonly<Record<string, 1 | -1>> = { ArrowRight: 1, ArrowDown: 1, Ar
 
 /** Where a key moves the focus from option `i` of `n`, as the kit's segmented control moves it (Modes.tsx): the arrows step round, Home
  *  and End go to the ends. -1 for any other key, and for a key held with ⌘, ⌃ or ⌥, which stay the browser's and the app's. */
-export function stepTo(i: number, n: number, e: { key: string; altKey?: boolean; ctrlKey?: boolean; metaKey?: boolean }): number {
+function stepTo(i: number, n: number, e: { key: string; altKey?: boolean; ctrlKey?: boolean; metaKey?: boolean }): number {
   if (e.altKey || e.ctrlKey || e.metaKey) return -1;
   if (e.key === "Home") return 0;
   if (e.key === "End") return n - 1;

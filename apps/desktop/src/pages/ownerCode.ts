@@ -171,7 +171,7 @@ export class OwnerCodeFlow {
 }
 
 /** How often the screen looks at a code that is showing, in ms: the line that counts down moves once a second. */
-export const LOOK_EVERY_MS = 1000;
+const LOOK_EVERY_MS = 1000;
 
 /** What a window and a document give the look: the events it listens to. */
 export interface Listens {

@@ -307,9 +307,9 @@ export interface TileContext {
   onMenu?: (name: string | null) => void;
 }
 
-  /** One member's tile: the face, the name, the role, the status and what is going on, opening the member's chat, with the menu
+  /** One member's tile: the face, the name, the role, the status and what is going on, opening the member's own page, with the menu
    *  beside it. A plain function, so the elements are the view's own. */
-export function memberTile(m: TeamRow, { menu, joined, now, twice, offline, onMenu }: TileContext) {
+function memberTile(m: TeamRow, { menu, joined, now, twice, offline, onMenu }: TileContext) {
     const open = menu === m.name && !!m.menu?.length;
     const restarts = !!m.menu?.some((a) => a.action === "restart" || a.action === "start");
     const detail = tileDetail(m.line, now);

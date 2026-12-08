@@ -502,10 +502,14 @@ fn wall_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
-/// The page built its server for this API origin (item 206b): answers are checked against its relying party from now on,
-/// and every challenge the last server issued is spent. `invalid` for an origin that is not one a phone's page lives at.
+/// The page built its server (item 206b): answers are checked from now on against the relying party of the API origin the
+/// shell kept when the switch turned on (item 206d, `remote_relay::kept_origin`), never one the page names, and every
+/// challenge the last server issued is spent. `off` with no origin kept (the switch off), and `invalid` for one that is not
+/// an origin a phone's page lives at.
 #[tauri::command]
-pub fn remote_passkey_begin(origin: String) -> Result<(), String> {
+pub fn remote_passkey_begin(webview: tauri::Webview) -> Result<(), String> {
+    crate::remote_relay::main_only(&webview)?;
+    let origin = crate::remote_relay::kept_origin().ok_or(crate::remote_channel::word::OFF)?;
     let rp = Rp::of_origin(&origin).ok_or("invalid")?;
     with(|g| g.begin(rp));
     Ok(())

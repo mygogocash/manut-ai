@@ -7,7 +7,7 @@ import type { OfflinePendingRemoval, OfflineStore } from "../offline/model";
 export type PendingRemovalStage = OfflinePendingRemoval["stage"];
 
 export const MAX_PENDING_REMOVALS = 64;
-export const PENDING_REMOVALS_STORAGE_KEY = "manut.chat.pendingRemovals.v1";
+const PENDING_REMOVALS_STORAGE_KEY = "manut.chat.pendingRemovals.v1";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -33,7 +33,7 @@ function parsePendingRemoval(item: unknown): OfflinePendingRemoval | null {
 }
 
 /** Validates and deduplicates raw pending removal records by `(workspace, chatId)`. */
-export function sanitizePendingRemovals(raw: unknown): OfflinePendingRemoval[] {
+function sanitizePendingRemovals(raw: unknown): OfflinePendingRemoval[] {
   if (!Array.isArray(raw)) return [];
   const seen = new Set<string>();
   const out: OfflinePendingRemoval[] = [];
@@ -50,7 +50,7 @@ export function sanitizePendingRemovals(raw: unknown): OfflinePendingRemoval[] {
 }
 
 /** Counts valid unique `(workspace, chatId)` records without truncating at `MAX_PENDING_REMOVALS`. */
-export function countValidPendingRemovals(raw: unknown): number {
+function countValidPendingRemovals(raw: unknown): number {
   if (!Array.isArray(raw)) return 0;
   const seen = new Set<string>();
   for (const item of raw) {

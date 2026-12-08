@@ -776,7 +776,7 @@ async function readShop(env: RoutineEnv, tenant: string): Promise<PilotShopRecor
 /// How a night reply under the allowance went, for the run's tests and nothing else: nothing was opened (`kept`, with
 /// why), the ordinary request was opened and waits for the owner (`asks`, with approval-core's reason), or the allowance
 /// settled it and the send began (`sent`, with whether LINE confirmed it).
-export type AllowedReply =
+type AllowedReply =
   | { result: "kept"; why: string }
   | { result: "asks"; actionId: string; why: string }
   | { result: "sent"; actionId: string; confirmed: boolean };
@@ -796,7 +796,7 @@ export type AllowedReply =
 ///    owner, who gets its card on LINE as for any proposed reply.
 /// 5. A reply it settled is sent through the broker's begin gate and finish, as an approved link's is, and the log says the
 ///    allowance approved it (`reply.allowed`: the decision, not LINE's delivery, which `confirmed` reports), naming the reply's action, whose record keeps its exact text.
-export async function replyUnderAllowance(env: RoutineEnv, tenant: string, routineId: string, messageId: string,
+async function replyUnderAllowance(env: RoutineEnv, tenant: string, routineId: string, messageId: string,
   draft: DraftJSON, flags: () => Promise<RunFlags>): Promise<AllowedReply> {
   if (draft.send?.answer !== "ask") return { result: "kept", why: "practice" };
   const current = await flags();

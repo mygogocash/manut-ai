@@ -15,7 +15,7 @@ import { answerArtifactAsk, askToShareChat, withdrawArtifactAsk } from "../runti
 import type { ChatSharePlan, ChatShareTarget } from "../runtime/chatLinks";
 import type { ConversationRef } from "../threads/removeAsk";
 
-export type SharePhase = "loading" | "ready" | "creating" | "made" | "error";
+type SharePhase = "loading" | "ready" | "creating" | "made" | "error";
 
 export interface ShareState {
   /** The chat the dialog is about; null while it is closed. */
@@ -137,6 +137,12 @@ export class ShareChatFlow {
       this.set({ phase: "made", url });
     } catch (e) {
       if (turn !== this.turn) return;
+      if (isBridgeError(e) && e.code === "unconfirmed") {
+        // The yes was sent and its answer was lost, so a link may exist. No fresh ask is opened: pressing again could make a second
+        // link. The dialog says so and points to the list of open links, where the person sees it and stops it.
+        this.set({ phase: "error", error: words(e) });
+        return;
+      }
       // A refused or failed press leaves the dialog where it was, with a fresh ask for the same plan, so a second press asks again.
       this.set({ phase: "ready", error: e instanceof Error && !isBridgeError(e) ? e.message : words(e) });
       await this.reask(turn);

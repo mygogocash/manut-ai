@@ -113,7 +113,7 @@ const kubectl = (k: Known): Known => ({ flags: `${KUBECTL_FLAGS} ${k.flags ?? ""
 
 const helm = (k: Known): Known => ({ flags: `${HELM_FLAGS} ${k.flags ?? ""}`, values: `${HELM_VALUES} ${k.values ?? ""}`, optional: k.optional });
 
-export const READ_OPTIONS: Record<string, Known> = {
+const READ_OPTIONS: Record<string, Known> = {
   // macOS's cat (BSD): `-l` only locks what it writes to. Its other options number lines or show what cannot be seen.
   cat: { flags: "-b -e -l -n -s -t -u -v" },
   // macOS's ls (BSD): each letter only chooses what is listed and how. `-D` takes a strftime format, and `--color` the

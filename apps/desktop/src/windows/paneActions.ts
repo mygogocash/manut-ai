@@ -11,14 +11,14 @@ import type { ViewState } from "./viewClient";
 
 /** The editor's words reach main this long after the last key, and at least this often while the person keeps typing, as the box's do. */
 export const FILE_MS = 300;
-export const FILE_MAX_MS = 1_500;
+const FILE_MAX_MS = 1_500;
 /** How long a return waits for an edit to reach main before it gives up and leaves the lane where it is. */
 export const FILE_FLUSH_MS = 3_000;
 /** How long the pane says it is asking, after main took a read, before it says the page did not come. */
 export const ASK_MS = 5_000;
 
 /** What a person is told in the pane, by the key `second.pane*` or `second.file*` of its words. */
-export type PaneNote = "not_read" | "not_kept";
+type PaneNote = "not_read" | "not_kept";
 
 /** The pane's text so far: the pages of one resource that this window has asked for, joined from the top. */
 export interface PageState {

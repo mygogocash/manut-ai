@@ -21,7 +21,7 @@ import { encode, pagesOf, type EndWhy, type Message, type Page } from "./termina
 
 /** A display that took in nothing for this long is gone or hung: the terminal is the main window's again. Generous, since a window
  *  that is minimised or in the background still answers, only more slowly. */
-export const STALL_MS = 30_000;
+const STALL_MS = 30_000;
 /** An idle display is sent its state this often, which is also how the shell's refusal of a window that no longer exists is heard
  *  (a publish to a revoked registration fails), so a window closed or crashed with nothing printing is noticed within seconds. */
 export const KEEPALIVE_MS = 2000;
@@ -30,7 +30,7 @@ export const POLL_MS = 1000;
 /** Finished receipts kept for the window to read; older ones are released to the shell, which keeps its high-water mark. */
 export const KEEP_RECEIPTS = 4;
 /** How much output goes in one message (raw bytes; the pages that carry it are larger by JSON and base64). */
-export const RUN_BYTES = 16 * 1024;
+const RUN_BYTES = 16 * 1024;
 /** Intents handled in one pass, so a flood of keys cannot hold the pass that publishes the screen. */
 const PER_PASS = 16;
 /** How many times the end tells the shell an outcome main holds, a poll apart, before it gives up (train 18 review): as a page the shell

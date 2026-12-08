@@ -182,7 +182,7 @@ export function recentParts(
 
 /** The groups the sidebar's chats sit in (chat.md, "Rename, pin, share or delete a chat": Today, Yesterday, This week, Earlier). */
 export type ChatDay = "today" | "yesterday" | "week" | "earlier";
-export const CHAT_DAYS: readonly ChatDay[] = ["today", "yesterday", "week", "earlier"];
+const CHAT_DAYS: readonly ChatDay[] = ["today", "yesterday", "week", "earlier"];
 
 /** How many chats the list draws at first, and how many more each time the person scrolls to its end (chat.md: "the list loads
  *  50 at a time as you scroll"). */

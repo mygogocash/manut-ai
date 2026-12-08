@@ -2048,6 +2048,11 @@ export class HttpHost {
       // Writes: answering an ask, through the decide route, and a helper passing one on.
       "approval.respond": (p) => (member(p), this.answer(p.request_id, p.choice)),
       "approval.pass_on": (p) => (member(p), this.passOn(p.request_id, p.note)),
+      // Change and Ask again (item 237n) are not here yet: the API never revises a reply (a changed reply is a new proposal,
+      // apps/api/src/task-object.ts) and has no route to prepare an ask again, so its asks carry neither `words` nor `ask_again`
+      // and the card offers neither. A request for one anyway is refused with nothing sent.
+      "approval.revise": notYet,
+      "approval.ask_again": notYet,
       "shops.list": () => this.shopList(),
       "shops.switch": (p) => this.switchTo(p.shop),
       "shops.make": (p) => this.makeShop(p),
@@ -2183,6 +2188,11 @@ export class HttpHost {
       "team.removal": (p) => this.memberRemoval(p.member, p.shop),
       "team.removalDecision": (p) => this.decideMemberRemoval(p.approval, p.approve, p.shop),
       "team.remove": (p) => this.removeMember(p.member, p.approval, p.shop),
+      // A member's powers set to Never (item 237m) are kept by Practice only until the API keeps a choice for each member and its
+      // workers read it in `decide`: answered as no such op, so the member's page offers no choice here rather than one the
+      // members would not keep.
+      "team.powers": () => { throw new OpError("unknown_op", t("rt.notFound")); },
+      "team.setPower": () => { throw new OpError("unknown_op", t("rt.notFound")); },
       // What the team knows: the shop's facts, read and changed with the owner's session (memory.ts). Held in the page that asked,
       // and in no read of the shop that is kept.
       ...memoryHandlers(this.ownerLink()),

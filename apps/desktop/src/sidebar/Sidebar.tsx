@@ -67,10 +67,10 @@ export type PlaceRow = Exclude<SideRow, "search" | "more">;
 
 /** Highest visible number drawn in the Needs you pill (matches the Dock badge cap); higher counts show "99+" while the
  *  button's accessible name keeps the exact count (item 237v). */
-export const NEEDS_CAP = 99;
+const NEEDS_CAP = 99;
 
 /** Visible text of the Needs you count pill: exact up to 99, then "99+". */
-export const needsCountText = (n: number): string => (n > NEEDS_CAP ? `${NEEDS_CAP}+` : String(n));
+const needsCountText = (n: number): string => (n > NEEDS_CAP ? `${NEEDS_CAP}+` : String(n));
 
 const WORDS: Record<Exclude<SideRow, "more">, Key> = {
   new: "menu.newChat",

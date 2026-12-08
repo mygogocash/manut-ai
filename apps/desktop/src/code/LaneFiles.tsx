@@ -13,7 +13,7 @@ import { FileEditor } from "./FileEditor";
 import { FileTabs } from "./FileTabs";
 import { FolderTree } from "./FolderTree";
 import { PAGE_ROWS } from "./fileTree";
-import { FILES_TREE_PX, isFolded } from "./filesLayout";
+import { DOUBLE_CLICK_MS, FILES_TREE_PX, isFolded } from "./filesLayout";
 import { FileActions } from "./fileEdit";
 import { FileActionDialog } from "./FileActions";
 import { ReadOnlyFile } from "./ReadOnlyFile";
@@ -71,15 +71,40 @@ function LaneFilesView(p: FilesViewProps) {
     if (wantReader.current || !at || at === document.body || !treeCol.current?.contains(at)) reader.current?.focus({ preventScroll: true });
     wantReader.current = false;
   }, [filePath]);
-  const choose = (open: (path: string) => void) => (path: string) => {
-    if (folded) { wantReader.current = true; setTreeOpen(false); }
+  // A click opens a preview at once, but the folded tree stays for the time a double click takes, so the second click reaches the row and
+  // keeps the tab. The tree closes then, or at once on the double click. Unmounting the row on the first click lost every double click.
+  const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const stopTimer = () => { if (closeTimer.current !== null) { clearTimeout(closeTimer.current); closeTimer.current = null; } };
+  useEffect(() => stopTimer, []);
+  // The file takes the focus before the row that holds it goes; a file still opening takes it when it has loaded (`wantReader`).
+  const foldAway = () => { stopTimer(); wantReader.current = true; reader.current?.focus({ preventScroll: true }); setTreeOpen(false); };
+  const choose = (open: (path: string) => void, keep: boolean) => (path: string) => {
     open(path);
+    if (!folded) return;
+    stopTimer();
+    if (keep) foldAway(); else closeTimer.current = setTimeout(foldAway, DOUBLE_CLICK_MS);
   };
+  const query = useRef<HTMLInputElement>(null);
+  // Back to the files removes the button, or the result, that holds the focus, so the query field (which stays) takes it first.
+  const back = () => { query.current?.focus(); p.onBack(); };
   const onColumnKey = (e: React.KeyboardEvent) => {
     if (e.key !== "Escape") return;
-    if (p.search) { e.stopPropagation(); p.onBack(); return; }
-    if (folded && treeOpen) { e.stopPropagation(); setTreeOpen(false); foldButton.current?.focus(); }
+    if (p.search) { e.stopPropagation(); back(); return; }
+    if (folded && treeOpen) { e.stopPropagation(); stopTimer(); setTreeOpen(false); foldButton.current?.focus(); }
   };
+  // The folded tree is an overlay that is not modal: Tab out of it would land on the tabs and toolbar it covers, which cannot be seen, so
+  // the tree closes when the focus goes anywhere but the tree or its own button (which sits just before the tabs). Watched as focus
+  // arrives, so a window that merely lost the focus, or a control removed under it, leaves the tree as it is.
+  useEffect(() => {
+    if (!folded || !treeOpen) return;
+    const arrived = (e: FocusEvent) => {
+      const to = e.target as Node | null;
+      if (!to || treeCol.current?.contains(to) || to === foldButton.current || to === document.body) return;
+      stopTimer(); setTreeOpen(false);
+    };
+    document.addEventListener("focusin", arrived);
+    return () => document.removeEventListener("focusin", arrived);
+  }, [folded, treeOpen]);
   const paths = p.state.files?.paths ?? [];
   // Only a small visible slice of rows is drawn; the shell and Quick open retain the full bounded list.
   const [limit, setLimit] = useState(PAGE_ROWS);
@@ -95,7 +120,7 @@ function LaneFilesView(p: FilesViewProps) {
         {p.onNew && <Button kind="icon" label={t("files.new")} onClick={p.onNew} testId="lane-file-new"><Icon name="file-plus" size={14} /></Button>}
       </div>
       <form className="lf-bar" onSubmit={(e) => { e.preventDefault(); p.onSearch(); }}>
-        <input className="st-input" aria-label={t("files.find")} placeholder={t("files.findPh")} value={p.query} onChange={(e) => p.onQuery(e.target.value)} maxLength={4096} data-testid="lane-files-query" />
+        <input className="st-input" aria-label={t("files.find")} placeholder={t("files.findPh")} value={p.query} onChange={(e) => p.onQuery(e.target.value)} maxLength={4096} ref={query} data-testid="lane-files-query" />
         <Button type="submit" disabled={!p.query.length || p.searching}>{t("files.find")}</Button>
       </form>
       {(p.state.reading || p.searching || p.state.opening) && <p role="status">{t("files.loading")}</p>}
@@ -104,16 +129,16 @@ function LaneFilesView(p: FilesViewProps) {
       {p.state.files?.cut && <p role="status" data-testid="lane-files-cut">{t("files.listCut")}</p>}
       {p.state.files?.marks === null && <p role="status" className="mut" data-testid="lane-files-marks-unread">{t("files.marksUnread")}</p>}
       {p.search ? <>
-        <Button kind="quiet" onClick={p.onBack} testId="lane-files-back">{t("files.treeBack")}</Button>
+        <Button kind="quiet" onClick={back} testId="lane-files-back">{t("files.treeBack")}</Button>
         {p.search.cut && <p role="status">{t("files.searchCut")}</p>}
         {!p.search.hits.length && <p>{t("files.noMatches")}</p>}
         <ul className="lf-list" aria-label={t("files.find")} data-testid="lane-files-results">{p.search.hits.map((h, i) => <li key={`${h.path}:${h.row}:${i}`}>
-          <button type="button" onClick={() => choose(p.onPick)(h.path)} className="lf-hit"><span className="mono">{h.path}:{h.row}</span><span>{h.text}</span></button>
+          <button type="button" onClick={() => choose(p.onPick, false)(h.path)} className="lf-hit"><span className="mono">{h.path}:{h.row}</span><span>{h.text}</span></button>
         </li>)}</ul>
       </> : <>
         {p.state.files && !paths.length && <p>{t("files.empty")}</p>}
         {p.state.files && !!paths.length && <FolderTree files={p.state.files} open={p.state.open} selected={p.state.selected} limit={limit}
-          onToggle={p.onToggle} onPick={choose(p.onPick)} onKeep={choose(p.onKeep)} onMore={setLimit} />}
+          onToggle={p.onToggle} onPick={choose(p.onPick, false)} onKeep={choose(p.onKeep, true)} onMore={setLimit} />}
       </>}
     </aside>}
     <section className="lf-main" data-testid="lane-files-main">

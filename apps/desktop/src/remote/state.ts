@@ -318,7 +318,13 @@ export function remoteMac(deps?: RemoteMacDeps): RemoteMac {
       door: shellDoor(),
       localDoor: shellLocalDoor(),
       // The gate in the Rust core (item 206): every phone request is admitted by it as well as by the page.
-      ...(inTauri() ? { core: shellGate(async (cmd, args) => (await import("@tauri-apps/api/core")).invoke(cmd, args)) } : {}),
+      // Since item 206d the relay's socket is the shell's too, and its events come over a Tauri channel.
+      ...(inTauri() ? { core: shellGate(async (cmd, args) => (await import("@tauri-apps/api/core")).invoke(cmd, args), async (onEvent) => {
+        const { Channel } = await import("@tauri-apps/api/core");
+        const channel = new Channel<unknown>();
+        channel.onmessage = onEvent;
+        return channel;
+      }) } : {}),
       pushes: localPushStore(),
       // Webhook addresses (item 109): a delivery the relay held starts its workflow only through the workflows' own checks.
       hooks: appHookDesk,

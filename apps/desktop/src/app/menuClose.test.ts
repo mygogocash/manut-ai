@@ -28,6 +28,8 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: async (command: string) => void
 vi.mock("../state/store", () => ({ getStore: () => ({ getState: () => ({ ui: { view: "chat", session: null } }) }) }));
 vi.mock("../terminal/state", () => ({ closePane: () => {}, getTermPanel: () => ({ open: false, tabs: [], active: "" }) }));
 vi.mock("../sessions/splitState", () => ({ getSplit: () => ({ groups: [] }), groupOf: () => null, splitPaneOf: () => null }));
+// the split actions pull in the sessions and the store; this test never reaches them (no split, no terminal is open)
+vi.mock("../sessions/splitActions", () => ({ closeLone: () => false, leaveSplit: () => {} }));
 
 /** The page as the desktop shell runs it, with a fresh copy of the module (it keeps one listener per page). */
 async function page() {

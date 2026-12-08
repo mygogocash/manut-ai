@@ -72,11 +72,11 @@ export function cardButtons(card: KitCard | null, choices: readonly ApprovalChoi
 }
 
 /** A button of Kit's card. "Always allow in this project" allows this one ask once, then keeps the rule. */
-export type KitButton = CardButton;
+type KitButton = CardButton;
 
 /** The canvas's buttons, the safe answer first, as every ask card here orders them (Allow once is drawn as the card's
  *  one black button, chat/cards/cards.css; the order is this). */
-export function kitButtons(card: KitCard, choices: readonly ApprovalChoice[]): KitButton[] {
+function kitButtons(card: KitCard, choices: readonly ApprovalChoice[]): KitButton[] {
   const out: KitButton[] = [];
   if (choices.includes("deny")) out.push({ choice: "deny", label: "kit.ask.no", key: "1" });
   if (choices.includes("once")) {

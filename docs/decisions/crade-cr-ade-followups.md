@@ -1,0 +1,11 @@
+# Item crade: CodeRabbit's findings on merged #819, #826 and #827
+
+| Date | Decision | Why | By | Undo by |
+| --- | --- | --- | --- | --- |
+| 8 Dec 2026 | A saved lane switcher on a key without Shift keeps Shift plus that key against Search's second default: `givesWay` compares the other action's effective chords (`held`), not its stored ones | Before Search took ⇧⌘P that press opened the switcher backward; a saved key stays the person's | Claude | `app/keys.ts` `givesWay`, and its test in `keys.test.ts` |
+| 8 Dec 2026 | `isAppKey` also holds Ctrl+Shift+P back from xterm off macOS | A program that asked for Kitty key encoding made xterm encode the key and stop it before the page's listener; the key is no program's. Ctrl+K stays the terminal's | Claude | `sessions/term/engine-input.ts` `isAppKey`, and its test |
+| 8 Dec 2026 | Only one answer to a tab's close question is taken at a time, and Discard is refused while the buffer is busy | A Discard during Save and close force-closed a tab whose words were still held when the save then failed | Claude | `code/FileTabs.tsx` `answer` and `answeringNow` |
+| 8 Dec 2026 | A tab that closes cleanly ends its edit session and releases its buffer (`settle`) | A buffer left `editing` refused the file's newer words when the tab was opened again | Claude | `code/FileTabs.tsx` `settle` |
+| 8 Dec 2026 | The last tab's close moves focus to the fold button, or the tree's Quick open button, before the tab goes | No control received focus when no tab was left | Claude | `code/FileTabs.tsx` `leaveLast` and `fallback` |
+| 8 Dec 2026 | In the folded tree a single click opens the preview at once and the tree closes after `DOUBLE_CLICK_MS` (350), at once on a double click; the tree also closes when focus arrives anywhere but the tree or its button; Back to files focuses the query field first | Unmounting the row on the first click lost every double click; Tab went to covered controls; the focused button was removed with no target for focus | Claude | `code/LaneFiles.tsx` `choose`, `back` and the `focusin` effect; `code/filesLayout.ts` `DOUBLE_CLICK_MS` |
+| 8 Dec 2026 | The Board spec waits for each lane's own status mark, not the header's Ready | The header reads Ready between the first turn and the held /kit follow-up | Claude | `e2e/lane-board.spec.ts` |

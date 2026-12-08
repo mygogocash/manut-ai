@@ -20,7 +20,7 @@ export type ChatFileMediaType = (typeof CHAT_FILE_MEDIA_TYPES)[number];
 
 /// Why a file was refused, as the route will answer it (400, `docs/buddy-files.md`,
 /// "The API"). A refusal names a code and a limit, never anything from the file.
-export type ChatFileRefusal =
+type ChatFileRefusal =
   | { error: "unsupported_file" }
   | { error: "file_too_big"; maxBytes: number }
   | { error: "image_too_large"; maxEdgePx: number }
@@ -29,7 +29,7 @@ export type ChatFileRefusal =
 
 /// A file that may be sent: its kind, its measure for the hold, and the bytes to
 /// send, which for a picture are the file with its metadata taken out.
-export type MeasuredChatFile = {
+type MeasuredChatFile = {
   mediaType: ChatFileMediaType;
   measure: AttachmentMeasure;
   bytes: Uint8Array;

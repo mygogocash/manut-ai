@@ -265,7 +265,7 @@ export type OwnerCard = {
   generation?: number;
 };
 
-export type OwnerBriefState = "sending" | "sent" | "failed" | "unknown" | "skipped";
+type OwnerBriefState = "sending" | "sent" | "failed" | "unknown" | "skipped";
 
 /// One morning brief, at most one per shop, Bangkok date and owner link.
 /// `skipped` is a day with nothing to say, when nothing is sent. `attempts`

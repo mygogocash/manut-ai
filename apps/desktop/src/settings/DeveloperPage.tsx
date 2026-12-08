@@ -215,7 +215,7 @@ export function DeveloperView(p: DeveloperViewProps) {
 }
 
 /** The second window's switch (item 163n): off by default, and kept on this computer. */
-export function SecondWindowRow() {
+function SecondWindowRow() {
   const on = useSecondWindowOn();
   return (
     <Row title={t("dev.secondWindow")} hint={t("dev.secondWindowHint")}>

@@ -11,7 +11,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { inTauri } from "../lib/tauri";
 
-export interface PreviewVault {
+interface PreviewVault {
   /** Keep `value` as `name` for the project of `folder`. Rejects with the shell's word (`bad_name`, `bad_value`, `keychain`). */
   save(folder: string, name: string, value: string): Promise<void>;
   /** Forget `name` for the project of `folder`: the preview runs on its sample again. */
@@ -62,7 +62,7 @@ export class MockPreviewVault implements PreviewVault {
 }
 
 let vault: PreviewVault | null = null;
-export const getPreviewVault = (): PreviewVault => (vault ??= inTauri() ? new TauriPreviewVault() : new MockPreviewVault());
+const getPreviewVault = (): PreviewVault => (vault ??= inTauri() ? new TauriPreviewVault() : new MockPreviewVault());
 /** For a test: the vault the page uses. */
 export const setPreviewVault = (v: PreviewVault | null): void => {
   vault = v;

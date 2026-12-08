@@ -7,7 +7,7 @@ import { Loading } from "./ui/owner";
 /// English loading labels for the two lazy route boundaries (`/app/` and `/ops` are English-only, matching
 /// `ErrorBoundary.tsx`'s `FAILED_WORDS`; keeping these local avoids pulling `@manut/mobile-ui` or `ops/words/*`
 /// into the `/` entry chunk).
-export const LAZY_ROUTE_WORDS = {
+const LAZY_ROUTE_WORDS = {
   app: "Opening Manut AI",
   ops: "Opening console",
 } as const;

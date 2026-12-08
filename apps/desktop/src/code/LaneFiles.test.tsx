@@ -1,6 +1,10 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { expect, it } from "vitest";
+import { beforeAll, expect, it } from "vitest";
+import { markdownRenderer } from "../chat/parts/Markdown";
+
+// Markdown loads its renderer on first use (item rfb3); these tests draw it at once, so it is loaded first.
+beforeAll(() => markdownRenderer.load());
 import { ReadOnlyFile } from "./LaneFiles";
 import type { FileView } from "./fileRead";
 const draw = (over: Partial<FileView>) => renderToStaticMarkup(createElement(ReadOnlyFile, { file: { path: "a.txt", kind: "text", content: "plain", cut: false, ...over } }));
