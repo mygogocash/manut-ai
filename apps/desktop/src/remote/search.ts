@@ -11,13 +11,13 @@
 // here writes to the journal, the projector, a phone's record or the console. The rule of matching, the order (waiting asks
 // first, then newest first) and the bounds on one search are `@manut/machine-client`'s `searchChats`, shared with Practice
 // mode's pretend Mac.
-import { readLimit, readQuery, searchChats } from "@manut/machine-client";
+import { readLimit, readQuery, readScope, searchChats } from "@manut/machine-client";
 import { maskSecrets } from "../lib/secrets";
 import { searchTexts } from "./project";
 import type { ChatSources } from "./serve";
 
 /** The fields a `search` may carry besides `t` and `id`. */
-const FIELDS = ["t", "id", "q", "limit"];
+const FIELDS = ["t", "id", "q", "limit", "scope"];
 
 /** The answer to one `search` request: `found` with its hits and whether it stopped early, or the word for a malformed one.
  *  `now` is the Mac's clock in milliseconds, which bounds the search's time. */
@@ -25,7 +25,8 @@ export function answerSearch(chats: ChatSources, request: Readonly<Record<string
   if (Object.keys(request).some((key) => !FIELDS.includes(key))) return "malformed";
   const q = readQuery(request.q);
   const limit = readLimit(request.limit);
-  if (q === null || limit === null) return "malformed";
-  const found = searchChats(chats.list().map((source) => ({ chat: source.key, texts: searchTexts(source) })), q, { limit, now, mask: maskSecrets });
+  const scope = readScope(request.scope);
+  if (q === null || limit === null || scope === null) return "malformed";
+  const found = searchChats(chats.list().map((source) => ({ chat: source.key, texts: searchTexts(source) })), q, { limit, scope, now, mask: maskSecrets });
   return { hits: [...found.hits], partial: found.partial };
 }
