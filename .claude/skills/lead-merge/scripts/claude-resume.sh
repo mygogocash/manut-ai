@@ -16,8 +16,13 @@ out=/tmp/lead-cc/claude; mkdir -p -m 700 "$out"; chmod 700 /tmp/lead-cc "$out"
 # The folder must be this user's own and closed to everyone else before a brief is read from it or a report written:
 # a brief is a helper's instructions, and /tmp is shared, so a folder someone else made first could hand a helper
 # words of theirs (the security review of 4 Dec). chmod cannot fix another user's folder, so check and stop.
+# A folder's permission bits in octal. BSD stat (macOS, where the lead runs these) spells it `-f %Lp`; GNU stat (Linux, where
+# CI runs these scripts' tests) reads `-f` as "the file system's" and needs `-c %a`, so ask which one this is first.
+mode_of() {
+  if stat -c %a / >/dev/null 2>&1; then stat -c %a "$1"; else stat -f %Lp "$1"; fi
+}
 for dir in /tmp/lead-cc "$out"; do
-  [ -O "$dir" ] && [ ! -L "$dir" ] && [ "$(stat -f %Lp "$dir")" = 700 ] || { echo "$dir is not this user's own, mode 700: not starting" >&2; exit 1; }
+  [ -O "$dir" ] && [ ! -L "$dir" ] && [ "$(mode_of "$dir")" = 700 ] || { echo "$dir is not this user's own, mode 700: not starting" >&2; exit 1; }
 done
 cd "$wt" || exit 1
 ulimit -n 65536 2>/dev/null || true
