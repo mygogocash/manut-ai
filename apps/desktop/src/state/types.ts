@@ -211,6 +211,9 @@ export interface SentFile {
 export interface OutFile extends SentFile {
   attach: AttachKind;
   read: () => Promise<string>;
+  /** The file's own bytes, where `read` gives them changed (a picture sent smaller). Set aside saves these, so a draft keeps the
+   *  original and the smaller copy is made only when the message goes (item 324b). */
+  readOriginal?: () => Promise<string>;
   /** When the file was last changed (ms), where the box knows it. Set aside keeps it with the saved copy, so the file comes back from
    *  Drafts as the same file (`fileSig`) and not as one made at the moment it was read back. */
   modified?: number;

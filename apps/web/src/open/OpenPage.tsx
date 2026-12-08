@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useApiSetup } from "../api";
 import { ActionLink, LinkActions, LinkCard, LinkPage } from "../ui/link";
 import { linkLocale } from "../ui/locale";
-import { appPath, desktopLink, type ChatRef } from "./chatLink";
+import { appPath, desktopLink, isChatRef, type ChatRef } from "./chatLink";
 import { DEMO_OPEN_TOKENS } from "./demo";
 import { openStrings } from "./strings";
 
@@ -72,8 +72,18 @@ export function OpenPage({ token }: { token: string }) {
   );
 }
 
+const DESKTOP_CHAT_PREFIX = "manut://chat/";
+
+/// Accepts only a strict `manut://chat/<workspace>/<chat>` hand-off URL whose two ids satisfy `isChatRef`.
+export function isSafeDesktopChatLink(url: string): boolean {
+  if (!url.startsWith(DESKTOP_CHAT_PREFIX) || /[\s\u0000-\u001f\u007f-\u009f]/.test(url)) return false;
+  const parts = url.slice(DESKTOP_CHAT_PREFIX.length).split("/");
+  return parts.length === 2 && isChatRef(parts[0] ?? "", parts[1] ?? "");
+}
+
 /// Opens an address in this tab: what trying the desktop app's link does. Tests pass their own.
 function assign(url: string): void {
+  if (!isSafeDesktopChatLink(url)) return;
   window.location.assign(url);
 }
 
@@ -83,10 +93,12 @@ export function OpenChatPage({ chat, tryApp = assign }: { chat: ChatRef | null; 
   const s = openStrings(locale);
   const practice = mode === "fake" ? s.practiceMode : null;
   const [late, setLate] = useState(false);
+  // Validate the ChatRef at this boundary too so a malformed workspace or chat id can never enter `tryApp` or `<ActionLink href>`.
+  const validChat = chat && isChatRef(chat.workspace, chat.chat) ? chat : null;
   // The app's link is tried once per page, even where React runs an effect twice.
   const tried = useRef(false);
-  const workspace = chat?.workspace ?? null;
-  const id = chat?.chat ?? null;
+  const workspace = validChat?.workspace ?? null;
+  const id = validChat?.chat ?? null;
   useEffect(() => {
     if (workspace === null || id === null) return;
     if (!tried.current && mode !== "fake") {
@@ -97,7 +109,7 @@ export function OpenChatPage({ chat, tryApp = assign }: { chat: ChatRef | null; 
     return () => clearTimeout(timer);
   }, [workspace, id, mode, tryApp]);
 
-  if (!chat) {
+  if (!validChat) {
     return (
       <LinkPage title={s.tabMissing} locale={locale} practice={practice}>
         <LinkCard title={s.missingTitle}>
@@ -118,7 +130,7 @@ export function OpenChatPage({ chat, tryApp = assign }: { chat: ChatRef | null; 
           <>
             <p className="hint">{s.ifNothing}</p>
             <LinkActions>
-              <ActionLink kind="primary" href={appPath(chat)}>
+              <ActionLink kind="primary" href={appPath(validChat)}>
                 {s.useBrowser}
               </ActionLink>
             </LinkActions>

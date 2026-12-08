@@ -200,6 +200,10 @@ describe.each(shapes)("the cloud client over %s's transport", (_name, shape) => 
     const replay = shape(() => ({ status: 409, body: { error: "already_decided", linkId: "chl-1" } }));
     expect(await cloudClient(replay.transport).chatLinkDecide({ workspace: "t_1", approval: "a1", seenRevision: 1, approve: true }))
       .toEqual({ ok: false, refusal: { kind: "refused", status: 409, code: "already_decided", linkId: "chl-1" } });
+    // Item 331g: the chat changed after the ask, so the yes shared nothing. A refusal, not a lost answer: ask again.
+    const changed = shape(() => ({ status: 409, body: { error: "thread_changed" } }));
+    expect(await cloudClient(changed.transport).chatLinkDecide({ workspace: "t_1", approval: "a1", seenRevision: 1, approve: true }))
+      .toEqual({ ok: false, refusal: { kind: "refused", status: 409, code: "thread_changed" } });
     const helper = shape(() => ({ status: 403, body: { error: "not_yours" } }));
     expect(await cloudClient(helper.transport).chatLinkAsk("t_1", "cht-1", false))
       .toEqual({ ok: false, refusal: { kind: "refused", status: 403, code: "not_yours" } });
@@ -249,6 +253,58 @@ describe("the web's transport", () => {
 
   it("forgets nothing of its own: the server's sign-out answer clears the cookies", async () => {
     expect(await webTransport({ origin: ORIGIN, fetch: vi.fn() }).forget()).toBe(true);
+  });
+
+  it("strips trailing slashes in linear time without regex backtracking (CodeQL #69)", async () => {
+    const capture = async (origin: string): Promise<string> => {
+      let seenUrl = "";
+      const fetch = vi.fn(async (input: RequestInfo | URL) => {
+        seenUrl = String(input);
+        return new Response(JSON.stringify({ sent: true, expiresIn: 600, resendIn: 60 }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      });
+      await cloudClient(webTransport({ origin, fetch })).requestCode("fon@example.com");
+      return seenUrl;
+    };
+
+    expect(await capture("")).toBe("/v1/auth/email/code");
+    expect(await capture("/")).toBe("/v1/auth/email/code");
+    expect(await capture("///")).toBe("/v1/auth/email/code");
+    expect(await capture(ORIGIN)).toBe(`${ORIGIN}/v1/auth/email/code`);
+    expect(await capture(`${ORIGIN}/`)).toBe(`${ORIGIN}/v1/auth/email/code`);
+    expect(await capture(`${ORIGIN}///`)).toBe(`${ORIGIN}/v1/auth/email/code`);
+    expect(await capture(`${ORIGIN}/base//`)).toBe(`${ORIGIN}/base/v1/auth/email/code`);
+
+    // Compare interleaved 12,500-slash vs 50,000-slash rounds (4x size) so linear work grows ~4x while quadratic `/\/+$/`
+    // backtracking grows ~16x without relying on a load-sensitive absolute millisecond gate.
+    const smallN = 12_500;
+    const largeN = smallN * 4;
+    const smallTrailing = `${ORIGIN}${"/".repeat(smallN)}`;
+    const smallNonTrailing = `${ORIGIN}/${"/".repeat(smallN)}x`;
+    const largeTrailing = `${ORIGIN}${"/".repeat(largeN)}`;
+    const largeNonTrailing = `${ORIGIN}/${"/".repeat(largeN)}x`;
+    const noopFetch = vi.fn();
+    const timePair = (trailing: string, nonTrailing: string): number => {
+      const started = performance.now();
+      webTransport({ origin: trailing, fetch: noopFetch });
+      webTransport({ origin: nonTrailing, fetch: noopFetch });
+      return performance.now() - started;
+    };
+
+    timePair(smallTrailing, smallNonTrailing);
+    let small = Infinity;
+    let large = Infinity;
+    for (let round = 0; round < 5; round += 1) {
+      small = Math.min(small, timePair(smallTrailing, smallNonTrailing));
+      large = Math.min(large, timePair(largeTrailing, largeNonTrailing));
+    }
+
+    // Clamp `small` to 1 ms so sub-millisecond clock readings do not inflate the ratio on fast machines.
+    expect(large / Math.max(small, 1)).toBeLessThan(10);
+    expect(await capture(largeTrailing)).toBe(`${ORIGIN}/v1/auth/email/code`);
+    expect(await capture(largeNonTrailing)).toBe(`${largeNonTrailing}/v1/auth/email/code`);
   });
 });
 

@@ -4,13 +4,13 @@ import type { AppState, Ui } from "./types";
 
 export interface Place {
   readonly selectedBot: string | null;
-  readonly ui: Pick<Ui, "view" | "back" | "session" | "thread" | "settingsPage" | "automation" | "pluginsBot">;
+  readonly ui: Pick<Ui, "view" | "back" | "session" | "thread" | "settingsPage" | "automation" | "pluginsBot" | "under">;
 }
 
 function placeOf(s: AppState): Place | null {
-  const { view, back, session, thread, settingsPage, automation, pluginsBot } = s.ui;
+  const { view, back, session, thread, settingsPage, automation, pluginsBot, under } = s.ui;
   if ((view === "chat" && !s.selectedBot) || (view === "session" && !session)) return null;
-  return { selectedBot: s.selectedBot, ui: { view, back, session, thread, settingsPage, automation, pluginsBot } };
+  return { selectedBot: s.selectedBot, ui: { view, back, session, thread, settingsPage, automation, pluginsBot, under } };
 }
 
 /** Hidden context is kept for a page's own return arrow, but does not make that page another visit. */

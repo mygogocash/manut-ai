@@ -192,7 +192,7 @@ export async function stashDraft(d: { text: string; files?: readonly OutFile[]; 
   const kept: DraftFile[] = [];
   try {
     for (const f of outs) {
-      const path = await files().saveFile(folder!, f.name, bytesOf(await f.read()));
+      const path = await files().saveFile(folder!, f.name, bytesOf(await (f.readOriginal ?? f.read)()));
       kept.push({ name: f.name, size: f.size, kind: f.kind, path, ...(typeof f.modified === "number" ? { modified: f.modified } : {}) });
     }
   } catch (e) {

@@ -29,7 +29,7 @@
 // above the first node that waits on it; a dependency on a failed node that has repairs is an edge from those
 // repairs, which is what the dependent waits on; a duration reads as everywhere else in the app (`span`).
 import type { AgentRun, RunNode } from "../lib/runs";
-import { cliName, isRepaired, lengthOf, nodeModel, type CliAgent, type NodePr } from "../lib/runs";
+import { cliName, isRepaired, lengthOf, nodeModel, repairedNodeIds, type CliAgent, type NodePr } from "../lib/runs";
 import { prLabel } from "./pr";
 import { t } from "../i18n";
 import { markFor } from "../ui/ModelIcon";
@@ -204,10 +204,20 @@ export interface Status {
   note: string;
   tone: Tone;
 }
-const satisfied = (n: RunNode, all: RunNode[]) => n.state === "done" || isRepaired(n, all);
+/** Precomputed lookup tables for repeated statusOf calls over one run snapshot without rebuilding per node. */
+export interface RunStatusIndex {
+  byId: Map<string, RunNode>;
+  repaired: Set<string>;
+}
+
+export function createStatusIndex(nodes: readonly RunNode[]): RunStatusIndex {
+  const byId = new Map<string, RunNode>();
+  for (const m of nodes) byId.set(m.id, m);
+  return { byId, repaired: repairedNodeIds(nodes) };
+}
 
 /** The status line's icon, word and colour. A dag node that is out with no helper seen yet is "Handed out". */
-export function statusOf(n: RunNode, run: Pick<AgentRun, "kind" | "nodes">): Status {
+export function statusOf(n: RunNode, run: Pick<AgentRun, "kind" | "nodes">, index?: RunStatusIndex): Status {
   const timed = n.started !== undefined;
   switch (n.state) {
     case "done":
@@ -217,11 +227,11 @@ export function statusOf(n: RunNode, run: Pick<AgentRun, "kind" | "nodes">): Sta
         ? { icon: "dot", word: t("graph.running"), timed, note: "", tone: "running" }
         : { icon: "dashed", word: t("graph.handed"), timed: false, note: "", tone: "out" };
     case "failed":
-      return isRepaired(n, run.nodes)
+      return (index ? index.repaired.has(n.id) : isRepaired(n, run.nodes))
         ? { icon: "x", word: t("graph.failed"), timed, note: t("graph.repaired"), tone: "repaired" }
         : { icon: "x", word: t("graph.failed"), timed, note: "", tone: "failed" };
     case "blocked":
-      return isRepaired(n, run.nodes)
+      return (index ? index.repaired.has(n.id) : isRepaired(n, run.nodes))
         ? { icon: "alert", word: t("graph.blocked"), timed: false, note: t("graph.repaired"), tone: "repaired" }
         : { icon: "alert", word: t("graph.blocked"), timed: false, note: "", tone: "failed" };
     case "parked":
@@ -230,8 +240,13 @@ export function statusOf(n: RunNode, run: Pick<AgentRun, "kind" | "nodes">): Sta
       return { icon: "off", word: t("graph.cancelled"), timed: false, note: "", tone: "off" };
     default: {
       if (n.attempts.length) return { icon: "retry", word: t("graph.retry"), timed: false, note: "", tone: "retry" };
-      const byId = new Map(run.nodes.map((m) => [m.id, m]));
-      const unmet = n.deps.filter((d) => byId.has(d) && !satisfied(byId.get(d)!, run.nodes)).length;
+      if (!n.deps.length) return { icon: "ring", word: t("graph.waiting"), timed: false, note: "", tone: "waiting" };
+      const idx = index ?? createStatusIndex(run.nodes);
+      let unmet = 0;
+      for (const d of n.deps) {
+        const dep = idx.byId.get(d);
+        if (dep && dep.state !== "done" && !idx.repaired.has(dep.id)) unmet++;
+      }
       return { icon: "ring", word: unmet ? t("graph.waits", { n: unmet }) : t("graph.waiting"), timed: false, note: "", tone: "waiting" };
     }
   }
@@ -348,8 +363,9 @@ export function boxText(
   nowS: number,
   measure: Measure = estimate,
   bot?: { model: string; provider: string },
+  statusIndex?: RunStatusIndex,
 ): BoxText {
-  const st = statusOf(n, run);
+  const st = statusOf(n, run, statusIndex);
   const f = factsOf(n, run, bot);
   const fl = factLines(f, inner, measure);
   const w = (s: string) => measure(s, "text");
@@ -411,17 +427,36 @@ export interface Frontiers {
 }
 
 /** Each node's layer: the round after the last of its parents was placed (its longest path from a node with no
- *  parent). Nodes on a cycle, or below one, are left out. */
+ *  parent). Nodes on a cycle, or below one, are left out. Uses wave-by-wave Kahn BFS so deep graphs stay O(V + E). */
 function layerOf(ids: string[], pairs: EdgeRec[]): Map<string, number> {
   const parents = new Map<string, Set<string>>();
-  for (const e of pairs) (parents.get(e.to) ?? parents.set(e.to, new Set()).get(e.to)!).add(e.from);
+  const children = new Map<string, string[]>();
+  for (const e of pairs) {
+    let p = parents.get(e.to);
+    if (!p) parents.set(e.to, (p = new Set()));
+    if (!p.has(e.from)) {
+      p.add(e.from);
+      let kids = children.get(e.from);
+      if (!kids) children.set(e.from, (kids = []));
+      kids.push(e.to);
+    }
+  }
+  const inDegree = new Map<string, number>();
+  for (const [to, p] of parents) inDegree.set(to, p.size);
   const placed = new Map<string, number>();
-  let remaining = ids;
-  for (let depth = 0; remaining.length; depth++) {
-    const ready = remaining.filter((id) => [...(parents.get(id) ?? [])].every((p) => placed.has(p)));
-    if (!ready.length) break;
-    for (const id of ready) placed.set(id, depth);
-    remaining = remaining.filter((id) => !placed.has(id));
+  let wave: string[] = [];
+  for (const id of ids) if ((inDegree.get(id) ?? 0) === 0) wave.push(id);
+  for (let depth = 0; wave.length; depth++) {
+    const next: string[] = [];
+    for (const id of wave) placed.set(id, depth);
+    for (const id of wave) {
+      for (const kid of children.get(id) ?? []) {
+        const rem = (inDegree.get(kid) ?? 0) - 1;
+        inDegree.set(kid, rem);
+        if (rem === 0) next.push(kid);
+      }
+    }
+    wave = next;
   }
   return placed;
 }
@@ -496,18 +531,23 @@ export function waitRows(shape: Pick<Frontiers, "rows" | "edges">): WaitRow[] {
     (into.get(e.to) ?? into.set(e.to, []).get(e.to)!).push(e);
     (out.get(e.from) ?? out.set(e.from, []).get(e.from)!).push(e.to);
   }
-  // is there a path of edges from `from` to `to`
+  // Memoize each source's reachable set lazily so transitive reduction checks stay O(V + E) per queried source
+  // instead of repeating a full graph DFS for every incoming edge pair.
+  const reachable = new Map<string, Set<string>>();
   const reaches = (from: string, to: string): boolean => {
-    const seen = new Set<string>([from]);
-    const stack = [...(out.get(from) ?? [])];
-    while (stack.length) {
-      const n = stack.pop()!;
-      if (n === to) return true;
-      if (seen.has(n)) continue;
-      seen.add(n);
-      stack.push(...(out.get(n) ?? []));
+    let seen = reachable.get(from);
+    if (!seen) {
+      seen = new Set<string>();
+      const stack = [...(out.get(from) ?? [])];
+      while (stack.length) {
+        const n = stack.pop()!;
+        if (seen.has(n)) continue;
+        seen.add(n);
+        if (n !== from) for (const next of out.get(n) ?? []) stack.push(next);
+      }
+      reachable.set(from, seen);
     }
-    return false;
+    return seen.has(to);
   };
   const rows: WaitRow[] = [];
   for (const id of [...into.keys()].sort((a, b) => at(a) - at(b))) {
@@ -559,12 +599,34 @@ export function frontiers(nodes: RunNode[], cap = Infinity): Frontiers {
   // a frontier wider than a row: a node whose first dependent stands more than one frontier below can wait a
   // frontier longer, the one with the most room first
   if (Number.isFinite(cap)) {
-    const firstKid = (id: string) => Math.min(...(kidsOf.get(id) ?? []).map((k) => layer.get(k)!));
-    for (let l = 0; l <= Math.max(...layer.values(), 0); l++) {
-      const row = ids.filter((id) => layer.get(id) === l);
-      const room = (id: string) => firstKid(id) - 1 - l; // Infinity for a node nothing waits on: it stays
-      const movable = row.filter((id) => Number.isFinite(room(id)) && room(id) > 0).sort((a, b) => room(b) - room(a) || ids.indexOf(b) - ids.indexOf(a));
-      for (let over = row.length - cap; over > 0 && movable.length; over--) layer.set(movable.shift()!, l + 1);
+    const idIndex = new Map<string, number>();
+    ids.forEach((id, i) => idIndex.set(id, i));
+    const maxLayer = Math.max(...layer.values(), 0);
+    const byLayer: string[][] = Array.from({ length: maxLayer + 1 }, () => []);
+    for (const id of ids) byLayer[layer.get(id)!]!.push(id);
+    for (let l = 0; l < byLayer.length; l++) {
+      const row = byLayer[l]!;
+      if (row.length <= cap) continue;
+      const movable: { id: string; room: number; order: number }[] = [];
+      for (const id of row) {
+        const kids = kidsOf.get(id);
+        if (!kids?.length) continue;
+        let earliest = Infinity;
+        for (const k of kids) {
+          const kl = layer.get(k)!;
+          if (kl < earliest) earliest = kl;
+        }
+        const r = earliest - 1 - l;
+        if (Number.isFinite(r) && r > 0) movable.push({ id, room: r, order: idIndex.get(id)! });
+      }
+      movable.sort((a, b) => b.room - a.room || b.order - a.order);
+      const count = Math.min(row.length - cap, movable.length);
+      if (count > 0 && !byLayer[l + 1]) byLayer[l + 1] = [];
+      for (let i = 0; i < count; i++) {
+        const id = movable[i]!.id;
+        layer.set(id, l + 1);
+        byLayer[l + 1]!.push(id);
+      }
     }
   }
   let rows: string[][] = [];
@@ -787,6 +849,8 @@ interface Made {
 }
 /** What the trials of one `layoutBoxes` have in common, so that none of them works it out again. */
 interface Trials {
+  /** Shared node lookup and repair set for this layout call so statusOf stays O(1) across trials. */
+  status: RunStatusIndex;
   /** The frontiers, by the most boxes a row holds (`Infinity`: no cap). */
   shapes: Map<number, Frontiers>;
   /** What every node ran on. */
@@ -807,7 +871,7 @@ const shapeFor = (common: Trials, run: Run, cap: number) => common.shapes.get(ca
  *  fewer boxes to a row, down to half of them, for each line to have a place of its own. */
 export function layoutBoxes(run: Run, o: LayoutOpts): BoxLayout {
   const W = Math.max(BOX_MIN + 2 * G.margin, Math.floor(o.width));
-  const common: Trials = { shapes: new Map(), wants: new Map(), said: new Map(), heights: new Map(), made: new Map() };
+  const common: Trials = { status: createStatusIndex(run.nodes), shapes: new Map(), wants: new Map(), said: new Map(), heights: new Map(), made: new Map() };
   // a frontier a little too long for the width stays on one row of the narrowest boxes where the drawing may be
   // wider: a wrapped frontier sends every line into its second row round the first
   const longest = Math.max(1, ...shapeFor(common, run, Infinity).rows.map((r) => r.length));
@@ -949,7 +1013,7 @@ function layoutAt(run: Run, o: LayoutOpts, W: number, spec: Spec, common: Trials
     shape: sized.shape,
   });
   const draw = () => {
-    const tones = new Map(run.nodes.map((n) => [n.id, statusOf(n, run).tone]));
+    const tones = new Map(run.nodes.map((n) => [n.id, statusOf(n, run, common.status).tone]));
     const { routes, heads, drawn } = routesOf(g, w, plan, { rowY, rowH, exitOf, busY });
     const lines = drawLines(routes.map((rt) => ({ ...rt, key: `${rt.net}:${rt.from}>${rt.to}`, tone: tones.get(rt.from)! })));
     const byId = sized.byId;
@@ -1037,13 +1101,13 @@ interface Pass {
 /** One width for every box: what the widest node would like on one line, narrowed to put the widest frontier on
  *  one row; a frontier that would need boxes under BOX_MIN wraps instead, and the boxes are then as narrow as
  *  the widest frontier that does fit a row needs (at least three to a row, or the comfortable width). */
-function widthWanted(run: Run, shape: Frontiers, facts: Map<string, Facts>, measure: Measure): number {
+function widthWanted(run: Run, shape: Frontiers, facts: Map<string, Facts>, measure: Measure, statusIndex: RunStatusIndex): number {
   return Math.min(
     BOX_MAX,
     Math.max(
       BOX_MIN,
       ...run.nodes.map((n) => {
-        const st = statusOf(n, run);
+        const st = statusOf(n, run, statusIndex);
         const f = facts.get(n.id)!;
         const title = measure(titleOf(n), "title") + (shape.origin.has(n.id) ? G.icon + G.iconGap : 0);
         const ran = (f.mark ? G.mark + G.markGap : 0) + measure([...f.parts, f.via].filter(Boolean).join(SEP), "text");
@@ -1055,7 +1119,7 @@ function widthWanted(run: Run, shape: Frontiers, facts: Map<string, Facts>, meas
 }
 
 function sizeBoxes(run: Run, o: LayoutOpts, W: number, { margin, least, cols, most }: Spec, common: Trials): Sized {
-  const byId = new Map(run.nodes.map((n) => [n.id, n]));
+  const byId = common.status.byId;
   const measure = o.measure ?? estimate;
   const avail = W - 2 * margin;
   const widthFor = (k: number) => Math.floor((avail - (k - 1) * least) / k);
@@ -1064,7 +1128,7 @@ function sizeBoxes(run: Run, o: LayoutOpts, W: number, { margin, least, cols, mo
   const facts = (common.facts ??= new Map(run.nodes.map((n) => [n.id, factsOf(n, run, o.bot)])));
   let want = common.wants.get(shape);
   if (want === undefined) {
-    want = widthWanted(run, shape, facts, measure);
+    want = widthWanted(run, shape, facts, measure, common.status);
     common.wants.set(shape, want);
   }
   const sizes = shape.rows.map((r) => r.length);

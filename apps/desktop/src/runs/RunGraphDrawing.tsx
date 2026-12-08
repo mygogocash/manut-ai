@@ -3,7 +3,7 @@
 import { useMemo, type CSSProperties, type PointerEvent as RPE } from "react";
 import type { RunNode, AgentRun } from "../lib/runs";
 import { t } from "../i18n";
-import { boxText, GEOMETRY, movedLines, type BoxLayout, type Rect } from "./boxView";
+import { boxText, GEOMETRY, movedLines, type BoxLayout, type Rect, type RunStatusIndex } from "./boxView";
 import { breakable, NodeMark, NodePrMark, StatusGlyph } from "./graphParts";
 import { measureText, type BotModel, type GraphMode } from "./graphSupport";
 import { prText } from "./pr";
@@ -156,6 +156,7 @@ export function GraphDrawing({
   run,
   lay,
   byId,
+  statusIndex,
   edges,
   rect,
   mode,
@@ -174,6 +175,7 @@ export function GraphDrawing({
   run: AgentRun;
   lay: BoxLayout;
   byId: Map<string, RunNode>;
+  statusIndex: RunStatusIndex;
   edges: Edges;
   rect: (id: string) => Rect;
   mode: GraphMode;
@@ -197,7 +199,7 @@ export function GraphDrawing({
     if (hover) for (const e of lay.shape.edges) if (e.from === hover || e.to === hover) s.add(e.from).add(e.to);
     return s;
   }, [hover, lay]);
-  const texts: Texts = new Map(lay.boxes.map((b) => [b.id, boxText(byId.get(b.id)!, run, lay, lay.inner, nowS, measureText, bot)]));
+  const texts: Texts = new Map(lay.boxes.map((b) => [b.id, boxText(byId.get(b.id)!, run, lay, lay.inner, nowS, measureText, bot, statusIndex)]));
   return (
     <div className="bv-boxes" style={{ width: lay.w, height: lay.h }} data-testid="run-canvas">
       <GraphEdges lay={lay} hover={hover} animate={animate} delayOf={delayOf} edges={edges} />
