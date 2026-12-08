@@ -97,8 +97,9 @@ pub enum Input {
 /// asks); Codex's read-only, ask and auto-in-the-workspace presets and full access ([`codex_mode`]). Item 355 replaced,
 /// for coding lanes only, the 25 Nov 2026 rule that no mode which skips the asks is offered: the two that skip every ask
 /// ([`skips_every_ask`]) are never a start's mode ([`start_mode`]), and only the main window's own approval menu sets
-/// them (`chat_input`, `chat_start` in lib.rs). Buddy keeps its own two (`buddy_chat::BUDDY_MODES`), a person's own ACP
-/// agent its own rule (`acp_chat::SKIPS_ASKS`), and `dontAsk` is offered to nobody. The rpc agents have no mode here.
+/// them (`chat_input`, `chat_start` in lib.rs). Buddy has its own list (`buddy_chat::BUDDY_MODES`: Ask, Plan, Auto and, since
+/// item 356, Bypass as a start of its own), a person's own ACP agent its own rule (`acp_chat::SKIPS_ASKS`), and `dontAsk` is
+/// offered to nobody. The rpc agents have no mode here.
 pub fn modes_for(id: &str) -> &'static [&'static str] {
     match id {
         "claude" => &["default", "plan", "acceptEdits", "auto", "bypassPermissions"],

@@ -19,7 +19,7 @@ import { t, type Key } from "../i18n";
  *  for coding lanes only, the 25 Nov 2026 rule that no mode which skips the asks is offered: Claude Code's `auto` (it runs
  *  what it judges safe and asks for the rest) and `bypassPermissions` (nothing asks), and Codex's `full-access` (approval
  *  `never`, no sandbox). The two that skip every ask (`skipsEveryAsk`) are never a default and are confirmed once per lane.
- *  Buddy keeps its own two (runtime/mock/buddy.ts `BUDDY_MODES`). */
+ *  Buddy has its own list (runtime/mock/buddy.ts `BUDDY_MODES`: Ask, Plan, Auto and Bypass since item 356, without Accept edits). */
 export const MODES: Partial<Record<AgentId, readonly string[]>> = {
   claude: ["default", "plan", "acceptEdits", "auto", "bypassPermissions"],
   codex: ["read-only", "ask", "auto", "full-access"],

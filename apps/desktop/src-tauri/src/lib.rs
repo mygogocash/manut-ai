@@ -2390,15 +2390,18 @@ async fn chat_close(shell: State<'_, Shell>, id: u32) -> Result<(), String> {
 /// Start Buddy's chat through `agent` (only Claude Code answers as Buddy, buddy_chat.rs) with Buddy's instructions
 /// `prompt`, which the shell writes to a file of Buddy's own and passes by its path. Events come on `on_event` as for
 /// `chat_start`, and once `{event:"exit", code, error}`. The chat runs as the account picked for new sessions of that
-/// agent, else the CLI's own, in `~/.manut/buddy/chat`.
+/// agent, else the CLI's own, in `~/.manut/buddy/chat`. `mode`: none or `default` starts in Ask; `bypassPermissions` starts
+/// in Bypass (item 356), only when the call came from the main window, checked here in the handler
+/// (`buddy_chat::bypass_at_start`); a second window, the outpost or any other webview is refused with the reason.
 #[tauri::command]
-async fn buddy_start(shell: State<'_, Shell>, agent: String, prompt: String, on_event: Channel<serde_json::Value>) -> Result<u32, String> {
+async fn buddy_start(webview: tauri::Webview, shell: State<'_, Shell>, agent: String, prompt: String, mode: Option<String>, on_event: Channel<serde_json::Value>) -> Result<u32, String> {
+    let bypass = buddy_bypass_from(webview.label(), mode.as_deref())?;
     let buddy = shell.buddy.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let home = user_home()?;
         let account_env = accounts::session_env_for(&home, &agent, None);
         accounts::prepare(&home, &agent, &account_env);
-        buddy_chat::start(&buddy, &home, &agent, &prompt, &account_env, move |out| {
+        buddy_chat::start(&buddy, &home, &agent, &prompt, &account_env, bypass, move |out| {
             let _ = on_event.send(match out {
                 ChatOut::Event(e) => e,
                 ChatOut::Exit(code, error) => serde_json::json!({"event": "exit", "code": code, "error": error}),
@@ -2649,6 +2652,12 @@ fn skip_from_label(label: &str, agent: &str, mode: Option<&str>) -> Result<(), S
     // an unknown agent is checked as both lanes' agents, so a chat the shell lost track of still refuses both names elsewhere
     let skips = if agent.is_empty() { ["claude", "codex"].iter().any(|a| agent_chat::skips_every_ask(a, m)) } else { agent_chat::skips_every_ask(agent, m) };
     if skips && label != MAIN { Err(agent_chat::skip_refused(m)) } else { Ok(()) }
+}
+
+/// Item 356, call 6: whether Buddy's chat starts in Bypass, for a call from the webview labelled `label`. Only the main window,
+/// whose approval menu confirms it on its card once per chat, may ask for it; every other webview is refused with the reason.
+fn buddy_bypass_from(label: &str, mode: Option<&str>) -> Result<bool, String> {
+    buddy_chat::bypass_at_start(label == MAIN, mode)
 }
 
 fn main_only(webview: &tauri::Webview) -> Result<(), String> {
@@ -3693,6 +3702,21 @@ mod tests {
         for (agent, mode) in [("claude", "bypassPermissions"), ("codex", "full-access"), ("", "full-access")] {
             assert_eq!(skip_from_label("main", agent, Some(mode)), Ok(()));
         }
+    }
+
+    /// Item 356, call 6: Buddy's chat starts in Bypass only for a call from the main window; every other webview is refused with
+    /// the reason, and a start with no mode, or Ask, is anyone's as before.
+    #[test]
+    fn only_the_main_window_starts_buddys_chat_in_bypass() {
+        use super::buddy_bypass_from;
+        for label in ["secondary", "outpost", "preview", "main-forged", "Main", ""] {
+            let e = buddy_bypass_from(label, Some("bypassPermissions")).unwrap_err();
+            assert!(e.contains("only from this chat's own approval menu in the main window"), "{label}: {e}");
+            assert_eq!(buddy_bypass_from(label, None), Ok(false));
+            assert_eq!(buddy_bypass_from(label, Some("default")), Ok(false));
+        }
+        assert_eq!(buddy_bypass_from("main", Some("bypassPermissions")), Ok(true));
+        assert_eq!(buddy_bypass_from("main", None), Ok(false));
     }
 
     /// Rule S12: the page reaches the terminal helper by a read-only status and by one stop that names a count (item 153i),
