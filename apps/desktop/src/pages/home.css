@@ -32,6 +32,41 @@
   max-width: 696px;
   margin-bottom: 6px;
 }
+/* Quiet notification pre-prompt shown on Home after a background notification tried to ring without OS permission (item 237v). */
+.nc-notify-ask {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-lg);
+  background: var(--aui-subtle);
+}
+.nc-notify-copy {
+  min-width: 0;
+  flex: 1 1 260px;
+}
+.nc-notify-copy b {
+  display: block;
+  font-size: var(--fs-13);
+  font-weight: 500;
+  color: var(--ink);
+}
+.nc-notify-copy span {
+  display: block;
+  margin-top: 2px;
+  font-size: var(--fs-12-5);
+  color: var(--aui-muted);
+}
+.nc-notify-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
 .nc-mark svg {
   display: block;
   border-radius: 12px;

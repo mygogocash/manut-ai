@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { addTerminalTab, closePane, closeTerminalTab, getTermPanel, leafName, movePane, movePaneFocus, onPaneReturn, paneIn, pickTerminalTab, resetTermPanel, returnPane, ringPane, setPaneAway, setPaneCwd, setTerminalCwd, splitPane, TABS_KEY, toggleTerminal, zoomPane } from "./state";
+import { addTerminalTab, claimPaneAdopt, hasPanePendingAdopt, restorePaneAdopt, closePane, closeTerminalTab, getTermPanel, leafName, movePane, movePaneFocus, onPaneReturn, onPendingPanelClose, paneIn, parseSavedTabs, pickTerminalTab, resetTermPanel, returnPane, ringPane, savedPanelDaemons, setPaneAway, setPaneCwd, setPaneDaemon, setTerminalCwd, splitPane, TABS_KEY, toggleTerminal, zoomPane } from "./state";
 import { panesOf } from "./layout";
 import { clampPanelH, PANEL_H_DEFAULT, PANEL_H_MIN } from "./Panel";
 
@@ -325,5 +325,77 @@ describe("the keyboard when a pane comes back from the second window", () => {
     // naming the other pane sends the first back and is not a return
     expect(setPaneAway({ tabId: 2, paneId: 2 })).toBe(true);
     expect(getTermPanel().focus).toBe(before);
+  });
+});
+
+// Item 214b: bottom panel shells save only valid local keep names and notify when closed before adoption runs.
+describe("keeping bottom panel shells across a page load", () => {
+  const LOCAL_A = "local-000000010000000a";
+  const LOCAL_B = "local-000000010000000b";
+
+  it("saves only the focused pane's valid local-* keep name and ignores helper or malformed names", () => {
+    const store = new Map<string, string>();
+    vi.stubGlobal("localStorage", { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) });
+    addTerminalTab();
+    setPaneCwd(1, "/srv/app");
+    setPaneDaemon(1, "s1-0123456789abcdef"); // helper name rejected
+    expect(getTermPanel().tabs[0].panes[0].daemon).toBeUndefined();
+    setPaneDaemon(1, LOCAL_A);
+    expect(JSON.parse(store.get(TABS_KEY)!)).toEqual({ tabs: [{ key: 1, cwd: "/srv/app", daemon: LOCAL_A }], active: 1 });
+    // Splitting focuses pane 2, so only pane 2's keep name is saved for the single restored pane.
+    splitPane("right");
+    setPaneDaemon(2, LOCAL_B);
+    expect(JSON.parse(store.get(TABS_KEY)!)).toEqual({ tabs: [{ key: 2, cwd: "/srv/app", daemon: LOCAL_B }], active: 2 });
+  });
+
+  it("restores valid local-* names as pending adoption, claims them once, and notifies on pre-adoption close", () => {
+    const raw = JSON.stringify({
+      tabs: [
+        { key: 1, cwd: "/srv/a", daemon: LOCAL_A },
+        { key: 2, cwd: "/srv/b", daemon: LOCAL_B },
+        { key: 3, cwd: "/srv/c", daemon: "s3-0123456789abcdef" },
+      ],
+      active: 1,
+    });
+    const parsed = parseSavedTabs(raw);
+    expect(parsed.tabs.map((t) => [t.panes[0].daemon, t.panes[0].pendingAdopt])).toEqual([
+      [LOCAL_A, true],
+      [LOCAL_B, true],
+      [undefined, undefined],
+    ]);
+    resetTermPanel(raw);
+    expect(savedPanelDaemons()).toEqual([LOCAL_A, LOCAL_B]);
+    const closed: string[] = [];
+    const off = onPendingPanelClose((d) => closed.push(d));
+    try {
+      // Tab 1 is claimed for adoption: closing it afterwards lets disposeTerm stop it instead of double-stopping.
+      expect(claimPaneAdopt(1)).toBe(LOCAL_A);
+      expect(claimPaneAdopt(1)).toBeUndefined();
+      expect(getTermPanel().tabs[0].panes[0].daemon).toBe(LOCAL_A);
+      closeTerminalTab(1);
+      expect(closed).toEqual([]);
+      // Tab 2 was never adopted before being closed: pending-close callback fires immediately.
+      closeTerminalTab(2);
+      expect(closed).toEqual([LOCAL_B]);
+    } finally {
+      off();
+    }
+  });
+
+  it("restorePaneAdopt after a claim marks the pane pending again and keeps its daemon through the save", () => {
+    const store = new Map<string, string>();
+    vi.stubGlobal("localStorage", { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) });
+    resetTermPanel(JSON.stringify({ tabs: [{ key: 1, cwd: "/srv/a", daemon: LOCAL_A }], active: 1 }));
+    expect(claimPaneAdopt(1)).toBe(LOCAL_A);
+    expect(hasPanePendingAdopt(1)).toBe(false);
+    restorePaneAdopt(1, LOCAL_A);
+    expect(hasPanePendingAdopt(1)).toBe(true);
+    // A helper-style name is refused, so a bad refusal path can never mark a pane pending.
+    restorePaneAdopt(1, "s1-0123456789abcdef");
+    expect(getTermPanel().tabs[0].panes[0].daemon).toBe(LOCAL_A);
+    expect(JSON.parse(store.get(TABS_KEY)!).tabs[0].daemon).toBe(LOCAL_A);
+    // The retry can claim it again exactly once.
+    expect(claimPaneAdopt(1)).toBe(LOCAL_A);
+    expect(claimPaneAdopt(1)).toBeUndefined();
   });
 });

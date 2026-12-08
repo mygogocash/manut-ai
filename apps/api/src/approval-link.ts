@@ -55,6 +55,13 @@ const MIN_SECRET_LENGTH = 32;
 const MAX_TOKEN_LENGTH = 2048;
 const MAX_FIELD_LENGTH = 256;
 const TOKEN_SHAPE = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/;
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+/// Bounded cache of imported HMAC keys keyed by usage and secret so repeated
+/// link minting, link verification, and email code MACs skip WebCrypto key
+/// import without letting key rotation grow isolate memory.
+const hmacKeyCache = new Map<string, Promise<CryptoKey>>();
+const MAX_HMAC_KEY_CACHE = 8;
 
 /// How long an approval link lives: 24 hours from the proposal. The proposal
 /// itself expires at the same instant, so no route, link or not, can approve
@@ -119,9 +126,21 @@ export function usableSecret(secret: string | undefined): secret is string {
 }
 
 async function hmacKey(secret: string, usage: "sign" | "verify"): Promise<CryptoKey> {
-  return crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, [
+  const cacheKey = `${usage}:${secret}`;
+  const existing = hmacKeyCache.get(cacheKey);
+  if (existing) return existing;
+  if (hmacKeyCache.size >= MAX_HMAC_KEY_CACHE) {
+    const oldest = hmacKeyCache.keys().next().value;
+    if (oldest !== undefined) hmacKeyCache.delete(oldest);
+  }
+  const pending = crypto.subtle.importKey("raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, [
     usage,
-  ]);
+  ]).catch((error) => {
+    if (hmacKeyCache.get(cacheKey) === pending) hmacKeyCache.delete(cacheKey);
+    throw error;
+  });
+  hmacKeyCache.set(cacheKey, pending);
+  return pending;
 }
 
 function bounded(value: unknown): value is string {
@@ -133,8 +152,8 @@ function bounded(value: unknown): value is string {
 /// of minting ones nobody can verify.
 async function sign(secret: string | undefined, domain: string, fields: (string | number)[]): Promise<string> {
   if (!usableSecret(secret)) throw new Error("approval_link_secret_unset");
-  const payload = base64url(new TextEncoder().encode(JSON.stringify(fields)));
-  const mac = await crypto.subtle.sign("HMAC", await hmacKey(secret, "sign"), new TextEncoder().encode(domain + payload));
+  const payload = base64url(encoder.encode(JSON.stringify(fields)));
+  const mac = await crypto.subtle.sign("HMAC", await hmacKey(secret, "sign"), encoder.encode(domain + payload));
   return `${payload}.${base64url(new Uint8Array(mac))}`;
 }
 
@@ -144,17 +163,19 @@ async function open(secret: string | undefined, domain: string, token: string): 
   if (!usableSecret(secret) || token.length > MAX_TOKEN_LENGTH || !TOKEN_SHAPE.test(token)) return null;
   const [payload = "", macText = ""] = token.split(".");
   const mac = fromBase64url(macText);
-  if (!mac || mac.length !== 32 || !fromBase64url(payload)) return null;
+  if (!mac || mac.length !== 32) return null;
+  const payloadBytes = fromBase64url(payload);
+  if (!payloadBytes) return null;
   const genuine = await crypto.subtle.verify(
     "HMAC",
     await hmacKey(secret, "verify"),
     mac,
-    new TextEncoder().encode(domain + payload),
+    encoder.encode(domain + payload),
   );
   if (!genuine) return null;
   let fields: unknown;
   try {
-    fields = JSON.parse(new TextDecoder().decode(fromBase64url(payload)!));
+    fields = JSON.parse(decoder.decode(payloadBytes));
   } catch {
     return null;
   }
@@ -242,7 +263,7 @@ export async function openInviteToken(secret: string | undefined, token: string)
 export async function macEmailCode(secret: string | undefined, account: string, code: string): Promise<string> {
   if (!usableSecret(secret)) throw new Error("approval_link_secret_unset");
   const mac = await crypto.subtle.sign("HMAC", await hmacKey(secret, "sign"),
-    new TextEncoder().encode(EMAIL_CODE_DOMAIN + JSON.stringify([1, account, code])));
+    encoder.encode(EMAIL_CODE_DOMAIN + JSON.stringify([1, account, code])));
   return base64url(new Uint8Array(mac));
 }
 
@@ -255,7 +276,7 @@ export async function macEmailCode(secret: string | undefined, account: string, 
 export async function macCodeSource(secret: string | undefined, group: string, account?: string): Promise<string> {
   if (!usableSecret(secret)) throw new Error("approval_link_secret_unset");
   const mac = await crypto.subtle.sign("HMAC", await hmacKey(secret, "sign"),
-    new TextEncoder().encode(EMAIL_SOURCE_DOMAIN + JSON.stringify([1, account ?? null, group])));
+    encoder.encode(EMAIL_SOURCE_DOMAIN + JSON.stringify([1, account ?? null, group])));
   return base64url(new Uint8Array(mac));
 }
 
@@ -265,7 +286,7 @@ export async function macCodeSource(secret: string | undefined, group: string, a
 export async function macMakeSource(secret: string | undefined, group: string): Promise<string> {
   if (!usableSecret(secret)) throw new Error("approval_link_secret_unset");
   const mac = await crypto.subtle.sign("HMAC", await hmacKey(secret, "sign"),
-    new TextEncoder().encode(MAKE_SOURCE_DOMAIN + JSON.stringify([1, group])));
+    encoder.encode(MAKE_SOURCE_DOMAIN + JSON.stringify([1, group])));
   return base64url(new Uint8Array(mac));
 }
 
