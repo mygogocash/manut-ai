@@ -383,6 +383,11 @@ extension OfflineCopyTests {
     XCTAssertEqual(toggle.scope, shopB)
     XCTAssertNotNil(keys.held)
 
+    // Clearing for a person without a workspace fails closed as invalid without erasing shop_2's copy.
+    XCTAssertThrowsError(try c.clear(workspace: nil, person: "person_1")) { XCTAssertEqual($0 as? OfflineError, .invalid) }
+    XCTAssertTrue(FileManager.default.fileExists(atPath: c.file.path))
+    XCTAssertEqual(toggle.scope, shopB)
+
     // Clearing for the matching workspace and person erases the copy, scope and key.
     _ = try c.clear(workspace: "shop_2", person: "person_1")
     XCTAssertFalse(FileManager.default.fileExists(atPath: c.file.path))

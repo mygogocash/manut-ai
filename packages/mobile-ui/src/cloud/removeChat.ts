@@ -26,7 +26,6 @@ export const REMOVAL_TITLE_MAX_CHARS = 120;
 export const REMOVAL_TTL_MS = 10 * 60 * 1000;
 
 const PLAIN_ID = /^[a-zA-Z0-9._-]{1,64}$/;
-const DISALLOWED_TITLE = /[\p{Cc}\p{Zl}\p{Zp}]/u;
 
 /** The chat a removal request names. */
 export interface RemovalChat {
@@ -64,7 +63,7 @@ const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !
 export function removalInputValid(chat: RemovalChat): boolean {
   if (!PLAIN_ID.test(chat.id) || chat.id.length > REMOVAL_ID_MAX_CHARS) return false;
   const chars = [...chat.title].length;
-  return chars >= 1 && chars <= REMOVAL_TITLE_MAX_CHARS && !DISALLOWED_TITLE.test(chat.title);
+  return chars >= 1 && chars <= REMOVAL_TITLE_MAX_CHARS;
 }
 
 /** Reads the API's error code from a refusal body, or falls back to the HTTP status code. */
@@ -198,30 +197,30 @@ export function cloudChatRemoval(client: CloudClient, workspace: string, _now: (
         }
         const ended = endedResult(res.value);
         if (ended) return ended;
-        if (res.value.status !== 200 || !isObj(res.value.body)) {
-          const code = errorCodeOf(res.value.body, res.value.status);
-          if (
-            code === "already_decided" &&
-            isObj(res.value.body) &&
-            "decision" in res.value.body &&
-            verifyRemovalDecision(res.value.body.decision, ask, approve)
-          ) {
-            mine.decision = approve ? "remove" : "keep";
-            return { ok: true, value: null };
-          }
-          if (res.value.status >= 500) {
+        if (res.value.status === 200) {
+          if (!isObj(res.value.body) || !verifyRemovalDecision(res.value.body.decision, ask, approve)) {
             mine.spent = true;
-            return { ok: false, code, uncertain: true };
+            return { ok: false, code: "bad_response", uncertain: true };
           }
-          if (isTerminalRemovalCode(code)) mine.spent = true;
-          return { ok: false, code };
+          mine.decision = approve ? "remove" : "keep";
+          return { ok: true, value: null };
         }
-        if (!verifyRemovalDecision(res.value.body.decision, ask, approve)) {
+        const code = errorCodeOf(res.value.body, res.value.status);
+        if (
+          code === "already_decided" &&
+          isObj(res.value.body) &&
+          "decision" in res.value.body &&
+          verifyRemovalDecision(res.value.body.decision, ask, approve)
+        ) {
+          mine.decision = approve ? "remove" : "keep";
+          return { ok: true, value: null };
+        }
+        if (res.value.status >= 500) {
           mine.spent = true;
-          return { ok: false, code: "bad_response", uncertain: true };
+          return { ok: false, code, uncertain: true };
         }
-        mine.decision = approve ? "remove" : "keep";
-        return { ok: true, value: null };
+        if (isTerminalRemovalCode(code)) mine.spent = true;
+        return { ok: false, code };
       } catch {
         mine.spent = true;
         return { ok: false, code: "failed", uncertain: true };

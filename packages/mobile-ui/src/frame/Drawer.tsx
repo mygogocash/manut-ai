@@ -264,7 +264,10 @@ function ChatItem({
             aria-label={fill(words["phone.chatActions"], { title: chat.title })}
             onClick={() => {
               if (open) closeActions();
-              else setOpen(true);
+              else {
+                focusTrayOnOpen.current = true;
+                setOpen(true);
+              }
             }}
           >
             <span aria-hidden="true">•••</span>

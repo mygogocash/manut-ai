@@ -253,6 +253,8 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   const [removing, setRemoving] = useState<{ workspace: string; person: string | null; chat: RemovalChat } | null>(null);
   const removingNow = useRef<typeof removing>(null);
   removingNow.current = removing;
+  const accessNow = useRef({ session: session !== null, sessionOver, knownWorkspaces });
+  accessNow.current = { session: session !== null, sessionOver, knownWorkspaces };
   const removeReturnChat = useRef<string | null>(null);
   const frameMounted = useRef(true);
   useEffect(() => {
@@ -345,6 +347,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
       if (kept !== null && !sameCopy(kept, person, forWorkspace)) return;
       if (kept === null) {
         if (!copy.clearScope) return;
+        offlineErasing(copy);
         const res = await copy.clearScope({ workspace: forWorkspace, person }).catch(() => ({ ok: false as const }));
         if (!res.ok) failed();
         return;
@@ -880,8 +883,9 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
       if (tracked.ids.size === 0) pendingRemoval.current.delete(shop);
       syncPendingShops();
     }
-    const ownerStillValid = knownWorkspaces === null || knownWorkspaces.some((w) => w.id === shop && w.ready && w.role === "owner");
-    if (!session || sessionOver || !ownerStillValid) return;
+    const { session: hasSession, sessionOver: isOver, knownWorkspaces: workspacesNow } = accessNow.current;
+    const ownerStillValid = workspacesNow === null || workspacesNow.some((w) => w.id === shop && w.ready && w.role === "owner");
+    if (!hasSession || isOver || !ownerStillValid) return;
     setRemovedThreads((was) => {
       const next = new Map(was);
       const set = new Set(next.get(shop) ?? []);
@@ -890,13 +894,14 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
       return next;
     });
     if (pageNow.current?.kind === "cloud" && pageNow.current.thread === id) {
-      moveTo(rootOf<Page>({ kind: "manut" }));
+      moveTo(rootOf<Page>({ kind: "manut" }), removingNow.current !== null && removingNow.current.chat.id !== id);
     }
   };
   const handleBackgroundUncertain = (id: string, shop: string, person: string | null) => {
     if (!frameMounted.current) return;
-    const ownerStillValid = knownWorkspaces === null || knownWorkspaces.some((w) => w.id === shop && w.ready && w.role === "owner");
-    if (!session || sessionOver || !ownerStillValid) {
+    const { session: hasSession, sessionOver: isOver, knownWorkspaces: workspacesNow } = accessNow.current;
+    const ownerStillValid = workspacesNow === null || workspacesNow.some((w) => w.id === shop && w.ready && w.role === "owner");
+    if (!hasSession || isOver || !ownerStillValid) {
       eraseOfflineCopy(shop, person, false);
       return;
     }

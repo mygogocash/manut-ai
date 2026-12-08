@@ -242,7 +242,7 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
   /** Checks `GET /v1/web/chat/threads/{id}?shop=` to settle an uncertain removal; only 404 `thread_not_found` proves gone. */
   const checkThread = useCallback(async (shop: string, id: string): Promise<Exclude<ThreadPresence, "ended">> => {
     const mine = generation.current;
-    const presence = threadPresenceOf(await client.thread(shop, id));
+    const presence = threadPresenceOf(await client.thread(shop, id), id);
     if (!live.current || mine !== generation.current || shopNow.current !== shop) return "unknown";
     if (presence === "ended") {
       over();

@@ -9,14 +9,35 @@ const OWNER: CloudWorkspace = { id: "t_1", name: "Baan Mali", ownerName: "Fon", 
 const row = (id: string, title: string) => ({ id, title, createdAt: "2026-12-05T01:00:00Z", updatedAt: "2026-12-05T01:00:00Z" });
 
 describe("threadPresenceOf", () => {
-  it("treats only 404 thread_not_found as gone and valid 200 pages as exists", () => {
-    expect(threadPresenceOf({ ok: true, value: { status: 404, body: { error: "thread_not_found" } } })).toBe("gone");
+  it("treats only 404 thread_not_found as gone and valid 200 pages matching the requested threadId as exists", () => {
+    expect(threadPresenceOf({ ok: true, value: { status: 404, body: { error: "thread_not_found" } } }, "cht-1")).toBe("gone");
     expect(
-      threadPresenceOf({
-        ok: true,
-        value: { status: 200, body: { thread: { id: "cht-1" }, messages: [], next: null } },
-      }),
+      threadPresenceOf(
+        {
+          ok: true,
+          value: { status: 200, body: { thread: { id: "cht-1" }, messages: [], next: null } },
+        },
+        "cht-1",
+      ),
     ).toBe("exists");
+    expect(
+      threadPresenceOf(
+        {
+          ok: true,
+          value: { status: 200, body: { messages: [], next: null } },
+        },
+        "cht-1",
+      ),
+    ).toBe("unknown");
+    expect(
+      threadPresenceOf(
+        {
+          ok: true,
+          value: { status: 200, body: { thread: { id: "cht-other" }, messages: [], next: null } },
+        },
+        "cht-1",
+      ),
+    ).toBe("unknown");
   });
 
   it("treats other 404s, malformed 200s, 5xx, transport errors as unknown, and 401/non-owner_only 403 as ended", () => {
@@ -95,6 +116,7 @@ describe("retryThreads and checkThread (useWorkspaceReads)", () => {
       onEnded,
       onThread: (id) => {
         if (id === "cht-live") return { status: 200, body: { thread: { id }, messages: [], next: null } };
+        if (id === "cht-wrong-id") return { status: 200, body: { thread: { id: "cht-other" }, messages: [], next: null } };
         if (id === "cht-gone") return { status: 404, body: { error: "thread_not_found" } };
         if (id === "cht-other-404") return { status: 404, body: { error: "not_found" } };
         if (id === "cht-ended") return { status: 401, body: { error: "session_ended" } };
@@ -106,8 +128,9 @@ describe("retryThreads and checkThread (useWorkspaceReads)", () => {
     });
     await waitFor(() => expect(hook.result.current.threads.state).toBe("ok"));
 
-    // Even when the capped list is empty, a 200 on the chat itself reports "exists".
+    // Even when the capped list is empty, a 200 on the chat itself reports "exists"; wrong thread.id reports "unknown".
     expect(await hook.result.current.checkThread("t_1", "cht-live")).toBe("exists");
+    expect(await hook.result.current.checkThread("t_1", "cht-wrong-id")).toBe("unknown");
     expect(await hook.result.current.checkThread("t_1", "cht-gone")).toBe("gone");
     expect(await hook.result.current.checkThread("t_1", "cht-other-404")).toBe("unknown");
     expect(await hook.result.current.checkThread("t_1", "cht-ended")).toBe("unknown");

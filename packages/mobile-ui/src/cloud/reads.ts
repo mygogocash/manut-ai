@@ -83,7 +83,7 @@ export function taskThreadsOf(body: Obj): CloudThread[] | null {
  *  is `unknown`, and an ended session is `ended` for the account check. */
 export type ThreadPresence = "exists" | "gone" | "unknown" | "ended";
 
-export function threadPresenceOf(result: CloudResult<CloudAnswer>): ThreadPresence {
+export function threadPresenceOf(result: CloudResult<CloudAnswer>, threadId?: string): ThreadPresence {
   if (!result.ok) return "unknown";
   const answer = result.value;
   if (endsSession(answer)) return "ended";
@@ -91,6 +91,9 @@ export function threadPresenceOf(result: CloudResult<CloudAnswer>): ThreadPresen
   if (
     answer.status === 200 &&
     isObj(answer.body) &&
+    isObj(answer.body.thread) &&
+    typeof answer.body.thread.id === "string" &&
+    (threadId === undefined ? answer.body.thread.id.length > 0 : answer.body.thread.id === threadId) &&
     Array.isArray(answer.body.messages) &&
     answer.body.messages.every((m) => messageOf(m) !== null)
   ) {

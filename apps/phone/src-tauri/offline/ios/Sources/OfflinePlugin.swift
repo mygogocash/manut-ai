@@ -63,8 +63,15 @@ class OfflinePlugin: Plugin {
 
   @objc public func clear(_ invoke: Invoke) {
     run(invoke) {
-      let args = try? invoke.parseArgs(ClearArgs.self)
-      return try self.copy.clear(workspace: args?.workspace, person: args?.person)
+      let raw = invoke.getRawArgs().trimmingCharacters(in: .whitespacesAndNewlines)
+      if raw.isEmpty || raw == "null" {
+        return try self.copy.clear()
+      }
+      let args = try invoke.parseArgs(ClearArgs.self)
+      if args.person != nil && args.workspace == nil {
+        throw OfflineError.invalid
+      }
+      return try self.copy.clear(workspace: args.workspace, person: args.person)
     }
   }
 

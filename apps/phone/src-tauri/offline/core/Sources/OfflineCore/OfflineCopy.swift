@@ -150,6 +150,8 @@ public final class OfflineCopy {
       guard let kept = toggle.scope, kept.workspace == workspace, person == nil || kept.person == person else {
         return OfflineStatus(on: toggle.on, bytes: size())
       }
+    } else if person != nil {
+      throw OfflineError.invalid
     }
     try forget()
     return OfflineStatus(on: toggle.on, bytes: 0)
