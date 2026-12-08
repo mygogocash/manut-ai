@@ -2,6 +2,7 @@
   "name": "@manut/format",
   "private": true,
   "type": "module",
+  "sideEffects": false,
   "description": "How the app writes money and times: integer satang to text, typed text to satang, VAT split, relative times.",
   "exports": { ".": "./src/index.ts" },
   "scripts": {
