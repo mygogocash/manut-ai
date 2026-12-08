@@ -102,6 +102,12 @@ export interface MainMovedWhere {
   off?: boolean;
 }
 
+/** Let Kit merge, from the note or from a lane row's menu: the ask goes to the lane's own session first (`lane`), and the session opens, so
+ *  each step Kit then takes asks through its own card. One function so the two places can never ask differently. */
+export function letKitMerge(root: string, moved: Moved, lane?: string): void {
+  void askKit(getSessions(), root, mergeAsk(moved), lane).then((a) => getStore().actions.openSession(a.session));
+}
+
 export function MainMoved({ root, dir, base, branch, lane, off }: MainMovedWhere) {
   // a lane's branch is checked out in its own folder, so git is read there
   const at = dir ?? root;
@@ -143,10 +149,7 @@ export function MainMoved({ root, dir, base, branch, lane, off }: MainMovedWhere
       moved={moved}
       both={both}
       onShow={() => setOpen((o) => !o)}
-      onMerge={() => {
-        // to Kit as a message, to this row's lane first: each step Kit takes then asks through its own card
-        void askKit(getSessions(), root, mergeAsk(moved), lane).then((a) => getStore().actions.openSession(a.session));
-      }}
+      onMerge={() => letKitMerge(root, moved, lane)}
     />
   );
 }
