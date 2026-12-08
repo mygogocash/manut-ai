@@ -86,7 +86,9 @@ const keys = {
 const MEMBER = /^[a-z][a-z0-9_]{0,31}$/;
 /// A task's or an attempt's id, as the task objects mint them.
 const SOURCE_ID = /^[A-Za-z0-9._:-]{1,128}$/;
-/// An item's id as this object mints it, which is all a request may name.
+/// The id a cursor names: an item's id, or a draft's the desktop lists beside them (runtime/http/made.ts `CURSOR_ID`).
+const CURSOR_ID = /^[A-Za-z0-9._:-]{1,200}$/;
+/// An item's id as this object mints it, which is all a rename or a removal may name.
 export const MADE_ID = /^made-[a-z0-9]{9}-[a-z0-9]{3}-[0-9a-f]{8}$/;
 /// A NUL or a lone surrogate: what a binary file read as text has, and what no page or sheet does.
 const BINARY = /\u0000|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
@@ -145,14 +147,16 @@ const view = (record: StoredMade, body: MadeBody): MadeView => {
   return { ...rest, body };
 };
 
-/// A list's cursor: the item after which the page starts, by its time and id. Both or neither.
+/// A list's cursor: the item after which the page starts, by its time and id. Both or neither. The id may be one this store
+/// never minted: the desktop lists a task's draft beside these (`t1:draft`) and pages both with one cursor, so any id of the
+/// cursor's characters is taken, and only compared.
 type Cursor = { at: number; id: string } | null;
 
 function cursorOf(url: URL): Cursor | "invalid" {
   const at = url.searchParams.get("at");
   const id = url.searchParams.get("id");
   if (at === null && id === null) return null;
-  if (at === null || id === null || !/^\d{1,15}$/.test(at) || !MADE_ID.test(id)) return "invalid";
+  if (at === null || id === null || !/^\d{1,15}$/.test(at) || !CURSOR_ID.test(id)) return "invalid";
   return { at: Number(at), id };
 }
 

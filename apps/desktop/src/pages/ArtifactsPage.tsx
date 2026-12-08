@@ -1,4 +1,6 @@
 import { RemovalIntent } from "../runtime/removalIntent";
+import { MadeChanges, type ChangeNote, type ChangeState } from "./madeChanges";
+import { saveText } from "./saveFile";
 // Artifacts (item 83): the shop's pages shared by a link anyone with it can open. "Share a file as a link" takes an HTML or Markdown
 // file from this Mac; the person's links are listed newest first, each with Open, Copy link and Remove.
 //
@@ -394,6 +396,20 @@ export function ArtifactsPage() {
   const [madeNote, setMadeNote] = useState<string | null>(null);
   const loader = useRef<MadeLoader | null>(null);
   loader.current ??= new MadeLoader((after) => getStore().actions.madeList(after), setMade);
+  // An item's Rename, Download and Delete (item 237q2): each change is the controller's, dropped on a workspace switch or unmount.
+  const [change, setChange] = useState<{ state: ChangeState; note: ChangeNote }>({ state: { kind: "idle" }, note: null });
+  const changes = useRef<MadeChanges | null>(null);
+  changes.current ??= new MadeChanges({
+    rename: (p) => getStore().actions.madeRename(p),
+    removal: (p) => getStore().actions.madeRemoval(p),
+    decide: (approval, approve) => getStore().actions.madeRemovalDecision(approval, approve),
+    remove: (ask) => getStore().actions.madeRemove(ask),
+    save: (name, ext, text) => saveText(name, ext, text),
+    renamed: (shop, id, name) => loader.current?.renamed(shop, id, name),
+    removed: (shop, id) => loader.current?.removed(shop, id),
+    reload: () => void loader.current?.reload(),
+    onChange: (state, note) => setChange({ state, note }),
+  });
   // The workspace a Share… began for, read again after its ask is opened; and where focus goes back when its ask closes.
   const viewingRef = useRef(viewing);
   viewingRef.current = viewing;
@@ -408,7 +424,12 @@ export function ArtifactsPage() {
     setMadeNote(null);
     setMadeCopied(false);
     void l.reload();
-    return () => l.drop();
+    const c = changes.current;
+    return () => {
+      l.drop();
+      // A rename or a removal ask of the workspace shown before is dropped with it, the ask settled no.
+      c?.reset();
+    };
     // Read again for another workspace, and when the sign-in or the switch changes, so nothing read before a sign-out stays shown.
   }, [viewing, blocked]);
 
@@ -725,6 +746,9 @@ export function ArtifactsPage() {
             nameOf={(bot) => bots.find((b) => b.name === bot)?.display_name || memberName(bot)}
             onChip={(c) => setChip(c)}
             onOpen={(id) => {
+              // Opening another item closes a rename form or a removal ask of the one before, which changes nothing.
+              const open = changes.current?.state;
+              if (open && open.kind !== "idle" && open.id !== id) void changes.current?.cancel();
               setOpenItem(id);
               setMadeCopied(false);
               setMadeNote(null);
@@ -744,6 +768,18 @@ export function ArtifactsPage() {
             onCopy={copyMade}
             onShare={(item) => void shareMade(item)}
             onAsk={() => void getStore().actions.selectBot("buddy")}
+            practice={shown.kind === "practice"}
+            changes={{
+              state: change.state,
+              note: change.note,
+              onRename: (item) => changes.current?.startRename(made.kind === "ready" ? made.shop : null, item),
+              onType: (text) => changes.current?.type(text),
+              onSave: () => void changes.current?.saveRename(),
+              onCancel: () => void changes.current?.cancel(),
+              onDownload: (item) => void changes.current?.download(item),
+              onDelete: (item) => changes.current?.startDelete(made.kind === "ready" ? made.shop : null, item),
+              onConfirm: () => void changes.current?.confirm(),
+            }}
           />
         }
       />

@@ -245,6 +245,11 @@ export interface Actions {
   /** What the team made (item 237q, runtime/made.ts): a page of the viewed workspace's posts, pages, sheets and files, newest
    *  first, after the item `after` names. */
   madeList(after: string | null): Promise<OpMap["made.list"]["result"]>;
+  /** Rename and the removal's three steps of something the team made (item 237q2), each naming its workspace. */
+  madeRename(p: OpMap["made.rename"]["params"]): Promise<OpMap["made.rename"]["result"]>;
+  madeRemoval(p: OpMap["made.removal"]["params"]): Promise<OpMap["made.removal"]["result"]>;
+  madeRemovalDecision(approval: OpMap["made.removal"]["result"], approve: boolean): Promise<Record<string, never>>;
+  madeRemove(ask: string): Promise<OpMap["made.remove"]["result"]>;
   /** Manut's update feed (item 333a): a page of the posts of the shop the switcher shows, newest first, older than `before`. */
   updatesList(before?: string): Promise<OpMap["updates.list"]["result"]>;
   /** Manut's daily summary switch (item 333b), the owner's alone: `summary` is null for a helper. */
@@ -1681,6 +1686,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     routineStopNightReplies: (shop, routine) => bridge.request("routine.stopNightReplies", { shop, routine }),
     artifactsList: () => bridge.request("artifacts.list", {}),
     madeList: (after) => bridge.request("made.list", after ? { after } : {}),
+    madeRename: (p) => bridge.request("made.rename", p),
+    madeRemoval: (p) => bridge.request("made.removal", p),
+    madeRemovalDecision: (approval, approve) => bridge.request("made.removalDecision", { approval, approve }),
+    madeRemove: (ask) => bridge.request("made.remove", { ask }),
     updatesList: (before) => bridge.request("updates.list", before === undefined ? {} : { before }),
     updatesSummary: () => bridge.request("updates.summary", {}),
     updatesSetSummary: (p) => bridge.request("updates.setSummary", p),

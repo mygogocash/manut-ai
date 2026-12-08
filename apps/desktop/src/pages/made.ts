@@ -82,6 +82,21 @@ export class MadeLoader {
     }
   }
 
+  /** Item `id` of workspace `shop` renamed to `name` (item 237q2), changed in the list as it is, only while the list is still
+   *  that workspace's. */
+  renamed(shop: string, id: string, name: string): void {
+    const s = this.state;
+    if (s.kind !== "ready" || s.shop !== shop) return;
+    this.set({ ...s, items: s.items.map((i) => (i.id === id ? { ...i, title: name } : i)) });
+  }
+
+  /** Item `id` of workspace `shop` deleted (item 237q2), taken off the list as it is, only while the list is that workspace's. */
+  removed(shop: string, id: string): void {
+    const s = this.state;
+    if (s.kind !== "ready" || s.shop !== shop) return;
+    this.set({ ...s, items: s.items.filter((i) => i.id !== id) });
+  }
+
   /** Drops every read on its way: the page went away, or the workspace it was for is no longer shown. */
   drop(): void {
     this.gen += 1;

@@ -163,7 +163,9 @@ describe("listing what the team made", () => {
   it("refuses a half cursor or one that is not an id, and a query it does not know", async () => {
     const { owner } = await owned();
     expect((await listOf(owner, "?at=1")).body).toEqual({ error: "invalid_request" });
-    expect((await listOf(owner, "?at=1&id=art-1")).status).toBe(400);
+    expect((await listOf(owner, "?at=1&id=a%2Fb")).status).toBe(400);
+    // A draft's id from the desktop's merged list is a cursor too: only compared, never looked up.
+    expect((await listOf(owner, "?at=1&id=t1%3Adraft")).body).toEqual({ items: [], next: null });
     expect((await listOf(owner, "?at=-1&id=made-000000000-000-00000000")).status).toBe(400);
     expect((await listOf(owner, "?tenant=other")).status).toBe(400);
     expect((await listOf(owner)).body).toEqual({ items: [], next: null });

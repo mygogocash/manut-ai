@@ -1,5 +1,6 @@
-//! Saving the activity log's CSV (item 237b): one command opens the system's save dialog and writes the text only to the path
-//! the person picked there.
+//! Saving the activity log's CSV (item 237b), and what the team made (item 237q2): one command each opens the system's save
+//! dialog and writes the text only to the path the person picked there. A made item is saved as the words Copy gives, as a
+//! plain-text file of one of `TEXT_EXTS`; nothing is drawn or run to make it.
 //!
 //! The page never names a path. It sends a suggested file name and the text; the dialog is opened here, in the shell, so the
 //! page needs no `dialog:allow-save` permission (capabilities/default.json still grants `dialog:allow-open` only), and the
@@ -21,6 +22,16 @@ pub enum Saved {
 /// The suggested name, as a file name and nothing else: no folder, no control characters, and the `.csv` the dialog's
 /// filter expects. The dialog only suggests it, but a name with a separator in it would suggest a place.
 pub fn suggested_name(name: &str) -> String {
+    suggested_as(name, "csv", "manut-activity")
+}
+
+/// The kinds of file `save_text_with` writes: plain text, Markdown, a page's HTML as written, and a sheet's tab-separated rows.
+/// The page names one of these; anything else is refused before the dialog opens.
+pub const TEXT_EXTS: [&str; 4] = ["txt", "md", "html", "tsv"];
+
+/// The suggested name as a plain file name ending in `.ext`, as `suggested_name` makes a CSV's, `fallback` for a name with nothing
+/// left in it.
+pub fn suggested_as(name: &str, ext: &str, fallback: &str) -> String {
     let base: String = name
         .rsplit(['/', '\\'])
         .next()
@@ -29,9 +40,25 @@ pub fn suggested_name(name: &str) -> String {
         .filter(|c| !c.is_control() && !matches!(c, ':' | '*' | '?' | '"' | '<' | '>' | '|'))
         .collect();
     let base = base.trim();
-    let stem = base.strip_suffix(".csv").unwrap_or(base).trim_start_matches('.').trim();
-    let stem = if stem.is_empty() { "manut-activity" } else { stem };
-    format!("{stem}.csv")
+    let dotted = format!(".{ext}");
+    let stem = base.strip_suffix(dotted.as_str()).unwrap_or(base).trim_start_matches('.').trim();
+    let stem = if stem.is_empty() { fallback } else { stem };
+    format!("{stem}.{ext}")
+}
+
+/// Save one of what the team made: `ext` must be one of `TEXT_EXTS`, then as `save_with`, the dialog suggesting `name.ext`.
+pub fn save_text_with(name: &str, ext: &str, text: &str, pick: impl FnOnce(&str) -> Option<PathBuf>) -> Result<Saved, String> {
+    if !TEXT_EXTS.contains(&ext) {
+        return Err("bad_kind".into());
+    }
+    if text.len() > MAX_BYTES {
+        return Err("too_large".into());
+    }
+    let Some(path) = pick(&suggested_as(name, ext, "manut")) else {
+        return Ok(Saved::Cancelled);
+    };
+    write_to(&path, text)?;
+    Ok(Saved::Saved)
 }
 
 /// Ask `pick` (the save dialog, or a stand-in in a test) where to save, and write `text` there. Nothing is written when the
@@ -186,6 +213,42 @@ mod tests {
         assert_eq!(suggested_name(""), "manut-activity.csv");
         assert_eq!(suggested_name("/"), "manut-activity.csv");
         assert_eq!(suggested_name(".csv"), "manut-activity.csv");
+    }
+
+    #[test]
+    fn saves_what_the_team_made_as_one_of_the_text_kinds_only() {
+        let dir = scratch("made");
+        let picked = dir.join("menu.html");
+        let asked = RefCell::new(String::new());
+        let got = save_text_with("Menu", "html", "<h1>Somtam</h1>", |n| {
+            *asked.borrow_mut() = n.to_string();
+            Some(picked.clone())
+        });
+        assert_eq!(got, Ok(Saved::Saved));
+        assert_eq!(asked.into_inner(), "Menu.html");
+        assert_eq!(std::fs::read_to_string(&picked).unwrap(), "<h1>Somtam</h1>");
+        let opened = RefCell::new(false);
+        for bad in ["exe", "csv", "HTML", "", "html/../x", "command"] {
+            let got = save_text_with("x", bad, "a", |_| {
+                *opened.borrow_mut() = true;
+                None
+            });
+            assert_eq!(got, Err("bad_kind".into()), "{bad}");
+        }
+        assert!(!opened.into_inner(), "the dialog never opens for a kind it does not write");
+        let big = "x".repeat(MAX_BYTES + 1);
+        assert_eq!(save_text_with("x", "txt", &big, |_| None), Err("too_large".into()));
+        assert_eq!(save_text_with("x", "tsv", "a\tb", |_| None), Ok(Saved::Cancelled));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn suggests_a_plain_file_name_of_the_kind_asked() {
+        assert_eq!(suggested_as("Prices", "tsv", "manut"), "Prices.tsv");
+        assert_eq!(suggested_as("notes.md", "md", "manut"), "notes.md");
+        assert_eq!(suggested_as("../../etc/passwd", "txt", "manut"), "passwd.txt");
+        assert_eq!(suggested_as("", "html", "manut"), "manut.html");
+        assert_eq!(suggested_as(".md", "md", "manut"), "manut.md");
     }
 
     #[test]

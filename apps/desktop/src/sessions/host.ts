@@ -428,6 +428,9 @@ export interface SessionHost extends HistoryHost {
    *  path the person picks there, so the page never names a path. "cancelled" is the person closing the dialog; a refusal or a
    *  failed write rejects. Absent on a shell older than the item and in a plain browser: the page then says it cannot save. */
   saveCsv?(name: string, text: string): Promise<"saved" | "cancelled">;
+  /** Save `text` as a file of kind `ext` (item 237q2, Download on something the team made): as `saveCsv`, for one of the text
+   *  kinds the shell takes (txt, md, html, tsv; src-tauri/src/csv_save.rs `TEXT_EXTS`). Absent on a shell older than the item. */
+  saveText?(name: string, ext: string, text: string): Promise<"saved" | "cancelled">;
   /** The recent conversations `agent` keeps for `cwds`, newest first (read-only). */
   pastChats(agent: "claude" | "codex", cwds: string[]): Promise<PastChat[]>;
   /** The last messages of `agent`'s conversation `id` in `cwd`. */
