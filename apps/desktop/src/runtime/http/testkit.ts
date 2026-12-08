@@ -1453,6 +1453,17 @@ function ownerRoutineRoutes(api: FakeApi, owned: Owned, now: () => number): void
       return { status: 200, json: { routine } };
     }),
   );
+  // The owner's Not now on the offered allowance (item 237p): exactly `{ routineId }`, and the routine no longer offers it.
+  api.on("POST", "/v1/routines/allowance/decline", (req) =>
+    owned(req, (_shop, w) => {
+      const body = req.body;
+      if (!exactly(body, ["routineId"]) || typeof body.routineId !== "string") return { status: 400, json: { error: "invalid_request" } };
+      const routine = w.routines.find((r) => r.id === body.routineId);
+      if (!routine) return { status: 404, json: { error: "not_found" } };
+      routine.allowanceOffer = false;
+      return { status: 200, json: { routine } };
+    }),
+  );
   // Removing one takes the shared removal approval (item 238b): `/v1/routines/removal` opens the exact ask, `/removal/decision`
   // settles it once, and `/v1/routines/remove` takes exactly `{ routineId, approval }` and consumes the yes with the removal.
   const exact = (body: unknown, keys: readonly string[]): body is Record<string, unknown> =>

@@ -258,7 +258,7 @@ describe("schedules as automations", () => {
 });
 
 describe("a team routine's last run on the Automations page (item 237t)", () => {
-  const routine = (lastRun: TeamRoutine["lastRun"]): TeamRoutine => ({ id: "rt-1", name: "Morning brief", action: "brief", member: "ton", when: "Every day at 08:00", timeZone: "Asia/Bangkok", asksFirst: false, paused: false, next: null, trigger: { kind: "daily", at: "08:00" }, allowance: null, allowable: false, lastRun });
+  const routine = (lastRun: TeamRoutine["lastRun"]): TeamRoutine => ({ id: "rt-1", name: "Morning brief", action: "brief", member: "ton", when: "Every day at 08:00", timeZone: "Asia/Bangkok", asksFirst: false, paused: false, next: null, trigger: { kind: "daily", at: "08:00" }, allowance: null, allowable: false, allowanceOffer: false, lastRun });
   const last = (lastRun: TeamRoutine["lastRun"]) => {
     const row = automationRows(snap({ schedules: [], routines: [routine(lastRun)] }))[0]!;
     return [row.last_run_at, row.last_status];

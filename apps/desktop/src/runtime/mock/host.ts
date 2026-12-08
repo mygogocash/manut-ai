@@ -9,6 +9,7 @@
 import { buddyPrompt } from "@manut/agent-prompts";
 import { maskSecrets } from "@manut/mask-secrets";
 import { InMemoryApprovalStore, openTransition, decideTransition, grantAllowance, requestStanding, reviseTransition, revokeAllowance, type ApprovalRecord, type StandingAllowance } from "@manut/approval-core";
+import { allowanceOffer, declineTally, EMPTY_TALLY, OFFER_AFTER_UNCHANGED, spendTally, type OfferTally } from "@manut/member-grants";
 import { askWords } from "../../lib/askWords";
 import { createRoutine, describeTrigger, nextRun, type ActionKind, type Routine } from "@manut/routine-rules";
 import {
@@ -231,6 +232,8 @@ interface StoredRoutine {
   allowance?: StandingAllowance;
   /** its newest run (item 237t), absent until it first runs. Practice's routines run only when the owner presses Run it again. */
   lastRun?: RoutineLastRun;
+  /** what counts towards offering that allowance (item 237p, `@manut/member-grants`' offer.ts) */
+  offer?: OfferTally;
 }
 
 /** The owner's Run it again presses Practice remembers, so the same press delivered twice answers the run it started (rule 3). */
@@ -246,6 +249,13 @@ const WORDS_REFUSAL: Readonly<Record<WordsRefusal, Key>> = {
 
 /** Whose job a routine's run is in Practice, by its kind of work, as the API gives each kind to a member (routine-setup.ts). */
 const RUN_MEMBER: Readonly<Record<ActionKind, string>> = { reply: "nam", send: "pim", draft: "pim", brief: "ton", pay: "ton", delete: "ton" };
+
+/** Practice has no asks of its own to count, so its night-replies routine starts with five approved unchanged, which is what the
+ *  offer waits for: the card shows on the Manut page and goes through the grant's real confirm (docs/decisions/237p). */
+const OFFER_SEED: OfferTally = (() => {
+  const ids = Array.from({ length: OFFER_AFTER_UNCHANGED }, (_, i) => `practice-ask-${i + 1}`);
+  return { approved: ids, seen: ids };
+})();
 
 /** A folder chat's or thread's turn runs under its own key; its events go out as the bot's, tagged `session`. */
 const turnKey = (bot: string, session: string) => `${bot}\u0000${session}`;
@@ -443,7 +453,7 @@ export class MockHost {
     this.routines = ROUTINE_SEED.map((input) => {
       const made = createRoutine(input);
       if (!made.ok) throw new Error(`the staged routine "${input.name}" was refused: ${made.reason}`);
-      return { routine: made.routine, enabled: true };
+      return { routine: made.routine, enabled: true, ...(made.routine.id === "night-replies" ? { offer: OFFER_SEED } : {}) };
     });
   }
 
@@ -920,7 +930,7 @@ export class MockHost {
   /** A routine as the runtime reports it now. A routine that is off has no next run, and the package gives none to an event
    *  (stock); it counts milliseconds and the protocol seconds. */
   private routineView(stored: StoredRoutine): RoutineRow {
-    const { routine, enabled, allowance } = stored;
+    const { routine, enabled, allowance, offer } = stored;
     const next = enabled ? nextRun(routine, this.nowMs()) : null;
     const on = allowance && allowance.revokedAt === undefined ? allowance : null;
     const grant = this.grantNight(routine);
@@ -938,6 +948,10 @@ export class MockHost {
       nightRepliesAllowable: grant !== null,
       nightWindow: grant && { from: grant.window.from, to: grant.window.to },
       lastRun: stored.lastRun ? { ...stored.lastRun } : null,
+      // A reply routine is Nam's, as the API gives it when none is named (routine-setup.ts, `defaultMember`). Practice has one
+      // person, the owner.
+      allowanceOffer: allowanceOffer({ role: "owner", routine: { ...routine, member: routine.action === "reply" ? "nam" : "ton" },
+        ...(allowance ? { allowance } : {}), tally: offer ?? EMPTY_TALLY, now: this.nowMs() }).offer,
     };
   }
 
@@ -982,6 +996,15 @@ export class MockHost {
     return { run: { ...run } };
   }
 
+  /** The owner's Not now on the allowance offered for a routine (item 237p): the count starts again and the offer rests. */
+  private declineOffer(id: unknown): RoutineRow {
+    const key = this.needText(id, "routine");
+    const stored = this.routines.find((r) => r.routine.id === key);
+    if (!stored) throw new OpError("not_found", "No such routine.");
+    stored.offer = declineTally(stored.offer ?? EMPTY_TALLY, this.nowMs());
+    return this.routineView(stored);
+  }
+
   /** What approval-core would grant on this routine now, or null when it would refuse (a routine that does not reply, or whose
    *  time is not a window crossing midnight). The rule is the package's own, asked here and never copied, so Practice refuses what
    *  the API refuses. Practice has one person, the owner. */
@@ -1008,6 +1031,7 @@ export class MockHost {
       throw new OpError("invalid_request", "Night replies cannot be turned on for this routine.");
     }
     stored.allowance = made.allowance;
+    if (stored.offer) stored.offer = spendTally(stored.offer);
     return this.routineView(stored);
   }
 
@@ -2086,6 +2110,7 @@ export class MockHost {
     }),
     "routine.allowNightReplies": (p) => this.atTeam(p.shop, ROUTINES_WORDS, () => ({ routine: this.setNightReplies(p.routine, true) })),
     "routine.stopNightReplies": (p) => this.atTeam(p.shop, ROUTINES_WORDS, () => ({ routine: this.setNightReplies(p.routine, false) })),
+    "routine.declineOffer": (p) => this.atTeam(p.shop, ROUTINES_WORDS, () => ({ routine: this.declineOffer(p.routine) })),
     "routine.remove": (p) =>
       this.atTeam(p.shop, ROUTINES_WORDS, () => {
         const key = this.needText(p.routine, "routine");

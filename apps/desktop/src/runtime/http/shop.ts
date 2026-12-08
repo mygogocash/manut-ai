@@ -112,6 +112,9 @@ export interface TeamRoutine {
   /** its newest run as the API listed it (item 237t), null when it has never run, and "unknown" when the API sent none or one this
    *  build cannot read. A read kept from before the field existed has none, which is read as "unknown" too. */
   lastRun?: TeamRun | null | "unknown";
+  /** whether the owner is offered that allowance now (item 237p): the routine's asks were approved unchanged often enough in a
+   *  row. It grants nothing. False when the API did not say, so an older API never shows a card. */
+  allowanceOffer: boolean;
 }
 
 /** One run of a routine (`RoutineRun` in apps/api/src/routine-store.ts): its status, the instant it was meant for in ms, why as a code,
@@ -481,6 +484,7 @@ export function decodeTeamRoutines(json: unknown, unreadable: unknown[]): TeamRo
       allowance: decodeAllowance(v.allowance),
       allowable: v.allowable === true,
       lastRun: decodeRun(v.lastRun),
+      allowanceOffer: v.allowanceOffer === true,
     });
   }
   return routines;

@@ -1059,6 +1059,24 @@ export function CustomizePage() {
     }
   };
 
+  // The Manut page's allowance offer (item 237p) opened this page for one routine's night replies: once the routines are read, the
+  // night-replies confirm opens for that routine, as the owner's own press on its switch would open it, and only if the list is the
+  // same workspace's and the routine can still take it. The hint is used once. Nothing is granted here: the confirm's Turn on does.
+  const night = s.ui.customizeNight;
+  useEffect(() => {
+    if (!night) return;
+    if (tab !== "memory") setTab("memory");
+    if (rows.kind === "loading") return;
+    s.clearCustomizeNight();
+    if (rows.kind !== "ready" || rows.value.shop !== night.shop) return;
+    const row = rows.value.items.find((one) => one.id === night.routine);
+    if (row && row.nightRepliesAllowable && row.nightReplies === null && row.nightWindow !== null) {
+      routineQuestion({ type: "nightAsk", routine: row.id });
+    }
+    // `routineQuestion` and `s` are the page's own and the store's; the hint and the list are what this waits on.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [night, rows]);
+
   const memory: MemoryPaneProps = {
     state: itemsOf(facts),
     ui: memoryUi,
