@@ -16,7 +16,8 @@ import { errText } from "../../lib/errText";
 import type { ApprovalChoice, ClarifyAnswers } from "../../lib/protocol";
 import { shopAskLines } from "../../lib/shops";
 import { askOpen } from "../../state/selectors";
-import type { AnswerRun } from "../../state/createStore";
+import type { AnswerRun, ReviseRun } from "../../state/createStore";
+import { ASK_WORDS_MAX, askWords } from "../../lib/askWords";
 import type { ApprovalItem, AppState, AskExpiry, ClarifyItem, Store } from "../../state/store";
 import { askDisplay } from "../../windows/askDisplay";
 import { questionParts } from "../../windows/questionParts";
@@ -163,10 +164,13 @@ const canonical = (store: Store2, bot: string, id: string): { item: ApprovalItem
 
 /** Everything checked before an answer is sent, from the store's own item and never the caller's copy of it. Only reads, so what it
  *  refuses is exact: nothing was sent. The settlement is the caller's answer when it turns it away; the item otherwise. */
-function judge(store: Store2, bot: string, item: Pick<ApprovalItem, "id">, choice: ApprovalChoice, opts: SettleOptions): ApprovalItem | Settlement {
+function judge(store: Store2, bot: string, item: Pick<ApprovalItem, "id" | "revision">, choice: ApprovalChoice, opts: SettleOptions): ApprovalItem | Settlement {
   const { item: now, items } = canonical(store, bot, item.id);
   if (!now) return elsewhere("gone", t("card.notAnswered"));
   if (!askOpen(items, now)) return closed(now);
+  // An ask whose words can be changed (item 237n) is answered only at the revision the caller showed. Every such ask starts at 1, so a
+  // caller that names none showed the first words, and an answer to them never settles words changed since.
+  if (now.revision !== undefined && (item.revision ?? 1) !== now.revision) return { kind: "refused", why: "stale_view", words: t("rt.ask.changed") };
   // only the surface that holds an ask's buttons may use them: an answer from another is not taken, however it got there
   if ((opts.from === "card" || opts.from === "home" || opts.from === "notification") && askDisplay(bot) === "elsewhere") return { kind: "refused", why: "held_elsewhere", words: t("card.heldElsewhere") };
   if (now.outdated) return { kind: "refused", why: "outdated", words: t("rt.updateToAnswer") };
@@ -199,7 +203,9 @@ function after(store: Store2, bot: string, id: string, choice: ApprovalChoice, r
   return { kind: "refused", why: "not_taken", words };
 }
 
-async function send(store: Store2, bot: string, item: Pick<ApprovalItem, "id" | "request_id" | "ask_gen">, choice: ApprovalChoice, by: string | undefined, opts: SettleOptions): Promise<Settlement> {
+type Asked = Pick<ApprovalItem, "id" | "request_id" | "ask_gen" | "revision">;
+
+async function send(store: Store2, bot: string, item: Asked, choice: ApprovalChoice, by: string | undefined, opts: SettleOptions): Promise<Settlement> {
   if (opts.beforeSend) {
     try {
       await opts.beforeSend();
@@ -217,7 +223,11 @@ async function send(store: Store2, bot: string, item: Pick<ApprovalItem, "id" | 
   let run: AnswerRun | undefined;
   try {
     // The generation goes only when the card carries one, so a call without it keeps the exact arguments it always had.
-    run = await (item.ask_gen !== undefined
+    // The revision goes only for an ask that has one (item 237n), and then it is the one judged above: the runtime decides at it.
+    const at = canonical(store, bot, item.id).item?.revision;
+    run = await (at !== undefined
+      ? store.actions.respondApproval(item.request_id, choice, bot, by, item.ask_gen, at)
+      : item.ask_gen !== undefined
       ? store.actions.respondApproval(item.request_id, choice, bot, by, item.ask_gen)
       : by
         ? store.actions.respondApproval(item.request_id, choice, bot, by)
@@ -239,11 +249,22 @@ async function send(store: Store2, bot: string, item: Pick<ApprovalItem, "id" | 
 export async function settleApprovalOutcome(
   store: Store2,
   bot: string,
-  item: Pick<ApprovalItem, "id" | "request_id" | "ask_gen">,
+  item: Asked,
   choice: ApprovalChoice,
   by?: string,
   opts: SettleOptions = {},
 ): Promise<Settlement> {
+  const settled = await oneAtATime(store, bot, item, () => judge(store, bot, item, choice, opts), () => send(store, bot, item, choice, by, opts));
+  // item 212: a person's answer (every surface passes `from`, Kit's dial never does) is counted when the ask had reached them
+  // without the dial having looked (src/measures/dial.ts). Nothing is decided or sent by it.
+  if (settled.kind === "accepted" && opts.from !== undefined) personAnswered(bot, item.request_id);
+  return settled;
+}
+
+/** The one reservation every answer to an ask takes, its buttons and its Change alike (item 237n), so two presses at once never both
+ *  send. A press that finds another on its way waits for it and reports what became of the ask; if the first was refused with the ask
+ *  still waiting, this one gets its turn. `check` judges the ask from the store's own item and `run` is the request. */
+async function oneAtATime(store: Store2, bot: string, item: Asked, check: () => ApprovalItem | Settlement, run: () => Promise<Settlement>): Promise<Settlement> {
   const book = bookOf(store);
   const key = askKey(bot, item.request_id, item.ask_gen);
   for (let waiting = book.get(key); waiting; waiting = book.get(key)) {
@@ -255,24 +276,116 @@ export async function settleApprovalOutcome(
     if (first.kind === "elsewhere" || first.kind === "unknown") return first;
   }
   // No await since the book was read: nothing else has run, so what is judged here is what is reserved.
-  const judged = judge(store, bot, item, choice, opts);
+  const judged = check();
   if (judged.kind !== "approval") return judged;
   let done!: (settled: Settlement) => void;
   const pending = new Promise<Settlement>((resolve) => (done = resolve));
   book.set(key, pending);
   let settled: Settlement;
   try {
-    settled = await send(store, bot, item, choice, by, opts);
+    settled = await run();
   } catch (e) {
     settled = { kind: "unknown", words: errText(e) };
   } finally {
     book.delete(key);
   }
-  // item 212: a person's answer (every surface passes `from`, Kit's dial never does) is counted when the ask had reached them
-  // without the dial having looked (src/measures/dial.ts). Nothing is decided or sent by it.
-  if (settled.kind === "accepted" && opts.from !== undefined) personAnswered(bot, item.request_id);
   done(settled);
   return settled;
+}
+
+// ---- Change: new words, then the answer (item 237n) -------------------------------------------
+
+/** Why a Change was refused at the runtime with the ask unchanged, by the runtime's code: the words for each. */
+const CHANGE_REFUSED: Record<string, Key> = {
+  changed: "card.change.changed",
+  bad_request: "card.change.bad",
+};
+
+/** Change on an approval card, then Save and send (item 237n). The ask's words become `raw` through the runtime's revise
+ *  (`approval.revise`, approval-core's `reviseTransition`), from `item.revision`, the revision the person opened Change on; only once
+ *  that is taken is the ask answered Allow once at the new revision, through the same request every button sends. So nothing is
+ *  ever sent in the first words, and the answer settles exactly the words the person wrote.
+ *
+ *  It takes the same reservation as the card's buttons, so a double press, or Approve pressed elsewhere meanwhile, sends once. An
+ *  ask that ended, was answered elsewhere or was changed by someone else since Change opened is refused before anything goes, with
+ *  the words saying so; the card keeps the person's words in its box. After the revise the ask is judged again before the answer. A
+ *  revise whose reply never came is unknown: nothing is answered on it, and the card is read again. */
+export async function changeAndSettle(store: Store2, bot: string, item: Asked & { readonly revision: number }, raw: string, opts: SettleOptions = {}): Promise<Settlement> {
+  const words = askWords(raw);
+  if (!words.ok) return { kind: "refused", why: "not_taken", words: t(words.why === "empty" ? "card.change.empty" : "card.change.tooLong", { max: ASK_WORDS_MAX }) };
+  // Change is a yes once in new words: an ask that does not offer one, or does not carry its words, cannot take it.
+  const check = (at: Asked): ApprovalItem | Settlement => {
+    const now = judge(store, bot, at, "once", opts);
+    if (now.kind !== "approval") return now.kind === "refused" && now.why === "stale_view" ? { ...now, words: t("card.change.changed") } : now;
+    if (now.revision === undefined || now.words === undefined) return { kind: "refused", why: "not_offered", words: t("card.notTaken") };
+    return now;
+  };
+  return oneAtATime(store, bot, item, () => check(item), async () => {
+    let run: ReviseRun;
+    try {
+      run = await store.actions.reviseApproval(item.request_id, words.words, item.revision, bot, item.ask_gen);
+    } catch (e) {
+      return { kind: "unknown", words: errText(e) };
+    }
+    if (!run.ok) {
+      if (run.code === "unknown" || run.code === undefined) return { kind: "unknown", words: t("card.change.unknown") };
+      const { item: now } = canonical(store, bot, item.id);
+      if (!now) return elsewhere("gone", t("card.notAnswered"));
+      if (now.resolved || now.expired) return closed(now);
+      const said = CHANGE_REFUSED[run.code];
+      if (said) return { kind: "refused", why: run.code === "changed" ? "stale_view" : "not_taken", words: t(said) };
+      if (DECIDED.has(run.code)) return elsewhere("decided", t("card.answeredElsewhere"));
+      if (ENDED.has(run.code)) return elsewhere("ended", t("card.notAnswered"));
+      return { kind: "refused", why: "not_taken", words: t("card.notTaken") };
+    }
+    // Check again after the wait (CodeRabbit rule 4): the ask must still wait, at the revision the runtime just made, in the words
+    // this press wrote. Anything else and nothing is answered; the change stands and the card shows the ask as it is now.
+    const now = check({ ...item, revision: run.revision });
+    if (now.kind !== "approval") return now;
+    if (now.words !== words.words) return { kind: "refused", why: "stale_view", words: t("card.change.changed") };
+    return send(store, bot, { ...item, revision: run.revision }, "once", undefined, {});
+  });
+}
+
+// ---- Ask again: a new ask for one that timed out (item 237n) ----------------------------------
+
+/** What an Ask again came to: the runtime has the member preparing a new ask under `requestId`, or it was refused with nothing asked,
+ *  or no reply came and it is not known whether it was asked. */
+export type AskAgainOutcome =
+  | { readonly kind: "asked"; readonly requestId: string }
+  | { readonly kind: "refused"; readonly words: string }
+  | { readonly kind: "unknown"; readonly words: string };
+
+const again = new WeakMap<object, Map<string, Promise<AskAgainOutcome>>>();
+
+/** Ask again on a card that timed out: the runtime has its member prepare the ask again as a new one, with a new id, and the old
+ *  ask stays timed out; it is never reopened. Offered only on an ask that timed out and whose runtime said it can (`askAgain`). Two
+ *  presses at once make one request (the second hears the first's outcome), and the runtime gives the same new ask for a second
+ *  request about the same old one, so a retry after an unknown outcome never asks twice. */
+export async function askAgainOutcome(store: Store2, bot: string, item: Pick<ApprovalItem, "id" | "request_id" | "ask_gen">): Promise<AskAgainOutcome> {
+  let book = again.get(store.actions);
+  if (!book) again.set(store.actions, (book = new Map()));
+  const key = askKey(bot, item.request_id, item.ask_gen);
+  const waiting = book.get(key);
+  if (waiting) return waiting;
+  const { item: now } = canonical(store, bot, item.id);
+  if (!now || now.expired !== "timeout" || !now.askAgain) return { kind: "refused", words: t("card.again.notOffered") };
+  const run = (async (): Promise<AskAgainOutcome> => {
+    try {
+      const r = await store.actions.askAgain(item.request_id, bot);
+      if (r.ok) return { kind: "asked", requestId: r.requestId };
+      if (r.code === "unknown" || r.code === undefined) return { kind: "unknown", words: t("card.again.unknown") };
+      return { kind: "refused", words: t(r.code === "busy" ? "card.again.busy" : "card.again.refused") };
+    } catch (e) {
+      return { kind: "unknown", words: errText(e) };
+    }
+  })();
+  book.set(key, run);
+  try {
+    return await run;
+  } finally {
+    book.delete(key);
+  }
 }
 
 /** What `settleApprovalOutcome` came to as the one line every caller before it read: null once the runtime took this caller's choice,
@@ -280,7 +393,7 @@ export async function settleApprovalOutcome(
 export async function settleApproval(
   store: Pick<Store, "getState" | "actions">,
   bot: string,
-  item: Pick<ApprovalItem, "id" | "request_id" | "ask_gen">,
+  item: Asked,
   choice: ApprovalChoice,
   by?: string,
   opts?: SettleOptions,

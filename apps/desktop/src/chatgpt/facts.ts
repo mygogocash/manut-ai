@@ -10,7 +10,7 @@ import type { MemoryFact } from "../runtime/memory";
 import { factTextRefusal } from "../runtime/memory";
 
 /** The most facts one paste is split into, so a paste of a whole page by mistake does not become hundreds of rows. */
-export const MAX_PASTED = 100;
+const MAX_PASTED = 100;
 
 /** One fact per line of the paste: list marks ("-", "•", "*", "1.") and the spaces around taken off, blank lines and a line said
  *  twice left out. */

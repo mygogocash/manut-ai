@@ -44,7 +44,7 @@ export const ACCESS_PATH = "/v1/people/access";
 
 /** What a helper may see as the API says it: each switch on only when it says exactly true, so an API that says nothing, or
  *  anything else, reads as nothing granted rather than a guess that opens more. */
-export function decodeSees(v: unknown): HelperSees {
+function decodeSees(v: unknown): HelperSees {
   return { sales: isObj(v) && v.sales === true, chats: isObj(v) && v.chats === true };
 }
 

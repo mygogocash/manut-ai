@@ -6,7 +6,7 @@ import type { Timers } from "./link";
 
 export const VIEW_REQUESTS = ["view_open", "view_input", "view_close"] as const;
 export const VIEW_LEASE_MS = 15_000;
-export interface ViewPicture { mime: string; data: string; width: number; height: number }
+interface ViewPicture { mime: string; data: string; width: number; height: number }
 /** What a view shows: a preview by its port (108g), or a phone simulator by the id the machine listed (item 110). */
 export type ViewTarget = { port: number } | { simulator: string };
 export interface ViewHost {

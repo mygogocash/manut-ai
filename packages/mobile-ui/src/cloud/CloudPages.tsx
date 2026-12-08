@@ -18,12 +18,12 @@ import { choicesOf, detailOf, type Outcome, type ShopApproval } from "./asks";
 import type { CloudClient, CloudWorkspace } from "./client";
 import { briefsOf, threadWithBriefs, type Brief } from "./brief";
 import { destinationOf, feedSentence, readAnswer, replyEndsSession, replyToTask, threadPageOf, type CloudMessage, type FeedPlace, type FeedPost, type FeedWords, type TaskReplyRefusal } from "./reads";
-import { askKey, mayAnswerHere, offlineReadOf, type KeepWords, type Part, type WorkspaceReads } from "./useWorkspaceReads";
+import { askKey, mayAnswerHere, offlineReadOf, passableHere, type KeepWords, type Part, type PassOutcome, type WorkspaceReads } from "./useWorkspaceReads";
 
 /** How many posts the feed card shows at first, and how many more each Show earlier updates adds. */
 const FEED_SHOWN = 5;
 /** The most a message to a cloud chat may hold: the API refuses text above 8,000 code points (apps/api/src/chat-store.ts `MAX_TEXT_CHARS`). The box counts UTF-16 units, which are never fewer than code points, so what it takes the API takes. */
-export const CLOUD_MESSAGE_MAX = 8000;
+const CLOUD_MESSAGE_MAX = 8000;
 const PLACE_WORD = (w: CloudReadsWords, place: FeedPlace): string => (place === "manut" ? w.opensManut : place === "more" ? w.opensMore : w.opensSettings);
 
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -111,7 +111,7 @@ function outcomeText(w: CloudReadsWords, outcome: Outcome): string {
 }
 
 /** One request in the conversation: its words, and its answers where this person may give them. */
-export function CloudAsk({ w, approval, role, outcome, busy, decide, refresh }: {
+export function CloudAsk({ w, approval, role, outcome, busy, decide, refresh, owner = "", passOn, pass, passing }: {
   w: CloudReadsWords;
   approval: ShopApproval;
   role: CloudWorkspace["role"];
@@ -121,8 +121,16 @@ export function CloudAsk({ w, approval, role, outcome, busy, decide, refresh }: 
   decide: (effect: "approve" | "decline") => void;
   /** Reads the requests again: an answer that may not have arrived is shown for what it is only after a fresh read. */
   refresh?: () => void;
+  /** The workspace owner's name, for the pass-on words. */
+  owner?: string;
+  /** Hands the request on to the owner with a note (a helper's, for a kind they may not decide); absent, no control shows. */
+  passOn?: (note: string) => void;
+  /** What the last pass-on of this request came to, and whether one is on its way. */
+  pass?: PassOutcome | undefined;
+  passing?: boolean;
 }) {
   const request = approval.record.request;
+  const [note, setNote] = useState("");
   // What the buttons would authorize is always on the card: the sentence when there is one, else the operation and where it
   // goes, as `/app/`'s card says it. A request with neither shows only its tag, and may not be answered blind.
   const detail = detailOf(request);
@@ -167,6 +175,36 @@ export function CloudAsk({ w, approval, role, outcome, busy, decide, refresh }: 
       ) : (
         <p className="hint">{(choices.length === 0 || !text) && role === "owner" ? w.update : w.waitsForOwner}</p>
       )}
+      {approval.passedOn || pass === "done" || pass === "already" ? (
+        <p className="hint" role="status" data-testid="cloud-ask-passed">
+          {approval.passedOn && pass !== "done" ? w.passedOnBefore(approval.passedOn.name, approval.passedOn.note) : w.passedOn(owner)}
+        </p>
+      ) : passOn && passableHere(role, approval) && !outcome ? (
+        <form
+          style={{ display: "flex", flexDirection: "column", gap: 8 }}
+          data-testid="cloud-ask-pass-on"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!passing) passOn(note);
+          }}
+        >
+          <label htmlFor={`pass-${request.id}`} className="mut" style={{ fontSize: 13 }}>
+            {w.passOnNote(owner)}
+          </label>
+          {/* No native cap: it counts UTF-16 units and the service counts code points, so the hook enforces the limit. */}
+          <textarea id={`pass-${request.id}`} className="input pc-pass-note" rows={2} value={note} onChange={(e) => setNote(e.target.value)} />
+          {(pass === "bad_note" || pass === "failed" || pass === "unclear") && (
+            <p className="hint" role="status" data-testid="cloud-ask-pass-error">
+              {pass === "bad_note" ? w.passOnBadNote : pass === "unclear" ? w.passOnUnclear : w.passOnFailed}
+            </p>
+          )}
+          <div>
+            <Button kind="secondary" type="submit" busy={passing} busyLabel={w.passingOn} testId="cloud-ask-pass-on-send">
+              {w.passOn(owner)}
+            </Button>
+          </div>
+        </form>
+      ) : null}
     </article>
   );
 }
@@ -247,6 +285,10 @@ export function CloudManutPage({ reads, workspace, w, s, manut, now, briefMark }
             busy={reads.deciding === null ? null : reads.deciding === id ? "this" : "other"}
             decide={(effect) => void reads.decide(approval, effect)}
             refresh={() => void reads.retryAsks()}
+            owner={workspace.ownerName}
+            passOn={(note) => void reads.passOn(approval, note)}
+            pass={reads.passes.get(askKey(workspace.id, approval))}
+            passing={reads.passing === id}
           />
         );
       })

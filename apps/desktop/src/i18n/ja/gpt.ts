@@ -79,4 +79,5 @@ export const gpt: Record<keyof typeof en, string> = {
   "gpt.removing": "削除中…",
   "gpt.removeFailed": "チャットは削除されませんでした。履歴にまだ残っています。もう一度お試しください。",
   "gpt.searchCapped": "取り込んだメッセージのすべてが検索対象ではありません。チャットが多い場合や、1つのチャットが非常に長い場合、残りはタイトルと最後のメッセージでのみ検索されます。",
+  "gpt.foundHere": "検索で見つかったメッセージ",
 };

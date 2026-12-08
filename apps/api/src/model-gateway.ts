@@ -49,6 +49,7 @@ import {
   type ChatResult,
   type ChatUsage,
   type ModelProvider,
+  type StreamPiece,
 } from "./model-provider";
 import { operatorIdentity } from "./pilot";
 import { freeCapOrOff, shownCap, type SelfServeCapEnv } from "./self-serve-cap";
@@ -252,56 +253,14 @@ export async function callModel(
   const provider = options.provider ?? modelProvider(env);
   if (provider.missing) return { ok: false, status: 503, error: "not_configured", setting: provider.missing };
   const now = options.now ?? Date.now;
-  const { satangPerUsd, defaultCapSatang } = settings.settings;
-  const worst = worstCaseMillisatang(price, request, satangPerUsd);
+  const { satangPerUsd } = settings.settings;
 
   // A call the meter cannot hold is never made: an unmetered call is exactly
   // what the gateway exists to prevent.
-  let reserved: Response;
-  try {
-    reserved = await meterWrite(env, tenant, "/model/reserve", {
-      model: request.model,
-      worstMillisatang: worst,
-      defaultCapSatang,
-      // The waiting team's free cap (self-serve-cap.ts), off unless the owner sets the var. The meter decides with it in
-      // the transaction that holds, from the team's record read there.
-      freeCapSatang: freeCapOrOff(env),
-      nowMs: now(),
-    });
-  } catch {
-    return { ok: false, status: 503, error: "meter_unavailable" };
-  }
-  if (reserved.status === 402) {
-    const refusal = (await reserved.json()) as {
-      month: string;
-      capSatang: number;
-      spentMillisatang: number;
-      heldMillisatang: number;
-      freeCap?: unknown;
-    };
-    return {
-      ok: false,
-      status: 402,
-      error: "budget_exceeded",
-      month: refusal.month,
-      capSatang: refusal.capSatang,
-      spentSatang: ceilSatang(refusal.spentMillisatang),
-      heldSatang: ceilSatang(refusal.heldMillisatang),
-      neededSatang: ceilSatang(worst),
-      ...(refusal.freeCap === true ? { freeCap: true as const } : {}),
-    };
-  }
-  if (reserved.status === 403) {
-    // The meter's own refusal names why; any other 403 is the meter failing, not the shop waiting.
-    const refusal = (await reserved.json().catch(() => null)) as { error?: unknown } | null;
-    return refusal?.error === "not_counted_in" ? { ok: false, status: 403, error: "not_counted_in" }
-      : { ok: false, status: 503, error: "meter_unavailable" };
-  }
-  if (!reserved.ok) {
-    await reserved.body?.cancel();
-    return { ok: false, status: 503, error: "meter_unavailable" };
-  }
-  const { callId } = (await reserved.json()) as { callId: string };
+  const held = await hold(env, tenant, request, price, settings.settings, now);
+  // `already_sent` needs a request key, which this road never sends; were it ever answered, the meter is not behaving.
+  if (!held.ok) return held.status === 409 ? { ok: false, status: 503, error: "meter_unavailable" } : held;
+  const { callId } = held;
 
   let result: ChatResult;
   try {
@@ -320,6 +279,249 @@ export async function callModel(
   const cost = costMillisatang(price, usage, satangPerUsd);
   await closeCall(env, tenant, "/model/settle", { callId, ...usage, millisatang: cost, nowMs: now() });
   return { ok: true, callId, text: result.text, stopReason: result.stopReason, usage, costMillisatang: cost, costSatang: ceilSatang(cost) };
+}
+
+/// Text one streamed answer may carry, in UTF-8 bytes (item 304c): far above any real answer of `MAX_OUTPUT_TOKENS` tokens
+/// (a token is a few bytes), so only a provider that went wrong reaches it. At it the call is stopped and settled as broken
+/// (`streamModel`), and the caller is told the answer was cut.
+export const MAX_STREAM_TEXT_BYTES = 256 * 1024;
+/// How long a streamed answer may go without a piece from the provider, which sends a ping at least every few seconds
+/// while it thinks. Past it the call is stopped and settled as broken, so a stalled provider never holds the answer, or
+/// the person's screen, for the whole ten minutes.
+export const STREAM_IDLE_MS = 30_000;
+
+/// How a streamed call ended, once it is settled.
+/// - `done`: the provider finished and said its usage; settled at its counts.
+/// - `cut`: the answer passed `MAX_STREAM_TEXT_BYTES` and was stopped.
+/// - `stopped`: the caller stopped it (the person's Stop, or the connection to them closed).
+/// - `broken`: the provider's stream broke, went idle past `STREAM_IDLE_MS`, or ended without its usage.
+///
+/// Every end but `done` settles at the provider's counts when it had said both of them, and otherwise at the hold's worst
+/// case (`unreadable`), as `callModel` settles an answer whose usage it cannot read: the provider had begun to answer, so it
+/// may have billed, and the worst case is never below what it could have. `charged` says which.
+export type StreamEnd = {
+  outcome: "done" | "cut" | "stopped" | "broken";
+  stopReason: string | null;
+  charged: "counted" | "worst_case";
+  costMillisatang: number | null;
+};
+
+/// A streamed call that the provider has begun to answer, held in the meter. `text` gives the answer's pieces as they come
+/// and finishes once the call is settled; `ended` says how, and resolves once; `stop` ends it early. Whatever ends it, it is
+/// settled exactly once (`settleOnce`), and the meter refuses a second settlement of the same hold besides.
+export type ModelStream = {
+  callId: string;
+  text: AsyncIterable<string>;
+  ended: Promise<StreamEnd>;
+  stop(): void;
+};
+
+export type StreamOpenResult = { ok: true; stream: ModelStream } | Exclude<ModelCallResult, { ok: true }>
+  /// The meter has this request already (its `requestKey`): a second delivery, refused with nothing held or sent.
+  | { ok: false; status: 409; error: "already_sent" };
+
+/// One streamed chat call for `tenant`, held and settled as `callModel` holds and settles one (item 304c). It resolves when
+/// the provider has begun to answer, or with the refusal or failure that came first, with the hold released or settled
+/// exactly as `callModel` would. `requestKey` names the caller's request, so the meter refuses a second delivery of it
+/// (model-meter.ts, `already_sent`). `idleMs` exists for tests.
+export async function streamModel(
+  env: ModelGatewayEnv,
+  tenant: string,
+  request: ChatRequest,
+  options: { provider?: ModelProvider; now?: () => number; idleMs?: number; requestKey?: string } = {},
+): Promise<StreamOpenResult> {
+  if (!isValidTenant(tenant) || !sendable(request)) return { ok: false, status: 400, error: "invalid_request" };
+  const price = priceOf(request.model);
+  if (!price) return { ok: false, status: 400, error: "unknown_model" };
+  // A streamed call carries words only for now: a file is priced and checked by `callModel`'s road alone.
+  if (request.messages.some((message) => message.attachment !== undefined)) return { ok: false, status: 400, error: "invalid_request" };
+  const settings = gatewaySettings(env);
+  if (!settings.ok) return { ok: false, status: 503, error: "not_configured", setting: settings.setting };
+  const provider = options.provider ?? modelProvider(env);
+  if (provider.missing) return { ok: false, status: 503, error: "not_configured", setting: provider.missing };
+  if (!provider.stream) return { ok: false, status: 503, error: "not_configured", setting: "MODEL_PROVIDER" };
+  const now = options.now ?? Date.now;
+  const { satangPerUsd } = settings.settings;
+
+  const held = await hold(env, tenant, request, price, settings.settings, now, options.requestKey);
+  if (!held.ok) return held;
+  const { callId } = held;
+
+  const abort = new AbortController();
+  let pieces: AsyncIterable<StreamPiece>;
+  try {
+    pieces = await provider.stream(request, abort.signal);
+  } catch (caught) {
+    const failure = caught instanceof ProviderError ? caught : new ProviderError({ status: 502, retryable: false });
+    if (failure.billed) await closeCall(env, tenant, "/model/settle", { callId, unreadable: true, nowMs: now() });
+    else await closeCall(env, tenant, "/model/release", { callId, nowMs: now() });
+    return { ok: false, status: failure.status, error: "provider_error", retryable: failure.retryable, callId };
+  }
+
+  // The one settlement. Every way the stream ends calls this, and only the first call writes: a second (a Stop arriving as
+  // the provider finishes, say) gets the same promise back.
+  let settling: Promise<StreamEnd> | null = null;
+  const usage: { inputTokens: number | null; outputTokens: number | null } = { inputTokens: null, outputTokens: null };
+  let stopReason: string | null = null;
+  const settleOnce = (outcome: StreamEnd["outcome"]): Promise<StreamEnd> => {
+    settling ??= (async () => {
+      abort.abort();
+      const { inputTokens, outputTokens } = usage;
+      if (inputTokens !== null && outputTokens !== null) {
+        const counted = { inputTokens, outputTokens };
+        const cost = costMillisatang(price, counted, satangPerUsd);
+        await closeCall(env, tenant, "/model/settle", { callId, ...counted, millisatang: cost, nowMs: now() });
+        return { outcome, stopReason, charged: "counted", costMillisatang: cost };
+      }
+      await closeCall(env, tenant, "/model/settle", { callId, unreadable: true, nowMs: now() });
+      return { outcome: outcome === "done" ? "broken" : outcome, stopReason, charged: "worst_case", costMillisatang: null };
+    })();
+    return settling;
+  };
+
+  let resolveEnded!: (end: StreamEnd) => void;
+  const ended = new Promise<StreamEnd>((resolve) => (resolveEnded = resolve));
+  let stopped = false;
+  let started = false;
+  const iterator = pieces[Symbol.asyncIterator]();
+  const idleMs = options.idleMs ?? STREAM_IDLE_MS;
+
+  async function* text(): AsyncGenerator<string> {
+    started = true;
+    let bytes = 0;
+    let outcome: StreamEnd["outcome"] = "broken";
+    try {
+      for (;;) {
+        if (stopped) {
+          outcome = "stopped";
+          break;
+        }
+        const next = await nextWithin(iterator, idleMs, abort.signal);
+        if (next === "idle" || next === "aborted") {
+          outcome = stopped ? "stopped" : "broken";
+          break;
+        }
+        if (next.done) break;
+        const piece = next.value;
+        if (piece.type === "usage") {
+          if (piece.inputTokens !== undefined && readCount(piece.inputTokens)) usage.inputTokens = piece.inputTokens;
+          if (piece.outputTokens !== undefined && readCount(piece.outputTokens)) usage.outputTokens = piece.outputTokens;
+        } else if (piece.type === "end") {
+          stopReason = piece.stopReason;
+          outcome = "done";
+          break;
+        } else if (piece.text !== "") {
+          bytes += encoder.encode(piece.text).byteLength;
+          if (bytes > MAX_STREAM_TEXT_BYTES) {
+            outcome = "cut";
+            break;
+          }
+          yield piece.text;
+        }
+      }
+    } catch {
+      outcome = stopped ? "stopped" : "broken";
+    } finally {
+      // Reached on every way out, the reader's own early return included (a person's Stop that ends the response).
+      if (outcome === "broken" && stopped) outcome = "stopped";
+      void iterator.return?.().catch(() => undefined);
+      resolveEnded(await settleOnce(outcome));
+    }
+  }
+
+  return {
+    ok: true,
+    stream: {
+      callId,
+      text: text(),
+      ended,
+      stop() {
+        stopped = true;
+        abort.abort();
+        // A generator that never started never runs its `finally`, so a Stop before the first read settles here. Once it has
+        // started, its own way out settles, through the same `settleOnce`.
+        if (!started) {
+          void iterator.return?.().catch(() => undefined);
+          void settleOnce("stopped").then(resolveEnded);
+        }
+      },
+    },
+  };
+}
+
+function readCount(value: number): boolean {
+  return Number.isSafeInteger(value) && value >= 0 && value <= MAX_USAGE_TOKENS;
+}
+
+/// The next piece, or `idle` when none came within `idleMs`, or `aborted` when `signal` aborted first.
+async function nextWithin<T>(iterator: AsyncIterator<T>, idleMs: number, signal: AbortSignal):
+  Promise<IteratorResult<T> | "idle" | "aborted"> {
+  if (signal.aborted) return "aborted";
+  const next = iterator.next();
+  // The race's loser may still reject later (the provider's read, aborted): that rejection is expected and handled here.
+  next.catch(() => undefined);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let onAbort: (() => void) | undefined;
+  try {
+    return await Promise.race([
+      next,
+      new Promise<"idle">((resolve) => (timer = setTimeout(() => resolve("idle"), idleMs))),
+      new Promise<"aborted">((resolve) => {
+        onAbort = () => resolve("aborted");
+        signal.addEventListener("abort", onAbort, { once: true });
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+    if (onAbort) signal.removeEventListener("abort", onAbort);
+  }
+}
+
+type Held = { ok: true; callId: string } | Exclude<ModelCallResult, { ok: true }> | { ok: false; status: 409; error: "already_sent" };
+
+/// Holds a call's worst case in the meter, or the refusal, exactly as `callModel` does.
+async function hold(env: ModelGatewayEnv, tenant: string, request: ChatRequest, price: NonNullable<ReturnType<typeof priceOf>>,
+  settings: { satangPerUsd: number; defaultCapSatang: number }, now: () => number, requestKey?: string): Promise<Held> {
+  const worst = worstCaseMillisatang(price, request, settings.satangPerUsd);
+  let reserved: Response;
+  try {
+    reserved = await meterWrite(env, tenant, "/model/reserve", {
+      model: request.model,
+      worstMillisatang: worst,
+      defaultCapSatang: settings.defaultCapSatang,
+      freeCapSatang: freeCapOrOff(env),
+      nowMs: now(),
+      ...(requestKey === undefined ? {} : { requestKey }),
+    });
+  } catch {
+    return { ok: false, status: 503, error: "meter_unavailable" };
+  }
+  if (reserved.status === 409 && requestKey !== undefined) {
+    const refusal = (await reserved.json().catch(() => null)) as { error?: unknown } | null;
+    return refusal?.error === "already_sent" ? { ok: false, status: 409, error: "already_sent" }
+      : { ok: false, status: 503, error: "meter_unavailable" };
+  }
+  if (reserved.status === 402) {
+    const refusal = (await reserved.json()) as {
+      month: string; capSatang: number; spentMillisatang: number; heldMillisatang: number; freeCap?: unknown;
+    };
+    return {
+      ok: false, status: 402, error: "budget_exceeded", month: refusal.month, capSatang: refusal.capSatang,
+      spentSatang: ceilSatang(refusal.spentMillisatang), heldSatang: ceilSatang(refusal.heldMillisatang),
+      neededSatang: ceilSatang(worst), ...(refusal.freeCap === true ? { freeCap: true as const } : {}),
+    };
+  }
+  if (reserved.status === 403) {
+    const refusal = (await reserved.json().catch(() => null)) as { error?: unknown } | null;
+    return refusal?.error === "not_counted_in" ? { ok: false, status: 403, error: "not_counted_in" }
+      : { ok: false, status: 503, error: "meter_unavailable" };
+  }
+  if (!reserved.ok) {
+    await reserved.body?.cancel();
+    return { ok: false, status: 503, error: "meter_unavailable" };
+  }
+  const { callId } = (await reserved.json()) as { callId: string };
+  return { ok: true, callId };
 }
 
 /// `/v1/admin/model/*`, after the admin gate. Answers null for any other path.

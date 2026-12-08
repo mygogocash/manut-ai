@@ -1,0 +1,102 @@
+// The Artifacts page's list of what the team made (item 237q), kept apart from the page so its states can be tested without one:
+// reading, the read failed, the list (empty or not), and the next page on its way or failed. What is listed is the runtime's
+// (src/runtime/made.ts); this only holds it for the workspace it was read for.
+//
+// Every read takes the loader's generation before it waits, and its answer is dropped unless that generation is still the latest:
+// a workspace switch, a reload and the page going away each start a new one (`reload`, `drop`), so a late answer from the
+// workspace shown before never reaches the list. A failed read is a state of its own, never an empty list; a failed next page
+// keeps the list as it was. The page holds at most `MADE_HELD_MAX` items and then stops asking for more, saying so.
+import { t, type Key } from "../i18n";
+import { MADE_HELD_MAX, type MadeItem, type MadeKind, type MadeOps } from "../runtime/made";
+
+type Answer = MadeOps["made.list"]["result"];
+
+export type MadeState =
+  | { kind: "reading" }
+  | { kind: "failed"; message: string }
+  | {
+      kind: "ready";
+      shop: string | null;
+      items: MadeItem[];
+      /** the id to read after for the next page, or null at the end (or once the page holds `MADE_HELD_MAX`) */
+      next: string | null;
+      missing: MadeKind[];
+      older: boolean;
+      /** the next page: not asked, on its way, or failed with the list kept as it was */
+      more: "idle" | "reading" | "failed";
+      /** the page holds `MADE_HELD_MAX` items and asks for no more */
+      capped: boolean;
+    };
+
+export const errText = (e: unknown, fallback: Key): string => {
+  const m = (e as { message?: unknown } | null)?.message;
+  return typeof m === "string" && m !== "" ? m : t(fallback);
+};
+
+/** Holds what the team made for one workspace at a time, read a page at a time. */
+export class MadeLoader {
+  private gen = 0;
+  state: MadeState = { kind: "reading" };
+
+  constructor(
+    private readonly read: (after: string | null) => Promise<Answer>,
+    private readonly onState: (s: MadeState) => void,
+  ) {}
+
+  private set(s: MadeState): void {
+    this.state = s;
+    this.onState(s);
+  }
+
+  /** Reads the newest page again from nothing, dropping any read still on its way. */
+  async reload(): Promise<void> {
+    const gen = ++this.gen;
+    this.set({ kind: "reading" });
+    try {
+      const r = await this.read(null);
+      if (gen !== this.gen) return;
+      this.set({ kind: "ready", shop: r.shop, missing: [...r.missing], older: r.older === "more", more: "idle", ...held([], r) });
+    } catch (e) {
+      if (gen !== this.gen) return;
+      this.set({ kind: "failed", message: errText(e, "made.err.read") });
+    }
+  }
+
+  /** Reads the next page onto the list, once at a time. A failure keeps the list as it was and offers the next page again. */
+  async more(): Promise<void> {
+    const s = this.state;
+    if (s.kind !== "ready" || s.next === null || s.more === "reading") return;
+    const gen = this.gen;
+    this.set({ ...s, more: "reading" });
+    try {
+      const r = await this.read(s.next);
+      const now = this.state;
+      if (gen !== this.gen || now.kind !== "ready") return;
+      // A page read for another workspace than the list's is not this list's: the switch that moved it starts a reload anyway.
+      if (r.shop !== now.shop) return;
+      this.set({ ...now, more: "idle", older: r.older === "more", ...held(now.items, r) });
+    } catch {
+      const now = this.state;
+      if (gen !== this.gen || now.kind !== "ready") return;
+      this.set({ ...now, more: "failed" });
+    }
+  }
+
+  /** Drops every read on its way: the page went away, or the workspace it was for is no longer shown. */
+  drop(): void {
+    this.gen += 1;
+  }
+}
+
+/** `items` with page `r` after them, an item already held kept once, cut at `MADE_HELD_MAX`, and where to read next. */
+function held(items: readonly MadeItem[], r: Answer): { items: MadeItem[]; next: string | null; capped: boolean } {
+  const ids = new Set(items.map((i) => i.id));
+  const all = [...items, ...r.items.filter((i) => !ids.has(i.id))];
+  if (all.length >= MADE_HELD_MAX) return { items: all.slice(0, MADE_HELD_MAX), next: null, capped: all.length > MADE_HELD_MAX || r.next !== null };
+  return { items: all, next: r.next, capped: false };
+}
+
+/** The filter chips: all, or one kind. */
+export type MadeChip = "all" | MadeKind;
+
+export const filterMade = (items: readonly MadeItem[], chip: MadeChip): MadeItem[] => (chip === "all" ? [...items] : items.filter((i) => i.kind === chip));

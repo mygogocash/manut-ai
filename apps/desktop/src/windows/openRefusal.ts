@@ -6,7 +6,7 @@ import { useSyncExternalStore } from "react";
 import { changes } from "../lib/changes";
 
 /** How long the words are said, as a lane's note is (display.ts `NOTE_MS`). */
-export const WINDOW_NOTE_MS = 8_000;
+const WINDOW_NOTE_MS = 8_000;
 
 const listeners = changes();
 let words: string | null = null;

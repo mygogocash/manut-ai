@@ -163,7 +163,7 @@ export interface ChatMemory {
   picks: Record<string, number>;
 }
 const memory = new Map<string, ChatMemory>();
-export const NO_MEMORY: ChatMemory = { marks: [], picks: {} };
+const NO_MEMORY: ChatMemory = { marks: [], picks: {} };
 export const recallChat = (chat: string): ChatMemory => memory.get(chat) ?? NO_MEMORY;
 export function rememberChat(chat: string, next: ChatMemory): void {
   memory.delete(chat);

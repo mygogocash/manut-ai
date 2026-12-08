@@ -8,7 +8,9 @@
 // comes back empty and a write is refused with `unsupported`, so a stray call can never hang a screen.
 import { buddyPrompt } from "@manut/agent-prompts";
 import { maskSecrets } from "@manut/mask-secrets";
-import { InMemoryApprovalStore, openTransition, decideTransition, grantAllowance, revokeAllowance, type ApprovalRecord, type StandingAllowance } from "@manut/approval-core";
+import { InMemoryApprovalStore, openTransition, decideTransition, grantAllowance, requestStanding, reviseTransition, revokeAllowance, type ApprovalRecord, type StandingAllowance } from "@manut/approval-core";
+import { allowanceOffer, declineTally, EMPTY_TALLY, OFFER_AFTER_UNCHANGED, spendTally, type OfferTally } from "@manut/member-grants";
+import { askWords } from "../../lib/askWords";
 import { createRoutine, describeTrigger, nextRun, type Routine } from "@manut/routine-rules";
 import {
   MAX_FACTS,
@@ -42,6 +44,7 @@ import type {
 import type { NodeSessionResult } from "../../harness/session";
 import { firstWords, type ThreadEvent, type ThreadOps } from "../../threads/types";
 import type { MemoryFact, MemorySource } from "../memory";
+import { pageOf, type MadeItem, type MadeStatus } from "../made";
 import type { ActivityEvent, Job, JobNextAct, JobStage, PausedJob, TeamState } from "../mission";
 import { MAX_ROUTINES, newRoutineRefusal, type NewRoutineRefusal, type RoutineRow } from "../routines";
 import {
@@ -68,6 +71,8 @@ import { PracticeHelperPlace, PracticePeople, type PeopleResult } from "./people
 import { PracticeGoogle, readPracticeGoogleStart, type GoogleResult } from "./google";
 import { PracticeAnswerStyle } from "./answerStyle";
 import { PracticeConsent } from "./consent";
+import { MockWorkspace } from "./workspace";
+import { workspaceNameOf } from "../workspace";
 import { isShopTemplateId, MADE_SHOPS_LIMIT, shopNameOf } from "../makeShop";
 import { OWNER_CODE_LIFE_MS } from "../ownerCode";
 import { PracticeVault, type VaultResult } from "./vault";
@@ -77,6 +82,10 @@ import { bytesOf } from "../../sessions/attach";
 import { getHost } from "../../sessions/host";
 import { t } from "../../i18n";
 import { OpError } from "../opError";
+import { chosenAnswer, decide, powersOf, type Connection } from "@manut/member-grants";
+import { powerWords } from "../powerWords";
+import type { MemberPowers, PowerChoice } from "../mission";
+import { PracticePowers, PowersNotSaved } from "./powers";
 
 export { OpError } from "../opError";
 
@@ -109,7 +118,19 @@ interface Wait {
   qids?: string[];
   /** Asked by the coding agent Buddy answers through: the agent's own request id, which the answer goes back to. */
   agent?: string;
+  /** The member's power the ask is for, and the workspace it was asked in (item 237m): setting that power to Never withdraws it. */
+  power?: { bot: string; id: string; shop: string };
 }
+
+/** The power of each member's staged ask (`/approve`, item 237m), as @manut/member-grants names it, so `decide` reads the member's
+ *  choice for it. Only the members the owner can choose for are here: Buddy asks nothing of its own, and Kit's asks follow its own
+ *  dial (`kitDecide`). */
+const STAGED_ASK_POWER: Readonly<Record<string, string>> = { nam: "reply_customers", pim: "publish_posts", ton: "send_books" };
+/** The members whose powers the owner chooses in Practice. */
+export const CHOOSING_MEMBERS: readonly string[] = Object.keys(STAGED_ASK_POWER);
+/** Practice's sample sign-ins are long past their practice days, so `decide` answers a write as an ask, as the staged ask shows it. */
+const PRACTICE_SIGN_IN: Connection = { connected: true, connectedAt: 0, practiceDays: 0 };
+
 /** How many `jobs.next` presses Practice remembers as done; past it the oldest is forgotten. A press is redelivered within moments,
  *  so a thousand covers a session many times over and keeps the map from growing for good. */
 export const NEXT_DONE_MAX = 1_000;
@@ -146,6 +167,16 @@ interface Folder {
 }
 
 const CHOICES: readonly ApprovalChoice[] = ["once", "session", "always", "deny"];
+/** How long the scripted reply's ask waits before it times out: a send's lifetime on the canvas (flows/approvals.md, "When an ask
+ *  ends without you": sends 24h). A Change does not lengthen it. */
+export const REPLY_ASK_LIFETIME_MS = 24 * 3600 * 1000;
+/** The words a reply ask holds now, from its record's detail. */
+const replyWords = (record: ApprovalRecord): string => {
+  const words = (record.request.detail as { words?: unknown } | undefined)?.words;
+  return typeof words === "string" ? words : APPROVAL_SEED.words;
+};
+/** approval-core's word for an ask that is no longer open, as the runtime's refusal code. */
+const STANDING_CODE = { decided: "already_decided", superseded: "superseded", expired: "expired", changed: "changed" } as const;
 /** What an ask of Buddy's agent offers: yes this once, or no. approval-core has no standing yes, so neither does the card,
  *  and everything the agent does that acts asks again each time. */
 const AGENT_CHOICES: readonly ("once" | "deny")[] = ["once", "deny"];
@@ -199,7 +230,16 @@ interface StoredRoutine {
   /** the owner's night-replies allowance, off until granted. Practice only remembers it: nothing is ever sent in Practice, so
    *  this never settles a reply, it only lets the page show how the real switch behaves. */
   allowance?: StandingAllowance;
+  /** what counts towards offering that allowance (item 237p, `@manut/member-grants`' offer.ts) */
+  offer?: OfferTally;
 }
+
+/** Practice has no asks of its own to count, so its night-replies routine starts with five approved unchanged, which is what the
+ *  offer waits for: the card shows on the Manut page and goes through the grant's real confirm (docs/decisions/237p). */
+const OFFER_SEED: OfferTally = (() => {
+  const ids = Array.from({ length: OFFER_AFTER_UNCHANGED }, (_, i) => `practice-ask-${i + 1}`);
+  return { approved: ids, seen: ids };
+})();
 
 /** A folder chat's or thread's turn runs under its own key; its events go out as the bot's, tagged `session`. */
 const turnKey = (bot: string, session: string) => `${bot}\u0000${session}`;
@@ -219,6 +259,8 @@ export interface MockHostOptions {
   pace?: number;
   /** What answers Buddy (buddy.ts). None: a computer with no coding agent, where Buddy says what to install. */
   buddy?: BuddyMind;
+  /** Where the person's own workspace keeps its members' choices (item 237m); `localStorage` unless a test hands in its own. */
+  powersStore?: Pick<Storage, "getItem" | "setItem">;
 }
 
 export class MockHost {
@@ -276,16 +318,29 @@ export class MockHost {
   private consent = new PracticeConsent(OWN_SHOP, 0);
   /** Per-workspace answer style (tone, length, bounded instructions) for Settings › How Manut answers (item 237x). */
   private answerStyle = new PracticeAnswerStyle(OWN_SHOP, HELPED_SHOP, 0);
+  /** Settings › General's workspace and Security's own devices (item 237u, workspace.ts). */
+  private workspace = new MockWorkspace(OWN_SHOP);
+  /** Each member's powers as the owner chose them, by workspace (item 237m). */
+  private readonly powers: PracticePowers;
 
   /** What answers Buddy: the person's own coding agent (buddy.ts). */
   private readonly mind: BuddyMind;
   /** Where the asks of Buddy's agent wait and settle, once each (approval-core's own store and rules). */
   private agentAsks = new InMemoryApprovalStore();
+  /** The scripted reply's asks (/approve), as approval-core records changed only by its own transitions, each read and written in one
+   *  synchronous step so two answers, or an answer and a Change, can never both act on one revision (item 237n). */
+  private replyAsks = new Map<string, ApprovalRecord>();
+  /** The reply asks that timed out, by request id: their chat and the words they had last, for Ask again. */
+  private timedOut = new Map<string, { key: string; words: string }>();
+  /** Ask again's record, old request id to the new ask's id, written before the new ask is made, so a second Ask again for the same
+   *  old ask gives the same new one and never prepares it twice. */
+  private askedAgain = new Map<string, string>();
 
   constructor(opts: MockHostOptions = {}) {
     this.now = opts.now ?? (() => Date.now() / 1000);
     this.pace = opts.pace ?? 1;
     this.mind = opts.buddy ?? new AgentBuddy(() => NO_AGENTS);
+    this.powers = "powersStore" in opts ? new PracticePowers(opts.powersStore) : new PracticePowers();
     this.reset();
     // what answers Buddy changed (an agent installed or removed): the model line says so at the next read of the team
     this.mind.onWho(() => {
@@ -306,6 +361,9 @@ export class MockHost {
   reset(): void {
     this.mind?.closeAll();
     this.agentAsks = new InMemoryApprovalStore();
+    this.replyAsks.clear();
+    this.timedOut.clear();
+    this.askedAgain.clear();
     this.removalAsks.clear();
     this.consumedRemovals.clear();
     for (const t of Object.values(this.turns)) t.timers.forEach(clearTimeout);
@@ -374,11 +432,13 @@ export class MockHost {
     this.helped = new PracticeHelperPlace();
     this.google = new PracticeGoogle(boot, readPracticeGoogleStart());
     this.consent = new PracticeConsent(OWN_SHOP, boot);
+    this.workspace = new MockWorkspace(OWN_SHOP);
     this.answerStyle = new PracticeAnswerStyle(OWN_SHOP, HELPED_SHOP, boot);
+    this.powers.reset();
     this.routines = ROUTINE_SEED.map((input) => {
       const made = createRoutine(input);
       if (!made.ok) throw new Error(`the staged routine "${input.name}" was refused: ${made.reason}`);
-      return { routine: made.routine, enabled: true };
+      return { routine: made.routine, enabled: true, ...(made.routine.id === "night-replies" ? { offer: OFFER_SEED } : {}) };
     });
   }
 
@@ -435,6 +495,10 @@ export class MockHost {
       case "team.resumeMember":
       case "jobs.stop":
         throw new OpError("not_yet", HELPED_REFUSAL);
+      // What a member may do is the owner's to choose (item 237m), and a helper neither reads nor changes it.
+      case "team.powers":
+      case "team.setPower":
+        throw new OpError("not_owner", t("powers.notOwner"));
     }
     return undefined;
   }
@@ -611,6 +675,25 @@ export class MockHost {
 
   /** A job as the runtime reports it now: one that Pause everyone stopped reads "paused" from the moment of the pause. A job
    *  that ended badly lists what Practice can do next for it (item 237o). */
+  /** Everything the sample jobs made (item 237q), each with its job's stage and time now: still working with nothing to show is
+   *  `making`; a post or page that went out is `live`; one that went only to the owner or was checked is `done`; anything else
+   *  waits for the owner, `draft`. The chat is the job's member's, with the job beside it. */
+  private madeItems(): MadeItem[] {
+    const seeds = new Map(JOB_SEED.map((s) => [s.id, s.made ?? []] as const));
+    return this.jobs.flatMap((raw) => {
+      const job = this.jobView(raw);
+      return (seeds.get(job.id) ?? []).map((m, i): MadeItem => {
+        const status: MadeStatus = !m.body
+          ? "making"
+          : job.stage === "sent" || job.stage === "checked"
+            ? (m.kind === "post" || m.kind === "page") && job.recipients.length > 0 ? "live" : "done"
+            : "draft";
+        return { id: `${job.id}:${i}`, kind: m.kind, title: m.title, who: job.bot, at: job.at, status, body: m.body ? copy(m.body) : null,
+          chat: { bot: job.bot, job: job.id } };
+      });
+    });
+  }
+
   private jobView(j: Job): Job {
     const since = this.heldSince(j);
     if (since === null) {
@@ -825,7 +908,7 @@ export class MockHost {
 
   /** A routine as the runtime reports it now. A routine that is off has no next run, and the package gives none to an event
    *  (stock); it counts milliseconds and the protocol seconds. */
-  private routineView({ routine, enabled, allowance }: StoredRoutine): RoutineRow {
+  private routineView({ routine, enabled, allowance, offer }: StoredRoutine): RoutineRow {
     const next = enabled ? nextRun(routine, this.nowMs()) : null;
     const on = allowance && allowance.revokedAt === undefined ? allowance : null;
     const grant = this.grantNight(routine);
@@ -842,7 +925,20 @@ export class MockHost {
       nightReplies: on && { from: on.window.from, to: on.window.to, timeZone: on.window.timeZone, since: on.grantedAt / 1000 },
       nightRepliesAllowable: grant !== null,
       nightWindow: grant && { from: grant.window.from, to: grant.window.to },
+      // A reply routine is Nam's, as the API gives it when none is named (routine-setup.ts, `defaultMember`). Practice has one
+      // person, the owner.
+      allowanceOffer: allowanceOffer({ role: "owner", routine: { ...routine, member: routine.action === "reply" ? "nam" : "ton" },
+        ...(allowance ? { allowance } : {}), tally: offer ?? EMPTY_TALLY, now: this.nowMs() }).offer,
     };
+  }
+
+  /** The owner's Not now on the allowance offered for a routine (item 237p): the count starts again and the offer rests. */
+  private declineOffer(id: unknown): RoutineRow {
+    const key = this.needText(id, "routine");
+    const stored = this.routines.find((r) => r.routine.id === key);
+    if (!stored) throw new OpError("not_found", "No such routine.");
+    stored.offer = declineTally(stored.offer ?? EMPTY_TALLY, this.nowMs());
+    return this.routineView(stored);
   }
 
   /** What approval-core would grant on this routine now, or null when it would refuse (a routine that does not reply, or whose
@@ -871,6 +967,7 @@ export class MockHost {
       throw new OpError("invalid_request", "Night replies cannot be turned on for this routine.");
     }
     stored.allowance = made.allowance;
+    if (stored.offer) stored.offer = spendTally(stored.offer);
     return this.routineView(stored);
   }
 
@@ -936,14 +1033,20 @@ export class MockHost {
     ];
   }
 
-  private startTurn(key: string, text: string, shop: string = this.shop): void {
+  /** A turn starts in chat `key`: it runs, and every view hears so. */
+  private beginTurn(key: string, text: string): void {
     const [bot, session] = splitKey(key);
     this.turns[key] = { id: this.nextId("turn"), timers: [], text };
     if (session === undefined) this.bots[bot].running = true;
     this.ev(key, "bot.status", { status: this.bots[bot].status, running: true });
     this.ev(key, "turn.start");
+  }
+
+  private startTurn(key: string, text: string, shop: string = this.shop): void {
+    const [bot, session] = splitKey(key);
+    this.beginTurn(key, text);
     const demo = DEMO_COMMANDS.find((c) => text === c || text.startsWith(`${c} `));
-    if (demo === "/approve") return this.scriptApproval(key);
+    if (demo === "/approve") return this.scriptApproval(key, shop);
     if (demo === "/clarify") return this.scriptClarify(key);
     if (demo === "/interview") return this.scriptInterview(key);
     if (demo === "/delegate") return this.scriptDelegate(key);
@@ -1111,25 +1214,123 @@ export class MockHost {
     ]);
   }
 
-  private scriptApproval(key: string): void {
-    const request_id = this.nextId("approval");
+  /** /approve: Nam prepares a reply and asks before sending it. The ask is an approval-core request (`replyAsks`), so Change revises
+   *  it by `reviseTransition` and an answer is decided at the revision it names (item 237n). It lives `REPLY_ASK_LIFETIME_MS`, a
+   *  send's lifetime on the canvas, and then times out, which Ask again answers with a new ask in the words it last had. The
+   *  member's power behind the ask is read in the workspace the turn began in, so a Never set there makes no ask (item 237m). */
+  private scriptApproval(key: string, shop: string = this.shop, words: string = APPROVAL_SEED.words, request_id: string = this.nextId("approval")): void {
+    const turn = this.turns[key];
+    const bot = splitKey(key)[0];
+    const power = Object.hasOwn(STAGED_ASK_POWER, bot) ? { bot, id: STAGED_ASK_POWER[bot]!, shop } : undefined;
     this.schedule(key, [
       [100, () => this.ev(key, "status", { text: APPROVAL_SEED.status })],
       [
         300,
         () => {
-          this.pending.set(request_id, { key, kind: "approval" });
-          this.ev(key, "approval.request", { request_id, title: APPROVAL_SEED.title, command: APPROVAL_SEED.command, choices: [...CHOICES] });
+          // The member's choice is read now, as the ask would be made (item 237m): a power set to Never makes no ask and does
+          // nothing, and the member says why in its chat.
+          if (power && this.neverNow(power)) {
+            this.say(key, this.neverLine(power.id));
+            return this.endTurn(key, "done");
+          }
+          const opened = openTransition(
+            undefined,
+            { id: request_id, kind: "message", options: CHOICES.map((c) => ({ id: c, label: c, effect: c === "deny" ? ("decline" as const) : ("approve" as const) })), turnId: turn.id, expiresAt: this.nowMs() + REPLY_ASK_LIFETIME_MS, detail: { words } },
+            this.nowMs(),
+          );
+          if (!opened.next) return;
+          this.replyAsks.set(request_id, opened.next);
+          this.pending.set(request_id, { key, kind: "approval", ...(power ? { power } : {}) });
+          this.ev(key, "approval.request", { request_id, title: APPROVAL_SEED.title, command: APPROVAL_SEED.commandOf(words), choices: [...CHOICES], words, revision: 1, ask_again: true });
+          turn.timers.push(setTimeout(() => this.timeOutReply(key, turn, request_id), REPLY_ASK_LIFETIME_MS));
         },
       ],
     ]);
   }
 
-  private resumeApproval(key: string, choice: ApprovalChoice): void {
+  /** Whether the member's power is set to Never in that workspace now, by `decide` reading the record as it stands (item 237m). */
+  private neverNow(p: NonNullable<Wait["power"]>): boolean {
+    const d = decide(p.bot, p.id, PRACTICE_SIGN_IN, this.nowMs(), undefined, this.powers.read(p.shop, p.bot));
+    return d.answer === "refused" && d.reason === "never";
+  }
+
+  /** What a member says when a power it was about to ask for is set to Never. */
+  private neverLine(power: string): string {
+    const words = powerWords(power);
+    return words ? t("powers.saidNever", { power: t(words) }) : t("powers.saidNeverAny");
+  }
+
+  /** Withdraws an ask whose power is now Never: it stops waiting (its card says so), so no answer can approve it, and the member's
+   *  turn ends having done nothing. Taken out of `pending` first, so an answer that arrives after is `not_found`. */
+  private withdrawNever(id: string, w: Wait): string {
+    this.pending.delete(id);
+    const line = this.neverLine(w.power!.id);
+    this.ev(w.key, "prompt.expired", { request_id: id, reason: "cancelled", note: t("powers.withdrawn") });
+    this.say(w.key, line);
+    this.endTurn(w.key, "done");
+    return line;
+  }
+
+  /** The member whose powers the owner chooses, in the workspace the request names: owner only, as `helpedView` refuses a helper's. */
+  private choosingMember(p: { member?: unknown; shop?: unknown }): string {
+    if (typeof p.shop === "string" && p.shop !== this.shop) throw new OpError("shop_moved", t("team.shopMoved"));
+    const member = typeof p.member === "string" ? p.member : "";
+    if (!CHOOSING_MEMBERS.includes(member) || !Object.hasOwn(this.bots, member)) throw new OpError("not_found", t("team.members.notOn"));
+    return member;
+  }
+
+  private powersView(member: string): MemberPowers {
+    const kept = this.powers.read(this.shop, member);
+    // Read through the package's own reading, so the page shows exactly what `decide` will read.
+    return { member, never: powersOf(member).filter((c) => chosenAnswer(c, kept) === "never").map((c) => c.id) };
+  }
+
+  private setPower(p: { member?: unknown; power?: unknown; answer?: unknown; shop?: unknown }): MemberPowers {
+    const member = this.choosingMember(p);
+    const power = typeof p.power === "string" ? p.power : "";
+    const answer = p.answer;
+    if (answer !== "ask" && answer !== "never") throw new OpError("bad_request", t("powers.notOffered"));
+    const shop = this.shop;
+    let chose;
+    try {
+      chose = this.powers.choose(shop, member, power, answer as PowerChoice);
+    } catch (e) {
+      if (e instanceof PowersNotSaved) throw new OpError("unavailable", t("powers.notSaved"));
+      throw e;
+    }
+    if (!chose.ok) throw new OpError(chose.reason === "not_offered" ? "not_offered" : "not_found", t("powers.notOffered"));
+    if (answer === "never") {
+      // Each turn's own end clears what else it waited on, so an ask already gone with its turn is not withdrawn twice.
+      for (const [id, w] of [...this.pending]) {
+        if (this.pending.has(id) && w.power && w.power.bot === member && w.power.id === power && w.power.shop === shop) this.withdrawNever(id, w);
+      }
+    }
+    this.broadcast({ event: "bots.update", bot: member });
+    return this.powersView(member);
+  }
+
+  /** A reply's ask whose time is up and that nobody answered: it stops waiting, timed out, and its turn ends. Ask again can prepare
+   *  it once more, in the words it had last. */
+  private timeOutReply(key: string, turn: Turn, id: string): void {
+    const record = this.replyAsks.get(id);
+    if (this.turns[key] !== turn || !this.pending.has(id) || record?.status !== "pending") return;
+    this.pending.delete(id);
+    this.timedOut.set(id, { key, words: replyWords(record) });
+    this.ev(key, "prompt.expired", { request_id: id, reason: "timeout" });
+    this.endTurn(key, "done");
+  }
+
+  /** The running turn's binding, as approval-core checks a request against it. */
+  private running(key: string): { turnId: string | null } {
+    return { turnId: this.turns[key]?.id ?? null };
+  }
+
+  private resumeApproval(key: string, choice: ApprovalChoice, words: string = APPROVAL_SEED.words): void {
     if (choice === "deny") return this.endTurn(key, "interrupted");
+    // what goes out is the words the ask was decided in, which a Change may have made other than the first (item 237n)
     this.schedule(key, [
-      ...this.tool(key, this.nextId("tool"), "send_reply", APPROVAL_SEED.command, 100, 500),
-      [600, () => this.say(key, APPROVAL_SEED.done(choice))],
+      ...this.tool(key, this.nextId("tool"), "send_reply", APPROVAL_SEED.commandOf(words), 100, 500),
+      [600, () => this.say(key, APPROVAL_SEED.done(choice, words))],
       [700, () => this.endTurn(key, "done")],
     ]);
   }
@@ -1270,9 +1471,64 @@ export class MockHost {
       if (!CHOICES.includes(p.choice)) throw new OpError("bad_request", "bad choice");
       const wait = this.pending.get(id);
       if (!wait || wait.key !== key || wait.kind !== "approval") throw new OpError("not_found", `no pending approval ${id}`);
+      // Checked again as it is answered (item 237m): a Never set while the ask waited, here or in another window, means a yes does
+      // nothing. A no is taken as usual.
+      if (wait.power && p.choice !== "deny" && this.neverNow(wait.power)) throw new OpError("never", this.withdrawNever(id, wait));
+      const record = this.replyAsks.get(id);
+      if (record) {
+        // The reply's ask is decided by approval-core at the revision the answer names. An answer that names none was given to the
+        // first words, so it is refused as changed once the words were changed (item 237n).
+        if (p.revision !== undefined && !Number.isSafeInteger(p.revision)) throw new OpError("bad_request", "bad revision");
+        const { result, next } = decideTransition(record, { requestId: id, optionId: p.choice, seenRevision: p.revision ?? 1, decidedBy: "practice:owner", role: "owner" }, { running: this.running(key), now: this.nowMs() });
+        if (!result.ok || !next) throw new OpError(result.ok ? "not_found" : result.refused, `no pending approval ${id}`);
+        this.replyAsks.set(id, next);
+        this.pending.delete(id);
+        this.resumeApproval(key, p.choice, replyWords(next));
+        return {};
+      }
       this.pending.delete(id);
       this.resumeApproval(key, p.choice);
       return {};
+    },
+    // Change (item 237n): the reply ask's words, revised by approval-core's own rule from the revision the person saw. Nothing is sent;
+    // the answer that follows at the new revision sends these words.
+    "approval.revise": (p) => {
+      const key = this.target(p);
+      this.refusePaused(splitKey(key)[0], true);
+      const id = this.needText(p.request_id, "request_id");
+      const wait = this.pending.get(id);
+      const record = this.replyAsks.get(id);
+      if (!wait || wait.key !== key || !record) throw new OpError("not_found", `no pending approval ${id}`);
+      if (!Number.isSafeInteger(p.revision)) throw new OpError("bad_request", "bad revision");
+      const words = askWords(p.words);
+      if (!words.ok) throw new OpError("bad_request", words.why === "empty" ? "no words" : "the words are too long");
+      // reviseTransition revises any pending request; whether this one is still open at the revision the person saw is approval-core's
+      // standing, read in the same synchronous step, so an ask that expired, was answered or was changed by someone else is refused.
+      const standing = requestStanding(record, { seenRevision: p.revision, running: this.running(key), now: this.nowMs() });
+      if (standing.state !== "open") throw new OpError(STANDING_CODE[standing.state], `the ask is ${standing.state}`);
+      const { result, next } = reviseTransition(record, { options: record.request.options, turnId: record.request.turnId, ...(record.request.expiresAt !== undefined ? { expiresAt: record.request.expiresAt } : {}), detail: { words: words.words } });
+      if (!result.ok || !next) throw new OpError(result.ok ? "not_found" : result.refused, `the ask was not changed`);
+      this.replyAsks.set(id, next);
+      const command = APPROVAL_SEED.commandOf(words.words);
+      this.ev(key, "approval.request", { request_id: id, title: APPROVAL_SEED.title, command, choices: [...CHOICES], words: words.words, revision: next.request.revision, ask_again: true });
+      return { revision: next.request.revision, words: words.words, command };
+    },
+    // Ask again (item 237n): a reply ask that timed out is prepared again as a new ask, in a new turn, with the words it had last. The
+    // old ask stays timed out. The same old ask asked again twice gives the one new ask.
+    "approval.ask_again": (p) => {
+      const key = this.target(p);
+      this.refusePaused(splitKey(key)[0]);
+      const id = this.needText(p.request_id, "request_id");
+      const made = this.askedAgain.get(id);
+      if (made) return { request_id: made };
+      const old = this.timedOut.get(id);
+      if (!old || old.key !== key) throw new OpError("not_found", `no timed-out ask ${id}`);
+      if (this.turns[key]) throw new OpError("busy", `${splitKey(key)[0]} is busy`);
+      const request_id = this.nextId("approval");
+      this.askedAgain.set(id, request_id);
+      this.beginTurn(key, APPROVAL_SEED.title);
+      this.scriptApproval(key, this.shop, old.words, request_id);
+      return { request_id };
     },
     "approval.pass_on": (p) => (this.needBot(p), this.passOnShopAsk(this.needText(p.request_id, "request_id"), p.note)),
     "shops.list": () => ({ shops: this.shopRows(), current: this.shop, left: [] }),
@@ -1593,6 +1849,13 @@ export class MockHost {
     // Practice's lists hold everything the sample shop has and never say there is more, so no screen asks; if one did, there is
     // nothing older to read.
     "jobs.older": () => ({ older: "end" as const }),
+    // What the team made (item 237q): read from the sample jobs and what each made (seed.ts `made`), so an item's status and time
+    // are its job's as the job view says them now. Only the sample workspace's team made these: any other workspace the person
+    // views (one they help at, one they made) lists nothing of them. Practice keeps every kind, so nothing is missing.
+    "made.list": (p) => {
+      const all = this.shop === OWN_SHOP ? this.madeItems() : [];
+      return { shop: this.shop, ...pageOf(all, typeof p?.after === "string" ? p.after : null), missing: [] };
+    },
     // Practice's demo jobs are told, not run by a model, so there is nothing to do again: no job view offers it, and an op sent
     // anyway is "not yet" (docs/connected-writes.md, 5: Practice's job view asks the member's demo thread instead).
     "jobs.redo": () => { throw new OpError("not_yet", t("rt.notYet")); },
@@ -1657,6 +1920,9 @@ export class MockHost {
       }
       return this.teamState();
     },
+    // A member's powers as the owner chose them (item 237m): Never, or back to Asks first, for each write of Nam, Pim and Ton.
+    "team.powers": (p) => this.powersView(this.choosingMember(p)),
+    "team.setPower": (p) => this.setPower(p),
     // Practice's sample team is fixed, so it offers no member to add and none to remove (its team state has no `templates`).
     // Choosing the team is the connected runtime's, where the owner adds each member from its template (item 237e).
     "team.add": () => { throw new OpError("not_yet", t("rt.notYet")); },
@@ -1772,6 +2038,7 @@ export class MockHost {
     }),
     "routine.allowNightReplies": (p) => this.atTeam(p.shop, ROUTINES_WORDS, () => ({ routine: this.setNightReplies(p.routine, true) })),
     "routine.stopNightReplies": (p) => this.atTeam(p.shop, ROUTINES_WORDS, () => ({ routine: this.setNightReplies(p.routine, false) })),
+    "routine.declineOffer": (p) => this.atTeam(p.shop, ROUTINES_WORDS, () => ({ routine: this.declineOffer(p.routine) })),
     "routine.remove": (p) =>
       this.atTeam(p.shop, ROUTINES_WORDS, () => {
         const key = this.needText(p.routine, "routine");
@@ -1915,13 +2182,53 @@ export class MockHost {
     "budget.read": () => {
       throw new OpError("no_budget", "Practice spends nothing from an AI budget.");
     },
+
+    // ---- Settings › General's workspace and Security's own devices (item 237u). Only a workspace the person owns here: Noi
+    // Photography, which they help at, is refused as the API refuses a helper. Practice has no email, so no deletion link is
+    // ever said to be sent.
+    "workspace.rename": (p) => {
+      const shop = this.ownedHere(p.shop);
+      const name = workspaceNameOf(p.name);
+      if (!name) throw new OpError("invalid_name", t("wsx.err.failed"));
+      this.workspace.rename(shop, name);
+      const made = this.made.find((one) => one.id === shop);
+      if (made) made.name = name;
+      this.soon(() => this.broadcast({ event: "shops.update", bot: "buddy" }));
+      return { shop, name };
+    },
+    "workspace.export": (p) => {
+      const shop = this.ownedHere(p.shop);
+      const name = this.shopRows().find((one) => one.id === shop)?.name ?? "";
+      return { shop, text: this.workspace.exportOf(shop, name, this.now()) };
+    },
+    "workspace.askDeletion": (p) => {
+      this.ownedHere(p.shop);
+      throw new OpError("practice", t("wsx.err.failed"));
+    },
+    "workspace.devices": () => ({ ...this.workspace.list(this.ownedHere(this.shop), this.now()) }),
+    "workspace.signOutDevice": (p) => {
+      const done = this.workspace.signOut(this.ownedHere(p.shop), p.device, this.now());
+      if (done !== "ok") throw new OpError(done, t("wsx.err.failed"));
+      return { device: p.device };
+    },
+    "workspace.signOutOthers": (p) => ({ signedOut: this.workspace.signOutOthers(this.ownedHere(p.shop), this.now()) }),
   };
+
+  /** `shop` when the person owns it here, or the refusal the API would give: `owner_only` at Noi Photography, `not_found` else. */
+  private ownedHere(shop: unknown): string {
+    const row = this.shopRows().find((one) => one.id === shop);
+    if (!row) throw new OpError("not_found", t("rt.notFound"));
+    if (row.role !== "owner") throw new OpError("owner_only", t("wsx.err.failed"));
+    return row.id;
+  }
 
   /** The person's shops as the switcher lists them: the ones they own first (their own sample shop, then each one they made
    *  here, oldest first), then Noi Photography, which they help at, as the API lists a person's shops. */
   private shopRows(): ShopRow[] {
     const [own, ...helped] = sampleShops();
-    return [own!, ...this.made.map((shop) => ({ ...shop })), ...helped];
+    // A rename in Settings (item 237u) is kept for as long as the page, as everything in Practice is.
+    const renamed = this.workspace.nameOf(own!.id);
+    return [renamed ? { ...own!, name: renamed } : own!, ...this.made.map((shop) => ({ ...shop })), ...helped];
   }
 
   /** Make your shop, in Practice: a shop of the person's own, named as they typed, with no network. It refuses as the API

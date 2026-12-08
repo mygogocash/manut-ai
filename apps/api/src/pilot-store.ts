@@ -40,7 +40,7 @@ import { readJsonBody } from "./body";
 import { LINE_USER_ID } from "./connectors/line";
 import { forgetModelAlerts } from "./model-alerts";
 import type { OwnerCard } from "./owner-line-store";
-import { ownerMadeRecord } from "./people-store";
+import { keptName, ownerMadeRecord } from "./people-store";
 import { bangkokDay } from "./pilot-gate";
 import { isExpired, RETENTION } from "./retention";
 import { newShopState, routineStateKey, templateSetupOf, type RoutineState, type TemplateSetup } from "./routine-store";
@@ -309,6 +309,8 @@ export async function pilotTenantRoute(storage: DurableObjectStorage, request: R
       return setShopConnection(storage, tenant, body);
     case "POST /pilot/shop-cohort":
       return setShopCohort(storage, tenant, body);
+    case "POST /pilot/shop-name":
+      return renameShop(storage, tenant, body);
     case "POST /pilot/messages":
       return storeMessages(storage, tenant, body);
     case "POST /pilot/names":
@@ -412,6 +414,28 @@ async function setShopCohort(storage: DurableObjectStorage, tenant: string, body
     [keys.shop(tenant)]: next,
     ...(await audited(storage, tenant, body.actor, { kind: "system" }, {
       action: body.counted ? "cohort.added" : "cohort.removed", subject: {}, outcome: "ok" })),
+  });
+  return json({ shop: next });
+}
+
+/// The owner renames the workspace from Settings (item 237u, shops.ts): `{ name, actor }`, the name already read as a made
+/// workspace's is (`keptName`, people-store.ts), written with its `shop.renamed` entry in one put, so the log never says it
+/// was renamed when it was not. The entry names neither name. The same name again writes and records nothing. A
+/// confirmation of deleting the workspace that is waiting keeps the name it was opened with (`DeletionDetail.shopName`),
+/// which is the name its mail and its page show and the owner types.
+async function renameShop(storage: DurableObjectStorage, tenant: string, body: Record<string, unknown>) {
+  if (typeof body.name !== "string" || keptName(body.name) !== body.name) return json({ error: "invalid_request" }, 400);
+  const name = body.name;
+  // Storage reads and writes keep the object's input gate shut, as `setShopCohort` relies on, so no other write to the shop
+  // lands between this read and the put below.
+  const shop = await storage.get<PilotShopRecord>(keys.shop(tenant));
+  if (!shop) return json({ error: "not_found" }, 404);
+  if (shop.name === name) return json({ shop });
+  const next: PilotShopRecord = { ...shop, name };
+  await storage.put({
+    [keys.shop(tenant)]: next,
+    ...(await audited(storage, tenant, body.actor, { kind: "system" }, { action: "shop.renamed", subject: {},
+      outcome: "ok" })),
   });
   return json({ shop: next });
 }
@@ -1040,8 +1064,62 @@ export async function pilotDeletionRoute(storage: DurableObjectStorage, request:
       return decideConfirmation(storage, body.tenant, body);
     case "/pilot-deletions/withdraw":
       return withdrawConfirmation(storage, body.tenant, body);
+    case "/pilot-deletions/mail":
+      return deletionMailStep(storage, body.tenant, body);
   }
   return json({ error: "not_found" }, 404);
+}
+
+/// Where the mail of one confirmation's link stands (item 237u): claimed before it is handed to the mail service, and sent
+/// once the service took it. `nonce` names the claim, so only the request that made it can give it back or mark it sent.
+export type DeletionMail = { state: "claimed" | "sent"; nonce: string; at: number };
+
+/// What `POST /pilot-deletions/mail` came to. `claimed`: this request may send, under `nonce`. `already`: a claim or a send
+/// is recorded for this confirmation, so nothing is sent again. `closed`: the confirmation is not one that waits (decided,
+/// withdrawn, expired or not there), so there is nothing to mail. `done`: a release or a mark was applied (or had nothing
+/// left to apply to).
+export type DeletionMailAnswer =
+  | { outcome: "claimed"; nonce: string }
+  | { outcome: "already"; state: DeletionMail["state"] }
+  | { outcome: "closed" }
+  | { outcome: "done" };
+
+function deletionMailKey(tenant: string, id: string): string {
+  return `pilot-deletion-mail:${enc(tenant)}:${enc(id)}`;
+}
+
+/// One step of mailing a confirmation's link, each in one storage transaction, so of two requests at once exactly one
+/// claims (rule 3: a second delivery does nothing):
+/// - `{ id, step: "claim" }`: claims the mail while the confirmation waits and nothing is claimed for it yet;
+/// - `{ id, step: "release", nonce }`: gives a claim back after a send the service refused, so asking again mails;
+/// - `{ id, step: "sent", nonce }`: marks the claim sent.
+/// A claim whose send's answer was lost is neither given back nor marked: it stays claimed, since the mail may have gone.
+/// The record holds no address and no link. It is one small record per confirmation, kept beside the confirmation itself.
+async function deletionMailStep(storage: DurableObjectStorage, tenant: string, body: Record<string, unknown>) {
+  const { id, step, nonce } = body;
+  if (!bounded(id) || (step !== "claim" && step !== "release" && step !== "sent") ||
+      (step !== "claim" && !bounded(nonce))) {
+    return json({ error: "invalid_request" }, 400);
+  }
+  const answer = await storage.transaction(async (txn): Promise<DeletionMailAnswer> => {
+    const key = deletionMailKey(tenant, id);
+    const kept = await txn.get<DeletionMail>(key);
+    if (step === "claim") {
+      const confirmation = await txn.get<ApprovalRecord>(pilotDeletionConfirmationKey(tenant, id));
+      if (!confirmation || confirmation.status !== "pending" || !confirmationOpen(confirmation, Date.now())) {
+        return { outcome: "closed" };
+      }
+      if (kept) return { outcome: "already", state: kept.state };
+      const fresh: DeletionMail = { state: "claimed", nonce: crypto.randomUUID(), at: Date.now() };
+      await txn.put(key, fresh);
+      return { outcome: "claimed", nonce: fresh.nonce };
+    }
+    if (!kept || kept.nonce !== nonce || kept.state !== "claimed") return { outcome: "done" };
+    if (step === "release") await txn.delete(key);
+    else await txn.put(key, { ...kept, state: "sent", at: Date.now() } satisfies DeletionMail);
+    return { outcome: "done" };
+  });
+  return json(answer);
 }
 
 /// What `POST /pilot-deletions/withdraw` came to: `approved` when the owner had already said yes, which nothing takes
@@ -1118,11 +1196,15 @@ export type OpenedConfirmation = {
 /// decision could settle. Who asked and when are those of the request that
 /// opened the confirmation; asking again while it waits changes neither.
 async function openConfirmation(storage: DurableObjectStorage, tenant: string, body: Record<string, unknown>) {
-  const { name, deletedBy, detail, askedBy } = body;
+  const { name, deletedBy, detail, askedBy, ttlMs } = body;
   if (!bounded(name, 200) || (deletedBy !== null && !bounded(deletedBy)) || !isDeletionDetail(detail) ||
-      detail.tenant !== tenant || (askedBy !== undefined && !bounded(askedBy))) {
+      detail.tenant !== tenant || (askedBy !== undefined && !bounded(askedBy)) ||
+      (ttlMs !== undefined && !(Number.isSafeInteger(ttlMs) && Number(ttlMs) > 0 && Number(ttlMs) <= DELETION_LINK_TTL_MS))) {
     return json({ error: "invalid_request" }, 400);
   }
+  // A link the owner asked to be mailed to themselves lasts less than the one an operator sends (item 237u): `ttlMs`, never
+  // longer than the operator's.
+  const lifeMs = typeof ttlMs === "number" ? ttlMs : DELETION_LINK_TTL_MS;
   const answer = await storage.transaction(async (txn): Promise<OpenedConfirmation> => {
     const now = Date.now();
     const deletion = await txn.get<PilotDeletionRecord>(pilotDeletionKey(tenant));
@@ -1140,7 +1222,7 @@ async function openConfirmation(storage: DurableObjectStorage, tenant: string, b
       id,
       kind: CONFIRMATION_KIND,
       options: DELETION_OPTIONS,
-      expiresAt: now + DELETION_LINK_TTL_MS,
+      expiresAt: now + lifeMs,
       detail,
     }, now);
     if (!opened.result.ok || !opened.next) throw new Error("confirmation_not_opened");

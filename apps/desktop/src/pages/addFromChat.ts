@@ -3,7 +3,7 @@
 // Pure and side-effect free: opening the dialog never adds a member silently.
 import type { ChatItem } from "../state/types";
 
-export type ReadyTemplate = "nam" | "pim" | "ton";
+type ReadyTemplate = "nam" | "pim" | "ton";
 
 export interface AddFromChatMatch {
   /** Ready role to pre-fill on step 2, or null to open Add a member on step 1. */

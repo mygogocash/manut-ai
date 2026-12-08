@@ -3,6 +3,7 @@ mod acp_agents;
 mod api_link;
 mod acp_chat;
 mod acp_mcp;
+mod acp_env;
 mod acp_registry;
 mod agent_chat;
 mod agent_signin;
@@ -79,6 +80,7 @@ mod local_door;
 mod local_socket;
 mod remote_keys;
 mod remote_channel;
+mod remote_relay;
 mod remote_gate;
 mod remote_passkey;
 #[cfg(all(test, unix))]
@@ -478,6 +480,36 @@ async fn acp_registry_preview(id: String) -> Result<acp_registry::RegistryPrevie
     tauri::async_runtime::spawn_blocking(move || acp_registry::preview_here(&id)).await.map_err(|e| e.to_string())?
 }
 
+/// Item 263c: the ACP registry card's keys answer the main window only, checked here in each handler, since Settings is
+/// main's page and no other window (the second window, the outpost, a preview, a forged label) has a reason to reach one.
+fn main_window_only(label: &str) -> Result<(), String> {
+    if label == MAIN { Ok(()) } else { Err("main_only".into()) }
+}
+
+/// Keep `value` in the macOS keychain as variable `name` of ACP registry entry `entry` (acp_env.rs): only a name the
+/// pinned entry declares. The value is never handed back. Refusals: `main_only`, `bad_entry`, `bad_name`, `bad_value`,
+/// `keychain`, `unavailable`.
+#[tauri::command]
+async fn acp_env_save(webview: tauri::Webview, entry: String, name: String, value: String) -> Result<(), String> {
+    let value = zeroize::Zeroizing::new(value);
+    main_window_only(webview.label())?;
+    tauri::async_runtime::spawn_blocking(move || acp_env::exclusive(|| acp_env::save(&entry, &name, &value))).await.map_err(|e| e.to_string())?
+}
+
+/// Remove variable `name` of ACP registry entry `entry` from the keychain.
+#[tauri::command]
+async fn acp_env_remove(webview: tauri::Webview, entry: String, name: String) -> Result<(), String> {
+    main_window_only(webview.label())?;
+    tauri::async_runtime::spawn_blocking(move || acp_env::exclusive(|| acp_env::remove(&entry, &name))).await.map_err(|e| e.to_string())?
+}
+
+/// Which of ACP registry entry `entry`'s declared names have a kept value: names only, never a value.
+#[tauri::command]
+async fn acp_env_kept(webview: tauri::Webview, entry: String) -> Result<Vec<String>, String> {
+    main_window_only(webview.label())?;
+    tauri::async_runtime::spawn_blocking(move || acp_env::kept(&entry)).await.map_err(|e| e.to_string())?
+}
+
 /// The remove confirm: agent `id` leaves manut's own file (a broken entry too).
 #[tauri::command]
 async fn custom_agent_remove(id: String) -> Result<(), String> {
@@ -778,16 +810,34 @@ async fn remote_keys_read() -> Result<Option<String>, String> {
 }
 
 /// The shell's own record of "Reach this Mac from your phone": the page turns it on after the person's consent and off
-/// with the switch. Off, the shell gives no K, signs nothing and adds no phone.
+/// with the switch. Off, the shell gives no K, signs nothing, adds no phone and keeps no relay socket. Turned on, it keeps
+/// `origin` as the one API origin the relay's socket and the passkey check bind to (item 206d, remote_relay.rs), until it
+/// turns off; an origin the relay does not live at is refused (`invalid`) and the switch stays as it was. A different
+/// origin while on ends everything bound to the old one, as turning off and on again would.
 #[tauri::command]
-fn remote_switch(on: bool) {
-    remote_keys::gate().set_switch(on);
-    // Work's grace never outlives the switch (item 206, remote_gate.rs): turned on again, every channel asks anew.
-    if !on {
-        remote_gate::reset();
-        // Nor does any session (item 206c): turned on again, every phone says its hello anew.
-        remote_channel::reset();
+fn remote_switch(webview: tauri::Webview, on: bool, origin: Option<String>) -> Result<(), String> {
+    remote_relay::main_only(&webview)?;
+    if on {
+        let origin = origin.ok_or_else(|| remote_channel::word::INVALID.to_string())?;
+        if remote_relay::keep_origin(&origin)? {
+            end_remote_sessions();
+        }
+        remote_keys::gate().set_switch(true);
+        return Ok(());
     }
+    remote_keys::gate().set_switch(false);
+    remote_relay::forget_origin();
+    end_remote_sessions();
+    Ok(())
+}
+
+/// Everything a switch's turning off ends: Work's grace (item 206, remote_gate.rs), every session (item 206c) and the
+/// relay's socket with its sessions (item 206d). Turned on again, every channel asks anew and every phone says its hello
+/// anew.
+fn end_remote_sessions() {
+    remote_relay::stop();
+    remote_gate::reset();
+    remote_channel::reset();
 }
 
 /// Opens (for at most five minutes, only while the switch is on) or closes the shell's window for adding one phone, while
@@ -2711,6 +2761,20 @@ async fn save_csv_file(app: AppHandle, name: String, text: String) -> Result<csv
     .map_err(|e| e.to_string())?
 }
 
+/// The workspace's export before a deletion (item 237u): the same save dialog and guarded write as the CSV above, with a `.json`
+/// name. The page sends a suggested name and the export's text, never a path.
+#[tauri::command]
+async fn save_json_file(app: AppHandle, name: String, text: String) -> Result<csv_save::Saved, String> {
+    use tauri_plugin_dialog::DialogExt;
+    tauri::async_runtime::spawn_blocking(move || {
+        csv_save::save_json_with(&name, &text, |suggested| {
+            app.dialog().file().set_file_name(suggested).add_filter("JSON", &["json"]).blocking_save_file().and_then(|p| p.into_path().ok())
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// The editors found on this computer, as (id, label), so the page offers only those (item 107).
 #[tauri::command]
 async fn editors_installed() -> Result<Vec<(String, String)>, String> {
@@ -3235,7 +3299,7 @@ pub fn run() {
 }
 
 /// The label of the app's own window (tauri.conf.json's window, which names none).
-const MAIN: &str = "main";
+pub(crate) const MAIN: &str = "main";
 
 /// Whether the window `label` may call an application command: the main window, and a registered secondary window for the
 /// bridge commands its registry lists. The windows that show someone else's pages (the outpost's and a machine's preview) never
@@ -3307,6 +3371,8 @@ fn chat_pages<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
                     // what the page took from the outbox and had not finished is now uncertain (item 219)
                     shell.outbox.page_gone(webview.label());
                 }
+                // Item 206d: the relay's socket and its phones' sessions outlive the page, and queue for the next one.
+                remote_relay::detach_page();
             }
             // item 217: a window's journal subscriptions go with the page that made them, whichever window it is
             if payload.event() == tauri::webview::PageLoadEvent::Started {
@@ -3377,6 +3443,9 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         custom_agent_remove,
         acp_registry_list,
         acp_registry_preview,
+        acp_env_save,
+        acp_env_remove,
+        acp_env_kept,
         session_start,
         shell_start,
         terminal_script_check,
@@ -3518,6 +3587,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         session_open_in_editor,
         session_files_in_folder,
         save_csv_file,
+        save_json_file,
         past_chats_list,
         past_chats_recent,
         import_past_scan,
@@ -3598,6 +3668,12 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         remote_gate::remote_gate_reset,
         remote_gate::remote_gate_file,
         remote_gate::remote_passkey_begin,
+        remote_relay::remote_relay_start,
+        remote_relay::remote_relay_stop,
+        remote_relay::remote_relay_send,
+        remote_relay::remote_relay_message,
+        remote_relay::remote_relay_frame,
+        remote_relay::remote_relay_close,
         remote_gate::remote_passkey_issue,
         remote_gate::remote_passkey_verify,
         remote_gate::remote_passkey_spend,
@@ -3683,6 +3759,24 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{allowed_external, past_home_in};
+
+    /// Item 263c: the ACP registry card's keys (`acp_env_save`, `acp_env_remove`, `acp_env_kept`) answer the main window
+    /// alone; each handler calls this check first.
+    #[test]
+    fn only_the_main_window_reaches_a_registry_agents_keys() {
+        use super::main_window_only;
+        assert_eq!(main_window_only(super::MAIN), Ok(()));
+        for label in ["secondary", "outpost", "preview", "main-forged", "Main", ""] {
+            assert_eq!(main_window_only(label), Err("main_only".into()), "{label}");
+        }
+        let src = include_str!("lib.rs");
+        for command in ["async fn acp_env_save(", "async fn acp_env_remove(", "async fn acp_env_kept("] {
+            let body = &src[src.find(command).unwrap()..];
+            let body = &body[..body.find("\n}\n").unwrap()];
+            let check = body.find("main_window_only(webview.label())?;").unwrap_or_else(|| panic!("{command} does not check its window"));
+            assert!(check < body.find("spawn_blocking").unwrap(), "{command} checks its window after the keychain call");
+        }
+    }
 
     /// Item 355, call 5: a mode that skips every ask is taken from the main window alone, in `chat_start` and `chat_input` both,
     /// whichever agent the call names or none; every other mode passes this check as before.

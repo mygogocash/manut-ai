@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { setLang, t } from "../i18n";
 import type { BuddyLine, BuddyOut, BuddyTurn } from "./mock/buddy";
-import { HOSTED_MAX_BODY_BYTES, HOSTED_MAX_MESSAGES, HOSTED_MAX_SYSTEM_CHARS, HOSTED_MAX_TEXT_CHARS, HOSTED_MODEL, HostedBuddy, hostedLines, hostedSaid, type HostedChat, type HostedLink, type HostedReply } from "./hosted";
+import { HOSTED_MAX_BODY_BYTES, HOSTED_MAX_LINE_BYTES, HOSTED_MAX_MESSAGES, HOSTED_MAX_STREAM_BYTES, HOSTED_MAX_SYSTEM_CHARS, HOSTED_MAX_TEXT_CHARS, HOSTED_MODEL, HostedBuddy, HostedLines, hostedLines, hostedSaid, type HostedChat, type HostedEnd, type HostedLink, type HostedReply } from "./hosted";
 
 afterEach(() => setLang("en"));
 
@@ -211,5 +211,207 @@ describe("the conversation sent to the allowance", () => {
 
   it("says the words for a message that is too long with the limit in them", () => {
     expect(hostedSaid({ kind: "too_long" })).toContain(String(HOSTED_MAX_TEXT_CHARS));
+  });
+});
+
+/** A link that streams: each call waits for the test to feed it pieces and to say how it ends. */
+function streamingLink() {
+  type Call = { body: HostedChat & { requestId: string }; signal: AbortSignal; onText: (text: string) => void; end: (e: HostedEnd) => void };
+  const calls: Call[] = [];
+  let arrived: () => void = () => {};
+  const l: HostedLink & { calls: Call[]; next(): Promise<Call> } = {
+    calls,
+    chat: async () => {
+      throw new Error("a link that streams is never asked for a whole answer");
+    },
+    stream: (body, signal, onText) =>
+      new Promise<HostedEnd>((end) => {
+        calls.push({ body, signal, onText, end });
+        arrived();
+      }),
+    next: () => (calls.length ? Promise.resolve(calls[calls.length - 1]) : new Promise<void>((r) => (arrived = r)).then(() => calls[calls.length - 1])),
+  };
+  return l;
+}
+
+/** Lets pending promise callbacks run, so a test can assert what did not happen. */
+const settle = () => new Promise<void>((r) => setTimeout(r, 0));
+
+describe("Buddy on the allowance, streamed (item 304c)", () => {
+  it("shows each piece as it comes, then says the whole answer once, with an id of its own", async () => {
+    const l = streamingLink();
+    const r = recorder();
+    new HostedBuddy(() => l).send(turn("hello"), r.out);
+    const call = await l.next();
+    expect(call.body.requestId).toMatch(/^[A-Za-z0-9_-]{16,64}$/);
+    expect(call.body.messages).toEqual([{ role: "user", text: "hello" }]);
+    call.onText("Hi ");
+    expect(r.seen.steps).toEqual(["Hi "]);
+    expect(r.seen.said).toEqual([]);
+    call.onText("there");
+    call.end({ kind: "done" });
+    await r.ended;
+    expect(r.seen.steps).toEqual(["Hi ", "there"]);
+    expect(r.seen.said).toEqual(["Hi there"]);
+    expect(r.seen.end).toBe("done");
+    expect(r.seen.ends).toBe(1);
+  });
+
+  it("makes a new id for each message, never reusing one", async () => {
+    const l = streamingLink();
+    const buddy = new HostedBuddy(() => l);
+    buddy.send(turn("one"), recorder().out);
+    const first = await l.next();
+    buddy.send({ ...turn("two"), key: "other" }, recorder().out);
+    await settle();
+    expect(l.calls).toHaveLength(2);
+    expect(l.calls[1].body.requestId).not.toBe(first.body.requestId);
+  });
+
+  it("drops a piece and the end that come after Stop, and stops the request", async () => {
+    const l = streamingLink();
+    const r = recorder();
+    const buddy = new HostedBuddy(() => l);
+    buddy.send(turn(), r.out);
+    const call = await l.next();
+    call.onText("Hi");
+    buddy.interrupt("buddy");
+    expect(call.signal.aborted).toBe(true);
+    call.onText(" late");
+    call.end({ kind: "done" });
+    await settle();
+    expect(r.seen.steps).toEqual(["Hi"]);
+    expect(r.seen.said).toEqual([]);
+    expect(r.seen.ends).toBe(0);
+  });
+
+  it("drops a late piece after a switch of workspace, and stops the request", async () => {
+    const l = streamingLink();
+    const r = recorder();
+    let shown = "session-1:workspace-a";
+    new HostedBuddy(() => l, () => shown).send(turn(), r.out);
+    const call = await l.next();
+    call.onText("Hi");
+    shown = "session-1:workspace-b";
+    call.onText(" from the first workspace");
+    expect(call.signal.aborted).toBe(true);
+    call.end({ kind: "done" });
+    await settle();
+    expect(r.seen.steps).toEqual(["Hi"]);
+    expect(r.seen.said).toEqual([]);
+    expect(r.seen.ends).toBe(0);
+  });
+
+  it("drops a late piece after a sign-out, and sends nothing while signed out", async () => {
+    const l = streamingLink();
+    const r = recorder();
+    let shown: string | null = "session-1:workspace-a";
+    const buddy = new HostedBuddy(() => l, () => shown);
+    buddy.send(turn(), r.out);
+    const call = await l.next();
+    shown = null;
+    call.onText("private words");
+    call.end({ kind: "done" });
+    await settle();
+    expect(call.signal.aborted).toBe(true);
+    expect(r.seen.steps).toEqual([]);
+    expect(r.seen.ends).toBe(0);
+
+    const after = recorder();
+    buddy.send(turn(), after.out);
+    await after.ended;
+    expect(l.calls).toHaveLength(1);
+    expect(after.seen.said).toEqual([t("bai.h.signedOut")]);
+  });
+
+  it("keeps what came of a broken or cut answer and says why after it", async () => {
+    const cases: [HostedEnd, string][] = [
+      [{ kind: "broken" }, t("bai.h.broken")],
+      [{ kind: "cut" }, t("bai.h.cut")],
+    ];
+    for (const [end, why] of cases) {
+      const l = streamingLink();
+      const r = recorder();
+      new HostedBuddy(() => l).send(turn(), r.out);
+      const call = await l.next();
+      call.onText("Half an answer");
+      call.end(end);
+      await r.ended;
+      expect(r.seen.said).toEqual([`Half an answer\n\n${why}`]);
+      expect(r.seen.end).toBe("error");
+    }
+  });
+
+  it("says a refusal before the answer began in plain words, a second delivery included", async () => {
+    const cases: [HostedEnd, string][] = [
+      [{ kind: "refused", status: 409, code: "already_sent" }, t("bai.h.alreadySent")],
+      [{ kind: "refused", status: 402, code: "allowance_used" }, t("bai.h.used")],
+      [{ kind: "unknown" }, t("bai.h.unknown")],
+      [{ kind: "done" }, t("bai.h.unknown")],
+    ];
+    for (const [end, words] of cases) {
+      const l = streamingLink();
+      const r = recorder();
+      new HostedBuddy(() => l).send(turn(), r.out);
+      (await l.next()).end(end);
+      await r.ended;
+      expect(r.seen.said).toEqual([words]);
+      expect(r.seen.end).toBe("error");
+    }
+  });
+});
+
+describe("reading the streamed answer's lines", () => {
+  const read = (chunks: string[]) => {
+    const texts: string[] = [];
+    const lines = new HostedLines((text) => texts.push(text));
+    const taken = chunks.map((chunk) => lines.push(chunk));
+    return { texts, end: lines.end(), taken };
+  };
+  const text = (value: string) => `${JSON.stringify({ type: "text", text: value })}\n`;
+  const end = (outcome: string) => `${JSON.stringify({ type: "end", outcome })}\n`;
+
+  it("joins a line split across chunks and reads several in one, then the end", () => {
+    const whole = text("สวัส") + text("ดีค่ะ") + end("done");
+    const got = read([whole.slice(0, 5), whole.slice(5, 30), whole.slice(30)]);
+    expect(got.texts).toEqual(["สวัส", "ดีค่ะ"]);
+    expect(got.end).toBe("done");
+  });
+
+  it("reads cut as cut, and anything else, an unknown outcome included, as broken", () => {
+    expect(read([text("a") + end("cut")]).end).toBe("cut");
+    expect(read([text("a") + end("stopped")]).end).toBe("broken");
+    expect(read([text("a")]).end).toBe("broken");
+    expect(read([text("a") + "not json\n" + end("done")])).toMatchObject({ texts: ["a"], end: "broken" });
+    expect(read([text("a") + `${JSON.stringify({ type: "other" })}\n` + end("done")]).end).toBe("broken");
+  });
+
+  it("reads nothing after the end", () => {
+    const got = read([end("done") + text("after"), text("later")]);
+    expect(got.texts).toEqual([]);
+    expect(got.end).toBe("done");
+    expect(got.taken).toEqual([false, false]);
+  });
+
+  it("takes a line of exactly the line limit, and reads one byte more as broken", () => {
+    const sized = (bytes: number) => {
+      const bare = JSON.stringify({ type: "text", text: "" });
+      return JSON.stringify({ type: "text", text: "a".repeat(bytes - bare.length) });
+    };
+    expect(new TextEncoder().encode(sized(HOSTED_MAX_LINE_BYTES)).byteLength).toBe(HOSTED_MAX_LINE_BYTES);
+    expect(read([`${sized(HOSTED_MAX_LINE_BYTES)}\n`, end("done")]).end).toBe("done");
+    expect(read([`${sized(HOSTED_MAX_LINE_BYTES + 1)}\n`, end("done")])).toMatchObject({ texts: [], end: "broken" });
+    // The same, with the line still arriving.
+    expect(read([sized(HOSTED_MAX_LINE_BYTES + 1), `\n${end("done")}`]).end).toBe("broken");
+  });
+
+  it("reads an answer past the whole stream's limit as broken", () => {
+    const piece = text("a".repeat(60_000));
+    const count = Math.floor(HOSTED_MAX_STREAM_BYTES / piece.length);
+    const within = read([...Array.from({ length: count }, () => piece), end("done")]);
+    expect(within.end).toBe("done");
+    const over = read([...Array.from({ length: count + 1 }, () => piece), end("done")]);
+    expect(over.end).toBe("broken");
+    expect(over.texts).toHaveLength(count);
   });
 });

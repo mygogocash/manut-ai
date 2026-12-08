@@ -264,6 +264,12 @@ export type ApprovalItem = {
   passedOn?: PassedOnNote;
   /** approval-core's kind, for an ask of one of several shops: what the card says only the owner may decide. */
   approvalKind?: string;
+  /** The words the member would send and the ask's revision, when its runtime can change them (item 237n): the card offers Change,
+   *  and every answer names this revision, so it settles only the words the person saw. */
+  words?: string;
+  revision?: number;
+  /** Once timed out, the member can prepare it again as a new ask (item 237n): the card offers Ask again. */
+  askAgain?: boolean;
 };
 export type ClarifyItem = {
   kind: "clarify";
@@ -561,6 +567,10 @@ export interface Ui {
   addMemberDraft: { template: string | null; shop: string | null; seq: number } | null;
   /** One-shot Customize tab hint when opening Customize directly to Connections (e.g. from a tile's Connect button). */
   customizeTab: "connections" | null;
+  /** One-shot hint from the Manut page's allowance offer (item 237p): open Customize with this routine's night-replies confirm open,
+   *  for the workspace the offer was read for. It grants nothing; the confirm's own Turn on does. Cleared once read, and on a
+   *  workspace switch. */
+  customizeNight: { shop: string | null; routine: string } | null;
   /** Whether Manut still owes its one-time in-chat follow-up for chip questions skipped during the first run (item 329b). */
   firstRunAsk: FirstRunAskState;
 }

@@ -122,7 +122,7 @@ export function shortcutFor(
 /** A turn that waits on the person is left alone by a bare Esc (item 357): an Esc meant to close a menu must not end the work and mark
  *  its ask "Not answered". Instead the focus goes to the newest open ask of chat `key`, and the page says so. The asks are read from `s`,
  *  the state at this key press, so an ask answered a moment before lets Esc stop the turn as before. Stop's button never asks this. */
-export function keepWaitingAsk(s: AppState, key: string): boolean {
+function keepWaitingAsk(s: AppState, key: string): boolean {
   const waiting = asksIn(s, key);
   const newest = waiting[waiting.length - 1];
   if (!newest) return false;

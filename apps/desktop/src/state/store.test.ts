@@ -1440,6 +1440,21 @@ describe("store", () => {
       store.actions.openPage("customize");
       expect(store.getState().ui.customizeTab).toBeNull();
     });
+
+    it("carries the allowance offer's one routine to Customize once, and drops it on clear, another open or a workspace switch (item 237p)", async () => {
+      const { store } = await shops();
+      const night = { shop: "a", routine: "rt-night" };
+      store.actions.openPage("customize", { night });
+      expect(store.getState().ui.customizeNight).toEqual(night);
+      store.actions.clearCustomizeNight();
+      expect(store.getState().ui.customizeNight).toBeNull();
+      store.actions.openPage("customize", { night });
+      store.actions.openPage("customize");
+      expect(store.getState().ui.customizeNight).toBeNull();
+      store.actions.openPage("customize", { night });
+      await store.actions.switchShop("b");
+      expect(store.getState().ui.customizeNight).toBeNull();
+    });
   });
 
   it("roster: bots hidden before the roster never enter it", async () => {

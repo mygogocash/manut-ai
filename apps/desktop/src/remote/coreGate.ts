@@ -24,6 +24,8 @@ import {
 } from "@manut/remote-channel";
 import type { Passkey } from "./levels";
 import { type Sessions, shellSessions } from "./coreChannel";
+import type { RelayRoad } from "./link";
+import { type RelayMode, type ShellRelayEvents, ShellRelayLink } from "./shellRelay";
 
 /** The open passkey challenges, as serve.ts and host.ts use them: the page's own `DecisionChallenges`, or the shell's
  *  (`shellChallenges`). `spend` and `revoke` say nothing back that anyone reads. `size` is the page's alone, for tests. */
@@ -55,12 +57,16 @@ export interface CoreGate {
   /** A `send_file`'s file (item 343b), checked by the shell's own limits and masked by its own masker: what the agent is
    *  handed, or the word it refused it with. Left out by a gate that has no such check, where the page's check stands. */
   file?(name: string, text: string): Promise<{ readonly name: string; readonly text: string } | { readonly refused: string }>;
-  /** The shell's passkey check for a server built for this API origin (item 206b): every challenge it issues and every
-   *  answer it checks from then on. Left out by a gate that has none, where the page's `DecisionChallenges` stands. */
-  challenges?(origin: string): Challenges;
+  /** The shell's passkey check for a new server (item 206b): every challenge it issues and every answer it checks from then
+   *  on, against the API origin the shell kept when the switch turned on (item 206d), never one the page names. Left out
+   *  by a gate that has none, where the page's `DecisionChallenges` stands. */
+  challenges?(): Challenges;
   /** The shell's sessions for a new server (item 206c): it holds K and answers every hello. Left out by a gate that has
    *  none, where the page answers with `@manut/remote-channel` itself. */
   sessions?(phones: boolean): Sessions;
+  /** The relay's socket in the shell (item 206d, shellRelay.ts): it signs the hello, answers every phone's session and
+   *  outlives a reload of the page. Left out by a gate that has none, where the page dials the relay itself. */
+  relay?(mode: RelayMode, events: ShellRelayEvents): RelayRoad;
 }
 
 /** The words the shell refuses an answer with: `DecisionChallenges.verify`'s, and `unknown_device` for a phone its record
@@ -76,10 +82,10 @@ function isBinding(value: unknown): value is DecisionBinding {
   return !!b && typeof b.deviceId === "string" && typeof b.requestId === "string" && typeof b.revision === "number" && typeof b.optionId === "string";
 }
 
-/** The shell's passkey check over Tauri's `invoke`, for a server built for `origin`. It is told the origin first, and
- *  until it has taken it issues and accepts nothing. */
-export function shellChallenges(invoke: Invoke, origin: string): Challenges {
-  const begun = invoke("remote_passkey_begin", { origin }).then(() => true, () => false);
+/** The shell's passkey check over Tauri's `invoke`, for a new server. The shell binds it to the origin it kept when the
+ *  switch turned on (item 206d), and until it has begun it issues and accepts nothing. */
+export function shellChallenges(invoke: Invoke): Challenges {
+  const begun = invoke("remote_passkey_begin").then(() => true, () => false);
   const spend = (challengeId: string, deviceId: string) => void invoke("remote_passkey_spend", { id: challengeId, device: deviceId }).catch(() => undefined);
   return {
     async issue(binding) {
@@ -145,9 +151,11 @@ export function stricter(a: Passkey, b: Passkey): Passkey {
 
 type Invoke = <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
 
-/** The shell's gate over Tauri's `invoke`. */
-export function shellGate(invoke: Invoke): CoreGate {
+/** The shell's gate over Tauri's `invoke`, with the relay's socket in the shell when `channel` makes the channel its
+ *  events come over. */
+export function shellGate(invoke: Invoke, channel?: (onEvent: (event: unknown) => void) => unknown): CoreGate {
   return {
+    ...(channel ? { relay: (mode: RelayMode, events: ShellRelayEvents) => new ShellRelayLink({ invoke, channel, mode, events }) } : {}),
     async admit(device, name, form) {
       try {
         // Read before the admission: a grant that changes between the two only makes the renewal stale, never wrongly fresh.
@@ -184,7 +192,7 @@ export function shellGate(invoke: Invoke): CoreGate {
         return { refused: typeof error === "string" && FILE_WORDS.has(error) ? error : "not_taken" };
       }
     },
-    challenges: (origin) => shellChallenges(invoke, origin),
+    challenges: () => shellChallenges(invoke),
     sessions: (phones) => shellSessions(invoke, phones),
   };
 }

@@ -18,7 +18,7 @@ import { getDraft } from "../app/drafts";
 import { followUp as savedFollowUp, type FollowUp } from "../chat/box/keys";
 import { mayPick } from "../chat/box/buddySkip";
 import { moveInSidebar } from "./order";
-import { LANG_KEY, setLang, t as tr, type Lang } from "../i18n";
+import { LANG_KEY, switchLang, t as tr, type Lang } from "../i18n";
 import { FIRST_RUN_ASK_KEY, FIRST_RUN_RESUME_KEY, flowReduce, ONBOARDED_KEY, problemsOf, startFlow, unanswered, type FlowEvent } from "../onboarding/flow";
 import { cleanShop, SHOP_KEY, type Channel, type Does, type ShopProfile } from "../onboarding/shop";
 import { helpedShop } from "../lib/shops";
@@ -84,6 +84,20 @@ import { bringChatForward, bringSessionForward, returnBeforeScopeChange, session
 
 /** What an answer to an ask came to at the runtime: taken, or not, with the runtime's own word for why when it gave one. */
 export type AnswerRun = { readonly ok: true } | { readonly ok: false; readonly code?: string };
+/** What a Change came to at the runtime: the ask waits at `revision` in the runtime's words, or why not (`unknown` when no reply came). */
+export type ReviseRun = { readonly ok: true; readonly revision: number } | { readonly ok: false; readonly code?: string };
+/** What an Ask again came to: the new ask's id, or why not (`unknown` when no reply came). */
+export type AskAgainRun = { readonly ok: true; readonly requestId: string } | { readonly ok: false; readonly code?: string };
+
+/** The runtime's refusals that are known to have changed nothing: a Change or an Ask again refused with one of these was not made. */
+const REFUSED_UNCHANGED = new Set(["changed", "already_decided", "not_found", "bad_request", "busy", "not_offered", "not_yet", "unknown_op", "offline", "paused", "expired", "superseded", "withdrawn"]);
+
+/** A failed Change or Ask again's code: the runtime's word when it is a refusal that changed nothing, and `unknown` for anything
+ *  else (no reply, a dropped connection, an error with no code), since the change may have been made. */
+const runCode = (e: unknown): string => {
+  const code = (e as { code?: unknown } | null)?.code;
+  return typeof code === "string" && REFUSED_UNCHANGED.has(code) ? code : "unknown";
+};
 
 /** Result of answering Manut's one-time in-chat follow-up for skipped first-run questions (item 329b). */
 export type FirstRunAskResult =
@@ -127,7 +141,13 @@ export interface Actions {
   /** `by`: who decided, when it is not the person at this Mac (a paired phone's device id); kept on the card. It never throws: what
    *  it came to is what it answers, so the one entry that reports a settlement (chat/cards/respond.ts) can tell a taken answer from a
    *  refused one and from one whose reply never came. */
-  respondApproval(requestId: string, choice: ApprovalChoice, bot?: string, by?: string, askGen?: number): Promise<AnswerRun>;
+  respondApproval(requestId: string, choice: ApprovalChoice, bot?: string, by?: string, askGen?: number, revision?: number): Promise<AnswerRun>;
+  /** Change (item 237n): the waiting ask's words become `words` at the runtime (`approval.revise`, approval-core's revise rule),
+   *  from `revision`, the one the person saw. Sends nothing. Never throws: a refusal says its code, and a call that failed after it
+   *  began says `unknown`, since the change may have been made. */
+  reviseApproval(requestId: string, words: string, revision: number, bot?: string, askGen?: number): Promise<ReviseRun>;
+  /** Ask again (item 237n): the member prepares the timed-out ask `requestId` again as a new ask, whose id it answers. Never throws. */
+  askAgain(requestId: string, bot?: string): Promise<AskAgainRun>;
   /** A helper passes an ask of their shop on to its owner with a note (`approval.pass_on`); the card shows the note once
    *  the runtime took it. */
   passOnApproval(requestId: string, note: string, bot?: string): Promise<void>;
@@ -148,8 +168,9 @@ export interface Actions {
   /** Open the Tasks page (src/tasks: issues and pull requests, read-only). */
   openTasks(): void;
   /** Open one of the side menu's pages; `find` (the palette's "Search History for ...") also focuses History's search box, with `query` in it. */
-  openPage(page: MenuPage, opts?: { find?: boolean; query?: string; tab?: "memory" | "connections" }): void;
+  openPage(page: MenuPage, opts?: { find?: boolean; query?: string; tab?: "memory" | "connections"; night?: { shop: string | null; routine: string } }): void;
   clearCustomizeTab(): void;
+  clearCustomizeNight(): void;
   /** Open one job (`jobs.list`'s id) as the canvas beside the place shown (item 325), with its steps; `openDraft` opens the
    *  same job leading with the draft it wrote; `closeCanvas` closes either. The shop's activity log is a page, and returns to
    *  where it was opened from. */
@@ -219,9 +240,14 @@ export interface Actions {
   routineRemove(shop: string | null, routine: string, approval?: string): Promise<{ routine: string }>;
   routineAllowNightReplies(shop: string | null, routine: string): Promise<{ routine: RoutineRow }>;
   routineStopNightReplies(shop: string | null, routine: string): Promise<{ routine: RoutineRow }>;
+  /** The owner's Not now on the night replies offered for a routine (item 237p): grants nothing. */
+  routineDeclineOffer(shop: string | null, routine: string): Promise<{ routine: RoutineRow }>;
   /** The Artifacts page (item 83): the shop's public links, and a publish or a removal of one by the id of the ask the person
    *  settled with a yes (src/runtime/artifactAsks.ts). Nothing else can publish or remove a link. */
   artifactsList(): Promise<OpMap["artifacts.list"]["result"]>;
+  /** What the team made (item 237q, runtime/made.ts): a page of the viewed workspace's posts, pages, sheets and files, newest
+   *  first, after the item `after` names. */
+  madeList(after: string | null): Promise<OpMap["made.list"]["result"]>;
   /** Manut's update feed (item 333a): a page of the posts of the shop the switcher shows, newest first, older than `before`. */
   updatesList(before?: string): Promise<OpMap["updates.list"]["result"]>;
   /** Manut's daily summary switch (item 333b), the owner's alone: `summary` is null for a helper. */
@@ -262,7 +288,9 @@ export interface Actions {
   pluginsUpdate(bot: string, name: string): Promise<OpMap["plugins.update"]["result"]>;
   pluginsRemove(bot: string, name: string): Promise<void>;
   /** Settings › General › Language: saved on this computer, applied at once (no restart). */
-  setLanguage(lang: Lang): void;
+  /** Loads the language's dictionary, then switches and saves the choice. A dictionary that cannot be read keeps the
+   *  current language and saves nothing; a newer pick that lands first wins. Resolves true when it switched. */
+  setLanguage(lang: Lang): Promise<boolean>;
   /** First-run setup (src/onboarding/flow.ts): one move. The name's Continue keeps what was typed so far on this
    *  computer, so quitting halfway loses nothing; Back and typing write nothing. */
   firstRunDo(e: FlowEvent): void;
@@ -1427,14 +1455,15 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         fail(e);
       }
     },
-    async respondApproval(requestId, choice, bot, by, askGen) {
+    async respondApproval(requestId, choice, bot, by, askGen, revision) {
       const b = botArg(bot);
       if (!b) return { ok: false };
       try {
         const route = chatRoute(b);
         if (route) await (askGen !== undefined ? route.approve(requestId, choice, by, askGen) : by ? route.approve(requestId, choice, by) : route.approve(requestId, choice));
         else if (isSessionChat(b)) throw new Error(tr("ask.sessionEnded"));
-        else await bridge.request("approval.respond", { bot: b, request_id: requestId, choice });
+        // the revision goes only for an ask that has one, so every other ask's request keeps the exact shape it always had
+        else await bridge.request("approval.respond", { bot: b, request_id: requestId, choice, ...(revision !== undefined ? { revision } : {}) });
         dispatch({ type: "approval.resolved", bot: b, request_id: requestId, choice, ...(by ? { by } : {}), ...(askGen !== undefined ? { ask_gen: askGen } : {}) });
         return { ok: true };
       } catch (e) {
@@ -1442,6 +1471,30 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         // the runtime's own word for a refusal (`already_decided`, `not_found`, `unknown` for a reply that never came), when it gave one
         const code = (e as { code?: unknown } | null)?.code;
         return typeof code === "string" ? { ok: false, code } : { ok: false };
+      }
+    },
+    // Change and Ask again go only to a runtime that offered them on the ask's own event (`words` and `revision`, `ask_again`); a
+    // coding session's chat has neither, so it is refused here with nothing sent. Neither writes the app's error line: the card
+    // says what became of its own press.
+    async reviseApproval(requestId, words, revision, bot, askGen) {
+      const b = botArg(bot);
+      if (!b || chatRoute(b) || isSessionChat(b)) return { ok: false, code: "not_offered" };
+      try {
+        const r = await bridge.request("approval.revise", { bot: b, request_id: requestId, revision, words });
+        dispatch({ type: "approval.revised", bot: b, request_id: requestId, ...(askGen !== undefined ? { ask_gen: askGen } : {}), revision: r.revision, words: r.words, command: r.command });
+        return { ok: true, revision: r.revision };
+      } catch (e) {
+        return { ok: false, code: runCode(e) };
+      }
+    },
+    async askAgain(requestId, bot) {
+      const b = botArg(bot);
+      if (!b || chatRoute(b) || isSessionChat(b)) return { ok: false, code: "not_offered" };
+      try {
+        const r = await bridge.request("approval.ask_again", { bot: b, request_id: requestId });
+        return { ok: true, requestId: r.request_id };
+      } catch (e) {
+        return { ok: false, code: runCode(e) };
       }
     },
     async passOnApproval(requestId, note, bot) {
@@ -1521,8 +1574,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       void loadAutomations();
     },
     openTasks: () => dispatch({ type: "ui.tasks" }),
-    openPage: (page, opts) => dispatch({ type: "ui.page", page, find: opts?.find, query: opts?.query, tab: opts?.tab }),
+    openPage: (page, opts) => dispatch({ type: "ui.page", page, find: opts?.find, query: opts?.query, tab: opts?.tab, night: opts?.night }),
     clearCustomizeTab: () => dispatch({ type: "ui.customizeTab.clear" }),
+    clearCustomizeNight: () => dispatch({ type: "ui.customizeNight.clear" }),
     openJob: (job) => dispatch({ type: "ui.canvas", canvas: { kind: "job", job } }),
     openDraft: (job) => dispatch({ type: "ui.canvas", canvas: { kind: "draft", job } }),
     openCanvas: (canvas) => dispatch({ type: "ui.canvas", canvas }),
@@ -1631,7 +1685,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     routineRemove: (shop, routine, approval) => bridge.request("routine.remove", { shop, routine, approval }),
     routineAllowNightReplies: (shop, routine) => bridge.request("routine.allowNightReplies", { shop, routine }),
     routineStopNightReplies: (shop, routine) => bridge.request("routine.stopNightReplies", { shop, routine }),
+    routineDeclineOffer: (shop, routine) => bridge.request("routine.declineOffer", { shop, routine }),
     artifactsList: () => bridge.request("artifacts.list", {}),
+    madeList: (after) => bridge.request("made.list", after ? { after } : {}),
     updatesList: (before) => bridge.request("updates.list", before === undefined ? {} : { before }),
     updatesSummary: () => bridge.request("updates.summary", {}),
     updatesSetSummary: (p) => bridge.request("updates.setSummary", p),
@@ -1705,14 +1761,15 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     async pluginsRemove(bot, name) {
       await bridge.request("plugins.remove", { bot, name });
     },
-    setLanguage(lang) {
+    async setLanguage(lang) {
+      if (!(await switchLang(lang))) return false;
       try {
         if (typeof localStorage !== "undefined") localStorage.setItem(LANG_KEY, lang);
       } catch {
         /* no storage */
       }
-      setLang(lang);
       dispatch({ type: "ui.lang", lang });
+      return true;
     },
     firstRunDo(e) {
       const cur = state.ui.firstRun;

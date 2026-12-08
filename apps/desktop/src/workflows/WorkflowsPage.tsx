@@ -91,7 +91,7 @@ export class HandedSecrets {
 
 /** The relay link as webhooks need it: not up ("down": Sharing and access is off, or the link is not connected), up and taking
  *  no addresses (null), or up with the addresses it keeps. */
-export type RelayHooks = readonly string[] | null | "down";
+type RelayHooks = readonly string[] | null | "down";
 
 /** Item 109b: "New secret" on a GitHub address's card. The secret lives only in this page's state, so the server is told the
  *  person holds it (`confirm`), and stops taking the secret before it, only once this page has shown it. Item 109c: the
@@ -302,7 +302,7 @@ function Look({ wf, standing, agents, onAllow, onDisallow }: { wf: Workflow; sta
  *  then acts only while the file is still the text the card was drawn from. `onRename` and `onDelete` answer null when it was
  *  done, else the reason it was not. Focus goes back to the button that opened the line on every way it closes except a
  *  success, where the card is gone and the page takes it. */
-export function CardManage({ wf, files, disabled, onRename, onDelete }: { wf: Workflow; files: readonly WorkflowFile[]; disabled: boolean; onRename: (wf: Workflow, to: string) => Promise<WriteWhy | null>; onDelete: (wf: Workflow) => Promise<WriteWhy | null> }) {
+function CardManage({ wf, files, disabled, onRename, onDelete }: { wf: Workflow; files: readonly WorkflowFile[]; disabled: boolean; onRename: (wf: Workflow, to: string) => Promise<WriteWhy | null>; onDelete: (wf: Workflow) => Promise<WriteWhy | null> }) {
   const [mode, setMode] = useState<"rename" | "delete" | null>(null);
   const [typed, setTyped] = useState(wf.file.replace(/\.json$/, ""));
   const [busy, setBusy] = useState(false);

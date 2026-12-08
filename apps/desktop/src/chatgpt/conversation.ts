@@ -8,7 +8,7 @@
 // off the screen. An attachment keeps its name only, never its bytes: the export does not hold most of them, and a name is
 // what the person needs to recognise the chat.
 
-export interface ImportedMessage {
+interface ImportedMessage {
   role: "user" | "assistant";
   text: string;
   /** seconds since the epoch, when the export says */

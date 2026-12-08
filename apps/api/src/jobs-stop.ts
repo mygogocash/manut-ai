@@ -21,7 +21,7 @@ import type { AttemptJSON } from "./task-object";
 
 export type JobsStopEnv = JobFlowEnv & PeopleEnv;
 
-export const JOBS_STOP_PATH = "/v1/jobs/stop";
+const JOBS_STOP_PATH = "/v1/jobs/stop";
 
 const MAX_BODY_BYTES = 4 * 1024;
 /// The longest task id the approval index keeps (approval-index.ts), so a stop never names a task no list could show.

@@ -65,6 +65,7 @@ export type AppStrings = {
     /// Home (item 337), under the keys the phone's dictionaries use (`phone.greetNamed` and the rest).
     greetNamed: string;
     homeAsk: string;
+    askAnything: string;
     cannotStart: string;
     deck: string;
     allClear: string;
@@ -350,6 +351,7 @@ export const en: AppStrings = {
     settings: "Settings",
     greetNamed: "{greeting}, {name}",
     homeAsk: "What would you like to work on?",
+    askAnything: "Ask anything",
     cannotStart: "Chatting with Manut is not available yet. It comes once the team's AI model is switched on.",
     deck: "Right now",
     allClear: "Nothing needs you",
