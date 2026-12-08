@@ -381,7 +381,7 @@ describe("Connections in every language", () => {
 });
 
 describe("the Connections tab", () => {
-  const memory: MemoryPaneProps = { state: LOADING, ui: MEMORY_START, nowMs: 0, dispatch: () => {}, onRemember: () => {}, onConfirm: () => {}, onCorrect: () => {}, onForget: () => {} };
+  const memory: MemoryPaneProps = { state: LOADING, ui: MEMORY_START, nowMs: 0, dispatch: () => {}, onRemember: () => {}, onConfirm: () => {}, onPick: () => {}, onCorrect: () => {}, onForget: () => {} };
   const routines: RoutinesPaneProps = { state: LOADING, ui: ROUTINES_START, nowMs: 0, dispatch: () => {}, onAdd: () => {}, onSwitch: () => {}, onRemove: () => {}, onNight: () => {} };
   const thisMac = { row: outpostRow({ kind: "practice" }), busy: false, error: null, onAction: () => {} };
 
@@ -401,7 +401,7 @@ describe("the Connections tab", () => {
 });
 
 describe("this Mac, folded into its own row", () => {
-  const memory: MemoryPaneProps = { state: LOADING, ui: MEMORY_START, nowMs: 0, dispatch: () => {}, onRemember: () => {}, onConfirm: () => {}, onCorrect: () => {}, onForget: () => {} };
+  const memory: MemoryPaneProps = { state: LOADING, ui: MEMORY_START, nowMs: 0, dispatch: () => {}, onRemember: () => {}, onConfirm: () => {}, onPick: () => {}, onCorrect: () => {}, onForget: () => {} };
   const routines: RoutinesPaneProps = { state: LOADING, ui: ROUTINES_START, nowMs: 0, dispatch: () => {}, onAdd: () => {}, onSwitch: () => {}, onRemove: () => {}, onNight: () => {} };
   /** This Mac's Outposts box with what the shell said: running, and the id this Mac's outpost has on the shop's list. */
   const running = (id: string | null): OutpostPaneProps => ({

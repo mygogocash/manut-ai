@@ -2261,6 +2261,7 @@ const MEMORY_STATUS: Record<Refusal, number> = {
   already_known: 409,
   forgotten: 409,
   full: 409,
+  wrong_state: 409,
 };
 
 /// A link code as an operator typed it, in the one form it is kept in: capitals, with no spaces or dashes, and with the letters

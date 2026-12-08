@@ -79,7 +79,7 @@ describe("the page", () => {
     const stop = rowOf(html, "stop");
     expect(text(stop)).toContain("Stop the running answer");
     expect(text(stop)).toContain("Esc");
-    expect(text(stop)).toContain("A menu, field or dialog that is open takes Esc first. Reset brings Esc back.");
+    expect(text(stop)).toContain("A menu, field or dialog that is open takes Esc first. Esc does not stop a turn that waits for your answer: it moves to the question. Reset brings Esc back.");
   });
 
   it("lists the fixed keys with a Fixed tag and why, and no key to change", () => {

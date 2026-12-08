@@ -6,7 +6,7 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 1, ready to build 26, waiting on another item 8, waiting on the owner 24, later 32, parked 4.
+In flight 1, ready to build 25, waiting on another item 8, waiting on the owner 24, later 32, parked 4.
 
 ## In flight (1)
 
@@ -16,7 +16,7 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | --- | --- | --- | --- |
 | 237n | `feat/ask-change` | The approval card's Change and Ask again (237d; the canvas's StatesApproval, `docs/design/redesign/flows/approvals.md:61`, `:145`): Change edits the words of a waiting ... | Opus |
 
-## Ready to build (26)
+## Ready to build (25)
 
 Everything each depends on is done, and nothing waits on the owner.
 
@@ -33,7 +33,6 @@ Everything each depends on is done, and nothing waits on the owner.
 | 237u | Settings: the owner's workspace and their own devices (237d; the canvas's Settings and Security boards, `docs/design/redesign/flows/account.md:50`, `:410` ... | Opus |
 | 237w | Memory's doubts (237d; the canvas's StatesSafety board, `docs/design/redesign/flows/more.md:111`): two facts that disagree are shown together with "Which is right?", and ... | Opus |
 | 237y | The canvas fixes 237d found (`docs/decisions/237d-canvas-rest.md`, "Canvas fixes"; standing permission 3; the lead, or a helper given the canvas, each board backed up ... | Sonnet |
-| 302b | History search over past Claude Code and Codex conversations and jobs, which are searched by title only (#437), and the time to read 3,000 chats from a real runtime ... | Sonnet |
 | 304c | The rest of Buddy's roads (304b): where the allowance answers in Connected, whose Buddy chat is the workspace's kept conversation on `/v1/chat/messages` (the owner's ... | Opus |
 | 309c | The Mac tab's plain approval titles (left by 309): the phone receives the ask over the relay (`remote/project.ts`) and draws the Mac's raw title with its own words ... | Opus |
 | 311c | An imported chat opens at the message a search found (311b's History row shows the matching line, but the read-only reader opens at the top): scroll the reader to that ... | Sonnet |

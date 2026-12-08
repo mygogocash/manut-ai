@@ -6,7 +6,12 @@
 // Shots (dark and light) when MANUT_SHOTS=<dir>: kclose-toast-dark.png, kclose-toast-light.png.
 import { expect, test, type Page } from "@playwright/test";
 import { motionDone } from "./motion";
-import { openCode, settingsFromMenu } from "./start";
+import { codeTab, openCode as openCodePage, settingsFromMenu } from "./start";
+/** The Code page on its Terminals tab (item 351), where the terminals' list is since the Developer view became one workspace. */
+async function openCode(page: Page): Promise<void> {
+  await openCodePage(page);
+  await codeTab(page, "terminals");
+}
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { mock, openApp, platformIsMac, type OpenOpts } from "./term-find-helpers";

@@ -250,3 +250,13 @@
   opacity: 0.55;
   cursor: default;
 }
+/* Item 355: Bypass or Full access in force. The chip names the mode on the warning ground with the warning ink and a ring, so it is
+   never read as the quiet chip of a level that still asks. */
+.composer-row .ss-pick.bx-approval.skip,
+.composer-row .ss-pick.bx-approval.skip:not(:disabled):hover,
+.composer-row .ss-pick.bx-approval.skip[aria-expanded="true"] {
+  background: var(--warnbg);
+  border-color: var(--needs);
+  color: var(--needs);
+  font-weight: 600;
+}

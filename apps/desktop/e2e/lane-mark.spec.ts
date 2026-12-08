@@ -10,6 +10,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { join } from "node:path";
 import { motionDone } from "./motion";
 import { openCode } from "./start";
+import { showDetails } from "./lane-rows";
 
 const SHOTS = process.env.LANE_MARK_SHOTS;
 const ROOT = "/home/you/code/northlight-portal";
@@ -81,6 +82,8 @@ test("a lane whose turn ended while its chat was off screen is not looked at unt
   // the band says the same, in the kit's tag: still Checked, no tone of its own
   await expect(bandRow(page, a)).toHaveAttribute("data-not-looked", "true");
   await expect(bandRow(page, a).getByTestId("lane-title")).toHaveCSS("font-weight", "600");
+  // the lines of a row (when it finished, what Kit did) are behind its chevron
+  await showDetails(page, a);
   await expect(bandRow(page, a).getByTestId("lane-finished")).toHaveText(finished);
   // the tag says how many tests passed and the line what Kit did to get there (item 250); how many files the chat changed is the stand-in's
   await expect(bandRow(page, a).getByTestId("lane-line")).toContainText(/Edited \d+ files? and ran 14 tests\./);

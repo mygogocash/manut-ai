@@ -36,6 +36,20 @@ describe("the line, the files and the two buttons", () => {
     expect(out).toContain("Kit can merge, and shows the result as a diff before anything is pushed.");
   });
 
+  it("in the open lane (item 353) puts the buttons beside the line, keeps the files, and leaves the explaining note out", () => {
+    const out = html({ ...props(), compact: true });
+    expect(out).toContain("kitm-compact");
+    expect(out).toContain("main changed while Kit worked. 1 file needs both changes.");
+    expect(out).toContain("src/checkout.tsx");
+    expect(out).toContain("Let Kit merge");
+    expect(out).toContain("Show me both");
+    expect(out).not.toContain("Kit can merge, and shows the result");
+    // the line and the buttons are in one head, so they take one row
+    expect(out).toMatch(/class="kitm-head"><p[^>]*data-testid="kit-moved-line".*?data-testid="kit-moved-merge"/);
+    // the card's own is as it was
+    expect(html(props())).not.toContain("kitm-head");
+  });
+
   it("counts the files when several need both changes, and names the branch the lane started from", () => {
     const out = html(props({ moved: { branch: "kit/x", base: "master", files: ["a.ts", "b.ts", "c.ts"] } }));
     expect(out).toContain("master changed while Kit worked. 3 files need both changes.");

@@ -204,6 +204,7 @@ export interface Actions {
   memoryList(): Promise<{ shop: string | null; facts: MemoryFact[] }>;
   memoryRemember(shop: string | null, text: string): Promise<{ fact: MemoryFact }>;
   memoryConfirm(shop: string | null, fact: string): Promise<{ fact: MemoryFact }>;
+  memoryPick(shop: string | null, fact: string): Promise<{ fact: MemoryFact; overruled: MemoryFact }>;
   memoryCorrect(shop: string | null, fact: string, text: string): Promise<{ fact: MemoryFact }>;
   memoryRemoval(shop: string | null, fact: string, text: string): Promise<OpMap["memory.removal"]["result"]>;
   memoryRemovalDecision(shop: string | null, approval: OpMap["memory.removal"]["result"], approve: boolean): Promise<Record<string, never>>;
@@ -328,7 +329,7 @@ export interface Actions {
    *  pinned, the rest below them. Saved on this computer; ⌘1…⌘9 follow the new order. */
   moveBot(bot: string, to: number): void;
   /** Open the bot's chat and scroll to / focus one of its ask cards. */
-  jumpToAsk(bot: string, id: string): Promise<void>;
+  jumpToAsk(bot: string, id: string, options?: { readonly button?: boolean }): Promise<void>;
   /** Show terminal session `id` in the main column; null goes back to the selected bot's chat. */
   /** Shows session `id` (null: none). A lane that is in the second window is taken to by bringing that window forward, and main stays where it
    *  is, unless `automatic`: main's own change of view after something it did (the next session once one closes) is no person's request
@@ -1612,6 +1613,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     memoryList: () => bridge.request("memory.list", {}),
     memoryRemember: (shop, text) => bridge.request("memory.remember", { shop, text }),
     memoryConfirm: (shop, fact) => bridge.request("memory.confirm", { shop, fact }),
+    memoryPick: (shop, fact) => bridge.request("memory.pick", { shop, fact }),
     memoryCorrect: (shop, fact, text) => bridge.request("memory.correct", { shop, fact, text }),
     memoryRemoval: (shop, fact, text) => bridge.request("memory.removal", { shop, fact, text }),
     memoryRemovalDecision: (shop, approval, approve) => bridge.request("memory.removalDecision", { shop, approval, approve }),
@@ -1926,12 +1928,12 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       saveList("manut.pinned", next.pinned);
       saveList(ROSTER_KEY, next.roster);
     },
-    async jumpToAsk(bot, id) {
+    async jumpToAsk(bot, id, options) {
       // A lane shown in the second window has its ask card there: that window comes forward, and main is neither moved nor marked to focus
       // an ask its chat does not show. When that window cannot come forward the lane is given back first and the card is shown in main
       // (item 163l, windows/holder.ts). Checked before anything awaits, so a lane main shows is jumped to as it always was.
       if (askDisplay(bot) === "elsewhere" && (await bringChatForward(bot))) return;
-      dispatch({ type: "ui.focusAsk", bot, id });
+      dispatch({ type: "ui.focusAsk", bot, id, button: options?.button });
       // a SESSIONS chat's ask opens that session; a bot's opens the bot's chat
       const route = isSessionChat(bot) ? chatRoute(bot) : undefined;
       if (route) route.open();

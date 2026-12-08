@@ -123,7 +123,7 @@ describe("what ChatGPT remembers", () => {
     expect(factProblem("x".repeat(281))).toBe("long");
   });
 
-  const fact = (text: string): MemoryFact => ({ id: text, text, status: "confirmed", source: { kind: "owner" }, at: 0, correctedAt: null });
+  const fact = (text: string): MemoryFact => ({ id: text, text, status: "confirmed", disputes: null, source: { kind: "owner" }, at: 0, correctedAt: null });
   const refuse = (code: string) => Object.assign(new Error(code), { code });
 
   it("tells Manut each fact for the shop the list was read for, counts a known one, and stops at a full memory", async () => {

@@ -1,14 +1,15 @@
 // The chat box's approval control (item 80), the same for Kit's chat and Buddy's: how much the agent may do before it
 // asks, as a quiet word in the box. Its menu offers only the levels the product already has: the agent's own presets
-// (sessions/controls.ts, which never offers one that skips the asks or lifts the sandbox; Buddy's are fewer still,
+// (sessions/controls.ts; a coding lane's include, since item 355, Claude Code's Bypass and Codex's Full access, which skip every
+// ask, are confirmed by a card once per lane and turn the chip to the warning tone while on; Buddy's are fewer,
 // runtime/mock/buddy.ts `BUDDY_MODES`) and, in a coding chat, Kit's dial for the project (packages/member-grants
 // `KIT_LEVELS`), where going live asks at every level. It was a coding session's mode control (sessions/SessionView.tsx).
-import { useState, type ReactNode } from "react";
+import { useState, type ReactNode, type Ref } from "react";
 import "./box.css";
 import { ChevronDown, Popover } from "../../ui";
 import { CheckIcon } from "../model/CheckIcon";
 import { t } from "../../i18n";
-import { modeHint, modeLabel } from "../../sessions/controls";
+import { modeHint, modeLabel, skipsEveryAsk } from "../../sessions/controls";
 import { Icon, type IconName } from "../../ui/icons";
 
 /** A small shield: what the word beside it is about (who may act before asking). */
@@ -29,6 +30,9 @@ export interface ApprovalMenuProps {
   onPick: (mode: string) => void;
   /** The line under each level; the coding chat's own hints by default. */
   hint?: (mode: string) => string;
+  /** The agent whose levels these are: picks its own name and line where two agents share a value (`auto`), and marks the two
+   *  that skip every ask (item 355). None: Buddy's and Kit's chats, whose levels never skip an ask. */
+  agent?: string;
   /** The button's word when the agent has no levels of its own (the dial's level, in a coding chat). */
   label?: string;
   /** More of the menu under the levels (Kit's dial). */
@@ -39,6 +43,9 @@ export interface ApprovalMenuProps {
   testId: string;
   /** Where the menu opens: above the box (a chat's, at the foot of its column), or below it (a box high on a page, item 167g). */
   side?: "top" | "bottom";
+  /** The chip's own wrapper, for a caller that hands the focus back to the chip. It is a ref here and not a wrapper of the caller's
+   *  because a box row's layout and its spec see the row's direct children: a `display: contents` span around the chip hid it from both. */
+  wrapRef?: Ref<HTMLSpanElement>;
 }
 
 export function ApprovalMenu(p: ApprovalMenuProps) {
@@ -49,12 +56,14 @@ export function ApprovalMenu(p: ApprovalMenuProps) {
     setOpen(false);
     if (m !== cur) p.onPick(m);
   };
-  const word = own?.words ?? (p.modes.length ? modeLabel(cur) : (p.label ?? modeLabel(cur)));
+  const word = own?.words ?? (p.modes.length ? modeLabel(cur, p.agent) : (p.label ?? modeLabel(cur, p.agent)));
+  // Bypass or Full access in force: the chip takes the warning tone and its word names the mode (item 355)
+  const skip = !!p.agent && skipsEveryAsk(p.agent, cur);
   return (
-    <span className="ss-pick-w">
+    <span className="ss-pick-w" ref={p.wrapRef}>
       <button
         type="button"
-        className={`ss-pick ss-mode bx-approval${cur && cur !== "default" && cur !== "ask" ? " set" : ""}${own ? " own" : ""}`}
+        className={`ss-pick ss-mode bx-approval${cur && cur !== "default" && cur !== "ask" ? " set" : ""}${own ? " own" : ""}${skip ? " skip" : ""}`}
         title={own ? `${own.words} · ${own.from}` : t("box.approval")}
         aria-label={`${t("box.approval")}: ${own ? `${own.words} · ${own.from}` : word}`}
         aria-haspopup="dialog"
@@ -64,6 +73,7 @@ export function ApprovalMenu(p: ApprovalMenuProps) {
         data-testid={p.testId}
         data-mode={cur ?? ""}
         {...(own ? { "data-own": "unguarded" } : {})}
+        {...(skip ? { "data-skip": "every-ask" } : {})}
       >
         <ShieldIcon />
         <span className="ss-pick-n">{word}</span>
@@ -90,14 +100,15 @@ export function ApprovalRows(p: ApprovalMenuProps) {
       )}
       {p.modes.map((m) => {
         const on = m === p.current;
+        const skips = !!p.agent && skipsEveryAsk(p.agent, m);
         return (
-          <button key={m} type="button" className={`ss-item ss-mode-row${on ? " on" : ""}`} aria-pressed={on} onClick={() => p.onPick(m)} data-testid={`${p.testId}-opt`} data-mode={m}>
+          <button key={m} type="button" className={`ss-item ss-mode-row${on ? " on" : ""}${skips ? " skip" : ""}`} aria-pressed={on} onClick={() => p.onPick(m)} data-testid={`${p.testId}-opt`} data-mode={m}>
             <span className="ss-ic" aria-hidden="true">
-              <Icon name={MODE_ICON[m] ?? "shield"} />
+              <Icon name={(skips ? "circle-alert" : AGENT_ICON[p.agent ?? ""]?.[m]) ?? MODE_ICON[m] ?? "shield"} />
             </span>
             <span className="ss-mode-t">
-              <span className="ss-n">{modeLabel(m)}</span>
-              <span className="ss-mode-d">{(p.hint ?? modeHint)(m)}</span>
+              <span className="ss-n">{modeLabel(m, p.agent)}</span>
+              <span className="ss-mode-d">{p.hint ? p.hint(m) : modeHint(m, p.agent)}</span>
             </span>
             <span className="ss-ck">{on && <CheckIcon />}</span>
           </button>
@@ -119,6 +130,8 @@ const MODE_ICON: Record<string, IconName> = {
   "read-only": "eye",
   auto: "bolt",
 };
+/** Where an agent's mode shares a value with another's: Claude Code's `auto` judges each call, so it leads with the checked shield. */
+const AGENT_ICON: Record<string, Record<string, IconName>> = { claude: { auto: "shield-check" } };
 
 /** A dial of levels inside the approval menu (Kit's, for the project): one row per level, the chosen one ticked, and
  *  what it lets the agent do alone under them. */

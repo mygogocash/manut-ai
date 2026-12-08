@@ -13,4 +13,5 @@ export const history = {
   "history.archiveN": "Archive ({n})",
   // under the list when the folders brought over from Claude Code and Codex hold more conversations than it shows (item 101e)
   "history.pastMore": "Showing the newest {n} chats of each of Claude Code and Codex from the projects brought over.",
+  "history.pastPartial": "Some older chats of Claude Code or Codex could not be read, so this search leaves them out.",
 };

@@ -24,7 +24,7 @@
 
 import { readJsonBody } from "./body";
 import { isValidTenant } from "./companies";
-import { sortableId } from "./pilot-store";
+import { sortableId } from "./storage-ids";
 import { tenantCall, type TenantDataEnv } from "./tenant-data";
 
 /// What happened. Fixed, so the log can be read without parsing sentences, and so the console has words for each.
@@ -60,6 +60,9 @@ export const AUDIT_ACTIONS = [
   "memory.confirmed",
   "memory.corrected",
   "memory.forgotten",
+  // Memory's doubts (item 237w): the owner picked one side of a disagreement, and a worker saw a fact's source change.
+  "memory.picked",
+  "memory.doubted",
   // The team's routines and setup (routine-store.ts): changes by an operator or the shop's own session, each run of a
   // routine by the system, a shop template applied, and a first-week question answered. Each names a routine, a
   // template, a question or a fact by its id, never a routine's name, a question or an answer.

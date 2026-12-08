@@ -2,6 +2,7 @@
 // These specs use Practice's stand-ins. CI runs them after the lead commits this work.
 import { expect, test, type Page } from "@playwright/test";
 import { openCode } from "./start";
+import { showDetails } from "./lane-rows";
 
 const mutations = (page: Page) => page.evaluate(() => JSON.stringify(((window as any).__manutSessionCalls ?? []).filter((c: any) => /^(?:start|write|chat\.(?:start|input|respond|answer))$/.test(c.op))));
 
@@ -48,6 +49,8 @@ test("ports appear on both rows, labels cannot invent ports, and a chip only sel
   }, { a, b });
   const band = page.getByTestId(`lane-${a.id}`);
   const menu = page.getByTestId(`menu-lane-${a.id}`);
+  // a row's ports are among the lines behind its chevron
+  await showDetails(page, a.id);
   await expect(band.getByTestId("lane-port")).toHaveText("3000Web");
   await expect(menu.getByTestId("lane-port")).toHaveText("3000Web");
   await expect(band.locator('[data-port="4000"], [data-port="9999"]')).toHaveCount(0);

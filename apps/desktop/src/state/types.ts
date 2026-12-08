@@ -569,6 +569,8 @@ export interface FocusAsk {
   bot: string;
   id: string;
   seq: number;
+  /** Focus the card's first button, not the card (Esc on a turn that waits, item 357). */
+  button?: boolean;
 }
 
 /** The person's shops, as the runtime lists them for the switcher in the account row (`shops.list`). */
