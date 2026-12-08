@@ -334,5 +334,10 @@ export const lane = {
   "lane.fixAsk": "The checks on pull request #{n} failed. Please read what failed, fix it, and tell me what you changed.",
   "lane.free": "Costs nothing from the AI budget.",
   // item 293: the lane's last turn stopped because the person's plan is at its limit; it waits, and never moves to the budget
-  "lane.atLimit": "Stopped at your plan's limit. Nothing comes from the AI budget."
+  "lane.atLimit": "Stopped at your plan's limit. Nothing comes from the AI budget.",
+  // item 353: a lane as one row in the list
+  "lane.row.moved": "{base} changed while Kit worked",
+  "lane.row.details": "Show details",
+  "lane.row.diff": "{added} lines added, {removed} removed",
+  "lane.row.changed": "Last change at {time}",
 };

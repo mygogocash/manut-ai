@@ -12,7 +12,12 @@
 // Chromium (Playwright's headless shell) on the mock host; nothing here ran in the Tauri window.
 import { expect, test, type Page } from "@playwright/test";
 import { mock, newTerminal, openApp } from "./term-find-helpers";
-import { openCode } from "./start";
+import { codeTab, openCode as openCodePage } from "./start";
+/** The Code page on its Terminals tab (item 351), where the terminals' list is since the Developer view became one workspace. */
+async function openCode(page: Page): Promise<void> {
+  await openCodePage(page);
+  await codeTab(page, "terminals");
+}
 
 test.beforeEach(async () => {
   await mock("mock.reset");

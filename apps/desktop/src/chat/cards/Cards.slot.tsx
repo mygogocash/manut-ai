@@ -170,7 +170,9 @@ function useFocusRequest(bot: string, id: string, ref: RefObject<HTMLElement | n
     const el = ref.current;
     if (!el || !markFocusHandled(req.seq)) return;
     el.scrollIntoView({ block: "center" });
-    el.focus({ preventScroll: true });
+    // Esc on a waiting turn (item 357) lands on the first answer, so Enter answers and Tab walks the rest
+    const target = req.button ? el.querySelector<HTMLElement>("button:not([disabled])") ?? el : el;
+    target.focus({ preventScroll: true });
   }, [req, bot, id, open, ref]);
 }
 

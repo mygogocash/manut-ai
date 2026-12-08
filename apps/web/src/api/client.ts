@@ -746,6 +746,8 @@ export function createHttpApi(options: HttpApiOptions): PilotApi {
     },
     webChatByLink: (shop, thread, before) =>
       answerOf(send({ method: "GET", path: "/v1/web/chat/link", query: before === undefined ? { shop, thread } : { shop, thread, before }, web: true })),
+    // A receipt is private, so the browser is told not to keep a copy of it either.
+    webReceipt: (token) => answerOf(send({ method: "GET", path: "/v1/web/receipt", query: { token }, web: true, noStore: true })),
     webNotify: (shop) => answerOf(send({ method: "GET", path: "/v1/web/notify", query: { shop }, web: true })),
     webNotifyPrefs: (shop, on) => answerOf(send({ method: "PUT", path: "/v1/web/notify/prefs", body: { shop, on }, web: true })),
     webNotifyDevice: (shop, web) =>

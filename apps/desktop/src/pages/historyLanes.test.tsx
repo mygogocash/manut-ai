@@ -314,13 +314,16 @@ describe("the conversations brought over from Claude Code and Codex (item 101e)"
   it("draw the agent's mark and the folder's name, with no menu button, and say when History shows only the newest", () => {
     setLang("en");
     const r = row({ key: "past:claude:x", bot: "", kind: "past", agent: "claude", folder: "web-app", lane: "code", who: "Claude Code", title: "Fix the login redirect" });
-    const html = renderToString(<HistoryView days={[day([r])]} query="" hasThreads onQuery={noop} pastMore />);
+    const html = renderToString(<HistoryView days={[day([r])]} query="" hasThreads onQuery={noop} pastMore="newest" />);
     expect(html).toContain('data-kind="past"');
     expect(html).toMatch(/data-testid="history-folder"[^>]*>web-app</);
     expect(html).toContain('class="hist-agent"');
     expect(html).not.toContain("hist-more");
     expect(words(html)).toContain("Showing the newest 30 chats of each of Claude Code and Codex from the projects brought over.");
     expect(renderToString(<HistoryView days={[day([r])]} query="" hasThreads onQuery={noop} />)).not.toContain("history-past-more");
+    const partial = words(renderToString(<HistoryView days={[day([r])]} query="x" hasThreads onQuery={noop} pastMore="partial" />));
+    expect(partial).toContain("Some older chats of Claude Code or Codex could not be read, so this search leaves them out.");
+    expect(partial).not.toContain("30 chats of each");
   });
 
   it("put Bring over… in the top bar only when the offer can open", () => {

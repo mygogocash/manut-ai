@@ -14,4 +14,5 @@ export const history: Record<keyof typeof en, string> = {
   "history.archive": "归档",
   "history.archiveN": "归档 ({n})",
   "history.pastMore": "显示已导入项目中 Claude Code 和 Codex 各自最新的 {n} 个聊天。",
+  "history.pastPartial": "Claude Code 或 Codex 的部分较早聊天无法读取,因此本次搜索未包含它们。",
 };

@@ -5,7 +5,7 @@
 import { createCipheriv, createDecipheriv, webcrypto } from "node:crypto";
 import { openTransition, decideTransition, type ApprovalRecord, decodeDecision, decodeRecord, encodeRecord, encodeStanding } from "@manut/approval-core";
 import { createRoutine, describeTrigger, nextRun, type ActionKind, type Trigger } from "@manut/routine-rules";
-import { confirm as confirmFact, correct as correctFact, emptyState, forget as forgetFact, propose, remember as rememberFact, type FactSource, type MemoryState, type Result } from "@manut/shop-memory";
+import { confirm as confirmFact, correct as correctFact, emptyState, forget as forgetFact, pick as pickFact, propose, remember as rememberFact, type FactSource, type MemoryState, type Result } from "@manut/shop-memory";
 import { vi } from "vitest";
 import { cacheKey, encodeSnapshot, NoKeychain, openFile, sealFile, type CacheStore } from "./cache";
 import { TICKET_PROTOCOL, type FeedSocket } from "./feed";
@@ -60,6 +60,7 @@ export const WRITE_OPS = [
   "team.resumeMember",
   "memory.remember",
   "memory.confirm",
+  "memory.pick",
   "memory.correct",
   "memory.forget",
   "routine.create",
@@ -1073,7 +1074,7 @@ function teamMemberRoutes(api: FakeApi, owned: Owned, now: () => number): void {
 /** What apps/api's `memory.ts` answers a session: its own shop's facts (`GET /v1/memory`) and the owner's four changes, each a body of
  *  exactly the fields it reads, through the package. A helper's session is 403 `owner_only`. */
 function ownerMemoryRoutes(api: FakeApi, served: ServedShops, owned: Owned, now: () => number): void {
-  const STATUS: Record<string, number> = { invalid_text: 400, invalid_source: 400, not_found: 404, already_known: 409, forgotten: 409, full: 409 };
+  const STATUS: Record<string, number> = { invalid_text: 400, invalid_source: 400, not_found: 404, already_known: 409, forgotten: 409, full: 409, wrong_state: 409 };
   const exact = (body: unknown, keys: readonly string[]): body is Record<string, unknown> =>
     !!body && typeof body === "object" && !Array.isArray(body) && Object.keys(body).length === keys.length && keys.every((k) => k in (body as object));
   const stateOf = (shop: string): MemoryState => (served.memory[shop] ??= emptyState());
@@ -1099,6 +1100,11 @@ function ownerMemoryRoutes(api: FakeApi, served: ServedShops, owned: Owned, now:
     );
   change("/v1/memory/remember", ["text"], (state, body) => fact(rememberFact(state, body.text as string, now())));
   change("/v1/memory/confirm", ["id"], (state, body) => fact(confirmFact(state, body.id as string, now())));
+  // "Which is right?" (item 237w): answers both sides, as the API does.
+  change("/v1/memory/pick", ["id"], (state, body) => {
+    const r = pickFact(state, body.id as string, now());
+    return r.ok ? { ok: true, state: r.state, reply: { fact: r.fact, overruled: r.overruled } } : { ok: false, reason: r.reason };
+  });
   change("/v1/memory/correct", ["id", "text"], (state, body) => fact(correctFact(state, body.id as string, body.text as string, now())));
   const removals = new Map<string, { shop: string; record: ApprovalRecord; consumed: boolean }>();
   let seq = 0;

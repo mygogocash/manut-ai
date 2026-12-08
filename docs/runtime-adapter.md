@@ -83,7 +83,8 @@ the design canvas draws its ask box: the text, then a + for Add context, the mod
 - **Approval.** Ask (Claude Code's `default`, where everything that acts asks first; every conversation starts there) or Plan
   (`plan`: Claude Code says what it would do, changes nothing, and asks to start on its plan, whose card shows the plan whole).
   Nothing else: never `acceptEdits`, which would change files unasked in a folder the person names, and never a mode that skips
-  the asks. A plan the person says yes to takes Claude Code back to Ask by itself, and the box follows. The menu's last line says
+  the asks (item 355 gave coding lanes Auto, Bypass and Full access, `docs/code-editor.md`, "A lane's approval levels"; Buddy
+  keeps these two until the owner says otherwise). A plan the person says yes to takes Claude Code back to Ask by itself, and the box follows. The menu's last line says
   the person's own Claude Code settings can still let a tool run unasked, as Buddy's start always allowed.
 - **What the shell takes** (`buddy_chat::check`): an approval level of `BUDDY_MODES` (`default`, `plan`), an effort of Claude
   Code's own levels (`CLAUDE_EFFORTS`), and a model only when that very process listed it at its start (`Adapter::models`, which
@@ -180,7 +181,7 @@ The protocol ops are answered from the latest read (`src/runtime/http/host.ts`, 
 | `consent.set` | the owner's switch, to `PUT /v1/consent/cloud` with exactly `{ enabled }` and the session of the shop the consent was read for (below) |
 | `budget.read` | the side menu's budget pill (item 247b): the month, spend and cap in whole satang of the shop the switcher shows, `GET /v1/budget` with that shop's own owner session. A shop the person only helps at is refused `owner_only` with nothing sent (this build is not told a helper's grants), a person in no shop is refused `no_shop` and Practice `no_budget`, each with nothing sent, and nothing is sent while only a kept read is shown. Any refusal draws no pill |
 | `chat.attach` | Manut only, for a shop the person owns: a text file (UTF-8, no NUL byte, 1 to 20,000 characters) held in memory for the chat's next message and answered with an `id`; a picture or a PDF is refused `not_text` in words, with nothing held. `chat.send` names the id in `files` (at most one), and the file is posted as the message's `file`, never inside `text`. Every held file is dropped at the next send, at a shop switch and at sign-out (item 238d; `docs/connected-writes.md`, 3) |
-| every other write (`chat.steer`, `automations.add`, `jobs.replay`, …) | refused with `not_yet` and a translated "Not yet: Connected mode answers approvals, looks after what your team knows and its routines, and manages Connections and People for now." Nothing is sent to the API. Each one an owner needs is designed, in the order an owner meets it, in `docs/connected-writes.md` (item 238) |
+| every other write (`chat.steer`, `automations.add`, `jobs.replay`, `jobs.next`, …) | refused with `not_yet` and a translated "Not yet: Connected mode answers approvals, looks after what your team knows and its routines, and manages Connections and People for now." Nothing is sent to the API. Each one an owner needs is designed, in the order an owner meets it, in `docs/connected-writes.md` (item 238) |
 
 The runtime's capabilities are `automations` only, so the Automations page shows and the screens that need a runtime on
 this computer (other places, plugins, restarts, coding-CLI logins) stay hidden. So does the chat box's model menu, and the

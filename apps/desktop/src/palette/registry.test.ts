@@ -325,6 +325,49 @@ describe("the pane's Diff, Preview and Tests from the palette (item 249)", () =>
   });
 });
 
+describe("Put up for review and the terminals from the palette (item 354)", () => {
+  const rowOf = (c: PaletteCtx, id: string) => doRows(c).find((r) => r.id === id);
+  const lanes = { codeMode: true, current: "s1", rows: [{ id: "s1", title: "Shop checkout", branch: { name: "kit/qr" }, status: "working", notLooked: false }] as never, open: spy("openLane") };
+
+  it("offers Put up for review only while the lane in view has its button, and runs the lane's own press", () => {
+    expect(rowOf(ctx(), "do:lane-review")).toBeUndefined();
+    expect(rowOf(ctx({ laneReview: null }), "do:lane-review")).toBeUndefined();
+    const row = rowOf(ctx({ laneReview: { start: spy("start") } }), "do:lane-review")!;
+    expect(row.label).toBe("Put up for review");
+    // the lane's button has no key of its own, so the row shows none
+    expect(row.keyAction).toBeUndefined();
+    expect(row.fixedKey).toBeUndefined();
+    row.run();
+    expect(calls).toEqual(["start()"]);
+  });
+
+  it("puts it with the open lane's actions, and finds it by 'review'", () => {
+    const c = ctx({ lanes, laneReview: { start: spy("start") } });
+    expect(buildGroups(c, "", []).find((g) => g.key === "lane-actions")!.rows.map((r) => r.id)).toEqual(["do:lane-review"]);
+    expect(flat(buildGroups(c, "review", []))[0].id).toBe("do:lane-review");
+    expect(flat(buildGroups(ctx(), "put up for review", [])).some((r) => r.id === "do:lane-review")).toBe(false);
+  });
+
+  it("offers Show terminals while the panel is hidden and Hide terminals while it shows, with the key the person set for it", () => {
+    expect(rowOf(ctx(), "do:terminals")).toBeUndefined();
+    const hidden = rowOf(ctx({ terminals: { open: false, toggle: spy("toggle") } }), "do:terminals")!;
+    const shown = rowOf(ctx({ terminals: { open: true, toggle: spy("toggle") } }), "do:terminals")!;
+    expect([hidden.label, shown.label]).toEqual(["Show terminals", "Hide terminals"]);
+    expect([hidden.keyAction, shown.keyAction]).toEqual(["terminal", "terminal"]);
+    hidden.run();
+    shown.run();
+    expect(calls).toEqual(["toggle()", "toggle()"]);
+  });
+
+  it("is said in every language", () => {
+    for (const lang of LANGS) {
+      setLang(lang);
+      const c = ctx({ lang, laneReview: { start: spy("start") }, terminals: { open: false, toggle: spy("toggle") } });
+      expect([rowOf(c, "do:lane-review")!.label, rowOf(c, "do:terminals")!.label], lang).toEqual([t("review.start"), t("pal.terminalsShow")]);
+    }
+  });
+});
+
 describe("the list for what is typed", () => {
   it("puts lanes and the open lane's existing actions first in code mode, and searches titles and branches on the same score", () => {
     const c = ctx({ lanes: { codeMode: true, current: "s1", rows: [

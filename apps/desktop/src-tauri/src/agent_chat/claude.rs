@@ -938,6 +938,13 @@ impl Adapter for Claude {
                 if !modes_for("claude").contains(&mode.as_str()) {
                     return Err(format!("not a mode Manut AI offers: {mode}"));
                 }
+                // Claude Code 2.1.339 refuses `set_permission_mode bypassPermissions` on a process not started with
+                // `--allow-dangerously-skip-permissions` ("Cannot set permission mode to bypassPermissions because the session
+                // was not launched with ..."), and no lane starts with it: Bypass starts the lane again on its own conversation
+                // (item 355, `start_mode_confirmed`). Leaving Bypass is this switch, on the process that has the flag.
+                if skips_every_ask("claude", &mode) {
+                    return Err("Bypass starts the lane again; it is not switched on a running process".into());
+                }
                 self.control(&mut st, "mode", json!({"subtype": "set_permission_mode", "mode": mode}));
             }
             // for this process only (`apply_flag_settings`, never the settings file); manut sets it again on restart

@@ -9,7 +9,12 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { mock, usePlatform } from "./term-find-helpers";
-import { homeOpen, openCode, openHood, startDone } from "./start";
+import { homeOpen, codeTab, openCode as openCodePage, openHood, startDone } from "./start";
+/** The Code page on its Terminals tab (item 351), where the terminals' list and its folder groups are. */
+async function openCode(page: Page): Promise<void> {
+  await openCodePage(page);
+  await codeTab(page, "terminals");
+}
 
 const SHOTS = process.env.MANUT_SHOTS || "";
 const FOLDER = "/home/you/code/web-app";

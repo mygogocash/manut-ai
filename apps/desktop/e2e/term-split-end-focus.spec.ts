@@ -4,7 +4,12 @@
 // a different session than the split's heir.
 import { expect, test, type Page } from "@playwright/test";
 import { mock, openApp, platformIsMac } from "./term-find-helpers";
-import { openCode } from "./start";
+import { codeTab, openCode as openCodePage } from "./start";
+/** The Code page on its Terminals tab (item 351), where the terminals' list is since the Developer view became one workspace. */
+async function openCode(page: Page): Promise<void> {
+  await openCodePage(page);
+  await codeTab(page, "terminals");
+}
 
 /** Why two tests close a pane from its row. The row's × is on the Code page now, which takes the main column the
  *  terminal fills, so the view cannot be seen handing over from a row close. The key close tests show the handover. */

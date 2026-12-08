@@ -179,6 +179,11 @@
   gap: 14px;
   padding: 16px 18px;
 }
+/* The body scrolls; its parts keep their own height. Left to shrink, a form taller than the room left (Something was wrong with
+   its quick picks, item 237o) was squeezed to it and drew over the steps under it. */
+.cv-body > * {
+  flex-shrink: 0;
+}
 .canvas .cv .you {
   align-self: flex-end;
 }
@@ -287,9 +292,22 @@
 .cv-steph[aria-expanded="true"] .cv-words {
   display: block;
 }
-.cv-step[data-state="stopped"] .cv-words {
+.cv-step[data-state="stopped"] .cv-words,
+.cv-step[data-state="skipped"] .cv-words {
   text-decoration: line-through;
   color: var(--aui-muted);
+}
+/* What a job offers after it failed, stopped part-way or was cancelled (item 237o), under its steps. */
+.cv-next {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+.cv-next .hint {
+  flex-basis: 100%;
+  margin: 0;
 }
 /* Upcoming planned steps reported by the runtime (item 325b): hollow circle and dashed outline, never expanded. */
 .cv-step[data-state="planned"] {

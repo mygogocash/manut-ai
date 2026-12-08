@@ -61,8 +61,9 @@ describe("the defaults", () => {
   });
 
   it("are ⌘ on macOS and Ctrl elsewhere, and Ctrl+` on both", () => {
-    expect(keysText(defaultKeys(true).search, true)).toBe("⌘K");
-    expect(keysText(defaultKeys(false).search, false)).toBe("Ctrl+K");
+    // Search has ⇧⌘P too, as AI editors open their commands (item 354)
+    expect(keysText(defaultKeys(true).search, true)).toBe("⌘K · ⇧⌘P");
+    expect(keysText(defaultKeys(false).search, false)).toBe("Ctrl+K · Ctrl+Shift+P");
     // item 301: ⌘N is a new chat with Manut and ⌘⇧O is too, as in ChatGPT; a new coding session or terminal is ⌘⇧N, and there is no ⌘T
     expect(keysText(defaultKeys(true)["new-chat"], true)).toBe("⌘N · ⇧⌘O");
     expect(keysText(defaultKeys(false)["new-chat"], false)).toBe("Ctrl+N · Ctrl+Shift+O");
@@ -94,6 +95,38 @@ describe("the defaults", () => {
     expect(setKeys("lane-next", [c("KeyU", { meta: true, alt: true })], true)).toEqual({ ok: true });
     expect(keysText(currentKeys(true)["lane-next"], true)).toBe("⌥⌘U");
     expect(shortcutFor(press("u", "KeyU", { metaKey: true, altKey: true }), true)).toEqual({ kind: "lane", step: 1 });
+  });
+});
+
+describe("⇧⌘P opens the palette as a second default of Search (item 354)", () => {
+  it("is Search's with ⌘K on a Mac and Ctrl+Shift+P elsewhere, and a press of it is Search", () => {
+    expect(shortcutFor(press("P", "KeyP", { metaKey: true, shiftKey: true }), true)).toEqual({ kind: "search" });
+    expect(shortcutFor(press("P", "KeyP", { ctrlKey: true, shiftKey: true }), false)).toEqual({ kind: "search" });
+    // ⌘P without Shift stays Quick open, and ⌘K stays Search
+    expect(shortcutFor(press("p", "KeyP", { metaKey: true }), true)).toEqual({ kind: "quick-open" });
+    expect(shortcutFor(press("k", "KeyK", { metaKey: true }), true)).toEqual({ kind: "search" });
+    // ⌥⌘P is the pane's Preview, not this
+    expect(shortcutFor(press("p", "KeyP", { metaKey: true, altKey: true }), true)).toEqual({ kind: "pane-preview" });
+  });
+
+  it("gives way to a key the person saved for another action, on a Mac and off one, and Search keeps ⌘K", () => {
+    for (const [mac, mods, saved] of [[true, { metaKey: true, shiftKey: true }, "Meta+Shift+KeyP"], [false, { ctrlKey: true, shiftKey: true }, "Ctrl+Shift+KeyP"]] as const) {
+      storage.clear();
+      forgetKeys();
+      storage.set(KEYS_KEY, JSON.stringify({ details: [saved] }));
+      forgetKeys();
+      expect(shortcutFor(press("P", "KeyP", mods), mac), String(mac)).toEqual({ kind: "details" });
+      const k = mac ? { meta: true } : { ctrl: true };
+      expect(shortcutFor(press("k", "KeyK", mac ? { metaKey: true } : { ctrlKey: true }), mac)).toEqual({ kind: "search" });
+      expect(currentKeys(mac).details).toEqual([c("KeyP", { ...k, shift: true })]);
+    }
+  });
+
+  it("is replaced, not joined, when the person sets Search's own keys", () => {
+    expect(setKeys("search", [c("KeyO", { meta: true })], true)).toEqual({ ok: true });
+    expect(shortcutFor(press("P", "KeyP", { metaKey: true, shiftKey: true }), true)).toBeNull();
+    resetKeys("search");
+    expect(shortcutFor(press("P", "KeyP", { metaKey: true, shiftKey: true }), true)).toEqual({ kind: "search" });
   });
 });
 
@@ -167,7 +200,7 @@ describe("the person's keys on this Mac", () => {
     expect(setKeys("details", [c("KeyO", { meta: true })], true)).toEqual({ ok: false, why: "taken", by: "search" });
     expect(setKeys("details", [c("KeyQ", { meta: true })], true)).toEqual({ ok: false, why: "system" });
     resetKeys("search");
-    expect(keysText(currentKeys(true).search, true)).toBe("⌘K");
+    expect(keysText(currentKeys(true).search, true)).toBe("⌘K · ⇧⌘P");
     expect(storage.has(KEYS_KEY)).toBe(false);
     setKeys("graph", [c("KeyG", { meta: true, alt: true })], true);
     setKeys("settings", [c("F2")], true);
@@ -434,18 +467,19 @@ describe("a key another action has can be used here instead (item 99)", () => {
   it("moves the key: the other action loses it, and this one has it, alone when it was changed and with the others when it was added", () => {
     expect(takeKey("details", c("KeyK", { meta: true }), true, true)).toEqual({ ok: true });
     expect(currentKeys(true).details).toEqual([c("KeyK", { meta: true })]);
-    expect(currentKeys(true).search).toEqual([]);
+    // Search keeps its second default, ⇧⌘P, which nobody took
+    expect(currentKeys(true).search).toEqual([c("KeyP", { meta: true, shift: true })]);
     expect(shortcutFor(press("k", "KeyK", { metaKey: true }), true)).toEqual({ kind: "details" });
     forgetKeys();
-    expect(currentKeys(true).search).toEqual([]);
+    expect(currentKeys(true).search).toEqual([c("KeyP", { meta: true, shift: true })]);
     resetKeys();
     expect(takeKey("details", c("KeyK", { meta: true }), true)).toEqual({ ok: true });
     expect(keysText(currentKeys(true).details, true)).toBe("⌘. · ⌘K");
-    expect(currentKeys(true).search).toEqual([]);
-    // the action that had it keeps its other keys: New chat had two, and Search, which lost its only one, has none until it is given one
+    expect(keysText(currentKeys(true).search, true)).toBe("⇧⌘P");
+    // the action that had it keeps its other keys: New chat had two, and Search, which lost ⌘K, still has ⇧⌘P and is given one more
     expect(takeKey("search", c("KeyO", { meta: true, shift: true }), true)).toEqual({ ok: true });
     expect(keysText(currentKeys(true)["new-chat"], true)).toBe("⌘N");
-    expect(keysText(currentKeys(true).search, true)).toBe("⇧⌘O");
+    expect(keysText(currentKeys(true).search, true)).toBe("⇧⌘P · ⇧⌘O");
   });
 
   it("does not take a key of a family, or for one, or one that no action has, or one that is kept", () => {
@@ -459,7 +493,7 @@ describe("a key another action has can be used here instead (item 99)", () => {
   it("stops at the most keys, and changes nothing when it refuses", () => {
     for (const k of ["KeyB", "KeyU", "KeyI"]) expect(addKey("details", c(k, { meta: true }), true)).toEqual({ ok: true });
     expect(takeKey("details", c("KeyK", { meta: true }), true)).toEqual({ ok: false, why: "count" });
-    expect(currentKeys(true).search).toEqual([c("KeyK", { meta: true })]);
+    expect(currentKeys(true).search).toEqual(defaultKeys(true).search);
     expect(takeKey("details", c("KeyK", { meta: true }), true, true)).toEqual({ ok: true });
     expect(currentKeys(true).details).toEqual([c("KeyK", { meta: true })]);
   });
@@ -582,7 +616,7 @@ describe("an action whose kept keys are left out never gets back a key another a
       ["a value that is no list", "Meta+KeyU"],
       ["a null", null],
     ];
-    for (const [why, search] of reasons) expect(parseKeys(kept({ search, details: ["Meta+KeyK"] }), true), why).toEqual({ details: [c("KeyK", { meta: true })], search: [] });
+    for (const [why, search] of reasons) expect(parseKeys(kept({ search, details: ["Meta+KeyK"] }), true), why).toEqual({ details: [c("KeyK", { meta: true })], search: [c("KeyP", { meta: true, shift: true })] });
     // a split's key that is a fixed pane key, as before; the lane switcher on ⌘5, whose Shift variant is the screenshot's
     expect(parseKeys(kept({ "terminal-split-right": ["Meta+Shift+Enter"], details: ["Meta+KeyD"] }), true)).toEqual({ details: [c("KeyD", { meta: true })], "terminal-split-right": [] });
     expect(parseKeys(kept({ "lane-switcher": ["Meta+Digit5"], search: ["Meta+Alt+KeyL"] }), true)).toEqual({ search: [c("KeyL", { meta: true, alt: true })], "lane-switcher": [] });
@@ -760,7 +794,7 @@ describe("Use it here instead takes only what the other action has of its own (i
     expect(canTakeKey("terminal-split-right", c("BracketRight", { meta: true }), true)).toBe(false);
     expect(takeKey("details", c("KeyK", { meta: true }), true, true)).toEqual({ ok: true });
     expect(currentKeys(true).details).toEqual([c("KeyK", { meta: true })]);
-    expect(currentKeys(true).search).toEqual([]);
+    expect(currentKeys(true).search).toEqual([c("KeyP", { meta: true, shift: true })]);
   });
 });
 

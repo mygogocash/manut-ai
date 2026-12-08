@@ -76,7 +76,8 @@ import type { ChatAttachment } from "./model-attachment";
 import { callModel, type ModelCallResult, type ModelGatewayEnv } from "./model-gateway";
 import { gatewaySettings, MODEL_PRICES, priceOf } from "./model-price";
 import type { ModelProvider } from "./model-provider";
-import { bearer, callerOf, hasExactly, ownerActor, OWNER_SESSION, queryNamesSession, readShop, type Caller, type PeopleEnv } from "./people";
+import { bearer, callerOf, hasExactly, ownerActor, queryNamesSession, readShop, type Caller, type PeopleEnv } from "./people";
+import { OWNER_SESSION } from "./owner-session";
 import { tenantCall } from "./tenant-data";
 
 export type ChatEnv = PeopleEnv & ModelGatewayEnv;

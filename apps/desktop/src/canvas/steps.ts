@@ -11,9 +11,10 @@ import { t, type Key } from "../i18n";
 import type { Job, JobStage } from "../runtime/mission";
 import { satangText, stepTime, tokensText } from "../pages/job";
 
-/** How a step stands. `waiting` is the owner's yes; `stopped` is a step cut short; `planned` is an upcoming step the
+/** How a step stands. `waiting` is the owner's yes; `stopped` is a step cut short; `skipped` is a failed step the owner chose to
+ *  leave undone (item 237o); `planned` is an upcoming step the
  *  runtime reported before it began (drawn hollow). */
-export type StepState = "done" | "current" | "waiting" | "failed" | "stopped" | "planned";
+export type StepState = "done" | "current" | "waiting" | "failed" | "stopped" | "skipped" | "planned";
 
 export interface CanvasStep {
   /** what the step did, in the runtime's words */
@@ -57,7 +58,7 @@ function traceStepState(stage: JobStage, result: Job["trace"][number]["result"])
   // A run still marked running on a job that waits for the owner is waiting with it, not working: it wrote the request and
   // holds its place until the answer, so it is never announced as the current work (CodeRabbit on #527).
   const running: StepState = CUT.has(stage) ? "stopped" : stage === "proposed" ? "waiting" : jobEnded(stage) ? "done" : "current";
-  return result === "fail" ? "failed" : result === "stopped" ? "stopped" : result === "running" ? running : "done";
+  return result === "fail" ? "failed" : result === "stopped" ? "stopped" : result === "skipped" ? "skipped" : result === "running" ? running : "done";
 }
 
 export function canvasSteps(job: Pick<Job, "stage" | "trace" | "plannedSteps">): CanvasStep[] {

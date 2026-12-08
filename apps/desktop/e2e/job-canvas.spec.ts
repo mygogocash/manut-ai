@@ -193,3 +193,89 @@ test("a narrow window shows the canvas over the chat, full width, closed by its 
   await expect(covered).not.toHaveAttribute("inert", "");
   await expect(page.getByTestId("draft-card")).toBeFocused();
 });
+
+/** Opens a job from History without loading the page again, so what Practice changed this session stays. */
+async function reopenJob(page: Page, title: string) {
+  await openHistory(page);
+  await page.getByTestId("history-row").filter({ hasText: title }).first().click();
+  await expect(page.getByTestId("canvas-title")).toHaveText(title);
+}
+
+// Item 237o: what a job offers after it fails, stops part-way or is cancelled. Practice stages a job whose send failed and sent
+// nothing; nothing tries it again by itself, and a retry of its send asks again, in a new request, before anything goes.
+test("a failed job offers Try this step again and Skip, and its retried send asks again before it goes", async ({ page }) => {
+  await openJob(page, "Deposit reminder to Kla");
+  await expect(page.getByTestId("canvas-tag")).toHaveText("Needs a look");
+  await expect(page.getByTestId("job-timeline")).toContainText("Failed");
+  await expect(page.getByTestId("canvas-step").last()).toHaveAttribute("data-state", "failed");
+  await expect(page.getByTestId("job-next-retry")).toBeVisible();
+  await expect(page.getByTestId("job-next-skip")).toBeVisible();
+  await expect(page.getByTestId("job-next-restart")).toHaveCount(0);
+  await shot(page, "job-failed");
+
+  await page.getByTestId("job-next-retry").click();
+  await expect(page.getByTestId("job-next-status")).toHaveText("Trying that step again. If it sends anything, it asks you first in Needs you.");
+  await expect(page.getByTestId("canvas-tag")).toHaveText("Waiting for you");
+  await expect(page.getByTestId("canvas-open-needs")).toBeVisible();
+  await expect(page.getByTestId("job-next-retry")).toHaveCount(0);
+  await shot(page, "job-retry-asks");
+
+  // the request is Nam's, in Nam's chat, and only the owner's yes sends it
+  await page.getByTestId("menu-team").click();
+  await page.getByTestId("team-nam").click();
+  const card = page.getByTestId("timeline").getByTestId("card-approval").filter({ hasText: "Send again: Deposit reminder to Kla" });
+  await expect(card).toHaveCount(1);
+  await card.getByRole("button", { name: "Approve", exact: true }).click();
+  await reopenJob(page, "Deposit reminder to Kla");
+  await expect(page.getByTestId("canvas-tag")).toHaveText("Done");
+  await expect(page.getByTestId("job-recipients")).toContainText("Delivered");
+});
+
+test("Skip leaves the failed step undone, and the job says Partly done", async ({ page }) => {
+  await openJob(page, "Deposit reminder to Kla");
+  await page.getByTestId("job-next-skip").click();
+  await expect(page.getByTestId("job-next-status")).toHaveText("Skipped. That step was not done, so the job now shows Partly done.");
+  await expect(page.getByTestId("job-next-status")).toBeFocused();
+  await expect(page.getByTestId("job-timeline")).toContainText("Partly done");
+  await expect(page.getByTestId("canvas-step").last()).toHaveAttribute("data-state", "skipped");
+  // the step reads its state first, and the status above has already said it once, so the live region does not say it again
+  await expect(page.getByTestId("canvas-step").last().locator(".vh")).toHaveText("Skipped: the email server refused it, nothing was sent");
+  // nothing was sent, and there is nothing left to try
+  await expect(page.getByTestId("job-recipients")).toContainText("Not delivered");
+  await expect(page.getByTestId("job-next-retry")).toHaveCount(0);
+  // and that is not a road that is missing, so the canvas does not say one is
+  await expect(page.getByTestId("job-next-none")).toHaveCount(0);
+  await shot(page, "job-skipped");
+});
+
+test("a stopped job offers Start it again, a new run that asks before it sends", async ({ page }) => {
+  await openJob(page, "Replies about project dates");
+  await page.getByTestId("job-stop").click();
+  await expect(page.getByTestId("canvas-tag")).toHaveText("Stopped");
+  await expect(page.getByTestId("job-next-retry")).toHaveCount(0);
+  await page.getByTestId("job-next-restart").click();
+  await expect(page.getByTestId("job-next-status")).toContainText("Started again as a new run. This run is kept as it was.");
+  // the stopped run stays as it was
+  await expect(page.getByTestId("canvas-tag")).toHaveText("Stopped");
+  await page.getByTestId("job-next-open").click();
+  await expect(page.getByTestId("canvas-tag")).toHaveText("Waiting for you");
+  await expect(page.getByTestId("canvas-open-needs")).toBeVisible();
+  await shot(page, "job-restarted");
+});
+
+test("Something was wrong's quick picks fill its words, which stay the owner's to change", async ({ page }) => {
+  await openJob(page, "Replies about overdue invoices");
+  await page.getByTestId("job-wrong").click();
+  await expect(page.getByTestId("job-wrong-picks").getByRole("button")).toHaveText(["The tone", "Wrong facts", "Shouldn't have done it"]);
+  await page.getByTestId("job-wrong-pick-tone").click();
+  const box = page.getByTestId("job-wrong-text");
+  await expect(box).toHaveValue("The tone was not right.");
+  await expect(box).toBeFocused();
+  await page.keyboard.type(" Too formal for Ploy.");
+  await expect(box).toHaveValue("The tone was not right. Too formal for Ploy.");
+  // a second pick keeps what was typed
+  await page.getByTestId("job-wrong-pick-facts").click();
+  await expect(box).toHaveValue("The tone was not right. Too formal for Ploy.\nSome of the facts were wrong.");
+  await expect(page.getByTestId("job-wrong-send")).toBeEnabled();
+  await shot(page, "job-wrong-picks");
+});

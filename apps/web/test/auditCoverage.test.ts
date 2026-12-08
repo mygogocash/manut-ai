@@ -38,6 +38,8 @@ const API_AUDIT_ACTIONS = [
   "memory.confirmed",
   "memory.corrected",
   "memory.forgotten",
+  "memory.picked",
+  "memory.doubted",
   "routine.created",
   "routine.paused",
   "routine.resumed",

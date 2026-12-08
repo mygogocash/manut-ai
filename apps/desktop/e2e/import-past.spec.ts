@@ -10,7 +10,12 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { openCode, openHistory } from "./start";
+import { codeTab, openCode as openCodePage, openHistory } from "./start";
+/** The Code page on its Terminals tab (item 351), where the terminals' list is since the Developer view became one workspace. */
+async function openCode(page: Page): Promise<void> {
+  await openCodePage(page);
+  await codeTab(page, "terminals");
+}
 
 const SHOTS = process.env.MANUT_SHOTS || "";
 const WEB = "/home/you/code/web-app";

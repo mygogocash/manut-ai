@@ -2,7 +2,8 @@ import { createExecutionContext, runInDurableObject, waitOnExecutionContext } fr
 import { expect, vi } from "vitest";
 import worker, { type Env } from "../src/index";
 import { bangkokMonth } from "../src/model-price";
-import { sortableId, type Payment } from "../src/pilot-store";
+import type { Payment } from "../src/pilot-store";
+import { sortableId } from "../src/storage-ids";
 import type { ActionProposalJSON } from "../src/task-object";
 import { CLIENT_ID, CLIENT_SECRET, DRIVE_FILE, FakeGoogle } from "./google-fake";
 import { bindings, linkedOwner, setupShop, shopConsents, type Owner, type Shop } from "./people-fixtures";

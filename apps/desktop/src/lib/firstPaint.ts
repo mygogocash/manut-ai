@@ -41,13 +41,19 @@ const done = new WeakSet<Element>();
 const lists = new WeakMap<Element, { keys: string; tops: Map<string, number>; scope: string; width: number }>();
 
 
-function arrive(): void {
+/** Runs what the driver does for arrivals once; exported for the tests, which have no observer to wait on. */
+export function arrive(): void {
+  // With reduced motion nothing arrives: the key is still spent (so the page is not "new" again if the setting changes), but no
+  // class is put on, because a class that only waits out a timer leaves a composited layer behind that is dropped 800 ms later,
+  // and that re-draws the page's edges inside a frame a person would call still (item 357, the Motion board's reduced-motion spec).
+  const still = prefersReducedMotion();
   for (const el of document.querySelectorAll<HTMLElement>("[data-arrive-body]")) {
     if (done.has(el)) continue;
     done.add(el);
     const key = `body:${el.dataset.arriveBody}`;
     if (hasArrived(key)) continue;
     markArrived(key);
+    if (still) continue;
     el.classList.add("arriving");
     setTimeout(() => el.classList.remove("arriving"), ARRIVING_MS);
   }
@@ -60,6 +66,7 @@ function arrive(): void {
     const key = el.dataset.arrive!;
     if (hasArrived(key)) continue;
     markArrived(key);
+    if (still) continue;
     const steps = stepsOf(rows.map((r) => r.parentElement));
     rows.forEach((r, i) => {
       r.style.setProperty("--i", String(steps[i]));

@@ -6,6 +6,7 @@
 // sessions store, as the + menu's Chat with Kit does and as kit-lanes.spec.ts does.
 import { expect, test, type Page } from "@playwright/test";
 import { openCode } from "./start";
+import { showDetails } from "./lane-rows";
 
 const ROOT = "/home/you/code/northlight-portal";
 
@@ -70,6 +71,7 @@ test.beforeEach(async ({ page }) => {
 test("a rewound lane offers Bring it back, which puts the files back and says the chat stays where the rewind left it", async ({ page }) => {
   const id = await rewound(page);
   const row = lane(page, id);
+  await showDetails(page, id);
   await expect(row.getByTestId("lane-line")).toContainText("The files are back as they were.");
   await expect(row.getByTestId("lane-back")).toHaveText("Bring it back");
   // the rewind took the turn's note away
@@ -103,6 +105,7 @@ test("a file changed by hand since the rewind is listed and kept unless unticked
     await page.goto("/");
     const id = await rewound(page);
     const row = lane(page, id);
+    await showDetails(page, id);
     await byHand(page, "mine.txt", "a note of mine\n");
     await row.getByTestId("lane-back").click();
     const panel = row.getByTestId("bring-back");
@@ -123,9 +126,18 @@ test("a file changed by hand since the rewind is listed and kept unless unticked
   }
 });
 
+test("Bring it back is in the row's menu too, and opens the same panel under the row (item 353)", async ({ page }) => {
+  const id = await rewound(page);
+  const row = lane(page, id);
+  await row.getByTestId("row-more").click();
+  await page.getByTestId("lane-back-menu").click();
+  await expect(row.getByTestId("bring-back")).toBeVisible();
+});
+
 test("Not now shuts the panel and writes nothing, and the link opens it again", async ({ page }) => {
   const id = await rewound(page);
   const row = lane(page, id);
+  await showDetails(page, id);
   await row.getByTestId("lane-back").click();
   await expect(row.getByTestId("bring-back")).toBeVisible();
   await expect(row.getByTestId("lane-back")).toHaveAttribute("aria-expanded", "true");
@@ -143,6 +155,7 @@ test("Not now shuts the panel and writes nothing, and the link opens it again", 
 test("Bring it back goes when the next turn starts, and its files are not offered again", async ({ page }) => {
   const id = await rewound(page);
   const row = lane(page, id);
+  await showDetails(page, id);
   await row.getByTestId("lane-back").click();
   await expect(row.getByTestId("bring-back")).toBeVisible();
   // a turn starts, with the panel open: the lane is at work, and the panel and its link are gone
@@ -161,6 +174,7 @@ test("the agent's own rewind of the last message leaves the files where they are
   await expect(lane(page, id).getByTestId("lane-state")).toHaveText("Checked: 14 tests passed");
   await page.evaluate((i) => (window as any).__manutSessions.rewind(i), id);
   await expect(lane(page, id).getByTestId("lane-state")).toHaveText("Reverted");
+  await showDetails(page, id);
   await expect(lane(page, id).getByTestId("lane-line")).toContainText("The files stay as they are.");
   await expect(lane(page, id).getByTestId("lane-back")).toHaveCount(0);
 });
@@ -170,6 +184,7 @@ test("the words are in the person's language", async ({ page }) => {
   await page.reload();
   const id = await rewound(page);
   const row = lane(page, id);
+  await showDetails(page, id);
   await expect(row.getByTestId("lane-back")).toHaveText("되살리기");
   await row.getByTestId("lane-back").click();
   await expect(row.getByTestId("bring-back-chat")).toContainText("채팅은 되감기가 남긴 자리에 그대로 있어요.");

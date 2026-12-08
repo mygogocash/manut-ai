@@ -3,7 +3,12 @@
 // that came back paused show paused in their pane, with Resume, which starts that one in place. Settings › Terminal ›
 // Dim unfocused panes changes how bright the panes without the keyboard are, in TERMINALS and the bottom panel alike.
 import { expect, test, type Page } from "@playwright/test";
-import { openCode, openHood, startDone } from "./start";
+import { codeTab, openCode as openCodePage, openHood, startDone } from "./start";
+/** The Code page on its Terminals tab (item 351), where the terminals' list is since the Developer view became one workspace. */
+async function openCode(page: Page): Promise<void> {
+  await openCodePage(page);
+  await codeTab(page, "terminals");
+}
 import { mock, usePlatform } from "./term-find-helpers";
 import { splitBeside, type Side } from "./split-drag-helpers";
 
