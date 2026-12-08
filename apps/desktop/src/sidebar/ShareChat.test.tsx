@@ -2,6 +2,7 @@
 // API can be reached; the dialog, which says what will be shared, who can open it and when it stops, with "Include details" unticked;
 // and the steps behind it, which open the one ask for exactly what the dialog shows, make the link only after its yes, copy it and say
 // so, and take the ask back on Cancel or when the tick changes.
+import { OpError } from "../runtime/opError";
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -204,6 +205,18 @@ describe("the steps behind it", () => {
     await uncopied.f.confirm();
     expect(uncopied.f.get()).toMatchObject({ phase: "made", url: URL_MADE });
     expect(uncopied.toasts).toEqual([]);
+  });
+
+  it("says it could not confirm when the yes was sent and its answer lost, opens no fresh ask, and points to the open links", async () => {
+    const lost = flow({ create: async () => { throw new OpError("unconfirmed", t("shr.err.unconfirmed")); } });
+    await lost.f.open(REF);
+    await lost.f.confirm();
+    expect(lost.f.get()).toMatchObject({ phase: "error", error: t("shr.err.unconfirmed") });
+    expect(lost.f.get().error).toContain("Settings › Sharing");
+    expect(lost.f.get().error).not.toContain("Couldn't create the link");
+    // pressing again could make a second link, so no ask is held
+    expect(heldAsk(lost.f)).toBeNull();
+    expect(lost.made).toEqual([]);
   });
 
   it("withdraws an older ask that finishes after a newer one, so the link is made for the tick the dialog shows", async () => {
