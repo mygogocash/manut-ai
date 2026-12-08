@@ -279,6 +279,9 @@ const AUDIT_ACTIONS: Readonly<Record<string, (entry: AuditEntry, context: AuditC
   // down. The log names the link by its id only, never its title, its text or the link itself.
   "artifact.published": () => "published a page as a public link",
   "artifact.removed": () => "removed a public link",
+  "made.kept": () => "kept a page or a sheet a member made",
+  "made.renamed": () => "renamed something a member made",
+  "made.removed": () => "deleted something a member made",
   // Buddy's chat with the owner (docs/connected-chat.md). The log names the thread and the message by their ids only, never
   // a word of the chat.
   "chat.message_sent": () => "talked with Manut in a chat thread",
@@ -590,6 +593,8 @@ const SUBJECT_LABELS: readonly (readonly [string, string])[] = [
   ["month", "model month"],
   // An artifact link, by its id (`art-…`), which is not the link itself.
   ["artifactId", "artifact"],
+  // Something a member made and the app keeps, by its id (`made-…`).
+  ["madeId", "made item"],
   // A chat thread with Buddy, by its id (`cht-…`).
   ["threadId", "chat thread"],
   // A chat link, by its id (`chl-…`), which is not the link itself.

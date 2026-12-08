@@ -183,6 +183,11 @@ export const AUDIT_ACTIONS = [
   // ask, and removing one. Each names the link by its id, never its title, its text or the link itself.
   "artifact.published",
   "artifact.removed",
+  // What a member made and the app keeps (item 237q2, made-store.ts): a page or a sheet kept for the workspace, renamed by the
+  // owner, and deleted after the owner's removal ask. Each names the item by its id alone, never its name or a word of it.
+  "made.kept",
+  "made.renamed",
+  "made.removed",
   // Buddy's chat with the owner (chat-store.ts, docs/connected-chat.md): an exchange kept, the owner's message and Buddy's
   // answer, and a thread the owner deleted. Each names the thread and the owner's message by their ids, never a word of
   // either, a thread's title or what the model was sent. A pin the owner set or cleared on a thread (item 343) names the
@@ -265,6 +270,8 @@ export const AUDIT_SUBJECT_KEYS = [
   "month",
   // An artifact link's id (`art-…`, artifact-store.ts), which is not the link's secret.
   "artifactId",
+  // An item a member made and the app keeps (`made-…`, made-store.ts).
+  "madeId",
   // A chat thread's id (`cht-…`, chat-store.ts). Its message ids (`m1`, `m2`, …) go in `messageId`.
   "threadId",
   // A chat link's id (`chl-…`, chat-link-store.ts), which is not the link's secret.
