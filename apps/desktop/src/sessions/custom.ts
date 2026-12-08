@@ -15,6 +15,9 @@ export interface CustomEntry {
   program: string;
   args: string[];
   install: string;
+  /** The ACP registry entry it was added from, when that entry names variables (item 263c): what lets its start fill the
+   *  values kept for the entry. Absent for an agent the person added by hand. */
+  registry?: string;
 }
 
 /** Why the shell refused an entry (`Why` in custom_agents.rs); the UI shows `ag.why.<code>`. */

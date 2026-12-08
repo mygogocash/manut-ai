@@ -490,6 +490,15 @@ export interface SessionHost extends HistoryHost {
    *  or built-in program), with the exact command and where it comes from. Writes nothing: Add is `customConfirm`. A
    *  refusal rejects with `why:<code>`. */
   acpRegistryPreview?(id: string): Promise<CustomPreview>;
+  /** Item 263c: keep `value` in the keychain as variable `name` of registry entry `entry` (src-tauri/src/acp_env.rs).
+   *  The value goes to the shell once and never comes back. Rejects with the shell's word (`bad_name`, `bad_value`,
+   *  `bad_entry`, `keychain`, `main_only`, `unavailable`). */
+  acpEnvSave?(entry: string, name: string, value: string): Promise<void>;
+  /** Remove variable `name` of registry entry `entry` from the keychain. */
+  acpEnvRemove?(entry: string, name: string): Promise<void>;
+  /** Which of registry entry `entry`'s declared names have a kept value: names only. A failed read rejects; it is never
+   *  an empty list. */
+  acpEnvKept?(entry: string): Promise<string[]>;
   /** Free space on the home folder's volume (src/lib/disk.ts): Settings' warn value in GB (0 = off), answered with
    *  the level and the last reading. */
   diskWatch(warnGb: number): Promise<DiskState>;
