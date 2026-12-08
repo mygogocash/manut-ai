@@ -80,7 +80,7 @@ export type LiveFields = {
   readonly liveEnded?: string;
 };
 
-export const LIVE_FIELDS = ["liveStart", "liveToken", "liveSince", "livePushed", "liveDone", "liveHeld", "liveSpent",
+const LIVE_FIELDS = ["liveStart", "liveToken", "liveSince", "livePushed", "liveDone", "liveHeld", "liveSpent",
   "liveEnded"] as const satisfies readonly (keyof LiveFields)[];
 
 /// One push the rules ask for: which token, which event, and its times. An end also says when its activity began, so an

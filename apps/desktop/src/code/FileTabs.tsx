@@ -16,7 +16,7 @@ const noop = () => () => {};
 
 /** Whether `path` of the lane's folder has edits not saved, and whether it is being edited at all, read live: the buffer may not exist yet
  *  when the tab is drawn (it is made when the editor mounts), so the buffer itself is a store too. */
-export function useBufferState(dir: string, path: string): { dirty: boolean; editing: boolean } {
+function useBufferState(dir: string, path: string): { dirty: boolean; editing: boolean } {
   const flow = useSyncExternalStore(onBuffersChange, () => heldBuffer(dir, path), () => undefined);
   const dirty = useSyncExternalStore(flow ? flow.subscribe : noop, () => isDirty(flow), () => false);
   const editing = useSyncExternalStore(flow ? flow.subscribe : noop, () => !!flow?.get().editing, () => false);

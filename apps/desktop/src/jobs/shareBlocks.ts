@@ -30,7 +30,7 @@ export interface ShareAsk {
 export type ShareGone = "expired" | "moved_on" | "chat_ended" | "switched_off" | "closed";
 
 /** The word that opens a share block. No shorter form: `share` is a word an agent's own code blocks could use. */
-export const SHARE_FENCES = ["manut-share"] as const;
+const SHARE_FENCES = ["manut-share"] as const;
 
 /** The only keys a block takes: the file, and the title its link shows. Any other key refuses the whole request: a block cannot
  *  name a shop, a kind, a text or an answer, so what is published is read by the app from the file and shown whole. */

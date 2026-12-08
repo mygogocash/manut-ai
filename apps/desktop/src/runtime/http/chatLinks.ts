@@ -66,9 +66,9 @@ const REFUSED: Record<string, () => string> = {
 };
 
 /** The yes was sent but its answer did not come back whole: the link may exist, and the list of open links is where to see it. */
-export const unconfirmed = (): OpError => new OpError("unconfirmed", t("shr.err.unconfirmed"));
+const unconfirmed = (): OpError => new OpError("unconfirmed", t("shr.err.unconfirmed"));
 
-export const chatLinkRefusal = (code: string): OpError => new OpError(code, (REFUSED[code] ?? (() => t("shr.err.create")))());
+const chatLinkRefusal = (code: string): OpError => new OpError(code, (REFUSED[code] ?? (() => t("shr.err.create")))());
 
 type Handlers = { [K in keyof ChatLinkOps]: (p: ChatLinkOps[K]["params"]) => Promise<ChatLinkOps[K]["result"]> };
 type Target = (bot: string, thread: string) => { shop: string; api: string; title: string; messages: number } | null;

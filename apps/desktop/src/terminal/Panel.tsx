@@ -38,11 +38,11 @@ import { PANEL_H_DEFAULT, PANEL_H_MAX, PANEL_H_MIN, panelHeightIn, setPanelHeigh
 import { useWorkspaceScope } from "../code/workspaceScope";
 export { PANEL_H_DEFAULT, PANEL_H_MIN } from "../code/workspaceSizes";
 /** what the view above keeps at the least */
-export const ABOVE_MIN = 160;
+const ABOVE_MIN = 160;
 const STEP = 16;
 
 /** The tallest the panel may be in a window `winH` high: what the view above keeps is left to it, and never past the store's fixed ceiling. */
-export const panelMaxH = (winH: number): number => Math.min(PANEL_H_MAX, Math.max(PANEL_H_MIN, winH - ABOVE_MIN));
+const panelMaxH = (winH: number): number => Math.min(PANEL_H_MAX, Math.max(PANEL_H_MIN, winH - ABOVE_MIN));
 
 /** A saved height within [min, panelMaxH]. */
 export function clampPanelH(h: number, winH: number): number {

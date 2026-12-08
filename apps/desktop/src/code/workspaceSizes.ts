@@ -22,11 +22,11 @@ export const PANEL_H_DEFAULT = 260;
 export const PANEL_H_MIN = 120;
 /** A fixed ceiling, so a damaged value is never a panel taller than any screen; the window's own height caps it below this. */
 export const PANEL_H_MAX = 1600;
-export const clampPanelHeight = (h: number) => Math.round(Math.min(PANEL_H_MAX, Math.max(PANEL_H_MIN, Number.isFinite(h) ? h : PANEL_H_DEFAULT)));
+const clampPanelHeight = (h: number) => Math.round(Math.min(PANEL_H_MAX, Math.max(PANEL_H_MIN, Number.isFinite(h) ? h : PANEL_H_DEFAULT)));
 
 export const CODE_TABS = ["lanes", "terminals", "tasks", "phones", "plans"] as const;
 export type CodeTab = (typeof CODE_TABS)[number];
-export const CODE_TAB_DEFAULT: CodeTab = "lanes";
+const CODE_TAB_DEFAULT: CodeTab = "lanes";
 
 /** Whose sizes: the workspace (the shop's id, "" with none) and the project's root folder ("" outside a project). */
 export interface SizeScope {

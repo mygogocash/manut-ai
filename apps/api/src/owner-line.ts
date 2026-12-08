@@ -67,7 +67,7 @@ import { authCall, credStub, tenantCall } from "./tenant-data";
 
 /// The credential vault that holds Manut AI's own account. Shops are
 /// `pilot:<uuid>` and sessions `apple:<subject>`, so no tenant can ever be it.
-export const OWNER_LINE_VAULT = "manut:owner-line";
+const OWNER_LINE_VAULT = "manut:owner-line";
 /// Manut AI's webhook: one account, so one fixed path, which stays the same
 /// when the account's token or secret is replaced.
 export const OWNER_LINE_WEBHOOK = "/v1/inbound/owner-line";

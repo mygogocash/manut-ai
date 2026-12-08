@@ -24,7 +24,7 @@ interface TaskLabel {
   color: string;
 }
 
-export type CheckState = "passed" | "failed" | "pending" | "skipped";
+type CheckState = "passed" | "failed" | "pending" | "skipped";
 
 /** One named check carried on a pull request's list summary so a lane's row can name failing and passing checks
  *  without a second host read per request (item 237r). */

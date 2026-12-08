@@ -10,7 +10,7 @@ import { shownProject, useCodeProject } from "./codeProject";
 import type { SizeScope } from "./workspaceSizes";
 
 /** The project the Code page shows, worked out as Kit's panel works it out, so the page's sizes are the panel's project's. */
-export function useShownCodeProject(): string {
+function useShownCodeProject(): string {
   const ss = useSessions();
   const prefs = useFolderPrefs();
   const lanesMadeIn = useLaneProjects();

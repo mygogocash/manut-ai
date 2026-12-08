@@ -14,8 +14,8 @@ import { actorOr, auditPutSync } from "./audit-log";
 import { isValidTenant } from "./companies";
 
 /// When a summary posts unless the owner says otherwise: eight in the morning, in the shop's time zone.
-export const DEFAULT_HOUR = 8;
-export const DEFAULT_MINUTE = 0;
+const DEFAULT_HOUR = 8;
+const DEFAULT_MINUTE = 0;
 /// The shop's time zone unless the owner's desktop names another. The pilot's shops are in Thailand, and no shop record keeps a
 /// zone of its own yet.
 export const DEFAULT_TIME_ZONE = "Asia/Bangkok";

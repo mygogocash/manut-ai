@@ -46,7 +46,7 @@ const FILE_KINDS = new Set(["edit", "write", "delete", "read"]);
 const notOne = (list: string) => /,|…|\.\.\.$/.test(list) || list === "files";
 
 /** The paths a step names, kept as written: a path in the sentence is never shortened, so it is the one approved. */
-export const stepPaths = (item: ApprovalItem): string[] => (Array.isArray(item.tool?.paths) ? item.tool.paths.filter((p) => typeof p === "string" && p.trim() !== "") : []);
+const stepPaths = (item: ApprovalItem): string[] => (Array.isArray(item.tool?.paths) ? item.tool.paths.filter((p) => typeof p === "string" && p.trim() !== "") : []);
 
 /** "Change the file a.txt?" for one path, "Change 3 files?" for more (each listed above the buttons), and the kind's own
  *  sentence with no path. */
