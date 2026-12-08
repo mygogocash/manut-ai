@@ -4476,8 +4476,14 @@ Worker never stores it.
 its links off. The tenant wipe removes every link, copy and way in. The export applies expiry and retention first, and carries at most 4,000,000
 characters of copies, newest link first; a link past that has `snapshot: []` and `snapshotOmitted: true`, its record and the chat itself still there.
 
-**Not built yet.** Sharing an artifact's or a chat's link from the phone's share sheet; a helper sharing a chat they made
-(they make none of Buddy's today); and a way for someone who is not the owner to report a link.
+**The phone (item 331d).** The phone's share sheet (`packages/mobile-ui/src/frame/ShareChatSheet.tsx`, opened from an open
+cloud chat's Share and from Share in a cloud chat's row menu) uses only `chatLinkAsk` and `chatLinkDecide`, and reads
+`chatLinks` only to learn what a lost decision did. It shares with details hidden, and shows the address with Copy, not the
+system share sheet yet. Only an owner is shown Share; a helper is refused `not_yours` by the routes as well.
+
+**Not built yet.** Sharing an artifact's link from the phone; the phone's details choice and its system share sheet; a
+helper sharing a chat they made (they make none of Buddy's today, so the routes refuse a helper every ask and decision);
+and a way for someone who is not the owner to report a link.
 
 ## Chat
 
