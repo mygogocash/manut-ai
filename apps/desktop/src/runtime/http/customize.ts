@@ -48,6 +48,7 @@ export function teamRoutineRow(r: TeamRoutine): RoutineRow {
     nightReplies: r.allowance && { from: r.allowance.from, to: r.allowance.to, timeZone: r.allowance.timeZone, since: r.allowance.grantedAt / 1000 },
     nightRepliesAllowable: r.allowable,
     nightWindow: r.allowable ? windowOf(r.trigger) : null,
+    allowanceOffer: r.allowanceOffer,
   };
 }
 
@@ -81,5 +82,6 @@ function scheduleRows(snapshot: ShopSnapshot): RoutineRow[] {
     nightReplies: null,
     nightRepliesAllowable: false,
     nightWindow: null,
+    allowanceOffer: false,
   }));
 }

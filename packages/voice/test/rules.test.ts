@@ -144,6 +144,9 @@ describe("an answer read aloud", () => {
     expect(chunks("one\n\ntwo")).toEqual(["one", "two"]);
   });
 
+  /** How long the three 50k-character inputs below may take together, in milliseconds. */
+  const LINEAR_BUDGET_MS = 250;
+
   it("handles 50k unclosed markdown link/image brackets and repeated empty labels in linear time without ReDoS", () => {
     speakable("![alt](https://example.com) [text](https://example.com)");
     const evilLinks = `${"[".repeat(50_000)}!`;
@@ -153,7 +156,9 @@ describe("an answer read aloud", () => {
     expect(speakable(evilLinks)).toBe(evilLinks);
     expect(speakable(evilImages)).toBe(evilImages);
     expect(speakable(evilEmptyLabels)).toBe(evilEmptyLabels);
-    expect(performance.now() - t0).toBeLessThan(25);
+    // The budget is far above a linear scan (a few milliseconds) and far below the old backtracking regexes, which took
+    // 1.8 seconds on these inputs. 25 ms failed on a busy CI runner at 27.6 ms (9 Dec 2026) with the linear code in place.
+    expect(performance.now() - t0).toBeLessThan(LINEAR_BUDGET_MS);
     expect(speakable("See [](ignored) and [the list](https://example.com/orders)")).toBe("See [](ignored) and the list");
   });
 });
