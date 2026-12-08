@@ -89,6 +89,7 @@ import { make } from "./ja/make";
 import { mark } from "./ja/mark";
 import { mcp } from "./ja/mcp";
 import { md } from "./ja/md";
+import { member } from "./ja/member";
 import { memory } from "./ja/memory";
 import { mention } from "./ja/mention";
 import { menu } from "./ja/menu";
@@ -291,6 +292,7 @@ export const ja: Record<Key, string> = {
   ...mark,
   ...mcp,
   ...md,
+  ...member,
   ...memory,
   ...mention,
   ...menu,
