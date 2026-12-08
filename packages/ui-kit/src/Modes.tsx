@@ -30,6 +30,8 @@ export interface ModesProps {
   onChange: (value: string) => void;
   /** what is being chosen, read out for the group */
   label: string;
+  /** Optional element id describing the radio group (such as a live sample sentence under the row). */
+  describedBy?: string;
   disabled?: boolean;
   testId?: string;
   /** More classes for the group: the kit's Segmented adds the board's hover, focus and disabled states with one. */
@@ -41,7 +43,7 @@ export interface ModesProps {
 
 const STEP: Record<string, number> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
 
-export function Modes({ value, options, onChange, label, disabled, testId, className, arrows }: ModesProps) {
+export function Modes({ value, options, onChange, label, describedBy, disabled, testId, className, arrows }: ModesProps) {
   const off = (o: ModesOption | undefined) => !o || !!disabled || !!o.disabled;
   const move = (e: KeyboardEvent<HTMLDivElement>) => {
     if (disabled || e.altKey || e.ctrlKey || e.metaKey) return;
@@ -71,7 +73,7 @@ export function Modes({ value, options, onChange, label, disabled, testId, class
     if (o.value !== value) onChange(o.value);
   };
   return (
-    <div className={className ? `ui-modes ${className}` : "ui-modes"} role="radiogroup" aria-label={label} data-testid={testId} onKeyDown={arrows ? move : undefined}>
+    <div className={className ? `ui-modes ${className}` : "ui-modes"} role="radiogroup" aria-label={label} aria-describedby={describedBy} data-testid={testId} onKeyDown={arrows ? move : undefined}>
       {options.map((o) => {
         const on = o.value === value;
         // only this choice is off: it stays reachable and says why (the group's own `disabled` still turns every choice off)

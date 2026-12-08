@@ -15,6 +15,7 @@ import { ownerLineTenantRoute } from "./owner-line-store";
 import { peopleTenantRoute, wipePeopleTenant } from "./people-store";
 import { pilotTenantRoute, wipePilotTenant } from "./pilot-store";
 import { pausedReminder, type RoutineState, routineStateKey, routineTenantRoute, wipeRoutineTenant } from "./routine-store";
+import { answerStyleTenantRoute, wipeAnswerStyleTenant } from "./answer-style-store";
 import { summaryTenantRoute, wipeSummaryTenant } from "./summary-store";
 import { takeUnheard, updatesTenantRoute, wipeUpdatesTenant } from "./update-store";
 import type { TenantDataEnv } from "./tenant-data";
@@ -296,6 +297,10 @@ export class TenantObject extends DurableObject {
     // The owner's switch for Manut's daily summary, which posts to the feed above (summary-store.ts).
     if (url.pathname === "/summary") {
       return summaryTenantRoute(this.ctx.storage, request, url);
+    }
+    // The workspace's answer style (item 237x, Settings › How Manut answers): tone, length and bounded instructions.
+    if (url.pathname === "/answer-style") {
+      return answerStyleTenantRoute(this.ctx.storage, request, url);
     }
     // Buddy's chat with the owner: its threads, their messages and the hour's count (chat-store.ts). A kept exchange and a
     // removed thread ping the live feed (item 342a), so a phone shows Manut's answer, sent from another device, without
@@ -626,8 +631,13 @@ export class TenantObject extends DurableObject {
     wipeNotifyTenant(this.ctx.storage, body.tenant);
     await wipeUpdatesTenant(this.ctx.storage, body.tenant);
     await wipeSummaryTenant(this.ctx.storage, body.tenant);
+    const wipedTenant = body.tenant;
     const tombstone = { deletedAt: new Date().toISOString(), tasksWiped: ids.length };
-    await this.ctx.storage.put(`tomb:${body.tenant}`, tombstone);
+    // Persist the tombstone and delete the answer style atomically so no concurrent style PUT can commit after wipe.
+    this.ctx.storage.transactionSync(() => {
+      this.ctx.storage.kv.put(`tomb:${wipedTenant}`, tombstone);
+      wipeAnswerStyleTenant(this.ctx.storage, wipedTenant);
+    });
     // The shop is gone, and so is every session that followed it: its sockets close, and each desktop learns why from
     // its next read.
     this.feed.closeAll(FEED_CLOSE.shopDeleted, "shop_deleted");

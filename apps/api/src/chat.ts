@@ -48,6 +48,7 @@ import { buildBuddyChat, type ChatAttached, type ChatFile } from "@manut/agent-p
 // masked the same way on every surface.
 import { maskSecrets } from "@manut/mask-secrets";
 import { emptyState } from "@manut/shop-memory";
+import { readWorkspaceAnswerStyle } from "./answer-style";
 import { sha256Hex } from "./auth";
 import { readJsonBody } from "./body";
 import { CHAT_FILE_MEDIA_TYPES, chatFileBytes, MAX_CHAT_FILE_BASE64_CHARS, MAX_CHAT_FILE_BYTES, measureChatFile } from "./chat-files";
@@ -351,6 +352,8 @@ async function sendMessage(request: Request, url: URL, env: ChatEnv, flags: Chat
   if (!consented) return json({ error: "consent_required" }, 403);
   const facts = await usableFacts(env, caller.shop);
   if (!facts.ok) return json({ error: "chat_unavailable" }, 503);
+  const answerStyle = await readWorkspaceAnswerStyle(env, caller.shop);
+  if (!answerStyle.ok) return json({ error: "chat_unavailable" }, 503);
 
   const model = await modelOf(env, caller.shop);
   if (model === null) return json({ error: "chat_unavailable" }, 503);
@@ -383,6 +386,7 @@ async function sendMessage(request: Request, url: URL, env: ChatEnv, flags: Chat
     model,
     maxOutputTokens: CHAT_MAX_OUTPUT_TOKENS,
     mask: maskSecrets,
+    ...(answerStyle.style.updatedAt !== null ? { answerStyle: answerStyle.style } : {}),
   });
   // The owner's message is capped far below the request's limit, so this is the builder refusing input it was never meant
   // to be given, not anything the owner did.

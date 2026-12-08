@@ -22,6 +22,7 @@ export const PAGES_META: PageMeta[] = [
   { id: "updates", label: "set.updates", icon: "rotate-cw", where: "everyday", group: "app" },
   { id: "remote", label: "set.remote", icon: "smartphone", where: "hood" },
   { id: "machines", label: "set.machines", icon: "hard-drive", where: "hood" },
+  { id: "answers", label: "ans.page", icon: "message", where: "everyday", group: "shop" },
   { id: "sharing", label: "shr.page", icon: "globe", where: "everyday", group: "shop" },
   { id: "terminal", label: "set.terminal", icon: "terminal", where: "hood" },
   { id: "code", label: "codevisit.settings", icon: "laptop", where: "hood" },
