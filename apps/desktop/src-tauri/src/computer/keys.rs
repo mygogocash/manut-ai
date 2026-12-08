@@ -117,7 +117,7 @@ fn key_of(word: &str) -> Option<&'static str> {
 /// The name in [`CHARS`] of a character a key types, in lower case, or None for one a key press never names.
 fn char_key(c: char) -> Option<&'static str> {
     let c = c.to_lowercase().next().unwrap_or(c);
-    CHARS.iter().copied().find(|k| k.chars().next() == Some(c))
+    CHARS.iter().copied().find(|k| k.starts_with(c))
 }
 
 /// `text` as one chord: modifiers and exactly one key, joined by `+`, in any case. Anything else is refused with a

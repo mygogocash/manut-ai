@@ -1,6 +1,7 @@
 // Display-only reading of a clarify choice, and the digit keys that pick one. The answer sent back to Hermes is
 // always the original choice string; nothing here changes it.
 import { composing } from "../../lib/ime";
+import { endsWithAsciiCI } from "../../lib/linearText";
 
 export interface ParsedChoice {
   title: string;
@@ -10,12 +11,15 @@ export interface ParsedChoice {
   recommended: boolean;
 }
 
-const BADGE = /\s*\((?:Recommended|권장)\)$/i;
+function stripBadge(text: string): string {
+  const suffixLen = endsWithAsciiCI(text, text.length, "(recommended)") ? 13 : text.endsWith("(권장)") ? 4 : 0;
+  return suffixLen > 0 ? text.slice(0, text.length - suffixLen).trimEnd() : text;
+}
 
 export function parseChoice(raw: string): ParsedChoice {
   let text = raw.trim();
   let recommended = false;
-  const stripped = text.replace(BADGE, "");
+  const stripped = stripBadge(text);
   if (stripped && stripped !== text) {
     text = stripped;
     recommended = true;

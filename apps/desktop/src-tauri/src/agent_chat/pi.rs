@@ -522,11 +522,7 @@ impl Adapter for Pi {
                         let label = pi_model(d)["label"].clone();
                         st.emit(ev("session.info", json!({"model": label})));
                     }
-                    "prompt" => {
-                        if s(d, "disposition") == "handled" {
-                            self.end(&mut st);
-                        }
-                    }
+                    "prompt" if s(d, "disposition") == "handled" => self.end(&mut st),
                     _ => {}
                 }
             }
@@ -1116,7 +1112,7 @@ mod tests {
         assert_eq!(s(of(&st.events, "session.info")[0], "model"), "", "\"unknown\" is not a model name");
         assert_eq!(of(&st.events, "session.models")[0]["options"], json!([]));
         p.on_input(Input::send("2+2")).unwrap();
-        let st = run(&mut p, &real("pi-signed-out.jsonl").iter().map(|l| l.replace("manut-3", "manut-3")).collect::<Vec<_>>());
+        let st = run(&mut p, &real("pi-signed-out.jsonl"));
         let e = ends(&st.events);
         assert_eq!(e[0], ("error".to_string(), "pi is not signed in. Open Terminal and run /login, then Restart.".to_string()));
         // a model change it refuses is a note, not a crash

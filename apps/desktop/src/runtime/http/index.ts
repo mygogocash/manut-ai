@@ -13,7 +13,7 @@
 import { t } from "../../i18n";
 import type { BridgeError, BridgeEvent, EventName, EventOf, Op, OpParams, OpResult } from "../../lib/protocol";
 import type { RuntimeAdapter, RuntimeCapabilities, RuntimeStatus } from "../adapter";
-import { OpError } from "../mock/host";
+import { OpError } from "../opError";
 import { readRuntimeSetting } from "../setting";
 import { ShopCache } from "./cache";
 import type { OwnerLink } from "./connections";
@@ -146,9 +146,25 @@ export function shopCache(): ShopCache {
   return (saved ??= new ShopCache(shellCacheStore()));
 }
 
-/** Forgets the saved read of the shop. Signing out, a session the API ended, a new sign-in over another session, and
- *  Settings moving the choice off the shop all call it. */
+const forgetListeners = new Set<() => void>();
+
+/** Registers a synchronous cleanup callback that runs whenever `forgetShop()` ends a session's local state (sign-out,
+ *  session expiry, account deletion, or switching away from the connected workspace). */
+export function onForgetShop(fn: () => void): () => void {
+  forgetListeners.add(fn);
+  return () => forgetListeners.delete(fn);
+}
+
+/** Forgets the saved read of the shop and notifies local cleanup hooks. Signing out, a session the API ended, a new
+ *  sign-in over another session, and Settings moving the choice off the shop all call it. */
 export function forgetShop(): Promise<void> {
+  for (const fn of forgetListeners) {
+    try {
+      fn();
+    } catch {
+      /* one listener's failure never blocks clearing the saved read of the shop */
+    }
+  }
   return shopCache().clear();
 }
 

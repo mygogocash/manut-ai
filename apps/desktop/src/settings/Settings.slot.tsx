@@ -158,6 +158,15 @@ export default function Settings({ page }: SlotProps["settings"]) {
     body.current?.scrollTo?.({ top: 0 });
   }, [query]);
   useEffect(() => () => scopeTo(null), []);
+  // When Settings resolves lazily inside an already-mounted SettingsWindow, SettingsWindow focused its own dialog box
+  // while the tab list was still loading. Move focus onto the selected tab once mounted so arrow keys work right away,
+  // without stealing focus if a sub-page or the user has already focused another control inside the window.
+  useEffect(() => {
+    const win = document.querySelector<HTMLElement>('[data-testid="settings-window"]');
+    if (win && document.activeElement === win) {
+      win.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
+    }
+  }, []);
   const sought = useRef<string | null>(null);
   const was = useRef(marked);
   useEffect(() => {

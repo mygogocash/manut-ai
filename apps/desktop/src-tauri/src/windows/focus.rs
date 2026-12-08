@@ -154,9 +154,8 @@ impl Registry {
         self.publish(caller, input)?;
         Ok(candidate
             .filter(|title| self.focus.title.as_deref() != Some(title.as_str()))
-            .map(|title| {
+            .inspect(|title| {
                 self.focus.title = Some(title.clone());
-                title
             }))
     }
 }

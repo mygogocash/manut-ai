@@ -319,3 +319,55 @@ test("a lane's folder with changes is kept when its session closes, listed with 
   await expect(page.getByTestId("kept-lane")).toHaveCount(0);
   expect((await calls(page)).filter((c) => c.op === "lane.remove")).toEqual([expect.objectContaining({ path: dir, branch: "kit/thai-date-format", size: 3 })]);
 });
+
+test("names each failing and passing pull request check on the lane row and top bar (item 237r)", async ({ page }) => {
+  await page.evaluate((root) => {
+    const repo = "you/northlight-portal";
+    const now = Math.floor(Date.now() / 1000);
+    (window as any).__manutTasks = {
+      remotes: { [root]: { source: "github", repo } },
+      boards: {
+        [`github:${repo}`]: [
+          {
+            number: 12,
+            title: "Add a PromptPay QR to the checkout",
+            state: "open",
+            url: `https://github.com/${repo}/pull/12`,
+            labels: [],
+            author: "you",
+            created: now - 3600,
+            updated: now - 600,
+            checks: {
+              passed: 1,
+              failed: 1,
+              pending: 0,
+              total: 2,
+              items: [
+                { name: "lint", state: "failed" },
+                { name: "Tests", state: "passed" },
+              ],
+            },
+            head: "kit/add-promptpay-qr-checkout",
+            same: true,
+            from: repo,
+            review: "",
+            conflict: false,
+            base: "main",
+          },
+        ],
+      },
+    };
+  }, ROOT);
+  const id = await startIn(page, "Add a PromptPay QR to the checkout.");
+  await openCode(page);
+  const row = lane(page, id);
+  await expect(row.getByTestId("lane-pr")).toHaveText("Pull request #12 (Open)");
+  await expect(row.getByTestId("lane-pr-checks")).toHaveText("lint failed. Tests passed.");
+  await expect(row.getByTestId("lane-pr-checks")).toHaveAttribute("data-tone", "fail");
+  await expect(row.getByTestId("lane-fix")).toHaveText("Ask Kit to fix it");
+
+  // Opening the lane names the failing check in the top bar beside Merge too.
+  await row.locator(".rowl").click();
+  await expect(page.getByTestId("lane-step-checks")).toHaveText("lint failed");
+  await expect(page.getByTestId("lane-step-checks")).toHaveAttribute("data-tone", "fail");
+});

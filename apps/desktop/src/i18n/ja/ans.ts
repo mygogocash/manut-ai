@@ -17,4 +17,8 @@ export const ans: Record<keyof typeof en, string> = {
   "ans.failHalfPlain": "回答が途中で止まりました。",
   "ans.failNone": "回答が届きませんでした: {why}",
   "ans.failNonePlain": "回答が届きませんでした。",
+  "ans.working": "{name} が作業中: {line}",
+  "ans.versionOf": "回答 {n} / {m}",
+  "ans.versionPrev": "前の回答",
+  "ans.versionNext": "次の回答",
 };

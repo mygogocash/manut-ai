@@ -586,7 +586,21 @@ function Google({ w, api, now }: { w: SitesWords; api: SitesApi; now: () => numb
               <p>{w.connectOpen}</p>
               {/* Google's own page, in the browser's own window: never inside this page, and with no referrer. */}
               <p>
-                <a className="k-link pc-go" href={consent} target="_blank" rel="noopener noreferrer" data-testid="google-consent-link">
+                <a
+                  className="k-link pc-go"
+                  href={consent}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-testid="google-consent-link"
+                  onClick={
+                    api.openExternal
+                      ? (event) => {
+                          event.preventDefault();
+                          api.openExternal?.(consent);
+                        }
+                      : undefined
+                  }
+                >
                   {w.connectLink}
                 </a>
               </p>

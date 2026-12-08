@@ -11,6 +11,7 @@ import { Composer } from "../src/chat/Composer";
 import { CloudAsk } from "../src/cloud/CloudPages";
 import { refusalOf } from "../src/cloud/companion";
 import { PhoneFrame } from "../src/frame";
+import { eraseWhenSettled, keepRead, keptCopyOf, otherWriteOn, sameCopy } from "../src/offline/model";
 import { Drawer } from "../src/frame/Drawer";
 import type { PhoneChat } from "../src/frame/model";
 import { cloudReadsEn } from "../src/strings/cloudReads";
@@ -58,6 +59,28 @@ function routes(handler: (r: CloudRequest) => CloudReply | undefined) {
 function reads(client: ReturnType<typeof cloudClient>, ended: () => void) {
   return renderHook(() => useWorkspaceReads({ client, workspace: OWNER, ended, offline: null, keepWords: { you: "You", manut: "Manut" }, feedWords: null, reason: "r" }));
 }
+
+describe("the previous workspace's reads on the switch render (CodeRabbit on #766)", () => {
+  it("shows nothing of workspace A on the first render under B", async () => {
+    const { client } = routes((r) =>
+      r.path === "/v1/web/chat/threads" ? { status: 200, body: { threads: [{ id: "th-a", title: "A's secret order", kind: "task", updatedAt: "2026-12-07T01:00:00Z" }] } } : undefined,
+    );
+    const other: CloudWorkspace = { ...OWNER, id: "t_2", name: "Noi Studio" };
+    const seen: string[] = [];
+    const hook = renderHook(
+      ({ workspace }: { workspace: CloudWorkspace }) => {
+        const got = useWorkspaceReads({ client, workspace, ended: () => {}, offline: null, keepWords: { you: "You", manut: "Manut" }, feedWords: null, reason: "r" });
+        if (workspace.id === "t_2" && got.threads.state === "ok") seen.push(workspace.id);
+        return got;
+      },
+      { initialProps: { workspace: OWNER } },
+    );
+    await waitFor(() => expect(hook.result.current.threads.state).toBe("ok"));
+    // The render where the workspace has changed but its load has not begun: A's list must not be on offer.
+    hook.rerender({ workspace: other });
+    expect(seen).toEqual([]);
+  });
+});
 
 describe("the account check after a refusal (#571)", () => {
   it("is asked after an approvals 403 that is not owner_only, and not after owner_only", async () => {
@@ -252,5 +275,63 @@ describe("Home on a signed-in phone (#571)", () => {
     const card = await screen.findByTestId("phone-home-needs");
     expect(card.textContent).toContain("1 waiting");
     expect(card.textContent).toContain("Ask req-b");
+  });
+});
+
+describe("the offline copy's owner after overlapping writes (CodeRabbit on #766)", () => {
+  const SCOPE_A = { person: "o-1", workspace: "t_a" };
+  const SCOPE_B = { person: "o-1", workspace: "t_b" };
+  const READ = { threads: [{ id: "cht-1", title: "Order", at: 1 }], messages: [], feed: [] } as never;
+
+  /** A store whose puts settle only when the test says, and which says when each put begins. */
+  function gatedStore() {
+    const puts: Array<{ workspace: string; settle: (ok: boolean) => void }> = [];
+    const store = {
+      status: async () => ({ ok: true, value: { on: true, bytes: 0 } }),
+      put: (scope: { workspace: string }) => new Promise((resolve) => {
+        puts.push({ workspace: scope.workspace, settle: (ok) => resolve(ok ? { ok: true, value: { on: true, bytes: 0 } } : { ok: false, refusal: "failed" }) });
+      }),
+    };
+    return { store: store as never, puts };
+  }
+  const keep = (store: never, scope: typeof SCOPE_A) => keepRead(store, scope, READ, 1, "r", 0);
+
+  it("makes writes in the order they were asked, so the copy on the disk is the last one asked", async () => {
+    const { store, puts } = gatedStore();
+    const first = keep(store, SCOPE_A);
+    const second = keep(store, SCOPE_B);
+    await waitFor(() => expect(puts.map((p) => p.workspace)).toEqual(["t_a"]));
+    // B's put has not begun while A's is open, so the store can never commit B before A.
+    await act(async () => puts[0]!.settle(true));
+    await waitFor(() => expect(puts.map((p) => p.workspace)).toEqual(["t_a", "t_b"]));
+    expect(keptCopyOf(store)).toEqual(SCOPE_A);
+    await act(async () => puts[1]!.settle(true));
+    await Promise.all([first, second]);
+    expect(keptCopyOf(store)).toEqual(SCOPE_B);
+  });
+
+  it("counts a write from any producer of the copy, and keeps one owed erasure for each workspace", async () => {
+    const { store, puts } = gatedStore();
+    const writing = keep(store, SCOPE_A);
+    await waitFor(() => expect(puts).toHaveLength(1));
+    expect(otherWriteOn(store, "o-1", "t_b")).toBe(true);
+    expect(otherWriteOn(store, "o-1", "t_a")).toBe(false);
+    const erasedB = vi.fn();
+    const erasedC = vi.fn();
+    eraseWhenSettled(store, "o-1", "t_b", erasedB);
+    eraseWhenSettled(store, "o-1", "t_c", erasedC);
+    expect(erasedB).not.toHaveBeenCalled();
+    await act(async () => puts[0]!.settle(false));
+    await writing;
+    // The second removal did not replace the first: both run once the write has settled.
+    expect(erasedB).toHaveBeenCalledTimes(1);
+    expect(erasedC).toHaveBeenCalledTimes(1);
+  });
+
+  it("tells another person's copy of the same workspace from this one's", () => {
+    expect(sameCopy({ person: "o-2", workspace: "t_a" }, "o-1", "t_a")).toBe(false);
+    expect(sameCopy({ person: "o-1", workspace: "t_a" }, "o-1", "t_a")).toBe(true);
+    // A deletion that knows no person is matched by the workspace alone.
+    expect(sameCopy({ person: "o-2", workspace: "t_a" }, null, "t_a")).toBe(true);
   });
 });

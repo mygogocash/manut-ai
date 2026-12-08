@@ -9,7 +9,17 @@ import { CostLine } from "./Header";
 import { spentWords, usageWords } from "./costWords";
 
 const T0 = 1_800_000_000_000;
-const text = (html: string) => html.replace(/<[^>]+>/g, "").replace(/&#x27;/g, "'");
+/** Extracts visible text from `renderToString` markup without single-pass regex tag stripping. */
+function text(html: string): string {
+  let out = "";
+  let depth = 0;
+  for (const ch of html) {
+    if (ch === "<") depth += 1;
+    else if (ch === ">" && depth > 0) depth -= 1;
+    else if (depth === 0) out += ch;
+  }
+  return out.replaceAll("&#x27;", "'");
+}
 
 describe("the words for what was used", () => {
   it("writes money from integer satang first, then tokens, each only when reported", () => {
