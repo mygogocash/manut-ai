@@ -75,7 +75,61 @@
   outline: none;
 }
 
-/* The job canvas: header, then the body that scrolls, then the box. */
+/* The job canvas: optional multi-job tabs, header, then the body that scrolls, then the box. */
+.cv-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 12px 0 18px;
+  border-bottom: 1px solid var(--line-soft);
+  overflow-x: auto;
+  flex: none;
+}
+.cv-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 200px;
+  padding: 6px 10px 8px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--aui-muted);
+  font: inherit;
+  font-size: var(--fs-13);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.cv-tab:hover {
+  color: inherit;
+}
+.cv-tab[aria-selected="true"] {
+  color: inherit;
+  font-weight: 600;
+  border-bottom-color: var(--aui-focus);
+}
+.cv-tab:focus-visible {
+  outline: 2px solid var(--aui-focus);
+  outline-offset: -2px;
+  border-radius: var(--rad);
+}
+.cv-tab-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: var(--rad-pill);
+  background: var(--aui-blue);
+}
+.cv-tab-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cv-panel {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
 .canvas .cv {
   flex: 1 1 auto;
   min-height: 0;
@@ -124,6 +178,11 @@
   flex-direction: column;
   gap: 14px;
   padding: 16px 18px;
+}
+/* The body scrolls; its parts keep their own height. Left to shrink, a form taller than the room left (Something was wrong with
+   its quick picks, item 237o) was squeezed to it and drew over the steps under it. */
+.cv-body > * {
+  flex-shrink: 0;
 }
 .canvas .cv .you {
   align-self: flex-end;
@@ -233,8 +292,90 @@
 .cv-steph[aria-expanded="true"] .cv-words {
   display: block;
 }
-.cv-step[data-state="stopped"] .cv-words {
+.cv-step[data-state="stopped"] .cv-words,
+.cv-step[data-state="skipped"] .cv-words {
   text-decoration: line-through;
+  color: var(--aui-muted);
+}
+/* What a job offers after it failed, stopped part-way or was cancelled (item 237o), under its steps. */
+.cv-next {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+.cv-next .hint {
+  flex-basis: 100%;
+  margin: 0;
+}
+/* Upcoming planned steps reported by the runtime (item 325b): hollow circle and dashed outline, never expanded. */
+.cv-step[data-state="planned"] {
+  border-style: dashed;
+  background: transparent;
+  color: var(--aui-muted);
+}
+.cv-step[data-state="planned"] .cv-step-planned {
+  cursor: default;
+}
+.cv-step[data-state="planned"] .cv-mark {
+  border: 1.5px solid var(--aui-muted);
+  background: transparent;
+}
+/* Step-by-step Replay scrubber (item 325b): highlights the scrubbed step and dims later steps without mutating the job. */
+.cv-step[data-scrub="current"] {
+  border-color: var(--aui-focus);
+  background: var(--bluebg);
+}
+.cv-step[data-scrub="after"] {
+  opacity: 0.45;
+}
+.cv-scrub {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-lg);
+  background: var(--aui-surface);
+}
+.cv-scrub-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-13);
+}
+.cv-scrub-title {
+  font-weight: 600;
+}
+.cv-scrub-close {
+  margin-left: auto;
+}
+.cv-scrub-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.cv-scrub-range {
+  flex: 1 1 auto;
+  min-width: 0;
+  accent-color: var(--aui-focus);
+}
+.cv-scrub-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line-soft);
+}
+.cv-scrub-words,
+.cv-scrub-saw {
+  margin: 0;
+  font-size: var(--fs-13);
+  overflow-wrap: anywhere;
+}
+.cv-scrub-saw {
+  white-space: pre-wrap;
   color: var(--aui-muted);
 }
 .cv-step .hint,

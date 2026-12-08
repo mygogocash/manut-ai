@@ -50,6 +50,9 @@ async function onDisk(page: Page, path = "src/main.ts") {
 /** How many times the shell was asked to write a file: the stand-in logs a save only when it wrote. */
 const saves = (page: Page) => page.evaluate(() => ((window as any).__manutSessionCalls ?? []).filter((c: any) => c.op === "lane.file.save").length as number);
 test.beforeEach(async ({ page }) => {
+  // Wide enough that the Files tree sits beside the file: a lane pane under 560px folds it behind a button (item 352).
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.clock.install();
   await page.addInitScript((root) => {
     localStorage.removeItem("manut.lane.pane");
     localStorage.removeItem("manut.files.autosave");
@@ -207,11 +210,12 @@ test("auto save is off at first, and turned on it writes a draft that waited, a 
   await expect(box).not.toBeChecked();
   await expect(page.getByTestId("lane-file-auto-hint")).toHaveCount(0);
   // off: the draft waits as long as the person likes, and the file is as it was
-  await page.waitForTimeout(1500);
+  await page.clock.runFor(1500);
   expect(await onDisk(page)).toBe("const original = 1;\n");
   expect(await saves(page)).toBe(0);
   await box.check();
   await expect(page.getByTestId("lane-file-auto-hint")).toContainText("never replaces a file that changed on disk");
+  await page.clock.runFor(1100);
   await expect.poll(() => onDisk(page)).toBe("first words");
   await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
   expect(await saves(page)).toBe(1);
@@ -230,10 +234,11 @@ test("auto save writes once for a burst of typing, and not again for a draft tha
   await page.keyboard.press(`${mod}+a`);
   // each key starts the second again, so a burst with a short gap between its keys is one write, after the last
   await page.keyboard.type("one two three four", { delay: 40 });
+  await page.clock.runFor(1100);
   await expect.poll(() => onDisk(page)).toBe("one two three four");
   await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
   expect(await saves(page)).toBe(1);
-  await page.waitForTimeout(1500);
+  await page.clock.runFor(1500);
   expect(await saves(page)).toBe(1);
 });
 
@@ -242,7 +247,9 @@ test("auto save leaves a file that changed on disk alone, pauses, and does not s
   await edit(page, "my draft");
   await disk(page, "src/main.ts", "agent changed the file");
   await page.getByTestId("lane-file-autosave").check();
+  await expect(page.getByTestId("lane-file-auto-hint")).toBeVisible();
   // a second after it was turned on, the draft meets a file that is not the one it began from
+  await page.clock.runFor(1100);
   const banner = page.getByTestId("lane-file-conflict");
   await expect(banner).toBeVisible();
   await expect(page.getByTestId("lane-file-auto-paused")).toContainText("Auto save is paused");
@@ -251,7 +258,7 @@ test("auto save leaves a file that changed on disk alone, pauses, and does not s
   // Keep editing is an answer to the banner and not a request to try again
   await banner.getByRole("button", { name: "Keep editing", exact: true }).click();
   await expect(banner).toHaveCount(0);
-  await page.waitForTimeout(2000);
+  await page.clock.runFor(2000);
   await expect(banner).toHaveCount(0);
   await expect(page.getByTestId("lane-file-auto-paused")).toBeVisible();
   expect(await onDisk(page)).toBe("agent changed the file");
@@ -311,11 +318,12 @@ test("where storage refuses the choice, the switch still follows the person, and
   await source.click();
   await page.keyboard.press(`${mod}+a`);
   await page.keyboard.type("typed while it is off");
-  await page.waitForTimeout(1500);
+  await page.clock.runFor(1500);
   expect(await saves(page)).toBe(0);
   // turned on again, it is what storage says already, so the next start agrees and the note goes; the draft that waited is then written
   await box.check();
   await expect(box).toBeChecked();
   await expect(note).toHaveCount(0);
+  await page.clock.runFor(1100);
   await expect.poll(() => onDisk(page)).toBe("typed while it is off");
 });

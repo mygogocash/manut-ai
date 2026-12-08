@@ -2,43 +2,58 @@
 // (`session_close_all`). The shell's half (a ring of each terminal's output with its modes, kept across the load, and the adoption)
 // is tested in Rust with real programs (`sessions/keep.rs`); here a stand-in shell answers, and what is asserted is what the page
 // names and asks: which terminals its reset keeps, that it adopts each under the saved name, and that it never keeps one it will not take up.
-import { beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test } from "vitest";
 import { createStore, type BridgeLike } from "../state/store";
 import { createSessions } from "./sessions";
 import { MockHost, type SessionHost } from "./host";
 import { TauriHost } from "./host.tauri";
 import { plainModes, type DaemonAdopted } from "./term/daemon";
 import type { SavedSession } from "../app/resume";
+import { closeTerminalTab, onPendingPanelClose, resetTermPanel } from "../terminal/state";
+import { exitLocalKeep, registerLocalKeep, resetLocalKeep, type LocalKeepGlobals } from "./localKeepMock";
 import { setLang } from "../i18n";
 
 const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
 const LOCAL = "local-00000001deadbeef";
+const PANEL_LOCAL = "local-00000001cafebabe";
 const HELPER = "s12-0123456789abcdef";
 const saved = (over: Partial<SavedSession> = {}): SavedSession => ({ id: "s1", agent: "shell", cwd: "/w/project", startedAt: 1, running: true, view: "terminal", daemon: LOCAL, ...over });
 
 beforeEach(() => {
   setLang("en");
   (globalThis as { localStorage?: unknown }).localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+  resetTermPanel();
 });
 
-async function rig(rows: SavedSession[]) {
+afterEach(() => {
+  resetTermPanel();
+});
+
+async function rig(rows: SavedSession[], opts: { manual?: boolean; holdReset?: () => Promise<void> } = {}) {
   const g: ConstructorParameters<typeof MockHost>[0] = { __manutMockAgents: ["claude", "codex"] };
   const host: SessionHost = new MockHost(g);
   const resets: { keep?: string[]; terminals?: string[] }[] = [];
   const adopted: string[] = [];
+  const closed: number[] = [];
+  let nextAdopted = 40;
   host.reset = async (keep?: string[], terminals?: string[]) => {
     resets.push({ keep, terminals });
+    if (opts.holdReset) await opts.holdReset();
   };
   host.daemonAdopt = async (id: string): Promise<DaemonAdopted> => {
     adopted.push(id);
-    return { id: 41, label: "terminal", folder: "/w/project", cols: 80, rows: 24, startedAtMs: 1, dropped: 0, running: true, modes: plainModes(), replay: new TextEncoder().encode("still here\r\n") };
+    return { id: ++nextAdopted, label: "terminal", folder: "/w/project", cols: 80, rows: 24, startedAtMs: 1, dropped: 0, running: true, modes: plainModes(), replay: new TextEncoder().encode("still here\r\n") };
+  };
+  host.close = async (id: number) => {
+    closed.push(id);
+    return true;
   };
   const store = createStore(bridge);
   const sessions = createSessions(host, () => store);
-  sessions.restore(rows);
+  sessions.restore(rows, opts.manual);
   await new Promise<void>((done) => setTimeout(done, 0));
   await new Promise<void>((done) => setTimeout(done, 0));
-  return { sessions, resets, adopted };
+  return { sessions, resets, adopted, closed };
 }
 
 // The adoption itself runs when a row's terminal is mounted, which a store test has no view for: it is tested in `adopt.test.ts`, over a
@@ -134,4 +149,103 @@ test("a failed chat cleanup does not reject the reset until the terminals' clean
   await reset;
   expect(finished).toBe(true);
   expect(rejected).toBe(true);
+});
+
+// Item 214b: closing a kept terminal row before adoption runs ends it on this page, after reset has detached it.
+test("closing a kept local terminal row before adoption runs adopts and closes it on this page", async () => {
+  const t = await rig([saved()]);
+  expect(t.adopted).toEqual([]);
+  expect(t.closed).toEqual([]);
+  t.sessions.close("s1");
+  await new Promise<void>((done) => setTimeout(done, 0));
+  await new Promise<void>((done) => setTimeout(done, 0));
+  expect(t.adopted).toEqual([LOCAL]);
+  expect(t.closed).toEqual([41]);
+  expect(t.sessions.getState().list).toEqual([]);
+});
+
+test("closing a kept helper terminal row before adoption runs stops it and hides it from orphan offers", async () => {
+  const t = await rig([saved({ daemon: HELPER })]);
+  t.sessions.close("s1");
+  await new Promise<void>((done) => setTimeout(done, 0));
+  await new Promise<void>((done) => setTimeout(done, 0));
+  expect(t.adopted).toEqual([HELPER]);
+  expect(t.closed).toEqual([41]);
+  expect(t.sessions.keptIds().has(HELPER)).toBe(true);
+});
+
+test("closing a kept terminal row while reset is still in flight waits for reset before closing it", async () => {
+  let releaseReset!: () => void;
+  const resetGate = new Promise<void>((resolve) => (releaseReset = resolve));
+  const t = await rig([saved()], { holdReset: () => resetGate });
+  t.sessions.close("s1");
+  await new Promise<void>((done) => setTimeout(done, 10));
+  // Must not call daemonAdopt before session_close_all has finished detaching the kept terminal.
+  expect(t.adopted).toEqual([]);
+  expect(t.closed).toEqual([]);
+  releaseReset();
+  await new Promise<void>((done) => setTimeout(done, 10));
+  expect(t.adopted).toEqual([LOCAL]);
+  expect(t.closed).toEqual([41]);
+});
+
+// Item 214b: bottom panel shells kept locally across a page load are named to reset and stopped if closed pre-adoption.
+test("restored bottom panel shells are named to reset even when SESSIONS is empty, and omitted on manual restore", async () => {
+  resetTermPanel(JSON.stringify({ tabs: [{ key: 1, cwd: "/w/project", daemon: PANEL_LOCAL }], active: 1 }));
+  const normal = await rig([]);
+  expect(normal.resets).toHaveLength(1);
+  expect(normal.resets[0].terminals).toEqual([PANEL_LOCAL]);
+
+  resetTermPanel(JSON.stringify({ tabs: [{ key: 1, cwd: "/w/project", daemon: PANEL_LOCAL }], active: 1 }));
+  const both = await rig([saved()]);
+  expect(both.resets[0].terminals).toEqual([LOCAL, PANEL_LOCAL]);
+
+  resetTermPanel(JSON.stringify({ tabs: [{ key: 1, cwd: "/w/project", daemon: PANEL_LOCAL }], active: 1 }));
+  const manual = await rig([], { manual: true });
+  expect(manual.resets[0].terminals).toBeUndefined();
+});
+
+test("closing a restored bottom panel tab before adoption runs stops its kept shell immediately", async () => {
+  resetTermPanel(JSON.stringify({ tabs: [{ key: 1, cwd: "/w/project", daemon: PANEL_LOCAL }], active: 1 }));
+  const t = await rig([]);
+  const off = onPendingPanelClose((daemon) => t.sessions.stopPendingKept(daemon));
+  try {
+    closeTerminalTab(1);
+    await new Promise<void>((done) => setTimeout(done, 10));
+    expect(t.adopted).toEqual([PANEL_LOCAL]);
+    expect(t.closed).toEqual([41]);
+  } finally {
+    off();
+  }
+});
+
+test("stopPendingKept clears closingKept when helper daemonAdopt fails and never marks local ids in closingKept", async () => {
+  const g: ConstructorParameters<typeof MockHost>[0] = { __manutMockAgents: ["claude", "codex"] };
+  const host: SessionHost = new MockHost(g);
+  host.reset = async () => undefined;
+  host.daemonAdopt = async () => {
+    throw new Error("helper unreachable");
+  };
+  const store = createStore(bridge);
+  const sessions = createSessions(host, () => store);
+  sessions.restore([saved({ daemon: HELPER }), saved({ id: "s2", daemon: LOCAL })]);
+  await new Promise<void>((done) => setTimeout(done, 10));
+  sessions.close("s1");
+  sessions.close("s2");
+  await new Promise<void>((done) => setTimeout(done, 10));
+  expect(sessions.keptIds().has(HELPER)).toBe(false);
+  expect(sessions.keptIds().has(LOCAL)).toBe(false);
+});
+
+test("localKeepMock avoids id collisions after reload and records delayed exits by stable id", () => {
+  const g: LocalKeepGlobals = { __manutMockLocalKeep: { boot: "00000001", held: [] } };
+  const first = registerLocalKeep(g, 1, "shell", "/work", 80, 24, () => undefined);
+  expect(first?.id).toBe("local-0000000100000001");
+  resetLocalKeep(g, [first!.id]);
+  // After reload, localId restarts at 1 and must not collide with the restored entry.
+  const second = registerLocalKeep(g, 1, "shell", "/work", 80, 24, () => undefined);
+  expect(second?.id).toBe("local-0000000100000002");
+  // Delayed exit on the detached entry (`local === null`) still updates `running` via its stable id.
+  exitLocalKeep(g, first!.id, 0);
+  expect(g.__manutMockLocalKeep!.held.find((h) => h.id === first!.id)).toMatchObject({ running: false, exitCode: 0 });
 });

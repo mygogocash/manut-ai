@@ -164,4 +164,12 @@ export const people = {
   "people.sees.chatsOn": "{name} can now see customer chats and orders.",
   "people.sees.chatsOff": "{name} can no longer see customer chats and orders.",
   "people.sees.same": "Nothing changed for {name}.",
+  // Item 327b: owner approval card before creating an invite link
+  "people.approve.title": "Approve this invite?",
+  "people.approve.workspace": "Workspace",
+  "people.approve.linkNote": "Manut AI does not send the invite. Approving makes a one-time link for you to send yourself.",
+  "people.approve.confirm": "Approve and make link",
+  "people.err.approvalRequired": "Approve the invite first before creating the link.",
+  "people.err.approvalDeclined": "That invite was not approved. Nothing was created.",
+  "people.err.approvalExpired": "That invite approval timed out. Review it again to make a link.",
 };

@@ -44,6 +44,19 @@ const readsOf = (client: ReturnType<typeof cloudClient>) =>
   renderHook(() => useWorkspaceReads({ client, workspace: OWNER, ended: () => undefined, offline: null, keepWords: { you: "You", manut: "Manut" }, feedWords: WORDS, reason: "r" }));
 
 describe("the phone's feed read follows next", () => {
+  it("drops the last workspace's feed when the next one reads none (CodeRabbit on #766)", async () => {
+    const { client } = feedRoutes(1);
+    const hook = renderHook(
+      ({ ws, words }: { ws: typeof OWNER; words: typeof WORDS | null }) =>
+        useWorkspaceReads({ client, workspace: ws, ended: () => undefined, offline: null, keepWords: { you: "You", manut: "Manut" }, feedWords: words, reason: "r" }),
+      { initialProps: { ws: OWNER, words: WORDS as typeof WORDS | null } },
+    );
+    await waitFor(() => expect(hook.result.current.feed.state).toBe("ok"));
+    hook.rerender({ ws: { ...OWNER, id: "t_other" }, words: null });
+    await waitFor(() => expect(hook.result.current.feed.state).toBe("none"));
+    expect(hook.result.current.feedPartial).toBe(false);
+  });
+
   it("reads past the first page to a summary five pages down", async () => {
     const { client, asked } = feedRoutes(5);
     const hook = readsOf(client);
@@ -84,8 +97,8 @@ describe("the phone's feed read follows next", () => {
 
 describe("the feed card shows the post the brief opens to", () => {
   const s = phoneStrings();
-  const posts = [1, 2, 3, 4, 5].map((n) => ({ id: `p${n}`, kind: "job.done", member: "manut", at: 1_000 - n, count: null, hours: null, percent: null, text: null }) as FeedPost).concat([
-    { id: "sum1", kind: "summary", member: "manut", at: 1, count: null, hours: null, percent: null, text: "Yesterday went well." },
+  const posts = [1, 2, 3, 4, 5].map((n) => ({ id: `p${n}`, kind: "job.done", member: "manut", at: 1_000 - n, count: null, hours: null, percent: null, opens: null, text: null }) as FeedPost).concat([
+    { id: "sum1", kind: "summary", member: "manut", at: 1, count: null, hours: null, percent: null, opens: null, text: "Yesterday went well." },
   ]);
   const draw = (pinned?: string) =>
     render(<FeedCard feed={{ state: "ok", value: posts }} words={WORDS} w={cloudReadsEn} s={s} now={2_000} retry={() => undefined} pinned={pinned} />);
@@ -105,7 +118,7 @@ describe("the feed card shows the post the brief opens to", () => {
 
 describe("a later page failing leaves Retry on the card", () => {
   const s = phoneStrings();
-  const posts = [{ id: "p1", kind: "job.done", member: "manut", at: 1, count: null, hours: null, percent: null, text: null } as FeedPost];
+  const posts = [{ id: "p1", kind: "job.done", member: "manut", at: 1, count: null, hours: null, percent: null, opens: null, text: null } as FeedPost];
   it("draws the posts and Try again when the read is partial, and no Try again when it is whole", () => {
     const retry = vi.fn();
     const { rerender } = render(<FeedCard feed={{ state: "ok", value: posts }} words={WORDS} w={cloudReadsEn} s={s} now={2_000} retry={retry} partial />);
@@ -118,7 +131,7 @@ describe("a later page failing leaves Retry on the card", () => {
 });
 
 describe("the offline copy keeps a summary found beyond the first page", () => {
-  const post = (id: string, kind = "job.done") => ({ id, kind, member: "manut", at: 1, count: null, hours: null, percent: null, text: null }) as FeedPost;
+  const post = (id: string, kind = "job.done") => ({ id, kind, member: "manut", at: 1, count: null, hours: null, percent: null, opens: null, text: null }) as FeedPost;
   it("keeps the newest 50 and the later summaries, each id once", () => {
     const all = [...Array.from({ length: 60 }, (_, n) => post(`p${n}`)), post("sum1", "summary"), post("p3", "summary")];
     const kept = offlineFeedPosts(all).map((p) => p.id);

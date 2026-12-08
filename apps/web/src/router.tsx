@@ -20,8 +20,14 @@ export type Route =
   | { name: "home" }
   | { name: "notFound" };
 
+function trimTrailingSlashes(pathname: string): string {
+  let end = pathname.length;
+  while (end > 0 && pathname.charCodeAt(end - 1) === 47) end -= 1;
+  return end === pathname.length ? pathname : pathname.slice(0, end);
+}
+
 export function matchRoute(pathname: string): Route {
-  const path = pathname.replace(/\/+$/, "") || "/";
+  const path = trimTrailingSlashes(pathname) || "/";
   if (path === "/") return { name: "home" };
   if (path === "/ops") return { name: "ops" };
   if (path === "/app" || path.startsWith("/app/")) return { name: "app" };
@@ -43,6 +49,24 @@ export function matchRoute(pathname: string): Route {
     }
   }
   return { name: "notFound" };
+}
+
+/// Where a visitor asked to be sent back after signing in (item 331c): the `?next=` of an address, kept only when it is a path of
+/// this origin that names one of the link pages a sign-in can lead back to (a receipt, or a chat link's hand-off). Anything
+/// else, an absolute address, a `//host` path, a backslash, an encoded slash that changes the route or a path no page owns,
+/// is ignored and the visitor stays where they signed in, so the parameter cannot send anyone to another site.
+export function returnPathOf(search: string): string | null {
+  const values = new URLSearchParams(search).getAll("next");
+  const next = values.length === 1 ? values[0] : undefined;
+  if (!next || next.length > 512 || !/^\/[A-Za-z0-9._~%:!'()*\-/]*$/.test(next) || next.startsWith("//")) return null;
+  const route = matchRoute(next);
+  const ok = route.name === "receipt" || (route.name === "openChat" && route.ref !== null);
+  return ok ? next : null;
+}
+
+/// The sign-in address that leads back to `path` (`returnPathOf` reads it again).
+export function signInThenReturn(appPath: string, path: string): string {
+  return `${appPath}?next=${encodeURIComponent(path)}`;
 }
 
 function subscribe(onChange: () => void): () => void {

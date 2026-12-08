@@ -7,6 +7,7 @@ import { useSyncExternalStore } from "react";
 import type { ChosenAccount, CliSource, TaskFilter, TaskKind, TaskSource } from "./types";
 import { FILTERS, KINDS, SOURCES, accountId, accountIdOk, repoOk } from "./types";
 import { changes } from "../lib/changes";
+import { isSafeKey } from "../lib/safeKey";
 
 /** The colours an account's dot can take, in the order new accounts get them. */
 export const ACCOUNT_COLORS: readonly string[] = ["#4c8dff", "#f2994a", "#3fb68b", "#b07cff", "#e5534b", "#d4a72c"];
@@ -84,8 +85,8 @@ function read(): TasksState {
       const rec = v.recent?.[src];
       if (Array.isArray(rec)) s.recent[src] = rec.filter((x): x is string => typeof x === "string" && repoOk(src, x)).slice(0, 8);
     }
-    if (v.folders && typeof v.folders === "object")
-      for (const [k, f] of Object.entries(v.folders)) if (typeof f === "string" && f.startsWith("/")) s.folders[k] = f;
+    if (v.folders && typeof v.folders === "object" && !Array.isArray(v.folders))
+      for (const [k, f] of Object.entries(v.folders)) if (isSafeKey(k) && typeof f === "string" && f.startsWith("/")) s.folders[k] = f;
     if (v.scope === "me" || v.scope === "pulls") s.scope = v.scope;
     if (v.group === "repo") s.group = "repo";
     if (v.mentionsOpen === true) s.mentionsOpen = true;

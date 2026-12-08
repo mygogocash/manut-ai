@@ -41,7 +41,7 @@ async function open(page: Page, theme: "dark" | "light" = "dark") {
     const w = window as unknown as Record<string, unknown>;
     w.__manutPickFolder = "/home/you/code/web-app";
     w.__manutMockAgents = ["claude", "codex", "omh"];
-    w.__manutPowerTiming = { poll: 150, work: 800, quiet: 800 };
+    w.__manutPowerTiming = { poll: 100, work: 1200, quiet: 1000 };
     const notes: { title: string; body?: string }[] = [];
     w.__notes = notes;
     class FakeNotification {
@@ -133,29 +133,38 @@ test("a mock agent printing then going quiet sends one busy and one idle edge", 
   await expect(page.locator('[data-testid="terminal"] .xterm-rows')).toContainText("(mock)");
   const id = await page.evaluate(() => (window as any).__manutSessions.getState().list.at(-1).id as string);
   const pty = await page.evaluate((i) => (window as any).__manutSessions.ptyOf(i) as number, id);
-
-  // it keeps printing: one busy edge, no more calls while it does
-  for (let i = 0; i < 8; i++) {
-    await page.evaluate(([p, n]) => (window as any).__manutMockOut(p, `working ${n}\r\n`), [pty, i] as const);
-    await page.waitForTimeout(150);
-  }
-  expect(await after()).toEqual([{ busy: true, now: false }]);
-  // it stops: one idle edge, and nothing after it
+  // The mock agent's own startup banner triggers a busy -> idle pair; wait for it to settle before driving controlled output so
+  // a slow CI xterm mount never splits the startup banner and our print loop across an unexpected idle edge.
   await expect.poll(after, { timeout: 8_000 }).toEqual([
     { busy: true, now: false },
     { busy: false, now: false },
   ]);
-  await page.waitForTimeout(1_000);
-  expect((await after()).length).toBe(2);
+  const controlled = async () => (await powerCalls(page)).slice(4);
 
-  // busy again, then the setting goes off: the shell lets go at once and hears nothing more. Settings opens first, because the agent
-  // may stay quiet for only 800ms here and a Settings page that loads slowly (a fresh page on a busy runner) would let the idle
-  // edge go out on its own before the setting went off; the poll is quick for the same reason
+  // it keeps printing: one busy edge, no more calls while it does
+  await page.evaluate((p) => (window as any).__manutMockOut(p, "working 0\r\n"), pty);
+  await expect.poll(controlled, { intervals: [50] }).toEqual([{ busy: true, now: false }]);
+  for (let i = 1; i < 6; i++) {
+    await page.evaluate(([p, n]) => (window as any).__manutMockOut(p, `working ${n}\r\n`), [pty, i] as const);
+    await page.waitForTimeout(150);
+  }
+  expect(await controlled()).toEqual([{ busy: true, now: false }]);
+  // it stops: one idle edge, and nothing after it
+  await expect.poll(controlled, { timeout: 8_000 }).toEqual([
+    { busy: true, now: false },
+    { busy: false, now: false },
+  ]);
+  await page.waitForTimeout(1_000);
+  expect((await controlled()).length).toBe(2);
+
+  // busy again, then the setting goes off: the shell lets go at once and hears nothing more. Settings opens first and we emit one
+  // more output line immediately before clicking the switch so slow CI click latency never lets the quiet timer expire first.
   await openGeneral(page);
   await page.evaluate((p) => (window as any).__manutMockOut(p, "again\r\n"), pty);
-  await expect.poll(() => after().then((c) => c.length), { intervals: [50] }).toBe(3);
+  await expect.poll(() => controlled().then((c) => c.length), { intervals: [50] }).toBe(3);
+  await page.evaluate((p) => (window as any).__manutMockOut(p, "keep-busy\r\n"), pty);
   await page.getByTestId("set-awake").click();
-  await expect.poll(after).toEqual([
+  await expect.poll(controlled).toEqual([
     { busy: true, now: false },
     { busy: false, now: false },
     { busy: true, now: false },
@@ -163,7 +172,7 @@ test("a mock agent printing then going quiet sends one busy and one idle edge", 
   ]);
   await page.evaluate((p) => (window as any).__manutMockOut(p, "more\r\n"), pty);
   await page.waitForTimeout(800);
-  expect((await after()).length).toBe(4);
+  expect((await controlled()).length).toBe(4);
 });
 
 test("the first hide of the window shows one 'still running' notification", async ({ page }) => {

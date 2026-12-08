@@ -165,3 +165,86 @@ describe("pausing one member (the redesign's team flow)", () => {
     expect(await add(shop.owner, "nam")).toEqual({ status: 200, body: { team: { paused: false, since: null, members: ["nam"], names: {}, faceRevs: {}, jobs: "safe_point" } } });
   });
 });
+
+describe("item 327b: expectedShop, idempotent addId, and memberLimit", () => {
+  it("accepts matching expectedShop on /v1/team/* writes and refuses mismatched expectedShop with 409 shop_mismatch", async () => {
+    const shopA = await ownShop();
+    const shopB = await ownShop();
+    // Wrong workspace fails before mutating anything.
+    expect(await asSession(shopA.owner, "POST", "/v1/team/add", { member: "nam", expectedShop: shopB.tenant }))
+      .toEqual({ status: 409, body: { error: "shop_mismatch" } });
+    expect(await asSession(shopA.owner, "POST", "/v1/team/pause", { expectedShop: shopB.tenant }))
+      .toEqual({ status: 409, body: { error: "shop_mismatch" } });
+    expect(await asSession(shopA.owner, "POST", "/v1/team/add", { member: "nam", expectedShop: "" }))
+      .toEqual({ status: 400, body: { error: "invalid_request" } });
+    expect(await asSession(shopA.owner, "POST", "/v1/team/pause", { tenant: shopA.tenant }))
+      .toEqual({ status: 400, body: { error: "invalid_request" } });
+    expect(await teamOf(shopA.owner)).toMatchObject({ paused: false, members: [] });
+
+    // Matching expectedShop succeeds across add, pause, resume, member pause/resume, and removal.
+    expect((await asSession(shopA.owner, "POST", "/v1/team/add", { member: "nam", expectedShop: shopA.tenant })).status).toBe(200);
+    expect((await asSession(shopA.owner, "POST", "/v1/team/pause", { expectedShop: shopA.tenant })).status).toBe(200);
+    expect((await asSession(shopA.owner, "POST", "/v1/team/resume", { expectedShop: shopA.tenant })).status).toBe(200);
+    expect((await asSession(shopA.owner, "POST", "/v1/team/member/pause", { member: "nam", expectedShop: shopA.tenant })).status).toBe(200);
+    expect((await asSession(shopA.owner, "POST", "/v1/team/member/resume", { member: "nam", expectedShop: shopA.tenant })).status).toBe(200);
+  });
+
+  it("tells an idempotent addId replay from another device's race win and clears addId on removal", async () => {
+    const shop = await ownShop();
+    // Invalid addId is rejected before writing.
+    for (const bad of ["", "has space", "a".repeat(65), 123, null]) {
+      expect((await asSession(shop.owner, "POST", "/v1/team/add", { member: "nam", addId: bad })).status).toBe(400);
+    }
+    // First add with addId succeeds normally.
+    const first = await asSession<{ team: Team; alreadyAddedByThisRequest?: boolean }>(
+      shop.owner, "POST", "/v1/team/add", { member: "nam", addId: "add_req-1" },
+    );
+    expect(first.status).toBe(200);
+    expect(first.body.team.members).toEqual(["nam"]);
+    expect(first.body.alreadyAddedByThisRequest).toBeUndefined();
+
+    // Exact same addId replayed after a lost reply returns 200 with alreadyAddedByThisRequest and logs nothing twice.
+    const replay = await asSession<{ team: Team; alreadyAddedByThisRequest?: boolean }>(
+      shop.owner, "POST", "/v1/team/add", { member: "nam", addId: "add_req-1" },
+    );
+    expect(replay.status).toBe(200);
+    expect(replay.body.alreadyAddedByThisRequest).toBe(true);
+    expect(replay.body.team.members).toEqual(["nam"]);
+    const addedEntries = (await auditEntries(shop.tenant)).filter((entry) => entry.action === "team.member_added");
+    expect(addedEntries).toHaveLength(1);
+
+    // Different addId (another device lost the race) or missing addId gets 409 already_on.
+    expect(await asSession(shop.owner, "POST", "/v1/team/add", { member: "nam", addId: "add_req-2" }))
+      .toEqual({ status: 409, body: { error: "already_on" } });
+    expect(await asSession(shop.owner, "POST", "/v1/team/add", { member: "nam" }))
+      .toEqual({ status: 409, body: { error: "already_on" } });
+
+    // Removing the member clears active addId and rejects a superseded lost-reply retry without re-adding,
+    // while a fresh addId still succeeds intentionally.
+    const ask = await open(shop.owner, "nam");
+    expect((await settle(shop.owner, ask)).status).toBe(200);
+    expect((await remove(shop.owner, "nam", ask.id)).status).toBe(200);
+    expect(await asSession(shop.owner, "POST", "/v1/team/add", { member: "nam", addId: "add_req-1" }))
+      .toEqual({ status: 409, body: { error: "already_decided" } });
+    expect((await teamOf(shop.owner)).members).toEqual([]);
+    expect((await asSession(shop.owner, "POST", "/v1/team/add", { member: "nam", addId: "add_req-2" })).status).toBe(200);
+    expect(await asSession(shop.owner, "POST", "/v1/team/add", { member: "nam", addId: "add_req-1" }))
+      .toEqual({ status: 409, body: { error: "already_on" } });
+  });
+
+  it("exposes configured memberLimit in TeamView and refuses adding past the limit with 409 member_limit", async () => {
+    const shop = await ownShop();
+    // Configure a 1-member limit directly on the shop's team record.
+    await runInDurableObject(tenantStub(bindings, shop.tenant), async (_instance, state) => {
+      const key = `routines:${encodeURIComponent(shop.tenant)}`;
+      const record = (await state.storage.get<{ team: Record<string, unknown> }>(key))!;
+      await state.storage.put(key, { ...record, team: { ...record.team, memberLimit: 1 } });
+    });
+    expect(await teamOf(shop.owner)).toMatchObject({ members: [], memberLimit: 1 });
+    expect((await add(shop.owner, "nam")).status).toBe(200);
+    // Limit + 1 refuses 409 member_limit with the exact limit, leaving the roster unchanged.
+    expect(await asSession(shop.owner, "POST", "/v1/team/add", { member: "pim" }))
+      .toEqual({ status: 409, body: { error: "member_limit", limit: 1 } });
+    expect(await teamOf(shop.owner)).toMatchObject({ members: ["nam"], memberLimit: 1 });
+  });
+});

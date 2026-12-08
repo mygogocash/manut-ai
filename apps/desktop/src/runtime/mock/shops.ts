@@ -12,9 +12,7 @@ import type { ApprovalChoice, AskShop, EventOf, PassedOnNote, ShopRow } from "..
 
 export const OWN_SHOP = "practice:own-shop";
 export const HELPED_SHOP = "practice:ran-pa-noi";
-/** How a shop made in Practice begins its id, numbered from 1 again at every start (host.ts `makeShop`): such a shop lasts
- *  one run, so what the app keeps for it does too (runtime/index.ts `teamLasts`). */
-export const MADE_SHOP = "practice:made-";
+export { MADE_SHOP } from "../setting";
 
 /** The person's own shop, listed with no name: the app names an owned shop that comes unnamed as the first-run setup
  *  named the person's shop on this computer (store.ts `shopName`), and the setup may name it at any moment. */
@@ -91,6 +89,13 @@ function askEvent(bot: string, shop: ShopRow, kind: ApprovalKind, id: string, co
     ...(!decides && shop.role === "helper" && !passed ? { pass_on: true } : {}),
     ...(passed ? { passed_on: passed } : {}),
   };
+}
+
+/** A request a job of the person's own workspace raises in Practice (item 237o: a step tried again, or a job started again,
+ *  that sends), asked as every own-workspace request is: the owner decides it. */
+export function ownAsk(bot: string, kind: ApprovalKind, id: string, command: string, asked: number): WaitingAsk {
+  const shop = ownShop();
+  return { ev: askEvent(bot, shop, kind, id, command, asked, null), kind, shop };
 }
 
 /** The sample requests as /shops asks them at `now` (seconds), in Buddy's chat `bot`. */

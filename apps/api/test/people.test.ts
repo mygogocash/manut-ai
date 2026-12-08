@@ -52,7 +52,7 @@ afterEach(() => {
 type PeopleList = {
   tenant: string;
   owner: { name: string };
-  helpers: { id: string; name: string; identity: Record<string, string>; joinedAt: string; devices: number }[];
+  helpers: { id: string; name: string; identity: Record<string, string>; joinedAt: string; devices: number; lastSeenAt: string | null }[];
   invites: { id: string; name: string; identity: Record<string, string>; status: string; createdAt: string;
     expiresAt: string; inviteUrl?: string }[];
   away: { helperId: string; name: string; until: string; inForce: boolean } | null;
@@ -135,7 +135,7 @@ describe("invites", () => {
     const listed = await people(shop);
     expect(listed.helpers).toEqual([{ id: body.helper.id, name: "Mint",
       identity: { kind: "email", address: "mint@baanmali.example" }, joinedAt: expect.any(String), devices: 1,
-      hours: null, grants: { hours: false }, sees: { sales: false, chats: false } }]);
+      lastSeenAt: expect.any(String), hours: null, grants: { hours: false }, sees: { sales: false, chats: false } }]);
     expect(listed.invites[0]).toMatchObject({ status: "used" });
     expect(listed.invites[0]).not.toHaveProperty("inviteUrl");
     // Only the token's hash is kept.
@@ -510,5 +510,205 @@ describe("the shop's export and deletion", () => {
     expect((await tenantDelete(bindings, shop.tenant)).status).toBe(200);
     expect(await storedPeople(shop)).toBeUndefined();
     expect((await asSession(helper.headers, "GET", "/v1/approvals?state=open")).status).toBe(401);
+  });
+});
+
+describe("item 327b: helper lastSeenAt and 3-step owner invite approval", () => {
+  it("reports each helper's newest open session seenAt in lastSeenAt, falls back when newer device signs out, and null when none remain", async () => {
+    const shop = await setupShop();
+    const owner = await tenantSession(shop.tenant);
+    const helper = await joinHelper(shop, "Mint");
+    // Open a second device session for the same helper so we can verify max(seenAt) and fallback on sign-out.
+    const laptop = await signIn(helper.email);
+    const secondDevice = await asSession<{ helper: { id: string } }>(laptop.headers, "POST", "/v1/people/session", { shop: shop.tenant });
+    expect(secondDevice.status).toBe(200);
+    const firstList = await people(shop);
+    expect(firstList.helpers[0]?.devices).toBe(2);
+    const base = Date.parse(firstList.helpers[0]?.lastSeenAt ?? "");
+    expect(Number.isFinite(base)).toBe(true);
+    const older = base + 10 * 60 * 1000;
+    const newer = base + 30 * 60 * 1000;
+    let newerSessionId = "";
+    let olderSessionId = "";
+    await runInDurableObject(tenantStub(bindings, shop.tenant), async (_instance, state) => {
+      const key = `people:${encodeURIComponent(shop.tenant)}`;
+      const record = (await state.storage.get<PeopleRecord>(key))!;
+      const hashes = Object.keys(record.sessions);
+      expect(hashes.length).toBe(2);
+      const first = record.sessions[hashes[0]!]!;
+      const second = record.sessions[hashes[1]!]!;
+      olderSessionId = first.sessionId;
+      newerSessionId = second.sessionId;
+      await state.storage.put(key, {
+        ...record,
+        sessions: {
+          [hashes[0]!]: { ...first, seenAt: older },
+          [hashes[1]!]: { ...second, seenAt: newer },
+        },
+      });
+    });
+    expect((await people(shop)).helpers[0]?.lastSeenAt).toBe(new Date(newer).toISOString());
+    // Signing out the newer device falls back to the older open device's seenAt.
+    expect((await asSession(owner, "POST", "/v1/people/devices/sign-out", {
+      helperId: firstList.helpers[0]!.id, deviceId: newerSessionId,
+    })).status).toBe(200);
+    const afterOneOut = await people(shop);
+    expect(afterOneOut.helpers[0]?.devices).toBe(1);
+    expect(afterOneOut.helpers[0]?.lastSeenAt).toBe(new Date(older).toISOString());
+    // Signing out the last device leaves lastSeenAt as null.
+    expect((await asSession(owner, "POST", "/v1/people/devices/sign-out", {
+      helperId: firstList.helpers[0]!.id, deviceId: olderSessionId,
+    })).status).toBe(200);
+    const afterEmpty = await people(shop);
+    expect(afterEmpty.helpers[0]?.devices).toBe(0);
+    expect(afterEmpty.helpers[0]?.lastSeenAt).toBeNull();
+  });
+
+  it("opens, settles once, and consumes an owner invite approval atomically with invite creation", async () => {
+    const shop = await setupShop();
+    const owner = await tenantSession(shop.tenant);
+    const helper = await joinHelper(shop, "Beam");
+    // Helpers cannot open or decide invite approvals.
+    expect(await asSession(helper.headers, "POST", "/v1/people/invites/approval", {
+      name: "Mint", identity: { kind: "email", address: "mint@baanmali.example" },
+    })).toEqual({ status: 403, body: { error: "owner_only" } });
+    // Preflight refuses an existing helper or bad identity before opening an approval.
+    expect(await asSession(owner, "POST", "/v1/people/invites/approval", {
+      name: "Beam again", identity: { kind: "email", address: helper.email },
+    })).toMatchObject({ status: 409, body: { error: "already_helper" } });
+    expect(await asSession(owner, "POST", "/v1/people/invites/approval", {
+      name: "Mint", identity: { kind: "email", address: "no-at-sign" },
+    })).toMatchObject({ status: 400, body: { error: "bad_identity" } });
+
+    // Step 1: open approval (nothing invited yet).
+    const opened = await asSession<{
+      request: { id: string; revision: number; kind: string; detail: Record<string, unknown>; options: { id: string; effect: string }[] };
+    }>(
+      owner, "POST", "/v1/people/invites/approval", { name: "  Mint  ", identity: { kind: "email", address: "  Mint@BaanMali.example  " } },
+    );
+    expect(opened.status).toBe(200);
+    const ask = opened.body.request;
+    expect(ask).toMatchObject({
+      kind: "message",
+      revision: 1,
+      detail: { action: "people.invite", tenant: shop.tenant, name: "Mint", identity: { kind: "email", address: "Mint@BaanMali.example" } },
+      options: [
+        expect.objectContaining({ id: "approve", effect: "approve" }),
+        expect.objectContaining({ id: "decline", effect: "decline" }),
+      ],
+    });
+    expect((await people(shop)).invites.filter((i) => i.name === "Mint")).toEqual([]);
+
+    // Cannot consume before settling.
+    expect(await asSession(owner, "POST", "/v1/people/invites", {
+      name: "Mint", identity: { kind: "email", address: "mint@baanmali.example" }, approval: ask.id,
+    })).toEqual({ status: 409, body: { error: "approval_required" } });
+
+    // Step 2: settle once; second decision refuses 409.
+    const approved = await asSession<{ decision: { optionId: string } }>(owner, "POST", "/v1/people/invites/approval/decision", {
+      approval: ask.id, seenRevision: ask.revision, approve: true,
+    });
+    expect(approved.status).toBe(200);
+    expect(approved.body.decision.optionId).toBe("approve");
+    expect((await asSession(owner, "POST", "/v1/people/invites/approval/decision", {
+      approval: ask.id, seenRevision: ask.revision, approve: false,
+    })).status).toBe(409);
+
+    // Mismatched name or identity cannot consume this approval.
+    expect(await asSession(owner, "POST", "/v1/people/invites", {
+      name: "Someone Else", identity: { kind: "email", address: "mint@baanmali.example" }, approval: ask.id,
+    })).toEqual({ status: 409, body: { error: "approval_mismatch" } });
+    expect(await asSession(owner, "POST", "/v1/people/invites", {
+      name: "Mint", identity: { kind: "email", address: "other@baanmali.example" }, approval: ask.id,
+    })).toEqual({ status: 409, body: { error: "approval_mismatch" } });
+
+    // Step 3: consume atomically with case-insensitive email match; replay returns approval_consumed and PII is blanked.
+    const invited = await asSession<{ invite: { id: string; name: string }; inviteUrl: string }>(owner, "POST", "/v1/people/invites", {
+      name: "Mint", identity: { kind: "email", address: "mint@baanmali.example" }, approval: ask.id,
+    });
+    expect(invited.status).toBe(200);
+    expect(invited.body.invite.name).toBe("Mint");
+    expect(invited.body.inviteUrl).toContain("/join/");
+    expect(await asSession(owner, "POST", "/v1/people/invites", {
+      name: "Mint", identity: { kind: "email", address: "mint@baanmali.example" }, approval: ask.id,
+    })).toEqual({ status: 409, body: { error: "approval_consumed" } });
+    // Consumed approval record retains no proposed name or email PII in storage.
+    const consumedStored = await runInDurableObject(tenantStub(bindings, shop.tenant), async (_instance, state) =>
+      state.storage.get<{ record: { request: { detail: { name: string; identity: { kind: string; id?: string; address?: string } } } } }>(
+        `invite-approval:${encodeURIComponent(shop.tenant)}:${ask.id}`,
+      ));
+    expect(consumedStored?.record.request.detail.name).toBe("");
+    expect(consumedStored?.record.request.detail.identity).toEqual({ kind: "line", id: "" });
+
+    // Unconsumed approved invite succeeds after a competing invite for the same identity is revoked (atomic consume on success only).
+    const raced = await asSession<{ request: { id: string; revision: number } }>(owner, "POST", "/v1/people/invites/approval", {
+      name: "Nid", identity: { kind: "line", id: "Unid" },
+    });
+    expect((await asSession(owner, "POST", "/v1/people/invites/approval/decision", {
+      approval: raced.body.request.id, seenRevision: raced.body.request.revision, approve: true,
+    })).status).toBe(200);
+    const competing = await asSession<{ invite: { id: string } }>(owner, "POST", "/v1/people/invites", {
+      name: "Nid", identity: { kind: "line", id: "Unid" },
+    });
+    expect(competing.status).toBe(200);
+    expect(await asSession(owner, "POST", "/v1/people/invites", {
+      name: "Nid", identity: { kind: "line", id: "Unid" }, approval: raced.body.request.id,
+    })).toEqual({ status: 409, body: { error: "already_invited" } });
+    expect((await asSession(owner, "POST", "/v1/people/invites/revoke", { inviteId: competing.body.invite.id })).status).toBe(200);
+    const afterRevoke = await asSession<{ invite: { id: string; name: string } }>(owner, "POST", "/v1/people/invites", {
+      name: "Nid", identity: { kind: "line", id: "Unid" }, approval: raced.body.request.id,
+    });
+    expect(afterRevoke.status).toBe(200);
+    expect(afterRevoke.body.invite.name).toBe("Nid");
+    expect((await asSession(owner, "POST", "/v1/people/invites/revoke", { inviteId: afterRevoke.body.invite.id })).status).toBe(200);
+
+    // Declined and expired invite approvals refuse without inviting, and declined proposals blank PII immediately.
+    const declined = await asSession<{ request: { id: string; revision: number } }>(owner, "POST", "/v1/people/invites/approval", {
+      name: "Kwan", identity: { kind: "line", id: "Ukwan" },
+    });
+    expect((await asSession(owner, "POST", "/v1/people/invites/approval/decision", {
+      approval: declined.body.request.id, seenRevision: declined.body.request.revision, approve: false,
+    })).status).toBe(200);
+    const declinedStored = await runInDurableObject(tenantStub(bindings, shop.tenant), async (_instance, state) =>
+      state.storage.get<{ record: { request: { detail: { name: string; identity: { kind: string; id?: string } } } } }>(
+        `invite-approval:${encodeURIComponent(shop.tenant)}:${declined.body.request.id}`,
+      ));
+    expect(declinedStored?.record.request.detail.name).toBe("");
+    expect(declinedStored?.record.request.detail.identity).toEqual({ kind: "line", id: "" });
+    expect(await asSession(owner, "POST", "/v1/people/invites", {
+      name: "Kwan", identity: { kind: "line", id: "Ukwan" }, approval: declined.body.request.id,
+    })).toEqual({ status: 409, body: { error: "approval_declined" } });
+
+    const late = await asSession<{ request: { id: string; revision: number } }>(owner, "POST", "/v1/people/invites/approval", {
+      name: "Ploy", identity: { kind: "line", id: "Uploy" },
+    });
+    expect((await asSession(owner, "POST", "/v1/people/invites/approval/decision", {
+      approval: late.body.request.id, seenRevision: late.body.request.revision, approve: true,
+    })).status).toBe(200);
+    await runInDurableObject(tenantStub(bindings, shop.tenant), async (_instance, state) => {
+      const key = `invite-approval:${encodeURIComponent(shop.tenant)}:${late.body.request.id}`;
+      const stored = (await state.storage.get<{ owner: string; record: { request: Record<string, unknown> } }>(key))!;
+      await state.storage.put(key, {
+        ...stored,
+        record: { ...stored.record, request: { ...stored.record.request, expiresAt: Date.now() - 1 } },
+      });
+    });
+    expect(await asSession(owner, "POST", "/v1/people/invites", {
+      name: "Ploy", identity: { kind: "line", id: "Uploy" }, approval: late.body.request.id,
+    })).toEqual({ status: 410, body: { error: "approval_expired" } });
+
+    // Opening a new approval prunes expired records so abandoned asks never accumulate unboundedly.
+    expect((await asSession(owner, "POST", "/v1/people/invites/approval", {
+      name: "PruneCheck", identity: { kind: "line", id: "Uprune" },
+    })).status).toBe(200);
+    const expiredStillPresent = await runInDurableObject(tenantStub(bindings, shop.tenant), async (_instance, state) =>
+      state.storage.get(`invite-approval:${encodeURIComponent(shop.tenant)}:${late.body.request.id}`));
+    expect(expiredStillPresent).toBeUndefined();
+
+    // Tenant deletion wipes stored invite approvals along with people state.
+    expect((await tenantDelete(bindings, shop.tenant)).status).toBe(200);
+    const remaining = await runInDurableObject(tenantStub(bindings, shop.tenant), async (_instance, state) =>
+      (await state.storage.list({ prefix: `invite-approval:${encodeURIComponent(shop.tenant)}:` })).size);
+    expect(remaining).toBe(0);
   });
 });

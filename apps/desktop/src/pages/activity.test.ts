@@ -15,6 +15,7 @@ import {
   groupDays,
   inRange,
   NO_FILTERS,
+  SAVE_FAILED,
   selectedEvent,
   textView,
   widenFor,
@@ -225,7 +226,27 @@ describe("the export", () => {
   const start = (over: Partial<ExportState> = {}): ExportState => ({ ...EXPORT_START, ...over });
 
   it("starts closed, over the last 7 days, with every kind included and customer message text left out", () => {
-    expect(EXPORT_START).toEqual({ open: false, range: "7", from: "", to: "", kinds: [...ACTIVITY_KINDS], text: false, note: null });
+    expect(EXPORT_START).toEqual({ open: false, range: "7", from: "", to: "", kinds: [...ACTIVITY_KINDS], text: false, note: null, saved: false });
+  });
+
+  it("tracks saved status on save and clears it when reopening export or explicitly clearing (item 237v)", () => {
+    let s = exportReduce(EXPORT_START, { type: "open" });
+    expect(s.open).toBe(true);
+    expect(s.saved).toBe(false);
+    s = exportReduce(s, { type: "saved" });
+    expect(s.open).toBe(false);
+    expect(s.note).toBeNull();
+    expect(s.saved).toBe(true);
+    // Reopening the dialog clears the previous confirmation so a new export starts clean.
+    const reopened = exportReduce(s, { type: "open" });
+    expect(reopened.open).toBe(true);
+    expect(reopened.saved).toBe(false);
+    // Explicit clearSaved drops the notice (for example when switching workspaces).
+    expect(exportReduce(s, { type: "clearSaved" }).saved).toBe(false);
+    // Failure notes never claim a saved file.
+    const failed = exportReduce(reopened, SAVE_FAILED);
+    expect(failed.note).toBe("failed");
+    expect(failed.saved).toBe(false);
   });
 
   it("holds the events in its range and of the kinds chosen, and counts them", () => {

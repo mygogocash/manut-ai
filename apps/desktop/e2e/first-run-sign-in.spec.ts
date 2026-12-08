@@ -8,7 +8,7 @@
 // whose API has signing in by email off, as every environment does until it is turned on, they draw the one form.
 import { expect, test, type Page } from "@playwright/test";
 import { apiRequests, sentToSignIn, stubConnectedShell } from "./connectedShell";
-import { openSettings } from "./start";
+import { openMore, openSettings } from "./start";
 
 const PORT = Number(process.env.MANUT_PORT || 5307);
 const origin = `http://127.0.0.1:${PORT}`;
@@ -73,6 +73,73 @@ test.describe("on a fresh install, which runs Practice", () => {
     await expect(connectedCard(page)).toContainText("나 또는 내 비즈니스의 실제 계정이에요.");
     await expect(practiceCard(page)).toContainText("이 컴퓨터에서 앱을 써 볼 수 있는 샘플 워크스페이스예요.");
     await expect(connectedCard(page)).toContainText("이 컴퓨터에는 아직 로그인이 설정되어 있지 않아요.");
+  });
+
+  test("resumes on the same question after a mid-way reload instead of returning to Welcome", async ({ page }) => {
+    await page.goto("/");
+    const first = page.getByTestId("first-run");
+    await expect(first).toHaveAttribute("data-screen", "welcome");
+    await practiceCard(page).getByTestId("frun-continue").click();
+    await expect(first).toHaveAttribute("data-screen", "name");
+    await page.getByTestId("frun-name").fill("Northlight Studio");
+
+    await page.reload();
+    await expect(first).toHaveAttribute("data-screen", "name");
+    await expect(page.getByTestId("frun-name")).toHaveValue("Northlight Studio");
+
+    await page.getByTestId("frun-next").click();
+    await expect(first).toHaveAttribute("data-screen", "about");
+    await page.getByTestId("frun-does-food").click();
+    await page.getByTestId("frun-place-line").click();
+
+    await page.reload();
+    await expect(first).toHaveAttribute("data-screen", "about");
+    await expect(page.getByTestId("frun-does-food")).toHaveAttribute("aria-checked", "true");
+    await expect(page.getByTestId("frun-place-line")).toHaveAttribute("aria-checked", "true");
+  });
+
+  test("asks skipped first-run questions once in Manut chat, keeps answers, and never asks again", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 820 });
+    await page.goto("/");
+    await practiceCard(page).getByTestId("frun-continue").click();
+    await page.getByTestId("frun-name").fill("Northlight Studio");
+    await page.getByTestId("frun-next").click();
+    await page.getByTestId("frun-skip").click();
+
+    // Home shows the hello hint and inline chip card immediately after skipping.
+    await expect(page.getByTestId("nc-hello-asks")).toBeVisible();
+    await expect(page.getByTestId("first-run-ask")).toHaveAttribute("data-where", "home");
+    expect(await fits(page), "Home card fits within window").toBe(true);
+
+    // Reloading without answering clears the one-time Home hello, while Manut's chat still asks once.
+    await page.reload();
+    await page.getByTestId("menu-manut").click();
+    const ask = page.getByTestId("first-run-ask");
+    await expect(ask).toBeVisible();
+    await expect(ask).toHaveAttribute("data-where", "chat");
+    expect(await fits(page), "Chat card fits within window").toBe(true);
+
+    await page.getByTestId("fra-does-products").click();
+    await page.getByTestId("fra-place-line").click();
+    await page.getByTestId("first-run-ask-save").click();
+    await expect(page.getByTestId("first-run-ask-settled")).toHaveText("Saved. Manut will remember this.");
+
+    await page.getByTestId("first-run-ask-starter").first().click();
+    await expect(page.getByTestId("composer")).toHaveValue("Help me answer customers who write to me on LINE");
+
+    // Customize › What the team knows holds the confirmed owner fact remembered from the chat answer.
+    await openMore(page, "customize");
+    await expect(page.getByTestId("page-customize")).toContainText("Work: Sell things. People write on LINE.");
+
+    // Reopening after answering never asks again, and Settings › Set up again preserves the saved picks.
+    await page.reload();
+    await page.getByTestId("menu-manut").click();
+    await expect(page.getByTestId("first-run-ask")).toHaveCount(0);
+    await openSettings(page, "general");
+    await page.getByTestId("set-shop-setup").click();
+    await page.getByTestId("frun-next").click();
+    await expect(page.getByTestId("frun-does-products")).toHaveAttribute("aria-checked", "true");
+    await expect(page.getByTestId("frun-place-line")).toHaveAttribute("aria-checked", "true");
   });
 });
 

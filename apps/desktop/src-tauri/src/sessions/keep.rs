@@ -212,6 +212,7 @@ impl Sessions {
     /// What a page load does with the terminals this app holds: those the page names (`keep`, by name) and that are
     /// terminals of its own keeping are let go of and run on; every other ends, as every one used to. A name that is not one of
     /// this run's keeps nothing. The helper's terminals are let go of too, as before (`close_unkept`).
+    #[cfg(test)]
     pub(crate) fn close_local_except(&self, keep: &[String]) {
         let ticket = self.begin_reset();
         self.close_local_with(keep, ticket);
@@ -245,7 +246,7 @@ impl Sessions {
                 }
             }
         }
-        let handles: Vec<_> = ending.into_iter().map(|(id, s)| super::named(format!("manut-pty-{id}-close"), move || super::stop(s, std::time::Duration::from_millis(400)))).collect();
+        let handles: Vec<_> = ending.into_iter().map(|(id, s)| super::named(format!("manut-pty-{id}-close"), move || { super::stop(s, std::time::Duration::from_millis(400)); })).collect();
         for h in handles {
             let _ = h.join();
         }
@@ -598,5 +599,65 @@ mod tests {
         let meta: serde_json::Value = serde_json::from_slice(&answer[4..4 + length]).unwrap();
         assert_eq!(meta["fg"], "claude");
         s.close_all();
+    }
+
+    /// A sink that buffers output bytes and signals on `rx` once `needle` appears, avoiding `thread::sleep` polling in tests.
+    fn wait_sink(needle: &'static str) -> (std::sync::mpsc::Receiver<()>, impl FnMut(Output) + Send + 'static) {
+        let buf = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let sent = Arc::new(AtomicBool::new(false));
+        let cb = move |ev: Output| {
+            if let Output::Data(data) = ev {
+                let mut g = buf.lock().unwrap();
+                g.extend_from_slice(&data);
+                if !sent.load(Ordering::SeqCst) && String::from_utf8_lossy(&g).contains(needle) {
+                    sent.store(true, Ordering::SeqCst);
+                    let _ = tx.send(());
+                }
+            }
+        };
+        (rx, cb)
+    }
+
+    #[test]
+    fn a_detached_kept_terminal_closed_before_adoption_ends_immediately_when_adopted_and_closed() {
+        let s = Sessions::default();
+        let (rx, cb) = wait_sink("ready");
+        let cwd = std::env::temp_dir().canonicalize().unwrap();
+        let argv: Vec<OsString> = ["/bin/sh", "-c", "echo ready; sleep 30"].iter().map(OsString::from).collect();
+        let id = s.spawn_cmd_as(super::super::command_for(argv, &cwd, None, &[]), &cwd, &[], 80, 24, true, cb).unwrap();
+        rx.recv_timeout(Duration::from_secs(10)).expect("the kept terminal printed ready");
+        let name = s.local_name(id).unwrap();
+        // A page load detached the terminal because its row was still saved, then the person closed that row before adoption ran.
+        s.close_unkept_keeping(&[name.clone()]);
+        assert!(s.live.lock().unwrap().contains_key(&id));
+        let (adopted_id, _taken) = s.adopt_local(&name, s.resets(), |_| {}).unwrap();
+        assert_eq!(adopted_id, id);
+        s.close(adopted_id);
+        assert!(!s.live.lock().unwrap().contains_key(&id), "the terminal left live at once without waiting for another load");
+        assert_eq!(s.adopt_local(&name, s.resets(), |_| {}).err().as_deref(), Some(GONE));
+    }
+
+    #[test]
+    fn a_panel_shell_with_local_keep_survives_a_page_load_and_ends_on_quit_or_unkept_load() {
+        let home = std::env::temp_dir().join(format!("manut-214b-panel-{}", crate::terminal_status::new_key()));
+        std::fs::create_dir_all(&home).unwrap();
+        let s = Sessions::default();
+        let (rx, cb) = wait_sink("panel-kept-214b");
+        let (id, _at, _missing) = s.start_shell_with(Some(home.to_str().unwrap()), None, || home.clone(), 80, 24, super::super::ShellKeep::Local, cb).unwrap();
+        let name = s.local_name(id).expect("a locally kept panel shell gets a local name");
+        s.write(id, b"echo panel-kept-214b\n").unwrap();
+        rx.recv_timeout(Duration::from_secs(10)).expect("the panel shell printed panel-kept-214b");
+        s.close_unkept_keeping(&[name.clone()]);
+        assert!(s.live.lock().unwrap().contains_key(&id), "a load that names the panel shell keeps it running");
+        let after = Arc::new(Heard::default());
+        let (adopted_id, taken) = s.adopt_local(&name, s.resets(), sink(&after)).unwrap();
+        assert_eq!(adopted_id, id);
+        assert!(taken.running);
+        assert!(String::from_utf8_lossy(&taken.replay).contains("panel-kept-214b"));
+        // Quit with Keep still ends local-only panel shells, because they are never handed to the helper.
+        s.quit(true);
+        assert!(s.live.lock().unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&home);
     }
 }

@@ -22,7 +22,35 @@ function isWideWrapSpacer(line: IBufferLine | undefined, nextLine: IBufferLine |
 
 /** `selection` (xterm's own text) without the spaces each line ends in and without blank lines at its end. */
 export function trimTerminalSelection(selection: string): string {
-  return selection.replace(/ +(?=\r?\n|$)/g, "").replace(/(?:\r?\n)+$/, "");
+  const n = selection.length;
+  let out = "";
+  let i = 0;
+  let last = 0;
+  // Remove runs of ASCII spaces immediately before \r?\n or end of string in O(n).
+  while (i < n) {
+    const c = selection.charCodeAt(i);
+    if (c === 10 || (c === 13 && i + 1 < n && selection.charCodeAt(i + 1) === 10)) {
+      let trimStart = i;
+      while (trimStart > last && selection.charCodeAt(trimStart - 1) === 32) trimStart -= 1;
+      if (trimStart < i) {
+        out += selection.slice(last, trimStart);
+        last = i;
+      }
+      i += c === 13 ? 2 : 1;
+    } else {
+      i += 1;
+    }
+  }
+  let tailTrim = n;
+  while (tailTrim > last && selection.charCodeAt(tailTrim - 1) === 32) tailTrim -= 1;
+  const cleaned = last === 0 && tailTrim === n ? selection : out + selection.slice(last, tailTrim);
+  // Drop trailing \r?\n blank lines in O(n).
+  let end = cleaned.length;
+  while (end > 0 && cleaned.charCodeAt(end - 1) === 10) {
+    end -= 1;
+    if (end > 0 && cleaned.charCodeAt(end - 1) === 13) end -= 1;
+  }
+  return end === cleaned.length ? cleaned : cleaned.slice(0, end);
 }
 
 /** The text to copy for the terminal's selection, by Ghostty's rules (read from the buffer's cells), or the trimmed text

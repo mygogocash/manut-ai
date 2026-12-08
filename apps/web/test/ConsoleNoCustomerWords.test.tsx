@@ -1,5 +1,5 @@
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { act, fireEvent, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PilotApi } from "../src/api";
 import { createFakeApi } from "../src/api/fake";
 import { OpsConsole } from "../src/ops/OpsConsole";
@@ -88,16 +88,40 @@ function watched(api: PilotApi) {
   return { api: proxy, calls, pending: () => pending };
 }
 
-/// Waits until the page has asked for what it reads, every answer has come back, and what the answers cause has been drawn. The Shops
-/// table draws its readings together after 80 ms, so a short real pause follows the last answer.
+const TEST_ZONES = ["Asia/Bangkok", "Asia/Tokyo", "UTC", "America/New_York"];
+const REAL_SUPPORTED_VALUES_OF = Object.getOwnPropertyDescriptor(Intl, "supportedValuesOf");
+
+function stubZones() {
+  Object.defineProperty(Intl, "supportedValuesOf", {
+    configurable: true,
+    writable: true,
+    value: (key: string) => (key === "timeZone" ? TEST_ZONES : REAL_SUPPORTED_VALUES_OF?.value?.call(Intl, key) ?? []),
+  });
+}
+
+function restoreZones() {
+  if (REAL_SUPPORTED_VALUES_OF) {
+    Object.defineProperty(Intl, "supportedValuesOf", REAL_SUPPORTED_VALUES_OF);
+  } else {
+    delete (Intl as { supportedValuesOf?: unknown }).supportedValuesOf;
+  }
+}
+
+/// Drains pending API reads and advances fake timers past the Shops table's 80 ms batch flush (FLUSH_MS) without sleeping in real time.
 async function drawnFully(seen: { pending: () => number }) {
+  for (let round = 0; round < 10; round += 1) {
+    await act(async () => {
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+      await vi.advanceTimersByTimeAsync(120);
+    });
+    if (seen.pending() === 0) break;
+  }
+  expect(seen.pending()).toBe(0);
+  // Advance once more after all reads settle so any trailing 80 ms ShopsView batch flush commits before drawn() scans the DOM.
   await act(async () => {
-    await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(120);
   });
-  await waitFor(() => expect(seen.pending()).toBe(0));
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 120));
-  });
+  expect(seen.pending()).toBe(0);
 }
 
 async function openConsole(setup?: (fake: PilotApi) => Promise<unknown>) {
@@ -107,9 +131,9 @@ async function openConsole(setup?: (fake: PilotApi) => Promise<unknown>) {
   const words = await customerWords(fake);
   const seen = watched(fake);
   renderWithApi(<OpsConsole />, seen.api);
-  const nav = await screen.findByRole("navigation", { name: "Console" });
-  await within(nav).findByRole("button", { name: "Northlight Studio" });
   await drawnFully(seen);
+  const nav = screen.getByRole("navigation", { name: "Console" });
+  expect(within(nav).getByRole("button", { name: "Northlight Studio" })).toBeTruthy();
   return { words, seen, nav };
 }
 
@@ -155,12 +179,23 @@ describe("what the practice world holds, which the console must not draw", () =>
 });
 
 describe("the operator console draws no customer's name and no message text", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    // Avoid rendering ~420 datalist options when walking the Routines page; the full browser zone catalog is tested in MakeRoutineForm.test.tsx.
+    stubZones();
+  });
+
+  afterEach(() => {
+    restoreZones();
+    vi.useRealTimers();
+  });
+
   it("on the Shops page it opens on, and on one shop opened from its table", async () => {
     const { words, seen, nav } = await openConsole();
     expect(within(nav).getByRole("button", { name: "Workspaces" }).getAttribute("aria-current")).toBe("page");
     expect(leaksIn(drawn(), words)).toEqual([]);
 
-    fireEvent.click(within(await screen.findByRole("table")).getByRole("button", { name: "Northlight Studio" }));
+    fireEvent.click(within(screen.getByRole("table")).getByRole("button", { name: "Northlight Studio" }));
     await drawnFully(seen);
     // The page really drew: the approvals waiting are counted, and not one reply's words is on it.
     expect(screen.getByText("Approvals waiting", { selector: "dt" }).nextElementSibling?.textContent).toMatch(/^\d+ · oldest /);
@@ -195,7 +230,7 @@ describe("the operator console draws no customer's name and no message text", ()
     // The tab holds the owner's answers to the questions the template asks, which are the shop's own record and stay; no customer's
     // word may come in beside them.
     const { words, seen, nav } = await openConsole((fake) => fake.createShop({ name: "Willow Bakery", ownerName: "Dao", template: "food" }));
-    fireEvent.click(await within(nav).findByRole("button", { name: "Willow Bakery" }));
+    fireEvent.click(within(nav).getByRole("button", { name: "Willow Bakery" }));
     await drawnFully(seen);
     expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([...SHOP_TABS, "First week"]);
     fireEvent.click(screen.getByRole("tab", { name: "First week" }));
@@ -231,7 +266,7 @@ describe("the operator console draws no customer's name and no message text", ()
 
   it("on one shop's approvals waiting, a row each with no words, before and after the owner's card is sent again", async () => {
     const { words, seen } = await openConsole();
-    fireEvent.click(within(await screen.findByRole("table")).getByRole("button", { name: "Northlight Studio" }));
+    fireEvent.click(within(screen.getByRole("table")).getByRole("button", { name: "Northlight Studio" }));
     await drawnFully(seen);
     // The practice world has three replies waiting for Fon, who is linked on LINE: two whose cards may not have arrived (one refused,
     // one unanswered), each offered again, and one whose card arrived. A walk that drew no rows would pass for nothing.

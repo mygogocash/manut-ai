@@ -15,7 +15,7 @@ export const dev: Record<keyof typeof en, string> = {
   "dev.restart": "重启以应用",
   "dev.secondWindow": "在独立界面中打开泳道和终端",
   "dev.secondWindowHint": "在这台 Mac 上完成检查之前保持关闭。打开后，泳道的更多菜单和标题栏、命令面板以及终端菜单会提供“在独立界面中打开”，并可在键盘设置中为它指定按键。",
-  "dev.restartHint": "应用在启动时选择运行时。重启会停止底部面板的终端和其他智能体的聊天；“终端”页中的终端会继续，Claude Code 和 Codex 的聊天也可以继续，助手的除外；不能继续的会暂停。",
+  "dev.restartHint": "应用在启动时选择运行时。重启会停止通道脚本、其他智能体的聊天以及底部面板中额外的分屏；“终端”页中的终端和底部面板每个标签页的当前 Shell 会继续，Claude Code 和 Codex 的聊天也可以继续，助手的除外；不能继续的会暂停。",
   "dev.signInTitle": "登录",
   "dev.signInHint": "在应用能自己向 Apple 请求之前，请粘贴身份 token 和生成它时使用的 nonce。",
   "dev.token": "身份 token",

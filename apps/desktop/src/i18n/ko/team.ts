@@ -95,4 +95,18 @@ export const team: Record<keyof typeof en, string> = {
   "team.people.to": "종료",
   "team.people.hoursWhy": "{name}의 시간 설정은 아직 없어서, {name}이(가) 도울 수 있는 시간에 제한이 없어요.",
   "team.people.empty": "지금은 나뿐이에요. 도와줄 사람을 초대해 보세요.",
+  // Item 327b: plan member limit, phone top menu, per-member offline time, Needs LINE prompt, helper last here, add from chat
+  "team.why.limit": "이 워크스페이스는 팀원 한도({max}명)에 도달했어요.",
+  "team.why.limitReached": "이 워크스페이스는 팀원 한도에 도달했어요.",
+  "team.topMenu": "팀 작업",
+  "team.tile.asOf": "{time} 기준",
+  "team.tile.needsLine": "LINE 필요",
+  "team.tile.needsSignIn": "로그인 필요",
+  "team.tile.connect": "연결",
+  "team.people.lastHere": "마지막 방문: {when}",
+  "team.fromChat.role": "{name}({role})을(를) 팀에 추가할까요?",
+  "team.fromChat.any": "팀에 멤버를 추가할까요?",
+  "team.fromChat.openRole": "{name} 추가",
+  "team.fromChat.open": "멤버 추가",
+  "team.fromChat.dismiss": "나중에",
 };

@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { ActionButton, ActionLink, BRAND, LinkActions, LinkCard, LinkNote, LinkPage, LinkSkeleton } from "../src/ui/link";
+import { ActionButton, ActionLink, BRAND, LinkActions, LinkCard, LinkNote, LinkPage, LinkSkeleton, safeActionHref } from "../src/ui/link";
 
 /// The shell of the pages a link opens (item 331): the one card each of them is, and the page around it.
 
@@ -208,5 +208,33 @@ describe("the buttons and links of a card", () => {
   it("sets a small note under the buttons", () => {
     render(<LinkNote>Not you? Just close this page.</LinkNote>);
     expect(screen.getByText("Not you? Just close this page.").className).toContain("hint");
+  });
+
+  it("rejects dangerous schemes and protocol-relative hrefs on ActionLink", () => {
+    for (const bad of [
+      "javascript:alert(1)",
+      "JAVASCRIPT:alert(1)",
+      "data:text/html,<script>1</script>",
+      "vbscript:msgbox(1)",
+      "file:///etc/passwd",
+      "//evil.example/phish",
+      "/\\evil.example",
+      "https://user:pass@example.com/",
+      "https://example.com/\nfoo",
+    ]) {
+      expect(safeActionHref(bad), bad).toBeNull();
+    }
+    expect(safeActionHref("/app/")).toBe("/app/");
+    expect(safeActionHref("/app/?next=%2Freceipt%2F1")).toBe("/app/?next=%2Freceipt%2F1");
+    expect(safeActionHref("https://manut.ai/help")).toBe("https://manut.ai/help");
+
+    const { container } = render(
+      <ActionLink href="javascript:alert(1)" autoFocus>
+        Unsafe
+      </ActionLink>,
+    );
+    const anchor = container.querySelector("a")!;
+    expect(anchor.getAttribute("href")).toBeNull();
+    expect(anchor.getAttribute("aria-disabled")).toBe("true");
   });
 });

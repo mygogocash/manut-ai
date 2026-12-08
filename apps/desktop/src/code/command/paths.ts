@@ -1,5 +1,6 @@
 // How a written path is read: split into its parts, made absolute, and compared with the project's folder.
 // Its own file because every other file of the reader, and the editor, asks the same question of a path and none may answer it twice.
+import { trimEndChars } from "../../lib/linearText";
 import { type Where } from "./types";
 
 export const WIN_ABS = /^(?:[A-Za-z]:[\\/]|\\\\)/;
@@ -49,7 +50,7 @@ export function resolve(word: string, cwd: string, home: string | undefined): st
   if (word === "~" || word.startsWith("~/")) return home ? home + word.slice(1) : null;
   if (word.startsWith("~")) return null;
   if (isAbs(word)) return word;
-  return `${cwd.replace(/[\\/]+$/, "")}/${word}`;
+  return `${trimEndChars(cwd, "/\\")}/${word}`;
 }
 
 /** The same folder as `b`, compared after `.` and `..` are taken out. */

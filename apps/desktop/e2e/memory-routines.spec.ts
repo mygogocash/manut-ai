@@ -87,6 +87,26 @@ async function makeRoutine(page: Page, name: string, kind: string, at: string): 
 // ---- in Practice ----------------------------------------------------------------------------------------------------------------
 
 test.describe("in Practice", () => {
+  test("the top bar's line about reading and correcting is quiet: muted and smaller than the page's tabs", async ({ page }) => {
+    await openCustomize(page);
+    const lead = page.getByTestId("page-customize").locator("header.top .acts").getByText("You can read, correct and remove all of it");
+    await expect(lead).toBeVisible();
+    const tab = page.getByTestId("page-customize").locator("header.top").getByRole("tab").first();
+    const look = (l: typeof lead) => l.evaluate((e) => ({ color: getComputedStyle(e).color, size: parseFloat(getComputedStyle(e).fontSize) }));
+    const [line, tabs] = [await look(lead), await look(tab)];
+    // the muted token (src/theme/tokens.css, --aui-muted), and no larger than the tabs it sits beside
+    const muted = await page.evaluate(() => {
+      const probe = document.createElement("span");
+      probe.style.color = "var(--aui-muted)";
+      document.body.append(probe);
+      const c = getComputedStyle(probe).color;
+      probe.remove();
+      return c;
+    });
+    expect(line.color).toBe(muted);
+    expect(line.size).toBeLessThanOrEqual(tabs.size);
+  });
+
   test("lists what the team knows, remembers a fact the owner tells it and sends nothing anywhere", async ({ page }) => {
     const seen = requests(page);
     await openCustomize(page);

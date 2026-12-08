@@ -16,6 +16,7 @@ import { bareText } from "../chat/box/carry";
 import { intoChat } from "../app/stash";
 import { HomeDrafts } from "./HomeDrafts";
 import { HomeBox } from "./HomeBox";
+import { HomeNotifyPrompt } from "../settings/NotifyStatus";
 import "./home.css";
 import "./menuPages.css";
 import { t } from "../i18n";
@@ -38,6 +39,7 @@ import { RecentWorkList, recentRows, useJobs, type RecentRow } from "./RecentWor
 import { StarterCards, type Starters } from "./StarterCards";
 import { greeting } from "./greeting";
 import { helloLine, helloStarters } from "./firstHello";
+import { FirstRunAskCard } from "../onboarding/FirstRunAskCard";
 import {
   askLines,
   askRoute,
@@ -105,6 +107,8 @@ export interface HomeViewProps {
   greeting: string;
   /** One quiet line under the greeting: on the first chat after a skipped setup, Manut's question (firstHello.ts). */
   hint?: string;
+  /** In-chat chip card directly under `hint` when the person skipped the setup's chip questions (item 329b). */
+  firstRunAsk?: ReactNode;
   mode: HomeMode;
   /** the modes the team can take (home.ts `offeredModes`): the strip shows only when there is a choice */
   modes: readonly HomeMode[];
@@ -114,6 +118,11 @@ export interface HomeViewProps {
   /** The connection is down: a banner above the greeting says what waits, and Make, which needs the connection, is off with the
    *  reason. The box still takes words (HomeBox.tsx). */
   offline?: boolean;
+  /** The server itself is answering with errors (account.md "Server trouble", item 237v): told apart from offline so the
+   *  person knows the problem is on Manut AI's side and their team's work is safe. */
+  trouble?: boolean;
+  /** Optional quiet notification pre-prompt shown only after a background notification tried to ring without OS permission. */
+  notifyPrompt?: ReactNode;
   /** Chat is switched off for this person: one sentence and who to ask, in place of the box (the flow's "No permission").
    *  No runtime says so yet, so the app never sets it; the screen is drawn for when one does. */
   chatOff?: { owner: string } | null;
@@ -147,15 +156,15 @@ function TickGlyph() {
 }
 
 export function HomeView(p: HomeViewProps) {
-  // the strip's segments, Make off with the reason while there is no connection (a new thread with Kit needs one)
+  // the strip's segments, Make off with the reason while there is no connection or the server is having trouble
   const options = useMemo(
     () =>
       p.modes.map((m) => ({
         value: m,
         label: modeLabel(m, p.kit ?? "Kit"),
-        ...(m === "make" && p.offline ? { disabled: true, why: t("nc.needsNet") } : {}),
+        ...(m === "make" && (p.offline || p.trouble) ? { disabled: true, why: p.trouble ? t("nc.troubleWait") : t("nc.needsNet") } : {}),
       })),
-    [p.modes, p.kit, p.offline],
+    [p.modes, p.kit, p.offline, p.trouble],
   );
   return (
     <section className="mpage nc-page" aria-labelledby="page-home-title" data-testid="page-home">
@@ -169,6 +178,16 @@ export function HomeView(p: HomeViewProps) {
               </Banner>
             </div>
           )}
+          {/* Server trouble (account.md, item 237v): shown when Manut AI's own server returns errors rather than the person being
+              offline. No status link is drawn until the owner provides an address. */}
+          {p.trouble && !p.offline && (
+            <div className="nc-banner">
+              <Banner tone="warn" icon={<Icon name="circle-alert" />} say={t("states.trouble.say")} testId="nc-trouble">
+                {t("states.trouble")}
+              </Banner>
+            </div>
+          )}
+          {p.notifyPrompt}
           <span className="nc-mark" aria-hidden="true">
             <BrandMark size={44} />
           </span>
@@ -181,6 +200,7 @@ export function HomeView(p: HomeViewProps) {
               {p.hint}
             </p>
           )}
+          {p.firstRunAsk}
           {p.helped?.owner && (
             <p className="nc-for" data-testid="home-shop">
               {t("home.forHelped", { shop: p.helped.name || t("shops.aShop"), owner: p.helped.owner })}
@@ -444,7 +464,8 @@ export function HomePage() {
   return (
     <HomeView
       greeting={hello ? helloLine(s.ui.shop.shop) : greeting(hour, s.ui.shop.person)}
-      hint={hello?.asks ? t("onb.hello.asks") : undefined}
+      hint={hello?.asks && !helped && s.ui.firstRunAsk === "pending" ? t("onb.hello.asks") : undefined}
+      firstRunAsk={hello && !helped ? <FirstRunAskCard where="home" showLead={false} /> : undefined}
       mode={mode}
       modes={modes}
       // The focus stays on the mode just chosen, so a keyboard can move on through the strip; a starter card, which puts words
@@ -452,6 +473,8 @@ export function HomePage() {
       onMode={setPicked}
       kit={kit ? nameOf(kit) : undefined}
       offline={offline}
+      trouble={conn.trouble}
+      notifyPrompt={<HomeNotifyPrompt />}
       box={
         <HomeBox
           mode={mode}

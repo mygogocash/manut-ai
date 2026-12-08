@@ -84,10 +84,10 @@ export function toWire(text: string, names: readonly string[]): string {
   if (!tokens.length) return text;
   let rest = text;
   for (const t of [...tokens].reverse()) {
-    const left = rest.slice(0, t.start).replace(/\s+$/, "");
+    const left = rest.slice(0, t.start).trimEnd();
     const lws = rest.slice(left.length, t.start);
     const after = rest.slice(t.end);
-    const right = after.replace(/^\s+/, "");
+    const right = after.trimStart();
     const rws = after.slice(0, after.length - right.length);
     const gap = !left || !right || !rws ? "" : /\n/.test(rws) && !/\n/.test(lws) ? rws : lws;
     rest = left + gap + right;

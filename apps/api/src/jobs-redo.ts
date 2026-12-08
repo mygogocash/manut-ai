@@ -39,7 +39,7 @@ const MAX_TASK_ID = 512;
 export const MAX_NOTE_CHARS = 500;
 
 function json(data: unknown, status = 200): Response {
-  return Response.json(data, { status });
+  return Response.json(data, { status, headers: { "cache-control": "no-store" } });
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
