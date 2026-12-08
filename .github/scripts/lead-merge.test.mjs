@@ -561,3 +561,45 @@ describe("lead-merge.test.mjs's own git", () => {
     assert.equal(read.status, 1, read.stdout);
   });
 });
+
+// A helper is its own session (8 Dec 2026): claude-run.sh and claude-resume.sh drop the lead's session variables before they
+// start claude, so a helper is neither tied to the lead's process nor handed its messaging token, and runs on its own
+// config folder.
+describe("a helper's environment (claude-run.sh, claude-resume.sh)", () => {
+  const leads = {
+    CLAUDECODE: "1", CLAUDE_PID: "4242", CLAUDE_CODE_SESSION_ID: "lead-session", CLAUDE_CODE_CHILD_SESSION: "1",
+    CLAUDE_CODE_MESSAGING_TOKEN: "lead-token", T3CODE_THREAD_ID: "lead-thread", ANTHROPIC_API_KEY: "made-up-key",
+  };
+  for (const [script, extra] of [["claude-run.sh", ["sonnet"]], ["claude-resume.sh", ["a-session-id", "sonnet"]]]) {
+    it(`${script} starts claude without the lead's session variables, on the config folder it was given`, () => {
+      const home = mkdtempSync(join(scratch, "helper-env-"));
+      const bin = join(home, "bin");
+      mkdirSync(bin);
+      // The stand-in claude prints the environment it was started with; the script writes that as the report.
+      writeFileSync(join(bin, "claude"), "#!/bin/bash\nenv\n");
+      chmodSync(join(bin, "claude"), 0o755);
+      const wt = join(home, "wt");
+      mkdirSync(wt);
+      const brief = join(home, "brief.md");
+      writeFileSync(brief, "build nothing\n");
+      const cfg = join(home, "cfg");
+      const name = `test-helper-env-${script.replace(/\W/g, "-")}-${process.pid}`;
+      const report = join("/tmp/lead-cc/claude", `${name}.json`);
+      after(() => {
+        rmSync(report, { force: true });
+        rmSync(join("/tmp/lead-cc/claude", `${name}.stderr`), { force: true });
+      });
+      const out = spawnSync("bash", [join(scripts, script), wt, brief, name, cfg, ...extra], {
+        env: { PATH: `${bin}:/usr/bin:/bin:/usr/sbin:/sbin`, HOME: home, KEEP_ME: "kept", ...leads, CLAUDE_CONFIG_DIR: join(home, "the-leads-own") },
+        encoding: "utf8",
+      });
+      assert.equal(out.status, 0, out.stderr);
+      const text = readFileSync(report, "utf8");
+      const names = text.split("\n").map((l) => l.split("=")[0]);
+      for (const gone of Object.keys(leads)) assert.ok(!names.includes(gone), `${gone} reached the helper`);
+      assert.ok(text.split("\n").includes(`CLAUDE_CONFIG_DIR=${cfg}`), "the helper runs on the config folder it was given");
+      assert.ok(text.split("\n").includes("KEEP_ME=kept"), "other variables stay");
+      assert.doesNotMatch(text, /lead-token|made-up-key/);
+    });
+  }
+});
