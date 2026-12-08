@@ -153,8 +153,8 @@ export function timelineOf(
     // record is never drawn for a request found there, even when the settled one is too old to be drawn at all. The match is
     // on the request, not its revision: the reads are made one after the other, so a request revised and then settled between
     // them has an open record of one revision and a settled one of the next, and a settled request is never revised again.
-    const recent = new Set(needs.recent.map((ask) => `${ask.shop.id}/${ask.approval.record.request.id}`));
-    for (const ask of needs.asks) if (!recent.has(`${ask.shop.id}/${ask.approval.record.request.id}`)) add(ask, false);
+    const settled = new Set([...needs.settledIds, ...needs.recent.map((ask) => `${ask.shop.id}/${ask.approval.record.request.id}`)]);
+    for (const ask of needs.asks) if (!settled.has(`${ask.shop.id}/${ask.approval.record.request.id}`)) add(ask, false);
     // The workspace's own record of a settled request is authoritative: when an answer kept here (one that came back unclear)
     // is now in the recent list, the record is drawn and the old open card is not, so Approve and Decline never come back.
     // An answer is kept under its revision, and the settled record carries the revision it was settled at, so the two are
@@ -468,7 +468,7 @@ function Thread({
     };
   }, [api, shopId, opened, visible, endSession, ownerOnly]);
 
-  const canSend = pager === null ? null : (switchNow ?? pager.canSend);
+  const canSend = pager === null ? null : sessionOver ? false : (switchNow ?? pager.canSend);
   useEffect(() => {
     if (shopId) onCanSend?.(shopId, canSend);
   }, [onCanSend, shopId, canSend]);
@@ -564,6 +564,7 @@ function Thread({
     const token = Symbol("send");
     sendingNow.current = token;
     const seq = openSeq.current;
+    const ending = endings.current;
     const since = beforeReadRef.current?.();
     if (since !== undefined && since > erasureFloor.current) erasureFloor.current = since;
     const key = again?.key ?? nextKey.current++;
@@ -604,10 +605,11 @@ function Thread({
         // This send's own answer is announced, never another tab's answer that a reread of the newest page brought in.
         const { answer, ended, ...fresh } = read.value;
         if (answer) setAnnounce(answer.text);
-        // The send committed, but its history reread found the session over: check the account, block later offline saves,
-        // and keep the committed receipt out of `msgErasure` so an earlier-page read can never persist it.
-        if (ended) {
-          sessionEndedNow.current = true;
+        // The send committed, but its history reread found the session over (or another read hit session end while this
+        // send was in flight): check the account if needed, keep the committed receipt visible, and keep it out of
+        // `msgErasure` and offline saves.
+        if (ended || ending !== endings.current) {
+          if (ended) sessionEndedNow.current = true;
           pendingSave.current = null;
         } else {
           const gen = since ?? 0;
@@ -937,7 +939,7 @@ function Settled({ s, ask, outcome, now }: { s: AppStrings; ask: Ask; outcome: A
   // What the card said, with its fallbacks for a request that carries no text, so a settled entry still names the action.
   const words = askParts(s, ask).words;
   return (
-    <div className="box" tabIndex={-1} style={{ padding: "10px 12px", display: "flex", flexDirection: "column", gap: 4 }} data-testid="companion-settled" data-ask={ask.approval.record.request.id}>
+    <div className="box" tabIndex={-1} style={{ padding: "10px 12px", display: "flex", flexDirection: "column", gap: 4 }} data-testid="companion-settled" data-ask={ask.approval.record.request.id} data-ask-focus={`${ask.shop.id}/${ask.approval.record.request.id}`}>
       <span className="mut" style={{ fontSize: 12.5 }}>
         {ask.shop.name}
       </span>
@@ -1009,6 +1011,7 @@ function PassOn({
         if (!mounted.current) return;
       }
       if (answer.status === 200) {
+        if (wrapRef.current?.contains(document.activeElement)) wrapRef.current.closest("article")?.focus();
         setState("done");
         onPassedOn();
         return;

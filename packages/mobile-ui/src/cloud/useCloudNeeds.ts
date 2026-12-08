@@ -50,15 +50,17 @@ export interface CloudNeedsInput {
   /** Whether the device has a live connection: false locks answering and refuses any decision. */
   live: boolean;
   s: AppStrings;
-  /** Asks the account card to check the session once a read or decision finds it ended. */
-  ended: () => void | Promise<boolean>;
+  /** Asks the account to check the session once a read or decision finds it ended. */
+  ended: (why?: "signed_out" | "session_ended") => void | Promise<boolean>;
   offline: OfflineStore | null | undefined;
+  /** The active workspace whose sealed offline copy this phone keeps (defaults to primary when omitted). */
+  offlineWorkspace?: CloudWorkspace | null;
   keepWords: KeepWords;
   reason: string;
   clock?: () => number;
 }
 
-export function useCloudNeeds({ client, workspaces, live, s, ended, offline, keepWords, reason, clock = Date.now }: CloudNeedsInput) {
+export function useCloudNeeds({ client, workspaces, live, s, ended, offline, offlineWorkspace, keepWords, reason, clock = Date.now }: CloudNeedsInput) {
   // Stable key describing the workspace scope so switching workspaces hides the prior workspace's approvals immediately
   // while a refresh within the same scope keeps the current list visible.
   const wsKey = workspaces.map((w) => `${w.id}:${w.role}:${w.ready ? 1 : 0}:${w.you ?? ""}`).join("\n");
@@ -102,6 +104,8 @@ export function useCloudNeeds({ client, workspaces, live, s, ended, offline, kee
   keepWordsRef.current = keepWords;
   const clockRef = useRef(clock);
   clockRef.current = clock;
+  const offlineWorkspaceNow = useRef(offlineWorkspace);
+  offlineWorkspaceNow.current = offlineWorkspace;
 
   useEffect(() => {
     mounted.current = true;
@@ -157,7 +161,7 @@ export function useCloudNeeds({ client, workspaces, live, s, ended, offline, kee
     if (!stillActive()) return;
     if (!next.ok) {
       setNeedsState({ scope: scopeKey, read: next });
-      if (next.why === "signed_out") void endedRef.current();
+      if (next.why === "signed_out") void endedRef.current("signed_out");
       if (next.why === "offline") recoverAfterOffline();
       return;
     }
@@ -192,11 +196,13 @@ export function useCloudNeeds({ client, workspaces, live, s, ended, offline, kee
       const listed = new Set(next.asks.map(scopedAskKey));
       setAnswered((current) => reconcileAnswered(current, listed));
     }
-    // Keep only open asks of the primary workspace in its AAD-bound offline copy, stripped to words and ask flag.
-    const primary = workspaceOf(list);
-    const scope = primary?.you ? { person: primary.you, workspace: primary.id } : null;
-    const primaryAsks = primary ? next.asks.filter((one) => one.shop.id === primary.id && !settled.has(`${one.shop.id}/${one.approval.record.request.id}`)).map((one) => one.approval) : [];
-    void keepRead(offline, scope, offlineReadOf(keepWordsRef.current, { asks: primaryAsks }), clockRef.current(), reason, since, stillActive).catch(() => false);
+    // Keep only open asks of the active offline workspace in its AAD-bound offline copy, stripped to words and ask flag.
+    const target = offlineWorkspaceNow.current === undefined ? workspaceOf(list) : offlineWorkspaceNow.current;
+    const scope = target?.you ? { person: target.you, workspace: target.id } : null;
+    const targetAsks = target ? next.asks.filter((one) => one.shop.id === target.id && !settled.has(`${one.shop.id}/${one.approval.record.request.id}`)).map((one) => one.approval) : [];
+    const stillSameScope = () =>
+      stillActive() && (offlineWorkspaceNow.current === undefined || offlineWorkspaceNow.current?.id === target?.id);
+    void keepRead(offline, scope, offlineReadOf(keepWordsRef.current, { asks: targetAsks }), clockRef.current(), reason, since, stillSameScope).catch(() => false);
   }, [client, offline, reason]);
   readRef.current = read;
 

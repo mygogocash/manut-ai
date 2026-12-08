@@ -9,7 +9,7 @@ import type { Call } from "../voiceui/useCall";
 import type { Brief } from "./brief";
 import type { CloudClient, CloudWorkspace } from "./client";
 import type { CompanionMessage } from "./companion";
-import { ManutThread, manutThreadApi } from "./ManutThread";
+import { ManutThread, manutThreadApi, type SessionEndWhy } from "./ManutThread";
 import type { CloudNeedsState } from "./useCloudNeeds";
 import { offlineReadOf, type KeepWords } from "./useWorkspaceReads";
 
@@ -39,9 +39,11 @@ export interface PhoneManutThreadProps {
   now: number;
   briefs: readonly Brief[];
   offline: OfflineStore | null | undefined;
+  /** The active workspace whose sealed offline copy this phone keeps; companion writes for any other workspace are skipped. */
+  offlineWorkspaceId?: string | null;
   keepWords: KeepWords;
   reason: string;
-  ended: () => void;
+  ended: (why?: SessionEndWhy) => void | Promise<boolean>;
   clock?: () => number;
   call?: Call;
   onCanSend?: (shop: string, can: boolean | null) => void;
@@ -57,6 +59,7 @@ export function PhoneManutThread({
   now,
   briefs,
   offline,
+  offlineWorkspaceId,
   keepWords,
   reason,
   ended,
@@ -67,6 +70,8 @@ export function PhoneManutThread({
   const api = useMemo(() => manutThreadApi(client), [client]);
   const workspacesRef = useRef(workspaces);
   workspacesRef.current = workspaces;
+  const offlineWorkspaceIdRef = useRef(offlineWorkspaceId);
+  offlineWorkspaceIdRef.current = offlineWorkspaceId;
   const keepWordsRef = useRef(keepWords);
   keepWordsRef.current = keepWords;
   const clockRef = useRef(clock);
@@ -76,9 +81,14 @@ export function PhoneManutThread({
 
   const onMessages = useCallback(
     (shop: string, messages: readonly CompanionMessage[], since?: number, stillWanted?: () => boolean) => {
+      if (offlineWorkspaceIdRef.current !== undefined && shop !== offlineWorkspaceIdRef.current) return;
       const ws = workspacesRef.current.find((one) => one.id === shop);
       const scope = ws?.you ? { person: ws.you, workspace: ws.id } : null;
-      void keepRead(offline, scope, offlineReadOf(keepWordsRef.current, { companion: messages }), clockRef.current(), reason, since, stillWanted).catch(() => false);
+      // Recheck right before committing in case the person switched active workspaces while status/queue awaited.
+      const keepSameScope = () =>
+        (stillWanted ? stillWanted() : true) &&
+        (offlineWorkspaceIdRef.current === undefined || offlineWorkspaceIdRef.current === shop);
+      void keepRead(offline, scope, offlineReadOf(keepWordsRef.current, { companion: messages }), clockRef.current(), reason, since, keepSameScope).catch(() => false);
     },
     [offline, reason],
   );

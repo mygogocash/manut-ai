@@ -742,6 +742,7 @@ describe("what CodeRabbit's fifth round asked for (rules 2, 4, 8)", () => {
         if (r.path === "/v1/web/chat/threads/cmp-1") return { status: 200, body: { messages: [], next: null } };
         return { status: 200, body: {} };
       });
+      let releaseCheck: (signedIn: boolean) => void = () => undefined;
       const seen: (boolean | null)[] = [];
       render(
         <PhoneManutThread
@@ -756,7 +757,7 @@ describe("what CodeRabbit's fifth round asked for (rules 2, 4, 8)", () => {
           offline={null}
           keepWords={WORDS}
           reason="r"
-          ended={() => new Promise<boolean>(() => undefined)}
+          ended={() => new Promise<boolean>((resolve) => (releaseCheck = resolve))}
           onCanSend={(_shop, can) => seen.push(can)}
         />,
       );
@@ -772,6 +773,12 @@ describe("what CodeRabbit's fifth round asked for (rules 2, 4, 8)", () => {
       // The account check never answers, yet sending is already off.
       expect(seen.at(-1)).toBe(false);
       await step(30_000);
+      // While the account check is still pending, a good poll does not restore sending yet.
+      expect(seen.at(-1)).toBe(false);
+      await act(async () => {
+        releaseCheck(true);
+        await Promise.resolve();
+      });
       expect(seen.at(-1)).toBe(true);
     } finally {
       vi.useRealTimers();

@@ -316,11 +316,14 @@ export function OwnerApp({ cloud: transport }: {
   const [briefTick, setBriefTick] = useState(0);
   const briefFeed = useBriefFeed(api, shops, online, briefTick);
 
-  /// Clears every piece of private state held in memory when a read, decision, or thread call learns the session ended.
+  /// Ends the signed-in session in memory after a 401/ended answer (linked chat, needs read, or cloud search): clears loaded
+  /// private requests and returns to the sign-in screen so nothing from the ended session remains searchable in memory.
   function sessionEnded(): void {
+    // A read begun before this sign-out must not set the signed-in view again when it ends.
     readSeq.current += 1;
     sessionSeq.current += 1;
     setReading(false);
+    // What the last person loaded must not wait in memory for the next one to sign in on this tab (as signOut() clears it).
     setNeeds(null);
     setReadAt(null);
     setAnswered(new Map());
@@ -328,6 +331,9 @@ export function OwnerApp({ cloud: transport }: {
     setBusy(null);
     flow.reset(s.signedOutBody);
     setPhase({ name: "signIn" });
+    // On a linked chat (`/app/chat/...`) keep the pathname so signing in again returns there; from More or an owner-only view,
+    // move to Home (`#today`) so the sign-in screen shows immediately instead of the signed-out More hub.
+    if (!chatPath && window.location.hash !== "#today") window.location.hash = "today";
   }
 
   /// A refusal of one workspace's session is not a sign-out: read the account before clearing the whole signed-in view, so
@@ -433,24 +439,6 @@ export function OwnerApp({ cloud: transport }: {
     // A sign-in that ended while the answer was out has no shops to read, and a read begun now would load them for no one.
     if (session !== sessionSeq.current) return;
     if (isOver(outcome) || outcome.kind === "unclear" || outcome.kind === "session_ended") await read();
-  }
-
-  /// Ends the signed-in session in memory after a 401/ended answer (linked chat, needs read, or cloud search): clears loaded
-  /// private requests and returns to the sign-in screen so nothing from the ended session remains searchable in memory.
-  function sessionEnded(): void {
-    // A read begun before this sign-out must not set the signed-in view again when it ends.
-    readSeq.current += 1;
-    sessionSeq.current += 1;
-    setReading(false);
-    // What the last person loaded must not wait in memory for the next one to sign in on this tab (as signOut() clears it).
-    setNeeds(null);
-    setReadAt(null);
-    setAnswered(new Map());
-    flow.reset(s.signedOutBody);
-    setPhase({ name: "signIn" });
-    // On a linked chat (`/app/chat/...`) keep the pathname so signing in again returns there; from More or an owner-only view,
-    // move to Home (`#today`) so the sign-in screen shows immediately instead of the signed-out More hub.
-    if (!chatPath && window.location.hash !== "#today") window.location.hash = "today";
   }
 
   /// Applies refreshed workspace roles and membership returned by `webShops()` without reopening an ended session.

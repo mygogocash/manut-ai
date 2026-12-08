@@ -143,7 +143,7 @@ export function AskCard({
   const offers = decides && live && !settled && !held && outcome?.outcome.kind !== "not_permitted" && (hasApprove || hasDecline);
   const titleId = `ask-${encodeURIComponent(ask.shop.id)}-${encodeURIComponent(request.id)}`;
   return (
-    <article className="box" style={CARD} tabIndex={-1} aria-labelledby={titleId} data-ask={request.id}>
+    <article className="box" style={CARD} tabIndex={-1} aria-labelledby={titleId} data-ask={request.id} data-ask-focus={`${ask.shop.id}/${request.id}`}>
       <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
         <span className="tag">{parts.tag}</span>
         <span className="mut" style={{ fontSize: 13, minWidth: 0, overflowWrap: "anywhere" }}>

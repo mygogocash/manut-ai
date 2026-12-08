@@ -17,7 +17,7 @@ import { ChatTitle } from "../chat/ChatTitle";
 import { CloudAccount, CloudSessionProvider, useCloudSession } from "../cloud/CloudAccount";
 import { cloudClient, type CloudWorkspace } from "../cloud/client";
 import { CloudChatPage, FeedCard } from "../cloud/CloudPages";
-import { companionShopOf } from "../cloud/ManutThread";
+import { companionShopOf, type SessionEndWhy } from "../cloud/ManutThread";
 import { appStringsFrom, PhoneManutThread } from "../cloud/PhoneManutThread";
 import { readInFull } from "../cloud/needs";
 import { useCloudNeeds } from "../cloud/useCloudNeeds";
@@ -233,23 +233,34 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   const online = useOnline(handOffBeforeOffline);
   const appS = useMemo(() => appStringsFrom(s, f), [s, f]);
   const check = session?.account.check;
+  const clearSession = session?.account.accountDeleted;
   const keepWords = useMemo(() => ({ you: m.you, manut: f["phone.manut"] }), [m.you, f]);
   // One account check per wave of 401/403 refusals across feed, threads, approvals and companion so simultaneous failures
   // never clear the offline copy or query `/v1/web/shops` twice. Cleared in `finally` so a later refusal checks again.
   const endedOnce = useRef<Promise<boolean> | null>(null);
   // Answers whether the check found the person still signed in, so a page whose read was refused may read again after a
   // confirmed recovery and never after a sign-out. A refusal that joins a check already running shares its answer.
-  const ended = useCallback((): Promise<boolean> => {
-    if (endedOnce.current) return endedOnce.current;
-    if (!check) return Promise.resolve(false);
-    const running: Promise<boolean> = Promise.resolve(check())
-      .catch(() => false)
-      .finally(() => {
-        if (endedOnce.current === running) endedOnce.current = null;
-      });
-    endedOnce.current = running;
-    return running;
-  }, [check]);
+  const ended = useCallback(
+    (why?: SessionEndWhy): Promise<boolean> => {
+      if (why === "signed_out") {
+        // Confirmed account sign-out (e.g. Pass on 401 signed_out): run the local session cleanup immediately without
+        // waiting on `/v1/web/shops`, which could fail unreachable and keep the old workspaces/offline copy alive.
+        endedOnce.current = null;
+        void clearSession?.();
+        return Promise.resolve(false);
+      }
+      if (endedOnce.current) return endedOnce.current;
+      if (!check) return Promise.resolve(false);
+      const running: Promise<boolean> = Promise.resolve(check())
+        .catch(() => false)
+        .finally(() => {
+          if (endedOnce.current === running) endedOnce.current = null;
+        });
+      endedOnce.current = running;
+      return running;
+    },
+    [check, clearSession],
+  );
   const reads = useWorkspaceReads({
     client: session?.client ?? NO_CLIENT,
     workspace: session ? workspace : null,
@@ -269,6 +280,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     s: appS,
     ended,
     offline: copy,
+    offlineWorkspace: workspace,
     keepWords,
     reason: offlineEn.reason,
     clock,
@@ -431,18 +443,15 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     putTop(null);
   };
   const shellHost = useMemo(() => (sw ? { ...host, onSearch: openSearch, onSettings: openSettings } : host), [host, sw, openSearch, openSettings]);
-  const shellMounted = machines?.ready === true;
-  useEffect(() => {
-    const root = frame.current;
+  const frameRef = useCallback((root: HTMLDivElement | null) => {
+    frame.current = root;
     if (!root) return;
     const onFocusIn = (e: FocusEvent) => {
       if (e.target instanceof HTMLElement) lastFocused.current = e.target;
     };
     root.addEventListener("focusin", onFocusIn);
     return () => root.removeEventListener("focusin", onFocusIn);
-    // The shell root only exists once the machines have loaded (the loading frame has none), so the listener is attached when
-    // that changes and not only on the first render.
-  }, [shellMounted]);
+  }, []);
 
   const page = stack ? topOf(stack) : null;
   const ready = machines?.ready === true;
@@ -657,6 +666,16 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
       title.current?.focus();
       return;
     }
+    const focusKey = prev.closest<HTMLElement>("[data-ask-focus]")?.getAttribute("data-ask-focus");
+    if (focusKey) {
+      const card = frame.current?.querySelector<HTMLElement>(`[data-ask-focus="${CSS.escape ? CSS.escape(focusKey) : focusKey}"]`);
+      if (card) {
+        card.focus();
+        if (document.activeElement === card) return;
+      }
+      title.current?.focus();
+      return;
+    }
     const askIdAttr = prev.closest<HTMLElement>("[data-ask]")?.getAttribute("data-ask");
     if (askIdAttr) {
       const card = frame.current?.querySelector<HTMLElement>(`[data-ask="${CSS.escape ? CSS.escape(askIdAttr) : askIdAttr}"]`);
@@ -806,7 +825,11 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
       open={{ has: { settings: sw != null }, go: (place) => (place === "settings" ? openSettings() : go({ kind: place })) }} /> : null;
     // A request in both listings was settled between the two reads, so the recent record is the true one and the open one is not
     // counted. The match is on workspace and request id, not revision, as in the Manut thread.
-    const settledNow = new Set(cloudNeedsState.needs?.ok ? cloudNeedsState.needs.recent.map((one) => `${one.shop.id}/${one.approval.record.request.id}`) : []);
+    const settledNow = new Set(
+      cloudNeedsState.needs?.ok
+        ? [...cloudNeedsState.needs.settledIds, ...cloudNeedsState.needs.recent.map((one) => `${one.shop.id}/${one.approval.record.request.id}`)]
+        : [],
+    );
     const waiting = showReads && cloudNeedsState.needs?.ok ? cloudNeedsState.needs.asks.filter((one) => !settledNow.has(`${one.shop.id}/${one.approval.record.request.id}`)) : [];
     const first = waiting[0] ? (detailOf(waiting[0].approval.record.request).text ?? cloudReadsEn.waiting) : "";
     const cloudNeeds = waiting.length > 0 ? { count: waiting.length, title: first, open: () => go({ kind: "manut" }) } : null;
@@ -969,7 +992,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
       keyboard={keyboard}
       wide={wide}
       modal={modalOpen}
-      rootRef={frame}
+      rootRef={frameRef}
       rootProps={edge}
       sidebar={<Drawer m={m} words={f} chats={chats} cloud={cloudList} page={page} now={now} canStart={canStart} multi={markWhere} go={go} modal={false} open close={closeMenu} id={drawerId} inert={sheetOn} />}
       drawer={<Drawer m={m} words={f} chats={chats} cloud={cloudList} page={page} now={now} canStart={canStart} multi={markWhere} go={go} modal open={menu} close={closeMenu} id={drawerId} />}
@@ -1007,6 +1030,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
             now={now}
             briefs={cloudBriefs}
             offline={copy}
+            offlineWorkspaceId={workspace?.id ?? null}
             keepWords={keepWords}
             reason={offlineEn.reason}
             ended={ended}

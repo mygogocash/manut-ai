@@ -137,14 +137,17 @@ export type Pager = {
 
 export type Read<T> = { ok: true; value: T } | { ok: false; why: CompanionRefusal };
 
-async function ask(run: () => Promise<WebAnswer>): Promise<Read<Obj> & { status?: number }> {
+async function ask(run: () => Promise<WebAnswer>): Promise<Read<Obj> & { status?: number; error?: string }> {
   let answer: WebAnswer;
   try {
     answer = await run();
   } catch {
     return { ok: false, why: "offline" };
   }
-  if (answer.status !== 200 || !isObj(answer.body)) return { ok: false, why: refusalOf(answer), status: answer.status };
+  if (answer.status !== 200 || !isObj(answer.body)) {
+    const error = isObj(answer.body) && typeof answer.body.error === "string" ? answer.body.error : "";
+    return { ok: false, why: refusalOf(answer), status: answer.status, ...(error ? { error } : {}) };
+  }
   return { ok: true, value: answer.body };
 }
 
@@ -184,7 +187,12 @@ export async function readOlder(api: CompanionApi, shop: string, pager: Pager, w
       }
       continue;
     }
-    if (!read.ok) return { ok: false, why: read.why };
+    if (!read.ok) {
+    // The API turns a failed commit into 503 `chat_unavailable` after the model answered (apps/api/src/chat.ts), so the
+    // exchange may already be stored: treat it as unconfirmed ("offline") rather than a definite refusal that invites retry.
+    const unconfirmed = read.status === 503 && read.error === "chat_unavailable";
+    return { ok: false, why: unconfirmed ? "offline" : read.why };
+  }
     const page = Array.isArray(read.value.messages) ? read.value.messages : [];
     const older = page.map((one) => messageOf(segment.id, one)).filter((one): one is CompanionMessage => one !== null);
     const fresh = older.filter((one) => !held.has(one.key));
@@ -210,7 +218,12 @@ export async function openCompanion(api: CompanionApi, shop: string, want = COMP
     }
     read = await ask(() => api.companion(shop));
   }
-  if (!read.ok) return { ok: false, why: read.why };
+  if (!read.ok) {
+    // The API turns a failed commit into 503 `chat_unavailable` after the model answered (apps/api/src/chat.ts), so the
+    // exchange may already be stored: treat it as unconfirmed ("offline") rather than a definite refusal that invites retry.
+    const unconfirmed = read.status === 503 && read.error === "chat_unavailable";
+    return { ok: false, why: unconfirmed ? "offline" : read.why };
+  }
   const current = segmentOf(read.value.current);
   const earlier = (Array.isArray(read.value.earlier) ? read.value.earlier : []).map(segmentOf).filter((one): one is Segment => one !== null);
   // Newest first by number, whatever order the answer came in; a segment named twice is read once.
@@ -253,7 +266,12 @@ export async function sendToCompanion(api: CompanionApi, shop: string, text: str
     }
     read = await ask(() => api.send({ shop, text, ...(file ? { file } : {}) }));
   }
-  if (!read.ok) return { ok: false, why: read.why };
+  if (!read.ok) {
+    // The API turns a failed commit into 503 `chat_unavailable` after the model answered (apps/api/src/chat.ts), so the
+    // exchange may already be stored: treat it as unconfirmed ("offline") rather than a definite refusal that invites retry.
+    const unconfirmed = read.status === 503 && read.error === "chat_unavailable";
+    return { ok: false, why: unconfirmed ? "offline" : read.why };
+  }
   const thread = segmentOf(read.value.thread);
   // A 200 whose receipt names no segment does not say the message failed to commit: the server may have written it. It is
   // said as unconfirmed ("offline", as a lost answer is), never as a definite refusal that invites a second send.

@@ -11,6 +11,7 @@ import {
   appStringsFrom,
   AskCard,
   cloudClient,
+  cloudEn,
   companionApi,
   createCloudControlsFactory,
   decideAsk,
@@ -24,6 +25,7 @@ import {
   readInFull,
   readNeeds,
   scopedAskKey,
+  sendToCompanion,
   timelineOf,
   useCloudNeeds,
   type Ask,
@@ -479,10 +481,17 @@ describe("shared ManutThread pass-on bounds, offline lock and keyboard focus", (
     fireEvent.change(box, { target: { value: `${"a".repeat(500)}\u{1F600}` } });
     await press();
     expect(sent).toEqual([]);
-    fireEvent.change(box, { target: { value: `${"a".repeat(499)}\u{1F600}` } });
+    const validNote = `${"a".repeat(499)}\u{1F600}`;
+    fireEvent.change(box, { target: { value: validNote } });
     await press();
     expect(await screen.findByTestId("companion-passed")).toBeTruthy();
-    expect(sent).toHaveLength(1);
+    expect(sent).toEqual([
+      {
+        method: "POST",
+        path: "/v1/web/approvals/req-money/pass-on",
+        body: { shop: WS_B.id, note: validNote },
+      },
+    ]);
     expect(onPassedOn).toHaveBeenCalledTimes(1);
   });
 
@@ -1085,5 +1094,612 @@ describe("PhoneFrame focus restoration and workspace-scoped daily briefs (#759 C
     fireEvent.click(screen.getByTestId("settings-close"));
     fireEvent.click(screen.getByTestId("shell-tab-manut"));
     expect(await within(thread).findByText("Workspace A brief only")).toBeTruthy();
+  });
+
+  it("suppresses open cards in ManutThread and Home using settledIds beyond the six shown recent entries", async () => {
+    // 7 settled approvals (the 7th older one is in `settledIds` but outside `recent`'s 6-card cap) + open copy of the 7th.
+    const recentSix = Array.from({ length: 6 }, (_, i) =>
+      approval(`req-r${i + 1}`, {
+        createdAt: T0 - (i + 1) * 10_000,
+        text: `Recent ${i + 1}`,
+        standing: {
+          state: "decided",
+          reason: "decided",
+          decision: { requestId: `req-r${i + 1}`, optionId: "approve", seenRevision: 1, role: "owner", decidedBy: "o-a", decidedAt: T0 - (i + 1) * 1000 },
+        },
+      }),
+    );
+    const seventh = approval("req-seventh", {
+      createdAt: T0 - 90_000,
+      text: "Seventh settled request",
+      standing: {
+        state: "decided",
+        reason: "decided",
+        decision: { requestId: "req-seventh", optionId: "approve", seenRevision: 1, role: "owner", decidedBy: "o-a", decidedAt: T0 - 90_000 },
+      },
+    });
+    const host: MobileHost = {
+      YourMac: () => null,
+      cloud: {
+        send: async (r) => {
+          if (r.path === "/v1/web/shops") return { status: 200, body: { shops: [WS_A] } };
+          if (r.path === "/v1/web/chat/companion") return { status: 200, body: { current: { id: "cmp-1", segment: 1, companion: true }, earlier: [] } };
+          if (r.path === "/v1/web/chat/threads/cmp-1") return { status: 200, body: { thread: { id: "cmp-1" }, messages: [], next: null } };
+          if (r.path === "/v1/web/chat/threads") return { status: 200, body: { threads: [] } };
+          if (r.path === "/v1/web/feed") return { status: 200, body: { posts: [], next: null } };
+          if (r.path === "/v1/web/approvals") {
+            if (r.query?.state === "open") return { status: 200, body: { state: "open", approvals: [approval("req-seventh", { text: "Seventh settled request" }), approval("req-open", { text: "Still waiting" })] } };
+            return { status: 200, body: { state: "recent", approvals: [...recentSix, seventh] } };
+          }
+          return { status: 200, body: {} };
+        },
+        forget: async () => true,
+        mayHaveSession: async () => true,
+      },
+    };
+    render(
+      <MobileHostProvider host={host}>
+        <PhoneFrame s={phoneStrings()} words={{ ...phoneWords, feed: feedEn }} backend={nobodyBackend()} practice={false} clock={() => T0} />
+      </MobileHostProvider>,
+    );
+    const thread = await screen.findByTestId("companion-thread");
+    expect(await within(thread).findByText("Still waiting")).toBeTruthy();
+    expect(within(thread).queryByText("Seventh settled request")).toBeNull();
+    fireEvent.click(screen.getByTestId("shell-tab-home"));
+    await screen.findByTestId("home-clear").catch(() => undefined);
+    // Home's waiting count only includes `req-open` (1), excluding `req-seventh` from `settledIds`.
+    expect(await screen.findByText(phoneWords.frame["phone.needsYouCount"].replace("{count}", "1"))).toBeTruthy();
+  });
+
+  it("keeps canSend false while an account check locks sending, and restores the poll result after confirmation", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      let companionCalls = 0;
+      let releaseCheck: (signedIn: boolean) => void = () => undefined;
+      const { client } = makeClient(async (r) => {
+        if (r.path === "/v1/web/chat/companion") {
+          companionCalls += 1;
+          if (companionCalls === 2) return { status: 401, body: { error: "session_ended" } };
+          return { status: 200, body: { current: { id: "cmp-1", segment: 1 }, earlier: [], canSend: true } };
+        }
+        if (r.path === "/v1/web/chat/threads/cmp-1") return { status: 200, body: { messages: [], next: null } };
+        return { status: 200, body: {} };
+      });
+      const seen: (boolean | null)[] = [];
+      render(
+        <PhoneManutThread
+          s={appEn}
+          client={client}
+          workspaces={[WS_A]}
+          needsState={{ needs: { ok: true, asks: [], recent: [], settledIds: [], recentRead: [], problems: [], unreadable: 0, shops: null }, answered: new Map(), busy: null, retry: async () => undefined, answer: async () => undefined }}
+          live
+          visible
+          now={T0}
+          briefs={[]}
+          offline={null}
+          keepWords={{ you: "You", manut: "Manut" }}
+          reason="r"
+          ended={() => new Promise<boolean>((resolve) => (releaseCheck = resolve))}
+          onCanSend={(_shop, can) => seen.push(can)}
+        />,
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(20);
+      });
+      expect(seen.at(-1)).toBe(true);
+      // Poll 2 gets 401 session_ended: locks sending (`sessionOver = true`), `canSend` drops to `false`.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30_000);
+      });
+      expect(seen.at(-1)).toBe(false);
+      // Poll 3 returns `canSend: true` while the account check is still pending: `canSend` must stay `false`.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30_000);
+      });
+      expect(seen.at(-1)).toBe(false);
+      // Once the account check confirms the session, the kept `switchNow: true` poll result takes effect.
+      await act(async () => {
+        releaseCheck(true);
+        await Promise.resolve();
+      });
+      expect(seen.at(-1)).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("treats JSON 503 chat_unavailable from sendToCompanion as unconfirmed without offering Try again", async () => {
+    const pager = { messages: [], queue: [], cursor: null, done: true, live: null, canSend: true };
+    const { client: client503 } = makeClient(async () => ({ status: 503, body: { error: "chat_unavailable" } }));
+    const res503 = await sendToCompanion(manutThreadApi(client503), WS_A.id, "Hello", pager);
+    expect(res503).toEqual({ ok: false, why: "offline" });
+
+    // In ManutThread, 503 chat_unavailable shows Not confirmed with no Try again, while 503 unavailable offers Try again.
+    let mode: "chat_unavailable" | "unavailable" = "chat_unavailable";
+    const { client } = makeClient(async (r) => {
+      if (r.path === "/v1/web/chat/companion") return { status: 200, body: { current: { id: "cmp-1", segment: 1 }, earlier: [], canSend: true } };
+      if (r.path === "/v1/web/chat/threads/cmp-1") return { status: 200, body: { messages: [], next: null } };
+      if (r.path === "/v1/web/chat/messages") {
+        return { status: 503, body: { error: mode } };
+      }
+      return { status: 200, body: {} };
+    });
+    render(
+      <PhoneManutThread
+        s={appEn}
+        client={client}
+        workspaces={[WS_A]}
+        needsState={{ needs: { ok: true, asks: [], recent: [], settledIds: [], recentRead: [], problems: [], unreadable: 0, shops: null }, answered: new Map(), busy: null, retry: async () => undefined, answer: async () => undefined }}
+        live
+        visible
+        now={T0}
+        briefs={[]}
+        offline={null}
+        keepWords={{ you: "You", manut: "Manut" }}
+        reason="r"
+        ended={async () => true}
+      />,
+    );
+    const box = await screen.findByLabelText(appEn.companion.messageLabel);
+    fireEvent.change(box, { target: { value: "Ambiguous commit" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    });
+    expect(screen.getByTestId("companion-receipt").textContent).toContain(appEn.companion.notConfirmed);
+    expect(screen.queryByTestId("companion-again")).toBeNull();
+
+    mode = "unavailable";
+    fireEvent.change(box, { target: { value: "Definite failure" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    });
+    expect(screen.getAllByTestId("companion-receipt").at(-1)?.textContent).toContain(appEn.companion.notSent);
+    expect(screen.getByTestId("companion-again")).toBeTruthy();
+  });
+
+  it("drops offline provenance for a send whose session saw an ending while in flight, while saving a post-recovery send", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const puts: OfflineEntry[][] = [];
+      let companionCalls = 0;
+      let releaseSend: (reply: CloudReply) => void = () => undefined;
+      let sendCount = 0;
+      const { client } = makeClient(async (r) => {
+        if (r.path === "/v1/web/chat/companion") {
+          companionCalls += 1;
+          if (companionCalls === 2) return { status: 401, body: { error: "session_ended" } };
+          return { status: 200, body: { current: { id: "cmp-1", segment: 1 }, earlier: [], canSend: true } };
+        }
+        if (r.path === "/v1/web/chat/threads/cmp-1") return { status: 200, body: { messages: [{ id: "m1", from: "buddy", text: "Initial", at: iso(T0 - 60_000) }], next: null } };
+        if (r.path === "/v1/web/chat/messages") {
+          sendCount += 1;
+          if (sendCount === 1) return new Promise<CloudReply>((resolve) => (releaseSend = resolve));
+          return {
+            status: 200,
+            body: {
+              thread: { id: "cmp-1", segment: 1 },
+              message: { id: "m4", from: "owner", text: "Second send", at: iso(T0 + 2000) },
+              answer: { id: "m5", from: "buddy", text: "Second reply", at: iso(T0 + 3000) },
+            },
+          };
+        }
+        return { status: 200, body: {} };
+      });
+      const done = { ok: true as const, value: { on: true, bytes: 0 } };
+      const store: OfflineStore = {
+        status: async () => done,
+        turnOn: async () => done,
+        turnOff: async () => done,
+        clear: async () => done,
+        put: async (_scope, entries) => (puts.push([...entries]), done),
+        read: async () => ({ ok: true, value: null }),
+      };
+      render(
+        <PhoneManutThread
+          s={appEn}
+          client={client}
+          workspaces={[WS_A]}
+          needsState={{ needs: { ok: true, asks: [], recent: [], settledIds: [], recentRead: [], problems: [], unreadable: 0, shops: null }, answered: new Map(), busy: null, retry: async () => undefined, answer: async () => undefined }}
+          live
+          visible
+          now={T0}
+          briefs={[]}
+          offline={store}
+          keepWords={{ you: "You", manut: "Manut" }}
+          reason="r"
+          ended={async () => true}
+        />,
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(20);
+      });
+      const putsBefore = puts.length;
+      const box = screen.getByLabelText(appEn.companion.messageLabel);
+      fireEvent.change(box, { target: { value: "In-flight across ending" } });
+      fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+      // While the first send is in flight, a poll hits 401 session_ended and recovers immediately (`ended` returns true).
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30_000);
+      });
+      // Now the first send resolves after recovery: receipt is shown on screen, but NOT saved to offline store.
+      await act(async () => {
+        releaseSend({
+          status: 200,
+          body: {
+            thread: { id: "cmp-1", segment: 1 },
+            message: { id: "m2", from: "owner", text: "In-flight across ending", at: iso(T0) },
+            answer: { id: "m3", from: "buddy", text: "Reply 1", at: iso(T0 + 1000) },
+          },
+        });
+        await Promise.resolve();
+      });
+      await within(screen.getByTestId("companion-thread")).findByText("Reply 1");
+      expect(puts.length).toBe(putsBefore);
+
+      // A new send started after recovery DOES persist to the offline store.
+      fireEvent.change(box, { target: { value: "Second send" } });
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+      });
+      await within(screen.getByTestId("companion-thread")).findByText("Second reply");
+      expect(puts.length).toBeGreaterThan(putsBefore);
+      expect(puts.at(-1)?.some((e) => e.id === "companion/cmp-1/m4")).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("moves focus to the approval article before replacing a focused pass-on form on 200", async () => {
+    const moneyAsk = decodedAsk(WS_B, "req-pass-focus", { kind: "money", text: "Pay supplier 8,000 baht." });
+    let releasePass: (reply: CloudReply) => void = () => undefined;
+    const { client } = makeClient(async (r) => {
+      if (r.path.endsWith("/pass-on")) return new Promise<CloudReply>((resolve) => (releasePass = resolve));
+      return { status: 200, body: {} };
+    });
+    render(
+      <ManutThread
+        s={appEn}
+        api={manutThreadApi(client)}
+        shops={[WS_B]}
+        needs={{ ok: true, asks: [moneyAsk], recent: [], settledIds: [], recentRead: [], problems: [], unreadable: 0, shops: null }}
+        answered={new Map()}
+        busy={null}
+        live
+        onAnswer={vi.fn()}
+        onPassedOn={vi.fn()}
+        now={T0}
+      />,
+    );
+    const form = await screen.findByTestId("companion-pass-on");
+    const box = within(form).getByLabelText(appEn.companion.passOnNote("Lek")) as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: "Please approve." } });
+    fireEvent.click(within(form).getByRole("button", { name: appEn.companion.passOn("Lek") }));
+    // Helper re-focuses the note box while the POST is pending; 200 moves focus to the card article before unmounting the form.
+    box.focus();
+    expect(document.activeElement).toBe(box);
+    await act(async () => {
+      releasePass({ status: 200, body: {} });
+      await Promise.resolve();
+    });
+    expect(await screen.findByTestId("companion-passed")).toBeTruthy();
+    const article = screen.getByTestId("companion-ask").querySelector("article[data-ask='req-pass-focus']")!;
+    expect(document.activeElement).toBe(article);
+  });
+
+  it("clears the session and offline copy immediately when Pass on returns 401 signed_out", async () => {
+    let clears = 0;
+    let shopCalls = 0;
+    const done = { ok: true as const, value: { on: true, bytes: 0 } };
+    const store: OfflineStore = {
+      status: async () => done,
+      turnOn: async () => done,
+      turnOff: async () => done,
+      clear: async () => {
+        clears += 1;
+        return done;
+      },
+      put: async () => done,
+      read: async () => ({ ok: true, value: null }),
+    };
+    const host: MobileHost = {
+      YourMac: () => null,
+      offline: store,
+      cloud: {
+        send: async (r) => {
+          if (r.path === "/v1/web/shops") {
+            shopCalls += 1;
+            if (shopCalls === 1) return { status: 200, body: { shops: [WS_B] } };
+            return { error: "offline" };
+          }
+          if (r.path === "/v1/web/chat/threads") return { status: 200, body: { threads: [] } };
+          if (r.path === "/v1/web/feed") return { status: 200, body: { posts: [], next: null } };
+          if (r.path === "/v1/web/approvals") {
+            if (r.query?.state === "open") return { status: 200, body: { state: "open", approvals: [approval("req-pass-out", { kind: "money", text: "Transfer 2,000 baht." })] } };
+            return { status: 200, body: { state: "recent", approvals: [] } };
+          }
+          if (r.path.endsWith("/pass-on")) return { status: 401, body: { error: "signed_out" } };
+          return { status: 200, body: {} };
+        },
+        forget: async () => true,
+        mayHaveSession: async () => true,
+      },
+    };
+    render(
+      <MobileHostProvider host={host}>
+        <PhoneFrame s={phoneStrings()} words={{ ...phoneWords, feed: feedEn }} backend={nobodyBackend()} practice={false} clock={() => T0} />
+      </MobileHostProvider>,
+    );
+    const form = await screen.findByTestId("companion-pass-on");
+    fireEvent.change(within(form).getByLabelText(appEn.companion.passOnNote("Lek")), { target: { value: "Check this." } });
+    await act(async () => {
+      fireEvent.click(within(form).getByRole("button", { name: appEn.companion.passOn("Lek") }));
+    });
+    // Cleared immediately without making a second `/v1/web/shops` check that could fail unreachable.
+    await waitFor(() => expect(clears).toBe(1));
+    expect(await screen.findByTestId("cloud-account")).toBeTruthy();
+    expect(screen.queryByTestId("companion-thread")).toBeNull();
+    expect(shopCalls).toBe(1);
+  });
+
+  it("attaches focus tracking when signing in after machine discovery has already finished", async () => {
+    let signedIn = false;
+    let settled = false;
+    let shopCalls = 0;
+    let releaseRecheck: () => void = () => undefined;
+    const recheckGate = new Promise<void>((resolve) => {
+      releaseRecheck = resolve;
+    });
+    const WS_A2: CloudWorkspace = { id: "t_a2", name: "Noi Studio", ownerName: "Noi", role: "owner", you: "o-a", ready: true };
+    const host: MobileHost = {
+      YourMac: () => null,
+      cloud: {
+        send: async (r) => {
+          if (r.path === "/v1/auth/email/code") return { status: 200, body: { sent: true, expiresIn: 600, resendIn: 60 } };
+          if (r.path === "/v1/web/sign-in") {
+            signedIn = true;
+            return { status: 200, body: { signedIn: true } };
+          }
+          if (r.path === "/v1/web/shops") {
+            if (!signedIn) return { status: 401, body: { error: "signed_out", emailSignIn: true } };
+            shopCalls += 1;
+            if (shopCalls >= 2) await recheckGate;
+            return { status: 200, body: { shops: [WS_A, WS_A2] } };
+          }
+          if (r.path === "/v1/web/chat/companion") return { status: 200, body: { current: { id: "cmp-1", segment: 1, companion: true }, earlier: [] } };
+          if (r.path === "/v1/web/chat/threads/cmp-1") return { status: 200, body: { thread: { id: "cmp-1" }, messages: [], next: null } };
+          if (r.path === "/v1/web/chat/threads") return { status: 200, body: { threads: [] } };
+          if (r.path === "/v1/web/feed") return { status: 200, body: { posts: [], next: null } };
+          if (r.path === "/v1/web/approvals") {
+            if (r.query?.shop === WS_A2.id && !settled) return { status: 401, body: { error: "session_ended" } };
+            if (r.query?.shop === WS_A.id) {
+              if (r.query?.state === "open") return { status: 200, body: { state: "open", approvals: settled ? [] : [approval("req-late-signin", { text: "Approve after sign-in" })] } };
+              return {
+                status: 200,
+                body: {
+                  state: "recent",
+                  approvals: settled
+                    ? [
+                        approval("req-late-signin", {
+                          text: "Approve after sign-in",
+                          standing: {
+                            state: "decided",
+                            reason: "decided",
+                            decision: { requestId: "req-late-signin", optionId: "approve", seenRevision: 1, role: "owner", decidedBy: "o-a", decidedAt: T0 },
+                          },
+                        }),
+                      ]
+                    : [],
+                },
+              };
+            }
+          }
+          return { status: 200, body: {} };
+        },
+        forget: async () => true,
+        mayHaveSession: async () => signedIn,
+      },
+    };
+    render(
+      <MobileHostProvider host={host}>
+        <PhoneFrame s={phoneStrings()} words={{ ...phoneWords, feed: feedEn }} backend={nobodyBackend()} practice={false} clock={() => T0} />
+      </MobileHostProvider>,
+    );
+    // Machine discovery completes while signed out (BareFrame renders cloud-account with Sign in with email).
+    const card = await screen.findByTestId("cloud-account");
+    fireEvent.click(await within(card).findByRole("button", { name: cloudEn.start }));
+    fireEvent.change(within(card).getByLabelText(cloudEn.emailLabel), { target: { value: "fon@example.com" } });
+    fireEvent.click(within(card).getByRole("button", { name: cloudEn.sendCode }));
+    fireEvent.change(await within(card).findByLabelText(cloudEn.codeLabel), { target: { value: "123456" } });
+
+    const ask = await screen.findByTestId("companion-ask");
+    const approveBtn = within(ask).getByRole("button", { name: appEn.approve });
+    approveBtn.focus();
+    expect(document.activeElement).toBe(approveBtn);
+    await waitFor(() => expect(shopCalls).toBeGreaterThanOrEqual(2));
+    settled = true;
+    await act(async () => {
+      releaseRecheck();
+      await Promise.resolve();
+    });
+    const settledCard = await screen.findByTestId("companion-settled");
+    await waitFor(() => expect(document.activeElement).toBe(settledCard));
+  });
+
+  it("matches settled focus replacement by workspace and request ID when two workspaces share a request ID", async () => {
+    let shopCalls = 0;
+    let settled = false;
+    let releaseRecheck: () => void = () => undefined;
+    const recheckGate = new Promise<void>((resolve) => {
+      releaseRecheck = resolve;
+    });
+    const host: MobileHost = {
+      YourMac: () => null,
+      cloud: {
+        send: async (r) => {
+          if (r.path === "/v1/web/shops") {
+            shopCalls += 1;
+            if (shopCalls >= 2) await recheckGate;
+            return { status: 200, body: { shops: [WS_A, WS_B] } };
+          }
+          if (r.path === "/v1/web/chat/companion") return { status: 200, body: { current: { id: "cmp-1", segment: 1, companion: true }, earlier: [] } };
+          if (r.path === "/v1/web/chat/threads/cmp-1") return { status: 200, body: { thread: { id: "cmp-1" }, messages: [], next: null } };
+          if (r.path === "/v1/web/chat/threads") return { status: 200, body: { threads: [] } };
+          if (r.path === "/v1/web/feed") return { status: 200, body: { posts: [], next: null } };
+          if (r.path === "/v1/web/approvals") {
+            if (r.query?.shop === WS_A.id) {
+              if (r.query?.state === "open") {
+                return { status: 200, body: { state: "open", approvals: [approval("req-shared", { createdAt: T0 - 120_000, text: "Workspace A ask" })] } };
+              }
+              return { status: 200, body: { state: "recent", approvals: [] } };
+            }
+            if (r.query?.shop === WS_B.id) {
+              if (!settled) {
+                if (r.query?.state === "open") return { status: 200, body: { state: "open", approvals: [approval("req-shared", { createdAt: T0 - 60_000, text: "Workspace B ask" })] } };
+                return { status: 401, body: { error: "session_ended" } };
+              }
+              if (r.query?.state === "open") return { status: 200, body: { state: "open", approvals: [] } };
+              return {
+                status: 200,
+                body: {
+                  state: "recent",
+                  approvals: [
+                    approval("req-shared", {
+                      createdAt: T0 - 60_000,
+                      text: "Workspace B ask",
+                      standing: {
+                        state: "decided",
+                        reason: "decided",
+                        decision: { requestId: "req-shared", optionId: "approve", seenRevision: 1, role: "owner", decidedBy: "o-a", decidedAt: T0 },
+                      },
+                    }),
+                  ],
+                },
+              };
+            }
+          }
+          return { status: 200, body: {} };
+        },
+        forget: async () => true,
+        mayHaveSession: async () => true,
+      },
+    };
+    render(
+      <MobileHostProvider host={host}>
+        <PhoneFrame s={phoneStrings()} words={{ ...phoneWords, feed: feedEn }} backend={nobodyBackend()} practice={false} clock={() => T0} />
+      </MobileHostProvider>,
+    );
+    await screen.findByText("Workspace B ask");
+    const asks = await screen.findAllByTestId("companion-ask");
+    const askB = asks.find((el) => el.textContent?.includes("Workspace B ask"))!;
+    const approveB = within(askB).getByRole("button", { name: appEn.approve });
+    approveB.focus();
+    expect(document.activeElement).toBe(approveB);
+    await waitFor(() => expect(shopCalls).toBeGreaterThanOrEqual(2));
+    settled = true;
+    await act(async () => {
+      releaseRecheck();
+      await Promise.resolve();
+    });
+    const settledB = await screen.findByTestId("companion-settled");
+    await waitFor(() => expect(document.activeElement).toBe(settledB));
+    expect(settledB.getAttribute("data-ask-focus")).toBe(`${WS_B.id}/req-shared`);
+  });
+
+  it("keeps companion and approval offline writes scoped to the active workspace without overwriting it with another workspace", async () => {
+    const WS_B_OWNED: CloudWorkspace = { id: "t_b_owned", name: "Khao Soi", ownerName: "Fon", role: "owner", you: "o-b", ready: true };
+    const puts: Array<{ scope: { person: string; workspace: string }; entries: OfflineEntry[] }> = [];
+    let holdGate: Promise<void> | null = null;
+    const prefs = createMemoryPrefsStore();
+    await prefs.update({ activeWorkspace: WS_B_OWNED.id });
+    const done = { ok: true as const, value: { on: true, bytes: 0 } };
+    const store: OfflineStore = {
+      status: async () => {
+        if (holdGate) await holdGate;
+        return done;
+      },
+      turnOn: async () => done,
+      turnOff: async () => done,
+      clear: async () => done,
+      put: async (scope, entries) => {
+        puts.push({ scope, entries: [...entries] });
+        return done;
+      },
+      read: async () => ({ ok: true, value: null }),
+    };
+    const host: MobileHost = {
+      YourMac: () => null,
+      prefs,
+      offline: store,
+      controls: createCloudControlsFactory({ isOnline: () => true }),
+      cloud: {
+        send: async (r) => {
+          if (r.path === "/v1/web/shops") return { status: 200, body: { shops: [WS_A, WS_B_OWNED] } };
+          if (r.path === "/v1/web/chat/companion") return { status: 200, body: { current: { id: "cmp-1", segment: 1, companion: true }, earlier: [] } };
+          if (r.path === "/v1/web/chat/threads/cmp-1") return { status: 200, body: { thread: { id: "cmp-1" }, messages: [{ id: "m1", from: "buddy", text: "Hello from A", at: iso(T0 - 120_000) }], next: null } };
+          if (r.path === "/v1/web/chat/threads") return { status: 200, body: { threads: [] } };
+          if (r.path === "/v1/web/feed") return { status: 200, body: { posts: [], next: null } };
+          if (r.path === "/v1/web/approvals") {
+            if (r.query?.state === "open" && r.query?.shop === WS_B_OWNED.id) {
+              return { status: 200, body: { state: "open", approvals: [approval("req-b", { text: "Approve for B" })] } };
+            }
+            if (r.query?.state === "open" && r.query?.shop === WS_A.id) {
+              return { status: 200, body: { state: "open", approvals: [approval("req-a", { text: "Approve for A" })] } };
+            }
+            return { status: 200, body: { state: r.query?.state, approvals: [] } };
+          }
+          if (r.path === "/v1/web/chat/messages") {
+            return {
+              status: 200,
+              body: {
+                thread: { id: "cmp-1", segment: 1 },
+                message: { id: "m2", from: "owner", text: "Send in A", at: iso(T0) },
+                answer: { id: "m3", from: "buddy", text: "Reply in A", at: iso(T0 + 1000) },
+              },
+            };
+          }
+          return { status: 200, body: {} };
+        },
+        forget: async () => true,
+        mayHaveSession: async () => true,
+      },
+    };
+    render(
+      <MobileHostProvider host={host}>
+        <PhoneFrame s={phoneStrings()} words={{ ...phoneWords, feed: feedEn }} backend={nobodyBackend()} practice={false} clock={() => T0} />
+      </MobileHostProvider>,
+    );
+    const thread = await screen.findByTestId("companion-thread");
+    await within(thread).findByText("Hello from A");
+    await waitFor(() => expect(puts.some((p) => p.scope.workspace === WS_B_OWNED.id)).toBe(true));
+    // Companion of WS_A must never write under WS_A's scope while WS_B_OWNED is active.
+    expect(puts.some((p) => p.scope.workspace === WS_A.id)).toBe(false);
+
+    // Sending in WS_A's companion while WS_B_OWNED is selected still does not write WS_A to offline storage.
+    fireEvent.change(screen.getByLabelText(appEn.companion.messageLabel), { target: { value: "Send in A" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    });
+    await within(thread).findByText("Reply in A");
+    expect(puts.some((p) => p.scope.workspace === WS_A.id)).toBe(false);
+
+    // Switch to WS_A, start a companion write whose store.status awaits `holdGate`, switch back to WS_B_OWNED before
+    // resolving `holdGate`, and verify the pending WS_A write is cancelled before `put`.
+    await act(async () => {
+      await prefs.update({ activeWorkspace: WS_A.id });
+    });
+    let releaseHold: () => void = () => undefined;
+    holdGate = new Promise<void>((resolve) => {
+      releaseHold = resolve;
+    });
+    fireEvent.change(screen.getByLabelText(appEn.companion.messageLabel), { target: { value: "Send in A" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    });
+    await act(async () => {
+      await prefs.update({ activeWorkspace: WS_B_OWNED.id });
+      releaseHold();
+      await Promise.resolve();
+    });
+    expect(puts.some((p) => p.scope.workspace === WS_A.id)).toBe(false);
   });
 });
