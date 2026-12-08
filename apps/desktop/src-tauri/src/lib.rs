@@ -81,6 +81,8 @@ mod local_socket;
 mod remote_keys;
 mod remote_channel;
 mod remote_relay;
+mod remote_streams;
+mod remote_door_link;
 mod remote_gate;
 mod remote_passkey;
 #[cfg(all(test, unix))]
@@ -832,12 +834,16 @@ fn remote_switch(webview: tauri::Webview, on: bool, origin: Option<String>) -> R
 }
 
 /// Everything a switch's turning off ends: Work's grace (item 206, remote_gate.rs), every session (item 206c) and the
-/// relay's socket with its sessions (item 206d). Turned on again, every channel asks anew and every phone says its hello
-/// anew.
+/// relay's socket with its sessions (item 206d), and every phone's stream on the doors (item 206g). Turned on again,
+/// every channel asks anew and every phone says its hello anew.
 fn end_remote_sessions() {
     remote_relay::stop();
     remote_gate::reset();
     remote_channel::reset();
+    // Item 206g: the doors stay (the page turns each off), but every phone's stream on them ends now, after the session
+    // table, so a stream this cannot reach while a road change holds a door is refused at its next frame all the same.
+    remote_door::end_sessions();
+    local_door::end_sessions();
 }
 
 /// Opens (for at most five minutes, only while the switch is on) or closes the shell's window for adding one phone, while
@@ -3359,6 +3365,9 @@ fn chat_pages<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
                 }
                 // Item 206d: the relay's socket and its phones' sessions outlive the page, and queue for the next one.
                 remote_relay::detach_page();
+                // Item 206g: so do the doors' streams, the tailnet's and the local network's.
+                remote_door::detach_page();
+                local_door::detach_page();
             }
             // item 217: a window's journal subscriptions go with the page that made them, whichever window it is
             if payload.event() == tauri::webview::PageLoadEvent::Started {
@@ -3727,6 +3736,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         local_door::local_door_devices,
         local_door::local_door_status,
         local_door::local_door_send,
+        local_door::local_door_message,
         local_door::local_door_close,
         local_socket::local_connect,
         local_socket::local_send,
@@ -3736,6 +3746,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         remote_door::door_devices,
         remote_door::door_status,
         remote_door::door_send,
+        remote_door::door_message,
         remote_door::door_close
     ];
     answer(invoke)

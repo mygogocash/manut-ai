@@ -2,19 +2,35 @@
 // shell's door (`src-tauri/src/remote_door.rs`, 127.0.0.1 behind `tailscale serve`) seen as a link, with the same methods
 // the relay's link has, so the host serves a phone that came by the tailnet exactly as one that came by the relay.
 //
-// The shell holds the door and decides nothing of the session: it is told which devices may come in (the same ids and
-// token hashes the relay is told) and what a new phone hears about the Mac, and it hands over each stream's `open`, frames
-// and `close`. The frames are `@manut/remote-channel`'s sealed records, which the shell cannot read; only this page and the
-// phone hold the keys. A frame crosses the Tauri channel in standard base64.
+// The shell holds the door. It is told which devices may come in (the same ids and token hashes the relay is told) and what
+// a new phone hears about the Mac. Since item 206g (src-tauri/src/remote_door_link.rs) it also answers every paired phone's
+// session itself, as it does on the relay: the page is handed the session once it is open (`session`) and each whole
+// message (`message`), and hands back each whole message to send (`DoorShell.message`); it never holds a frame of a phone's
+// session, its K or the session's keys. A stream for a device the shell does not keep is the pairing door's, whose raw
+// frames still come (`frame`), since pairing makes a new phone's K in the page until row 206h. A reload of the page leaves
+// the door and its sessions running: the next page's `on` attaches to it and is handed the sessions still open and what
+// waited (`openInOrder`). Bytes cross the Tauri channel in standard base64.
 //
-// `DoorShell` is the shell's side behind one interface, so the tests drive the link with a stand-in.
+// `DoorShell` is the shell's side behind one interface, so the tests drive the link with a stand-in. A stand-in with no
+// `message` is the page-session path the web build's preview and the host's tests use: every stream comes as frames, and
+// the page's own sessions answer them.
 import type { LinkEvents, RelayPresence } from "./link";
+import type { HostRoadEvents } from "./roads";
 
 /** What the shell hands the page over the door's channel. */
 export type DoorEvent =
   | { t: "open"; stream: number; device: string }
   | { t: "frame"; stream: number; data: string }
+  | { t: "session"; stream: number; device: string; session: number }
+  | { t: "message"; stream: number; message: string }
   | { t: "close"; stream: number; reason: string };
+
+/** What the shell hands back with a door it opened or a page attached to: the phones' sessions still open on a door a reload
+ *  left running, and the events that waited for the page. */
+export interface DoorAttached {
+  sessions?: unknown;
+  queued?: unknown;
+}
 
 /** The shell's door commands (`tailscale_door_on` and the rest). */
 export interface DoorShell<Served = { name: string; port: number }> {
@@ -25,6 +41,39 @@ export interface DoorShell<Served = { name: string; port: number }> {
   status(state: RelayPresence): Promise<boolean>;
   send(stream: number, data: string): Promise<boolean>;
   close(stream: number): Promise<boolean>;
+  /** One whole message (standard base64) for the phone whose session `session` the shell holds open on `stream`, sealed in
+   *  the shell. Rejects with the shell's word when it was not sent. A stand-in without it holds no session in a shell. */
+  message?(stream: number, session: number, data: string): Promise<void>;
+}
+
+const isObject = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
+const DEVICE_ID = /^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/;
+const isStream = (value: unknown): value is number => typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 0xffff_ffff;
+const isSession = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+
+/** Opens the shell's door with `open`, which is handed the channel's listener, and gives `onEvent` what the shell's answer
+ *  carries (each session still open, then each event that waited) before the events that came over the channel while the
+ *  answer was on its way, in the order they came; after that, each as it comes. So a message never reaches the page before
+ *  the session it belongs to. */
+export async function openInOrder<T extends { attached?: DoorAttached }>(open: (listen: (e: unknown) => void) => Promise<T>, onEvent: (e: DoorEvent) => void): Promise<T> {
+  let early: unknown[] | null = [];
+  let answer: T;
+  try {
+    answer = await open((e) => {
+      if (early) early.push(e);
+      else onEvent(e as DoorEvent);
+    });
+  } catch (error) {
+    early = null;
+    throw error;
+  }
+  const attached = isObject(answer.attached) ? answer.attached : {};
+  for (const s of Array.isArray(attached.sessions) ? attached.sessions : []) if (isObject(s)) onEvent({ ...s, t: "session" } as DoorEvent);
+  for (const q of Array.isArray(attached.queued) ? attached.queued : []) onEvent(q as DoorEvent);
+  const waiting = early;
+  early = null;
+  for (const e of waiting) onEvent(e as DoorEvent);
+  return answer;
 }
 
 export const toBase64 = (b: Uint8Array): string => {
@@ -47,16 +96,24 @@ export const fromBase64 = (s: string): Uint8Array | null => {
 /** The events the host hands a road: a stream opened, a frame on it, and its close. */
 export type RoadEvents = Pick<LinkEvents, "onOpen" | "onFrame" | "onClose">;
 
+/** What a door hands the host: a road's events, and a session the shell holds with each whole message on it. */
+type DoorRoadEvents = RoadEvents & Pick<HostRoadEvents, "onSession" | "onMessage">;
+
 export class DoorLink<Served = { name: string; port: number }> {
   readonly #shell: DoorShell<Served>;
   readonly #hostId: string;
   readonly #origin: string;
-  readonly #events: RoadEvents;
+  readonly #events: DoorRoadEvents;
   readonly #devices = new Map<string, string>();
+  /** The sessions the shell holds on this door, by stream, so a message names exactly the session it was meant for. */
+  readonly #sessions = new Map<number, number>();
   #presence: RelayPresence = "available";
   #open = false;
+  /** From the start of `open` until `stop`: the events of a door being opened or attached to are read, those after its stop
+   *  are not. */
+  #live = false;
 
-  constructor(p: { shell: DoorShell<Served>; hostId: string; origin: string; events: RoadEvents }) {
+  constructor(p: { shell: DoorShell<Served>; hostId: string; origin: string; events: DoorRoadEvents }) {
     this.#shell = p.shell;
     this.#hostId = p.hostId;
     this.#origin = p.origin;
@@ -65,6 +122,7 @@ export class DoorLink<Served = { name: string; port: number }> {
 
   /** Starts the door and Tailscale's serving of it, then tells it the devices and the Mac's state as they are now. */
   async open(): Promise<Served> {
+    this.#live = true;
     const served = await this.#shell.on(this.#hostId, this.#origin, (e) => this.#heard(e));
     this.#open = true;
     await this.#shell.devices(this.#list());
@@ -72,13 +130,30 @@ export class DoorLink<Served = { name: string; port: number }> {
     return served;
   }
 
-  #heard(e: DoorEvent): void {
-    if (!this.#open && e.t !== "open") return;
-    if (e.t === "open" && typeof e.stream === "number" && typeof e.device === "string") this.#events.onOpen(e.stream, e.device);
-    else if (e.t === "frame" && typeof e.stream === "number") {
+  #heard(event: DoorEvent): void {
+    // Anything not of the shell's shapes is dropped: a stream number, a device id and a session id are each checked.
+    const e = event as unknown;
+    if (!this.#live || !isObject(e) || !isStream(e.stream)) return;
+    const stream = e.stream;
+    if (e.t === "open" && typeof e.device === "string") this.#events.onOpen(stream, e.device);
+    else if (e.t === "frame" && typeof e.data === "string") {
       const bytes = fromBase64(e.data);
-      if (bytes) this.#events.onFrame(e.stream, bytes);
-    } else if (e.t === "close" && typeof e.stream === "number") this.#events.onClose(e.stream, typeof e.reason === "string" ? e.reason : "closed");
+      if (bytes) this.#events.onFrame(stream, bytes);
+    } else if (e.t === "session" && typeof e.device === "string" && DEVICE_ID.test(e.device) && isSession(e.session)) {
+      this.#sessions.set(stream, e.session);
+      this.#events.onSession?.(stream, e.device, e.session);
+    } else if (e.t === "message" && typeof e.message === "string" && this.#sessions.has(stream)) {
+      const bytes = fromBase64(e.message);
+      if (bytes) this.#events.onMessage?.(stream, bytes);
+      else {
+        // Not base64: the shell never sends that, so the stream is ended rather than guessed at.
+        this.closeStream(stream);
+        this.#events.onClose(stream, "closed");
+      }
+    } else if (e.t === "close") {
+      this.#sessions.delete(stream);
+      this.#events.onClose(stream, typeof e.reason === "string" ? e.reason : "closed");
+    }
   }
 
   #list(): { id: string; tokenHash: string }[] {
@@ -90,6 +165,8 @@ export class DoorLink<Served = { name: string; port: number }> {
   /** Tailscale stops serving the door, and the door closes every phone. */
   stop(): void {
     this.#open = false;
+    this.#live = false;
+    this.#sessions.clear();
     void this.#shell.off().catch(() => undefined);
   }
 
@@ -114,7 +191,18 @@ export class DoorLink<Served = { name: string; port: number }> {
     return true;
   }
 
+  /** One whole message for the phone whose session `session` the shell holds open on `stream`. Rejects when it was not
+   *  sent (another session on that number, a door with no shell sessions, or the shell's refusal), and the host then ends
+   *  the stream. */
+  async sendMessage(stream: number, session: number, message: Uint8Array): Promise<void> {
+    // While the door opens too: a reload's sessions come with the shell's answer, before `on` resolves.
+    if (!this.#live || !this.#shell.message || this.#sessions.get(stream) !== session) throw new Error("closed");
+    await this.#shell.message(stream, session, toBase64(message));
+  }
+
   closeStream(stream: number): void {
-    if (this.#open) void this.#shell.close(stream).catch(() => undefined);
+    this.#sessions.delete(stream);
+    // While the door opens too, so a stream the host refuses as it is handed over is closed at the shell.
+    if (this.#live) void this.#shell.close(stream).catch(() => undefined);
   }
 }
