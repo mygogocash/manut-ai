@@ -440,4 +440,29 @@ describe("chats kept for going back to (item 278c)", () => {
     await screen.findByRole("heading", { name: "Tidy the studio's website" });
     expect(screen.queryByTestId("mac-chat-gone")).toBeNull();
   });
+
+  it("opens a targeted machine and chat directly once paired, and ignores an unknown host", async () => {
+    const practice = practiceBackend({ paired: true, machines: 2, timers: quick });
+    const { rerender } = render(
+      <MacTab s={s} backend={practice} practice={practice} scanner={noCamera} target={{ host: "Q".repeat(43), chat: "site", waiting: false }} />,
+    );
+    const list = await screen.findByRole("complementary", { name: m.machineList });
+    const miniRow = await within(list).findByRole("button", { name: /Practice Mac mini/ });
+    expect(miniRow.getAttribute("aria-pressed")).toBe("true");
+    expect(await screen.findByRole("heading", { name: "Tidy the studio's website" })).toBeTruthy();
+
+    // Switching target to a different chat on the first machine selects it and opens that chat.
+    rerender(
+      <MacTab s={s} backend={practice} practice={practice} scanner={noCamera} target={{ host: "P".repeat(43), chat: "launch", waiting: true }} />,
+    );
+    await waitFor(() => expect(within(list).getByRole("button", { name: /^Practice Mac(?! mini)/ }).getAttribute("aria-pressed")).toBe("true"));
+    expect(await screen.findByRole("heading", { name: "December client update" })).toBeTruthy();
+    expect(await screen.findByText("Send an email to all clients")).toBeTruthy();
+
+    // Unknown host leaves the current selection and chat undisturbed.
+    rerender(
+      <MacTab s={s} backend={practice} practice={practice} scanner={noCamera} target={{ host: "missing-host", chat: "launch", waiting: false }} />,
+    );
+    expect(screen.getByRole("heading", { name: "December client update" })).toBeTruthy();
+  });
 });

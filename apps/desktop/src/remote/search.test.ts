@@ -135,13 +135,42 @@ describe("the Mac's search (item 348b)", () => {
 
   it("refuses what is not a query, whole", async () => {
     const { send } = mac();
-    for (const bad of [{}, { q: "" }, { q: "   " }, { q: 42 }, { q: "a".repeat(101) }, { q: "ok", limit: 0 }, { q: "ok", limit: 51 }, { q: "ok", limit: 1.5 }, { q: "ok", limit: "5" }, { q: "ok", chat: "buddy" }]) {
+    for (const bad of [{}, { q: "" }, { q: "   " }, { q: 42 }, { q: "a".repeat(101) }, { q: "ok", limit: 0 }, { q: "ok", limit: 51 }, { q: "ok", limit: 1.5 }, { q: "ok", limit: "5" }, { q: "ok", scope: "routines" }, { q: "ok", scope: 1 }, { q: "ok", chat: "buddy" }]) {
       expect(await send({ t: "search", ...bad }), JSON.stringify(bad)).toMatchObject({ t: "refused", request: "search", reason: "malformed" });
     }
     // A hundred characters is the most, counted in characters, not UTF-16 units.
     expect(await send({ t: "search", q: "ส".repeat(100) })).toMatchObject({ t: "found" });
     expect(await send({ t: "search", q: "\u{1F600}".repeat(100) })).toMatchObject({ t: "found" });
     expect(await send({ t: "search", q: "ok", limit: 50 })).toMatchObject({ t: "found" });
+    expect(await send({ t: "search", q: "ok", scope: "chats" })).toMatchObject({ t: "found" });
+    expect(await send({ t: "search", q: "ok", scope: "waiting" })).toMatchObject({ t: "found" });
+  });
+
+  it("applies scope: 'chats' before the hit limit so waiting asks do not hide matching chat messages", async () => {
+    const openAsks: SourceApproval[] = Array.from({ length: 22 }, (_, i) => ({
+      kind: "approval",
+      id: `req-${i}`,
+      ts: 2_000 + i,
+      open: true,
+      title: `Send invoice ${i}`,
+      command: "send",
+      choices: ["once", "deny"],
+    }));
+    const source: ChatSource = {
+      key: "billing",
+      title: "Billing",
+      working: false,
+      step: null,
+      updatedAt: 3_000,
+      items: [message("m-hist", "Previous invoice confirmed", 1_000), ...openAsks],
+    };
+    const { send } = mac({ chats: new FakeChats([source]) });
+    const all = readFound(await send({ t: "search", q: "invoice", limit: 20 }))!;
+    expect(all.hits).toHaveLength(20);
+    expect(all.hits.every((h) => h.waiting === true)).toBe(true);
+
+    const chatsOnly = readFound(await send({ t: "search", q: "invoice", limit: 20, scope: "chats" }))!;
+    expect(chatsOnly.hits.map((h) => [h.kind, h.ref, h.waiting ?? false])).toEqual([["message", "m-hist", false]]);
   });
 
   it("is a Watch request with no passkey: every level may, a phone with no record may not, and the shell's refusal holds", async () => {

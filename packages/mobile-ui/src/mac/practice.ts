@@ -21,6 +21,7 @@ import {
   readSentFile,
   readLimit,
   readQuery,
+  readScope,
   type SearchChat,
   searchChats,
   type SessionEnd,
@@ -305,8 +306,9 @@ class PracticeLink implements MacLink {
       case "search": {
         const q = readQuery(message.q);
         const limit = readLimit(message.limit);
-        if (q === null || limit === null || Object.keys(message).some((k) => !["t", "id", "q", "limit"].includes(k))) return refuse("malformed");
-        const found = searchChats(this.#chats.map(practiceTexts), q, { limit, now: () => Date.now(), mask: (text) => text });
+        const scope = readScope(message.scope);
+        if (q === null || limit === null || scope === null || Object.keys(message).some((k) => !["t", "id", "q", "limit", "scope"].includes(k))) return refuse("malformed");
+        const found = searchChats(this.#chats.map(practiceTexts), q, { limit, scope, now: () => Date.now(), mask: (text) => text });
         return { t: "found", hits: [...found.hits], partial: found.partial };
       }
       case "open":
