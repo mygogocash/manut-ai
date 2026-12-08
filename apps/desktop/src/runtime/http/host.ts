@@ -2047,6 +2047,11 @@ export class HttpHost {
       // Writes: answering an ask, through the decide route, and a helper passing one on.
       "approval.respond": (p) => (member(p), this.answer(p.request_id, p.choice)),
       "approval.pass_on": (p) => (member(p), this.passOn(p.request_id, p.note)),
+      // Change and Ask again (item 237n) are not here yet: the API never revises a reply (a changed reply is a new proposal,
+      // apps/api/src/task-object.ts) and has no route to prepare an ask again, so its asks carry neither `words` nor `ask_again`
+      // and the card offers neither. A request for one anyway is refused with nothing sent.
+      "approval.revise": notYet,
+      "approval.ask_again": notYet,
       "shops.list": () => this.shopList(),
       "shops.switch": (p) => this.switchTo(p.shop),
       "shops.make": (p) => this.makeShop(p),
