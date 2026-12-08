@@ -32,8 +32,10 @@ state that needs the owner: a real GitHub account, money, a real sign-in or real
 
 The Lanes band has List and Board, remembered on this Mac as `manut.lanes.view`. List starts as before. Board
 shows columns in the switcher’s order of what needs the person: Needs you, Not looked at, Working, Checked or
-Tests failed, In review, Merged, Removed. Empty columns say “No lanes here.” quietly. The columns scroll
-horizontally within the band when they do not fit.
+Tests failed, In review, Merged, Removed. Empty columns say “No lanes here.” quietly and are only 112px wide, so the
+columns that hold lanes keep their 280px. While Board is shown the room takes the page's whole width instead of its
+736px reading column (8 Dec 2026), so at 1440 wide all seven columns show; the columns scroll horizontally within
+the band when they still do not fit.
 
 The first three columns and the latest-movement order come from `code/switcherCycle.ts` (`bucketLanes`, item
 167c). The remaining lanes split by the request the app has read: merged first, then open or draft in In review,
@@ -837,6 +839,9 @@ The Code page's + menu (the Terminals header's +, the empty section's New sessio
 - **What opens in the lane (item 167g).** A chat draft, a lane once its first message goes, lists under its note what opens there,
   each with the person's key in 167d's caps and a press that does what the key does: Open a terminal, Open Details, Open the command
   palette and Show every shortcut (`code/LaneOpens.tsx`).
+- **The palette's lane commands (item 354).** ⇧⌘P (Ctrl+Shift+P off a Mac) opens the palette as ⌘K does. With a lane open it also offers
+  Put up for review (the header button's own flow, while that button is Put up for review) and, anywhere, Show or Hide terminals (⌃` by
+  default); see `docs/paradev-ux.md`, "The palette and the keys".
 - **Not signed in, said before the first message.** Where the app already reads a sign-in, the row (in both parts of the menu)
   says "Not signed in" beside the name, and its tooltip says to sign in with the agent's own command in a terminal
   (`claude auth login`, `codex login`) and that it can still start. The row stays pickable: signing in is the person's own
@@ -1762,8 +1767,28 @@ thing it starts is the lane's preview, when the person presses Start.
   cannot be exposed through a listed link. The list is at most 20,000 input paths, 16 MiB of git output and 15 seconds
   including the checks, and says when cut. A session started in a subfolder reads that subfolder. The page draws the list as
   a tree, 200 rows at a time with Show more (item 255, below); Quick open searches the full bounded list. Refresh reads
-  again, as does a lane change event while the Files chip is shown. The file reader is above the tree and is focused and
-  scrolled into view after a successful pick.
+  again, as does a lane change event while the Files chip is shown.
+  - **Laid out as an editor's (item 352).** The view has two columns (`code/LaneFiles.tsx`, `code/filesplit.css`). The tree
+    column on the left is `FILES_TREE_PX` (240) wide and holds, top to bottom, a header of Quick open, Refresh and New file as
+    small icon buttons (their names are in `aria-label` and the tooltip, Quick open's with its key), the find field, and the
+    tree. While a search's hits are shown they take the tree's place with a Back to files button (Escape does the same), and
+    the query stays. The file column holds a row of tabs, then a toolbar of the open file's actions (Open in the editor,
+    Rename, Move, Delete, Edit; `FileEditor`), then the file; with no file open it says so in one line. The pure tab rules are
+    in `code/tabRules.ts`; the tabs are held by the lane's folder in `fileStore` (`FilesState.tabs`) for the app's session and
+    never in storage. A single click on a row or a found line opens a preview tab (its name in italics) that the next single
+    click replaces; a double click, a click on the preview tab's name, Quick open and an edit keep it. At most
+    `FILES_TABS_MAX` (8) tabs are kept: opening another closes the oldest tab with nothing unsaved, and when every tab has
+    unsaved edits nothing closes and the new file opens as a preview beyond the limit (so at most one tab is over it). A tab
+    with edits not yet saved (the buffer's words differ from the saved ones, or a save is going; `editBuffers.ts`) shows a dot
+    that a screen reader hears as words, and `closeFileTab` refuses to close it. Its x saves first when auto save is on and
+    otherwise asks: Save and close, Discard changes or Cancel (Escape), with Save focused; a save that fails leaves the tab open
+    and says so. A file renamed or moved keeps its tab under the new name; a deleted file's tab goes and the open file moves to
+    the tab beside it. A tab's keys are Left, Right, Home and End to move, and Delete to close; Command+W is not offered, as
+    `app/keys.ts` leaves it to the system. Below `FILES_FOLD_PX` (560) of the view's own width (measured on the view, not the
+    window) the tree folds behind a Files button in the tab row, which opens it over the file column with the focus in it; a
+    pick closes it and puts the focus in the file, Escape closes it and gives the focus back to the button. In a wide
+    window the lane pane takes its wide width while Files is shown so the two columns fit. The tree's keys and Quick open
+    work as in item 255.
   - **The tree and git's marks (item 255).** The page builds folders from the sorted list (`code/fileTree.ts`) and draws
     them as a WAI-ARIA tree (`code/FolderTree.tsx`, styled in `code/filetree.css`): folders first, then files, each by name
     without regard to letter case. A folder opens and shuts by a click, Enter or Space; the arrow keys, Home and End walk the

@@ -120,6 +120,8 @@ const saves = (page: Page) => page.evaluate(() => ((window as any).__manutSessio
 const source = (page: Page) => page.getByRole("textbox", { name: "File source", exact: true });
 
 test.beforeEach(async ({ page }) => {
+  // Wide enough that the Files tree sits beside the file: a lane pane under 560px folds it behind a button (item 352).
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.addInitScript((root) => {
     localStorage.removeItem("manut.lane.pane");
     (window as any).__manutBranches = { [root]: "main" };

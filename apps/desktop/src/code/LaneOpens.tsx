@@ -10,7 +10,7 @@ import { KeyCaps } from "../ui/KeyCaps";
 import { keyShown, useKeys, type KeyShown } from "../app/keyHints";
 import { isMacHere, type KeyAction, type Keys } from "../app/keys";
 import { getStore } from "../state/store";
-import { getTermPanel, toggleTerminal } from "../terminal/state";
+import { toggleTerminalPanel } from "../terminal/togglePanel";
 import { togglePalette } from "../palette/state";
 import { toggleKeySheet } from "../keysheet/state";
 
@@ -32,8 +32,7 @@ export const LANE_OPENS: readonly LaneOpen[] = [
 function openLaneThing(action: KeyAction): void {
   const store = getStore();
   if (action === "terminal") {
-    if (!getTermPanel().open && store.getState().ui.panelMax) store.actions.setPanelMax(false);
-    toggleTerminal();
+    toggleTerminalPanel();
   } else if (action === "details") store.actions.togglePanel();
   else if (action === "search") togglePalette();
   else if (action === "key-sheet") toggleKeySheet();

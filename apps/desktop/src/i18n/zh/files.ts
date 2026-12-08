@@ -71,4 +71,17 @@ export const files: Record<keyof typeof en, string> = {
   "files.autoSaveHint": "停止输入 1 秒后保存草稿。不会覆盖磁盘上已被改动的文件。",
   "files.autoPaused": "上一次保存没有成功，因此自动保存已暂停。请自己保存一次，它就会重新开始。",
   "files.autoSaveUnkept": "这项设置无法保存在这台电脑上，因此只在关闭应用之前有效。",
+  // The Files view laid out as an editor's (item 352)
+  "files.listLabel": "文件列表",
+  "files.tabs": "已打开的文件",
+  "files.tabClose": "关闭 {name}",
+  "files.tabUnsaved": "{name} 有尚未保存的更改",
+  "files.tabPreview": "{name}(预览,再打开一次即可保留)",
+  "files.closeAsk": "关闭 {name} 之前要保存更改吗?",
+  "files.closeSave": "保存并关闭",
+  "files.closeSaveFailed": "{name} 无法保存,所以仍保持打开。",
+  "files.treeShow": "文件",
+  "files.treeBack": "返回文件",
+  "files.noFileOpen": "没有打开的文件。请从列表中选一个。",
+  "files.toolbar": "文件操作",
 };
