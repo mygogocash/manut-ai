@@ -1,11 +1,17 @@
 /* The chat box's own controls (item 80): the model with its effort and the approval level, as quiet words in the
    composer row before Send, as the design canvas's Code board draws "Your Claude Code plan" and Main draws "Careful":
-   no fill at rest, gray text, a fill on hover and while open. Their menus open from the composer (.cw), above the box
-   at its right edge, so neither covers the text being typed. */
+   no fill at rest, gray text, a fill on hover and while open. Their menus open from their own chip, at its left edge
+   (the Popover's `fit` keeps them inside the window: it flips to the side with room, or scrolls inside). They once opened
+   from the composer's right edge so as not to cover the typed text; that held only in a chat, where they open upward. On Home
+   they open downward and read as detached from their chips (9 Dec 2026, docs/decisions/box-menus.md). */
 .bx-w {
   position: static;
   display: inline-flex;
   min-width: 0;
+}
+.bx-w:has(> .bx-pick),
+.ss-pick-w:has(> .bx-approval) {
+  position: relative;
 }
 /* The bar's chips (item 324, the design system's .m-chip): a 28px pill with a hairline on the surface, 12.5px words; the
    approval level reads "Asks first" on the amber-tinted ground while it asks first (.ask), and as a plain chip at any level
@@ -259,12 +265,4 @@
   border-color: var(--needs);
   color: var(--needs);
   font-weight: 600;
-}
-
-/* The approval menu has five levels and, under them, Kit's dial. With Auto and Bypass (item 355) and a language whose lines wrap
-   (ja was 626px tall) it grew past the room above its chip and its first level, Ask, sat above the top of the window where no one
-   could reach it. It now stops short of the window's top and scrolls inside itself. */
-.ss-pick-w > .ss-dpop.ui-pop-top {
-  max-height: calc(100vh - 200px);
-  overflow-y: auto;
 }
