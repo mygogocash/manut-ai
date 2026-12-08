@@ -561,3 +561,45 @@ describe("lead-merge.test.mjs's own git", () => {
     assert.equal(read.status, 1, read.stdout);
   });
 });
+
+// A helper is its own session (8 Dec 2026): claude-run.sh drops the lead's session variables before it starts claude, so
+// a helper is neither tied to the lead's process nor handed its messaging token, and runs on its own config folder.
+describe("claude-run.sh", () => {
+  it("starts claude without the lead's session variables, on the config folder it was given", () => {
+    const home = mkdtempSync(join(scratch, "claude-run-"));
+    const bin = join(home, "bin");
+    mkdirSync(bin);
+    // The stand-in claude prints the environment it was started with; claude-run.sh writes that as the report.
+    writeFileSync(join(bin, "claude"), "#!/bin/bash\nenv\n");
+    chmodSync(join(bin, "claude"), 0o755);
+    const wt = join(home, "wt");
+    mkdirSync(wt);
+    const brief = join(home, "brief.md");
+    writeFileSync(brief, "build nothing\n");
+    const cfg = join(home, "cfg");
+    const name = `test-claude-run-env-${process.pid}`;
+    const report = join("/tmp/lead-cc/claude", `${name}.json`);
+    after(() => {
+      rmSync(report, { force: true });
+      rmSync(report.replace(/\.json$/, ".stderr"), { force: true });
+    });
+    const out = spawnSync("bash", [join(scripts, "claude-run.sh"), wt, brief, name, cfg, "sonnet"], {
+      env: {
+        PATH: `${bin}:/usr/bin:/bin:/usr/sbin:/sbin`, HOME: home, KEEP_ME: "kept",
+        CLAUDECODE: "1", CLAUDE_PID: "4242", CLAUDE_CODE_SESSION_ID: "lead-session", CLAUDE_CODE_CHILD_SESSION: "1",
+        CLAUDE_CODE_MESSAGING_TOKEN: "lead-token", T3CODE_THREAD_ID: "lead-thread", ANTHROPIC_API_KEY: "made-up-key",
+        CLAUDE_CONFIG_DIR: join(home, "the-leads-own"),
+      },
+      encoding: "utf8",
+    });
+    assert.equal(out.status, 0, out.stderr);
+    const names = readFileSync(report, "utf8").split("\n").map((l) => l.split("=")[0]);
+    for (const gone of ["CLAUDECODE", "CLAUDE_PID", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_MESSAGING_TOKEN", "T3CODE_THREAD_ID", "ANTHROPIC_API_KEY"]) {
+      assert.ok(!names.includes(gone), `${gone} reached the helper`);
+    }
+    const text = readFileSync(report, "utf8");
+    assert.match(text, new RegExp(`^CLAUDE_CONFIG_DIR=${cfg.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "m"));
+    assert.match(text, /^KEEP_ME=kept$/m);
+    assert.doesNotMatch(text, /lead-token|made-up-key/);
+  });
+});

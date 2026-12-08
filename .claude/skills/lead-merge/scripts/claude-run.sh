@@ -25,6 +25,17 @@ done
 cd "$wt" || exit 1
 # The API suite's file watchers need more open files than launchd's soft limit of 256 (item 178).
 ulimit -n 65536 2>/dev/null || true
+# A helper is its own session, not a child of the lead's. Started from inside a Claude Code session it would inherit that
+# session's variables (CLAUDECODE, CLAUDE_PID, CLAUDE_CODE_SESSION_ID, CLAUDE_CODE_CHILD_SESSION, the messaging socket and
+# its token, T3 Code's thread id), which tie it to the lead's process and hand it a way to message the lead's session. On
+# 8 Dec 2026 two helpers started that way stopped with no report when the lead's session restarted, though perl's setsid
+# had detached them (the likeliest tie; whatever it was, a helper has no use for the lead's identity or its token). An API
+# key or endpoint of the parent's (ANTHROPIC_*) goes too, so the helper runs on its own config folder's account alone.
+for v in $(compgen -e); do
+  case "$v" in
+    CLAUDECODE | CLAUDE_* | T3CODE_* | ANTHROPIC_*) unset "$v" ;;
+  esac
+done
 export CLAUDE_CONFIG_DIR="$cfg"
 # A permission prompt would wait for a person who is not there (the owner, 30 Nov 2026: run every command without asking),
 # so every tool is allowed by name and dontAsk refuses, rather than asks about, anything else. This is not
