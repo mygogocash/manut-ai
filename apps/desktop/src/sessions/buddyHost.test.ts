@@ -89,10 +89,26 @@ describe("Manut's chat in a plain browser", () => {
     await h.buddyInput(id, { kind: "mode", mode: "plan" });
     await h.buddyInput(id, { kind: "model", model: "haiku" });
     await expect(h.buddyInput(id, { kind: "mode", mode: "acceptEdits" })).rejects.toThrow("Manut's chat takes");
-    await expect(h.buddyInput(id, { kind: "mode", mode: "bypassPermissions" })).rejects.toThrow("Manut's chat takes");
+    // item 356: Auto is set on the running chat; Bypass only at a start, which is never switched on a running one
+    await h.buddyInput(id, { kind: "mode", mode: "auto" });
+    await expect(h.buddyInput(id, { kind: "mode", mode: "bypassPermissions" })).rejects.toThrow("Bypass starts Manut's chat again");
+    await expect(h.buddyInput(id, { kind: "mode", mode: "dontAsk" })).rejects.toThrow("Manut's chat takes");
     await expect(h.buddyInput(id, { kind: "model", model: "gpt-6.1-sol" })).rejects.toThrow("not a model Claude Code offered");
     expect(await h.buddySaveFile("notes.txt", new Uint8Array([104, 105]))).toBe("/home/you/.manut/buddy/files/1-notes.txt");
     expect(await h.buddySaveFile("notes.txt", new Uint8Array([104]))).toBe("/home/you/.manut/buddy/files/2-notes.txt");
+    await h.buddyCloseAll();
+  });
+
+  it("starts in Bypass only as the shell would (item 356): from the main window, without Manut's computer use", async () => {
+    const events: ChatEvent[] = [];
+    const h = new MockHost({});
+    await h.buddyStart("claude", "You are Manut.", (ev) => events.push(ev), "bypassPermissions");
+    await wait(50);
+    const info = events.find((e) => e.event === "session.info") as { mode?: string; mcp?: { name: string }[] } | undefined;
+    expect(info?.mode).toBe("bypassPermissions");
+    expect(info?.mcp?.map((s) => s.name)).not.toContain("manut-computer");
+    for (const mode of ["plan", "auto", "acceptEdits", "dontAsk"]) await expect(new MockHost({}).buddyStart("claude", "You are Manut.", () => {}, mode)).rejects.toThrow("starts in Ask or Bypass");
+    await expect(new MockHost({ __manutMockNotMain: true }).buddyStart("claude", "You are Manut.", () => {}, "bypassPermissions")).rejects.toThrow("only from this chat's own approval menu in the main window");
     await h.buddyCloseAll();
   });
 
