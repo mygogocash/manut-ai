@@ -339,9 +339,15 @@ jobs:
           save-if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/alpha' || startsWith(github.ref, 'refs/heads/pilot/')) }}
       # --locked fails when Cargo.lock no longer matches Cargo.toml, instead of quietly rewriting it. On macOS the first
       # half checks, for both.
+      # -D warnings is on this step only: the desktop crate builds with none (refactor A5, #736), and 4 came back unseen before
+      # this was added (A5b). It stays off the test steps so a warning in a test never hides its own failure. Registry
+      # dependencies are built with --cap-lints, so only this crate's own code can fail it. It runs once per OS, so a
+      # warning that shows on one platform fails that platform's job.
       - name: cargo check
         if: matrix.half != 'rest'
         working-directory: apps/desktop/src-tauri
+        env:
+          RUSTFLAGS: "-D warnings"
         run: cargo check --locked
       - name: cargo test
         if: matrix.half == 'all'

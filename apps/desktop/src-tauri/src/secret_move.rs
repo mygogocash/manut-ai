@@ -401,6 +401,7 @@ impl Moves {
 
     /// Asks to move the first key in `file` of the folder `root` into the keychain as `name` (or the name the code suggests).
     /// Writes nothing. Err as [`resolve`] and [`find`], or `bad_name`.
+    #[cfg(test)]
     pub fn ask(&self, root: &str, file: &str, name: Option<&str>) -> Result<MoveAsk, String> {
         self.ask_in(root, root, file, name)
     }

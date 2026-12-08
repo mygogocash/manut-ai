@@ -1,0 +1,6 @@
+# Refactor A5b: the desktop crate builds with no warnings again
+
+| Date | Decision | Why | By | Undo by |
+| --- | --- | --- | --- | --- |
+| 9 Dec 2026 | CI's `cargo check` step runs with `RUSTFLAGS="-D warnings"`, on that step only. | A5 (#736) cleared the crate's warnings but nothing kept them away, and 4 warnings (7 items) came back unseen. Registry dependencies are built with `--cap-lints`, so only this crate's own code can fail it. Run on a planted unused function it fails; without it, it passes. Costs a rebuild of the dependencies for that step on a run with no cache of its own. | Claude | Remove the `env` block of the `cargo check` step in `.github/workflows/ci.yml`. |
+| 9 Dec 2026 | `Previews::{start, start_scripts, list_detached, close_except}`, `Moves::ask` and `remote_keys::mac::read` are `#[cfg(test)]`, and `sessions::shell_cwd` is deleted. | Each had been replaced on purpose by a form with more arguments (`*_for`, `*_at`, `ask_in`, `read_with`, `shell_fallback` of item 298d, which left `shell_cwd` with only its own test) and kept only by tests. No caller was lost, so no check stopped being made. The tests of `shell_cwd` are dropped with it; `shell_fallback`'s own test stays. | Claude | Remove the `#[cfg(test)]` lines. |
