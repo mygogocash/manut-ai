@@ -72,6 +72,8 @@ const practice = (page: Page) =>
 async function namAsks(page: Page): Promise<void> {
   await page.getByTestId("menu-team").click();
   await page.getByTestId("team-nam").click();
+  // a tile opens the member's own page; Message there opens the chat (item 237l)
+  await page.getByTestId("member-message").click();
   await expect(page.getByTestId("who")).toBeVisible();
   await page.getByTestId("composer").fill("/approve");
   await page.getByTestId("composer").press("Enter");
@@ -122,6 +124,8 @@ test.describe("in Practice", () => {
     await expect(page.locator('[data-testid="page-needs"] .ui-av[data-face="nam"] svg.mf').first()).toHaveAttribute("data-s", "ask");
     await page.getByTestId("menu-team").click();
     await page.getByTestId("team-nam").click();
+    // a tile opens the member's own page; Message there opens the chat (item 237l)
+    await page.getByTestId("member-message").click();
     const msgFace = page.locator('[data-testid="bubble-bot"] .ui-av.msg-face').first();
     await expect(ground(msgFace)).toHaveAttribute("fill", TEAM.nam!);
     await expect(msgFace.locator("svg.mf")).toHaveAttribute("data-s", "idle");
@@ -211,6 +215,8 @@ test.describe("in Practice", () => {
     await expect(ground(nam)).toHaveAttribute("fill", "#D3EEDD");
     await expect(page.getByTestId("team-more-nam")).toBeFocused();
     await page.getByTestId("team-nam").click();
+    // a tile opens the member's own page; Message there opens the chat (item 237l)
+    await page.getByTestId("member-message").click();
     await expect(ground(page.getByTestId("who").locator(".ui-av"))).toHaveAttribute("fill", "#D3EEDD");
     await settingsFromMenu(page);
     await expect(ground(page.getByTestId("settings-nav-bot-nam").locator(".ui-av"))).toHaveAttribute("fill", "#D3EEDD");
@@ -355,6 +361,8 @@ test.describe("on the mock bridge, with Kami at work", () => {
     await page.goto("/");
     await page.getByTestId("menu-team").click();
     await page.getByTestId("team-kami").click();
+    // a tile opens the member's own page; Message there opens the chat (item 237l)
+    await page.getByTestId("member-message").click();
     await chatOpen(page);
     await page.getByTestId("composer").fill("Refactor the gateway retry code");
     await page.getByTestId("composer").press("Enter");

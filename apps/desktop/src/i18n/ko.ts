@@ -89,6 +89,7 @@ import { make } from "./ko/make";
 import { mark } from "./ko/mark";
 import { mcp } from "./ko/mcp";
 import { md } from "./ko/md";
+import { member } from "./ko/member";
 import { memory } from "./ko/memory";
 import { mention } from "./ko/mention";
 import { menu } from "./ko/menu";
@@ -291,6 +292,7 @@ export const ko: Record<Key, string> = {
   ...mark,
   ...mcp,
   ...md,
+  ...member,
   ...memory,
   ...mention,
   ...menu,

@@ -221,3 +221,32 @@ test("Practice has a fixed team: Add says so and opens nothing, and nothing sugg
   await expect(page.getByTestId("addm")).toHaveCount(0);
   await expect(page.getByTestId("team-suggest")).toHaveCount(0);
 });
+
+test("a tile opens the member's page in Practice: its role, its powers read only and the jobs Practice lists for it (item 237l)", async ({ page }) => {
+  await openTeam(page);
+  await page.getByTestId("team-nam").click();
+  const member = page.getByTestId("member-page");
+  await expect(member).toHaveAttribute("data-member", "nam");
+  await expect(page.getByTestId("member-role")).not.toBeEmpty();
+  await expect(page.getByTestId("member-power-read_orders")).toContainText("Allowed");
+  await expect(page.getByTestId("member-power-reply_customers")).toContainText("Asks first");
+  await expect(member.locator("select, input[type=checkbox], [role=switch]")).toHaveCount(0);
+  // Practice lists Nam's overdue-invoices job, and only Nam's
+  await expect(page.getByTestId("member-job").filter({ hasText: "Replies about overdue invoices" })).toHaveCount(1);
+  await expect(page.getByTestId("member-jobs-failed")).toHaveCount(0);
+  await shot(page, "member");
+  await page.getByTestId("member-back").click();
+  await expect(page.getByTestId("team-nam")).toBeFocused();
+});
+
+test("Command menu, Add a member, opens the Team page's own dialog or its reason, and adds nothing in Practice (item 237l)", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByTestId("menu-team")).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+k");
+  await expect(page.getByTestId("palette")).toBeVisible();
+  await page.getByTestId("palette-input").fill("add a member");
+  await page.getByTestId("palette-row").filter({ hasText: "Add a member" }).first().click();
+  // the Team page is what opened; Practice has a fixed team, so the page says why and no dialog adds anyone
+  await expect(page.getByTestId("page-team")).toBeVisible();
+  await expect(page.getByTestId("addm")).toHaveCount(0);
+});

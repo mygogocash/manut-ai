@@ -48,4 +48,6 @@ export const addm: Record<keyof typeof en, string> = {
   "addm.cap.send_books": "发送账目",
   "addm.cap.ask_refund": "申请退款",
   "addm.cap.append_books": "把一个月的账目添加到你的表格",
+  "addm.cap.route_work": "把工作交给合适的成员",
+  "addm.cap.run_command": "在你的电脑上运行命令",
 };
