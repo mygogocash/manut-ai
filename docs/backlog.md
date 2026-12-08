@@ -6,7 +6,7 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 3, ready to build 35, waiting on another item 6, waiting on the owner 24, later 32, parked 4.
+In flight 3, ready to build 39, waiting on another item 7, waiting on the owner 24, later 32, parked 4.
 
 ## In flight (3)
 
@@ -18,7 +18,7 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | 300d | `feat/samples-leftovers` | The last of the old sample world (the owner, 4 Dec; what 300c left): every on-screen or sample use of Baan Mali moves to Northlight Studio (the desktop's code-room spec ... | Sonnet |
 | 310c | `fix/import-parse-shop` | `writesCode` in `importPast/offer.ts` reads `manut.shop` through `parseShop` (#463), now that 300 is on alpha (`docs/decisions/310c-import-parse-shop.md`). Size S | Haiku |
 
-## Ready to build (35)
+## Ready to build (39)
 
 Everything each depends on is done, and nothing waits on the owner.
 
@@ -58,9 +58,13 @@ Everything each depends on is done, and nothing waits on the owner.
 | 344d | The phone's own More and Settings controls (left by 344a and 344b, which wired them on `/app/` only): the phone host passes no workspace switcher, no budget settings and ... | Opus |
 | 346c | Close the pending-listen window (left by 346b, `docs/voice.md`): when an ask opens while the native `listen` is still starting, the phone's microphone may keep capturing ... | Sonnet |
 | 348c | The Search overlay's results (row 348b's "Left"; Screen 6, `packages/mobile-ui/src/settings/SearchOverlay.tsx`): debounced results and scope chips from `POST ... | Opus |
+| 352 | A lane's Files laid out as an editor's (the owner, 8 Dec 2026, from the review on #819): the Files chip (items 149 and 255, `code/LaneFiles.tsx`, `code/FolderTree.tsx`) ... | Sonnet |
+| 353 | Lanes in List as rows of one line (the owner, 8 Dec 2026, from the review on #819; `docs/decisions/2026-12-08-ade-plan-items.md`): a lane is a card about 300px tall in ... | Sonnet |
+| 354 | The command palette as an editor's (the owner, 8 Dec 2026, from the review on #819): ⌘K opens the palette (`palette/Palette.tsx`, `palette/registry.ts`) and ⌘P quick ... | Sonnet |
+| 355 | Auto and Bypass in a lane's approval menu (the owner, 8 Dec 2026: "for approval should also support bypass and auto mode"). This replaces, for coding lanes only, the ... | Opus |
 | 686b | The limit-plus-one boundary check for the link snapshot's use of `hideDetails` (left by 686; `hideDetails` has no limit of its own, the thread store does ... | Sonnet |
 
-## Waiting on another item (6)
+## Waiting on another item (7)
 
 | Item | What | Waits for | Model |
 | --- | --- | --- | --- |
@@ -70,6 +74,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 331i | The phone app opening a chat link (what 331b left, `docs/decisions/331b-chat-link.md`): the iPhone app handles `/open/chat/<workspace>/<chat>` universal links and shows ... | 243, 331e | Sonnet |
 | 341h | Apple sign-in on the phone (the part of 341 left over): the phone's sign-in card (`packages/mobile-ui/src/cloud/CloudAccount.tsx`) takes the email code only, and Apple ... | 243 | Opus |
 | 350 | Mobile roadmap convergence (mobile redesign Phase 3): wire proactive Morning Brief (333) into Home Card Deck and `Manut`; load approved Thai dictionary (334) and ... | 334, 243, 206d, 244 | Opus |
+| 351 | The Code room's Developer view as one workspace, as AI IDEs lay theirs out (the owner, 8 Dec 2026, from the review on #819): Developer is a page 736px wide today whose ... | 353 | Opus |
 
 ## Waiting on the owner (24)
 
