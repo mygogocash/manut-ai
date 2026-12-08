@@ -6,7 +6,7 @@
 // session runs as a chat, and most tests start it through the sessions store, which is what the + menu's Chat with Kit
 // calls; the first test starts one from the menu itself, as a person does.
 import { expect, test, type Page } from "@playwright/test";
-import { openCode } from "./start";
+import { codeTab, openCode } from "./start";
 
 const ROOT = "/home/you/code/northlight-portal";
 /** Where the mock shell makes this project's lanes' folders, as lane.rs names them. */
@@ -55,6 +55,7 @@ test("the + menu's Chat with Kit starts a lane: a New session chat in the chip's
   await openCode(page);
   // no lane yet: the band is not drawn, and the empty terminals section opens the same + menu
   await expect(page.getByTestId("lanes")).toHaveCount(0);
+  await codeTab(page, "terminals");
   await page.getByTestId("session-new").or(page.getByTestId("session-start")).first().click();
   const menu = page.getByTestId("session-menu");
   await expect(menu).toBeVisible();

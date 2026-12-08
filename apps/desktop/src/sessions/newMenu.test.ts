@@ -4,7 +4,7 @@
 // The menu offers each coding agent two ways (owner, 25 Nov 2026, item 66): first as a chat with Kit, a lane of its own
 // (`chatAgents`), then in its own terminal, as since 16 Nov (`terminalAgents`). Which agents each part lists is pinned here.
 import { describe, expect, it } from "vitest";
-import { onOpenNewSessionMenu, openNewSessionMenu, type NewMenuStart } from "./newMenu";
+import { newMenuWaiting, onNewMenuWaiting, onOpenNewSessionMenu, openNewSessionMenu, type NewMenuStart } from "./newMenu";
 import { AGENTS, chatAgents, offeredAgents, registerAcp, terminalAgents, type AcpRow, type AgentInfo } from "./agents";
 import shellList from "./mockAcpAgents.json";
 import { offersAskSeveral, type AgentChoices } from "../jobs/ask";
@@ -28,6 +28,24 @@ describe("the + menu's opener", () => {
     const off2 = onOpenNewSessionMenu(() => seen.push("second"));
     expect(seen).toEqual(["first"]);
     off2();
+  });
+
+  it("says that a press waits while no + menu is on screen, so the Code page can turn to the tab that draws one (item 351)", () => {
+    const told: boolean[] = [];
+    const stop = onNewMenuWaiting(() => told.push(newMenuWaiting()));
+    expect(newMenuWaiting()).toBe(false);
+    openNewSessionMenu({ chat: true, folder: "/p" });
+    expect(newMenuWaiting()).toBe(true);
+    const seen: (NewMenuStart | undefined)[] = [];
+    const off = onOpenNewSessionMenu((s) => seen.push(s));
+    // the header that mounted took the press: nothing waits, and the menu opened once, as it was asked for
+    expect(newMenuWaiting()).toBe(false);
+    expect(seen).toEqual([{ chat: true, folder: "/p" }]);
+    // with a header on screen a press opens it at once and never waits
+    openNewSessionMenu();
+    expect(told).toEqual([true, false]);
+    off();
+    stop();
   });
 });
 

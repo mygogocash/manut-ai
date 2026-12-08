@@ -15,6 +15,7 @@ import { CODE_VISIT_KEY, resetCodeVisit } from "../code/codeVisitState";
 import { resetCodeView, setCodeView, type CodeView } from "../code/codeView";
 import { setCodeProject } from "../code/codeProject";
 import { resetKitProjects } from "../code/project";
+import { forgetWorkspaceSizes, setCodeTabIn, CODE_TABS, type CodeTab } from "../code/workspaceSizes";
 
 const fixture = vi.hoisted(() => ({ store: null as unknown as Store, owner: [] as { onOpen: (id: string) => void }[], band: [] as { onOpen: (id: string) => void }[] }));
 vi.mock("../state/store", async (original) => {
@@ -25,6 +26,8 @@ vi.mock("../state/store", async (original) => {
 // what cannot draw in node, or draws only with a shell: each says that the page mounted it
 vi.mock("../machines/MachineRows", () => ({ MachineRows: () => createElement("div", { "data-testid": "remote-machines" }) }));
 vi.mock("../simulators/SimulatorsBand", () => ({ SimulatorsBand: () => createElement("div", { "data-testid": "simulators-band" }) }));
+// a Mac whose shell can list its phone simulators, so the Developer view offers their tab (item 351)
+vi.mock("../simulators/shell", async (original) => ({ ...(await original<typeof import("../simulators/shell")>()), simulatorShell: () => ({}) }));
 vi.mock("../sidebar/Usage", () => ({ Usage: () => createElement("div", { "data-testid": "usage-stand-in" }) }));
 vi.mock("../usage/OutsideUse", () => ({ OutsideUse: () => createElement("div", { "data-testid": "outside-use-stand-in" }) }));
 vi.mock("../terminal/HelperCard", () => ({ HelperCard: () => createElement("div", { "data-testid": "helper-card" }) }));
@@ -99,6 +102,7 @@ beforeEach(() => {
   resetCodeView();
   resetKitProjects();
   setCodeProject(null);
+  forgetWorkspaceSizes();
   fixture.owner.length = 0;
   fixture.band.length = 0;
   setLang("en");
@@ -117,6 +121,13 @@ const page = (view: CodeView) => {
   setCodeView(view);
   return renderToString(createElement(CodePage));
 };
+/** The developer's page on tab `tab` (item 351), kept for the shown project of the workspace the stand-in store shows (none). */
+const devPage = (tab: CodeTab) => {
+  setCodeTabIn({ workspace: "", project: SHOP }, tab);
+  return page("developer");
+};
+/** Every tab of the developer's page, one after another: what was stacked down the page before item 351. */
+const everyTab = () => CODE_TABS.map(devPage).join("\n");
 const panel = (view: CodeView) => {
   setCodeView(view);
   return renderToString(createElement(KitPanel));
@@ -173,11 +184,12 @@ describe("the Code page in the owner's view", () => {
 });
 
 describe("the Code page in the developer's view", () => {
-  it("is the page as it was: New project, the helper's card, Kit's panel with its Lanes band, the terminals, Tasks, the simulators and the plans", () => {
+  it("is the page as it was, a tab at a time: New project, the helper's card, Kit's panel with its Lanes band, the terminals, Tasks, the simulators and the plans", () => {
     const html = page("developer");
-    expect(html).toContain('<div class="col" data-view="developer">');
+    expect(html).toContain('<div class="col dev-ws-col" data-view="developer">');
     expect(html).toContain('data-testid="kit-panel" data-view="developer"');
-    for (const id of DEVELOPER_ONLY) expect(html, id).toContain(`data-testid="${id}"`);
+    const all = everyTab();
+    for (const id of DEVELOPER_ONLY) expect(all, id).toContain(`data-testid="${id}"`);
     expect(html).toContain("Terminals");
     // the owner's rows are not drawn beside the band's, and the box only while the project has nothing in it (its lanes are listed)
     expect(has(html, "owner-work", "owner-empty", "next-step")).toEqual([false, false, false]);
@@ -185,11 +197,31 @@ describe("the Code page in the developer's view", () => {
     expect(html).toContain("Going live always asks, at every level.");
   });
 
-  it("keeps the first visit's choices, with the terminals and the rest of the page under them", () => {
+  it("is one workspace (item 351): a tab list with one tab chosen, Tasks at its end, and only the chosen tab's body drawn", () => {
+    const html = devPage("terminals");
+    const tabs = [...html.matchAll(/<button[^>]*role="tab"[^>]*data-testid="dev-tab-([a-z]+)"[^>]*>/g)];
+    expect(tabs.map((m) => m[1])).toEqual(["lanes", "terminals", "phones", "plans"]);
+    expect(tabs.map((m) => /aria-selected="true"/.test(m[0]))).toEqual([false, true, false, false]);
+    // one Tab stop for the list: the chosen tab
+    expect(tabs.map((m) => /tabindex="0"/.test(m[0]))).toEqual([false, true, false, false]);
+    expect(html).toMatch(/role="tabpanel" aria-labelledby="dev-tab-terminals"/);
+    expect(has(html, "side-sessions", "tasks-bar", "kit-panel", "simulators-band", "code-plans")).toEqual([true, true, false, false, false]);
+    expect(has(devPage("phones"), "simulators-band", "side-sessions")).toEqual([true, false]);
+    expect(has(devPage("plans"), "code-plans", "usage-stand-in", "side-sessions")).toEqual([true, true, false]);
+    // the page comes back on the tab it was left on, and a damaged choice is the Lanes tab
+    forgetWorkspaceSizes();
+    expect(has(page("developer"), "code-plans")).toEqual([true]);
+    saved.set("manut.code.workspace", "{");
+    forgetWorkspaceSizes();
+    expect(has(page("developer"), "kit-panel", "code-plans")).toEqual([true, false]);
+  });
+
+  it("keeps the first visit's choices on the Lanes tab, with the terminals and Tasks a tab or a press away", () => {
     visit(false);
     const html = page("developer");
     expect(html).toContain('data-testid="code-first-visit"');
-    for (const id of ["side-sessions", "tasks-bar"]) expect(html, id).toContain(`data-testid="${id}"`);
+    expect(has(html, "tasks-bar", "dev-tab-terminals")).toEqual([true, true]);
+    expect(devPage("terminals")).toContain('data-testid="side-sessions"');
     // New project waits for the first visit to end, as it always did
     expect(has(html, "np-open")).toEqual([false]);
   });
@@ -232,7 +264,7 @@ describe("the room offline (item 328)", () => {
     vi.stubGlobal("navigator", { onLine: false });
     const html = page(view);
     // the kit's warn banner, first in the column
-    expect(html).toMatch(/<div class="col" data-view="[a-z]+"><div class="k-banner" data-tone="warn" data-testid="room-offline"><span class="k-banner-text">You are offline. Kit needs a connection to keep building.<\/span>/);
+    expect(html).toMatch(/<div class="col(?: dev-ws-col)?" data-view="[a-z]+"><div class="k-banner" data-tone="warn" data-testid="room-offline"><span class="k-banner-text">You are offline. Kit needs a connection to keep building.<\/span>/);
     // nothing is held back by it: the lanes are drawn, and the one that asks still says so
     expect(html).toContain("Fix the totals");
     expect(html).toContain("Needs you");

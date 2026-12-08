@@ -45,7 +45,7 @@ At 1440 x 900 (the side menu at its default 196px):
 +--------------+----------------------------------------------------------------------------+
 | side menu    | Code                               [Simple|Developer]  [New project]       |  top bar
 |              +----------------------------------------------------------------------------+
-| New chat     | [Lanes] [Terminals] [Tasks] [Phone simulators] [Plans]                     |  tab strip
+| New chat     | [Lanes] [Terminals] [Phone simulators] [Coding plans]   Tasks GitHub GitLab |  tab strip
 | ...          +----------------------------------------------------------------------------+
 | northlight   |                                                                            |
 |  * lane 1    |  the tab's own body, the full width, scrolling on its own                  |
@@ -73,7 +73,8 @@ A lane open (its row pressed in the side menu or on the Lanes tab):
 
 At 1024 x 720 it is the same, narrower: the side menu keeps its width, the chat keeps at least 360px beside the pane (the
 pane's container rule, `code/lanepane.css`), and below a lane column of 820px the pane goes under the chat as it did. The
-tab strip wraps no further than one line at 1024: five short labels fit in 828px.
+tab strip stays one line at 1024: four short labels and the Tasks row fit in 828px, and the labels scroll sideways
+rather than wrap where a language's words are longer.
 
 ## Each region's size
 
@@ -106,14 +107,17 @@ had all of this but the per-project size and, on the panel, the minimum and maxi
 
 ## Terminals, Tasks and Phone simulators
 
-They were bands stacked below the lanes. Now each is a tab of the Code page's tab strip, a `role="tablist"` whose arrow keys
-move between the tabs, and only the picked tab's body is drawn:
+They were bands stacked below the lanes. Now Terminals, Phone simulators and Plans are tabs of the Code page's tab strip, a
+`role="tablist"` whose arrow keys (and Home and End) move between the tabs and pick, and only the picked tab's body is drawn.
+Tasks is a button at the strip's end:
 
 - **Lanes**: Kit's panel (the first visit's cards while they last).
-- **Terminals**: the coding sessions, with their + menu (`side-sessions`, as before).
-- **Tasks**: the Tasks row that opens the Tasks page.
+- **Terminals**: the coding sessions, with their + menu (`side-sessions`, as before). A + menu asked for from another tab (the
+  Lanes tab's New lane, ⇧⌘N) turns the page to this tab, whose header opens the menu, as a press elsewhere already opened the
+  Code page for it; the menu's close turns it back, so a lane or job started from Lanes is seen there.
 - **Phone simulators**: only where this Mac's shell can list them.
-- **Plans**: the coding plans' use, only where the runtime reads their logins.
+- **Coding plans**: the coding plans' use, only where the runtime reads their logins.
+- **Tasks** (not a tab): the Tasks row at the strip's end, since all it does is open the Tasks page.
 
 The shell's terminals are not a tab: they are the bottom panel, on every page as before. ⌃\` (`terminal` in `app/keys.ts`)
 shows it, opening a first terminal when there is none, and hides it, and the panel keeps its height per project. Opening a

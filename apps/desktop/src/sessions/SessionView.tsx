@@ -62,6 +62,7 @@ import { TerminalLaneSplit, TerminalPreviewToggle, terminalLanePreview, terminal
 import { SecretNeed } from "../code/SecretNeed";
 import { LaneOpens } from "../code/LaneOpens";
 import { PaneEdge, PaneToggle } from "../code/PaneEdge";
+import { paneWidthIn, useWorkspaceSizes, type SizeScope } from "../code/workspaceSizes";
 import { usePane } from "../code/paneState";
 import { LaneHeadTags, LaneTop } from "../code/LaneStep";
 import { useCodeView, type CodeView } from "../code/codeView";
@@ -313,6 +314,10 @@ function ChatPaneBody({ rec, chatKey }: { rec: SessionRec; chatKey: string }) {
  *  over the chat and the pane. The step is drawn in both views, so that a switch of view never takes back an ask that waits. */
 function LaneSplit({ rec, chatKey, chat, slot, view }: { rec: SessionRec; chatKey: string; chat: Chat | undefined; slot: Element | null; view: CodeView }) {
   const pane = usePane();
+  // the pane's width is this workspace and project's own (item 351, code/workspaceSizes.ts), else the Mac-wide one
+  const scope: SizeScope = { workspace: useStore().shops.current ?? "", project: rec.cwd ?? "" };
+  useWorkspaceSizes();
+  const kept = paneWidthIn(scope);
   const [drag, setDrag] = useState<number | null>(null);
   // While the lane is in its own window (item 163g, 163h) the window holds its pane as well as its chat: the lane has one interactive
   // display, so main's pane is not drawn and cannot edit a file or show a preview beside the window's. The edit buffers it showed stay in
@@ -325,10 +330,10 @@ function LaneSplit({ rec, chatKey, chat, slot, view }: { rec: SessionRec; chatKe
       // a new key for each lane, so each walks its own steps and an ask left waiting is taken back when the lane goes
       top={rec.lane?.worktree && <LaneTop key={chatKey} root={rec.cwd} worktree={rec.lane.worktree} branch={rec.lane.name} title={pickTitle(rec, folderName(rec.cwd)).title} slot={slot} view={view} />}
       chat={<ChatPane rec={rec} chatKey={chatKey} />}
-      edge={<PaneEdge width={drag ?? pane.width} onDrag={setDrag} />}
+      edge={<PaneEdge width={drag ?? kept} onDrag={setDrag} scope={scope} />}
       // A lane keeps its selected chip; a preview runs only in the lane's own folder. A session with no lane of its own works in the
       // developer's folder: its Diff is read there with git, by when it began (item 249).
-      pane={<LanePane key={chatKey} chatKey={chatKey} chat={chat} laneDir={rec.lane?.dir || null} worktree={rec.lane?.worktree || null} own={ownFolderOf(rec)} width={drag ?? pane.width} />}
+      pane={<LanePane key={chatKey} chatKey={chatKey} chat={chat} laneDir={rec.lane?.dir || null} worktree={rec.lane?.worktree || null} own={ownFolderOf(rec)} width={drag ?? kept} />}
     />
   );
 }

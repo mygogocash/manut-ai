@@ -1,0 +1,69 @@
+/* The Code room's Developer view as one workspace (item 351, DevTabs.tsx, docs/design/351-dev-workspace.md). The page's body does not
+   scroll in this view: the tab strip stays under the top bar and the tab's own body scrolls, so the room fills the window's height
+   above the terminal panel and nothing moves the window. Drawn with the approved tokens (src/theme/tokens.css). */
+.mpage-body:has(> .dev-ws) {
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.mpage .dev-ws {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.mpage .dev-ws-strip {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 6px 20px;
+  border-bottom: 1px solid var(--line);
+}
+.mpage .dev-ws-tabs {
+  display: flex;
+  gap: 4px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.mpage .dev-ws-tab {
+  flex: none;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: var(--fs-13);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.mpage .dev-ws-tab:hover {
+  background: var(--hover);
+}
+.mpage .dev-ws-tab.on {
+  background: var(--raise2);
+  color: var(--ink);
+  font-weight: 500;
+}
+.mpage .dev-ws-tab:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+/* The Tasks row at the strip's end: its own sheet draws it as a side menu row, which here keeps to one line beside the tabs. */
+.mpage .dev-ws-end {
+  margin-left: auto;
+  flex: none;
+  min-width: 0;
+}
+.mpage .dev-ws-end .tk-bar {
+  margin: 0;
+}
+.mpage .dev-ws-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+/* The tab's body takes the workspace's width, as an IDE's panel does, rather than the 736px reading column of the other pages, but
+   no wider than a line of a lane's row can be read across. */
+.mpage .dev-ws-col {
+  max-width: 1200px;
+}

@@ -52,7 +52,7 @@ import { listDrawn } from "../measures/start";
 import { pickTitle } from "./titles";
 import { useTitleModel } from "../lib/titleModel";
 import { wantsTitle } from "./titleWords";
-import { onOpenNewSessionMenu, useShells, type NewMenuStart } from "./newMenu";
+import { noteNewMenuClosed, onOpenNewSessionMenu, useShells, type NewMenuStart } from "./newMenu";
 import { openMoveProject, openNewMachineThread } from "../machines/chat";
 import { moveTargets } from "../machines/moveRun";
 import { localMoves } from "../remote/localMoves";
@@ -153,7 +153,16 @@ export function SessionsHeader() {
         >
           <PlusIcon />
         </button>
-        {open && <NewSessionMenu onClose={() => setOpen(false)} trigger={plus} start={start} />}
+        {open && (
+          <NewSessionMenu
+            onClose={() => {
+              setOpen(false);
+              noteNewMenuClosed();
+            }}
+            trigger={plus}
+            start={start}
+          />
+        )}
       </span>
       <TermLinkGone />
     </div>
