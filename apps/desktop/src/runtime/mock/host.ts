@@ -9,6 +9,7 @@
 import { buddyPrompt } from "@manut/agent-prompts";
 import { maskSecrets } from "@manut/mask-secrets";
 import { InMemoryApprovalStore, openTransition, decideTransition, grantAllowance, requestStanding, reviseTransition, revokeAllowance, type ApprovalRecord, type StandingAllowance } from "@manut/approval-core";
+import { allowanceOffer, declineTally, EMPTY_TALLY, OFFER_AFTER_UNCHANGED, spendTally, type OfferTally } from "@manut/member-grants";
 import { askWords } from "../../lib/askWords";
 import { createRoutine, describeTrigger, nextRun, type Routine } from "@manut/routine-rules";
 import {
@@ -43,6 +44,7 @@ import type {
 import type { NodeSessionResult } from "../../harness/session";
 import { firstWords, type ThreadEvent, type ThreadOps } from "../../threads/types";
 import type { MemoryFact, MemorySource } from "../memory";
+import { pageOf, type MadeItem, type MadeStatus } from "../made";
 import type { ActivityEvent, Job, JobNextAct, JobStage, PausedJob, TeamState } from "../mission";
 import { MAX_ROUTINES, newRoutineRefusal, type NewRoutineRefusal, type RoutineRow } from "../routines";
 import {
@@ -226,7 +228,16 @@ interface StoredRoutine {
   /** the owner's night-replies allowance, off until granted. Practice only remembers it: nothing is ever sent in Practice, so
    *  this never settles a reply, it only lets the page show how the real switch behaves. */
   allowance?: StandingAllowance;
+  /** what counts towards offering that allowance (item 237p, `@manut/member-grants`' offer.ts) */
+  offer?: OfferTally;
 }
+
+/** Practice has no asks of its own to count, so its night-replies routine starts with five approved unchanged, which is what the
+ *  offer waits for: the card shows on the Manut page and goes through the grant's real confirm (docs/decisions/237p). */
+const OFFER_SEED: OfferTally = (() => {
+  const ids = Array.from({ length: OFFER_AFTER_UNCHANGED }, (_, i) => `practice-ask-${i + 1}`);
+  return { approved: ids, seen: ids };
+})();
 
 /** A folder chat's or thread's turn runs under its own key; its events go out as the bot's, tagged `session`. */
 const turnKey = (bot: string, session: string) => `${bot}\u0000${session}`;
@@ -422,7 +433,7 @@ export class MockHost {
     this.routines = ROUTINE_SEED.map((input) => {
       const made = createRoutine(input);
       if (!made.ok) throw new Error(`the staged routine "${input.name}" was refused: ${made.reason}`);
-      return { routine: made.routine, enabled: true };
+      return { routine: made.routine, enabled: true, ...(made.routine.id === "night-replies" ? { offer: OFFER_SEED } : {}) };
     });
   }
 
@@ -659,6 +670,25 @@ export class MockHost {
 
   /** A job as the runtime reports it now: one that Pause everyone stopped reads "paused" from the moment of the pause. A job
    *  that ended badly lists what Practice can do next for it (item 237o). */
+  /** Everything the sample jobs made (item 237q), each with its job's stage and time now: still working with nothing to show is
+   *  `making`; a post or page that went out is `live`; one that went only to the owner or was checked is `done`; anything else
+   *  waits for the owner, `draft`. The chat is the job's member's, with the job beside it. */
+  private madeItems(): MadeItem[] {
+    const seeds = new Map(JOB_SEED.map((s) => [s.id, s.made ?? []] as const));
+    return this.jobs.flatMap((raw) => {
+      const job = this.jobView(raw);
+      return (seeds.get(job.id) ?? []).map((m, i): MadeItem => {
+        const status: MadeStatus = !m.body
+          ? "making"
+          : job.stage === "sent" || job.stage === "checked"
+            ? (m.kind === "post" || m.kind === "page") && job.recipients.length > 0 ? "live" : "done"
+            : "draft";
+        return { id: `${job.id}:${i}`, kind: m.kind, title: m.title, who: job.bot, at: job.at, status, body: m.body ? copy(m.body) : null,
+          chat: { bot: job.bot, job: job.id } };
+      });
+    });
+  }
+
   private jobView(j: Job): Job {
     const since = this.heldSince(j);
     if (since === null) {
@@ -873,7 +903,7 @@ export class MockHost {
 
   /** A routine as the runtime reports it now. A routine that is off has no next run, and the package gives none to an event
    *  (stock); it counts milliseconds and the protocol seconds. */
-  private routineView({ routine, enabled, allowance }: StoredRoutine): RoutineRow {
+  private routineView({ routine, enabled, allowance, offer }: StoredRoutine): RoutineRow {
     const next = enabled ? nextRun(routine, this.nowMs()) : null;
     const on = allowance && allowance.revokedAt === undefined ? allowance : null;
     const grant = this.grantNight(routine);
@@ -890,7 +920,20 @@ export class MockHost {
       nightReplies: on && { from: on.window.from, to: on.window.to, timeZone: on.window.timeZone, since: on.grantedAt / 1000 },
       nightRepliesAllowable: grant !== null,
       nightWindow: grant && { from: grant.window.from, to: grant.window.to },
+      // A reply routine is Nam's, as the API gives it when none is named (routine-setup.ts, `defaultMember`). Practice has one
+      // person, the owner.
+      allowanceOffer: allowanceOffer({ role: "owner", routine: { ...routine, member: routine.action === "reply" ? "nam" : "ton" },
+        ...(allowance ? { allowance } : {}), tally: offer ?? EMPTY_TALLY, now: this.nowMs() }).offer,
     };
+  }
+
+  /** The owner's Not now on the allowance offered for a routine (item 237p): the count starts again and the offer rests. */
+  private declineOffer(id: unknown): RoutineRow {
+    const key = this.needText(id, "routine");
+    const stored = this.routines.find((r) => r.routine.id === key);
+    if (!stored) throw new OpError("not_found", "No such routine.");
+    stored.offer = declineTally(stored.offer ?? EMPTY_TALLY, this.nowMs());
+    return this.routineView(stored);
   }
 
   /** What approval-core would grant on this routine now, or null when it would refuse (a routine that does not reply, or whose
@@ -919,6 +962,7 @@ export class MockHost {
       throw new OpError("invalid_request", "Night replies cannot be turned on for this routine.");
     }
     stored.allowance = made.allowance;
+    if (stored.offer) stored.offer = spendTally(stored.offer);
     return this.routineView(stored);
   }
 
@@ -1800,6 +1844,13 @@ export class MockHost {
     // Practice's lists hold everything the sample shop has and never say there is more, so no screen asks; if one did, there is
     // nothing older to read.
     "jobs.older": () => ({ older: "end" as const }),
+    // What the team made (item 237q): read from the sample jobs and what each made (seed.ts `made`), so an item's status and time
+    // are its job's as the job view says them now. Only the sample workspace's team made these: any other workspace the person
+    // views (one they help at, one they made) lists nothing of them. Practice keeps every kind, so nothing is missing.
+    "made.list": (p) => {
+      const all = this.shop === OWN_SHOP ? this.madeItems() : [];
+      return { shop: this.shop, ...pageOf(all, typeof p?.after === "string" ? p.after : null), missing: [] };
+    },
     // Practice's demo jobs are told, not run by a model, so there is nothing to do again: no job view offers it, and an op sent
     // anyway is "not yet" (docs/connected-writes.md, 5: Practice's job view asks the member's demo thread instead).
     "jobs.redo": () => { throw new OpError("not_yet", t("rt.notYet")); },
@@ -1982,6 +2033,7 @@ export class MockHost {
     }),
     "routine.allowNightReplies": (p) => this.atTeam(p.shop, ROUTINES_WORDS, () => ({ routine: this.setNightReplies(p.routine, true) })),
     "routine.stopNightReplies": (p) => this.atTeam(p.shop, ROUTINES_WORDS, () => ({ routine: this.setNightReplies(p.routine, false) })),
+    "routine.declineOffer": (p) => this.atTeam(p.shop, ROUTINES_WORDS, () => ({ routine: this.declineOffer(p.routine) })),
     "routine.remove": (p) =>
       this.atTeam(p.shop, ROUTINES_WORDS, () => {
         const key = this.needText(p.routine, "routine");

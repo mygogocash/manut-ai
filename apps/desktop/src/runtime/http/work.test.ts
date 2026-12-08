@@ -98,7 +98,7 @@ describe("where a job stands", () => {
 describe("the team's state", () => {
   it("is none for a read with no team, and counts the routines a pause would hold", () => {
     expect(teamStateOf(snap([]))).toBeNull();
-    const routine = (id: string, paused: boolean): TeamRoutine => ({ id, name: id, action: "brief", member: "ton", when: "", timeZone: "Asia/Bangkok", asksFirst: false, paused, next: null, trigger: null, allowance: null, allowable: false });
+    const routine = (id: string, paused: boolean): TeamRoutine => ({ id, name: id, action: "brief", member: "ton", when: "", timeZone: "Asia/Bangkok", asksFirst: false, paused, next: null, trigger: null, allowance: null, allowable: false, allowanceOffer: false });
     const state = teamStateOf(snap([], { team: { paused: true, since: T - 60_000, members: ["ton"], names: {}, faceRevs: {} }, routines: [routine("r1", false), routine("r2", true)] }));
     expect(state).toEqual({ paused: true, since: (T - 60_000) / 1000, members: ["ton"], routines: 1, running: [], holds: "routines",
       // the members the owner can still add from their templates (item 237e)
@@ -109,7 +109,7 @@ describe("the team's state", () => {
 });
 
 describe("a routine's timing on a member's Schedule tab", () => {
-  const routine = (trigger: unknown, when = "As the API says it"): TeamRoutine => ({ id: "r", name: "r", action: "brief", member: "ton", when, timeZone: "Asia/Bangkok", asksFirst: false, paused: false, next: null, trigger, allowance: null, allowable: false });
+  const routine = (trigger: unknown, when = "As the API says it"): TeamRoutine => ({ id: "r", name: "r", action: "brief", member: "ton", when, timeZone: "Asia/Bangkok", asksFirst: false, paused: false, next: null, trigger, allowance: null, allowable: false, allowanceOffer: false });
 
   it("is cron where the tab says that shape in the app's language, else the API's own words", () => {
     expect(routineSchedule(routine({ kind: "daily", at: "08:00" }))).toBe("0 8 * * *");

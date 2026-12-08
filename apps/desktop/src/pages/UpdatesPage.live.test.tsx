@@ -14,7 +14,7 @@ import { UPDATES_SHOWN } from "./updates";
 
 type Feed = { shop: string; posts: UpdatePost[]; next: string | null };
 const h = vi.hoisted(() => {
-  const st = { shops: { current: "pilot:a" as string | null, switching: null as string | null }, bots: [] as unknown[] };
+  const st = { shops: { current: "pilot:a" as string | null, switching: null as string | null, list: [] as unknown[] }, bots: [] as unknown[] };
   const listeners = new Set<() => void>();
   return {
     st,

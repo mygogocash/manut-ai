@@ -85,6 +85,7 @@ import { local } from "./ko/local";
 import { look } from "./ko/look";
 import { machine } from "./ko/machine";
 import { machines } from "./ko/machines";
+import { made } from "./ko/made";
 import { make } from "./ko/make";
 import { mark } from "./ko/mark";
 import { mcp } from "./ko/mcp";
@@ -96,6 +97,7 @@ import { menu } from "./ko/menu";
 import { mode } from "./ko/mode";
 import { move } from "./ko/move";
 import { mfeed } from "./ko/mfeed";
+import { alwoffer } from "./ko/alwoffer";
 import { mp } from "./ko/mp";
 import { nav } from "./ko/nav";
 import { nc } from "./ko/nc";
@@ -289,6 +291,7 @@ export const ko: Record<Key, string> = {
   ...look,
   ...machine,
   ...machines,
+  ...made,
   ...make,
   ...mark,
   ...mcp,
@@ -300,6 +303,7 @@ export const ko: Record<Key, string> = {
   ...mode,
   ...move,
   ...mfeed,
+  ...alwoffer,
   ...mp,
   ...nav,
   ...nc,

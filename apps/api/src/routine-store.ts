@@ -30,6 +30,7 @@
 /// `x-memory` and `x-pilot`.
 
 import { grantAllowance, revokeAllowance, type StandingAllowance } from "@manut/approval-core";
+import { addToTally, declineTally, spendTally, tallyOf, type OfferTally } from "@manut/member-grants";
 import { checkRoutine, type ActionKind, type Trigger } from "@manut/routine-rules";
 import type { Fact } from "@manut/shop-memory";
 import { actorOr, auditPutSync, type AuditActor, type AuditRecord } from "./audit-log";
@@ -85,6 +86,9 @@ export type StoredRoutine = {
   /// turns it on again, so the routine's own record says when it stopped; the audit log keeps every change. It goes with
   /// the routine when the routine is removed.
   allowance?: StandingAllowance;
+  /// What counts towards offering the owner that allowance (item 237p, `@manut/member-grants`' offer.ts): the asks approved
+  /// unchanged in a row, every ask already counted, and the owner's last Not now. Absent until a first ask is counted.
+  offer?: OfferTally;
 };
 
 /// The allowance on a routine that still holds: one the owner granted and has not taken back. Null otherwise.
@@ -499,7 +503,9 @@ const WRITES: Readonly<Record<string, Write>> = {
       return granted.refused === "not_permitted" ? refuse(403, "owner_only")
         : granted.refused === "invalid" ? refuse(400, "invalid_request") : refuse(409, granted.refused);
     }
-    const after: StoredRoutine = { ...before, allowance: granted.allowance };
+    // The offer's count is spent: once granted, there is nothing to offer, and a later Turn off rests it (offer.ts).
+    const after: StoredRoutine = { ...before, allowance: granted.allowance,
+      ...(before.offer ? { offer: spendTally(tallyOf(before.offer)) } : {}) };
     state.routines[index] = after;
     kv.put(keys.state(tenant), state);
     audit(kv, tenant, actor, { action: "allowance.granted",
@@ -524,6 +530,43 @@ const WRITES: Readonly<Record<string, Write>> = {
     audit(kv, tenant, actor, { action: "allowance.revoked", subject: { routineId, allowanceId: allowance.id },
       outcome: "ok" });
     return changed(kv, tenant, state, after);
+  },
+
+  /// `{ routineId, nowMs }`: the owner's Not now on the allowance offer (item 237p). The count starts again and the offer
+  /// rests from `nowMs` (offer.ts, OFFER_REST_MS). It grants and revokes nothing; a second press moves the rest's start on.
+  "POST /routines/allowance/decline": (kv, tenant, body, actor) => {
+    const { routineId, nowMs } = body;
+    if (typeof routineId !== "string" || !ROUTINE_ID.test(routineId) || !isTime(nowMs)) return refuse(400, "invalid_request");
+    const state = readState(kv, tenant);
+    const index = state.routines.findIndex((routine) => routine.id === routineId);
+    const before = state.routines[index];
+    if (!before) return refuse(404, "not_found");
+    const after: StoredRoutine = { ...before, offer: declineTally(tallyOf(before.offer), nowMs) };
+    state.routines[index] = after;
+    kv.put(keys.state(tenant), state);
+    audit(kv, tenant, actor, { action: "allowance.declined", subject: { routineId }, outcome: "ok" });
+    return changed(kv, tenant, state, after);
+  },
+
+  /// `{ routineId, requestId, outcome }`, from the task object once a person's decision on one of the routine's claimed
+  /// replies has settled (item 237p): the ask counts towards the offer once, by its request id (offer.ts, `addToTally`), so a
+  /// settle reported again changes nothing. A routine that is gone has nothing to count, which is not an error.
+  "POST /routines/offer/tally": (kv, tenant, body) => {
+    const { routineId, requestId, outcome } = body;
+    if (typeof routineId !== "string" || !ROUTINE_ID.test(routineId) || typeof requestId !== "string" ||
+        !ADD_ID.test(requestId) || (outcome !== "unchanged" && outcome !== "changed" && outcome !== "declined")) {
+      return refuse(400, "invalid_request");
+    }
+    const state = readState(kv, tenant);
+    const index = state.routines.findIndex((routine) => routine.id === routineId);
+    const before = state.routines[index];
+    if (!before) return ok({ counted: false });
+    const tally = tallyOf(before.offer);
+    const next = addToTally(tally, requestId, outcome);
+    if (next === tally) return ok({ counted: false });
+    state.routines[index] = { ...before, offer: next };
+    kv.put(keys.state(tenant), state);
+    return ok({ counted: true });
   },
 
   /// `{ routineId }`, the operator's relay only (the route above sends every other actor to `removal`): the routine and

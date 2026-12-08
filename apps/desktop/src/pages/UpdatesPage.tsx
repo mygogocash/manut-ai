@@ -17,6 +17,9 @@ import { getStore, useStore } from "../state/store";
 import { ArrowLeft, Avatar, IconButton } from "../ui";
 import { lang, t } from "../i18n";
 import { LOADING, load, type Load } from "./load";
+import { OFFER_AFTER_UNCHANGED } from "@manut/member-grants";
+import type { RoutineRow } from "../runtime/routines";
+import { checkOffer, offersOf } from "./offers";
 import { Loading } from "./Loading";
 import { MenuPageFrame } from "./MenuPage";
 import {
@@ -64,6 +67,53 @@ export interface UpdatesViewProps {
   /** Set while the owner's summary switch could not be read and no card is held: the page then says so with Try again, which reads
    *  the switch alone. A helper's page, which has no switch, never sets it. */
   onRetrySummary?: () => void;
+  /** the allowances offered to the owner (item 237p), or undefined where none is drawn (a helper, or a read not done) */
+  offers?: OfferCardsProps;
+  /** the feed's column, which takes the focus when an offer card it held goes and no other card is left */
+  viewRef?: React.Ref<HTMLDivElement>;
+}
+
+export interface OfferCardsProps {
+  /** the routines the runtime says are offered; the cards show at most OFFERS_SHOWN of them */
+  rows: readonly RoutineRow[];
+  /** the routine whose Allow or Not now is on its way, if any */
+  busy: string | null;
+  /** what went wrong with one card's last press */
+  error: { routine: string; message: string } | null;
+  /** a polite line when a card closed because the offer had (Allow found it no longer open) */
+  note: string | null;
+  onAllow: (row: RoutineRow) => void;
+  onNotNow: (row: RoutineRow) => void;
+}
+
+/** One routine's offer: what it would allow, what it never covers, Allow for this routine and Not now. Neither button grants: Allow
+ *  opens the night-replies confirm in Customize, and Not now only records the decline. */
+function OfferCard({ row, o }: { row: RoutineRow; o: OfferCardsProps }) {
+  const win = row.nightWindow ?? { from: "", to: "" };
+  const busy = o.busy !== null;
+  const error = o.error?.routine === row.id ? o.error.message : null;
+  return (
+    <section className="mfeed-offer" aria-label={t("alwoffer.label", { name: row.name })} aria-busy={o.busy === row.id || undefined}
+      data-testid="upd-offer" data-routine={row.id}>
+      <p className="mfeed-offer-ask" data-testid="upd-offer-ask">
+        {t("alwoffer.ask", { count: OFFER_AFTER_UNCHANGED, name: row.name, from: win.from, to: win.to })}
+      </p>
+      <p className="mfeed-offer-covers">{t("alwoffer.covers")}</p>
+      {error && (
+        <p className="banner err" role="alert" data-testid="upd-offer-failed">
+          {error}
+        </p>
+      )}
+      <div className="mfeed-acts">
+        <button type="button" className="btn dark" disabled={busy} onClick={() => o.onAllow(row)} data-testid="upd-offer-allow">
+          {t("alwoffer.allow")}
+        </button>
+        <button type="button" className="btn" disabled={busy} onClick={() => o.onNotNow(row)} data-testid="upd-offer-notnow">
+          {t("alwoffer.notNow")}
+        </button>
+      </div>
+    </section>
+  );
 }
 
 function Post({ post, p }: { post: UpdatePost; p: UpdatesViewProps }) {
@@ -188,7 +238,14 @@ export function UpdatesView(p: UpdatesViewProps) {
   const all = readable(cloud, olderInCloud, p.kit);
   const { days, flat, more } = layout(all, p.shown, olderInCloud, p.nowMs);
   return frame(
-    <div className="col mfeed" data-testid="updates">
+    <div className="col mfeed" data-testid="updates" ref={p.viewRef} tabIndex={-1}>
+      {p.offers && offersOf(p.offers.rows).map((row) => <OfferCard key={row.id} row={row} o={p.offers!} />)}
+      {p.offers && (
+        // One polite region, there before anything is said in it, so the line is read when it changes.
+        <p className="mfeed-offer-covers" role="status" data-testid="upd-offer-note">
+          {p.offers.note ?? ""}
+        </p>
+      )}
       {p.summary && <SummaryCard s={p.summary} />}
       {!p.summary && p.onRetrySummary && !failed && (
         // The feed below is fine, so the page's own Try again is not there: the switch's failure and its retry stand alone.
@@ -363,6 +420,88 @@ export function UpdatesPage() {
   // again with Try again, which is why `reads` is a dependency though the read does not use it.
   // oxlint-disable-next-line react-hooks/exhaustive-deps
   const kit = useMemo(() => kitPosts(laneRowsFrom(laneStoresNow(), () => true)), [reads]);
+  // The allowances offered to the owner (item 237p), read from the routines with the workspace they were read for. Only the owner of
+  // the workspace on screen reads them: a helper is never offered one (the runtime says no to a helper too). A read that fails shows
+  // no card, and the feed below is the same either way; Try again reads them again with the feed.
+  const owner = s.shops.list.find((one) => one.id === shop)?.role === "owner";
+  const [offers, setOffers] = useState<{ shop: string; read: string | null; rows: RoutineRow[] } | null>(null);
+  const [offerBusy, setOfferBusy] = useState<string | null>(null);
+  const [offerError, setOfferError] = useState<{ routine: string; message: string } | null>(null);
+  const [offerNote, setOfferNote] = useState<string | null>(null);
+  // Every answer about offers is applied only while this is the generation it started in: a new read, a workspace switch and the
+  // page's close each move it on, so a late answer changes nothing (rule 1).
+  const offerGen = useRef(0);
+  const viewRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const gen = (offerGen.current += 1);
+    setOffers(null);
+    setOfferBusy(null);
+    setOfferError(null);
+    setOfferNote(null);
+    if (!settled || !owner) return;
+    getStore().actions.routineList().then((r) => {
+      if (offerGen.current === gen && shopNow().shop === shop) setOffers({ shop, read: r.shop, rows: r.routines });
+    }, () => undefined);
+    return () => {
+      offerGen.current += 1;
+    };
+  }, [reads, shop, settled, owner]);
+  const allowOffer = useCallback(async (row: RoutineRow) => {
+    if (offers === null || offers.shop !== shop || offerBusy !== null) return;
+    const gen = offerGen.current;
+    const at = offers;
+    setOfferBusy(row.id);
+    setOfferError(null);
+    setOfferNote(null);
+    try {
+      // The offer was read before; it is read again now, and the confirm opens only if the same routine is still offered for the
+      // same workspace (rule 4). The confirm's Turn on is the one press that grants.
+      const found = await checkOffer(getStore().actions, at.read, row.id);
+      if (offerGen.current !== gen || shopNow().shop !== shop) return;
+      if (found.kind === "open") {
+        getStore().actions.openPage("customize", { night: { shop: at.read, routine: row.id } });
+        return;
+      }
+      if (found.kind === "gone") {
+        setOffers({ ...at, rows: found.rows });
+        setOfferNote(t("alwoffer.gone"));
+      } else setOfferError({ routine: row.id, message: t("alwoffer.checkFailed") });
+    } catch {
+      if (offerGen.current === gen) setOfferError({ routine: row.id, message: t("alwoffer.checkFailed") });
+    } finally {
+      if (offerGen.current === gen) setOfferBusy(null);
+    }
+  }, [offers, offerBusy, shop]);
+  const declineOffer = useCallback(async (row: RoutineRow) => {
+    if (offers === null || offers.shop !== shop || offerBusy !== null) return;
+    const gen = offerGen.current;
+    const at = offers;
+    setOfferBusy(row.id);
+    setOfferError(null);
+    setOfferNote(null);
+    try {
+      const { routine } = await getStore().actions.routineDeclineOffer(at.read, row.id);
+      if (offerGen.current !== gen || shopNow().shop !== shop) return;
+      // The card goes only now that the decline is written. Focus moves first, to the next card's Allow or else the page itself, so
+      // it is never left on a button that is about to go.
+      const next = viewRef.current?.querySelector<HTMLElement>(`[data-testid="upd-offer"]:not([data-routine="${CSS.escape(row.id)}"]) [data-testid="upd-offer-allow"]`);
+      (next ?? viewRef.current)?.focus();
+      setOffers({ ...at, rows: at.rows.map((r) => (r.id === routine.id ? routine : r)) });
+    } catch {
+      if (offerGen.current !== gen) return;
+      // Whether the decline was written is not known (its answer may have been lost), so the card stays as it was read and says so;
+      // a press again is safe, since a second Not now only moves the rest's start on.
+      setOfferError({ routine: row.id, message: t("alwoffer.declineFailed") });
+      // It is read again: if the decline did land, the card goes as on a success; otherwise it stays with its error.
+      void checkOffer(getStore().actions, at.read, row.id).then((found) => {
+        if (offerGen.current !== gen || shopNow().shop !== shop || found.kind !== "gone") return;
+        setOffers({ ...at, rows: found.rows });
+        setOfferError(null);
+      }, () => undefined);
+    } finally {
+      if (offerGen.current === gen) setOfferBusy(null);
+    }
+  }, [offers, offerBusy, shop]);
   const kept = useMemo(() => itWasMe(shop), [shop]);
   const seen = useMemo(() => new Set([...kept, ...(said.shop === shop ? said.ids : [])]), [kept, said, shop]);
   const older = useCallback(async () => {
@@ -422,6 +561,11 @@ export function UpdatesPage() {
       summary={summary !== null && summary.shop === shop && settled
         ? { summary: summary.value, saving: savingSummary, failed: summaryFailed, onSet: (change) => void setSummaryTo(change) }
         : undefined}
+      offers={offers !== null && offers.shop === shop && settled
+        ? { rows: offers.rows, busy: offerBusy, error: offerError, note: offerNote, onAllow: (row) => void allowOffer(row),
+          onNotNow: (row) => void declineOffer(row) }
+        : undefined}
+      viewRef={viewRef}
       onRetrySummary={summaryUnread === shop && settled && !(summary !== null && summary.shop === shop)
         ? () => setSummaryReads((n) => n + 1) : undefined}
     />

@@ -58,6 +58,10 @@ export interface RoutineRow {
   /** the night the owner would agree to, from the routine's own window, for the words of the confirm before the allowance exists
    *  (`when` says only where a night starts, not where it ends). null when the routine is not allowable. */
   nightWindow: { from: string; to: string } | null;
+  /** whether the owner is offered night replies for this routine now (item 237p, `@manut/member-grants`' offer.ts): its asks were
+   *  approved unchanged five times in a row, it is allowable, none holds and no Not now rests. It grants nothing: the card on the
+   *  Manut page only opens the night-replies confirm above. False when the runtime cannot say. */
+  allowanceOffer: boolean;
 }
 
 /** What a new routine is made of, as the form gives it. */
@@ -158,6 +162,9 @@ export interface RoutineOps {
   /** Takes the allowance back at once; that only narrows what goes without asking, so it needs no confirm. Turning it off when it
    *  is off answers the routine unchanged. */
   "routine.stopNightReplies": { params: { shop: string | null; routine: string }; result: { routine: RoutineRow } };
+  /** The owner's Not now on the night replies offered for this routine (item 237p): grants and revokes nothing, and rests the offer
+   *  for 30 days. Refused `owner_only` for a workspace the person only helps at. */
+  "routine.declineOffer": { params: { shop: string | null; routine: string }; result: { routine: RoutineRow } };
   /** Opens the exact removal ask for one routine, by its id and the name the owner saw (item 238b): nothing is removed. Only
    *  Customize's Remove question opens one, and only its destructive press settles yes. */
   "routine.removal": { params: { shop: string | null; routine: string; name: string }; result: RemovalApproval };

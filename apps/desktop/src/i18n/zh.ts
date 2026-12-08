@@ -85,6 +85,7 @@ import { local } from "./zh/local";
 import { look } from "./zh/look";
 import { machine } from "./zh/machine";
 import { machines } from "./zh/machines";
+import { made } from "./zh/made";
 import { make } from "./zh/make";
 import { mark } from "./zh/mark";
 import { mcp } from "./zh/mcp";
@@ -96,6 +97,7 @@ import { menu } from "./zh/menu";
 import { mode } from "./zh/mode";
 import { move } from "./zh/move";
 import { mfeed } from "./zh/mfeed";
+import { alwoffer } from "./zh/alwoffer";
 import { mp } from "./zh/mp";
 import { nav } from "./zh/nav";
 import { nc } from "./zh/nc";
@@ -289,6 +291,7 @@ export const zh: Record<Key, string> = {
   ...look,
   ...machine,
   ...machines,
+  ...made,
   ...make,
   ...mark,
   ...mcp,
@@ -300,6 +303,7 @@ export const zh: Record<Key, string> = {
   ...mode,
   ...move,
   ...mfeed,
+  ...alwoffer,
   ...mp,
   ...nav,
   ...nc,
