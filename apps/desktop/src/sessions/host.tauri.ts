@@ -39,17 +39,19 @@ export class TauriHost implements SessionHost, BuddyHost, OwnKeyHost {
     const name = await invoke<unknown>("session_local_name", { id }).catch(() => null);
     return typeof name === "string" ? name : null;
   }
-  async reset(keep?: string[], terminals?: string[]) {
+  async reset(keep?: string[], terminals?: string[], previews?: string[]) {
     const { invoke } = await this.core();
-    // the lanes' previews too (src-tauri/src/preview.rs): a preview whose page is gone would run on unseen. A shell older than
-    // the preview has no such command, and that stops nothing else. Likewise the window a remote client was looking at
-    // (src-tauri/src/preview_view.rs): the names of its views were in this page's memory, which this load has just lost.
+    // Previews of open restored lanes are kept across a reload so this page can adopt them (item 269b, src-tauri/src/preview.rs);
+    // every other preview is stopped so nothing runs unseen. A shell older than the preview has no such command, and that stops
+    // nothing else. Likewise the window a remote client was looking at (src-tauri/src/preview_view.rs): the names of its views
+    // were in this page's memory, which this load has just lost.
     // The chats this page takes up again (item 213) are named, and only when there are any, so every other load asks as before.
     const chats = keep?.length ? invoke("chat_close_all", { keep }) : invoke("chat_close_all");
     // The terminals of the app's own that this page takes up (item 214) are named the same way, and only when there are any.
     const terms = terminals?.length ? invoke("session_close_all", { keep: terminals }) : invoke("session_close_all");
+    const prevs = (previews?.length ? invoke("preview_close_all", { keep: previews }) : invoke("preview_close_all")).catch(() => undefined);
     // Settle every cleanup before rejecting, so a failed chat cleanup cannot let the page adopt a terminal while its own cleanup still runs.
-    const settled = await Promise.allSettled([terms, chats, invoke("preview_close_all").catch(() => undefined), invoke("preview_view_close_all").catch(() => undefined)]);
+    const settled = await Promise.allSettled([terms, chats, prevs, invoke("preview_view_close_all").catch(() => undefined)]);
     const failed = settled.find((r): r is PromiseRejectedResult => r.status === "rejected");
     if (failed) throw failed.reason;
   }

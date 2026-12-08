@@ -74,6 +74,8 @@ export interface VaultState {
   /** The keychain was read for this folder and these names and answered. Until then `kept` is not known, so a name must not be
    *  called missing: "not read yet" and "kept nothing" are two states. */
   checked: boolean;
+  /** The names the keychain read covers (`kept` is a subset of them). */
+  asked: string[];
   /** The names the project keeps a real value for. */
   kept: string[];
   /** Why the last save did not go through, as the shell's word, or null. */
@@ -139,5 +141,11 @@ export function usePreviewVault(folder: string | null, names: readonly string[])
     },
     [folder],
   );
-  return { ready: folder !== null, checked: folder !== null && (!key || readFor === want), kept, failed, save, remove };
+  return { ready: folder !== null, checked: folder !== null && (!key || readFor === want), asked: key ? key.split("\n") : [], kept, failed, save, remove };
+}
+
+/** What a Start may rely on from the keychain read: the names it covered and which of them are kept, or null while it has not
+ *  answered (a name is then neither a sample nor kept). A name Start's own fresh read adds is outside `asked`, so it is unknown. */
+export function vaultCheck(vault: VaultState): { asked: readonly string[]; kept: readonly string[] } | null {
+  return vault.ready && !vault.checked ? null : { asked: vault.asked, kept: vault.kept };
 }
