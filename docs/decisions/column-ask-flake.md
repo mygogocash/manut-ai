@@ -1,0 +1,5 @@
+# Fix: the column-ask safety spec no longer flakes
+
+| Date | Decision | Why | By | Undo by |
+| --- | --- | --- | --- | --- |
+| 9 Dec 2026 | `several-agents.spec.ts` resets the stand-in bridge before each test (`mock.reset`), as the other specs do. The SAFETY test itself is unchanged and still asserts the same two asks, one decided in the column, a refused second press, and the lane's own chat. | The bridge lives for the worker's whole run and sends every ask still pending again when a chat opens. When `needs.spec.ts` ran earlier in the same worker, its pending asks on `friren` (interview-1) and `default` (approval-2) reached Needs you, so the test saw 4 asks where it expects its 2 lanes' (CI runs 48120693768 and 48108470499, the same four in both, on retry too). Which specs share a worker depends on the shard split, hence a failure on some trains and a pass on others. Reproduced locally with `needs.spec.ts` then this spec in one worker (failed with the identical array), and 70 runs pass after the reset. Not a product bug: the lane asks were decided once and the second press refused. | Claude | the `beforeEach` at the top of `several-agents.spec.ts` |
