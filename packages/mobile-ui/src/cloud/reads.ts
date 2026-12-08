@@ -78,13 +78,18 @@ export function taskThreadsOf(body: Obj): CloudThread[] | null {
   return out.toSorted((a, b) => b.at - a.at);
 }
 
-/** Whether every entry of a chat-list answer could be read (a companion segment counts, as it is left out on purpose). Only a
- *  whole list is evidence that a chat is gone: `taskThreadsOf` drops an entry it cannot read, so `{ threads: [null] }` gives
- *  an empty display list that says nothing about any chat. */
-export function threadsWhole(body: unknown): boolean {
-  if (!isObj(body) || !Array.isArray(body.threads)) return false;
-  const shown = new Set((taskThreadsOf(body) ?? []).map((t) => t.id));
-  return body.threads.every((t) => isObj(t) && (t.companion === true || (plainId(t.id) && shown.has(t.id))));
+/** Whether one chat still exists on the server from `GET /v1/web/chat/threads/{id}?shop=`: only 404 `thread_not_found`
+ *  proves the chat is gone; a valid 200 page means it still exists; anything else (offline, 5xx, other 404, malformed 200)
+ *  is `unknown`, and an ended session is `ended` for the account check. */
+export type ThreadPresence = "exists" | "gone" | "unknown" | "ended";
+
+export function threadPresenceOf(result: CloudResult<CloudAnswer>): ThreadPresence {
+  if (!result.ok) return "unknown";
+  const answer = result.value;
+  if (endsSession(answer)) return "ended";
+  if (answer.status === 404 && isObj(answer.body) && answer.body.error === "thread_not_found") return "gone";
+  if (answer.status === 200 && isObj(answer.body) && threadPageOf(answer.body) !== null) return "exists";
+  return "unknown";
 }
 
 /** A message of a cloud conversation, as a page draws it. */

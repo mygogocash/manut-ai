@@ -21,12 +21,11 @@ import { useWorkspaceReads } from "../cloud/useWorkspaceReads";
 import { briefCardOf, dismissBrief, dismissedBriefs } from "../cloud/brief";
 import { detailOf } from "../cloud/asks";
 import { cloudChatRemoval, type RemovalChat } from "../cloud/removeChat";
-import { offlineWritesSettled } from "../offline/model";
+import { eraseWhenSettled, keptCopyOf, offlineErasures, offlineErasing, offlineWritesSettled, otherWriteOn, sameCopy } from "../offline/model";
 import { offlineEn } from "../strings/offline";
 import { cloudReadsEn } from "../strings/cloudReads";
 import { removeChatEn } from "../strings/removeChat";
 import { OfflineStorage } from "../offline/OfflineStorage";
-import { eraseWhenSettled, keptCopyOf, offlineErasing, otherWriteOn, sameCopy } from "../offline/model";
 import { CustomizePage, DataPage, ScheduledPage, SitesPage } from "../controls";
 import { isCompanion } from "../chat/model";
 import { MobileHostProvider, useMobileHost } from "../host";
@@ -243,12 +242,13 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   const [removedThreads, setRemovedThreads] = useState<ReadonlyMap<string, ReadonlySet<string>>>(() => new Map());
   const removedForWorkspace = workspaceId !== null ? removedThreads.get(workspaceId) : undefined;
   const cloudChats = showReads && reads.threads.state === "ok" ? reads.threads.value.filter((t) => !removedForWorkspace?.has(t.id)) : [];
-  // Owner-only three-step approval-core removal adapter for the current workspace (item 339b); null for helpers or signed out.
+  // Owner-only three-step approval-core removal adapter for the current workspace (item 339b); null for helpers, signed out,
+  // or a render where the session just ended (`showReads` is false) so no sheet or private chat title renders signed out.
   // Depend on session.client (stable per transport) rather than session so account refreshes never recreate the adapter.
   const sessionClient = session?.client ?? null;
   const removalApi = useMemo(
-    () => (cloudOn && reads.owner && sessionClient && workspaceId !== null ? cloudChatRemoval(sessionClient, workspaceId, clock) : null),
-    [cloudOn, reads.owner, sessionClient, workspaceId, clock],
+    () => (showReads && reads.owner && sessionClient && workspaceId !== null ? cloudChatRemoval(sessionClient, workspaceId, clock) : null),
+    [showReads, reads.owner, sessionClient, workspaceId, clock],
   );
   const [removing, setRemoving] = useState<{ workspace: string; chat: RemovalChat } | null>(null);
   const removingNow = useRef<typeof removing>(null);
@@ -261,26 +261,29 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
       frameMounted.current = false;
     };
   }, []);
-  // Signing out or switching workspaces closes any open removal sheet and clears removed-thread state from memory.
-  // Every chat of one workspace whose step 3 went unconfirmed, with how many whole reads have still listed it. A chat
-  // stays tracked until a whole read omits it (then its copy is erased) or the count reaches MAX_STILL_LISTED_READS (the
-  // server evidently kept it), so a second doubt never replaces the first and a list that still shows a chat while the
-  // server finishes deleting it does not end the doubt. `hasPending` mirrors "any tracked" so the drawer can offer a retry.
-  const pendingRemoval = useRef<{ shop: string; ids: Map<string, number> } | null>(null);
-  const [hasPending, setHasPending] = useState(false);
-  useEffect(() => {
-    if (!cloudOn) setRemovedThreads((was) => (was.size === 0 ? was : new Map()));
-  }, [cloudOn]);
-  useEffect(() => {
-    if (removing && (!cloudOn || !reads.owner || workspaceId !== removing.workspace)) setRemoving(null);
-  }, [removing, cloudOn, reads.owner, workspaceId]);
-  // A sign-out or a workspace switch ends any doubt about a removal in the workspace left behind.
-  useEffect(() => {
-    if (!cloudOn || pendingRemoval.current?.shop !== workspaceId) {
-      pendingRemoval.current = null;
-      setHasPending(false);
+  // Every chat of each workspace whose step 3 went unconfirmed, retained per workspace across workspace switches until a
+  // direct thread check (`GET /v1/web/chat/threads/{id}?shop=`) confirms `404 thread_not_found` (then its copy is erased)
+  // or sees it still exists MAX_STILL_LISTED_READS times. `pendingShops` mirrors non-empty workspace sets for the drawer.
+  const pendingRemoval = useRef<Map<string, { person: string | null; ids: Map<string, number>; seq: number; erasedAt: number }>>(new Map());
+  const [pendingShops, setPendingShops] = useState<ReadonlySet<string>>(() => new Set());
+  const syncPendingShops = useCallback(() => {
+    const next = new Set<string>();
+    for (const [shop, entry] of pendingRemoval.current) {
+      if (entry.ids.size > 0) next.add(shop);
     }
-  }, [cloudOn, workspaceId]);
+    setPendingShops((was) => (was.size === next.size && [...was].every((s) => next.has(s)) ? was : next));
+  }, []);
+  useEffect(() => {
+    if (!showReads) setRemovedThreads((was) => (was.size === 0 ? was : new Map()));
+  }, [showReads]);
+  useEffect(() => {
+    if (removing && (!showReads || !reads.owner || workspaceId !== removing.workspace)) {
+      removeReturnChat.current = null;
+      // Schedule focus on a surviving control in the current layout once the sheet is gone, never the old workspace's row.
+      refocus.current = wideNow.current ? { sidebar: null } : "menu";
+      setRemoving(null);
+    }
+  }, [removing, showReads, reads.owner, workspaceId]);
   const [stack, setStack] = useState<Stack<Page> | null>(null);
   const [menu, setMenu] = useState(false);
   const menuOpen = useRef(false);
@@ -324,6 +327,61 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   const activeWorkspaceRef = useRef<string | null>(workspace?.id ?? null);
   activeWorkspaceRef.current = workspace?.id ?? null;
   const sayToast = toasts.say;
+  // Clear the sealed offline copy only when it still belongs to `forWorkspace` and `person` (or no scope is kept yet),
+  // waiting for in-flight writes first and keeping the ownership check and clear start synchronous with no await between them.
+  const eraseOfflineCopy = useCallback((forWorkspace: string, person: string | null) => {
+    if (!copy) return;
+    const failed = () => {
+      if (!frameMounted.current) return;
+      haptics?.notification("warning");
+      sayToast(removeChatEn.offlineClearFailed);
+    };
+    void (async () => {
+      await offlineWritesSettled(copy);
+      while (otherWriteOn(copy, person, forWorkspace)) {
+        await offlineWritesSettled(copy);
+      }
+      const kept = keptCopyOf(copy);
+      if (kept !== null && !sameCopy(kept, person, forWorkspace)) return;
+      offlineErasing(copy);
+      const clearPromise = copy.clear();
+      const res = await clearPromise.catch(() => ({ ok: false as const }));
+      if (!res.ok) failed();
+    })();
+  }, [copy, haptics, sayToast]);
+  const reconcileRef = useRef<(shop: string, add?: { id: string; person: string | null }, refreshList?: boolean) => Promise<void>>(async () => undefined);
+  const prevPendingWs = useRef<string | null>(workspaceId);
+  // Returning to a workspace with pending uncertain removals automatically checks them via `GET /v1/web/chat/threads/{id}?shop=`.
+  useEffect(() => {
+    const prev = prevPendingWs.current;
+    prevPendingWs.current = workspaceId;
+    if (workspaceId && workspaceId !== prev && showReads && reads.owner && pendingRemoval.current.get(workspaceId)?.ids.size) {
+      void reconcileRef.current(workspaceId, undefined, false);
+    }
+  }, [workspaceId, showReads, reads.owner]);
+  // Sign-out or losing owner access to a workspace ends its uncertainty only after erasing its offline copy (if still un-erased).
+  useEffect(() => {
+    if (pendingRemoval.current.size === 0) return;
+    if (!session || sessionOver) {
+      for (const [shop, entry] of pendingRemoval.current) {
+        if (entry.ids.size > 0 && (!copy || offlineErasures(copy) === entry.erasedAt)) eraseOfflineCopy(shop, entry.person);
+      }
+      pendingRemoval.current.clear();
+      syncPendingShops();
+      return;
+    }
+    if (!knownWorkspaces) return;
+    let changed = false;
+    for (const [shop, entry] of [...pendingRemoval.current]) {
+      const ws = knownWorkspaces.find((w) => w.id === shop);
+      if (!ws || !ws.ready || ws.role !== "owner") {
+        if (entry.ids.size > 0 && (!copy || offlineErasures(copy) === entry.erasedAt)) eraseOfflineCopy(shop, entry.person);
+        pendingRemoval.current.delete(shop);
+        changed = true;
+      }
+    }
+    if (changed) syncPendingShops();
+  }, [session, sessionOver, knownWorkspaces, copy, eraseOfflineCopy, syncPendingShops]);
   // After Data controls deletes a chat on the server (or fails ambiguously post-dispatch), wipe the sealed offline copy first
   // so deleted messages never stay on disk (surfacing an honest warning if native erase fails), then refresh the drawer's cloud
   // thread list only if the same workspace is still active so a concurrent A -> B switch never loads A's threads over B.
@@ -497,8 +555,9 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   // The drawer is a cover over the page on a phone only. On a tablet it is a sidebar beside the page and covers nothing, so a
   // menu left open when the screen widened neither holds a sheet back nor makes the page modal; and the open state is let go
   // of at the widening, or narrowing again would bring back a drawer that nobody opened, over whatever is in front by then.
+  const canShowRemove = removing !== null && showReads && removalApi !== null && workspaceId === removing.workspace;
   const drawerOpen = modal && menu;
-  const removeOn = removing !== null;
+  const removeOn = canShowRemove;
   const modalOpen = drawerOpen || sheetOn || removeOn || top !== null;
   useEffect(() => {
     if (wide) setMenu(false);
@@ -523,6 +582,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   }, [sheetGone, sheet]);
 
   useEffect(() => {
+    if (modalOpen) return;
     const to = refocus.current;
     refocus.current = null;
     if (to === "title") title.current?.focus();
@@ -687,22 +747,6 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     // Choose the post-close focus target from the current layout (wide vs modal) so resizing while the sheet is open never drops focus.
     refocus.current = wide ? { sidebar: targetId } : "menu";
   };
-  // Clear the sealed offline copy after a chat is deleted so its messages cannot linger on disk; report if the clear fails.
-  const eraseOfflineCopy = () => {
-    if (!copy) return;
-    offlineErasing(copy);
-    const failed = () => {
-      if (!frameMounted.current) return;
-      haptics?.notification("warning");
-      toasts.say(removeChatEn.offlineClearFailed);
-    };
-    // A write sent before this erase is waited for, so it cannot land after the clear and bring the chat back.
-    void offlineWritesSettled(copy)
-      .then(() => copy.clear())
-      .then((res) => {
-        if (!res.ok) failed();
-      }, failed);
-  };
   // Moves focus off the drawer's Retry button, if it holds it, to a row of the same drawer (or the menu button once the
   // modal drawer is shut), so unmounting the button never drops focus to the document body.
   const focusOffRetry = () => {
@@ -714,40 +758,71 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     if (survivor && !drawer?.matches("[inert]")) survivor.focus();
     else refocus.current = wideNow.current ? { sidebar: null } : "menu";
   };
-  // After an unconfirmed step 3 the server may or may not have deleted the chat. The workspace and chat stay pending across
-  // failed reads, so a later Try again in the drawer reconciles them too. Only a successful, whole, still-current read of the
-  // same workspace that no longer lists the chat confirms the deletion; then the offline copy goes as it does on a confirmed
-  // one, and a chat still open on the screen is left as confirmed step 3 leaves it. A read that fails keeps the doubt, and
-  // so does one that still lists the chat (the server may still be applying the deletion), up to MAX_STILL_LISTED_READS.
-  const reconcileUncertain = async (pending: { shop: string; id: string }) => {
-    if (pendingRemoval.current?.shop !== pending.shop) pendingRemoval.current = { shop: pending.shop, ids: new Map() };
-    const tracked = pendingRemoval.current;
-    if (!tracked.ids.has(pending.id)) tracked.ids.set(pending.id, 0);
-    setHasPending(true);
-    const list = await reads.retryThreads();
-    if (!list || !frameMounted.current || workspaceNow.current !== pending.shop || pendingRemoval.current !== tracked || tracked.ids.size === 0) return;
-    const listed = new Set(list.map((t) => t.id));
+  // After an unconfirmed step 3 the server may or may not have deleted the chat. Uncertainty stays per workspace and chat
+  // across workspace switches and failed reads, and only `404 thread_not_found` from `GET /v1/web/chat/threads/{id}?shop=`
+  // proves the chat is gone (never absence from the capped 50-thread list). A `200` keeps it pending up to
+  // MAX_STILL_LISTED_READS probes; offline/5xx keeps it pending indefinitely until Retry or return to that workspace settles it.
+  const reconcileUncertain = async (shop: string, add?: { id: string; person: string | null }, refreshList = true) => {
+    let tracked = pendingRemoval.current.get(shop);
+    if (!tracked) {
+      if (!add) return;
+      tracked = { person: add.person, ids: new Map(), seq: 0, erasedAt: copy ? offlineErasures(copy) : 0 };
+      pendingRemoval.current.set(shop, tracked);
+    } else if (add) {
+      tracked.person = add.person;
+      tracked.erasedAt = copy ? offlineErasures(copy) : 0;
+    }
+    if (add && !tracked.ids.has(add.id)) tracked.ids.set(add.id, 0);
+    if (tracked.ids.size === 0) return;
+    syncPendingShops();
+    const mySeq = ++tracked.seq;
+    const ids = [...tracked.ids.keys()];
+    const checkAll = Promise.all(ids.map(async (id) => [id, await reads.checkThread(shop, id)] as const));
+    const [listOk, checked] = refreshList ? await Promise.all([reads.retryThreads(), checkAll]) : [true, await checkAll];
+    if (
+      !frameMounted.current ||
+      workspaceNow.current !== shop ||
+      pendingRemoval.current.get(shop) !== tracked ||
+      tracked.seq !== mySeq ||
+      tracked.ids.size === 0
+    ) {
+      return;
+    }
     const gone: string[] = [];
-    for (const [id, seen] of [...tracked.ids]) {
-      if (!listed.has(id)) {
+    for (const [id, status] of checked) {
+      if (!tracked.ids.has(id)) continue;
+      if (status === "gone") {
         tracked.ids.delete(id);
         gone.push(id);
-      } else if (seen + 1 >= MAX_STILL_LISTED_READS) tracked.ids.delete(id);
-      else tracked.ids.set(id, seen + 1);
+      } else if (status === "exists") {
+        const seen = tracked.ids.get(id) ?? 0;
+        if (seen + 1 >= MAX_STILL_LISTED_READS) tracked.ids.delete(id);
+        else tracked.ids.set(id, seen + 1);
+      }
     }
-    // The Retry button goes when nothing is pending: focus moves to a surviving control of the drawer that holds it, before the
-    // state changes. A modal drawer that is still open keeps its page inert, so the menu button cannot take focus there.
-    if (tracked.ids.size === 0) focusOffRetry();
-    setHasPending(tracked.ids.size > 0);
+    if (tracked.ids.size === 0) {
+      pendingRemoval.current.delete(shop);
+      if (listOk) focusOffRetry();
+    }
+    syncPendingShops();
     if (gone.length === 0) return;
-    // Erasing clears the whole offline copy (the store keeps one for the account), as a confirmed removal does, once.
-    eraseOfflineCopy();
+    setRemovedThreads((was) => {
+      const next = new Map(was);
+      const set = new Set(next.get(shop) ?? []);
+      for (const id of gone) set.add(id);
+      next.set(shop, set);
+      return next;
+    });
+    // Erasing clears the whole offline copy once for every chat confirmed gone, only if this workspace still owns it.
+    eraseOfflineCopy(shop, tracked.person);
     const open = pageNow.current;
     // A sheet for another chat stays up to receive its own answer; only the sheet of the chat being left closes.
     if (open?.kind === "cloud" && gone.includes(open.thread)) moveTo(rootOf<Page>({ kind: "manut" }), removingNow.current !== null && removingNow.current.chat.id !== open.thread);
   };
+  reconcileRef.current = reconcileUncertain;
   const handleChatRemoved = (id: string) => {
     const shop = removing?.workspace ?? workspaceId;
+    const person = (shop !== null ? knownWorkspaces?.find((w) => w.id === shop)?.you : undefined) ?? workspace?.you ?? null;
     removeReturnChat.current = null;
     setRemoving(null);
     if (shop !== null) {
@@ -758,12 +833,15 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
         next.set(shop, set);
         return next;
       });
+      // A step 3 that now confirms the removal settles any earlier doubt about the same chat, so a later Try again cannot erase
+      // the offline copy a second time on its account. The other chats still in doubt stay tracked for their own reads.
+      const tracked = pendingRemoval.current.get(shop);
+      if (tracked && tracked.ids.delete(id)) {
+        if (tracked.ids.size === 0) pendingRemoval.current.delete(shop);
+        syncPendingShops();
+      }
+      eraseOfflineCopy(shop, person);
     }
-    // A step 3 that now confirms the removal settles any earlier doubt about the same chat, so a later Try again cannot erase
-    // the offline copy a second time on its account. The other chats still in doubt stay tracked for their own reads.
-    const tracked = pendingRemoval.current;
-    if (tracked && tracked.shop === shop && tracked.ids.delete(id)) setHasPending(tracked.ids.size > 0);
-    eraseOfflineCopy();
     haptics?.notification("success");
     toasts.say(removeChatEn.removed);
     if (page?.kind === "cloud" && page.thread === id) {
@@ -773,27 +851,27 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     }
   };
   const retryCloudThreads = (confirm?: { shop: string; id: string }) => {
-    if (workspaceId !== null) {
-      setRemovedThreads((was) => {
-        if (!was.has(workspaceId)) return was;
-        const next = new Map(was);
-        next.delete(workspaceId);
-        return next;
-      });
+    const shop = confirm?.shop ?? workspaceId;
+    if (confirm && shop !== null) {
+      const person = knownWorkspaces?.find((w) => w.id === shop)?.you ?? workspace?.you ?? null;
+      void reconcileUncertain(shop, { id: confirm.id, person }, true);
+      return;
     }
-    const tracked = pendingRemoval.current?.shop === workspaceId ? pendingRemoval.current : null;
-    const first = confirm ?? (tracked && workspaceId !== null ? { shop: workspaceId, id: [...tracked.ids.keys()][0] ?? "" } : null);
-    if (first && first.id !== "") void reconcileUncertain(first);
-    else void reads.retryThreads();
+    if (shop !== null && pendingRemoval.current.get(shop)?.ids.size) {
+      void reconcileUncertain(shop, undefined, true);
+      return;
+    }
+    void reads.retryThreads();
   };
-  const pendingHere = hasPending && pendingRemoval.current?.shop === workspaceId;
+  const pendingHere = workspaceId !== null && pendingShops.has(workspaceId);
   const cloudList =
-    cloudOn && (cloudChats.length > 0 || threadsFailed || pendingHere)
+    showReads && (cloudChats.length > 0 || threadsFailed || pendingHere)
       ? {
           where: cloudReadsEn.inCloud,
           chats: cloudChats,
           ...(reads.owner && removalApi ? { remove: requestRemoveChat, offline: !online } : {}),
-          ...(threadsFailed ? { failed: { text: threadsFailed.offline ? cloudReadsEn.offline : cloudReadsEn.failed, retryLabel: cloudReadsEn.retry, retry: () => retryCloudThreads() } } : pendingHere ? { failed: { text: cloudReadsEn.removalUnsettled, retryLabel: cloudReadsEn.retry, retry: () => retryCloudThreads() } } : {}),
+          ...(threadsFailed ? { failed: { text: threadsFailed.offline ? cloudReadsEn.offline : cloudReadsEn.failed, retryLabel: cloudReadsEn.retry, retry: () => retryCloudThreads() } } : {}),
+          ...(!threadsFailed && pendingHere ? { pending: { text: cloudReadsEn.removalUnsettled, retryLabel: cloudReadsEn.retry, retry: () => retryCloudThreads() } } : {}),
         }
       : null;
   const markWhere = multi || cloudList !== null;
@@ -1037,7 +1115,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
               close={closeSheet}
             />
           )}
-          {removing && removalApi && workspaceId === removing.workspace && (
+          {removeOn && removing && removalApi && (
             <RemoveChatSheet
               key={`${removing.workspace}\n${removing.chat.id}`}
               chat={removing.chat}

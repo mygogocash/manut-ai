@@ -18,7 +18,7 @@
 // phone start one: Work, which the app allows since item 342 (apps/phone/src/grantFloor.ts) when the Mac gives it.
 import type { ChatState } from "@manut/machine-client";
 import { BrandMark, Button } from "@manut/ui-kit";
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useMobileHost, type WorkspaceChat } from "../host";
 import { PINNED_SHOWN, chatPinId, pinnedChatsOf, toggleChat } from "../more/pins";
 import { usePrefs } from "../more/usePrefs";
@@ -134,9 +134,18 @@ function ChatItem({
   const state = chat.state;
   const rowBtn = useRef<HTMLButtonElement>(null);
   const actsBox = useRef<HTMLDivElement>(null);
+  const removeBtn = useRef<HTMLButtonElement>(null);
+  const [removeDisabled, setRemoveDisabled] = useState(removeOffline);
   const canRemove = onRemove !== undefined;
   const actionCount = (canPin ? 1 : 0) + (canRemove ? 1 : 0);
   const hasActions = actionCount > 0;
+  // Move focus back to the row before disabling the focused Remove button when going offline so focus never drops to body.
+  useLayoutEffect(() => {
+    if (removeOffline && removeBtn.current && document.activeElement === removeBtn.current) {
+      rowBtn.current?.focus();
+    }
+    setRemoveDisabled(removeOffline);
+  }, [removeOffline]);
   // Move focus back to the row before setting the actions container inert so focus never drops to the document body.
   const closeActions = () => {
     if (actsBox.current && document.activeElement instanceof Node && actsBox.current.contains(document.activeElement)) {
@@ -187,11 +196,12 @@ function ChatItem({
           )}
           {canRemove && (
             <button
+              ref={removeBtn}
               type="button"
               className="pf-act pf-act-danger"
               data-testid="phone-chat-remove"
               aria-label={fill(removeWords.removeNamed, { title: chat.title })}
-              disabled={removeOffline}
+              disabled={removeDisabled}
               title={removeOffline ? removeWords.offline : undefined}
               onClick={() => {
                 if (removeOffline) return;
@@ -244,7 +254,9 @@ function ChatItem({
               if (open) closeActions();
               else setOpen(true);
             }}
-          />
+          >
+            <span aria-hidden="true">•••</span>
+          </button>
         )}
       </div>
     </li>
@@ -264,6 +276,8 @@ export interface CloudChats {
   removeWords?: Pick<RemoveChatWords, "remove" | "removeNamed" | "offline">;
   /** The chats could not be read: the line to say so and the button that reads again. A failed read is not an empty list. */
   failed?: { readonly text: string; readonly retryLabel: string; readonly retry: () => void };
+  /** An uncertain removal could not be settled yet: polite status line with a button to check again. */
+  pending?: { readonly text: string; readonly retryLabel: string; readonly retry: () => void };
 }
 
 export function Drawer({ m, words, chats, cloud = null, page, now, canStart, multi, go, modal, open, close, id, inert = false }: {
@@ -440,7 +454,7 @@ export function Drawer({ m, words, chats, cloud = null, page, now, canStart, mul
           {said}
         </p>
       )}
-      {(days.length > 0 || (cloud?.chats.length ?? 0) > 0 || cloud?.failed) && <h2 className="pf-day pf-chats">{words["phone.chats"]}</h2>}
+      {(days.length > 0 || (cloud?.chats.length ?? 0) > 0 || cloud?.failed || cloud?.pending) && <h2 className="pf-day pf-chats">{words["phone.chats"]}</h2>}
       {days.map(({ day, chats: rows }) => (
         <section key={day} aria-labelledby={`${base}-${day}`}>
           <h3 id={`${base}-${day}`} className="pf-day pf-day-sub">
@@ -454,6 +468,16 @@ export function Drawer({ m, words, chats, cloud = null, page, now, canStart, mul
           <p>{cloud.failed.text}</p>
           <button type="button" className="pf-row" onClick={cloud.failed.retry} data-testid="phone-cloud-chats-retry">
             {cloud.failed.retryLabel}
+          </button>
+        </div>
+      )}
+      {cloud?.pending && !cloud.failed && (
+        <div className="pf-line" data-testid="phone-cloud-chats-pending">
+          <p role="status" aria-live="polite" aria-atomic="true">
+            {cloud.pending.text}
+          </p>
+          <button type="button" className="pf-row" onClick={cloud.pending.retry} data-testid="phone-cloud-chats-retry">
+            {cloud.pending.retryLabel}
           </button>
         </div>
       )}

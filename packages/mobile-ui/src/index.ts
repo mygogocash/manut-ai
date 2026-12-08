@@ -46,8 +46,8 @@ export {
   type AskDetail, type Left, type Listing, type Outcome, type ShopApproval,
 } from "./cloud/asks";
 export {
-  companionApi, endsSession, FEED_KINDS, feedOf, feedSentence, readAnswer, taskThreadsOf, threadPageOf, threadsWhole,
-  type CloudMessage, type CloudThread, type FeedKind, type FeedPost, type FeedWords, type ReadOf, type ThreadPage,
+  companionApi, endsSession, FEED_KINDS, feedOf, feedSentence, readAnswer, taskThreadsOf, threadPageOf, threadPresenceOf,
+  type CloudMessage, type CloudThread, type FeedKind, type FeedPost, type FeedWords, type ReadOf, type ThreadPage, type ThreadPresence,
 } from "./cloud/reads";
 export {
   COMPANION_THREAD, FEED_MAX_PAGES, askKey, decideInCloud, mayAnswerHere, offlineReadOf, useWorkspaceReads, workspaceOf,

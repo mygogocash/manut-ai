@@ -731,8 +731,26 @@
 }
 .pf-act-sr {
   position: absolute;
+  top: 0;
+  right: 0;
   min-width: 44px;
   min-height: 44px;
+}
+.pf-act-sr.k-vh:focus-visible {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin: 0;
+  overflow: visible;
+  clip-path: none;
+  border-radius: var(--rad);
+  background: var(--side);
+  color: var(--ink);
+  font-size: var(--fs-12);
+  font-weight: 500;
+  outline: 2px solid var(--aui-focus);
+  outline-offset: -2px;
 }
 
 /* The foot: a New pill and a joined Search and Account pill, floating over the list at the bottom of the drawer. */

@@ -561,6 +561,60 @@ describe("Drawer Remove affordance and accessibility", () => {
     expect(cloudItem.hasAttribute("data-open")).toBe(false);
     expect(document.activeElement).toBe(rowBtn);
   });
+
+  it("moves focus to the chat row before removeOffline disables a focused Remove button, and keeps Actions accessible", () => {
+    const onRemove = vi.fn();
+    const go = vi.fn<(page: Page, again?: boolean) => void>();
+    const host: MobileHost = { YourMac: NoMac, prefs: createMemoryPrefsStore() };
+    const tree = (offline: boolean) => (
+      <MobileHostProvider host={host}>
+        <Drawer
+          m={m}
+          words={f}
+          chats={[]}
+          cloud={{ where: "In the cloud", chats: [{ id: "cht-1", title: "Restock jasmine rice" }], remove: onRemove, offline }}
+          page={null}
+          now={T0}
+          canStart={false}
+          multi={false}
+          go={go}
+          modal={false}
+          open
+          close={vi.fn()}
+          id="drawer"
+        />
+      </MobileHostProvider>
+    );
+    const view = render(tree(false));
+    const cloudItem = screen.getByTestId("phone-cloud-chat");
+    const rowBtn = within(cloudItem).getByRole("button", { name: /^Restock jasmine rice/ });
+    const actionsBtn = within(cloudItem).getByRole("button", { name: /Actions for Restock jasmine rice/ });
+    expect(actionsBtn.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(actionsBtn);
+    expect(actionsBtn.getAttribute("aria-expanded")).toBe("true");
+    expect(actionsBtn.querySelector("[aria-hidden='true']")?.textContent).toBe("•••");
+
+    const removeBtn = within(cloudItem).getByTestId("phone-chat-remove") as HTMLButtonElement;
+    removeBtn.focus();
+    expect(document.activeElement).toBe(removeBtn);
+
+    const order: string[] = [];
+    rowBtn.addEventListener("focus", () => order.push(`focus-row:disabled=${removeBtn.disabled}`));
+    const observer = new MutationObserver(() => {
+      if (removeBtn.disabled) order.push("disabled-remove");
+    });
+    observer.observe(removeBtn, { attributes: true, attributeFilter: ["disabled"] });
+
+    view.rerender(tree(true));
+    observer.disconnect();
+    expect(removeBtn.disabled).toBe(true);
+    expect(document.activeElement).toBe(rowBtn);
+    expect(order[0]).toBe("focus-row:disabled=false");
+
+    // Stays disabled until back online, then re-enables.
+    view.rerender(tree(false));
+    expect(removeBtn.disabled).toBe(false);
+  });
 });
 
 describe("RemoveChatSheet (motionless approval sheet)", () => {
@@ -863,11 +917,15 @@ describe("RemoveChatSheet (motionless approval sheet)", () => {
 });
 
 describe("PhoneFrame focus restoration, offline events, and workspace switching", () => {
-  function frameCloud() {
+  function frameCloud(opts?: {
+    shops?: { id: string; name: string; ownerName: string; role: "owner" | "helper"; you: string | null; ready: boolean }[];
+    threadsByShop?: Record<string, { id: string; title: string }[]>;
+  }) {
     const store = new InMemoryApprovalStore({ now: () => T0 });
     const spent = new Set<string>();
     let seq = 0;
-    const threadsByShop: Record<string, { id: string; title: string }[]> = {
+    const shops = opts?.shops ?? [{ id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-1", ready: true }];
+    const threadsByShop: Record<string, { id: string; title: string }[]> = opts?.threadsByShop ?? {
       t_1: [
         { id: "cht-1", title: "Restock jasmine rice" },
         { id: "cht-2", title: "Confirm Friday shift" },
@@ -880,9 +938,7 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
           case "POST /v1/web/shops":
             return {
               status: 200,
-              body: {
-                shops: [{ id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-1", ready: true }],
-              },
+              body: { shops },
             };
           case "GET /v1/web/chat/threads":
             return {
@@ -905,9 +961,12 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
           case "GET /v1/web/chat/threads/cmp-t_2":
             return { status: 200, body: { thread: { id: `cmp-${shop}` }, messages: [{ id: "m1", from: "buddy", text: "Hello", at: iso(T0) }], next: null } };
           case "GET /v1/web/chat/threads/cht-1":
-            return { status: 200, body: { thread: { id: "cht-1" }, messages: [{ id: "c1", from: "buddy", text: "Rice", at: iso(T0) }], next: null } };
-          case "GET /v1/web/chat/threads/cht-2":
-            return { status: 200, body: { thread: { id: "cht-2" }, messages: [{ id: "c2", from: "buddy", text: "Shift", at: iso(T0) }], next: null } };
+          case "GET /v1/web/chat/threads/cht-2": {
+            const id = r.path.slice("/v1/web/chat/threads/".length);
+            const found = (threadsByShop[shop] ?? []).find((t) => t.id === id);
+            if (!found) return { status: 404, body: { error: "thread_not_found" } };
+            return { status: 200, body: { thread: { id }, messages: [{ id: `m-${id}`, from: "buddy", text: found.title, at: iso(T0) }], next: null } };
+          }
           case "GET /v1/web/feed":
             return { status: 200, body: { posts: [], next: null } };
           case "GET /v1/web/approvals":
@@ -954,24 +1013,33 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
     return transport;
   }
 
-  function renderFrame(transport: CloudTransport, offline?: OfflineStore) {
+  function renderFrame(
+    transport: CloudTransport,
+    offline?: OfflineStore,
+    extra?: { prefs?: ReturnType<typeof createMemoryPrefsStore>; controls?: MobileHost["controls"] },
+  ) {
+    const prefs = extra?.prefs ?? createMemoryPrefsStore();
     const host: MobileHost = {
       YourMac: NoMac,
-      prefs: createMemoryPrefsStore(),
+      prefs,
       cloud: transport,
       ...(offline ? { offline } : {}),
+      ...(extra?.controls ? { controls: extra.controls } : {}),
     };
-    return render(
-      <MobileHostProvider host={host}>
-        <PhoneFrame
-          s={phoneStrings()}
-          words={phoneWords}
-          backend={practiceBackend({ paired: false })}
-          practice={false}
-          clock={() => T0}
-        />
-      </MobileHostProvider>,
-    );
+    return {
+      prefs,
+      ...render(
+        <MobileHostProvider host={host}>
+          <PhoneFrame
+            s={phoneStrings()}
+            words={phoneWords}
+            backend={practiceBackend({ paired: false })}
+            practice={false}
+            clock={() => T0}
+          />
+        </MobileHostProvider>,
+      ),
+    };
   }
 
   it("restores focus cleanly on tablet sidebar (row on cancel, next row on delete, title when removing current chat) and reacts to offline/online events", async () => {
@@ -1045,15 +1113,10 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
     stubMedia(false);
     const { transport, offline } = droppedStep3({
       serverDeletes: true,
-      after: (r, n, base) =>
-        n !== 1
-          ? null
-          : base.send(r).then((res) => {
-              // The first read is stale: it still lists the deleted chat, so the doubt stays and Try again is offered.
-              const body = (res as { body: unknown }).body as { threads: { id: string; title: string }[] };
-              const other = body.threads.find((t) => t.id === "cht-2")!;
-              return { status: 200, body: { ...body, threads: [{ ...other, id: "cht-1", title: "Restock jasmine rice" }, ...body.threads] } };
-            }),
+      probeAfter: (r, n) =>
+        n === 1 && r.path === "/v1/web/chat/threads/cht-1"
+          ? Promise.resolve({ status: 200, body: { thread: { id: "cht-1" }, messages: [], next: null } })
+          : null,
     });
     renderFrame(transport, offline);
     fireEvent.click(await screen.findByTestId("phone-menu"));
@@ -1243,11 +1306,16 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
     expect((await screen.findAllByText(removeChatEn.offlineClearFailed)).length).toBeGreaterThan(0);
   });
 
-  // Round on #760 (item 339b). Each drops the step 3 reply; `after` says what the reads that follow answer.
-  function droppedStep3(opts: { serverDeletes: boolean; after?: (r: CloudRequest, n: number, base: CloudTransport) => ReturnType<CloudTransport["send"]> | null }) {
+  // Round on #760 (item 339b). Each drops the step 3 reply; `after` intercepts GET /threads and `probeAfter` intercepts GET /threads/{id}.
+  function droppedStep3(opts: {
+    serverDeletes: boolean;
+    after?: (r: CloudRequest, n: number, base: CloudTransport) => ReturnType<CloudTransport["send"]> | null;
+    probeAfter?: (r: CloudRequest, n: number, base: CloudTransport) => ReturnType<CloudTransport["send"]> | null;
+  }) {
     const base = frameCloud();
     let dropped = false;
     let reads = 0;
+    let probes = 0;
     const transport: CloudTransport = {
       ...base,
       send: async (r) => {
@@ -1259,6 +1327,11 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
         if (dropped && r.method === "GET" && r.path === "/v1/web/chat/threads") {
           reads += 1;
           const own = opts.after?.(r, reads, base);
+          if (own) return own;
+        }
+        if (dropped && r.method === "GET" && r.path.startsWith("/v1/web/chat/threads/")) {
+          probes += 1;
+          const own = opts.probeAfter?.(r, probes, base);
           if (own) return own;
         }
         return base.send(r);
@@ -1280,52 +1353,74 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
     return side;
   }
 
-  it("keeps the offline copy when the refresh answers 200 with an entry that cannot be read", async () => {
-    stubMedia(true);
-    const gate = deferred<{ status: number; body: unknown }>();
-    const { transport, offline, clear } = droppedStep3({ serverDeletes: true, after: () => gate.promise });
-    renderFrame(transport, offline);
-    const side = await removeFirstInSidebar();
-    await act(async () => {
-      gate.resolve({ status: 200, body: { threads: [null] } });
-    });
-    // The failed-read line with its retry proves the malformed answer reached the frame before clear is checked.
-    await within(side).findByTestId("phone-cloud-chats-retry");
-    expect(clear).not.toHaveBeenCalled();
-  });
-
-  it("keeps the offline copy while a read still lists the chat, then erases it when a later whole read omits it", async () => {
+  it("never erases the offline copy when a capped list omits the chat while GET /threads/{id} returns 200 or non-thread_not_found", async () => {
     stubMedia(true);
     const gate = deferred<{ status: number; body: unknown }>();
     const { transport, offline, clear } = droppedStep3({
       serverDeletes: true,
-      after: (r, n, base) => {
+      // List omits cht-1 (simulating the 50-thread cap), while the direct thread probe says cht-1 still exists (200),
+      // and on Retry returns 404 not_found (not thread_not_found).
+      after: () => Promise.resolve({ status: 200, body: { threads: [] } }),
+      probeAfter: (_r, n) =>
+        n === 1 ? Promise.resolve({ status: 200, body: { thread: { id: "cht-1" }, messages: [], next: null } }) : gate.promise,
+    });
+    renderFrame(transport, offline);
+    const side = await removeFirstInSidebar();
+    fireEvent.click(screen.getByTestId("phone-remove-later"));
+    await waitFor(() => expect(screen.queryByTestId("phone-remove-sheet")).toBeNull());
+    const retry = await within(side).findByTestId("phone-cloud-chats-retry");
+    expect(clear).not.toHaveBeenCalled();
+
+    fireEvent.click(retry);
+    await act(async () => {
+      gate.resolve({ status: 404, body: { error: "not_found" } });
+    });
+    await within(side).findByTestId("phone-cloud-chats-pending");
+    expect(clear).not.toHaveBeenCalled();
+  });
+
+  it("announces removalUnsettled in a polite status region with Retry (never role=alert), keeping alert for read failures", async () => {
+    stubMedia(true);
+    const gate = deferred<{ status: number; body: unknown }>();
+    let listRead = 0;
+    const { transport, offline, clear } = droppedStep3({
+      serverDeletes: true,
+      after: (_r, n, base) => {
+        listRead = n;
+        if (n === 1) return base.send(_r);
         if (n === 2) return gate.promise;
-        if (n !== 1) return null;
-        return base.send(r).then((res) => {
-          // The server has already deleted cht-1, so put it back by copying its sibling's shape: this read is the stale one.
-          const body = (res as { body: unknown }).body as { threads: { id: string; title: string }[] };
-          const other = body.threads.find((t) => t.id === "cht-2")!;
-          return { status: 200, body: { ...body, threads: [{ ...other, id: "cht-1", title: "Restock jasmine rice" }, { ...other, title: "Renamed by the server" }, ...body.threads.filter((t) => t.id !== "cht-2")] } };
-        });
+        return base.send(_r);
+      },
+      probeAfter: (r, n) => {
+        if (r.path !== "/v1/web/chat/threads/cht-1") return null;
+        if (n === 1) return Promise.resolve({ status: 200, body: { thread: { id: "cht-1" }, messages: [], next: null } });
+        if (n === 2) return Promise.resolve({ status: 503, body: { error: "unavailable" } });
+        return null;
       },
     });
     renderFrame(transport, offline);
     const side = await removeFirstInSidebar();
-    await within(side).findByText("Renamed by the server");
     expect(clear).not.toHaveBeenCalled();
-    // The removal sheet makes the drawer inert, so it is closed before the drawer's Try again is reached.
     fireEvent.click(screen.getByTestId("phone-remove-later"));
     await waitFor(() => expect(screen.queryByTestId("phone-remove-sheet")).toBeNull());
-    // The drawer still offers a check while the removal is unsettled, with words for that state.
-    const retry = await within(side).findByTestId("phone-cloud-chats-retry");
-    expect(within(side).getByText(cloudReadsEn.removalUnsettled)).toBeTruthy();
-    retry.focus();
-    expect(document.activeElement).toBe(retry);
-    fireEvent.click(retry);
+
+    const pending = await within(side).findByTestId("phone-cloud-chats-pending");
+    const status = within(pending).getByRole("status");
+    expect(status.getAttribute("aria-live")).toBe("polite");
+    expect(status.textContent).toBe(cloudReadsEn.removalUnsettled);
+    expect(within(side).queryByRole("alert")).toBeNull();
+
+    // Actual list read failures still use role="alert".
+    fireEvent.click(within(pending).getByTestId("phone-cloud-chats-retry"));
+    await waitFor(() => expect(listRead).toBe(2));
     await act(async () => {
-      gate.resolve({ status: 200, body: { threads: [] } });
+      gate.resolve({ status: 500, body: { error: "internal" } });
     });
+    const alertBox = await within(side).findByRole("alert");
+    expect(alertBox.getAttribute("data-testid")).toBe("phone-cloud-chats-error");
+
+    // A later Retry settles both list and probe.
+    fireEvent.click(within(alertBox).getByTestId("phone-cloud-chats-retry"));
     await waitFor(() => expect(clear).toHaveBeenCalledTimes(1));
   });
 
@@ -1347,6 +1442,7 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
     const { transport, offline, clear } = droppedStep3({
       serverDeletes: true,
       after: (_r, n) => (n === 1 ? Promise.reject(new Error("offline")) : null),
+      probeAfter: (_r, n) => (n === 1 ? Promise.reject(new Error("offline")) : null),
     });
     renderFrame(transport, offline);
     const side = await removeFirstInSidebar();
@@ -1361,9 +1457,8 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
     await waitFor(() => expect(clear).toHaveBeenCalledTimes(1));
   });
 
-  it("tracks a second unconfirmed removal beside the first, so a read that omits only the first keeps the second pending", async () => {
+  it("tracks a second unconfirmed removal beside the first, so settling only the first keeps the second pending", async () => {
     stubMedia(true);
-    let second: { id: string; title: string } | null = null;
     const { transport, offline, clear } = droppedStep3({
       serverDeletes: true,
       after: (r, n, base) => {
@@ -1371,14 +1466,21 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
         return base.send(r).then((res) => {
           const body = (res as { body: unknown }).body as { threads: { id: string; title: string }[] };
           if (n === 1) {
-            // The first read is stale: it still lists the chat the server has just deleted, so it stays pending.
             const other = body.threads.find((t) => t.id === "cht-2")!;
-            second = other;
             return { status: 200, body: { ...body, threads: [{ ...other, id: "cht-1", title: "Restock jasmine rice" }, ...body.threads] } };
           }
-          // The second read omits the first chat but still lists the second: only the second is still pending.
-          return { status: 200, body: { ...body, threads: [second!, ...body.threads.filter((t) => t.id !== "cht-1" && t.id !== "cht-2")] } };
+          return { status: 200, body: { ...body, threads: body.threads.filter((t) => t.id !== "cht-1") } };
         });
+      },
+      probeAfter: (r, _n) => {
+        // cht-1 stays 200 on probe 1, then becomes 404 thread_not_found; cht-2 stays 200 until the final Retry.
+        if (r.path === "/v1/web/chat/threads/cht-1") {
+          return _n === 1 ? Promise.resolve({ status: 200, body: { thread: { id: "cht-1" }, messages: [], next: null } }) : null;
+        }
+        if (r.path === "/v1/web/chat/threads/cht-2") {
+          return _n <= 3 ? Promise.resolve({ status: 200, body: { thread: { id: "cht-2" }, messages: [], next: null } }) : null;
+        }
+        return null;
       },
     });
     renderFrame(transport, offline);
@@ -1394,7 +1496,7 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
     // The removal sheet makes the drawer inert, so it is closed before the drawer's Try again is reached.
     fireEvent.click(screen.getByTestId("phone-remove-later"));
     await waitFor(() => expect(screen.queryByTestId("phone-remove-sheet")).toBeNull());
-    // The second chat is still listed, so a check stays on offer: the second removal did not replace the first.
+    // The second chat still exists on probe 1, so a check stays on offer: the second removal did not replace the first.
     const retry = await within(side).findByTestId("phone-cloud-chats-retry");
     // A keyboard user is on the button that settles the last doubt: focus must survive its unmounting.
     retry.focus();
@@ -1414,7 +1516,7 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
       serverDeletes: true,
       after: (r, n, base) => {
         if (n === 1) {
-          // The first read is stale and answers at once: the chat stays pending and the drawer keeps its rows.
+          // The first read is stale and answers at once: the drawer keeps its rows so cht-2 can still be opened.
           return base.send(r).then((res) => {
             const body = (res as { body: unknown }).body as { threads: { id: string; title: string }[] };
             const other = body.threads.find((t) => t.id === "cht-2")!;
@@ -1422,6 +1524,14 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
           });
         }
         return n === 2 ? gate.promise.then(() => base.send(r)) : null;
+      },
+      probeAfter: (r, n) => {
+        if (n === 1 && r.path === "/v1/web/chat/threads/cht-1") {
+          return Promise.resolve({ status: 200, body: { thread: { id: "cht-1" }, messages: [], next: null } });
+        }
+        if (r.path === "/v1/web/chat/threads/cht-1") return gate.promise.then(() => ({ status: 404, body: { error: "thread_not_found" } }));
+        if (r.path === "/v1/web/chat/threads/cht-2") return Promise.resolve({ status: 200, body: { thread: { id: "cht-2" }, messages: [], next: null } });
+        return null;
       },
     });
     renderFrame(transport, offline);
@@ -1534,5 +1644,201 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
     fireEvent.click(within(rows[0]!).getByTestId("phone-chat-remove"));
     await waitFor(() => expect(screen.queryByTestId("phone-remove-sheet")).toBeNull());
     await waitFor(() => expect(screen.queryAllByTestId("phone-cloud-chat")).toHaveLength(0));
+  });
+
+  it("restores focus to a surviving control when a workspace switch closes the removal sheet", async () => {
+    stubMedia(true);
+    const transport = frameCloud({
+      shops: [
+        { id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-1", ready: true },
+        { id: "t_2", name: "Khao Hom", ownerName: "Fon", role: "owner", you: "o-1", ready: true },
+      ],
+      threadsByShop: {
+        t_1: [{ id: "cht-1", title: "Restock jasmine rice" }],
+        t_2: [],
+      },
+    });
+    const stubControls: MobileHost["controls"] = () => ({
+      scheduled: null,
+      customize: null,
+      sites: null,
+      data: null,
+      readBudget: null,
+      hasPendingDeletion: false,
+    });
+    const { prefs } = renderFrame(transport, undefined, { controls: stubControls });
+
+    const side = await screen.findByRole("navigation", { name: f["phone.menu"] });
+    const rows = await within(side).findAllByTestId("phone-cloud-chat");
+    fireEvent.click(within(rows[0]!).getByRole("button", { name: /Actions for Restock jasmine rice/ }));
+    fireEvent.click(within(rows[0]!).getByTestId("phone-chat-remove"));
+    await screen.findByTestId("phone-remove-confirm");
+
+    // Switch to t_2 while the sheet is open: sheet closes, frame re-enables, and focus moves to a surviving sidebar row.
+    await act(async () => {
+      await prefs.update({ activeWorkspace: "t_2" });
+    });
+    await waitFor(() => expect(screen.queryByTestId("phone-remove-sheet")).toBeNull());
+    await waitFor(() => expect(side.hasAttribute("inert")).toBe(false));
+    expect(document.activeElement?.getAttribute("data-testid")).toBe("phone-row-home");
+    expect(side.contains(document.activeElement)).toBe(true);
+  });
+
+  it("retains pending-removal uncertainty across workspace switches and settles it when returning to that workspace", async () => {
+    stubMedia(true);
+    let dropped = false;
+    let t1ReturnProbe = false;
+    const base = frameCloud({
+      shops: [
+        { id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-1", ready: true },
+        { id: "t_2", name: "Khao Hom", ownerName: "Fon", role: "owner", you: "o-1", ready: true },
+      ],
+      threadsByShop: {
+        t_1: [{ id: "cht-1", title: "Restock jasmine rice" }],
+        t_2: [],
+      },
+    });
+    const transport: CloudTransport = {
+      ...base,
+      send: async (r) => {
+        if (r.path === "/v1/web/chat/threads/remove") {
+          await base.send(r);
+          dropped = true;
+          throw new Error("connection reset");
+        }
+        // t_2 has no companion or task threads, so visiting t_2 writes nothing to the account's single offline copy.
+        if (r.method === "GET" && r.path === "/v1/web/chat/companion" && r.query?.shop === "t_2") {
+          return { status: 200, body: { current: null, earlier: [] } };
+        }
+        // While on t_1 initially, probe says 200 (still uncertain); once returning to t_1 after visiting t_2, probe says 404 thread_not_found.
+        if (dropped && !t1ReturnProbe && r.method === "GET" && r.path === "/v1/web/chat/threads/cht-1") {
+          return { status: 200, body: { thread: { id: "cht-1" }, messages: [], next: null } };
+        }
+        return base.send(r);
+      },
+    };
+    const clear = vi.fn(async () => ({ ok: true as const, value: { on: true, bytes: 0 } }));
+    const okStatus = async () => ({ ok: true as const, value: { on: true, bytes: 100 } });
+    const offline: OfflineStore = { status: okStatus, turnOn: okStatus, turnOff: okStatus, put: okStatus, read: async () => ({ ok: true, value: null }), clear };
+    const stubControls: MobileHost["controls"] = () => ({
+      scheduled: null,
+      customize: null,
+      sites: null,
+      data: null,
+      readBudget: null,
+      hasPendingDeletion: false,
+    });
+    const { prefs } = renderFrame(transport, offline, { controls: stubControls });
+
+    const side = await removeFirstInSidebar();
+    fireEvent.click(screen.getByTestId("phone-remove-later"));
+    await waitFor(() => expect(screen.queryByTestId("phone-remove-sheet")).toBeNull());
+    await within(side).findByTestId("phone-cloud-chats-pending");
+    expect(clear).not.toHaveBeenCalled();
+
+    // Switch to t_2 (which writes nothing to offline copy): t_2 does not show t_1's pending notice or erase t_1's copy.
+    await act(async () => {
+      await prefs.update({ activeWorkspace: "t_2" });
+    });
+    await waitFor(() => expect(within(side).queryByTestId("phone-cloud-chats-pending")).toBeNull());
+    expect(clear).not.toHaveBeenCalled();
+
+    // Switch back to t_1: retained uncertainty runs checkThread and erases t_1's copy once 404 thread_not_found confirms gone.
+    t1ReturnProbe = true;
+    await act(async () => {
+      await prefs.update({ activeWorkspace: "t_1" });
+    });
+    await waitFor(() => expect(clear).toHaveBeenCalledTimes(1));
+  });
+
+  it("does not erase another workspace's offline copy when removing a chat in a workspace whose own reads kept nothing", async () => {
+    stubMedia(true);
+    const base = frameCloud({
+      shops: [
+        { id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-1", ready: true },
+        { id: "t_2", name: "Khao Hom", ownerName: "Fon", role: "owner", you: "o-1", ready: true },
+      ],
+      threadsByShop: {
+        t_1: [{ id: "cht-1", title: "Restock jasmine rice" }],
+        t_2: [{ id: "cht-2", title: "Confirm Friday shift" }],
+      },
+    });
+    const transport: CloudTransport = {
+      ...base,
+      send: (r) => base.send(r),
+    };
+    const clear = vi.fn(async () => ({ ok: true as const, value: { on: true, bytes: 0 } }));
+    const okStatus = async () => ({ ok: true as const, value: { on: true, bytes: 100 } });
+    const put = vi.fn(async (scope: { workspace: string }) =>
+      scope.workspace === "t_2"
+        ? { ok: true as const, value: { on: true, bytes: 100 } }
+        : { ok: false as const, refusal: "failed" as const },
+    );
+    const offline: OfflineStore = { status: okStatus, turnOn: okStatus, turnOff: okStatus, put, read: async () => ({ ok: true, value: null }), clear };
+    const stubControls: MobileHost["controls"] = () => ({
+      scheduled: null,
+      customize: null,
+      sites: null,
+      data: null,
+      readBudget: null,
+      hasPendingDeletion: false,
+    });
+    const prefs = createMemoryPrefsStore();
+    await prefs.update({ activeWorkspace: "t_2" });
+    renderFrame(transport, offline, { prefs, controls: stubControls });
+
+    // t_2 writes its copy on disk.
+    await waitFor(() => expect(put).toHaveBeenCalledWith(expect.objectContaining({ workspace: "t_2" }), expect.anything(), expect.anything(), expect.anything()));
+    // Switch to t_1, whose offline puts fail so t_2's copy remains the one on disk.
+    await act(async () => {
+      await prefs.update({ activeWorkspace: "t_1" });
+    });
+    const side = await screen.findByRole("navigation", { name: f["phone.menu"] });
+    const rows = await within(side).findAllByTestId("phone-cloud-chat");
+    expect(within(rows[0]!).getByText("Restock jasmine rice")).toBeTruthy();
+
+    fireEvent.click(within(rows[0]!).getByRole("button", { name: /Actions for Restock jasmine rice/ }));
+    fireEvent.click(within(rows[0]!).getByTestId("phone-chat-remove"));
+    fireEvent.click(await screen.findByTestId("phone-remove-confirm"));
+    await waitFor(() => expect(screen.queryByTestId("phone-remove-sheet")).toBeNull());
+    // Wait a tick for async settle: t_2's copy must NOT be erased!
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(clear).not.toHaveBeenCalled();
+  });
+
+  it("hides the removal sheet and its private title immediately on the signed-out render before cached workspaces clear", async () => {
+    stubMedia(true);
+    const base = frameCloud({
+      shops: [{ id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-1", ready: true }],
+      threadsByShop: { t_1: [{ id: "cht-1", title: "Private payroll discussion" }] },
+    });
+    let signOutNow = false;
+    const transport: CloudTransport = {
+      ...base,
+      send: async (r) => {
+        if (signOutNow && r.method === "POST" && r.path === "/v1/web/shops") {
+          return { status: 401, body: { error: "signed_out", emailSignIn: true } };
+        }
+        // Trigger a session check via step 2 returning 401 session_ended.
+        if (r.path === "/v1/web/chat/threads/removal/decision") {
+          signOutNow = true;
+          return { status: 401, body: { error: "session_ended" } };
+        }
+        return base.send(r);
+      },
+    };
+    renderFrame(transport);
+    const side = await screen.findByRole("navigation", { name: f["phone.menu"] });
+    const rows = await within(side).findAllByTestId("phone-cloud-chat");
+    fireEvent.click(within(rows[0]!).getByRole("button", { name: /Actions for Private payroll discussion/ }));
+    fireEvent.click(within(rows[0]!).getByTestId("phone-chat-remove"));
+    const confirmBtn = await screen.findByTestId("phone-remove-confirm");
+
+    // Clicking confirm triggers step 2 401 -> ended() -> POST /v1/web/shops 401 -> sessionOver render!
+    fireEvent.click(confirmBtn);
+    await waitFor(() => expect(screen.queryByTestId("phone-remove-sheet")).toBeNull());
+    expect(screen.queryByText(/Private payroll discussion/)).toBeNull();
   });
 });
