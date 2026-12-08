@@ -44,9 +44,18 @@ describe("the settings stylesheet", () => {
   it("makes every row, field and pill at least 44 points, and the pills 48", () => {
     expect(rule(".pm-row")["min-height"]).toBe("44px");
     expect(rule(".pm-stack")["min-height"]).toBe("44px");
+    expect(rule(".pm-chip")["min-height"]).toBe("44px");
+    expect(rule(".pm-retry")["min-height"]).toBe("44px");
     expect(rule(".pm-field")["min-height"]).toBe("48px");
     expect(rule(".pm-input")["min-height"]).toBe("48px");
     expect(rule(".pm-launch")["min-height"]).toBe("48px");
+  });
+
+  it("wraps Search scope chips instead of scrolling sideways so narrow phones never clip", () => {
+    expect(rule(".pm-scopes")["flex-wrap"]).toBe("wrap");
+    expect(rule(".pm-scopes")["overflow-x"]).toBeUndefined();
+    expect(rule(".pm-chip")["white-space"]).toBeUndefined();
+    expect(rule(".pm-chip")["overflow-wrap"]).toBe("anywhere");
   });
 
   it("draws red only with the kit's danger token, on the one row that ends something", () => {
