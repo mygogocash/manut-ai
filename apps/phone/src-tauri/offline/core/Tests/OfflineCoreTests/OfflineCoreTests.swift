@@ -504,6 +504,51 @@ extension OfflineCopyTests {
     _ = try cAfterRestart.put([OfflineEntry(kind: "thread", id: "t-fresh", at: 5, body: #"{"title":"fresh"}"#)], scope: scope1, now: 5)
     XCTAssertEqual(try cAfterRestart.read(scope: scope1)?.snapshot.entries.map(\.id), ["t-fresh"])
   }
+
+  func testScopedClearAtomicallyPrunesMatchingCleanupRecordsOnly() throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("offline-prune-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer {
+      try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dir.path)
+      try? FileManager.default.removeItem(at: dir)
+    }
+    let suite = "xyz.manut.offline.prune.\(UUID().uuidString)"
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { UserDefaults().removePersistentDomain(forName: suite) }
+
+    let sw = DefaultsSwitch(defaults: defaults)
+    sw.on = true
+    let c = OfflineCopy(file: dir.appendingPathComponent("copy.sealed"), keys: MemoryKeys(), toggle: sw)
+    let scope1 = OfflineScope(person: "person_1", workspace: "shop_1")
+    let scope2 = OfflineScope(person: "person_1", workspace: "shop_2")
+
+    let keepPending = OfflinePendingRemoval(workspace: "shop_1", person: "person_1", chatId: "c-pend", stage: "pending", existsCount: 1)
+    let keepWatch = OfflinePendingRemoval(workspace: "shop_1", person: "person_1", chatId: "c-watch", stage: "watch", existsCount: 3)
+    let keepOtherShop = OfflinePendingRemoval(workspace: "shop_2", person: "person_1", chatId: "c-other", stage: "cleanup", existsCount: 0, confirmed: true)
+    let keepOtherPerson = OfflinePendingRemoval(workspace: "shop_1", person: "person_2", chatId: "c-p2", stage: "cleanup", existsCount: 0, confirmed: true)
+    let retireShop1 = OfflinePendingRemoval(workspace: "shop_1", person: "person_1", chatId: "c-done", stage: "cleanup", existsCount: 0, confirmed: true)
+
+    _ = try c.put([OfflineEntry(kind: "thread", id: "t1", at: 1, body: #"{"title":"s1"}"#)], scope: scope1, now: 1)
+    try c.savePendingRemovals([keepPending, keepWatch, keepOtherShop, keepOtherPerson, retireShop1])
+
+    // If forget() fails, matching cleanup records must remain intact for retry.
+    try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: dir.path)
+    XCTAssertThrowsError(try c.clear(workspace: "shop_1", person: "person_1"))
+    XCTAssertTrue(c.pendingRemovals().contains(retireShop1))
+
+    // Once forget() succeeds, matching cleanup is pruned atomically while pending/watch/other scopes remain intact.
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dir.path)
+    _ = try c.clear(workspace: "shop_1", person: "person_1")
+    XCTAssertEqual(DefaultsSwitch(defaults: defaults).pendingRemovals, [keepPending, keepWatch, keepOtherShop, keepOtherPerson])
+
+    // On !matchesKept && !matchesPendingClear (shop_2 owns the copy), clear(workspace: "shop_1") still prunes shop_1 cleanup
+    // records without touching shop_2's copy or shop_2's records.
+    _ = try c.put([OfflineEntry(kind: "thread", id: "t2", at: 2, body: #"{"title":"s2"}"#)], scope: scope2, now: 2)
+    try c.savePendingRemovals([keepPending, keepOtherShop, retireShop1])
+    _ = try c.clear(workspace: "shop_1", person: "person_1")
+    XCTAssertEqual(try c.read(scope: scope2)?.snapshot.entries.map(\.id), ["t2"])
+    XCTAssertEqual(DefaultsSwitch(defaults: defaults).pendingRemovals, [keepPending, keepOtherShop])
+  }
 }
 
 final class KeychainSealKeyTests: XCTestCase {

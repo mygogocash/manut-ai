@@ -275,6 +275,33 @@ function settled(one: Ledger): void {
   for (const run of owed) run();
 }
 
+/** Serializes a scoped deletion clear with `keepRead` writes on the same store: invalidates older in-flight reads before
+ *  they dispatch `put`, waits for any already-queued writes to finish first, checks the tracked copy scope, and clears
+ *  only when `clearScope` succeeds (notifying erasure listeners). */
+export async function clearScopedOffline(
+  store: OfflineStore,
+  person: string | null,
+  workspace: string,
+): Promise<{ ok: boolean }> {
+  const eras = erasureOf(store);
+  const one = ledgerOf(store);
+  // Invalidate older reads synchronously before queuing so any read not yet dispatched aborts instead of writing behind the clear.
+  eras.count += 1;
+  const run = async (): Promise<{ ok: boolean }> => {
+    if (one.kept !== null && !sameCopy(one.kept, person, workspace)) return { ok: true };
+    if (!store.clearScope) return { ok: one.kept === null };
+    const res = await store.clearScope({ workspace, person }).catch(() => ({ ok: false as const }));
+    if (res.ok) {
+      one.kept = null;
+      for (const l of [...eras.listeners]) l();
+    }
+    return { ok: res.ok };
+  };
+  const mine = one.queue.then(run, run);
+  one.queue = mine.catch(() => undefined);
+  return mine;
+}
+
 /** Keeps what was read, when the copy is on: a copy that is off, or a read with nothing whole in it, sends nothing to the
  *  store. Answers whether anything was kept; a refusal is not the page's to show, since reading went on as it would have. */
 export async function keepRead(store: OfflineStore | null | undefined, scope: OfflineScope | null, read: OfflineRead,

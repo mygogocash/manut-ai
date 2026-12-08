@@ -22,9 +22,13 @@ import { useSwipe } from "./hooks";
 type Phase =
   | { readonly kind: "opening" }
   | { readonly kind: "ready"; readonly ask: ChatRemovalAsk; readonly approved: boolean }
-  | { readonly kind: "failed"; readonly message: string };
+  | { readonly kind: "failed"; readonly message: string }
+  | { readonly kind: "done" };
 
 type Busy = null | "confirm" | "keep";
+
+const endReasonOf = (code: string): "signed_out" | "session_ended" =>
+  code === "signed_out" ? "signed_out" : "session_ended";
 
 function sayFailure(w: RemoveChatWords, result: Extract<ChatRemovalDone<unknown>, { ok: false }>): string {
   if (result.uncertain) return w.uncertain;
@@ -65,7 +69,7 @@ export interface RemoveChatSheetProps {
   /** Called if step 3 ended uncertain after the sheet unmounted or switched workspaces. */
   onBackgroundUncertain?: (id: string, workspace: string) => void;
   /** Called when any step answers with a session-ending 401 or 403. */
-  onSessionEnded?: () => void;
+  onSessionEnded?: (reason?: "signed_out" | "session_ended") => void;
   /** Host-provided focus target when closing after the original opener disappeared or went inert. */
   fallbackFocus?: () => HTMLElement | null;
   /** Closes the sheet without removing the chat. */
@@ -194,7 +198,7 @@ export function RemoveChatSheet({
           if (!liveRef.current || genRef.current !== mine) return;
           if (!opened.ok) {
             if (opened.ended) {
-              sessionEndedRef.current?.();
+              sessionEndedRef.current?.(endReasonOf(opened.code));
               closeRef.current();
               return;
             }
@@ -226,14 +230,15 @@ export function RemoveChatSheet({
     const attemptBackgroundRemoved = backgroundRemovedRef.current;
     const attemptBackgroundUncertain = backgroundUncertainRef.current;
     let settledYes = approved;
+    let step3Confirmed = false;
     try {
       if (!settledYes) {
         const decided = await api.decide(ask, true);
         if (!liveRef.current || genRef.current !== mine) return;
         if (!decided.ok) {
           if (decided.ended) {
-            onSessionEnded?.();
-            close();
+            sessionEndedRef.current?.(endReasonOf(decided.code));
+            closeRef.current();
             return;
           }
           if (decided.uncertain) {
@@ -271,6 +276,7 @@ export function RemoveChatSheet({
       }
       if (!onlineRef.current) {
         attemptNotApplied?.(chatId, stepWorkspace, attemptId);
+        keepFocusInSheet();
         return;
       }
 
@@ -284,8 +290,8 @@ export function RemoveChatSheet({
       }
       if (!removed.ok) {
         if (removed.ended) {
-          onSessionEnded?.();
-          close();
+          sessionEndedRef.current?.(endReasonOf(removed.code));
+          closeRef.current();
           return;
         }
         if (removed.uncertain) {
@@ -309,7 +315,7 @@ export function RemoveChatSheet({
         setError(sayFailure(w, removed));
         return;
       }
-      onRemoved(chatId);
+      step3Confirmed = true;
     } catch {
       if (!liveRef.current || genRef.current !== mine) {
         if (settledYes) attemptBackgroundUncertain?.(chatId, stepWorkspace);
@@ -325,8 +331,20 @@ export function RemoveChatSheet({
       }
     } finally {
       if (liveRef.current && genRef.current === mine) {
+        if (!onlineRef.current) keepFocusInSheet();
         busyRef.current = null;
         setBusy(null);
+      }
+    }
+    if (step3Confirmed) {
+      try {
+        onRemoved(chatId);
+      } catch {
+        // Deletion is already confirmed by the server; preserve the confirmed result without offering another delete or calling onUncertain.
+        if (liveRef.current && genRef.current === mine) {
+          keepFocusInSheet();
+          setPhase({ kind: "done" });
+        }
       }
     }
   }
@@ -343,8 +361,8 @@ export function RemoveChatSheet({
       if (!liveRef.current || genRef.current !== mine) return;
       if (!decided.ok) {
         if (decided.ended) {
-          onSessionEnded?.();
-          close();
+          sessionEndedRef.current?.(endReasonOf(decided.code));
+          closeRef.current();
           return;
         }
         if (decided.uncertain) {
@@ -366,6 +384,7 @@ export function RemoveChatSheet({
       setPhase({ kind: "failed", message: sayFailure(w, { ok: false, code: "changed" }) });
     } finally {
       if (liveRef.current && genRef.current === mine) {
+        if (!onlineRef.current) keepFocusInSheet();
         busyRef.current = null;
         setBusy(null);
       }
@@ -422,6 +441,11 @@ export function RemoveChatSheet({
                 {phase.message}
               </p>
             )}
+            {phase.kind === "done" && (
+              <p className="pf-status" data-testid="phone-remove-done">
+                {w.removed}
+              </p>
+            )}
             {error && (
               <p className="pf-sheet-error" data-testid="phone-remove-error">
                 {error}
@@ -460,7 +484,7 @@ export function RemoveChatSheet({
             </>
           )}
           <Button kind="quiet" disabled={sending} onClick={shut} testId="phone-remove-later">
-            {phase.kind === "failed" ? w.close : w.later}
+            {phase.kind === "failed" || phase.kind === "done" ? w.close : w.later}
           </Button>
         </div>
       </section>

@@ -33,8 +33,8 @@ export const removeChatEn = {
   offline: "You're offline. Connect, then try again.",
   /** Shown when step 3's network reply was lost after step 2 already settled yes. */
   uncertain: "We couldn't confirm whether the chat was removed. Check your chats before trying again.",
-  /** Generic refusal when step 1 or step 2 failed and nothing was deleted. */
-  failed: "That didn't work. Nothing was removed.",
+  /** Generic refusal when a removal step failed and its outcome is not confirmed. */
+  failed: "That didn't work. Check your chats before trying again.",
   /** Shown when saving local removal tracking failed before sending step 3. */
   notSent: "That didn't work, so this try wasn't sent. Try again.",
   /** Known API refusal codes in plain words. */
@@ -43,16 +43,16 @@ export const removeChatEn = {
     owner_only: "Only the workspace's owner can remove a chat.",
     thread_not_found: "That chat is gone already.",
     thread_changed: "That chat changed while you were looking. Refresh and try again.",
-    approval_expired: "That question ran out, so nothing was removed. Press Remove to ask again.",
-    approval_required: "That question ran out, so nothing was removed. Press Remove to ask again.",
-    approval_consumed: "That question ran out, so nothing was removed. Press Remove to ask again.",
-    approval_not_found: "That question ran out, so nothing was removed. Press Remove to ask again.",
-    approval_mismatch: "That question ran out, so nothing was removed. Press Remove to ask again.",
+    approval_expired: "This approval expired. Check your chats before trying again.",
+    approval_required: "This approval can't be used anymore. Check your chats before trying again.",
+    approval_consumed: "This approval was already used. Check your chats before trying again.",
+    approval_not_found: "This approval couldn't be found. Check your chats before trying again.",
+    approval_mismatch: "This approval no longer matches. Check your chats before trying again.",
     approval_owner_mismatch: "Only the workspace's owner can remove a chat.",
-    already_decided: "That question ran out, so nothing was removed. Press Remove to ask again.",
+    already_decided: "This approval was already answered. Check your chats before trying again.",
     in_flight: "That answer is already on its way.",
-    approval_declined: "That question was declined, so nothing was removed.",
-    changed: "That question ran out, so nothing was removed. Press Remove to ask again.",
+    approval_declined: "This approval was declined. Check your chats before trying again.",
+    changed: "This request changed before it finished. Check your chats before trying again.",
     rate_limited: "Too many tries. Wait a minute, then try again.",
     invalid_request: "That chat can't be removed from here.",
     signed_out: "You're signed out of your workspace.",

@@ -25,7 +25,7 @@ import { useWorkspaceReads } from "../cloud/useWorkspaceReads";
 import { briefCardOf, briefsOf, dismissBrief, dismissedBriefs } from "../cloud/brief";
 import { detailOf } from "../cloud/asks";
 import { cloudChatRemoval, type RemovalChat } from "../cloud/removeChat";
-import { eraseWhenSettled, keptCopyOf, offlineErasing, offlineWritesSettled, otherWriteOn, sameCopy, type OfflinePendingRemoval } from "../offline/model";
+import { clearScopedOffline, eraseWhenSettled, keptCopyOf, offlineErasing, otherWriteOn, sameCopy, type OfflinePendingRemoval } from "../offline/model";
 import { MAX_PENDING_REMOVALS, hasNativePendingRemovals, readFallbackPendingRemovals, writeFallbackPendingRemovals, type PendingRemovalStage } from "./pendingRemovals";
 import { offlineEn } from "../strings/offline";
 import { cloudReadsEn } from "../strings/cloudReads";
@@ -409,6 +409,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   pendingHydratedRef.current = pendingHydrated;
   const hydrateInFlight = useRef<Promise<boolean> | null>(null);
   const persistChain = useRef<Promise<void>>(Promise.resolve());
+  const retireDirtyRef = useRef(false);
   const snapshotPendingRemovals = useCallback((): OfflinePendingRemoval[] => {
     const out: OfflinePendingRemoval[] = [];
     for (const [shop, entry] of pendingMap) {
@@ -482,11 +483,11 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
       if (!pendingHydratedRef.current) return false;
       const snap = snapshotPendingRemovals();
       if (snap.length > MAX_PENDING_REMOVALS) return false;
-      if (hasNativePendingRemovals(copy)) {
-        const res = await copy!.savePendingRemovals!(snap).catch(() => ({ ok: false as const }));
-        return res.ok;
-      }
-      return writeFallbackPendingRemovals(snap);
+      const saved = hasNativePendingRemovals(copy)
+        ? (await copy!.savePendingRemovals!(snap).catch(() => ({ ok: false as const }))).ok
+        : writeFallbackPendingRemovals(snap);
+      if (saved) retireDirtyRef.current = false;
+      return saved;
     });
     // Keep `persistChain` recoverable even if an individual save returns false or rejects.
     persistChain.current = run.then(
@@ -556,7 +557,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   // ledger or, when `keptCopyOf` is null after restart, under the native lock via `clearScope`, failing closed if absent).
   // Retain any `"cleanup"` pending-removal records until local cleanup completes cleanly.
   const eraseOfflineCopy = useCallback((forWorkspace: string, person: string | null, confirmedRemoval = true, cleanupIds?: readonly string[]) => {
-    const finishCleanup = () => {
+    const finishCleanup = async () => {
       if (!cleanupIds || cleanupIds.length === 0) return;
       const entry = pendingMap.get(forWorkspace);
       if (!entry) return;
@@ -570,11 +571,12 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
       if (entry.ids.size === 0) pendingMap.delete(forWorkspace);
       if (removedAny) {
         syncPendingShops();
-        void persistPendingRemovals();
+        const saved = await persistPendingRemovals();
+        if (!saved) retireDirtyRef.current = true;
       }
     };
     if (!copy) {
-      finishCleanup();
+      void finishCleanup();
       return;
     }
     const failed = () => {
@@ -592,27 +594,12 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     }
     void (async () => {
       try {
-        await offlineWritesSettled(copy);
-        while (otherWriteOn(copy, person, forWorkspace)) {
-          await offlineWritesSettled(copy);
-        }
-        const kept = keptCopyOf(copy);
-        if (kept !== null && !sameCopy(kept, person, forWorkspace)) {
-          finishCleanup();
-          return;
-        }
-        if (!copy.clearScope) {
-          if (kept !== null) failed();
-          else finishCleanup();
-          return;
-        }
-        offlineErasing(copy);
-        const res = await copy.clearScope({ workspace: forWorkspace, person }).catch(() => ({ ok: false as const }));
+        const res = await clearScopedOffline(copy, person, forWorkspace);
         if (!res.ok) {
           failed();
           return;
         }
-        finishCleanup();
+        await finishCleanup();
       } finally {
         if (lock && cleaningInFlight.current.get(forWorkspace) === lock) {
           cleaningInFlight.current.delete(forWorkspace);
@@ -667,10 +654,19 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   useEffect(() => {
     const reconnected = !wasOnlineRef.current && online;
     wasOnlineRef.current = online;
+    let retriedPersist = false;
     if (pendingHydrated) {
       if (reconnected) {
+        if (retireDirtyRef.current) {
+          retriedPersist = true;
+          void persistPendingRemovals();
+        }
         for (const shop of [...pendingMap.keys()]) retryCleanup(shop, true);
       } else if (workspaceId && visitedCleanupWs.current !== null && visitedCleanupWs.current !== workspaceId) {
+        if (retireDirtyRef.current) {
+          retriedPersist = true;
+          void persistPendingRemovals();
+        }
         retryCleanup(workspaceId, true);
       }
       visitedCleanupWs.current = workspaceId;
@@ -689,13 +685,14 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     if (!showReads || !reads.owner || !workspaceId) return;
     if (autoCheckedWs.current === workspaceId) return;
     autoCheckedWs.current = workspaceId;
+    if (retireDirtyRef.current && !retriedPersist) void persistPendingRemovals();
     retryCleanup(workspaceId);
     const entry = pendingMap.get(workspaceId);
     const hasProbeable = entry ? [...entry.ids.values()].some((v) => v.stage === "pending" || v.stage === "watch") : false;
     if (hasProbeable) {
       void reconcileRef.current(workspaceId, undefined, false);
     }
-  }, [online, pendingHydrated, ensureHydrated, workspaceId, showReads, reads.owner, pendingMap, retryCleanup]);
+  }, [online, pendingHydrated, ensureHydrated, workspaceId, showReads, reads.owner, pendingMap, retryCleanup, persistPendingRemovals]);
   // Confirmed sign-out (`sessionOver`) or losing owner access to a workspace ends its uncertainty after scoped cleanup
   // (never attributing deletion, and never wiping records while session check is still `"checking"`, `"unreachable"`, or `ready: false`).
   useEffect(() => {
@@ -1480,6 +1477,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
           if (!confirm) void retryThreadsRef.current();
           return;
         }
+        if (retireDirtyRef.current) void persistPendingRemovals();
         if (confirm && activeShop !== null) {
           const person = accessNow.current.knownWorkspaces?.find((w) => w.id === activeShop)?.you ?? null;
           void reconcileUncertain(activeShop, { id: confirm.id, person }, true);
@@ -1498,6 +1496,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
       });
       return;
     }
+    if (retireDirtyRef.current) void persistPendingRemovals();
     if (confirm && shop !== null) {
       const person = knownWorkspaces?.find((w) => w.id === shop)?.you ?? workspace?.you ?? null;
       void reconcileUncertain(shop, { id: confirm.id, person }, true);
@@ -1802,7 +1801,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
               onBackgroundRemoved={(id, shop) => handleBackgroundRemoved(id, shop, removing.person)}
               onUncertain={() => retryCloudThreads({ shop: removing.workspace, id: removing.chat.id })}
               onBackgroundUncertain={(id, shop) => handleBackgroundUncertain(id, shop, removing.person)}
-              onSessionEnded={ended}
+              onSessionEnded={(reason) => void ended(reason === "signed_out" ? "signed_out" : "session_ended")}
               fallbackFocus={() => frame.current?.querySelector<HTMLElement>(wideNow.current ? ".pf-drawer.side .pf-row:not(:disabled)" : "[data-menu], [data-testid=shell-back]") ?? title.current}
               close={closeRemove}
             />

@@ -91,7 +91,7 @@ export {
 } from "./cloud/removeChat";
 export { cloudEn, type CloudWords } from "./strings/cloud";
 export {
-  entriesOf, keepRead, offlineErasing, OFFLINE_MAX_BYTES, scopeOf, sizeText, viewOf,
+  clearScopedOffline, entriesOf, keepRead, offlineErasing, OFFLINE_MAX_BYTES, scopeOf, sizeText, viewOf,
   type OfflineClearScope, type OfflineEntry, type OfflineFeedItem, type OfflineMessage, type OfflineOpened, type OfflinePendingRemoval, type OfflineRead, type OfflineRefusal,
   type OfflineResult, type OfflineScope, type OfflineStatus, type OfflineStore, type OfflineThread, type OfflineView,
 } from "./offline/model";

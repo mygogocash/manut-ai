@@ -259,8 +259,16 @@ public final class OfflineCopy {
         toggle.scope == nil
         && (toggle.pendingClearScope.map { $0.workspace == workspace && (person == nil || $0.person == person) } ?? false)
       guard matchesKept || matchesPendingClear else {
+        toggle.pendingRemovals.removeAll {
+          $0.stage == "cleanup" && $0.workspace == workspace && (person == nil || $0.person == person)
+        }
         return OfflineStatus(on: toggle.on, bytes: size())
       }
+      try forget()
+      toggle.pendingRemovals.removeAll {
+        $0.stage == "cleanup" && $0.workspace == workspace && (person == nil || $0.person == person)
+      }
+      return OfflineStatus(on: toggle.on, bytes: 0)
     } else if person != nil {
       throw OfflineError.invalid
     }

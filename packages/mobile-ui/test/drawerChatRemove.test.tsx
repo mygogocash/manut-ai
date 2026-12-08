@@ -2852,7 +2852,9 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
       await view3.prefs.update({ activeWorkspace: "t_1" });
     });
     await waitFor(() => expect(probeCalls).toBe(4));
-    await waitFor(() => expect(clear).toHaveBeenCalledTimes(2));
+    // Visiting t_2 wrote t_2's copy to disk; t_1's late watch probe retires savedRecords without wiping t_2's copy.
+    await waitFor(() => expect(savedRecords).toEqual([]));
+    expect(clear).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(within(side3).queryByText("Restock jasmine rice")).toBeNull());
     view3.unmount();
   });
@@ -3180,10 +3182,14 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
   it("keeps earlier uncertainty when a later attempt fails or goes offline mid-save, and deletes only own undispatched record", async () => {
     stubMedia(true);
     let savedRecords: OfflinePendingRemoval[] = [];
+    let saveCalls = 0;
     const okStatus = async () => ({ ok: true as const, value: { on: true, bytes: 100 } });
     let saveGate = deferred<void>();
     let enteredSave = deferred<void>();
     let holdSave = false;
+    const expireGate = deferred<void>();
+    const enteredExpire = deferred<void>();
+    let holdExpire = false;
     const offline: OfflineStore = {
       status: okStatus,
       turnOn: okStatus,
@@ -3194,6 +3200,7 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
       clearScope: vi.fn(async () => ({ ok: true as const, value: { on: true, bytes: 0 } })),
       pendingRemovals: async () => ({ ok: true, value: savedRecords }),
       savePendingRemovals: async (recs) => {
+        saveCalls += 1;
         if (holdSave) {
           enteredSave.resolve();
           await saveGate.promise;
@@ -3217,7 +3224,13 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
         }
         if (r.method === "POST" && r.path === "/v1/web/chat/threads/remove") {
           step3Calls += 1;
-          if (mode === "expire") return { status: 409, body: { error: "approval_expired" } };
+          if (mode === "expire") {
+            if (holdExpire) {
+              enteredExpire.resolve();
+              await expireGate.promise;
+            }
+            return { status: 409, body: { error: "approval_expired" } };
+          }
           if (mode === "uncertain") throw new Error("socket closed");
         }
         if (r.method === "GET" && r.path === "/v1/web/chat/threads/cht-1") {
@@ -3294,13 +3307,22 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
 
     // 2b. Reconnect probes pending cht-1 (existsCount -> 2) and Step 3 returns approval_expired: earlier uncertainty remains persisted.
     mode = "expire";
+    holdExpire = true;
     await act(async () => {
       setNavigatorOnline(true);
       window.dispatchEvent(new Event("online"));
     });
     await waitFor(() => expect(savedRecords).toEqual([{ workspace: "t_1", person: "o-1", chatId: "cht-1", stage: "pending", existsCount: 2 }]));
+    const savesBeforeExpire = saveCalls;
     fireEvent.click(screen.getByTestId("phone-remove-confirm"));
-    await waitFor(() => expect(step3Calls).toBe(3));
+    await enteredExpire.promise;
+    expect(step3Calls).toBe(3);
+    await act(async () => {
+      holdExpire = false;
+      expireGate.resolve();
+    });
+    await waitFor(() => expect(screen.getByTestId("phone-remove-error").textContent).toBe(removeChatEn.refusal.approval_expired));
+    await waitFor(() => expect(saveCalls).toBeGreaterThan(savesBeforeExpire));
     expect(savedRecords).toEqual([{ workspace: "t_1", person: "o-1", chatId: "cht-1", stage: "pending", existsCount: 2 }]);
     view.unmount();
   });
@@ -3778,5 +3800,236 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
     await waitFor(() => expect(onBgRemovedA).toHaveBeenCalledWith("cht-1", "t_1"));
     expect(onBgRemovedB).not.toHaveBeenCalled();
     sheetRender.unmount();
+  });
+
+  it("retries failed cleanup retirement saves on reconnect without re-calling clearScope", async () => {
+    stubMedia(true);
+    let savedRecords: OfflinePendingRemoval[] = [
+      { workspace: "t_1", person: "o-1", chatId: "cht-1", stage: "cleanup", existsCount: 0, confirmed: true },
+    ];
+    let allowRetireSave = false;
+    let clearCalls = 0;
+    let saveCalls = 0;
+    const okStatus = async () => ({ ok: true as const, value: { on: true, bytes: 100 } });
+    const offline: OfflineStore = {
+      status: okStatus,
+      turnOn: okStatus,
+      turnOff: okStatus,
+      put: async () => ({ ok: false, refusal: "failed" }),
+      read: async () => ({ ok: true, value: null }),
+      clear: vi.fn(async () => ({ ok: true as const, value: { on: true, bytes: 0 } })),
+      clearScope: vi.fn(async () => {
+        clearCalls += 1;
+        return { ok: true as const, value: { on: true, bytes: 0 } };
+      }),
+      pendingRemovals: async () => ({ ok: true, value: savedRecords }),
+      savePendingRemovals: async (recs) => {
+        saveCalls += 1;
+        if (!allowRetireSave && recs.length === 0) return { ok: false, refusal: "failed" };
+        savedRecords = [...recs];
+        return { ok: true, value: null };
+      },
+    };
+    const base = frameCloud({
+      shops: [{ id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-1", ready: true }],
+      threadsByShop: { t_1: [{ id: "cht-2", title: "Confirm Friday shift" }] },
+    });
+    const view = renderFrame(base, offline);
+
+    await waitFor(() => expect(clearCalls).toBe(1));
+    await waitFor(() => expect(saveCalls).toBe(1));
+    // Initial retirement save failed while clearScope succeeded: storage still holds the stale record until retried.
+    expect(savedRecords).toEqual([{ workspace: "t_1", person: "o-1", chatId: "cht-1", stage: "cleanup", existsCount: 0, confirmed: true }]);
+
+    allowRetireSave = true;
+    await act(async () => {
+      setNavigatorOnline(false);
+      window.dispatchEvent(new Event("offline"));
+    });
+    await act(async () => {
+      setNavigatorOnline(true);
+      window.dispatchEvent(new Event("online"));
+    });
+
+    await waitFor(() => expect(savedRecords).toEqual([]));
+    expect(clearCalls).toBe(1);
+    view.unmount();
+  });
+
+  it("clears session immediately on 401 signed_out during removal while preserving account check on session_ended", async () => {
+    stubMedia(true);
+    // 1. 401 signed_out on Step 3 triggers immediate local sign-out cleanup without waiting on /v1/web/shops.
+    const shopsCheckGate = deferred<void>();
+    let shopsCalls = 0;
+    let holdShops = false;
+    const base1 = frameCloud({
+      shops: [{ id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-1", ready: true }],
+      threadsByShop: { t_1: [{ id: "cht-1", title: "Private supplier note" }] },
+    });
+    const transport1: CloudTransport = {
+      ...base1,
+      send: async (r) => {
+        if (r.method === "GET" && r.path === "/v1/web/shops") {
+          shopsCalls += 1;
+          if (holdShops) {
+            await shopsCheckGate.promise;
+          }
+        }
+        if (r.method === "POST" && r.path === "/v1/web/chat/threads/remove") {
+          return { status: 401, body: { error: "signed_out" } };
+        }
+        return base1.send(r);
+      },
+    };
+    const view1 = renderFrame(transport1);
+    const side1 = await screen.findByRole("navigation", { name: f["phone.menu"] });
+    const row1 = (await within(side1).findAllByTestId("phone-cloud-chat"))[0]!;
+    holdShops = true;
+    const shopsBefore = shopsCalls;
+
+    fireEvent.click(within(row1).getByRole("button", { name: /Actions for Private supplier note/ }));
+    fireEvent.click(within(row1).getByTestId("phone-chat-remove"));
+    fireEvent.click(await screen.findByTestId("phone-remove-confirm"));
+
+    await waitFor(() => expect(screen.queryByTestId("phone-remove-sheet")).toBeNull());
+    await waitFor(() => expect(screen.queryByText("Private supplier note")).toBeNull());
+    expect(shopsCalls).toBe(shopsBefore);
+    shopsCheckGate.resolve();
+    view1.unmount();
+
+    // 2. Workspace-only 403 session_ended forwards "session_ended" so the account check runs.
+    const targetChat: RemovalChat = { id: "cht-1", title: "Restock jasmine rice" };
+    const sessionReasons: Array<"signed_out" | "session_ended" | undefined> = [];
+    const api403: ChatRemovalApi = {
+      open: async () => ({ ok: true, value: { id: "rem-1", revision: 1, title: targetChat.title, expiresAt: T0 + REMOVAL_TTL_MS } }),
+      decide: async () => ({ ok: true, value: null }),
+      remove: async () => ({ ok: false, code: "session_ended", ended: true }),
+    };
+    const sheetEnded = render(
+      <RemoveChatSheet
+        chat={targetChat}
+        workspace="t_1"
+        api={api403}
+        online
+        onRemoved={vi.fn()}
+        onSessionEnded={(reason) => sessionReasons.push(reason)}
+        close={vi.fn()}
+      />,
+    );
+    fireEvent.click(await screen.findByTestId("phone-remove-confirm"));
+    await waitFor(() => expect(sessionReasons).toEqual(["session_ended"]));
+    sheetEnded.unmount();
+  });
+
+  it("keeps confirmed Step 3 deletion separate from a throwing onRemoved callback without calling onUncertain", async () => {
+    const targetChat: RemovalChat = { id: "cht-1", title: "Restock jasmine rice" };
+    const api: ChatRemovalApi = {
+      open: async () => ({ ok: true, value: { id: "rem-1", revision: 1, title: targetChat.title, expiresAt: T0 + REMOVAL_TTL_MS } }),
+      decide: async () => ({ ok: true, value: null }),
+      remove: async () => ({ ok: true, value: null }),
+    };
+    const onUncertain = vi.fn();
+    const sheet = render(
+      <RemoveChatSheet
+        chat={targetChat}
+        workspace="t_1"
+        api={api}
+        online
+        onRemoved={() => {
+          throw new Error("host state update failed");
+        }}
+        onUncertain={onUncertain}
+        close={vi.fn()}
+      />,
+    );
+    const confirmBtn = await screen.findByTestId("phone-remove-confirm");
+    confirmBtn.focus();
+    fireEvent.click(confirmBtn);
+    await waitFor(() => expect(screen.getByTestId("phone-remove-done").textContent).toBe(removeChatEn.removed));
+    expect(onUncertain).not.toHaveBeenCalled();
+    expect(screen.queryByText(removeChatEn.uncertain)).toBeNull();
+    expect(screen.queryByTestId("phone-remove-confirm")).toBeNull();
+    expect(screen.queryByTestId("phone-remove-keep")).toBeNull();
+    expect(document.activeElement).toBe(screen.getByTestId("phone-remove-sheet"));
+    sheet.unmount();
+  });
+
+  it("moves focus to the sheet before disabling Confirm when going offline mid-onBeforeRemove", async () => {
+    const targetChat: RemovalChat = { id: "cht-1", title: "Restock jasmine rice" };
+    const enteredSave = deferred<void>();
+    const saveGate = deferred<void>();
+    const remove = vi.fn(async () => ({ ok: true as const, value: null }));
+    const api: ChatRemovalApi = {
+      open: async () => ({ ok: true, value: { id: "rem-1", revision: 1, title: targetChat.title, expiresAt: T0 + REMOVAL_TTL_MS } }),
+      decide: async () => ({ ok: true, value: null }),
+      remove,
+    };
+    const onBeforeRemove = async () => {
+      enteredSave.resolve();
+      await saveGate.promise;
+      return true;
+    };
+    const sheet = render(
+      <RemoveChatSheet
+        chat={targetChat}
+        workspace="t_1"
+        api={api}
+        online
+        onBeforeRemove={onBeforeRemove}
+        onRemoved={vi.fn()}
+        close={vi.fn()}
+      />,
+    );
+    const confirmBtn = (await screen.findByTestId("phone-remove-confirm")) as HTMLButtonElement;
+    confirmBtn.focus();
+    expect(document.activeElement).toBe(confirmBtn);
+    fireEvent.click(confirmBtn);
+    await enteredSave.promise;
+
+    // Going offline while busy keeps Confirm focusable until busy clears.
+    sheet.rerender(
+      <RemoveChatSheet
+        chat={targetChat}
+        workspace="t_1"
+        api={api}
+        online={false}
+        onBeforeRemove={onBeforeRemove}
+        onRemoved={vi.fn()}
+        close={vi.fn()}
+      />,
+    );
+    expect(confirmBtn.disabled).toBe(false);
+    expect(document.activeElement).toBe(confirmBtn);
+
+    await act(async () => {
+      saveGate.resolve();
+    });
+    await waitFor(() => expect(confirmBtn.disabled).toBe(true));
+    expect(document.activeElement).toBe(screen.getByTestId("phone-remove-sheet"));
+    expect(remove).not.toHaveBeenCalled();
+
+    // Approval remains retryable on reconnect.
+    sheet.rerender(
+      <RemoveChatSheet
+        chat={targetChat}
+        workspace="t_1"
+        api={api}
+        online
+        onBeforeRemove={onBeforeRemove}
+        onRemoved={vi.fn()}
+        close={vi.fn()}
+      />,
+    );
+    expect(confirmBtn.disabled).toBe(false);
+    fireEvent.click(confirmBtn);
+    await waitFor(() => expect(remove).toHaveBeenCalledTimes(1));
+    sheet.unmount();
+  });
+
+  it("never claims nothing was removed in refusal or generic failure messages", () => {
+    expect(removeChatEn.failed.toLowerCase()).not.toContain("nothing was removed");
+    for (const msg of Object.values(removeChatEn.refusal)) {
+      expect(msg.toLowerCase()).not.toContain("nothing was removed");
+    }
   });
 });
