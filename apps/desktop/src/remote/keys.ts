@@ -435,6 +435,14 @@ export class RemoteVault {
     }
   }
 
+  /** Holds a phone the shell's own pairing kept (item 206h), read back from the keychain item as the page is given it: no
+   *  K, which stays in the shell. Rejects when the item has no such phone, or no record of it this build reads. */
+  async adopt(id: string): Promise<void> {
+    const record = (await this.#keyring.read())?.devices.find((d) => d.id === id);
+    if (!record || !isPageDeviceRecord(record) || !grantOf(record)) throw new Error("not_found");
+    await this.#hold(record);
+  }
+
   /** Told, at once and before the keychain is written, whenever a phone is forgotten, so whoever holds its sessions ends
    *  them (host.ts). */
   onRemoved: ((id: string) => void) | null = null;

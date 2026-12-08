@@ -26,6 +26,8 @@ import type { Passkey } from "./levels";
 import { type Sessions, shellSessions } from "./coreChannel";
 import type { RelayRoad } from "./link";
 import { type RelayMode, type ShellRelayEvents, ShellRelayLink } from "./shellRelay";
+import type { PairingRole } from "./pairing";
+import { ShellPairing, type ShellPairingDeps } from "./shellPairing";
 
 /** The open passkey challenges, as serve.ts and host.ts use them: the page's own `DecisionChallenges`, or the shell's
  *  (`shellChallenges`). `spend` and `revoke` say nothing back that anyone reads. `size` is the page's alone, for tests. */
@@ -67,6 +69,10 @@ export interface CoreGate {
   /** The relay's socket in the shell (item 206d, shellRelay.ts): it signs the hello, answers every phone's session and
    *  outlives a reload of the page. Left out by a gate that has none, where the page dials the relay itself. */
   relay?(mode: RelayMode, events: ShellRelayEvents): RelayRoad;
+  /** "Pair a phone" in the shell (item 206h, shellPairing.ts): it makes the code, reads the pairing door's stream on every
+   *  road, makes K and keeps the phone, and the page sees only what it draws. Left out by a gate that has none, where the
+   *  page pairs with `@manut/remote-channel` itself (pairing.ts). */
+  pairing?(deps: Omit<ShellPairingDeps, "invoke" | "channel">): PairingRole;
 }
 
 /** The words the shell refuses an answer with: `DecisionChallenges.verify`'s, and `unknown_device` for a phone its record
@@ -155,7 +161,7 @@ type Invoke = <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
  *  events come over. */
 export function shellGate(invoke: Invoke, channel?: (onEvent: (event: unknown) => void) => unknown): CoreGate {
   return {
-    ...(channel ? { relay: (mode: RelayMode, events: ShellRelayEvents) => new ShellRelayLink({ invoke, channel, mode, events }) } : {}),
+    ...(channel ? { relay: (mode: RelayMode, events: ShellRelayEvents) => new ShellRelayLink({ invoke, channel, mode, events }) , pairing: (deps: Omit<ShellPairingDeps, "invoke" | "channel">) => new ShellPairing({ ...deps, invoke, channel }) } : {}),
     async admit(device, name, form) {
       try {
         // Read before the admission: a grant that changes between the two only makes the renewal stale, never wrongly fresh.

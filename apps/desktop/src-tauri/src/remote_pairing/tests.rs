@@ -679,7 +679,7 @@ fn the_page_saying_no_after_the_write_forgets_the_phone_and_tells_it() {
 }
 
 #[test]
-fn a_cancel_or_the_switch_going_off_while_the_keychain_writes_keeps_nothing() {
+fn a_cancel_or_the_switch_going_off_while_the_record_is_written_keeps_nothing() {
     let a = authenticator(0xc1, 0);
     let mut run = Run::new();
     run.to_registered(&a, GrantLevel::default());
