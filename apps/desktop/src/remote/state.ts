@@ -15,7 +15,7 @@ import { RemoteMac, type RemoteMacDeps, type RemoteSnapshot } from "./host";
 import { localPushStore } from "./push";
 import { changes } from "../lib/changes";
 import { inTauri } from "../lib/tauri";
-import type { DoorEvent, DoorShell } from "./door";
+import { openInOrder, type DoorAttached, type DoorShell } from "./door";
 import { MachineViews } from "./views";
 import { previewViewHost, simulatorViewHost, viewHosts } from "./viewsShell";
 import { machineSimulators } from "./simulators";
@@ -138,15 +138,20 @@ function shellDoor(): DoorShell | undefined {
   return {
     async on(hostId, origin, onEvent) {
       const { Channel } = await import("@tauri-apps/api/core");
-      const channel = new Channel<DoorEvent>();
-      channel.onmessage = onEvent;
-      return invoke<{ name: string; port: number }>("tailscale_door_on", { hostId, origin, onEvent: channel });
+      // The shell answers each paired phone's session itself (item 206g); a door a reload left running is attached to, and
+      // what it hands back comes before what the channel said meanwhile.
+      const { name, port } = await openInOrder((listen) => {
+        const channel = new Channel<unknown>();
+        channel.onmessage = listen;
+        return invoke<{ name: string; port: number; attached?: DoorAttached }>("tailscale_door_on", { hostId, origin, onEvent: channel });
+      }, onEvent);
+      return { name, port };
     },
     off: () => invoke<void>("tailscale_door_off"),
     devices: (devices) => invoke<boolean>("door_devices", { devices }),
     status: (state) => invoke<boolean>("door_status", { state }),
-    send: (stream, data) => invoke<boolean>("door_send", { stream, data }),
     close: (stream) => invoke<boolean>("door_close", { stream }),
+    message: (stream, session, message) => invoke<void>("door_message", { stream, session, message }),
   };
 }
 
@@ -186,14 +191,18 @@ function shellLocalDoor(): DoorShell<string[]> | undefined {
   return {
     on: (hostId, _origin, onEvent) => change(async () => {
       const { Channel } = await import("@tauri-apps/api/core");
-      const channel = new Channel<DoorEvent>(); channel.onmessage = onEvent;
-      return invoke<string[]>("local_door_on", { hostId, consent: LOCAL_CONSENT_VERSION, onEvent: channel });
+      const { addresses } = await openInOrder((listen) => {
+        const channel = new Channel<unknown>();
+        channel.onmessage = listen;
+        return invoke<{ addresses: string[]; attached?: DoorAttached }>("local_door_on", { hostId, consent: LOCAL_CONSENT_VERSION, onEvent: channel });
+      }, onEvent);
+      return addresses;
     }),
     off: () => change(() => invoke<void>("local_door_off")),
     devices: (devices) => invoke<boolean>("local_door_devices", { devices }),
     status: (state) => invoke<boolean>("local_door_status", { state }),
-    send: (stream, data) => invoke<boolean>("local_door_send", { stream, data }),
     close: (stream) => invoke<boolean>("local_door_close", { stream }),
+    message: (stream, session, message) => invoke<void>("local_door_message", { stream, session, message }),
   };
 }
 

@@ -6,7 +6,7 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 12, ready to build 1, waiting on another item 7, waiting on the owner 23, later 23, parked 4.
+In flight 12, ready to build 1, waiting on another item 9, waiting on the owner 23, later 23, parked 4.
 
 ## In flight (12)
 
@@ -35,11 +35,13 @@ Everything each depends on is done, and nothing waits on the owner.
 | --- | --- | --- |
 | 237y | The canvas fixes 237d found (`docs/decisions/237d-canvas-rest.md`, "Canvas fixes"; standing permission 3; the lead, or a helper given the canvas, each board backed up ... | Sonnet |
 
-## Waiting on another item (7)
+## Waiting on another item (9)
 
 | Item | What | Waits for | Model |
 | --- | --- | --- | --- |
 | 206g | What 206d (#868) left: the tailnet's and the local network's doors' streams ending in the shell; pairing's creation of K moving from the page into the shell; `sim_list` ... | 206d | Opus |
+| 206h | What 206g left: pairing's creation of K moving from the page into the shell, so the pairing door's stream no longer reaches the page raw on any road; `sim_list` and ... | 206g | Opus |
+| 206i | What 206h left: `sim_list` and `sim_power` decided in the shell behind the switch, each reading the switch at the moment of use and checking in its own handler that the ... | 206h | Opus |
 | 237q2 | What 237q (#863) left: the pages and sheets a member made on Connected, which the API must keep first (it keeps none today, `docs/decisions/237q-artifacts-all.md`); and ... | 237q | Opus |
 | 264 | Grok, OpenCode and pi beside the others (rows 101d, 106b): use outside Manut AI read for each (Grok's fields once real files show whether they are per turn or running ... | 184 | Sonnet |
 | 279 | Manut AI's MCP server past threads (`docs/paradev-parity.md:200`, row 103): tools for terminals, tasks and hosts, each held to the same asks as the app's own buttons. ... | 285 | Opus |

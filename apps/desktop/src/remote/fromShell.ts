@@ -32,8 +32,10 @@ export function shellKeyring(): Keyring {
     makeHost: () => invoke<void>("remote_host_make"),
     signHost: (message) => invoke<string>("remote_host_sign", { message }),
     setSwitch: (on, origin) => invoke<void>("remote_switch", { on, origin: origin ?? null }),
-    setPairing: (open) => invoke<void>("remote_pairing", { open }),
-    addDevice: (device) => invoke<void>("remote_keys_add_device", { device }),
+    // Since item 206h the shell pairs a phone itself (shellPairing.ts) and keeps it: the page can neither open its window
+    // nor add a phone, and these refuse without asking it.
+    setPairing: () => Promise.reject(new Error("unavailable")),
+    addDevice: () => Promise.reject(new Error("unavailable")),
     touchDevice: (id, lastSeen, signCount) => invoke<void>("remote_keys_touch_device", { id, lastSeen, signCount }),
     setLevel: (id, grant) => invoke<void>("remote_keys_set_level", { id, level: grant.level, terminal: grant.terminal, manage: grant.manage }),
     removeDevice: (id) => invoke<void>("remote_keys_remove_device", { id }),

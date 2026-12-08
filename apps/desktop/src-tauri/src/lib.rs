@@ -81,8 +81,11 @@ mod local_socket;
 mod remote_keys;
 mod remote_channel;
 mod remote_relay;
+mod remote_streams;
+mod remote_door_link;
 mod remote_gate;
 mod remote_passkey;
+mod remote_pairing;
 #[cfg(all(test, unix))]
 mod pty_bench;
 mod pty_open;
@@ -832,19 +835,18 @@ fn remote_switch(webview: tauri::Webview, on: bool, origin: Option<String>) -> R
 }
 
 /// Everything a switch's turning off ends: Work's grace (item 206, remote_gate.rs), every session (item 206c) and the
-/// relay's socket with its sessions (item 206d). Turned on again, every channel asks anew and every phone says its hello
-/// anew.
+/// relay's socket with its sessions (item 206d), and every phone's stream on the doors (item 206g). Turned on again,
+/// every channel asks anew and every phone says its hello anew.
 fn end_remote_sessions() {
     remote_relay::stop();
     remote_gate::reset();
     remote_channel::reset();
-}
-
-/// Opens (for at most five minutes, only while the switch is on) or closes the shell's window for adding one phone, while
-/// the page shows a pairing code.
-#[tauri::command]
-fn remote_pairing(open: bool) -> Result<(), String> {
-    remote_keys::gate().set_pairing(open, std::time::Instant::now()).map_err(String::from)
+    // Item 206g: the doors stay (the page turns each off), but every phone's stream on them ends now, after the session
+    // table, so a stream this cannot reach while a road change holds a door is refused at its next frame all the same.
+    remote_door::end_sessions();
+    local_door::end_sessions();
+    // Item 206h: the pairing ends with the switch, and a phone it kept before the page's last word is forgotten.
+    remote_pairing::end_now();
 }
 
 /// Makes the Mac's relay key in the shell and keeps it, once the person turned the switch on; its private half never
@@ -859,15 +861,6 @@ async fn remote_host_make() -> Result<(), String> {
 #[tauri::command]
 async fn remote_host_sign(message: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || remote_keys::sign_host(&message)).await.map_err(|_| "keychain".to_string())?
-}
-
-/// Keeps a newly paired phone, spending the shell's open pairing. Refused without one (`no_pairing`), for a malformed
-/// record (`invalid`), an id or a passkey already kept (`exists`, `credential_taken`), and past seven phones (`full`).
-#[tauri::command]
-async fn remote_keys_add_device(device: remote_keys::Device) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || remote_keys::add_device(device))
-        .await
-        .map_err(|_| "keychain".to_string())?
 }
 
 /// Notes when a phone was last seen and its passkey's counter, which may not go down (`counter`); only while the switch
@@ -3373,6 +3366,11 @@ fn chat_pages<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
                 }
                 // Item 206d: the relay's socket and its phones' sessions outlive the page, and queue for the next one.
                 remote_relay::detach_page();
+                // Item 206h: the page that showed the code is going, so the pairing ends with it.
+                remote_pairing::end_now();
+                // Item 206g: so do the doors' streams, the tailnet's and the local network's.
+                remote_door::detach_page();
+                local_door::detach_page();
             }
             // item 217: a window's journal subscriptions go with the page that made them, whichever window it is
             if payload.event() == tauri::webview::PageLoadEvent::Started {
@@ -3672,7 +3670,6 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         remote_relay::remote_relay_stop,
         remote_relay::remote_relay_send,
         remote_relay::remote_relay_message,
-        remote_relay::remote_relay_frame,
         remote_relay::remote_relay_close,
         remote_gate::remote_passkey_issue,
         remote_gate::remote_passkey_verify,
@@ -3684,10 +3681,13 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         remote_channel::remote_channel_seal,
         remote_channel::remote_channel_close,
         remote_channel::remote_channel_reset,
-        remote_pairing,
+        remote_pairing::remote_pairing_start,
+        remote_pairing::remote_pairing_allow,
+        remote_pairing::remote_pairing_keep,
+        remote_pairing::remote_pairing_finish,
+        remote_pairing::remote_pairing_cancel,
         remote_host_make,
         remote_host_sign,
-        remote_keys_add_device,
         remote_keys_touch_device,
         remote_keys_set_level,
         remote_keys_remove_device,
@@ -3741,7 +3741,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         local_door::local_door_off,
         local_door::local_door_devices,
         local_door::local_door_status,
-        local_door::local_door_send,
+        local_door::local_door_message,
         local_door::local_door_close,
         local_socket::local_connect,
         local_socket::local_send,
@@ -3750,7 +3750,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         remote_door::tailscale_door_off,
         remote_door::door_devices,
         remote_door::door_status,
-        remote_door::door_send,
+        remote_door::door_message,
         remote_door::door_close
     ];
     answer(invoke)

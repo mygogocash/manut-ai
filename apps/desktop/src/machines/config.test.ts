@@ -30,9 +30,11 @@ it("exposes the local road's shell commands only through the same guarded handle
   const lib = readFileSync(new URL("../../src-tauri/src/lib.rs", import.meta.url), "utf8");
   const handler = lib.slice(lib.indexOf("fn commands("));
   const list = handler.slice(handler.indexOf("generate_handler!["), handler.indexOf("];"));
-  const door = ["on", "off", "devices", "status", "send", "close"].map((name) => `local_door::local_door_${name}`);
+  const door = ["on", "off", "devices", "status", "message", "close"].map((name) => `local_door::local_door_${name}`);
   const socket = ["connect", "send", "disconnect"].map((name) => `local_socket::local_${name}`);
   for (const command of [...door, ...socket]) expect(list).toContain(`${command},`);
+  // Item 206h: the page sends the door no raw frame, so the command is gone.
+  expect(list).not.toContain("local_door::local_door_send,");
   // the page's calls are those same names, and no other command of the local road is called from the page
   const calls = [readFileSync(new URL("../remote/state.ts", import.meta.url), "utf8"), readFileSync(new URL("./localSocket.ts", import.meta.url), "utf8")].join("\n");
   const called = [...calls.matchAll(/"(local_[a-z_]+)"/g)].map((m) => m[1]).sort();

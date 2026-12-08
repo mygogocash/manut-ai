@@ -266,6 +266,17 @@ describe("shellGate", () => {
     expect(said).toEqual(["remote_passkey_begin"]);
   });
 
+  it("pairs a phone in the shell only where it has a channel for the shell's events (item 206h)", async () => {
+    const said: string[] = [];
+    const invoke = async <T,>(cmd: string) => { said.push(cmd); throw "busy" as unknown as T; };
+    expect(shellGate(invoke).pairing).toBeUndefined();
+    const gate = shellGate(invoke, () => ({}));
+    const { RemoteVault, memoryKeyring } = await import("./keys");
+    const pairing = gate.pairing!({ vault: await RemoteVault.open(memoryKeyring(), false), allowDevice: () => {}, revokeDevice: () => {}, onView: () => {}, onPaired: () => {} });
+    expect(await pairing.start()).toBe(false);
+    expect(said).toEqual(["remote_pairing_start"]);
+  });
+
   it("orders passkeys none, session, each", () => {
     expect(stricter("none", "session")).toBe("session");
     expect(stricter("each", "session")).toBe("each");
