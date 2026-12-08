@@ -3,7 +3,7 @@
 // - `createFakeApi` Practice search runs in memory with zero network calls, enforces helper `owner_only` rules, masks secrets, and respects limits.
 // - `OwnerShell` live Search merges local waiting requests, live Cloud search (`POST /v1/web/search`) and paired Mac `search` RPC, handles scope chips,
 //   switches cleanly between owner and helper workspaces, and opens hits to `#needs`, `#chat`, `/app/chat/...`, `#scheduled`, `#customize` and `#mac`.
-import { appStrings, practiceBackend } from "@manut/mobile-ui";
+import { appStrings, practiceBackend, type MacChatTarget } from "@manut/mobile-ui";
 import { SEARCH_DEBOUNCE_MS, type SearchScope } from "@manut/mobile-ui/shell";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -177,14 +177,19 @@ describe("OwnerShell live Search overlay (item 348c)", () => {
   async function drawShell(opts: {
     who?: "owner" | "helper";
     paired?: boolean;
-    view?: ShellView;
+    work?: boolean;
     api?: ReturnType<typeof stubApi>;
+    view?: ShellView;
     onSignedOut?: () => void;
     onShopsRefreshed?: (shops: typeof PRACTICE_SHOPS) => void;
+    onOpenMac?: (target: MacChatTarget) => void;
   } = {}) {
     const api = opts.api ?? (await signedInPracticeApi());
     const shops = opts.who === "helper" ? [PRACTICE_SHOPS[1]!] : [...PRACTICE_SHOPS];
-    const pretend = practiceBackend({ paired: opts.paired ?? false });
+    const pretend = practiceBackend({
+      paired: opts.paired ?? false,
+      ...(opts.work ? { grant: { level: "work", terminal: false, manage: false } } : {}),
+    });
     const rendered = render(
       <OwnerShell
         s={s}
@@ -199,6 +204,7 @@ describe("OwnerShell live Search overlay (item 348c)", () => {
         workspaces={{ shops, api }}
         {...(opts.onSignedOut ? { onSignedOut: opts.onSignedOut } : {})}
         {...(opts.onShopsRefreshed ? { onShopsRefreshed: opts.onShopsRefreshed } : {})}
+        {...(opts.onOpenMac ? { onOpenMac: opts.onOpenMac } : {})}
       />,
     );
     return { api, pretend, ...rendered };
@@ -438,5 +444,100 @@ describe("OwnerShell live Search overlay (item 348c)", () => {
     await waitFor(() => expect(onShopsRefreshed2).toHaveBeenCalledWith(downgraded), { timeout: SEARCH_DEBOUNCE_MS + 1500 });
     expect(webShops2).toHaveBeenCalledTimes(1);
     expect(webSearch2).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens Mac chat search hits (loaded and live) at their { host, chat, waiting } target, while project hits open the Mac landing", async () => {
+    const onOpenMac = vi.fn();
+    await drawShell({ who: "owner", paired: true, work: true, onOpenMac });
+    const host = "P".repeat(43);
+
+    // Wait for the paired Practice Mac to connect and load its chats/projects while Search is open.
+    fireEvent.click(screen.getByTestId("more-search"));
+    const input = await screen.findByTestId("search-input");
+    await waitFor(() => expect(screen.getByTestId("search-scope-projects")).toBeTruthy(), { timeout: 3000 });
+
+    // Loaded waiting Mac chat row -> waiting: true
+    fireEvent.change(input, { target: { value: "December" } });
+    fireEvent.click(within(await screen.findByTestId("search-waiting")).getByRole("button", { name: /December client update/ }));
+    await waitFor(() => expect(screen.queryByTestId("search-overlay")).toBeNull());
+    expect(window.location.hash).toBe("#mac");
+    expect(onOpenMac).toHaveBeenLastCalledWith({ host, chat: "launch", waiting: true });
+
+    // Loaded non-waiting Mac chat row -> waiting: false
+    window.history.replaceState(null, "", "/app/?shell=1#more");
+    fireEvent.click(screen.getByTestId("more-search"));
+    fireEvent.change(await screen.findByTestId("search-input"), { target: { value: "Rates" } });
+    fireEvent.click(within(await screen.findByTestId("search-chats")).getByRole("button", { name: /Rates for next year/ }));
+    await waitFor(() => expect(screen.queryByTestId("search-overlay")).toBeNull());
+    expect(window.location.hash).toBe("#mac");
+    expect(onOpenMac).toHaveBeenLastCalledWith({ host, chat: "prices", waiting: false });
+
+    // Live Mac waiting ask snippet -> waiting: true
+    window.history.replaceState(null, "", "/app/?shell=1#more");
+    fireEvent.click(screen.getByTestId("more-search"));
+    fireEvent.change(await screen.findByTestId("search-input"), { target: { value: "all-clients" } });
+    await waitFor(() => expect(screen.getByTestId("search-waiting").textContent).toContain("December client update"), {
+      timeout: SEARCH_DEBOUNCE_MS + 2000,
+    });
+    fireEvent.click(within(screen.getByTestId("search-waiting")).getByRole("button", { name: /December client update/ }));
+    await waitFor(() => expect(screen.queryByTestId("search-overlay")).toBeNull());
+    expect(window.location.hash).toBe("#mac");
+    expect(onOpenMac).toHaveBeenLastCalledWith({ host, chat: "launch", waiting: true });
+
+    // Live Mac message snippet -> waiting: false
+    window.history.replaceState(null, "", "/app/?shell=1#more");
+    fireEvent.click(screen.getByTestId("more-search"));
+    fireEvent.change(await screen.findByTestId("search-input"), { target: { value: "every day but Monday" } });
+    await waitFor(() => expect(screen.getByTestId("search-chats").textContent).toContain("every day but Monday"), {
+      timeout: SEARCH_DEBOUNCE_MS + 2000,
+    });
+    fireEvent.click(within(screen.getByTestId("search-chats")).getByRole("button", { name: /Tidy the studio's website/ }));
+    await waitFor(() => expect(screen.queryByTestId("search-overlay")).toBeNull());
+    expect(window.location.hash).toBe("#mac");
+    expect(onOpenMac).toHaveBeenLastCalledWith({ host, chat: "site", waiting: false });
+
+    // Mac project hit -> navigates to #mac landing without calling onOpenMac
+    const callsBeforeProject = onOpenMac.mock.calls.length;
+    window.history.replaceState(null, "", "/app/?shell=1#more");
+    fireEvent.click(screen.getByTestId("more-search"));
+    fireEvent.change(await screen.findByTestId("search-input"), { target: { value: "Studio website" } });
+    fireEvent.click(within(await screen.findByTestId("search-projects")).getByRole("button", { name: /Studio website/ }));
+    await waitFor(() => expect(screen.queryByTestId("search-overlay")).toBeNull());
+    expect(window.location.hash).toBe("#mac");
+    expect(onOpenMac).toHaveBeenCalledTimes(callsBeforeProject);
+  });
+
+  it("navigates OwnerApp from Search to #mac and opens the chosen machine and chat, without sticking on later Mac visits", async () => {
+    window.history.replaceState(null, "", "/app/?shell=1&demo=machines#more");
+    const api = await signedInPracticeApi();
+    renderWithApi(<OwnerApp />, api, "fake");
+
+    fireEvent.click(await screen.findByTestId("more-search", {}, { timeout: 5000 }));
+    const input = await screen.findByTestId("search-input");
+    // Wait for both paired Practice Macs ("Practice Mac" and "Practice Mac mini") to connect.
+    await waitFor(() => expect(screen.getByTestId("search-scope-projects")).toBeTruthy(), { timeout: 3000 });
+    fireEvent.change(input, { target: { value: "all-clients" } });
+    await waitFor(
+      () => expect(within(screen.getByTestId("search-waiting")).getAllByRole("button", { name: /Practice Mac mini/ })).toHaveLength(1),
+      { timeout: SEARCH_DEBOUNCE_MS + 2500 },
+    );
+
+    fireEvent.click(within(screen.getByTestId("search-waiting")).getByRole("button", { name: /Practice Mac mini/ }));
+    await waitFor(() => expect(screen.queryByTestId("search-overlay")).toBeNull());
+    await waitFor(() => expect(window.location.hash).toBe("#mac"));
+
+    // MacTab selects Practice Mac mini and opens the matching chat with its waiting approval card.
+    const miniRow = await screen.findByRole("button", { name: /Practice Mac mini/ });
+    expect(miniRow.getAttribute("aria-pressed")).toBe("true");
+    expect(await screen.findByRole("heading", { name: "December client update" }, { timeout: 3000 })).toBeTruthy();
+    expect(await screen.findByText("Send an email to all clients")).toBeTruthy();
+
+    // Leaving #mac clears the search target so opening Your machines normally lands on the machine chooser/overview.
+    fireEvent.click(screen.getByTestId("shell-back"));
+    await waitFor(() => expect(window.location.hash).toBe("#more"));
+    fireEvent.click(await screen.findByTestId("more-tile-machines"));
+    await waitFor(() => expect(window.location.hash).toBe("#mac"));
+    expect(await screen.findByText(s.mac.chooseMachine, {}, { timeout: 3000 })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "December client update" })).toBeNull();
   });
 });

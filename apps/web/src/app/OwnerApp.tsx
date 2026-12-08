@@ -1,5 +1,5 @@
 import type { OptionEffect } from "@manut/approval-core";
-import { cloudClient, type CloudClient, type CloudTransport, appStrings, type AppStrings, MacTab, type OpenedLink } from "@manut/mobile-ui";
+import { cloudClient, type CloudClient, type CloudTransport, appStrings, type AppStrings, MacTab, type MacChatTarget, type OpenedLink } from "@manut/mobile-ui";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useBriefFeed } from "./brief";
 import { useApiSetup, type PilotApi, type WebShop } from "../api";
@@ -171,6 +171,13 @@ export function OwnerApp({ cloud: transport }: {
   const [subscriber] = useState(browserSubscriber);
   // A pairing link the page was opened with, taken out of the address as soon as the page runs.
   const [opened, setOpened] = useState<OpenedLink | null>(null);
+  // A Mac chat search result chosen in the shell's Search overlay, cleared once the user leaves `#mac`.
+  const [macTarget, setMacTarget] = useState<MacChatTarget | null>(null);
+  const wasMac = useRef(tab === "mac");
+  useEffect(() => {
+    if (wasMac.current && tab !== "mac") setMacTarget(null);
+    wasMac.current = tab === "mac";
+  }, [tab]);
   useEffect(() => {
     const take = () => {
       const found = takeOpenedLink();
@@ -388,7 +395,7 @@ export function OwnerApp({ cloud: transport }: {
 
   let body: ReactNode;
   if (tab === "mac" && phase.name !== "starting" && !chatPath) {
-    body = <MacTab s={s} backend={mac.backend} practice={mac.practice} opened={opened} />;
+    body = <MacTab s={s} backend={mac.backend} practice={mac.practice} opened={opened} target={macTarget} />;
   } else switch (phase.name) {
     case "starting":
       body = <Loading label={s.opening} />;
@@ -499,6 +506,7 @@ export function OwnerApp({ cloud: transport }: {
             }
             mac={mac}
             asks={searchableAsks(phase.name === "in", needs)}
+            onOpenMac={setMacTarget}
             {...(phase.name === "in"
               ? { workspaces: { shops: phase.shops, api }, onAccountDeleted: accountDeleted, onSignedOut: sessionEnded, onShopsRefreshed: refreshShops }
               : {})}

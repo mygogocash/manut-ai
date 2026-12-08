@@ -18,7 +18,7 @@ export { MachineSimulatorsPanel } from "./mac/Simulators";
 export { MachineEditorPanel } from "./mac/Editor";
 export { MachineDrafts, MachineFilesPanel, RemoteFileEditor, RemoteFileView } from "./mac/Files";
 export { browserScanner, type Scanner } from "./mac/scan";
-export type { OpenedLink } from "./mac/opened";
+export type { MacChatTarget, OpenedLink } from "./mac/opened";
 export { PRACTICE_DIGITS, PRACTICE_MAC_OFF, PRACTICE_REPORT, PRACTICE_TAKES_MS, practiceBackend, type PracticeBackend } from "./mac/practice";
 // The whole table of the owner's web app and the phone (item rfd2 moved it from apps/web/src/app/strings.ts).
 export { appStrings, en as appEn, type AppStrings, type Who } from "./strings/app";

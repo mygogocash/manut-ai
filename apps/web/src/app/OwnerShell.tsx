@@ -5,7 +5,7 @@ import "@manut/ui-kit/controls.css";
 import { Button } from "@manut/ui-kit";
 import type { MacBackend } from "@manut/machine-client";
 import { webSpeechVoice } from "@manut/mobile-ui/voice";
-import { MobileHostProvider, readCloudSearchAnswer, useMachines, useMobileHost, type CloudSearchOpens, type CloudSearchOutcome, type HostSettings, type MobileHost, type MobilePrefsStore, type PinnedTab, type YourMacProps, type AppStrings, MacTab, type PracticeBackend } from "@manut/mobile-ui";
+import { MobileHostProvider, readCloudSearchAnswer, useMachines, useMobileHost, type CloudSearchOpens, type CloudSearchOutcome, type HostSettings, type MacChatTarget, type MobileHost, type MobilePrefsStore, type PinnedTab, type YourMacProps, type AppStrings, MacTab, type PracticeBackend } from "@manut/mobile-ui";
 import {
   CallIcon,
   ChatTitle,
@@ -181,6 +181,8 @@ export interface OwnerShellProps {
   onSignedOut?: () => void;
   /// Called when an account revalidation (`webShops`) returns updated workspace roles or membership so the shell applies them.
   onShopsRefreshed?: (shops: WebShop[]) => void;
+  /// Called when a Mac chat search result is chosen, before navigating to `#mac`, so the host opens that Mac and chat.
+  onOpenMac?: (target: MacChatTarget) => void;
 }
 
 /// Settings (item 340), with the list of Macs made when it opens: the Macs' status and this browser's Web Push switch are the
@@ -240,6 +242,7 @@ function WebSearch({
   signedIn,
   onSignedOut,
   onShopsRefreshed,
+  onOpenMac,
   close,
 }: {
   s: AppStrings;
@@ -250,6 +253,7 @@ function WebSearch({
   signedIn: boolean;
   onSignedOut?: (() => void) | undefined;
   onShopsRefreshed?: ((shops: WebShop[]) => void) | undefined;
+  onOpenMac?: ((target: MacChatTarget) => void) | undefined;
   close: () => void;
 }) {
   const machines = useMachines(mac.backend);
@@ -262,6 +266,10 @@ function WebSearch({
   const entries = machines?.entries ?? [];
   const multi = entries.length > 1;
   const openMac = () => go("mac");
+  const openMacChat = (host: string, chat: string, waiting: boolean) => {
+    onOpenMac?.({ host, chat, waiting });
+    go("mac");
+  };
   const macWaiting: SearchItem[] = [];
   const macChats: SearchItem[] = [];
   const macProjects: SearchItem[] = [];
@@ -282,7 +290,7 @@ function WebSearch({
         ...(openText === undefined ? {} : { text: openText }),
         ...(multi && machineName ? { meta: machineName } : {}),
         dedupeKey: `${isWaiting ? "mac-waiting" : "mac-chat"}:${entry.id}\n${row.chat}`,
-        open: openMac,
+        open: () => openMacChat(entry.id, row.chat, isWaiting),
       };
       if (isWaiting) macWaiting.push(item);
       else macChats.push(item);
@@ -302,7 +310,7 @@ function WebSearch({
       online: paired !== null && paired.link === "live",
       chatTitles,
       search: entry.remote.may("search") ? (q, limit, scope) => entry.remote.search(q, { limit, ...(scope ? { scope } : {}) }) : null,
-      open: openMac,
+      open: (chat, waiting) => openMacChat(entry.id, chat, waiting),
     });
   }
 
@@ -427,7 +435,7 @@ export function OwnerShell(props: OwnerShellProps) {
   );
 }
 
-function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, asks = [], account, workspaces, onAccountDeleted, onSignedOut, onShopsRefreshed, thread = null, linkedChat = false, feed = [], briefStorage, workspaceStore, top, setTop }: OwnerShellProps & { workspaceStore: ActiveWorkspaceStore; top: "settings" | "search" | null; setTop: (top: "settings" | "search" | null) => void }) {
+function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, asks = [], account, workspaces, onAccountDeleted, onSignedOut, onShopsRefreshed, onOpenMac, thread = null, linkedChat = false, feed = [], briefStorage, workspaceStore, top, setTop }: OwnerShellProps & { workspaceStore: ActiveWorkspaceStore; top: "settings" | "search" | null; setTop: (top: "settings" | "search" | null) => void }) {
   const w = s.shell;
   // The workspace Scheduled, Customize and Budget work on (item 344a): the one the person chose in Settings, else the first they own.
   // It is this page's own state and sends nothing; a workspace the person is no longer in falls back to the default.
@@ -813,6 +821,7 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
                 signedIn={signedIn}
                 onSignedOut={onSignedOut}
                 onShopsRefreshed={onShopsRefreshed}
+                onOpenMac={onOpenMac}
                 close={() => setTop(null)}
               />
             )}
