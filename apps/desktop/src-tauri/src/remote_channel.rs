@@ -49,13 +49,13 @@ use crate::remote_keys::Doc;
 const HELLO: u8 = 0x20;
 const WELCOME: u8 = 0x21;
 const FINISH: u8 = 0x22;
-const VERSION: u8 = 0x01;
+pub(crate) const VERSION: u8 = 0x01;
 const RECORD_TYPE: u8 = 0x30;
 const MORE: u8 = 0x00;
 const LAST: u8 = 0x01;
 /// An uncompressed P-256 public key: `04`, X, Y.
 pub const PUBLIC_KEY_BYTES: usize = 65;
-const HASH_BYTES: usize = 32;
+pub(crate) const HASH_BYTES: usize = 32;
 const TAG_BYTES: usize = 16;
 pub const HELLO_BYTES: usize = 2 + 16 + PUBLIC_KEY_BYTES;
 const WELCOME_CORE_BYTES: usize = 2 + PUBLIC_KEY_BYTES;
@@ -96,14 +96,14 @@ pub mod word {
 }
 
 /// One direction's key and IV. The IV is the only derived value kept as bytes, and is wiped when dropped.
-struct DirectionKeys {
+pub(crate) struct DirectionKeys {
     key: LessSafeKey,
     iv: Zeroizing<[u8; 12]>,
 }
 
-struct HandshakeKeys {
-    phone_confirm: hmac::Key,
-    mac_confirm: hmac::Key,
+pub(crate) struct HandshakeKeys {
+    pub(crate) phone_confirm: hmac::Key,
+    pub(crate) mac_confirm: hmac::Key,
     phone_to_mac: DirectionKeys,
     mac_to_phone: DirectionKeys,
 }
@@ -118,7 +118,7 @@ impl hkdf::KeyType for Len {
 }
 
 /// HKDF-SHA-256 with K as the input keying material and the ECDH secret as the salt (`derive` in keys.ts).
-fn derive(secret: &[u8; 32], ecdh: &[u8], label: &str, th: &[u8; 32], out: &mut [u8]) -> Result<(), &'static str> {
+pub(crate) fn derive(secret: &[u8; 32], ecdh: &[u8], label: &str, th: &[u8; 32], out: &mut [u8]) -> Result<(), &'static str> {
     let prk = hkdf::Salt::new(hkdf::HKDF_SHA256, ecdh).extract(secret);
     let info: [&[u8]; 3] = [label.as_bytes(), &[0], th];
     prk.expand(&info, Len(out.len())).and_then(|okm| okm.fill(out)).map_err(|_| word::INVALID)
@@ -136,7 +136,7 @@ fn direction(secret: &[u8; 32], ecdh: &[u8], purpose: &str, name: &str, th: &[u8
 /// Every key one handshake needs (`handshakeKeys` in keys.ts). The derived bytes are wiped once they are a key, but ring's
 /// key types (`hmac::Key`, `LessSafeKey`) are not wiped on drop: ring offers no way to, so their copies stay in freed
 /// memory until it is used again.
-fn handshake_keys(purpose: &str, secret: &[u8; 32], ecdh: &[u8], th: &[u8; 32]) -> Result<HandshakeKeys, &'static str> {
+pub(crate) fn handshake_keys(purpose: &str, secret: &[u8; 32], ecdh: &[u8], th: &[u8; 32]) -> Result<HandshakeKeys, &'static str> {
     let confirm = |name: &str| -> Result<hmac::Key, &'static str> {
         let mut raw = Zeroizing::new([0u8; 32]);
         derive(secret, ecdh, &format!("manut-remote-v1 {purpose} {name}"), th, &mut *raw)?;
@@ -160,12 +160,12 @@ fn transcript_hash(host: &[u8; 32], hello: &[u8], welcome_core: &[u8]) -> [u8; 3
 }
 
 /// A device id from 16 bytes, in the relay's upper-case 8-4-4-4-12 form (`uuidFromBytes`).
-fn uuid_from_bytes(bytes: &[u8]) -> String {
+pub(crate) fn uuid_from_bytes(bytes: &[u8]) -> String {
     let hex = data_encoding::HEXUPPER.encode(bytes);
     format!("{}-{}-{}-{}-{}", &hex[0..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..32])
 }
 
-fn header(bytes: &[u8], kind: u8, length: usize) -> Result<(), &'static str> {
+pub(crate) fn header(bytes: &[u8], kind: u8, length: usize) -> Result<(), &'static str> {
     if bytes.len() != length || bytes[0] != kind || bytes[1] != VERSION {
         return Err(word::MALFORMED);
     }
@@ -252,7 +252,7 @@ pub struct Channel {
 }
 
 impl Channel {
-    fn mac(device: String, keys: HandshakeKeys) -> Channel {
+    pub(crate) fn mac(device: String, keys: HandshakeKeys) -> Channel {
         Channel {
             device,
             send: keys.mac_to_phone,
@@ -805,7 +805,7 @@ pub(crate) mod tests {
     }
 
     /// A channel from the phone's side, from the same keys the other way round.
-    fn phone_channel(keys: HandshakeKeys) -> Channel {
+    pub(crate) fn phone_channel(keys: HandshakeKeys) -> Channel {
         Channel {
             device: String::new(),
             send: keys.phone_to_mac,

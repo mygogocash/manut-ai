@@ -67,7 +67,7 @@ fn open(streams: &mut Streams, road: &mut FakeRoad, table: &Mutex<Sessions>, str
 fn a_message_the_road_has_no_room_for_is_busy_sends_nothing_and_ends_the_stream() {
     let table = sessions();
     let mut road = FakeRoad::default();
-    let mut streams = Streams::new("data");
+    let mut streams = Streams::new();
     let (_phone, session) = open(&mut streams, &mut road, &table, 7);
     // Room for one frame, and a message of two.
     road.room = Some(1);
@@ -82,7 +82,7 @@ fn a_message_the_road_has_no_room_for_is_busy_sends_nothing_and_ends_the_stream(
 fn a_road_that_refuses_a_frame_halfway_ends_the_stream_rather_than_leave_a_broken_message() {
     let table = sessions();
     let mut road = FakeRoad::default();
-    let mut streams = Streams::new("data");
+    let mut streams = Streams::new();
     let (_phone, session) = open(&mut streams, &mut road, &table, 7);
     road.takes = Some(1);
     let two_frames = vec![0u8; crate::remote_channel::MAX_CHUNK_BYTES + 1];
@@ -95,7 +95,7 @@ fn a_road_that_refuses_a_frame_halfway_ends_the_stream_rather_than_leave_a_broke
 fn the_page_closes_only_what_it_was_handed_and_the_switch_going_off_ends_every_stream() {
     let table = sessions();
     let mut road = FakeRoad::default();
-    let mut streams = Streams::new("data");
+    let mut streams = Streams::new();
     let (sink, events) = page();
     streams.attach(sink, &|_| false, &mut road, &table);
     open(&mut streams, &mut road, &table, 7);
@@ -111,7 +111,7 @@ fn the_page_closes_only_what_it_was_handed_and_the_switch_going_off_ends_every_s
 fn streams_past_their_limit_are_closed_at_once() {
     let table = sessions();
     let mut road = FakeRoad::default();
-    let mut streams = Streams::new("data");
+    let mut streams = Streams::new();
     for stream in 0..STREAMS_MAX as u32 {
         streams.on_open(stream, DEVICE.into(), true, &mut road, &table);
     }
@@ -125,7 +125,7 @@ fn streams_past_their_limit_are_closed_at_once() {
 fn the_reload_queue_holds_its_limit_and_one_past_ends_that_phones_stream() {
     let table = sessions();
     let mut road = FakeRoad::default();
-    let mut streams = Streams::new("data");
+    let mut streams = Streams::new();
     let (mut phone, session) = open(&mut streams, &mut road, &table, 7);
     let on = || true;
     // No page attached: every message waits, after the session's own `session` event, which takes one place too.
@@ -148,4 +148,44 @@ fn the_reload_queue_holds_its_limit_and_one_past_ends_that_phones_stream() {
     assert!(snapshot.sessions.is_empty() && snapshot.queued.is_empty());
     assert_eq!(table.lock().unwrap().len(), 0);
     assert!(!table.lock().unwrap().is_shells(session));
+}
+
+/// Item 206h: a stream for the open pairing's door is bound to the pairing and never reaches the page; the page can neither
+/// close it nor send on it, a wire for an older binding reaches nothing, and a stream for any other unknown device is
+/// closed at once.
+#[test]
+fn the_pairings_stream_is_the_shells_and_any_other_unknown_device_is_closed() {
+    use crate::remote_pairing::tests::{page as pairing_page, FakePair, PairPhone};
+    use crate::remote_pairing::{PairWire, Pairing};
+    let table = sessions();
+    let mut road = FakeRoad::default();
+    let mut streams = Streams::new();
+    let pairing = Arc::new(Pairing::new(FakePair::new()));
+    struct NoWire;
+    impl PairWire for NoWire {
+        fn send(&self, _: Vec<Vec<u8>>) -> bool {
+            false
+        }
+        fn close(&self) {}
+    }
+    streams.set_pairing(PairingHook { pairing: pairing.clone(), wire: Box::new(|_, _| Arc::new(NoWire)) });
+    let (sink, events) = page();
+    streams.attach(sink, &|_| false, &mut road, &table);
+    let started = pairing.start(None, pairing_page().0, Instant::now()).unwrap();
+    let mut phone = PairPhone::scan(&started.link);
+    streams.on_open(5, "0A0B0C0D-0E0F-4A1B-8C2D-3E4F5A6B7C8D".into(), true, &mut road, &table);
+    assert_eq!(road.closed, vec![5], "a device neither kept nor the pairing's door");
+    streams.on_open(6, phone.door_id.clone(), true, &mut road, &table);
+    assert!(streams.is_pairing(6));
+    let on = || true;
+    streams.on_frame(6, &phone.commit(), &on, &mut road, &table);
+    assert_eq!(road.frames.len(), 1, "the Mac's key went back on the road");
+    assert!(events.lock().unwrap().is_empty(), "the page was told nothing");
+    assert!(!streams.page_close(6, &mut road, &table), "the page cannot close a stream it was never handed");
+    assert_eq!(streams.page_message(6, 0, b"x", &mut road, &table), Err("closed"));
+    assert!(!streams.pairing_send(6, 999, &[vec![1]], &mut road, &table), "a wire for another binding reaches nothing");
+    assert!(streams.is_pairing(6));
+    // The road ending the stream tells the pairing, which was waiting for the phone's proof.
+    streams.closed_by_road(6, "closed", &table);
+    assert_eq!(pairing.open_generation(), None);
 }

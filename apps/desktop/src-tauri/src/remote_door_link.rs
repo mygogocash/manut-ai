@@ -8,8 +8,8 @@
 //! - A stream for a phone the record keeps is answered here: its hello (admitted only while the switch is on, read inside
 //!   the session table's lock, and only while the server now running serves phones), its finish, and every record. The
 //!   page is handed the open session and each whole message, and hands back each whole message to send.
-//! - A stream for any other device is the pairing door's: its raw frames still reach the page, which makes a new phone's K
-//!   until row 206h, and the page may send raw frames on that stream only.
+//! - A stream for the open pairing's door is answered by the pairing in the shell (item 206h, `remote_pairing.rs`), and a
+//!   stream for any other device is closed; the page sees no frame of either.
 //! - The door outlives a reload of the page. Main's page beginning to load another lets go of its channel (`detach_page`),
 //!   events queue meanwhile within the same limits as the relay's, and the next page's `tailscale_door_on` or
 //!   `local_door_on` for the same host attaches to the running door instead of making a new one, and is handed the
@@ -20,20 +20,25 @@
 //! gathered first (`Pending`) and handed to the door after the lock is let go, and a stream the door closed asks nothing of
 //! the door. Nothing here is logged, and no error names a key, a token, a frame or a message.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 
 use serde_json::Value;
 
 use crate::lock::LockOrRecover;
 use crate::remote_channel::Sessions;
 use crate::remote_door::{DoorEvents, DoorWire};
-use crate::remote_streams::{Road, Sink, Snapshot, Streams};
+use crate::remote_pairing::{PairWire, Pairing};
+use crate::remote_streams::{PairingHook, Road, Sink, Snapshot, Streams};
 
 /// What the hub reads from the shell at the moment of use. The real one reads the switch and the process's session table;
 /// a test's hands in its own.
 pub trait Env: Send + Sync + 'static {
     fn switch_on(&self) -> bool;
     fn sessions(&self) -> &Mutex<Sessions>;
+    /// The pairing a door's unknown device may belong to (item 206h): the app's one, or a test's.
+    fn pairing(&self) -> Arc<Pairing> {
+        crate::remote_pairing::PAIRING.clone()
+    }
 }
 
 pub struct ShellEnv;
@@ -88,7 +93,15 @@ pub struct Hub {
 
 impl Hub {
     pub fn new(env: Arc<dyn Env>) -> Arc<Hub> {
-        Arc::new(Hub { streams: Mutex::new(Streams::new("data")), wire: Mutex::new(None), env })
+        Arc::new_cyclic(|me: &Weak<Hub>| {
+            let mut streams = Streams::new();
+            let me = me.clone();
+            streams.set_pairing(PairingHook {
+                pairing: env.pairing(),
+                wire: Box::new(move |stream, token| Arc::new(HubWire { hub: me.clone(), stream, token })),
+            });
+            Hub { streams: Mutex::new(streams), wire: Mutex::new(None), env }
+        })
     }
 
     /// The door this hub sends through, given once the door is made (`Door::with_hub`).
@@ -141,11 +154,6 @@ impl Hub {
         self.with(|s, out, sessions| s.page_message(stream, session, message, out, sessions))
     }
 
-    /// One frame of the pairing door's stream; refused for a phone's session and for a stream the door did not open.
-    pub fn page_frame(&self, stream: u32, payload: &[u8]) -> Result<bool, &'static str> {
-        self.with(|s, out, _| s.page_frame(stream, payload, out))
-    }
-
     /// The page ends a stream it was handed; false for any other number, which is left alone.
     pub fn page_close(&self, stream: u32) -> bool {
         self.with(|s, out, sessions| s.page_close(stream, out, sessions))
@@ -185,6 +193,26 @@ impl DoorEvents for Hub {
     fn close(&self, stream: u32, reason: &str) {
         // The door may hold its table of phones here, so nothing is asked of it: `closed_by_road` gathers nothing.
         self.streams.lock_or_recover().closed_by_road(stream, reason, self.env.sessions());
+    }
+}
+
+/// How the pairing reaches its stream on this door outside a frame (item 206h): through the hub, so what it sends is
+/// gathered under the hub's lock and handed to the door after, as everything else is. A hub that is gone takes nothing.
+struct HubWire {
+    hub: Weak<Hub>,
+    stream: u32,
+    token: u64,
+}
+
+impl PairWire for HubWire {
+    fn send(&self, frames: Vec<Vec<u8>>) -> bool {
+        self.hub.upgrade().is_some_and(|hub| hub.with(|s, out, sessions| s.pairing_send(self.stream, self.token, &frames, out, sessions)))
+    }
+
+    fn close(&self) {
+        if let Some(hub) = self.hub.upgrade() {
+            hub.with(|s, out, sessions| s.pairing_close(self.stream, self.token, out, sessions));
+        }
     }
 }
 

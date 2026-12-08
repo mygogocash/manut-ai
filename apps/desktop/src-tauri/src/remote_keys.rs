@@ -551,6 +551,14 @@ pub fn read() -> Result<Option<Zeroizing<String>>, String> {
     };
 }
 
+/// The whole document, K and all, for the shell's own pairing (item 206h); `None` when nothing is kept. Never the page's.
+pub fn read_doc() -> Result<Option<Doc>, String> {
+    #[cfg(target_os = "macos")]
+    return mac::read_doc(&crate::api_link::mac::default_keychain()?).map_err(String::from);
+    #[cfg(not(target_os = "macos"))]
+    return Err("unavailable".into());
+}
+
 /// Makes the relay key in the shell and keeps it, once, only while the switch is on. Refused (`exists`) when one is kept.
 pub fn make_host() -> Result<(), String> {
     gate().require_on()?;
@@ -767,6 +775,21 @@ pub mod mac {
             Some(doc) => page_text(&doc, with_k).map(Some),
             None => Ok(None),
         }
+    }
+
+    /// The whole document, for the shell's own pairing (item 206h, remote_pairing.rs), which needs the host id and how many
+    /// phones are kept; never handed to the page. The gate and the sessions learn from it as from every read.
+    pub fn read_doc(keychain: &SecKeychain) -> Result<Option<Doc>, &'static str> {
+        let _lock = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(held) = super::forget_on_failure(read_item(keychain, ACCOUNT))? else {
+            crate::remote_gate::learn(None);
+            crate::remote_channel::learn(None);
+            return Ok(None);
+        };
+        let doc = parse(&held);
+        crate::remote_gate::learn(doc.as_ref());
+        crate::remote_channel::learn(doc.as_ref());
+        Ok(doc)
     }
 
     /// The relay's challenge signed with the kept relay key; refused for any other message.
