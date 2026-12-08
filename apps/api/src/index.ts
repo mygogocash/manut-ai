@@ -29,7 +29,7 @@ import { ApnsTokenObject } from "./apns-token-object";
 import { HookIndexObject } from "./hook-index";
 import { HookObject } from "./hook-object";
 import { hooksResealRoute } from "./hooks-reseal";
-import { buddyHostedRoute, BUDDY_HOSTED_CHAT_PATH, BUDDY_HOSTED_PATH, buddyHostedSwitchedOn } from "./buddy-hosted";
+import { buddyHostedRoute, BUDDY_HOSTED_CHAT_PATH, BUDDY_HOSTED_PATH, BUDDY_HOSTED_STREAM_PATH, buddyHostedSwitchedOn } from "./buddy-hosted";
 import { chatRoute, isChatPath } from "./chat";
 import { memoryRoute } from "./memory";
 import { modelAdminRoute } from "./model-gateway";
@@ -337,7 +337,8 @@ async function ingressRateGate(request: Request, pathname: string, env: Env, art
   else if (pathname === SEARCH_PATH || pathname === WEB_SEARCH_PATH) binding = env.CHAT_LIMITER;
   // Manut's hosted allowance (buddy-hosted.ts) reads the owner's session, so while it is on every try counts in the chat's
   // bucket; while it is off the routes touch nothing, so nothing is counted either.
-  else if ((pathname === BUDDY_HOSTED_PATH || pathname === BUDDY_HOSTED_CHAT_PATH) && buddyHostedSwitchedOn(env)) {
+  else if ((pathname === BUDDY_HOSTED_PATH || pathname === BUDDY_HOSTED_CHAT_PATH || pathname === BUDDY_HOSTED_STREAM_PATH) &&
+    buddyHostedSwitchedOn(env)) {
     binding = env.CHAT_LIMITER;
   }
   // Any method: the link is a bearer capability, so every probe counts. The
@@ -1038,8 +1039,8 @@ export default {
     const found = await searchRoute(request, url, env);
     if (found) return found;
     // Buddy's hosted free allowance (buddy-hosted.ts): off until BUDDY_HOSTED is "on"; the owner's own session only, and
-    // every call goes through the gateway's hold.
-    const buddyHosted = await buddyHostedRoute(request, url, env);
+    // every call goes through the gateway's hold. A streamed answer's settlement outlives the response (`waitUntil`).
+    const buddyHosted = await buddyHostedRoute(request, url, env, { waitUntil: (work) => ctx.waitUntil(work) });
     if (buddyHosted) return buddyHosted;
 
     // Nam, Pim and Ton (workers.ts). The admin gate above already required both credentials and the exact method; the
