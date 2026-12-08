@@ -75,9 +75,22 @@ export function parseDesignPick(raw: unknown): DesignPick | null {
     component: v.component === null ? null : designText(v.component, policy.componentMax) };
 }
 
+/** Exact `http(s)` origin for a preview frame address, or null for malformed, opaque (`"null"`), credential-bearing, or non-http(s) URLs. */
+function designOrigin(src: string): string | null {
+  try {
+    const url = new URL(src);
+    if ((url.protocol !== "http:" && url.protocol !== "https:") || url.username || url.password) return null;
+    return url.origin && url.origin !== "null" ? url.origin : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Window identity and exact origin are checked before parsing text from the untrusted preview. */
 export function designMessage(event: Pick<MessageEvent, "source" | "origin" | "data">, frame: Window | null, src: string, here: FrameHere): DesignPick | null {
-  if (!frame || event.source !== frame || !("src" in framePlan(src, here)) || event.origin !== new URL(src).origin) return null;
+  if (!frame || event.source !== frame || !("src" in framePlan(src, here))) return null;
+  const origin = designOrigin(src);
+  if (!origin || event.origin !== origin) return null;
   return parseDesignPick(event.data);
 }
 
@@ -87,11 +100,13 @@ export function designArrival(armed: boolean, event: Pick<MessageEvent, "source"
   return armed ? designMessage(event, frame, src, here) : null;
 }
 
-/** Tell the preview's own window that Design is on or off. The target is the preview's exact origin, never "*", so a frame that
- *  has since gone to another address is told nothing, and the message carries no more than the switch. */
+/** Tell the preview's own window that Design is on or off. The target is the preview's exact `http(s)` origin, never "*" or an
+ *  opaque `"null"` origin, so a frame that has since gone to another address or non-http(s) scheme is told nothing. */
 export function sendDesignControl(frame: Pick<Window, "postMessage"> | null | undefined, src: string | null, enabled: boolean): void {
   if (!frame || !src) return;
-  frame.postMessage(JSON.stringify({ type: policy.control, enabled }), new URL(src).origin);
+  const origin = designOrigin(src);
+  if (!origin) return;
+  frame.postMessage(JSON.stringify({ type: policy.control, enabled }), origin);
 }
 
 /** What a chip quotes of a pick, before the box cuts it at 3,000 characters: one sentence saying it is the page's words and

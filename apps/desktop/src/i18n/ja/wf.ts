@@ -146,6 +146,7 @@ export const wf: Record<keyof typeof en, string> = {
   "wf.why.withdrawn": "実行が始まる前に、Webhook のアドレスが停止されました。",
   "wf.why.swapped": "レーンを作っている間に、プロジェクトのフォルダーがリンクに置き換えられたため、何も実行しませんでした。許可したフォルダーかどうか確認してください。",
   "wf.hook.err.save": "この Mac にアドレスを保存できませんでした。もう一度試してください。",
+  "wf.hook.err.stopSave": "この Mac ではアドレスを停止したことを保存できなかったため、まだ有効です。もう一度「停止」を押してください。",
   "wf.hook.mismatch": "このアドレスは、このファイルがいま指定しているものとは別の Webhook 用に作成されました。停止して、新しいアドレスを作成してください。",
   // item 109b: an address whose secret the server can no longer open
   "wf.hook.unreadable.github": "サーバーがこのアドレスの秘密の値を読めなくなったため、届いた配信をすべて断っています。「新しい秘密の値」を押し、新しい値を GitHub の Webhook に貼り付けてください。",

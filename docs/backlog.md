@@ -6,7 +6,7 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 3, ready to build 37, waiting on another item 6, waiting on the owner 24, later 31, parked 4.
+In flight 3, ready to build 35, waiting on another item 6, waiting on the owner 24, later 32, parked 4.
 
 ## In flight (3)
 
@@ -18,7 +18,7 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | 300d | `feat/samples-leftovers` | The last of the old sample world (the owner, 4 Dec; what 300c left): every on-screen or sample use of Baan Mali moves to Northlight Studio (the desktop's code-room spec ... | Sonnet |
 | 310c | `fix/import-parse-shop` | `writesCode` in `importPast/offer.ts` reads `manut.shop` through `parseShop` (#463), now that 300 is on alpha (`docs/decisions/310c-import-parse-shop.md`). Size S | Haiku |
 
-## Ready to build (37)
+## Ready to build (35)
 
 Everything each depends on is done, and nothing waits on the owner.
 
@@ -42,7 +42,6 @@ Everything each depends on is done, and nothing waits on the owner.
 | 237x | Settings › How Manut answers (237d; the canvas's KitForms "Reply language" and BrandVoice's voice the owner picks; `docs/design/redesign/flows/account.md:160`; left with ... | Sonnet |
 | 237y | The canvas fixes 237d found (`docs/decisions/237d-canvas-rest.md`, "Canvas fixes"; standing permission 3; the lead, or a helper given the canvas, each board backed up ... | Sonnet |
 | 247b | What #382 (item 247) left: the side menu's budget pill on Connected (`budget.read` over `GET /v1/budget`, item 237i's shop-session route, with the session of the shop ... | Opus |
-| 271d | Stop a workflow's webhook address when its file is deleted or renamed (item 271c leaves it listed with the addresses that have no workflow, for the person to stop): the ... | Sonnet |
 | 278p | What 278o left: the browser page's Open on that machine for a project the machine lists, not only an open chat's lane (the shared client's `openInEditor({ project })` ... | Sonnet |
 | 293b | What item 293 (#632) left, Kit needing a secret and a key moved out of the code, designed first (`docs/code-editor.md`, "Kit needing a secret, and a key moved out of the ... | Opus |
 | 302b | History search over past Claude Code and Codex conversations and jobs, which are searched by title only (#437), and the time to read 3,000 chats from a real runtime ... | Sonnet |
@@ -51,7 +50,6 @@ Everything each depends on is done, and nothing waits on the owner.
 | 309c | The Mac tab's plain approval titles (left by 309): the phone receives the ask over the relay (`remote/project.ts`) and draws the Mac's raw title with its own words ... | Opus |
 | 311c | An imported chat opens at the message a search found (311b's History row shows the matching line, but the read-only reader opens at the top): scroll the reader to that ... | Sonnet |
 | 311d | The first-launch ChatGPT import step (row 311's "Left"; 310 merged as #463 and 310b as #623): `importPast/offer.ts` offers Bring over on a first launch for someone who ... | Sonnet |
-| 324b | The chat column's states the flows draw and the code lacks (#479): the "1 / 2" flip between a regenerated answer and the one before it (the store keeps no earlier ... | Sonnet |
 | 331d | Share a chat as a read-only link, the rest (#550): the phone's share sheet, and a helper sharing a chat they made (Buddy's chats are all the owner's, so a helper is ... | Sonnet |
 | 331f | A live receipt read (what 331c left): an API route that reads a payment back for the receipt page, and the page drawn for `mode === "live"` instead of sample data only ... | Sonnet |
 | 331h | The desktop's lost answer to a share's decision (#718, `docs/decisions/331f-share-ask.md`): when the decision's response is lost the desktop says "Couldn't create the ... |  |
@@ -102,7 +100,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 331e | Chat links need the owner (#550, #570): turn on `chatLinks` (`PUT /v1/admin/flags`) and set `WEB_ORIGIN` per environment, settle the words of use for sharing a chat and ... | the owner |
 | 332b | The operator console and what the API still sends (#485): four reads the console makes still answer with customers' names and words (`GET /v1/admin/pilot/actions` ... | the owner |
 
-## Later (31)
+## Later (32)
 
 | Item | What |
 | --- | --- |
@@ -130,6 +128,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 275b | The outpost, the rest (#388): a frame-aware sign-in hook on Windows and Linux (macOS only today), and a step never reported, or whose report is taken back, keeps a ... |
 | 289 | The outpost's supervised trial on a real site (`officeExternalWrites`; `docs/browser-control.md`, "Next slices" 1). The owner, 6 Dec: not now, after the pilot ... |
 | 294 | (the owner, 4 Dec 2026: Windows and Android are not a priority yet, so this waits until the owner asks for Windows) A Windows machine, or a Windows runner in CI, for the ... |
+| 324c | Show the folder-permission page (`computer/FolderPermission.tsx`, built in 324b) where a refused folder read is reported: no code path reports one yet, so the work is to ... |
 | 325b | The canvas beside the chat, the rest (#527): Replay as a step-by-step scrubber, Stop queued while offline and "Trying again…" after a failed stop, later steps drawn ... |
 | 326c | The fourth text size, Largest at 125% (#547): decision 326 chose three sizes and made the fourth its own item. Size S |
 | 327b | My team, the rest (#483), each drawn but not built: the invite's approval card, a plan limit on Add, Add pre-filled from chat, a persistent "Needs LINE" line on a tile ... |
@@ -167,7 +166,7 @@ What a merged row says was not verified or is left, usually a real device, accou
 | 233 | Kimi Code, Copilot CLI, Cline and Antigravity project files, Grok's project allow rules, DeepSeek Harness and a person's own agent, one slice each, and each tried with a real sign-in (item 184, the ... |
 | 258 | OpenCode, Grok and Gemini still start a fresh terminal view when switching (`docs/decisions/258-start-sessions.md`) |
 | 265 | multi-pick questions and multi-question interviews (the window shows them as words; main's card answers them) |
-| 271c | a webhook address made for a deleted or renamed workflow stays listed for the person to stop, as 271d.) |
+| 271c | a webhook address made for a deleted or renamed workflow stays listed for the person to stop, done as 271d.) |
 | 272b | telling a harmless ask from a risky one by Kit's verdict |
 | 281 | the picture-and-measure pass in a real window, in light and dark (the type floor, the switch and the progress bar are done in 281b) |
 | 287 | lists for grep, rg, ag, sort, jq and yq and for the commands that go alone only at the higher levels; tree and fd, not installed here, take no option; Claude Code's "ultracode" keyword in a typed ... |

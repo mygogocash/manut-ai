@@ -3,6 +3,7 @@
 // app adds: one list that outlives the page that wrote to it.
 import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { MASK } from "../lib/secrets";
 import { AppToasts, clearToasts, sayToast, toastGone, toastNotes, withdrawToast } from "./toasts";
 
 afterEach(clearToasts);
@@ -123,5 +124,20 @@ describe("the shelf", () => {
     // a screen reader hears the host's sentence for the second, and the kit's "Undo available" for the first
     expect(html).toContain("Nok joined your team");
     expect(html).toContain("Ploy was removed from the team. Undo available.");
+  });
+
+  it("masks secrets in toast text, screen-reader announcements, and action labels", () => {
+    const token = ["ghp", "a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6q7r8"].join("_");
+    const stripe = ["sk", "test", "1234567890abcdef"].join("_");
+    sayToast(`Rejected ${token}`, {
+      say: `Header Bearer ${"X9y8Z7w6".repeat(4)}`,
+      action: { label: `Retry ${stripe}`, run: () => {} },
+    });
+    const html = renderToString(<AppToasts />);
+    expect(html).not.toContain(token);
+    expect(html).not.toContain(stripe);
+    expect(html).not.toContain("X9y8Z7w6");
+    expect(html).toContain(`Rejected ${MASK}`);
+    expect(html).toContain(`Retry ${MASK}`);
   });
 });

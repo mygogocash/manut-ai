@@ -11,6 +11,26 @@ import { Server } from "../remote/serve";
 import { DecisionChallenges } from "@manut/remote-channel";
 
 const bridge: BridgeLike = { connect: async () => {}, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
+const nextTurn = () =>
+  typeof setImmediate === "function"
+    ? new Promise<void>((done) => setImmediate(done))
+    : new Promise<void>((done) => setTimeout(done, 0));
+
+/** Polls an in-process assertion on each event-loop turn instead of vi.waitFor's 50 ms default interval. */
+async function waitUntil(check: () => void, timeoutMs = 1_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  let spins = 0;
+  for (;;) {
+    try {
+      check();
+      return;
+    } catch (err) {
+      if (Date.now() >= deadline) throw err;
+      await (spins++ < 50 ? nextTurn() : new Promise<void>((done) => setTimeout(done, 1)));
+    }
+  }
+}
+
 beforeEach(() => {
   vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {}, removeItem: () => {} });
   resetLanes(); resetKitProjects(); resetKitAsks();
@@ -36,7 +56,7 @@ it.each(["claude", "codex"] as AgentId[])("starts %s with no mode named, so the 
   expect(opened.ok).toBe(true);
   // An old record or a bad UI choice cannot select the initial agent mode for Work.
   s.sessions.getState().list[0].mode = agent === "claude" ? "acceptEdits" : "auto";
-  await vi.waitFor(() => expect(s.chatStart).toHaveBeenCalledTimes(1));
+  await waitUntil(() => expect(s.chatStart).toHaveBeenCalledTimes(1));
   expect(s.chatStart.mock.calls[0][7]).toBeUndefined();
   expect(s.laneWorktree).toHaveBeenCalledTimes(1);
   expect(s.store.getState().selectedBot).toBe(selected);
@@ -46,7 +66,7 @@ it("shows the first message of work asked for from elsewhere as a posted row: an
   const s = await setup();
   const opened = await s.open();
   if (!opened.ok) throw new Error("not queued");
-  await vi.waitFor(() => expect(s.chatStart).toHaveBeenCalledTimes(1));
+  await waitUntil(() => expect(s.chatStart).toHaveBeenCalledTimes(1));
   const rows = s.store.getState().chats[`agent:${opened.id}`].items.filter((i) => i.kind === "user");
   expect(rows).toMatchObject([{ text: "Check the build", posted: true }]);
 });
@@ -55,12 +75,12 @@ it("queues behind the shared cap, cannot start through the draft button, and lau
   const s = await setup();
   const a = await s.open(); const b = await s.open(); const c = await s.open("codex");
   if (!a.ok || !b.ok || !c.ok) throw new Error("drafts failed");
-  await vi.waitFor(() => expect(s.chatStart).toHaveBeenCalledTimes(2));
+  await waitUntil(() => expect(s.chatStart).toHaveBeenCalledTimes(2));
   expect(s.sessions.taskLaneWaiting(c.id)).toBe(true);
   expect(s.sessions.machineLoad()).toEqual({ working: 2, waiting: 1 });
   expect(await s.sessions.start(c.id, "bypass")).toBe(false);
   s.sinks.get(a.id)!({ event: "turn.end", outcome: "done" });
-  await vi.waitFor(() => expect(s.chatStart).toHaveBeenCalledTimes(3));
+  await waitUntil(() => expect(s.chatStart).toHaveBeenCalledTimes(3));
   expect(s.chatStart.mock.calls[2][7]).toBeUndefined();
 });
 
@@ -72,7 +92,7 @@ it("checks authority after waiting and after folder creation, before launching t
     const opened = await s.open("claude", () => allowed ? null : "level");
     if (!duringFolder) allowed = false;
     if (!opened.ok) throw new Error("not queued");
-    await vi.waitFor(() => expect(s.sessions.getState().list.find((r) => r.id === opened.id)?.status).toBe("failed"));
+    await waitUntil(() => expect(s.sessions.getState().list.find((r) => r.id === opened.id)?.status).toBe("failed"));
     expect(s.chatStart).not.toHaveBeenCalled();
   }
 });
@@ -83,7 +103,7 @@ it("rechecks authority after the branch read and before creating a folder", asyn
   s.host.branch = async () => { allowed = false; return "main"; };
   const opened = await s.open("claude", () => allowed ? null : "level");
   if (!opened.ok) throw new Error("not queued");
-  await vi.waitFor(() => expect(s.sessions.getState().list).toHaveLength(0));
+  await waitUntil(() => expect(s.sessions.getState().list).toHaveLength(0));
   expect(s.laneWorktree).not.toHaveBeenCalled();
   expect(s.chatStart).not.toHaveBeenCalled();
 });
@@ -92,7 +112,7 @@ it("routes words while a machine ask waits, exposes that ask to all connections,
   const s = await setup();
   const opened = await s.open();
   if (!opened.ok) throw new Error("not queued");
-  await vi.waitFor(() => expect(s.chatStart).toHaveBeenCalledTimes(1));
+  await waitUntil(() => expect(s.chatStart).toHaveBeenCalledTimes(1));
   const id = opened.id, chat = `agent:${id}`;
   s.sinks.get(id)!({ event: "approval.request", request_id: "push", title: "Push", command: "git push", choices: ["once", "deny"] });
   const asks = fromStore(s.store).get(chat)!.items.filter((i) => i.kind === "approval");
@@ -111,7 +131,7 @@ it("hands a phone's text file to the agent as the composer's attach does, holds 
   const s = await setup();
   const opened = await s.open();
   if (!opened.ok) throw new Error("not queued");
-  await vi.waitFor(() => expect(s.chatStart).toHaveBeenCalledTimes(1));
+  await waitUntil(() => expect(s.chatStart).toHaveBeenCalledTimes(1));
   const id = opened.id, chat = `agent:${id}`;
   s.chatInput.mockClear();
   const file = { name: "notes.txt", text: "ราคา 120 บาท" };
@@ -143,7 +163,7 @@ it("asks the phone's grant again after the file is saved, and hands over nothing
   const s = await setup();
   const opened = await s.open();
   if (!opened.ok) throw new Error("not queued");
-  await vi.waitFor(() => expect(s.chatStart).toHaveBeenCalledTimes(1));
+  await waitUntil(() => expect(s.chatStart).toHaveBeenCalledTimes(1));
   const id = opened.id, chat = `agent:${id}`;
   s.sinks.get(id)!({ event: "turn.start" });
   s.sinks.get(id)!({ event: "turn.end", reason: "done" } as unknown as ChatEvent);
@@ -163,7 +183,7 @@ it("holds a file instead of steering it in when a turn began while it was being 
   const s = await setup();
   const opened = await s.open();
   if (!opened.ok) throw new Error("not queued");
-  await vi.waitFor(() => expect(s.chatStart).toHaveBeenCalledTimes(1));
+  await waitUntil(() => expect(s.chatStart).toHaveBeenCalledTimes(1));
   const id = opened.id;
   s.sinks.get(id)!({ event: "turn.start" });
   s.sinks.get(id)!({ event: "turn.end", reason: "done" } as unknown as ChatEvent);
@@ -179,7 +199,7 @@ it("keeps a held file's bubble record when Steer takes it in mid-turn (item 343b
   vi.stubGlobal("localStorage", { getItem: () => null, setItem: (_k: string, v: string) => void stored.push(v), removeItem: () => {} });
   const opened = await s.open();
   if (!opened.ok) throw new Error("not queued");
-  await vi.waitFor(() => expect(s.chatStart).toHaveBeenCalledTimes(1));
+  await waitUntil(() => expect(s.chatStart).toHaveBeenCalledTimes(1));
   const id = opened.id;
   s.sinks.get(id)!({ event: "turn.start" });
   expect(await s.sessions.routeFile(id, "Read this", { name: "notes.txt", text: "words" })).toBeNull();
@@ -195,7 +215,7 @@ it("keeps a text file named like a picture as a named path, never an image block
   const s = await setup();
   const opened = await s.open();
   if (!opened.ok) throw new Error("not queued");
-  await vi.waitFor(() => expect(s.chatStart).toHaveBeenCalledTimes(1));
+  await waitUntil(() => expect(s.chatStart).toHaveBeenCalledTimes(1));
   const id = opened.id;
   s.sinks.get(id)!({ event: "turn.start" });
   s.sinks.get(id)!({ event: "turn.end", reason: "done" } as unknown as ChatEvent);
@@ -210,7 +230,7 @@ it("asks the phone's grant once more after the rewind snapshot, and sends nothin
   const s = await setup();
   const opened = await s.open();
   if (!opened.ok) throw new Error("not queued");
-  await vi.waitFor(() => expect(s.chatStart).toHaveBeenCalledTimes(1));
+  await waitUntil(() => expect(s.chatStart).toHaveBeenCalledTimes(1));
   const id = opened.id;
   s.sinks.get(id)!({ event: "turn.start" });
   s.sinks.get(id)!({ event: "turn.end", reason: "done" } as unknown as ChatEvent);
@@ -226,7 +246,7 @@ it("hands nothing to the agent when the session went to its terminal view while 
   const s = await setup();
   const opened = await s.open();
   if (!opened.ok) throw new Error("not queued");
-  await vi.waitFor(() => expect(s.chatStart).toHaveBeenCalledTimes(1));
+  await waitUntil(() => expect(s.chatStart).toHaveBeenCalledTimes(1));
   const id = opened.id;
   s.sinks.get(id)!({ event: "turn.start" });
   s.sinks.get(id)!({ event: "turn.end", reason: "done" } as unknown as ChatEvent);
@@ -240,7 +260,7 @@ it("does not let a turn mark a file still being prepared as read, and lets it on
   const s = await setup();
   const opened = await s.open();
   if (!opened.ok) throw new Error("not queued");
-  await vi.waitFor(() => expect(s.chatStart).toHaveBeenCalledTimes(1));
+  await waitUntil(() => expect(s.chatStart).toHaveBeenCalledTimes(1));
   const id = opened.id, bot = `agent:${id}`;
   const rows = () => s.store.getState().chats[bot].items.filter((i) => i.kind === "user") as { id: string; readAt?: number; preparing?: boolean }[];
   // File A is already with the agent; file B still waits on its rewind snapshot, and is the newest row.
@@ -259,7 +279,7 @@ it("holds back a file when a turn began during the rewind snapshot, and forgets 
   vi.stubGlobal("localStorage", { getItem: () => null, setItem: (_k: string, v: string) => void stored.push(v), removeItem: () => {} });
   const opened = await s.open();
   if (!opened.ok) throw new Error("not queued");
-  await vi.waitFor(() => expect(s.chatStart).toHaveBeenCalledTimes(1));
+  await waitUntil(() => expect(s.chatStart).toHaveBeenCalledTimes(1));
   const id = opened.id;
   s.sinks.get(id)!({ event: "turn.start" });
   s.sinks.get(id)!({ event: "turn.end", reason: "done" } as unknown as ChatEvent);
@@ -283,7 +303,7 @@ it("holds back a file when a linked Continue with chat began a turn during the r
   const a = await s.open();
   const b = await s.open();
   if (!a.ok || !b.ok) throw new Error("not queued");
-  await vi.waitFor(() => expect(s.chatStart).toHaveBeenCalledTimes(2));
+  await waitUntil(() => expect(s.chatStart).toHaveBeenCalledTimes(2));
   // Chat b continues chat a, and both work in one folder, so only one of them may work at a time.
   const list = s.sessions.getState().list;
   const ra = list.find((r) => r.id === a.id)!, rb = list.find((r) => r.id === b.id)!;
@@ -307,7 +327,7 @@ it("refuses a file when its chat was closed during the rewind snapshot, and writ
   const s = await setup();
   const opened = await s.open();
   if (!opened.ok) throw new Error("not queued");
-  await vi.waitFor(() => expect(s.chatStart).toHaveBeenCalledTimes(1));
+  await waitUntil(() => expect(s.chatStart).toHaveBeenCalledTimes(1));
   const id = opened.id, bot = `agent:${id}`;
   s.sinks.get(id)!({ event: "turn.start" });
   s.sinks.get(id)!({ event: "turn.end", reason: "done" } as unknown as ChatEvent);

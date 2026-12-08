@@ -230,7 +230,14 @@ pub fn from_listing(listing: &str, branch: &str) -> GitSettings {
 
     // git knows a remote by any setting of its own, and takes the only one as the default (git 2.54: one remote named `up`
     // is where a bare push goes)
-    let remotes: BTreeSet<String> = all.iter().filter_map(|e| matches!(split_key(e.key), ("remote", Some(_), _)).then(|| split_key(e.key).1.unwrap_or("").to_string())).collect();
+    // Match each config entry once to extract remote names without splitting every key twice.
+    let remotes: BTreeSet<String> = all
+        .iter()
+        .filter_map(|e| match split_key(e.key) {
+            ("remote", Some(name), _) => Some(name.to_string()),
+            _ => None,
+        })
+        .collect();
     let branch_key = |name: &str| format!("branch.{branch}.{name}");
     let fetch_set = text(&branch_key("remote"));
     let fetch = fetch_set.clone().unwrap_or_else(|| if remotes.len() == 1 { remotes.iter().next().cloned().unwrap_or_default() } else { "origin".into() });

@@ -105,7 +105,15 @@ export function ScheduledPage({ words: w, api }: ScheduledPageProps) {
     if (got.ok) {
       setAsking(null);
       setItems((now) => (now ?? []).map((r) => (r.id === id ? got.value : r)));
-    } else setNote({ id, text: refusalWords(w, got.code) });
+    } else {
+      // The night window changed since the owner confirmed it: the old confirmation is closed and the list is read again,
+      // so turning it on needs a fresh yes for the window now in force, never the same stale one pressed twice.
+      if (got.code === "window_changed") {
+        setAsking(null);
+        void load();
+      }
+      setNote({ id, text: refusalWords(w, got.code) });
+    }
   }
 
   /** Step 1 of Remove, from the Remove button: opens the ask naming this routine. Nothing is removed by opening it. */

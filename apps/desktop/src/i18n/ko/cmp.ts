@@ -24,4 +24,7 @@ export const cmp: Record<keyof typeof en, string> = {
   "cmp.plus.teammate": "팀원",
   "cmp.plus.skills": "스킬",
   "cmp.plus.actions": "작업",
+  "cmp.asFileRoom": "이 글을 파일로 첨부할 공간이 없습니다. 입력창에 이미 파일 {n}개가 있습니다. 하나를 빼고 다시 시도하세요.",
+  "cmp.asFileOne": "여기서는 메시지 하나에 텍스트 파일 하나를 보낼 수 있습니다. 이 입력창에는 이미 하나가 있습니다. 먼저 보내거나 빼 주세요.",
+  "cmp.asFileLong": "Manut은 파일을 최대 {max}자까지 읽을 수 있는데, 이 글은 그보다 깁니다. 줄이거나 나누어 보내 주세요.",
 };

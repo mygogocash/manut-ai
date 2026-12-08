@@ -239,7 +239,7 @@ describe("the tones", () => {
 
   it("each of the five has a file address", () => {
     expect(Object.keys(TONE_URL).sort()).toEqual(["heaven", "highwire", "iridium", "krypton", "kzurbSonar"]);
-    for (const url of Object.values(TONE_URL)) expect(url).toMatch(/Tone-[A-Za-z]+\.wav$/);
+    for (const url of Object.values(TONE_URL)) expect(url).toMatch(/Tone-[A-Za-z]+\.m4a$/);
   });
 });
 

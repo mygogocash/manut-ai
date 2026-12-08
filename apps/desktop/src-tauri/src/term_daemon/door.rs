@@ -1378,6 +1378,7 @@ mod tests {
         let open = || {
             fs::OpenOptions::new()
                 .create(true)
+                .truncate(false)
                 .read(true)
                 .write(true)
                 .open(&path)
@@ -1425,6 +1426,7 @@ mod tests {
         let open = || {
             fs::OpenOptions::new()
                 .create(true)
+                .truncate(false)
                 .read(true)
                 .write(true)
                 .open(&path)
