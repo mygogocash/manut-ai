@@ -3,7 +3,7 @@
 // developer's own), the failure said in the app's own words, no item while no editor is installed, and Settings › Developer ›
 // Editor. Pictures of the menu and the setting go to $MANUT_SHOTS when it is set.
 import { expect, test, type Page } from "@playwright/test";
-import { openCode, openSettings } from "./start";
+import { codeTab, openCode, openSettings } from "./start";
 import { mock, newTerminal, openApp, usePlatform } from "./term-find-helpers";
 
 const ROOT = "/home/you/code/northlight-portal";
@@ -49,6 +49,7 @@ test("a terminal session's menu offers Open in the first editor installed, after
   await newTerminal(page);
   // the session fills the main column; its row is in the Code page's list
   await openCode(page);
+  await codeTab(page, "terminals");
   const row = page.locator(".ss-row.tr").first();
   await row.click({ button: "right" });
   const menu = page.getByTestId("session-row-menu");
@@ -66,6 +67,7 @@ test("the editor the person named is the one it says and opens; one not installe
   await newTerminal(page);
   // the session fills the main column; its row is in the Code page's list
   await openCode(page);
+  await codeTab(page, "terminals");
   await page.locator(".ss-row.tr").first().click({ button: "right" });
   await page.getByTestId("session-open-editor").click();
   await expect.poll(() => opened(page)).toEqual([{ op: "editor", cwd: "/home/you/code/web-app", editor: "zed" }]);
@@ -79,6 +81,7 @@ test("with no editor installed no menu offers it and the palette lists no row fo
   await newTerminal(page);
   // the session fills the main column; its row is in the Code page's list
   await openCode(page);
+  await codeTab(page, "terminals");
   await page.locator(".ss-row.tr").first().click({ button: "right" });
   await expect(page.getByTestId("session-row-menu")).toBeVisible();
   await expect(page.getByTestId("session-open-editor")).toHaveCount(0);
@@ -94,6 +97,7 @@ test("a failed open says why in the row's second line, in the app's own words", 
   await newTerminal(page);
   // the session fills the main column; its row is in the Code page's list
   await openCode(page);
+  await codeTab(page, "terminals");
   await page.locator(".ss-row.tr").first().click({ button: "right" });
   await page.getByTestId("session-open-editor").click();
   await expect.poll(() => opened(page)).toHaveLength(1);

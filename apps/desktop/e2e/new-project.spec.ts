@@ -10,7 +10,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { openCode } from "./start";
+import { codeTab, openCode } from "./start";
 
 const SHOTS = process.env.MANUT_SHOTS || "";
 const SITE = "/home/you/code/baanmali-site";
@@ -40,6 +40,8 @@ async function setup(page: Page, theme: "dark" | "light" = "light", over: Record
   );
   await page.goto("/");
   await openCode(page);
+  // the projects' folders are the Terminals tab's list (item 351)
+  await codeTab(page, "terminals");
 }
 
 const calls = (page: Page) => page.evaluate(() => (((window as any).__manutSessionCalls ?? []) as any[]).filter((c) => ["project.new", "repo.ask", "repo.settle"].includes(c.op)));
@@ -65,7 +67,9 @@ test("a project's own icon shows only as an image, on its folder header and in K
   await expect(img).toBeVisible();
   await expect(img).toHaveAttribute("src", ICON);
   expect(await img.evaluate((e) => e.tagName)).toBe("IMG");
+  await codeTab(page, "lanes");
   await expect(page.getByTestId("kit-panel").getByTestId("project-icon")).toHaveAttribute("src", ICON);
+  await codeTab(page, "terminals");
   // nothing of the file is in the page: no svg element of its, no script, and its script never ran
   expect(await page.evaluate(() => [...document.querySelectorAll("script")].some((s) => s.textContent?.includes("__iconRan")))).toBe(false);
   await page.waitForTimeout(200);

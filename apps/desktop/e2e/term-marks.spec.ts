@@ -10,7 +10,12 @@
 //      marks the row as the bell does (and raises no notification); done without working first marks nothing.
 // Chromium (Playwright's headless shell); nothing here ran in the Tauri window.
 import { expect, test, type Page } from "@playwright/test";
-import { openCode, startDone } from "./start";
+import { codeTab, openCode as openCodePage, startDone } from "./start";
+/** The Code page on its Terminals tab (item 351), where the terminals' list is since the Developer view became one workspace. */
+async function openCode(page: Page): Promise<void> {
+  await openCodePage(page);
+  await codeTab(page, "terminals");
+}
 import { mock, newTerminal, openApp } from "./term-find-helpers";
 
 test.beforeEach(async () => {

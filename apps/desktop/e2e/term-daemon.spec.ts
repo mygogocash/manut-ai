@@ -3,7 +3,12 @@
 // what these specs hold to: ending a person's work is a press, so Stop everything asks first with a card that names how many, a quit
 // with Keep ends nothing, and a page load, a program the helper no longer has and a number that changed end nothing either.
 import { expect, test, type Page } from "@playwright/test";
-import { openCode, openSettings, startDone } from "./start";
+import { codeTab, openCode as openCodePage, openSettings, startDone } from "./start";
+/** The Code page on its Terminals tab (item 351), where the terminals' list is since the Developer view became one workspace. */
+async function openCode(page: Page): Promise<void> {
+  await openCodePage(page);
+  await codeTab(page, "terminals");
+}
 
 const FOLDER = "/home/you/code/web-app";
 const A = "s1-0123456789abcdef";
@@ -239,7 +244,9 @@ test.describe("a terminal the helper kept", () => {
 test.describe("What keeps running", () => {
   test("offers a kept terminal the page has no row for, with Open and Stop, and never one it has a row for", async ({ page }) => {
     await open(page, { on: true, held: [kept(A, { screen: "from the helper\r\n" }), kept(B, { label: "shell", folder: FOLDER })] }, [row("s1", A)]);
-    await openCode(page);
+    await openCodePage(page);
+    // what keeps running is under Kit's panel, on the Lanes tab
+    await codeTab(page, "lanes");
     const list = page.getByTestId("kept-terminals");
     await expect(list).toBeVisible();
     // s1 has a row; only the shell the page has no row for is listed
@@ -255,7 +262,9 @@ test.describe("What keeps running", () => {
 
   test("Open takes it up as a terminal with its screen as it stands", async ({ page }) => {
     await open(page, { on: true, held: [kept(A, { label: "shell", screen: "still here\r\n" })] }, [row("s1")]);
-    await openCode(page);
+    await openCodePage(page);
+    // what keeps running is under Kit's panel, on the Lanes tab
+    await codeTab(page, "lanes");
     await expect(page.getByTestId("kept-row")).toHaveCount(1);
     await page.getByTestId("kept-open").click();
     await expect(page.getByTestId("terminal")).toBeVisible();
