@@ -133,7 +133,7 @@ reload and skipping through the cards. Browser execution and visual verification
 | State | Desktop | Where |
 | --- | --- | --- |
 | Open an existing project: from GitHub or a folder on this Mac; Kit reads it first and changes nothing | Part: a folder can be added and sessions start in it, and plan mode reads without changing. Since item 258, New project's panel also has Open a project from GitHub: a checked GitHub address (or `owner/repo`) cloned by the app's git, with fixed arguments and no shell string, into a new or empty folder inside home, with a running line and git's own words on failure; a private repository needs git's own sign-in. Tried only against a local bare repository, never a real GitHub account (Owner: a real GitHub account; a list of the person's own repositories waits on `gh` signed in) | `sessions/folders.ts`, `src-tauri/src/repo_clone.rs`, `code/NewProject.tsx`, `code/cloneFrom.ts` |
-| The main branch moved: "1 file needs both changes", Let Kit merge, Show me both | Has (this branch): the note "main changed while Kit worked. 1 file needs both changes." sits on the row of each lane whose own base moved, with the files, read in the lane's own folder. Show me both draws what the lane's base changed beside what Kit changed. Let Kit merge sends Kit the ask as a message, to the lane of the row it was pressed on when that lane runs as a chat in the project, else to the project's newest chat (none running: a new session with the ask in its box); Kit's steps then ask through their own cards. The developer's folder keeps a note under Kit's dial, read for the project's default base, while Kit works in it (a session with no folder of its own). See [How the main branch moving is read](#how-the-main-branch-moving-is-read) | `src-tauri/src/git_moved.rs`, `code/moved.ts`, `code/MainMoved.tsx`, `code/useMoved.ts`, `code/Lanes.tsx`, `code/askKit.ts` |
+| The main branch moved: "1 file needs both changes", Let Kit merge, Show me both | Has (this branch): the list's row of each lane whose own base moved has a small mark ("main changed while Kit worked" as its tooltip and label, item 353), and the note "main changed while Kit worked. 1 file needs both changes." is drawn once, at the top of the open lane (`code/LaneMovedBox.tsx`), with the files, read in the lane's own folder. The Board's card still draws the note. Let Kit merge is also in the row's menu, the same handler. Show me both draws what the lane's base changed beside what Kit changed. Let Kit merge sends Kit the ask as a message, to the lane of the row it was pressed on when that lane runs as a chat in the project, else to the project's newest chat (none running: a new session with the ask in its box); Kit's steps then ask through their own cards. The developer's folder keeps a note under Kit's dial, read for the project's default base, while Kit works in it (a session with no folder of its own). See [How the main branch moving is read](#how-the-main-branch-moving-is-read) | `src-tauri/src/git_moved.rs`, `code/moved.ts`, `code/MainMoved.tsx`, `code/useMoved.ts`, `code/Lanes.tsx`, `code/askKit.ts` |
 | A check failed after the pull request: "Pull request 12: lint failed. Tests passed." | Part: Tasks reads a pull request's checks through `gh`, and the lane's top bar says them beside Merge (item 167e) as a count ("2 failing", "1 running", "Checks passed", "No checks"), not each check by name as the board does (Owner: a real GitHub account to try it) | `tasks/TasksPage.tsx`, `tasks/board.ts` (`checksWord`), `code/LaneStep.tsx` |
 | Rewind: pick a turn; the files and the chat go back together | Has (this branch): see [Rewind to before a turn](#rewind-to-before-a-turn) | `sessions/RewindPanel.tsx`, `sessions/rewind.ts`, `src-tauri/src/turn_files.rs` |
 
@@ -260,7 +260,7 @@ The states whose rules are pure functions, with their tests, then the screens th
 - `apps/desktop/src/code/moved.ts`: what that means. The files both sides changed, the shell's answer checked before it is
   believed (and, for a lane, that it is about the lane's own branch), one side's diff as the diff view draws it, and the ask
   Let Kit merge sends. `useMoved.ts` reads it again while the page is open, for a lane's own base or the project's default,
-  `askKit.ts` sends the ask, `MainMoved.tsx` draws it, and `KitPanel.tsx` puts it on each lane's row.
+  `askKit.ts` sends the ask, `MainMoved.tsx` draws it (`LaneMovedBox.tsx` in the open lane, the Board's card, and the project's own note), and `LaneRowLine.tsx` shows a lane's row its mark.
 - `apps/desktop/src/code/preview.ts`: the secrets Kit's changed code reads, by name, and `previewEnv`, the one rule for
   what a preview runs with. `PreviewSample.tsx` draws the Sample row, on the Code page and (without its band, which the chip
   names) under Preview in the pane beside a lane; `needsOfChat` gives one session's.
@@ -786,6 +786,23 @@ Kit's card and Preview's Start show what a package.json script runs (`The build 
 lane's own package.json with any key masked. A session in the developer's own folder shows the name alone, since the
 shell reads only a lane's folder.
 
+### A lane in the list is one row (item 353)
+
+In List a lane is one row of one line, `LANE_ROW_PX` (40) tall (`code/LaneRowLine.tsx`; the card it replaces was about 300px, and
+each lane main had moved under repeated the main-moved box, so three lanes filled a screen). The row holds, in order: a chevron
+that shows the lane's details, the state tag, the title (one line, cut with an ellipsis, the whole title in its tooltip), the
+branch, `+N -M` from what the chat changed, a checks mark (the pull request's checks when the app has read them, else the lane's
+own last run; its words are its tooltip and label), a mark when main moved under the lane, the time since its last change, a lane
+that needs the person's one next step ("Answer Kit", the only button on the row), and the row's menu. Pressing the row, or Enter
+on it, opens the lane; the menu button is its own tab stop.
+
+The menu holds what the card's buttons did, by the same handlers: Let Kit merge (only while main moved under the lane), Put up
+for review (only while no request is open) or Merge for an open one, Remove (only while the agent is not at work), then the pane's
+Diff, Preview and Tests, and the entries it always had. Each keeps the ask or confirmation it has: Put up for review opens the
+draft under the row and sends nothing until Yes, and Remove opens its panel with the folder's numbers. The lines the card carried
+(who works on it, what its state means, the pull request, the ports, the names of the tests that failed, Bring it back) are behind
+the chevron, unchanged. The Board keeps the card.
+
 ### Starting a lane
 
 The Code page's + menu (the Terminals header's +, the empty section's New session, the background menu's New session, ⌘N and
@@ -1214,7 +1231,8 @@ start, so a file changed by hand never starts what the page would refuse.
     with `asks_in` is (its `mode` option, else `session/set_mode`), the running turn stops, its cards expire, and nothing
     is sent until it confirms; one that will not go back gets nothing more. One that opens in a mode named as skipping
     asks (`acp_chat::SKIPS_ASKS`: `acceptEdits`, `auto`, `bypassPermissions`, `dontAsk`, `always-approve`,
-    `auto-review`, `yolo`, `danger-full-access`, `auto_edit`, in any case and spelling) is sent nothing, with the same sentence. An
+    `auto-review`, `yolo`, `danger-full-access`, `auto_edit`, in any case and spelling) is sent nothing, with the same sentence
+    (this stays so for every ACP agent; item 355's Auto, Bypass and Full access are Claude Code and Codex lanes' own). An
     agent that earns more after a real run still becomes a generic ACP row with its own `asks_in`, and the registry then
     lists it as already there.
   - Not done: entries that need an environment variable stay not offered until the owner decides where such secrets live
@@ -3339,6 +3357,49 @@ in the row below; `docs/decisions/101b-grok-muse-chat.md` has the calls.
 folder, never from a lane's, so an agent working in a lane cannot change what is asked. Each list is shown whole on a card and
 runs only on Allow or when that exact list was allowed before for the project
 ([Project commands for a lane](#project-commands-for-a-lane-item-145)).
+
+### A lane's approval levels: Auto, Bypass and Full access (item 355)
+
+The owner, 8 Dec 2026: "for approval should also support bypass and auto mode". Item 355 replaced, for coding lanes only, the
+25 Nov 2026 rule that no mode which skips the asks is offered (`docs/decisions/355-lane-auto-bypass.md`). The approval menu in a
+lane's box now lists:
+
+- **Claude Code:** Ask (`default`), Plan, Accept edits, Auto (`auto`: Claude Code runs the tool calls it judges safe and asks
+  for the rest) and Bypass (`bypassPermissions`: nothing asks).
+- **Codex:** Read-only, Ask, Auto in folder and Full access (`full-access`: approval `never` with the `dangerFullAccess` sandbox,
+  so no asks and no sandbox).
+- No other agent gains a mode. Buddy keeps Ask and Plan (`BUDDY_MODES`, `docs/runtime-adapter.md`), and a person's own ACP agent
+  stays held to the mode it opened in (`acp_chat::SKIPS_ASKS`, item 263, below), unchanged.
+
+**Bypass and Full access, the two that skip every ask** (`skips_every_ask` in `agent_chat/mod.rs`, `skipsEveryAsk` in
+`sessions/controls.ts`):
+
+- **Never a default.** No start takes one (`agent_chat::start_mode` refuses it): a new lane, a workflow's lane (`ASK_MODE`), a
+  helper lane, a copy, a lane the terminal helper keeps, and a lane that comes back after the app restarts all start in Ask
+  (`startAgain`; the saved list keeps every other mode). A workflow's lane is not offered them at all.
+- **A card once per lane.** Picking one opens a card that says the agent will run commands, change files, push and reach the
+  network without asking, that Kit is not asked, and that Manut's own approvals (merging, putting up for review, sending,
+  posting, paying, deleting) still ask through `packages/approval-core`. Its buttons are Cancel, where the focus starts, and
+  Turn on Bypass (or Turn on Full access). Cancel, Esc and a click outside leave the mode as it was. The answer is remembered
+  for that lane in that workspace for as long as the page runs (`sessions/skipAsk.ts`, at most 500 lanes, the oldest
+  forgotten first, which only shows its card again).
+- **Marked while on.** The box's chip names the mode on the warning ground, and the lane's header shows the same word beside
+  its name (`session-skip-mark`). `skipsEveryAsk(agent, mode)` is the helper for the lane row's mark.
+- **The main window alone.** `chat_start` and `chat_input` in `lib.rs` check the calling window themselves and refuse either
+  mode from any other with "… is turned on only from the lane's own approval menu in the main window, and never at a start". The
+  second window's raw calls were already refused, and the phone's remote channel, the palette and a workflow step have no way to
+  set a chat's mode.
+- **Claude Code's Bypass starts the lane again.** Claude Code 2.1.339 refuses `set_permission_mode bypassPermissions` on a
+  process not started with `--allow-dangerously-skip-permissions` ("Cannot set permission mode to bypassPermissions because the
+  session was not launched with …", read from its own binary). No ordinary start carries that flag. So Bypass closes the lane's
+  process and starts it again on its own conversation (`--resume`) with `--permission-mode bypassPermissions` and the flag, on
+  that start alone (`ChatSessions::start_bypass`). It is refused while a turn runs, before the lane has a conversation, and on
+  a lane the terminal helper keeps, and it never runs in the helper, so it ends with the app. A start the shell refuses puts the
+  lane back on its conversation in the mode it was in, with the reason. Leaving Bypass is Claude Code's own switch on that
+  process. Codex's Full access goes with the next turn, like its other presets, and a thread never starts in it
+  (`Codex::starting_in` takes Ask instead).
+- **What still asks.** With Bypass Claude Code asks nothing, so neither Kit's command asks (`ask_tool.rs`) nor Kit's dial is
+  consulted. With Auto, the asks Claude Code still makes reach them as before.
 
 ### A project's own instructions, as text
 

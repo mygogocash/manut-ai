@@ -27,19 +27,35 @@ export interface MainMovedProps {
   both: Both;
   onMerge: () => void;
   onShow: () => void;
+  /** The open lane's box (item 353): the line and the two buttons share a row and the explaining note is left out, so the box leaves the chat
+   *  its room. The files and the two sides are as in the card. */
+  compact?: boolean;
 }
 
 const sideView = (f: SideFile) => (f.binary ? <p className="mut">{t("kit.moved.binary")}</p> : f.lines.length ? <DiffView files={[f]} /> : <p className="mut">—</p>);
 
-export function MainMovedView({ moved, both, onMerge, onShow }: MainMovedProps) {
+export function MainMovedView({ moved, both, onMerge, onShow, compact = false }: MainMovedProps) {
   const shown = moved.files.slice(0, LISTED);
   const rest = moved.files.length - shown.length;
   const open = both.state !== "closed";
+  const buttons = (
+    <div className="chips">
+      <Button kind="primary" onClick={onMerge} testId="kit-moved-merge">
+        {t("kit.moved.merge")}
+      </Button>
+      <Button aria-expanded={open} onClick={onShow} testId="kit-moved-show">
+        {open ? t("kit.moved.hide") : t("kit.moved.show")}
+      </Button>
+    </div>
+  );
   return (
-    <div className="banner kitm" data-testid="kit-moved">
-      <p className="kitm-line" data-testid="kit-moved-line">
-        {moved.files.length === 1 ? t("kit.moved.one", { base: moved.base }) : t("kit.moved.many", { base: moved.base, n: moved.files.length })}
-      </p>
+    <div className={`banner kitm${compact ? " kitm-compact" : ""}`} data-testid="kit-moved">
+      <div className={compact ? "kitm-head" : undefined}>
+        <p className="kitm-line" data-testid="kit-moved-line">
+          {moved.files.length === 1 ? t("kit.moved.one", { base: moved.base }) : t("kit.moved.many", { base: moved.base, n: moved.files.length })}
+        </p>
+        {compact && buttons}
+      </div>
       <ul className="kitm-files mono" data-testid="kit-moved-files">
         {shown.map((f) => (
           <li key={f} title={f}>
@@ -48,15 +64,8 @@ export function MainMovedView({ moved, both, onMerge, onShow }: MainMovedProps) 
         ))}
         {rest > 0 && <li className="mut">{t("kit.moved.moreFiles", { n: rest })}</li>}
       </ul>
-      <div className="chips">
-        <Button kind="primary" onClick={onMerge} testId="kit-moved-merge">
-          {t("kit.moved.merge")}
-        </Button>
-        <Button aria-expanded={open} onClick={onShow} testId="kit-moved-show">
-          {open ? t("kit.moved.hide") : t("kit.moved.show")}
-        </Button>
-      </div>
-      <p className="mut">{t("kit.moved.note")}</p>
+      {!compact && buttons}
+      {!compact && <p className="mut">{t("kit.moved.note")}</p>}
       {both.state === "loading" && (
         <p className="mut" role="status" data-testid="kit-moved-loading">
           {t("kit.moved.loading")}
@@ -94,6 +103,8 @@ export function MainMovedView({ moved, both, onMerge, onShow }: MainMovedProps) 
  *  (none: `root`). `base`, `branch`: a lane's own base and the branch it works on (none: the project's default base, and
  *  whichever branch the folder has checked out). `lane`: the session the ask goes to first. `off`: another row shows it. */
 export interface MainMovedWhere {
+  /** See `MainMovedProps.compact`. */
+  compact?: boolean;
   root: string;
   dir?: string;
   base?: string;
@@ -102,7 +113,13 @@ export interface MainMovedWhere {
   off?: boolean;
 }
 
-export function MainMoved({ root, dir, base, branch, lane, off }: MainMovedWhere) {
+/** Let Kit merge, from the note or from a lane row's menu: the ask goes to the lane's own session first (`lane`), and the session opens, so
+ *  each step Kit then takes asks through its own card. One function so the two places can never ask differently. */
+export function letKitMerge(root: string, moved: Moved, lane?: string): void {
+  void askKit(getSessions(), root, mergeAsk(moved), lane).then((a) => getStore().actions.openSession(a.session));
+}
+
+export function MainMoved({ root, dir, base, branch, lane, off, compact }: MainMovedWhere) {
   // a lane's branch is checked out in its own folder, so git is read there
   const at = dir ?? root;
   const moved = useMoved(at, getHost(), { base, branch, off });
@@ -143,10 +160,8 @@ export function MainMoved({ root, dir, base, branch, lane, off }: MainMovedWhere
       moved={moved}
       both={both}
       onShow={() => setOpen((o) => !o)}
-      onMerge={() => {
-        // to Kit as a message, to this row's lane first: each step Kit takes then asks through its own card
-        void askKit(getSessions(), root, mergeAsk(moved), lane).then((a) => getStore().actions.openSession(a.session));
-      }}
+      onMerge={() => letKitMerge(root, moved, lane)}
+      compact={compact}
     />
   );
 }

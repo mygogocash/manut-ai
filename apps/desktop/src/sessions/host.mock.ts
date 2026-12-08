@@ -9,7 +9,7 @@ import { MockTurnFiles, type MockTurnGlobals, type TurnFilesHost } from "./turnF
 import { botRefusal, mockCheck, mockNewId, type CustomEntry, type CustomList, type CustomPreview, type CustomWhy } from "./custom";
 import { withMine, type RegistryList } from "../settings/agents/acpRegistry";
 import type { AskTool } from "../lib/protocol";
-import { steersOf } from "./controls";
+import { skipsEveryAsk, steersOf } from "./controls";
 import { withoutHelperPolicy } from "../jobs/helperPolicy";
 import { withoutReachNote } from "../jobs/reachList";
 import { withoutShareNote } from "../jobs/shareBlocks";
@@ -358,6 +358,8 @@ export type MockGlobals = MockTurnGlobals & LocalKeepGlobals & {
   /** e2e: what git says of each folder for the main branch moving (src/code/moved.ts; none = the canvas's project, a
    *  lane whose main moved; a folder left out: nothing to say) */
   __manutMoved?: Record<string, GitView>;
+  /** The branches main moved under, when a spec wants only some of a project's lanes moved (item 353); none: every branch the answer is asked for. */
+  __manutMovedOnly?: string[];
   /** e2e: these agents are an old version that never answers in chat mode (the shell's start deadline ends them) */
   __manutMockNoChat?: AgentId[];
   /** ACP agents the mock host treats as signed in (the others of MOCK_SIGNED_OUT answer -32000). */
@@ -1031,6 +1033,9 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
     if (adoptOnly) throw new Error(KEPT_GONE);
     // as the shell's `start_mode`: a mode the agent does not offer starts nothing, and none is its careful one (item 89)
     if (mode !== undefined && !(MOCK_MODES[agent] ?? []).includes(mode)) throw new Error(MOCK_MODES[agent] ? `not a mode Manut AI offers: ${mode}` : `${agent} has no permission mode here (${mode})`);
+    // as the shell's `start_bypass` (item 355): a mode that skips every ask starts only Claude Code's Bypass, on the lane's own
+    // conversation, never a copy and never a kept lane; Codex's Full access is never a start's mode
+    if (skipsEveryAsk(agent, mode) && (agent !== "claude" || !resume || fork || savedKept)) throw new Error(`${mode} is turned on only from the lane's own approval menu in the main window, and never at a start`);
     const c = new MockChat(agent, onEvent, fork ? undefined : resume, cwd, {
       mode: mode ?? MOCK_CAREFUL[agent],
       fork,
@@ -1764,6 +1769,7 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
     // a lane's folder is a worktree of the developer's repository: the base moved there as it did for the developer
     const v = (this.g.__manutMoved ?? { [MOCK_MOVED_ROOT]: MOCK_MOVED })[this.repoOf(cwd)];
     if (!v) return null;
+    if (this.g.__manutMovedOnly && !this.g.__manutMovedOnly.includes(o.branch ?? "")) return null;
     // the diffs of the paths asked for, as the shell gives them (only a path both sides changed)
     const both = (o.show ?? []).flatMap((p) => v.both.filter((b) => b.path === p));
     // as the shell reads it: the branch the folder has checked out now (a lane's own in its folder), against the branch the
@@ -1945,12 +1951,13 @@ const MOCK_CONTROLS: Partial<Record<AgentId, { mode?: string; efforts: string[];
     max: 1_000_000,
   },
 };
-const MOCK_MODES: Partial<Record<AgentId, string[]>> = { claude: ["default", "plan", "acceptEdits"], codex: ["read-only", "ask", "auto"] };
+const MOCK_MODES: Partial<Record<AgentId, string[]>> = { claude: ["default", "plan", "acceptEdits", "auto", "bypassPermissions"], codex: ["read-only", "ask", "auto", "full-access"] };
 /** A Codex mode as the approval policy and sandbox its thread reports (`codex_mode` in src-tauri/src/agent_chat.rs). */
 const CODEX_MOCK_POLICY: Record<string, { approval: string; sandbox: string }> = {
   "read-only": { approval: "on-request", sandbox: "readOnly" },
   ask: { approval: "untrusted", sandbox: "workspaceWrite" },
   auto: { approval: "on-request", sandbox: "workspaceWrite" },
+  "full-access": { approval: "never", sandbox: "dangerFullAccess" },
 };
 /** The mode a chat starts in when the page names none, as the shell's `careful_mode`. */
 const MOCK_CAREFUL: Partial<Record<AgentId, string>> = { claude: "default", codex: "ask" };
@@ -2258,6 +2265,8 @@ class MockChat {
     }
     if (i.kind === "mode") {
       if (!(MOCK_MODES[this.agent] ?? []).includes(i.mode)) throw new Error(`not a mode Manut AI offers: ${i.mode}`);
+      // as the Claude Code adapter: Bypass starts the lane again, it is never switched on a running process (item 355)
+      if (this.agent === "claude" && skipsEveryAsk("claude", i.mode)) throw new Error("Bypass starts the lane again; it is not switched on a running process");
       this.at(20, () => this.emit({ event: "session.info", mode: i.mode }));
       return;
     }

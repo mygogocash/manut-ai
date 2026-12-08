@@ -1080,7 +1080,9 @@ async fn terminal_state(shell: State<'_, Shell>, id: u32) -> Result<Option<termi
 /// one) cross from the UI.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
-async fn chat_start(shell: State<'_, Shell>, agent: String, cwd: String, resume: Option<String>, account: Option<String>, session: Option<String>, suggest: Option<bool>, mode: Option<String>, fork: Option<bool>, adopt_only: Option<bool>, kept: Option<bool>, on_event: Channel<serde_json::Value>) -> Result<u32, String> {
+async fn chat_start(webview: tauri::Webview, shell: State<'_, Shell>, agent: String, cwd: String, resume: Option<String>, account: Option<String>, session: Option<String>, suggest: Option<bool>, mode: Option<String>, fork: Option<bool>, adopt_only: Option<bool>, kept: Option<bool>, on_event: Channel<serde_json::Value>) -> Result<u32, String> {
+    // Item 355: a mode that skips every ask is the main window's alone, checked here in the handler and not only in its page
+    skip_from_main(&webview, &agent, mode.as_deref())?;
     let chats = shell.chats.clone();
     tauri::async_runtime::spawn_blocking(move || {
         // The same account as a terminal session of this agent: its home variable, or nothing ("This computer"), with the
@@ -1110,7 +1112,13 @@ async fn chat_start(shell: State<'_, Shell>, agent: String, cwd: String, resume:
 /// `{kind:"approve", request_id, choice}`, `{kind:"clarify", request_id, answer}`, `{kind:"model", model}`,
 /// `{kind:"mode", mode}` (one of `agent_chat::modes_for`), `{kind:"effort", effort}`.
 #[tauri::command]
-async fn chat_input(shell: State<'_, Shell>, id: u32, input: agent_chat::Input) -> Result<(), String> {
+async fn chat_input(webview: tauri::Webview, shell: State<'_, Shell>, id: u32, input: agent_chat::Input) -> Result<(), String> {
+    // Item 355: a mode that skips every ask is set from the main window's own approval menu alone. The name is checked as either
+    // lane agent's, so no page word about which agent runs the chat decides it; the chat's own adapter then refuses a mode its
+    // agent does not offer (and Claude Code's Bypass, which starts the lane again instead).
+    if let agent_chat::Input::Mode { mode } = &input {
+        skip_from_main(&webview, "", Some(mode))?;
+    }
     let chats = shell.chats.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let mut input = input;
@@ -2648,6 +2656,20 @@ async fn core_sessions_save(webview: tauri::Webview, shell: State<'_, Shell>, at
 
 /// The journal's commands answer main's page only: the second window shows sessions main owns, and reads them through main
 /// until row 221 lets it read the core for the sessions it shows.
+/// Item 355: a mode of `agent` that skips every ask (`agent_chat::skips_every_ask`) is taken only from the main window, whose own
+/// approval menu confirms it once per lane. Any other webview (the second window, the outpost, the preview, a forged label) is
+/// refused with the reason. An empty `agent` checks the mode as either lane agent's (`chat_input`, which names no agent).
+fn skip_from_main(webview: &tauri::Webview, agent: &str, mode: Option<&str>) -> Result<(), String> {
+    skip_from_label(webview.label(), agent, mode)
+}
+
+fn skip_from_label(label: &str, agent: &str, mode: Option<&str>) -> Result<(), String> {
+    let Some(m) = mode else { return Ok(()) };
+    // an unknown agent is checked as both lanes' agents, so a chat the shell lost track of still refuses both names elsewhere
+    let skips = if agent.is_empty() { ["claude", "codex"].iter().any(|a| agent_chat::skips_every_ask(a, m)) } else { agent_chat::skips_every_ask(agent, m) };
+    if skips && label != MAIN { Err(agent_chat::skip_refused(m)) } else { Ok(()) }
+}
+
 fn main_only(webview: &tauri::Webview) -> Result<(), String> {
     if webview.label() == MAIN { Ok(()) } else { Err("only the main window reads the journal or takes up a chat".into()) }
 }
@@ -3679,6 +3701,26 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{allowed_external, past_home_in};
+
+    /// Item 355, call 5: a mode that skips every ask is taken from the main window alone, in `chat_start` and `chat_input` both,
+    /// whichever agent the call names or none; every other mode passes this check as before.
+    #[test]
+    fn only_the_main_window_sets_a_mode_that_skips_every_ask() {
+        use super::skip_from_label;
+        for label in ["secondary", "outpost", "preview", "main-forged", "Main", ""] {
+            for (agent, mode) in [("claude", "bypassPermissions"), ("codex", "full-access"), ("", "bypassPermissions"), ("", "full-access")] {
+                let e = skip_from_label(label, agent, Some(mode)).unwrap_err();
+                assert!(e.contains("only from the lane's own approval menu in the main window"), "{label} {agent} {mode}: {e}");
+            }
+            for (agent, mode) in [("claude", "auto"), ("codex", "auto"), ("claude", "default"), ("codex", "bypassPermissions"), ("", "plan")] {
+                assert_eq!(skip_from_label(label, agent, Some(mode)), Ok(()), "{label} {agent} {mode}");
+            }
+            assert_eq!(skip_from_label(label, "claude", None), Ok(()));
+        }
+        for (agent, mode) in [("claude", "bypassPermissions"), ("codex", "full-access"), ("", "full-access")] {
+            assert_eq!(skip_from_label("main", agent, Some(mode)), Ok(()));
+        }
+    }
 
     /// Rule S12: the page reaches the terminal helper by a read-only status and by one stop that names a count (item 153i),
     /// and otherwise only by item 153f's adoption, switch and quit answer, and by no other command: Stop everything and a

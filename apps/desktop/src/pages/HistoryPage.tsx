@@ -9,6 +9,7 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import { hhmm } from "../app/time";
 import { t, type Key } from "../i18n";
 import type { ShopRow } from "../lib/protocol";
+import type { JobRow } from "../runtime/mission";
 import { helpedShop } from "../lib/shops";
 import { selectSidebarBots, useStore, type Actions, type AppState } from "../state/store";
 import { rowStatus } from "../threads/ThreadTree";
@@ -34,12 +35,13 @@ import { removeEntry } from "../threads/RemoveConversation";
 import { shareLine } from "../sidebar/ShareChat";
 import { useShowingCache } from "../runtime/link";
 import { canRemove } from "../threads/types";
+import { getHost, type PastChat } from "../sessions/host";
 import { AgentMark } from "../sessions/AgentMark";
-import { HISTORY_PER_AGENT, useBroughtOver } from "../importPast/broughtOver";
+import { HISTORY_PER_AGENT, pastNote, searchedPast, useBroughtOver, usePastForSearch } from "../importPast/broughtOver";
 import { canImport } from "../importPast/ImportPast";
 import { openImport } from "../importPast/offer";
 import { MessageIndex, type MessageHit } from "./messageIndex";
-import { fillIndex, indexKey } from "./historySearch";
+import { fillIndex, indexKey, jobKey, jobSources, jobStamp, pastKey, pastSources } from "./historySearch";
 import { historyDays, historyLanes, laneWho, NO_HITS, type HistoryDayView, type HistoryRowView } from "./historyDays";
 export { historyDays, historyLanes, type HistoryDayView, type HistoryRowView };
 
@@ -156,7 +158,7 @@ export function HistoryView({
   onNeeds,
   select = NO_SELECT,
   onImport,
-  pastMore = false,
+  pastMore = "none",
   reading = false,
 }: {
   /** Older chats are still being read for the search: a quiet line says the list may grow (item 302). */
@@ -164,7 +166,7 @@ export function HistoryView({
   /** Bring over… (item 101e): opens the offer of Claude Code and Codex work; not drawn without it */
   onImport?: () => void;
   /** History lists fewer past conversations of an agent than the folders brought over hold: a line under the list says so */
-  pastMore?: boolean;
+  pastMore?: "none" | "newest" | "partial";
   /** The shop shown, when the person only helps there: its past work and its activity log are its owner's, so the page says
    *  whose they are in place of the list, the search and the log's button. */
   helped?: Pick<ShopRow, "name" | "owner"> | null;
@@ -354,23 +356,28 @@ export function HistoryView({
               </ul>
             </section>
           ))
-        ) : hasThreads ? (
-          <p className="none" role="status" data-testid="history-none">
-            {t("history.none", { q: query.trim() })}
-          </p>
-        ) : (
+        ) : hasThreads ? null : (
           <Empty icon={<MenuIcon row="history" />} title={t("history.emptyTitle")} text={t("history.emptyText")} testId="history-empty" />
         )}
-        {reading && (
-          <p className="none" role="status" data-testid="history-reading">
-            {t("history.reading")}
-          </p>
-        )}
-        {pastMore && (
-          <p className="none" data-testid="history-past-more">
-            {t("history.pastMore", { n: HISTORY_PER_AGENT })}
-          </p>
-        )}
+        {/* One polite region that stays mounted, so the move from "reading" to "partial" to "no match" is announced
+            once, and a search with no match and a partial note never uses two live regions. */}
+        <div role="status" aria-live="polite" data-testid="history-search-status">
+          {!days.length && hasThreads && (
+            <p className="none" data-testid="history-none">
+              {t("history.none", { q: query.trim() })}
+            </p>
+          )}
+          {reading && (
+            <p className="none" data-testid="history-reading">
+              {t("history.reading")}
+            </p>
+          )}
+          {pastMore !== "none" && (
+            <p className="none" data-testid="history-past-more">
+              {pastMore === "partial" ? t("history.pastPartial") : t("history.pastMore", { n: HISTORY_PER_AGENT })}
+            </p>
+          )}
+        </div>
         {gptMore && (
           <p className="none" data-testid="history-gpt-more">
             {t("gpt.more", { n: GPT_LISTED })}
@@ -406,7 +413,7 @@ const messageIndex = new MessageIndex();
 
 /** What the typed words find in the messages of every chat, and whether older chats are still being read. Nothing is read until the
  *  person types: an empty box costs nothing. */
-function useMessageHits(s: AppState & Actions, query: string): { hits: ReadonlyMap<string, MessageHit>; reading: boolean } {
+function useMessageHits(s: AppState & Actions, query: string, jobs: readonly JobRow[], past: readonly PastChat[]): { hits: ReadonlyMap<string, MessageHit>; reading: boolean } {
   const [, setRev] = useState(0);
   const [reading, setReading] = useState(false);
   const typed = query.trim() !== "";
@@ -414,21 +421,25 @@ function useMessageHits(s: AppState & Actions, query: string): { hits: ReadonlyM
   const entries = historyEntries(s.threads, members);
   // the rows change as threads come, go or see activity; their stamps say which chats must be read again
   const sig = entries.map((e) => `${e.bot}:${e.row.thread}:${e.row.last ?? e.row.started_at}:${e.row.message_count}`).join("|");
-  const latest = useRef({ s, entries });
-  latest.current = { s, entries };
+  // past conversations and jobs are read too (item 302b); what each looked like says when it is read again
+  const sources = `${past.map((c) => `${pastKey(c)}@${c.at}`).join("|")}#${jobs.map((j) => `${j.id}@${jobStamp(j)}`).join("|")}`;
+  const latest = useRef({ s, entries, past, jobs });
+  latest.current = { s, entries, past, jobs };
   useEffect(() => {
     if (!typed) return;
     let stopped = false;
     setReading(true);
-    const { s: store, entries: rows } = latest.current;
-    void fillIndex(messageIndex, rows, store.chats, (b, th) => store.readThread(b, th), () => !stopped && setRev((n) => n + 1), () => stopped).finally(() => {
+    const { s: store, entries: rows, past: pastNow, jobs: jobsNow } = latest.current;
+    const extra = [...pastSources(pastNow, (c) => getHost().pastMessages(c.agent, c.id, c.cwd)), ...jobSources(jobsNow, (id) => store.missionJob(id))];
+    void fillIndex(messageIndex, rows, store.chats, (b, th) => store.readThread(b, th), () => !stopped && setRev((n) => n + 1), () => stopped, extra).finally(() => {
       if (!stopped) setReading(false);
     });
     return () => {
       stopped = true;
     };
-  }, [typed, sig]);
-  const hits = typed ? messageIndex.search(query, entries.map((e) => indexKey(e.bot, e.row.thread))) : NO_HITS;
+  }, [typed, sig, sources]);
+  const keys = [...entries.map((e) => indexKey(e.bot, e.row.thread)), ...past.map(pastKey), ...jobs.map((j) => jobKey(j.id))];
+  const hits = typed ? messageIndex.search(query, keys) : NO_HITS;
   return { hits, reading: reading && typed };
 }
 
@@ -489,9 +500,16 @@ export function HistoryPage() {
   const marks = useRowMarks();
   const lanes = historyLanes(s, jobs, past.chats);
   const lane = picked !== "all" && !lanes.includes(picked) ? "all" : picked;
-  const { hits, reading } = useMessageHits(s, query);
+  // with words typed, the search lists more past conversations than the page shows (item 302b), and shows the ones it finds
+  const typed = query.trim() !== "";
+  const pastFound = usePastForSearch(typed);
+  const searched = typed ? searchedPast(past.chats, pastFound) : past.chats;
+  const hitsNow = useMessageHits(s, query, jobs, searched);
+  const { hits } = hitsNow;
+  // the search is still reading while the larger list of past conversations has not landed, even when the indexing has caught up
+  const reading = hitsNow.reading || (typed && pastFound.loading);
   const gpt = useGptHits(query, gptHeads);
-  const days = historyDays(s, query, Date.now(), jobs, lane, marks, past.chats, undefined, hits, gpt.hits);
+  const days = historyDays(s, query, Date.now(), jobs, lane, marks, searched, undefined, hits, gpt.hits);
   // the chats of the days, in the order drawn, are one list to select several in (item 94); a job has no marks
   const select = useRowSelect("history", days.flatMap((d) => d.rows.flatMap((r) => (r.rowKey ? [r.rowKey] : []))));
   useSelectionEscape();
@@ -515,7 +533,7 @@ export function HistoryPage() {
       helped={helpedShop(s.shops)}
       onNeeds={() => s.openPage("needs")}
       onImport={canImport() ? () => openImport() : undefined}
-      pastMore={past.more}
+      pastMore={pastNote(past.more, typed, pastFound)}
       reading={reading}
     />
   );
