@@ -34,12 +34,24 @@ export type ChatResult = {
   usage: ChatUsage;
 };
 
+/// One piece of a streamed answer, as the gateway reads it (item 304c): some text; the usage the provider has said so far
+/// (each count when it says it, a later count replacing an earlier one); and the end, with why the model stopped. A stream
+/// that ends without `end` broke part way.
+export type StreamPiece =
+  | { type: "text"; text: string }
+  | { type: "usage"; inputTokens?: number; outputTokens?: number }
+  | { type: "end"; stopReason: string };
+
 export interface ModelProvider {
   readonly id: string;
   /// The setting this provider still needs before it can call a model, or null
   /// when it is ready. The gateway refuses up front while one is missing.
   readonly missing: string | null;
   complete(request: ChatRequest): Promise<ChatResult>;
+  /// The same call, streamed (item 304c). It resolves once the provider has begun to answer, and throws a `ProviderError`,
+  /// as `complete` does, when it never did; the pieces then come as the provider sends them, and stop when `signal` aborts.
+  /// A provider without it cannot stream, and the gateway refuses a streamed call to it before anything is held.
+  stream?(request: ChatRequest, signal: AbortSignal): Promise<AsyncIterable<StreamPiece>>;
 }
 
 /// A call that did not produce a usable answer. Only status codes travel with
@@ -111,8 +123,25 @@ export function standInProvider(): ModelProvider {
         usage: { inputTokens, outputTokens: kept.length },
       };
     },
+    async stream(request, signal) {
+      // The same answer as `complete`, in pieces of a few characters, so a local run shows the words arriving.
+      const whole = await this.complete(request);
+      const characters = [...whole.text];
+      return (async function* (): AsyncGenerator<StreamPiece> {
+        yield { type: "usage", inputTokens: whole.usage.inputTokens };
+        for (let i = 0; i < characters.length && !signal.aborted; i += STAND_IN_PIECE_CHARS) {
+          yield { type: "text", text: characters.slice(i, i + STAND_IN_PIECE_CHARS).join("") };
+        }
+        if (signal.aborted) return;
+        yield { type: "usage", outputTokens: whole.usage.outputTokens };
+        yield { type: "end", stopReason: whole.stopReason };
+      })();
+    },
   };
 }
+
+/// Characters in each piece of the stand-in's streamed answer.
+const STAND_IN_PIECE_CHARS = 4;
 
 /// Anthropic's Messages API, as the `claude-api` skill documents it for raw HTTP
 /// (checked 23 November 2026): POST with `x-api-key`, `anthropic-version` and a
@@ -228,7 +257,110 @@ export function anthropicProvider(
       if (!parsed) throw new ProviderError({ status: 502, retryable: false, billed: true, upstreamStatus: response.status });
       return parsed;
     },
+    async stream(request, signal) {
+      if (!apiKey) throw new ProviderError({ status: 503, code: "not_configured", retryable: false });
+      let response: Response;
+      try {
+        response = await fetchImpl(ANTHROPIC_MESSAGES_URL, {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-api-key": apiKey, "anthropic-version": ANTHROPIC_VERSION },
+          body: JSON.stringify({
+            model: request.model,
+            max_tokens: request.maxOutputTokens,
+            stream: true,
+            ...(request.system === undefined ? {} : { system: request.system }),
+            messages: request.messages.map(anthropicMessage),
+          }),
+          signal: AbortSignal.any([signal, AbortSignal.timeout(ANTHROPIC_TIMEOUT_MS)]),
+        });
+      } catch {
+        // As for `complete`: no answer arrived, so nothing is billed.
+        throw new ProviderError({ status: 503, retryable: true });
+      }
+      if (!response.ok || !response.body) {
+        const retryable = retryableStatus(response);
+        await response.body?.cancel().catch(() => undefined);
+        throw new ProviderError({ status: retryable ? 503 : 502, retryable, upstreamStatus: response.status });
+      }
+      return anthropicPieces(response.body);
+    },
   };
+}
+
+/// The most one server-sent event of Anthropic's stream may hold, in UTF-8 bytes. A text delta is a few tokens, so a line
+/// past this is not a real event; the stream is read as broken there, and the gateway settles it as one.
+export const MAX_STREAM_EVENT_BYTES = 64 * 1024;
+const encoder = new TextEncoder();
+
+/// The pieces of an Anthropic Messages stream (server-sent events, one `data:` line of JSON each): `message_start` carries
+/// the input count in `message.usage`, each `content_block_delta` of type `text_delta` some text, `message_delta` the
+/// output count so far in `usage` and the stop reason in `delta`, and `message_stop` the end. An `error` event, a line
+/// that is not JSON, or one past `MAX_STREAM_EVENT_BYTES` ends the pieces without an end, which is a broken stream.
+async function* anthropicPieces(body: ReadableStream<Uint8Array>): AsyncGenerator<StreamPiece> {
+  const reader = body.pipeThrough(new TextDecoderStream()).getReader();
+  let held = "";
+  let stopReason = "unknown";
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) return;
+      held += value;
+      let end: number;
+      while ((end = held.indexOf("\n")) >= 0) {
+        const line = held.slice(0, end).replace(/\r$/, "");
+        held = held.slice(end + 1);
+        // Measured whole as well as while it is still arriving (below), so a line that came in one chunk is held to it too.
+        if (encoder.encode(line).byteLength > MAX_STREAM_EVENT_BYTES) return;
+        if (!line.startsWith("data:")) continue;
+        let event: unknown;
+        try {
+          event = JSON.parse(line.slice("data:".length));
+        } catch {
+          return;
+        }
+        if (!isRecord(event)) return;
+        switch (event.type) {
+          case "message_start": {
+            const usage = isRecord(event.message) && isRecord(event.message.usage) ? event.message.usage : null;
+            const input = usage ? inputCount(usage) : null;
+            if (input !== null) yield { type: "usage", inputTokens: input };
+            break;
+          }
+          case "content_block_delta":
+            if (isRecord(event.delta) && event.delta.type === "text_delta" && typeof event.delta.text === "string") {
+              yield { type: "text", text: event.delta.text };
+            }
+            break;
+          case "message_delta": {
+            if (isRecord(event.delta) && typeof event.delta.stop_reason === "string") stopReason = event.delta.stop_reason;
+            const usage = isRecord(event.usage) ? event.usage : null;
+            const output = usage ? count(usage.output_tokens) : null;
+            const input = usage && usage.input_tokens != null ? inputCount(usage) : null;
+            if (output !== null || input !== null) {
+              yield { type: "usage", ...(input === null ? {} : { inputTokens: input }), ...(output === null ? {} : { outputTokens: output }) };
+            }
+            break;
+          }
+          case "message_stop":
+            yield { type: "end", stopReason };
+            return;
+          case "error":
+            return;
+        }
+      }
+      if (encoder.encode(held).byteLength > MAX_STREAM_EVENT_BYTES) return;
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
+}
+
+/// The input count of a usage block, with the cache counts as `readMessage` takes them, or null when unreadable.
+function inputCount(usage: Record<string, unknown>): number | null {
+  const input = count(usage.input_tokens);
+  const cacheWrite = usage.cache_creation_input_tokens == null ? 0 : count(usage.cache_creation_input_tokens);
+  const cacheRead = usage.cache_read_input_tokens == null ? 0 : count(usage.cache_read_input_tokens);
+  return input === null || cacheWrite === null || cacheRead === null ? null : input + 2 * cacheWrite + cacheRead;
 }
 
 function unconfigured(setting: string): ModelProvider {
