@@ -115,7 +115,7 @@ describe("Claude Code's Bypass", () => {
     expect(t.chatStart.mock.calls.map((c) => [c[3], c[7]])).toEqual([[UUID, "bypassPermissions"], [UUID, "acceptEdits"]]);
     expect(t.row(id).mode).toBe("acceptEdits");
     expect(t.row(id).status).toBe("running");
-    expect(t.ss.getState().notes[id]).toBe("Bypass was not turned on: shell said no");
+    expect(t.ss.getState().notes[id]).toBe("Bypass was not turned on: shell said no You can try again.");
   });
 
   test("is not turned on while a turn runs, nor before the lane has a conversation", async () => {
