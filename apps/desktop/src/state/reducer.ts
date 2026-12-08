@@ -203,7 +203,7 @@ export type Action =
   | { type: "ui.roster"; roster: string[] }
   /** A sidebar row moved (drag or ⌥↑/⌥↓): the pin list and roster in their new order. */
   | { type: "ui.order"; pinned: string[]; roster: string[] }
-  | { type: "ui.focusAsk"; bot: string; id: string }
+  | { type: "ui.focusAsk"; bot: string; id: string; button?: boolean }
   /** Opens My team with AddMember pre-filled on a role from chat (item 327b); never adds silently. */
   | { type: "ui.addMemberDraft"; template: string | null; shop: string | null }
   | { type: "ui.addMemberDraft.clear" }
@@ -1207,7 +1207,7 @@ function reduceUi(state: AppState, a: Action): AppState | undefined {
     case "ui.order":
       return { ...state, ui: { ...state.ui, pinned: a.pinned, roster: a.roster } };
     case "ui.focusAsk":
-      return { ...state, ui: { ...state.ui, focusAsk: { bot: a.bot, id: a.id, seq: (state.ui.focusAsk?.seq ?? 0) + 1 } } };
+      return { ...state, ui: { ...state.ui, focusAsk: { bot: a.bot, id: a.id, seq: (state.ui.focusAsk?.seq ?? 0) + 1, ...(a.button ? { button: true } : {}) } } };
     case "ui.addMemberDraft":
       return {
         ...state,

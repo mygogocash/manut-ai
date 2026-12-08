@@ -2,6 +2,7 @@
 // the browser host records what Settings passes to a new lane and stands in for a masked git refusal.
 import { expect, test } from "@playwright/test";
 import { openCode, openSettings } from "./start";
+import { showDetails } from "./lane-rows";
 
 const SHOP = "/home/you/code/northlight-portal";
 const OTHER = "/home/you/code/other";
@@ -60,6 +61,8 @@ test("add, refusal with why, remove, project isolation, persistence and a new la
   }, SHOP);
   await openCode(page);
   const row = page.getByTestId(`lane-${id}`);
+  // the fallback line is among the lines behind the row's chevron
+  await showDetails(page, id);
   await expect(row.getByTestId("lane-sparse-fallback")).toHaveCount(1);
   await expect(row.getByTestId("lane-sparse-fallback")).toHaveText("Whole checkout: git refused the chosen folders. unsupported sparse-checkout credential=••••");
   const call = await page.evaluate(() => (window as any).__manutSessionCalls.find((c: any) => c.op === "lane.worktree"));

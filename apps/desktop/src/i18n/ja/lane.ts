@@ -334,4 +334,9 @@ export const lane: Record<keyof typeof en, string> = {
   "lane.fixAsk": "プルリクエスト #{n} のチェックが失敗しました。何が失敗したかを読んで直し、何を変えたか教えてください。",
   "lane.free": "AI の予算からは費用がかかりません。",
   "lane.atLimit": "プランの上限で止まりました。AI の予算は使いません。",
+  // item 353: a lane as one row in the list
+  "lane.row.moved": "Kit の作業中に {base} が変わりました",
+  "lane.row.details": "詳細を表示",
+  "lane.row.diff": "{added} 行追加、{removed} 行削除",
+  "lane.row.changed": "最後の変更 {time}",
 };

@@ -393,10 +393,14 @@ test("keys: Deny is the first stop of Tab, and Enter or Escape on the card answe
   await page.keyboard.press("Shift+Tab");
   await page.keyboard.press("Shift+Tab");
   expect(await focused()).toBe("Not now");
-  // Escape is the app's Stop, as it was: it may stop the turn, and it never answers the ask
+  // Escape answers nothing, and since item 357 it no longer stops a turn that waits on this ask: the Stop button ends it, so the
+  // next ask below finds the chat idle (the mock refuses an ask for a busy chat)
   await page.keyboard.press("Escape");
   await page.waitForTimeout(300);
   expect(await calls("approval.respond")).toEqual([]);
+  await expect(c).toBeVisible();
+  await page.getByTestId("stop").click();
+  await expect(page.getByTestId("stop")).toHaveCount(0);
   // Enter on a focused answer is that answer, as a click is
   await mock("mock.ask", { bot: "friren", kind: "approval" });
   const next = page.getByTestId("timeline").getByTestId("card-approval");
