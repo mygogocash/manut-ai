@@ -37,6 +37,41 @@ export function mayAnswerHere(role: CloudWorkspace["role"], approval: ShopApprov
   return !isUnknown(kind) && mayDecide(role, kind) && answerable(approval) !== null;
 }
 
+/** The most characters a helper's pass-on note may carry, matching the API's limit (the same 500 as ManutThread's). */
+export const PASS_ON_NOTE_MAX = 500;
+
+/** Whether this card offers Pass on, on the web's own conditions (`passable` in ManutThread): a helper, for a kind a helper
+ *  may not decide, that is open and was not passed on already. A kind a helper may decide is refused by the route with
+ *  `decide_yourself`, so offering Pass on for it would be a button that can never work. */
+export function passableHere(role: CloudWorkspace["role"], approval: ShopApproval): boolean {
+  const kind = approval.record.request.kind;
+  return role === "helper" && !mayAnswerHere(role, approval) && !isUnknown(kind) && !mayDecide("helper", kind) && approval.passedOn === null && approval.standing.state === "open";
+}
+
+/** What a pass-on came to, as the card says it. `done` and `already` are the route's own answers (200, and 409
+ *  `already_passed`); `unclear` is no answer we could read, so the ask is read again before anything is claimed. */
+export type PassOutcome = "done" | "already" | "bad_note" | "failed" | "unclear";
+
+/** Sends one pass-on through the shared client, as ManutThread's `PassOn` does: the route's answer alone decides what is
+ *  said. A 401 means the note was not accepted, so after the account is opened again once it is posted once more. */
+export async function passOnInCloud(client: CloudClient, workspace: string, approval: ShopApproval, note: string): Promise<{ outcome: PassOutcome; sessionEnded: boolean }> {
+  const input = { workspace, requestId: approval.record.request.id, note };
+  for (let attempt = 0; ; attempt += 1) {
+    const sent = await client.passOn(input);
+    if (!sent.ok) return { outcome: "unclear", sessionEnded: false };
+    const answer = sent.value;
+    const err = typeof answer.body === "object" && answer.body !== null ? (answer.body as { error?: unknown }).error : undefined;
+    if (answer.status === 200) return { outcome: "done", sessionEnded: false };
+    if (answer.status === 409 && err === "already_passed") return { outcome: "already", sessionEnded: false };
+    if (answer.status === 401 && err !== "signed_out" && attempt === 0) {
+      await client.workspaces();
+      continue;
+    }
+    if (endsSession(answer)) return { outcome: "failed", sessionEnded: true };
+    return { outcome: err === "bad_note" ? "bad_note" : "failed", sessionEnded: false };
+  }
+}
+
 /** Sends one answer through the shared client, choosing the option by what it does, as `/app/`'s `decideAsk`: a workspace
  *  session that ended answers before the body is read, so it is opened again once and the same answer sent once more. No
  *  answer at all is `unclear`, never taken for one that arrived. */
@@ -150,6 +185,7 @@ async function readFeed(client: CloudClient, shop: string): Promise<ReadOf<{ pos
 }
 
 const EMPTY_OUTCOMES: ReadonlyMap<string, Outcome> = new Map();
+const EMPTY_PASSES: ReadonlyMap<string, PassOutcome> = new Map();
 
 export function useWorkspaceReads({ client, workspace, ended, offline, keepWords, feedWords, reason, clock = Date.now, skipCompanion = false, skipAsks = false }: WorkspaceReadsInput) {
   const owner = workspace?.role === "owner";
@@ -167,6 +203,8 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
   const [sendError, setSendError] = useState<CompanionRefusal | null>(null);
   const [outcomes, setOutcomes] = useState<ReadonlyMap<string, Outcome>>(() => new Map());
   const [deciding, setDeciding] = useState<string | null>(null);
+  const [passes, setPasses] = useState<ReadonlyMap<string, PassOutcome>>(() => new Map());
+  const [passing, setPassing] = useState<string | null>(null);
   // A read that answers after the workspace changed, or after the screen went, changes nothing.
   const generation = useRef(0);
   const endedOnce = useRef(false);
@@ -204,18 +242,19 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
 
   /** The requests that wait, read for one workspace. `mine` is the generation it began under: a read that answers after the
    *  account or workspace changed changes nothing. */
-  const readAsks = useCallback(async (shop: string, mine: number, since: number = erasedNow()): Promise<void> => {
+  const readAsks = useCallback(async (shop: string, mine: number, since: number = erasedNow(), quiet = false): Promise<void> => {
     const still = () => live.current && mine === generation.current;
-    setAsks({ state: "loading" });
+    // A quiet read (after a pass-on) keeps the requests on screen while it runs, so the card and what it says stay put.
+    if (!quiet) setAsks({ state: "loading" });
     const result = await client.approvals(shop, "open");
     if (!still()) return;
-    if (!result.ok) return setAsks({ state: "failed", offline: result.refusal.kind === "offline" });
+    if (!result.ok) return quiet ? undefined : setAsks({ state: "failed", offline: result.refusal.kind === "offline" });
     const listing = readListing(result.value);
     if (!listing.ok) {
       // A 403 other than owner_only ends the session as it does for every other read, though the listing calls it
       // unavailable (CodeRabbit on #571).
       if (listing.why !== "unavailable" || endsSession(result.value)) over();
-      return setAsks({ state: "failed", offline: false });
+      return quiet ? undefined : setAsks({ state: "failed", offline: false });
     }
     const waiting = listing.approvals.filter(isAsk);
     setAsks({ state: "ok", value: waiting });
@@ -282,6 +321,9 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
     setOlder("idle");
     setSending(false);
     setSendError(null);
+    // A pass-on on its way is dropped when it answers (its generation is old), so its busy mark and receipts go now.
+    setPassing(null);
+    setPasses((was) => (was.size === 0 ? was : new Map()));
     setOutcomes((was) => {
       const kept = new Map([...was].filter(([, outcome]) => outcome.kind !== "unclear"));
       return kept.size === was.size ? was : kept;
@@ -421,6 +463,52 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
     if (outcome.kind === "left" || outcome.kind === "session_ended") over();
   }, [client, workspace, deciding, outcomes, over]);
 
+  /** One pass-on of one request, once: the form goes while it is on its way (the ref stops a second press the same tick), and
+   *  the outcome stays on the card. A lost answer is `unclear`: the request is read again, never posted again by itself. */
+  const passInFlight = useRef(false);
+  const passOn = useCallback(async (approval: ShopApproval, note: string) => {
+    if (!workspace || passInFlight.current) return;
+    const shop = workspace.id;
+    const key = askKey(shop, approval);
+    const trimmed = note.trim();
+    // A refusal or a failure leaves the form for another try; only a pass-on the server has taken is never sent again.
+    const before = passes.get(key);
+    if (!passableHere(workspace.role, approval) || before === "done" || before === "already") return;
+    if (trimmed === "" || [...trimmed].length > PASS_ON_NOTE_MAX) {
+      setPasses((was) => new Map(was).set(key, "bad_note"));
+      return;
+    }
+    const mine = generation.current;
+    passInFlight.current = true;
+    setPassing(approval.record.request.id);
+    let result: Awaited<ReturnType<typeof passOnInCloud>>;
+    try {
+      result = await passOnInCloud(client, shop, approval, trimmed);
+    } catch {
+      result = { outcome: "unclear", sessionEnded: false };
+    } finally {
+      passInFlight.current = false;
+    }
+    // A late answer after sign-out, a workspace switch or unmount changes nothing here.
+    if (!live.current || mine !== generation.current || shopNow.current !== shop) return;
+    setPassing(null);
+    if (result.sessionEnded) over();
+    setPasses((was) => new Map(was).set(key, result.outcome));
+    // The server's record is the truth: after a pass-on, a repeat from another device, or an answer that never came, the
+    // requests are read again so the card shows who it was passed on to and with what note, or comes back as it was.
+    if (result.outcome === "done" || result.outcome === "already" || result.outcome === "unclear") {
+      await readAsks(shop, mine, erasedNow(), true);
+      if (!live.current || mine !== generation.current || shopNow.current !== shop) return;
+      if (result.outcome === "unclear") {
+        setPasses((was) => {
+          const kept = new Map(was);
+          kept.delete(key);
+          return kept;
+        });
+      }
+    }
+  }, [client, workspace, passes, over, readAsks, erasedNow]);
+
   const fresh = loadedFor === (workspace?.id ?? null);
   const hidden = <T,>(part: Part<T>): Part<T> => (fresh ? part : { state: "none" });
   return {
@@ -435,7 +523,9 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
     sendError,
     outcomes: fresh ? outcomes : (EMPTY_OUTCOMES as ReadonlyMap<string, Outcome>),
     deciding,
-    retry: load, retryThreads, checkThread, retryAsks, readEarlier, send, decide,
+    passes: fresh ? passes : (EMPTY_PASSES as ReadonlyMap<string, PassOutcome>),
+    passing,
+    retry: load, retryThreads, checkThread, retryAsks, readEarlier, send, decide, passOn,
   };
 }
 
