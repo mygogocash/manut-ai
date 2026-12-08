@@ -70,6 +70,15 @@ function Words({ text }: { text: string }) {
   );
 }
 
+/** Puts the focus on fact `id`'s row once the page has drawn it in its new list. The memory pane is the one place rows carry a
+ *  `data-fact`, and a row that is not there (the list was read again and it moved on) leaves the focus where it is. */
+function focusFact(id: string): void {
+  requestAnimationFrame(() => {
+    const row = document.querySelector<HTMLElement>(`[data-testid="memory-pane"] [data-fact="${CSS.escape(id)}"]`);
+    row?.focus();
+  });
+}
+
 const Band = ({ left, right }: { left: string; right: string }) => (
   <div className="band">
     <span>{left}</span>
@@ -88,6 +97,8 @@ export interface MemoryPaneProps {
   dispatch: (a: MemoryAction) => void;
   onRemember: () => void;
   onConfirm: (id: string) => void;
+  /** "This one", on one side of two facts that disagree */
+  onPick: (id: string) => void;
   /** Save, in the open editor of this fact */
   onCorrect: (id: string) => void;
   /** Forget it, in the open question of this fact */
@@ -96,10 +107,20 @@ export interface MemoryPaneProps {
   onRetry?: () => void;
 }
 
-function FactRow({ fact, p, waiting }: { fact: MemoryFact; p: MemoryPaneProps; waiting: boolean }) {
+/** Which list a row is in, which says what it offers (groupFacts in memory.ts): the team's facts (Correct, Forget), what waits
+ *  (It's true, Forget), one side of a disagreement (This one), a fact to check (Still true, Correct, Forget), and the side the
+ *  owner did not pick (Forget). */
+type RowKind = "known" | "waiting" | "pair" | "check" | "overruled";
+
+const ROW_TEST_ID: Record<RowKind, string> = {
+  known: "fact", waiting: "fact-waiting", pair: "fact-disputed", check: "fact-check", overruled: "fact-overruled",
+};
+
+function FactRow({ fact, p, kind }: { fact: MemoryFact; p: MemoryPaneProps; kind: RowKind }) {
   const { ui, dispatch } = p;
   const ask = ui.ask && ui.ask.fact === fact.id ? ui.ask : null;
-  const row = waiting ? "fact-waiting" : "fact";
+  const waiting = kind !== "known";
+  const row = ROW_TEST_ID[kind];
   const cls = waiting ? "rowl fact waits" : "rowl fact";
   const cancel = () => dispatch({ type: "cancel" });
   // Escape closes the question; an Enter or Escape that only finishes or cancels a composition does nothing (formKeys.ts).
@@ -157,15 +178,39 @@ function FactRow({ fact, p, waiting }: { fact: MemoryFact; p: MemoryPaneProps; w
       </div>
     );
 
+  const forgetButton = (
+    <button type="button" className={kind === "check" ? "lk" : "btn"} disabled={ui.busy} onClick={() => dispatch({ type: "forget", fact: fact.id })} aria-label={`${t("memory.forget")}: ${fact.text}`} data-testid="fact-forget">
+      {t("memory.forget")}
+    </button>
+  );
+  // The row takes the focus (never by Tab) when the owner's answer moves the fact to another list, so focus is not lost with
+  // the button that was pressed (focusFact).
   return (
-    <div className={cls} data-testid={row} data-fact={fact.id}>
+    <div className={cls} data-testid={row} data-fact={fact.id} tabIndex={-1}>
       <div className="grow">
         <div className="strong">
           <Words text={fact.text} />
         </div>
         <div className={waiting ? "small" : "mut small"}>{sourceLine(fact, p.nowMs)}</div>
       </div>
-      {waiting ? (
+      {kind === "pair" ? (
+        <button type="button" className="btn dark" disabled={ui.busy} onClick={() => p.onPick(fact.id)} aria-label={t("memory.doubt.pickLabel", { text: fact.text })} data-testid="fact-pick">
+          {t("memory.doubt.pick")}
+        </button>
+      ) : kind === "check" ? (
+        <>
+          <span className="tag">{t("memory.check.tag")}</span>
+          <button type="button" className="btn dark" disabled={ui.busy} onClick={() => p.onConfirm(fact.id)} aria-label={t("memory.stillTrueLabel", { text: fact.text })} data-testid="fact-still-true">
+            {t("memory.stillTrue")}
+          </button>
+          <button type="button" className="lk" disabled={ui.busy} onClick={() => dispatch({ type: "correct", fact: fact.id, text: fact.text })} aria-label={`${t("memory.correct")}: ${fact.text}`} data-testid="fact-correct">
+            {t("memory.correct")}
+          </button>
+          {forgetButton}
+        </>
+      ) : kind === "overruled" ? (
+        forgetButton
+      ) : waiting ? (
         <>
           <span className="tag">{t("memory.notConfirmed")}</span>
           <button type="button" className="btn dark" disabled={ui.busy} onClick={() => p.onConfirm(fact.id)} data-testid="fact-confirm">
@@ -192,7 +237,7 @@ function FactRow({ fact, p, waiting }: { fact: MemoryFact; p: MemoryPaneProps; w
 function MemoryPane(p: MemoryPaneProps) {
   const { state, ui } = p;
   const loading = state.kind === "loading";
-  const { known, waiting } = state.kind === "ready" ? groupFacts(state.value) : { known: [], waiting: [] };
+  const { known, pairs, check, waiting, overruled } = groupFacts(state.kind === "ready" ? state.value : []);
   return (
     <div className="pane" data-arrive="memory" data-arrive-rows=".rowl.fact" data-testid="memory-pane" aria-busy={loading || undefined}>
       {ui.error && (
@@ -213,16 +258,44 @@ function MemoryPane(p: MemoryPaneProps) {
           ) : (
             <LoadFailed details={state.message} onRetry={p.onRetry ?? (() => {})} testId="memory-failed" />
           ))}
-        {state.kind === "ready" && known.length === 0 && <Empty icon={<MenuIcon row="customize" />} title={t("customize.emptyTitle")} text={t("customize.emptyText")} testId="customize-empty" />}
+        {state.kind === "ready" && state.value.length === 0 && <Empty icon={<MenuIcon row="customize" />} title={t("customize.emptyTitle")} text={t("customize.emptyText")} testId="customize-empty" />}
         {known.map((f) => (
-          <FactRow key={f.id} fact={f} p={p} waiting={false} />
+          <FactRow key={f.id} fact={f} p={p} kind="known" />
         ))}
       </div>
+      {/* Two facts that disagree, each pair shown together and neither used until the owner picks (item 237w). */}
+      {pairs.length > 0 && (
+        <div className="part" data-testid="memory-doubts">
+          <Band left={t("memory.doubt.title")} right={t("memory.doubt.note")} />
+          {pairs.map(([a, b]) => (
+            <div key={`${a.id}:${b.id}`} className="pair" role="group" aria-label={t("memory.doubt.title")} data-testid="memory-pair">
+              <FactRow fact={a} p={p} kind="pair" />
+              <FactRow fact={b} p={p} kind="pair" />
+            </div>
+          ))}
+        </div>
+      )}
+      {check.length > 0 && (
+        <div className="part" data-testid="memory-check">
+          <Band left={t("memory.check.title")} right={t("memory.check.note")} />
+          {check.map((f) => (
+            <FactRow key={f.id} fact={f} p={p} kind="check" />
+          ))}
+        </div>
+      )}
       {waiting.length > 0 && (
         <div className="part" data-testid="memory-waiting">
           <Band left={t("memory.waiting")} right={t("memory.waitingNote")} />
           {waiting.map((f) => (
-            <FactRow key={f.id} fact={f} p={p} waiting />
+            <FactRow key={f.id} fact={f} p={p} kind="waiting" />
+          ))}
+        </div>
+      )}
+      {overruled.length > 0 && (
+        <div className="part" data-testid="memory-overruled">
+          <Band left={t("memory.overruled.title")} right={t("memory.overruled.note")} />
+          {overruled.map((f) => (
+            <FactRow key={f.id} fact={f} p={p} kind="overruled" />
           ))}
         </div>
       )}
@@ -663,6 +736,9 @@ export function CustomizePage() {
     setFacts({ kind: "ready", value: { shop, items: step.facts } });
     memoryDispatch(step.action);
     if (todo.what === "forget" && step.action.type === "done") forgetIntent.current = null;
+    // "It's true", Still true and a pick move the fact to the team's list, and the button pressed goes with its old row: the focus
+    // follows the fact to its new row rather than falling to the page.
+    if ((todo.what === "pick" || todo.what === "confirm") && step.action.type === "done") focusFact(todo.fact);
     if (step.reread) void rereadFacts(at);
   };
   const routine = async (todo: RoutineDo) => {
@@ -781,6 +857,7 @@ export function CustomizePage() {
     dispatch: memoryQuestion,
     onRemember: () => void remember({ what: "remember", text: memoryUi.add }),
     onConfirm: (fact) => void remember({ what: "confirm", fact }),
+    onPick: (fact) => void remember({ what: "pick", fact }),
     onCorrect: (fact) => {
       const ask = memoryUi.ask;
       if (ask?.kind === "correct" && ask.fact === fact) void remember({ what: "correct", fact, text: ask.draft });

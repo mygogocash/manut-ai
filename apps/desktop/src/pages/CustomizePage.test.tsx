@@ -58,6 +58,7 @@ const memoryPane = (state: Load<MemoryFact[]>, over: Partial<MemoryPaneProps> = 
   dispatch: noop,
   onRemember: noop,
   onConfirm: noop,
+  onPick: noop,
   onCorrect: noop,
   onForget: noop,
   ...over,
@@ -96,16 +97,16 @@ describe("the board, as the canvas draws it, on the demo runtime", () => {
 
   it("lists what the team knows with where each fact came from, each with Correct and Forget", async () => {
     const html = await drawDemo();
-    const known = words(between(html, "memory-known", "memory-waiting"));
+    const known = words(between(html, "memory-known", "memory-doubts"));
     expect(known).toContain("What your team knows");
     expect(known).toContain("Where it came from");
     expect(known).toContain("Rush work costs 25% more From your rate card, 3 November");
     expect(known).toContain("Reply warmly and end with ค่ะ Learned from 12 of your edits");
     expect(known).toContain("Brand identity is the most asked for project From the last 90 days of orders");
     expect(known).toContain("A logo project takes about 12 hours From your time sheet in Google Sheets");
-    expect(count(between(html, "memory-known", "memory-waiting"), 'data-testid="fact"')).toBe(4);
-    expect(count(between(html, "memory-known", "memory-waiting"), 'data-testid="fact-correct"')).toBe(4);
-    expect(count(between(html, "memory-known", "memory-waiting"), 'data-testid="fact-forget"')).toBe(4);
+    expect(count(between(html, "memory-known", "memory-doubts"), 'data-testid="fact"')).toBe(4);
+    expect(count(between(html, "memory-known", "memory-doubts"), 'data-testid="fact-correct"')).toBe(4);
+    expect(count(between(html, "memory-known", "memory-doubts"), 'data-testid="fact-forget"')).toBe(4);
   });
 
   it("keeps the order the runtime gave", async () => {
@@ -217,8 +218,9 @@ describe("a waiting fact is never shown as used", () => {
     const facts = await factsOf(rt);
     const strange = [...facts, { ...facts[0], id: "f9", text: "Something new", status: "archived" as MemoryFact["status"] }];
     const html = draw(memoryPane(ready(strange)), routinesPane(ready([])));
-    expect(words(between(html, "memory-known", "memory-waiting"))).not.toContain("Something new");
-    expect(words(between(html, "memory-waiting", "remember-form"))).toContain("Something new");
+    expect(words(between(html, "memory-known", "memory-doubts"))).not.toContain("Something new");
+    // It is shown to be checked (item 237w), with Still true: in doubt, never used.
+    expect(words(between(html, "memory-check", "memory-waiting"))).toContain("Something new");
   });
 
   it("moves a fact into what the team knows once the owner says It's true, and drops the part that waited", async () => {
@@ -295,9 +297,9 @@ describe("Correct and Forget ask once more, in place", () => {
     expect(html).toMatch(/<label[^>]*>New words for this fact<\/label>/);
     expect(html).toMatch(/<button[^>]*data-testid="correct-save"[^>]*>Save<\/button>/);
     expect(html).toMatch(/<button[^>]*data-testid="correct-cancel"[^>]*>Cancel<\/button>/);
-    // the other three known facts and the waiting one still show their own Correct and Forget
-    expect(count(html, 'data-testid="fact-correct"')).toBe(3);
-    expect(count(html, 'data-testid="fact-forget"')).toBe(4);
+    // the other three known facts, the one to check and the waiting one still show their own Correct and Forget
+    expect(count(html, 'data-testid="fact-correct"')).toBe(4);
+    expect(count(html, 'data-testid="fact-forget"')).toBe(5);
     expect(html).not.toContain('data-testid="forget-question"');
   });
 
@@ -322,7 +324,7 @@ describe("Correct and Forget ask once more, in place", () => {
     // the fact is still there, with its words, until the owner answers
     expect(words(html)).toContain("Reply warmly and end with ค่ะ");
     expect(count(html, 'data-testid="forget-question"')).toBe(1);
-    expect(count(html, 'data-testid="fact-forget"')).toBe(4);
+    expect(count(html, 'data-testid="fact-forget"')).toBe(5);
   });
 
   it("asks it of a waiting fact too, in its own row", async () => {
@@ -1101,5 +1103,45 @@ describe("night replies on a routine's card", () => {
       expect(words(between(draw(memoryPane(ready([])), routinesPane(ready(rows), {}, { night: "night-replies" })), "routine-night-says")), l).toContain(t("routines.night.says", { from: "21:00", to: "08:00" }));
     }
     setLang("en");
+  });
+});
+
+describe("Memory's doubts (item 237w), as the StatesSafety board draws them", () => {
+  it("shows two facts that disagree together under Which is right?, each with This one, and neither with the team's facts", async () => {
+    const html = await drawDemo();
+    const known = words(between(html, "memory-known", "memory-doubts"));
+    expect(known).not.toContain("Open until");
+    const doubts = between(html, "memory-doubts", "memory-check");
+    expect(words(doubts)).toContain("Which is right?");
+    expect(words(doubts)).toContain("Neither is used until you pick");
+    expect(count(doubts, 'data-testid="memory-pair"')).toBe(1);
+    expect(doubts).toMatch(/<div[^>]*role="group"[^>]*aria-label="Which is right\?"/);
+    expect(count(doubts, 'data-testid="fact-disputed"')).toBe(2);
+    expect(count(doubts, 'data-testid="fact-pick"')).toBe(2);
+    // Each side is named in its button, and offers nothing that would settle it another way.
+    expect(doubts).toContain('aria-label="This one is right: Open until 6 pm on weekdays"');
+    expect(doubts).toContain('aria-label="This one is right: Open until 8 pm on weekdays"');
+    for (const other of ["fact-confirm", "fact-correct", "fact-forget", "fact-still-true"]) expect(doubts).not.toContain(`data-testid="${other}"`);
+  });
+
+  it("shows a fact whose source changed to be checked, with Still true and Correct, and never with the team's facts", async () => {
+    const html = await drawDemo();
+    expect(words(between(html, "memory-known", "memory-doubts"))).not.toContain("A website takes about 3 weeks");
+    const check = between(html, "memory-check", "memory-waiting");
+    expect(words(check)).toContain("To check");
+    expect(words(check)).toContain("Where it came from changed. Not used until you check");
+    expect(words(check)).toContain("A website takes about 3 weeks");
+    expect(check).toMatch(/<button[^>]*aria-label="Still true: A website takes about 3 weeks"[^>]*data-testid="fact-still-true"[^>]*>Still true<\/button>/);
+    expect(count(check, 'data-testid="fact-correct"')).toBe(1);
+  });
+
+  it("shows the side the owner did not pick apart, with only Forget", () => {
+    const f = (id: string, text: string, status: MemoryFact["status"]): MemoryFact => ({ id, text, status, disputes: null, source: { kind: "owner" }, at: 1, correctedAt: null });
+    const html = draw(memoryPane(ready([f("f1", "Open until 8", "confirmed"), f("f2", "Open until 6", "overruled")])), routinesPane(ready([])));
+    expect(words(between(html, "memory-known", "memory-overruled"))).not.toContain("Open until 6");
+    const overruled = between(html, "memory-overruled", "remember-form");
+    expect(words(overruled)).toContain("Not used You picked the other one");
+    expect(count(overruled, 'data-testid="fact-forget"')).toBe(1);
+    expect(count(overruled, "<button")).toBe(1);
   });
 });

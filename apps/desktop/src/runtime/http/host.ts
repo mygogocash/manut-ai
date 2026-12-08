@@ -2170,6 +2170,10 @@ export class HttpHost {
       // Replay as a test needs a route that runs a task again as a draft that sends nothing, which the API does not have yet
       // (item 237a). The connected runtime's members already draft and never send, so nothing is lost by waiting for it.
       "jobs.replay": notYet,
+      // Trying one step again, skipping it, or starting a stopped job again needs a route the API does not have yet (item 237o):
+      // a job's view here lists no `next`, so the canvas offers none of these and says so, and Do it again with a note
+      // (`jobs.redo`) stays the way to run a member's job again. An op sent anyway is refused in words, never pretended.
+      "jobs.next": notYet,
       "activity.list": async () => {
         const snapshot = await this.current();
         const older = olderOf(snapshot);

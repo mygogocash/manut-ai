@@ -860,11 +860,12 @@ type Memory = {
 type Fact = {
   id: string;               // "f1", "f2", ...: counted per shop and never reused, not even after Forget
   text: string;             // trimmed, 1 to 280 characters (counted by characters, Thai included)
-  status: "confirmed" | "waiting";   // a waiting fact is not used until the owner confirms it
+  status: "confirmed" | "waiting" | "disputed" | "stale" | "overruled";   // only confirmed is used (below)
   createdAt: number;        // epoch milliseconds, as the package keeps them: not the ISO strings used elsewhere here
   updatedAt: number;
   correctedAt?: number;     // set once the owner corrected it
   source: FactSource;       // "Where it came from"
+  disputes?: string;        // a disputed fact's other side, which names it back
 };
 
 type FactSource =
@@ -875,6 +876,27 @@ type FactSource =
   | { kind: "connection"; name: string; detail: string } // "From your cost sheet in Google Sheets"
   | { kind: "customer"; chat: string };                  // something a customer said, by chat reference
 ```
+
+**The states (item 237w, Memory's doubts).** A fact's state is one of a closed set, and only `confirmed` is ever used in a
+reply (the package's `usable`, which `usableFacts` and every prompt builder in `@manut/agent-prompts` read):
+
+- `waiting`: a customer said it. "It's true" makes it confirmed.
+- `disputed`: it and the fact named by `disputes` disagree, and both are held back until the owner picks one
+  (`POST /v1/memory/pick`). A worker makes a disagreement by proposing a fact `against` another (`proposeFact`'s option);
+  from a customer's words that never happens: they wait as any customer's words do, and the other fact is untouched.
+- `stale`: where it came from changed (`doubtFact`, a worker's function with no route). Still true (`confirm`) or
+  Correct makes it confirmed.
+- `overruled`: the side the owner did not pick. Never used, and kept until the owner forgets it through Forget's own
+  approval, since a pick is not a removal.
+
+A state read from storage or the wire that is not one of these reads as `stale`, never as confirmed, and so does a
+disputed fact whose other side is missing or does not name it back (the package's `statusOf` and `normalise`). Records
+written before item 237w hold only `confirmed` and `waiting` and read back unchanged. Only the owner settles a doubt: a
+pick is a route of the owner's session alone, and a confirm, correction or remember that would settle a fact that is
+`disputed`, `stale` or `overruled` (or of a state not known) is refused 403 `owner_only` unless the actor is the owner,
+checked inside the shop's object in the same transaction as the change. "It's true" and Correct on one side of a
+disagreement, and "It's true" on an overruled fact, answer 409 `wrong_state`. Forgetting one side of a disagreement makes
+the other `stale`, not confirmed. The audit log records `memory.picked` and `memory.doubted` by the fact's id.
 
 **What each route does**
 
@@ -897,12 +919,14 @@ Each answers the fact on success (`Fact`, status 200; Forget answers `{ id }`), 
 | --- | --- | --- |
 | 400 | `invalid_text` | The words are missing, not text, blank or over 280 characters |
 | 400 | `invalid_source` | A proposal's source cannot be kept (never from an operator route) |
-| 400 | `invalid_request` | The body is not an object, or `id` is missing, not text or over 64 characters |
+| 400 | `invalid_request` | The body is not an object, or `id` (or a proposal's `against`) is missing, not text or over 64 characters |
+| 403 | `owner_only` | The change would settle a doubt and does not come from the owner's own session (item 237w) |
 | 400 | `tenant_required`, `invalid_json` | No valid tenant; a body that is not JSON |
 | 404 | `not_found` | The shop has no fact with that id |
 | 409 | `already_known` | The shop holds the same words (see below) |
 | 409 | `forgotten` | A proposal for words the owner had the team forget (never from an operator route) |
 | 409 | `full` | The shop already holds 200 facts. Forget one to make room |
+| 409 | `wrong_state` | The fact is not in a state the change applies to: a pick of a fact that is not disputed, "It's true" or Correct on one side of a disagreement, "It's true" on an overruled fact |
 | 413 | `body_too_large` | The body is over 16 KB |
 | 503 | `memory_unavailable` | The shop's object could not be reached or did not answer as it should |
 
@@ -914,6 +938,7 @@ Each answers the fact on success (`Fact`, status 200; Forget answers `{ id }`), 
 | `GET /v1/memory` | none | `Memory` |
 | `POST /v1/memory/remember` | `{ text }` | `Fact` |
 | `POST /v1/memory/confirm` | `{ id }` | `Fact` |
+| `POST /v1/memory/pick` | `{ id }` | `{ fact, overruled }`: "Which is right?", the owner's session only; a helper's session is 403 `owner_only`, and the operator has no route |
 | `POST /v1/memory/correct` | `{ id, text }` | `Fact` |
 | `POST /v1/memory/removal` | `{ id, text }` | `{ request }`, an approval-core `command` naming the fact |
 | `POST /v1/memory/removal/decision` | `{ approval, seenRevision, approve }` | `{ decision }`, the owner's answer settled once |

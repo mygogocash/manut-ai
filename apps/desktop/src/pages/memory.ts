@@ -12,10 +12,40 @@ import { unavailable } from "./load";
 // Where the day is said is the app's own time formatters (src/app/time.ts); the pages keep importing it from here.
 export { dayText };
 
-/** The two lists the page shows. Only a confirmed fact is one the team uses. Anything else waits, which includes a status this
- *  app does not know, so a waiting fact can never be shown as used. */
-export function groupFacts(facts: readonly MemoryFact[]): { known: MemoryFact[]; waiting: MemoryFact[] } {
-  return { known: facts.filter((f) => f.status === "confirmed"), waiting: facts.filter((f) => f.status !== "confirmed") };
+/** What the page shows, by what each fact waits for. Only `known` is used by the team.
+ *  - `pairs`: two facts that disagree, shown together under "Which is right?" (item 237w), each pair once, in the order its
+ *    first side was learned. A disputed fact whose other side is not in the list, or does not name it back, cannot be picked,
+ *    so it goes to `check` instead.
+ *  - `check`: facts whose source changed, with Still true and Correct; any state this app does not know is here too, so a fact
+ *    is never shown as used on a guess.
+ *  - `waiting`: what a customer said, with "It's true".
+ *  - `overruled`: the side of a disagreement the owner did not pick, kept until they forget it. */
+export interface FactGroups {
+  known: MemoryFact[];
+  pairs: [MemoryFact, MemoryFact][];
+  check: MemoryFact[];
+  waiting: MemoryFact[];
+  overruled: MemoryFact[];
+}
+
+export function groupFacts(facts: readonly MemoryFact[]): FactGroups {
+  const byId = new Map(facts.map((f) => [f.id, f]));
+  const groups: FactGroups = { known: [], pairs: [], check: [], waiting: [], overruled: [] };
+  const paired = new Set<string>();
+  for (const f of facts) {
+    if (f.status === "confirmed") groups.known.push(f);
+    else if (f.status === "waiting") groups.waiting.push(f);
+    else if (f.status === "overruled") groups.overruled.push(f);
+    else if (f.status === "disputed") {
+      if (paired.has(f.id)) continue;
+      const other = f.disputes === null ? undefined : byId.get(f.disputes);
+      if (other && other.id !== f.id && other.status === "disputed" && other.disputes === f.id) {
+        groups.pairs.push([f, other]);
+        paired.add(other.id);
+      } else groups.check.push(f);
+    } else groups.check.push(f);
+  }
+  return groups;
 }
 
 /** A fact put in its place after it changed: where it stood, or last when the list did not have it. */
@@ -75,7 +105,7 @@ export type MemoryAction =
   | { type: "add"; text: string }
   | { type: "cancel" }
   | { type: "begin" }
-  | { type: "done"; what: "remember" | "confirm" | "correct" | "forget" }
+  | { type: "done"; what: "remember" | "confirm" | "pick" | "correct" | "forget" }
   | { type: "failed"; message: string }
   /** another shop is shown: nothing asked or typed about the last one stays */
   | { type: "reset" };
@@ -101,7 +131,7 @@ export function memoryReduce(s: MemoryUi, a: MemoryAction): MemoryUi {
     case "done":
       return a.what === "remember"
         ? { ...s, add: "", busy: false, error: null }
-        : a.what === "confirm"
+        : a.what === "confirm" || a.what === "pick"
           ? { ...s, busy: false, error: null }
           : { ...s, ask: null, busy: false, error: null };
     case "failed":
@@ -127,6 +157,7 @@ const REFUSALS = new Map<string, Key>([
   ["invalid_text", "memory.refuse.invalid_text"],
   ["full", "memory.refuse.full"],
   ["not_found", "memory.refuse.not_found"],
+  ["wrong_state", "memory.refuse.wrong_state"],
 ]);
 
 export function refusalText(code: string, message: string, aboutFact = true): string {
@@ -153,6 +184,7 @@ export async function memoryStep<T>(call: () => Promise<T>, aboutFact = true): P
 export interface MemoryCalls {
   memoryRemember(text: string): Promise<{ fact: MemoryFact }>;
   memoryConfirm(fact: string): Promise<{ fact: MemoryFact }>;
+  memoryPick(fact: string): Promise<{ fact: MemoryFact; overruled: MemoryFact }>;
   memoryCorrect(fact: string, text: string): Promise<{ fact: MemoryFact }>;
   memoryForget(fact: string, approval?: string): Promise<{ fact: string }>;
 }
@@ -161,6 +193,7 @@ export interface MemoryCalls {
 export interface MemoryActions {
   memoryRemember(shop: string | null, text: string): Promise<{ fact: MemoryFact }>;
   memoryConfirm(shop: string | null, fact: string): Promise<{ fact: MemoryFact }>;
+  memoryPick(shop: string | null, fact: string): Promise<{ fact: MemoryFact; overruled: MemoryFact }>;
   memoryCorrect(shop: string | null, fact: string, text: string): Promise<{ fact: MemoryFact }>;
   memoryForget(shop: string | null, fact: string, approval?: string): Promise<{ fact: string }>;
 }
@@ -171,6 +204,7 @@ export function memoryCallsFor(actions: MemoryActions, shop: string | null): Mem
   return {
     memoryRemember: (text) => actions.memoryRemember(shop, text),
     memoryConfirm: (fact) => actions.memoryConfirm(shop, fact),
+    memoryPick: (fact) => actions.memoryPick(shop, fact),
     memoryCorrect: (fact, text) => actions.memoryCorrect(shop, fact, text),
     memoryForget: (fact, approval) => actions.memoryForget(shop, fact, approval),
   };
@@ -180,6 +214,7 @@ export function memoryCallsFor(actions: MemoryActions, shop: string | null): Mem
 export type MemoryDo =
   | { what: "remember"; text: string }
   | { what: "confirm"; fact: string }
+  | { what: "pick"; fact: string }
   | { what: "correct"; fact: string; text: string }
   | { what: "forget"; fact: string; approval?: string };
 
@@ -206,6 +241,10 @@ export async function memoryDo(calls: MemoryCalls, facts: readonly MemoryFact[],
         return withFact(facts, (await calls.memoryRemember(todo.text)).fact);
       case "confirm":
         return withFact(facts, (await calls.memoryConfirm(todo.fact)).fact);
+      case "pick": {
+        const { fact, overruled } = await calls.memoryPick(todo.fact);
+        return withFact(withFact(facts, fact), overruled);
+      }
       case "correct":
         return withFact(facts, (await calls.memoryCorrect(todo.fact, todo.text)).fact);
       case "forget":
@@ -213,6 +252,21 @@ export async function memoryDo(calls: MemoryCalls, facts: readonly MemoryFact[],
     }
   }, todo.what !== "remember");
   if (done.ok) return { facts: done.value, action: { type: "done", what: todo.what }, reread: false };
+  if (todo.what === "pick") return pickFailed(facts, done.code);
   const gone = done.code === "not_found" && todo.what !== "remember";
   return { facts: gone ? withoutFact(facts, todo.fact) : [...facts], action: { type: "failed", message: done.message }, reread: MOVED_ON.has(done.code) };
+}
+
+/** The codes that leave it unknown whether a change was made: the request may have reached the API and its answer was lost, or
+ *  the answer could not be read. */
+const OUTCOME_UNKNOWN = new Set(["unavailable", "offline", "internal"]);
+
+/** A pick that did not go (item 237w). Refused, nothing changed: both sides stay in doubt, exactly as they were, with a line
+ *  saying so and the two choices still there to try again. Its answer lost: it is not said to be done or undone, the line says
+ *  the choice could not be confirmed, and the list is read again to see. A fact that is gone, or a list that moved on, is read
+ *  again too. */
+function pickFailed(facts: readonly MemoryFact[], code: string): MemoryStep {
+  const unknown = OUTCOME_UNKNOWN.has(code);
+  const message = t(unknown ? "memory.doubt.lost" : "memory.doubt.refused");
+  return { facts: [...facts], action: { type: "failed", message }, reread: unknown || MOVED_ON.has(code) || code === "wrong_state" };
 }

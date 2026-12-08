@@ -123,6 +123,8 @@ const AUDIT_ACTIONS: Readonly<Record<string, (entry: AuditEntry, context: AuditC
   "memory.confirmed": () => "confirmed a fact as true",
   "memory.corrected": () => "corrected a fact",
   "memory.forgotten": () => "made the team forget a fact",
+  "memory.picked": () => "picked which of two facts is right",
+  "memory.doubted": () => "marked a fact to be checked, since where it came from changed",
   // The team's routines and setup (docs/pilot-api.md, "Routines" and "Shop templates"), by id only.
   "routine.created": () => "made a routine",
   "routine.paused": () => "paused a routine",
