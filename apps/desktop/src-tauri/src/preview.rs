@@ -581,8 +581,15 @@ fn line_text(raw: &[u8]) -> String {
     text.rsplit('\r').next().unwrap_or("").to_string()
 }
 
-/// Reads `r` to its end, handing each line to `tx`.
-fn read_lines(mut r: impl Read, tx: mpsc::Sender<String>) {
+/// Output stream origin preserved alongside each raw line so one pipe cannot corrupt the other pipe's PEM key-block state.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Pipe {
+    Stdout,
+    Stderr,
+}
+
+/// Reads `r` to its end, handing each tagged line to `tx`.
+fn read_lines(mut r: impl Read, pipe: Pipe, tx: mpsc::Sender<(Pipe, String)>) {
     let mut lines = Lines::default();
     let mut buf = [0u8; 8 * 1024];
     let mut out = Vec::new();
@@ -592,7 +599,7 @@ fn read_lines(mut r: impl Read, tx: mpsc::Sender<String>) {
             Ok(n) => {
                 lines.push(&buf[..n], &mut out);
                 for l in out.drain(..) {
-                    if tx.send(l).is_err() {
+                    if tx.send((pipe, l)).is_err() {
                         return;
                     }
                 }
@@ -601,7 +608,7 @@ fn read_lines(mut r: impl Read, tx: mpsc::Sender<String>) {
     }
     lines.end(&mut out);
     for l in out {
-        let _ = tx.send(l);
+        let _ = tx.send((pipe, l));
     }
 }
 
@@ -627,8 +634,10 @@ struct StreamState {
     /// First masked printed-address marker seen anywhere in the run, preserving `printedAddress` (which blocks listener
     /// fallback for non-loopback servers) even if more than `HISTORY_LINES` lines follow and no loopback URL ever prints.
     first_address_line: Option<String>,
-    /// True while a private key block opened by `mask::opens_key_block` continues across subsequent output lines/batches.
-    in_key_block: bool,
+    /// True while a private key block opened on stdout continues across subsequent stdout lines/batches.
+    in_stdout_key_block: bool,
+    /// True while a private key block opened on stderr continues across subsequent stderr lines/batches.
+    in_stderr_key_block: bool,
     /// Exit status recorded once the process finishes.
     exit: Option<PreviewExit>,
     /// True once exit has been delivered to a page or the entry has been reaped.
@@ -643,19 +652,35 @@ impl StreamState {
             lines: VecDeque::new(),
             first_loopback_url: None,
             first_address_line: None,
-            in_key_block: false,
+            in_stdout_key_block: false,
+            in_stderr_key_block: false,
             exit: None,
             closed: false,
         }
     }
 
-    /// Masks raw shell output lines once (preserving multi-line private key block state across reads and batches),
-    /// updates `lines`, `first_loopback_url`, and `first_address_line`, and returns the redacted batch for any live sink.
+    #[cfg(test)]
     fn record_lines(&mut self, batch: &[String]) -> Vec<String> {
+        let tagged: Vec<(Pipe, String)> = batch.iter().map(|line| (Pipe::Stdout, line.clone())).collect();
+        self.record_pipe_lines(&tagged)
+    }
+
+    /// Masks raw shell output lines once per pipe origin (preserving multi-line private key block state across reads
+    /// and batches without letting one pipe reset the other), updates `lines`, `first_loopback_url`, and
+    /// `first_address_line`, and returns the redacted batch for any live sink.
+    fn record_pipe_lines(&mut self, batch: &[(Pipe, String)]) -> Vec<String> {
         let mut out = Vec::with_capacity(batch.len());
-        for line in batch {
-            let body = self.in_key_block && is_key_block_body(line);
-            self.in_key_block &= body;
+        for (pipe, line) in batch {
+            let in_key = match pipe {
+                Pipe::Stdout => self.in_stdout_key_block,
+                Pipe::Stderr => self.in_stderr_key_block,
+            };
+            let body = in_key && is_key_block_body(line);
+            let next_in_key = if body { true } else { crate::mask::opens_key_block(line) };
+            match pipe {
+                Pipe::Stdout => self.in_stdout_key_block = next_in_key,
+                Pipe::Stderr => self.in_stderr_key_block = next_in_key,
+            }
             let redacted = if body {
                 if line.trim().is_empty() {
                     String::new()
@@ -676,9 +701,6 @@ impl StreamState {
                     } else {
                         "redacted://address".to_string()
                     });
-                }
-                if crate::mask::opens_key_block(line) {
-                    self.in_key_block = true;
                 }
                 masked
             };
@@ -977,10 +999,10 @@ impl Previews {
         );
         drop(map);
 
-        let (tx, rx) = mpsc::channel::<String>();
+        let (tx, rx) = mpsc::channel::<(Pipe, String)>();
         let tx2 = tx.clone();
-        thread::spawn(move || read_lines(stdout, tx));
-        thread::spawn(move || read_lines(stderr, tx2));
+        thread::spawn(move || read_lines(stdout, Pipe::Stdout, tx));
+        thread::spawn(move || read_lines(stderr, Pipe::Stderr, tx2));
         {
             let (stream, output_done) = (stream.clone(), output_done.clone());
             thread::spawn(move || {
@@ -999,7 +1021,7 @@ impl Previews {
                     }
                     let mut st = stream.lock().unwrap_or_else(|e| e.into_inner());
                     if !st.closed {
-                        let mut masked_batch = st.record_lines(&batch);
+                        let mut masked_batch = st.record_pipe_lines(&batch);
                         if masked_batch.len() > BATCH_MAX {
                             masked_batch.drain(..masked_batch.len() - BATCH_MAX);
                         }
@@ -1069,6 +1091,7 @@ impl Previews {
     /// the shell so the reloaded page can re-adopt them (item 269b).
     pub fn detach_pages(&self) {
         self.page_gen.fetch_add(1, Ordering::SeqCst);
+        self.resets.fetch_add(1, Ordering::SeqCst);
         let streams: Vec<Arc<Mutex<StreamState>>> =
             self.live.lock().unwrap_or_else(|e| e.into_inner()).values().map(|l| l.stream.clone()).collect();
         for stream in streams {
@@ -1313,9 +1336,17 @@ impl Previews {
     }
 
     /// [`Previews::close_all`] with a ticket taken earlier by [`Previews::reserve_reset`]: stops everything unless a newer
-    /// reset has been reserved since, which supersedes it (that reset may have kept a preview this one would stop).
+    /// reset has been reserved since or a page reload detached streams, which supersedes it.
     pub fn close_all_at(&self, ticket: u64) {
-        if self.resets.load(Ordering::SeqCst) != ticket {
+        self.close_all_at_for_page(ticket, None);
+    }
+
+    /// [`Previews::close_all_at`] scoped to an expected page reload generation captured synchronously before
+    /// dispatching background cleanup work.
+    pub fn close_all_at_for_page(&self, ticket: u64, expected_gen: Option<u64>) {
+        if self.resets.load(Ordering::SeqCst) != ticket
+            || expected_gen.is_some_and(|g| self.page_gen.load(Ordering::SeqCst) != g)
+        {
             return;
         }
         let all: Vec<(u32, u32, Arc<Mutex<Child>>, Arc<Option<ProcessTree>>, Arc<AtomicBool>, Arc<AtomicBool>, Arc<Mutex<StreamState>>)> = self
@@ -1329,7 +1360,9 @@ impl Previews {
         let mut dead_ids = Vec::new();
         for (id, pid, child, tree, exited, stopped, stream) in all {
             let mut st = stream.lock().unwrap_or_else(|e| e.into_inner());
-            if self.resets.load(Ordering::SeqCst) != ticket {
+            if self.resets.load(Ordering::SeqCst) != ticket
+                || expected_gen.is_some_and(|g| self.page_gen.load(Ordering::SeqCst) != g)
+            {
                 break;
             }
             if exited.load(Ordering::SeqCst) {
@@ -2074,6 +2107,31 @@ mod tests {
 
     #[test]
     #[cfg(unix)]
+    fn a_close_all_dispatched_before_a_reload_does_not_stop_detached_previews() {
+        let (home, lane_a, _) = home_with_lane("reload-close-all");
+        fs::write(lane_a.join("package.json"), PACKAGE).unwrap();
+        let bin = home.join("bin-rca");
+        fs::create_dir_all(&bin).unwrap();
+        let prog = bin.join("pnpm");
+        crate::test_programs::write_program(&prog, "#!/bin/sh\n/bin/sleep 300\n", 0o755);
+        let previews = Previews::default();
+        let id = previews.start_with_meta(&lane_a, &prog, "dev", "/usr/bin:/bin".into(), PACKAGE, &[], "pnpm run dev", None, None, |_| {}).unwrap();
+
+        let old_gen = previews.page_gen();
+        let old_ticket = previews.reserve_reset();
+        previews.detach_pages();
+        previews.close_all_at_for_page(old_ticket, Some(old_gen));
+        assert_eq!(previews.roots().len(), 1, "stale pre-reload cleanup stopped a detached preview");
+
+        let cur_gen = previews.page_gen();
+        let cur_ticket = previews.reserve_reset();
+        previews.close_all_at_for_page(cur_ticket, Some(cur_gen));
+        assert_eq!(previews.stop(id), "gone");
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    #[cfg(unix)]
     fn a_start_dispatched_before_a_reload_is_refused_and_leaves_no_process() {
         let (home, lane_a, _) = home_with_lane("start-straddles-reload");
         fs::write(lane_a.join("package.json"), PACKAGE).unwrap();
@@ -2305,6 +2363,31 @@ mod tests {
         );
         assert!(!state.lines.iter().any(|l| l.contains(body_a) || l.contains("Proc-Type")));
         assert_eq!(state.url_lines(), vec!["http://localhost:5173/".to_string()]);
+    }
+
+    #[test]
+    fn stream_state_keeps_stdout_and_stderr_key_block_state_separate() {
+        let mut state = StreamState::new(Box::new(|_| {}), 0);
+        let begin = ["-----BEGIN ", "RSA PRIVATE KEY-----"].concat();
+        let body = "MIIEowIBAAKCAQEA7V5k9exampleSecretBodyLineOne1234";
+        let end = ["-----END ", "RSA PRIVATE KEY-----"].concat();
+
+        let out = state.record_pipe_lines(&[
+            (Pipe::Stdout, begin.clone()),
+            (Pipe::Stderr, "Retrying in 2s".to_string()),
+            (Pipe::Stdout, body.to_string()),
+            (Pipe::Stdout, end.clone()),
+        ]);
+        assert_eq!(
+            out,
+            vec![
+                crate::mask::mask_secrets(&begin),
+                "Retrying in 2s".to_string(),
+                "••••".to_string(),
+                crate::mask::mask_secrets(&end),
+            ]
+        );
+        assert!(!state.lines.iter().any(|l| l.contains(body)));
     }
 
     #[test]

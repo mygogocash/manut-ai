@@ -877,6 +877,19 @@ function SessionModel({ rec, options, note }: { rec: SessionRec; options: ModelO
   );
 }
 
+/** Move focus to an enabled header control when the terminal moves away, or to its moved-terminal placeholder. */
+export function focusTerminalAwayFallback(toggle: HTMLButtonElement | null): void {
+  const headerBtn = toggle?.parentElement?.querySelector<HTMLElement>("button:not(:disabled)");
+  if (headerBtn) {
+    headerBtn.focus();
+    return;
+  }
+  toggle
+    ?.closest("header")
+    ?.parentElement?.querySelector<HTMLElement>('[data-testid="session-terminal-moved"] button:not(:disabled)')
+    ?.focus();
+}
+
 export function SessionView() {
   const s = useStore();
   const ss = useSessions();
@@ -1145,9 +1158,9 @@ export function SessionView() {
             laneDir={termPreview.dir}
             away={termAway}
             onRestoreFocus={() => termPreviewToggleRef.current?.focus()}
-            // the toggle is disabled while the terminal is in another window, so focus goes to the first control of the header
-            // that is still enabled
-            onAwayFocus={() => termPreviewToggleRef.current?.parentElement?.querySelector<HTMLElement>("button:not(:disabled)")?.focus()}
+            // the toggle is disabled while the terminal is in another window, so focus goes to an enabled header control or
+            // falls back to a surviving button in the moved-terminal placeholder
+            onAwayFocus={() => focusTerminalAwayFallback(termPreviewToggleRef.current)}
           >
             {body}
           </TerminalLaneSplit>

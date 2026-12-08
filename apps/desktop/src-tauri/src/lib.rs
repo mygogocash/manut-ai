@@ -2346,12 +2346,14 @@ async fn preview_stop(shell: State<'_, Shell>, id: u32) -> Result<&'static str, 
 async fn preview_close_all(shell: State<'_, Shell>, keep: Option<Vec<String>>) -> Result<(), String> {
     let previews = shell.previews.clone();
     let keep = keep.unwrap_or_default();
-    // The ticket is taken now, not when the blocking worker starts, for the empty list as well as the other: a request
-    // queued before a reload then loses to the replacement page's reset instead of running after it with the newest ticket
-    // and stopping what that page kept. A current empty request still stops everything.
+    // Take both the reset ticket and page generation before hopping onto the blocking pool, so a cleanup dispatched
+    // before a main reload cannot later stop previews that the reload detached for the replacement page to adopt.
+    let page_gen = previews.page_gen();
     let ticket = previews.reserve_reset();
     if keep.is_empty() {
-        return tauri::async_runtime::spawn_blocking(move || previews.close_all_at(ticket)).await.map_err(|e| e.to_string());
+        return tauri::async_runtime::spawn_blocking(move || previews.close_all_at_for_page(ticket, Some(page_gen)))
+            .await
+            .map_err(|e| e.to_string());
     }
     let home = user_home()?;
     let paths: Vec<std::path::PathBuf> = keep.into_iter().map(std::path::PathBuf::from).collect();
