@@ -266,6 +266,17 @@ GitHub's delivery log shows.
   `long`, with Allow once left out of its offers, and the phone says only the Mac can allow it.
   An ask the card marks as needing an app update, or that the person may only pass on to the shop's owner, offers
   nothing; an approval offers at most Allow once and No.
+- **The card's plain sentence** (item 309c). An approval the Mac's card rewords (item 309, `chat/cards/plain.ts`) also
+  carries `plain`: which sentence the card says (`says`, the dictionaries' `card.plain.<says>`), the one file, count or
+  tool's name it holds, and `files`, the names shown under it. The phone says it in its own words (`plainWords` in
+  `packages/mobile-ui/src/strings/mac.ts`) in place of the raw title, on the card, the settled row and the sheet. It is
+  built from the title and the step's kind alone (`phonePlain`), never the step's own paths, which the relay has never
+  carried, so a step naming its files only in its paths says "Change files on this Mac?" on the phone. Each name is masked
+  as the title is and must be a part of the title the phone is sent, on the Mac (else no `plain` is sent) and again on the
+  phone (`readPlain`, else it is read as none). No `plain` is sent for a command the phone does not get whole (`keyed` or
+  `long`), whose title stays its one copy of what runs. With no `plain` (an older Mac, an ask the card does not reword, a
+  shape the phone does not know, more than `PLAIN_FILES_MAX` names) the phone draws the raw title as before. Allow once and
+  No are unchanged.
 - **The relay's state.** The API's public `/v1/health` now says `relay: "on"` or `"off"`. After a socket that never came
   up, the link asks it through the shell (the page may open sockets to the API origin but send it no plain request):
   off is "not available yet" and a try every 15 minutes, as is a socket closed with 4503 or 4429.

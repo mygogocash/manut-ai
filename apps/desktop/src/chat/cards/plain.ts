@@ -11,8 +11,19 @@
 // Only an ask from a coding agent is reworded: the shell names its step (`tool`) or writes one of its fixed sentences.
 // Every other ask keeps its own title as it is: a request of the person's business (a reply, an email, a post) already
 // says what it does in words, and an ask whose words are not read here whole is better shown as it came than guessed at.
-import { t, type Key } from "../../i18n";
+import { t } from "../../i18n";
 import type { ApprovalItem } from "../../state/store";
+import type { PlainSays, PlainWords } from "./plainSays";
+
+export type { PlainSays, PlainWords } from "./plainSays";
+
+/** The sentence in the person's language. */
+export function sayPlain(s: PlainSays): string {
+  if ("file" in s) return t(`card.plain.${s.says}`, { file: s.file });
+  if ("n" in s) return t(`card.plain.${s.says}`, { n: String(s.n) });
+  if ("tool" in s) return t("card.plain.tool", { tool: s.tool });
+  return t(`card.plain.${s.says}`);
+}
 
 export interface PlainAsk {
   /** The card's one sentence. */
@@ -39,23 +50,37 @@ export const stepPaths = (item: ApprovalItem): string[] => (Array.isArray(item.t
 
 /** "Change the file a.txt?" for one path, "Change 3 files?" for more (each listed above the buttons), and the kind's own
  *  sentence with no path. */
-function sentence(paths: string[], one: Key, many: Key, none: Key): string {
-  if (paths.length === 1) return t(one, { file: paths[0]! });
-  if (paths.length > 1) return t(many, { n: String(paths.length) });
-  return t(none);
+function sentence(paths: string[], kind: "change" | "delete" | "read"): PlainSays {
+  if (paths.length === 1) return { says: kind, file: paths[0]! };
+  if (paths.length > 1) return { says: `${kind}N`, n: paths.length };
+  return { says: `${kind}Any` };
 }
 
 /** The card's sentence: built from the step the shell named or its own fixed words, else the ask's own title as it came. */
 export function plainAsk(item: ApprovalItem): PlainAsk {
-  const kept: PlainAsk = { title: item.title, reworded: false, files: [] };
+  const words = plainWords(item);
+  return words ? { title: sayPlain(words.says), reworded: true, files: words.files } : { title: item.title, reworded: false, files: [] };
+}
+
+/** The sentence a paired phone is sent for an ask (item 309c, remote/project.ts `plain`), built only from what the phone is
+ *  already sent: the ask's title and the kind of step, never the step's own paths, which the relay has never carried. So a
+ *  step that names its files only in `tool.paths` says "Change files on this Mac?" on the phone, where the Mac's card says
+ *  "Change the file a.txt?", and every name the phone shows comes from the title it already had. Null when the card keeps the
+ *  ask's own title, so the phone draws that title as it always has. */
+export function phonePlain(item: ApprovalItem): PlainWords | null {
+  const { paths: _paths, ...tool } = item.tool ?? {};
+  return plainWords(item.tool ? { ...item, tool: tool as NonNullable<ApprovalItem["tool"]> } : item);
+}
+
+export function plainWords(item: ApprovalItem): PlainWords | null {
   // a plan, a computer use card and a browser write's sentence have words of their own already (Cards.slot.tsx)
-  if (item.plan || item.whole || item.shop || item.tool?.computer) return kept;
+  if (item.plan || item.whole || item.shop || item.tool?.computer) return null;
   const title = item.title.trim();
   const change = CHANGE.exec(title);
   // the names the shell put in its words when it named them nowhere else: shown above the buttons as it wrote them
   // (one whole name too: with no path in the step, the sentence below cannot hold it, so it must not go missing)
   let listed = change && change[2] !== "files" ? [change[2]!] : [];
-  const said = (words: string, files: string[] = []): PlainAsk => ({ title: words, reworded: true, files });
+  const said = (says: PlainSays, files: string[] = []): PlainWords => ({ says, files });
   const tool = item.tool;
   if (tool && typeof tool === "object") {
     const paths = stepPaths(item);
@@ -71,27 +96,27 @@ export function plainAsk(item: ApprovalItem): PlainAsk {
       case "command":
         // With no command text anywhere (not `command`, not the step's own line) the title is the only copy of the action, so it
         // stays above the buttons as the shell wrote it (CodeRabbit, #466); a command block already shows the text otherwise.
-        return said(t("card.plain.run"), item.command.trim() || tool.line || tool.shownLine || !title || RUN.test(title) || TOOL.test(title) ? [] : [title]);
+        return said({ says: "run" }, item.command.trim() || tool.line || tool.shownLine || !title || RUN.test(title) || TOOL.test(title) ? [] : [title]);
       case "edit":
       case "write":
-        return said(sentence(paths, "card.plain.change", "card.plain.changeN", "card.plain.changeAny"), above);
+        return said(sentence(paths, "change"), above);
       case "delete":
-        return said(sentence(paths, "card.plain.delete", "card.plain.deleteN", "card.plain.deleteAny"), above);
+        return said(sentence(paths, "delete"), above);
       case "read":
-        return said(sentence(paths, "card.plain.read", "card.plain.readN", "card.plain.readAny"), above);
+        return said(sentence(paths, "read"), above);
       case "fetch":
         // With no command block under the sentence the title is the only copy of the address, so it stays above the buttons
         // as the shell wrote it (CodeRabbit, #466); a command block already shows it.
-        return said(t("card.plain.fetch"), item.command.trim() || !title || RUN.test(title) || TOOL.test(title) ? [] : [title]);
+        return said({ says: "fetch" }, item.command.trim() || !title || RUN.test(title) || TOOL.test(title) ? [] : [title]);
       // any other tool is reworded only from the shell's own "Allow <tool>?" below: a title in words of its own (a
       // connector's "Add a row to Books?") already says more than the tool's name would
     }
   }
-  if (RUN.test(title) && item.command.trim()) return said(t("card.plain.run"));
+  if (RUN.test(title) && item.command.trim()) return said({ says: "run" });
   // one file, whole as the shell wrote it, is in the sentence; a list or one cut short is shown above the buttons as the
   // shell wrote it, and the sentence says only that files change
-  if (change) return notOne(change[2]!) ? said(t("card.plain.changeAny"), listed) : said(t("card.plain.change", { file: change[2]! }));
+  if (change) return notOne(change[2]!) ? said({ says: "changeAny" }, listed) : said({ says: "change", file: change[2]! });
   const named = TOOL.exec(title);
-  if (named) return said(READS.test(named[1]!) ? t("card.plain.readAny") : t("card.plain.tool", { tool: named[1]! }));
-  return kept;
+  if (named) return said(READS.test(named[1]!) ? { says: "readAny" } : { says: "tool", tool: named[1]! });
+  return null;
 }
