@@ -17,6 +17,9 @@ const POWER_WORDS: Readonly<Record<string, Key>> = {
   send_books: "addm.cap.send_books",
   ask_refund: "addm.cap.ask_refund",
   append_books: "addm.cap.append_books",
+  // the lead's and Kit's powers, so a member's own page (item 237l) does not say "nothing is listed" for them
+  route_work: "addm.cap.route_work",
+  run_command: "addm.cap.run_command",
 };
 
 /** A power's words, or undefined for one the dictionary has none for, which a screen leaves out rather than show its id. */

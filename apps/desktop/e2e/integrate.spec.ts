@@ -195,7 +195,8 @@ test("SESSIONS is back as TERMINALS (2026-11-16): ⇧⌘N on the Code page opens
   await expect(page.getByTestId("session-menu")).toHaveCount(0);
   await openCode(page);
   await page.keyboard.press(`${mod}+Shift+n`);
-  await expect(page.getByTestId("page-code").getByTestId("side-sessions")).toBeVisible();
+  // the + is at the end of the Developer view's tab strip, on every tab (item 351), and its menu opens there
+  await expect(page.getByTestId("page-code").getByTestId("session-new")).toBeVisible();
   await expect(page.getByTestId("session-menu")).toBeVisible();
   await expect(page.getByTestId("session-agent-shell")).toBeVisible();
   // the draft's old Chat or Terminal choice is not in the menu: each way is its own row (item 66)

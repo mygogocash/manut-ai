@@ -58,6 +58,7 @@ import { gate } from "./zh/gate";
 import { gathered } from "./zh/gathered";
 import { google } from "./zh/google";
 import { gpt } from "./zh/gpt";
+import { gptoffer } from "./zh/gptoffer";
 import { graph } from "./zh/graph";
 import { harness } from "./zh/harness";
 import { head } from "./zh/head";
@@ -88,6 +89,7 @@ import { make } from "./zh/make";
 import { mark } from "./zh/mark";
 import { mcp } from "./zh/mcp";
 import { md } from "./zh/md";
+import { member } from "./zh/member";
 import { memory } from "./zh/memory";
 import { mention } from "./zh/mention";
 import { menu } from "./zh/menu";
@@ -260,6 +262,7 @@ export const zh: Record<Key, string> = {
   ...gathered,
   ...google,
   ...gpt,
+  ...gptoffer,
   ...graph,
   ...harness,
   ...head,
@@ -290,6 +293,7 @@ export const zh: Record<Key, string> = {
   ...mark,
   ...mcp,
   ...md,
+  ...member,
   ...memory,
   ...mention,
   ...menu,

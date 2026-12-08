@@ -50,9 +50,9 @@ function Pages({ api }: { api: ApiSetup }) {
         <OpenChatPage key={route.ref ? openPath(route.ref) : "none"} chat={route.ref} />
       ) : route.name === "paid" ? (
         <PaidPage />
-      ) : route.name === "receipt" && api.mode === "fake" ? (
-        // The receipt and the hand-off to the app are previews of the drawn pages, with sample data only: no live link opens
-        // them, and a live environment answers their paths as any other that does not exist (receipt/demo.ts, open/OpenPage.tsx).
+      ) : route.name === "receipt" ? (
+        // A receipt, in practice from sample data and live (item 331j) from the API's read for a signed-in owner. The hand-off
+        // below is still a preview of the drawn page, with sample data only (open/OpenPage.tsx).
         <ReceiptPage key={route.token} token={route.token} />
       ) : route.name === "open" && api.mode === "fake" ? (
         <OpenPage key={route.token} token={route.token} />

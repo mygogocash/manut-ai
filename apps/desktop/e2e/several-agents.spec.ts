@@ -12,6 +12,29 @@ import { MOCK_PORT } from "./mockPort";
 const ROOT = "/home/you/code/northlight-portal";
 const SHOTS = process.env.MANUT_SHOTS || "";
 
+/**
+ * The stand-in bridge is the worker's for the whole run, and it sends every ask still pending again when a chat opens. An
+ * earlier spec file in the same worker (needs.spec.ts raises asks on friren and default) leaves its asks pending, so the
+ * SAFETY test below saw four asks in Needs you where it expects its two lanes'. Every test here starts from a clean bridge,
+ * as the other specs do.
+ */
+test.beforeEach(async () => {
+  const ws = new WebSocket(`ws://127.0.0.1:${MOCK_PORT}/?token=e2e`);
+  await new Promise<void>((res, rej) => {
+    ws.onopen = () => res();
+    ws.onerror = () => rej(new Error("mock websocket error"));
+  });
+  const reply = await new Promise<{ ok: boolean }>((res) => {
+    ws.onmessage = (m) => {
+      const msg = JSON.parse(String(m.data));
+      if (msg.id === "r1") res(msg);
+    };
+    ws.send(JSON.stringify({ id: "r1", op: "mock.reset" }));
+  });
+  ws.close();
+  expect(reply.ok).toBe(true);
+});
+
 type Call = { op: string; id?: number; agent?: string; cwd?: string; input?: { kind: string; text?: string } };
 const calls = (page: Page) => page.evaluate(() => ((window as unknown as { __manutSessionCalls?: Call[] }).__manutSessionCalls ?? []) as Call[]);
 const starts = async (page: Page) => (await calls(page)).filter((c) => c.op === "chat.start");

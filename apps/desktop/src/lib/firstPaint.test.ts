@@ -1,5 +1,6 @@
-import { beforeEach, describe, expect, it } from "vitest";
-import { ARRIVING_MS, hasArrived, markArrived, resetArrived, stepsOf } from "./firstPaint";
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ARRIVING_MS, arrive, hasArrived, markArrived, resetArrived, stepsOf } from "./firstPaint";
 
 describe("first paint", () => {
   beforeEach(resetArrived);
@@ -26,5 +27,30 @@ describe("first paint", () => {
   it("counts a window as long as Rise with its four steps", () => {
     expect(ARRIVING_MS).toBeGreaterThanOrEqual(500 + 4 * 50);
     expect(ARRIVING_MS).toBeLessThan(1000);
+  });
+});
+
+describe("arrivals with reduced motion", () => {
+  beforeEach(() => {
+    resetArrived();
+    document.body.innerHTML = `<div id="b" data-arrive-body="t"></div><ul data-arrive="t"><li id="r">row</li></ul>`;
+  });
+  afterEach(() => vi.unstubAllGlobals());
+  const media = (reduce: boolean) => vi.stubGlobal("matchMedia", () => ({ matches: reduce }));
+
+  it("puts no class on a page's body or rows, and still spends their keys", () => {
+    media(true);
+    arrive();
+    expect(document.getElementById("b")!.classList.contains("arriving")).toBe(false);
+    expect(document.getElementById("r")!.className).toBe("");
+    expect(hasArrived("body:t")).toBe(true);
+    expect(hasArrived("t")).toBe(true);
+  });
+
+  it("with motion on, the body and rows arrive as before", () => {
+    media(false);
+    arrive();
+    expect(document.getElementById("b")!.classList.contains("arriving")).toBe(true);
+    expect(document.getElementById("r")!.classList.contains("mo-rise")).toBe(true);
   });
 });

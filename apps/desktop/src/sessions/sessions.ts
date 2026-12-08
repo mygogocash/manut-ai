@@ -66,7 +66,8 @@ import { forgetTermPreview } from "../code/termPreviewPane";
 import { requestLaneScripts, withdrawLaneSetup } from "../code/laneScripts";
 import { continuesItself, flushResume, MAX_QUEUED_FIRST, MAX_QUEUED_TOTAL, type SavedQueued, type SavedSession } from "../app/resume";
 import { accountGroups } from "../settings/accounts/useAccounts";
-import { ASK_MODE, modesOf, steersOf } from "./controls";
+import { ASK_MODE, modesOf, skipsEveryAsk, startAgain, steersOf } from "./controls";
+import { skipConfirmations } from "./skipAsk";
 import { askRefusal, type AskPick, type AskRefusal } from "../jobs/ask";
 import { noteChoices } from "../jobs/choices";
 import { followUp as savedFollowUp, type FollowUp } from "../chat/box/keys";
@@ -1306,7 +1307,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     });
   };
 
-  const startAgentChat = async (id: string, resume?: string, adoptOnly = false) => {
+  /** `skip`: the one start in a mode that skips every ask (item 355, `enterBypass`), on the conversation `resume` names. Every other
+   *  start names the mode the lane was in, except those two (`startAgain`), so none of them carries Bypass or Full access over. */
+  const startAgentChat = async (id: string, resume?: string, adoptOnly = false, skip?: string) => {
     const r = rec(id)!;
     // A session saved as kept in the terminal helper (item 153h): any start of it asks the helper for its lane first, and the shell
     // starts nothing beside a kept agent when the helper cannot be asked (153h review, blocker). The flag stays through the start:
@@ -1325,7 +1328,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       if (machineDenied) throw new Error(tr("rm.work.notStarted"));
       // a lane's agent works in the lane's own folder, and starts in the mode the person picked (a restart, a Restart, a
       // workflow's Ask): named at the start (item 89), so it holds from the first turn; none, and the shell picks the careful one
-      const mode = machineStarts.has(id) ? undefined : r.forkFrom ? ASK_MODE[r.agent] : r.mode && modesOf(r.agent).includes(r.mode) ? r.mode : undefined;
+      const again = startAgain(r.agent, r.mode);
+      const mode = skip ?? (machineStarts.has(id) ? undefined : r.forkFrom ? ASK_MODE[r.agent] : again && modesOf(r.agent).includes(again) ? again : undefined);
       // the adoption flag is named only when set, so every other start calls the host exactly as before (item 153h)
       const tail: [fork?: boolean, adoptOnly?: boolean, kept?: boolean] = kept
         ? [r.forkFrom ? true : undefined, adoptOnly ? true : undefined, true]
@@ -1352,8 +1356,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         return;
       }
       // the effort the person picked before (a restart, a Restart) is set again; the mode went with the start
-      const again = rec(id);
-      if (again?.effort) await host.chatInput(proc.hostId, { kind: "effort", effort: again.effort }).catch(() => undefined);
+      const now = rec(id);
+      if (now?.effort) await host.chatInput(proc.hostId, { kind: "effort", effort: now.effort }).catch(() => undefined);
       void readBranch(id);
     } catch (e) {
       if (procs.get(id) === proc) procs.delete(id);
@@ -1653,6 +1657,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       input(sid, { kind: "rewind_to", id: bubble }).catch((e) => end(false, errText(e)));
     });
   const turns = new TurnBook({ host: host.turnFiles, chatRewind });
+  /** The lanes whose card for a mode that skips every ask the person confirmed, by workspace (item 355, skipAsk.ts). */
+  const skips = skipConfirmations();
+  /** The workspace a confirmation belongs to: the one every page shows now. */
+  const workspaceNow = (): string | null => store().getState().shops?.current ?? null;
 
   // ---- steer queue sessions ------------------------------------------------------------------
   //
@@ -3240,7 +3248,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         ...(s.title ? { title: s.title } : {}),
         ...(s.modelTitle ? { modelTitle: s.modelTitle } : {}), ...(s.agentTitle ? { agentTitle: s.agentTitle } : {}),
         ...(s.promptTitle ? { promptTitle: s.promptTitle } : {}),
-        ...(s.mode ? { mode: s.mode } : {}),
+        // a lane that comes back after the app restarts comes back in Ask from Bypass or Full access (item 355); any other mode stays
+        ...(startAgain(s.agent, s.mode) ? { mode: s.mode } : {}),
         ...(s.effort ? { effort: s.effort } : {}),
         ...(s.shell && isShell(s.agent) ? { shell: s.shell } : {}),
         // a lane keeps its branch and its own folder: Resume and Restart start its agent there, never in the developer's
@@ -3623,6 +3632,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     holding.delete(id);
     leads.forget(id);
     reach.forget(id);
+    skips.forget(id);
     // its share cards' asks are taken back with it, so nothing of them can be published (item 246)
     share.forget(id);
     const key = keys.get(id);
@@ -3769,19 +3779,78 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     return true;
   };
 
+  /** The modes session `id`'s approval menu lists: its agent's, but none that skips every ask on a workflow's lane, which asks
+   *  before every change whatever the project's dial says (item 355). A helper lane lists none (item 102h). */
+  const modesFor = (id: string): readonly string[] => {
+    const r = rec(id);
+    if (!r || r.helperOf) return [];
+    return r.workflow ? modesOf(r.agent).filter((m) => !skipsEveryAsk(r.agent, m)) : modesOf(r.agent);
+  };
+
+  /** Whether the person confirmed a mode that skips every ask for lane `id` in the workspace shown now (the card, once per lane). */
+  const skipConfirmed = (id: string): boolean => skips.has(workspaceNow(), id);
+  /** The card's Turn on: remembered for lane `id` in this workspace, then the mode is set through `setMode` as any pick is. */
+  const confirmSkip = async (id: string, mode: string) => {
+    const r = rec(id);
+    if (!r || !skipsEveryAsk(r.agent, mode) || !modesFor(id).includes(mode)) return;
+    skips.add(workspaceNow(), id);
+    await setMode(id, mode);
+  };
+
   /** Change a chat session's permission mode (Claude Code's own switch; Codex from its next turn). Kept with the
-   *  session, so a restart sets it again. Only the modes controls.ts offers for the agent. */
+   *  session, so a restart sets it again, except a mode that skips every ask (`startAgain`). Only the modes controls.ts offers
+   *  for the agent. One that skips every ask (item 355) is refused until its card was confirmed for this lane in this workspace,
+   *  and Claude Code's Bypass starts the lane again (`enterBypass`). */
   const setMode = async (id: string, mode: string) => {
     const r = rec(id);
     // a helper lane runs in its agent's Ask mode, set by the job, whatever the person or its lead would pick (item 102h, rule R3)
-    if (!r || r.helperOf || !modesOf(r.agent).includes(mode)) return;
+    if (!r || !modesFor(id).includes(mode)) return;
+    const skip = skipsEveryAsk(r.agent, mode);
+    if (skip && !skipConfirmed(id)) return;
     note(id, null);
+    if (skip && r.agent === "claude") return enterBypass(id, mode);
     try {
       await input(id, { kind: "mode", mode });
       patchRec(id, { mode });
     } catch (e) {
       note(id, tr("ss.modelNotChanged", { error: errText(e) }));
     }
+  };
+
+  /** Bypass on a Claude Code lane (item 355, call 6): Claude Code takes `bypassPermissions` only on a process started with
+   *  `--allow-dangerously-skip-permissions`, which no other start has, so the lane's process is closed and started again on its own
+   *  conversation in Bypass (`chat_start` checks it came from the main window). Only between turns, never on a lane the terminal
+   *  helper keeps, and only once the lane has a conversation. A start the shell refuses puts the lane back on its conversation in
+   *  the mode it was in, with the reason. Leaving Bypass is Claude Code's own switch on the new process. */
+  const enterBypass = async (id: string, mode: string) => {
+    const r = rec(id);
+    const proc = procs.get(id);
+    if (!r || !proc || proc.kind !== "agent" || proc.hostId === undefined || proc.stopping) return;
+    if (r.daemonKept || proc.kept) return note(id, tr("ctl.skip.kept"));
+    if (working(id)) return note(id, tr("ctl.skip.busy"));
+    const conversation = r.agentSession;
+    if (!conversation) return note(id, tr("ctl.skip.fresh"));
+    const before = r.mode;
+    proc.stopping = true;
+    try {
+      await host.chatClose(proc.hostId);
+    } catch (e) {
+      // the old process may still run: nothing is started beside it, and the lane stays as it was
+      proc.stopping = false;
+      return note(id, tr("ctl.skip.notStarted", { error: errText(e) }));
+    }
+    if (procs.get(id) === proc) procs.delete(id);
+    // the row was closed while its process closed: nothing starts for it
+    if (!rec(id)) return;
+    patchRec(id, { status: "starting", mode });
+    await startAgentChat(id, conversation, false, mode);
+    if (procs.get(id)?.hostId !== undefined && rec(id)?.status === "running") return;
+    // refused before anything ran (the shell said why): back on the same conversation in the mode it was in
+    const why = rec(id)?.error ?? "";
+    if (!rec(id)) return;
+    patchRec(id, { status: "starting", mode: before, error: undefined });
+    await startAgentChat(id, conversation);
+    note(id, tr("ctl.skip.notStarted", { error: why }));
   };
 
   /** Change a chat session's reasoning effort, one of the levels its agent reported. */
@@ -3876,6 +3945,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     setView,
     setModel,
     setMode,
+    modesFor,
+    skipConfirmed,
+    confirmSkip,
     setEffort,
     setHelpers,
     /** Session `id` shows the "Kit may reach" list under its box (item 102k). */

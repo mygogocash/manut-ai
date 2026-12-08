@@ -58,6 +58,7 @@ import { gate } from "./ko/gate";
 import { gathered } from "./ko/gathered";
 import { google } from "./ko/google";
 import { gpt } from "./ko/gpt";
+import { gptoffer } from "./ko/gptoffer";
 import { graph } from "./ko/graph";
 import { harness } from "./ko/harness";
 import { head } from "./ko/head";
@@ -88,6 +89,7 @@ import { make } from "./ko/make";
 import { mark } from "./ko/mark";
 import { mcp } from "./ko/mcp";
 import { md } from "./ko/md";
+import { member } from "./ko/member";
 import { memory } from "./ko/memory";
 import { mention } from "./ko/mention";
 import { menu } from "./ko/menu";
@@ -260,6 +262,7 @@ export const ko: Record<Key, string> = {
   ...gathered,
   ...google,
   ...gpt,
+  ...gptoffer,
   ...graph,
   ...harness,
   ...head,
@@ -290,6 +293,7 @@ export const ko: Record<Key, string> = {
   ...mark,
   ...mcp,
   ...md,
+  ...member,
   ...memory,
   ...mention,
   ...menu,

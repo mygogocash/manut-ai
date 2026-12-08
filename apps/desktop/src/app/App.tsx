@@ -35,7 +35,7 @@ import { HomePage } from "../pages/HomePage";
 import { Onboarding } from "../onboarding/Onboarding";
 import { isFirstRunOpen } from "../onboarding/flow";
 import { ImportPast, useImportOffer } from "../importPast/ImportPast";
-import { Chatgpt } from "../chatgpt/Chatgpt";
+import { Chatgpt, useChatgptOffer } from "../chatgpt/Chatgpt";
 import { RemoveConversation } from "../threads/RemoveConversation";
 import { ShareChat } from "../sidebar/ShareChat";
 import { McpCards } from "../threadsMcp/Cards";
@@ -89,6 +89,7 @@ export function App() {
   // work to offer
   const firstRun = isFirstRunOpen(s.ui);
   useImportOffer(firstRun);
+  useChatgptOffer(firstRun);
   useEffect(() => {
     void s.init();
     // close = hide to the tray, keep awake while agents work (Settings › General)

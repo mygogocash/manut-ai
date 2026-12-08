@@ -3,7 +3,12 @@
 // still reaches the program; and a picture or file pasted on a terminal still goes through the drop/paste path
 // (e2e/sessions-attach.spec.ts has its own check of that path and must stay green).
 import { expect, test, type Page } from "@playwright/test";
-import { openChat, openCode, settingsFromMenu } from "./start";
+import { codeTab, openChat, openCode as openCodePage, settingsFromMenu } from "./start";
+/** The Code page on its Terminals tab (item 351), where the terminals' list is since the Developer view became one workspace. */
+async function openCode(page: Page): Promise<void> {
+  await openCodePage(page);
+  await codeTab(page, "terminals");
+}
 import { clipWrites, feed, mock, newTerminal, openApp, pointAt, settle, typed } from "./term-find-helpers";
 
 test.use({ colorScheme: "dark" });

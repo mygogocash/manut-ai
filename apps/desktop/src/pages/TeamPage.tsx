@@ -1,7 +1,7 @@
 // My team: one page for the people who do the work and the people who help (item 327; the redesign's team flow, "See the team").
 // A tile for each member, in the order the sidebar listed them (selectSidebarBots: pinned first, then as they joined), with its
 // face, name, role and status as one word with a dot (never colour alone), and under it what the member is doing or what waits
-// for the person. A tile opens the member's chat. The status is team.ts's, the tile's words are teamTiles.ts's; the faces are the
+// for the person. A tile opens the member's own page (MemberPage.tsx, item 237l), where Message opens the chat. The status is team.ts's, the tile's words are teamTiles.ts's; the faces are the
 // app's own avatars (item 322).
 //
 // Each tile has a More button and a menu, in the flow's order: Message, Edit look, Pause, then what the members had before
@@ -75,6 +75,7 @@ import { Icon } from "../ui/icons";
 import { AddMember, addMemberOffer, type AddMemberOffer } from "./AddMember";
 import { memberNeedsSignIn, undoKey, undoRemoval } from "./addMemberRules";
 import { TeamPeople } from "./TeamPeople";
+import { MemberPage } from "./MemberPage";
 
 /** How long a member just added reads "Just joined" and its face waves, before the tile is as any other. */
 const JOINED_MS = 30_000;
@@ -514,6 +515,11 @@ function ShopTeam({ shop }: { shop: string | null }) {
   const [saved, setSaved] = useState(false);
   // The Add dialog, open on its first step or on a role the person chose from a suggestion or from chat.
   const [adding, setAdding] = useState<{ template: string | null } | null>(null);
+  // The member whose own page is open (item 237l): a tile opens it, Back returns to the grid with the focus on that tile.
+  const [viewing, setViewing] = useState<string | null>(null);
+  const viewed = useRef<string | null>(null);
+  if (viewing) viewed.current = viewing;
+  useFocusBack(viewing !== null, () => document.querySelector<HTMLElement>(`[data-testid="team-${viewed.current}"]`));
   // Members added with "Later" on the sign-in step in this session, plus the workspace's vault sign-ins so "Needs LINE" persists
   // across visits whenever a connection-backed member has no working sign-in.
   const [laterAdded, setLaterAdded] = useState<ReadonlySet<string>>(() => new Set());
@@ -657,6 +663,8 @@ function ShopTeam({ shop }: { shop: string | null }) {
     const asOf = memberSeen.current.get(r.name) ?? lastLive.current;
     return {
       ...r,
+      // a tile opens the member's own page; Message there opens the chat the tile used to (item 237l)
+      open: () => setViewing(r.name),
       ...(missingSignIn ? { needsSignIn: missingSignIn, onConnect: () => s.openPage("customize", { tab: "connections" }) } : {}),
       ...(asOf !== null ? { asOf } : {}),
       menu: memberMenu({
@@ -857,8 +865,17 @@ function ShopTeam({ shop }: { shop: string | null }) {
         onOpen: (template) => setAdding({ template: template ?? null }),
       };
 
+  const viewedRow = viewing ? rows.find((r) => r.name === viewing) : undefined;
   return (
     <>
+      {viewedRow ? (
+        <MemberPage
+          shop={shop}
+          row={{ name: viewedRow.name, displayName: tileName(viewedRow, twice), role: viewedRow.description, status: viewedRow.status }}
+          onBack={() => setViewing(null)}
+          onMessage={() => void s.selectBot(viewedRow.name)}
+        />
+      ) : (
       <TeamView
         members={rows}
         nowMs={now}
@@ -892,6 +909,7 @@ function ShopTeam({ shop }: { shop: string | null }) {
           onOpenJob: (id) => s.openJob(id),
         }}
       />
+      )}
       {editing && <LookEditor member={editing} onClose={() => closeLook(false)} onSaved={() => closeLook(true)} />}
       {adding && (
         <AddMember

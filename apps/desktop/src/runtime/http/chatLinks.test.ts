@@ -143,7 +143,7 @@ describe("making a link", () => {
     expect(owner.calls).toEqual([]);
   });
 
-  it("says the API's refusals in words, and a reply it cannot read as Couldn't create the link", async () => {
+  it("says the API's refusals in words, and an ask it cannot read as Couldn't create the link, and a yes whose link it cannot read as unconfirmed", async () => {
     let next: ShopAnswer = { kind: "refused", status: 403, code: "feature_disabled", json: {} };
     const { link } = fakeLink("owner", () => next);
     const ops = chatLinkHandlers(link, target, () => true);
@@ -153,7 +153,42 @@ describe("making a link", () => {
     const { link: bad } = fakeLink("owner", (c) => c.path === "/v1/chat-links/ask" ? api()(c)
       : { kind: "ok", status: 200, json: { link: { ...LINK, url: "javascript:alert(1)" } } });
     expect(await refusal(chatLinkHandlers(bad, target, () => true)["chatLinks.create"]({ ask: await settled(plan()) })))
+      .toEqual({ code: "unconfirmed", message: t("shr.err.unconfirmed") });
+  });
+});
+
+describe("when the answer to the decision is lost", () => {
+  const lostAnswers: Array<[string, ShopAnswer]> = [
+    ["offline", { kind: "offline" }],
+    ["unavailable", { kind: "unavailable" }],
+    ["a 200 with no link it can read", { kind: "ok", status: 200, json: { decision: { optionId: "share" } } }],
+  ];
+  for (const [name, lost] of lostAnswers) {
+    it(`says it could not confirm, and points to the open links, when the yes got ${name}`, async () => {
+      const { link, calls } = fakeLink("owner", (c) => (c.path === "/v1/chat-links/ask" ? api()(c) : lost));
+      const ops = chatLinkHandlers(link, target, () => true);
+      const err = await refusal(ops["chatLinks.create"]({ ask: await settled(plan()) }));
+      expect(err).toEqual({ code: "unconfirmed", message: t("shr.err.unconfirmed") });
+      expect(err?.message).toContain("Settings › Sharing");
+      expect(err?.message).not.toBe(t("shr.err.create"));
+      expect(calls.at(-1)).toMatchObject({ path: "/v1/chat-links/ask/decision", body: { approve: true } });
+    });
+  }
+
+  it("keeps a known refusal's own words, and the plain failure when the ask could not be opened", async () => {
+    const { link } = fakeLink("owner", (c) => (c.path === "/v1/chat-links/ask" ? api()(c) : { kind: "refused", status: 409, code: "too_many", json: {} }));
+    expect(await refusal(chatLinkHandlers(link, target, () => true)["chatLinks.create"]({ ask: await settled(plan()) })))
+      .toEqual({ code: "too_many", message: t("shr.err.tooMany") });
+    // nothing was sent that could make a link, so this is a plain failure, not an unknown
+    const { link: down } = fakeLink("owner", () => ({ kind: "unavailable" }));
+    expect(await refusal(chatLinkHandlers(down, target, () => true)["chatLinks.create"]({ ask: await settled(plan()) })))
       .toEqual({ code: "unavailable", message: "Couldn't create the link." });
+  });
+
+  it("keeps the plain failure for a lost no, which cannot have made a link", async () => {
+    const { link } = fakeLink("owner", (c) => (c.path === "/v1/chat-links/ask" ? api({ includeDetails: true })(c) : { kind: "offline" }));
+    expect(await refusal(chatLinkHandlers(link, target, () => true)["chatLinks.create"]({ ask: await settled(plan()) })))
+      .toMatchObject({ code: "offline" });
   });
 });
 

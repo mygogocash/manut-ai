@@ -148,7 +148,7 @@ test.describe("See the team", () => {
     await shot(page, "see-grid");
   });
 
-  test("arrow keys, Home and End move among the tiles, and a tile opens its member's chat", async ({ page }) => {
+  test("arrow keys, Home and End move among the tiles, and a tile opens its member's page, then the chat", async ({ page }) => {
     await openTeam(page);
     await page.getByTestId("team-kami").focus();
     await page.keyboard.press("ArrowRight");
@@ -159,9 +159,11 @@ test.describe("See the team", () => {
     await expect(page.getByTestId("team-add-tile")).toBeFocused();
     await page.keyboard.press("Home");
     await expect(page.getByTestId("team-kami")).toBeFocused();
-    // Enter on a tile opens that member's chat
+    // Enter on a tile opens that member's own page (item 237l), and Message there opens the chat
     await page.getByTestId("team-friren").focus();
     await page.keyboard.press("Enter");
+    await expect(page.getByTestId("member-page")).toHaveAttribute("data-member", "friren");
+    await page.getByTestId("member-message").click();
     await chatOpen(page, "friren");
   });
 
@@ -1286,5 +1288,52 @@ test.describe("Item 327b: phone layout, plan limit, Needs LINE, chat pre-fill, p
     await expect(page.getByTestId("addm-error")).toContainText("Nam was just added on another device.");
     // The dialog never called bots.rename over the member that another device added.
     expect(await calls("bots.rename")).toHaveLength(0);
+  });
+});
+
+test.describe("A member's own page and Add a member from the command menu (item 237l)", () => {
+  /** Pim, who has powers in the roster the rules read, on the team and on this computer's roster, as the tile order test sets it up. */
+  async function withPim(page: Page) {
+    await mock("team.add", { member: "pim" });
+    await page.addInitScript(() => localStorage.setItem("manut.roster", JSON.stringify(["kami", "friren", "default", "omh-tui", "pim"])));
+    await openTeam(page);
+  }
+  test("a tile opens the member's page with its role, powers and jobs, and Back returns to that tile", async ({ page }) => {
+    await withPim(page);
+    await page.getByTestId("team-pim").click();
+    const member = page.getByTestId("member-page");
+    await expect(member).toBeVisible();
+    await expect(member).toHaveAttribute("data-member", "pim");
+    await expect(page.getByTestId("member-role")).not.toBeEmpty();
+    await expect(page.getByTestId("member-status")).toBeVisible();
+    // the powers are words and a standing answer, never a control that changes one
+    await expect(page.getByTestId("member-power-draft_posts")).toContainText("Allowed");
+    await expect(page.getByTestId("member-power-publish_posts")).toContainText("Asks first");
+    await expect(member.locator("select, input[type=checkbox]")).toHaveCount(0);
+    // this bridge has no job list, so the read is refused: the page says it could not read them and offers Try again, and never says there
+    // are none (Practice's own list is in e2e/team-people.spec.ts)
+    await expect(page.getByTestId("member-jobs-failed")).toContainText("Couldn't read");
+    await expect(page.getByTestId("member-jobs-retry")).toBeVisible();
+    await expect(page.getByTestId("member-jobs-none")).toHaveCount(0);
+    await page.getByTestId("member-back").click();
+    await expect(page.getByTestId("team-row-pim")).toBeVisible();
+    await expect(page.getByTestId("team-pim")).toBeFocused();
+  });
+
+  test("Message opens the member's chat", async ({ page }) => {
+    await withPim(page);
+    await page.getByTestId("team-pim").click();
+    await page.getByTestId("member-message").click();
+    await expect(page.getByTestId("who")).toBeVisible();
+  });
+
+  test("Command menu, Add a member: the Team page's own dialog opens and nothing is added", async ({ page }) => {
+    await openTeam(page);
+    const before = (await calls("team.add")).length;
+    await page.keyboard.press("ControlOrMeta+k");
+    await page.getByTestId("palette-input").fill("add a member");
+    await page.getByTestId("palette-row").filter({ hasText: "Add a member" }).first().click();
+    await expect(page.getByTestId("addm")).toBeVisible();
+    expect((await calls("team.add")).length).toBe(before);
   });
 });

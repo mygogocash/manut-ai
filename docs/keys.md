@@ -20,7 +20,7 @@ One page lists every shortcut by group (Go to, Chat, Panels, Terminals, Help). I
   sets the modifiers (press Option and any number) and the numbers stay. Off macOS both begin as Ctrl and the digits, and a saved
   script that exists wins over the member with its number. The script buttons' and the palette's script rows show the key set.
 - **Stop** is Esc to begin with and can have other keys beside it; Esc cannot be recorded again once removed (Esc cancels Change),
-  and **Reset** brings it back. An open menu, field or dialog still takes Esc first.
+  and **Reset** brings it back. An open menu, field or dialog still takes Esc first. While a turn waits on an ask, a bare Esc does not stop it: focus moves to the ask (its first button, the newest ask if several) and the page says "<name> is waiting for your answer"; the Stop button, and a key you gave Stop, still end it (item 357).
 - The two terminal splits are one pair for the bottom panel's terminals and a session's split panes. A split key cannot be given
   one of the fixed pane keys (close, move between, step, move, zoom, even out). The terminal's text keys (font size, line and
   word editing, copy link) are not checked: a split key given one of them takes it inside a terminal.

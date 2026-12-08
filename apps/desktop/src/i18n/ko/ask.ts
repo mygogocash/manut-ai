@@ -10,4 +10,5 @@ export const ask: Record<keyof typeof en, string> = {
   "ask.allowThis": "이 명령을 허용할까요?",
   "ask.questions": "질문 {n}개: {first}",
   "ask.sessionEnded": "이 채팅은 끝났어요",
+  "ask.escWaiting": "{name}이(가) 답을 기다리고 있어요",
 };
