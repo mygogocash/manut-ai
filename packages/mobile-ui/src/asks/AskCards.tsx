@@ -36,6 +36,42 @@ export function CommandBox({ text, testId }: { text: string; testId?: string }) 
   );
 }
 
+/// The words an approval's card leads with (item 309c): "Start working on this plan?" for a plan, else the Mac card's plain
+/// sentence in the phone's words when the Mac sent one, else the Mac's title as it came, as before the Mac sent sentences.
+export function approvalWords(m: MacStrings, ask: ApprovalAsk): string {
+  if (ask.plan) return m.startPlan;
+  const p = ask.plain;
+  if (!p) return ask.title || m.approvalNeeded;
+  const w = m.plain;
+  switch (p.says) {
+    case "change":
+    case "delete":
+    case "read":
+      return w[p.says](p.file);
+    case "changeN":
+    case "deleteN":
+    case "readN":
+      return w[p.says](p.n);
+    case "tool":
+      return w.tool(p.tool);
+    default:
+      return w[p.says];
+  }
+}
+
+/// The names a plain sentence shows under it, each whole and one to a line, as the Mac's card shows them above its buttons:
+/// the file names the raw title carried that the sentence itself cannot hold.
+export function PlainFiles({ ask }: { ask: ApprovalAsk }) {
+  const files = ask.plan ? [] : (ask.plain?.files ?? []);
+  return files.length ? (
+    <ul style={{ ...SOFT, listStyle: "none", fontFamily: "var(--aui-font-mono)", fontSize: 13 }} data-testid="mac-plain-files">
+      {files.map((f, i) => (
+        <li key={i}>{f}</li>
+      ))}
+    </ul>
+  ) : null;
+}
+
 const NOTE_TONE: Readonly<Record<AskNote, "ok" | "info" | "warn" | "err">> = {
   allowed: "ok",
   declined: "info",
@@ -107,8 +143,9 @@ export function ApprovalCard({ m, ask, state, live, waiting, remote }: { m: MacS
     <article className="box rise" style={CARD} aria-labelledby={titleId} data-ask={ask.id}>
       <AskFrom m={m} from={ask.from} />
       <p className="big" id={titleId}>
-        {ask.plan ? m.startPlan : ask.title || m.approvalNeeded}
+        {approvalWords(m, ask)}
       </p>
+      <PlainFiles ask={ask} />
       {ask.command && <CommandBox text={ask.command} testId="mac-command" />}
       {ask.long && (
         <p className="hint" style={{ margin: 0 }} data-testid="mac-command-long">
@@ -333,13 +370,14 @@ export function QuestionCard({ m, ask, state, live: connected, waiting, remote }
 }
 
 export function SettledAsk({ m, ask, note }: { m: MacStrings; ask: AskView; note: AskNote | null }) {
-  const words = ask.kind === "approval" ? (ask.plan ? m.startPlan : ask.title || m.approvalNeeded) : ask.question;
+  const words = ask.kind === "approval" ? approvalWords(m, ask) : ask.question;
   return (
     <li className="box" style={{ padding: "10px 12px", display: "flex", flexDirection: "column", gap: 6 }} data-ask={ask.id}>
       <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
         {ask.outcome && <span className={`tag${ask.outcome === "allowed" || ask.outcome === "answered" ? " ok" : ""}`}>{m.outcomes[ask.outcome]}</span>}
         <span style={{ minWidth: 0, overflowWrap: "anywhere" }}>{words}</span>
       </div>
+      {ask.kind === "approval" && <PlainFiles ask={ask} />}
       {ask.kind === "approval" && ask.command && <CommandBox text={ask.command} />}
       {note && note !== "allowed" && note !== "declined" && note !== "answered" && <NoteBanner m={m} note={note} />}
     </li>
