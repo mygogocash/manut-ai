@@ -21,7 +21,7 @@ and the provider (OpenAI or Anthropic) are kept in page storage as `{runtime, pr
 (`runtime/ownKey.ts`, `writeChoice`).
 
 **Automatic** takes the first road that can answer, picked afresh at each message (`ChoosingBuddy.pick`): the hosted
-allowance when it is on and wired (not in this slice), then a kept key (the chosen provider's first, then the other), then
+allowance when the runtime has a hosted Buddy and the backend says it is on (a read that fails counts as off), then a kept key (the chosen provider's first, then the other), then
 a coding agent that is signed in. With none of them Buddy says, in plain words, that the quickest way is to paste a key
 from an OpenAI (ChatGPT) or Anthropic account in Settings, and that developers can use Claude Code instead.
 
@@ -61,8 +61,31 @@ from an OpenAI (ChatGPT) or Anthropic account in Settings, and that developers c
   own counts, in integer millisatang. The allowance is a second check read from the same meter in the same Bangkok month just
   before that hold: spent plus held plus this call's worst case must stay within the smaller of the allowance and the cap.
 - **At the cap** the answer is 402 `allowance_used`, nothing is held and nothing is sent. The desktop will say the allowance
-  is used up for the month and offer the own-key road (not wired in this slice).
+  is used up for the month and offers the own-key road (`bai.h.used`, item 304b).
 - **Model:** `claude-haiku-5-5`, the cheapest in the gateway's price table, at most 1,024 output tokens.
+
+## The hosted road in the desktop (item 304b)
+
+- **Buddy on the allowance** is `HostedBuddy` (`apps/desktop/src/runtime/hosted.ts`): one message posted to
+  `POST /v1/buddy/hosted/chat` as `{ system, messages }`, the answer said as one turn when it comes. The API answers whole,
+  since the model gateway does not stream, so the answer appears at once rather than word by word.
+- **Limits kept here first, with nothing sent:** a message over 20,000 characters (counted by character, as the route
+  counts) and instructions over 16,000. The conversation is cut to the newest 100 messages that fit the key road's 150 KB,
+  starting with the person.
+- **Sent once, never retried.** A request that went and got no answer is said as "we could not confirm", since the API may
+  have made the call and counted it. Stop before the request leaves sends nothing; after, the answer is dropped.
+- **Plain words** for each refusal: the allowance used up (with the own-key road offered), the workspace's cloud-work consent,
+  owner only, not open yet, busy, signed out, no workspace (`bai.h.*`).
+- **Owner's session of the workspace shown when the message was sent** (`runtime/http/hostedLink.ts`), read once before
+  anything is sent; a workspace the person helps at is refused with nothing sent, and nothing is sent while only a kept read
+  is shown.
+- **Settings › Manut's AI in Connected** reads `GET /v1/buddy/hosted` when it opens: on, the allowance is a road and the row
+  says how much of this month's allowance is used, in baht from whole satang; a read that fails says it could not tell, and
+  never that the allowance is closed. Practice has no backend and keeps it as "Coming soon".
+- **Where it answers.** `ChoosingBuddy` takes the allowance only when a runtime hands it a hosted Buddy. Practice hands none.
+  Connected's Buddy chat is the workspace's kept conversation on `POST /v1/chat/messages`, which already answers on Manut AI's
+  own model through the same gateway and meter; whether the allowance's route should take its place there, losing the kept
+  conversations, is the owner's call (item 304c).
 
 ## Approvals
 
@@ -79,8 +102,9 @@ gives these roads tools, each tool call goes through approval-core's ask as the 
 
 ## Left
 
-1. The desktop's hosted road: ask `GET /v1/buddy/hosted` in Connected (signed in) to show the choice, and send Buddy's
-   messages to `POST /v1/buddy/hosted/chat` (and later stream it). Practice has no backend, so there it stays "coming soon".
+1. Item 304c: where the allowance answers in Connected (the owner's call, above), and streaming, which needs the gateway to
+   stream with its hold and settle intact. Settings reads the allowance when it opens and again when the workspace switches,
+   dropping the earlier workspace's use at once; it does not poll, so use by another device shows only on the next open or switch.
 2. A model menu for the own-key road, and more providers (Gemini, OpenRouter).
 3. A keychain on Windows and Linux: there the keys row says this computer cannot keep a key yet.
 4. Tools on the own-key and hosted roads, each through approval-core.

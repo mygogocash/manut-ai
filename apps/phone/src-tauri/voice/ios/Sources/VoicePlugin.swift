@@ -15,10 +15,15 @@ struct ListenArgs: Decodable {
   let apple: Bool
   /// The page's own channel for this recognition: its words, then its end.
   let onSaid: Channel
+  /// Caller-chosen token for this start attempt, so `stop` can cancel it before `listen` answers with an id.
+  let token: String?
 }
 
 struct StopArgs: Decodable {
-  let id: UInt32
+  /// The recognition id returned by `listen`, once the page has it.
+  let id: UInt32?
+  /// The start token passed to `listen`, so `stop` can cancel a pending or newly live start before `listen` answers.
+  let token: String?
   /// Finish and send the last words (true), or drop them at once (false).
   let keep: Bool
 }
@@ -86,14 +91,29 @@ private final class Listening {
 /// the page did. VoiceCore's tests read this file and hold it to that.
 ///
 /// Tauri calls each command on its own queue; every one hops to the main queue, where the recognizer reports and this
-/// plugin keeps its state, so no two of them touch it at once.
+/// plugin keeps its state, so no two of them touch it at once. `stop(keep: false)` also records its start token in
+/// `aborts` before hopping, so a start currently inside `AVAudioSession` or `AVAudioEngine` setup aborts at the next
+/// checkpoint without leaking capture.
 class VoicePlugin: Plugin, AVSpeechSynthesizerDelegate {
-  private var book = Recognitions()
-  private var live: Listening?
+  private let aborts = AbortMailbox()
+  private var coordinator: ListenCoordinator<Listening>!
   private let synthesizer = AVSpeechSynthesizer()
   private var readings = Readings()
   private var turnOf: [ObjectIdentifier: UInt64] = [:]
   private var doneChannel: Channel?
+
+  override init() {
+    super.init()
+    coordinator = ListenCoordinator<Listening>(
+      aborts: aborts,
+      stopCapture: { [weak self] listening, mode in
+        self?.teardownCapture(listening, mode: mode)
+      },
+      deactivateSession: { [weak self] in
+        self?.deactivate()
+      }
+    )
+  }
 
   override func load(webview: WKWebView) {
     synthesizer.delegate = self
@@ -108,26 +128,28 @@ class VoicePlugin: Plugin, AVSpeechSynthesizerDelegate {
     DispatchQueue.main.async { invoke.resolve(self.status(of: args.lang)) }
   }
 
-  /// Start listening: iOS's own prompts for speech recognition and the microphone show here the first time, each with
-  /// the app's usage line (gen/apple/manut-phone_iOS/Info.plist), and then the recognition starts.
+  /// Start listening: hops onto the main queue first so the start is tracked before any iOS prompt appears, then asks
+  /// for speech recognition and the microphone the first time (with the app's usage lines in
+  /// gen/apple/manut-phone_iOS/Info.plist) and starts capture unless `stop` cancelled this start meanwhile.
   @objc public func listen(_ invoke: Invoke) {
     guard let args = try? invoke.parseArgs(ListenArgs.self), VoiceLanguages.ok(args.lang) else {
       return refuse(invoke, .unsupported)
     }
-    askForSpeech {
-      self.askForMicrophone {
-        DispatchQueue.main.async { self.start(args, invoke) }
-      }
-    }
+    DispatchQueue.main.async { self.beginListen(args, invoke) }
   }
 
-  /// Stop recognition `id`. With `keep` the words heard so far are finished and the last of them come, then its end;
-  /// without, the microphone stops and nothing more reaches the page but its end. A recognition already over is left
-  /// alone.
+  /// Stop recognition by `id` or pending start `token`. With `keep` the words heard so far are finished and the last of
+  /// them come, then its end; without, a pending start is aborted before audio capture begins (or torn down at once if
+  /// it already started) and nothing more reaches the page. A recognition already over or from an older generation is
+  /// left alone.
   @objc public func stop(_ invoke: Invoke) {
     guard let args = try? invoke.parseArgs(StopArgs.self) else { return invoke.resolve() }
+    // Signal cancel before hopping to the main queue so a blocking AVAudioSession or AVAudioEngine call in progress sees
+    // the cancellation at its very next checkpoint. Only token-targeted cancels (id == nil) write to `aborts` so a
+    // mismatched id-targeted stop cannot mark a token in the mailbox.
+    if !args.keep && args.id == nil { aborts.mark(args.token) }
     DispatchQueue.main.async {
-      self.end(args.id, cancel: !args.keep)
+      self.coordinator.stop(id: args.id, token: args.token, keep: args.keep)
       invoke.resolve()
     }
   }
@@ -159,39 +181,57 @@ class VoicePlugin: Plugin, AVSpeechSynthesizerDelegate {
     return r
   }
 
+  /// Called on the main queue; invokes `then` on the main queue synchronously when already determined, or dispatches
+  /// back to the main queue once iOS's authorization prompt answers.
   private func askForSpeech(_ then: @escaping () -> Void) {
     guard SFSpeechRecognizer.authorizationStatus() == .notDetermined else { return then() }
-    SFSpeechRecognizer.requestAuthorization { _ in then() }
+    SFSpeechRecognizer.requestAuthorization { _ in DispatchQueue.main.async(execute: then) }
   }
 
+  /// Called on the main queue; invokes `then` on the main queue synchronously when already determined, or dispatches
+  /// back to the main queue once iOS's microphone prompt answers.
   private func askForMicrophone(_ then: @escaping () -> Void) {
     guard AVAudioApplication.shared.recordPermission == .undetermined else { return then() }
-    AVAudioApplication.requestRecordPermission { _ in then() }
+    AVAudioApplication.requestRecordPermission { _ in DispatchQueue.main.async(execute: then) }
   }
 
-  private func start(_ args: ListenArgs, _ invoke: Invoke) {
-    if book.live != nil { return refuse(invoke, .busy) }
-    let route: Route
-    switch mayListen(status(of: args.lang), apple: args.apple) {
-    case let .failure(why): return refuse(invoke, why)
-    case let .success(r): route = r
-    }
-    guard let recognizer = recognizer(for: args.lang) else { return refuse(invoke, .unsupported) }
-    guard case let .success(id) = book.begin() else { return refuse(invoke, .busy) }
+  private func beginListen(_ args: ListenArgs, _ invoke: Invoke) {
+    coordinator.begin(
+      token: args.token,
+      askSpeech: { self.askForSpeech($0) },
+      askMic: { self.askForMicrophone($0) },
+      checkRoute: { mayListen(self.status(of: args.lang), apple: args.apple) },
+      prepareSession: { self.prepareCaptureSession() },
+      startCapture: { id, route in self.startCapture(id: id, route: route, args: args) },
+      settle: { result in
+        switch result {
+        case let .success(started):
+          invoke.resolve(Started(id: started.id, route: started.route))
+        case let .failure(why):
+          invoke.reject(why.code, code: why.code)
+        }
+      }
+    )
+  }
 
+  private func prepareCaptureSession() -> Bool {
     // Reading aloud stops while the microphone listens, so the phone does not hear itself.
     hushNow()
     let session = AVAudioSession.sharedInstance()
     do {
       try session.setCategory(.playAndRecord, mode: .measurement, options: [.duckOthers, .defaultToSpeaker])
       try session.setActive(true, options: .notifyOthersOnDeactivation)
+      return true
     } catch {
       // Reading aloud may already hold the session, and the utterance hushNow cut short cannot release it through didFinish
       // (turnOf was cleared), so release it once the cancellation has settled; deactivate keeps its guards for capture and speech.
       DispatchQueue.main.async { self.deactivate() }
-      _ = book.end(id)
-      return refuse(invoke, .input)
+      return false
     }
+  }
+
+  private func startCapture(id: UInt32, route: Route, args: ListenArgs) -> Result<Listening, StartFailure> {
+    guard let recognizer = recognizer(for: args.lang) else { return .failure(.refusal(.unsupported)) }
 
     let request = SFSpeechAudioBufferRecognitionRequest()
     request.shouldReportPartialResults = true
@@ -205,9 +245,7 @@ class VoicePlugin: Plugin, AVSpeechSynthesizerDelegate {
     let format = input.outputFormat(forBus: 0)
     // No input (or none allowed) reads as a format with no samples, and a tap on it would fail.
     guard format.sampleRate > 0, format.channelCount > 0 else {
-      _ = book.end(id)
-      deactivate()
-      return refuse(invoke, .input)
+      return .failure(.refusal(.input))
     }
     // The tap hands each buffer of the microphone's audio to the request, in memory, and keeps nothing.
     input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in request.append(buffer) }
@@ -216,13 +254,19 @@ class VoicePlugin: Plugin, AVSpeechSynthesizerDelegate {
       try engine.start()
     } catch {
       input.removeTap(onBus: 0)
-      _ = book.end(id)
-      deactivate()
-      return refuse(invoke, .input)
+      return .failure(.refusal(.input))
+    }
+
+    // Check immediately after engine startup so a cancel that arrived during `engine.start()` tears down capture before
+    // any recognition task is created or any audio is sent to Apple's servers.
+    if coordinator.isAborted(token: args.token) {
+      engine.stop()
+      input.removeTap(onBus: 0)
+      request.endAudio()
+      return .failure(.aborted)
     }
 
     let listening = Listening(id: id, engine: engine, request: request, recognizer: recognizer, said: args.onSaid)
-    live = listening
     recognizer.queue = OperationQueue.main
     listening.task = recognizer.recognitionTask(with: request) { [weak self] result, error in
       var done = error != nil
@@ -231,38 +275,39 @@ class VoicePlugin: Plugin, AVSpeechSynthesizerDelegate {
         listening.send(.heard(id: id, text: result.bestTranscription.formattedString, final: result.isFinal))
       }
       guard done else { return }
-      self?.end(id, cancel: false)
-      // only the error's kind goes to the page, never its message
+      self?.coordinator.finishLive(id)
+      // Only the error's kind goes to the page, never its message.
       let code = (error as NSError?).map { failureCode(domain: $0.domain, code: $0.code) }
       listening.send(.ended(id: id, error: code))
       listening.reports = false
       listening.task = nil
     }
-    invoke.resolve(Started(id: id, route: route))
+    return .success(listening)
   }
 
-  /// Ends recognition `id` if it is still the live one: the engine stops and the tap comes off, so no more audio is
-  /// taken, and the request is told no more is coming. A cancel also drops what was heard, and tells the page the end
-  /// itself, since a cancelled task may report nothing more.
-  private func end(_ id: UInt32, cancel: Bool) {
-    guard let l = live, l.id == id, book.end(id) else { return }
-    live = nil
+  /// Stops the engine and removes the input tap so no more audio is taken, then ends the recognition request and task
+  /// according to whether this is a graceful finish, a live cancel, or an abort before `listen` resolved.
+  private func teardownCapture(_ l: Listening, mode: CaptureTeardown) {
     l.engine.stop()
     l.engine.inputNode.removeTap(onBus: 0)
     l.request.endAudio()
-    if cancel {
-      l.send(.ended(id: id, error: nil))
+    switch mode {
+    case .finish:
+      l.task?.finish()
+    case .cancelLive:
+      l.send(.ended(id: l.id, error: nil))
       l.reports = false
       l.task?.cancel()
       l.task = nil
-    } else {
-      l.task?.finish()
+    case .abortUnpublished:
+      l.reports = false
+      l.task?.cancel()
+      l.task = nil
     }
-    deactivate()
   }
 
   private func deactivate() {
-    guard live == nil, !synthesizer.isSpeaking else { return }
+    guard !coordinator.isCapturing, !synthesizer.isSpeaking else { return }
     try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
   }
 
@@ -289,7 +334,7 @@ class VoicePlugin: Plugin, AVSpeechSynthesizerDelegate {
         self.deactivate()
         return
       }
-      if self.live == nil {
+      if !self.coordinator.isCapturing {
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
         try? AVAudioSession.sharedInstance().setActive(true, options: .notifyOthersOnDeactivation)
       }

@@ -152,6 +152,21 @@ export const SEARCH_PAGES: Readonly<Record<string, SearchPage>> = {
         : { title: "set.updatesChannel", hint: holdsAlphaKey() ? "set.updatesAlphaNote" : "set.updatesStableNote" },
     ],
   },
+  // how Manut talks, how long and the workspace owner's bounded instructions (item 237x, HowAnswersPage.tsx).
+  // Tone and length carry dynamic sample sentences as hints, so the index lists their titles and option labels.
+  answers: {
+    label: "ans.page",
+    words: [
+      "ans.intro",
+      "ans.tone.friendly",
+      "ans.tone.plain",
+      "ans.tone.formal",
+      "ans.length.short",
+      "ans.length.normal",
+      "ans.length.detailed",
+    ],
+    rows: () => [{ title: "ans.tone" }, { title: "ans.length" }, { title: "ans.instructions", hint: "ans.instructionsHint" }],
+  },
   // every live link of the shop (gap-share-chat): its rows are the shop's own links, so only the page's words are searched.
   // It comes before Sharing and access and Machines, which item 310 moved under the hood, so the order follows Settings' list.
   sharing: {

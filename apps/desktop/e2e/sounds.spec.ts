@@ -221,7 +221,7 @@ test("Sounds and chimes: Preview plays the chosen sound without throwing, even w
   await page.getByTestId("sound-preview").click();
   await expect.poll(async () => (await audio(page)).started).toBe(1);
   expect((await audio(page)).buffers).toBe(1);
-  // a tone: its bundled WAV is served by the app, decoded and played
+  // a tone: its bundled AAC (.m4a) file is served by the app, decoded and played
   await page.getByTestId("sound-tone").selectOption("heaven");
   await expect.poll(async () => (await audio(page)).decoded).toBe(1);
   await page.getByTestId("sound-finish-seg").getByRole("radio", { name: "Off" }).click();

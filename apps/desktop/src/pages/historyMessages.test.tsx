@@ -129,7 +129,9 @@ describe("the page", () => {
     const region = html.slice(html.indexOf('data-testid="history-search-status"'));
     expect(html).toContain('role="status" aria-live="polite" data-testid="history-search-status"');
     expect(region.indexOf("history-past-more")).toBeGreaterThan(0);
-    expect(html.match(/role="status"/g)?.length).toBe(1);
+    // the search notes share one region; the only other is the imported chats' own (item 311b), which holds none of them
+    expect(html.match(/role="status"/g)?.length).toBe(2);
+    expect(html.match(/data-testid="history-search-status"/g)?.length).toBe(1);
   });
 
   it("puts the no-match line in the same single polite region as the partial note", () => {
@@ -137,7 +139,9 @@ describe("the page", () => {
     const region = html.slice(html.indexOf('data-testid="history-search-status"'));
     expect(region.indexOf("history-none")).toBeGreaterThan(0);
     expect(region.indexOf("history-past-more")).toBeGreaterThan(region.indexOf("history-none"));
-    expect(html.match(/role="status"/g)?.length).toBe(1);
+    // the search notes share one region; the only other is the imported chats' own (item 311b), which holds none of them
+    expect(html.match(/role="status"/g)?.length).toBe(2);
+    expect(html.match(/data-testid="history-search-status"/g)?.length).toBe(1);
   });
 
   it("names its search box for every message, in all four languages", () => {

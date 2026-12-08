@@ -1172,7 +1172,7 @@ pub fn save(cx: &Context, draft: &Draft) -> Checked<Listing> {
         secrets: names.clone(),
         sealed: String::new(),
         generation,
-        on: old.as_ref().map_or(true, |o| o.on),
+        on: old.as_ref().is_none_or(|o| o.on),
         added: old.as_ref().map_or(now, |o| o.added),
         changed: now.max(old.as_ref().map_or(0, |o| o.added)),
         mark: String::new(),

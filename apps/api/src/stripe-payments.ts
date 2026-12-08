@@ -54,8 +54,10 @@ export type CheckoutLink = {
   expiresAt: string;
 };
 
+const decoder = new TextDecoder();
+
 function json(data: unknown, status = 200): Response {
-  return Response.json(data, { status });
+  return Response.json(data, { status, headers: { "cache-control": "no-store" } });
 }
 
 function empty(status: number): Response {
@@ -182,7 +184,7 @@ async function receiveStripeWebhook(request: Request, env: StripeEnv, flags: Str
 
   let event: unknown;
   try {
-    event = JSON.parse(new TextDecoder().decode(body.value));
+    event = JSON.parse(decoder.decode(body.value));
   } catch {
     return empty(200);
   }

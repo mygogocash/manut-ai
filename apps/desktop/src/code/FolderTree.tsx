@@ -23,6 +23,8 @@ export interface FolderTreeProps {
   limit: number;
   onToggle(folder: string, open: boolean): void;
   onPick(path: string): void;
+  /** A double click on a file: the tab it opens in stays (item 352). */
+  onKeep?(path: string): void;
   /** Show more: the limit now asked for, a page past the rows on the screen, so each press adds rows even when the open file's row lay past the old limit. */
   onMore(limit: number): void;
 }
@@ -33,9 +35,9 @@ export function MoreRows({ shown, total, onMore }: { shown: number; total: numbe
   return <Button onClick={() => onMore(nextLimit(shown))} testId="lane-files-more">{t("files.moreRows", { n: total - shown })}</Button>;
 }
 
-function Row({ row, selected, stop, at, rows, actions, onFocus, hold }: {
+function Row({ row, selected, stop, at, rows, actions, onFocus, hold, onKeep }: {
   row: TreeRow; selected: boolean; stop: boolean; at: number; rows: readonly TreeRow[]; actions: TreeActions;
-  onFocus(path: string): void; hold(path: string, el: HTMLElement | null): void;
+  onFocus(path: string): void; hold(path: string, el: HTMLElement | null): void; onKeep?: (path: string) => void;
 }) {
   const { node, depth, place, of, expanded } = row;
   const folder = node.kind === "folder";
@@ -46,7 +48,7 @@ function Row({ row, selected, stop, at, rows, actions, onFocus, hold }: {
     aria-expanded={folder ? expanded : undefined} aria-selected={folder ? undefined : selected}
     tabIndex={stop ? 0 : -1} title={node.path} style={{ paddingInlineStart: 4 + depth * 14 }}
     ref={(el) => { hold(node.path, el); }}
-    onClick={() => clickOnTree(row, actions)} onFocus={() => onFocus(node.path)} onKeyDown={(e) => { pressOnTree(e, rows, at, actions); }}>
+    onClick={() => clickOnTree(row, actions)} onDoubleClick={() => { if (!folder) onKeep?.(node.path); }} onFocus={() => onFocus(node.path)} onKeyDown={(e) => { pressOnTree(e, rows, at, actions); }}>
     <span className="ft-chev" aria-hidden="true">{folder ? expanded ? <ChevronDown size={12} /> : <ChevronRight size={12} /> : null}</span>
     <span className="ft-name mono">{node.name}</span>
     {mark && !folder && <><span className="ft-mark" data-mark={mark} aria-hidden="true" title={t(MARK_WORD[mark])}>{MARK_LETTER[mark]}</span>{" "}<span className="vh">{t(MARK_WORD[mark])}</span></>}
@@ -75,7 +77,7 @@ export function FolderTree(p: FolderTreeProps) {
   return <>
     <div role="tree" className="ft" aria-label={t("lane.pane.files")} data-testid="lane-files-list">
       {drawn.map((row, at) => <Row key={row.node.path} row={row} at={at} rows={drawn} actions={actions} selected={row.node.path === p.selected}
-        stop={row.node.path === stop} onFocus={setFocused} hold={hold} />)}
+        stop={row.node.path === stop} onFocus={setFocused} hold={hold} onKeep={p.onKeep} />)}
     </div>
     <MoreRows shown={shown} total={rows.length} onMore={p.onMore} />
   </>;

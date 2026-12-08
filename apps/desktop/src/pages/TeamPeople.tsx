@@ -3,24 +3,23 @@
 // own list, read the same way and changed through the same rules (`usePeople`, people.ts, @manut/people-rules), drawn as the
 // redesign has it: the kit's switches, which save at once with a ring while they do, and an invite as a dialog over the page.
 //
-// What the redesign draws and the runtime cannot do is drawn unavailable, with its reason, and the sentence of the flow that
-// asks for it is in docs/decisions/327-redesign-team.md:
-// - Hours: days, from and to. No runtime holds a helper's hours, so the chips and fields are drawn and cannot be changed, and
+// What the redesign draws and the runtime cannot do yet is drawn unavailable, with its reason, and the sentence of the flow that
+// asks for it is in docs/decisions/327-redesign-team.md and docs/decisions/327b-my-team-rest.md:
+// - Hours: days, from and to. No runtime enforces a helper's hours, so the chips and fields are drawn and cannot be changed, and
 //   the row says that nothing limits when a helper can act.
 // - Pause everyone, as a power a helper may be given: none is offered to a helper, so the switch is off and says why.
-// - Sending the invite as an approval: Manut AI sends nothing. An invite is a link the owner copies and sends themselves, so
-//   there is nothing for an approval to name; the link box says so.
-// - When a helper was last here: the runtime says how many devices have them signed in, not when they last were.
+// Creating an invite now goes through an owner approval card (@manut/approval-core) before minting the one-time link (Manut AI
+// still sends nothing itself), and each helper row shows when they were last here when their runtime reports a live session.
 // Payments and deletes can never be given to a helper (@manut/people-rules), and the row says so.
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Banner, Button, Chip, Field, Skeleton, Switch } from "@manut/ui-kit";
 import { locale, t } from "../i18n";
-import { MAX_HELPER_NAME, MAX_HELPERS, type HelperAccess, type ShopHelper, type ShopInvite } from "../runtime/people";
+import { MAX_HELPER_NAME, MAX_HELPERS, type HelperAccess, type InviteApproval, type ShopHelper, type ShopInvite } from "../runtime/people";
 import { useStore, viewedShopName } from "../state/store";
 import { useDialogFocus } from "../ui/ConfirmDialog";
 import { PersonFace } from "../ui";
-import { contactKind, helperLines, inviteLines, invitePending, inviteReady, nameOrHelper, nameTooLong, placesFull, refusalText } from "./people";
+import { contactKind, helperLines, inviteLines, invitePending, inviteReady, nameOrHelper, nameTooLong, placesFull, refusalText, whenText } from "./people";
 import { formKeys } from "./formKeys";
 import { useFocusBack } from "./focusBack";
 import { LinkBox, Said, usePeople, type PeopleProps } from "./PeoplePane";
@@ -113,6 +112,11 @@ function HelperItem({ h, p, online }: { h: ShopHelper; p: PeopleProps; online: b
             {since}
           </span>
           <span className="ppl-sub">{account}</span>
+          {h.lastSeenAt != null && (
+            <span className="ppl-sub" data-testid="team-people-last-here">
+              {t("team.people.lastHere", { when: whenText(h.lastSeenAt, p.nowMs) })}
+            </span>
+          )}
         </span>
         <span className="ppl-tags">
           <span className="ppl-tag">{t("shops.helper")}</span>
@@ -220,27 +224,99 @@ function InviteItem({ i: stored, p, online }: { i: ShopInvite; p: PeopleProps; o
 }
 
 /** The invite, as a dialog over the page. */
-function InviteDialog(props: { ask: { name: string; contact: string }; p: PeopleProps; online: boolean }) {
+function InviteDialog(props: { ask: { name: string; contact: string; approval?: InviteApproval | null }; p: PeopleProps; online: boolean }) {
   return createPortal(<InviteCard {...props} />, document.body);
 }
 
 /** The invite's card, drawn where it is put (InviteDialog puts it over the app; a test draws it on its own): a name, a LINE ID or an
- *  email, and what the invite lets them do. Nothing is made until Make invite link, which is held until the name and the address are
- *  both valid, and while the connection is down. */
-export function InviteCard({ ask, p, online }: { ask: { name: string; contact: string }; p: PeopleProps; online: boolean }) {
+ *  email, and what the invite lets them do. Submitting opens the live owner approval card, where Cancel starts focused and approving
+ *  settles the approval once before creating the one-time invite link. */
+export function InviteCard({ ask, p, online }: { ask: { name: string; contact: string; approval?: InviteApproval | null }; p: PeopleProps; online: boolean }) {
   const id = useId();
   const box = useRef<HTMLFormElement>(null);
-  const first = useRef<HTMLElement | null>(null);
+  // Distinct focus refs for the form step and the approval step so `useDialogFocus` moves focus to the safe Cancel button when
+  // transitioning into the approval card rather than letting focus drop to document.body.
+  const firstForm = useRef<HTMLElement | null>(null);
+  const firstApprove = useRef<HTMLElement | null>(null);
   const { ui, dispatch } = p;
+  const approving = !!ask.approval;
   const cancel = () => {
-    if (!ui.busy) dispatch({ type: "cancel" });
+    if (ui.busy) return;
+    if (approving && p.onDeclineInvite) p.onDeclineInvite();
+    else dispatch({ type: "cancel" });
   };
-  useDialogFocus(box, first, cancel);
+  useDialogFocus(box, approving ? firstApprove : firstForm, cancel);
   const ready = inviteReady(ask.name, ask.contact);
   const kind = contactKind(ask.contact);
   const long = nameTooLong(ask.name);
   // The address is checked as the person leaves the field, never while they type (the kit's Field); the name is checked at once.
   const badContact = ask.contact.trim() !== "" && !inviteReady("x", ask.contact);
+  const helperName = ask.name.trim() || t("people.form.aHelper");
+  const contactLabel = kind === "line" ? t("people.identity.line", { id: ask.contact.trim() }) : ask.contact.trim();
+
+  if (approving) {
+    return (
+      <div className="upd-veil" data-testid="team-people-veil" onMouseDown={(e) => e.target === e.currentTarget && cancel()}>
+        <form
+          ref={box}
+          className="upd-dlg am"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={`${id}-at`}
+          aria-busy={ui.busy || undefined}
+          data-testid="team-people-invite-approval"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!online || ui.busy) return;
+            if (p.onApproveInvite) p.onApproveInvite();
+            else p.onInvite();
+          }}
+          onKeyDown={formKeys()}
+        >
+          <h2 id={`${id}-at`} className="upd-dlg-t">
+            {t("people.approve.title")}
+          </h2>
+          <div className="am-body">
+            <div className="ppl-approve-card">
+              <div className="ppl-approve-row">
+                <span className="ppl-approve-k">{t("people.form.name")}</span>
+                <span className="ppl-approve-v">{helperName}</span>
+              </div>
+              <div className="ppl-approve-row">
+                <span className="ppl-approve-k">{t("people.form.contact")}</span>
+                <span className="ppl-approve-v">{contactLabel}</span>
+              </div>
+              <div className="ppl-approve-row">
+                <span className="ppl-approve-k">{t("people.approve.workspace")}</span>
+                <span className="ppl-approve-v">{p.shop || t("people.thisShop")}</span>
+              </div>
+            </div>
+            <p>{t("people.form.can", { name: helperName })}</p>
+            <p className="am-why">{t("people.approve.linkNote")}</p>
+            <Said ui={ui} at="who" />
+          </div>
+          <div className="upd-dlg-f am-foot">
+            <span ref={(el) => void (firstApprove.current = el?.querySelector("button") ?? null)}>
+              <Button kind="quiet" disabled={ui.busy} onClick={cancel} testId="team-people-approve-cancel">
+                {t("people.form.cancel")}
+              </Button>
+            </span>
+            <Button
+              kind="primary"
+              type="submit"
+              busy={ui.busy}
+              busyLabel={t("people.form.making")}
+              why={!online ? t("team.why.offline") : undefined}
+              testId="team-people-approve-send"
+            >
+              {t("people.approve.confirm")}
+            </Button>
+          </div>
+        </form>
+      </div>
+    );
+  }
+
   return (
     <div className="upd-veil" data-testid="team-people-veil" onMouseDown={(e) => e.target === e.currentTarget && cancel()}>
       <form
@@ -263,7 +339,7 @@ export function InviteCard({ ask, p, online }: { ask: { name: string; contact: s
           {t("people.form.title")}
         </h2>
         <div className="am-body">
-          <div ref={(el) => void (first.current = el?.querySelector("input") ?? null)}>
+          <div ref={(el) => void (firstForm.current = el?.querySelector("input") ?? null)}>
             <Field
               label={t("people.form.name")}
               value={ask.name}

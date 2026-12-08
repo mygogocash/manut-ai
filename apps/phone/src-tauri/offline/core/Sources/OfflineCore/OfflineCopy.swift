@@ -1,6 +1,36 @@
 import CryptoKit
 import Foundation
 
+/// A chat removal whose step 3 left the device and has not yet finished server settlement and local cleanup.
+/// Contains opaque identifiers and stage only (never chat words or secrets) so it lives in UserDefaults with no Face ID.
+public struct OfflinePendingRemoval: Codable, Equatable {
+  public static let stages: Set<String> = ["pending", "watch", "cleanup"]
+
+  public let workspace: String
+  public let person: String?
+  public let chatId: String
+  public let stage: String
+  public let existsCount: Int
+  public let confirmed: Bool?
+
+  public init(workspace: String, person: String?, chatId: String, stage: String, existsCount: Int, confirmed: Bool? = nil) {
+    self.workspace = workspace
+    self.person = person
+    self.chatId = chatId
+    self.stage = stage
+    self.existsCount = existsCount
+    self.confirmed = confirmed
+  }
+
+  public var valid: Bool {
+    !workspace.isEmpty && workspace.utf8.count <= 200
+      && (person == nil || (!person!.isEmpty && person!.utf8.count <= 200))
+      && !chatId.isEmpty && chatId.utf8.count <= 200
+      && Self.stages.contains(stage)
+      && existsCount >= 0 && existsCount <= 10
+  }
+}
+
 /// Whether the person turned the copy on. Off by default (Gate G5: chats live in memory only unless the person chooses a
 /// sealed copy, docs/decisions/345-offline-cache.md). A protocol, so the tests never touch the Mac's own preferences.
 public protocol OfflineSwitch: AnyObject {
@@ -8,6 +38,10 @@ public protocol OfflineSwitch: AnyObject {
   /// Whose copy is kept: the person and workspace of the last read kept, so the copy can be opened offline at launch,
   /// when the cloud cannot be asked who is signed in. Nil when nothing is kept.
   var scope: OfflineScope? { get set }
+  /// Scope of an in-flight scoped clear so an interrupted unlink or key wipe can still retry without wiping another workspace's copy.
+  var pendingClearScope: OfflineScope? { get set }
+  /// Chat removals persisted before step 3 leaves the device until settlement and local cleanup finish.
+  var pendingRemovals: [OfflinePendingRemoval] { get set }
 }
 
 /// The app's switch: a Boolean and the kept copy's two ids in a UserDefaults suite of its own, apart from the prefs
@@ -18,6 +52,10 @@ public final class DefaultsSwitch: OfflineSwitch {
   public static let key = "xyz.manut.ios.offline.on.v1"
   public static let personKey = "xyz.manut.ios.offline.person.v1"
   public static let workspaceKey = "xyz.manut.ios.offline.workspace.v1"
+  public static let pendingClearPersonKey = "xyz.manut.ios.offline.pendingClear.person.v1"
+  public static let pendingClearWorkspaceKey = "xyz.manut.ios.offline.pendingClear.workspace.v1"
+  public static let pendingRemovalsKey = "xyz.manut.ios.offline.pendingRemovals.v1"
+  public static let maxPendingRemovals = 64
   private let defaults: UserDefaults?
 
   public init(defaults: UserDefaults? = UserDefaults(suiteName: DefaultsSwitch.suite)) {
@@ -43,6 +81,52 @@ public final class DefaultsSwitch: OfflineSwitch {
       } else {
         defaults?.removeObject(forKey: Self.personKey)
         defaults?.removeObject(forKey: Self.workspaceKey)
+      }
+    }
+  }
+
+  public var pendingClearScope: OfflineScope? {
+    get {
+      guard let person = defaults?.string(forKey: Self.pendingClearPersonKey),
+        let workspace = defaults?.string(forKey: Self.pendingClearWorkspaceKey)
+      else { return nil }
+      let scope = OfflineScope(person: person, workspace: workspace)
+      return scope.valid ? scope : nil
+    }
+    set {
+      if let newValue {
+        defaults?.set(newValue.person, forKey: Self.pendingClearPersonKey)
+        defaults?.set(newValue.workspace, forKey: Self.pendingClearWorkspaceKey)
+      } else {
+        defaults?.removeObject(forKey: Self.pendingClearPersonKey)
+        defaults?.removeObject(forKey: Self.pendingClearWorkspaceKey)
+      }
+    }
+  }
+
+  public var pendingRemovals: [OfflinePendingRemoval] {
+    get {
+      guard let data = defaults?.data(forKey: Self.pendingRemovalsKey),
+        let decoded = try? JSONDecoder().decode([OfflinePendingRemoval].self, from: data)
+      else { return [] }
+      var seen = Set<String>()
+      var kept: [OfflinePendingRemoval] = []
+      for item in decoded where item.valid {
+        let key = "\(item.workspace)\u{0}\(item.chatId)"
+        if seen.insert(key).inserted {
+          kept.append(item)
+          if kept.count >= Self.maxPendingRemovals { break }
+        }
+      }
+      return kept
+    }
+    set {
+      if newValue.isEmpty {
+        defaults?.removeObject(forKey: Self.pendingRemovalsKey)
+        return
+      }
+      if let data = try? OfflineCopy.encoder.encode(newValue) {
+        defaults?.set(data, forKey: Self.pendingRemovalsKey)
       }
     }
   }
@@ -120,6 +204,29 @@ public final class OfflineCopy {
     return OfflineStatus(on: toggle.on, bytes: size())
   }
 
+  /// Reads pending removal records persisted across app restarts (no Keychain/Face ID touch).
+  public func pendingRemovals() -> [OfflinePendingRemoval] {
+    lock.lock()
+    defer { lock.unlock() }
+    return toggle.pendingRemovals
+  }
+
+  /// Persists pending removal records after strict field and count validation (no Keychain/Face ID touch).
+  public func savePendingRemovals(_ records: [OfflinePendingRemoval]) throws {
+    lock.lock()
+    defer { lock.unlock() }
+    guard records.count <= DefaultsSwitch.maxPendingRemovals, records.allSatisfy(\.valid) else {
+      throw OfflineError.invalid
+    }
+    var seen = Set<String>()
+    for item in records {
+      guard seen.insert("\(item.workspace)\u{0}\(item.chatId)").inserted else {
+        throw OfflineError.invalid
+      }
+    }
+    toggle.pendingRemovals = records
+  }
+
   /// Turns the switch on: Face ID is confirmed first, then the key is made, so a person who closes the sheet leaves it
   /// off and no key. The confirmation runs before the lock is taken, because it waits on the person.
   public func turnOn() throws -> OfflineStatus {
@@ -141,10 +248,30 @@ public final class OfflineCopy {
   }
 
   /// Clear, and signing out: the copy is deleted and its key wiped; the switch stays as the person set it, so the next
-  /// read is kept under a new key.
-  public func clear() throws -> OfflineStatus {
+  /// read is kept under a new key. When `workspace` is given, clears only if the persisted scope matches it (and `person`
+  /// when given), failing closed so a removal in one workspace never wipes another workspace's persisted copy after a restart.
+  public func clear(workspace: String? = nil, person: String? = nil) throws -> OfflineStatus {
     lock.lock()
     defer { lock.unlock() }
+    if let workspace {
+      let matchesKept = toggle.scope.map { $0.workspace == workspace && (person == nil || $0.person == person) } ?? false
+      let matchesPendingClear =
+        toggle.scope == nil
+        && (toggle.pendingClearScope.map { $0.workspace == workspace && (person == nil || $0.person == person) } ?? false)
+      guard matchesKept || matchesPendingClear else {
+        toggle.pendingRemovals.removeAll {
+          $0.stage == "cleanup" && $0.workspace == workspace && (person == nil || $0.person == person)
+        }
+        return OfflineStatus(on: toggle.on, bytes: size())
+      }
+      try forget()
+      toggle.pendingRemovals.removeAll {
+        $0.stage == "cleanup" && $0.workspace == workspace && (person == nil || $0.person == person)
+      }
+      return OfflineStatus(on: toggle.on, bytes: 0)
+    } else if person != nil {
+      throw OfflineError.invalid
+    }
     try forget()
     return OfflineStatus(on: toggle.on, bytes: 0)
   }
@@ -158,7 +285,7 @@ public final class OfflineCopy {
     guard toggle.on else { throw OfflineError.off }
     guard scope.valid, entries.allSatisfy(\.valid) else { throw OfflineError.invalid }
     guard let key = try keys.key(make: true) else { throw OfflineError.failed }
-    let kept = try load(scope: scope, key: key)?.entries ?? []
+    let kept = toggle.scope == scope ? (try load(scope: scope, key: key)?.entries ?? []) : []
     var merged: [String: OfflineEntry] = [:]
     for entry in kept + entries { merged["\(entry.kind)\u{0}\(entry.id)"] = entry }
     let newestFirst = merged.values.sorted { $0.at != $1.at ? $0.at > $1.at : ($0.kind, $0.id) < ($1.kind, $1.id) }
@@ -166,6 +293,7 @@ public final class OfflineCopy {
     let sealed = try Seal.seal(try Self.encoder.encode(snapshot), scope: scope, key: key)
     try write(sealed)
     toggle.scope = scope
+    toggle.pendingClearScope = nil
     return OfflineStatus(on: true, bytes: sealed.count)
   }
 
@@ -205,8 +333,12 @@ public final class OfflineCopy {
 
   private func forget() throws {
     // Whose copy it is goes first, before anything that can fail: `read` treats a file kept for no one as unreadable and
-    // never opens it, and the scope is persisted, so a removal or a key wipe that fails (or an app restart after it) can
-    // never leave the signed-out person's copy readable. The deletion is then retried by the next read or Clear.
+    // never opens it, while `pendingClearScope` durably records the matched scope until both file unlink and key wipe succeed,
+    // so an interrupted scoped clear retries cleanup on the next scoped clear without letting the old copy become readable
+    // again or erasing a replacement copy written for another scope.
+    if let current = toggle.scope {
+      toggle.pendingClearScope = current
+    }
     toggle.scope = nil
     do {
       try FileManager.default.removeItem(at: file)
@@ -216,6 +348,7 @@ public final class OfflineCopy {
       throw OfflineError.failed
     }
     try keys.wipe()
+    toggle.pendingClearScope = nil
   }
 
   /// Nil is for a copy that is absent or that is confirmed not to open. A failed read of a file that is there (a

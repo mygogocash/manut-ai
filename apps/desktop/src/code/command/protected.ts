@@ -1,5 +1,6 @@
 // The files a change to which always asks: the folders, files and names that make a program run later or change what an agent may do.
 // Its own file so the list is read in one place and a reviewer of the safety rule need open nothing else.
+import { trimEndChars } from "../../lib/linearText";
 import { parts, resolve, within } from "./paths";
 import { type Where } from "./types";
 
@@ -47,10 +48,24 @@ function appOwn(path: string, root: string): boolean {
   return !(laneFolder(root) && within(path, root));
 }
 
+/** Strips `:.*$` (NTFS alternate data stream suffix on the final line) in O(n) without trailing-anchor regex backtracking. */
+function stripColonSuffix(s: string): string {
+  let lineStart = 0;
+  for (let i = s.length - 1; i >= 0; i -= 1) {
+    const c = s.charCodeAt(i);
+    if (c === 10 || c === 13 || c === 0x2028 || c === 0x2029) {
+      lineStart = i + 1;
+      break;
+    }
+  }
+  const colon = s.indexOf(":", lineStart);
+  return colon >= 0 ? s.slice(0, colon) : s;
+}
+
 /** A file name as a disk that ignores letter case compares it (macOS's, by default): upper case and back folds the
  *  Kelvin sign and the long s as that disk does. A Windows disk also drops dots and spaces at a name's end and reads
  *  `name::$DATA` as the file itself. */
-export const fold = (part: string) => part.normalize("NFC").toUpperCase().toLowerCase().replace(/:.*$/, "").replace(/[. ]+$/, "");
+export const fold = (part: string) => trimEndChars(stripColonSuffix(part.normalize("NFC").toUpperCase().toLowerCase()), ". ");
 
 /** Whether `written` is a git settings file inside a `.git` folder (`.git/config`, a submodule's `.git/modules/<name>/config`,
  *  a worktree's `config.worktree`), compared as `guardedPath` compares. A remote's address there can hold a key, which

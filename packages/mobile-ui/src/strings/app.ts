@@ -59,6 +59,7 @@ export type AppStrings = {
     cancel: string;
     pinned: string;
     unpinned: string;
+    pinsFull: string;
     search: string;
     settings: string;
     /// Home (item 337), under the keys the phone's dictionaries use (`phone.greetNamed` and the rest).
@@ -163,6 +164,8 @@ export type AppStrings = {
   consequence: (kind: string, operation: string | undefined) => string;
   replyLabel: string;
   sentenceLabel: string;
+  /// Who a request's own words go to, shown beside them so two identical replies to different people never look alike.
+  recipientLine: (recipient: string) => string;
   otherAction: (operation: string, target: string) => string;
   askedIn: (shop: string, when: string) => string;
   expiresHint: (when: string) => string;
@@ -342,6 +345,7 @@ export const en: AppStrings = {
     cancel: "Cancel",
     pinned: "{name} is pinned to the tab bar.",
     unpinned: "{name} is no longer pinned.",
+    pinsFull: "The tab bar's two spots hold pins that are hidden in this workspace. Unpin one in the workspace where it shows, then pin this.",
     search: "Search",
     settings: "Settings",
     greetNamed: "{greeting}, {name}",
@@ -515,6 +519,7 @@ export const en: AppStrings = {
     exportTitle: "Export",
     exportHint: "A file with everything kept for this workspace, for you to keep. It holds your customers' words, so keep it safe.",
     exportButton: "Save a copy",
+    shareExportButton: "Share the file",
     exported: "Saved as {name}.",
     chatsTitle: "Delete a chat",
     chatsHint: "A deleted chat and its messages are gone for good.",
@@ -538,7 +543,9 @@ export const en: AppStrings = {
       not_owner_now: "You no longer own one of these workspaces. Close this and look again.",
       deletion_running: "A deletion is already running. Wait a moment, then press again.",
       export_incomplete: "Part of the export could not be read. Nothing was saved. Try again.",
+      too_large: "This export is too large for the phone app. Open Manut AI in a browser (/app/) to save a copy.",
       save_failed: "The file could not be saved. Try again.",
+      export_ready: "The file is ready. Press Share the file to save it.",
       thread_changed: "That chat changed while you were looking. Look again.",
       thread_not_found: "That chat is gone already.",
       approval_expired: "That question ran out, so nothing was deleted. Press Delete to ask again.",
@@ -599,6 +606,21 @@ export const en: AppStrings = {
     "phone.find.chats": "Chats",
     "phone.find.projects": "Projects",
     "phone.find.results": "{count} results",
+    "phone.find.scope": "Filter results",
+    "phone.find.scopeAll": "All",
+    "phone.find.scopeWaiting": "Waiting",
+    "phone.find.routines": "Routines",
+    "phone.find.memory": "Memory",
+    "phone.find.searching": "Searching\u2026",
+    "phone.find.partial": "Showing recent results. Older messages weren't all searched.",
+    "phone.find.offline": "Offline. Showing only what is already loaded.",
+    "phone.find.failed": "Search didn't finish. Check your connection and try again.",
+    "phone.find.rateLimited": "Too many searches right now. Wait a moment and try again.",
+    "phone.find.ownerOnly": "Only the workspace owner can search this.",
+    "phone.find.signedOut": "You're signed out. Sign in again to search your workspace.",
+    "phone.find.tooLong": "Keep your search to {max} characters or fewer.",
+    "phone.find.retry": "Try again",
+    "phone.find.inCloud": "Cloud",
   },
   greeting:(part, name) => `Good ${part}${name ? `, ${name}` : ""}`,
 
@@ -690,6 +712,7 @@ export const en: AppStrings = {
     (operation && CONSEQUENCES[operation]) ?? CONSEQUENCES[kind] ?? "Does something for the workspace.",
   replyLabel: "The reply, exactly as it will be sent",
   sentenceLabel: "Exactly what will be done",
+  recipientLine: (recipient) => `To: ${recipient}`,
   otherAction: (operation, target) => `${operation} on ${target}`,
   askedIn: (shop, when) => `${shop}, asked ${when}`,
   expiresHint: (when) => `If nobody answers by ${when}, nothing is done.`,

@@ -122,8 +122,8 @@ reload and skipping through the cards. Browser execution and visual verification
 
 | State | Desktop | Where |
 | --- | --- | --- |
-| Kit needs a secret: typed once into the vault, Kit uses it without seeing it | Part (item 293). The owner decided on 6 Dec 2026 that a developer's secrets live in the macOS keychain or the credential vault, never a file. A preview's secret is typed once into this Mac's keychain and only the preview gets it (the row below). Kit asking for one mid-turn lacks: no agent we run has a message for "this step needs a secret", so it would be a block Kit writes and a card the app draws, and the value would have to reach Kit's command without reaching the chat or Kit's context. Left for later, with why | `src-tauri/src/preview_secrets.rs`, `code/previewVault.ts` |
-| A secret found in the code: moved out, never committed | Part (this branch): a key in Kit's changes is found and named, a commit or push then asks at every level, and no diff shows it. Since item 117 a commit or a push the dial would let go alone first reads what it saves (the lane's own diff), so a key a command wrote makes it ask too, as does a diff that could not be read. Moving it to the keychain lacks (item 293 decided where it goes, the keychain, never a file): it means changing the code to read the name from the environment, which is Kit's own edit and asks as one, and keeping the value, which the Sample row's field already does. Wiring the two into one "Move it out" is left for later | `code/secrets.ts`, `code/kitAsks.ts`, `chat/activity/Work.tsx` |
+| Kit needs a secret: typed once into the vault, Kit uses it without seeing it | Part (item 293). The owner decided on 6 Dec 2026 that a developer's secrets live in the macOS keychain or the credential vault, never a file. A preview's secret is typed once into this Mac's keychain and only the preview gets it (the row below). Since item 293b the chat asks mid-turn: no agent we run has a message for "this step needs a secret", so the chat asks when Kit's change reads a secret by name the project keeps no value for, above the chat box, with a password field into the same keychain item, Keep and Not now. Kit is sent nothing; only a preview the shell starts gets the value, never Kit's own commands (see [Kit needing a secret, and a key moved out of the code](#kit-needing-a-secret-and-a-key-moved-out-of-the-code-item-293b)) | `src-tauri/src/preview_secrets.rs`, `code/previewVault.ts`, `code/SecretNeed.tsx`, `sessions/SessionView.tsx` |
+| A secret found in the code: moved out, never committed | Part (this branch): a key in Kit's changes is found and named, a commit or push then asks at every level, and no diff shows it. Since item 117 a commit or a push the dial would let go alone first reads what it saves (the lane's own diff), so a key a command wrote makes it ask too, as does a diff that could not be read. Since item 293b the note has Move it out: the shell, not Kit, takes the key out of a JavaScript, TypeScript, Ruby or Python file into this Mac's keychain and puts a read of the variable in its place, after an ask settled once through approval-core that names the file, the line and the variable. The page sees only the line with the key masked. A file of another kind, or a key outside one plain quoted string, is refused with why. The commit and push asks stay | `code/secrets.ts`, `code/kitAsks.ts`, `chat/activity/Work.tsx`, `code/MoveOut.tsx`, `code/secretMove.ts`, `src-tauri/src/secret_move.rs` |
 | No secret in the preview: a sample until the owner adds one | Part (this branch): the state and its words. A secret Kit's changed code reads by name (`process.env.PROMPTPAY_SHOP_ID`) shows as Sample, "The preview has no shop ID yet, so the QR code is a sample", with Add the shop ID. The rule for what a preview runs with (a sample unless the owner added that secret) is `previewEnv`, and the preview of a lane runs with it, with a sample too for each secret the lane folder's `.env.example` names. Since item 293 Add opens a password field (not filled in, not remembered) whose value goes once to the shell and into this Mac's keychain (service `xyz.manut.desktop.preview`, one item per project and name, the project hashed), never a file; the field is emptied as it is sent. The row then reads Keychain, "The preview runs with your value for PROMPTPAY_SHOP_ID, kept in this Mac's keychain.", with Remove. The page still starts every preview on samples, and the shell puts each kept value over its sample just before the process starts (`for_start`), finding the project from the lane's own record, so no real value passes through the page and the preview's line of samples leaves it out. No command reads a value back. The keychain calls themselves are tested only in CI; the browser stand-in keeps names only | `code/preview.ts`, `code/previewRun.ts` (`previewSecrets`), `code/PreviewSample.tsx`, `code/previewVault.ts`, `src-tauri/src/preview_secrets.rs` |
 
 ### The project and its history
@@ -1761,8 +1761,28 @@ thing it starts is the lane's preview, when the person presses Start.
   cannot be exposed through a listed link. The list is at most 20,000 input paths, 16 MiB of git output and 15 seconds
   including the checks, and says when cut. A session started in a subfolder reads that subfolder. The page draws the list as
   a tree, 200 rows at a time with Show more (item 255, below); Quick open searches the full bounded list. Refresh reads
-  again, as does a lane change event while the Files chip is shown. The file reader is above the tree and is focused and
-  scrolled into view after a successful pick.
+  again, as does a lane change event while the Files chip is shown.
+  - **Laid out as an editor's (item 352).** The view has two columns (`code/LaneFiles.tsx`, `code/filesplit.css`). The tree
+    column on the left is `FILES_TREE_PX` (240) wide and holds, top to bottom, a header of Quick open, Refresh and New file as
+    small icon buttons (their names are in `aria-label` and the tooltip, Quick open's with its key), the find field, and the
+    tree. While a search's hits are shown they take the tree's place with a Back to files button (Escape does the same), and
+    the query stays. The file column holds a row of tabs, then a toolbar of the open file's actions (Open in the editor,
+    Rename, Move, Delete, Edit; `FileEditor`), then the file; with no file open it says so in one line. The pure tab rules are
+    in `code/tabRules.ts`; the tabs are held by the lane's folder in `fileStore` (`FilesState.tabs`) for the app's session and
+    never in storage. A single click on a row or a found line opens a preview tab (its name in italics) that the next single
+    click replaces; a double click, a click on the preview tab's name, Quick open and an edit keep it. At most
+    `FILES_TABS_MAX` (8) tabs are kept: opening another closes the oldest tab with nothing unsaved, and when every tab has
+    unsaved edits nothing closes and the new file opens as a preview beyond the limit (so at most one tab is over it). A tab
+    with edits not yet saved (the buffer's words differ from the saved ones, or a save is going; `editBuffers.ts`) shows a dot
+    that a screen reader hears as words, and `closeFileTab` refuses to close it. Its x saves first when auto save is on and
+    otherwise asks: Save and close, Discard changes or Cancel (Escape), with Save focused; a save that fails leaves the tab open
+    and says so. A file renamed or moved keeps its tab under the new name; a deleted file's tab goes and the open file moves to
+    the tab beside it. A tab's keys are Left, Right, Home and End to move, and Delete to close; Command+W is not offered, as
+    `app/keys.ts` leaves it to the system. Below `FILES_FOLD_PX` (560) of the view's own width (measured on the view, not the
+    window) the tree folds behind a Files button in the tab row, which opens it over the file column with the focus in it; a
+    pick closes it and puts the focus in the file, Escape closes it and gives the focus back to the button. In a wide
+    window the lane pane takes its wide width while Files is shown so the two columns fit. The tree's keys and Quick open
+    work as in item 255.
   - **The tree and git's marks (item 255).** The page builds folders from the sorted list (`code/fileTree.ts`) and draws
     them as a WAI-ARIA tree (`code/FolderTree.tsx`, styled in `code/filetree.css`): folders first, then files, each by name
     without regard to letter case. A folder opens and shuts by a click, Enter or Space; the arrow keys, Home and End walk the
@@ -2066,15 +2086,26 @@ lane's own folder, says where it runs, and Open hands that address to the person
   secret's name the shell will not take, package.json changed, a preview already running, the manager not installed, Windows.
   Start again after any end.
 - **Its lines.** stdout and stderr go to the page as they come, every 50 ms and at most 500 at once, a line cut at 4 KiB, a progress
-  line read as what shows last; the shell keeps none. The page keeps the last 200, in memory only, with a terminal's escapes taken
-  out.
+  line read as what shows last; across a webview reload the shell keeps only a bounded in-memory ring of the last 200 lines and
+  up to 4 early URL-bearing lines (never on disk or in a log) so the reloaded page recovers the preview's address and tail. The
+  page keeps the last 200 lines, in memory only, with a terminal's escapes taken out.
 - **Open in browser.** `preview_open` takes only `http` or `https`, then `localhost`, `127.0.0.1` or `[::1]`, a port or none, and a
   closing `/` with nothing after it (`loopback_url`), and hands it to the system opener. The same address is what the pane draws
   while the preview runs ([The page in the pane](#the-page-in-the-pane)).
-- **Stop, and the other ends.** Stop hangs up the preview's process group, as a chat's close does, and kills what still runs 1.5
-  seconds later. A preview also stops when its lane's session closes, when the page loads again (`preview_close_all`) and when the
-  app quits; a start the shell answers after its lane closed is stopped at once. When its program ends by itself, what it started
-  goes with it.
+- **Stop, reload adoption, and the other ends (item 269b).** Stop hangs up the preview's process group, as a chat's close does,
+  and kills what still runs 1.5 seconds later. The Rust shell (`Shell.previews`) owns every preview process while the app runs:
+  on a main webview reload, `detach_pages` drops the old page's channel while keeping live previews running, the reloaded page
+  passes its restored lanes' folders to `preview_close_all(keep)` (reaping orphans whose lane closed or whose worktree vanished,
+  and stopping every preview when `keep` is empty; either request takes its reset ticket when it is dispatched, so one queued before a reload stops nothing once a newer reset exists, and a start dispatched before a reload is stopped and refused as `reloaded` rather than holding the old page's channel), and `adoptPreviews` reattaches live or detached-exited previews via
+  `preview_list` and `preview_adopt` (refusing stale reloads, double adoption, and missing worktrees, and stopping any preview
+  whose lane closed mid-adopt). A preview also stops when its lane's session closes and when the app quits (`RunEvent::Exit`),
+  so no dev server runs unseen after quit and no script auto-starts on relaunch without a click; a start the shell answers after
+  its lane closed is stopped at once. When its program ends by itself, what it started goes with it.
+- **A lane running in its own terminal (item 269b).** When a lane shows its terminal view (`TerminalPreviewPane.tsx`,
+  `termPreviewPane.ts`), the developer's header shows a Preview toggle button that opens a resizable Preview pane beside the
+  terminal (or beneath it under 820px), reusing `LanePreviewView`, `PreviewSampleFor`, `previewStore.ts`, and the same
+  localhost-only sandboxed frame and sample-secret rules without a chat composer; a preview started in chat stays live and visible
+  when switching to terminal view and back, and in the owner's view the header keeps `OwnerPreview` with Stop while a preview runs.
 - **What keeps running** lists each preview, tagged Preview and named by its lane, with the ports of everything it started; its Stop
   is the preview's own, so the pane says Stopped.
 - **Where.** macOS and Linux. On Windows the view says the preview runs on macOS and Linux for now.
@@ -2125,14 +2156,18 @@ session closed.
   the frame loads, whatever the CSP says, and it also keeps anything from taking the window to another site. It cannot tell the
   frame from the window, so it lets both load loopback pages and the app's own pages: the sandbox keeps the frame from moving the
   window, and the CSP keeps the app's pages out of the frame.
-- **The window told from the frame (item 269).** On macOS each of the two app windows also gets a hook in front of wry's as its
-  webview is made (`frame_hook.rs`, the outpost's navigation delegate lifted out so both use it; lib.rs `app_window_guard`'s
+- **The window told from the frame (items 269 and 269b).** On macOS each of the two app windows gets a delegate in front of wry's
+  as its webview is made (`frame_hook.rs`, the outpost's navigation delegate lifted out so both use it; lib.rs `app_window_guard`'s
   `on_webview_ready`). It reads WebKit's navigation action, which names the frame a navigation is for, and asks
   `app_window_may_load_for`: the window loads only the app's own pages, `about:blank` and, in a debug build, the dev server that
   serves them (its origin as Tauri's config names it at run time); a frame loads only `about:blank`, `about:srcdoc` and loopback
   pages by `loopback_url`'s rule with any path, never the app's own pages nor, in a debug build, the dev server's origin. It cancels
   what that refuses and hands the rest to wry's delegate, which still asks the one rule above, so a navigation goes ahead only when
-  both allow it. On Linux and Windows the hook is not put in place and wry's hook alone judges, as before.
+  both allow it. On Linux (item 269b), `frame_hook::install` connects to WebKitGTK's `decide-policy` signal: wry's navigation
+  handler blocks external sites before any request leaves, and our handler checks `ResponsePolicyDecision::is_main_frame_main_resource`
+  (checking both request and redirected response URIs) to enforce `app_window_may_load_for` before any document commits to the main
+  window or a subframe, while also guarding `NewWindowAction` and closing wry's fall-through on navigation actions without a URI. On
+  Windows the hook is not put in place and wry's hook alone judges, as before.
 - **No way into the app.** Tauri (2.12.5) puts its scripts, the invoke key among them, in the main frame only on macOS and Linux
   (WKWebView's and WebKitGTK's main-frame user scripts), so the frame has no `__TAURI_INTERNALS__`. It can still reach wry's `ipc`
   message handler and the `ipc://` scheme, and both reach Tauri, which drops a call without the key unanswered; a call with the key
@@ -3430,7 +3465,65 @@ a sample for every secret unless the owner added that very secret. Nothing else 
 environment, not a value found in the code. The sample for a shop ID is all zeros, so no payment can reach an account.
 
 The preview of a lane runs with `previewEnv` (see [The preview of a lane](#the-preview-of-a-lane)), with a sample too for each secret
-the lane folder's `.env.example` names. Nothing saves a secret: Add the shop ID says the vault comes later.
+the lane folder's `.env.example` names. Since item 293 Add keeps the value in this Mac's keychain (`preview_secrets.rs`), and the
+shell puts it over its sample as the preview starts, except when the keychain cannot be read then (`for_start`), in which case the preview keeps the sample and runs without the saved value.
+
+### Kit needing a secret, and a key moved out of the code (item 293b)
+
+The owner decided on 6 Dec 2026 that a developer's secrets live in this Mac's keychain or the credential vault, never a file.
+Item 293 built the keychain for a preview's secrets. These are the two ways a secret reaches it from a turn of Kit's.
+
+**Kit needing a secret mid-turn.** No agent we run has a message for "this step needs a secret", and teaching each one a
+block of its own would change every coding chat's start and spend the owner's plan to try. The app already knows the moment
+Kit needs one: a change of Kit's reads a secret by name (`process.env.STRIPE_KEY`, the reads `preview.ts` counts). So the chat
+asks then, itself: above the chat box a card says "Kit's change reads STRIPE_KEY. Add its value to this Mac's keychain: Kit
+never sees it, and the preview runs with it.", with a password field, Keep and Not now. Only names the project does not keep
+yet are asked; Keep goes through the same `usePreviewVault` the Sample row uses (one item per project and name), and the card
+goes. Not now hides that name in that chat until the app starts again; the Sample row on the Code page still offers it.
+
+Where the value goes: only to processes the shell starts (a preview today, `for_start`). Kit's own commands never get it: they
+run in the agent's process, and anything that process can read it can print into Kit's context. So Kit writes code that reads
+the name, and the preview runs it with the value. Nothing is sent to Kit after Keep: the person says so if they want, and Kit
+hears only what they type. The card's note says the other half plainly: a preview runs Kit's code with the real value, so code
+Kit wrote can use it (send it somewhere, print it into a page), and the person reads Kit's change before a preview runs it.
+
+**Move it out, for a key found in the code.** A key in Kit's changes is found and named on the Code page (`kit-key`), and a
+commit or push then asks at every level. Move it out takes the key out of the file and into the keychain, and the code then
+reads it from the environment. The shell does it, not Kit: Kit would have to read the key to move it, and Kit's context is the
+model's. The page never holds the key either.
+
+1. Move it out on the note asks the shell (`secret_move_ask`) about that file in the lane's folder. The shell reads it (inside
+   the folder, a real path, a file of at most 1 MB), finds the first line the masker hides something on (`mask_spans`, the same
+   patterns the note counted with), and needs that key to sit inside one quoted string with no backslash and no `${` in it, and with no letter, digit or `_` right before the opening quote (a Python `f"..."`, `b'...'` or `r"..."` keeps its prefix in front of the replacement, so it is refused as `not_quoted`).
+   The whole string between the quotes is the value. The file's kind decides what stands in its place:
+   `(process.env.NAME ?? "")` in JavaScript and TypeScript (`{process.env.NAME ?? ""}` for a JSX attribute written on one line with its tag in `.jsx` and `.tsx`; an attribute that began on an earlier line cannot be told from a plain assignment and is refused), `os.environ.get("NAME", "")` in Python when the file already has
+   `import os` on a line of its own, `ENV.fetch("NAME", "")` in Ruby. Any other file, or a key it cannot place, is refused
+   with why (`unsupported`, `no_key`, `not_quoted`), and the note says Kit can be asked to do it as an edit, which asks.
+2. The name is the variable's or the field's before the string (`stripeKey = "..."` gives `STRIPE_KEY`), else `SECRET_KEY`,
+   and must be one a preview may set (`check_name`). The person can change it: a new name is a new ask, the old one withdrawn.
+3. The shell answers an ask: an id, the file, the line's number, the name, the line as it is with the key masked and the line
+   as it will be, masked too: a second key on the same line stays in the file and does not reach the page when the masker hides it, and any other copy of the moved value on those two lines is hidden too, but a different secret the masker does not recognise stays as it is in the line the page shows. It keeps the
+   file's hash and the folder it resolved. A relative file is read from the working folder the page named (a lane working in `apps/web` reads `apps/web/src/pay.ts`, never `src/pay.ts` at the worktree's root); only the keychain entry is kept under the project the lane was made from (its own worktree from its record, else the folder as a real path). A name the project already keeps is refused (`already_kept`) at the ask and again at the write, since a Yes would replace that value without the person seeing it; no
+   value leaves it and nothing is logged. It opens the move as a request in approval-core's rules in the shell
+   (`session_core::asks`, the Rust twin), kind `command`, Yes or No, waiting at most 30 minutes.
+4. The page opens it as an approval-core request too (kind `command`, Yes or No), whose words name the exact file and
+   variable: "Move the key in src/pay.ts, line 12, into this Mac's keychain as STRIPE_KEY?". Yes settles it once there, and
+   only then does the page call `secret_move_settle`, by the id alone. The shell then decides its own request under the same
+   rules, and only a decision that settled it makes the proof (`Settled`) the one function that writes needs: code in the page
+   that calls the ask and then the settlement with a Yes still goes through approval-core, and an expired, withdrawn or decided
+   request moves nothing. Cancel withdraws it on both sides.
+5. On Yes the shell reads the file again and refuses (`changed`) if it is not what it asked about. It keeps the value in the
+   keychain first (`preview_secrets::save`, for the project the lane was made from) and then writes the file with the one line
+   changed: a new file beside it with a name nobody can guess, made with `create_new` (so a link planted there is refused, never
+   followed), its permissions set on the open file, flushed to disk and renamed over the file. A keychain that refuses leaves
+   the file as it was. The file is read once more right before the rename, so an edit saved while the keychain was being written is kept (`changed`, the file untouched); a rename cannot compare, so a save inside the instant between that read and the rename can still be lost. The file's bytes and text are zeroized when dropped.
+6. The note then says "Moved to this Mac's keychain as STRIPE_KEY." The key still counts for the commit and push asks: nothing
+   is taken away (item 117), since a key that was there may already be in a commit, and the note says so. Its words say that a
+   preview runs Kit's code with the real value, so code Kit wrote can use it.
+
+Left, each a call of its own: moving a key out of a file of another kind (Go, a `.env`, JSON), more than one key in a file at
+once, and handing a kept secret to commands other than the preview (a project command, a test run), which would need each
+such command started by the shell with it.
 
 ## What keeps running
 
@@ -3971,8 +4064,13 @@ and the old removed after, so a failure leaves the file under its old name, or u
 asks first, with Keep it holding the focus, and says that it cannot be undone there. Both drop the old name's allowance, which is kept
 by file name, so a renamed workflow is allowed again under its new name (item 91), and a file written under a deleted name later is
 never allowed by it. If the allowance record cannot be changed, the file's move or removal still stands and the answer is still done:
-an allowance for a file that is not there runs nothing. A webhook address made for the old name is not touched: it is listed with the
-addresses that have no workflow, for the person to stop. After a refusal or a failure the card's list is read again, so what it
+an allowance for a file that is not there runs nothing. Once the shell says the move is done (never on a refusal), the webhook address made for the old name is stopped through `stopHook`,
+the one road "Stop this address" takes (item 271d): forgotten on this Mac at once and told to the relay now while its link is up, except
+that if storage still holds the binding after the write (`unsaved`) the address is neither forgotten nor told to the relay, stays listed,
+and needs another Stop. With the link down the note says the relay could not be reached and that the address stops there the next time
+this Mac connects: the Mac then asks the relay to drop it, only when webhook addresses are enabled at the relay and its `ready` supplies
+the hooks list (the relay's `ready` lists what the Mac no longer keeps), and that is a request, not a confirmed removal. The note never says the address was stopped at the relay unless the unhook was sent. An address
+that had no file to start (made before this) is still listed for the person to stop. After a refusal or a failure the card's list is read again, so what it
 shows is what the folder holds; a result the shell could not confirm is said as that and never as "nothing changed".
 
 **Started by a webhook (item 109).** A workflow whose file names a `webhook` says under Steps and project what starts it ("Starts
@@ -4208,14 +4306,11 @@ and a closed lane's conversation in the + menu (Left for later).
   and session (`setsid`) and one an agent detached are not found; Windows has no reader, so the page draws nothing there; a
   long-lived `sh -c` that an agent keeps for its own use would be listed as a command; and so might a helper a shell's
   startup file leaves running (not seen yet).
-- The preview of a lane, past its second slice: Windows (an environment list of its own and the package manager's `.cmd` shim,
+- The preview of a lane, past item 269b: Windows (an environment list of its own and the package manager's `.cmd` shim,
   and for the page in the pane, a frame that does not hold Tauri's scripts, which WebView2 puts in every frame); the page in the
-  pane at `[::1]` (no CSP source names it); on Linux, the shell's hook telling the frame from the window (macOS has it since item
-  269; WebKitGTK's own decide-policy signal would be the way); a
-  preview from the Code page's lane row, where only the session view has one; the owner's own secrets once a vault exists
-  (`previewSecrets` already takes them as `added`); an address read from the ports a preview listens on when it prints none; a
-  preview kept through a reload or a restart of the app (every one stops); and a lane that runs in its own terminal, which has no
-  pane.
+  pane at `[::1]` (no CSP source names it); a preview kept across a full app quit and relaunch (previews survive webview reloads
+  while the app process runs, and stop cleanly on `RunEvent::Exit`); and a preview started directly from the Code page's lane row,
+  where only the session view has one.
 - Where an agent's shell is. Since item 116 every Claude Code the app starts (a chat, Buddy, a terminal, a title run)
   runs with `CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR=1` (`fixed_env` in `src-tauri/src/providers.rs`, set after the
   person's own variables), so its shell starts every command in the session's folder and a `cd` no longer carries to
@@ -4225,8 +4320,9 @@ and a closed lane's conversation in the + menu (Left for later).
   that kind), and its move, whose destination ACP does not name; oh-my-pi's edits that carry their files inside a patch
   (`input`), and its searches, whose `path` may be a glob, one of its own addresses or several at once; and a Glob
   whose reach cannot be known (a `\`, a drive letter, or a `..` after its first wildcard).
-- Kit asking for a secret, kept in this Mac's keychain without Kit seeing it: a keychain item per project, written from
-  a password field and handed only to the commands that need it. That is Rust, and it waits on the owner: where a developer's secrets live (row 293).
+- A kept secret handed to commands other than the preview (a project command, a test run): each would have to be started by
+  the shell with it, never by Kit (item 293b built the ask in the chat and Move it out; see
+  [Kit needing a secret, and a key moved out of the code](#kit-needing-a-secret-and-a-key-moved-out-of-the-code-item-293b)).
 
 ## Open in an editor (item 107)
 

@@ -113,6 +113,8 @@ function collectSlots(modules: Record<string, SlotModule>): Slots {
   return out as Slots;
 }
 
+// Settings.slot.tsx is excluded from the eager startup glob because Settings opens only on demand (SettingsView.tsx
+// loads it lazily via React.lazy, keeping Settings and all 19 Settings sub-pages out of the first-render bundle; Perf Plan #9).
 export const slots: Slots = collectSlots(
-  import.meta.glob<SlotModule>("./**/*.slot.tsx", { eager: true }),
+  import.meta.glob<SlotModule>(["./**/*.slot.tsx", "!./settings/Settings.slot.tsx"], { eager: true }),
 );

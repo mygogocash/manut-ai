@@ -11,7 +11,7 @@ import { Banner, Button, Switch } from "@manut/ui-kit";
 import { useEffect, useRef, useState } from "react";
 import { useMobileHost } from "../host";
 import { offlineEn, type OfflineWords } from "../strings/offline";
-import { OFFLINE_MAX_BYTES, offlineErasures, onOfflineErased, sizeText, viewOf, type OfflineRefusal, type OfflineStatus, type OfflineStore, type OfflineView } from "./model";
+import { OFFLINE_MAX_BYTES, offlineErasing, offlineErasures, onOfflineErased, sizeText, viewOf, type OfflineRefusal, type OfflineStatus, type OfflineStore, type OfflineView } from "./model";
 
 type Busy = null | "on" | "off" | "clear" | "read";
 
@@ -88,6 +88,9 @@ export function useOfflineStorage(store: OfflineStore, w: OfflineWords) {
 
   function clear(): Promise<void> {
     return once("clear", async () => {
+      // Said before the erase is asked of the store, as sign-out does: a read that began before Clear must not write its old
+      // text back into the copy that was just sealed (CodeRabbit on #759).
+      offlineErasing(store);
       const result = await store.clear();
       if (!live.current) return;
       if (!result.ok) {

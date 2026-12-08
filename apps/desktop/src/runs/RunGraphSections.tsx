@@ -3,7 +3,7 @@
 import { useMemo, type ReactNode } from "react";
 import type { AgentRun, RunNode } from "../lib/runs";
 import { t } from "../i18n";
-import { durationOf, factsOf, statusOf, titleOf, waitRows, type BoxLayout } from "./boxView";
+import { durationOf, factsOf, statusOf, titleOf, waitRows, type BoxLayout, type RunStatusIndex } from "./boxView";
 import { NodeMark, StatusGlyph } from "./graphParts";
 import { DEPS_CAP, type BotModel, type GraphMode } from "./graphSupport";
 
@@ -13,6 +13,7 @@ function DepRows({
   run,
   lay,
   byId,
+  statusIndex,
   hover,
   setHover,
   onOpen,
@@ -22,6 +23,7 @@ function DepRows({
   run: AgentRun;
   lay: BoxLayout;
   byId: NodeById;
+  statusIndex: RunStatusIndex;
   hover: string | null;
   setHover: (id: string | null) => void;
   onOpen: (id: string | null) => void;
@@ -39,7 +41,7 @@ function DepRows({
         <span className="bx-dim"> · {t("graph.depRows", { n: deps.length })}</span>
       </h4>
       {shownDeps.map((r) => {
-        const st = statusOf(byId.get(r.id)!, run);
+        const st = statusOf(byId.get(r.id)!, run, statusIndex);
         const through = r.through.length ? t("graph.through", { n: r.through.length }) : "";
         const full = [...r.on.map((o) => nameOf(o.id)), ...r.through.map(nameOf)].join(", ");
         return (
@@ -63,7 +65,7 @@ function DepRows({
               <span className="bv-dep-k">{t("graph.waitsFor")}</span>
               <span className="bv-dep-l">
                 {r.on.map((o, i) => {
-                  const ps = statusOf(byId.get(o.id)!, run);
+                  const ps = statusOf(byId.get(o.id)!, run, statusIndex);
                   const last = i === r.on.length - 1 && !through;
                   // a "·" stays with the name before it: a wrapped line starts with a status icon, under the first
                   return (
@@ -98,6 +100,7 @@ function DetailCards({
   run,
   lay,
   byId,
+  statusIndex,
   open,
   nowS,
   bot,
@@ -107,6 +110,7 @@ function DetailCards({
   run: AgentRun;
   lay: BoxLayout;
   byId: NodeById;
+  statusIndex: RunStatusIndex;
   open: string | null;
   nowS: number;
   bot?: BotModel;
@@ -120,7 +124,7 @@ function DetailCards({
       <h4>{t("graph.details")}</h4>
       {detail}
       {live.map((n) => {
-        const st = statusOf(n, run);
+        const st = statusOf(n, run, statusIndex);
         const facts = factsOf(n, run, bot);
         const time = st.timed ? durationOf(n, nowS) : "";
         const where = [t("graph.layer", { n: (lay.shape.layer.get(n.id) ?? 0) + 1 }), n.attempts.length > 1 ? t("graph.attempt", { n: n.attempts.length }) : "", n.lane ?? ""].filter(Boolean);
@@ -151,6 +155,7 @@ export function GraphSections({
   run,
   lay,
   byId,
+  statusIndex,
   mode,
   open,
   onOpen,
@@ -165,6 +170,7 @@ export function GraphSections({
   run: AgentRun;
   lay: BoxLayout;
   byId: NodeById;
+  statusIndex: RunStatusIndex;
   mode: GraphMode;
   open: string | null;
   onOpen: (id: string | null) => void;
@@ -180,8 +186,8 @@ export function GraphSections({
   // canvas's: the two read as one
   return (
     <div className="bv-secs" style={mode === "full" && lay.boxes.length ? { marginLeft: Math.min(...lay.boxes.map((b) => b.x)) } : undefined} onPointerDown={(e) => e.stopPropagation()}>
-      <DepRows run={run} lay={lay} byId={byId} hover={hover} setHover={setHover} onOpen={onOpen} allDeps={allDeps} setAllDeps={setAllDeps} />
-      <DetailCards run={run} lay={lay} byId={byId} open={open} nowS={nowS} bot={bot} detail={detail} onOpen={onOpen} />
+      <DepRows run={run} lay={lay} byId={byId} statusIndex={statusIndex} hover={hover} setHover={setHover} onOpen={onOpen} allDeps={allDeps} setAllDeps={setAllDeps} />
+      <DetailCards run={run} lay={lay} byId={byId} statusIndex={statusIndex} open={open} nowS={nowS} bot={bot} detail={detail} onOpen={onOpen} />
     </div>
   );
 }

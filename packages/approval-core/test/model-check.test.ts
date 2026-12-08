@@ -87,12 +87,25 @@ describe("the in-memory store does what the rules do, and shares nothing with it
     }
   }
 
+  /// Clones plain data directly without HTML structured-clone serialization overhead, preserving full isolation before `scribble`.
+  function clonePlain<T>(value: T): T {
+    if (typeof value !== "object" || value === null) return value;
+    if (Array.isArray(value)) return value.map((item) => clonePlain(item)) as unknown as T;
+    const copy: Record<string, unknown> = {};
+    for (const key in value as Record<string, unknown>) {
+      if (Object.prototype.hasOwnProperty.call(value, key)) {
+        copy[key] = clonePlain((value as Record<string, unknown>)[key]);
+      }
+    }
+    return copy as T;
+  }
+
   async function run(sequence: readonly Op[]): Promise<string | undefined> {
     let now = 0;
     const store = new InMemoryApprovalStore({ now: () => now });
     let world: World = { now: 0 };
     for (const [index, template] of sequence.entries()) {
-      const op = structuredClone(template);
+      const op = clonePlain(template);
       if (op.op === "tick") {
         now += 10;
         world = { ...world, now };
@@ -100,7 +113,7 @@ describe("the in-memory store does what the rules do, and shares nothing with it
       }
       const spec = specStep(world, op);
       // A copy, taken before any scribbling, because the rules' record shares `detail` with the call.
-      if (spec.next !== undefined) world = { ...world, record: structuredClone(spec.next) };
+      if (spec.next !== undefined) world = { ...world, record: clonePlain(spec.next) };
       const result: AnyResult =
         op.op === "open" ? await store.open(op.input)
         : op.op === "revise" ? await store.revise(ID, op.input)
@@ -123,16 +136,21 @@ describe("the in-memory store does what the rules do, and shares nothing with it
   it("agrees with the rules on every sequence of up to four calls", { timeout: 30_000 }, async () => {
     const failures: string[] = [];
     let sequences = 0;
-    const walk = async (prefix: readonly Op[]): Promise<void> => {
+    const prefix: Op[] = [];
+    const walk = async (): Promise<void> => {
       if (prefix.length > 0) {
         sequences++;
         const problem = await run(prefix);
         if (problem !== undefined && failures.length < 5) failures.push(`${prefix.map(describeOp).join(" -> ")}\n  ${problem}`);
       }
       if (prefix.length === 4) return;
-      for (const call of calls) await walk([...prefix, call]);
+      for (const call of calls) {
+        prefix.push(call);
+        await walk();
+        prefix.pop();
+      }
     };
-    await walk([]);
+    await walk();
     expect(failures).toEqual([]);
     expect(sequences).toBe(11 + 11 ** 2 + 11 ** 3 + 11 ** 4);
   });

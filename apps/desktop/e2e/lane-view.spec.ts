@@ -129,6 +129,7 @@ const input = (page: Page) => page.getByTestId("second-input");
 const screen = (page: Page) => page.getByTestId("second-window");
 
 async function open(page: Page, view = lane([text("a1", "hello"), text("a2", "and a longer answer")])) {
+  await page.clock.install();
   await shell(page);
   await page.goto("/");
   await expect(screen(page)).toHaveAttribute("data-screen", "loading");
@@ -177,7 +178,7 @@ test("sends a message once, however many times Send is pressed, and clears the b
   await input(page).press("Enter");
   await page.getByTestId("second-send").click({ force: true });
   await expect(input(page)).toHaveValue("", { timeout: 10_000 });
-  await page.waitForTimeout(1_500);
+  await page.clock.runFor(1_500);
   const sends = await kinds(page, "send");
   expect(sends).toHaveLength(1);
   expect(sends[0].action).toEqual({ kind: "send", text: "ship it" });
@@ -202,7 +203,7 @@ test("breaks the line on Shift+Enter and sends nothing for it, nor for words tha
   await input(page).fill("   ");
   await expect(page.getByTestId("second-send")).toBeDisabled();
   await input(page).press("Enter");
-  await page.waitForTimeout(800);
+  await page.clock.runFor(800);
   expect(await kinds(page, "send")).toEqual([]);
 });
 
@@ -265,7 +266,7 @@ test("lets an input method's Enter commit its words and sends nothing for it; th
     enter({}, 229);
     box.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "日本語" }));
   });
-  await page.waitForTimeout(800);
+  await page.clock.runFor(800);
   await expect(input(page)).toHaveValue("ร้านค้า 日本語");
   expect(await kinds(page, "send")).toEqual([]);
   await input(page).press("Enter");
@@ -282,7 +283,7 @@ test("keeps the words and says it was not sent when main refuses it, and sends a
   await expect(page.getByTestId("second-note")).toHaveText("Not sent. Your words are still in the box.");
   await expect(input(page)).toHaveValue("not going");
   await expect(page.getByTestId("second-send")).toBeEnabled();
-  await page.waitForTimeout(1_200);
+  await page.clock.runFor(1_200);
   expect(await kinds(page, "send")).toHaveLength(1);
   await outcome(page, "accepted");
   await input(page).press("Enter");
@@ -297,7 +298,7 @@ test("does not send again when main could not say whether it went: the words sta
   await input(page).press("Enter");
   await expect(page.getByTestId("second-note")).toHaveText("Could not confirm it was sent. Look in the conversation before sending it again.");
   await expect(input(page)).toHaveValue("maybe went");
-  await page.waitForTimeout(2_500);
+  await page.clock.runFor(2_500);
   expect(await kinds(page, "send")).toHaveLength(1);
 });
 
@@ -306,8 +307,9 @@ test("passes typing to main as the draft, as one draft after a pause, and never 
   await expect(input(page)).toHaveValue("left in main");
   await input(page).press("End");
   await input(page).type(" and more words", { delay: 30 });
+  await page.clock.runFor(350);
   await expect.poll(async () => (await kinds(page, "draft")).length, { timeout: 5_000 }).toBeGreaterThan(0);
-  await page.waitForTimeout(800);
+  await page.clock.runFor(800);
   const drafts = await kinds(page, "draft");
   expect(drafts.at(-1)!.action).toEqual({ kind: "draft", text: "left in main and more words" });
   // far fewer than keys: a burst is not a draft for each key
@@ -330,7 +332,7 @@ test("shows a draft that holds a key as its copy, locked: nothing typed is passe
   await input(page).click();
   await page.keyboard.type(" now");
   await page.keyboard.press("Enter");
-  await page.waitForTimeout(1_800);
+  await page.clock.runFor(1_800);
   await expect(input(page)).toHaveValue("use \u2022\u2022\u2022\u2022 to log in");
   expect(await queued(page)).toEqual([]);
   // nothing is unsent, so the return goes at once and alone
@@ -351,7 +353,7 @@ test("passes on the words not yet in main before it asks for the lane back, so a
   await expect(page.getByTestId("second-return")).toBeDisabled();
   // one return, however many presses
   await page.getByTestId("second-return").click({ force: true });
-  await page.waitForTimeout(800);
+  await page.clock.runFor(800);
   expect((await queued(page)).filter((i) => i.action.kind === "return")).toHaveLength(1);
 });
 
@@ -361,7 +363,7 @@ test("answers an ask once, with the receipt and version it was shown, whatever i
   await allow.dblclick();
   await page.getByTestId("second-ask-deny").click({ force: true });
   await expect.poll(async () => (await kinds(page, "approval-response")).length, { timeout: 10_000 }).toBe(1);
-  await page.waitForTimeout(1_500);
+  await page.clock.runFor(1_500);
   const answers = await kinds(page, "approval-response");
   expect(answers).toHaveLength(1);
   // an answer carries the ask, the receipt and version it was shown and an offered choice: no command, no identity of its own
@@ -422,6 +424,7 @@ test("stays whole while main does not answer: the lane, the box and what is type
   await open(page, lane([text("a1", "hello"), ask()]));
   await input(page).fill("typed while main was away");
   await page.evaluate(() => ((window as any).__shell.down = true));
+  await page.clock.runFor(1_100);
   await expect(page.getByTestId("second-waiting")).toBeVisible({ timeout: 5_000 });
   await expect(page.getByTestId("second-waiting")).toContainText("Waiting for the main window");
   await expect(screen(page)).toHaveAttribute("data-screen", "ready");
@@ -430,6 +433,7 @@ test("stays whole while main does not answer: the lane, the box and what is type
   for (const id of ["second-send", "second-stop", "second-return", "second-ask-deny", "second-ask-once"]) await expect(page.getByTestId(id)).toBeDisabled();
   // it answers again: the banner goes, the buttons come back and the words are still there, and have reached main
   await page.evaluate(() => ((window as any).__shell.down = false));
+  await page.clock.runFor(1_100);
   await expect(page.getByTestId("second-waiting")).toHaveCount(0, { timeout: 5_000 });
   await expect(input(page)).toHaveValue("typed while main was away");
   await expect(page.getByTestId("second-ask-once")).toBeEnabled();
@@ -454,7 +458,7 @@ test("calls nothing of the shell but the window commands, whatever it is asked t
   await page.getByTestId("second-stop").click();
   await page.getByTestId("second-ask-once").click();
   await page.getByTestId("second-return").click();
-  await page.waitForTimeout(800);
+  await page.clock.runFor(800);
   const used = new Set(await page.evaluate(() => (window as any).__shell.commands as string[]));
   for (const command of used) expect(command === "plugin:event|listen" || command.startsWith("windows_")).toBe(true);
   for (const owner of ["windows_publish", "windows_drain", "windows_complete", "windows_forget", "windows_open_secondary", "windows_close_secondary", "windows_display"]) expect(used.has(owner), owner).toBe(false);

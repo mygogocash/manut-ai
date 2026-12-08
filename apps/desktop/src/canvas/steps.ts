@@ -3,21 +3,23 @@
 // says, when the controls that follow a finished job show, and how a long job folds its finished steps.
 //
 // The steps are the job's trace as the runtime reports it, each in the words the runtime gives (`found`), with nothing
-// made up: the flow draws later steps as hollow rows, but no runtime says what a job will do before it does it, so a canvas
-// shows the steps that happened and the one under way. A job that waits for the owner's yes ends with that wait, since the
-// runtime does say so (its stage is `proposed`). Money is integer satang, written by job.ts.
+// made up: when the runtime supplies `plannedSteps`, those upcoming steps are drawn hollow after the current step while
+// the job runs (item 325b), and struck through if the job was stopped half-way; when absent, no later steps are guessed.
+// A job that waits for the owner's yes ends with that wait, since the runtime does say so (its stage is `proposed`).
+// Money is integer satang, written by job.ts.
 import { t, type Key } from "../i18n";
 import type { Job, JobStage } from "../runtime/mission";
-import { satangText, stepTime } from "../pages/job";
+import { satangText, stepTime, tokensText } from "../pages/job";
 
-/** How a step stands. `waiting` is the owner's yes; `stopped` is the step a stop, a pause or a failure cut short. */
-export type StepState = "done" | "current" | "waiting" | "failed" | "stopped";
+/** How a step stands. `waiting` is the owner's yes; `stopped` is a step cut short; `planned` is an upcoming step the
+ *  runtime reported before it began (drawn hollow). */
+export type StepState = "done" | "current" | "waiting" | "failed" | "stopped" | "planned";
 
 export interface CanvasStep {
   /** what the step did, in the runtime's words */
   words: string;
   state: StepState;
-  /** how long it took, or null for the wait on the owner, which is not work */
+  /** how long it took, or null for the wait on the owner or a planned step, which is not work done yet */
   time: string | null;
   /** what it cost, or null when it cost nothing */
   cost: string | null;
@@ -25,10 +27,23 @@ export interface CanvasStep {
   slow: boolean;
 }
 
+/** One executed trace step shaped for the step-by-step Replay scrubber (item 325b). */
+export interface ReplayStep {
+  tool: string;
+  words: string;
+  state: StepState;
+  time: string | null;
+  cost: string | null;
+  tokens: string | null;
+  saw: string | null;
+}
+
 /** A step under way this long is slow (the flow's "Slow": after 30s on one step it says so). */
 export const SLOW_MS = 30_000;
 /** Over this many steps, the finished ones fold into a count (the flow's "Long job"). */
 export const FOLD_OVER = 12;
+/** The most upcoming planned steps shown after the live trace, bounding a hostile or noisy runtime list. */
+export const PLANNED_STEPS_MAX = 32;
 
 /** The stages a job is still going in: it works, waits for the owner, or is held by Pause everyone. */
 const GOING: ReadonlySet<JobStage> = new Set<JobStage>(["proposed", "approved", "working", "paused"]);
@@ -38,16 +53,47 @@ const CUT: ReadonlySet<JobStage> = new Set<JobStage>(["cancelled", "paused", "fa
 /** Whether the job has ended, so Stop gives way to Do it again, Something was wrong and Replay. */
 export const jobEnded = (stage: JobStage): boolean => !GOING.has(stage);
 
-export function canvasSteps(job: Pick<Job, "stage" | "trace">): CanvasStep[] {
+function traceStepState(stage: JobStage, result: Job["trace"][number]["result"]): StepState {
+  // A run still marked running on a job that waits for the owner is waiting with it, not working: it wrote the request and
+  // holds its place until the answer, so it is never announced as the current work (CodeRabbit on #527).
+  const running: StepState = CUT.has(stage) ? "stopped" : stage === "proposed" ? "waiting" : jobEnded(stage) ? "done" : "current";
+  return result === "fail" ? "failed" : result === "stopped" ? "stopped" : result === "running" ? running : "done";
+}
+
+export function canvasSteps(job: Pick<Job, "stage" | "trace" | "plannedSteps">): CanvasStep[] {
   const steps = job.trace.map((s): CanvasStep => {
-    // A run still marked running on a job that waits for the owner is waiting with it, not working: it wrote the request and
-    // holds its place until the answer, so it is never announced as the current work (CodeRabbit on #527).
-    const running: StepState = CUT.has(job.stage) ? "stopped" : job.stage === "proposed" ? "waiting" : jobEnded(job.stage) ? "done" : "current";
-    const state: StepState = s.result === "fail" ? "failed" : s.result === "stopped" ? "stopped" : s.result === "running" ? running : "done";
+    const state = traceStepState(job.stage, s.result);
     return { words: s.found, state, time: stepTime(s.ms), cost: s.costSatang === null ? null : satangText(s.costSatang), slow: state === "current" && s.ms >= SLOW_MS };
   });
   if (job.stage === "proposed") steps.push({ words: t("canvas.askStep"), state: "waiting", time: null, cost: null, slow: false });
+  // Upcoming steps supplied by the runtime are drawn hollow while the job is still going, and struck through when stopped
+  // half-way; finished jobs omit them because every step that mattered has already settled.
+  if (job.plannedSteps?.length && (!jobEnded(job.stage) || job.stage === "cancelled")) {
+    const plannedState: StepState = job.stage === "cancelled" ? "stopped" : "planned";
+    let added = 0;
+    for (const raw of job.plannedSteps) {
+      const words = raw.trim();
+      if (!words) continue;
+      steps.push({ words, state: plannedState, time: null, cost: null, slow: false });
+      added += 1;
+      if (added >= PLANNED_STEPS_MAX) break;
+    }
+  }
   return steps;
+}
+
+/** The executed trace steps of a job, in order, for step-by-step Replay scrubbing (item 325b). Planned steps that never
+ *  ran are left out so every slider position corresponds to a real step the member took. */
+export function replaySteps(job: Pick<Job, "stage" | "trace">): ReplayStep[] {
+  return job.trace.map((s) => ({
+    tool: s.tool,
+    words: s.found,
+    state: traceStepState(job.stage, s.result),
+    time: stepTime(s.ms),
+    cost: s.costSatang === null ? null : satangText(s.costSatang),
+    tokens: s.tokens === null ? null : tokensText(s.tokens),
+    saw: s.saw?.trim() ? s.saw : null,
+  }));
 }
 
 /** What a screen reader hears for a step: its state first ("Done: read the last 6 messages"), as the flow asks. */

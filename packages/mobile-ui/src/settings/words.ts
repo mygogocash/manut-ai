@@ -54,6 +54,21 @@ export const SEARCH_WORD_KEYS = [
   "phone.find.chats",
   "phone.find.projects",
   "phone.find.results",
+  "phone.find.scope",
+  "phone.find.scopeAll",
+  "phone.find.scopeWaiting",
+  "phone.find.routines",
+  "phone.find.memory",
+  "phone.find.searching",
+  "phone.find.partial",
+  "phone.find.offline",
+  "phone.find.failed",
+  "phone.find.rateLimited",
+  "phone.find.ownerOnly",
+  "phone.find.signedOut",
+  "phone.find.tooLong",
+  "phone.find.retry",
+  "phone.find.inCloud",
 ] as const;
 
 export type SettingsWordKey = (typeof SETTINGS_WORD_KEYS)[number];

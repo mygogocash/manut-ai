@@ -7,6 +7,7 @@ import previewCommandSource from "../../../../packages/preview-command/src/index
 import { setLang, t } from "../i18n";
 import type { Need } from "./preview";
 import {
+  adoptedRun,
   exitRun,
   isLive,
   lastLines,
@@ -227,6 +228,67 @@ describe("why, in words", () => {
       expect(t(whyWords("missing:pnpm").key, whyWords("missing:pnpm").vars), lang).toContain("pnpm");
       expect(t("lane.preview.ended", { code: 1 }), lang).toContain("exit 1");
     }
+  });
+});
+
+describe("adopting a shell-owned preview across a reload", () => {
+  it("recovers an early loopback address evicted past the 200-line tail while keeping only the newest tail lines", () => {
+    const tail = Array.from({ length: TAIL }, (_, i) => `request ${i + 1}`);
+    const run = adoptedRun({
+      id: 7,
+      label: "pnpm run dev",
+      since: 1_000,
+      urlLines: ["  Local:   http://localhost:5173/"],
+      lines: tail,
+      exit: null,
+      now: 5_000,
+    });
+    expect(run.phase).toBe("running");
+    expect(run.id).toBe(7);
+    expect(run.url).toBe("http://localhost:5173/");
+    expect(run.printedAddress).toBe(true);
+    expect(run.lines).toEqual(tail);
+  });
+
+  it("keeps printedAddress true when an early non-loopback address was refused so listener fallback stays blocked", () => {
+    const run = adoptedRun({
+      id: 8,
+      label: "pnpm run dev",
+      since: 1_000,
+      urlLines: ["Listening at http://192.168.1.50:5173/"],
+      lines: ["ready"],
+      exit: null,
+      now: 5_000,
+    });
+    expect(run.phase).toBe("starting");
+    expect(run.url).toBeNull();
+    expect(run.printedAddress).toBe(true);
+  });
+
+  it("transitions directly to ended or stopped when the preview exited while detached, and to quiet past startWait", () => {
+    const ended = adoptedRun({
+      id: 9,
+      label: "pnpm run dev",
+      since: 1_000,
+      urlLines: [],
+      lines: ["Error: failed"],
+      exit: { code: 2, stopped: false },
+      now: 5_000,
+    });
+    expect(ended.phase).toBe("ended");
+    expect(ended.code).toBe(2);
+    expect(ended.id).toBeNull();
+
+    const quiet = adoptedRun({
+      id: 10,
+      label: "pnpm run dev",
+      since: 1_000,
+      urlLines: [],
+      lines: ["compiling"],
+      exit: null,
+      now: 1_000 + START_WAIT_MS,
+    });
+    expect(quiet.phase).toBe("quiet");
   });
 });
 

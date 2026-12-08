@@ -126,6 +126,18 @@ describe("the night reply allowance", () => {
     expect(within(row("r2")).queryByTestId("night-ask")).toBeNull();
   });
 
+  it("closes the old confirmation and reads the routines again when the night window changed", async () => {
+    const api = host();
+    api.allow.mockResolvedValueOnce({ ok: false, code: "window_changed" });
+    await draw(api);
+    fireEvent.click(within(row("r2")).getByTestId("routine-night"));
+    fireEvent.click(within(row("r2")).getByTestId("night-yes"));
+    await waitFor(() => expect(api.list).toHaveBeenCalledTimes(2));
+    // The stale confirmation is gone, so pressing Turn on again is not possible without a fresh yes.
+    expect(within(row("r2")).queryByTestId("night-ask")).toBeNull();
+    expect(api.allow).toHaveBeenCalledTimes(1);
+  });
+
   it("takes the allowance back at once when the switch is turned off", async () => {
     const api = host([{ ...night, night: { from: "21:00", to: "08:00" } }]);
     // As the API answers a revoke: the routine is still one the owner may allow, so its switch stays, off.
@@ -194,6 +206,57 @@ describe("Remove", () => {
     await within(row("r3")).findByTestId("routine-error");
     expect(within(row("r3")).queryByTestId("remove-ask")).toBeNull();
     expect(api.remove).not.toHaveBeenCalled();
+  });
+
+  it("drops a routine from the list when opening its removal finds it already gone (crfh, CodeRabbit on #616)", async () => {
+    const api = host();
+    api.openRemoval.mockResolvedValueOnce({ ok: false, code: "not_found" });
+    await draw(api);
+    fireEvent.click(within(row("r3")).getByTestId("routine-remove"));
+    await waitFor(() => expect(row("r3")).toBeNull());
+    expect(row("r2")).toBeTruthy();
+    expect(api.remove).not.toHaveBeenCalled();
+    // The row's own note goes with the row, so the outcome is said once in the polite status line outside the list.
+    expect(screen.getByTestId("scheduled-status").textContent).toBe(w.notFound);
+  });
+
+  it("moves focus to the next routine before the focused row goes, and to the page when none is left (crfh)", async () => {
+    const api = host();
+    api.openRemoval.mockResolvedValueOnce({ ok: false, code: "not_found" });
+    await draw(api);
+    const remove = within(row("r2")).getByTestId("routine-remove");
+    remove.focus();
+    fireEvent.click(remove);
+    await waitFor(() => expect(row("r2")).toBeNull());
+    expect(document.activeElement).toBe(within(row("r3")).getByTestId("routine-pause"));
+  });
+
+  it("keeps the pressed Remove button focusable while its request runs, and disables only the other rows' (crfh, CodeRabbit on #723)", async () => {
+    const api = host();
+    let settle!: (d: Done<RoutineAsk>) => void;
+    api.openRemoval.mockImplementationOnce(() => new Promise<Done<RoutineAsk>>((res) => (settle = res)));
+    await draw(api);
+    const remove = within(row("r2")).getByTestId("routine-remove");
+    remove.focus();
+    fireEvent.click(remove);
+    // A browser moves focus off a disabled button, so the pressed one must not be disabled while it waits.
+    await waitFor(() => expect(remove.getAttribute("aria-busy")).toBe("true"));
+    expect((remove as HTMLButtonElement).disabled).toBe(false);
+    expect((within(row("r1")).getByTestId("routine-remove") as HTMLButtonElement).disabled).toBe(true);
+    settle({ ok: false, code: "not_found" });
+    await waitFor(() => expect(row("r2")).toBeNull());
+    expect(document.activeElement).toBe(within(row("r3")).getByTestId("routine-pause"));
+  });
+
+  it("puts focus on the page when the last routine goes (crfh)", async () => {
+    const api = host([books]);
+    api.openRemoval.mockResolvedValueOnce({ ok: false, code: "not_found" });
+    await draw(api);
+    const remove = within(row("r3")).getByTestId("routine-remove");
+    remove.focus();
+    fireEvent.click(remove);
+    await waitFor(() => expect(row("r3")).toBeNull());
+    expect(document.activeElement).toBe(screen.getByTestId("scheduled"));
   });
 
   it("drops a routine the shop no longer has, instead of leaving it on the list", async () => {

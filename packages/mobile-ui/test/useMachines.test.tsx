@@ -52,3 +52,25 @@ describe("useMachines", () => {
     expect(log).toEqual(["visible:true", "online:true", "start"]);
   });
 });
+
+describe("useMachines sharing", () => {
+  it("makes one list for every screen on a backend, and closes it only when the last one leaves", () => {
+    browserSays("visible", true);
+    const made: Machines[] = [];
+    const real = Machines.prototype.dispose;
+    vi.spyOn(Machines.prototype, "start").mockImplementation(async function (this: Machines) { made.push(this); });
+    const disposed = vi.spyOn(Machines.prototype, "dispose").mockImplementation(function (this: Machines) { return real.call(this); });
+    const stable = backend();
+    const page = renderHook(() => useMachines(stable));
+    const search = renderHook(() => useMachines(stable));
+    expect(made).toHaveLength(1);
+    expect(search.result.current).toBe(page.result.current);
+    search.unmount();
+    expect(disposed).not.toHaveBeenCalled();
+    page.unmount();
+    expect(disposed).toHaveBeenCalledTimes(1);
+    // A screen opened after that makes a fresh list.
+    renderHook(() => useMachines(stable)).unmount();
+    expect(made).toHaveLength(2);
+  });
+});
