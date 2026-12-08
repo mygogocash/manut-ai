@@ -59,7 +59,11 @@ vi.mock("../state/store", async (original) => {
     },
     getStore: () => ({
       getState: () => fixture.st,
-      actions: { teamState: vi.fn(async () => fixture.team), teamAdd: vi.fn(async () => fixture.team) },
+      actions: {
+        teamState: vi.fn(async () => fixture.team),
+        teamAdd: vi.fn(async () => fixture.team),
+        onBridgeEvent: vi.fn(() => () => undefined),
+      },
     }),
     can: () => true,
   };
