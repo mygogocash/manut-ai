@@ -91,6 +91,13 @@ function askEvent(bot: string, shop: ShopRow, kind: ApprovalKind, id: string, co
   };
 }
 
+/** A request a job of the person's own workspace raises in Practice (item 237o: a step tried again, or a job started again,
+ *  that sends), asked as every own-workspace request is: the owner decides it. */
+export function ownAsk(bot: string, kind: ApprovalKind, id: string, command: string, asked: number): WaitingAsk {
+  const shop = ownShop();
+  return { ev: askEvent(bot, shop, kind, id, command, asked, null), kind, shop };
+}
+
 /** The sample requests as /shops asks them at `now` (seconds), in Buddy's chat `bot`. */
 export function sampleAsks(bot: string, now: number): WaitingAsk[] {
   const shops = { own: ownShop(), helped: { ...HELPED } };
