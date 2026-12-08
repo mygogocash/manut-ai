@@ -15,6 +15,8 @@ async function lane(page: Page): Promise<string> {
   }, ROOT);
 }
 test.beforeEach(async ({ page }) => {
+  // Wide enough that the Files tree sits beside the file: a lane pane under 560px folds it behind a button (item 352).
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.addInitScript(({ root, key }) => {
     localStorage.removeItem("manut.lane.files.recent");
     localStorage.removeItem("manut.lane.pane");

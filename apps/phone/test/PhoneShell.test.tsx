@@ -6,16 +6,23 @@
 import type { MacBackend, MacLink, Message } from "@manut/machine-client";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { practiceBackend } from "../../web/src/app/mac/practice";
+import { practiceBackend } from "@manut/mobile-ui";
 import { grantFloor } from "../src/grantFloor";
 import { createMemoryPrefsStore } from "@manut/mobile-ui/prefs";
 import { PhoneFrame, type PhoneFrameProps } from "../src/host";
 import { phoneStrings, phoneWords } from "../src/strings";
 
 const s = phoneStrings();
+// The pretend Mac's own waits (a connect 300 ms, a request 200 ms, its journal 150 ms) made immediate. They are its pace, not what
+// this file proves. Only the Mac gets them: the phone keeps its own delays (an open request is slow after 3 s, the list is read every
+// 5 s), so the phone is in the same states it is on a device. A macrotask does not keep its order against what a test does next, so
+// a test that depends on that order waits for what it needs.
+const quick = { set: (run: () => void) => setTimeout(run, 0), clear: (h: unknown) => clearTimeout(h as ReturnType<typeof setTimeout>) };
+// What the phone's link reads as its clocks: the real ones, whatever the pretend Mac was given.
+const normal = { set: (run: () => void, ms: number) => setTimeout(run, ms), clear: (h: unknown) => clearTimeout(h as ReturnType<typeof setTimeout>) };
 const m = s.mac;
 const f = phoneWords.frame;
-/** The first pretend Mac's id in the app's list of Macs (web/src/app/mac/practice.ts `practiceMac`). */
+/** The first pretend Mac's id in the app's list of Macs (packages/mobile-ui/src/mac/practice.ts `practiceMac`). */
 const MAC = "P".repeat(43);
 
 function recording(backend: MacBackend, sent: Message[]): MacBackend {
@@ -52,9 +59,9 @@ const answers = (sent: readonly Message[]) => sent.filter((message) => ANSWERING
 function show(extra: Partial<Pick<PhoneFrameProps, "start" | "pinnedTabs" | "prefs">> = {}) {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(Date.parse("2026-12-05T03:00:00Z"));
-  const pretend = practiceBackend({ paired: true });
+  const pretend = practiceBackend({ paired: true, timers: quick });
   const sent: Message[] = [];
-  render(<PhoneFrame s={s} words={phoneWords} backend={recording(grantFloor(pretend), sent)} practice={pretend} {...extra} />);
+  render(<PhoneFrame s={s} words={phoneWords} backend={{ ...recording(grantFloor(pretend), sent), timers: normal }} practice={pretend} {...extra} />);
   return { sent };
 }
 

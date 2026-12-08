@@ -4,8 +4,8 @@ import type { Bot, Skill } from "../../lib/protocol";
 import { useStore, type OutFile, type ReplyChip } from "../../state/store";
 import type { PluginRow } from "../../lib/protocol";
 import { ArrowUp, CloseIcon, SourceIcon, StopIcon } from "../../ui";
-import { AttachButton, Chips, chipsFor, pluginName, useDropZone, type Chip } from "./Attach";
-import { leftAfter, takeFiles } from "./attachFiles";
+import { AttachButton, Chips, chipsFor, dropSmallerIfAnimated, pluginName, useDropZone, withoutSmaller, type Chip } from "./Attach";
+import { MAX_FILES, holdsPictureOrPdf, leftAfter, takeFiles } from "./attachFiles";
 import "./attach.css";
 import { CommandPicker, SkillPicker, mirrorText } from "./Skills";
 import { SIGIL, findTokens, fragmentAt, leadRow, matchSkills } from "./skillTokens";
@@ -26,13 +26,14 @@ import { SelectionNote } from "../box/SelectionNote";
 import { BringPicker, bringInto, bringRows } from "../box/Bring";
 import { readRef, THREAD_DRAG, type ThreadRef } from "../box/threadContext";
 import { getSessions } from "../../sessions/sessions";
+import { runtimeKind } from "../../runtime";
 import { useBoxVoice } from "../box/Voice";
 import { voiceOffered } from "../../voice/engine";
 import { keysCaption, sendKey, stashKey, useFollowUp, whileRunning, type BoxKind, type FollowUp } from "../box/keys";
 import { filesOf, stashDraft, takeHanded, takeLoose } from "../../app/stash";
 import { BoxDraftContext } from "../box/boxDraft";
 import type { Away } from "../../app/connection";
-import { lengthOf, refusesInsert, wordsAsFile } from "./length";
+import { asFileRefusal, fileChars, lengthOf, refusesInsert, wordsAsFile } from "./length";
 import { listenInBox } from "./boxNotes";
 import { frontAfter, handSpent, handWords, leaveWords, listenForSpent, listenForWords, releaseWords, typedAfter } from "./boxWords";
 
@@ -758,6 +759,11 @@ export function Composer({
         const made = chipsFor(fresh, kept.filter((c) => !c.reason).length);
         latest.current = [...kept, ...made];
         setChips((cur) => [...cur.filter((c) => !gone.has(c.id)), ...made]);
+        dropSmallerIfAnimated(made, fresh, (id) => {
+          const drop = (c: Chip) => (c.id === id ? withoutSmaller(c) : c);
+          latest.current = latest.current.map(drop);
+          setChips((cur) => cur.map(drop));
+        });
       }
       ref.current?.focus();
     },
@@ -1278,13 +1284,15 @@ export function Composer({
     if (sending) return;
     // The files already in the box are counted from `latest`, which `add` keeps ahead of the render: a file added in the task before this
     // press has not drawn yet, and counted from the last draw the box would make a twenty-first.
-    const [chip] = chipsFor([new File([text], "message.txt", { type: "text/plain" })], latest.current.filter((c) => !c.reason).length);
-    // A box that already holds its twenty files turns the new one away, and a file that is turned away goes with no message. The words
-    // made into it would go nowhere, and Send, no longer held back by the limit, would send what is left without them. So nothing is
-    // made: the words stay in the box, past the limit as before, and the reason is said where a refused file's is. Taking a file out
-    // makes room, and the same button then makes the file.
-    if (chip.reason) {
-      setErr(chip.reason);
+    const going = latest.current.filter((c) => !c.reason).length;
+    const [chip] = chipsFor([new File([text], "message.txt", { type: "text/plain" })], going);
+    // A refusal is said in a sentence that says why and what to do (item 324b), not in the chip's two words. On Connected a message takes
+    // one file of at most 20,000 characters, so a box that holds a file already, or words longer than that, makes nothing there either.
+    // The file holds the box's text whole, so its length is counted whole, as the runtime counts a file (chat.ts `attach`).
+    const tooMany = going >= MAX_FILES;
+    const refusal = asFileRefusal(runtimeKind(), { tooMany, tooBig: !!chip.reason && !tooMany, others: going, chars: fileChars(text) }, MAX_FILES);
+    if (refusal) {
+      setErr(t(refusal.key, refusal.vars));
       ref.current?.focus();
       return;
     }
@@ -1298,12 +1306,12 @@ export function Composer({
     edit("");
     ref.current?.focus();
   };
-  // the flow's Offline chip, once there is something to keep: the box's words stay as this chat's draft, and Send waits for the
-  // connection. A chat's box is also `offline` while the connection is away (it takes no new words then, its behaviour before
-  // item 324), and the chip still tells why what it holds does not go.
-  const awayEl = away === "offline" && has && (
-    <span className="bx-away" role="status" data-testid="composer-away">
-      {t("cmp.away")}
+  // the flow's Offline and Server trouble chips, once there is something to keep: the box's words stay as this chat's draft,
+  // and Send waits until the connection or server recovers. Omit role="status" for server trouble so the screen's top Banner
+  // remains the single polite live announcement when a draft is present.
+  const awayEl = (away === "offline" || away === "trouble") && has && (
+    <span className="bx-away" role={away === "offline" ? "status" : undefined} data-testid="composer-away">
+      {t(away === "trouble" ? "cmp.trouble" : "cmp.away")}
     </span>
   );
 
@@ -1372,6 +1380,12 @@ export function Composer({
         <Chips chips={chips} onRemove={remove} onEmpty={() => ref.current?.focus()} reading={sending} />
         <FolderChips folders={folders} onRemove={(f) => setFolders((cur) => cur.filter((x) => x !== f))} />
         <CarriedChips chatKey={bot.name} list={carried} scope={scope} onRemoved={() => ref.current?.focus()} />
+        {runtimeKind() === "http" && holdsPictureOrPdf(chips) && (
+          // Buddy's one masker reads text: a key or a card number written in a picture or a PDF is not hidden (docs/buddy-files.md)
+          <div className="att-note" data-testid="attach-note">
+            {t("att.maskNote")}
+          </div>
+        )}
         {redLine && (
           <div className="att-err" role="alert" data-testid="attach-error">
             {redLine}

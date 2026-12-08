@@ -8,7 +8,7 @@
 import { mayChoose, powersOf, standingAnswer, type Capability, type PowerAnswer } from "@manut/member-grants";
 import { t, type Key } from "../i18n";
 import { MEMBER_TEMPLATES, type TeamState } from "../runtime/mission";
-import { AddUnsure } from "../state/teamAdd";
+import { AddRaced, AddSuperseded, AddUnsure } from "../state/teamAdd";
 import { nameKey } from "./teamTiles";
 
 /** The most characters a member's name has ("Names are 1 to 20 characters, Thai or Latin; emoji are dropped"). */
@@ -49,6 +49,22 @@ export function nameProblem(name: string, onTeam: readonly string[]): "empty" | 
   if (nameLength(clean) > MAX_MEMBER_NAME) return "long";
   const key = nameKey(clean);
   return onTeam.some((n) => nameKey(n) === key) ? "taken" : null;
+}
+
+/** Names on the team belonging to members other than the one being retried: drops at most one occurrence matching `ownName`
+ *  (by `nameKey`) so an uncertain retry of a member that already joined can keep its own name while still rejecting a name
+ *  held by another member. */
+export function otherMemberNames(onTeam: readonly string[], ownName: string | null | undefined): string[] {
+  if (!ownName) return [...onTeam];
+  const key = nameKey(ownName);
+  let dropped = false;
+  return onTeam.filter((n) => {
+    if (!dropped && nameKey(n) === key) {
+      dropped = true;
+      return false;
+    }
+    return true;
+  });
 }
 
 /** One power as the dialog's second step shows it: what it is in words, what the member does with it today (`standing`), and
@@ -94,6 +110,24 @@ export function needsSignIn(member: string): boolean {
   return powersOf(member).some((c) => c.needsConnection);
 }
 
+/** Whether a member on the team still needs a sign-in connected ("other" when vault sign-ins were read and none is
+ *  working for this member, or when sign-ins are unknown and the member was added with Later: "line" for Nam, "other" for others). */
+export function memberNeedsSignIn(
+  member: string,
+  signIns: readonly { members: readonly string[]; state: "working" | "broken" }[] | null,
+  laterAdded: ReadonlySet<string>,
+): "line" | "other" | null {
+  if (!needsSignIn(member)) return null;
+  if (signIns !== null) {
+    const covered = signIns.some((s) => s.state === "working" && s.members.includes(member));
+    // connections.list reads only /v1/vault/sign-ins (website credentials), never LINE provider readiness,
+    // so an empty or uncovered vault returns the generic "other" ("Needs a sign-in") prompt rather than "Needs LINE".
+    return covered ? null : "other";
+  }
+  if (!laterAdded.has(member)) return null;
+  return member === "nam" ? "line" : "other";
+}
+
 /** A ready role on offer: the template's own name, and what the member does in the onboarding's words. */
 export interface AddRole {
   name: string;
@@ -113,18 +147,53 @@ export interface AddMemberOffer {
   names: string[];
   /** the runtime can rename a member, so the name is the person's to choose; otherwise a member keeps its template's name */
   renames: boolean;
+  /** the workspace's member limit, when the runtime enforces one */
+  limit?: number;
+  /** true when the team has reached `limit` and no more members can be added */
+  atLimit?: boolean;
 }
 
 /** The offer for the team as it stands. The runtime lets the owner choose the team only where its state lists templates
  *  (`TeamState.templates`): Practice's fixed team lists none, which the page says in words; and adding reaches the runtime, so it
- *  waits for a connection. A team state that has not been read cannot offer roles: the dialog says they did not load. */
-export function addMemberOffer(i: { templates: readonly string[] | undefined; unread: boolean; online: boolean; names: string[]; renames: boolean }): AddMemberOffer {
+ *  waits for a connection. A team state that has not been read cannot offer roles: the dialog says they did not load. When the
+ *  runtime reports a member limit and the team is already at it, Add says so proactively before the owner fills out the dialog. */
+export function addMemberOffer(i: {
+  templates: readonly string[] | undefined;
+  unread: boolean;
+  online: boolean;
+  names: string[];
+  renames: boolean;
+  memberCount?: number;
+  memberLimit?: number;
+}): AddMemberOffer {
   const roles = (i.templates ?? []).flatMap((name) => {
     const known = MEMBER_TEMPLATES[name];
     return known ? [{ name, displayName: known.name, role: t(known.role) }] : [];
   });
-  const why = !i.online ? t("team.why.offline") : !i.unread && i.templates === undefined ? t("team.why.fixed") : null;
-  return { roles, why, failed: i.unread, names: i.names, renames: i.renames };
+  const atLimit = i.memberLimit !== undefined && i.memberCount !== undefined && i.memberCount >= i.memberLimit;
+  const why = !i.online
+    ? t("team.why.offline")
+    : !i.unread && i.templates === undefined
+      ? t("team.why.fixed")
+      : !i.unread && atLimit
+        ? t("team.why.limit", { max: i.memberLimit! })
+        : null;
+  return {
+    roles,
+    why,
+    failed: i.unread,
+    names: i.names,
+    renames: i.renames,
+    ...(i.memberLimit !== undefined ? { limit: i.memberLimit, atLimit } : {}),
+  };
+}
+
+/** One idempotency id for an Add attempt, matching the API's `ADD_ID` format (8 to 64 URL-safe characters). Reused across
+ *  retries of the same role attempt so a lost-reply retry is recognised as the same request, never a race with another device. */
+export function makeAddId(): string {
+  const uuid = typeof globalThis.crypto?.randomUUID === "function" ? globalThis.crypto.randomUUID() : null;
+  if (uuid) return uuid;
+  return `add-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 }
 
 /** The role the dialog is on, and whether it is still offered. The dialog keeps the role the person picked, so its steps go on drawing it
@@ -180,11 +249,12 @@ export async function addTeamMember(i: {
   member: Pick<AddRole, "name" | "displayName">;
   typed: string;
   renames: boolean;
-  add: (template: string) => Promise<TeamState>;
+  addId?: string;
+  add: (template: string, addId?: string) => Promise<TeamState>;
   rename: (template: string, name: string) => Promise<unknown>;
   onTeam?: (team: TeamState) => void;
 }): Promise<{ team: TeamState; displayName: string }> {
-  const team = await i.add(i.member.name);
+  const team = await (i.addId !== undefined ? i.add(i.member.name, i.addId) : i.add(i.member.name));
   i.onTeam?.(team);
   const wanted = finalName(i.typed);
   if (i.renames && wanted !== i.member.displayName) {
@@ -215,10 +285,17 @@ export function afterAdd(i: {
   return { customize, later: i.signIn && !customize };
 }
 
-/** What the dialog says of an add that did not go through: that nothing was created, or, when the add got no reply and the team could not
- *  be read to say either (`AddUnsure`, state/teamAdd.ts), that it is not known, since the member may be on the team. The runtime's own
- *  words follow either (CodeRabbit, 5 Dec 2026). */
-export const addFailureText = (error: unknown, name: string): string => (error instanceof AddUnsure ? t("addm.unsure", { name }) : t("addm.failed", { name }));
+/** What the dialog says of an add that did not go through: that our lost-reply add was later removed (`AddSuperseded`),
+ *  that another device already added the member (`AddRaced`), that it is not known because the reply was lost and the team
+ *  could not be read (`AddUnsure`), or that nothing was created. */
+export const addFailureText = (error: unknown, name: string): string =>
+  error instanceof AddSuperseded
+    ? t("addm.superseded", { name })
+    : error instanceof AddRaced
+      ? t("addm.raced", { name })
+      : error instanceof AddUnsure
+        ? t("addm.unsure", { name })
+        : t("addm.failed", { name });
 
 /** Where a removal's Undo stands on the toast shelf: one place for each member of each shop. A removal of the same member in the same shop
  *  takes the place of the one before, and the member's return, by an add, takes it away, so no Undo is left standing for a removal that is
@@ -242,12 +319,14 @@ export async function undoRemoval(i: {
   shop: string | null;
   /** the shop shown now, read as Undo is pressed */
   viewing: () => string | null;
-  add: (template: string) => Promise<TeamState>;
+  add: (template: string, addId?: string) => Promise<TeamState>;
 }): Promise<UndoResult> {
   if (i.viewing() !== i.shop) return { kind: "elsewhere" };
   try {
-    return { kind: "restored", team: await i.add(i.member) };
+    return { kind: "restored", team: await i.add(i.member, makeAddId()) };
   } catch (e) {
+    // Another device already added this member back: it is on the team, so Undo succeeded without overwriting anything.
+    if (e instanceof AddRaced) return { kind: "restored", team: e.team };
     // Refused before it went out, while a switch of shops was on its way: nothing was asked of the runtime, and the press can be made again,
     // which looks at the shop shown again first (CodeRabbit, 5 Dec 2026).
     if ((e as { code?: unknown } | null)?.code === "shop_switching") return { kind: "switching" };

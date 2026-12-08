@@ -15,9 +15,10 @@ import { useSignIn } from "../runtime/link";
 import { t } from "../i18n";
 import { useStore, viewedShopName } from "../state/store";
 import type { Op, OpParams, OpResult, ShopRow } from "../lib/protocol";
-import { MAX_HELPER_NAME, MAX_HELPERS, type HelperAccess, type HelperPlace, type ShopHelper, type ShopInvite, type ShopPeople } from "../runtime/people";
+import { MAX_HELPER_NAME, MAX_HELPERS, type HelperAccess, type HelperPlace, type InviteApproval, type ShopHelper, type ShopInvite, type ShopPeople } from "../runtime/people";
 import { Toggle } from "./kit";
 import { formKeys } from "./formKeys";
+import { useFocusBack } from "./focusBack";
 import { LOADING, load, newestOnly, unavailable, type Load } from "./load";
 import { Loading } from "./Loading";
 import { OwnerCodePane } from "./OwnerCodePane";
@@ -46,6 +47,7 @@ import {
   refusalText,
   roleRows,
   todayField,
+  whenText,
   type PeopleAction,
   type PeopleCalls,
   type PeopleDo,
@@ -68,8 +70,12 @@ export interface PeopleProps {
   /** Set when the shop shown is one the person helps at: what the page says in place of the list. Nothing is read for it. */
   only: string | null;
   dispatch: (a: PeopleAction) => void;
-  /** Make invite link, in the open form */
+  /** Make invite link, in the open form (opens the live approval card first when supported) */
   onInvite: () => void;
+  /** Approve the open invite approval card and create the one-time invite link */
+  onApproveInvite?: () => void;
+  /** Decline the open invite approval card cleanly and close the invite form */
+  onDeclineInvite?: () => void;
   /** Remove, in the open question */
   onRemove: () => void;
   onCancel: (invite: string) => void;
@@ -173,6 +179,11 @@ function HelperRow({ h, p }: { h: ShopHelper; p: PeopleProps }) {
         <span className="mut sub" data-testid="people-helper-account">
           {account}
         </span>
+        {h.lastSeenAt != null && (
+          <span className="mut sub" data-testid="people-helper-last-here">
+            {t("team.people.lastHere", { when: whenText(h.lastSeenAt, p.nowMs) })}
+          </span>
+        )}
         {hours && (
           <span className="mut sub" data-testid="people-helper-hours">
             {hours}
@@ -300,14 +311,55 @@ function InviteRow({ i, p }: { i: ShopInvite; p: PeopleProps }) {
   );
 }
 
-/** The canvas's form: a name, a LINE ID or an email, and what the invite lets them do. Nothing is made until Make invite link. A
- *  note says what the kind of account typed needs, because that is where it matters: a LINE ID cannot be opened yet. */
-function InviteForm({ ask, p }: { ask: { name: string; contact: string }; p: PeopleProps }) {
+/** The canvas's form: a name, a LINE ID or an email, and what the invite lets them do. Nothing is made until the owner reviews
+ *  and approves the invite approval card. A note says what the kind of account typed needs, because a LINE ID cannot be opened yet. */
+function InviteForm({ ask, p }: { ask: { name: string; contact: string; approval?: InviteApproval | null }; p: PeopleProps }) {
   const { ui, dispatch } = p;
   const ready = inviteReady(ask.name, ask.contact);
-  const cancel = () => dispatch({ type: "cancel" });
+  const cancel = () => (ask.approval && p.onDeclineInvite ? p.onDeclineInvite() : dispatch({ type: "cancel" }));
   const kind = contactKind(ask.contact);
   const long = nameTooLong(ask.name);
+  if (ask.approval) {
+    const helperName = ask.name.trim() || t("people.form.aHelper");
+    const contactLabel = kind === "line" ? t("people.identity.line", { id: ask.contact.trim() }) : ask.contact.trim();
+    return (
+      <div className="box invform" role="dialog" aria-labelledby="people-approve-title" onKeyDown={formKeys(cancel)} data-testid="people-invite-approval">
+        <h2 id="people-approve-title" className="h2">
+          {t("people.approve.title")}
+        </h2>
+        <div className="ppl-approve-card">
+          <div className="ppl-approve-row">
+            <span className="ppl-approve-k">{t("people.form.name")}</span>
+            <span className="ppl-approve-v">{helperName}</span>
+          </div>
+          <div className="ppl-approve-row">
+            <span className="ppl-approve-k">{t("people.form.contact")}</span>
+            <span className="ppl-approve-v">{contactLabel}</span>
+          </div>
+          <div className="ppl-approve-row">
+            <span className="ppl-approve-k">{t("people.approve.workspace")}</span>
+            <span className="ppl-approve-v">{p.shop || t("people.thisShop")}</span>
+          </div>
+        </div>
+        <p>{t("people.form.can", { name: helperName })}</p>
+        <p className="mut sub">{t("people.approve.linkNote")}</p>
+        <div className="chips">
+          <button
+            type="button"
+            className="btn dark"
+            disabled={ui.busy}
+            onClick={() => (p.onApproveInvite ? p.onApproveInvite() : p.onInvite())}
+            data-testid="people-approve-send"
+          >
+            {ui.busy ? t("people.form.making") : t("people.approve.confirm")}
+          </button>
+          <button type="button" className="btn ghost" autoFocus disabled={ui.busy} onClick={cancel} data-testid="people-approve-cancel">
+            {t("people.form.cancel")}
+          </button>
+        </div>
+      </div>
+    );
+  }
   return (
     <form
       className="box invform"
@@ -753,6 +805,16 @@ export function usePeople(shop: string | null, row: ShopRow | null, shopName: st
   const mineReads = useRef(0);
   /** Counts the edits to the two fields, so a read that lands after the helper typed does not replace what they typed. */
   const mineEdits = useRef(0);
+  /** Holds an unsettled invite approval so cancel, workspace switch, or unmount settles it declined cleanly. */
+  const openApproval = useRef<{ shop: string; approval: InviteApproval } | null>(null);
+  /** Approval id whose owner Approve is currently in flight, so a workspace switch or unmount never races a Decline against it. */
+  const approvingApproval = useRef<string | null>(null);
+  /** Tracks whether the hook is still mounted so an in-flight approval resolving after unmount is declined before closing. */
+  const mounted = useRef(true);
+  /** Tracks all active `openInviteApproval` promises across visits so unmount waits briefly to decline them and a slow earlier visit never clears a newer one. */
+  const openingApprovals = useRef<Set<Promise<void>>>(new Set());
+  /** Synchronous per-visit in-flight guard preventing double-clicks before React commits `ui.busy` without blocking actions after a workspace switch. */
+  const inFlightVisit = useRef<number | null>(null);
   const again = useRef<() => void>(() => undefined);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [state, setState] = useState<Load<ShopPeople>>(LOADING);
@@ -764,11 +826,32 @@ export function usePeople(shop: string | null, row: ShopRow | null, shopName: st
 
   useEffect(() => {
     if (!offered) return;
+    mounted.current = true;
     const own = createRuntime();
     client.current = own;
+    const opens = openingApprovals.current;
     return () => {
+      mounted.current = false;
       client.current = null;
-      own.close();
+      const pending = openApproval.current;
+      openApproval.current = null;
+      const shouldDeclinePending = pending !== null && approvingApproval.current !== pending.approval.id;
+      const inFlightOpens = [...opens];
+      if (!shouldDeclinePending && inFlightOpens.length === 0) {
+        own.close();
+        return;
+      }
+      // Wait briefly for any open or in-flight invite approval decline to settle before closing `own`, so runtimes such as
+      // MockRuntime record the decline cleanly instead of rejecting after `close()`.
+      const finish = async () => {
+        if (shouldDeclinePending && pending) {
+          await own.request("people.inviteApprovalDecision", { shop: pending.shop, approval: pending.approval, approve: false }).catch(() => undefined);
+        }
+        if (inFlightOpens.length > 0) {
+          await Promise.allSettled(inFlightOpens);
+        }
+      };
+      void Promise.race([finish(), new Promise<void>((resolve) => setTimeout(resolve, 1500))]).finally(() => own.close());
     };
   }, [offered]);
   useEffect(
@@ -809,6 +892,13 @@ export function usePeople(shop: string | null, row: ShopRow | null, shopName: st
 
   useEffect(() => {
     if (!offered) return;
+    if (openApproval.current) {
+      const pending = openApproval.current;
+      openApproval.current = null;
+      if (approvingApproval.current !== pending.approval.id) {
+        void ask("people.inviteApprovalDecision", { shop: pending.shop, approval: pending.approval, approve: false }).catch(() => undefined);
+      }
+    }
     visits.current += 1;
     setState(LOADING);
     dispatch({ type: "reset" });
@@ -838,7 +928,10 @@ export function usePeople(shop: string | null, row: ShopRow | null, shopName: st
   if (!offered) return null;
 
   const calls: PeopleCalls = {
-    invite: (at, name, identity) => ask("people.invite", { shop: at, name, identity }),
+    inviteApproval: (at, name, identity) => ask("people.inviteApproval", { shop: at, name, identity }),
+    inviteApprovalDecision: (at, approval, approve) => ask("people.inviteApprovalDecision", { shop: at, approval, approve }),
+    invite: (at, name, identity, approval) =>
+      ask("people.invite", { shop: at, name, identity, ...(approval !== undefined ? { approval } : {}) }),
     cancelInvite: (at, invite) => ask("people.cancelInvite", { shop: at, invite }),
     remove: (at, helper) => ask("people.remove", { shop: at, helper }),
     setAway: (at, helper, until) => ask("people.setAway", { shop: at, helper, until }),
@@ -918,17 +1011,58 @@ export function usePeople(shop: string | null, row: ShopRow | null, shopName: st
   };
 
   const run = async (todo: PeopleDo, at: "who" | "cover") => {
-    if (state.kind !== "ready") return;
+    const visit = visits.current;
+    if (state.kind !== "ready" || inFlightVisit.current === visit) return;
+    inFlightVisit.current = visit;
     const data = state.value;
+    const ownAtStart = client.current;
     changes.current += 1;
     dispatch({ type: "begin", at });
-    const step = await peopleDo(calls, data, todo);
-    // The owner switched shops while the change was on its way: what it did belongs to the shop it was sent for, not the one shown
-    // now (the change itself went with that shop's session), so it is not put on this page.
-    if (viewing.current !== data.shop) return;
-    setState({ kind: "ready", value: step.data });
-    dispatch(step.action);
-    if (step.reread) void refresh();
+    let openingPromise: Promise<void> | null = null;
+    let finishOpening: (() => void) | null = null;
+    if (todo.what === "openInviteApproval") {
+      openingPromise = new Promise<void>((resolve) => {
+        finishOpening = resolve;
+      });
+      openingApprovals.current.add(openingPromise);
+    }
+    if (todo.what === "approveInvite") {
+      approvingApproval.current = todo.approval.id;
+    }
+    try {
+      const step = await peopleDo(calls, data, todo);
+      // The page unmounted, switched shops, or revisited (`A -> B -> A`) while the change was on its way: decline any newly
+      // opened invite approval on the client that opened it and never write stale state into the current visit.
+      if (!mounted.current || visits.current !== visit || viewing.current !== data.shop) {
+        if (step.action.type === "inviteApproval") {
+          await ownAtStart?.request("people.inviteApprovalDecision", { shop: data.shop, approval: step.action.approval, approve: false }).catch(() => undefined);
+        }
+        return;
+      }
+      if (step.action.type === "inviteApproval") {
+        openApproval.current = { shop: data.shop, approval: step.action.approval };
+      } else if (
+        todo.what === "approveInvite" &&
+        (step.action.type === "done" || (step.action.type === "failed" && (step.action.clearApproval || step.action.close)))
+      ) {
+        // Clear the held approval only once it is settled or discarded so a transient step-2 failure still declines on cancel/unmount.
+        openApproval.current = null;
+      }
+      setState({ kind: "ready", value: step.data });
+      dispatch(step.action);
+      if (step.reread) void refresh();
+    } finally {
+      if (todo.what === "approveInvite" && approvingApproval.current === todo.approval.id) {
+        approvingApproval.current = null;
+      }
+      if (openingPromise) {
+        openingApprovals.current.delete(openingPromise);
+        (finishOpening as (() => void) | null)?.();
+      }
+      if (inFlightVisit.current === visit) {
+        inFlightVisit.current = null;
+      }
+    }
   };
 
   return {
@@ -940,8 +1074,23 @@ export function usePeople(shop: string | null, row: ShopRow | null, shopName: st
     dispatch,
     onInvite: () => {
       const open = ui.ask;
-      if (ui.busy || open?.kind !== "invite" || !open.name || !open.contact) return;
-      void run({ what: "invite", name: open.name, contact: open.contact }, "who");
+      if (ui.busy || open?.kind !== "invite" || !open.name || !open.contact || open.approval) return;
+      void run({ what: "openInviteApproval", name: open.name, contact: open.contact }, "who");
+    },
+    onApproveInvite: () => {
+      const open = ui.ask;
+      if (ui.busy || open?.kind !== "invite" || !open.approval) return;
+      void run({ what: "approveInvite", name: open.name, contact: open.contact, approval: open.approval }, "who");
+    },
+    onDeclineInvite: () => {
+      if (ui.busy) return;
+      const open = ui.ask;
+      if (open?.kind === "invite" && open.approval && state.kind === "ready") {
+        const pending = open.approval;
+        openApproval.current = null;
+        void calls.inviteApprovalDecision?.(state.value.shop, pending, false).catch(() => undefined);
+      }
+      dispatch({ type: "cancel" });
     },
     onRemove: () => {
       const open = ui.ask;
@@ -1006,6 +1155,12 @@ export function PeoplePage() {
   const s = useStore();
   const row = s.shops.list.find((r) => r.id === s.shops.current) ?? null;
   const p = usePeople(s.shops.current, row, viewedShopName(s));
+  // Restore keyboard focus to Invite (or the next enabled control) when closing the invite form or approval card.
+  useFocusBack(p?.ui.ask?.kind === "invite", () =>
+    document.querySelector<HTMLElement>(
+      '[data-testid="people-invite"]:not(:disabled), [data-testid="people-copy-big"]:not(:disabled), [data-testid="people-invite"]',
+    ),
+  );
   // How the person signed in, for the link code's words: only Connected has a sign-in (Practice has none).
   const started = startedRuntime();
   const signIn = useSignIn(started.mode === "connected" && runtimeKind(started) === "http" ? started.origin : null);

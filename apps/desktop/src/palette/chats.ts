@@ -1,5 +1,5 @@
 // The chats ⌘K searches and opens on (item 323): History's rows as the palette's candidates.
-import { historyDays } from "../pages/HistoryPage";
+import { historyDays } from "../pages/historyDays";
 import type { JobRow } from "../runtime/mission";
 import type { RowMarks } from "../sidebar/rows";
 import type { Actions, AppState } from "../state/store";

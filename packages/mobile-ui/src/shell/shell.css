@@ -69,10 +69,43 @@
   backdrop-filter: blur(16px) saturate(1.4);
 }
 
-/* On a tablet the Practice pill shares the title's row, after the title, instead of taking a row of its own. */
+/* The Practice pill shares the title's row, after the title, on a tablet and on a phone, instead of taking a row of its
+   own: the second row cost about 150 px of header on a phone and cut a card under the fade (qaios2, 7 Dec 2026). */
 .ps-slot-practice {
   align-items: center;
   min-width: 0;
+}
+/* The title gives way first: it shortens with an ellipsis before the pill or a round button is squeezed. */
+.ps-row .ps-title {
+  flex: 1 1 0;
+  min-width: 0;
+}
+/* The title in the shell's row, floating over its page or not, is a centred block that wraps onto a second line when the text
+   is large ("Data controls" at 150% text on 360 px is 7 px wider than its box). It is not tied to `data-float`, which only a
+   chat sets: Data controls is not a chat, so `.pf-title` (one line, ellipsis, clipped) would still apply there. Wrapping keeps
+   every word whole and visible: an ellipsis would still leave the full word drawn past the box in the layout check, and a clip
+   would cut it mid-letter. */
+.ps-row .ps-title {
+  display: block;
+  white-space: normal;
+  overflow: visible;
+  overflow-wrap: anywhere;
+}
+/* A task chat's long title shares the row with the pill, so it is held to two lines with an ellipsis rather than growing the
+   header to four (the full title stays in the heading for a screen reader, and in the drawer). Phone only: beside the iPad's
+   sidebar the row is wide and the title keeps wrapping whole, as it did before. */
+.pf-shell:not([data-wide]) .ps-row:has(.ps-slot-practice) .pc-head-pill {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  white-space: normal;
+  overflow: hidden;
+}
+/* No page button and Practice showing: the end slot is only a spacer, so it is dropped and the title keeps its width. Phone
+   only: the iPad's layout keeps the slot, so its centred title does not move. */
+.pf-shell:not([data-wide]) .ps-slot-end[data-empty] {
+  display: none;
 }
 
 /* ---- Practice: one compact pill ------------------------------------------------------------------------------------ */
@@ -166,21 +199,21 @@
   top: var(--ps-top-h);
 }
 /* The one blur behind the top: a single layer of its own on the compositor (`translateZ`), however long the thread under it,
-   never a blur per message. Its mask fades it out below the top, so the page goes soft as it scrolls under rather than
-   being cut at an edge. */
+   never a blur per message. It tints from the page ground (--main) to transparent and fades across the lower portion so dark
+   and OLED screens never show a harsh lighter grey slab above the conversation. */
 .ps-blur {
   position: absolute;
   top: 0;
   right: 0;
   left: 0;
   z-index: 1;
-  height: calc(var(--ps-top-h) + 20px);
+  height: calc(var(--ps-top-h) + 28px);
   pointer-events: none;
-  background: var(--glass-bg);
+  background: linear-gradient(to bottom, var(--main), transparent);
   -webkit-backdrop-filter: blur(20px) saturate(1.4);
   backdrop-filter: blur(20px) saturate(1.4);
-  -webkit-mask-image: linear-gradient(to bottom, currentColor calc(100% - 20px), transparent);
-  mask-image: linear-gradient(to bottom, currentColor calc(100% - 20px), transparent);
+  -webkit-mask-image: linear-gradient(to bottom, currentColor 55%, transparent);
+  mask-image: linear-gradient(to bottom, currentColor 55%, transparent);
   transform: translateZ(0);
 }
 
@@ -249,6 +282,13 @@
 .ps-tab[aria-current="page"] {
   background: var(--hov);
   color: var(--ink);
+  /* The frosted rim keeps the selected tab distinct inside the dark and OLED glass bar without using blue (Gate G1). */
+  box-shadow: inset 0 0 0 1px var(--glass-border);
+}
+/* Give the three root icon tabs their 56pt width when no pinned text tabs share the bar; shrink to the 44pt floor once pinned tabs join. */
+.ps-tab-list:not(:has(.ps-tab-word)) .ps-tab {
+  min-width: 56px;
+  min-height: 44px;
 }
 .ps-tab:active {
   background: var(--hov);
@@ -287,6 +327,18 @@
   line-height: 1.45;
 }
 
+/* Hold shared kit text inputs, buttons and consequence lines inside the mobile shell to the 44pt target and 1.45 Thai line-height floors. */
+.pf-shell .k-in {
+  min-height: 44px;
+}
+.pf-shell .k-btn {
+  min-height: 44px;
+  line-height: 1.45;
+}
+.pf-shell .big {
+  line-height: 1.45;
+}
+
 /* ---- what the person asked of their phone -------------------------------------------------------------------------- */
 /* Less transparency: solid surfaces and no blur (the --glass-* tokens turn solid too, app.css). */
 @media (prefers-reduced-transparency: reduce) {
@@ -304,6 +356,10 @@
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
     background: var(--aui-overlay);
+  }
+  .ps-tab[aria-current="page"] {
+    background: var(--hov);
+    box-shadow: inset 0 0 0 1px var(--line);
   }
   /* The page's own ground, solid behind the top and cut at its foot: nothing shows through it. */
   .ps-blur {

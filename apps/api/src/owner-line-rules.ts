@@ -9,6 +9,7 @@ import { bangkokDay } from "./pilot-gate";
 /// and with a hundred million possibilities, guessing one inside its half hour
 /// at five tries an hour per LINE user is hopeless (owner-line-store.ts).
 export const LINK_CODE_DIGITS = 8;
+const LINK_CODE_PATTERN = new RegExp(`^[0-9]{${LINK_CODE_DIGITS}}$`);
 /// How long a link code works after the operator asks for it.
 export const LINK_CODE_TTL_MS = 30 * 60 * 1000;
 /// Wrong codes one LINE user may send in `GUESS_WINDOW_MS` before every code
@@ -35,7 +36,7 @@ function asciiDigits(text: string): string {
 /// so it neither counts against the guess limit nor gets an answer.
 export function linkCodeAttempt(text: string): string | null {
   const plain = asciiDigits(text).replace(/[\s-]/g, "");
-  return new RegExp(`^[0-9]{${LINK_CODE_DIGITS}}$`).test(plain) ? plain : null;
+  return LINK_CODE_PATTERN.test(plain) ? plain : null;
 }
 
 /// A code as the console shows it: two groups of four, easier to read aloud.

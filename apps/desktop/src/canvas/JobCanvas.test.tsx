@@ -118,7 +118,7 @@ describe("a job that is done: the owner's side", () => {
     const text = words(html);
     expect(text).toContain("Nam found 3 clients whose invoices were more than 2 weeks overdue");
     expect(text).toContain("All three were delivered and two have been read.");
-    expect(text).toMatch(/Sent to 3 customers/);
+    expect(text).toMatch(/Sent to 3 people/);
     expect(text).toMatch(/P Ploy Read M Mint Read T Tee Delivered/);
     expect(html).toMatch(/<span class="tag ok">Read<\/span>/);
     expect(html).toMatch(/<span class="tag">Delivered<\/span>/);
@@ -259,7 +259,7 @@ describe("a job's depth for developers", () => {
     const text = words(html);
     expect(text).toMatch(/invoices\.list overdue > 14 days, 3 found 0\.8 s/);
     expect(text).toMatch(/calendar\.check × 3 new due day: Friday 1\.9 s/);
-    expect(text).toMatch(/draft_reply demo-standard, 1,412 tokens 31 s ฿0\.98/);
+    expect(text).toMatch(/draft_reply claude-sonnet-5-5, 1,412 tokens 31 s ฿0\.98/);
     expect(text).toMatch(/approval\.wait allow once, by you 4 min/);
     expect(text).toMatch(/email\.send × 3 3 accepted 1\.1 s/);
     expect(text).toMatch(/verify\.delivery 3 of 3 delivered 5\.0 s ฿0\.22 pass/);
@@ -291,7 +291,7 @@ describe("a job that is still going, and ones that sent nothing", () => {
     const html = draw({ load: { kind: "ready", value: await demoJob("weekend-replies") } });
     const text = words(html);
     expect(html).toMatch(/<span class="tag run">Working<\/span>/);
-    expect(text).toContain("Going to 3 customers");
+    expect(text).toContain("Going to 3 people");
     expect(html).toMatch(/<span class="tag">Waiting<\/span>/);
     expect(text).not.toContain("Took");
     expect(text).toMatch(/Cost ฿0\.45/);
@@ -316,6 +316,16 @@ describe("a job that is still going, and ones that sent nothing", () => {
 
 describe("Stop on a job that is running", () => {
   const stop = (over: Partial<StopProps> = {}): StopProps => ({ onStop: noop, stopping: false, note: null, error: null, ...over });
+
+  it("shows a failed Stop and Pause everyone even when the job cannot be shown, but not while a retry is armed", () => {
+    const load = { kind: "unavailable", code: "not_found", message: "gone" } as const;
+    const failed = draw({ load, stop: stop({ error: "down" }) });
+    expect(failed).toContain('data-testid="job-stop-error"');
+    expect(failed).toContain('data-testid="canvas-pause-all"');
+    const retrying = draw({ load, stop: stop({ error: "down", retrying: true }) });
+    expect(retrying).not.toContain('data-testid="job-stop-error"');
+    expect(draw({ load })).not.toContain('data-testid="job-stop-error"');
+  });
 
   it("draws Stop beside the job's actions while it works, for an owner, and nothing for a job that is done", async () => {
     const running = draw({ load: { kind: "ready", value: await demoJob("weekend-replies") }, stop: stop() });
@@ -349,7 +359,18 @@ describe("Stop on a job that is running", () => {
 
   it("shows the runtime's own words in an alert when the stop did not go, and keeps Stop for another try", async () => {
     const html = draw({ load: { kind: "ready", value: await demoJob("weekend-replies") }, stop: stop({ error: "No reply from the API. Checking whether it stopped." }) });
-    expect(html).toMatch(/role="alert"[^>]*data-testid="job-stop-error"|data-testid="job-stop-error"[^>]*role="alert"/);
+    expect(tagOf(html, "job-stop-status")).toContain('role="status"');
+    expect(tagOf(html, "job-stop-error")).not.toContain('role="alert"');
+    // The polite region is mounted empty before any error, so a later error is announced; the banner sits inside it.
+    const quiet = draw({ load: { kind: "ready", value: await demoJob("weekend-replies") }, stop: stop() });
+    expect(quiet).toMatch(/data-testid="job-stop-status"[^>]*><\/div>/);
+    // On the unavailable frame the Stop error is also a polite status, so only the unavailable message is an alert.
+    const off = draw({ load: { kind: "unavailable", code: "not_found", message: "Gone." }, stop: stop({ error: "No reply." }) });
+    expect(tagOf(off, "job-stop-status")).toContain('role="status"');
+    expect(off).toMatch(/data-testid="job-stop-status"[^>]*><div[^>]*data-testid="job-stop-error"/);
+    // and with no error the unavailable frame also keeps the empty region mounted
+    expect(draw({ load: { kind: "unavailable", code: "not_found", message: "Gone." } })).toMatch(/data-testid="job-stop-status"[^>]*><\/div>/);
+    expect((off.match(/role="alert"/g) ?? []).length).toBe(1);
     expect(words(after(html, "job-stop-error"))).toMatch(/^ *Couldn't stop it\. No reply from the API/);
     // and Pause everyone is offered, on the Team page, for a job that will not stop
     expect(html).toContain('data-testid="canvas-pause-all"');
@@ -574,5 +595,66 @@ describe("a draft on the canvas", () => {
   it("offers Read the draft on the steps of a job that wrote one, and not on one that did not", async () => {
     expect(draw({ load: { kind: "ready", value: await demoJob("teaser-post") } })).toContain('data-testid="canvas-see-draft"');
     expect(draw({ load: { kind: "ready", value: await demoJob("late-parcels") } })).not.toContain('data-testid="canvas-see-draft"');
+  });
+});
+
+describe("the canvas's remaining features (item 325b)", () => {
+  it("renders planned upcoming steps hollow with dashed rules and Next screen-reader state", async () => {
+    const job = { ...(await demoJob("weekend-replies")), plannedSteps: ["Send follow-up", "Verify delivery"] };
+    const html = draw({ load: { kind: "ready", value: job } });
+    expect(html).toContain('data-state="planned"');
+    expect(html).toContain('class="cv-steph cv-step-planned"');
+    expect(words(html)).toContain("Next: Send follow-up");
+    expect(words(html)).toContain("Next: Verify delivery");
+    const css = readFileSync(new URL("./canvas.css", import.meta.url), "utf8");
+    expect(css).toMatch(/\.cv-step\[data-state="planned"\]\s*\{[^}]*border-style:\s*dashed/);
+    expect(css).toMatch(/\.cv-step\[data-state="planned"\]\s+\.cv-mark\s*\{[^}]*background:\s*transparent/);
+  });
+
+  it("renders the Replay step-by-step scrubber with step names in aria-valuetext and optional saw snapshot", async () => {
+    const base = await demoJob("late-parcels");
+    const value: Job = {
+      ...base,
+      trace: base.trace.map((step, i) => (i === 1 ? { ...step, saw: "Checked 3 client calendars for Friday." } : step)),
+    };
+    const html = draw({ load: { kind: "ready", value }, scrubber: 1, onScrubber: noop });
+    expect(html).toContain('data-testid="canvas-scrubber"');
+    expect(words(after(html, "canvas-scrubber-note"))).toMatch(/^Replay changes nothing\./);
+    expect(words(after(html, "canvas-scrubber-count"))).toMatch(/^Step 2 of 6/);
+    const slider = tagOf(html, "canvas-scrubber-slider");
+    expect(slider).toContain('type="range"');
+    expect(slider).toContain('aria-valuemin="1"');
+    expect(slider).toContain('aria-valuemax="6"');
+    expect(slider).toContain('aria-valuenow="2"');
+    expect(slider).toContain('aria-valuetext="Step 2 of 6: new due day: Friday"');
+    expect(words(after(html, "canvas-scrubber-saw"))).toMatch(/^Checked 3 client calendars for Friday\./);
+    expect(html).toContain('data-scrub="current"');
+    expect(html).toContain('aria-current="step"');
+    expect(html).toContain('data-scrub="after"');
+  });
+
+  it("renders queued offline Stop, Trying again retrying banner, and Esc twice prompt", async () => {
+    const working = await demoJob("weekend-replies");
+    const queued = draw({
+      load: { kind: "ready", value: working },
+      offline: true,
+      stop: { onStop: noop, stopping: false, note: null, error: null, queued: true, onUnqueue: noop },
+    });
+    expect(words(after(queued, "job-stop-queued"))).toMatch(/^ *Stop is kept and will be sent the moment you're back\./);
+    expect(tagOf(queued, "job-stop")).toContain("disabled");
+    expect(queued).toContain('data-testid="canvas-stop-unqueue"');
+
+    const retrying = draw({
+      load: { kind: "ready", value: working },
+      stop: { onStop: noop, stopping: false, note: null, error: "old error hidden while retrying", retrying: true },
+    });
+    expect(words(after(retrying, "job-stop-retrying"))).toMatch(/^Couldn't stop it\. Trying again…/);
+    expect(retrying).not.toContain('data-testid="job-stop-error"');
+
+    const armed = draw({
+      load: { kind: "ready", value: working },
+      stop: { onStop: noop, stopping: false, note: null, error: null, escArmed: true },
+    });
+    expect(words(after(armed, "canvas-esc-stop"))).toMatch(/^Press Esc again to stop\./);
   });
 });

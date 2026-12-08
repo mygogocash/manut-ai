@@ -35,7 +35,7 @@ import { createShare } from "./shareChats";
 const NOW = T0 + 600_000;
 const OWNER_A = shopToken(SHOP_A.id, "owner");
 const LANE = "/w/.manut/lanes/northlight/kit-menu";
-const PAGE = "<!doctype html>\n<h1>Somtam Baan Mali</h1>\n<p>Thai iced tea, 40 baht</p>\n";
+const PAGE = "<!doctype html>\n<h1>Somtam Northlight Studio</h1>\n<p>Thai iced tea, 40 baht</p>\n";
 const LINK = `https://links.example/a/${"S".repeat(43)}.${"k".repeat(32)}`;
 const ARTIFACT = { id: "art-1", title: "Menu", kind: "html", bytes: utf8Bytes(PAGE), createdAt: NOW - 60_000, url: LINK };
 const HASH = "a".repeat(64);

@@ -28,6 +28,8 @@ export interface ShopHelper {
   joinedAt: number;
   /** how many devices have them signed in now */
   devices: number;
+  /** when this helper was last active on any open device (seconds since epoch), or null when none (item 327b) */
+  lastSeenAt?: number | null;
   /** the usual hours they wrote for themselves, words only; null when none (item 237k) */
   hours: UsualHours | null;
   /** whether the owner let them write their usual hours, which is off until the owner turns it on (item 237k) */
@@ -176,13 +178,21 @@ export function identityOk(v: unknown): PersonIdentity | null {
   return null;
 }
 
+/** Live server approval handle for creating a helper invite (item 327b), held in memory only and never cached offline. */
+export type InviteApproval = { id: string; revision: number };
+
 export interface PeopleOps {
   /** The people of the shop the switcher shows. Refused `owner_only` for a helper there, and `no_shop` for a person in none. */
   "people.list": { params: Record<string, never>; result: ShopPeople };
-  /** An invite for `identity` to `shop` (as `people.list` named it), named `name`. The answer holds the link to send. Refused
+  /** Opens a live approval-core ask for inviting `name` (`identity`) to `shop` (item 327b). Nothing is invited yet. */
+  "people.inviteApproval": { params: { shop: string; name: string; identity: PersonIdentity }; result: { approval: InviteApproval } };
+  /** Settles the open invite approval once by the owner (`approve: true` or `false`). */
+  "people.inviteApprovalDecision": { params: { shop: string; approval: InviteApproval; approve: boolean }; result: Record<string, never> };
+  /** An invite for `identity` to `shop` (as `people.list` named it), named `name`. When `approval` is given, the settled
+   *  invite approval for that exact name and identity is consumed atomically. The answer holds the link to send. Refused
    *  `invalid_name`, `bad_identity`, `already_invited` (an invite for that account waits), `already_helper`, `helper_limit` (the
    *  shop has its three helpers, invites that wait included). */
-  "people.invite": { params: { shop: string; name: string; identity: PersonIdentity }; result: { invite: ShopInvite } };
+  "people.invite": { params: { shop: string; name: string; identity: PersonIdentity; approval?: string }; result: { invite: ShopInvite } };
   /** Cancels one invite of `shop` that waits. Refused `unknown_invite`, `not_pending`. */
   "people.cancelInvite": { params: { shop: string; invite: string }; result: { invite: string } };
   /** Removes one helper of `shop`, and signs them out on every device. Refused `not_a_helper`. */

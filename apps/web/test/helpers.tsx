@@ -80,6 +80,8 @@ export function stubApi(overrides: Partial<PilotApi>): PilotApi {
     webChatThread: missing("webChatThread"),
     webChatPin: missing("webChatPin"),
     webCompanionSend: missing("webCompanionSend"),
+    webFeed: missing("webFeed"),
+    webSearch: missing("webSearch"),
     webSignOut: missing("webSignOut"),
     webChatByLink: missing("webChatByLink"),
     webNotify: missing("webNotify"),

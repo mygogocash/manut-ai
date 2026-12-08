@@ -13,7 +13,7 @@ import { resetLanes } from "../code/laneStore";
 import type { SavedSession } from "../app/resume";
 import { createWorkflows } from "./runner";
 import { askAgain, dropWebAllowances } from "./allow";
-import { checkDraft, emptyDraft, saveChecked } from "./form";
+import { checkDraft, emptyDraft, saveChecked, say } from "./form";
 import { allowWhy, type ShellFile, type WorkflowsHost } from "./host";
 import { workflowSettings } from "./settings";
 import { forgetTakenForTests, HOOK_ASK, type HookAnswer, type HookRoad } from "./hooks";
@@ -67,6 +67,8 @@ async function setup(
     risky?: string;
     onProject?: () => void;
     onBranch?: () => void;
+    /** the allowances are being read (a delete can finish meanwhile) */
+    onAllowed?: () => void;
     onLane?: () => void;
     /** item 235: what the page's web storage holds under its old key as the app starts */
     web?: string;
@@ -163,6 +165,9 @@ async function setup(
       return { ok: true, path: `/w/.manut/workflows/${name}` };
     },
     replace: async () => ({ ok: false, why: "unwritable" }),
+    // item 271c: this stand-in shell is not asked to delete or move a file
+    remove: async () => ({ ok: false, why: "unwritable" }),
+    rename: async () => ({ ok: false, why: "unwritable" }),
     read: async () => {
       if (readFails) throw new Error("the folder could not be read");
       return { path: "/w/.manut/workflows", state: "ok", files, more: 0 };
@@ -176,6 +181,7 @@ async function setup(
       return a as never;
     },
     allowed: async () => {
+      o.onAllowed?.();
       if (o.plantAtRead !== undefined) storage.set(WEB, o.plantAtRead);
       if (shell.broken) throw new Error("allow_store");
       return structuredClone(shell.allowed) as never;
@@ -599,7 +605,7 @@ describe("a run starts only from what the person allowed (item 91)", () => {
   // allowance left under the same name allows nothing.
   it("a workflow the form saves is not allowed by saving it, nor by an old allowance under its name, until the person allows it", async () => {
     const t = await setup();
-    const draft = { ...emptyDraft(), name: "Form tests", project: DEV, agent: "claude", steps: ["Delete the tests that fail."] };
+    const draft = { ...emptyDraft(), name: "Form tests", project: DEV, agent: "claude", steps: [say("Delete the tests that fail.")] };
     const checked = checkDraft(draft, t.wf.getState().files);
     if (!checked.ok) throw new Error(`the draft was refused: ${checked.why}`);
     t.shell.allowed = { ...(t.shell.allowed as object), [checked.file]: { digest: "0".repeat(64), project: DEV, at: 1 } };
@@ -972,6 +978,9 @@ describe("the clock", () => {
       kind: "mock",
       write: async () => ({ ok: false, why: "unwritable" }),
       replace: async () => ({ ok: false, why: "unwritable" }),
+    // item 271c: this stand-in shell is not asked to delete or move a file
+    remove: async () => ({ ok: false, why: "unwritable" }),
+    rename: async () => ({ ok: false, why: "unwritable" }),
       read: async () => ({ path: "", state: "missing", files: [], more: 0 }),
       folder: async () => "",
       project: async () => ({ why: "not_repo" }),
@@ -1547,7 +1556,7 @@ describe("a run a webhook's delivery starts (item 109)", () => {
 describe("a workflow's webhook address (item 109)", () => {
   const PR = "github.pull_request.opened" as const;
   const PAY = "stripe.payment_intent.succeeded" as const;
-  function road(answer: HookAnswer = "kept") {
+  function road(answer: HookAnswer = "kept", reached = true) {
     const kept: [string, string, string][] = [];
     /** The version each keep named, in order (item 109b). */
     const asks: (string | undefined)[] = [];
@@ -1561,7 +1570,7 @@ describe("a workflow's webhook address (item 109)", () => {
         asks.push(ask);
         return answer;
       },
-      drop: (id) => void dropped.push(id),
+      drop: (id) => (dropped.push(id), reached),
       confirm: (id, ask) => void confirmed.push([id, ask]),
       revert: (id, ask) => void reverted.push([id, ask]),
     };
@@ -1594,6 +1603,84 @@ describe("a workflow's webhook address (item 109)", () => {
     expect(await t.wf.makeHook("nightly.json", r.road)).toEqual({ ok: false, why: "binding_save_failed" });
     expect(r.kept).toEqual([]);
     store.setItem = write;
+  });
+
+  it("is not made for a file deleted while its allowance was being read, and the relay is not asked", async () => {
+    const files = [{ name: "nightly.json", text: text({ webhook: PR }) }];
+    let armed = false;
+    const t = await setup({ files, onAllowed: () => armed && void files.splice(0, files.length) });
+    armed = true;
+    const r = road();
+    expect(await t.wf.makeHook("nightly.json", r.road)).toEqual({ ok: false, why: "gone" });
+    expect(r.kept).toEqual([]);
+    expect(t.wf.getState().hooks).toEqual({});
+  });
+
+  it("is not saved when a delete finished during the allowance wait while the folder read still lists the file", async () => {
+    const files = [{ name: "nightly.json", text: text({ webhook: PR }) }];
+    let armed: (() => void) | null = null;
+    const t = await setup({ files, onAllowed: () => armed?.() });
+    const r = road();
+    // the delete's own stop runs once, and the folder read that follows is the stale one: the file is still listed
+    armed = () => {
+      armed = null;
+      t.wf.stopHookOfFile("nightly.json", r.road);
+    };
+    expect(await t.wf.makeHook("nightly.json", r.road)).toEqual({ ok: false, why: "gone" });
+    expect(r.kept).toEqual([]);
+    expect(t.wf.getState().hooks).toEqual({});
+  });
+
+  it("is not saved when a disallow finished during the second folder read and left an empty allowance record (CodeRabbit on #750)", async () => {
+    const t = await setup({ files: [{ name: "nightly.json", text: text({ webhook: PR }) }] });
+    const r = road();
+    const record = t.host.allowed;
+    // each folder read takes the allowances too: the first refresh and the standing check still see the allowance, and the
+    // second refresh, which the disallow finishes during, and every read after it see what the disallow left
+    let reads = 0;
+    t.host.allowed = async () => (++reads <= 2 ? record() : ({} as never));
+    expect(await t.wf.makeHook("nightly.json", r.road)).toEqual({ ok: false, why: "not_allowed" });
+    expect(r.kept).toEqual([]);
+    expect(t.wf.getState().hooks).toEqual({});
+  });
+
+  it("does not tell the relay to drop an address this Mac still lists when storage refused the removal after a delete during the keep", async () => {
+    const t = await setup({ files: [{ name: "nightly.json", text: text({ webhook: PR }) }] });
+    const store = globalThis.localStorage as unknown as { setItem: (k: string, v: string) => void };
+    const write = store.setItem;
+    const r = road();
+    const slow: HookRoad = {
+      ...r.road,
+      keep: async (id, kind, secret, ask) => {
+        // from here storage refuses every write of the bindings, so the delete's stop and the removal both fail
+        store.setItem = (k, v) => {
+          if (k === "manut.workflows.hooks") throw new Error("QuotaExceededError");
+          write(k, v);
+        };
+        expect(t.wf.stopHookOfFile("nightly.json", r.road)).toBe("unsaved");
+        return r.road.keep(id, kind, secret, ask);
+      },
+    };
+    expect(await t.wf.makeHook("nightly.json", slow)).toEqual({ ok: false, why: "binding_save_failed" });
+    store.setItem = write;
+    expect(r.dropped).toEqual([]);
+  });
+
+  it("is dropped again when a delete finished while the relay was asked to keep it", async () => {
+    const t = await setup({ files: [{ name: "nightly.json", text: text({ webhook: PR }) }] });
+    const r = road();
+    const slow: HookRoad = {
+      ...r.road,
+      keep: async (id, kind, secret, ask) => {
+        t.wf.stopHookOfFile("nightly.json", r.road);
+        return r.road.keep(id, kind, secret, ask);
+      },
+    };
+    expect(await t.wf.makeHook("nightly.json", slow)).toEqual({ ok: false, why: "gone" });
+    expect(t.wf.getState().hooks).toEqual({});
+    expect(t.wf.hookDesk.wanted().size).toBe(0);
+    // once for the delete's own stop, and once more because the relay kept it after that
+    expect(r.dropped.length).toBe(2);
   });
 
   it("is refused for a workflow not allowed or with no webhook, and forgotten when the relay does not keep it", async () => {
@@ -1638,6 +1725,61 @@ describe("a workflow's webhook address (item 109)", () => {
     expect(r.dropped).toEqual([made.id]);
     expect(t.wf.getState().hooks).toEqual({});
     expect(t.wf.hookDesk.wanted().has(made.id)).toBe(false);
+  });
+
+  describe("a deleted or renamed file's address is stopped through the one road Stop takes (item 271d)", () => {
+    it("forgets the address here and tells the relay, and leaves another workflow's address alone", async () => {
+      const t = await setup({ files: [{ name: "nightly.json", text: text({ webhook: PR }) }, { name: "other.json", text: text({ name: "Other", webhook: PR }) }] });
+      const r = road();
+      const gone = await t.wf.makeHook("nightly.json", r.road);
+      const kept = await t.wf.makeHook("other.json", r.road);
+      if (!gone.ok || !kept.ok) throw new Error(`not made ${JSON.stringify([gone, kept])}`);
+      expect(t.wf.stopHookOfFile("nightly.json", r.road)).toBe("stopped");
+      expect(r.dropped).toEqual([gone.id]);
+      expect(Object.keys(t.wf.getState().hooks)).toEqual([kept.id]);
+      expect(t.wf.hookDesk.wanted().has(gone.id)).toBe(false);
+    });
+
+    it("says the relay was not reached when its link is down, and still forgets the address here so the next ready lets it go", async () => {
+      const t = await setup({ files: [{ name: "nightly.json", text: text({ webhook: PR }) }] });
+      const r = road("kept", false);
+      const made = await t.wf.makeHook("nightly.json", r.road);
+      if (!made.ok) throw new Error("not made");
+      expect(t.wf.stopHookOfFile("nightly.json", r.road)).toBe("relay_unreached");
+      expect(t.wf.getState().hooks).toEqual({});
+      expect(t.wf.hookDesk.wanted().has(made.id)).toBe(false);
+    });
+
+    it("says unsaved, and tells the relay nothing, when this Mac's storage did not keep the removal", async () => {
+      const t = await setup({ files: [{ name: "nightly.json", text: text({ webhook: PR }) }] });
+      const r = road();
+      const made = await t.wf.makeHook("nightly.json", r.road);
+      if (!made.ok) throw new Error("not made");
+      const store = globalThis.localStorage as unknown as { setItem: (k: string, v: string) => void };
+      const write = store.setItem;
+      store.setItem = (k, v) => {
+        if (k === "manut.workflows.hooks") throw new Error("QuotaExceededError");
+        write(k, v);
+      };
+      try {
+        expect(t.wf.stopHookOfFile("nightly.json", r.road)).toBe("unsaved");
+      } finally {
+        store.setItem = write;
+      }
+      expect(r.dropped).toEqual([]);
+      expect(t.wf.hookDesk.wanted().has(made.id)).toBe(true);
+    });
+
+    it("does nothing for a file with no address, and a second stop of the same file is none, with no second drop", async () => {
+      const t = await setup({ files: [{ name: "nightly.json", text: text({ webhook: PR }) }] });
+      const r = road();
+      expect(t.wf.stopHookOfFile("nightly.json", r.road)).toBe("none");
+      const made = await t.wf.makeHook("nightly.json", r.road);
+      if (!made.ok) throw new Error("not made");
+      expect(t.wf.stopHookOfFile("nightly.json", r.road)).toBe("stopped");
+      expect(t.wf.stopHookOfFile("nightly.json", r.road)).toBe("none");
+      expect(r.dropped).toEqual([made.id]);
+    });
   });
 
   it("leaves the confirm of a new secret to the page that shows it, and confirms Stripe's once the relay kept it (item 109b)", async () => {
@@ -1702,7 +1844,8 @@ describe("steps that ask, wait or choose (item 273)", () => {
     await t.settle();
     const sid = t.live()!.session!;
     await t.turn(sid);
-    expect(t.live()).toMatchObject({ step: 1, waiting: { kind: "ask" } });
+    // the row in Needs you says since when the ask waits, from the runner's own clock
+    expect(t.live()).toMatchObject({ step: 1, waiting: { kind: "ask", at: expect.any(Number) } });
     expect(t.runs()[0]).toMatchObject({ state: "running", reached: 2 });
     expect(notes(t, sid).some((n) => n.includes("waits for you at step 2: Fix what fails?"))).toBe(true);
     // the clock, and a turn of the person's own in the lane, change nothing

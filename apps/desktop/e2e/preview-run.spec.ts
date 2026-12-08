@@ -261,3 +261,120 @@ for (const [lang, start, running, stopped] of [
     await expect(page.getByTestId("lane-preview-state")).toHaveText(stopped);
   });
 }
+
+test("a lane running in its own terminal has a toggleable preview pane with the same sandboxed frame, sample secrets, and focus restoration", async ({ page }) => {
+  const id = await startIn(page, "Add a PromptPay QR to the checkout.");
+  await openSession(page, id);
+  // Switch the lane into its own terminal view.
+  await page.getByTestId("session-terminal-toggle").click();
+  await expect(page.getByTestId("terminal")).toBeVisible();
+  // The chat lane pane is gone; the terminal preview toggle starts closed when no preview is running.
+  await expect(page.getByTestId("lane-pane")).toHaveCount(0);
+  const toggle = page.getByTestId("terminal-preview-toggle");
+  await expect(toggle).toBeVisible();
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByTestId("terminal-preview-pane")).toHaveCount(0);
+
+  // Open the preview pane beside the terminal and start the preview.
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  const termPane = page.getByTestId("terminal-preview-pane");
+  await expect(termPane).toBeVisible();
+  await expect(termPane.getByTestId("lane-preview-command")).toHaveText("$ pnpm run dev");
+  await expect(termPane.getByTestId("lane-preview-samples")).toHaveText("Secrets run on samples: PROMPTPAY_ID and STRIPE_SECRET_KEY.");
+  await termPane.getByTestId("lane-preview-start").click();
+  await expect(termPane.getByTestId("lane-preview-state")).toHaveText(`Running at ${URL}`);
+  await expect(toggle.getByTestId("terminal-preview-live")).toBeVisible();
+  // Same localhost-only sandboxed iframe, Reload, Open in browser, and Stop controls as the chat lane's preview.
+  expect(await termPane.locator("iframe").evaluateAll((els) => els.map((e) => [(e as HTMLIFrameElement).src, e.getAttribute("sandbox"), e.getAttribute("referrerpolicy")]))).toEqual([
+    [URL, "allow-scripts allow-same-origin allow-forms", "no-referrer"],
+  ]);
+  await expect(termPane.getByTestId("lane-preview-reload")).toBeVisible();
+  await expect(termPane.getByTestId("lane-preview-open")).toBeVisible();
+  await expect(termPane.getByTestId("lane-preview-stop")).toBeVisible();
+  await fits(page);
+
+  // Closing the pane via its header button returns keyboard focus to the header toggle.
+  await termPane.getByTestId("terminal-preview-close").click();
+  await expect(page.getByTestId("terminal-preview-pane")).toHaveCount(0);
+  await expect(toggle).toBeFocused();
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+
+  // Re-open and stop cleanly.
+  await toggle.click();
+  await expect(page.getByTestId("terminal-preview-pane")).toBeVisible();
+  await page.getByTestId("lane-preview-stop").click();
+  await expect(page.getByTestId("lane-preview-state")).toHaveText("Stopped.");
+});
+
+test("a live preview kept by the shell is re-adopted across a reload into its matching lane", async ({ page }) => {
+  const heldDir = "/home/you/.manut/lanes/northlight-portal/reload-lane";
+  // Stage the restored terminal-only lane snapshot and shell-held detached preview inside an init script so they are in
+  // place after the previous page's beforeunload flush and before the reloaded page's bootResume runs.
+  await page.addInitScript(
+    ([root, dir, url]) => {
+      localStorage.setItem(
+        "manut.resume",
+        JSON.stringify({
+          v: 1,
+          at: Date.now(),
+          bot: null,
+          view: "session",
+          session: "s1",
+          panelOpen: false,
+          panelTab: "details",
+          runsFull: false,
+          runId: null,
+          drafts: {},
+          sessions: [
+            {
+              id: "s1",
+              agent: "claude",
+              cwd: root,
+              startedAt: 1000,
+              view: "terminal",
+              open: "terminal",
+              running: false,
+              lane: { name: "kit/reload-lane", base: "main", dir, worktree: dir },
+            },
+          ],
+        }),
+      );
+      localStorage.removeItem("manut.lane.termPreview");
+      (window as any).__manutMockPreview = {
+        projects: {},
+        mode: "serve",
+        delay: 400,
+        readError: null,
+        startWait: 60_000,
+        held: [
+          {
+            id: 42,
+            folder: dir,
+            label: "pnpm run dev",
+            since: Date.now() - 5_000,
+            sessionKey: "term:s1",
+            urlLines: [`  Local:   ${url}`],
+            lines: ["ready before reload"],
+            exit: null,
+          },
+        ],
+      };
+    },
+    [ROOT, heldDir, URL],
+  );
+  await page.reload();
+  // The terminal lane opens with its adopted preview already running and framed beside the terminal.
+  const toggle = page.getByTestId("terminal-preview-toggle");
+  const termPane = page.getByTestId("terminal-preview-pane");
+  await expect(termPane).toBeVisible();
+  await expect(toggle.getByTestId("terminal-preview-live")).toBeVisible();
+  await expect(termPane.getByTestId("lane-preview-state")).toHaveText(`Running at ${URL}`);
+  expect(await termPane.locator("iframe").evaluateAll((els) => els.map((e) => [(e as HTMLIFrameElement).src, e.getAttribute("sandbox")]))).toEqual([
+    [URL, "allow-scripts allow-same-origin allow-forms"],
+  ]);
+  await termPane.getByTestId("lane-preview-stop").click();
+  await expect(termPane.getByTestId("lane-preview-state")).toHaveText("Stopped.");
+  // Stopping keeps the pane visible so Stopped and Start again stay reachable, while the live dot clears.
+  await expect(toggle.getByTestId("terminal-preview-live")).toHaveCount(0);
+});

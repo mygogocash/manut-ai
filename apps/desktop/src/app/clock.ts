@@ -18,7 +18,7 @@ function tick() {
 }
 
 // shown again: the times are right at once, not a quarter of a second late
-if (typeof document !== "undefined") document.addEventListener("visibilitychange", () => void (subs.size && tick()));
+if (typeof document !== "undefined") document.addEventListener("visibilitychange", () => { if (subs.size) tick(); });
 
 /** Hears each tick of the shared clock until the returned call; the one timer runs while anyone listens. */
 // @public clock.test.ts reaches this through a module object returned by withDoc.

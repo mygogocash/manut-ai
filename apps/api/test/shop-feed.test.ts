@@ -180,8 +180,8 @@ const QUIET = TaskObject.feedQuietMs;
 beforeEach(async () => {
   expect((await setFlags({ shopFeed: true, officeInbound: true, officeCloud: true, officeExternalWrites: true })).status)
     .toBe(200);
-  // Most tests wait for a ping, so it comes at once; the coalescing test sets the real second back.
-  ShopFeed.coalesceMs = 50;
+  // Most tests wait for a ping, so shorten coalescing to 15ms; the coalescing test checks DEFAULTS.coalesceMs and uses its own window.
+  ShopFeed.coalesceMs = 15;
 });
 
 afterEach(() => {
@@ -272,7 +272,7 @@ describe("the switch", () => {
     expect((await setFlags({ shopFeed: false })).status).toBe(200);
     await attention(shop);
     expect(await feed.closed).toEqual({ code: FEED_CLOSE.off, reason: "feed_off" });
-    expect(await feed.next(200)).toBeNull();
+    expect(await feed.next(20)).toBeNull();
   });
 
   it("refuses a ticket minted while on once the shop's object has read it off since, and opens one minted after it is back on", async () => {
@@ -422,11 +422,11 @@ describe("a ticket", () => {
   });
 
   it("is refused once its time is over", async () => {
-    ShopFeed.ticketMs = 300;
+    ShopFeed.ticketMs = 60;
     const shop = await setupShop();
     const owner = await linkedOwner(shop);
     const ticket = await ticketFor(owner.headers);
-    await new Promise((resolve) => setTimeout(resolve, 400));
+    await new Promise((resolve) => setTimeout(resolve, 90));
     expect(await refusal(await upgrade(offering(ticket)))).toEqual(UNAUTHORIZED);
     expect(await objectSockets(shop)).toBe(0);
     // One minted now still opens.
@@ -446,7 +446,8 @@ describe("a ticket", () => {
     const feed = await openWith(ticket);
     await attention(noi);
     await shopTask(noi.tenant);
-    expect(await feed.next(600)).toBeNull();
+    expect(await insideFeed(mali, (inside) => inside.timer)).toBeNull();
+    expect(await feed.next(60)).toBeNull();
     await attention(mali);
     expect(await feed.next()).toEqual(PING);
   });
@@ -512,20 +513,24 @@ describe("a ticket", () => {
 
   it("is kept at most ShopFeed.maxPerShop to a shop, all its sessions together, refusing the next until one is over", async () => {
     ShopFeed.maxPerShop = 2;
-    ShopFeed.ticketMs = 2_000;
+    // Mint with a 350ms TTL so expiration is fast while leaving ample CI margin before the 429 check; raise ticketMs to
+    // 2s for the refusal itself so the retry-after header rounding ("2") is still verified without sleeping two seconds.
+    ShopFeed.ticketMs = 350;
     const shop = await setupShop();
     const owner = await linkedOwner(shop);
     const helper = await joinHelper(shop);
     const another = await joinHelper(shop, "Beam");
     await ticketFor(owner.headers);
     await ticketFor(helper.headers);
+    const secondMintedAt = Date.now();
+    ShopFeed.ticketMs = 2_000;
     const full = await sourceWorker.fetch(`https://api.manut.test${FEED_TICKET_PATH}`, { method: "POST",
       headers: { ...another.headers, "content-type": "application/json" }, body: "{}" });
     expect(full.status).toBe(429);
     expect(full.headers.get("retry-after")).toBe("2");
     expect(await full.json()).toEqual({ error: "feed_shop_full" });
     // Tickets past their time are dropped as the next one is kept, and give their places up.
-    await new Promise((resolve) => setTimeout(resolve, 2_100));
+    await new Promise((resolve) => setTimeout(resolve, Math.max(0, secondMintedAt + 400 - Date.now())));
     const ticket = await ticketFor(another.headers);
     expect(await objectTickets(shop)).toBe(1);
     await openWith(ticket);
@@ -609,16 +614,16 @@ describe("limits", () => {
   }, 20_000);
 
   it("takes a silent socket's place for its session, and never one that keeps its keepalive", async () => {
-    ShopFeed.silentMs = 1_500;
+    ShopFeed.silentMs = 600;
     const shop = await setupShop();
     const owner = await linkedOwner(shop);
     const kept = await openFeed(owner.headers);
     const quiet = [await openFeed(owner.headers), await openFeed(owner.headers)];
-    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    await new Promise((resolve) => setTimeout(resolve, 320));
     // The runtime answers the keepalive without the object, and notes when it did.
     kept.send("ping");
     expect(await kept.next()).toBe("pong");
-    await new Promise((resolve) => setTimeout(resolve, 700));
+    await new Promise((resolve) => setTimeout(resolve, 320));
     await openFeed(owner.headers);
     for (const feed of quiet) expect(await feed.closed).toEqual({ code: FEED_CLOSE.silent, reason: "silent" });
     await attention(shop);
@@ -645,7 +650,8 @@ describe("pings", () => {
     for (const [what, write] of writes) {
       await write();
       expect(await feed.next(), what).toEqual(PING);
-      expect(await feed.next(300), what).toBeNull();
+      expect(await insideFeed(shop, (inside) => inside.timer), what).toBeNull();
+      expect(await feed.next(45), what).toBeNull();
     }
   }, 30_000);
 
@@ -662,7 +668,8 @@ describe("pings", () => {
     expect((await post(budget)).status).toBe(200);
     expect(await feed.next()).toEqual(PING);
     expect((await post(budget)).status).toBe(200);
-    expect(await feed.next(600)).toBeNull();
+    expect(await insideFeed(shop, (inside) => inside.timer)).toBeNull();
+    expect(await feed.next(50)).toBeNull();
     // The model meter's crossing of 80% posts from inside its own store, which has no way to the feed: the object pings.
     const meter = async (path: string, body: Record<string, unknown>) => (await tenantCall(bindings, shop.tenant, path,
       { method: "POST", headers: { "content-type": "application/json", "x-model": "1" },
@@ -686,7 +693,8 @@ describe("pings", () => {
     const feed = await openFeed(owner.headers);
     await indexed(shop, taskId);
     await attention(shop, deliveryId);
-    expect(await feed.next(600)).toBeNull();
+    expect(await insideFeed(shop, (inside) => inside.timer)).toBeNull();
+    expect(await feed.next(50)).toBeNull();
   });
 
   it("never come from a read, nor from a ticket minted, so the reads a ping sets off never set off another", async () => {
@@ -698,7 +706,7 @@ describe("pings", () => {
     const declined = await proposeReply(shop, "We are out of the red one");
     expect((await decide(owner.headers, declined.actionId, { optionId: "decline", seenRevision: 1 })).status).toBe(200);
     const feed = await openFeed(owner.headers);
-    while (await feed.next(300)) { /* what the decision itself took */ }
+    while (await feed.next(150)) { /* what the decision itself took */ }
     // Everything the desktop reads each minute with its session, each of which checks the session first.
     for (const path of ["/v1/approvals?state=open", "/v1/approvals?state=recent", "/v1/tasks", "/v1/schedules",
       "/v1/inbound/attention", "/v1/routines", "/v1/people/devices", "/v1/feed"]) {
@@ -706,7 +714,8 @@ describe("pings", () => {
     }
     // And the ticket the desktop mints each time it opens a socket, a write the object keeps in memory only.
     expect((await mint(owner.headers)).status).toBe(200);
-    expect(await feed.next(600)).toBeNull();
+    expect(await insideFeed(shop, (inside) => inside.timer)).toBeNull();
+    expect(await feed.next(60)).toBeNull();
   }, 20_000);
 
   it("cost a shop nobody follows nothing: a write leaves no ping waiting", async () => {
@@ -762,8 +771,8 @@ describe("pings", () => {
       } as unknown as DurableObjectNamespace };
     });
     await attention(shop);
-    expect(await feed.next(1_000)).toBeNull();
     expect(await feed.closed).toEqual({ code: FEED_CLOSE.off, reason: "feed_off" });
+    expect(await feed.next(20)).toBeNull();
   });
 
   it("are not sent to a socket whose session ran out, which is closed with 4401 instead", async () => {
@@ -780,11 +789,14 @@ describe("pings", () => {
     });
     await attention(shop);
     expect(await feed.closed).toEqual({ code: FEED_CLOSE.sessionEnded, reason: "session_ended" });
-    expect(await feed.next(100)).toBeNull();
+    expect(await feed.next(20)).toBeNull();
   });
 
   it("are coalesced to at most one a second, and each carries a larger seq", async () => {
-    ShopFeed.coalesceMs = 1_000;
+    // Pin the production 1-second coalescing interval while running the burst check with a 400ms window so all five
+    // writes coalesce reliably on CI without spending multiple seconds sleeping.
+    expect(DEFAULTS.coalesceMs).toBe(1_000);
+    ShopFeed.coalesceMs = 400;
     const shop = await setupShop();
     const owner = await linkedOwner(shop);
     const feed = await openFeed(owner.headers);
@@ -792,14 +804,18 @@ describe("pings", () => {
     const first = (await feed.next(3_000)) as { v: number; seq: number };
     const firstAt = Date.now();
     expect(first).toEqual(PING);
-    expect(await feed.next(500)).toBeNull();
+    expect(await insideFeed(shop, (inside) => inside.timer)).toBeNull();
+    expect(await feed.next(60)).toBeNull();
+    const secondStart = Date.now();
     await attention(shop);
     await shopTask(shop.tenant);
     const second = (await feed.next(3_000)) as { v: number; seq: number };
     expect(second).toEqual(PING);
-    expect(Date.now() - firstAt).toBeGreaterThanOrEqual(950);
+    expect(Date.now() - firstAt).toBeGreaterThanOrEqual(400);
+    expect(Date.now() - secondStart).toBeGreaterThanOrEqual(350);
     expect(second.seq).toBeGreaterThan(first.seq);
-    expect(await feed.next(1_300)).toBeNull();
+    expect(await insideFeed(shop, (inside) => inside.timer)).toBeNull();
+    expect(await feed.next(60)).toBeNull();
   }, 20_000);
 
   it("leave a new shop's object with nothing of its making open, so it can hibernate at once", async () => {
@@ -861,14 +877,16 @@ describe("a task's own changes", () => {
     expect(await feed.next(), "a run claimed").toEqual(PING);
     const { id, fence } = claimed.body as { id: string; fence: number };
     expect((await onTask(shop, taskId, `/attempts/${id}/heartbeat`, { fence })).status).toBe(200);
-    expect(await feed.next(600), "a heartbeat").toBeNull();
+    expect(await feed.next(80), "a heartbeat").toBeNull();
+    expect(await insideFeed(shop, (inside) => inside.timer), "a heartbeat").toBeNull();
     expect((await onTask(shop, taskId, `/attempts/${id}/draft`, { fence, draft: { member: "nam", job: "reply", text: "It ships today." } }))
       .status).toBe(200);
     expect(await feed.next(), "a draft").toEqual(PING);
     // A write the task refused changed nothing, and tells nobody.
     expect((await onTask(shop, taskId, `/attempts/${id}/draft`, { fence, draft: { member: "nam", job: "reply", text: "Again." } }))
       .status).toBe(409);
-    expect(await feed.next(600), "a refused draft").toBeNull();
+    expect(await feed.next(80), "a refused draft").toBeNull();
+    expect(await insideFeed(shop, (inside) => inside.timer), "a refused draft").toBeNull();
     expect((await onTask(shop, taskId, `/attempts/${id}/finish`, { fence, outcome: "done" })).status).toBe(200);
     expect(await feed.next(), "a run finished").toEqual(PING);
   }, 20_000);
@@ -900,7 +918,8 @@ describe("a task's own changes", () => {
   });
 
   it("cost a shop nobody follows one call from a busy task, and then nothing for TaskObject.feedQuietMs", async () => {
-    TaskObject.feedQuietMs = 1_500;
+    expect(QUIET).toBe(60_000);
+    TaskObject.feedQuietMs = 500;
     const shop = await setupShop();
     const owner = await linkedOwner(shop);
     const taskId = `feed-task-${crypto.randomUUID()}`;
@@ -926,17 +945,26 @@ describe("a task's own changes", () => {
       } as unknown as DurableObjectNamespace };
     });
     const touches = () => calls.filter((path) => path === "/feed/touch").length;
+    const quietUntilOf = () =>
+      runInDurableObject(taskStub(taskId), (instance) => (instance as unknown as { feedQuietUntil: number }).feedQuietUntil);
     await queuedTask(shop, taskId);
-    // Quiet from when the shop answered that nobody follows it: a write before that answer would still tell it.
-    await vi.waitFor(() => expect(answered).toBe(1));
+    // Quiet from when the shop answered that nobody follows it: wait until TaskObject records feedQuietUntil.
+    await vi.waitFor(async () => {
+      expect(answered).toBe(1);
+      expect(await quietUntilOf()).toBeGreaterThan(0);
+    });
+    const quietUntil = await quietUntilOf();
     const claimed = await onTask(shop, taskId, "/attempts", { executorId: "exec-1", inputRevision: "rev-1" });
     const { id, fence } = claimed.body as { id: string; fence: number };
     const feed = await openFeed(owner.headers);
     expect((await onTask(shop, taskId, `/attempts/${id}/draft`, { fence, draft: { member: "nam", job: "reply", text: "Soon." } })).status)
       .toBe(200);
-    expect(await feed.next(400)).toBeNull();
+    expect(await feed.next(60)).toBeNull();
     expect(touches()).toBe(1);
-    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    // Wait until TaskObject's actual recorded quiet deadline has passed so the next write is guaranteed to ping.
+    while (Date.now() < quietUntil) {
+      await new Promise((resolve) => setTimeout(resolve, Math.max(10, quietUntil - Date.now() + 10)));
+    }
     expect((await onTask(shop, taskId, `/attempts/${id}/finish`, { fence, outcome: "done" })).status).toBe(200);
     expect(await feed.next()).toEqual(PING);
     expect(touches()).toBe(2);
@@ -945,23 +973,23 @@ describe("a task's own changes", () => {
 
 describe("how a socket ends", () => {
   it("is closed with 4000 when its hour is over, by the object's alarm or instead of a ping", async () => {
-    ShopFeed.maxAgeMs = 200;
+    ShopFeed.maxAgeMs = 150;
     const shop = await setupShop();
     const owner = await linkedOwner(shop);
     const stub = tenantStub(bindings, shop.tenant);
     const byAlarm = await openFeed(owner.headers);
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    await new Promise((resolve) => setTimeout(resolve, 175));
     expect(await runDurableObjectAlarm(stub)).toBe(true);
     expect(await byAlarm.closed).toEqual({ code: FEED_CLOSE.renew, reason: "renew" });
     const byPing = await openFeed(owner.headers);
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    await new Promise((resolve) => setTimeout(resolve, 175));
     await attention(shop);
     expect(await byPing.closed).toEqual({ code: FEED_CLOSE.renew, reason: "renew" });
-    expect(await byPing.next(100)).toBeNull();
+    expect(await byPing.next(20)).toBeNull();
     // A socket past its hour never holds a place: a session's full set of them gives way to its next socket.
     const old = [];
     for (let i = 0; i < MAX_FEEDS_PER_SESSION; i += 1) old.push(await openFeed(owner.headers));
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    await new Promise((resolve) => setTimeout(resolve, 175));
     await openFeed(owner.headers);
     for (const feed of old) expect(await feed.closed).toEqual({ code: FEED_CLOSE.renew, reason: "renew" });
   }, 20_000);

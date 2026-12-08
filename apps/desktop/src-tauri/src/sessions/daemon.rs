@@ -611,6 +611,23 @@ mod tests {
     }
 
     #[test]
+    fn a_locally_kept_panel_shell_never_enters_the_helper_and_survives_a_load_that_names_it() {
+        let home = std::env::temp_dir().join(format!("manut-214b-panel-remote-{}", crate::terminal_status::new_key()));
+        std::fs::create_dir_all(&home).unwrap();
+        let s = remote();
+        let panel = s.start_shell_with(Some(home.to_str().unwrap()), None, || home.clone(), 80, 24, super::ShellKeep::Local, |_| {}).unwrap().0;
+        assert!(s.remote_session(panel).is_none(), "a panel shell never enters the helper");
+        let name = s.local_name(panel).expect("the panel shell has a local keep name");
+        s.close_unkept_keeping(&[name.clone()]);
+        assert!(s.live.lock().unwrap().contains_key(&panel), "a load naming the panel shell keeps it locally");
+        assert!(s.held_records().unwrap().is_empty(), "the helper holds nothing for the panel shell");
+        // Quit with Keep ends local-only panel shells so none ever lingers without a row.
+        s.quit(true);
+        assert!(s.live.lock().unwrap().is_empty());
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
     fn off_or_unavailable_helper_falls_back_before_open_and_direct_spawn_stays_local() {
         let home = std::env::temp_dir().join(format!(
             "manut-153e-fallback-{}",
@@ -732,6 +749,20 @@ mod tests {
         let id = s.spawn_kept("shell", sh("read end"), Path::new("/private/tmp"), &[], 80, 24, |_| {}).unwrap();
         assert!(s.remote_session(id).is_some());
         assert_eq!(running(&client), 1);
+        s.close_all();
+    }
+
+    /// Item crfj: the helper answers a close before the program ends and never reports that end to the app, so a waiting close of a
+    /// terminal it keeps cannot be confirmed and says so (false), however long it is given. The close itself still goes to the helper.
+    #[test]
+    fn a_waiting_close_of_a_terminal_the_helper_keeps_is_never_confirmed() {
+        let client = test_client_with(Health::Healthy);
+        let s = through(&client);
+        let id = s.spawn_kept("shell", sh("read end"), Path::new("/private/tmp"), &[], 80, 24, |_| {}).unwrap();
+        assert!(s.remote_session(id).is_some());
+        assert!(!s.close_waiting(id, crate::sessions::CLOSE_EXIT_LIMIT));
+        assert!(s.remote_session(id).is_none(), "the app lets go of it all the same");
+        wait(|| running(&client) == 0);
         s.close_all();
     }
 

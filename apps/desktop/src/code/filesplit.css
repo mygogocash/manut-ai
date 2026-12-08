@@ -1,0 +1,34 @@
+/* The Files view laid out as an editor's (item 352, src/code/LaneFiles.tsx): the tree in a column on the left, the open file beside it under a
+   row of tabs. Its own file, so this and the pane's other items change different files. The tree's width is FILES_TREE_PX (filesLayout.ts),
+   given as --lf-tree-w; below FILES_FOLD_PX the view sets data-folded and the tree is drawn over the file column instead of beside it. */
+.lf-split { display: flex; align-items: stretch; gap: 0; position: relative; min-height: 320px; }
+.lf-tree { flex: 0 0 var(--lf-tree-w); width: var(--lf-tree-w); min-width: 0; box-sizing: border-box; padding-inline-end: 12px; border-inline-end: 1px solid var(--line); max-height: 70vh; overflow-y: auto; }
+.lf-tree .ft { margin: 8px 0; }
+.lf-head { display: flex; gap: 6px; margin-bottom: 8px; }
+.lf-tree .lf-bar { margin-bottom: 8px; }
+.lf-main { flex: 1 1 0; min-width: 0; padding-inline-start: 12px; display: flex; flex-direction: column; gap: 8px; }
+.lf-file { min-width: 0; outline: none; }
+/* Folded: the tree covers the file column, over a plain ground so the file under it does not show through. */
+.lf-split[data-folded] .lf-tree { position: absolute; inset-block: 0; inset-inline: 0; z-index: 2; width: auto; max-height: none; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg, Canvas); }
+.lf-split[data-folded] .lf-main { padding-inline-start: 0; }
+.lf-tabrow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; border-bottom: 1px solid var(--line); min-width: 0; }
+.lf-fold { display: inline-flex; align-items: center; gap: 6px; }
+.lf-tabs { display: flex; flex: 1 1 auto; gap: 2px; overflow-x: auto; min-width: 0; }
+.lf-tab { display: inline-flex; align-items: center; flex: none; max-width: 200px; border: 1px solid transparent; border-bottom: 0; border-radius: 6px 6px 0 0; }
+.lf-tab[data-active] { background: var(--hov); border-color: var(--line); }
+.lf-tab-title { display: inline-flex; align-items: center; gap: 6px; min-width: 0; padding: 4px 4px 4px 8px; border: 0; background: transparent; color: inherit; cursor: pointer; }
+.lf-tab-title .mono { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lf-tab-preview { font-style: italic; }
+.lf-tab-title:focus-visible, .lf-tab-x:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+/* The dot says a tab has edits not saved; its words are read out beside it, so it is not told by its look alone. */
+.lf-tab-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--aui-warning); }
+.lf-tab-x { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; margin-inline-end: 4px; border: 0; border-radius: 4px; background: transparent; color: var(--muted); cursor: pointer; }
+.lf-tab-x:hover { background: var(--hov); color: var(--ink); }
+.lf-closeask, .lf-tab-failed { flex: 1 0 100%; margin: 4px 0; }
+.lf-closeask { border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; }
+.lf-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-bottom: 8px; border-bottom: 1px solid var(--line); margin-bottom: 8px; }
+/* A narrow file column: the toolbar's buttons are compact so the five actions take one row where they can. */
+.lf-toolbar .k-btn { padding-block: 3px; padding-inline: 8px; font-size: var(--fs-12); }
+.lf-toolbar { gap: 4px; }
+/* The find field and its button share a row in the tree column, as they can at its width. */
+.lf-tree .lf-bar input { flex: 1 1 90px; }

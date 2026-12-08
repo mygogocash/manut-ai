@@ -12,16 +12,26 @@
 // The Your Mac page itself (pairing, the Macs and their controls) is the host's (host.tsx `YourMac`).
 import type { MacBackend, MacRemote } from "@manut/machine-client";
 import { BrandMark, Button, Skeleton, ToastShelf, useToasts } from "@manut/ui-kit";
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChatTitle } from "../chat/ChatTitle";
 import { CloudAccount, CloudSessionProvider, useCloudSession } from "../cloud/CloudAccount";
 import { cloudClient, type CloudWorkspace } from "../cloud/client";
-import { CloudChatPage, CloudManutPage, FeedCard } from "../cloud/CloudPages";
-import { useWorkspaceReads, workspaceOf } from "../cloud/useWorkspaceReads";
+import { CloudChatPage, FeedCard } from "../cloud/CloudPages";
+import { companionShopOf, type SessionEndWhy } from "../cloud/ManutThread";
+import { appStringsFrom, PhoneManutThread } from "../cloud/PhoneManutThread";
+import { readInFull } from "../cloud/needs";
+import { useCloudNeeds } from "../cloud/useCloudNeeds";
+import { useWorkspaceReads } from "../cloud/useWorkspaceReads";
+import { briefCardOf, briefsOf, dismissBrief, dismissedBriefs } from "../cloud/brief";
 import { detailOf } from "../cloud/asks";
+import { cloudChatRemoval, type RemovalChat } from "../cloud/removeChat";
+import { clearScopedOffline, eraseWhenSettled, keptCopyOf, offlineErasing, otherWriteOn, sameCopy, type OfflinePendingRemoval } from "../offline/model";
+import { MAX_PENDING_REMOVALS, hasNativePendingRemovals, readFallbackPendingRemovals, writeFallbackPendingRemovals, type PendingRemovalStage } from "./pendingRemovals";
 import { offlineEn } from "../strings/offline";
 import { cloudReadsEn } from "../strings/cloudReads";
+import { removeChatEn } from "../strings/removeChat";
 import { OfflineStorage } from "../offline/OfflineStorage";
+import { CustomizePage, DataPage, ScheduledPage, SitesPage } from "../controls";
 import { isCompanion } from "../chat/model";
 import { MobileHostProvider, useMobileHost } from "../host";
 import { useMachines } from "../mac/useMachines";
@@ -36,9 +46,10 @@ import { AskSheet } from "./AskSheet";
 import { useAskHaptics } from "./askHaptics";
 import { ChatPage } from "./ChatPage";
 import { Drawer, placeOf, type Page } from "./Drawer";
-import { useBackOnline, useKeyboardInset, useNow, useSwipe, useWide } from "./hooks";
+import { RemoveChatSheet } from "./RemoveChatSheet";
+import { useBackOnline, useKeyboardInset, useNow, useOnline, useSwipe, useWide } from "./hooks";
 import { voiceWords } from "../voiceui/words";
-import { CallIcon, MacIcon, NeedsIcon, NewChatIcon, VoiceIcon } from "./icons";
+import { CallIcon, CustomizeIcon, LockIcon, MacIcon, NeedsIcon, NewChatIcon, ScheduledIcon, VoiceIcon } from "./icons";
 import {
   EDGE_PX,
   chatLive,
@@ -58,15 +69,22 @@ import { ManutPage, MorePage, NeedsPage, NewPage } from "./Pages";
 import { searchSourcesOf } from "./searchSources";
 import { HomeComposer, composerState } from "../screens/home";
 import { PhoneHome } from "../screens/home/PhoneHome";
+import { pickActiveWorkspace, rememberWorkspace, usePhoneControls } from "./usePhoneControls";
 import "./frame.css";
 
 /** How long the app waits for every Mac's chats before it opens on what it has: a Mac that is slow to answer does not keep a
  *  person from the chat another has already sent. */
 export const SETTLE_MS = 4000;
 
-/** The pinned tabs this frame can open (MobileHost `pinnedTabs`, or the preferences store's `pinnedTabs`): Needs you, the tile Gate
- *  G2 names, and Your Mac. Each is also a tile of More (item 339). */
-const PINNABLE: Readonly<Record<string, Page>> = { needs: { kind: "needs" }, machines: { kind: "mac" } };
+/** The pinned tabs this frame can open (MobileHost `pinnedTabs`, or the preferences store's `pinnedTabs`): Needs you,
+ *  Your Mac, and for a signed-in owner with live controls, Scheduled and Customize (items 339, 344a, 344d). */
+const PINNABLE: Readonly<Record<string, Page>> = {
+  needs: { kind: "needs" },
+  machines: { kind: "mac" },
+  scheduled: { kind: "scheduled" },
+  customize: { kind: "customize" },
+};
+const OWNER_PINS: ReadonlySet<string> = new Set(["scheduled", "customize"]);
 
 export interface FrameProps {
   s: MobileStrings;
@@ -113,8 +131,14 @@ function tabOf(root: Page, pinned: ReadonlySet<string>): TabId {
       return pinned.has("needs") ? pinTab("needs") : "home";
     case "mac":
       return pinned.has("machines") ? pinTab("machines") : "more";
+    case "scheduled":
+      return pinned.has("scheduled") ? pinTab("scheduled") : "more";
+    case "customize":
+      return pinned.has("customize") ? pinTab("customize") : "more";
     case "more":
     case "new":
+    case "sites":
+    case "data":
       return "more";
     default:
       return "manut";
@@ -148,10 +172,17 @@ function useKnownWorkspaces(): readonly CloudWorkspace[] | null {
     if (phase === null || phase.name === "out" || phase.name === "off" || phase.name === "email" || phase.name === "code") setKnown(null);
     else if (phase.name === "in") setKnown(phase.workspaces);
   }, [phase]);
-  return phase?.name === "in" ? phase.workspaces : known;
+  if (phase?.name === "in") return phase.workspaces;
+  // A signed-out phase shows no workspace on its first render: the effect above clears `known` only after that render commits,
+  // and the thread must not render the last person's private content for even that one render.
+  if (phase === null || phase.name === "out" || phase.name === "off" || phase.name === "email" || phase.name === "code") return null;
+  return known;
 }
 
 /** The frame, with the one cloud session its screens share where the host has a cloud (item 341e). */
+/** How many whole reads may still list a chat whose removal went unconfirmed before the frame decides the server kept it. */
+const MAX_STILL_LISTED_READS = 3;
+
 export function PhoneFrame(props: FrameProps) {
   return (
     <CloudSessionProvider {...(props.clock ? { clock: props.clock } : {})}>
@@ -169,20 +200,77 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   const { YourMac, haptics, pinnedTabs: hostPins, start, onSearch, settings, voice } = host;
   const sw = words.settings;
   const lookPrefs = useSettingsPrefs();
-  const { prefs } = usePrefs();
+  const { prefs, update: updatePrefs } = usePrefs();
   const wide = useWide();
+  // A removal's answer can arrive after a resize, so its focus target reads the layout now, not the one it started under.
+  const wideNow = useRef(wide);
+  wideNow.current = wide;
   const keyboard = useKeyboardInset();
   const now = useNow(clock);
   const drawerId = useId();
   const toasts = useToasts();
-  // The workspace a signed-in phone reads (item 341e): its conversations, its lifelong conversation with Manut, its update
-  // feed and its requests, through the shared cloud client. None in practice, with no API, or signed out.
+  // The workspaces a signed-in phone reads (item 341e, item 342c): cloud task chats and the update feed through
+  // `useWorkspaceReads`, approvals across every workspace through `useCloudNeeds`, and the lifelong Manut conversation
+  // through the shared `ManutThread`. None in practice, with no API, or signed out.
   const session = useCloudSession();
   const { offline: copy } = useMobileHost();
-  const workspace = workspaceOf(useKnownWorkspaces() ?? []);
+  const knownWorkspaces = useKnownWorkspaces();
+  const workspaces = useMemo(() => knownWorkspaces ?? [], [knownWorkspaces]);
+  const phaseName = session?.account.phase.name ?? null;
+  // On the render where the phase turns signed out the cached list is still known (it is dropped by an effect after it), so
+  // what the workspace's reads hold is not drawn then: its chat titles must not show for even one render after the session
+  // ends. `checking` and `unreachable` keep it, as the session has not been confirmed over.
+  const sessionOver = phaseName === "out" || phaseName === "off" || phaseName === "email" || phaseName === "code";
+  const workspace = useMemo(
+    () => (session && knownWorkspaces ? pickActiveWorkspace(knownWorkspaces, host.controls ? prefs.activeWorkspace : null) : null),
+    [session, knownWorkspaces, host.controls, prefs.activeWorkspace],
+  );
+  const frame = useRef<HTMLDivElement>(null);
+  const title = useRef<HTMLHeadingElement>(null);
+  // Tracks the last focused element inside the frame so if a state change (such as offline or approval-read failure)
+  // removes a focused Call button or approval action, focus moves cleanly to a stable enabled target instead of body.
+  const lastFocused = useRef<HTMLElement | null>(null);
+  const handOffBeforeOffline = useCallback(() => {
+    const active = document.activeElement;
+    if (!(active instanceof HTMLElement)) return;
+    if (active.getAttribute("data-testid") === "chat-call" || active.getAttribute("data-testid") === "home-voice") {
+      title.current?.focus();
+      return;
+    }
+    const askCard = active.closest<HTMLElement>("[data-ask]");
+    if (askCard && active !== askCard) askCard.focus();
+  }, []);
+  const online = useOnline(handOffBeforeOffline);
+  const appS = useMemo(() => appStringsFrom(s, f), [s, f]);
   const check = session?.account.check;
+  const clearSession = session?.account.accountDeleted;
   const keepWords = useMemo(() => ({ you: m.you, manut: f["phone.manut"] }), [m.you, f]);
-  const ended = useMemo(() => () => void check?.(), [check]);
+  // One account check per wave of 401/403 refusals across feed, threads, approvals and companion so simultaneous failures
+  // never clear the offline copy or query `/v1/web/shops` twice. Cleared in `finally` so a later refusal checks again.
+  const endedOnce = useRef<Promise<boolean> | null>(null);
+  // Answers whether the check found the person still signed in, so a page whose read was refused may read again after a
+  // confirmed recovery and never after a sign-out. A refusal that joins a check already running shares its answer.
+  const ended = useCallback(
+    (why?: SessionEndWhy): Promise<boolean> => {
+      if (why === "signed_out") {
+        // Confirmed account sign-out (e.g. Pass on 401 signed_out): run the local session cleanup immediately without
+        // waiting on `/v1/web/shops`, which could fail unreachable and keep the old workspaces/offline copy alive.
+        endedOnce.current = null;
+        void clearSession?.();
+        return Promise.resolve(false);
+      }
+      if (endedOnce.current) return endedOnce.current;
+      if (!check) return Promise.resolve(false);
+      const running: Promise<boolean> = Promise.resolve(check())
+        .catch(() => false)
+        .finally(() => {
+          if (endedOnce.current === running) endedOnce.current = null;
+        });
+      endedOnce.current = running;
+      return running;
+    },
+    [check, clearSession],
+  );
   const reads = useWorkspaceReads({
     client: session?.client ?? NO_CLIENT,
     workspace: session ? workspace : null,
@@ -192,9 +280,256 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     feedWords: words.feed ?? null,
     reason: offlineEn.reason,
     clock,
+    skipCompanion: true,
+    skipAsks: true,
+  });
+  const cloudNeedsState = useCloudNeeds({
+    client: session?.client ?? NO_CLIENT,
+    workspaces: session ? workspaces : [],
+    live: online,
+    s: appS,
+    ended,
+    offline: copy,
+    offlineWorkspace: workspace,
+    keepWords,
+    reason: offlineEn.reason,
+    clock,
   });
   const cloudOn = session !== null && workspace !== null;
-  const cloudChats = reads.threads.state === "ok" ? reads.threads.value : [];
+  const workspaceId = workspace?.id ?? null;
+  const workspaceNow = useRef(workspaceId);
+  workspaceNow.current = workspaceId;
+  // What the reads hold is drawn only while the session is not known to be over (see `sessionOver`).
+  const showReads = cloudOn && !sessionOver;
+  const companionWs = cloudOn ? companionShopOf(workspaces) : null;
+  const cloudLive = online && !(cloudNeedsState.needs && !cloudNeedsState.needs.ok && cloudNeedsState.needs.why === "offline");
+  const cloudBriefs = useMemo(
+    () =>
+      showReads && reads.owner && reads.feed.state === "ok" && workspace !== null && workspace.id === companionWs?.id
+        ? briefsOf(reads.feed.value)
+        : [],
+    [showReads, reads.owner, reads.feed, workspace, companionWs?.id],
+  );
+  // Tracks which cloud-controlled Voice / Call header buttons are currently shown so capability changes only hand off focus
+  // when they will actually remove the focused cloud control (never touching paired-Mac Call or Voice buttons).
+  const cloudVoiceControlRef = useRef<{ shop: string | null; call: boolean; homeVoice: boolean }>({
+    shop: null,
+    call: false,
+    homeVoice: false,
+  });
+  // Whether the owned workspace's companion currently allows sending, reported by `ManutThread` so Voice and Call wait for it.
+  const [cloudCanSend, setCloudCanSend] = useState<{ shop: string; can: boolean | null } | null>(null);
+  const onCloudCanSend = useCallback((shop: string, can: boolean | null) => {
+    if (can !== true) {
+      const ctrl = cloudVoiceControlRef.current;
+      const active = document.activeElement;
+      if (ctrl.shop === shop && active instanceof HTMLElement) {
+        const testId = active.getAttribute("data-testid");
+        if ((testId === "chat-call" && ctrl.call) || (testId === "home-voice" && ctrl.homeVoice)) {
+          title.current?.focus();
+        }
+      }
+    }
+    setCloudCanSend({ shop, can });
+  }, []);
+  // The morning brief (item 350a): the newest daily summary in the feed just read, for the owner (the API gives a summary to
+  // no one else), unless it was dismissed on this device. Dismissing tells no one: it is kept in this device's storage.
+  const [dismissed, setDismissed] = useState<ReadonlySet<string>>(() => dismissedBriefs());
+  const brief = showReads && reads.owner && reads.feed.state === "ok" ? briefCardOf(reads.feed.value, now, dismissed) : null;
+  // Removed cloud thread ids per workspace, so a completed step 3 removes the chat from the drawer immediately.
+  const [removedThreads, setRemovedThreads] = useState<ReadonlyMap<string, ReadonlySet<string>>>(() => new Map());
+  const removedForWorkspace = workspaceId !== null ? removedThreads.get(workspaceId) : undefined;
+  const cloudChats = showReads && reads.threads.state === "ok" ? reads.threads.value.filter((t) => !removedForWorkspace?.has(t.id)) : [];
+  // Owner-only three-step approval-core removal adapter for the current workspace (item 339b); null for helpers, signed out,
+  // or a render where the session just ended (`showReads` is false) so no sheet or private chat title renders signed out.
+  // Depend on session.client (stable per transport) rather than session so account refreshes never recreate the adapter.
+  const sessionClient = session?.client ?? null;
+  const removalApi = useMemo(
+    () => (showReads && reads.owner && sessionClient && workspaceId !== null ? cloudChatRemoval(sessionClient, workspaceId, clock) : null),
+    [showReads, reads.owner, sessionClient, workspaceId, clock],
+  );
+  const [removing, setRemoving] = useState<{ workspace: string; person: string | null; chat: RemovalChat } | null>(null);
+  const removingNow = useRef<typeof removing>(null);
+  removingNow.current = removing;
+  const accessNow = useRef({ session: session !== null, sessionOver, knownWorkspaces });
+  accessNow.current = { session: session !== null, sessionOver, knownWorkspaces };
+  const removeReturnChat = useRef<string | null>(null);
+  const frameMounted = useRef(true);
+  useEffect(() => {
+    frameMounted.current = true;
+    return () => {
+      frameMounted.current = false;
+    };
+  }, []);
+  // Every chat of each workspace whose step 3 was dispatched or went unconfirmed, backed durably before step 3 leaves the
+  // device and retained across restarts and workspace switches until `404 thread_not_found` confirms gone (or sign-out/owner-loss)
+  // AND any required local offline copy cleanup completes. After 3 `"exists"` checks, `"pending"` moves to `"watch"` (hiding the
+  // foreground Retry notice while still probing silently on refreshes/switches/restart for a late server delete).
+  type PriorTrackedItem = { stage: PendingRemovalStage; existsCount: number; confirmed?: boolean };
+  type TrackedItem = {
+    stage: PendingRemovalStage;
+    existsCount: number;
+    confirmed?: boolean;
+    ownedBy?: string | null;
+    prior?: PriorTrackedItem;
+    admissionToken?: symbol;
+  };
+  type TrackedShop = { person: string | null; ids: Map<string, TrackedItem>; seq: number };
+  const pendingRemoval = useRef<Map<string, TrackedShop> | null>(null);
+  if (pendingRemoval.current === null) {
+    const initial = new Map<string, TrackedShop>();
+    if (!practice && !hasNativePendingRemovals(copy)) {
+      for (const rec of readFallbackPendingRemovals()) {
+        let entry = initial.get(rec.workspace);
+        if (!entry) {
+          entry = { person: rec.person, ids: new Map(), seq: 0 };
+          initial.set(rec.workspace, entry);
+        } else if (rec.person !== null) {
+          entry.person = rec.person;
+        }
+        entry.ids.set(rec.chatId, {
+          stage: rec.stage,
+          existsCount: rec.existsCount,
+          ...(rec.confirmed !== undefined ? { confirmed: rec.confirmed } : {}),
+        });
+      }
+    }
+    pendingRemoval.current = initial;
+  }
+  const pendingMap = pendingRemoval.current;
+  const [pendingShops, setPendingShops] = useState<ReadonlySet<string>>(() => {
+    const init = new Set<string>();
+    for (const [shop, entry] of pendingMap) {
+      if ([...entry.ids.values()].some((v) => v.stage === "pending")) init.add(shop);
+    }
+    return init;
+  });
+  const [pendingHydrated, setPendingHydrated] = useState(() => practice || !hasNativePendingRemovals(copy));
+  const pendingHydratedRef = useRef(pendingHydrated);
+  pendingHydratedRef.current = pendingHydrated;
+  const hydrateInFlight = useRef<Promise<boolean> | null>(null);
+  const persistChain = useRef<Promise<void>>(Promise.resolve());
+  const retireDirtyRef = useRef(false);
+  const retireInFlightRef = useRef(false);
+  const retireRetryQueuedRef = useRef(false);
+  const flushPendingRetireRef = useRef<() => Promise<void>>(async () => undefined);
+  const snapshotPendingRemovals = useCallback((): OfflinePendingRemoval[] => {
+    const out: OfflinePendingRemoval[] = [];
+    for (const [shop, entry] of pendingMap) {
+      for (const [chatId, item] of entry.ids) {
+        out.push({
+          workspace: shop,
+          person: entry.person,
+          chatId,
+          stage: item.stage,
+          existsCount: item.existsCount,
+          ...(item.confirmed !== undefined ? { confirmed: item.confirmed } : {}),
+        });
+      }
+    }
+    return out;
+  }, [pendingMap]);
+  const syncPendingShops = useCallback(() => {
+    const next = new Set<string>();
+    for (const [shop, entry] of pendingMap) {
+      if ([...entry.ids.values()].some((v) => v.stage === "pending")) next.add(shop);
+    }
+    setPendingShops((was) => (was.size === next.size && [...was].every((s) => next.has(s)) ? was : next));
+  }, [pendingMap]);
+  const ensureHydrated = useCallback(async (): Promise<boolean> => {
+    if (practice || !copy?.pendingRemovals) {
+      pendingHydratedRef.current = true;
+      setPendingHydrated(true);
+      return true;
+    }
+    if (pendingHydratedRef.current) return true;
+    if (hydrateInFlight.current) return hydrateInFlight.current;
+    const read = copy
+      .pendingRemovals()
+      .then(
+        (res) => {
+          if (!frameMounted.current) return false;
+          if (!res.ok) return false;
+          for (const rec of res.value) {
+            let entry = pendingMap.get(rec.workspace);
+            if (!entry) {
+              entry = { person: rec.person, ids: new Map(), seq: 0 };
+              pendingMap.set(rec.workspace, entry);
+            } else if (entry.person === null && rec.person !== null) {
+              entry.person = rec.person;
+            }
+            if (!entry.ids.has(rec.chatId)) {
+              entry.ids.set(rec.chatId, {
+                stage: rec.stage,
+                existsCount: rec.existsCount,
+                ...(rec.confirmed !== undefined ? { confirmed: rec.confirmed } : {}),
+              });
+            }
+          }
+          syncPendingShops();
+          pendingHydratedRef.current = true;
+          setPendingHydrated(true);
+          return true;
+        },
+        () => false,
+      )
+      .finally(() => {
+        hydrateInFlight.current = null;
+      });
+    hydrateInFlight.current = read;
+    return read;
+  }, [practice, copy, pendingMap, syncPendingShops]);
+  const persistPendingRemovals = useCallback((): Promise<boolean> => {
+    if (practice) return Promise.resolve(true);
+    const run = persistChain.current.then(async (): Promise<boolean> => {
+      if (hydrateInFlight.current) await hydrateInFlight.current;
+      if (!pendingHydratedRef.current) return false;
+      const snap = snapshotPendingRemovals();
+      if (snap.length > MAX_PENDING_REMOVALS) return false;
+      const saved = hasNativePendingRemovals(copy)
+        ? (await copy!.savePendingRemovals!(snap).catch(() => ({ ok: false as const }))).ok
+        : writeFallbackPendingRemovals(snap);
+      if (saved) retireDirtyRef.current = false;
+      return saved;
+    });
+    // Keep `persistChain` recoverable even if an individual save returns false or rejects.
+    persistChain.current = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }, [practice, copy, snapshotPendingRemovals]);
+  const flushPendingRetire = useCallback(async (): Promise<void> => {
+    if (!retireDirtyRef.current) return;
+    if (retireInFlightRef.current) {
+      retireRetryQueuedRef.current = true;
+      return;
+    }
+    retireInFlightRef.current = true;
+    try {
+      await persistPendingRemovals();
+    } finally {
+      retireInFlightRef.current = false;
+      if (retireRetryQueuedRef.current) {
+        retireRetryQueuedRef.current = false;
+        if (retireDirtyRef.current && frameMounted.current) {
+          void flushPendingRetireRef.current();
+        }
+      }
+    }
+  }, [persistPendingRemovals]);
+  flushPendingRetireRef.current = flushPendingRetire;
+  useEffect(() => {
+    if (!showReads) setRemovedThreads((was) => (was.size === 0 ? was : new Map()));
+  }, [showReads]);
+  useEffect(() => {
+    if (removing && (!showReads || !reads.owner || workspaceId !== removing.workspace)) {
+      removeReturnChat.current = null;
+      // Schedule focus on a surviving control in the current layout once the sheet is gone, never the old workspace's row.
+      refocus.current = wideNow.current ? { sidebar: null } : "menu";
+      setRemoving(null);
+    }
+  }, [removing, showReads, reads.owner, workspaceId]);
   const [stack, setStack] = useState<Stack<Page> | null>(null);
   const [menu, setMenu] = useState(false);
   const menuOpen = useRef(false);
@@ -215,6 +550,311 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     topNow.current = next;
     setTop(next);
   }, []);
+  // Live More and Settings cloud controls (item 344d): workspace switcher, Budget, Scheduled, Customize, Sites and Data
+  // controls wired through the host's cloud controls seam once signed in, with owner vs helper scoping matching `/app/`.
+  const moveRef = useRef<((next: Stack<Page>) => void) | null>(null);
+  const openData = useCallback(() => {
+    moveRef.current?.(pushOnto(rootOf<Page>({ kind: "more" }), { kind: "data" }));
+  }, []);
+  const onAccountDeleted = useCallback(() => {
+    putTop(null);
+    setMenu(false);
+    setStack((was) => {
+      if (was && (topOf(was).kind === "data" || topOf(was).kind === "scheduled" || topOf(was).kind === "customize" || topOf(was).kind === "sites")) {
+        refocus.current = "title";
+        return rootOf<Page>({ kind: "more" });
+      }
+      return was;
+    });
+  }, [putTop]);
+  const { retryThreads } = reads;
+  const retryThreadsRef = useRef(retryThreads);
+  retryThreadsRef.current = retryThreads;
+  const activeWorkspaceRef = useRef<string | null>(workspace?.id ?? null);
+  activeWorkspaceRef.current = workspace?.id ?? null;
+  const sayToast = toasts.say;
+  const cleaningInFlight = useRef<Map<string, symbol>>(new Map());
+  const cleanupQueued = useRef<Set<string>>(new Set());
+  const retryCleanupRef = useRef<(shop: string, queueIfInFlight?: boolean) => void>(() => undefined);
+  // Clear the sealed offline copy only when it still belongs to `forWorkspace` and `person` (checked synchronously in the
+  // ledger or, when `keptCopyOf` is null after restart, under the native lock via `clearScope`, failing closed if absent).
+  // Retain any `"cleanup"` pending-removal records until local cleanup completes cleanly.
+  const eraseOfflineCopy = useCallback((forWorkspace: string, person: string | null, confirmedRemoval = true, cleanupIds?: readonly string[]) => {
+    const retireCleanedIds = () => {
+      if (!cleanupIds || cleanupIds.length === 0) return;
+      const entry = pendingMap.get(forWorkspace);
+      if (!entry) return;
+      let removedAny = false;
+      for (const id of cleanupIds) {
+        if (entry.ids.get(id)?.stage === "cleanup") {
+          entry.ids.delete(id);
+          removedAny = true;
+        }
+      }
+      if (entry.ids.size === 0) pendingMap.delete(forWorkspace);
+      if (removedAny) {
+        retireDirtyRef.current = true;
+        syncPendingShops();
+      }
+    };
+    if (!copy) {
+      retireCleanedIds();
+      void flushPendingRetire();
+      return;
+    }
+    const failed = () => {
+      if (!frameMounted.current) return;
+      haptics?.notification("warning");
+      sayToast(confirmedRemoval ? removeChatEn.offlineClearFailed : offlineEn.failed);
+    };
+    const lock = cleanupIds && cleanupIds.length > 0 ? Symbol() : null;
+    if (lock) {
+      if (cleaningInFlight.current.has(forWorkspace)) {
+        cleanupQueued.current.add(forWorkspace);
+        return;
+      }
+      cleaningInFlight.current.set(forWorkspace, lock);
+    }
+    void (async () => {
+      try {
+        // Chain onto `persistChain` so any prior `savePendingRemovals` commits before native `clearScope`, and prune
+        // `pendingMap` before `persistChain` resolves to any subsequent `savePendingRemovals`.
+        const step = persistChain.current.then(async () => {
+          const res = await clearScopedOffline(copy, person, forWorkspace);
+          if (res.ok) retireCleanedIds();
+          return res;
+        });
+        persistChain.current = step.then(
+          () => undefined,
+          () => undefined,
+        );
+        const res = await step;
+        if (!res.ok) {
+          failed();
+          return;
+        }
+        await flushPendingRetire();
+      } finally {
+        if (lock && cleaningInFlight.current.get(forWorkspace) === lock) {
+          cleaningInFlight.current.delete(forWorkspace);
+          if (cleanupQueued.current.delete(forWorkspace) && frameMounted.current) {
+            retryCleanupRef.current(forWorkspace, false);
+            if (retireDirtyRef.current) void flushPendingRetire();
+          }
+        }
+      }
+    })();
+  }, [copy, haptics, sayToast, pendingMap, syncPendingShops, flushPendingRetire]);
+  const retryCleanup = useCallback((shop: string, queueIfInFlight = false) => {
+    const entry = pendingMap.get(shop);
+    if (!entry) return;
+    const cleanupItems = [...entry.ids.entries()].filter(([, item]) => item.stage === "cleanup");
+    if (cleanupItems.length === 0) return;
+    if (cleaningInFlight.current.has(shop)) {
+      if (queueIfInFlight) cleanupQueued.current.add(shop);
+      return;
+    }
+    const confirmedRemoval = cleanupItems.every(([, item]) => item.confirmed === true);
+    eraseOfflineCopy(
+      shop,
+      entry.person,
+      confirmedRemoval,
+      cleanupItems.map(([id]) => id),
+    );
+  }, [pendingMap, eraseOfflineCopy]);
+  retryCleanupRef.current = retryCleanup;
+  const reconcileRef = useRef<(shop: string, add?: { id: string; person: string | null }, refreshList?: boolean) => Promise<void>>(async () => undefined);
+  useEffect(() => {
+    if (practice || !copy?.pendingRemovals) {
+      pendingHydratedRef.current = true;
+      setPendingHydrated(true);
+      return;
+    }
+    pendingHydratedRef.current = false;
+    setPendingHydrated(false);
+    void ensureHydrated();
+  }, [practice, copy, ensureHydrated]);
+  // Retry any unfinished `"cleanup"` local offline erasures recovered after a restart once hydrated.
+  const ranStartupCleanup = useRef(false);
+  useEffect(() => {
+    if (!pendingHydrated || ranStartupCleanup.current) return;
+    ranStartupCleanup.current = true;
+    for (const shop of [...pendingMap.keys()]) retryCleanup(shop, false);
+  }, [pendingHydrated, pendingMap, retryCleanup]);
+  const autoCheckedWs = useRef<string | null>(null);
+  const visitedCleanupWs = useRef<string | null>(null);
+  const wasOnlineRef = useRef(online);
+  // Returning to a workspace, coming back online, or restarting while signed in probes pending/watch removals via
+  // `GET /v1/web/chat/threads/{id}?shop=` and retries any unfinished `"cleanup"` local erasures while mounted.
+  useEffect(() => {
+    const reconnected = !wasOnlineRef.current && online;
+    wasOnlineRef.current = online;
+    let retriedPersist = false;
+    if (pendingHydrated) {
+      if (reconnected) {
+        if (retireDirtyRef.current) {
+          retriedPersist = true;
+          void flushPendingRetire();
+        }
+        for (const shop of [...pendingMap.keys()]) retryCleanup(shop, true);
+      } else if (workspaceId && visitedCleanupWs.current !== null && visitedCleanupWs.current !== workspaceId) {
+        if (retireDirtyRef.current) {
+          retriedPersist = true;
+          void flushPendingRetire();
+        }
+        retryCleanup(workspaceId, true);
+      }
+      visitedCleanupWs.current = workspaceId;
+    }
+    if (!online) {
+      autoCheckedWs.current = null;
+      return;
+    }
+    if (!pendingHydrated) {
+      void ensureHydrated();
+      return;
+    }
+    if (autoCheckedWs.current !== workspaceId || !showReads || !reads.owner || !workspaceId) {
+      autoCheckedWs.current = null;
+    }
+    if (!showReads || !reads.owner || !workspaceId) return;
+    if (autoCheckedWs.current === workspaceId) return;
+    autoCheckedWs.current = workspaceId;
+    if (retireDirtyRef.current && !retriedPersist) void flushPendingRetire();
+    retryCleanup(workspaceId);
+    const entry = pendingMap.get(workspaceId);
+    const hasProbeable = entry ? [...entry.ids.values()].some((v) => v.stage === "pending" || v.stage === "watch") : false;
+    if (hasProbeable) {
+      void reconcileRef.current(workspaceId, undefined, false);
+    }
+  }, [online, pendingHydrated, ensureHydrated, workspaceId, showReads, reads.owner, pendingMap, retryCleanup, flushPendingRetire]);
+  // Confirmed sign-out (`sessionOver`) or losing owner access to a workspace ends its uncertainty after scoped cleanup
+  // (never attributing deletion, and never wiping records while session check is still `"checking"`, `"unreachable"`, or `ready: false`).
+  useEffect(() => {
+    if (!pendingHydrated || pendingMap.size === 0) return;
+    if (sessionOver || (!host.cloud && !session)) {
+      let changed = false;
+      for (const [shop, entry] of [...pendingMap]) {
+        const ids = [...entry.ids.keys()];
+        if (ids.length === 0) continue;
+        const toCleanup: string[] = [];
+        for (const id of ids) {
+          const prev = entry.ids.get(id)!;
+          if (prev.stage !== "cleanup") {
+            changed = true;
+            entry.ids.set(id, { stage: "cleanup", existsCount: prev.existsCount, confirmed: prev.confirmed ?? false });
+            toCleanup.push(id);
+          }
+        }
+        if (toCleanup.length > 0) eraseOfflineCopy(shop, entry.person, false, toCleanup);
+      }
+      if (changed) {
+        syncPendingShops();
+        void persistPendingRemovals();
+      }
+      return;
+    }
+    if (!session || !knownWorkspaces) return;
+    let changed = false;
+    for (const [shop, entry] of [...pendingMap]) {
+      const ws = knownWorkspaces.find((w) => w.id === shop);
+      if (!ws || ws.role !== "owner") {
+        const ids = [...entry.ids.keys()];
+        if (ids.length > 0) {
+          const toCleanup: string[] = [];
+          for (const id of ids) {
+            const prev = entry.ids.get(id)!;
+            if (prev.stage !== "cleanup") {
+              changed = true;
+              entry.ids.set(id, { stage: "cleanup", existsCount: prev.existsCount, confirmed: prev.confirmed ?? false });
+              toCleanup.push(id);
+            }
+          }
+          if (toCleanup.length > 0) eraseOfflineCopy(shop, entry.person, false, toCleanup);
+        } else {
+          pendingMap.delete(shop);
+          changed = true;
+        }
+      }
+    }
+    if (changed) {
+      syncPendingShops();
+      void persistPendingRemovals();
+    }
+  }, [pendingHydrated, pendingMap, host.cloud, session, sessionOver, knownWorkspaces, copy, eraseOfflineCopy, syncPendingShops, persistPendingRemovals]);
+  // After Data controls deletes a chat on the server (or fails ambiguously post-dispatch), wipe the sealed offline copy first
+  // so deleted messages never stay on disk (surfacing an honest warning if native erase fails), then refresh the drawer's cloud
+  // thread list only if the same workspace is still active so a concurrent A -> B switch never loads A's threads over B.
+  const onChatRemoved = useCallback((_chatId: string, forWorkspace: string, person: string | null) => {
+    // The deletion's own person and workspace, not the ones active when its answer arrives. A copy kept since for another
+    // workspace, or by another person who signed in to this one, holds none of this chat, so wiping it would cost them
+    // their offline data for nothing. The ledger is the store's own, so every writer of the copy is counted (CodeRabbit, #766).
+    const refreshIfSame = () => {
+      if (forWorkspace !== null && activeWorkspaceRef.current === forWorkspace) {
+        const entry = pendingMap.get(forWorkspace);
+        const hasProbeable = entry ? [...entry.ids.values()].some((v) => v.stage === "pending" || v.stage === "watch") : false;
+        if (hasProbeable) void reconcileRef.current(forWorkspace, undefined, true);
+        else void retryThreadsRef.current();
+      }
+    };
+    const wipe = () => {
+      if (!copy) return;
+      offlineErasing(copy);
+      void copy
+        .clear()
+        .then(
+          (cleared) => {
+            if (!cleared.ok) {
+              sayToast(offlineEn.failed);
+              haptics?.notification("warning");
+            }
+          },
+          () => {
+            sayToast(offlineEn.failed);
+            haptics?.notification("warning");
+          },
+        )
+        .finally(refreshIfSame);
+    };
+    if (!copy) {
+      refreshIfSame();
+      return;
+    }
+    // The copy on disk is the scope whose write committed last (writes are made in the order asked), and it is wiped unless
+    // it is another's. Another's write still on its way is waited for: if it fails, this copy is still on the disk. Each
+    // deletion keeps its own wait, so two removals never replace one another's.
+    const decide = () => {
+      const kept = keptCopyOf(copy);
+      if (kept === null || sameCopy(kept, person, forWorkspace)) wipe();
+      else refreshIfSame();
+    };
+    if (otherWriteOn(copy, person, forWorkspace)) {
+      eraseWhenSettled(copy, person, forWorkspace, decide);
+      refreshIfSame();
+      return;
+    }
+    decide();
+  }, [copy, sayToast, haptics, pendingMap]);
+  const controls = usePhoneControls({
+    factory: host.controls,
+    session,
+    knownWorkspaces,
+    workspace,
+    prefs,
+    updatePrefs,
+    baseSettings: settings,
+    lookPrefs,
+    settingsOpen: top === "settings",
+    controlsWords: s.controls,
+    dataLabel: s.data?.data,
+    openData,
+    onEnded: () => void ended(),
+    onAccountDeleted,
+    onChatRemoved,
+    clock,
+  });
+  const canPinControls = controls.owns && s.controls !== undefined;
+  const hasCloudSurface = cloudOn || (session !== null && knownWorkspaces !== null && controls.hasPendingDeletion);
   // The host a screen under the shell sees: this frame draws Settings and Search itself (they need its Macs and chats), so it
   // gives More and the drawer the two ways in. With no words for them, none is given and nothing is drawn dead.
   // When either opens from the drawer, its close hands the focus to the menu button: the drawer is shut and inert by then, so
@@ -237,13 +877,23 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     putTop(null);
   };
   const shellHost = useMemo(() => (sw ? { ...host, onSearch: openSearch, onSettings: openSettings } : host), [host, sw, openSearch, openSettings]);
-  const frame = useRef<HTMLDivElement>(null);
-  const title = useRef<HTMLHeadingElement>(null);
-  // Where the focus goes after the next render: the page's title when a page was opened (so a screen reader says where it
-  // is), the menu button when the drawer was closed without going anywhere.
-  const refocus = useRef<"title" | "menu" | null>(null);
+  // Where the focus goes after the next render: the page's title when a page was opened or a control page was removed (so
+  // a screen reader says where it is), the menu button when the drawer was closed without going anywhere, or a sidebar row after a tablet sheet closes.
+  const refocus = useRef<"title" | "menu" | { sidebar: string | null } | null>(null);
+  const frameRef = useCallback((root: HTMLDivElement | null) => {
+    frame.current = root;
+    if (!root) return;
+    const onFocusIn = (e: FocusEvent) => {
+      if (e.target instanceof HTMLElement) lastFocused.current = e.target;
+    };
+    root.addEventListener("focusin", onFocusIn);
+    return () => root.removeEventListener("focusin", onFocusIn);
+  }, []);
 
   const page = stack ? topOf(stack) : null;
+  // The page now, for a read that answers later and must leave a chat the owner has moved away from alone.
+  const pageNow = useRef(page);
+  pageNow.current = page;
   const ready = machines?.ready === true;
   const entries = machines?.entries ?? [];
   const chats = machines ? chatsOf(machines) : [];
@@ -255,13 +905,18 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   const modal = !wide;
   const waitingCount = chats.filter((c) => c.row.state === "needs_you").length;
   // The tabs pinned beside the three: the host's own list where it gives one, else what the person pinned on More, kept in the
-  // preferences store. Each is named in the frame's words.
+  // preferences store. Owner-only pins (Scheduled, Customize) stay hidden while the active workspace is not owned.
+  const canOpenPin = (id: string): boolean => Object.hasOwn(PINNABLE, id) && (!OWNER_PINS.has(id) || canPinControls);
   const labelOf = (id: string): PinnedTab =>
     id === "needs"
       ? { id, label: f["phone.needsYou"], ...(waitingCount > 0 ? { badge: waitingCount } : {}) }
-      : { id, label: f["phone.yourMac"] };
-  const pinnedTabs: readonly PinnedTab[] = hostPins ?? prefs.pinnedTabs.filter((id) => Object.hasOwn(PINNABLE, id)).map(labelOf);
-  const pinnedIds = new Set(pinnedTabs.map((t) => t.id).filter((id) => Object.hasOwn(PINNABLE, id)));
+      : id === "scheduled" && s.controls
+        ? { id, label: s.controls.scheduled }
+        : id === "customize" && s.controls
+          ? { id, label: s.controls.customize }
+          : { id, label: f["phone.yourMac"] };
+  const pinnedTabs: readonly PinnedTab[] = (hostPins ?? prefs.pinnedTabs.map(labelOf)).filter((t) => canOpenPin(t.id));
+  const pinnedIds = new Set(pinnedTabs.map((t) => t.id));
 
   useBackOnline(machines, () => toasts.say(f["phone.backOnline"]));
   // The chat on screen is where an answer is pressed, on its card or on its sheet: a haptic once the Mac settles or refuses it.
@@ -277,8 +932,8 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   }, [ready, entries.length, stack]);
   const startHost = start && entries.some((e) => e.id === start.host) ? start.host : null;
   const startChat = startHost !== null ? (start?.chat ?? null) : null;
-  // A signed-in phone with no Mac opens at once on the Manut tab, its workspace's lifelong conversation (item 341e).
-  const opening = stack === null && ready && ((entries.length > 0 && (startChat !== null || settled || patient)) || (entries.length === 0 && cloudOn));
+  // A signed-in phone with no Mac opens at once on the Manut tab (or More if only finishing a stopped account deletion).
+  const opening = stack === null && ready && ((entries.length > 0 && (startChat !== null || settled || patient)) || (entries.length === 0 && hasCloudSurface));
   const opensOn = opening && startChat === null ? firstChat(chats) : null;
   const opensHost = opensOn?.host, opensChat = opensOn?.row.chat;
   useEffect(() => {
@@ -289,8 +944,12 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
       setStack(pushOnto(rootOf<Page>({ kind: "home" }), { kind: "chat", place: at }));
       return;
     }
+    if (entries.length === 0 && !cloudOn && controls.hasPendingDeletion) {
+      setStack(rootOf<Page>({ kind: "more" }));
+      return;
+    }
     setStack(rootOf<Page>(opensHost !== undefined && opensChat !== undefined ? { kind: "chat", place: { host: opensHost, chat: opensChat } } : { kind: "manut" }));
-  }, [opening, opensHost, opensChat, startHost, startChat]);
+  }, [opening, opensHost, opensChat, startHost, startChat, entries.length, cloudOn, controls.hasPendingDeletion]);
 
   // The chat on screen is the one its Mac has open: ask for it when the page is a chat, and again if the Mac comes up late.
   const paired = view?.phase === "paired";
@@ -306,14 +965,16 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   // The drawer is a cover over the page on a phone only. On a tablet it is a sidebar beside the page and covers nothing, so a
   // menu left open when the screen widened neither holds a sheet back nor makes the page modal; and the open state is let go
   // of at the widening, or narrowing again would bring back a drawer that nobody opened, over whatever is in front by then.
+  const canShowRemove = removing !== null && showReads && removalApi !== null && workspaceId === removing.workspace;
   const drawerOpen = modal && menu;
-  const modalOpen = drawerOpen || sheetOn || top !== null;
+  const removeOn = canShowRemove;
+  const modalOpen = drawerOpen || sheetOn || removeOn || top !== null;
   useEffect(() => {
     if (wide) setMenu(false);
   }, [wide]);
   useEffect(() => {
-    if (!sheetOn && candidateId !== null && chatHost !== null && chatId !== null && !drawerOpen && top === null && topNow.current === null) setSheet({ place: { host: chatHost, chat: chatId }, ask: candidateId });
-  }, [sheetOn, candidateId, chatHost, chatId, drawerOpen, top]);
+    if (!sheetOn && !removeOn && candidateId !== null && chatHost !== null && chatId !== null && !drawerOpen && top === null && topNow.current === null) setSheet({ place: { host: chatHost, chat: chatId }, ask: candidateId });
+  }, [sheetOn, removeOn, candidateId, chatHost, chatId, drawerOpen, top]);
   const sheetRemote = sheet ? (entries.find((e) => e.id === sheet.place.host)?.remote ?? null) : null;
   const sheetView = sheetRemote?.view ?? null;
   // The sheet goes by itself once its ask is settled (by this phone's answer, or at the Mac), or its Mac is gone; a closed or
@@ -331,16 +992,29 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   }, [sheetGone, sheet]);
 
   useEffect(() => {
+    if (modalOpen) return;
     const to = refocus.current;
     refocus.current = null;
     if (to === "title") title.current?.focus();
-    // A page with Back has no menu button, so the focus falls back to Back: shut, the drawer is inert and would drop it.
-    else if (to === "menu") frame.current?.querySelector<HTMLElement>("[data-menu], [data-testid=shell-back]")?.focus();
+    // A page with Back has no menu button, so the focus falls back to Back, then the page title so it never drops to body.
+    else if (to === "menu") (frame.current?.querySelector<HTMLElement>("[data-menu], [data-testid=shell-back]") ?? title.current)?.focus();
+    else if (to && typeof to === "object") {
+      const side = frame.current?.querySelector<HTMLElement>(".pf-drawer.side");
+      const same = to.sidebar ? [...(side?.querySelectorAll<HTMLElement>("[data-cloud]") ?? [])].find((el) => el.getAttribute("data-cloud") === to.sidebar) : undefined;
+      const target =
+        same ??
+        side?.querySelector<HTMLElement>("[data-cloud]:not(:disabled)") ??
+        side?.querySelector<HTMLElement>(".pf-chat:not(:disabled)") ??
+        side?.querySelector<HTMLElement>(".pf-row:not(:disabled)") ??
+        frame.current?.querySelector<HTMLElement>("[data-menu], [data-testid=shell-back]") ??
+        title.current;
+      target?.focus();
+    }
   });
 
   /** Moves to the stack `next`: the Mac of the chat left goes back to its list, unless the page now on screen is a chat of
    *  the same Mac, which takes over. A sheet that was up is closed as Answer later closes it: remembered, never answered. */
-  const moveTo = (next: Stack<Page>) => {
+  const moveTo = (next: Stack<Page>, keepRemoving = false) => {
     const to = topOf(next);
     // A tick for reaching another page; pressing the page already shown (a chat opened again for its sheet) moves nothing.
     const moved = page === null || page.kind !== to.kind || (page.kind === "chat" && to.kind === "chat" && !samePlace(page.place, to.place));
@@ -352,21 +1026,55 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     refocus.current = "title";
     setCalling(false);
     setSheet(null);
+    if (!keepRemoving) setRemoving(null);
     setStack(next);
     setMenu(false);
     putTop(null);
   };
+  moveRef.current = moveTo;
+  // Leave an owner-only control view cleanly when the active workspace switches to a helper role or signs out,
+  // and leave an open cloud thread from a previous workspace when switching to a different workspace.
+  const controlUnavailable =
+    (page?.kind === "scheduled" && !controls.bundle?.scheduled) ||
+    (page?.kind === "customize" && !controls.bundle?.customize) ||
+    (page?.kind === "sites" && !controls.bundle?.sites) ||
+    (page?.kind === "data" && !controls.bundle?.data);
+  useEffect(() => {
+    if (!controlUnavailable) return;
+    refocus.current = "title";
+    setStack(rootOf<Page>({ kind: "more" }));
+  }, [controlUnavailable]);
+  const activeWsId = workspace?.id ?? null;
+  // The last workspace that was active, kept through a signed-out gap: an open thread belongs to it, so signing out and
+  // then into another account must not mount that thread ID under the new workspace (CodeRabbit on #766).
+  const prevWsId = useRef<string | null>(activeWsId);
+  useEffect(() => {
+    const { last, changed } = rememberWorkspace(prevWsId.current, activeWsId);
+    prevWsId.current = last;
+    if (changed) {
+      setStack((was) => {
+        if (was && topOf(was).kind === "cloud") {
+          refocus.current = "title";
+          return rootOf<Page>({ kind: "manut" });
+        }
+        return was;
+      });
+    }
+  }, [activeWsId]);
   /** A drawer row and a page's link open a root; a card (`again`) opens its chat on top of the page it is on, with Back, and
    *  puts the chat's waiting approval up again even if it was closed before. */
-  const go = (next: Page, again = false) => {
+  const go = (opened: Page, again = false) => {
+    // A thread opens under the workspace that is active now and keeps that tag for as long as it is on a stack.
+    const next: Page = opened.kind === "cloud" && opened.workspace === undefined && activeWsId !== null ? { ...opened, workspace: activeWsId } : opened;
     moveTo(again && stack ? pushOnto(stack, next) : rootOf(next));
     // After moveTo, which remembers a sheet that was up: the card's chat puts its approval up again all the same.
     if (again && next.kind === "chat") setShown((was) => forgetSheets(was, next.place));
   };
   const back = stack && stack.length > 1 ? () => moveTo(popOff(stack)) : null;
   const onTab = (tab: TabId) => {
+    const pinId = tab.startsWith("pin:") ? tab.slice(4) : null;
     const target: Page | undefined =
-      tab === "home" ? { kind: "home" } : tab === "more" ? { kind: "more" } : tab === "manut" ? manutPage(chats, cloudOn) : PINNABLE[tab.slice(4)];
+      tab === "home" ? { kind: "home" } : tab === "more" ? { kind: "more" } : tab === "manut" ? manutPage(chats, cloudOn) : pinId && canOpenPin(pinId) ? PINNABLE[pinId] : undefined;
     if (!target) return;
     // The tab the person is on takes them back to its root, as a tab bar does; the root itself is left as it is. The tab is read
     // from the root, not by resolving Manut's page again: a chat that arrived since would otherwise look like another page and
@@ -390,16 +1098,69 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     (x) => x <= EDGE_PX && !modalOpen,
   );
 
+  const cloudManut = cloudOn && page?.kind === "manut";
+  const cloudMayTalk =
+    voice != null &&
+    cloudOn &&
+    cloudLive &&
+    readInFull(cloudNeedsState.needs) &&
+    companionWs !== null &&
+    cloudCanSend !== null &&
+    cloudCanSend.shop === companionWs.id &&
+    cloudCanSend.can === true;
+  // End cloud voice mode if connectivity, approvals completeness, or chat availability drops while the Manut tab is active.
+  useEffect(() => {
+    if (cloudManut && (!cloudLive || !cloudMayTalk)) setCalling(false);
+  }, [cloudManut, cloudLive, cloudMayTalk]);
+  // Safety net for non-browser-event transitions (such as an offline needs-read failure, canSend turning false, or an
+  // approval refresh settling/removing a focused card) that remove Call or AskCard action buttons while keyboard focus was on them.
+  const restoreLostFocus = useCallback(() => {
+    const prev = lastFocused.current;
+    if (!prev || prev.isConnected) return;
+    if (document.activeElement !== document.body && document.activeElement !== null) return;
+    if (prev.getAttribute("data-testid") === "chat-call" || prev.getAttribute("data-testid") === "home-voice") {
+      title.current?.focus();
+      return;
+    }
+    const focusKey = prev.closest<HTMLElement>("[data-ask-focus]")?.getAttribute("data-ask-focus");
+    if (focusKey) {
+      const card = frame.current?.querySelector<HTMLElement>(`[data-ask-focus="${CSS.escape ? CSS.escape(focusKey) : focusKey}"]`);
+      if (card) {
+        card.focus();
+        if (document.activeElement === card) return;
+      }
+      title.current?.focus();
+      return;
+    }
+    const askIdAttr = prev.closest<HTMLElement>("[data-ask]")?.getAttribute("data-ask");
+    if (askIdAttr) {
+      const card = frame.current?.querySelector<HTMLElement>(`[data-ask="${CSS.escape ? CSS.escape(askIdAttr) : askIdAttr}"]`);
+      if (card) {
+        card.focus();
+        if (document.activeElement === card) return;
+      }
+      title.current?.focus();
+    }
+  }, []);
+  useLayoutEffect(() => {
+    restoreLostFocus();
+  }, [cloudLive, cloudMayTalk, restoreLostFocus]);
+  useLayoutEffect(() => {
+    restoreLostFocus();
+  }, [cloudNeedsState.needs, cloudNeedsState.answered, restoreLostFocus]);
+
   const pill = practice ? (practiceNote ?? { note: f["phone.practiceNote"] }) : null;
   const barePractice = pill ? { words: shellWords, note: pill } : null;
   if (!machines || !ready) {
+    cloudVoiceControlRef.current = { shop: null, call: false, homeVoice: false };
     return (
       <BareFrame {...(bar ? { bar } : {})} practice={barePractice}>
         <Skeleton label={m.checking} lines={["100%", "72%"]} />
       </BareFrame>
     );
   }
-  if (entries.length === 0 && !cloudOn) {
+  if (entries.length === 0 && !hasCloudSurface) {
+    cloudVoiceControlRef.current = { shop: null, call: false, homeVoice: false };
     return (
       <BareFrame {...(bar ? { bar } : {})} practice={barePractice}>
         <YourMac machines={machines} now={clock} />
@@ -417,10 +1178,18 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   // phone sends to it as the composer does. Where the page is `buddy` (which a phone cannot send to) neither is shown.
   const manutTarget = manutPage(chats, cloudOn);
   const manutRemote = manutTarget.kind === "chat" ? entries.find((e) => e.id === manutTarget.place.host)?.remote : undefined;
-  const voiceFromHome = voice != null && manutTarget.kind === "chat" && mayTalk(manutRemote, manutTarget.place.chat);
+  const voiceFromHome = voice != null && ((manutTarget.kind === "chat" && mayTalk(manutRemote, manutTarget.place.chat)) || (manutTarget.kind === "manut" && cloudMayTalk));
   const onManut = stack !== null && tabOf(stack[0], pinnedIds) === "manut";
   const callHere =
-    voice != null && onManut && page?.kind === "chat" && remote !== null && view?.phase === "paired" && view.open?.view.chat === page.place.chat && mayTalk(remote, page.place.chat);
+    voice != null &&
+    onManut &&
+    ((page?.kind === "chat" && remote !== null && view?.phase === "paired" && view.open?.view.chat === page.place.chat && mayTalk(remote, page.place.chat)) ||
+      (cloudManut && cloudMayTalk));
+  cloudVoiceControlRef.current = {
+    shop: companionWs?.id ?? null,
+    call: Boolean(cloudManut && cloudMayTalk),
+    homeVoice: Boolean(manutTarget.kind === "manut" && cloudMayTalk),
+  };
   const startVoice = () => {
     // After moveTo, which clears the flag: the chat opens with voice mode asked for.
     onTab("manut");
@@ -432,18 +1201,364 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   // Mac's chat says which Mac it is on even when there is only one.
   // A failed read of the chats says so in the drawer and offers to read again, and is not shown as no chats.
   const threadsFailed = reads.threads.state === "failed" ? reads.threads : null;
+  const requestRemoveChat = (chat: RemovalChat) => {
+    if (!online) {
+      toasts.say(removeChatEn.offline);
+      return;
+    }
+    if (!workspaceId || !reads.owner || !removalApi) return;
+    removeReturnChat.current = chat.id;
+    setMenu(false);
+    setRemoving({ workspace: workspaceId, person: workspace?.you ?? null, chat });
+  };
+  const closeRemove = () => {
+    const targetId = removeReturnChat.current;
+    removeReturnChat.current = null;
+    setRemoving(null);
+    // Choose the post-close focus target from the current layout (wide vs modal) so resizing while the sheet is open never drops focus.
+    refocus.current = wide ? { sidebar: targetId } : "menu";
+  };
+  // Before clearing the Retry button or unmounting `gone` rows, move focus off either vanishing target onto a surviving
+  // row in the same drawer (leaving focus alone when it is already on a surviving control).
+  const evacuateFocus = (gone: ReadonlySet<string>, clearRetry: boolean) => {
+    const active = document.activeElement;
+    if (!(active instanceof Element)) return;
+    const retry = frame.current?.querySelector<HTMLElement>("[data-testid=phone-cloud-chats-retry]") ?? null;
+    const onRetry = clearRetry && retry !== null && retry.contains(active);
+    const activeLi = active.closest<HTMLElement>(".pf-swipe");
+    const activeCloudId = activeLi?.querySelector("[data-cloud]")?.getAttribute("data-cloud") ?? null;
+    const onGoneRow = activeCloudId !== null && gone.has(activeCloudId);
+    if (!onRetry && !onGoneRow) return;
+    const drawer = (onRetry ? retry : activeLi)?.closest<HTMLElement>(".pf-drawer") ?? null;
+    const isSurvivor = (el: Element) => {
+      const li = el.closest(".pf-swipe");
+      const id = li?.querySelector("[data-cloud]")?.getAttribute("data-cloud");
+      return (!id || !gone.has(id)) && (!retry || !retry.contains(el));
+    };
+    const cloudSurvivor = drawer
+      ? [...drawer.querySelectorAll<HTMLElement>("[data-cloud]:not(:disabled)")].find(isSurvivor)
+      : undefined;
+    const survivor =
+      cloudSurvivor ??
+      (drawer
+        ? [".pf-chat:not(:disabled)", ".pf-row:not(:disabled)"]
+            .flatMap((q) => [...drawer.querySelectorAll<HTMLElement>(q)])
+            .find(isSurvivor)
+        : undefined);
+    if (survivor && !drawer?.matches("[inert]")) {
+      survivor.focus();
+      // While `retryThreads()` is finishing its `"loading"` -> `"ok"` transition, cloud rows may not be in the DOM yet;
+      // schedule sidebar focus so once the committed list arrives, focus lands on a surviving cloud row if one exists.
+      if (!cloudSurvivor && wideNow.current) refocus.current = { sidebar: null };
+    } else {
+      refocus.current = wideNow.current ? { sidebar: null } : "menu";
+    }
+  };
+  // Persists `{ person, workspace, chatId }` durably before step 3 leaves the device so a crash or kill leaves the outcome
+  // recoverable across restarts. Rejects cleanly (preserving existing records and keeping `persistChain` healthy) if
+  // hydration failed, capacity is full, or saving fails so Step 3 does not dispatch without durable tracking.
+  const recordPendingBeforeStep3 = async (chatId: string, shop: string, person: string | null, attemptId?: string): Promise<boolean> => {
+    const hydrated = await ensureHydrated();
+    if (!hydrated) return false;
+    let tracked = pendingMap.get(shop);
+    const hadShop = tracked !== undefined;
+    const prevPerson = tracked?.person ?? null;
+    const prevItem = tracked?.ids.get(chatId);
+    if (prevItem === undefined && snapshotPendingRemovals().length >= MAX_PENDING_REMOVALS) {
+      return false;
+    }
+    if (!tracked) {
+      tracked = { person, ids: new Map(), seq: 0 };
+      pendingMap.set(shop, tracked);
+    } else {
+      tracked.person = person;
+    }
+    const prior: PriorTrackedItem | undefined =
+      prevItem === undefined
+        ? undefined
+        : prevItem.prior ?? {
+            stage: prevItem.stage,
+            existsCount: prevItem.existsCount,
+            ...(prevItem.confirmed !== undefined ? { confirmed: prevItem.confirmed } : {}),
+          };
+    const admissionToken = Symbol();
+    const nextItem: TrackedItem = prior
+      ? { stage: "pending", existsCount: 0, ownedBy: null, prior, admissionToken }
+      : { stage: "pending", existsCount: 0, ownedBy: attemptId ?? null, admissionToken };
+    tracked.ids.set(chatId, nextItem);
+    const saved = await persistPendingRemovals();
+    if (!saved) {
+      const current = tracked.ids.get(chatId);
+      if (current && current.stage !== "cleanup" && current.admissionToken === admissionToken) {
+        if (prevItem !== undefined) {
+          tracked.ids.set(chatId, prevItem);
+          tracked.person = prevPerson;
+        } else {
+          tracked.ids.delete(chatId);
+          if (!hadShop && tracked.ids.size === 0) pendingMap.delete(shop);
+          else if (hadShop) tracked.person = prevPerson;
+        }
+      }
+      syncPendingShops();
+      return false;
+    }
+    syncPendingShops();
+    return true;
+  };
+  const clearPendingNotApplied = (chatId: string, shop: string, attemptId?: string) => {
+    const tracked = pendingMap.get(shop);
+    if (!tracked) return;
+    const item = tracked.ids.get(chatId);
+    if (!item || item.stage === "cleanup") return;
+    if (attemptId && item.ownedBy === attemptId) {
+      tracked.ids.delete(chatId);
+      if (tracked.ids.size === 0) pendingMap.delete(shop);
+    } else if (item.prior) {
+      tracked.ids.set(chatId, { ...item.prior, ownedBy: null });
+    } else {
+      return;
+    }
+    syncPendingShops();
+    void persistPendingRemovals();
+  };
+  // After an unconfirmed step 3 the server may or may not have deleted the chat. Uncertainty stays per workspace and chat
+  // across workspace switches, failed reads, and restarts, and only `404 thread_not_found` from `GET /v1/web/chat/threads/{id}?shop=`
+  // proves the chat is gone (never absence from the capped 50-thread list). A `200` keeps `"pending"` up to
+  // MAX_STILL_LISTED_READS (3) checks and then shifts to `"watch"` (dropping the Retry notice while still probing on future
+  // refreshes, switches, reconnects, and restarts); offline/5xx keeps `"pending"` until settled or sign-out/owner-loss.
+  const reconcileUncertain = async (shop: string, add?: { id: string; person: string | null }, refreshList = true) => {
+    let tracked = pendingMap.get(shop);
+    if (!tracked) {
+      if (!add) return;
+      tracked = { person: add.person, ids: new Map(), seq: 0 };
+      pendingMap.set(shop, tracked);
+    } else if (add) {
+      tracked.person = add.person;
+    }
+    if (add) {
+      const existing = tracked.ids.get(add.id);
+      if (existing?.stage === "cleanup" && existing.confirmed === true) {
+        // Concurrent probe already confirmed deletion; keep `"cleanup"` and let `retryCleanup` finish erasure.
+      } else if (!existing || existing.stage !== "pending") {
+        tracked.ids.set(add.id, { stage: "pending", existsCount: 0, ownedBy: null });
+      } else {
+        tracked.ids.set(add.id, { stage: "pending", existsCount: existing.existsCount, ownedBy: null });
+      }
+    }
+    retryCleanup(shop);
+    const probeIds = [...tracked.ids.entries()].filter(([, v]) => v.stage === "pending" || v.stage === "watch").map(([id]) => id);
+    if (probeIds.length === 0) return;
+    syncPendingShops();
+    if (add) void persistPendingRemovals();
+    const mySeq = ++tracked.seq;
+    const checkAll = Promise.all(probeIds.map(async (id) => [id, await reads.checkThread(shop, id)] as const));
+    const [listOk, checked] = refreshList ? await Promise.all([reads.retryThreads(), checkAll]) : [true, await checkAll];
+    if (
+      !frameMounted.current ||
+      workspaceNow.current !== shop ||
+      pendingMap.get(shop) !== tracked ||
+      tracked.seq !== mySeq
+    ) {
+      return;
+    }
+    const gone: string[] = [];
+    for (const [id, status] of checked) {
+      const item = tracked.ids.get(id);
+      if (!item || item.stage === "cleanup") continue;
+      if (status === "gone") {
+        tracked.ids.set(id, { stage: "cleanup", existsCount: item.existsCount, confirmed: true, ownedBy: null });
+        gone.push(id);
+      } else if (status === "exists") {
+        if (item.stage === "pending") {
+          const nextCount = item.existsCount + 1;
+          if (nextCount >= MAX_STILL_LISTED_READS) {
+            tracked.ids.set(id, { ...item, stage: "watch", existsCount: MAX_STILL_LISTED_READS });
+          } else {
+            tracked.ids.set(id, { ...item, stage: "pending", existsCount: nextCount });
+          }
+        }
+      }
+    }
+    const hasPendingLeft = [...tracked.ids.values()].some((v) => v.stage === "pending");
+    evacuateFocus(new Set(gone), !hasPendingLeft && listOk);
+    syncPendingShops();
+    void persistPendingRemovals();
+    if (gone.length === 0) return;
+    setRemovedThreads((was) => {
+      const next = new Map(was);
+      const set = new Set(next.get(shop) ?? []);
+      for (const id of gone) set.add(id);
+      next.set(shop, set);
+      return next;
+    });
+    // Erasing clears the whole offline copy once for every chat confirmed gone, only if this workspace still owns it,
+    // retaining the `"cleanup"` record until erasure succeeds or another workspace/person owns the copy.
+    eraseOfflineCopy(shop, tracked.person, true, gone);
+    const open = pageNow.current;
+    // A sheet for another chat stays up to receive its own answer; only the sheet of the chat being left closes.
+    if (open?.kind === "cloud" && gone.includes(open.thread)) moveTo(rootOf<Page>({ kind: "manut" }), removingNow.current !== null && removingNow.current.chat.id !== open.thread);
+  };
+  reconcileRef.current = reconcileUncertain;
+  const handleChatRemoved = (id: string) => {
+    const shop = removing?.workspace ?? workspaceId;
+    const person = removing?.person ?? (shop !== null ? knownWorkspaces?.find((w) => w.id === shop)?.you : undefined) ?? workspace?.you ?? null;
+    removeReturnChat.current = null;
+    setRemoving(null);
+    if (shop !== null) {
+      setRemovedThreads((was) => {
+        const next = new Map(was);
+        const set = new Set(next.get(shop) ?? []);
+        set.add(id);
+        next.set(shop, set);
+        return next;
+      });
+      // A step 3 that now confirms the removal moves that chat to `"cleanup"` so retry never double-erases on doubt,
+      // while retaining the durable record until local offline cleanup completes (never restaging if already retired).
+      const tracked = pendingMap.get(shop);
+      const prevItem = tracked?.ids.get(id);
+      if (tracked && prevItem) {
+        tracked.ids.set(id, { stage: "cleanup", existsCount: prevItem.existsCount, confirmed: true, ownedBy: null });
+        syncPendingShops();
+        void persistPendingRemovals();
+        if (cleaningInFlight.current.has(shop)) cleanupQueued.current.add(shop);
+        else eraseOfflineCopy(shop, person, true, [id]);
+      }
+    }
+    haptics?.notification("success");
+    toasts.say(removeChatEn.removed);
+    if (page?.kind === "cloud" && page.thread === id) {
+      moveTo(rootOf<Page>({ kind: "manut" }));
+    } else {
+      refocus.current = wideNow.current ? { sidebar: null } : "menu";
+    }
+  };
+  // Handles a step-3 reply that resolved after the sheet unmounted (e.g. owner access ended or workspace switched mid-flight).
+  const handleBackgroundRemoved = (id: string, shop: string, person: string | null) => {
+    if (!frameMounted.current) return;
+    const tracked = pendingMap.get(shop);
+    const prevItem = tracked?.ids.get(id);
+    if (tracked && prevItem) {
+      tracked.ids.set(id, { stage: "cleanup", existsCount: prevItem.existsCount, confirmed: true, ownedBy: null });
+      syncPendingShops();
+      void persistPendingRemovals();
+      if (cleaningInFlight.current.has(shop)) cleanupQueued.current.add(shop);
+      else eraseOfflineCopy(shop, person, true, [id]);
+    }
+    const { session: hasSession, sessionOver: isOver, knownWorkspaces: workspacesNow } = accessNow.current;
+    const ownerStillValid = workspacesNow === null || workspacesNow.some((w) => w.id === shop && w.role === "owner");
+    if (!hasSession || isOver || !ownerStillValid) return;
+    setRemovedThreads((was) => {
+      const next = new Map(was);
+      const set = new Set(next.get(shop) ?? []);
+      set.add(id);
+      next.set(shop, set);
+      return next;
+    });
+    if (pageNow.current?.kind === "cloud" && pageNow.current.thread === id) {
+      moveTo(rootOf<Page>({ kind: "manut" }), removingNow.current !== null && removingNow.current.chat.id !== id);
+    }
+  };
+  const handleBackgroundUncertain = (id: string, shop: string, person: string | null) => {
+    if (!frameMounted.current) return;
+    const { session: hasSession, sessionOver: isOver, knownWorkspaces: workspacesNow } = accessNow.current;
+    const ownerStillValid = workspacesNow === null || workspacesNow.some((w) => w.id === shop && w.role === "owner");
+    if (!hasSession || isOver || !ownerStillValid) {
+      let tracked = pendingMap.get(shop);
+      if (!tracked) {
+        tracked = { person, ids: new Map(), seq: 0 };
+        pendingMap.set(shop, tracked);
+      }
+      const prevItem = tracked.ids.get(id);
+      tracked.ids.set(id, { stage: "cleanup", existsCount: prevItem?.existsCount ?? 0, confirmed: prevItem?.confirmed ?? false, ownedBy: null });
+      syncPendingShops();
+      void persistPendingRemovals();
+      if (cleaningInFlight.current.has(shop)) cleanupQueued.current.add(shop);
+      else eraseOfflineCopy(shop, person, false, [id]);
+      return;
+    }
+    let tracked = pendingMap.get(shop);
+    if (!tracked) {
+      tracked = { person, ids: new Map(), seq: 0 };
+      pendingMap.set(shop, tracked);
+    } else {
+      tracked.person = person;
+    }
+    const existing = tracked.ids.get(id);
+    if (existing?.stage === "cleanup" && existing.confirmed === true) {
+      retryCleanup(shop, true);
+      return;
+    }
+    if (!existing || existing.stage !== "pending") {
+      tracked.ids.set(id, { stage: "pending", existsCount: 0, ownedBy: null });
+    } else {
+      tracked.ids.set(id, { stage: "pending", existsCount: existing.existsCount, ownedBy: null });
+    }
+    syncPendingShops();
+    void persistPendingRemovals();
+  };
+  const retryCloudThreads = (confirm?: { shop: string; id: string }) => {
+    const shop = confirm?.shop ?? workspaceId;
+    if (!pendingHydratedRef.current) {
+      const startedShop = shop;
+      void ensureHydrated().then((ok) => {
+        if (!frameMounted.current) return;
+        const activeShop = workspaceNow.current;
+        if (startedShop !== activeShop) return;
+        if (!ok) {
+          if (!confirm) void retryThreadsRef.current();
+          return;
+        }
+        if (retireDirtyRef.current) void flushPendingRetire();
+        if (confirm && activeShop !== null) {
+          const person = accessNow.current.knownWorkspaces?.find((w) => w.id === activeShop)?.you ?? null;
+          void reconcileUncertain(activeShop, { id: confirm.id, person }, true);
+          return;
+        }
+        if (activeShop !== null) {
+          retryCleanup(activeShop, true);
+          const entry = pendingMap.get(activeShop);
+          const hasProbeable = entry ? [...entry.ids.values()].some((v) => v.stage === "pending" || v.stage === "watch") : false;
+          if (hasProbeable) {
+            void reconcileUncertain(activeShop, undefined, true);
+            return;
+          }
+        }
+        void retryThreadsRef.current();
+      });
+      return;
+    }
+    if (retireDirtyRef.current) void flushPendingRetire();
+    if (confirm && shop !== null) {
+      const person = knownWorkspaces?.find((w) => w.id === shop)?.you ?? workspace?.you ?? null;
+      void reconcileUncertain(shop, { id: confirm.id, person }, true);
+      return;
+    }
+    if (shop !== null) {
+      retryCleanup(shop, true);
+      const entry = pendingMap.get(shop);
+      const hasProbeable = entry ? [...entry.ids.values()].some((v) => v.stage === "pending" || v.stage === "watch") : false;
+      if (hasProbeable) {
+        void reconcileUncertain(shop, undefined, true);
+        return;
+      }
+    }
+    void reads.retryThreads();
+  };
+  const pendingHere = workspaceId !== null && pendingShops.has(workspaceId);
   const cloudList =
-    cloudOn && (cloudChats.length > 0 || threadsFailed)
+    showReads && (cloudChats.length > 0 || threadsFailed || pendingHere)
       ? {
           where: cloudReadsEn.inCloud,
           chats: cloudChats,
-          ...(threadsFailed ? { failed: { text: threadsFailed.offline ? cloudReadsEn.offline : cloudReadsEn.failed, retryLabel: cloudReadsEn.retry, retry: () => void reads.retryThreads() } } : {}),
+          ...(reads.owner && removalApi ? { remove: requestRemoveChat, offline: !online } : {}),
+          ...(threadsFailed ? { failed: { text: threadsFailed.offline ? cloudReadsEn.offline : cloudReadsEn.failed, retryLabel: cloudReadsEn.retry, retry: () => retryCloudThreads() } } : {}),
+          ...(!threadsFailed && pendingHere ? { pending: { text: cloudReadsEn.removalUnsettled, retryLabel: cloudReadsEn.retry, retry: () => retryCloudThreads() } } : {}),
         }
       : null;
   const markWhere = multi || cloudList !== null;
-  // The Manut tab on a signed-in phone is a chat too: the lifelong conversation, under the floating title (item 341e).
-  const cloudManut = cloudOn && page?.kind === "manut";
+  // The Manut tab on a signed-in phone is a chat too: the lifelong conversation, under the floating title (items 341e, 342c).
   const chatLike = page?.kind === "chat" || page?.kind === "cloud" || cloudManut;
+  const controlPage = page?.kind === "scheduled" || page?.kind === "customize" || page?.kind === "sites" || page?.kind === "data";
   const heading =
     page?.kind === "chat"
       ? ((view?.phase === "paired" && view.open?.view.chat === page.place.chat ? view.open.view.title : "") || row?.row.title || "")
@@ -455,6 +1570,14 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
           ? f["phone.more"]
           : page?.kind === "mac"
             ? f["phone.yourMac"]
+          : page?.kind === "scheduled"
+            ? (s.controls?.scheduled ?? "")
+          : page?.kind === "customize"
+            ? (s.controls?.customize ?? "")
+          : page?.kind === "sites"
+            ? (s.sites?.sites ?? "")
+          : page?.kind === "data"
+            ? (s.data?.data ?? "")
           : page?.kind === "new"
             ? f["phone.newChat"]
             : page?.kind === "home"
@@ -478,9 +1601,9 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     );
   } else if (page.kind === "cloud") {
     content =
-      cloudOn && session && workspace ? (
+      showReads && session && workspace && (page.workspace === undefined || page.workspace === workspace.id) ? (
         <CloudChatPage
-          key={page.thread}
+          key={`${workspace.id}\n${page.thread}`}
           client={session.client}
           workspace={workspace}
           thread={page.thread}
@@ -507,31 +1630,49 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
         </div>
       );
   } else if (page.kind === "home") {
-    const feed = cloudOn && words.feed ? <FeedCard feed={reads.feed} words={words.feed} w={cloudReadsEn} s={s} now={now} retry={() => void reads.retry()} /> : null;
-    const waiting = cloudOn && reads.asks.state === "ok" ? reads.asks.value : [];
-    const first = waiting[0] ? (detailOf(waiting[0].record.request).text ?? cloudReadsEn.waiting) : "";
+    const feed = showReads && words.feed ? <FeedCard feed={reads.feed} words={words.feed} w={cloudReadsEn} s={s} now={now} retry={() => void reads.retry()} pinned={brief?.id} partial={reads.feedPartial}
+      open={{ has: { settings: sw != null }, go: (place) => (place === "settings" ? openSettings() : go({ kind: place })) }} /> : null;
+    // A request in both listings was settled between the two reads, so the recent record is the true one and the open one is not
+    // counted. The match is on workspace and request id, not revision, as in the Manut thread.
+    const settledNow = new Set(
+      cloudNeedsState.needs?.ok
+        ? [...cloudNeedsState.needs.settledIds, ...cloudNeedsState.needs.recent.map((one) => `${one.shop.id}/${one.approval.record.request.id}`)]
+        : [],
+    );
+    const waiting = showReads && cloudNeedsState.needs?.ok ? cloudNeedsState.needs.asks.filter((one) => !settledNow.has(`${one.shop.id}/${one.approval.record.request.id}`)) : [];
+    const first = waiting[0] ? (detailOf(waiting[0].approval.record.request).text ?? cloudReadsEn.waiting) : "";
     const cloudNeeds = waiting.length > 0 ? { count: waiting.length, title: first, open: () => go({ kind: "manut" }) } : null;
+    // The brief's card goes to Manut's updates under the deck, where it is the newest line among the rest.
+    const openFeed = () => {
+      const heading = frame.current?.querySelector<HTMLElement>("#pf-feed-title");
+      heading?.scrollIntoView?.({ block: "start" });
+      heading?.focus();
+    };
+    const briefShown = brief ? { card: brief, dismiss: () => setDismissed(dismissBrief(brief.id, undefined, dismissed)) } : null;
     // A request list that failed or is still being read is not an empty one: Home says so, with the way to read it again, and
     // promises all clear only after a read that came back empty (CodeRabbit on #571).
-    const asksUnread = cloudOn && reads.asks.state !== "ok";
-    const asksFailed = cloudOn && reads.asks.state === "failed" ? reads.asks : null;
+    const asksUnread = cloudOn && !readInFull(cloudNeedsState.needs);
+    const asksFailed =
+      cloudOn && cloudNeedsState.needs !== null && (!cloudNeedsState.needs.ok || cloudNeedsState.needs.problems.length > 0 || cloudNeedsState.needs.unreadable > 0)
+        ? { offline: !cloudNeedsState.needs.ok && cloudNeedsState.needs.why === "offline" }
+        : null;
     const unread = asksFailed ? (
       <div className="pf-flat" data-testid="cloud-asks-failed">
         <p className="hint" role="status">{asksFailed.offline ? cloudReadsEn.offline : cloudReadsEn.failed}</p>
-        <Button kind="secondary" onClick={() => void reads.retryAsks()}>
+        <Button kind="secondary" onClick={() => void cloudNeedsState.retry()}>
           {cloudReadsEn.retry}
         </Button>
       </div>
     ) : null;
     content = (
       <PhoneHome s={s} words={f} machines={machines} chats={chats} multi={multi} settled={settled} now={now} go={go}
-        feed={unread ? <>{unread}{feed}</> : feed} cloudNeeds={cloudNeeds} cloudUnread={asksUnread} />
+        feed={unread ? <>{unread}{feed}</> : feed} cloudNeeds={cloudNeeds} cloudUnread={asksUnread} brief={briefShown} openFeed={openFeed} />
     );
   } else if (page.kind === "needs") {
     content = <NeedsPage s={s} words={f} machines={machines} chats={chats} multi={multi} settled={settled} now={now} go={go} />;
   } else if (page.kind === "more") {
-    // What exists now, and nothing that does not: Needs you (with its count) and Your Mac. A tile opens its page on top of More,
-    // so Back returns here.
+    // What exists now, and nothing that does not: Needs you, owner-only live controls when signed in as owner, and Your Mac.
+    // A tile the person may not use (helper workspace, signed out, Practice) is left out, never greyed.
     const tiles: MoreTile[] = [
       {
         id: "needs",
@@ -541,15 +1682,57 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
         ...(waitingCount > 0 ? { badge: waitingCount, name: fill(f["phone.needsYouCount"], { count: waitingCount }) } : {}),
         open: () => go({ kind: "needs" }, true),
       },
+      ...(controls.owns && controls.bundle?.scheduled && s.controls
+        ? ([{ id: "scheduled", title: s.controls.scheduled, hue: "mali", icon: <ScheduledIcon />, open: () => go({ kind: "scheduled" }, true) }] satisfies MoreTile[])
+        : []),
+      ...(controls.owns && controls.bundle?.customize && s.controls
+        ? ([{ id: "customize", title: s.controls.customize, hue: "ploy", icon: <CustomizeIcon />, open: () => go({ kind: "customize" }, true) }] satisfies MoreTile[])
+        : []),
+      ...(controls.owns && controls.bundle?.sites && s.sites
+        ? ([{ id: "sites", title: s.sites.sites, hue: "t1", icon: <LockIcon />, open: () => go({ kind: "sites" }, true) }] satisfies MoreTile[])
+        : []),
       { id: "machines", title: f["phone.yourMac"], hue: "kit", icon: <MacIcon />, open: () => go({ kind: "mac" }, true) },
     ];
     content = <MoreHub words={moreWordsOf(f)} tiles={tiles} />;
+  } else if (page.kind === "scheduled" && controls.bundle?.scheduled && s.controls) {
+    content = (
+      <div className="pf-scroll">
+        <div className="pf-page" style={{ overflowWrap: "anywhere" }}>
+          <ScheduledPage key={workspace?.id} words={s.controls} api={controls.bundle.scheduled} />
+        </div>
+      </div>
+    );
+  } else if (page.kind === "customize" && controls.bundle?.customize && s.controls) {
+    content = (
+      <div className="pf-scroll">
+        <div className="pf-page" style={{ overflowWrap: "anywhere" }}>
+          <CustomizePage key={workspace?.id} words={s.controls} api={controls.bundle.customize} />
+        </div>
+      </div>
+    );
+  } else if (page.kind === "sites" && controls.bundle?.sites && s.sites) {
+    content = (
+      <div className="pf-scroll">
+        <div className="pf-page" style={{ overflowWrap: "anywhere" }}>
+          <SitesPage key={workspace?.id} words={s.sites} api={controls.bundle.sites} now={clock} />
+        </div>
+      </div>
+    );
+  } else if (page.kind === "data" && controls.bundle?.data && s.data) {
+    content = (
+      <div className="pf-scroll">
+        <div className="pf-page" style={{ overflowWrap: "anywhere" }}>
+          <DataPage key={workspace?.id ?? "account-only"} words={s.data} api={controls.bundle.data} />
+        </div>
+      </div>
+    );
   } else if (page.kind === "mac") {
     content = <MorePage machines={machines} now={clock} />;
   } else if (page.kind === "new") {
     content = <NewPage m={m} machines={machines} done={() => go({ kind: "manut" })} message={page.message} />;
   } else if (cloudManut && workspace) {
-    content = <CloudManutPage reads={reads} workspace={workspace} w={cloudReadsEn} s={s} manut={f["phone.manut"]} now={now} />;
+    // Rendered in the persistent `companion-slot` below so switching tabs never drops an in-flight send or scroll position.
+    content = null;
   } else {
     // `patient` ends the wait for the first page and nothing else: the loading lines follow the Macs' lists, however late.
     content = <ManutPage s={s} words={f} machines={machines} chats={chats} multi={multi} settled={settled} now={now} go={go} />;
@@ -562,7 +1745,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
       words={shellWords}
       tab={stack ? tabOf(stack[0], pinnedIds) : null}
       onTab={onTab}
-      pinnable={(id) => Object.hasOwn(PINNABLE, id)}
+      pinnable={canOpenPin}
       // A chat has no bar: its name floats at the top centre over the one blur the thread scrolls under (item 338).
       title={
         page?.kind === "chat" ? (
@@ -590,7 +1773,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
           </Button>
         ) : page?.kind === "more" ? (
           <MoreAction words={moreWordsOf(f)} />
-        ) : canStart && !chatLike ? (
+        ) : canStart && !chatLike && !controlPage ? (
           <Button kind="icon" label={f["phone.newChat"]} className="ps-round" onClick={() => go({ kind: "new" })} testId="phone-new">
             <NewChatIcon />
           </Button>
@@ -601,13 +1784,26 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
       // Home's composer pill, or its one line saying why there is none, sits in the shell's slot above the tab bar. No other
       // page has one yet (the chat keeps its own foot until item 338).
       pill={page?.kind === "more" && (sw || onSearch) ? <MorePill words={moreWordsOf(f)} /> : page?.kind === "home" && entries.length > 0 ? <HomeComposer words={f} state={composerState(canStart)} mic={voice != null} onStart={(message) => go(message === undefined ? { kind: "new" } : { kind: "new", message })} /> : null}
-      notes={bar}
+      notes={
+        cloudOn && !online ? (
+          <>
+            {bar}
+            <div className="pf-notes" data-testid="phone-cloud-offline">
+              <div className="banner warn" role="status">
+                <span className="grow">{appS.offlineBody}</span>
+              </div>
+            </div>
+          </>
+        ) : (
+          bar
+        )
+      }
       keyboard={keyboard}
       wide={wide}
       modal={modalOpen}
-      rootRef={frame}
+      rootRef={frameRef}
       rootProps={edge}
-      sidebar={<Drawer m={m} words={f} chats={chats} cloud={cloudList} page={page} now={now} canStart={canStart} multi={markWhere} go={go} modal={false} open close={closeMenu} id={drawerId} inert={sheetOn} />}
+      sidebar={<Drawer m={m} words={f} chats={chats} cloud={cloudList} page={page} now={now} canStart={canStart} multi={markWhere} go={go} modal={false} open close={closeMenu} id={drawerId} inert={sheetOn || removeOn} />}
       drawer={<Drawer m={m} words={f} chats={chats} cloud={cloudList} page={page} now={now} canStart={canStart} multi={markWhere} go={go} modal open={menu} close={closeMenu} id={drawerId} />}
       overlay={
         <>
@@ -623,12 +1819,54 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
               close={closeSheet}
             />
           )}
-          {sw && top === "settings" && <SettingsSheet words={sw} m={m} host={{ ...(settings ?? { version: "" }), prefs: lookPrefs }} machines={machines} practice={practice ? { exit: practiceNote?.exit } : null} close={closeTop} />}
+          {removeOn && removing && removalApi && (
+            <RemoveChatSheet
+              key={`${removing.workspace}\n${removing.chat.id}`}
+              chat={removing.chat}
+              workspace={removing.workspace}
+              api={removalApi}
+              online={online}
+              onRemoved={handleChatRemoved}
+              onBeforeRemove={(id, shop, attemptId) => recordPendingBeforeStep3(id, shop, removing.person, attemptId)}
+              onRemoveNotApplied={(id, shop, attemptId) => clearPendingNotApplied(id, shop, attemptId)}
+              onBackgroundRemoved={(id, shop) => handleBackgroundRemoved(id, shop, removing.person)}
+              onUncertain={() => retryCloudThreads({ shop: removing.workspace, id: removing.chat.id })}
+              onBackgroundUncertain={(id, shop) => handleBackgroundUncertain(id, shop, removing.person)}
+              onSessionEnded={(reason) => void ended(reason === "signed_out" ? "signed_out" : "session_ended")}
+              fallbackFocus={() => frame.current?.querySelector<HTMLElement>(wideNow.current ? ".pf-drawer.side .pf-row:not(:disabled)" : "[data-menu], [data-testid=shell-back]") ?? title.current}
+              close={closeRemove}
+            />
+          )}
+          {sw && top === "settings" && <SettingsSheet words={sw} m={m} host={controls.settingsHost} machines={machines} practice={practice ? { exit: practiceNote?.exit } : null} close={closeTop} />}
           {sw && top === "search" && <SearchOverlay words={sw} sources={searchSourcesOf(machines, chats, { multi, canStart, go })} close={closeTop} />}
           <ToastShelf notes={toasts.notes} onGone={toasts.gone} />
         </>
       }
     >
+      {cloudOn && session && page !== null && (
+        // Keeps the lifelong Manut thread mounted while signed in so switching to Home or More never drops an in-flight
+        // send, failed retry, attached file, or earlier-message scroll position (item 342c). Sign-out unmounts it cleanly.
+        <div style={{ display: cloudManut ? "contents" : "none" }} data-testid="companion-slot">
+          <PhoneManutThread
+            s={appS}
+            client={session.client}
+            workspaces={workspaces}
+            needsState={cloudNeedsState}
+            live={cloudLive}
+            visible={cloudManut}
+            now={now}
+            briefs={cloudBriefs}
+            offline={copy}
+            offlineWorkspaceId={workspace?.id ?? null}
+            keepWords={keepWords}
+            reason={offlineEn.reason}
+            ended={ended}
+            clock={clock}
+            call={{ on: calling && cloudManut, set: setCalling }}
+            onCanSend={onCloudCanSend}
+          />
+        </div>
+      )}
       {content}
     </MobileShell>
     </MobileHostProvider>

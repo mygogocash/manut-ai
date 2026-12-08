@@ -131,7 +131,7 @@ function Picture({ remote, message, index, name }: { remote: MacRemote; message:
   const [failed, setFailed] = useState(false);
   const live = remote.may("picture");
   // An address made for a picture is let go when the picture leaves the screen, and nothing of it is written anywhere.
-  useEffect(() => () => void (url && URL.revokeObjectURL(url)), [url]);
+  useEffect(() => () => { if (url) URL.revokeObjectURL(url); }, [url]);
   useEffect(() => {
     if (!live) setUrl(null);
   }, [live]);

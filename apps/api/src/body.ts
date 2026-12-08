@@ -41,13 +41,15 @@ export async function readBodyBytes(
   return { ok: true, value: bytes.byteLength === size ? bytes.buffer : bytes.slice(0, size).buffer };
 }
 
+const decoder = new TextDecoder();
+
 export async function readJsonBody<T>(
   request: Request,
   maxBytes: number,
 ): Promise<{ ok: true; raw: string; value: T } | { ok: false; status: 400 | 413; error: string }> {
   const body = await readBodyBytes(request, maxBytes);
   if (!body.ok) return body;
-  const raw = new TextDecoder().decode(body.value);
+  const raw = decoder.decode(body.value);
   try {
     return { ok: true, raw, value: JSON.parse(raw) as T };
   } catch {
@@ -68,7 +70,7 @@ export async function peekJsonBody(
 ): Promise<{ ok: true; raw: string; value: unknown } | { ok: false; status: 413; error: string }> {
   const body = await readBodyBytes(request, maxBytes);
   if (!body.ok) return body;
-  const raw = new TextDecoder().decode(body.value);
+  const raw = decoder.decode(body.value);
   try {
     return { ok: true, raw, value: JSON.parse(raw) as unknown };
   } catch {

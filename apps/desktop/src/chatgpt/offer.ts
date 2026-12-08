@@ -1,4 +1,4 @@
-// The first launch's offer of the ChatGPT import (item 311c: the owner, 6 Dec 2026, item 310's answer applied to this step): once,
+// The first launch's offer of the ChatGPT import (item 311d: the owner, 6 Dec 2026, item 310's answer applied to this step): once,
 // and only on the person's yes. Nothing is read before the yes: no file is asked for, no store is opened, and the one thing this
 // file keeps is a flag that the offer was made (localStorage `manut.chatgptOffer`). A yes opens the import dialog (Chatgpt.tsx),
 // which asks for the export file itself; a no, a close or Esc counts as the offer made too, and Settings › General keeps the rows.

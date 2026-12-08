@@ -136,4 +136,22 @@ describe("keeping, sending and cancelling", () => {
     await look(ready, (NOW_S + 3602) * 1000, fail);
     expect(tries).toBe(1);
   });
+
+  it("rejects __proto__ writes, never walks Object.prototype on lookups, and preserves a bot named prototype", () => {
+    withStorage();
+    const row = '{"text":"hi","cli":"claude","account":"a","at":9999999999,"since":1}';
+    const parsed = parseWaiting(`{"__proto__":${row},"prototype":${row},"agent:s1":${row}}`);
+    expect(Object.keys(parsed)).toEqual(["prototype", "agent:s1"]);
+    expect(Object.getPrototypeOf(parsed)).toBe(Object.prototype);
+    expect(Object.prototype.hasOwnProperty.call(parsed, "__proto__")).toBe(false);
+
+    expect(waitingIn("toString")).toBeNull();
+    expect(waitingIn("constructor")).toBeNull();
+    expect(waitingIn("prototype")).toBeNull();
+    expect(waitingIn("__proto__")).toBeNull();
+    expect(waitFor("__proto__", "bad", limit, NOW_S * 1000)).toBe(false);
+    expect(waitFor("prototype", "legit", limit, NOW_S * 1000)).toBe(true);
+    expect(waitingIn("prototype")?.text).toBe("legit");
+    expect(cancelWait("toString")).toBeNull();
+  });
 });

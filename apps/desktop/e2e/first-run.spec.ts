@@ -6,7 +6,7 @@ import { expect, test, type Page } from "@playwright/test";
 const PORT = Number(process.env.MANUT_PORT || 5307);
 const origin = `http://127.0.0.1:${PORT}`;
 const QUIET = { name: "manut.notify.quiet", value: "00:00-00:00" };
-// The ChatGPT offer after the setup (item 311c) is made already here, so it does not open over the specs below that go on to use
+// The ChatGPT offer after the setup (item 311d) is made already here, so it does not open over the specs below that go on to use
 // Home; its own specs are at the end of this file and start without it.
 const OFFERED = { name: "manut.chatgptOffer", value: "1" };
 const FRESH = { cookies: [], origins: [{ origin, localStorage: [{ name: "manut.lang", value: "en" }, QUIET, OFFERED] }] };
@@ -29,9 +29,9 @@ test("asks one question, then the chips, then says hello with two cards drawn fr
   // the heading has the keyboard on a new page, and Continue waits for one character
   await expect(page.getByRole("heading", { name: "What's your workspace called?" })).toBeFocused();
   await expect(next).toBeDisabled();
-  await page.getByTestId("frun-name").fill("Baan Mali");
+  await page.getByTestId("frun-name").fill("Northlight Studio");
   await expect(next).toBeEnabled();
-  await expect(page.getByTestId("frun-preview")).toContainText("Baan Mali");
+  await expect(page.getByTestId("frun-preview")).toContainText("Northlight Studio");
   await shot(page, "name");
   // Enter continues, as in any form
   await page.getByTestId("frun-name").press("Enter");
@@ -45,7 +45,7 @@ test("asks one question, then the chips, then says hello with two cards drawn fr
   await shot(page, "about");
   await page.getByTestId("frun-next").click();
   // Home, the first chat: Manut's hello and two cards
-  await expect(page.getByTestId("nc-greeting")).toHaveText("Hi, I'm Manut. Where shall we start with Baan Mali?");
+  await expect(page.getByTestId("nc-greeting")).toHaveText("Hi, I'm Manut. Where shall we start with Northlight Studio?");
   await expect(page.getByTestId("nc-starter")).toHaveCount(2);
   await expect(page.getByTestId("nc-starter").first()).toHaveText("Help me answer customers who write to me on LINE");
   await expect(page.getByTestId("nc-starter").nth(1)).toHaveText("Plan this week's menu post");
@@ -62,11 +62,11 @@ test("asks one question, then the chips, then says hello with two cards drawn fr
 
 test("Skip leaves the chips unanswered: general cards, and Manut says it will ask", async ({ page }) => {
   await toName(page);
-  await page.getByTestId("frun-name").fill("Baan Mali");
+  await page.getByTestId("frun-name").fill("Northlight Studio");
   await page.getByTestId("frun-next").click();
   await page.getByRole("checkbox", { name: "Sell things" }).click();
   await page.getByTestId("frun-skip").click();
-  await expect(page.getByTestId("nc-greeting")).toContainText("Where shall we start with Baan Mali?");
+  await expect(page.getByTestId("nc-greeting")).toContainText("Where shall we start with Northlight Studio?");
   await expect(page.getByTestId("nc-hello-asks")).toContainText("Tell me what you do and where people write to you");
   await expect(page.getByTestId("nc-starter").first()).toHaveText("Set up my team to help with the daily work");
   await shot(page, "hello-skipped");
@@ -92,7 +92,7 @@ test("counts down the last ten characters and holds the name to forty, on one li
 
 test("says it could not create the workspace when this computer cannot keep it, keeps what was typed, and Back returns to the name", async ({ page }) => {
   await toName(page);
-  await page.getByTestId("frun-name").fill("Baan Mali");
+  await page.getByTestId("frun-name").fill("Northlight Studio");
   await page.getByTestId("frun-next").click();
   await page.getByRole("checkbox", { name: "Make content" }).click();
   // a computer that drops every write, as a full one does
@@ -104,7 +104,7 @@ test("says it could not create the workspace when this computer cannot keep it, 
   await expect(page.getByRole("checkbox", { name: "Make content" })).toHaveAttribute("aria-checked", "true");
   await shot(page, "make-error");
   await page.getByTestId("frun-back").click();
-  await expect(page.getByTestId("frun-name")).toHaveValue("Baan Mali");
+  await expect(page.getByTestId("frun-name")).toHaveValue("Northlight Studio");
 });
 
 for (const [name, scheme, width] of [["light", "light", 1280], ["dark", "dark", 1280], ["narrow", "light", 390]] as const) {
@@ -112,7 +112,7 @@ for (const [name, scheme, width] of [["light", "light", 1280], ["dark", "dark", 
     await page.setViewportSize({ width, height: 820 });
     await page.emulateMedia({ colorScheme: scheme });
     await toName(page);
-    await page.getByTestId("frun-name").fill("Baan Mali");
+    await page.getByTestId("frun-name").fill("Northlight Studio");
     expect(await fits(page)).toBe(true);
     await page.getByTestId("frun-next").click();
     for (const id of ["frun-does-products", "frun-place-line", "frun-skip", "frun-next"]) await expect(page.getByTestId(id), id).toBeVisible();
@@ -125,12 +125,12 @@ test("speaks Korean: the question and the chips' page", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("manut.lang", "ko"));
   await toName(page);
   await expect(page.getByRole("heading", { name: "워크스페이스 이름이 뭐예요?" })).toBeVisible();
-  await page.getByTestId("frun-name").fill("Baan Mali");
+  await page.getByTestId("frun-name").fill("Northlight Studio");
   await page.getByTestId("frun-next").click();
   await expect(page.getByRole("checkbox", { name: "물건 팔기" })).toBeVisible();
 });
 
-// Item 311c: the launch that finishes the setup offers the ChatGPT import once, and reads nothing until the person says yes.
+// Item 311d: the launch that finishes the setup offers the ChatGPT import once, and reads nothing until the person says yes.
 test.describe("the ChatGPT offer after the setup", () => {
   test.use({ storageState: FRESH_UNOFFERED });
 

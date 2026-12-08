@@ -44,6 +44,9 @@ pub struct Pi {
     msg: u64,
     last_stop: String,
     last_error: String,
+    /// What the running turn used (item 247b): the tokens each of its assistant messages read and wrote, added up, and said once
+    /// on its `turn.end`. None while no message of the turn said a whole count.
+    turn_tokens: Option<(u64, u64)>,
     pending: HashMap<String, PiAsk>,
     /// tool calls started and not ended, by call id: (tool name, arguments). An approval dialog names its tool but no
     /// call, so the arguments of that tool's one running call are what Kit's dial reads (`ask_tool::pi_tool`)
@@ -321,6 +324,9 @@ impl Pi {
             if !err.is_empty() {
                 f["error"] = Value::String(self.friendly(&err));
             }
+            if let Some((input, output)) = self.turn_tokens.take() {
+                f["usage"] = json!({"input_tokens": input, "output_tokens": output});
+            }
             st.emit(ev("turn.end", f));
         }
         self.last_stop.clear();
@@ -377,6 +383,18 @@ fn provider_message(line: &str) -> Option<String> {
     let body: Value = serde_json::from_str(line[line.find('{')?..].trim()).ok()?;
     let m = body.get("error").map(|e| if e.is_string() { e.as_str().unwrap_or_default().to_string() } else { s(e, "message") }).unwrap_or_else(|| s(&body, "message"));
     (!m.trim().is_empty()).then_some(m)
+}
+
+/// What one assistant message used (item 247b), from its `usage` as pi and oh-my-pi keep it (`Usage` in pi-mono's
+/// packages/ai/src/types.ts and oh-my-pi's packages/catalog/src/types.ts): every token the model read (new input and the prompt
+/// cache's reads and writes, which it read all the same, as Claude Code's are counted) and every token it wrote, `output`
+/// already holding the reasoning. None unless the message says a whole `output` and at least one whole input count, so a
+/// message with an empty `usage` (a recorded or aborted one) says nothing rather than zero. No satang: the agent runs on the
+/// person's own sign-in or key.
+fn pi_message_tokens(u: &Value) -> Option<(u64, u64)> {
+    let n = |k: &str| u.get(k).and_then(Value::as_u64);
+    let read = ["input", "cacheRead", "cacheWrite"].iter().filter_map(|k| n(k)).reduce(|a, b| a.saturating_add(b))?;
+    Some((read, n("output")?))
 }
 
 /// `session.usage` from an rpc `contextUsage` (`{tokens, contextWindow}`), when it has both.
@@ -504,11 +522,7 @@ impl Adapter for Pi {
                         let label = pi_model(d)["label"].clone();
                         st.emit(ev("session.info", json!({"model": label})));
                     }
-                    "prompt" => {
-                        if s(d, "disposition") == "handled" {
-                            self.end(&mut st);
-                        }
-                    }
+                    "prompt" if s(d, "disposition") == "handled" => self.end(&mut st),
                     _ => {}
                 }
             }
@@ -548,6 +562,12 @@ impl Adapter for Pi {
                 if s(m, "role") == "assistant" {
                     self.last_stop = s(m, "stopReason");
                     self.last_error = s(m, "errorMessage");
+                    if self.turn {
+                        if let Some((i, o)) = pi_message_tokens(&m["usage"]) {
+                            let (ti, to) = self.turn_tokens.unwrap_or((0, 0));
+                            self.turn_tokens = Some((ti.saturating_add(i), to.saturating_add(o)));
+                        }
+                    }
                     let text: String = match m.get("content") {
                         Some(Value::String(t)) => t.clone(),
                         Some(Value::Array(a)) => a.iter().filter(|b| s(b, "type") == "text").map(|b| s(b, "text")).collect::<Vec<_>>().join(""),
@@ -831,6 +851,28 @@ mod tests {
     }
 
     #[test]
+    fn a_pi_turn_ends_with_the_tokens_its_messages_used() {
+        // item 247b: each assistant message is one model call with its own usage (pi's `Usage`), so the turn's are their sum;
+        // new input and the cache's reads and writes all count as read, and a message with an empty usage adds nothing
+        let mut p = Pi::default();
+        p.on_input(Input::send("x")).unwrap();
+        p.on_line(r#"{"type":"agent_start"}"#);
+        p.on_line(r#"{"type":"message_end","message":{"role":"assistant","content":[],"stopReason":"toolUse","usage":{"input":12,"output":40,"cacheRead":9000,"cacheWrite":300,"totalTokens":9352}}}"#);
+        p.on_line(r#"{"type":"message_end","message":{"role":"assistant","content":[],"stopReason":"toolUse","usage":{}}}"#);
+        p.on_line(r#"{"type":"message_end","message":{"role":"user","content":"x","usage":{"input":999,"output":999}}}"#);
+        p.on_line(r#"{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Done."}],"stopReason":"stop","usage":{"input":8,"output":20,"cacheRead":9312,"cacheWrite":0}}}"#);
+        let st = p.on_line(r#"{"type":"agent_end"}"#);
+        assert_eq!(st.events.iter().find(|e| s(e, "event") == "turn.end").unwrap(), &json!({"event": "turn.end", "outcome": "done", "usage": {"input_tokens": 18_632, "output_tokens": 60}}));
+
+        // the next turn starts from nothing, and one whose counts are not whole says nothing rather than a guess
+        p.on_input(Input::send("y")).unwrap();
+        p.on_line(r#"{"type":"agent_start"}"#);
+        p.on_line(r#"{"type":"message_end","message":{"role":"assistant","content":[],"stopReason":"stop","usage":{"input":-1,"output":"3"}}}"#);
+        let st = p.on_line(r#"{"type":"agent_end"}"#);
+        assert_eq!(st.events.iter().find(|e| s(e, "event") == "turn.end").unwrap(), &json!({"event": "turn.end", "outcome": "done"}));
+    }
+
+    #[test]
     fn pi_dialogs_become_cards_and_abort_is_its_interrupt() {
         let mut p = Pi::default();
         p.on_input(Input::send("x")).unwrap();
@@ -1070,7 +1112,7 @@ mod tests {
         assert_eq!(s(of(&st.events, "session.info")[0], "model"), "", "\"unknown\" is not a model name");
         assert_eq!(of(&st.events, "session.models")[0]["options"], json!([]));
         p.on_input(Input::send("2+2")).unwrap();
-        let st = run(&mut p, &real("pi-signed-out.jsonl").iter().map(|l| l.replace("manut-3", "manut-3")).collect::<Vec<_>>());
+        let st = run(&mut p, &real("pi-signed-out.jsonl"));
         let e = ends(&st.events);
         assert_eq!(e[0], ("error".to_string(), "pi is not signed in. Open Terminal and run /login, then Restart.".to_string()));
         // a model change it refuses is a note, not a crash

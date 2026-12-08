@@ -7,18 +7,18 @@
 // Four answers, each told to the person differently: "saved" closes the export, "cancelled" (they closed the dialog) leaves it
 // open and says nothing, "failed" (the shell refused or the write failed) says nothing was saved, and "not_yet" is a host with
 // no save command (a plain browser, or a shell older than the item), which says so instead of pretending a file was made.
-import { getHost, MockHost } from "../sessions/host";
+import { getHost } from "../sessions/host";
 
 export type SaveResult = "saved" | "cancelled" | "failed" | "not_yet";
 
-type SaveHost = { saveCsv?: (name: string, text: string) => Promise<"saved" | "cancelled"> };
+type SaveHost = { kind?: string; saveCsv?: (name: string, text: string) => Promise<"saved" | "cancelled"> };
 
 export async function saveCsv(name: string, text: string, host?: SaveHost): Promise<SaveResult> {
   // A plain browser's host is the stand-in, whose save only records the text. Reporting that as a saved file would be false,
   // so the default host counts as having no save command unless a spec set `__manutSaveCsv` to drive the stand-in on purpose.
-  // A host passed in by a test is used as it is.
+  // Checking `kind === "mock"` avoids importing `MockHost` into production bundles. A host passed in by a test is used as it is.
   const h: SaveHost = host ?? getHost();
-  const simulated = !host && h instanceof MockHost && (globalThis as { __manutSaveCsv?: string }).__manutSaveCsv === undefined;
+  const simulated = !host && h.kind === "mock" && (globalThis as { __manutSaveCsv?: string }).__manutSaveCsv === undefined;
   if (simulated || !h.saveCsv) return "not_yet";
   try {
     return await h.saveCsv(name, text);

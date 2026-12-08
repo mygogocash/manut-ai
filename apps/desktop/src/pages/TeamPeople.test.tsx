@@ -31,7 +31,7 @@ const props = (over: Partial<PeopleProps> = {}): PeopleProps => ({
   state: { kind: "ready", value: people() },
   ui: PEOPLE_START,
   nowMs: NOW,
-  shop: "Baan Mali",
+  shop: "Northlight Studio",
   only: null,
   dispatch: () => {},
   onInvite: () => {},
@@ -181,7 +181,7 @@ describe("asking to remove a helper", () => {
     setLang("en");
     const html = draw(props({ ui: asking }));
     const q = html.slice(html.indexOf('data-testid="team-people-remove-question"'), html.indexOf('data-testid="team-people-invite"'));
-    expect(words(q)).toContain("Remove Mint? Mint can no longer sign in to Baan Mali. Requests Mint was looking at go back to you.");
+    expect(words(q)).toContain("Remove Mint? Mint can no longer sign in to Northlight Studio. Requests Mint was looking at go back to you.");
     expect(words(q)).toContain("What Mint approved stays as it was.");
     expect(tag(q, "team-people-remove-keep")).toContain('autofocus=""');
     expect(tag(q, "team-people-remove-yes")).not.toContain("autofocus");
@@ -414,5 +414,32 @@ describe("loading and not loading", () => {
       expect(words(html), lang).not.toMatch(/team\.people|people\./);
       expect(html, lang).toContain('data-testid="team-people-never"');
     }
+  });
+});
+
+describe("Item 327b People additions (last here and invite approval card)", () => {
+  it("shows Last here on a helper row when lastSeenAt is present and omits it when absent", () => {
+    setLang("en");
+    const withSeen = draw(props({ state: { kind: "ready", value: people({ helpers: [{ ...mint, lastSeenAt: at(11, 24, 9, 48) }] }) } }));
+    expect(after(withSeen, 'data-testid="team-people-last-here"')).toMatch(/^Last here today at 09:48/);
+    const withoutSeen = draw(props({ state: { kind: "ready", value: people({ helpers: [{ ...mint, lastSeenAt: null }] }) } }));
+    expect(withoutSeen).not.toContain('data-testid="team-people-last-here"');
+  });
+
+  it("renders the invite approval card naming the helper, contact, workspace and link honesty, and locks Approve offline", () => {
+    setLang("en");
+    const approvedAsk = { name: "Tum", contact: "tum@example.com", approval: { id: "ap-inv-1", revision: 1 } };
+    const html = renderToString(<InviteCard ask={approvedAsk} p={props()} online />);
+    expect(html).toContain('data-testid="team-people-invite-approval"');
+    expect(words(html)).toContain("Approve this invite?");
+    expect(words(html)).toContain("Tum");
+    expect(words(html)).toContain("tum@example.com");
+    expect(words(html)).toContain("Northlight Studio");
+    expect(words(html)).toContain("Manut AI does not send the invite.");
+    expect(tag(html, "team-people-approve-send")).not.toMatch(/aria-disabled="true"/);
+    expect(tag(html, "team-people-approve-cancel")).not.toMatch(/disabled/);
+    const offlineHtml = renderToString(<InviteCard ask={approvedAsk} p={props()} online={false} />);
+    expect(tag(offlineHtml, "team-people-approve-send")).toMatch(/aria-disabled="true"/);
+    expect(tag(offlineHtml, "team-people-approve-cancel")).not.toMatch(/disabled/);
   });
 });

@@ -21,7 +21,7 @@
 // the add-on) then `a=p,U=1,i=<id>`, which reads the bytes the add-on kept for that id (through its internals,
 // checked for shape; where they are not there the placement goes to the add-on as before). Placement ids (`p=`) and
 // relative placements (`P=`/`Q=`) are not tracked: one placement per image id.
-import { IMAGE_SEQUENCE_BYTES, IMAGE_STORAGE_MB, PIXEL_LIMIT } from "./engine-image";
+import { IMAGE_SEQUENCE_BYTES, IMAGE_STORAGE_MB, PIXEL_LIMIT } from "./image-limits";
 
 /** The placeholder character. */
 export const PLACEHOLDER = 0x10eeee;

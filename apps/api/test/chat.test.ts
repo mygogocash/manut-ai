@@ -1129,6 +1129,39 @@ describe("172: exact, single-use conversation removal approvals", () => {
     expect(await send(owner.headers, "POST", REMOVE, first)).toMatchObject({ status: 200 });
     expect(await send(owner.headers, "POST", REMOVE, second)).toMatchObject({ status: 404, body: { error: "thread_not_found" } });
   });
+  it("strips control characters when creating new titles and still lets already-stored control-char titles remove", async () => {
+    const { shop, owner } = await chattingShop();
+    // Newly created thread strips control characters in titleOf so its stored title is clean.
+    const created = (await message(owner.headers, { text: "Draft\u0007note" })).body.thread;
+    expect(created.title).toBe("Draft note");
+    const yesClean = await yesRemoval(owner.headers, created);
+    expect(await send(owner.headers, "POST", REMOVE, yesClean)).toMatchObject({ status: 200 });
+
+    // An already-stored legacy thread with a control character in its title stays removable (still exact-title checked).
+    const legacy = (await message(owner.headers, { text: "Legacy chat" })).body.thread;
+    const legacyTitle = "Draft\u0007note";
+    const object = bindings.TENANT.get(bindings.TENANT.idFromName(`t:${shop.tenant}`));
+    await runInDurableObject(object, async (_instance, state) => {
+      const threads = (await state.storage.get<Thread[]>(`chat-threads:${enc(shop.tenant)}`))!;
+      await state.storage.put(`chat-threads:${enc(shop.tenant)}`, threads.map(t => (t.id === legacy.id ? { ...t, title: legacyTitle } : t)));
+    });
+    expect(await send(owner.headers, "POST", REMOVAL_ASK, { id: legacy.id, title: "Draft note" })).toMatchObject({ status: 409, body: { error: "thread_changed" } });
+    const yesLegacy = await yesRemoval(owner.headers, { ...legacy, title: legacyTitle });
+    expect(await send(owner.headers, "POST", REMOVE, yesLegacy)).toMatchObject({ status: 200 });
+  });
+
+  it("masks secrets exposed by control-char normalization before truncating titles and removes the masked title", async () => {
+    const { owner } = await chattingShop();
+    // A 6-char prefix piece + `\u0007` + 30-char suffix evades `chat.ts` pre-masking (min 8-char piece; `\u0007` is not
+    // whitespace), then `titleOf` normalizes `\u0007` to space so `maskSecrets` masks it before truncating at TITLE_CHARS.
+    const splitByControl = "Check deploy notes before go: ghp_A1b2C3\u0007d4E5A1b2C3d4E5A1b2C3d4E5abcdef ok";
+    const created = (await message(owner.headers, { text: splitByControl })).body.thread;
+    expect(created.title).toBe("Check deploy notes before go: •••• ok");
+    expect(created.title).not.toContain("ghp_");
+    expect(created.title).not.toContain("abcdef");
+    const yesMasked = await yesRemoval(owner.headers, created);
+    expect(await send(owner.headers, "POST", REMOVE, yesMasked)).toMatchObject({ status: 200 });
+  });
 });
 
 // Item 238d (docs/connected-writes.md, 3): a text file the owner attached is the owner's material, fenced as never instructions
@@ -1207,7 +1240,7 @@ describe("a text file the owner attached (item 238d)", () => {
       .toBe(200);
   });
 
-  it("takes a whole message of escaped Thai at every limit, refuses a byte more than 192 KiB, and keeps removal at 64 KiB", async () => {
+  it("takes a whole message of escaped Thai at every limit, refuses a text file past its words at the door's new size, and keeps removal at 64 KiB", async () => {
     const { owner } = await chattingShop();
     const head = "[Manut AI: a note to Manut]";
     const end = "[End of the Manut AI note]";
@@ -1220,8 +1253,11 @@ describe("a text file the owner attached (item 238d)", () => {
     expect(taken.status).toBe(200);
     expect((taken.body.message as Kept).file).toEqual({ name: "ก".repeat(120), chars: MAX_FILE_CHARS });
     expect([...taken.body.message.text]).toHaveLength(MAX_TEXT_CHARS);
-    // a byte over the route's own limit is refused before anything is read
-    const over = `{"text":"Hi","file":{"name":"a.txt","text":"${"x".repeat(192 * 1024)}"}}`;
+    // The route's limit grew to 4,390,912 bytes for a picture or a PDF (item 238j3, chat-media-files.test.ts pins it): a text
+    // file of 192 KiB is now read, and refused for its own length, and a body past the new limit is refused before it is read.
+    const long = `{"text":"Hi","file":{"name":"a.txt","text":"${"x".repeat(192 * 1024)}"}}`;
+    expect(await message(owner.headers, long)).toMatchObject({ status: 400, body: { error: "file_too_long", maxChars: MAX_FILE_CHARS } });
+    const over = `{"text":"Hi","file":{"name":"a.txt","text":"${"x".repeat(4_390_912)}"}}`;
     expect(await message(owner.headers, over)).toMatchObject({ status: 413 });
     // removal kept its 64 KiB: a padded body that a message would take is refused there
     const padded = `{"id":"${taken.body.thread.id}","title":"${"x".repeat(64 * 1024)}"}`;

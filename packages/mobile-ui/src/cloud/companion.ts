@@ -137,14 +137,24 @@ export type Pager = {
 
 export type Read<T> = { ok: true; value: T } | { ok: false; why: CompanionRefusal };
 
-async function ask(run: () => Promise<WebAnswer>): Promise<Read<Obj> & { status?: number }> {
+async function ask(run: () => Promise<WebAnswer>): Promise<Read<Obj> & { status?: number; error?: string; callId?: string }> {
   let answer: WebAnswer;
   try {
     answer = await run();
   } catch {
     return { ok: false, why: "offline" };
   }
-  if (answer.status !== 200 || !isObj(answer.body)) return { ok: false, why: refusalOf(answer), status: answer.status };
+  if (answer.status !== 200 || !isObj(answer.body)) {
+    const error = isObj(answer.body) && typeof answer.body.error === "string" ? answer.body.error : "";
+    const callId = isObj(answer.body) && typeof answer.body.callId === "string" ? answer.body.callId : "";
+    return {
+      ok: false,
+      why: refusalOf(answer),
+      status: answer.status,
+      ...(error ? { error } : {}),
+      ...(callId ? { callId } : {}),
+    };
+  }
   return { ok: true, value: answer.body };
 }
 
@@ -228,8 +238,15 @@ export const RECONCILE_MS = 8000;
 /// Whether the owner's chat switch lets a message through now, read alone (no messages), so an open conversation learns of a
 /// switch turned off or back on without paging. Null when the read failed: the caller keeps what it knew.
 export async function readCanSend(api: CompanionApi, shop: string): Promise<boolean | null> {
+  const read = await readCanSendWhy(api, shop);
+  return read.ok ? read.value : null;
+}
+
+/// The same read with its refusal kept, so a caller can tell an ended session (which it must act on) from a transport
+/// failure (where it keeps what it knew).
+export async function readCanSendWhy(api: CompanionApi, shop: string): Promise<Read<boolean>> {
   const read = await ask(() => api.companion(shop));
-  return read.ok ? read.value.canSend !== false : null;
+  return read.ok ? { ok: true, value: read.value.canSend !== false } : { ok: false, why: read.why };
 }
 
 /// Sends the owner's words to the companion. On success the pager holds the message and Manut's answer at its end, and
@@ -246,14 +263,22 @@ export async function sendToCompanion(api: CompanionApi, shop: string, text: str
     }
     read = await ask(() => api.send({ shop, text, ...(file ? { file } : {}) }));
   }
-  if (!read.ok) return { ok: false, why: read.why };
+  if (!read.ok) {
+    // A 200 whose receipt could not be read as an object (e.g. JSON null) or a failed commit after the model answered
+    // (503 `chat_unavailable` with `callId`) may already have stored the exchange: treat as unconfirmed ("offline").
+    // Pre-admission 503 `chat_unavailable` carries no `callId` and stays retryable (`"unavailable"`).
+    const unconfirmed =
+      read.status === 200 || (read.status === 503 && read.error === "chat_unavailable" && Boolean(read.callId));
+    return { ok: false, why: unconfirmed ? "offline" : read.why };
+  }
   const thread = segmentOf(read.value.thread);
-  if (!thread) return { ok: false, why: "unavailable" };
-  const written = [messageOf(thread.id, read.value.message), messageOf(thread.id, read.value.answer)].filter((one): one is CompanionMessage => one !== null);
+  const sentMessage = thread ? messageOf(thread.id, read.value.message) : null;
+  const answer = thread ? messageOf(thread.id, read.value.answer) : null;
+  // A 200 whose receipt lacks a valid segment or exchange cannot prove the commit landed safely: treat as unconfirmed
+  // ("offline", never clearing the outgoing message or inviting a second POST).
+  if (!thread || !sentMessage || !answer) return { ok: false, why: "offline" };
+  const written = [sentMessage, answer];
   const held = new Set(pager.messages.map((one) => one.key));
-  // The answer this send wrote is named apart from the history, so a caller announces it and not another tab's later answer
-  // that a reread brought in.
-  const answer = messageOf(thread.id, read.value.answer);
   const fresh = written.filter((one) => !held.has(one.key));
   const appended = { ...pager, messages: [...pager.messages, ...fresh], live: thread.id, answer };
   // A pager that holds nothing takes the shortcut only for the conversation's first send, which is segment 1. A later

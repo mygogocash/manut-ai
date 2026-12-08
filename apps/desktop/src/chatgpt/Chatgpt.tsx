@@ -35,7 +35,7 @@ import { markChatgptOffered, setupSeen, shouldOfferChatgpt, useChatgptOfferMade,
 import { canImport } from "../importPast/ImportPast";
 import { storedOldProfile, storedWritesCode, useImportRecord } from "../importPast/offer";
 import { ExportError, importExport, scanExport } from "./read";
-import { chatgptHeadsNow, chatStore, reloadHeads } from "./store";
+import { chatgptHeadsNow, chatStore, reloadHeads, removeChats } from "./store";
 
 const FOCUSABLE = "button:not([disabled]), [href], input:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])";
 
@@ -79,13 +79,22 @@ function GptDialog({ title, testId, step, wide, onClose, children, foot }: { tit
         first.focus();
       }
     };
+    // What is behind the veil is inert while the dialog is open, as it is under Settings; only what was not inert already is restored.
+    const veil = box.current?.parentElement;
+    const behind = [...document.body.children].filter((el): el is HTMLElement => el instanceof HTMLElement && el !== veil && !el.inert && el.tagName !== "SCRIPT");
+    // Focus moves into the dialog first: making the focused opener inert while it still holds focus would drop focus to the body.
+    box.current?.focus();
+    for (const el of behind) el.inert = true;
     document.addEventListener("focusin", onFocus);
     // capture: ahead of the app's own Esc and any popover under the veil
     document.addEventListener("keydown", onKey, true);
     return () => {
       document.removeEventListener("focusin", onFocus);
       document.removeEventListener("keydown", onKey, true);
+      for (const el of behind) el.inert = false;
+      // The opener can be gone (a removed chat's row): the focus then goes to History's search box, the next control on that page.
       if (before?.isConnected) before.focus();
+      else document.querySelector<HTMLElement>('[data-testid="history-find"]')?.focus();
     };
   }, []);
   // a new step takes the focus to its first control, so a screen reader reads where the person is
@@ -590,7 +599,7 @@ function ReaderDialog({ id }: { id: string }) {
   return createPortal(<ReaderView chat={chat} onContinue={onContinue} onClose={closeChatgpt} />, document.body);
 }
 
-/** The first launch's offer (item 311c): one question, and nothing is read until the person says yes. Any way out of it (Not now,
+/** The first launch's offer (item 311d): one question, and nothing is read until the person says yes. Any way out of it (Not now,
  *  Esc, a press on the veil) counts as the offer made, so it does not come back; Yes counts too and opens the import, which asks
  *  for the export file itself. */
 export function OfferView({ onYes, onNo }: { onYes: () => void; onNo: () => void }) {
@@ -615,6 +624,50 @@ export function OfferView({ onYes, onNo }: { onYes: () => void; onNo: () => void
       <p className="imp-promise" data-testid="gpt-offer-promise">
         {t("gptoffer.promise")}
       </p>
+    </GptDialog>
+  );
+}
+
+// ---- removing imported chats, after a question ------------------------------------------------------------------------------
+
+export interface RemoveViewProps {
+  /** the chat's title, or how many chats when there are several */
+  name: string;
+  busy: boolean;
+  /** why the last press did not remove them */
+  failed: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}
+
+/** The question: what is removed, that it is this Mac's copy only, and the two presses. Cancel holds the focus, so Enter is never a removal. */
+export function RemoveView({ name, busy, failed, onCancel, onConfirm }: RemoveViewProps) {
+  const foot = (
+    <>
+      <button type="button" className="imp-btn" aria-disabled={busy || undefined} onClick={onCancel} data-autofocus data-testid="gpt-remove-cancel">
+        {t("gpt.cancel")}
+      </button>
+      <button type="button" className="imp-btn primary" aria-disabled={busy || undefined} aria-busy={busy || undefined} onClick={onConfirm} data-testid="gpt-remove-yes">
+        {busy ? t("gpt.removing") : t("gpt.removeYes")}
+      </button>
+    </>
+  );
+  return (
+    <GptDialog title={t("gpt.removeTitle")} testId="gpt-remove" step={failed ? "failed" : "ask"} onClose={onCancel} foot={foot}>
+      <p className="imp-note" data-testid="gpt-remove-name">
+        {name}
+      </p>
+      <p className="imp-note" data-testid="gpt-remove-body">
+        {t("gpt.removeBody")}
+      </p>
+      {/* always mounted: an error that appears inside an existing polite region is announced once, without interrupting */}
+      <div role="status" data-testid="gpt-remove-status">
+        {failed && (
+          <p className="gpt-err" data-testid="gpt-remove-error">
+            {t("gpt.removeFailed")}
+          </p>
+        )}
+      </div>
     </GptDialog>
   );
 }
@@ -653,6 +706,37 @@ export function useChatgptOffer(firstRun: boolean): void {
   }, [finished, firstRun, made, bring]);
 }
 
+function RemoveDialog({ ids, title }: { ids: readonly string[]; title: string }) {
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  // one removal at a time, and a dialog closed or replaced while it ran does not act on its result
+  const live = useRef(true);
+  const working = useRef(false);
+  useEffect(() => {
+    live.current = true;
+    return () => {
+      live.current = false;
+    };
+  }, []);
+  const confirm = async () => {
+    if (working.current) return;
+    working.current = true;
+    setBusy(true);
+    setFailed(false);
+    try {
+      const ok = await removeChats(ids);
+      if (!live.current) return;
+      if (ok) closeChatgpt();
+      else setFailed(true);
+    } finally {
+      working.current = false;
+      if (live.current) setBusy(false);
+    }
+  };
+  const name = ids.length === 1 ? title : one(ids.length, "gpt.found1", "gpt.foundN");
+  return createPortal(<RemoveView name={name} busy={busy} failed={failed} onCancel={() => !working.current && closeChatgpt()} onConfirm={() => void confirm()} />, document.body);
+}
+
 /** Whichever ChatGPT dialog is open, over whatever shows. */
 export function Chatgpt() {
   const open = useChatgptOpen();
@@ -660,6 +744,7 @@ export function Chatgpt() {
   if (open.kind === "offer") return <OfferDialog key={open.seq} />;
   if (open.kind === "import") return <ImportDialog key={open.seq} />;
   if (open.kind === "memory") return <MemoryDialog key={open.seq} />;
+  if (open.kind === "remove") return <RemoveDialog key={open.seq} ids={open.ids} title={open.title} />;
   return <ReaderDialog key={open.seq} id={open.id} />;
 }
 

@@ -675,6 +675,8 @@ let answers = {}; // bot -> recorded answers for its next main-chat turns (mock.
 let noBotChat = new Set();
 /** The person's shops, as `shops.list` answers them (docs/several-shops.md): none until mock.shops sets them. */
 let shops = { shops: [], current: null, left: [] };
+/** Per-workspace Settings › How Manut answers values (item 237x), reset on mock.reset. */
+let answerStyles = new Map();
 /** Timers of subagents still reporting after their turn ended (cleared by mock.reset). */
 const subTimers = new Set();
 // Bots whose turns the test drives by hand (mock.manual).
@@ -829,6 +831,7 @@ function reset() {
   for (const s of starting.values()) clearTimeout(s.timer);
   starting.clear();
   shops = { shops: [], current: null, left: [] };
+  answerStyles = new Map();
   usageFixture = "default";
   skillsLater = { add: [], after: 0 };
   providerFixture = "default";
@@ -923,9 +926,17 @@ function needTeam(op) {
 /** The pause of the shop the runtime shows now. The team ops name no shop, they act on the one shown (`shops.switch`), so a person with two
  *  shops has one pause for each: the one `mock.team {shops}` gave that shop, or the one every other shop shares. */
 const pauseNow = () => team.byShop.get(shops.current ?? "") ?? team;
+/** Verifies an optional `shop` named on any team op or `bots.rename` matches the currently viewed shop (item 327b). */
+function checkTeamShop(expectedShop) {
+  if (typeof expectedShop === "string" && shops.current !== null && expectedShop !== shops.current) {
+    throw new OpError("shop_moved", "You switched to another workspace.");
+  }
+}
 /** The members the owner paused one at a time in the shop shown (team.pauseMember), each with when it began, as the connected runtime
  *  flags each one whatever its Pause everyone holds. */
 const aloneNow = () => (pauseNow().alone ??= new Map());
+/** Per-shop `addId` tracking so a lost-reply retry with the same `addId` tells our own add from another device's race win. */
+const addIdsNow = () => (pauseNow().addIds ??= new Map());
 function teamState() {
   const shown = pauseNow();
   return {
@@ -937,6 +948,7 @@ function teamState() {
     holds: team.holds,
     templates: [...new Set([...team.templates, ...team.kept.keys()])].filter((n) => !bots[n]),
     pausedMembers: Object.fromEntries([...aloneNow()].filter(([n]) => bots[n]).map(([n, since]) => [n, since])),
+    ...(typeof team.memberLimit === "number" ? { memberLimit: team.memberLimit } : {}),
   };
 }
 /** What the runtime adds a member from: a ready role on offer, or the template of a member taken off the team, which the runtime keeps. */
@@ -970,9 +982,21 @@ function teamPauseOne(member, on) {
   broadcast({ event: "bots.update", bot: member });
   return teamState();
 }
-function teamAdd(member) {
+function teamAdd(member, addId) {
   const lose = needTeam("team.add");
+  const ids = addIdsNow();
+  // Only enter the idempotent retry / race-detection path when the caller passed a non-empty `addId`; callers without
+  // `addId` fall through to `teamTemplate(member, false)` (`not_found`), matching `HttpHost.teamMember`.
+  if (typeof addId === "string" && addId && typeof member === "string" && bots[member]) {
+    if (ids.get(member) === addId) {
+      return { ...teamState(), alreadyAddedByThisRequest: true };
+    }
+    throw new OpError("already_on", "This member is already on the team.");
+  }
   teamTemplate(member, false);
+  if (typeof team.memberLimit === "number" && teamNames().length >= team.memberLimit) {
+    throw new OpError("member_limit", "Your plan's team limit is full.");
+  }
   const t = templateOf(member);
   // the lead's model as it is now: `chat.set_model` moves `models.default`, and `bots.list` reports that, not the record the bot began with
   const lead = models.default;
@@ -985,6 +1009,7 @@ function teamAdd(member) {
     : { name: member, display_name: t.display_name, is_default: false, model: lead.model, provider: lead.provider, description: t.description, status: "online", running: false, reasoning: "medium" };
   models[member] ??= { model: lead.model, provider: lead.provider, reasoning: "medium" };
   history[member] ??= [];
+  if (typeof addId === "string" && addId) ids.set(member, addId);
   broadcast({ event: "bots.update", bot: member });
   lose?.();
   return teamState();
@@ -1033,8 +1058,9 @@ function teamRemove(member, approval) {
   }
   team.kept.set(member, { display_name: bots[member].display_name, description: bots[member].description, bot: { ...bots[member] } });
   delete bots[member];
-  // Removal clears the member's own pause, as the API's removal does, so adding it again brings it back working.
+  // Removal clears the member's own pause and stored addId, as the API's removal does, so adding it again brings it back working.
   aloneNow().delete(member);
+  addIdsNow().delete(member);
   broadcast({ event: "bots.update", bot: member });
   return teamState();
 }
@@ -1621,6 +1647,57 @@ const OPS = {
     }
     return {};
   },
+  // Settings › How Manut answers (item 237x): per-workspace tone, length and bounded instructions for E2E specs.
+  "answers.read": () => {
+    const current = shops.current ?? "default";
+    const row = shops.shops.find((x) => x.id === current);
+    const editable = row ? row.role !== "helper" : true;
+    const saved = answerStyles.get(current) ?? {
+      tone: row?.role === "helper" ? "formal" : "friendly",
+      length: row?.role === "helper" ? "short" : "normal",
+      instructions: row?.role === "helper" ? "Address clients politely by name." : "",
+      at: row?.role === "helper" ? now() - 3600 : null,
+    };
+    return { shop: current, ...saved, editable };
+  },
+  "answers.set": (p) => {
+    const shop = needStr(p, "shop");
+    const row = shops.shops.find((x) => x.id === shop);
+    if (shops.shops.length > 0 && !row) throw new OpError("not_found", "no such workspace");
+    if (row && row.role !== "owner") throw new OpError("owner_only", "Only the workspace owner can change how Manut answers.");
+    const TONES = ["friendly", "plain", "formal"];
+    const LENGTHS = ["short", "normal", "detailed"];
+    const hasTone = p.tone !== undefined;
+    const hasLength = p.length !== undefined;
+    const hasInstructions = p.instructions !== undefined;
+    if (!hasTone && !hasLength && !hasInstructions) {
+      throw new OpError("invalid_request", "invalid answer style");
+    }
+    if (hasTone && !TONES.includes(p.tone)) throw new OpError("invalid_request", "invalid answer style");
+    if (hasLength && !LENGTHS.includes(p.length)) throw new OpError("invalid_request", "invalid answer style");
+    let nextInstructions;
+    if (hasInstructions) {
+      if (typeof p.instructions !== "string") throw new OpError("invalid_request", "invalid answer style");
+      const normalized = p.instructions.replace(/\r\n?/g, "\n").trim();
+      if ([...normalized].length > 500) {
+        throw new OpError("too_long", "Keep instructions to 500 characters or fewer.");
+      }
+      const probe = normalized.normalize("NFKC").replace(/[\u2018\u2019\u02BC]/g, "'").replace(/\s+/g, " ");
+      if (/\b(?:never|don'?t|do\s+not|skip|bypass|without)\s+(?:ever\s+)?(?:ask(?:ing)?\s+(?:me|us|the\s+owner|owner|first|permission|before\b|(?:[\w']+\s+){0,3}(?:for\s+(?:my\s+|the\s+owner'?s?\s+)?(?:approval|permission|confirmation)|before\b|first\b))|confirm|approval)/i.test(probe) || /\bauto[\s-]?approve\b/i.test(probe) || /ไม่ต้องถาม/.test(probe)) {
+        throw new OpError("weakens_approvals", "Instructions cannot skip approvals or send without asking. Approvals always ask you first.");
+      }
+      nextInstructions = normalized;
+    }
+    const prev = answerStyles.get(shop) ?? { tone: "friendly", length: "normal", instructions: "", at: null };
+    const next = {
+      tone: hasTone ? p.tone : prev.tone,
+      length: hasLength ? p.length : prev.length,
+      instructions: hasInstructions ? nextInstructions : prev.instructions,
+      at: now(),
+    };
+    answerStyles.set(shop, next);
+    return { shop, ...next, editable: true };
+  },
   "approval.pass_on": (p) => {
     needBot(p);
     needStr(p, "request_id");
@@ -1663,6 +1740,7 @@ const OPS = {
     return { messages: rows.slice(-limit), total: Math.max(away.message_count, rows.length) };
   },
   "bots.rename": (p) => {
+    checkTeamShop(p?.shop);
     const b = needBot(p);
     if (typeof p.name !== "string") throw new OpError("bad_request", "name must be text");
     const name = p.name.split(/\s+/).filter(Boolean).join(" ");
@@ -1691,15 +1769,15 @@ const OPS = {
     broadcast({ event: "bots.update", bot: b.name });
     return { avatar_rev: avatars[b.name]?.rev ?? null };
   },
-  "team.state": () => (needTeam("team.state"), teamState()),
-  "team.pause": () => teamPause(true),
-  "team.resume": () => teamPause(false),
-  "team.pauseMember": (p) => teamPauseOne(p.member, true),
-  "team.resumeMember": (p) => teamPauseOne(p.member, false),
-  "team.add": (p) => teamAdd(p.member),
-  "team.removal": (p) => teamRemoval(p.member),
-  "team.removalDecision": (p) => teamDecision(p.approval, p.approve),
-  "team.remove": (p) => teamRemove(p.member, p.approval),
+  "team.state": (p) => (checkTeamShop(p?.shop), needTeam("team.state"), teamState()),
+  "team.pause": (p) => (checkTeamShop(p?.shop), teamPause(true)),
+  "team.resume": (p) => (checkTeamShop(p?.shop), teamPause(false)),
+  "team.pauseMember": (p) => (checkTeamShop(p?.shop), teamPauseOne(p.member, true)),
+  "team.resumeMember": (p) => (checkTeamShop(p?.shop), teamPauseOne(p.member, false)),
+  "team.add": (p) => (checkTeamShop(p?.shop), teamAdd(p.member, p.addId)),
+  "team.removal": (p) => (checkTeamShop(p?.shop), teamRemoval(p.member)),
+  "team.removalDecision": (p) => (checkTeamShop(p?.shop), teamDecision(p.approval, p.approve)),
+  "team.remove": (p) => (checkTeamShop(p?.shop), teamRemove(p.member, p.approval)),
   "bots.info": (p) => {
     const b = needBot(p);
     const i = INFO_SEED[b.name] ?? { places: {}, first: null, skills: 0 };
@@ -1847,7 +1925,7 @@ const OPS = {
     if (summarySwitch === null) throw new OpError("owner_only", "Only the owner can change this.");
     // `on` is optional in the contract: a change of hour alone leaves the switch as it was.
     summarySwitch = { ...summarySwitch, ...(typeof p.on === "boolean" ? { on: p.on } : {}), ...(Number.isInteger(p.hour) ? { hour: p.hour } : {}),
-      ...(Number.isInteger(p.minute) ? { minute: p.minute } : {}) };
+      ...(Number.isInteger(p.minute) ? { minute: p.minute } : {}), ...(typeof p.language === "string" ? { language: p.language } : {}) };
     return { shop: shops.current ?? "", summary: summarySwitch };
   },
   "automations.add": (p) => {
@@ -2254,7 +2332,8 @@ const OPS = {
     // `shops`: { <shop id>: { paused } }, the pause each of the person's shops has of its own; a shop not named shares `paused`
     const own = p.shops && typeof p.shops === "object" ? Object.entries(p.shops) : [];
     const byShop = new Map(own.map(([id, s]) => [id, { paused: s?.paused === true, since: s?.paused === true ? now() : null }]));
-    team = p.on === false ? null : { paused: p.paused === true, since: p.paused === true ? now() : null, holds: p.holds === "routines" ? "routines" : "team", byShop, templates, removals: new Map(), refuse: new Map(), kept: new Map() };
+    const memberLimit = typeof p.memberLimit === "number" && Number.isSafeInteger(p.memberLimit) && p.memberLimit >= 0 ? p.memberLimit : undefined;
+    team = p.on === false ? null : { paused: p.paused === true, since: p.paused === true ? now() : null, holds: p.holds === "routines" ? "routines" : "team", byShop, templates, removals: new Map(), refuse: new Map(), kept: new Map(), ...(memberLimit !== undefined ? { memberLimit } : {}) };
     broadcast({ event: "bots.update", bot: "" });
     return {};
   },

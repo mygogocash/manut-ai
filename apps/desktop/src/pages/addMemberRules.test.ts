@@ -4,9 +4,9 @@
 import { powersOf } from "@manut/member-grants";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { setLang } from "../i18n";
-import { AddUnsure } from "../state/teamAdd";
+import { AddRaced, AddSuperseded, AddUnsure } from "../state/teamAdd";
 import { MEMBER_TEMPLATES } from "../runtime/mission";
-import { addFailureText, addMemberOffer, addsAt, addTeamMember, afterAdd, finalName, focusStart, heldRole, MAX_MEMBER_NAME, nameLength, nameProblem, needsSignIn, powerRows, stepsFor, typedName, undoKey, undoRemoval } from "./addMemberRules";
+import { addFailureText, addMemberOffer, addsAt, addTeamMember, afterAdd, finalName, focusStart, heldRole, makeAddId, MAX_MEMBER_NAME, memberNeedsSignIn, nameLength, nameProblem, needsSignIn, otherMemberNames, powerRows, stepsFor, typedName, undoKey, undoRemoval } from "./addMemberRules";
 
 afterEach(() => setLang("en"));
 
@@ -449,6 +449,17 @@ describe("what the dialog says of an add that did not go through (CodeRabbit, 5 
     expect(text).not.toContain("Nothing was created");
   });
 
+  it("says a lost-reply add that was later removed needs starting again (`AddSuperseded`), across all 4 locales", () => {
+    setLang("en");
+    expect(addFailureText(new AddSuperseded("Already decided"), "Nam")).toBe("Nam was added and then removed. Start again to add this member.");
+    setLang("ja");
+    expect(addFailureText(new AddSuperseded(), "Nam")).toContain("削除");
+    setLang("ko");
+    expect(addFailureText(new AddSuperseded(), "Nam")).toContain("삭제");
+    setLang("zh");
+    expect(addFailureText(new AddSuperseded(), "Nam")).toContain("移除");
+  });
+
   it("says each in the other languages too, in that language's own words, so a dictionary that fell back to English is caught (CodeRabbit, 5 Dec 2026)", () => {
     const said = {
       ja: ["Maliを追加できませんでした。何も作られていません。", "Maliが追加されたかどうか確認できませんでした。チームを確認してから、もう一度試してください。"],
@@ -477,5 +488,75 @@ describe("where a removal's Undo stands on the shelf (CodeRabbit, 5 Dec 2026)", 
   it("is told apart by what its parts are, not by how they run together", () => {
     expect(undoKey("a|b", "c")).not.toBe(undoKey("a", "b|c"));
     expect(undoKey(null, "pim")).not.toBe(undoKey("", "pim"));
+  });
+});
+
+describe("Item 327b rules (plan limit, Needs LINE, makeAddId, AddRaced)", () => {
+  const team = { paused: false, since: null, members: ["nam"], routines: 0, running: [], holds: "team" as const, templates: ["pim", "ton"] };
+
+  it("blocks Add proactively when memberCount reaches memberLimit", () => {
+    const atCap = addMemberOffer({ templates: ["pim", "ton"], unread: false, online: true, names: ["Manut", "Nam"], renames: true, memberCount: 2, memberLimit: 2 });
+    expect(atCap.atLimit).toBe(true);
+    expect(atCap.limit).toBe(2);
+    expect(atCap.why).toBe("This workspace has reached its limit of 2 team members.");
+    const room = addMemberOffer({ templates: ["pim", "ton"], unread: false, online: true, names: ["Manut", "Nam"], renames: true, memberCount: 1, memberLimit: 2 });
+    expect(room.atLimit).toBe(false);
+    expect(room.why).toBeNull();
+  });
+
+  it("decides persistent Needs LINE / Needs a sign-in from vault sign-ins and session Later adds", () => {
+    // Working sign-in covers the member -> nothing needed.
+    expect(memberNeedsSignIn("nam", [{ members: ["nam"], state: "working" }], new Set(["nam"]))).toBeNull();
+    // Broken or missing website sign-ins -> generic "other" ("Needs a sign-in"), never "line" (e.g. when LINE is connected with an empty vault).
+    expect(memberNeedsSignIn("nam", [], new Set())).toBe("other");
+    expect(memberNeedsSignIn("nam", [{ members: ["nam"], state: "broken" }], new Set())).toBe("other");
+    expect(memberNeedsSignIn("pim", [], new Set())).toBe("other");
+    expect(memberNeedsSignIn("buddy", [], new Set(["buddy"]))).toBeNull();
+    // Unknown sign-ins (null): only members explicitly added with Later show the line.
+    expect(memberNeedsSignIn("nam", null, new Set())).toBeNull();
+    expect(memberNeedsSignIn("nam", null, new Set(["nam"]))).toBe("line");
+  });
+
+  it("generates URL-safe addIds and reports AddRaced without calling rename", async () => {
+    const id = makeAddId();
+    expect(id).toMatch(/^[a-zA-Z0-9._-]{8,64}$/);
+    const rename = vi.fn();
+    await expect(
+      addTeamMember({
+        member: { name: "nam", displayName: "Nam" },
+        typed: "Mali",
+        renames: true,
+        addId: id,
+        add: async () => {
+          throw new AddRaced(team, "Already added");
+        },
+        rename,
+      }),
+    ).rejects.toBeInstanceOf(AddRaced);
+    expect(rename).not.toHaveBeenCalled();
+    expect(addFailureText(new AddRaced(team), "Nam")).toContain("another device");
+    // Undo treats AddRaced as restored (the member is already back on the team).
+    const undone = await undoRemoval({
+      member: "nam",
+      shop: "s1",
+      viewing: () => "s1",
+      add: async () => {
+        throw new AddRaced(team);
+      },
+    });
+    expect(undone).toEqual({ kind: "restored", team });
+  });
+
+  it("keeps other members' names blocked during an uncertain retry while allowing the member's own name", () => {
+    const others = otherMemberNames(["Manut", "Nam", "Pim"], "Nam");
+    expect(others).toEqual(["Manut", "Pim"]);
+    expect(nameProblem("Nam", others)).toBeNull();
+    expect(nameProblem("Pim", others)).toBe("taken");
+    expect(nameProblem("pim", others)).toBe("taken");
+    expect(nameProblem("", others)).toBe("empty");
+    expect(nameProblem("a".repeat(MAX_MEMBER_NAME + 1), others)).toBe("long");
+    // Drops at most one occurrence matching ownName (case/NFC-insensitive), and keeps every name when ownName is absent.
+    expect(otherMemberNames(["Manut", "nam", "Nam"], "Nam")).toEqual(["Manut", "Nam"]);
+    expect(otherMemberNames(["Manut", "Nam"], null)).toEqual(["Manut", "Nam"]);
   });
 });

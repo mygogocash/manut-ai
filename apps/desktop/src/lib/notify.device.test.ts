@@ -37,7 +37,7 @@ const NOW = at("08:10");
 /** One sign-in of a helper, opened at `hhmm` Bangkok time on 24 November, as the API lists it. */
 const signIn = (id: string, hhmm: string, name = "Mint") => ({ id, helperId: `helper-${name.toLowerCase()}`, name, openedAt: new Date(at(hhmm)).toISOString() });
 
-/** The page as the desktop shell runs it: a connected runtime over a fake API where the person owns Baan Mali and Khao Hom
+/** The page as the desktop shell runs it: a connected runtime over a fake API where the person owns Northlight Studio and Khao Hom
  *  and helps at Ran Pa Noi, the store with notifications switched on, and a fresh copy of every module, since what notify.ts
  *  keeps (its listener, what it showed) is per page. `first` is what each owned shop lists when the app first looks. */
 async function opened(settings: Record<string, string> = {}, first: Record<string, unknown[]> = {}) {
@@ -45,7 +45,7 @@ async function opened(settings: Record<string, string> = {}, first: Record<strin
   vi.stubGlobal("window", { __TAURI_INTERNALS__: {}, addEventListener: () => {} });
   vi.stubGlobal("navigator", { platform: "MacIntel" });
   const data: Record<string, string> = { ...settings };
-  vi.stubGlobal("localStorage", { getItem: (k: string) => (k in data ? data[k] : null), setItem: (k: string, v: string) => void (data[k] = v), removeItem: (k: string) => void delete data[k] });
+  vi.stubGlobal("localStorage", { getItem: (k: string) => (k in data ? data[k] : null), setItem: (k: string, v: string) => { data[k] = v; }, removeItem: (k: string) => { delete data[k]; } });
   const kit = await import("../runtime/http/testkit");
   const { createStore, notifySessionEvent } = await import("../state/store");
   const { HttpHost } = await import("../runtime/http/host");
@@ -120,7 +120,7 @@ describe("a helper's new device, outside the app", () => {
     const { dayTime } = await import("../app/time");
     expect(h.sent[0]).toMatchObject({
       title: "Mint signed in on a new device",
-      body: `Baan Mali, ${dayTime(at("08:05"), NOW)}. If this was not Mint, remove access.`,
+      body: `Northlight Studio, ${dayTime(at("08:05"), NOW)}. If this was not Mint, remove access.`,
       sound: "Ping",
       actionTypeId: "manut:look_first+later",
     });
@@ -155,7 +155,7 @@ describe("a helper's new device, outside the app", () => {
     await poll();
     await shown(1);
     expect(h.sent[0]).toMatchObject({ title: "Manut AI", body: "Something needs you.", sound: "Ping" });
-    expect(JSON.stringify(h.sent[0])).not.toMatch(/Mint|Baan Mali/);
+    expect(JSON.stringify(h.sent[0])).not.toMatch(/Mint|Northlight Studio/);
   });
 
   it("is not shown when the owner has turned Notify me off", async () => {
@@ -185,7 +185,7 @@ describe("a helper's new device, outside the app", () => {
 });
 
 describe("a pressed button on that notification", () => {
-  /** Khao Hom's sign-in while Baan Mali, the first listed, is the shop the pages show. */
+  /** Khao Hom's sign-in while Northlight Studio, the first listed, is the shop the pages show. */
   async function alertForKhaoHom() {
     const world = await opened();
     expect(world.store.getState().shops.current).toBe(world.kit.SHOP_A.id);
@@ -238,7 +238,7 @@ describe("a pressed button on that notification", () => {
     await poll();
     const before = store.getState().ui;
     await press("look_first", h.sent[0]!.id);
-    // the app still comes forward, but Settings is not opened onto Baan Mali's people under Khao Hom's alert
+    // the app still comes forward, but Settings is not opened onto Northlight Studio's people under Khao Hom's alert
     expect(h.front).toEqual(["unminimize", "show", "focus"]);
     expect(store.getState().shops.current).toBe(kit.SHOP_A.id);
     expect([store.getState().ui.view, store.getState().ui.settingsPage]).toEqual([before.view, before.settingsPage]);

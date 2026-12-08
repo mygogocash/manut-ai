@@ -4,7 +4,7 @@ import { namesMatch } from "../src/delete/confirm";
 describe("the typed name that turns Delete forever on", () => {
   it("matches the shop's name exactly", () => {
     expect(namesMatch("Northlight Studio", "Northlight Studio")).toBe(true);
-    expect(namesMatch("Baan Mal", "Northlight Studio")).toBe(false);
+    expect(namesMatch("Northlight Studi", "Northlight Studio")).toBe(false);
     expect(namesMatch("Northlight Studio ", "Northlight Studio!")).toBe(false);
     expect(namesMatch("", "Northlight Studio")).toBe(false);
   });
@@ -12,8 +12,8 @@ describe("the typed name that turns Delete forever on", () => {
   it("ignores spaces at the ends of what was typed, and of the name, but nothing else", () => {
     expect(namesMatch("  Northlight Studio\n", "Northlight Studio")).toBe(true);
     expect(namesMatch("Northlight Studio", "  Northlight Studio  ")).toBe(true);
-    expect(namesMatch("Baan  Mali", "Northlight Studio")).toBe(false);
-    expect(namesMatch("baan mali", "Northlight Studio")).toBe(false);
+    expect(namesMatch("Northlight  Studio", "Northlight Studio")).toBe(false);
+    expect(namesMatch("northlight studio", "Northlight Studio")).toBe(false);
   });
 
   it("counts a name written two ways in Unicode as the same name", () => {

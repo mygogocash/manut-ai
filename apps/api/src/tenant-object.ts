@@ -4,7 +4,7 @@ import { artifactTenantRoute, wipeArtifactsTenant } from "./artifact-store";
 import { actorOr, auditPut, auditTenantRoute, wipeAuditTenant } from "./audit-log";
 import { readJsonBody } from "./body";
 import { chatTenantRoute, wipeChatTenant } from "./chat-store";
-import { chatLinkTenantRoute, wipeChatLinksTenant } from "./chat-link-store";
+import { asksExpired, chatLinkTenantRoute, nextAskSweepAt, sweepExpiredAsks, wipeChatLinksTenant } from "./chat-link-store";
 import { isValidTenant } from "./companies";
 import { FEED_CLOSE, ShopFeed } from "./feed";
 import type { AttentionItem } from "./inbound";
@@ -15,6 +15,7 @@ import { ownerLineTenantRoute } from "./owner-line-store";
 import { peopleTenantRoute, wipePeopleTenant } from "./people-store";
 import { pilotTenantRoute, wipePilotTenant } from "./pilot-store";
 import { pausedReminder, type RoutineState, routineStateKey, routineTenantRoute, wipeRoutineTenant } from "./routine-store";
+import { answerStyleTenantRoute, wipeAnswerStyleTenant } from "./answer-style-store";
 import { summaryTenantRoute, wipeSummaryTenant } from "./summary-store";
 import { takeUnheard, updatesTenantRoute, wipeUpdatesTenant } from "./update-store";
 import type { TenantDataEnv } from "./tenant-data";
@@ -122,6 +123,15 @@ export class TenantObject extends DurableObject {
       nextAt: (kv) => nextSweepAt(kv),
       run: async (nowMs) => {
         sweepExpiredHolds(this.ctx.storage, nowMs);
+      },
+    },
+    {
+      // Share asks past their kept time (chat-link-store.ts), which no other path removes without a new ask.
+      name: "share-ask-sweep",
+      due: asksExpired,
+      nextAt: (kv) => nextAskSweepAt(kv),
+      run: async (nowMs) => {
+        sweepExpiredAsks(this.ctx.storage.kv, nowMs);
       },
     },
     {
@@ -288,6 +298,10 @@ export class TenantObject extends DurableObject {
     if (url.pathname === "/summary") {
       return summaryTenantRoute(this.ctx.storage, request, url);
     }
+    // The workspace's answer style (item 237x, Settings › How Manut answers): tone, length and bounded instructions.
+    if (url.pathname === "/answer-style") {
+      return answerStyleTenantRoute(this.ctx.storage, request, url);
+    }
     // Buddy's chat with the owner: its threads, their messages and the hour's count (chat-store.ts). A kept exchange and a
     // removed thread ping the live feed (item 342a), so a phone shows Manut's answer, sent from another device, without
     // waiting for its minute's read. The chat lives in this object, so the ping is this object's own, costs no call, and
@@ -320,7 +334,10 @@ export class TenantObject extends DurableObject {
     // The shop's chat links: read-only copies of its conversations, which anyone with the link can read for seven days, and
     // the public read's lookup (chat-link-store.ts). A link names this object by its own id, as an artifact link does.
     if (url.pathname === "/chat-links" || url.pathname.startsWith("/chat-links/")) {
-      return chatLinkTenantRoute(this.ctx.storage, request, url, this.ctx.id.toString());
+      const answer = await chatLinkTenantRoute(this.ctx.storage, request, url, this.ctx.id.toString());
+      // A new ask has a kept time the alarm must come back for (`share-ask-sweep`).
+      if (request.method === "POST") await this.arm().catch((error: unknown) => console.error("tenant alarm step failed", "arm", errorCode(error)));
+      return answer;
     }
     // Which task holds each of the shop's approval requests, and which may still be open (approval-index.ts).
     if (request.method === "POST" && url.pathname === "/approvals/backfill") {
@@ -614,8 +631,13 @@ export class TenantObject extends DurableObject {
     wipeNotifyTenant(this.ctx.storage, body.tenant);
     await wipeUpdatesTenant(this.ctx.storage, body.tenant);
     await wipeSummaryTenant(this.ctx.storage, body.tenant);
+    const wipedTenant = body.tenant;
     const tombstone = { deletedAt: new Date().toISOString(), tasksWiped: ids.length };
-    await this.ctx.storage.put(`tomb:${body.tenant}`, tombstone);
+    // Persist the tombstone and delete the answer style atomically so no concurrent style PUT can commit after wipe.
+    this.ctx.storage.transactionSync(() => {
+      this.ctx.storage.kv.put(`tomb:${wipedTenant}`, tombstone);
+      wipeAnswerStyleTenant(this.ctx.storage, wipedTenant);
+    });
     // The shop is gone, and so is every session that followed it: its sockets close, and each desktop learns why from
     // its next read.
     this.feed.closeAll(FEED_CLOSE.shopDeleted, "shop_deleted");

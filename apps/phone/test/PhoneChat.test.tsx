@@ -4,18 +4,19 @@
 // PhoneFrame.test.tsx hold the rest, unchanged.
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { practiceBackend } from "../../web/src/app/mac/practice";
+import { practiceBackend } from "@manut/mobile-ui";
 import { grantFloor } from "../src/grantFloor";
 import { PhoneFrame } from "../src/host";
 import { phoneStrings, phoneWords } from "../src/strings";
+import { quickTimers, withNormalTimers } from "./quickTimers";
 
 const s = phoneStrings();
 
 function show() {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(Date.parse("2026-12-05T03:00:00Z"));
-  const pretend = practiceBackend({ paired: true });
-  render(<PhoneFrame s={s} words={phoneWords} backend={grantFloor(pretend)} practice={pretend} />);
+  const pretend = practiceBackend({ paired: true, timers: quickTimers });
+  render(<PhoneFrame s={s} words={phoneWords} backend={withNormalTimers(grantFloor(pretend))} practice={pretend} />);
 }
 
 async function openOnChat() {
@@ -64,8 +65,8 @@ describe("a chat in the frame", () => {
 function showAt(level: "watch" | "answer" | "work") {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(Date.parse("2026-12-05T03:00:00Z"));
-  const pretend = practiceBackend({ paired: true, grant: { level, terminal: level === "work", manage: level === "work" } });
-  render(<PhoneFrame s={s} words={phoneWords} backend={grantFloor(pretend)} practice={pretend} />);
+  const pretend = practiceBackend({ paired: true, grant: { level, terminal: level === "work", manage: level === "work" }, timers: quickTimers });
+  render(<PhoneFrame s={s} words={phoneWords} backend={withNormalTimers(grantFloor(pretend))} practice={pretend} />);
 }
 
 describe("what the frame offers at each grant the Mac gives (item 342)", () => {

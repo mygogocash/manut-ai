@@ -74,6 +74,15 @@ jobs:
             echo "::error::The tag $GITHUB_REF_NAME does not match the app's version ($version): expected desktop-v$version."
             exit 1
           fi
+      # The API address (item 305b): a release carries production's, never the dev API's or the nightly's, so a wrong
+      # repository variable fails here before any build minute is spent (.github/scripts/api-origin.mjs). Every job checks
+      # again, because each job reads the variable when it starts and the owner could change it between them.
+      - name: Check the API address is not the dev one
+        shell: bash
+        env:
+          MANUT_API_ORIGIN: ${{ vars.MANUT_API_ORIGIN }}
+          MANUT_NIGHTLY_API_ORIGIN: ${{ vars.MANUT_NIGHTLY_API_ORIGIN }}
+        run: node .github/scripts/api-origin.mjs release
       # The Alpha channel (item 111f): every build step below is given the repository variable NIGHTLY_UPDATER_PUBKEY, the
       # public half of the key the nightly signs with, so a stable build can offer Alpha and verify Alpha's files with that
       # key alone (src-tauri/src/update_channel.rs). Public by nature, so a variable and not a secret, and it needs no
@@ -205,7 +214,10 @@ jobs:
           app="$(find apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/macos -maxdepth 1 -name '*.app' | head -n 1)"
           test -d "$app"
           codesign --verify --deep --strict --verbose=2 "$app"
-          codesign -dv "$app" 2>&1 | grep -q "Authority=Developer ID Application"
+          # Read whole before grep, so grep -q stopping early cannot fail codesign's pipe under pipefail (shellcheck SC2337),
+          # and in its own assignment so a failed codesign stops the step even when its output named the authority.
+          details="$(codesign -dv "$app" 2>&1)" || { echo "codesign -dv failed: $details" >&2; exit 1; }
+          grep -q "Authority=Developer ID Application" <<<"$details"
           xcrun stapler validate "$app"
           spctl --assess --type execute --verbose=2 "$app"
           echo "Checked: Developer ID signature, stapled notarization ticket and Gatekeeper's assessment." >> "$GITHUB_STEP_SUMMARY"
@@ -233,6 +245,13 @@ jobs:
       - uses: ./.github/actions/tauri-linux-deps
       # patchelf is on Tauri's own Linux list for bundling an AppImage and not on CI's list.
       - run: sudo apt-get install -y patchelf
+      # The API address again, as in the Mac job (item 305b).
+      - name: Check the API address is not the dev one
+        shell: bash
+        env:
+          MANUT_API_ORIGIN: ${{ vars.MANUT_API_ORIGIN }}
+          MANUT_NIGHTLY_API_ORIGIN: ${{ vars.MANUT_NIGHTLY_API_ORIGIN }}
+        run: node .github/scripts/api-origin.mjs release
       - name: Install stable Rust
         run: |
           rustup toolchain install stable --profile minimal --no-self-update
@@ -277,6 +296,13 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-workspace
+      # The API address again, as in the Mac job (item 305b).
+      - name: Check the API address is not the dev one
+        shell: bash
+        env:
+          MANUT_API_ORIGIN: ${{ vars.MANUT_API_ORIGIN }}
+          MANUT_NIGHTLY_API_ORIGIN: ${{ vars.MANUT_NIGHTLY_API_ORIGIN }}
+        run: node .github/scripts/api-origin.mjs release
       - name: Install stable Rust
         shell: bash
         run: |

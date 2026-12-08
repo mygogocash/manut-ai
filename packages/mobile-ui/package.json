@@ -2,6 +2,7 @@
   "name": "@manut/mobile-ui",
   "private": true,
   "type": "module",
+  "sideEffects": ["**/*.css", "./src/shell/index.ts"],
   "description": "The shared mobile views (item 335b, Gate G3): the phone's chat frame, the ask cards, the Mac pages' words and forms, and the MobileHost each platform gives them. For the iPhone app and the owner's web app at /app/; never the desktop app or the web's link pages.",
   "exports": {
     ".": "./src/index.ts",
@@ -17,12 +18,16 @@
   },
   "dependencies": {
     "@manut/approval-core": "workspace:*",
+    "@manut/code-editor": "workspace:*",
     "@manut/faces": "workspace:*",
     "@manut/format": "workspace:*",
     "@manut/machine-client": "workspace:*",
     "@manut/mask-secrets": "workspace:*",
+    "@manut/remote-channel": "workspace:*",
     "@manut/ui-kit": "workspace:*",
-    "@manut/voice": "workspace:*"
+    "@manut/voice": "workspace:*",
+    "@xterm/addon-fit": "0.12.0-beta.334",
+    "@xterm/xterm": "6.1.0-beta.338"
   },
   "peerDependencies": {
     "react": "^19",
@@ -37,7 +42,7 @@
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "typescript": "7.0.2",
-    "vite": "^8.3.8",
+    "vite": "^8.4.0",
     "vitest": "5.1.2"
   }
 }

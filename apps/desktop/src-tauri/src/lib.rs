@@ -66,6 +66,7 @@ mod run_as_machine;
 mod review;
 mod preview;
 mod preview_secrets;
+mod secret_move;
 mod preview_view;
 mod pulls;
 mod pull_review;
@@ -77,6 +78,7 @@ mod remote_door;
 mod local_door;
 mod local_socket;
 mod remote_keys;
+mod remote_channel;
 mod remote_gate;
 mod remote_passkey;
 #[cfg(all(test, unix))]
@@ -534,10 +536,12 @@ async fn session_start(
 }
 
 /// The bottom terminal panel's shell: the person's own login shell (`sessions::shell_argv`, decided by the shell,
-/// never by the page) in `cwd` when that is an existing folder, else home. An optional saved script checks the whole
+/// never by the page) in `cwd` when that is an existing folder, else the app's scratch folder (home only if that cannot be
+/// made, `sessions::shell_fallback`). An optional saved script checks the whole
 /// list before starting and refuses a missing folder instead of falling back. The session then uses the existing
-/// `session_*` writer, output credit, resize and close paths. `kept` is a TERMINALS Shell row's: only its shell may run in
-/// the terminal helper, which a later page takes up again; the panel's runs in the app (`Sessions::start_shell_as`).
+/// `session_*` writer, output credit, resize and close paths. `kept` is a TERMINALS Shell row's (helper when on, else
+/// local keep); `keep_local` is the bottom panel's ordinary shell (kept across a page load in this process only, never
+/// in the terminal helper, item 214b). One-shot scripts always use `ShellKeep::None` so they end with the page.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 async fn shell_start(
@@ -547,27 +551,38 @@ async fn shell_start(
     shell_id: Option<String>,
     script: Option<terminal_scripts::Launch>,
     kept: Option<bool>,
+    keep_local: Option<bool>,
     cols: u16,
     rows: u16,
     on_data: Channel<InvokeResponseBody>,
     on_exit: Channel<Option<u32>>,
 ) -> Result<ShellStarted, String> {
     let sessions = shell.sessions.clone();
-    let kept = kept.unwrap_or(false);
+    let keep = if kept.unwrap_or(false) {
+        sessions::ShellKeep::Helper
+    } else if keep_local.unwrap_or(false) {
+        sessions::ShellKeep::Local
+    } else {
+        sessions::ShellKeep::None
+    };
     tauri::async_runtime::spawn_blocking(move || {
         let home = user_home()?;
         let sink = move |ev| match ev {
             Output::Data(b) => { let _ = on_data.send(InvokeResponseBody::Raw(b)); }
             Output::Exit(code) => { let _ = on_exit.send(code); }
         };
+        // With no folder (or a gone one) the shell starts in the app's scratch folder, not the home folder (item 298d). A script
+        // never falls back: it refuses a missing folder below, before this is used.
+        // It is asked for only at the final directory check, so a folder removed after an earlier check still reaches scratch.
+        let fallback = || sessions::shell_fallback(None, || mcp_servers::scratch_folder(&mcp_servers::Context::system(home.clone())), &home);
         let (id, at, missing) = if let Some(script) = script {
             terminal_scripts::start_with(&script, |typed| {
-                // A script must never silently run in home when its chosen folder has disappeared.
+                // A script must never silently run in home when its chosen folder has disappeared, and never outlives its page.
                 let folder = cwd.as_deref().ok_or("terminal_script_folder")?;
                 if !std::path::Path::new(folder).is_absolute() || !std::path::Path::new(folder).is_dir() {
                     return Err("terminal_script_folder".into());
                 }
-                let started = sessions.start_shell_as(Some(folder), shell_id.as_deref(), &home, cols, rows, kept, sink)?;
+                let started = sessions.start_shell_with(Some(folder), shell_id.as_deref(), fallback, cols, rows, sessions::ShellKeep::None, sink)?;
                 if let Err(e) = sessions.write(started.0, typed.as_bytes()) {
                     sessions.close(started.0);
                     return Err(e);
@@ -575,7 +590,7 @@ async fn shell_start(
                 Ok(started)
             })?
         } else {
-            sessions.start_shell_as(cwd.as_deref(), shell_id.as_deref(), &home, cols, rows, kept, sink)?
+            sessions.start_shell_with(cwd.as_deref(), shell_id.as_deref(), fallback, cols, rows, keep, sink)?
         };
         watch_foreground(&sessions, &app, id);
         Ok(ShellStarted { id, cwd: at.to_string_lossy().into_owned(), missing })
@@ -770,6 +785,8 @@ fn remote_switch(on: bool) {
     // Work's grace never outlives the switch (item 206, remote_gate.rs): turned on again, every channel asks anew.
     if !on {
         remote_gate::reset();
+        // Nor does any session (item 206c): turned on again, every phone says its hello anew.
+        remote_channel::reset();
     }
 }
 
@@ -908,11 +925,13 @@ async fn session_resize(shell: State<'_, Shell>, id: u32, cols: u16, rows: u16) 
     shell.sessions.resize(id, cols, rows)
 }
 
-/// Stop the session's program and forget the session.
+/// Stop the session's program and forget the session, and answer whether the program is known to have exited (item crfj): true
+/// only once its wait returned, within [`sessions::CLOSE_EXIT_LIMIT`]. False is "not confirmed", never "still running": the stop
+/// carries on in the background. The wait runs off the async runtime, as `session_close_all`'s does.
 #[tauri::command]
-async fn session_close(shell: State<'_, Shell>, id: u32) -> Result<(), String> {
-    shell.sessions.close(id);
-    Ok(())
+async fn session_close(shell: State<'_, Shell>, id: u32) -> Result<bool, String> {
+    let sessions = shell.sessions.clone();
+    tauri::async_runtime::spawn_blocking(move || sessions.close_waiting(id, crate::sessions::CLOSE_EXIT_LIMIT)).await.map_err(|e| e.to_string())
 }
 
 /// Stop every session the helper does not keep. The page calls this once per page load, before any UI renders, so a
@@ -1589,6 +1608,25 @@ async fn workflows_replace(name: String, text: String, was: String) -> Result<St
         .map_err(|e| e.to_string())?
 }
 
+/// Settings › Workflows' Delete (item 271c): removes a workflow file only while it is still the text whose SHA-256 is `was`
+/// (workflows.rs `remove`), with its allowance. A short code on a refusal (`name`, `link`, `missing`, `changed`, `unwritable`).
+#[tauri::command]
+async fn workflows_remove(name: String, was: String) -> Result<(), String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || workflows::remove(&home, &name, &was).map_err(str::to_string)).await.map_err(|e| e.to_string())?
+}
+
+/// Settings › Workflows' Rename (item 271c): moves a workflow file to a new name, only while it is still the text whose SHA-256
+/// is `was`, and never onto a name that is taken (workflows.rs `rename`). Answers the new path, or a short code (`name`,
+/// `exists`, `link`, `missing`, `changed`, `unwritable`). The new name is not allowed to run: the person allows it again.
+#[tauri::command]
+async fn workflows_rename(from: String, to: String, was: String) -> Result<String, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || workflows::rename(&home, &from, &to, &was).map(|p| p.to_string_lossy().into_owned()).map_err(str::to_string))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 /// Settings › Workflows (item 91): whether a workflow's project is a folder a run may start in (workflows.rs `project`): its real
 /// path, or a short code (`missing`, `link`, `too_broad`, `app_folder`, `not_repo`, `no_git`). Asked when the person allows a
 /// workflow and again before every run. Only reads, and asks git nothing but where its top folder is.
@@ -1728,13 +1766,26 @@ async fn project_new(path: String) -> Result<new_project::Made, String> {
     tauri::async_runtime::spawn_blocking(move || new_project::make(&home, &path)).await.map_err(|e| e.to_string())?
 }
 
-/// An existing project opened from GitHub (item 258, repo_clone.rs): the repository `url` (a GitHub address or `owner/repo`, read into
-/// an owner and a name, never passed on as typed) cloned into the folder at `path` in the person's home, by the app's own git with a
-/// fixed argument list. Reads the repository and writes only that folder.
+/// An existing project opened from GitHub (item 258 & 258b, repo_clone.rs): the repository `url` (a GitHub address or `owner/repo`,
+/// read into an owner and a name, never passed on as typed) cloned into the folder at `path` in the person's home, by the app's own
+/// git with a fixed argument list and streamed `--progress` percentages. Reads the repository and writes only that folder.
 #[tauri::command]
-async fn project_clone(url: String, path: String) -> Result<new_project::Made, String> {
+async fn project_clone(url: String, path: String, on_progress: Channel<repo_clone::CloneProgress>) -> Result<new_project::Made, String> {
     let home = user_home()?;
-    tauri::async_runtime::spawn_blocking(move || repo_clone::clone(&home, &url, &path)).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        repo_clone::clone_with_progress(&home, &url, &path, move |progress| {
+            let _ = on_progress.send(progress);
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Lists the signed-in person's GitHub repositories through read-only `gh repo list` (item 258b, repo_clone.rs): returns
+/// `not_installed` or `not_signed_in` cleanly when `gh` is unavailable or signed out, and never logs or returns tokens.
+#[tauri::command]
+async fn project_github_repos() -> Result<repo_clone::GithubRepoList, String> {
+    tauri::async_runtime::spawn_blocking(repo_clone::list_repos).await.map_err(|e| e.to_string())
 }
 
 /// The ask to make the GitHub repository `name` from the new project at `folder`, private unless `public` (review.rs `ask_repo`):
@@ -1890,16 +1941,38 @@ async fn lane_scripts_execute(shell: State<'_, Shell>, worktree: String, kind: S
 }
 
 #[tauri::command]
-async fn lane_scripts_preview_start(shell: State<'_, Shell>, cwd: String, hash: String, env: Vec<(String, String)>, on_event: Channel<serde_json::Value>) -> Result<u32, String> {
+async fn lane_scripts_preview_start(
+    shell: State<'_, Shell>,
+    cwd: String,
+    hash: String,
+    env: Vec<(String, String)>,
+    session_key: Option<String>,
+    on_event: Channel<serde_json::Value>,
+) -> Result<u32, String> {
     let home = user_home()?;
     let previews = shell.previews.clone();
-    // as `preview_start`: the project's kept secrets over their samples, in the shell (item 293)
-    tauri::async_runtime::spawn_blocking(move || previews.start_scripts(&home, std::path::Path::new(&cwd), &hash, &preview_secrets::for_start(&home, std::path::Path::new(&cwd), &env), move |out| {
-        let _ = on_event.send(match out {
-            preview::PreviewOut::Lines(lines) => serde_json::json!({"event": "lines", "lines": lines}),
-            preview::PreviewOut::Exit { code, stopped } => serde_json::json!({"event": "exit", "code": code, "stopped": stopped}),
-        });
-    })).await.map_err(|e| e.to_string())?
+    // The page generation is captured here, at dispatch (as `preview_adopt` does), so a start queued by a page that reloads
+    // is refused instead of holding the outgoing page's sink (preview.rs `start_command`).
+    let expected_gen = previews.page_gen();
+    // As `preview_start`: the project's kept secrets go over their samples in the shell (item 293).
+    tauri::async_runtime::spawn_blocking(move || {
+        previews.start_scripts_for(
+            &home,
+            std::path::Path::new(&cwd),
+            &hash,
+            &preview_secrets::for_start(&home, std::path::Path::new(&cwd), &env),
+            session_key.as_deref(),
+            Some(expected_gen),
+            move |out| {
+                let _ = on_event.send(match out {
+                    preview::PreviewOut::Lines(lines) => serde_json::json!({"event": "lines", "lines": lines}),
+                    preview::PreviewOut::Exit { code, stopped } => serde_json::json!({"event": "exit", "code": code, "stopped": stopped}),
+                });
+            },
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// The main branch moving while Kit worked, for the Code page's lane (src/code/moved.ts): the folder's branch, the branch it
@@ -2108,14 +2181,59 @@ async fn preview_read(cwd: String) -> Result<preview::Project, String> {
 /// answers names it to `preview_stop`. Refusals: `not_a_lane`, `bad_command`, `bad_env`, `changed`, `running`,
 /// `missing:<manager>`, `unsupported`, or why the system would not start it.
 #[tauri::command]
-async fn preview_start(shell: State<'_, Shell>, cwd: String, argv: Vec<String>, package: String, env: Vec<(String, String)>, on_event: Channel<serde_json::Value>) -> Result<u32, String> {
+async fn preview_start(
+    shell: State<'_, Shell>,
+    cwd: String,
+    argv: Vec<String>,
+    package: String,
+    env: Vec<(String, String)>,
+    session_key: Option<String>,
+    on_event: Channel<serde_json::Value>,
+) -> Result<u32, String> {
     let home = user_home()?;
     let previews = shell.previews.clone();
+    // Captured at dispatch, as `lane_scripts_preview_start` does.
+    let expected_gen = previews.page_gen();
     tauri::async_runtime::spawn_blocking(move || {
-        // the project's secrets kept in the keychain go over their samples here, in the shell, so the page never holds one
-        // (item 293, preview_secrets.rs)
+        // The project's secrets kept in the keychain go over their samples here, in the shell, so the page never holds one
+        // (item 293, preview_secrets.rs).
         let env = preview_secrets::for_start(&home, std::path::Path::new(&cwd), &env);
-        previews.start(&home, std::path::Path::new(&cwd), &argv, &package, &env, move |out| {
+        previews.start_for(&home, std::path::Path::new(&cwd), &argv, &package, &env, session_key.as_deref(), Some(expected_gen), move |out| {
+            let _ = on_event.send(match out {
+                preview::PreviewOut::Lines(lines) => serde_json::json!({"event": "lines", "lines": lines}),
+                preview::PreviewOut::Exit { code, stopped } => serde_json::json!({"event": "exit", "code": code, "stopped": stopped}),
+            });
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Lists detached previews kept by the shell across a webview reload whose lane folders still exist (item 269b).
+/// Accepts optional caller lane folder spellings so symlinked paths match canonicalized shell paths identically to
+/// `preview_close_all`. Returns metadata only, never environment variables or secrets.
+#[tauri::command]
+async fn preview_list(shell: State<'_, Shell>, folders: Option<Vec<String>>) -> Result<Vec<preview::ListedPreview>, String> {
+    let home = user_home()?;
+    let previews = shell.previews.clone();
+    let dirs: Vec<std::path::PathBuf> = folders.unwrap_or_default().into_iter().map(std::path::PathBuf::from).collect();
+    tauri::async_runtime::spawn_blocking(move || previews.list_detached_for(&home, &dirs)).await.map_err(|e| e.to_string())
+}
+
+/// Reattaches a reloaded page's channel to detached preview `id`, returning its buffered URL marker, masked recent
+/// output tail, and exit status if it ended while detached (item 269b). Captures `page_gen` synchronously before
+/// dispatching blocking work so an outgoing page's queued adoption cannot attach across a newer reload.
+#[tauri::command]
+async fn preview_adopt(
+    shell: State<'_, Shell>,
+    id: u32,
+    on_event: Channel<serde_json::Value>,
+) -> Result<preview::AdoptedPreview, String> {
+    let home = user_home()?;
+    let expected_gen = shell.previews.page_gen();
+    let previews = shell.previews.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        previews.adopt_for_page(&home, id, expected_gen, move |out| {
             let _ = on_event.send(match out {
                 preview::PreviewOut::Lines(lines) => serde_json::json!({"event": "lines", "lines": lines}),
                 preview::PreviewOut::Exit { code, stopped } => serde_json::json!({"event": "exit", "code": code, "stopped": stopped}),
@@ -2133,7 +2251,7 @@ async fn preview_start(shell: State<'_, Shell>, cwd: String, argv: Vec<String>, 
 async fn preview_secret_save(root: String, name: String, value: String) -> Result<(), String> {
     let value = zeroize::Zeroizing::new(value);
     let home = user_home()?;
-    tauri::async_runtime::spawn_blocking(move || preview_secrets::save(&home, &root, &name, &value)).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || preview_secrets::exclusive(|| preview_secrets::save(&home, &root, &name, &value))).await.map_err(|e| e.to_string())?
 }
 
 /// Remove secret `name` of the project at `root` (or the project a lane's folder was made from) from the keychain: its previews
@@ -2141,7 +2259,7 @@ async fn preview_secret_save(root: String, name: String, value: String) -> Resul
 #[tauri::command]
 async fn preview_secret_remove(root: String, name: String) -> Result<(), String> {
     let home = user_home()?;
-    tauri::async_runtime::spawn_blocking(move || preview_secrets::remove(&home, &root, &name)).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || preview_secrets::exclusive(|| preview_secrets::remove(&home, &root, &name))).await.map_err(|e| e.to_string())?
 }
 
 /// Which of `names` the project at `root` (or the project a lane's folder was made from) keeps in the keychain, without reading
@@ -2152,6 +2270,68 @@ async fn preview_secrets_kept(root: String, names: Vec<String>) -> Result<Vec<St
     tauri::async_runtime::spawn_blocking(move || preview_secrets::kept(&home, &root, &names)).await.map_err(|e| e.to_string())?
 }
 
+/// Move it out (item 293b, secret_move.rs): the ask to move the first key in `file` of the lane's folder `root` into this Mac's
+/// keychain as `name` (or the name the code suggests). Writes nothing and hands back no key, only its mask. Refusals:
+/// `bad_root`, `bad_file`, `too_large`, `unsupported`, `no_key`, `not_quoted`, `bad_name`, `already_kept`.
+#[tauri::command]
+async fn secret_move_ask(moves: State<'_, Arc<secret_move::Moves>>, root: String, file: String, name: Option<String>) -> Result<secret_move::MoveAsk, String> {
+    let home = user_home()?;
+    let m = Arc::clone(&moves);
+    // The folder is held from the lane's own record when one names it, not from the page's string.
+    tauri::async_runtime::spawn_blocking(move || {
+        // The file is read from the folder the page named (a lane in `apps/web` stays there); only the keychain's entry is kept
+        // under the project the lane was made from.
+        let project = secret_move::folder_of(&home, &root);
+        let ask = m.ask_in(&root, &project, &file, name.as_deref())?;
+        // A name the project already keeps is refused before the person is asked: a Yes would replace that value unseen.
+        match preview_secrets::kept(&home, &project, std::slice::from_ref(&ask.name)) {
+            Ok(k) if k.is_empty() => Ok(ask),
+            Ok(_) => {
+                m.withdraw(&ask.id);
+                Err("already_kept".to_string())
+            }
+            Err(e) => {
+                m.withdraw(&ask.id);
+                Err(e)
+            }
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// The person's answer to move ask `id`: approval-core's rules in the shell decide its request first (the page's card settled
+/// its own copy before this), and only a decision that settled it moves anything. A No moves nothing; a Yes keeps the value in
+/// the keychain for the lane's project, then writes the file with the key replaced, once. Only the id and the answer cross.
+#[tauri::command]
+async fn secret_move_settle(moves: State<'_, Arc<secret_move::Moves>>, id: String, yes: bool) -> Result<Option<secret_move::MoveDone>, String> {
+    let home = user_home()?;
+    let m = Arc::clone(&moves);
+    // Held across the keep, the write and any take-back, so a plain save of the same name cannot land between them and then be
+    // deleted by the take-back (the commands above take the same lock).
+    tauri::async_runtime::spawn_blocking(move || preview_secrets::exclusive(|| {
+        m.settle(&id, yes, |root, name, value| {
+            // read again at the moment of the write: a value kept since the ask is never replaced without the person seeing it
+            if preview_secrets::kept(&home, root, &[name.to_string()])?.iter().any(|k| k == name) {
+                return Err("already_kept".to_string());
+            }
+            preview_secrets::save(&home, root, name, value)
+        }, |root, name| {
+            // the file was not written, so the value this move just kept is taken back
+            let _ = preview_secrets::remove(&home, root, name);
+        })
+    }))
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Takes a waiting move back, so a later answer to it moves nothing.
+#[tauri::command]
+async fn secret_move_withdraw(moves: State<'_, Arc<secret_move::Moves>>, id: String) -> Result<(), String> {
+    moves.withdraw(&id);
+    Ok(())
+}
+
 /// Stop preview `id` and everything it started (its process group, as a chat's close stops a chat): `stopping`, or `gone`
 /// when it had ended already.
 #[tauri::command]
@@ -2160,12 +2340,26 @@ async fn preview_stop(shell: State<'_, Shell>, id: u32) -> Result<&'static str, 
     tauri::async_runtime::spawn_blocking(move || previews.stop(id)).await.map_err(|e| e.to_string())
 }
 
-/// Stop every preview. The page calls this when it loads, with `session_close_all`: a preview whose page is gone would run on
-/// unseen.
+/// Stop every preview except those whose lane folder is named in `keep` and still valid on disk (item 269b).
+/// Calling with no `keep` list (or an empty one) stops every preview, matching the pre-269b fail-closed rule.
 #[tauri::command]
-async fn preview_close_all(shell: State<'_, Shell>) -> Result<(), String> {
+async fn preview_close_all(shell: State<'_, Shell>, keep: Option<Vec<String>>) -> Result<(), String> {
     let previews = shell.previews.clone();
-    tauri::async_runtime::spawn_blocking(move || previews.close_all()).await.map_err(|e| e.to_string())
+    let keep = keep.unwrap_or_default();
+    // Take both the reset ticket and page generation before hopping onto the blocking pool, so a cleanup dispatched
+    // before a main reload cannot later stop previews that the reload detached for the replacement page to adopt.
+    let page_gen = previews.page_gen();
+    let ticket = previews.reserve_reset();
+    if keep.is_empty() {
+        return tauri::async_runtime::spawn_blocking(move || previews.close_all_at_for_page(ticket, Some(page_gen)))
+            .await
+            .map_err(|e| e.to_string());
+    }
+    let home = user_home()?;
+    let paths: Vec<std::path::PathBuf> = keep.into_iter().map(std::path::PathBuf::from).collect();
+    tauri::async_runtime::spawn_blocking(move || previews.close_except_at(&home, &paths, ticket))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 /// A preview's Open: its address in the person's browser, through the system opener. Only an address of this computer, as
@@ -2860,6 +3054,8 @@ pub fn run() {
             // the projects' own icons, kept by size and modified time (project_icon.rs)
             app.manage(Arc::new(project_icon::Icons::default()));
             app.manage(Arc::new(skill_links::Installs::default()));
+            // the keys being moved out of a lane's code into the keychain (secret_move.rs)
+            app.manage(Arc::new(secret_move::Moves::default()));
             // free space on the home folder's volume, read once a minute (disk.rs)
             app.manage(disk::Disk::start(app.handle().clone(), user_home().ok()));
             // close = hide to the tray / menu bar, and the keep-awake assertion's worker (tray.rs, power.rs)
@@ -3035,7 +3231,7 @@ fn app_invoke<R: tauri::Runtime>(invoke: tauri::ipc::Invoke<R>, commands: impl F
 /// app's own windows, main and the fixed secondary (`windows::is_app_window`, by label and not by the registry, so a revoked
 /// secondary is held to it as well); the outpost's has its own guard (outpost/browser.rs), which is asked before this one.
 ///
-/// On macOS each of the two windows also gets the frame hook (item 269, `frame_hook`), in front of wry's hook, as its
+/// On macOS and Linux each of the two windows also gets the frame hook (items 269 and 269b, `frame_hook`), as its
 /// webview is made: it knows the window from its frames, so the window loads only the app's own pages and a frame only
 /// loopback pages (preview.rs `app_window_may_load_for`). wry's hook below still asks the one rule for both, so the two
 /// together only ever refuse more than either alone.
@@ -3075,6 +3271,8 @@ fn chat_pages<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
             if webview.label() == MAIN && payload.event() == tauri::webview::PageLoadEvent::Started {
                 if let Some(shell) = webview.try_state::<Shell>() {
                     shell.chats.detach_pages();
+                    // Detach preview sinks on main reload so live previews keep running until the new page adopts or reaps them (item 269b).
+                    shell.previews.detach_pages();
                     // what the page took from the outbox and had not finished is now uncertain (item 219)
                     shell.outbox.page_gone(webview.label());
                 }
@@ -3210,6 +3408,8 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         workflows_folder,
         workflows_write,
         workflows_replace,
+        workflows_remove,
+        workflows_rename,
         workflows_project,
         workflows_allowed,
         workflows_allow,
@@ -3238,6 +3438,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         review_ask_repo,
         project_new,
         project_clone,
+        project_github_repos,
         review_settle,
         review_withdraw,
         session_main_moved,
@@ -3300,12 +3501,17 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         running_stop,
         preview_read,
         preview_start,
+        preview_list,
+        preview_adopt,
         preview_stop,
         preview_close_all,
         preview_open,
         preview_secret_save,
         preview_secret_remove,
         preview_secrets_kept,
+        secret_move_ask,
+        secret_move_settle,
+        secret_move_withdraw,
         host_name,
         asks_badge,
         tasks_status,
@@ -3365,6 +3571,12 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         remote_gate::remote_passkey_verify,
         remote_gate::remote_passkey_spend,
         remote_gate::remote_passkey_revoke,
+        remote_channel::remote_channel_hello,
+        remote_channel::remote_channel_finish,
+        remote_channel::remote_channel_open,
+        remote_channel::remote_channel_seal,
+        remote_channel::remote_channel_close,
+        remote_channel::remote_channel_reset,
         remote_pairing,
         remote_host_make,
         remote_host_sign,

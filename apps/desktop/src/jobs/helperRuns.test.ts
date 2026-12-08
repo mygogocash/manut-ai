@@ -31,7 +31,9 @@ const LANES = "/w/.manut/lanes/northlight-portal";
 const GB = 1024 ** 3;
 const T0 = 1_800_000_000_000;
 const MIN = 60_000;
-const tick = () => new Promise((r) => setTimeout(r, 0));
+// Every host call and clock in this suite is in-memory, so yielding with setImmediate drains all chained microtasks
+// without paying Node's 1 ms minimum clamp on setTimeout(0) thirty times per settle().
+const tick = () => new Promise<void>((r) => setImmediate(r));
 const settle = async () => {
   for (let i = 0; i < 30; i++) await tick();
 };
@@ -1021,6 +1023,18 @@ describe("the budget (R5)", () => {
 });
 
 describe("the person's Stop (R5) and what comes back", () => {
+  it("a turn end held through a reconnect reports the answer it completed with, not the chat's later one (CodeRabbit on #726)", async () => {
+    const t = await setup();
+    const { round } = await t.lead();
+    const [h1] = t.helperIds();
+    t.emit(h1, { event: "turn.start" });
+    t.emit(h1, { event: "message", id: "m", text: "Later answer." });
+    t.emit(h1, { event: "turn.end", outcome: "done", held_answer: "Answer of the turn that ended." });
+    await settle();
+    expect(t.backs[0].report).toMatchObject({ index: 0, ended: "done", words: "Answer of the turn that ended." });
+    expect(t.ss.helperRuns(round)[0].state).not.toBe("running");
+  });
+
   it("Stop on a running helper stops its turn at once, and its report says the person stopped it", async () => {
     const t = await setup();
     const { round } = await t.lead();

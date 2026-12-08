@@ -1,6 +1,6 @@
 // Needs you: open asks across bots, expiry, interview answers, ⌘J order, the roster and pinned sidebar order.
 import { describe, expect, it } from "vitest";
-import { askFrom, askOpen, askText, asksIn, folderKey, initialState, reduce, seedRoster, selectAsks, selectSidebarBots, selectUnlisted, setChatRoute, type Action, type AppState } from "./store";
+import { askFrom, askOpen, askText, asksIn, folderKey, initialState, reduce, seedRoster, selectAsks, selectSidebarBots, selectUnlisted, setChatRoute, type Action, type AppState, type ApprovalItem, type ChatItem } from "./store";
 import type { Bot, BridgeEvent } from "../lib/protocol";
 import { answerOf } from "../chat/cards/answers";
 import { nextAsk, shortcutFor } from "../app/shortcuts";
@@ -123,16 +123,16 @@ describe("selectAsks", () => {
     ]);
     s = reduce(s, { type: "clarify.resolved", bot: "buddy", request_id: "b", answer: "Candles." });
     s = run(s, [{ event: "prompt.expired", bot: "buddy", request_id: "c", reason: "timeout" }], T0 + 10_000);
-    s = run(s, [again("a", "For Baan Mali: When are you open?"), again("b", "For Baan Mali: What do you sell?"), again("c", "For Baan Mali: Do you ship?"), again("iv", "For Baan Mali: Who?")], T0 + 20_000);
+    s = run(s, [again("a", "For Northlight Studio: When are you open?"), again("b", "For Northlight Studio: What do you sell?"), again("c", "For Northlight Studio: Do you ship?"), again("iv", "For Northlight Studio: Who?")], T0 + 20_000);
     const words = (id: string) => {
       const item = s.chats.buddy.items.find((i) => i.kind === "clarify" && i.request_id === id);
       return item?.kind === "clarify" ? item.question : null;
     };
-    expect(["a", "b", "c", "iv"].map(words)).toEqual(["For Baan Mali: When are you open?", "What do you sell?", "Do you ship?", "Who?"]);
+    expect(["a", "b", "c", "iv"].map(words)).toEqual(["For Northlight Studio: When are you open?", "What do you sell?", "Do you ship?", "Who?"]);
     expect(s.chats.buddy.items.filter((i) => i.kind === "clarify")).toHaveLength(4);
     // the same words again, and words with nothing in them, change nothing
-    s = run(s, [again("a", "For Baan Mali: When are you open?"), again("a", "   ")], T0 + 30_000);
-    expect(words("a")).toBe("For Baan Mali: When are you open?");
+    s = run(s, [again("a", "For Northlight Studio: When are you open?"), again("a", "   ")], T0 + 30_000);
+    expect(words("a")).toBe("For Northlight Studio: When are you open?");
   });
 });
 
@@ -294,5 +294,101 @@ describe("the first roster", () => {
     expect(seedRoster(bots, null, [], ["friren"], true)).toEqual(["default", "kami", "omh-tui"]);
     expect(seedRoster(bots, "kami", ["friren"], [], true)).toEqual(["kami", "friren"]);
     expect(seedRoster([], null, [], [], true)).toEqual([]);
+  });
+});
+
+describe("indexed askOpen and sidebar selectors", () => {
+  it("handles non-monotonic and NaN activity timestamps identically to reverse scan", () => {
+    const askAt = (id: string, tsSec: number): ApprovalItem => ({
+      kind: "approval",
+      id,
+      request_id: id,
+      ts: tsSec,
+      title: "Run",
+      command: "echo ok",
+      choices: ["once", "deny"],
+    });
+    const act = (id: string, startedAt: number, endedAt?: number): ChatItem =>
+      ({
+        kind: "activity",
+        id,
+        ts: Number.isFinite(startedAt) ? startedAt / 1000 : 0,
+        turn: { id, startedAt, endedAt, steps: [], streaming: "" },
+      }) as unknown as ChatItem;
+
+    // Out-of-order startedAt: the last activity with startedAt <= ask.ts * 1000 + 1 is the open turn at 5000.
+    const outOfOrder: ChatItem[] = [act("a1", 10_000, 12_000), act("a2", 5_000, undefined), act("a3", Number.NaN, 9_000)];
+    expect(askOpen(outOfOrder, askAt("r1", 11))).toBe(true);
+    // When the later matching turn ended, the ask is closed even if an earlier turn had a larger timestamp.
+    const endedLater: ChatItem[] = [act("a1", 10_000, undefined), act("a2", 5_000, 6_000)];
+    expect(askOpen(endedLater, askAt("r2", 11))).toBe(false);
+    // An ask before every turn stays open.
+    expect(askOpen(endedLater, askAt("r3", 4))).toBe(true);
+  });
+
+  it("matches first subagent within a fanout and last fanout across activities", () => {
+    const subAsk = (subId: string): ApprovalItem => ({
+      kind: "approval",
+      id: `app-${subId}`,
+      request_id: `req-${subId}`,
+      ts: 100,
+      title: "Sub",
+      command: "echo sub",
+      choices: ["once", "deny"],
+      subagent: { id: subId, name: subId },
+    });
+    const items: ChatItem[] = [
+      {
+        kind: "activity",
+        id: "act-1",
+        ts: 10,
+        turn: {
+          id: "t1",
+          startedAt: 10_000,
+          endedAt: 12_000,
+          steps: [],
+          streaming: "",
+          fanouts: [
+            {
+              id: "f1",
+              subs: [
+                // Duplicate id in the same fanout: the first entry ("running") must win, matching Array.find.
+                { id: "same-fanout", index: 0, goal: "a", state: "running", startedAt: 10_000 },
+                { id: "same-fanout", index: 1, goal: "b", state: "done", startedAt: 10_000, endedAt: 11_000 },
+                { id: "cross-fanout", index: 2, goal: "c", state: "running", startedAt: 10_000 },
+              ],
+            },
+            {
+              id: "f2",
+              subs: [
+                // Later fanout with the same id overrides earlier fanout.
+                { id: "cross-fanout", index: 0, goal: "c", state: "done", startedAt: 10_500, endedAt: 11_500 },
+              ],
+            },
+          ],
+        },
+      } as unknown as ChatItem,
+    ];
+    expect(askOpen(items, subAsk("same-fanout"))).toBe(true);
+    expect(askOpen(items, subAsk("cross-fanout"))).toBe(false);
+  });
+
+  it("preserves first-seen duplicate bot entries and pin order on large rosters", () => {
+    const firstKami = { ...bot("kami"), description: "first" };
+    const dupKami = { ...bot("kami"), description: "second" };
+    const many = Array.from({ length: 80 }, (_, i) => bot(`bot-${i}`));
+    const roster = ["kami", ...many.slice(0, 60).map((b) => b.name)];
+    const s = reduce(
+      reduce(
+        reduce(initialState(), { type: "bots", bots: [firstKami, dupKami, ...many] }),
+        { type: "ui.roster", roster },
+      ),
+      { type: "ui.pin", bot: "bot-59", on: true },
+    );
+    const listed = selectSidebarBots(s);
+    expect(listed).toHaveLength(61);
+    expect(listed[0]!.name).toBe("bot-59");
+    expect(listed[1]).toBe(firstKami);
+    expect(selectUnlisted(s).map((b) => b.name)).toEqual(many.slice(60).map((b) => b.name));
   });
 });

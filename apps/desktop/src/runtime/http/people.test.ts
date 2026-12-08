@@ -3,6 +3,7 @@
 // with nothing to manage and nothing sent, each change sent exactly, to the shop its list was read for and with that shop's own
 // session, the API's refusals said in words, an answer this build cannot read shown as nothing, and nothing sent while only a kept
 // read of the shop is shown.
+import { decideTransition, openTransition, type ApprovalRecord } from "@manut/approval-core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLang, t } from "../../i18n";
 import type { BridgeError } from "../../lib/protocol";
@@ -19,7 +20,10 @@ import {
   decodeIdentity,
   decodeInvite,
   GRANTS_PATH,
+  INVITE_APPROVAL_DECISION_PATH,
+  INVITE_APPROVAL_PATH,
   INVITE_PATH,
+  MAX_HELD_INVITE_APPROVALS,
   MINE_PATH,
   MY_HOURS_PATH,
   PEOPLE_PATH,
@@ -39,6 +43,7 @@ import {
   ORIGIN,
   serveShop,
   serveShops,
+  tokens,
   SHOP_A,
   SHOP_B,
   shopToken,
@@ -59,6 +64,8 @@ const SHOP_C: ShopJson = { id: "pilot:shop-c", name: "Suan Dok Mai", ownerName: 
 const OWNER_A = shopToken(SHOP_A.id, "owner");
 const OWNER_C = shopToken(SHOP_C.id, "owner");
 const LINK = `${ORIGIN}/join/signed-token-1`;
+/// The link as the owner is shown it: the API's, with the inviter's language added (item 331c), English in these tests.
+const SHOWN = `${LINK}?lang=en`;
 
 const helperJson = (over: Record<string, unknown> = {}) => ({
   id: "helper-mint",
@@ -117,7 +124,7 @@ function servePeople(api: FakeApi, served: ServedShops | null) {
     .on("GET", PEOPLE_PATH, (req) => at(req, (p, shop) => ({ status: 200, json: { tenant: shop, ...p } })))
     .on("POST", INVITE_PATH, (req) =>
       at(req, (p) => {
-        if (!exactly(req, ["name", "identity"])) return bad;
+        if (!exactly(req, ["name", "identity"]) && !exactly(req, ["name", "identity", "approval"])) return bad;
         const { name, identity } = req.body as { name: string; identity: { kind: string; id?: string; address?: string } };
         if (identity.kind === "line" ? !identity.id : !/^[^\s@]+@[^\s@]+$/.test(identity.address ?? "")) return { status: 400, json: { error: "bad_identity" } };
         const same = (x: { kind: string; id?: string; address?: string }) => x.kind === identity.kind && (x.id ?? x.address?.toLowerCase()) === (identity.id ?? identity.address?.toLowerCase());
@@ -198,7 +205,7 @@ async function setup(opts: { shops: boolean }) {
   const rt = new HttpRuntime(host);
   await rt.connect();
   const ask = rt.request.bind(rt);
-  return { api, served, shops, host, rt, ask, disk };
+  return { api, served, shops, host, rt, ask, disk, session };
 }
 
 const refusal = (p: Promise<unknown>) => p.then(() => null, (e: BridgeError) => e);
@@ -228,7 +235,7 @@ describe("reading the people", () => {
       // An API that says neither hours nor grants (as one from before item 237k) means none of either.
       helpers: [{ id: "helper-mint", name: "Mint", identity: { kind: "email", address: "mint@example.com" }, joinedAt: (T0 - 22 * 86_400_000) / 1000, devices: 2, hours: null, mayHours: false, sees: { sales: false, chats: false } }],
       invites: [
-        { id: "inv-beam", name: "Beam", identity: { kind: "line", id: "beam.baanmali" }, state: "pending", createdAt: (NOW - 40 * 60_000) / 1000, expiresAt: (NOW - 40 * 60_000 + 7 * 86_400_000) / 1000, link: LINK },
+        { id: "inv-beam", name: "Beam", identity: { kind: "line", id: "beam.baanmali" }, state: "pending", createdAt: (NOW - 40 * 60_000) / 1000, expiresAt: (NOW - 40 * 60_000 + 7 * 86_400_000) / 1000, link: SHOWN },
       ],
       away: null,
     });
@@ -287,13 +294,24 @@ describe("reading the people", () => {
     expect(listed.away).toBeNull();
   });
 
+  it("puts the inviter's language in an invite's link, keeps one already there, and leaves other addresses alone (item 331c)", () => {
+    for (const language of ["en", "ko", "ja", "zh"] as const) {
+      setLang(language);
+      expect(readLink("https://dev.manut.xyz/join/abc"), language).toBe(`https://dev.manut.xyz/join/abc?lang=${language}`);
+    }
+    setLang("ko");
+    expect(readLink("https://dev.manut.xyz/join/abc?lang=th")).toBe("https://dev.manut.xyz/join/abc?lang=th");
+    expect(readLink("https://dev.manut.xyz/other/abc")).toBe("https://dev.manut.xyz/other/abc");
+    setLang("en");
+  });
+
   it("shows no link for an address that is not a web address, and never reads a link for an invite that is not waiting", () => {
-    expect(readLink("https://dev.manut.xyz/join/abc")).toBe("https://dev.manut.xyz/join/abc");
-    expect(readLink("http://127.0.0.1:8787/join/abc")).toBe("http://127.0.0.1:8787/join/abc");
+    expect(readLink("https://dev.manut.xyz/join/abc")).toBe("https://dev.manut.xyz/join/abc?lang=en");
+    expect(readLink("http://127.0.0.1:8787/join/abc")).toBe("http://127.0.0.1:8787/join/abc?lang=en");
     for (const bad of ["javascript:alert(1)", "file:///etc/passwd", "join/abc", "", 7, null, undefined, `https://x.test/${"a".repeat(2100)}`]) expect(readLink(bad), String(bad)).toBeNull();
     expect(decodeInvite(inviteJson({ status: "expired" }))?.link).toBeNull();
     expect(decodeInvite(inviteJson({ inviteUrl: "javascript:alert(1)" }))?.link).toBeNull();
-    expect(decodeInvite(inviteJson())?.link).toBe(LINK);
+    expect(decodeInvite(inviteJson())?.link).toBe(SHOWN);
   });
 
   it("reads each field of a helper, an identity and a list for what it is", () => {
@@ -356,7 +374,7 @@ describe("who may see or change the people", () => {
     served!.ended[SHOP_A.id] = { error: "unlinked", at: iso(NOW - 60_000) };
     const out = await refusal(ask("people.list", {}));
     expect(out?.code).toBe("unlinked");
-    expect(out?.message).toContain("Baan Mali");
+    expect(out?.message).toContain("Northlight Studio");
     // the shop is dropped from the person's list, and said to have left it
     const { shops, left } = await ask("shops.list", {});
     expect(shops.some((s) => s.id === SHOP_A.id)).toBe(false);
@@ -393,7 +411,7 @@ describe("inviting a helper", () => {
       state: "pending",
       createdAt: NOW / 1000,
       expiresAt: (NOW + 7 * 86_400_000) / 1000,
-      link: `${ORIGIN}/join/token-1`,
+      link: `${ORIGIN}/join/token-1?lang=en`,
     });
     expect(api.to("POST", INVITE_PATH).map((c) => [c.bearer, c.body])).toEqual([[OWNER_A, { name: "Tum", identity: { kind: "email", address: "tum@example.com" } }]]);
   });
@@ -773,5 +791,243 @@ describe("usual hours and the Security page (item 237k)", () => {
     const h = decodeHelper(helperJson({ hours: { from: "18:00", to: "22:00" }, grants: { hours: true } }));
     expect(h).toMatchObject({ hours: { from: "18:00", to: "22:00" }, mayHours: true });
     expect(decodeHelper(helperJson({ hours: { from: "18:00" }, grants: { hours: "yes" } }))).toMatchObject({ hours: null, mayHours: false });
+  });
+
+  it("decodes lastSeenAt on helper rows and null when absent or invalid (item 327b)", () => {
+    const seen = decodeHelper(helperJson({ lastSeenAt: iso(NOW - 60_000) }));
+    expect(seen?.lastSeenAt).toBe((NOW - 60_000) / 1000);
+    expect(decodeHelper(helperJson({ lastSeenAt: null }))?.lastSeenAt).toBeNull();
+    expect(decodeHelper(helperJson({ lastSeenAt: "not-a-date" }))?.lastSeenAt).toBeNull();
+  });
+
+  it("opens, settles once, verifies, consumes, and bounds live invite approvals in memory (item 327b)", async () => {
+    const { api, ask } = await setup({ shops: true });
+    let seq = 0;
+    const records = new Map<string, ApprovalRecord>();
+    api.on("POST", INVITE_APPROVAL_PATH, (req) => {
+      const id = `inv-ap-${++seq}`;
+      const body = req.body as { name: string; identity: unknown };
+      const opened = openTransition(
+        undefined,
+        {
+          id,
+          kind: "message",
+          expiresAt: NOW + 600_000,
+          detail: { action: "people.invite", tenant: SHOP_A.id, shopName: SHOP_A.name, name: body.name, identity: body.identity },
+          options: [
+            { id: "approve", label: "Approve invite", effect: "approve" },
+            { id: "decline", label: "Cancel", effect: "decline" },
+          ],
+        },
+        NOW,
+      );
+      if (!opened.result.ok || !opened.next) throw new Error("openTransition failed");
+      records.set(id, opened.next);
+      return { status: 200, json: { request: opened.result.request } };
+    });
+    api.on("POST", INVITE_APPROVAL_DECISION_PATH, (req) => {
+      const body = req.body as { approval: string; seenRevision: number; approve: boolean };
+      const rec = records.get(body.approval);
+      if (!rec) return { status: 404, json: { error: "approval_not_found" } };
+      const decided = decideTransition(
+        rec,
+        { requestId: body.approval, seenRevision: body.seenRevision, optionId: body.approve ? "approve" : "decline", decidedBy: "owner", role: "owner" },
+        { now: NOW, running: {} },
+      );
+      if (!decided.result.ok) return { status: 409, json: { error: decided.result.refused } };
+      if (decided.next) records.set(body.approval, decided.next);
+      return { status: 200, json: { decision: decided.result.decision } };
+    });
+
+    const id = { kind: "email" as const, address: "tum@example.com" };
+    const { approval } = await ask("people.inviteApproval", { shop: SHOP_A.id, name: "Tum", identity: id });
+    expect(approval).toEqual({ id: "inv-ap-1", revision: 1 });
+    // Unapproved token is rejected locally before hitting POST /v1/people/invites.
+    expect((await refusal(ask("people.invite", { shop: SHOP_A.id, name: "Tum", identity: id, approval: approval.id })))?.code).toBe("approval_required");
+    await ask("people.inviteApprovalDecision", { shop: SHOP_A.id, approval, approve: true });
+    // Mismatched name is rejected locally before hitting POST /v1/people/invites.
+    expect((await refusal(ask("people.invite", { shop: SHOP_A.id, name: "Other", identity: id, approval: approval.id })))?.code).toBe("approval_required");
+    // Exact match forwards approval id and consumes it.
+    const invitesBefore = api.to("POST", INVITE_PATH).length;
+    const made = await ask("people.invite", { shop: SHOP_A.id, name: "Tum", identity: id, approval: approval.id });
+    expect(made.invite.name).toBe("Tum");
+    expect(api.to("POST", INVITE_PATH)).toHaveLength(invitesBefore + 1);
+    expect(api.to("POST", INVITE_PATH).at(-1)?.body).toEqual({ name: "Tum", identity: id, approval: approval.id });
+    // Immediate retry of the same approved invite refuses locally with no second POST to INVITE_PATH.
+    expect((await refusal(ask("people.invite", { shop: SHOP_A.id, name: "Tum", identity: id, approval: approval.id })))?.code).toBe("approval_required");
+    expect(api.to("POST", INVITE_PATH)).toHaveLength(invitesBefore + 1);
+    // Fast client clock ahead of server expiresAt does not reject fresh approvals locally (server enforces expiry).
+    const fastClockSpy = vi.spyOn(Date, "now").mockReturnValue(NOW + 900_000);
+    try {
+      const fastAsk = await ask("people.inviteApproval", { shop: SHOP_A.id, name: "Clock", identity: { kind: "email", address: "clock@example.com" } });
+      await ask("people.inviteApprovalDecision", { shop: SHOP_A.id, approval: fastAsk.approval, approve: true });
+      const fastMade = await ask("people.invite", { shop: SHOP_A.id, name: "Clock", identity: { kind: "email", address: "clock@example.com" }, approval: fastAsk.approval.id });
+      expect(fastMade.invite.name).toBe("Clock");
+      expect(api.to("POST", INVITE_PATH).at(-1)?.body).toEqual({
+        name: "Clock",
+        identity: { kind: "email", address: "clock@example.com" },
+        approval: fastAsk.approval.id,
+      });
+    } finally {
+      fastClockSpy.mockRestore();
+    }
+    // Cap test (MAX_HELD_INVITE_APPROVALS + 1): oldest approval is evicted once the cap is exceeded.
+    const firstCap = await ask("people.inviteApproval", { shop: SHOP_A.id, name: "Cap0", identity: { kind: "email", address: "cap0@example.com" } });
+    for (let i = 1; i <= MAX_HELD_INVITE_APPROVALS; i++) {
+      await ask("people.inviteApproval", { shop: SHOP_A.id, name: `Cap${i}`, identity: { kind: "email", address: `cap${i}@example.com` } });
+    }
+    expect((await refusal(ask("people.inviteApprovalDecision", { shop: SHOP_A.id, approval: firstCap.approval, approve: true })))?.code).toBe("approval_required");
+  });
+
+  it("clears held invite approvals on sign-out and drops in-flight replies that land after sign-out (item 327b)", async () => {
+    const { api, ask, session } = await setup({ shops: true });
+    const opened = openTransition(
+      undefined,
+      {
+        id: "inv-signout-1",
+        kind: "message",
+        expiresAt: NOW + 600_000,
+        detail: { action: "people.invite", tenant: SHOP_A.id, shopName: SHOP_A.name, name: "Mint2", identity: { kind: "email", address: "mint2@example.com" } },
+        options: [
+          { id: "approve", label: "Approve invite", effect: "approve" },
+          { id: "decline", label: "Cancel", effect: "decline" },
+        ],
+      },
+      NOW,
+    );
+    if (!opened.result.ok) throw new Error("openTransition failed");
+    const request = opened.result.request;
+    api.on("POST", INVITE_APPROVAL_PATH, () => ({ status: 200, json: { request } }));
+    api.on("DELETE", "/v1/auth/session", { status: 200, json: { revoked: true } });
+    api.on("POST", "/v1/auth/exchange", { status: 200, json: tokens(2, "apple:owner-1") });
+    const { approval } = await ask("people.inviteApproval", { shop: SHOP_A.id, name: "Mint2", identity: { kind: "email", address: "mint2@example.com" } });
+    // Start a second in-flight open, sign out while it is pending, then release the stale reply.
+    const gate = api.hold("POST", INVITE_APPROVAL_PATH);
+    const inFlight = ask("people.inviteApproval", { shop: SHOP_A.id, name: "Mint2", identity: { kind: "email", address: "mint2@example.com" } });
+    await vi.waitFor(() => expect(api.to("POST", INVITE_APPROVAL_PATH)).toHaveLength(2));
+    await session.signOut();
+    gate.release();
+    expect((await refusal(inFlight))?.code).toBe("signed_out");
+    // Held approval from before sign-out is gone once signed back in.
+    await session.signIn("identity-token", "nonce");
+    await vi.advanceTimersByTimeAsync(0);
+    expect((await ask("people.list", {})).shop).toBe(SHOP_A.id);
+    expect((await refusal(ask("people.inviteApprovalDecision", { shop: SHOP_A.id, approval, approve: true })))?.code).toBe("approval_required");
+  });
+
+  it("withholds the invite link and drops in-flight approval replies the moment sign-out begins (before revocation finishes)", async () => {
+    const { api, ask, session } = await setup({ shops: true });
+    let seq = 0;
+    const records = new Map<string, ApprovalRecord>();
+    api.on("POST", INVITE_APPROVAL_PATH, (req) => {
+      const id = `inv-chain-${++seq}`;
+      const body = req.body as { name: string; identity: unknown };
+      const opened = openTransition(
+        undefined,
+        {
+          id,
+          kind: "message",
+          expiresAt: NOW + 600_000,
+          detail: { action: "people.invite", tenant: SHOP_A.id, shopName: SHOP_A.name, name: body.name, identity: body.identity },
+          options: [
+            { id: "approve", label: "Approve invite", effect: "approve" },
+            { id: "decline", label: "Cancel", effect: "decline" },
+          ],
+        },
+        NOW,
+      );
+      if (!opened.result.ok || !opened.next) throw new Error("openTransition failed");
+      records.set(id, opened.next);
+      return { status: 200, json: { request: opened.result.request } };
+    });
+    api.on("POST", INVITE_APPROVAL_DECISION_PATH, (req) => {
+      const body = req.body as { approval: string; seenRevision: number; approve: boolean };
+      const rec = records.get(body.approval);
+      if (!rec) return { status: 404, json: { error: "approval_not_found" } };
+      const decided = decideTransition(
+        rec,
+        { requestId: body.approval, seenRevision: body.seenRevision, optionId: body.approve ? "approve" : "decline", decidedBy: "owner", role: "owner" },
+        { now: NOW, running: {} },
+      );
+      if (!decided.result.ok) return { status: 409, json: { error: decided.result.refused } };
+      if (decided.next) records.set(body.approval, decided.next);
+      return { status: 200, json: { decision: decided.result.decision } };
+    });
+    api.on("DELETE", "/v1/auth/session", { status: 200, json: { revoked: true } });
+
+    const email = { kind: "email" as const, address: "secret@example.com" };
+    const { approval } = await ask("people.inviteApproval", { shop: SHOP_A.id, name: "Secret", identity: email });
+    await ask("people.inviteApprovalDecision", { shop: SHOP_A.id, approval, approve: true });
+
+    // Hold both POST /v1/people/invites and DELETE /v1/auth/session so sign-out is mid-flight (letGo bumped signInChain, revocation still pending).
+    const inviteGate = api.hold("POST", INVITE_PATH);
+    const revokeGate = api.hold("DELETE", "/v1/auth/session");
+    const inFlightInvite = ask("people.invite", { shop: SHOP_A.id, name: "Secret", identity: email, approval: approval.id });
+    await vi.waitFor(() => expect(api.to("POST", INVITE_PATH)).toHaveLength(1));
+
+    const signingOut = session.signOut();
+    await vi.waitFor(() => expect(api.to("DELETE", "/v1/auth/session")).toHaveLength(1));
+    // Release the 200 invite response containing the secret inviteUrl BEFORE signOut finishes: caller must get signed_out, never the link.
+    inviteGate.release();
+    expect((await refusal(inFlightInvite))?.code).toBe("signed_out");
+    revokeGate.release();
+    await signingOut;
+  });
+
+  it("serializes concurrent Approve and Decline so a late Decline never detaches an approved invite (item 327b)", async () => {
+    const { api, ask } = await setup({ shops: true });
+    let seq = 0;
+    const records = new Map<string, ApprovalRecord>();
+    api.on("POST", INVITE_APPROVAL_PATH, (req) => {
+      const id = `inv-race-${++seq}`;
+      const body = req.body as { name: string; identity: unknown };
+      const opened = openTransition(
+        undefined,
+        {
+          id,
+          kind: "message",
+          expiresAt: NOW + 600_000,
+          detail: { action: "people.invite", tenant: SHOP_A.id, shopName: SHOP_A.name, name: body.name, identity: body.identity },
+          options: [
+            { id: "approve", label: "Approve invite", effect: "approve" },
+            { id: "decline", label: "Cancel", effect: "decline" },
+          ],
+        },
+        NOW,
+      );
+      if (!opened.result.ok || !opened.next) throw new Error("openTransition failed");
+      records.set(id, opened.next);
+      return { status: 200, json: { request: opened.result.request } };
+    });
+    api.on("POST", INVITE_APPROVAL_DECISION_PATH, (req) => {
+      const body = req.body as { approval: string; seenRevision: number; approve: boolean };
+      const rec = records.get(body.approval);
+      if (!rec) return { status: 404, json: { error: "approval_not_found" } };
+      const decided = decideTransition(
+        rec,
+        { requestId: body.approval, seenRevision: body.seenRevision, optionId: body.approve ? "approve" : "decline", decidedBy: "owner", role: "owner" },
+        { now: NOW, running: {} },
+      );
+      if (!decided.result.ok) return { status: 409, json: { error: decided.result.refused } };
+      if (decided.next) records.set(body.approval, decided.next);
+      return { status: 200, json: { decision: decided.result.decision } };
+    });
+
+    const email = { kind: "email" as const, address: "race@example.com" };
+    const { approval } = await ask("people.inviteApproval", { shop: SHOP_A.id, name: "Race", identity: email });
+    const decisionGate = api.hold("POST", INVITE_APPROVAL_DECISION_PATH);
+    const approveCall = ask("people.inviteApprovalDecision", { shop: SHOP_A.id, approval, approve: true });
+    await vi.waitFor(() => expect(api.to("POST", INVITE_APPROVAL_DECISION_PATH)).toHaveLength(1));
+    // Start a competing Decline while Approve is still in flight.
+    const declineCall = ask("people.inviteApprovalDecision", { shop: SHOP_A.id, approval, approve: false });
+
+    decisionGate.release();
+    await expect(approveCall).resolves.toEqual({});
+    expect((await refusal(declineCall))?.code).toBe("already_decided");
+    // Only the owner's Approve hit the API; the late Decline did not send a second POST or detach the approved entry.
+    expect(api.to("POST", INVITE_APPROVAL_DECISION_PATH)).toHaveLength(1);
+    const made = await ask("people.invite", { shop: SHOP_A.id, name: "Race", identity: email, approval: approval.id });
+    expect(made.invite.name).toBe("Race");
+    expect(api.to("POST", INVITE_PATH).at(-1)?.body).toEqual({ name: "Race", identity: email, approval: approval.id });
   });
 });

@@ -34,6 +34,8 @@ final class MemoryKeys: SealKeyStore {
 final class MemorySwitch: OfflineSwitch {
   var on = false
   var scope: OfflineScope?
+  var pendingClearScope: OfflineScope?
+  var pendingRemovals: [OfflinePendingRemoval] = []
 }
 
 /// The Keychain's answers, for `KeychainSealKey`: one item by service and account, and every call written down.
@@ -366,6 +368,186 @@ extension OfflineCopyTests {
     let restarted = OfflineCopy(file: c.file, keys: keys, toggle: toggle)
     XCTAssertNil(try restarted.read())
     XCTAssertNil(try restarted.read(scope: scope))
+  }
+
+  func testScopedClearFailsClosedWhenPersistedScopeDiffersOrIsMissingAndErasesWhenMatched() throws {
+    let keys = MemoryKeys()
+    let toggle = MemorySwitch()
+    let c = makeCopy(keys: keys, toggle: toggle)
+    let shopB = OfflineScope(person: "person_1", workspace: "shop_2")
+    _ = try c.turnOn()
+    _ = try c.put([entry("m1", at: 1)], scope: shopB, now: 1)
+
+    // Clearing for workspace shop_1 or another person leaves shop_2's sealed copy, scope and key intact.
+    _ = try c.clear(workspace: "shop_1", person: "person_1")
+    _ = try c.clear(workspace: "shop_2", person: "person_2")
+    XCTAssertTrue(FileManager.default.fileExists(atPath: c.file.path))
+    XCTAssertEqual(toggle.scope, shopB)
+    XCTAssertNotNil(keys.held)
+
+    // Clearing for a person without a workspace fails closed as invalid without erasing shop_2's copy.
+    XCTAssertThrowsError(try c.clear(workspace: nil, person: "person_1")) { XCTAssertEqual($0 as? OfflineError, .invalid) }
+    XCTAssertTrue(FileManager.default.fileExists(atPath: c.file.path))
+    XCTAssertEqual(toggle.scope, shopB)
+
+    // Clearing for the matching workspace and person erases the copy, scope and key.
+    _ = try c.clear(workspace: "shop_2", person: "person_1")
+    XCTAssertFalse(FileManager.default.fileExists(atPath: c.file.path))
+    XCTAssertNil(toggle.scope)
+    XCTAssertNil(keys.held)
+
+    // With no persisted scope left on disk, scoped clear is a no-op (fails closed).
+    _ = try c.put([entry("m2", at: 2)], scope: shopB, now: 2)
+    toggle.scope = nil
+    _ = try c.clear(workspace: "shop_2", person: "person_1")
+    XCTAssertTrue(FileManager.default.fileExists(atPath: c.file.path))
+  }
+
+  func testPendingRemovalsPersistAcrossDefaultsSwitchRestartsAndRejectInvalidRecords() throws {
+    let suite = "xyz.manut.offline.test.\(UUID().uuidString)"
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { UserDefaults().removePersistentDomain(forName: suite) }
+    let keys = MemoryKeys()
+    let copy1 = OfflineCopy(file: makeCopy(keys: keys, toggle: MemorySwitch()).file, keys: keys, toggle: DefaultsSwitch(defaults: defaults))
+    let records = [
+      OfflinePendingRemoval(workspace: "shop_1", person: "owner_1", chatId: "c1", stage: "pending", existsCount: 0),
+      OfflinePendingRemoval(workspace: "shop_2", person: nil, chatId: "c2", stage: "watch", existsCount: 3),
+      OfflinePendingRemoval(workspace: "shop_2", person: "owner_1", chatId: "c3", stage: "cleanup", existsCount: 1, confirmed: false),
+    ]
+    try copy1.savePendingRemovals(records)
+    XCTAssertEqual(keys.confirms, 0, "saving pending removals never touches Keychain or Face ID")
+
+    let copy2 = OfflineCopy(file: copy1.file, keys: keys, toggle: DefaultsSwitch(defaults: defaults))
+    XCTAssertEqual(copy2.pendingRemovals(), records)
+    XCTAssertEqual(keys.confirms, 0)
+
+    XCTAssertThrowsError(try copy2.savePendingRemovals([OfflinePendingRemoval(workspace: "", person: nil, chatId: "c1", stage: "pending", existsCount: 0)])) {
+      XCTAssertEqual($0 as? OfflineError, .invalid)
+    }
+    XCTAssertThrowsError(try copy2.savePendingRemovals([OfflinePendingRemoval(workspace: "shop_1", person: nil, chatId: "c1", stage: "bogus", existsCount: 0)])) {
+      XCTAssertEqual($0 as? OfflineError, .invalid)
+    }
+    XCTAssertThrowsError(try copy2.savePendingRemovals([
+      OfflinePendingRemoval(workspace: "shop_1", person: nil, chatId: "c1", stage: "pending", existsCount: 0),
+      OfflinePendingRemoval(workspace: "shop_1", person: nil, chatId: "c1", stage: "watch", existsCount: 3),
+    ])) {
+      XCTAssertEqual($0 as? OfflineError, .invalid)
+    }
+    XCTAssertEqual(copy2.pendingRemovals(), records, "invalid save leaves existing pending removals intact")
+
+    try copy2.savePendingRemovals([])
+    XCTAssertEqual(copy2.pendingRemovals(), [])
+  }
+
+  func testInterruptedScopedClearRetriesFileRemovalAndKeyWipeWithoutExposingCopyOrWipingReplacement() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("offline-interrupted-\(UUID().uuidString)", isDirectory: true)
+    let dir = root.appendingPathComponent("sealed", isDirectory: true)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer {
+      try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dir.path)
+      try? FileManager.default.removeItem(at: root)
+    }
+    let suite = "xyz.manut.offline.test.\(UUID().uuidString)"
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { UserDefaults().removePersistentDomain(forName: suite) }
+
+    let keys = MemoryKeys()
+    let sw = DefaultsSwitch(defaults: defaults)
+    sw.on = true
+    let file = dir.appendingPathComponent("copy.sealed")
+    let c = OfflineCopy(file: file, keys: keys, toggle: sw)
+    let scope1 = OfflineScope(person: "person_1", workspace: "shop_1")
+    _ = try c.put([OfflineEntry(kind: "thread", id: "t1", at: 1, body: #"{"title":"hi"}"#)], scope: scope1, now: 1)
+    XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+    XCTAssertNotNil(keys.held)
+
+    // Block file unlink so the first scoped clear clears toggle.scope and throws before wiping the key.
+    try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: dir.path)
+    XCTAssertThrowsError(try c.clear(workspace: "shop_1", person: "person_1")) {
+      XCTAssertEqual($0 as? OfflineError, .failed)
+    }
+    XCTAssertNil(sw.scope)
+    XCTAssertEqual(sw.pendingClearScope, scope1)
+    XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+    XCTAssertNotNil(keys.held, "key wipe did not finish when unlink threw")
+
+    // Re-restore write permissions, and test across a fresh OfflineCopy instance (restart) that the interrupted clear retries both file & key wipe.
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dir.path)
+    let cAfterRestart = OfflineCopy(file: file, keys: keys, toggle: DefaultsSwitch(defaults: defaults))
+    // Non-matching workspace must fail closed and leave pendingClearScope untouched.
+    _ = try cAfterRestart.clear(workspace: "shop_2", person: "person_1")
+    XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+    XCTAssertNotNil(keys.held)
+
+    // Matching scoped clear retries both unlink and key wipe.
+    _ = try cAfterRestart.clear(workspace: "shop_1", person: "person_1")
+    XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+    XCTAssertNil(keys.held)
+    XCTAssertNil(sw.pendingClearScope)
+
+    // Replacement safety: if an interrupted shop_1 clear is followed by put() for shop_2, retrying shop_1 never wipes shop_2.
+    _ = try cAfterRestart.put([OfflineEntry(kind: "thread", id: "t1", at: 2, body: #"{"title":"s1"}"#)], scope: scope1, now: 2)
+    try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: dir.path)
+    XCTAssertThrowsError(try cAfterRestart.clear(workspace: "shop_1", person: "person_1"))
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dir.path)
+    let scope2 = OfflineScope(person: "person_1", workspace: "shop_2")
+    _ = try cAfterRestart.put([OfflineEntry(kind: "thread", id: "t2", at: 3, body: #"{"title":"s2"}"#)], scope: scope2, now: 3)
+    _ = try cAfterRestart.clear(workspace: "shop_1", person: "person_1")
+    XCTAssertEqual(try cAfterRestart.read(scope: scope2)?.snapshot.entries.map(\.id), ["t2"])
+
+    // Same-workspace replacement safety: if shop_1 clear was interrupted before unlink, a fresh put for shop_1 starts fresh
+    // instead of merging entries from the abandoned sealed file.
+    _ = try cAfterRestart.put([OfflineEntry(kind: "thread", id: "t-old", at: 4, body: #"{"title":"old"}"#)], scope: scope1, now: 4)
+    try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: dir.path)
+    XCTAssertThrowsError(try cAfterRestart.clear(workspace: "shop_1", person: "person_1"))
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dir.path)
+    _ = try cAfterRestart.put([OfflineEntry(kind: "thread", id: "t-fresh", at: 5, body: #"{"title":"fresh"}"#)], scope: scope1, now: 5)
+    XCTAssertEqual(try cAfterRestart.read(scope: scope1)?.snapshot.entries.map(\.id), ["t-fresh"])
+  }
+
+  func testScopedClearAtomicallyPrunesMatchingCleanupRecordsOnly() throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("offline-prune-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer {
+      try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dir.path)
+      try? FileManager.default.removeItem(at: dir)
+    }
+    let suite = "xyz.manut.offline.prune.\(UUID().uuidString)"
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { UserDefaults().removePersistentDomain(forName: suite) }
+
+    let sw = DefaultsSwitch(defaults: defaults)
+    sw.on = true
+    let c = OfflineCopy(file: dir.appendingPathComponent("copy.sealed"), keys: MemoryKeys(), toggle: sw)
+    let scope1 = OfflineScope(person: "person_1", workspace: "shop_1")
+    let scope2 = OfflineScope(person: "person_1", workspace: "shop_2")
+
+    let keepPending = OfflinePendingRemoval(workspace: "shop_1", person: "person_1", chatId: "c-pend", stage: "pending", existsCount: 1)
+    let keepWatch = OfflinePendingRemoval(workspace: "shop_1", person: "person_1", chatId: "c-watch", stage: "watch", existsCount: 3)
+    let keepOtherShop = OfflinePendingRemoval(workspace: "shop_2", person: "person_1", chatId: "c-other", stage: "cleanup", existsCount: 0, confirmed: true)
+    let keepOtherPerson = OfflinePendingRemoval(workspace: "shop_1", person: "person_2", chatId: "c-p2", stage: "cleanup", existsCount: 0, confirmed: true)
+    let retireShop1 = OfflinePendingRemoval(workspace: "shop_1", person: "person_1", chatId: "c-done", stage: "cleanup", existsCount: 0, confirmed: true)
+
+    _ = try c.put([OfflineEntry(kind: "thread", id: "t1", at: 1, body: #"{"title":"s1"}"#)], scope: scope1, now: 1)
+    try c.savePendingRemovals([keepPending, keepWatch, keepOtherShop, keepOtherPerson, retireShop1])
+
+    // If forget() fails, matching cleanup records must remain intact for retry.
+    try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: dir.path)
+    XCTAssertThrowsError(try c.clear(workspace: "shop_1", person: "person_1"))
+    XCTAssertTrue(c.pendingRemovals().contains(retireShop1))
+
+    // Once forget() succeeds, matching cleanup is pruned atomically while pending/watch/other scopes remain intact.
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dir.path)
+    _ = try c.clear(workspace: "shop_1", person: "person_1")
+    XCTAssertEqual(DefaultsSwitch(defaults: defaults).pendingRemovals, [keepPending, keepWatch, keepOtherShop, keepOtherPerson])
+
+    // On !matchesKept && !matchesPendingClear (shop_2 owns the copy), clear(workspace: "shop_1") still prunes shop_1 cleanup
+    // records without touching shop_2's copy or shop_2's records.
+    _ = try c.put([OfflineEntry(kind: "thread", id: "t2", at: 2, body: #"{"title":"s2"}"#)], scope: scope2, now: 2)
+    try c.savePendingRemovals([keepPending, keepOtherShop, retireShop1])
+    _ = try c.clear(workspace: "shop_1", person: "person_1")
+    XCTAssertEqual(try c.read(scope: scope2)?.snapshot.entries.map(\.id), ["t2"])
+    XCTAssertEqual(DefaultsSwitch(defaults: defaults).pendingRemovals, [keepPending, keepOtherShop])
   }
 }
 

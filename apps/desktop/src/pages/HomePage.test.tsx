@@ -140,6 +140,21 @@ describe("the new-chat screen (item 324)", () => {
     expect(draw()).not.toContain("nc-offline");
   });
 
+  it("server trouble: tells trouble apart from offline, reassures about the team's work, and invents no status link (item 237v)", () => {
+    const html = draw({ trouble: true });
+    expect(html.indexOf('data-testid="nc-trouble"')).toBeLessThan(html.indexOf('data-testid="nc-greeting"'));
+    expect(html).not.toContain('data-testid="nc-offline"');
+    expect(words(html)).toContain("Manut AI is having trouble. Your team's work is safe.");
+    // No invented status link until the owner gives an address.
+    expect(html).not.toContain("<a ");
+    const make = /<button[^>]*>Make with Kit/.exec(html)?.[0] ?? "";
+    expect(make).toContain('aria-disabled="true"');
+    expect(make).toContain('title="Waiting for Manut AI"');
+    expect(/<button[^>]*>Chat<\/button>/.exec(html)?.[0]).not.toContain("aria-disabled");
+    expect(html).toContain('data-testid="the-box"');
+    expect(draw()).not.toContain("nc-trouble");
+  });
+
   it("a person whose chat is switched off sees one sentence and who to ask, and no box (the flow's No permission)", () => {
     const html = draw({ chatOff: { owner: "Fronk" } });
     expect(words(html)).toContain("Chat is switched off for you");
@@ -253,6 +268,15 @@ describe("Home's ask box is the chat's own box (item 248)", () => {
     expect(drawBox()).not.toContain("composer-away");
   });
 
+  it("server trouble, still keeps the draft and names trouble rather than offline in its chip without duplicating status announcements (item 237v)", () => {
+    setDraft(HOME_BOX, "Reply to waiting customers");
+    const html = drawBox({ away: "trouble" });
+    expect(html).toContain(">Reply to waiting customers</textarea>");
+    expect(tagOf(html, "composer")).not.toContain("disabled");
+    expect(tagOf(html, "send")).toContain('disabled=""');
+    expect(html).toMatch(/<span class="bx-away" data-testid="composer-away">Manut AI is having trouble · kept as a draft<\/span>/);
+  });
+
   it("counts from 18,000 of the flow's 20,000 characters beside Send, and says the count in words with the field (item 324)", () => {
     getStore().dispatch({ type: "bots", bots: team() });
     setDraft(HOME_BOX, "a".repeat(17_999));
@@ -293,14 +317,14 @@ describe("Home's ask box is the chat's own box (item 248)", () => {
   });
 
   // Item 251f: Make on Connected starts a lane on this Mac, and the person is told so before they press Send.
-  const LANE = { to: "lane", mac: { agent: "claude", agentWord: "Claude Code", folder: "/Users/mali/baanmali-preorder", account: "" } } as const;
+  const LANE = { to: "lane", mac: { agent: "claude", agentWord: "Claude Code", folder: "/Users/mali/northlight-portal", account: "" } } as const;
 
   it("Send's tooltip says where a Make goes when it starts a lane on this Mac, and says nothing of Cmd+Enter, which a lane ignores", () => {
     const send = tagOf(drawBox({ mode: "make", route: LANE }), "send");
-    expect(send).toMatch(/title="Start a lane in baanmali-preorder with Claude Code on this Mac and open it"/);
+    expect(send).toMatch(/title="Start a lane in northlight-portal with Claude Code on this Mac and open it"/);
     expect(send).not.toMatch(/Enter sends/);
     // the lane's words win over Settings' stay, and a team's route keeps the two tooltips above
-    expect(tagOf(drawBox({ mode: "make", route: LANE, after: "stay" }), "send")).toContain("Start a lane in baanmali-preorder");
+    expect(tagOf(drawBox({ mode: "make", route: LANE, after: "stay" }), "send")).toContain("Start a lane in northlight-portal");
     expect(drawBox({ mode: "make", route: { to: "thread", bot: "kit" } })).not.toContain("Start a lane");
   });
 
@@ -315,7 +339,7 @@ describe("Home's ask box is the chat's own box (item 248)", () => {
     for (const lang of ["ja", "ko", "zh"] as const) {
       setLang(lang);
       const send = tagOf(renderToString(createElement(HomeBox, { mode: "make", route: LANE, after: "open", onSent: noop })), "send");
-      expect(send, lang).toMatch(/title="[^"]*baanmali-preorder[^"]*Claude Code[^"]*"|title="[^"]*Claude Code[^"]*baanmali-preorder[^"]*"/);
+      expect(send, lang).toMatch(/title="[^"]*northlight-portal[^"]*Claude Code[^"]*"|title="[^"]*Claude Code[^"]*northlight-portal[^"]*"/);
       expect(send, lang).not.toContain("Start a lane");
       expect(send, lang).not.toContain("{folder}");
     }

@@ -43,9 +43,10 @@ export function pushKeysOk(value: unknown): value is PushKeys {
   }
 }
 
-function utf8(text: string): Uint8Array {
-  return new TextEncoder().encode(text);
-}
+const encoder = new TextEncoder();
+const WEBPUSH_INFO_PREFIX = encoder.encode("WebPush: info\0");
+const CONTENT_CEK_INFO = encoder.encode("Content-Encoding: aes128gcm\0");
+const CONTENT_NONCE_INFO = encoder.encode("Content-Encoding: nonce\0");
 
 function concat(...parts: Uint8Array[]): Uint8Array {
   const out = new Uint8Array(parts.reduce((sum, part) => sum + part.byteLength, 0));
@@ -80,9 +81,9 @@ export async function hkdf(salt: Uint8Array, ikm: Uint8Array, info: Uint8Array, 
 /// Exported so the tests can open what `encryptPayload` sealed, as a browser does, with the browser's own private key.
 export async function contentKeys(sharedSecret: Uint8Array, auth: Uint8Array, uaPublic: Uint8Array, asPublic: Uint8Array,
   salt: Uint8Array): Promise<{ cek: Uint8Array; nonce: Uint8Array }> {
-  const ikm = await hkdf(auth, sharedSecret, concat(utf8("WebPush: info\0"), uaPublic, asPublic), 32);
-  const cek = await hkdf(salt, ikm, utf8("Content-Encoding: aes128gcm\0"), 16);
-  const nonce = await hkdf(salt, ikm, utf8("Content-Encoding: nonce\0"), 12);
+  const ikm = await hkdf(auth, sharedSecret, concat(WEBPUSH_INFO_PREFIX, uaPublic, asPublic), 32);
+  const cek = await hkdf(salt, ikm, CONTENT_CEK_INFO, 16);
+  const nonce = await hkdf(salt, ikm, CONTENT_NONCE_INFO, 12);
   return { cek, nonce };
 }
 

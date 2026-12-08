@@ -175,6 +175,30 @@ export function ActionButton({
   );
 }
 
+/// Accepts a same-origin relative path (`/app/...`, never `//host` or backslash tricks) or a credential-free `http(s)` URL
+/// with no whitespace or control characters. Rejects `javascript:`, `data:`, `file:`, `vbscript:`, and protocol-relative links.
+export function safeActionHref(href: string): string | null {
+  if (!href || /[\s\u0000-\u001f\u007f-\u009f]/.test(href)) return null;
+  if (href.startsWith("/")) {
+    if (href.startsWith("//") || href.includes("\\")) return null;
+    return href;
+  }
+  const rest = href.startsWith("https://")
+    ? href.slice("https://".length)
+    : href.startsWith("http://")
+      ? href.slice("http://".length)
+      : null;
+  if (!rest) return null;
+  const authority = rest.split(/[/?#]/, 1)[0] ?? "";
+  if (!authority || authority.includes("@") || authority.includes("\\")) return null;
+  try {
+    const parsed = new URL(href);
+    return (parsed.protocol === "https:" || parsed.protocol === "http:") && !!parsed.hostname && !parsed.username && !parsed.password ? href : null;
+  } catch {
+    return null;
+  }
+}
+
 /// A link that looks like a button, for going somewhere: a page of its own (the owner's app is one, so it is a plain link
 /// and never the in-page router), never an answer to anything. `autoFocus` puts the focus on it as it appears: React does
 /// that for a button and a field but not for a link, so this does it.
@@ -189,13 +213,21 @@ export function ActionLink({
   autoFocus?: boolean;
 }) {
   const ref = useRef<HTMLAnchorElement>(null);
+  const { href, onClick, ...anchorRest } = rest;
+  const safeHref = safeActionHref(href);
   // A layout effect, not a passive one: React focuses an autoFocus button or field in the commit that draws it, and a
   // passive effect runs after that, so a person (or a test) who saw the card could still find the focus not yet there.
   useLayoutEffect(() => {
-    if (autoFocus) ref.current?.focus();
-  }, [autoFocus]);
+    if (autoFocus && safeHref !== null) ref.current?.focus();
+  }, [autoFocus, safeHref]);
   return (
-    <a ref={ref} className={ACTION_CLASS[kind]} style={TOUCH} {...rest}>
+    <a
+      ref={ref}
+      className={ACTION_CLASS[kind]}
+      style={TOUCH}
+      {...anchorRest}
+      {...(safeHref !== null ? { href: safeHref, onClick } : { "aria-disabled": "true" as const })}
+    >
       {children}
     </a>
   );

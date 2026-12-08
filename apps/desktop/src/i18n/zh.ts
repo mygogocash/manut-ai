@@ -53,6 +53,7 @@ import { failed } from "./zh/failed";
 import { fb } from "./zh/fb";
 import { files } from "./zh/files";
 import { find } from "./zh/find";
+import { folderPerm } from "./zh/folderPerm";
 import { gate } from "./zh/gate";
 import { gathered } from "./zh/gathered";
 import { google } from "./zh/google";
@@ -254,6 +255,7 @@ export const zh: Record<Key, string> = {
   ...fb,
   ...files,
   ...find,
+  ...folderPerm,
   ...gate,
   ...gathered,
   ...google,

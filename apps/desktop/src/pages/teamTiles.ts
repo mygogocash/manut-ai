@@ -54,11 +54,23 @@ export function tileDetail(line: TeamLine | null | undefined, nowMs: number): Ti
 }
 
 /** Each tile reads as one sentence: "Mali, Customer replies, Working, Replying to Khun Fon". The ask's command is read as
- *  words, without the marks the page sets it in as code. */
-export function tileSentence(i: { name: string; role: string; status: MemberStatus; detail: TileDetail | null; word?: string }): string {
+ *  words, without the marks the page sets it in as code. Optional status lines (such as "Needs LINE" or "As of 14:02") follow. */
+export function tileSentence(i: {
+  name: string;
+  role: string;
+  status: MemberStatus;
+  detail: TileDetail | null;
+  word?: string;
+  extra?: readonly (string | null | undefined)[];
+}): string {
   const detail = i.detail ? [i.detail.words.replace(/`/g, ""), i.detail.meta ?? ""].filter(Boolean).join(" ") : "";
-  return [i.name, i.role, i.word ?? tileWord(i.status), detail].filter(Boolean).join(t("team.join"));
+  const extra = (i.extra ?? []).filter((s): s is string => !!s);
+  return [i.name, i.role, i.word ?? tileWord(i.status), detail, ...extra].filter(Boolean).join(t("team.join"));
 }
+
+/** Per-member offline timestamp ("As of 14:02") when a tile was last seen live, or null when unknown. */
+export const memberAsOfLine = (asOfMs: number | null | undefined): string | null =>
+  asOfMs == null ? null : t("team.tile.asOf", { time: hhmm(new Date(asOfMs)) });
 
 /** A shop with more members than this scrolls its grid, and the members at work come first (the flow's "Many members"). */
 export const MANY_MEMBERS = 8;

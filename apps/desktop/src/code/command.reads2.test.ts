@@ -7,7 +7,7 @@ import { kitDecide } from "@manut/member-grants";
 import { readCommand, type Where } from "./command";
 import { ON_THIS_MAC } from "./ask";
 
-const root = "/Users/fon/baanmali-preorder";
+const root = "/Users/fon/northlight-portal";
 const at: Where = { cwd: root, root, home: "/Users/fon", branch: "kit/promptpay-qr" };
 
 type Want = "alone" | "ask";
@@ -62,7 +62,7 @@ describe("an address a project file names, fetched by a read (part 11)", () => {
         ["helm template web oci://registry.example/charts/web", "ask"],
         ["helm template web ./charts/web -f values.yaml", "alone"],
         ["helm template web ./chart --set image.tag=1.2", "alone"],
-        ["helm template web /Users/fon/baanmali-preorder/chart", "alone"],
+        ["helm template web /Users/fon/northlight-portal/chart", "alone"],
         ["helm template web chart", "alone"],
         ["helm template ./chart --generate-name", "alone"],
         ["helm template web ./chart -n shop --kube-context dev", "alone"],

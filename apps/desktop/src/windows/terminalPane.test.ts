@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const h = vi.hoisted(() => {
   /** The shell host's books: every call the panel's terminal makes of it, in order. */
   const shell = {
-    starts: [] as { cwd: string | null; cols: number; rows: number; script?: unknown; kept?: boolean }[],
+    starts: [] as { cwd: string | null; cols: number; rows: number; script?: unknown; kept?: boolean | "local" }[],
     outs: [] as ((d: Uint8Array | string) => void)[],
     exits: [] as ((code: number | null) => void)[],
     writes: [] as [number, string][],
@@ -30,7 +30,7 @@ const h = vi.hoisted(() => {
 
 vi.mock("../terminal/host", () => ({
   getShellHost: () => ({
-    start: async (cwd: string | null, cols: number, rows: number, onData: (d: Uint8Array | string) => void, onExit: (code: number | null) => void, _shell?: string, script?: unknown, kept?: boolean) => {
+    start: async (cwd: string | null, cols: number, rows: number, onData: (d: Uint8Array | string) => void, onExit: (code: number | null) => void, _shell?: string, script?: unknown, kept?: boolean | "local") => {
       h.shell.starts.push({ cwd, cols, rows, script, kept });
       h.shell.outs.push(onData);
       h.shell.exits.push(onExit);
@@ -208,8 +208,8 @@ const awayPanes = () => getTermPanel().tabs.flatMap((t) => t.panes.filter((p) =>
 describe("a panel pane's shell, in the panel", () => {
   it("runs through the pane's owner as a TERMINALS terminal's does: the person's keys, the size it was started at, and the credit for its output", async () => {
     await firstPane();
-    // the shell was asked for once, at the size the panel's terminal had, and not kept by the helper (it runs in the app)
-    expect(h.shell.starts).toEqual([{ cwd: "/work", cols: 60, rows: 12, script: undefined, kept: undefined }]);
+    // The shell was asked for once, at the size the panel's terminal had, and kept locally in the app across page reloads rather than in the helper (item 214b).
+    expect(h.shell.starts).toEqual([{ cwd: "/work", cols: 60, rows: 12, script: undefined, kept: "local" }]);
     const text = "hello\r\n\x1b[32mgreen\x1b[0m\r\n한글";
     print(0, text);
     await until(() => rowsOf(h.made[0])[0] === "hello", "the output to be drawn");

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { KitWordsProvider } from "@manut/ui-kit";
 import { unlistedName } from "../lib/lead";
 import "../theme/fonts.css";
@@ -30,19 +30,8 @@ import { Palette } from "../palette/Palette";
 import { KeySheet } from "../keysheet/KeySheet";
 import { LaneSwitcher } from "../code/LaneSwitcher";
 import { SettingsView } from "./SettingsView";
-import { AutomationsPage } from "../pages/Automations";
-import { PluginsPage } from "../pages/Plugins";
-import { TasksPage } from "../tasks/TasksPage";
+import { LazyBoundary, PageFallback, retryableLazy, type RetryableLazy } from "./PageFallback";
 import { HomePage } from "../pages/HomePage";
-import { NeedsPage } from "../pages/NeedsPage";
-import { TeamPage } from "../pages/TeamPage";
-import { CodePage } from "../pages/CodePage";
-import { ArtifactsPage } from "../pages/ArtifactsPage";
-import { CustomizePage } from "../pages/CustomizePage";
-import { HistoryPage } from "../pages/HistoryPage";
-import { CanvasHost } from "../canvas/CanvasHost";
-import { ActivityPage } from "../pages/ActivityPage";
-import { UpdatesPage } from "../pages/UpdatesPage";
 import { Onboarding } from "../onboarding/Onboarding";
 import { isFirstRunOpen } from "../onboarding/flow";
 import { ImportPast, useImportOffer } from "../importPast/ImportPast";
@@ -68,17 +57,24 @@ const SessionView = lazy(() => import("../sessions/SessionView").then((m) => ({ 
 const SessionPanel = lazy(() => import("../sessions/SessionPlans").then((m) => ({ default: m.SessionPanel })));
 // The bottom terminal panel (Ctrl+`) loads the first time it opens, then stays mounted so hidden shells keep running.
 const TerminalPanel = lazy(() => import("../terminal/Panel").then((m) => ({ default: m.TerminalPanel })));
-
-/** The side menu's pages (src/sidebar/menu.ts), each filling the main column while it is the view. Home is New's page. */
-const MENU_PAGE_VIEWS: Record<MenuPage, () => React.JSX.Element> = {
-  home: HomePage,
-  needs: NeedsPage,
-  team: TeamPage,
-  code: CodePage,
-  artifacts: ArtifactsPage,
-  customize: CustomizePage,
-  history: HistoryPage,
+// Secondary desktop pages and the job canvas load lazily on first open so they stay out of the first-render bundle (Perf Plan #9).
+// Each uses retryableLazy + LazyBoundary so a failed chunk load stays isolated to that route and Retry starts a fresh import.
+const LAZY_SECONDARY_PAGES: Record<Exclude<MenuPage, "home"> | "automations" | "plugins" | "tasks" | "updates" | "activity", RetryableLazy> = {
+  needs: retryableLazy(() => import("../pages/NeedsPage").then((m) => ({ default: m.NeedsPage }))),
+  team: retryableLazy(() => import("../pages/TeamPage").then((m) => ({ default: m.TeamPage }))),
+  code: retryableLazy(() => import("../pages/CodePage").then((m) => ({ default: m.CodePage }))),
+  artifacts: retryableLazy(() => import("../pages/ArtifactsPage").then((m) => ({ default: m.ArtifactsPage }))),
+  customize: retryableLazy(() => import("../pages/CustomizePage").then((m) => ({ default: m.CustomizePage }))),
+  history: retryableLazy(() => import("../pages/HistoryPage").then((m) => ({ default: m.HistoryPage }))),
+  automations: retryableLazy(() => import("../pages/Automations").then((m) => ({ default: m.AutomationsPage }))),
+  plugins: retryableLazy(() => import("../pages/Plugins").then((m) => ({ default: m.PluginsPage }))),
+  tasks: retryableLazy(() => import("../tasks/TasksPage").then((m) => ({ default: m.TasksPage }))),
+  updates: retryableLazy(() => import("../pages/UpdatesPage").then((m) => ({ default: m.UpdatesPage }))),
+  activity: retryableLazy(() => import("../pages/ActivityPage").then((m) => ({ default: m.ActivityPage }))),
 };
+type CanvasHostProps = { inert?: boolean; onOver?: (over: boolean) => void };
+const CanvasHost = retryableLazy<CanvasHostProps>(() => import("../canvas/CanvasHost").then((m) => ({ default: m.CanvasHost })));
+const EMPTY_PROPS: Record<string, never> = {};
 
 export function App() {
   const s = useStore();
@@ -114,6 +110,29 @@ export function App() {
   // A canvas in a room too narrow for both is drawn over the page (item 325), so the page under it takes no focus, as under
   // Settings: Shift+Tab out of the canvas would otherwise reach a chat control nobody can see. Beside it, both take the keys.
   const [covered, setCovered] = useState(false);
+  // Mount CanvasHost lazily only while a job canvas is open so CanvasHost and JobCanvas stay out of the initial bundle
+  // and closing the canvas tears down any failed-load boundary cleanly (once loaded, React.lazy resolves synchronously).
+  const canvasOpen = s.ui.canvas !== null;
+  // Capture the opener element synchronously when the canvas transitions closed -> open before CanvasHost suspends, so
+  // if focus slips to document.body while the lazy chunk loads we still restore focus to the original opener on close.
+  const prevCanvasOpen = useRef(canvasOpen);
+  const canvasOpener = useRef<HTMLElement | null>(null);
+  if (canvasOpen && !prevCanvasOpen.current) {
+    const active = typeof document !== "undefined" ? document.activeElement : null;
+    canvasOpener.current = active instanceof HTMLElement && active !== document.body ? active : null;
+  }
+  prevCanvasOpen.current = canvasOpen;
+  useEffect(() => {
+    if (canvasOpen) return;
+    const opener = canvasOpener.current;
+    canvasOpener.current = null;
+    if (!opener || !opener.isConnected || opener.closest("[inert]")) return;
+    const at = document.activeElement;
+    // Restore only if CanvasPane's unmount fallback landed on body or composer instead of the captured opener.
+    if (!at || at === document.body || (at !== opener && at.getAttribute("data-testid") === "composer")) {
+      opener.focus();
+    }
+  }, [canvasOpen]);
   const shown = settingsOpen ? (s.ui.under ?? (s.ui.back === "session" && !s.ui.session ? "chat" : s.ui.back)) : s.ui.view;
   // the terminal panel's next tab starts in the open thread's folder (the bot's main chat: home)
   const threadCwd = shown === "chat" && bot && s.ui.thread ? ((s.threads[bot.name] ?? []).find((r) => r.thread === s.ui.thread)?.cwd ?? null) : null;
@@ -142,7 +161,10 @@ export function App() {
   const panelMax = panelOpen && !onSession && s.ui.panelMax;
   const Details = slots.detailsPanel;
   const close = () => s.togglePanel(false);
-  const MenuPageView = isMenuPage(shown) ? MENU_PAGE_VIEWS[shown] : null;
+  const lazyPageEntry =
+    shown !== "home" && (isMenuPage(shown) || shown === "automations" || shown === "plugins" || shown === "tasks" || shown === "updates" || shown === "activity")
+      ? LAZY_SECONDARY_PAGES[shown]
+      : null;
 
   // the side menu's width and whether it shows, on the window (sidebar/SideEdge.tsx)
   const [sideDrag, setSideDrag] = useSideDrag();
@@ -173,7 +195,7 @@ export function App() {
       <Sidebar />
       <SideResizer drag={sideDrag} onDrag={setSideDrag} />
       <SideShow />
-      <main className="main" inert={panelMax} aria-hidden={panelMax || undefined}>
+      <main className="main" tabIndex={-1} inert={panelMax} aria-hidden={panelMax || undefined}>
         {/* while everyone is paused, on every page, first in the page: Resume is the first thing the keyboard reaches in the page, after the
             side menu, which comes before every page (item 327; docs/design/redesign/flows/team.md, "Keyboard and screen reader") */}
         <PauseBanner />
@@ -186,23 +208,27 @@ export function App() {
             element either way, so opening a canvas never redraws the chat (its draft, its scroll, a turn streaming in). */}
         <div className={`stage${s.ui.canvas ? " on" : ""}`} data-testid="stage">
         <div className="stage-page" inert={settingsOpen || (covered && !!s.ui.canvas)}>
-        {MenuPageView ? <MenuPageView /> : shown === "automations" ? (
-          <AutomationsPage />
-        ) : shown === "plugins" ? (
-          <PluginsPage />
-        ) : shown === "tasks" ? (
-          <TasksPage />
-        ) : shown === "updates" ? (
-          <UpdatesPage />
-        ) : shown === "activity" ? (
-          <ActivityPage />
+        {shown === "home" ? (
+          <HomePage />
+        ) : lazyPageEntry ? (
+          <LazyBoundary entry={lazyPageEntry} props={EMPTY_PROPS} routeKey={shown} fallback={<PageFallback />} />
         ) : shown === "session" ? (
           <Suspense fallback={null}>
             <SessionView />
           </Suspense>
         ) : <Chat />}
         </div>
-        <CanvasHost inert={settingsOpen} onOver={setCovered} />
+        {canvasOpen && (
+          <div className="stage-canvas-slot" style={{ display: "contents" }} inert={settingsOpen} data-testid="canvas-slot">
+            <LazyBoundary
+              entry={CanvasHost}
+              props={{ inert: settingsOpen, onOver: setCovered }}
+              routeKey="canvas"
+              fallback={null}
+              errorTestId="canvas-failed"
+            />
+          </div>
+        )}
         </div>
         {term.mounted && (
           <Suspense fallback={null}>

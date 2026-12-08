@@ -193,7 +193,7 @@ function Check({ on, onClick, id, label, labelledby, describedby }: { on: boolea
   );
 }
 
-function ExportDialog({ log, p }: { log: Log; p: ActivityViewProps }) {
+function ExportDialog({ log, p, onClose }: { log: Log; p: ActivityViewProps; onClose: () => void }) {
   const x = p.exporting;
   const rows = exportEvents(log.events, x, p.nowMs).length;
   const none = x.kinds.length === 0;
@@ -204,12 +204,12 @@ function ExportDialog({ log, p }: { log: Log; p: ActivityViewProps }) {
       role="dialog"
       aria-labelledby="exp-title"
       aria-describedby="exp-desc"
-      onKeyDown={(e) => e.key === "Escape" && p.onExport({ type: "close" })}
+      onKeyDown={(e) => e.key === "Escape" && onClose()}
       data-testid="act-export-dialog"
     >
       <div className="dh">
         <h3 id="exp-title">{t("act.exp.title")}</h3>
-        <button type="button" className="ib" aria-label={t("pn.close")} onClick={() => p.onExport({ type: "close" })} data-testid="act-export-close">
+        <button type="button" className="ib" aria-label={t("pn.close")} onClick={onClose} data-testid="act-export-close">
           <Icon name="x" />
         </button>
       </div>
@@ -277,7 +277,7 @@ function ExportDialog({ log, p }: { log: Log; p: ActivityViewProps }) {
       <div className="dfoot">
         <span className="mut count">{none ? t("act.exp.noKind") : rows === 1 ? t("act.exp.row1") : t("act.exp.rows", { n: rows })}</span>
         <span className="dbtns">
-          <button type="button" className="btn ghost" onClick={() => p.onExport({ type: "close" })} data-testid="act-export-cancel">
+          <button type="button" className="btn ghost" onClick={onClose} data-testid="act-export-cancel">
             {t("act.exp.cancel")}
           </button>
           <button type="button" className="btn dark" aria-disabled={none} onClick={() => !none && p.onDownload()} data-testid="act-export-go">
@@ -385,6 +385,22 @@ function dayWhen(atSec: number, nowMs: number): "today" | "yesterday" | "earlier
 }
 
 export function ActivityView(p: ActivityViewProps) {
+  const exportOpen = Boolean(p.exporting?.open);
+  const exportTriggerRef = useRef<HTMLButtonElement>(null);
+  const wasExportOpen = useRef(exportOpen);
+  useEffect(() => {
+    if (wasExportOpen.current && !exportOpen && typeof document !== "undefined") {
+      if (!document.activeElement || document.activeElement === document.body) {
+        exportTriggerRef.current?.focus();
+      }
+    }
+    wasExportOpen.current = exportOpen;
+  }, [exportOpen]);
+  const closeExport = () => {
+    // Move focus back to the trigger button before unmounting the dialog so keyboard focus never drops to document.body.
+    exportTriggerRef.current?.focus();
+    p.onExport({ type: "close" });
+  };
   const log = p.load.kind === "ready" ? p.load.value : null;
   const f = p.filters;
   const visible = log ? filterEvents(log.events, f, p.nowMs, kindLabel) : [];
@@ -427,7 +443,16 @@ export function ActivityView(p: ActivityViewProps) {
           data-testid="act-find"
         />
       </form>
-      <button type="button" className="btn" aria-haspopup="dialog" aria-expanded={p.exporting.open} aria-controls="act-export" onClick={() => p.onExport({ type: p.exporting.open ? "close" : "open" })} data-testid="act-export">
+      <button
+        ref={exportTriggerRef}
+        type="button"
+        className="btn"
+        aria-haspopup="dialog"
+        aria-expanded={p.exporting.open}
+        aria-controls="act-export"
+        onClick={() => (p.exporting.open ? closeExport() : p.onExport({ type: "open" }))}
+        data-testid="act-export"
+      >
         <Icon name="arrow-down-to-line" />
         {t("act.export")}
       </button>
@@ -525,11 +550,15 @@ export function ActivityView(p: ActivityViewProps) {
               {t("act.clear")}
             </button>
           )}
+          {/* Keep the polite live region mounted so screen readers announce "Downloaded" as soon as a save finishes (item 237v). */}
+          <p className={p.exporting.saved ? "act-saved" : "vh"} role="status" aria-live="polite" data-testid="act-export-saved">
+            {p.exporting.saved ? t("act.exp.downloaded") : ""}
+          </p>
           {/* A runtime that keeps no fixed span says null, and the page then claims none. */}
           {log.keptMonths !== null && <span className="mut kept">{t("act.kept", { n: log.keptMonths })}</span>}
         </div>
       </div>
-      {p.exporting.open && <ExportDialog log={log} p={p} />}
+      {p.exporting.open && <ExportDialog log={log} p={p} onClose={closeExport} />}
       <div className="split">
         <div className="list" data-arrive="activity" data-arrive-rows=".rowl.ev">
           {days.map((d) => {
@@ -608,6 +637,25 @@ export function ActivityPage() {
   });
   const [filters, onFilter] = useReducer(filterReduce, NO_FILTERS);
   const [exporting, onExport] = useReducer(exportReduce, EXPORT_START);
+  const saving = useRef(false);
+  const scopeGen = useRef(0);
+  const shopId = s.shops.current;
+  const lastShop = useRef(shopId);
+  // Invalidate any in-flight save on unmount so a late resolution never updates unmounted state.
+  useEffect(() => {
+    return () => {
+      scopeGen.current += 1;
+      saving.current = false;
+    };
+  }, []);
+  // Switching workspaces clears the previous workspace's "Downloaded" line and drops any in-flight save from it.
+  useEffect(() => {
+    if (lastShop.current === shopId) return;
+    lastShop.current = shopId;
+    scopeGen.current += 1;
+    saving.current = false;
+    onExport({ type: "clearSaved" });
+  }, [shopId]);
   const [picked, setPicked] = useState<string | null>(null);
   // Which customers' messages are showing is this page's and no one else's: it is not kept, so leaving the page hides them.
   const [shown, setShown] = useState<ReadonlySet<string>>(() => new Set());
@@ -659,12 +707,28 @@ export function ActivityPage() {
       exporting={exporting}
       onExport={onExport}
       onDownload={() => {
-        if (state.kind !== "ready") return;
-        void downloadCsv(state.value.events, exporting, Date.now(), activityWords(nameOf)).then((r) => {
-          if (r === "not_yet") onExport(SAVE_NOT_YET);
-          else if (r === "failed") onExport(SAVE_FAILED);
-          else if (r === "saved") onExport({ type: "close" });
-        });
+        if (state.kind !== "ready" || saving.current) return;
+        saving.current = true;
+        const gen = scopeGen.current;
+        void downloadCsv(state.value.events, exporting, Date.now(), activityWords(nameOf))
+          .then((r) => {
+            if (scopeGen.current !== gen) return;
+            if (r === "not_yet") onExport(SAVE_NOT_YET);
+            else if (r === "failed") onExport(SAVE_FAILED);
+            else if (r === "saved") {
+              // Move focus to the Export CSV button before closing the dialog so focus never falls to document.body.
+              if (typeof document !== "undefined") {
+                const dialog = document.querySelector<HTMLElement>('[data-testid="act-export-dialog"]');
+                if (dialog?.contains(document.activeElement)) {
+                  document.querySelector<HTMLElement>('[data-testid="act-export"]')?.focus();
+                }
+              }
+              onExport({ type: "saved" });
+            }
+          })
+          .finally(() => {
+            if (scopeGen.current === gen) saving.current = false;
+          });
       }}
       onBack={() => s.closeSettings()}
       onRetry={() => {

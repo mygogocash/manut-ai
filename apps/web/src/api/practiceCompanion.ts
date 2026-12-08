@@ -23,6 +23,8 @@ export type PracticeCompanion = {
   read(shop: string): WebAnswer;
   page(shop: string, id: string, page?: { before?: string; limit?: number }): WebAnswer;
   send(shop: string, text: string, file?: { name: string; text: string }): WebAnswer;
+  /// Read-only view of the practice segments and messages for in-memory practice search (item 348c).
+  entries(shop: string): readonly { id: string; title: string; updatedAt: number; messages: readonly { id: string; text: string; at: number; fileName?: string }[] }[];
 };
 
 /// Manut's one answer in practice.
@@ -136,6 +138,21 @@ export function practiceCompanion(now: () => number, shops: readonly WebShop[]):
       const answer: Kept = { id: `m${live.messages.length + 2}`, from: "buddy", text: PRACTICE_ANSWER, at: at + 1 };
       live.messages.push(mine, answer);
       return { status: 200, body: { thread: view(live), message: message(mine), answer: message(answer), costSatang: 0 } };
+    },
+
+    entries(shop) {
+      const segments = byShop.get(shop) ?? [];
+      return segments.map((segment) => ({
+        id: segment.id,
+        title: segment.messages[0]?.text.slice(0, 60) ?? "",
+        updatedAt: segment.messages.at(-1)?.at ?? segment.createdAt,
+        messages: segment.messages.map((m) => ({
+          id: m.id,
+          text: m.text,
+          at: m.at,
+          ...(m.file ? { fileName: m.file.name } : {}),
+        })),
+      }));
     },
   };
 }

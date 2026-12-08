@@ -11,7 +11,7 @@ import { askId } from "../src/app/asks";
 import { ManutThread, passable, timelineOf } from "../src/app/ManutThread";
 import type { Tone } from "../src/app/AskCard";
 import { readNeeds, type Ask, type NeedsRead } from "../src/app/needs";
-import { en as s } from "../src/app/strings";
+import { appEn as s } from "@manut/mobile-ui";
 import { stubApi } from "./helpers";
 
 const NOW = Date.parse("2026-12-05T03:00:00Z");
@@ -50,7 +50,7 @@ describe("the Manut tab's conversation", () => {
     show(api, needs);
     await waitFor(() => expect(order()).toContain("cht-practice-2/m4"));
     const shown = order();
-    // The live segment's messages were said 50, 49, 15 and 14 minutes ago; Baan Mali's late-parcel reply was asked 25 minutes
+    // The live segment's messages were said 50, 49, 15 and 14 minutes ago; Northlight Studio's late-parcel reply was asked 25 minutes
     // ago and Khao Soi Nimman's opening hours 18 minutes ago, so both sit between m2 and m3.
     const at = (key: string) => shown.indexOf(key);
     expect(at("cht-practice-2/m2")).toBeLessThan(at("ask:practice-bm-late"));
@@ -164,7 +164,7 @@ describe("the Manut tab's conversation", () => {
     await act(async () => {
       fireEvent.click(within(form).getByRole("button", { name: s.companion.passOn("Lek") }));
     });
-    expect(within(form).getByRole("alert").textContent).toBe(s.companion.passOnBadNote);
+    expect(within(form).getByRole("status").textContent).toBe(s.companion.passOnBadNote);
     expect(passOn).not.toHaveBeenCalled();
   });
 
@@ -852,6 +852,27 @@ describe("what review of #569 found", () => {
   });
 });
 
+describe("a summary inserted among the messages already read (CodeRabbit, #575)", () => {
+  it("keeps a reader at the end at the end", async () => {
+    const { api, needs } = await world();
+    const props = { s, api, shops: PRACTICE_SHOPS, needs, answered: new Map(), busy: null, live: true, onAnswer: vi.fn(), onPassedOn: vi.fn(), now: NOW };
+    let height = 5000;
+    const spy = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(() => height);
+    try {
+      const view = render(<ManutThread {...props} briefs={[]} />);
+      await screen.findAllByTestId("companion-ask");
+      const scroller = screen.getByTestId("companion-scroll");
+      expect(scroller.scrollTop).toBe(5000);
+      // The summary lands between two messages, so the last entry and the message count are as they were.
+      height = 6000;
+      view.rerender(<ManutThread {...props} briefs={[{ id: "s-mid", text: "A quiet day.", at: NOW - 30 * 60_000 }]} />);
+      expect(scroller.scrollTop).toBe(6000);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
+
 describe("item crfd: CodeRabbit on #569", () => {
   it("shows the latest answer's warning on a settled card, not an earlier revision's", async () => {
     const { api, needs } = await world();
@@ -874,5 +895,39 @@ describe("item crfd: CodeRabbit on #569", () => {
     render(<ManutThread s={s} api={api} shops={PRACTICE_SHOPS} needs={needs} answered={laterWarning} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />);
     const again = (await screen.findAllByTestId("companion-settled")).find((el) => el.getAttribute("data-ask") === settled.approval.record.request.id)!;
     expect(within(again).getByTestId("companion-settled-outcome").textContent).toBe("The second answer's error.");
+  });
+});
+
+describe("item 342c: shared ManutThread workspace isolation", () => {
+  it("never applies an answer from one workspace to a different workspace's request with the same id", async () => {
+    const { api, needs } = await world();
+    if (!needs.ok) throw new Error("needs");
+    const first = needs.asks[0]!;
+    const second: Ask = {
+      shop: PRACTICE_SHOPS[1]!,
+      approval: structuredClone(first.approval),
+    };
+    const answered = new Map([[askId(first.approval), { outcome: { kind: "decided", approved: true, action: "confirmed" } as never, tone: "ok" as Tone, text: s.sent, ask: first }]]);
+    render(
+      <ManutThread
+        s={s}
+        api={api}
+        shops={PRACTICE_SHOPS}
+        needs={{ ...needs, asks: [first, second], recent: [] }}
+        answered={answered}
+        busy={null}
+        live
+        onAnswer={vi.fn()}
+        onPassedOn={vi.fn()}
+        now={NOW}
+      />,
+    );
+    const cards = await screen.findAllByTestId("companion-ask");
+    expect(cards).toHaveLength(2);
+    // First workspace's card is settled (no buttons); second workspace's card with the identical request id stays open.
+    const settledCard = cards.find((el) => el.textContent?.includes(first.shop.name))!;
+    const openCard = cards.find((el) => el.textContent?.includes(second.shop.name))!;
+    expect(within(settledCard).queryByRole("button", { name: s.approve })).toBeNull();
+    expect(within(openCard).getByRole("button", { name: s.approve })).toBeTruthy();
   });
 });

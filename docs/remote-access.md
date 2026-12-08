@@ -737,9 +737,9 @@ installed iPhone web app opens the socket, what Android Chrome asks, and how fas
   keychain record each time the shell reads or writes it, and keeps Work's 15 minutes for each channel on its own clock,
   renewed when an act is done, ended with the channel, forgotten when the switch turns off or the page starts its server
   again. A request goes on only when the page and the shell both say yes, and the stricter passkey of the two is asked;
-  a shell that cannot answer refuses. What it does not yet stop is a script in the page that never asks it: the
-  channel's keys and every act are still in the page, and moving them into the shell is the rest of item 206 (row
-  206c), after which a paired phone's session also survives the page reloading.
+  a shell that cannot answer refuses. What it does not yet stop is a script in the page that never asks it: every act
+  is still in the page. Since item 206c the channel's keys are the shell's; the roads and the acts are row 206d, after
+  which a paired phone's session also survives the page reloading.
 - **The passkey check in the core** (item 206b, `src-tauri/src/remote_passkey.rs`, asked through `shellChallenges` in
   `src/remote/coreGate.ts`). In the desktop app the shell issues every one-use challenge a phone signs: for Allow, for
   an answer to a question, and for each Work act that asks for Face ID. It checks each answer against the passkey in
@@ -754,8 +754,25 @@ installed iPhone web app opens the socket, what Android Chrome asks, and how fas
   once, through approval-core. How far this reaches differs (item 206b-f): only Work's 15 minutes are out of the page's
   reach, since the shell begins them itself. An Allow and an answer to a question still settle in the page, which asks
   the shell (`#checkPasskey` in `serve.ts`) and then settles, so a script injected into the page could skip the asking;
-  for them the shell's check is defence in depth until row 206c moves the channel and its acts into the shell. The relying party is the API origin the page names when it builds its server; the web
+  for them the shell's check is defence in depth until row 206d moves the acts into the shell (206c moved only the channel's keys and records). The relying party is the API origin the page names when it builds its server; the web
   build keeps the page's own `DecisionChallenges`.
+- **The channel in the core** (item 206c, `src-tauri/src/remote_channel.rs`, asked through `shellSessions` in
+  `src/remote/coreChannel.ts`). In the desktop app the shell holds each phone's K, learned from its keychain record
+  each time the shell reads or writes it, and the page is never handed K again by a read (a phone paired in the run still has its K in the page's vault until that phone is removed or the page reloads; turning phone access off does not empty it). The shell answers every hello, checks
+  every finish and keeps each open channel: the page hands it each frame that arrives and is handed each whole message,
+  and hands it each message to send and is handed the frames. The handshake and the records are `session.ts`,
+  `keys.ts` and `channel.ts`, ported step for step with the same limits (frames of 65,532 bytes, messages of 4 MiB,
+  2^24 records a direction), and `remote_channel_vector.json`, written from the package, holds both sides to the same
+  bytes. A session has an id the shell draws, never a road's stream number. The shell keeps at most 32 at once and at
+  most 4 for one device, handshakes included (`busy` past either), refuses the finish of a handshake after 10 seconds (`closed`) and drops it from its table when the next hello or finish
+  arrives, refuses a hello that names another device than the one the road opened
+  its stream for (`unauthenticated`), refuses a hello while the switch is off (read under the table's lock), and ends
+  a phone's sessions when the record no longer keeps it or keeps it with another K; every session ends with the
+  switch, when the page's host stops, and with each new server (item 206e). The device id travels in clear in every
+  hello, so the per-device limit is what keeps someone who saw one from taking every other phone's places. Pairing still
+  makes K in the page, which hands it to the shell to keep, and the roads (the relay's socket in the page, the doors'
+  events over a Tauri channel), the API origin and the simulator acts are still the page's, so a session does not yet
+  survive the page reloading (row 206d). The web build's preview answers with the package itself, as before.
 - **A text file with a message, and Seen** (item 343b, `docs/decisions/343b-mac-read-attach.md`). `send_file` carries
   the words and one text file, `{ name, text }`: a name of up to 120 characters on one line with no double quote, and 1
   to 20,000 characters of text (the cloud chat's own limits). It is `send`'s act, so it has `send`'s row in the table:

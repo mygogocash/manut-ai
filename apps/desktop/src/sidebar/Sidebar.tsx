@@ -58,11 +58,19 @@ import { ChatList, type RecentItem } from "./ChatList";
 import { WorkspaceMenu } from "./WorkspaceMenu";
 import { MoreMenu } from "./MoreMenu";
 import { AccountMenu } from "./AccountMenu";
+import { spentKey, useBudget } from "./budget";
 
 export type { RecentItem } from "./ChatList";
 
 /** A row that opens a place (Search opens ⌘K and More its menu, so they are not among these). */
 export type PlaceRow = Exclude<SideRow, "search" | "more">;
+
+/** Highest visible number drawn in the Needs you pill (matches the Dock badge cap); higher counts show "99+" while the
+ *  button's accessible name keeps the exact count (item 237v). */
+export const NEEDS_CAP = 99;
+
+/** Visible text of the Needs you count pill: exact up to 99, then "99+". */
+export const needsCountText = (n: number): string => (n > NEEDS_CAP ? `${NEEDS_CAP}+` : String(n));
 
 const WORDS: Record<Exclude<SideRow, "more">, Key> = {
   new: "menu.newChat",
@@ -175,12 +183,14 @@ export function SideMenu({
   const row = (r: Exclude<SideRow, "more">) => {
     const words = t(WORDS[r]);
     const key = ROW_KEY[r];
+    const needsLabel = r === "needs" && needs > 0 ? t(needs === 1 ? "menu.needsAriaOne" : "menu.needsAria", { label: words, n: needs }) : undefined;
     return (
       <button
         key={r}
         type="button"
         className="nav"
         aria-current={current === r ? "page" : undefined}
+        aria-label={needsLabel}
         {...(key ? keyed(words, key) : {})}
         onClick={() => (r === "search" ? onSearch() : onRow(r))}
         data-testid={`menu-${r}`}
@@ -190,7 +200,7 @@ export function SideMenu({
         <span className="nav-t">{words}</span>
         {r === "needs" && needs > 0 && (
           <span className="cnt" data-testid="menu-needs-count">
-            {needs}
+            {needsCountText(needs)}
           </span>
         )}
       </button>
@@ -313,6 +323,8 @@ export function Sidebar() {
   const current = currentRow(s.ui, s.selectedBot, lead);
   // the lanes are read only while the code mode is open, where they are drawn
   const lanes = useMenuLanes(current === "code", !side.hidden);
+  // the month's AI spend and cap of the workspace shown, on Connected only, read again after a turn reports a cost (item 247b)
+  const budget = useBudget(s.shops.current, spentKey(s.chats));
   return (
     <>
       <RowsWatcher />
@@ -349,6 +361,7 @@ export function Sidebar() {
         onNewWorkspace={() => s.openSettings("developer")}
         lanes={{ groups: lanes.groups, marks: lanes.marks, open: s.ui.view === "session" ? s.ui.session : null, onOpen: openLane }}
         machines={<MachineRows variant="menu" />}
+        budget={budget}
         foot={
           <>
             {/* A chip when the home folder's volume is low on space (src/lib/disk.ts), and nothing while it is fine. */}

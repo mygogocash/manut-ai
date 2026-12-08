@@ -7,7 +7,7 @@
 // and Retry), or the session's end (`ended`: a 401, or a 403 that is not the route's own owner-only rule), which the frame
 // hands to the account so it checks the session the way item 341c does, and nothing is read again by itself.
 import type { CloudAnswer, CloudClient, CloudResult } from "./client";
-import type { CompanionApi, WebAnswer } from "./companion";
+import { refusalOf, type CompanionApi, type CompanionRefusal, type WebAnswer } from "./companion";
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => !!v && typeof v === "object" && !Array.isArray(v);
@@ -30,7 +30,13 @@ export function companionApi(client: CloudClient): CompanionApi {
   return {
     companion: (shop) => of(client.companion(shop)),
     thread: (shop, id, page) => of(client.thread(shop, id, page)),
-    send: (input) => of(client.companionSend(input.shop, input.text)),
+    send: async (input) => {
+      const read = await client.companionSend(input.shop, input.text, input.file);
+      if (read.ok) return read.value;
+      // Once a send left the device, either a lost connection ("offline") or an unreadable body ("failed", such as a
+      // gateway error page after the server committed) is unconfirmed, never a definite server refusal.
+      throw new Error(read.refusal.kind);
+    },
   };
 }
 
@@ -78,6 +84,30 @@ export function taskThreadsOf(body: Obj): CloudThread[] | null {
   return out.toSorted((a, b) => b.at - a.at);
 }
 
+/** Whether one chat still exists on the server from `GET /v1/web/chat/threads/{id}?shop=`: only 404 `thread_not_found`
+ *  proves the chat is gone; a valid 200 page means it still exists; anything else (offline, 5xx, other 404, malformed 200)
+ *  is `unknown`, and an ended session is `ended` for the account check. */
+export type ThreadPresence = "exists" | "gone" | "unknown" | "ended";
+
+export function threadPresenceOf(result: CloudResult<CloudAnswer>, threadId?: string): ThreadPresence {
+  if (!result.ok) return "unknown";
+  const answer = result.value;
+  if (endsSession(answer)) return "ended";
+  if (answer.status === 404 && isObj(answer.body) && answer.body.error === "thread_not_found") return "gone";
+  if (
+    answer.status === 200 &&
+    isObj(answer.body) &&
+    isObj(answer.body.thread) &&
+    typeof answer.body.thread.id === "string" &&
+    (threadId === undefined ? answer.body.thread.id.length > 0 : answer.body.thread.id === threadId) &&
+    Array.isArray(answer.body.messages) &&
+    answer.body.messages.every((m) => messageOf(m) !== null && isObj(m) && msOf(m.at) !== null)
+  ) {
+    return "exists";
+  }
+  return "unknown";
+}
+
 /** A message of a cloud conversation, as a page draws it. */
 export interface CloudMessage {
   readonly id: string;
@@ -92,19 +122,58 @@ export interface ThreadPage {
   readonly next: string | null;
 }
 
+const messageOf = (m: unknown): CloudMessage | null =>
+  !isObj(m) || !plainId(m.id) || typeof m.text !== "string" || (m.from !== "owner" && m.from !== "buddy") ? null : { id: m.id, from: m.from, text: m.text, at: msOf(m.at) ?? 0 };
+
 export function threadPageOf(body: Obj): ThreadPage | null {
   if (!Array.isArray(body.messages)) return null;
   const messages: CloudMessage[] = [];
   for (const m of body.messages) {
-    if (!isObj(m) || !plainId(m.id) || typeof m.text !== "string" || (m.from !== "owner" && m.from !== "buddy")) continue;
-    messages.push({ id: m.id, from: m.from, text: m.text, at: msOf(m.at) ?? 0 });
+    const one = messageOf(m);
+    if (one) messages.push(one);
   }
   return { messages, next: plainId(body.next) ? body.next : null };
 }
 
+/** Why a reply to a task chat was not taken: the lifelong conversation's refusals, and the two a task chat adds. */
+export type TaskReplyRefusal = CompanionRefusal | "thread_full" | "thread_gone";
+
+/** What a reply came to: written (with the messages the server wrote, the person's and Manut's answer), refused with the
+ *  server's word (nothing was written), or unknown (no answer came, so the words may or may not have been written). */
+export type TaskReply =
+  | { ok: true; written: readonly CloudMessage[]; thread: string }
+  | { ok: false; kind: "refused"; why: TaskReplyRefusal }
+  | { ok: false; kind: "unknown" };
+
+/** The reply to one task chat, through the shared client. A write is never sent again by the client or here: an answer that
+ *  did not come is `unknown`, and the caller reads the chat before the person tries again (CodeRabbit's rule 7). */
+export async function replyToTask(client: CloudClient, workspace: string, thread: string, text: string): Promise<TaskReply> {
+  const sent = await client.chatSend(workspace, thread, text);
+  if (!sent.ok) return { ok: false, kind: "unknown" };
+  const { status, body } = sent.value;
+  if (status === 200) {
+    // A 200 whose body is not an object (null, an array, a number) is still a write that happened: nothing in it is trusted
+    // and the caller reads the chat to see it (CodeRabbit rule 9: every input shape).
+    const obj = isObj(body) ? body : {};
+    const written = [messageOf(obj.message), messageOf(obj.answer)].filter((one): one is CloudMessage => one !== null);
+    const named = isObj(obj.thread) && typeof obj.thread.id === "string" ? obj.thread.id : null;
+    return { ok: true, written, thread: named ?? "" };
+  }
+  const error = isObj(body) && typeof body.error === "string" ? body.error : "";
+  // The API turns a failed commit into this 503 after the model answered, so the two messages may already be stored: it
+  // does not prove the reply was refused, and the person must read the chat before trying again (CodeRabbit rule 7).
+  if (status === 503 && error === "chat_unavailable") return { ok: false, kind: "unknown" };
+  if (status === 404 && error === "thread_not_found") return { ok: false, kind: "refused", why: "thread_gone" };
+  if (status === 409 && error === "thread_full") return { ok: false, kind: "refused", why: "thread_full" };
+  return { ok: false, kind: "refused", why: refusalOf({ status, body }) };
+}
+
+/** Whether a refusal is the session's end, which the account checks. */
+export const replyEndsSession = (why: TaskReplyRefusal): boolean => why === "signed_out" || why === "session_ended";
+
 /** The kinds of Manut's updates (docs/pilot-api.md, "Manut's updates"). A kind this build does not know is left out, since
  *  it has no sentence to say it with. */
-export const FEED_KINDS = ["job.done", "job.failed", "routine.done", "routine.failed", "night.replied", "team.paused_long", "device.new", "budget.near"] as const;
+export const FEED_KINDS = ["job.done", "job.failed", "routine.done", "routine.failed", "night.replied", "team.paused_long", "device.new", "budget.near", "summary", "summary.skipped"] as const;
 export type FeedKind = (typeof FEED_KINDS)[number];
 const KINDS: ReadonlySet<string> = new Set(FEED_KINDS);
 
@@ -121,12 +190,41 @@ export interface FeedPost {
   readonly count: number | null;
   readonly hours: number | null;
   readonly percent: number | null;
+  /** What tapping the post opens, by kind alone: the ids it names are not kept, since the phone has no page of a job or a
+   *  routine to open them on (item 341g, `destinationOf`). Null when the post names none this build knows. */
+  readonly opens: FeedOpens | null;
+  /** A daily summary's words (item 333b), masked and capped by the API; null on every other kind, which has none. */
+  readonly text: string | null;
+}
+
+/** What a post opens, as the API names it (docs/pilot-api.md, "Manut's updates"). */
+export type FeedOpens = "task" | "routine" | "people" | "team" | "budget";
+
+const opensOf = (v: unknown): FeedOpens | null => {
+  if (!isObj(v) || Object.keys(v).length !== 1) return null;
+  if (plainId(v.task)) return "task";
+  if (plainId(v.routine)) return "routine";
+  return v.page === "people" || v.page === "team" || v.page === "budget" ? v.page : null;
+};
+
+/** The places the phone's frame can take a post to. */
+export type FeedPlace = "manut" | "more" | "settings";
+
+/** Where a post goes on the phone, by what it opens. The phone has no page for one job or one routine, so a job's end opens
+ *  the Manut tab, where the team's work is told and its requests wait; a routine opens More, where the controls are; the
+ *  app's own pages open Settings where the host has it. A place the host does not have gives null, and the post is read
+ *  only, never a tap that goes nowhere. */
+export function destinationOf(opens: FeedOpens | null, has: { settings: boolean }): FeedPlace | null {
+  if (opens === null) return null;
+  if (opens === "task") return "manut";
+  if (opens === "routine") return "more";
+  return has.settings ? "settings" : null;
 }
 
 const count = (v: unknown): number | null => (typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : null);
 
 /** The posts of a `GET /v1/web/feed` answer, newest first, and where the page after starts. Only the counts a sentence says
- *  are kept of `params`; its ids, codes and `opens` are not, since the card opens nothing yet. */
+ *  are kept of `params`, and of `opens` only its kind; ids and codes are not. */
 export function feedOf(body: Obj): { posts: FeedPost[]; next: string | null } | null {
   if (!Array.isArray(body.posts)) return null;
   const posts: FeedPost[] = [];
@@ -135,18 +233,23 @@ export function feedOf(body: Obj): { posts: FeedPost[]; next: string | null } | 
     if (typeof p.member !== "string" || !Object.hasOwn(MEMBERS, p.member)) continue;
     const at = msOf(p.at);
     if (at === null) continue;
+    // A summary is its words, so one without any has nothing to say and is left out (item 350a).
+    const text = p.kind === "summary" ? (typeof p.text === "string" && p.text.trim() !== "" ? p.text : null) : null;
+    if (p.kind === "summary" && text === null) continue;
     const params = isObj(p.params) ? p.params : {};
-    posts.push({ id: p.id, kind: p.kind as FeedKind, member: p.member as Member, at, count: count(params.count), hours: count(params.hours), percent: count(params.percent) });
+    posts.push({ id: p.id, kind: p.kind as FeedKind, member: p.member as Member, at, count: count(params.count), hours: count(params.hours), percent: count(params.percent), opens: opensOf(p.opens), text });
   }
   return { posts, next: plainId(body.next) ? body.next : null };
 }
 
 /** The feed's words, by the desktop's `mfeed` keys (item 333a), so the phone says each kind as the desktop does. The host
  *  hands them over (apps/phone hands `apps/desktop/src/i18n/en/mfeed.ts`); a host with none shows no feed card. */
-export type FeedWords = Readonly<Record<`mfeed.kind.${FeedKind}` | "mfeed.title" | "mfeed.empty" | "mfeed.failed" | "mfeed.retry" | "mfeed.loading", string>>;
+export type FeedWords = Readonly<Record<`mfeed.kind.${Exclude<FeedKind, "summary">}` | "mfeed.title" | "mfeed.empty" | "mfeed.failed" | "mfeed.retry" | "mfeed.loading", string>>;
 
 /** A post's one sentence, its `{slot}`s filled from the post alone. */
 export function feedSentence(words: FeedWords, post: FeedPost): string {
+  // A summary says its own words; every other kind says its one sentence.
+  if (post.kind === "summary") return post.text ?? "";
   const slots: Record<string, string> = { who: MEMBERS[post.member] };
   if (post.count !== null) slots.count = String(post.count);
   if (post.hours !== null) slots.hours = String(post.hours);

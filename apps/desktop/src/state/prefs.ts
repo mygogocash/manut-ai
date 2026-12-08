@@ -2,7 +2,7 @@
 // tolerantly, and the first state built from it. Split out of store.ts (item 125d), which re-exports what it
 // exported before.
 import { readLang } from "../i18n";
-import { firstRunEntry, ONBOARDED_KEY, startFlow } from "../onboarding/flow";
+import { FIRST_RUN_ASK_KEY, FIRST_RUN_RESUME_KEY, firstRunEntry, ONBOARDED_KEY, parseFirstRunAsk, parseFirstRunResume, startFlow } from "../onboarding/flow";
 import { parseShop, SHOP_KEY } from "../onboarding/shop";
 import type { Bot } from "../lib/protocol";
 import { isThemeId } from "../theme/themes";
@@ -162,10 +162,23 @@ export function writeStored(key: string, value: string): void {
   }
 }
 
+/** Drops `key` from localStorage if storage is available, swallowing quota or security errors. */
+export function removeStored(key: string): void {
+  try {
+    if (typeof localStorage !== "undefined") localStorage.removeItem(key);
+  } catch {
+    /* no storage */
+  }
+}
+
 export function initialState(): AppState {
+  const onboarded = readStored(ONBOARDED_KEY);
   const shop = parseShop(readStored(SHOP_KEY));
-  // A first run opens on the setup's Welcome, holding whatever an earlier run kept before it was quit halfway.
-  const entry = firstRunEntry(readStored(ONBOARDED_KEY));
+  // A first run closed mid-way reopens on the same question holding its draft (item 329b); without a resume snapshot,
+  // it opens on Welcome holding whatever an earlier run saved.
+  const resume = onboarded === "1" ? null : parseFirstRunResume(readStored(FIRST_RUN_RESUME_KEY), shop);
+  const entry = firstRunEntry(onboarded, resume);
+  const firstRunAsk = parseFirstRunAsk(readStored(FIRST_RUN_ASK_KEY), shop, onboarded);
   return {
     conn: "closed",
     hello: null,
@@ -208,8 +221,11 @@ export function initialState(): AppState {
       pluginsBot: null,
       lang: readLang(),
       shop,
-      firstRun: entry ? startFlow(entry, shop) : null,
+      firstRun: entry ? startFlow(entry, resume?.draft ?? shop) : null,
       hello: null,
+      addMemberDraft: null,
+      customizeTab: null,
+      firstRunAsk,
     },
   };
 }

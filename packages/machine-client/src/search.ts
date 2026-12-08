@@ -1,6 +1,6 @@
 /// Finding words in a machine's chats (item 348b, docs/remote-access.md, "Search"): the one rule both sides use. The Mac's
 /// page answers a paired phone's `search` with it (apps/desktop/src/remote/search.ts), Practice mode's pretend Mac answers
-/// with it too (apps/web/src/app/mac/practice.ts), and a client reads the answer with `readFound`. Only words travel in the
+/// with it too (packages/mobile-ui/src/mac/practice.ts), and a client reads the answer with `readFound`. Only words travel in the
 /// request and only short masked snippets in the answer; neither side writes either down.
 ///
 /// The matching rule is the API's (item 348a, apps/api/src/search-match.ts on its branch), lifted here so a chat on the Mac
@@ -71,6 +71,17 @@ export function readQuery(value: unknown): string | null {
 export function readLimit(value: unknown): number | null {
   if (value === undefined) return SEARCH_LIMIT;
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 1 && value <= SEARCH_MAX_LIMIT ? value : null;
+}
+
+/// Which texts of a machine's chats a search reads: everything (`all`), only waiting asks (`waiting`), or only non-waiting
+/// chat content (`chats`, titles, messages and settled asks). Filtering before counting hits toward `limit` prevents waiting
+/// asks from starving chat history when the caller asked for Chats alone.
+export type MacSearchScope = "all" | "waiting" | "chats";
+
+/// A request's `scope`: absent is `"all"`; otherwise `"all"`, `"waiting"`, or `"chats"`, or null.
+export function readScope(value: unknown): MacSearchScope | null {
+  if (value === undefined) return "all";
+  return value === "all" || value === "waiting" || value === "chats" ? value : null;
 }
 
 /// Where `needle` (already folded) first appears among `chars`, as character indices, or null.
@@ -153,10 +164,19 @@ export interface SearchChat {
   readonly texts: readonly SearchText[];
 }
 
-/// Searches `chats` for `q`: every waiting ask first, newest first, then everything else newest first across every chat,
-/// merged by time so no chat is read ahead of a newer text in another. It stops when `limit` hits are found (not partial),
-/// or at a bound with texts unread (partial). `now` is the machine's clock in milliseconds; `mask` is the app's masker.
-export function searchChats(chats: readonly SearchChat[], q: string, options: { limit: number; now: () => number; mask: (text: string) => string }): SearchFound {
+/// Searches `chats` for `q`: under `"all"` (the default), every waiting ask first, newest first, then everything else newest
+/// first across every chat, merged by time so no chat is read ahead of a newer text in another. Under `"waiting"` only waiting
+/// asks are read; under `"chats"` waiting asks are skipped before counting hits toward `limit` so matching chat history is
+/// never crowded out by waiting asks. Stops when `limit` hits are found (not partial), or at a bound with texts unread
+/// (partial). `now` is the machine's clock in milliseconds; `mask` is the app's masker.
+export function searchChats(
+  chats: readonly SearchChat[],
+  q: string,
+  options: { limit: number; scope?: MacSearchScope; now: () => number; mask: (text: string) => string },
+): SearchFound {
+  const scope = options.scope ?? "all";
+  const wantWaiting = scope !== "chats";
+  const wantRest = scope !== "waiting";
   const needle = foldQuery(q);
   const began = options.now();
   const waiting: { chat: string; at: SearchText }[] = [];
@@ -165,8 +185,11 @@ export function searchChats(chats: readonly SearchChat[], q: string, options: { 
   for (const c of chats) {
     const others: SearchText[] = [];
     for (const t of c.texts) {
-      if (t.kind === "ask" && t.waiting) waiting.push({ chat: c.chat, at: t });
-      else others.push(t);
+      if (t.kind === "ask" && t.waiting) {
+        if (wantWaiting) waiting.push({ chat: c.chat, at: t });
+      } else if (wantRest) {
+        others.push(t);
+      }
     }
     others.sort((a, b) => a.ts - b.ts);
     if (others.length) rest.push({ chat: c.chat, texts: others });

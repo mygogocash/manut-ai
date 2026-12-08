@@ -1,7 +1,7 @@
 // A New session chat (draft): which agent and folder it opens on, that nothing starts until the first message,
 // that the first message becomes the agent's first prompt in the folder chosen, and that closing a draft starts
 // nothing.
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AGENTS, draftAgent, draftFolder, folderChoices, INSTALL, installLine, lastAgent, menuOrder, menuParts, missingNote, registerAcp, rowModel, type AcpRow, type AgentInfo, type Recent, type SessionRec } from "./agents";
 import shellList from "./mockAcpAgents.json";
 import { MockHost, type MockCall } from "./host";
@@ -133,9 +133,17 @@ function setup(installed = ["claude", "codex", "omh", "grok"], recent: Recent[] 
   return { ss, store, calls, storage, g };
 }
 
-const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms);
 
 describe("a New session chat", () => {
+  // Drive MockHost's scripted startup and reply timers deterministically without real wall-clock sleeps.
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.clearAllTimers();
+    vi.useRealTimers();
+  });
   it("opens at once on the last agent and folder, starts nothing, and is reused while it is open", async () => {
     const { ss, store, calls } = setup(undefined, [rec("codex", "/w/api", 2), rec("claude", "/w/web", 1)]);
     const id = ss.draft();
@@ -170,7 +178,7 @@ describe("a New session chat", () => {
     expect(r).toMatchObject({ status: "running", view: "chat", cwd: "/w/bot", agentSession: "session-8c11e2bc-9f55-4bcb-a597-19ea472184e8" });
     expect(calls().filter((c) => c.op === "start")).toEqual([]);
     expect(calls().find((c) => c.op === "chat.start")).toMatchObject({ agent: "dsh", cwd: "/w/bot" });
-    expect(store.getState().chats[`agent:${id}`].messages.map((m) => m.text)).toEqual(["Remember PLUM-42.", "(mock DSH) You said: Remember PLUM-42."]);
+    expect(store.getState().chats[`agent:${id}`].messages.map((m) => m.text)).toEqual(["Remember PLUM-42.", "(DSH, Practice) You said: Remember PLUM-42."]);
     // another DSH session starts a harness session of its own (no id carried over)
     ss.close(id);
     const again = ss.draft("dsh");

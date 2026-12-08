@@ -4,8 +4,9 @@
 //!
 //! The shell reads here, makes the folder when the page's Show folder asks for it, writes one NEW file when the form's
 //! Save asks ([`write_new`], item 271), and replaces one file when the form's Save is an edit ([`replace`], item 271b), only
-//! while that file is still the very text the form opened. It never renames or deletes a file in the folder, so a file it
-//! cannot read stays exactly as the person left it, listed with the reason:
+//! while that file is still the very text the form opened. Item 271c adds the page's Delete ([`remove`]) and Rename
+//! ([`rename`]), each only while the file is still the text the card showed and never through a link. Nothing else deletes or
+//! renames a file in the folder, so a file it cannot read stays exactly as the person left it, listed with the reason:
 //!
 //! - only the folder's own files are read: dot-files and subfolders are left alone, and so is a file whose name does not
 //!   end in `.json` (a note or a README beside the workflows is not a workflow);
@@ -238,6 +239,19 @@ pub fn replace(home: &Path, name: &str, text: &str, was: &str) -> Result<PathBuf
     if text.len() as u64 > FILE_MAX {
         return Err("too_big");
     }
+    let (dir, dst) = unchanged(home, name, was)?;
+    let tmp = stage(&dir, name, text).map_err(|_| "unwritable")?;
+    if std::fs::rename(&tmp, &dst).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        return Err("unwritable");
+    }
+    Ok(dst)
+}
+
+/// The folder and the path of the file `name`, once it is found to be a plain file, never reached through a link, whose text
+/// still has the SHA-256 `was`. The one check [`replace`], [`remove`] and [`rename`] share, so none of them can act on a file
+/// the person has not looked at in its present text. Codes: `link`, `missing`, `changed`, `unwritable`.
+fn unchanged(home: &Path, name: &str, was: &str) -> Result<(PathBuf, PathBuf), &'static str> {
     let dir = folder(home);
     for p in [home.join(".manut"), dir.clone()] {
         if std::fs::symlink_metadata(&p).is_ok_and(|m| m.file_type().is_symlink()) {
@@ -261,11 +275,50 @@ pub fn replace(home: &Path, name: &str, text: &str, was: &str) -> Result<PathBuf
     if now.len() as u64 > FILE_MAX || sha2::Sha256::digest(&now).iter().map(|b| format!("{b:02x}")).collect::<String>() != was {
         return Err("changed");
     }
-    let tmp = stage(&dir, name, text).map_err(|_| "unwritable")?;
-    if std::fs::rename(&tmp, &dst).is_err() {
-        let _ = std::fs::remove_file(&tmp);
+    Ok((dir, dst))
+}
+
+/// The page's Delete (item 271c): removes the workflow file `name`, only while it is still the text whose SHA-256 is `was`, the
+/// digest the card was drawn from, so a file the person's editor or an agent changed since is never deleted unread. Then the
+/// file's allowance goes too, so a file written under that name again is never allowed by it (an allowance is bound to a digest
+/// as well, so this is a second guard). When the allowance record cannot be changed the file is still gone and the answer is
+/// still Ok: the allowance of a file that is not there runs nothing. Codes: `name`, `link`, `missing`, `changed`, `unwritable`.
+pub fn remove(home: &Path, name: &str, was: &str) -> Result<(), &'static str> {
+    if !plain_name(name) {
+        return Err("name");
+    }
+    let (_, dst) = unchanged(home, name, was)?;
+    std::fs::remove_file(&dst).map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { "missing" } else { "unwritable" })?;
+    let _ = disallow(home, name);
+    Ok(())
+}
+
+/// The page's Rename (item 271c): moves the workflow file `from` to the name `to`, only while `from` is still the text whose
+/// SHA-256 is `was`, and answers the new path. The new name is hard-linked to the file first, which fails when the name is taken
+/// (`exists`), so a person's own file is never overwritten, not even by a race, and the old name is removed only after the new
+/// one stands: a failure leaves the file under its old name, or under both for a moment, never under none. The text is not
+/// changed, so its digest is the same, but an allowance is kept by file name: the old name's goes and the new name has none, so
+/// the person allows it again under its new name. Codes: `name`, `exists`, `link`, `missing`, `changed`, `unwritable`.
+pub fn rename(home: &Path, from: &str, to: &str, was: &str) -> Result<PathBuf, &'static str> {
+    if !plain_name(from) || !plain_name(to) || from == to {
+        return Err("name");
+    }
+    let (dir, src) = unchanged(home, from, was)?;
+    let dst = dir.join(to);
+    if std::fs::symlink_metadata(&dst).is_ok() {
+        return Err("exists");
+    }
+    match std::fs::hard_link(&src, &dst) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Err("exists"),
+        Err(_) => return Err("unwritable"),
+    }
+    if std::fs::remove_file(&src).is_err() {
+        // only the link this call made is taken back, so the file stays under the name the person knows
+        let _ = std::fs::remove_file(&dst);
         return Err("unwritable");
     }
+    let _ = disallow(home, from);
     Ok(dst)
 }
 
@@ -769,6 +822,127 @@ mod tests {
         assert_eq!(replace(&h.0, "l.json", "x", &was), Err("link"));
     }
 
+    fn hex_of(t: &str) -> String {
+        digest_of(t)
+    }
+
+    /// An allowance the shell kept for `file`, as `allow` would have written it, without needing a repository to check.
+    fn keep_allowance(h: &Home, file: &str, text: &str) {
+        let mut all = allowances(&h.0).unwrap();
+        all.insert(file.to_string(), Allowance { digest: hex_of(text), project: "/p/q".to_string(), at: 1 });
+        save(&h.0, all).unwrap();
+    }
+
+    #[test]
+    fn a_delete_removes_a_file_only_while_it_is_the_text_the_card_was_read_from_and_drops_its_allowance() {
+        let h = Home::new("remove");
+        write_new(&h.0, "a.json", "old\n").unwrap();
+        write_new(&h.0, "b.json", "other\n").unwrap();
+        keep_allowance(&h, "a.json", "old\n");
+        keep_allowance(&h, "b.json", "other\n");
+        // changed elsewhere since the card was read: refused, and the file stays
+        assert_eq!(remove(&h.0, "a.json", &hex_of("older\n")), Err("changed"));
+        assert!(folder(&h.0).join("a.json").exists());
+        assert!(allowances(&h.0).unwrap().contains_key("a.json"));
+        // the text the card showed: gone, with its allowance and no other file's
+        assert_eq!(remove(&h.0, "a.json", &hex_of("old\n")), Ok(()));
+        assert!(!folder(&h.0).join("a.json").exists());
+        assert_eq!(allowances(&h.0).unwrap().keys().collect::<Vec<_>>(), vec!["b.json"]);
+        // a second delete of the same file is told it is not there, and nothing else changes
+        assert_eq!(remove(&h.0, "a.json", &hex_of("old\n")), Err("missing"));
+        assert_eq!(std::fs::read_to_string(folder(&h.0).join("b.json")).unwrap(), "other\n");
+        // no temporary leftover
+        assert_eq!(std::fs::read_dir(folder(&h.0)).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_delete_refuses_a_bad_name_and_a_folder_that_is_not_a_file() {
+        let h = Home::new("remove-bad");
+        let dir = h.dir();
+        std::fs::create_dir_all(dir.join("d.json")).unwrap();
+        for bad in ["a.txt", ".a.json", "../a.json", "a/b.json", ""] {
+            assert_eq!(remove(&h.0, bad, "0"), Err("name"), "{bad}");
+        }
+        assert_eq!(remove(&h.0, "d.json", "0"), Err("missing"));
+        assert!(dir.join("d.json").is_dir());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_delete_and_a_rename_never_follow_a_link() {
+        let h = Home::new("remove-link");
+        let dir = h.dir();
+        let real = h.0.join("elsewhere.json");
+        std::fs::write(&real, "keep").unwrap();
+        std::os::unix::fs::symlink(&real, dir.join("l.json")).unwrap();
+        assert_eq!(remove(&h.0, "l.json", &hex_of("keep")), Err("link"));
+        assert_eq!(rename(&h.0, "l.json", "m.json", &hex_of("keep")), Err("link"));
+        assert_eq!(std::fs::read_to_string(&real).unwrap(), "keep");
+        assert!(std::fs::symlink_metadata(dir.join("l.json")).is_ok());
+        assert!(!dir.join("m.json").exists());
+        // a folder that is a link is not touched
+        std::fs::remove_dir_all(&dir).unwrap();
+        std::os::unix::fs::symlink(h.0.join("nowhere"), &dir).unwrap();
+        assert_eq!(remove(&h.0, "l.json", &hex_of("keep")), Err("link"));
+        assert_eq!(rename(&h.0, "l.json", "m.json", &hex_of("keep")), Err("link"));
+    }
+
+    #[test]
+    fn a_rename_moves_the_file_unchanged_and_never_onto_a_name_that_is_taken() {
+        let h = Home::new("rename");
+        write_new(&h.0, "a.json", "one\n").unwrap();
+        write_new(&h.0, "b.json", "two\n").unwrap();
+        keep_allowance(&h, "a.json", "one\n");
+        // a name that is taken: refused, both files stay as they were
+        assert_eq!(rename(&h.0, "a.json", "b.json", &hex_of("one\n")), Err("exists"));
+        assert_eq!(std::fs::read_to_string(folder(&h.0).join("a.json")).unwrap(), "one\n");
+        assert_eq!(std::fs::read_to_string(folder(&h.0).join("b.json")).unwrap(), "two\n");
+        // the file changed elsewhere since the card was read: refused
+        assert_eq!(rename(&h.0, "a.json", "c.json", &hex_of("older\n")), Err("changed"));
+        assert!(!folder(&h.0).join("c.json").exists());
+        // a file that is not there is never made
+        assert_eq!(rename(&h.0, "z.json", "c.json", &hex_of("")), Err("missing"));
+        // the move: the same text under the new name, nothing under the old, no leftover, and no allowance under either name
+        let path = rename(&h.0, "a.json", "c.json", &hex_of("one\n")).unwrap();
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "one\n");
+        assert!(!folder(&h.0).join("a.json").exists());
+        assert_eq!(names(&read(&h.0)), vec![("b.json", None), ("c.json", None)]);
+        assert!(allowances(&h.0).unwrap().is_empty());
+        assert_eq!(std::fs::read_dir(folder(&h.0)).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn a_rename_refuses_a_bad_name_on_either_side_and_the_same_name() {
+        let h = Home::new("rename-bad");
+        write_new(&h.0, "a.json", "one").unwrap();
+        for bad in ["a.txt", ".b.json", "../b.json", "b/c.json", "b c.json", ""] {
+            assert_eq!(rename(&h.0, "a.json", bad, &hex_of("one")), Err("name"), "to {bad}");
+            assert_eq!(rename(&h.0, bad, "b.json", &hex_of("one")), Err("name"), "from {bad}");
+        }
+        assert_eq!(rename(&h.0, "a.json", "a.json", &hex_of("one")), Err("name"));
+        assert_eq!(names(&read(&h.0)), vec![("a.json", None)]);
+    }
+
+    #[test]
+    fn two_renames_of_one_file_to_one_name_at_once_leave_one_file_and_one_refusal() {
+        for round in 0..20 {
+            let h = Home::new(&format!("rename-race{round}"));
+            write_new(&h.0, "a.json", "one").unwrap();
+            write_new(&h.0, "b.json", "two").unwrap();
+            let home = h.0.clone();
+            let go = |from: &'static str, was: &'static str| {
+                let home = home.clone();
+                std::thread::spawn(move || rename(&home, from, "c.json", &digest_of(was)))
+            };
+            let (x, y) = (go("a.json", "one"), go("b.json", "two"));
+            let mut got = [x.join().unwrap().is_ok(), y.join().unwrap().is_ok()];
+            got.sort();
+            assert_eq!(got, [false, true], "round {round}");
+            // the loser kept its own file, the winner's is under the new name, and nothing is lost
+            assert_eq!(read(&h.0).files.len(), 2, "round {round}");
+        }
+    }
+
     /// Item 91: every folder a workflow's `project` may name, as the disk has it, and what the check says of each. Only a
     /// repository's own top folder, written as its real path and narrower than the home folder and the app's own, passes.
     #[cfg(unix)]
@@ -1046,7 +1220,7 @@ mod tests {
         let d = put(&home, "nightly.json", &text);
         lane::own_dir(&home.join(".manut")).unwrap();
         let lock = home.join(".manut").join(ALLOW_LOCK);
-        let other = fs::OpenOptions::new().read(true).write(true).create(true).open(&lock).unwrap();
+        let other = fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&lock).unwrap();
 
         let (h, w) = (home.clone(), s(&web));
         let (meanwhile, allowed) = while_held(&other, &home, move || allow(&h, "nightly.json", &d, &w, 7).map(|_| ()));

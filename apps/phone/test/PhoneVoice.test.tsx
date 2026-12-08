@@ -4,11 +4,12 @@
 import type { MacBackend, MacLink, Message } from "@manut/machine-client";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { practiceBackend } from "../../web/src/app/mac/practice";
+import { practiceBackend } from "@manut/mobile-ui";
 import { standIn } from "../../../packages/mobile-ui/test/voiceStandIn";
 import { PHONE_MOST, grantFloor } from "../src/grantFloor";
 import { PhoneFrame } from "../src/host";
 import { phoneStrings, phoneWords } from "../src/strings";
+import { quickTimers, withNormalTimers } from "./quickTimers";
 
 const held = vi.hoisted(() => ({ engines: null as unknown }));
 vi.mock("../src/voice", () => ({ phoneVoice: () => held.engines }));
@@ -44,9 +45,9 @@ function recording(backend: MacBackend, sent: Message[]): MacBackend {
 }
 
 function show() {
-  const pretend = practiceBackend({ paired: true, grant: PHONE_MOST });
+  const pretend = practiceBackend({ paired: true, grant: PHONE_MOST, timers: quickTimers });
   const sent: Message[] = [];
-  render(<PhoneFrame s={s} words={phoneWords} backend={recording(grantFloor(pretend), sent)} practice={pretend} />);
+  render(<PhoneFrame s={s} words={phoneWords} backend={withNormalTimers(recording(grantFloor(pretend), sent))} practice={pretend} />);
   return { sent };
 }
 const home = async () => {

@@ -25,6 +25,11 @@ export interface CanvasPaneProps {
   shows?: string;
   /** told whether the canvas covers the page (a room too narrow for both), so the page behind it can take no focus */
   onOver?: (over: boolean) => void;
+  /** Optional Escape handler run before closing the canvas (for example, Esc twice to stop a working job). Returning
+   *  true keeps the canvas open because the key was consumed here. */
+  onEscape?: (e: KeyboardEvent<HTMLElement>) => boolean;
+  /** Called on any non-Escape key pressed inside the canvas so a pending Esc-twice window disarms cleanly. */
+  onOtherKey?: () => void;
   children: ReactNode;
 }
 
@@ -35,7 +40,7 @@ function giveBack(to: Element | null) {
   back?.focus();
 }
 
-export function CanvasPane({ label, onClose, inert, shows, onOver, children }: CanvasPaneProps) {
+export function CanvasPane({ label, onClose, inert, shows, onOver, onEscape, onOtherKey, children }: CanvasPaneProps) {
   const pane = useRef<HTMLElement>(null);
   const [width, setWidth] = useState<number | null>(readCanvasWidth);
   const [roomW, setRoomW] = useState<number | null>(null);
@@ -64,7 +69,9 @@ export function CanvasPane({ label, onClose, inert, shows, onOver, children }: C
   // The room the chat and the canvas share is the stage around them: its width says how wide the canvas may be, and whether
   // both fit at all.
   useLayoutEffect(() => {
-    const room = pane.current?.parentElement;
+    // The nearest `.stage`, not the parent: App puts an inert `display: contents` slot between them, and an element with
+    // no box measures zero wide, which would leave the canvas never covering and never sized.
+    const room = pane.current?.closest<HTMLElement>(".stage") ?? pane.current?.parentElement;
     if (!room) return;
     const read = () => setRoomW(room.getBoundingClientRect().width);
     read();
@@ -118,7 +125,16 @@ export function CanvasPane({ label, onClose, inert, shows, onOver, children }: C
       data-testid="canvas"
       data-over={over || undefined}
       onKeyDown={(e) => {
-        if (e.key !== "Escape" || e.defaultPrevented || composing(e)) return;
+        if (composing(e)) return;
+        if (e.key !== "Escape") {
+          onOtherKey?.();
+          return;
+        }
+        if (e.defaultPrevented) return;
+        if (onEscape?.(e)) {
+          e.preventDefault();
+          return;
+        }
         e.preventDefault();
         onClose();
       }}

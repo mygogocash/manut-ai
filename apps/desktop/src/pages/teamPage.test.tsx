@@ -180,7 +180,7 @@ describe("empty and helping", () => {
 
   it("lists a helper's shop under its owner's name, with no Add, no Pause and no tile for adding", () => {
     setLang("en");
-    const html = draw(<TeamView members={[lead]} helped={{ name: "Baan Mali", owner: "Fon" }} pause={ready()} add={add} />);
+    const html = draw(<TeamView members={[lead]} helped={{ name: "Northlight Studio", owner: "Fon" }} pause={ready()} add={add} />);
     expect(html).not.toContain('data-testid="team-add-open"');
     expect(html).not.toContain('data-testid="team-add-tile"');
     expect(html).not.toContain('data-testid="pause-open"');
@@ -313,7 +313,7 @@ describe("pause everyone, in the top bar", () => {
   });
 
   it("leaves the top bar empty where there is nobody to pause and nothing to add: a person who only helps", () => {
-    const html = draw(<TeamView members={[lead]} pause={ready({ members: [] })} helped={{ name: "Baan Mali", owner: "Fon" }} />);
+    const html = draw(<TeamView members={[lead]} pause={ready({ members: [] })} helped={{ name: "Northlight Studio", owner: "Fon" }} />);
     expect(html).not.toContain('data-testid="team-add-open"');
     expect(html).not.toContain('data-testid="pause-open"');
   });
@@ -435,7 +435,7 @@ describe("telling a screen reader", () => {
   });
 
   it("is there for a person who only helps too, since a tile of Manut's can change there", () => {
-    expect(draw(<TeamView members={[lead]} helped={{ name: "Baan Mali", owner: "Fon" }} />)).toContain('data-testid="team-say"');
+    expect(draw(<TeamView members={[lead]} helped={{ name: "Northlight Studio", owner: "Fon" }} />)).toContain('data-testid="team-say"');
   });
 });
 
@@ -493,5 +493,56 @@ describe("in every language", () => {
       expect(words(html), lang).not.toMatch(/\bteam\.[a-z]+|\bpause\.[a-z]+|\brow\.[a-z]+|\bface\.[a-z]+/);
       expect(tag(html, "team-nam"), lang).toContain("aria-label=");
     }
+  });
+});
+
+describe("Item 327b tile additions (Needs LINE, per-member offline time, phone top menu)", () => {
+  it("renders persistent Needs LINE / Needs a sign-in outside .tt-main with a Connect button and includes it in the tile label", () => {
+    setLang("en");
+    const html = draw(
+      <TeamView
+        members={[
+          lead,
+          member({ name: "nam", displayName: "Nam", needsSignIn: "line", onConnect: noop }),
+          member({ name: "pim", displayName: "Pim", needsSignIn: "other", onConnect: noop }),
+        ]}
+        pause={ready()}
+      />,
+    );
+    expect(html).toContain('data-testid="team-needs-signin-nam"');
+    expect(words(html)).toContain("Needs LINE");
+    expect(html).toContain('data-testid="team-connect-nam"');
+    expect(html).toContain('data-testid="team-needs-signin-pim"');
+    expect(words(html)).toContain("Needs a sign-in");
+    expect(tag(html, "team-nam")).toContain("Needs LINE");
+    // Connect button must sit OUTSIDE .tt-main (never nested inside the tile button).
+    const namRow = html.slice(html.indexOf('data-testid="team-row-nam"'), html.indexOf('data-testid="team-row-pim"'));
+    expect(namRow.indexOf("</button>")).toBeLessThan(namRow.indexOf('data-testid="team-connect-nam"'));
+  });
+
+  it("renders per-member offline As of HH:MM on tiles only while offline, and renders the phone overflow trigger", () => {
+    setLang("en");
+    const t1 = new Date(2026, 11, 5, 14, 2).getTime();
+    const t2 = new Date(2026, 11, 5, 13, 45).getTime();
+    const offHtml = draw(
+      <TeamView
+        members={[
+          { ...lead, asOf: t1 },
+          member({ name: "nam", displayName: "Nam", asOf: t2 }),
+        ]}
+        load="offline"
+        asOf={t1}
+        pause={ready()}
+        add={add}
+      />,
+    );
+    expect(after(offHtml, 'data-testid="team-asof-buddy"')).toMatch(/^As of 14:02/);
+    expect(after(offHtml, 'data-testid="team-asof-nam"')).toMatch(/^As of 13:45/);
+    expect(tag(offHtml, "team-nam")).toContain("As of 13:45");
+    expect(offHtml).toContain('data-testid="team-top-menu-open"');
+    const onlineHtml = draw(
+      <TeamView members={[{ ...lead, asOf: t1 }, member({ name: "nam", displayName: "Nam", asOf: t2 })]} load="ready" pause={ready()} add={add} />,
+    );
+    expect(onlineHtml).not.toContain('data-testid="team-asof-nam"');
   });
 });

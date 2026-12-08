@@ -41,7 +41,8 @@ import { approvalsRoute, type ApprovalsEnv } from "./approvals";
 import { sha256Hex } from "./auth";
 import { readBodyBytes, readJsonBody } from "./body";
 import { ownerVaultRoute } from "./browser-control";
-import { chatRoute, type ChatEnv } from "./chat";
+import { chatRoute, MESSAGE_BODY_BYTES, type ChatEnv } from "./chat";
+import { chatLinksRoute } from "./chat-links";
 import { MESSAGE_ID, THREAD_ID } from "./chat-store";
 import { isValidTenant } from "./companies";
 import { emailExchange, emailSignIn, type EmailSignInEnv } from "./email-code";
@@ -75,6 +76,8 @@ export type WebSessionFlags = () => Promise<{
   officeCloud: boolean;
   officeExternalWrites: boolean;
   buddyChat: boolean;
+  /// Chat links' switch (chat-links.ts). Optional, so a caller that never proxies a chat link need not read it; absent is off.
+  chatLinks?: boolean;
 }>;
 
 export const SIGN_IN_COOKIE = "__Host-manut-sign-in";
@@ -107,8 +110,9 @@ const MAX_BODY_BYTES = 16 * 1024;
 const DELETION_BODY_BYTES = 32 * 1024;
 /// Chat thread removal bodies carry at most 64 KB in chat.ts, plus room for the `shop` selector field here.
 const CHAT_REMOVAL_BODY_BYTES = 64 * 1024 + 512;
-/// Chat messages may carry an attached text file up to 192 KB in chat.ts, plus room for the `shop` selector field here.
-const CHAT_MESSAGE_BODY_BYTES = 192 * 1024 + 512;
+/// Chat messages may carry a text file, or a picture or a PDF as base64 (item 238j3), up to chat.ts's own message limit, plus room
+/// for the `shop` selector field here, so the two limits never disagree.
+const CHAT_MESSAGE_BODY_BYTES = MESSAGE_BODY_BYTES + 512;
 /// A token of the lifted auth: 32 random bytes in hex (auth-object.ts, `randomToken`).
 const LIFTED_TOKEN = /^[0-9a-f]{64}$/;
 /// The device id this route mints for a sign-in: `web-` and a UUID. The page never names one.
@@ -171,6 +175,10 @@ const callApprovals = (env: WebSessionEnv, _ctx: ExecutionContext, flags: WebSes
   (request, url) => approvalsRoute(request, url, env, flags);
 const callChat = (env: WebSessionEnv, _ctx: ExecutionContext, flags: WebSessionFlags): InnerCall =>
   (request, url) => chatRoute(request, url, env, flags);
+/// Chat links (chat-links.ts): the list, the ask to share one conversation and its decision, and a stop (item 331f), so
+/// a device with no desktop runtime, the phone, shares through the same server-held ask the desktop uses.
+const callChatLinks = (env: WebSessionEnv, _ctx: ExecutionContext, flags: WebSessionFlags): InnerCall =>
+  (request, url) => chatLinksRoute(request, url, env, async () => ({ chatLinks: (await flags()).chatLinks === true }));
 const callRoutines = (env: WebSessionEnv, ctx: ExecutionContext, _flags: WebSessionFlags): InnerCall =>
   (request, url) => routinesRoute(request, url, env, ctx);
 const callMemory = (env: WebSessionEnv, ctx: ExecutionContext, _flags: WebSessionFlags): InnerCall =>
@@ -237,6 +245,18 @@ const SHOP_ROUTES: ReadonlyMap<string, ShopRouteEntry> = new Map([
       target: callChat,
     },
   }],
+  // The workspace's model menu with each model's price (items 238i and 238ic): the same read and the same pick as the
+  // desktop's, with the owner's session. A pick carries exactly `model` besides `shop`, so no other field reaches the
+  // chat route, and choosing asks nothing there because every message is still held against the monthly cap.
+  ["/v1/web/chat/model", {
+    GET: { innerPath: "/v1/chat/model", query: [], target: callChat },
+    POST: {
+      method: "POST",
+      innerPath: "/v1/chat/model",
+      keys: { exact: ["model"] },
+      target: callChat,
+    },
+  }],
   ["/v1/web/chat/threads/remove", {
     POST: {
       method: "POST",
@@ -245,6 +265,19 @@ const SHOP_ROUTES: ReadonlyMap<string, ShopRouteEntry> = new Map([
       maxBytes: CHAT_REMOVAL_BODY_BYTES,
       target: callChat,
     },
+  }],
+
+  // Chat links (item 331f): no route here makes a link on a conversation's id alone; only the ask's yes does.
+  ["/v1/web/chat-links", { GET: { innerPath: "/v1/chat-links", query: [], target: callChatLinks } }],
+  ["/v1/web/chat-links/ask", {
+    POST: { method: "POST", innerPath: "/v1/chat-links/ask", keys: { exact: ["thread", "includeDetails"] }, target: callChatLinks },
+  }],
+  ["/v1/web/chat-links/ask/decision", {
+    POST: { method: "POST", innerPath: "/v1/chat-links/ask/decision", keys: { exact: ["approval", "seenRevision", "approve"] },
+      target: callChatLinks },
+  }],
+  ["/v1/web/chat-links/stop", {
+    POST: { method: "POST", innerPath: "/v1/chat-links/stop", keys: { exact: ["id"] }, target: callChatLinks },
   }],
 
   // Routines, schedules, team and first-week questions
@@ -284,7 +317,8 @@ const SHOP_ROUTES: ReadonlyMap<string, ShopRouteEntry> = new Map([
     POST: {
       method: "POST",
       innerPath: "/v1/routines/allowance",
-      keys: { exact: ["routineId", "scope"] },
+      // `from` and `to` are the night window the owner confirmed; the routine refuses with 409 when it has changed since.
+      keys: { allowed: ["routineId", "scope", "from", "to"], required: ["routineId", "scope"] },
       target: callRoutines,
     },
   }],
@@ -309,7 +343,7 @@ const SHOP_ROUTES: ReadonlyMap<string, ShopRouteEntry> = new Map([
     POST: { method: "POST", innerPath: "/v1/team/member/resume", keys: { exact: ["member"] }, target: callRoutines },
   }],
   ["/v1/web/team/add", {
-    POST: { method: "POST", innerPath: "/v1/team/add", keys: { exact: ["member"] }, target: callRoutines },
+    POST: { method: "POST", innerPath: "/v1/team/add", keys: { allowed: ["member", "addId"], required: ["member"] }, target: callRoutines },
   }],
   ["/v1/web/team/removal", {
     POST: { method: "POST", innerPath: "/v1/team/removal", keys: { exact: ["member"] }, target: callRoutines },

@@ -51,7 +51,7 @@ const NAME = "[A-Z][A-Z0-9_]{1,63}";
 const READS = [
   new RegExp(`\\b(?:process\\.env|import\\.meta\\.env|env)\\.(${NAME})\\b`, "g"),
   new RegExp(`\\b(?:process\\.env|import\\.meta\\.env|os\\.environ|ENV)\\[\\s*["'](${NAME})["']\\s*\\]`, "g"),
-  new RegExp(`\\b(?:os\\.getenv|os\\.environ\\.get|os\\.Getenv|Deno\\.env\\.get|getenv)\\(\\s*["'](${NAME})["']`, "g"),
+  new RegExp(`\\b(?:os\\.getenv|os\\.environ\\.get|os\\.Getenv|Deno\\.env\\.get|ENV\\.fetch|getenv)\\(\\s*["'](${NAME})["']`, "g"),
 ];
 
 /** The environment variables one line of code reads, by name. */

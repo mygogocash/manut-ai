@@ -44,7 +44,7 @@ async function stubShell(page: Page) {
     w.__saveAnswer = "saved";
     const now = Date.now();
     const iso = (ms: number) => new Date(ms).toISOString();
-    const shop = { id: "pilot:shop-a", name: "Baan Mali", ownerName: "Fon" };
+    const shop = { id: "pilot:shop-a", name: "Northlight Studio", ownerName: "Fon" };
     const reply = (status: number, json: unknown) => ({ status, body: JSON.stringify(json) });
     const cache = new Map<string, string>();
     const listed = (n: number) => {
@@ -112,11 +112,18 @@ const saves = (page: Page) => page.evaluate(() => (window as unknown as Stage)._
 const answer = (page: Page, a: Stage["__saveAnswer"]) => page.evaluate((v) => ((window as unknown as Stage).__saveAnswer = v), a);
 
 test.describe("Download CSV in the desktop app", () => {
-  test("hands the shell a name and the text, no path, and closes the export once it is saved", async ({ page }) => {
+  test("hands the shell a name and the text, no path, and closes the export once it is saved with a polite Downloaded notice", async ({ page }) => {
     await stubShell(page);
     await openExport(page);
     await page.getByTestId("act-export-go").click();
     await expect(page.getByTestId("act-export-go")).toHaveCount(0);
+    const savedLine = page.getByTestId("act-export-saved");
+    await expect(savedLine).toBeVisible();
+    await expect(savedLine).toHaveAttribute("role", "status");
+    await expect(savedLine).toHaveAttribute("aria-live", "polite");
+    await expect(savedLine).toHaveText("Downloaded");
+    // Focus returns to Export CSV rather than falling to document.body when the dialog closes.
+    await expect(page.getByTestId("act-export")).toBeFocused();
     const [saved] = await saves(page);
     expect(saved.name).toBe("manut-activity-2026-11-24.csv");
     expect(saved.keys).toEqual(["name", "text"]);
@@ -132,6 +139,7 @@ test.describe("Download CSV in the desktop app", () => {
     await expect(page.getByTestId("act-export-go")).toBeVisible();
     await expect(page.getByTestId("act-export-failed")).toHaveCount(0);
     await expect(page.getByTestId("act-export-notyet")).toHaveCount(0);
+    await expect(page.getByTestId("act-export-saved")).toHaveText("");
   });
 
   test("a failed save says nothing was exported", async ({ page }) => {
@@ -140,5 +148,6 @@ test.describe("Download CSV in the desktop app", () => {
     await answer(page, "fail");
     await page.getByTestId("act-export-go").click();
     await expect(page.getByTestId("act-export-failed")).toHaveText("The file could not be saved, so nothing was exported. Try another folder.");
+    await expect(page.getByTestId("act-export-saved")).toHaveText("");
   });
 });

@@ -54,6 +54,7 @@ import { failed } from "./en/failed";
 import { fb } from "./en/fb";
 import { files } from "./en/files";
 import { find } from "./en/find";
+import { folderPerm } from "./en/folderPerm";
 import { gate } from "./en/gate";
 import { gathered } from "./en/gathered";
 import { google } from "./en/google";
@@ -255,6 +256,7 @@ export const en = {
   ...fb,
   ...files,
   ...find,
+  ...folderPerm,
   ...gate,
   ...gathered,
   ...google,

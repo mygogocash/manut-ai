@@ -562,7 +562,7 @@ describe("a shop the person owns", () => {
     ...snapshot(),
     approvals: [],
     shops: [
-      { shop: { id: "pilot:a", name: "Baan Mali", owner: "Fon", role: "owner" }, approvals: [], work: work() },
+      { shop: { id: "pilot:a", name: "Northlight Studio", owner: "Fon", role: "owner" }, approvals: [], work: work() },
       { shop: { id: "pilot:b", name: "Ran Pa Noi", owner: "Noi", role: "helper" }, approvals: [] },
     ],
     viewing: "pilot:a",
@@ -677,5 +677,19 @@ describe("a shop the person owns", () => {
     expect(decodeCached(JSON.stringify(two), NOW)).toEqual({ kind: "none" });
     // The same file at this version is read whole.
     expect(decodeCached(encodeSnapshot(snapshot()), NOW).kind).toBe("usable");
+  });
+
+  it("round-trips optional team.memberLimit and rejects invalid values (item 327b)", () => {
+    const capped = owned();
+    capped.shops![0]!.work!.team.memberLimit = 2;
+    const read = decodeCached(encodeSnapshot(capped), NOW);
+    expect(read.kind).toBe("usable");
+    if (read.kind !== "usable") return;
+    expect(read.snapshot.shops?.[0]?.work?.team.memberLimit).toBe(2);
+    for (const bad of [-1, 1.5, "2", null]) {
+      const damaged = JSON.parse(encodeSnapshot(capped));
+      damaged.snapshot.shops[0].work.team.memberLimit = bad;
+      expect(decodeCached(JSON.stringify(damaged), NOW).kind, String(bad)).toBe("none");
+    }
   });
 });

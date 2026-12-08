@@ -2,9 +2,10 @@
 // text that goes with them. Pure, so it is tested without a DOM.
 import type { AttachKind, AttachResult } from "../../lib/protocol";
 import { extOf } from "./mediaLines";
+import { isHeicFile } from "./heic";
 import { t } from "../../i18n";
 
-const MAX_FILES = 20;
+export const MAX_FILES = 20;
 export const MAX_BYTES = 100 * 1024 * 1024;
 /** From this many chips on, the row is one chip that says how many files and how big, and opens to them (the flow's "Many files: Ten
  *  or more collapse into one chip"). Under it each file keeps its own chip, so a person is never made to open a list to remove one. */
@@ -17,7 +18,8 @@ const VIDEO_EXTS = new Set(["mp4", "mov", "webm", "m4v"]);
 export function attachKind(name: string, mime = ""): AttachKind {
   const ext = extOf(name);
   if (ext === "pdf" || mime === "application/pdf") return "pdf";
-  if (IMAGE_EXTS.has(ext)) return "image";
+  // a HEIC is a picture too: the box turns it into a JPEG as it is read (item 238j4)
+  if (IMAGE_EXTS.has(ext) || isHeicFile(name, mime)) return "image";
   return "file";
 }
 
@@ -57,6 +59,11 @@ export function withoutSame(files: readonly File[], have: Iterable<string>): { f
   }
   return { fresh, same: files.length - fresh.length };
 }
+
+/** Whether the box holds a picture or a PDF that will go, which on Connected is read by Buddy as it is, so the line about what is not
+ *  hidden (item 238j4) stands under the chips. A red chip is not going and does not count. */
+export const holdsPictureOrPdf = (chips: readonly { attach: AttachKind; reason: string | null }[]): boolean =>
+  chips.some((c) => !c.reason && (c.attach === "image" || c.attach === "pdf"));
 
 /** What the box does with `files` chosen while it holds `chips` (item 324). A file already in the box as a chip that will go is left out,
  *  as `withoutSame` leaves it. A red chip is never what keeps a file out: a file turned away (a twenty-first, one too big, one that

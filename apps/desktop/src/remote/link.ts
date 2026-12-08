@@ -313,9 +313,11 @@ export class RelayLink {
   }
 
   /** Item 109: lets webhook address `id` go at the relay, while the socket is up; otherwise the next `ready`, which lists it
-   *  while this Mac no longer keeps it, lets it go (remote/host.ts). */
-  dropHook(id: string): void {
-    if (this.#ready && HOOK_ID.test(id)) this.#sendJson({ t: "unhook", v: 1, id });
+   *  while this Mac no longer keeps it, lets it go (remote/host.ts). Says whether it was sent (item 271d). */
+  dropHook(id: string): boolean {
+    if (!this.#ready || !HOOK_ID.test(id)) return false;
+    this.#sendJson({ t: "unhook", v: 1, id });
+    return true;
   }
 
   /** Item 109b: the person was shown the new secret the relay kept for address `id` at version `ask`, so the server stops

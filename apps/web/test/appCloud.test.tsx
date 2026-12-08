@@ -2,13 +2,12 @@
 // and signs out through @manut/mobile-ui's `webTransport` on the browser's fetch, with this origin's cookies and the
 // app's header and no credential of its own; in practice mode and the tests, `pilotTransport` answers those calls from
 // the `PilotApi` as the API would, refusals included, so the app reads both alike.
-import { cloudClient, webTransport } from "@manut/mobile-ui";
+import { cloudClient, webTransport, appEn as s } from "@manut/mobile-ui";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ApiError } from "../src/api";
 import { apiErrorOf, pilotTransport } from "../src/app/cloud";
 import { OwnerApp } from "../src/app/OwnerApp";
-import { en as s } from "../src/app/strings";
 import { OWNED } from "./appKit";
 import { renderWithApi, stubApi } from "./helpers";
 
@@ -41,11 +40,11 @@ describe("the live app's sign-in, workspaces and sign-out", () => {
       webApprovals: async (_shop, state) => ({ status: 200, body: { state, approvals: [] } }),
     });
     renderWithApi(<OwnerApp cloud={webTransport({ origin: ORIGIN, fetch })} />, api);
-    fireEvent.change(await screen.findByLabelText("Email"), { target: { value: "fon@baanmali.example" } });
+    fireEvent.change(await screen.findByLabelText("Email"), { target: { value: "fon@northlight.example" } });
     fireEvent.click(screen.getByRole("button", { name: "Send code" }));
     fireEvent.change(await screen.findByLabelText("6-digit code"), { target: { value: "482915" } });
     expect(await screen.findByRole("heading", { name: /^Good (morning|afternoon|evening), Fon$/ })).toBeTruthy();
-    expect(requestEmailCode).toHaveBeenCalledWith("fon@baanmali.example");
+    expect(requestEmailCode).toHaveBeenCalledWith("fon@northlight.example");
 
     window.location.hash = "#shops";
     fireEvent(window, new HashChangeEvent("hashchange"));
@@ -55,12 +54,13 @@ describe("the live app's sign-in, workspaces and sign-out", () => {
     const paths = sent.map((r) => new URL(r.url).pathname);
     expect(paths).toEqual(["/v1/web/shops", "/v1/web/shops", "/v1/web/sign-in", "/v1/web/shops", "/v1/web/sign-out"]);
     for (const { url, init } of sent) {
-      expect(url.startsWith(ORIGIN)).toBe(true);
+      // Compare parsed origins rather than a string prefix so an arbitrary host suffix cannot match ORIGIN.
+      expect(new URL(url).origin).toBe(ORIGIN);
       expect(init.credentials).toBe("same-origin");
       expect(init.headers).toMatchObject({ "x-manut-web": "1" });
       expect(Object.keys(init.headers as Record<string, string>).map((h) => h.toLowerCase())).not.toContain("authorization");
     }
-    expect(JSON.parse(String(sent[2]!.init.body))).toEqual({ email: "fon@baanmali.example", code: "482915" });
+    expect(JSON.parse(String(sent[2]!.init.body))).toEqual({ email: "fon@northlight.example", code: "482915" });
     window.location.hash = "";
   });
 
@@ -72,7 +72,7 @@ describe("the live app's sign-in, workspaces and sign-out", () => {
     renderWithApi(<OwnerApp cloud={webTransport({ origin: ORIGIN, fetch })} />, stubApi({
       requestEmailCode: async () => ({ sent: true, expiresIn: 600, resendIn: 60 }),
     }));
-    fireEvent.change(await screen.findByLabelText("Email"), { target: { value: "fon@baanmali.example" } });
+    fireEvent.change(await screen.findByLabelText("Email"), { target: { value: "fon@northlight.example" } });
     fireEvent.click(screen.getByRole("button", { name: "Send code" }));
     fireEvent.change(await screen.findByLabelText("6-digit code"), { target: { value: "111111" } });
     expect(await screen.findByText("That code does not match. 2 tries left. Check the newest email from Manut AI.")).toBeTruthy();
@@ -101,8 +101,8 @@ describe("the practice transport", () => {
 
   it("passes the address and the code on, and nothing else", async () => {
     const webSignIn = vi.fn(async () => undefined);
-    await cloudClient(pilotTransport(stubApi({ webSignIn }))).signIn("fon@baanmali.example", "123456");
-    expect(webSignIn).toHaveBeenCalledWith({ email: "fon@baanmali.example", code: "123456" });
+    await cloudClient(pilotTransport(stubApi({ webSignIn }))).signIn("fon@northlight.example", "123456");
+    expect(webSignIn).toHaveBeenCalledWith({ email: "fon@northlight.example", code: "123456" });
   });
 
   it("says a refusal back as the sign-in steps read one", () => {

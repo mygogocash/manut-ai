@@ -1,4 +1,4 @@
-// The first launch's ChatGPT offer (item 311c): when it is drawn, that it is made once, and that nothing is read before the yes.
+// The first launch's ChatGPT offer (item 311d): when it is drawn, that it is made once, and that nothing is read before the yes.
 import { Children, isValidElement, type ReactElement, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToString } from "react-dom/server";

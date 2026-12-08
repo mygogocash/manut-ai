@@ -8,8 +8,10 @@ import { PlugIcon } from "../../pages/icons";
 import { isMac } from "../../app/shortcuts";
 import { Spinner } from "@manut/ui-kit";
 import { ChevronDown, PlusIcon } from "../../ui";
+import { isHeicFile, heicToJpegBase64 } from "./heic";
 import { COLLAPSE_AT, attachKind, badgeFor, chipKey, fileSig, limitReason, previewKind } from "./attachFiles";
 import { fileSize } from "./mediaLines";
+import { browserEncode, goesSmaller, isAnimated, shrinkImage } from "./imageShrink";
 import { FileRow, gridOf, ImageTile } from "./Media";
 import { t } from "../../i18n";
 import { Icon } from "../../ui/icons";
@@ -26,11 +28,13 @@ export interface Chip extends OutFile {
   /** Whether the file can still be read, found out by reading one byte, so a file gone from the disk is known before anything is
    *  sent and without holding the whole file in memory. A chip with none (a draft's file) is taken as readable. */
   probe?: () => Promise<boolean>;
+  /** A picture over 20 MB: `read` gives it drawn smaller, and its chip says "Sent smaller" (item 324b). The file on the disk is never changed. */
+  smaller?: true;
 }
 
 let chipSeq = 0;
 
-function readBase64(file: File): Promise<string> {
+function readBase64(file: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const r = new FileReader();
     r.onload = () => resolve(String(r.result).replace(/^data:[^,]*,/, ""));
@@ -39,11 +43,28 @@ function readBase64(file: File): Promise<string> {
   });
 }
 
+/** The chip without its "Sent smaller" claim: an animated png or webp is sent whole (`shrinkImage`), and only a read of its first bytes
+ *  finds that out, so the chip says it was going smaller until `dropSmallerIfAnimated` has looked. */
+export function withoutSmaller(c: Chip): Chip {
+  const { smaller: _s, readOriginal: _r, ...rest } = c;
+  return rest;
+}
+
+/** Finds out whether the `smaller` chips made for `files` are animated, and hands each one that is to `onAnimated` (its id), so its
+ *  chip stops saying "Sent smaller". A file that cannot be read keeps its claim: the send's own read says what went wrong. */
+export function dropSmallerIfAnimated(made: readonly Chip[], files: readonly File[], onAnimated: (id: string) => void): void {
+  made.forEach((c, i) => {
+    const f = files[i];
+    if (c.smaller && f) void isAnimated(f).then((anim) => anim && onAnimated(c.id), () => undefined);
+  });
+}
+
 /** New chips for `files`, after the `have` already there (limits count from that position). */
 export function chipsFor(files: File[], have: number): Chip[] {
   return files.map((f, i) => {
     const kind = previewKind(f.name, f.type);
     const reason = limitReason(f.size, have + i);
+    const smaller = !reason && goesSmaller(f.name, f.size);
     return {
       id: `chip-${++chipSeq}`,
       sig: fileSig(f),
@@ -53,7 +74,15 @@ export function chipsFor(files: File[], have: number): Chip[] {
       kind,
       attach: attachKind(f.name, f.type),
       url: !reason && kind !== "file" ? URL.createObjectURL(f) : null,
-      read: () => readBase64(f),
+      // HEIC is never in the shrink list (raster only), so the two branches cannot both apply to one file.
+      read: () =>
+        isHeicFile(f.name, f.type)
+          ? heicToJpegBase64(f, t("att.heicFailed"))
+          : smaller
+            ? shrinkImage(f, browserEncode, t("att.shrinkFailed")).then(readBase64)
+            : readBase64(f),
+      // Set aside keeps the file's own bytes: the smaller copy is made when the message goes, never for a draft.
+      ...(smaller ? { smaller: true as const, readOriginal: () => readBase64(f) } : {}),
       probe: () => f.slice(0, 1).arrayBuffer().then(() => true, () => false),
       reason,
     };
@@ -475,7 +504,7 @@ export function Chips({ chips, onRemove, onEmpty, reading = false }: { chips: Ch
       )}
       {shown && chips.map((c) => {
         const tile = !c.reason && !!c.url && (c.kind === "image" || c.kind === "video");
-        const note = c.reason ?? fileSize(c.size);
+        const note = c.reason ?? (c.smaller ? `${fileSize(c.size)} · ${t("att.smaller")}` : fileSize(c.size));
         const label = `${c.name} · ${note}`;
         return (
           <div
@@ -584,6 +613,18 @@ export function useDropZone(anchor: React.RefObject<HTMLElement | null>, enabled
         zone,
       )
     : null;
+}
+
+/** The text files a conversation read back says went with a message (item 238d2): only their names, since the words are never read
+ *  back and no size is known in bytes. Drawn where there are no local copies to show. */
+export function KeptFiles({ files }: { files: { name: string; chars: number }[] }) {
+  return (
+    <div className="media att-sent" data-testid="kept-files" data-grid={gridOf(files.map(() => "file"))}>
+      {files.map((f, i) => (
+        <FileRow key={i} name={f.name} title={f.name} testId="kept-file" />
+      ))}
+    </div>
+  );
 }
 
 /** Files in the person's own bubble, from the local copies made when they were picked. */

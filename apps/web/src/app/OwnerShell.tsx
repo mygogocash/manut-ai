@@ -5,7 +5,7 @@ import "@manut/ui-kit/controls.css";
 import { Button } from "@manut/ui-kit";
 import type { MacBackend } from "@manut/machine-client";
 import { webSpeechVoice } from "@manut/mobile-ui/voice";
-import { MobileHostProvider, useMachines, useMobileHost, type HostSettings, type MobileHost, type MobilePrefsStore, type PinnedTab, type YourMacProps } from "@manut/mobile-ui";
+import { MobileHostProvider, readCloudSearchAnswer, useMachines, useMobileHost, type CloudSearchOpens, type CloudSearchOutcome, type HostSettings, type MacChatTarget, type MobileHost, type MobilePrefsStore, type PinnedTab, type YourMacProps, type AppStrings, MacTab, type PracticeBackend } from "@manut/mobile-ui";
 import {
   CallIcon,
   ChatTitle,
@@ -41,27 +41,37 @@ import {
   usePrefs,
   useSettingsPrefs,
   useWide,
+  briefCard,
+  briefCardOf,
+  briefsOf,
+  dismissBrief,
+  dismissedBriefs,
+  type BriefSource,
+  type BriefStorage,
   voiceWords,
+  cloudScopeFor,
+  type CloudSearchSource,
   type DrawerRow,
   type HomeCard,
+  type MacSearchSource,
   type MoreTile,
+  type SearchItem,
   type SearchSources,
   type TabId,
 } from "@manut/mobile-ui/shell";
+import { whenText } from "../ui/owner";
+import { useBriefClock } from "./brief";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { companionShopOf, ManutThread, type ManutThreadProps } from "./ManutThread";
-import type { ApiMode, PilotApi, WebShop } from "../api";
+import { ApiError, type ApiMode, type PilotApi, type WebShop } from "../api";
 import { detailOf } from "./asks";
-import { customizeApi, readBudget, scheduledApi } from "./controls";
+import { customizeApi, readBudget, scheduledApi, type WebBudget } from "./controls";
 import { accountOnlyDataApi, dataApi, hasHeldDeletion, sitesApi } from "./sites";
-import { MacTab } from "./mac/MacTab";
 import type { Ask } from "./needs";
 import { createActiveWorkspaceStore, type ActiveWorkspaceStore } from "./activeWorkspace";
 import { createWebPrefsStore } from "./prefs";
-import { isAppChatPath } from "../open/chatLink";
-import type { PracticeBackend } from "./mac/practice";
+import { appPath, isAppChatPath, isChatRef } from "../open/chatLink";
 import { isUnknown } from "@manut/approval-core";
-import type { AppStrings } from "./strings";
 
 /// The owner's web app in the mobile shell (item 336, Gate G3), loaded only with its switch on (src/app/shellSwitch.ts).
 /// It moves the app's five views into the shell's places and changes none of them: Today and Needs you live under Home,
@@ -143,6 +153,11 @@ export interface OwnerShellProps {
   /// The Manut tab's conversation and the requests in it (item 342), for a signed-in person; null otherwise, when the
   /// Chat view shows the app's Chat view as before.
   thread?: Omit<ManutThreadProps, "s"> | null;
+  /// The owned workspace's update feed (item 350a, brief.ts), for the morning brief: Home's first card is today's daily
+  /// summary, and the Manut tab draws each summary at its time. Empty or absent, neither shows anything of it.
+  feed?: readonly BriefSource[];
+  /// Where this device keeps the briefs it dismissed, for a test; else the browser's storage.
+  briefStorage?: BriefStorage | null;
   /// The address is one chat's own (`/app/chat/...`): the Chat view then draws `body`, that chat, and keeps the companion
   /// mounted but hidden, so a message still on its way is not lost. Without it the Chat view is the companion.
   linkedChat?: boolean;
@@ -161,17 +176,24 @@ export interface OwnerShellProps {
   workspaces?: { shops: readonly WebShop[]; api: PilotApi };
   /// Called once the account is deleted from Data controls (item 344b): the API has cleared every cookie, and the app signs out.
   onAccountDeleted?: () => void;
+  /// Called when a signed-in shell route (such as cloud Search) discovers the session has ended, clearing loaded requests and
+  /// returning to sign-in.
+  onSignedOut?: () => void;
+  /// Called when an account revalidation (`webShops`) returns updated workspace roles or membership so the shell applies them.
+  onShopsRefreshed?: (shops: WebShop[]) => void;
+  /// Called when a Mac chat search result is chosen, before navigating to `#mac`, so the host opens that Mac and chat.
+  onOpenMac?: (target: MacChatTarget) => void;
 }
 
 /// Settings (item 340), with the list of Macs made when it opens: the Macs' status and this browser's Web Push switch are the
 /// Your Mac tab's own, read through the same client, so the sheet shows no second truth. It is its own component so the
 /// sessions to the Macs are made only while the sheet is up.
-function WebSettings({ s, host, mac, close, budget }: { s: AppStrings; host: HostSettings; mac: OwnerShellProps["mac"]; close: () => void; budget?: (() => Promise<{ spentSatang: number; capSatang: number } | null>) | undefined }) {
+function WebSettings({ s, host, mac, close, budget }: { s: AppStrings; host: HostSettings; mac: OwnerShellProps["mac"]; close: () => void; budget?: (() => Promise<WebBudget | null>) | undefined }) {
   const machines = useMachines(mac.backend);
   const prefs = useSettingsPrefs();
   // The Budget group (item 344a) is read when Settings opens and drawn only if the API gave it to this person: an owner, or a helper
   // the owner let see sales. A refusal, no answer or a figure that is not whole satang leaves the group out, never shows it empty.
-  const [spend, setSpend] = useState<{ spentSatang: number; capSatang: number } | null>(null);
+  const [spend, setSpend] = useState<WebBudget | null>(null);
   useEffect(() => {
     let live = true;
     setSpend(null);
@@ -187,19 +209,196 @@ function WebSettings({ s, host, mac, close, budget }: { s: AppStrings; host: Hos
   return <SettingsSheet words={s.settings} m={s.mac} host={{ ...host, prefs, ...(spend ? { budget: spend } : {}) }} machines={machines} close={close} />;
 }
 
-/// What Search looks through on the web: the requests that wait. The web has no chat list or project list of its own yet
-/// (the Manut chat is item 338), so those groups are empty here, never faked.
+/// What Search looks through on the web: instant local waiting requests, paired Macs' loaded chats and projects, plus live
+/// debounced search over `POST /v1/web/search` (348a) and paired Macs' `search` RPC (348b).
 function webSources(s: AppStrings, asks: readonly Ask[], open: () => void): SearchSources {
   return {
     waiting: asks.map((ask) => {
       const request = ask.approval.record.request;
       const kind = isUnknown(request.kind) ? request.kind.raw : request.kind;
       const detail = detailOf(request);
-      return { id: `${ask.shop.id}\n${request.id}`, title: s.kindTag(kind, detail.operationType), ...(detail.text === undefined ? {} : { text: detail.text }), meta: ask.shop.name, open };
+      return {
+        id: `${ask.shop.id}\n${request.id}`,
+        title: s.kindTag(kind, detail.operationType),
+        ...(detail.text === undefined ? {} : { text: detail.text }),
+        meta: ask.shop.name,
+        dedupeKey: `approval:${ask.shop.id}/${request.id}`,
+        open,
+      };
     }),
     chats: [],
     projects: [],
   };
+}
+
+/// Live Search overlay on `/app/` (item 348c): mounts `useMachines` only while Search is open (mirroring `WebSettings`) so
+/// Mac sessions are not held open otherwise, and pairs them with `POST /v1/web/search` for the active workspace.
+function WebSearch({
+  s,
+  asks,
+  mac,
+  active,
+  api,
+  signedIn,
+  onSignedOut,
+  onShopsRefreshed,
+  onOpenMac,
+  close,
+}: {
+  s: AppStrings;
+  asks: readonly Ask[];
+  mac: OwnerShellProps["mac"];
+  active: WebShop | undefined;
+  api: PilotApi | undefined;
+  signedIn: boolean;
+  onSignedOut?: (() => void) | undefined;
+  onShopsRefreshed?: ((shops: WebShop[]) => void) | undefined;
+  onOpenMac?: ((target: MacChatTarget) => void) | undefined;
+  close: () => void;
+}) {
+  const machines = useMachines(mac.backend);
+  // Prevent duplicate account callbacks when the 401 refresh path already signaled sign-out or refreshed workspace roles.
+  const skipNextEnd = useRef(false);
+  const skipNextOwnerCheck = useRef(false);
+  // Read live from `machines` on each render without memoizing on `machines`: `useMachines` mutates the same instance and
+  // triggers redraws as paired Macs load, connect and report `search`. `SearchOverlay` keys its debounce on primitive keys.
+  const base = webSources(s, asks, () => go("needs"));
+  const entries = machines?.entries ?? [];
+  const multi = entries.length > 1;
+  const openMac = () => go("mac");
+  const openMacChat = (host: string, chat: string, waiting: boolean) => {
+    onOpenMac?.({ host, chat, waiting });
+    go("mac");
+  };
+  const macWaiting: SearchItem[] = [];
+  const macChats: SearchItem[] = [];
+  const macProjects: SearchItem[] = [];
+  const liveMacs: MacSearchSource[] = [];
+
+  for (const entry of entries) {
+    const view = entry.remote.view;
+    const paired = view.phase === "paired" ? view : null;
+    const machineName = paired?.machine?.status.name;
+    const chatTitles = new Map<string, string>();
+    for (const row of paired?.chats ?? []) {
+      chatTitles.set(row.chat, row.title);
+      const openText = paired?.open && paired.open.view.chat === row.chat ? paired.open.view.messages.map((m) => m.text).join("\n") : undefined;
+      const isWaiting = row.state === "needs_you";
+      const item: SearchItem = {
+        id: `mac:${entry.id}\n${row.chat}`,
+        title: row.title,
+        ...(openText === undefined ? {} : { text: openText }),
+        ...(multi && machineName ? { meta: machineName } : {}),
+        dedupeKey: `${isWaiting ? "mac-waiting" : "mac-chat"}:${entry.id}\n${row.chat}`,
+        open: () => openMacChat(entry.id, row.chat, isWaiting),
+      };
+      if (isWaiting) macWaiting.push(item);
+      else macChats.push(item);
+    }
+    if (paired?.open) chatTitles.set(paired.open.view.chat, paired.open.view.title);
+    for (const project of paired?.projects ?? []) {
+      macProjects.push({
+        id: `mac:${entry.id}\n${project.id}`,
+        title: project.name,
+        ...(multi && machineName ? { meta: machineName } : {}),
+        open: openMac,
+      });
+    }
+    liveMacs.push({
+      id: entry.id,
+      ...(machineName ? { name: machineName } : {}),
+      online: paired !== null && paired.link === "live",
+      chatTitles,
+      search: entry.remote.may("search") ? (q, limit, scope) => entry.remote.search(q, { limit, ...(scope ? { scope } : {}) }) : null,
+      open: (chat, waiting) => openMacChat(entry.id, chat, waiting),
+    });
+  }
+
+  const openCloud = (opens: CloudSearchOpens) => {
+    if (opens.kind === "approval") go("needs");
+    else if (opens.kind === "routine") go("scheduled");
+    else if (opens.kind === "fact") go("customize");
+    else if (active && isChatRef(active.id, opens.threadId)) {
+      window.history.pushState(null, "", appPath({ workspace: active.id, chat: opens.threadId }));
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    } else {
+      go("chat");
+    }
+  };
+
+  const revalidateAccount = () => {
+    if (skipNextOwnerCheck.current) {
+      skipNextOwnerCheck.current = false;
+      return;
+    }
+    if (!api) return;
+    void api
+      .webShops()
+      .then((session) => {
+        if (!session.signedIn) onSignedOut?.();
+        else onShopsRefreshed?.(session.shops);
+      })
+      .catch(() => {});
+  };
+
+  const cloud: CloudSearchSource | null =
+    signedIn && api && active && active.ready
+      ? {
+          workspaceId: active.id,
+          workspaceName: active.name,
+          role: active.role,
+          search: async ({ q, scope, limit }, { signal }): Promise<CloudSearchOutcome> => {
+            try {
+              let answer = await api.webSearch({ shop: active.id, q, scope, limit }, { signal });
+              if (answer.status === 401 && !signal.aborted) {
+                // A single 401 can come from an expired cookie racing another refresh; reopen once via webShops as OneChat does.
+                const session = await api.webShops();
+                // Search may have closed while this refresh was pending: a late answer must not end or replace a later session.
+                if (signal.aborted) return { state: "offline" };
+                if (!session.signedIn) {
+                  // Reset the signed-in shell immediately so loaded private requests cannot remain searchable in memory.
+                  skipNextEnd.current = true;
+                  onSignedOut?.();
+                  return { state: "ended" };
+                }
+                onShopsRefreshed?.(session.shops);
+                if (signal.aborted) return { state: "offline" };
+                const refreshed = session.shops.find((shop) => shop.id === active.id);
+                // If the workspace is gone, unready, or its refreshed role no longer allows this scope, skip the retry.
+                if (!refreshed || !refreshed.ready || cloudScopeFor(scope, refreshed.role) === null) {
+                  skipNextOwnerCheck.current = true;
+                  return { state: "owner_only" };
+                }
+                answer = await api.webSearch({ shop: active.id, q, scope, limit }, { signal });
+                // The account is still signed in, so a second 401 means this workspace's session is missing, not that the account
+                // ended: treat it as a failed read, as OneChat does, and never reset the signed-in shell for it.
+                if (answer.status === 401) return { state: "failed" };
+              }
+              return readCloudSearchAnswer(answer);
+            } catch (err) {
+              return { state: err instanceof ApiError && err.status === 0 ? "offline" : "failed" };
+            }
+          },
+          open: openCloud,
+          onSessionEnded: () => {
+            if (skipNextEnd.current) {
+              skipNextEnd.current = false;
+              return;
+            }
+            onSignedOut?.();
+          },
+          onOwnerOnly: revalidateAccount,
+        }
+      : null;
+
+  const sources: SearchSources = {
+    waiting: [...base.waiting, ...macWaiting],
+    chats: macChats,
+    projects: macProjects,
+    live: { macs: liveMacs, cloud },
+  };
+
+  return <SearchOverlay words={s.settings} sources={sources} close={close} />;
 }
 
 /// The app's version, for Settings: the number the phone app's own settings show (apps/phone/src/version.ts).
@@ -236,7 +435,7 @@ export function OwnerShell(props: OwnerShellProps) {
   );
 }
 
-function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, asks = [], account, workspaces, onAccountDeleted, thread = null, linkedChat = false, workspaceStore, top, setTop }: OwnerShellProps & { workspaceStore: ActiveWorkspaceStore; top: "settings" | "search" | null; setTop: (top: "settings" | "search" | null) => void }) {
+function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, asks = [], account, workspaces, onAccountDeleted, onSignedOut, onShopsRefreshed, onOpenMac, thread = null, linkedChat = false, feed = [], briefStorage, workspaceStore, top, setTop }: OwnerShellProps & { workspaceStore: ActiveWorkspaceStore; top: "settings" | "search" | null; setTop: (top: "settings" | "search" | null) => void }) {
   const w = s.shell;
   // The workspace Scheduled, Customize and Budget work on (item 344a): the one the person chose in Settings, else the first they own.
   // It is this page's own state and sends nothing; a workspace the person is no longer in falls back to the default.
@@ -247,15 +446,16 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
     setChosenState(id);
     workspaceStore.set(id);
   }, [workspaceStore]);
-  // Signing out forgets it, once, when the session ends (a page that opens signed out has nothing to forget).
+  // Signing out forgets the active workspace and closes any open Search or Settings overlay so the sign-in screen shows immediately.
   const wasSignedIn = useRef(signedIn);
   useEffect(() => {
     if (wasSignedIn.current && !signedIn) {
       workspaceStore.set(null);
       setChosenState(null);
+      setTop(null);
     }
     wasSignedIn.current = signedIn;
-  }, [signedIn, workspaceStore]);
+  }, [signedIn, workspaceStore, setTop]);
   // One empty list for a page with no workspaces, so what follows the list does not change at every drawing.
   const shops = workspaces?.shops ?? NO_SHOPS;
   const active = shops.find((one) => one.id === chosen) ?? defaultWorkspace(shops);
@@ -293,6 +493,8 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
   const [menu, setMenu] = useState(false);
   const title = useRef<HTMLHeadingElement>(null);
   const { prefs } = usePrefs();
+  const [dismissed, setDismissed] = useState<ReadonlySet<string>>(() => dismissedBriefs(briefStorage));
+  const briefNow = useBriefClock();
   // Where a view was opened from, where that is not its usual parent: Needs you from More's tile goes Back to More.
   const [via, setVia] = useState<{ view: ShellView; from: ShellView } | null>(null);
   // The origin holds only while its destination is on screen: leaving that view by any way (the drawer, a tab, Back, Home's own card)
@@ -474,14 +676,14 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
             label: s.tabs.needs,
             icon: <NeedsIcon />,
             current: view === "needs",
-            ...(waiting > 0 ? { badge: waiting, name: `${s.tabs.needs}, ${s.needYou(waiting)}` } : {}),
+            ...(waiting > 0 ? { badge: waiting, name: w.needsYouCount.replace("{count}", String(waiting)) } : {}),
             onClick: open("needs"),
           },
         ]
       : []),
     { id: "chat", label: w.manut, icon: <MemberFace member="manut" size={24} />, current: view === "chat", onClick: open("chat") },
-    ...(signedIn ? [{ id: "shops", label: w.workspaces, icon: <MoreIcon />, current: view === "shops", onClick: open("shops") }] : []),
-    { id: "mac", label: s.tabs.mac, icon: <MoreIcon />, current: view === "mac", onClick: open("mac") },
+    ...(signedIn ? [{ id: "shops", label: w.workspaces, icon: <WorkspaceIcon />, current: view === "shops", onClick: open("shops") }] : []),
+    { id: "mac", label: s.tabs.mac, icon: <MacIcon />, current: view === "mac", onClick: open("mac") },
     { id: "more", label: w.more, icon: <MoreIcon />, current: view === "more", onClick: open("more") },
     // Search is an overlay, not a view, so it is never the current row: it closes the drawer and opens over the page.
     { id: "search", label: w.search, icon: <SearchIcon />, current: false, onClick: openSearch },
@@ -501,7 +703,7 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
             title: s.tabs.needs,
             hue: "arm",
             icon: <NeedsIcon />,
-            ...(waiting > 0 ? { badge: waiting, name: `${s.tabs.needs}, ${s.needYou(waiting)}` } : {}),
+            ...(waiting > 0 ? { badge: waiting, name: w.needsYouCount.replace("{count}", String(waiting)) } : {}),
             open: openFromMore("needs"),
           },
           { id: "shops", title: w.workspaces, hue: "nok", icon: <WorkspaceIcon />, open: openFromMore("shops") },
@@ -528,13 +730,20 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
     cancel: w.cancel,
     pinned: w.pinned,
     unpinned: w.unpinned,
+    pinsFull: w.pinsFull,
     search: w.search,
     settings: w.settings,
   };
   // Home: the greeting, the one Needs you card (which opens the Needs you view, where each request has its own buttons) and the
   // deck. The morning brief is item 333's, so its card says it is not on yet, as Today did. The cloud has no pill yet: a chat
   // is started from the Manut tab (item 338).
-  const deck: HomeCard[] = [{ id: "brief", source: "brief", title: s.briefTitle, line: s.briefWaits, go: null }];
+  // The morning brief is item 350a's: today's daily summary is the deck's first card while there is one (brief.ts in
+  // mobile-ui chooses it), and with none the deck is empty. It opens the Manut tab, where the summary sits at its time in
+  // the conversation, since `/app/` has no page of updates. Dismissing it hides it on this device and tells no one.
+  const brief = signedIn ? briefCardOf(feed, briefNow, dismissed) : null;
+  const deck: HomeCard[] = brief
+    ? [briefCard(brief, { title: w.brief, dismiss: w.briefDismiss }, whenText(s, new Date(brief.at).toISOString()), () => setDismissed(dismissBrief(brief.id, briefStorage, dismissed)), { kind: "feed" })]
+    : [];
   const homeWords = { "phone.greetNamed": w.greetNamed, "phone.homeAsk": w.homeAsk, "phone.deck": w.deck, "phone.allClear": w.allClear, "phone.needsYouCount": w.needsYouCount };
   const homeView =
     view === "today" && signedIn && home ? (
@@ -545,7 +754,9 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
         needs={home.waiting > 0 && home.oldest !== null ? { count: home.waiting, title: home.oldest } : null}
         clear={home.read && home.waiting === 0}
         deck={deck}
-        open={() => undefined}
+        open={(to) => {
+          if (to.kind === "feed") go("chat");
+        }}
         openNeeds={() => go("needs")}
       />
     ) : null;
@@ -600,7 +811,20 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
         overlay={
           <>
             {top === "settings" && <WebSettings s={s} host={hostSettings} mac={mac} close={() => setTop(null)} budget={budget} />}
-            {top === "search" && <SearchOverlay words={s.settings} sources={webSources(s, asks, () => go("needs"))} close={() => setTop(null)} />}
+            {top === "search" && (
+              <WebSearch
+                s={s}
+                asks={asks}
+                mac={mac}
+                active={active}
+                api={api}
+                signedIn={signedIn}
+                onSignedOut={onSignedOut}
+                onShopsRefreshed={onShopsRefreshed}
+                onOpenMac={onOpenMac}
+                close={() => setTop(null)}
+              />
+            )}
           </>
         }
       >
@@ -611,7 +835,7 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
           // changed workspace still clear it (`thread` goes null; ManutThread is keyed by workspace). A Call request made on Home
           // waits in `callFor` and reaches the thread only once Chat shows, so the microphone never opens on a hidden view.
           <div style={{ display: view === "chat" && !linkedChat ? "contents" : "none" }} data-testid="companion-slot">
-            <ManutThread s={s} {...thread} visible={view === "chat" && !linkedChat} call={{ on: calling && view === "chat" && !linkedChat, set: setCalling }} onCanSend={onCanSend} />
+            <ManutThread s={s} {...thread} briefs={signedIn ? briefsOf(feed) : []} visible={view === "chat" && !linkedChat} call={{ on: calling && view === "chat" && !linkedChat, set: setCalling }} onCanSend={onCanSend} />
           </div>
         )}
         {homeView ??
