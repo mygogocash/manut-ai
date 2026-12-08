@@ -745,6 +745,7 @@ pub mod mac {
     }
 
     /// The item as the page is given it: no `d`, and K only `with_k`.
+    #[cfg(test)]
     pub fn read(keychain: &SecKeychain, with_k: bool) -> Result<Option<Zeroizing<String>>, &'static str> {
         let _lock = LOCK.lock().unwrap_or_else(|e| e.into_inner());
         read_locked(keychain, with_k)
