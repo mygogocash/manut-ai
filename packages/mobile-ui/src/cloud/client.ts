@@ -25,6 +25,10 @@ export interface CloudRequest {
   readonly path: string;
   readonly query?: Readonly<Record<string, string>>;
   readonly body?: unknown;
+  /** Optional abort signal so a cancelled search stops waiting on an in-flight browser fetch. */
+  readonly signal?: AbortSignal;
+  /** Requests `cache: "no-store"` on browser fetch when the response carries private search results. */
+  readonly noStore?: boolean;
 }
 
 /** A transport's answer: a status with its body read as JSON (whatever the status), or why there is none. `offline` is
@@ -218,6 +222,11 @@ export interface CloudClient {
   chatSend(workspace: string, thread: string, text: string): Promise<CloudResult<CloudAnswer>>;
   /** `GET /v1/web/feed?shop=[&before=]`: Manut's updates (item 333a), a helper's as the owner's switches allow, as `approvals`. */
   feed(workspace: string, before?: string): Promise<CloudResult<CloudAnswer>>;
+  /** `POST /v1/web/search` with JSON body `{ shop, q, scope?, limit? }` and no URL query parameters (items 348a and 348c). */
+  search(
+    input: { workspace: string; q: string; scope?: "all" | "approvals" | "chat" | "routines" | "memory"; limit?: number },
+    options?: { signal?: AbortSignal },
+  ): Promise<CloudResult<CloudAnswer>>;
   /** One allowlisted shop-scoped control call (items 344a, 344b, 344d): `shop` goes in the query on GET and in the body
    *  on POST (never replaced by `fields.shop`). GET retries once on 401 through the refresh gate; POST never retries. */
   webShop(input: { workspace: string; route: CloudShopRoute; fields?: Readonly<Record<string, unknown>> }): Promise<CloudResult<CloudAnswer>>;
@@ -416,8 +425,10 @@ export function cloudClient(transport: CloudTransport): CloudClient {
     result.ok && result.value.status === 401 && isRecord(result.value.body) && result.value.body.error === "signed_out";
 
   async function gated(request: CloudRequest): Promise<CloudResult<CloudAnswer>> {
+    if (request.signal?.aborted) return no({ kind: "offline" });
     // `plain` never rejects, so waiting on the leader cannot throw; whoever wakes first and finds nobody leading leads next.
     while (!warm && leading) await leading;
+    if (request.signal?.aborted) return no({ kind: "offline" });
     if (warm) return plain(request);
     const mine = plain(request);
     leading = mine;
@@ -431,10 +442,11 @@ export function cloudClient(transport: CloudTransport): CloudClient {
   /** A call whose every answer is passed on, whatever its status. A read answered "signed out" asks once more through the
    *  gate: it may have lost the race above, or the access cookie may have run out since the last read, and then the renewal
    *  by whichever read goes first has already given the jar its new cookies. A sign-in that is really over is refused
-   *  again by that renewal and stays an answer of signed out. Only a read is asked again: a write's 401 is shown as it came. */
-  async function answer(request: CloudRequest): Promise<CloudResult<CloudAnswer>> {
+   *  again by that renewal and stays an answer of signed out. Only an idempotent read is asked again: a write's 401 is
+   *  shown as it came. */
+  async function answer(request: CloudRequest, idempotentRead = request.method === "GET"): Promise<CloudResult<CloudAnswer>> {
     const first = await gated(request);
-    if (request.method !== "GET" || !signedOut(first)) return first;
+    if (!idempotentRead || request.signal?.aborted || !signedOut(first)) return first;
     warm = false;
     return gated(request);
   }
@@ -584,6 +596,24 @@ export function cloudClient(transport: CloudTransport): CloudClient {
     feed: (workspace, before) =>
       answer({ method: "GET", path: "/v1/web/feed", query: { shop: workspace, ...(before === undefined ? {} : { before }) } }),
 
+    search: (input, options) =>
+      answer(
+        {
+          method: "POST",
+          path: "/v1/web/search",
+          // Search words always travel in the JSON body and never in a URL query string because request logs retain URLs.
+          body: {
+            shop: input.workspace,
+            q: input.q,
+            ...(input.scope === undefined ? {} : { scope: input.scope }),
+            ...(input.limit === undefined ? {} : { limit: input.limit }),
+          },
+          noStore: true,
+          ...(options?.signal ? { signal: options.signal } : {}),
+        },
+        true,
+      ),
+
     webShop: async (input) => {
       if (!ALLOWED_SHOP_ROUTES.has(input.route)) return no({ kind: "failed" });
       const [method, path] = input.route.split(" ") as ["GET" | "POST", string];
@@ -684,12 +714,9 @@ export function webTransport(options: { origin: string; fetch?: typeof fetch }):
       const web = request.path.startsWith("/v1/web/");
       const headers: Record<string, string> = { accept: "application/json" };
       if (web) headers["x-manut-web"] = "1";
-      const init: RequestInit = {
-        method: request.method,
-        headers,
-        credentials: web ? "same-origin" : "omit",
-        ...(request.path === "/v1/web/tenant/export" ? { cache: "no-store" as const } : {}),
-      };
+      const init: RequestInit = { method: request.method, headers, credentials: web ? "same-origin" : "omit" };
+      if (request.noStore || request.path === "/v1/web/tenant/export") init.cache = "no-store";
+      if (request.signal) init.signal = request.signal;
       if (request.body !== undefined) {
         headers["content-type"] = "application/json";
         init.body = JSON.stringify(request.body);

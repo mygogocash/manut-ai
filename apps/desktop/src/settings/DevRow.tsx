@@ -21,6 +21,7 @@ export function Row({
   hints,
   as,
   testId,
+  hintId,
   hintTestId,
   attrs,
   save,
@@ -34,6 +35,8 @@ export function Row({
   /** the key of the row's words in the search index (`search/entries.ts`) when its name is not one: a shop's name, a person's */
   as?: Key;
   testId?: string;
+  /** Optional id for the hint element so a control such as a radio group can reference it via `aria-describedby`. */
+  hintId?: string;
   hintTestId?: string;
   /** more data attributes for the row (`data-status`) */
   attrs?: Readonly<Record<`data-${string}`, string | undefined>>;
@@ -51,7 +54,11 @@ export function Row({
     <div className="st-row" data-testid={testId} {...attrs} {...(find.on ? { "data-find-row": "" } : {})}>
       <div className="st-k">
         {title && <b>{words(title)}</b>}
-        {hint && <span data-testid={hintTestId}>{words(hint)}</span>}
+        {hint && (
+          <span id={hintId} data-testid={hintTestId}>
+            {words(hint)}
+          </span>
+        )}
         {hints?.map((h) => h && <span key={h}>{words(h)}</span>)}
         {/* the reason is under the row's own name, in red, as the canvas draws it; the old value is already back in the control */}
         {failed && (

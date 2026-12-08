@@ -6,6 +6,7 @@
 // and changes only who answers: the in-process runtime (`src/runtime/mock`) today, a real backend later. An op group
 // a runtime does not have is declared in its `RuntimeCapabilities`, not removed from here.
 
+import type { AnswerStyleOps } from "../runtime/answerStyle";
 import type { ConnectionOps } from "../runtime/connections";
 import type { BudgetOps } from "../runtime/budget";
 import type { ConsentOps } from "../runtime/consent";
@@ -419,7 +420,7 @@ export interface FolderResumeResult extends FolderOpenResult {
  *  vault and outposts, in `src/runtime/connections.ts`; Settings › People, the helpers around the shop, in
  *  `src/runtime/people.ts`; Settings › Permission, the shop's consent to cloud work, in `src/runtime/consent.ts`; and the
  *  owner's link code, in `src/runtime/ownerCode.ts`; the side menu's budget pill, in `src/runtime/budget.ts`). */
-export interface OpMap extends MissionOps, MemoryOps, RoutineOps, ConnectionOps, PeopleOps, GoogleOps, ConsentOps, MakeShopOps, OwnerCodeOps, ArtifactOps, ChatLinkOps, UpdateOps, BudgetOps {
+export interface OpMap extends MissionOps, MemoryOps, RoutineOps, ConnectionOps, PeopleOps, GoogleOps, ConsentOps, AnswerStyleOps, MakeShopOps, OwnerCodeOps, ArtifactOps, ChatLinkOps, UpdateOps, BudgetOps {
   hello: { params: Record<string, never>; result: HelloResult };
   "bots.list": { params: Record<string, never>; result: { bots: Bot[] } };
   "chat.open": { params: { bot: string; existing_only?: boolean }; result: ChatOpenResult };

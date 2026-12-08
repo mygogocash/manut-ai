@@ -76,6 +76,7 @@ import { CHAT_MODEL_PATH, decodeChatModel, MODEL_PROVIDER, modelOptions } from "
 import { BuddyChat, isChatId, isConversationId, type ChatLink } from "./chat";
 import { connectionHandlers, type OwnerLink } from "./connections";
 import { budgetHandlers } from "./budget";
+import { answerStyleHandlers } from "./answerStyle";
 import { consentHandlers } from "./consent";
 import { googleHandlers } from "./google";
 import { shopRoutines, teamRoutineRow } from "./customize";
@@ -2181,6 +2182,8 @@ export class HttpHost {
       ...peopleHandlers(this.ownerLink()),
       // Settings › Permission: the shop's consent to cloud work, read, given and withdrawn with the owner's session (consent.ts).
       ...consentHandlers(this.ownerLink()),
+      // Settings › How Manut answers: per-workspace tone, length and bounded instructions (item 237x, answerStyle.ts).
+      ...answerStyleHandlers(this.ownerLink()),
       // The owner's link code, asked for with the sign-in and handed to the page that asked: held nowhere here (ownerCode.ts).
       ...ownerCodeHandlers(this.ownerLink()),
       // The Artifacts page: the shop's public links, each publish and removal only after its ask settled with a yes, and nothing

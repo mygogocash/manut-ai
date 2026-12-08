@@ -2,6 +2,7 @@
   "name": "@manut/people-rules",
   "private": true,
   "type": "module",
+  "sideEffects": false,
   "description": "The rules for the people around a shop: invites, passing a request on, cover while the owner is away, and removal.",
   "exports": { ".": "./src/index.ts" },
   "scripts": {
