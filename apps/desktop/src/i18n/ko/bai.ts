@@ -52,6 +52,9 @@ export const bai: Record<keyof typeof en, string> = {
   "bai.h.busy": "지금 Manut AI가 바쁩니다. 1분쯤 기다린 다음 메시지를 다시 보내세요.",
   "bai.h.notSent": "지금은 Manut AI에 연결할 수 없어 메시지를 보내지 않았습니다. 다시 온라인이 되면 보내세요.",
   "bai.h.unknown": "Manut AI가 답하지 않았고, 메시지가 닿았는지 확인하지 못했습니다. 다시 보내 한 번 더 시도하세요.",
+  "bai.h.cut": "답변이 무료 사용량으로 받을 수 있는 길이를 넘어 여기서 멈춥니다.",
+  "bai.h.broken": "답변이 중간에 멈췄고, 무료 사용량을 얼마나 썼는지 확인하지 못했습니다. 다시 보내 한 번 더 시도하세요.",
+  "bai.h.alreadySent": "이 메시지는 이미 한 번 보냈으므로 다시 보내지 않았습니다. 다시 물으려면 새 메시지를 보내세요.",
   "bai.h.refused": "Manut AI가 이 메시지를 받을 수 없었습니다. 다시 보내거나 Settings › Manut의 AI에서 다른 방법을 고르세요.",
   "bai.h.noFiles": "파일 첨부는 코딩 에이전트에서 됩니다. Manut AI 무료 사용량으로는 텍스트를 메시지에 붙여 넣으세요.",
 };

@@ -67,8 +67,13 @@ from an OpenAI (ChatGPT) or Anthropic account in Settings, and that developers c
 ## The hosted road in the desktop (item 304b)
 
 - **Buddy on the allowance** is `HostedBuddy` (`apps/desktop/src/runtime/hosted.ts`): one message posted to
-  `POST /v1/buddy/hosted/chat` as `{ system, messages }`, the answer said as one turn when it comes. The API answers whole,
-  since the model gateway does not stream, so the answer appears at once rather than word by word.
+  `POST /v1/buddy/hosted/chat` as `{ system, messages }`, the answer said as one turn when it comes.
+- **Streamed (item 304c).** When its link can stream, `HostedBuddy` posts to `POST /v1/buddy/hosted/stream` with an id of
+  the message's own and shows each piece as it comes, then says the whole answer. A piece that comes after Stop, a switch
+  of workspace or a sign-out (`HostedScope`) is dropped and the request stopped. A cut or broken answer keeps what came and
+  says why after it (`bai.h.cut`, `bai.h.broken`). `HostedLines` reads the API's lines within 64 KB a line and about 1.6 MB
+  an answer. The connected link still answers whole: the shell's request command (`api_request`, curl) hands the page the
+  whole body, so the words would arrive at once; a streaming shell command is "Left".
 - **Limits kept here first, with nothing sent:** a message over 20,000 characters (counted by character, as the route
   counts) and instructions over 16,000. The conversation is cut to the newest 100 messages that fit the key road's 150 KB,
   starting with the person.
@@ -102,12 +107,17 @@ gives these roads tools, each tool call goes through approval-core's ask as the 
 
 ## Left
 
-1. Item 304c: where the allowance answers in Connected (the owner's call, above), and streaming, which needs the gateway to
-   stream with its hold and settle intact. Settings reads the allowance when it opens and again when the workspace switches,
-   dropping the earlier workspace's use at once; it does not poll, so use by another device shows only on the next open or switch.
+1. Where the allowance answers in Connected (the owner's call, above). Settings reads the allowance when it opens and again
+   when the workspace switches (item 304b), dropping the earlier workspace's use at once; it does not poll, so use by another
+   device shows only on the next open or switch.
+   The shell's streaming request command is left too, so the connected link streams (`HostedLink.stream` over it, read with
+   `HostedLines`), and a runtime handing `ChoosingBuddy` a `HostedBuddy` with its `HostedScope` (item 304c built the API's
+   stream and the desktop's streamed road).
 2. A model menu for the own-key road, and more providers (Gemini, OpenRouter).
 3. A keychain on Windows and Linux: there the keys row says this computer cannot keep a key yet.
 4. Tools on the own-key and hosted roads, each through approval-core.
 5. The hosted allowance inside the meter's own hold (today it is read first and held after, so overlapping calls can pass it
    together; the shop cap is still enforced atomically), and the month of the check carried into the hold.
-6. A per-feature total in the meter, so the allowance counts Buddy's calls alone and not the team's too.
+6. A per-feature total in the meter, so the allowance counts Buddy's calls alone and not the team's too, and Settings ›
+   Manut's AI shows the month's use by feature (304c's step 3, left for its own pull request).
+7. A model menu for the allowance, once the gateway offers it more than one model (today `BUDDY_HOSTED_MODEL` alone).

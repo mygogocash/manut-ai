@@ -40,6 +40,7 @@ import { PeoplePage, peopleOffered } from "../pages/PeoplePane";
 import { ConsentPage, consentOffered } from "../pages/ConsentPane";
 import { SecurityPage, securityOffered } from "../pages/SecurityPane";
 import { AccountRows, DeleteAccountPage, DELETE_PAGE } from "./DeleteAccount";
+import { WorkspaceDeletePage, WorkspaceRows, WS_DELETE_PAGE } from "./WorkspaceRows";
 import { SignInGroup } from "./SignInPanel";
 import { ChatgptRows } from "../chatgpt/Chatgpt";
 import { setSuggestOn, useSuggestOn } from "../lib/suggest";
@@ -134,10 +135,11 @@ export default function Settings({ page }: SlotProps["settings"]) {
   const who: Viewer = { people: peopleOffered(), consent, security };
   // A member's page is kept only while the member is there: a remembered or linked `bot:<name>` of one who was removed has no tab to mark and
   // no page of its own, so it opens General (mayOpen cannot say, as it does not know the members).
-  const current = bot && mayOpen(`bot:${bot.name}`, who) ? `bot:${bot.name}` : asked.startsWith("bot:") ? "general" : asked === DELETE_PAGE || mayOpen(asked, who) ? asked : "general";
+  const current = bot && mayOpen(`bot:${bot.name}`, who) ? `bot:${bot.name}` : asked.startsWith("bot:") ? "general" : asked === DELETE_PAGE || asked === WS_DELETE_PAGE || mayOpen(asked, who) ? asked : "general";
   const [hood, toggleHood] = useHood(current);
-  // Delete account is General's own page, reached from its row: General stays marked in the list while it shows.
-  const marked = current === DELETE_PAGE ? "general" : current;
+  // Delete account and Delete workspace are General's own pages, reached from their rows: General stays marked in the list while
+  // either shows.
+  const marked = current === DELETE_PAGE || current === WS_DELETE_PAGE ? "general" : current;
   // An App page is drawn by the component its entry in pages.ts names; General has none and is drawn here.
   const View = APP_PAGES.find((p) => p.id === current)?.view;
 
@@ -187,7 +189,7 @@ export default function Settings({ page }: SlotProps["settings"]) {
   }, [found, marked]);
   // The page's name over it. Three pages and the team's members head themselves (their own title, and their picture and name), so the
   // window adds none there; Permission is named as the list names it.
-  const own = current.startsWith("bot:") || current === "bots" || current === "people" || current === DELETE_PAGE;
+  const own = current.startsWith("bot:") || current === "bots" || current === "people" || current === DELETE_PAGE || current === WS_DELETE_PAGE;
   const title = own ? null : current === "consent" ? t("consent.nav") : current === "security" ? t("people.sec.nav") : t(APP_PAGES.find((p) => p.id === current)?.label ?? "set.general");
   const shown = (id: string) => !found.active || !!found.counts[id];
   const count = (id: string) => found.active && <span className="st-count">{found.counts[id]}</span>;
@@ -294,6 +296,8 @@ export default function Settings({ page }: SlotProps["settings"]) {
                 <SecurityPage />
               ) : current === DELETE_PAGE ? (
                 <DeleteAccountPage />
+              ) : current === WS_DELETE_PAGE ? (
+                <WorkspaceDeletePage />
               ) : View ? (
                 <View page={page} />
               ) : (
@@ -812,6 +816,8 @@ function GeneralPage() {
     <div className="st-page">
       {/* The first-run setup again, on Your shop: the only place the person and the shop are changed. */}
       <ShopSettings shop={s.ui.shop} onSetUp={s.openFirstRun} />
+      {/* The workspace the person owns: its name, renamed here, and deleting it by a mailed link (item 237u). */}
+      <WorkspaceRows />
       {/* Practice or Connected in an owner's words, and signing in: the same EmailSignIn as the first run's Welcome and
           Developer's (item 231, SignInPanel.tsx), above the account it opens and below the shop it is for. */}
       <SignInGroup />

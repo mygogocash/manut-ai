@@ -2761,6 +2761,20 @@ async fn save_csv_file(app: AppHandle, name: String, text: String) -> Result<csv
     .map_err(|e| e.to_string())?
 }
 
+/// The workspace's export before a deletion (item 237u): the same save dialog and guarded write as the CSV above, with a `.json`
+/// name. The page sends a suggested name and the export's text, never a path.
+#[tauri::command]
+async fn save_json_file(app: AppHandle, name: String, text: String) -> Result<csv_save::Saved, String> {
+    use tauri_plugin_dialog::DialogExt;
+    tauri::async_runtime::spawn_blocking(move || {
+        csv_save::save_json_with(&name, &text, |suggested| {
+            app.dialog().file().set_file_name(suggested).add_filter("JSON", &["json"]).blocking_save_file().and_then(|p| p.into_path().ok())
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// The editors found on this computer, as (id, label), so the page offers only those (item 107).
 #[tauri::command]
 async fn editors_installed() -> Result<Vec<(String, String)>, String> {
@@ -3573,6 +3587,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         session_open_in_editor,
         session_files_in_folder,
         save_csv_file,
+        save_json_file,
         past_chats_list,
         past_chats_recent,
         import_past_scan,

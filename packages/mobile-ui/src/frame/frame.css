@@ -688,6 +688,11 @@
   width: 168px;
   gap: 4px;
 }
+/* Pin, Share and Remove on a workspace chat its owner can share (item 331k). */
+.pf-swipe[data-actions="3"] .pf-swipe-acts {
+  width: 252px;
+  gap: 4px;
+}
 /* Closed, the row above is transparent, so without this the Pin button showed through behind every unfocused chat of the
    drawer (found in the iOS Simulator, 7 Dec 2026). Hidden, it is also out of the screen reader's tree, as `inert` asks. */
 .pf-swipe:not([data-open]) .pf-swipe-acts {
@@ -728,6 +733,9 @@
 }
 .pf-swipe[data-actions="2"][data-open] .pf-swipe-row {
   transform: translateX(-168px);
+}
+.pf-swipe[data-actions="3"][data-open] .pf-swipe-row {
+  transform: translateX(-252px);
 }
 .pf-act-sr {
   position: absolute;
