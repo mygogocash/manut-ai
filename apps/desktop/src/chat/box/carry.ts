@@ -24,6 +24,7 @@
 import { useSyncExternalStore } from "react";
 import { t } from "../../i18n";
 import { changes } from "../../lib/changes";
+import { isSafeKey, ownOf } from "../../lib/safeKey";
 import type { DiffRange, RangeSide } from "../activity/diffLayout";
 import type { NoteAt } from "../activity/diffNote";
 import { cutQuote, QUOTE_MAX, quoteLines } from "./quote";
@@ -277,7 +278,7 @@ export function parseCarry(raw: string | null): Record<string, Carried[]> {
   }
   if (!v || typeof v !== "object" || Array.isArray(v)) return out;
   for (const [key, list] of Object.entries(v as Record<string, unknown>)) {
-    if (!key || !Array.isArray(list)) continue;
+    if (!isSafeKey(key) || !Array.isArray(list)) continue;
     let kept: Carried[] = [];
     for (const x of list) {
       const c = readChip(x);
@@ -315,9 +316,10 @@ export function setCarryStorage(s: CarryStorage | null): void {
   listeners.emitSnapshot();
 }
 
-export const getCarried = (key: string): readonly Carried[] => byChat[key] ?? EMPTY;
+export const getCarried = (key: string): readonly Carried[] => ownOf(byChat, key) ?? EMPTY;
 
 export function setCarried(key: string, list: readonly Carried[]): void {
+  if (!isSafeKey(key)) return;
   const next = { ...byChat };
   if (list.length) next[key] = [...list];
   else delete next[key];
@@ -351,6 +353,7 @@ function parseThrough(raw: string | null): Record<string, string[]> {
     const v: unknown = JSON.parse(raw ?? "{}");
     if (!v || typeof v !== "object" || Array.isArray(v)) return out;
     for (const [key, list] of Object.entries(v as Record<string, unknown>)) {
+      if (!isSafeKey(key)) continue;
       out[key] = Array.isArray(list) ? [...new Set(list.filter((x): x is string => typeof x === "string"))] : [];
     }
   } catch {
@@ -362,10 +365,11 @@ function parseThrough(raw: string | null): Record<string, string[]> {
 let through: Record<string, string[]> = parseThrough(storage()?.getItem(THROUGH_KEY) ?? null);
 
 /** Every shop whose chat's context chat `key` took in, by any chip a send took there. */
-export const throughOf = (key: string): string[] => through[key] ?? [];
+export const throughOf = (key: string): string[] => ownOf(through, key) ?? [];
 
 /** A send in chat `key` took `chips`: every shop they passed through is the chat's now, for the chips made of it later. */
 export function tookIn(key: string, chips: readonly Carried[]): void {
+  if (!isSafeKey(key)) return;
   const shops = [...new Set([...throughOf(key), ...chips.flatMap((c) => shopsOf(c.scope))])];
   if (shops.length === throughOf(key).length) return;
   through = { ...through, [key]: shops };

@@ -13,6 +13,7 @@ import {
 import { RelayObject } from "../src/relay-object";
 import worker, { type Env } from "../src/index";
 import { sourceWorker } from "./source-worker";
+import { waitUntil } from "./wait";
 
 /// Push to the iPhone app (item 241, src/apns.ts and src/apns-token-object.ts; docs/relay-protocol-v1.md, `pushToken` and
 /// `push`): the Mac gives one of its own devices an APNs device token with its environment, and the relay wakes it with an
@@ -166,14 +167,14 @@ async function macWith(devices: Device[]) {
   mac.send({ t: "hello", v: 1, key: host.key, sig: await host.sign(`gospark-relay-v1|host|${host.hostID}|${challenge.nonce as string}`) });
   expect(await mac.next()).toMatchObject({ t: "ready" });
   for (const { device, tokenHash } of devices) mac.send({ t: "device", v: 1, id: device, tokenHash });
-  await vi.waitFor(async () => expect(Object.keys((await stored(host.hostID)).devices ?? {})).toEqual(devices.map((d) => d.device)));
+  await waitUntil(async () => expect(Object.keys((await stored(host.hostID)).devices ?? {})).toEqual(devices.map((d) => d.device)));
   return { host, mac };
 }
 
 /// Gives `device` its APNs token and waits until the relay holds it.
 async function giveToken(mac: Socket, hostID: string, device: string, token: string, environment: "sandbox" | "production" = "sandbox") {
   mac.send({ t: "pushToken", v: 1, id: device, token, env: environment });
-  await vi.waitFor(async () => expect((await stored(hostID)).devices?.[device]).toMatchObject({ pushToken: token, pushEnv: environment }));
+  await waitUntil(async () => expect((await stored(hostID)).devices?.[device]).toMatchObject({ pushToken: token, pushEnv: environment }));
 }
 
 type Sent = { url: string; method: string; headers: Headers; body: string };
@@ -267,14 +268,14 @@ describe("pushToken", () => {
     // The same token in the other environment replaces the environment.
     await giveToken(mac, host.hostID, phone.device, token, "sandbox");
     mac.send({ t: "pushToken", v: 1, id: phone.device, token: null });
-    await vi.waitFor(async () => expect((await stored(host.hostID)).devices).toEqual({ [phone.device]: { tokenHash: phone.tokenHash } }));
+    await waitUntil(async () => expect((await stored(host.hostID)).devices).toEqual({ [phone.device]: { tokenHash: phone.tokenHash } }));
     // GoSpark's own form of the removal names an environment too, which is read only beside a token.
     await giveToken(mac, host.hostID, phone.device, token);
     mac.send({ t: "pushToken", v: 1, id: phone.device, token: null, env: "sandbox" });
-    await vi.waitFor(async () => expect((await stored(host.hostID)).devices).toEqual({ [phone.device]: { tokenHash: phone.tokenHash } }));
+    await waitUntil(async () => expect((await stored(host.hostID)).devices).toEqual({ [phone.device]: { tokenHash: phone.tokenHash } }));
     await giveToken(mac, host.hostID, phone.device, deviceToken());
     mac.send({ t: "revoke", v: 1, id: phone.device });
-    await vi.waitFor(async () => expect((await stored(host.hostID)).devices).toEqual({}));
+    await waitUntil(async () => expect((await stored(host.hostID)).devices).toEqual({}));
   });
 
   it("is ignored for a device this Mac did not register, another Mac's included", async () => {
@@ -323,11 +324,11 @@ describe("push to the iPhone app", () => {
     await giveToken(mac, host.hostID, two!.device, tokens[1]!, "production");
     await giveToken(mac, host.hostID, three!.device, tokens[2]!, "production");
     mac.send({ t: "webpush", v: 1, id: web!.device, endpoint: WEB });
-    await vi.waitFor(async () => expect((await stored(host.hostID)).devices?.[web!.device]?.webPush).toBe(WEB));
+    await waitUntil(async () => expect((await stored(host.hostID)).devices?.[web!.device]?.webPush).toBe(WEB));
     const sent = apnsStandIn();
     // The third device is not named.
     mac.send({ t: "push", v: 1, kind: "decision", devices: [one!.device, two!.device, web!.device] });
-    await vi.waitFor(() => expect(sent).toHaveLength(3));
+    await waitUntil(() => expect(sent).toHaveLength(3));
     expect(sent.map((s) => s.url).sort()).toEqual([
       `https://api.push.apple.com/3/device/${tokens[1]}`,
       `https://api.sandbox.push.apple.com/3/device/${tokens[0]}`,
@@ -353,7 +354,7 @@ describe("push to the iPhone app", () => {
     expect((await stored(host.hostID)).pushes?.count).toBe(1);
     // Named by no one, every device with a token or an address is woken.
     mac.send({ t: "push", v: 1, kind: "decision" });
-    await vi.waitFor(() => expect(sent).toHaveLength(7));
+    await waitUntil(() => expect(sent).toHaveLength(7));
     expect(new Set(sent.slice(3).map((s) => s.url.split("/").at(-1)))).toEqual(new Set([...tokens, WEB.split("/").at(-1)]));
   });
 
@@ -393,15 +394,14 @@ describe("push to the iPhone app", () => {
     let answer!: (status: number) => void;
     const held = new Promise<number>((resolve) => (answer = resolve));
     const sent = apnsStandIn(() => held);
-    mac.send({ t: "push", v: 1, kind: "decision" });
-    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    // Call the websocket handler directly (as the next test does) so we await the relay's full 410 handling deterministically instead of sleeping 250ms.
+    const pushFinished = runInDurableObject(relayStub(host.hostID), (instance: RelayObject) =>
+      instance.webSocketMessage(instance["liveHost"]()!, JSON.stringify({ t: "push", v: 1, kind: "decision" })));
+    await waitUntil(() => expect(sent).toHaveLength(1));
     // While APNs has not answered, the phone gave the Mac a new token.
     await giveToken(mac, host.hostID, phone.device, newer);
     answer(410);
-    // The answer reaches the relay by way of this test's own context, which gives no order against the next message, so
-    // the relay is given time to handle it whole: one that forgot the newer token would have done so, and told the Mac,
-    // well within it. Waiting cannot fail a relay that forgets nothing.
-    await new Promise((resolve) => setTimeout(resolve, 250));
+    await pushFinished;
     mac.send({ t: "pushToken", v: 1, id: phone.device, token: "zz", env: "sandbox" });
     expect(await mac.next()).toEqual({ t: "error", v: 1, code: "push_token" });
     expect((await stored(host.hostID)).devices?.[phone.device]).toMatchObject({ pushToken: newer });
@@ -420,12 +420,12 @@ describe("push to the iPhone app", () => {
     // Call the websocket handler directly so the test can await the whole push after releasing the APNs response.
     const pushFinished = runInDurableObject(relayStub(host.hostID), (instance: RelayObject) =>
       instance.webSocketMessage(instance["liveHost"]()!, JSON.stringify({ t: "push", v: 1, kind: "decision" })));
-    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    await waitUntil(() => expect(sent).toHaveLength(1));
     expect(sent[0]!.url).toBe(`https://api.sandbox.push.apple.com/3/device/${token}`);
     // While APNs has not answered, the same token comes for the other environment (another build of the app), with a
     // Live Activity token beside it: a registration the sandbox's 410 says nothing of.
     mac.send({ t: "pushToken", v: 1, id: phone.device, token, env: "production", activity });
-    await vi.waitFor(async () => expect((await stored(host.hostID)).devices?.[phone.device]).toMatchObject({ pushEnv: "production" }));
+    await waitUntil(async () => expect((await stored(host.hostID)).devices?.[phone.device]).toMatchObject({ pushEnv: "production" }));
     answer(410);
     await pushFinished;
     await settle(mac, phone.device);
@@ -474,7 +474,7 @@ describe("the provider token", () => {
     const sent = apnsStandIn();
     const pushed = async (count: number) => {
       mac.send({ t: "push", v: 1, kind: "decision" });
-      await vi.waitFor(() => expect(sent).toHaveLength(count));
+      await waitUntil(() => expect(sent).toHaveLength(count));
       return checkBearer(sent[count - 1]!, key);
     };
     const first = await pushed(1);
@@ -498,11 +498,11 @@ describe("the provider token", () => {
     await giveToken(mac, host.hostID, phone.device, deviceToken());
     const sent = apnsStandIn();
     mac.send({ t: "push", v: 1, kind: "decision" });
-    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    await waitUntil(() => expect(sent).toHaveLength(1));
     await checkBearer(sent[0]!, before);
     await turnOn(host.hostID, after);
     mac.send({ t: "push", v: 1, kind: "decision" });
-    await vi.waitFor(() => expect(sent).toHaveLength(2));
+    await waitUntil(() => expect(sent).toHaveLength(2));
     await checkBearer(sent[1]!, after);
   });
 
@@ -517,7 +517,7 @@ describe("the provider token", () => {
     }));
     const sent = apnsStandIn();
     for (const mac of macs) mac.send({ t: "push", v: 1, kind: "decision" });
-    await vi.waitFor(() => expect(sent).toHaveLength(3));
+    await waitUntil(() => expect(sent).toHaveLength(3));
     expect(new Set(sent.map((s) => s.headers.get("authorization"))).size).toBe(1);
   });
 
@@ -1106,7 +1106,7 @@ describe("the Live Activity through the relay", () => {
       liveToken: activity, liveSince: kept.liveSince, liveHeld: expect.any(Number) });
     await giveLive(mac, phone.device, token, { start, activity: null });
     mac.send({ t: "pushToken", v: 1, id: phone.device, token: null });
-    await vi.waitFor(async () => expect((await stored(host.hostID)).devices![phone.device]).toEqual({ tokenHash: phone.tokenHash }));
+    await waitUntil(async () => expect((await stored(host.hostID)).devices![phone.device]).toEqual({ tokenHash: phone.tokenHash }));
     // A field that is neither a string nor null cannot be read.
     mac.send({ t: "pushToken", v: 1, id: phone.device, token, env: "sandbox", start: 7 });
     expect((await mac.closed).code).toBe(4400);
@@ -1122,7 +1122,7 @@ describe("the Live Activity through the relay", () => {
     const sent = apnsStandIn();
     // Whatever else a message might carry never reaches a push: the relay reads the two counts alone.
     mac.send({ t: "activity", v: 1, needsYou: 0, working: 2, title: "Refund for order 1042", chat: "c1" });
-    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    await waitUntil(() => expect(sent).toHaveLength(1));
     const [first] = sent;
     expect(first!.url).toBe(`https://api.sandbox.push.apple.com/3/device/${start}`);
     expect(first!.method).toBe("POST");
@@ -1143,7 +1143,7 @@ describe("the Live Activity through the relay", () => {
     expect((await stored(host.hostID)).devices![phone.device]).toMatchObject({ liveToken: activity, liveSince: pushedAt });
     expect((await stored(host.hostID)).devices![phone.device]!.livePushed).toBeUndefined();
     mac.send({ t: "activity", v: 1, needsYou: 1, working: 2 });
-    await vi.waitFor(() => expect(sent).toHaveLength(2));
+    await waitUntil(() => expect(sent).toHaveLength(2));
     expect(sent[1]!.url).toBe(`https://api.sandbox.push.apple.com/3/device/${activity}`);
     expect(sent[1]!.headers.get("apns-priority")).toBe("10");
     const update = JSON.parse(sent[1]!.body).aps as Record<string, number>;
@@ -1151,11 +1151,11 @@ describe("the Live Activity through the relay", () => {
     expect(update["stale-date"]! - update.timestamp!).toBe(900);
     expect(Number(sent[1]!.headers.get("apns-expiration"))).toBe(update["stale-date"]);
     mac.send({ t: "activity", v: 1, needsYou: 0, working: 1 });
-    await vi.waitFor(() => expect(sent).toHaveLength(3));
+    await waitUntil(() => expect(sent).toHaveLength(3));
     expect(sent[2]!.headers.get("apns-priority")).toBe("5");
     // The work ends: the activity ends, showing Done for 20 minutes, and the relay is done with its token.
     mac.send({ t: "activity", v: 1, needsYou: 0, working: 0 });
-    await vi.waitFor(() => expect(sent).toHaveLength(4));
+    await waitUntil(() => expect(sent).toHaveLength(4));
     expect(sent[3]!.url).toBe(`https://api.sandbox.push.apple.com/3/device/${activity}`);
     const end = JSON.parse(sent[3]!.body).aps as Record<string, number>;
     expect(end).toMatchObject({ event: "end", "content-state": { status: "done", needsYou: 0, working: 0 } });
@@ -1168,7 +1168,7 @@ describe("the Live Activity through the relay", () => {
     await giveLive(mac, phone.device, token, { start, activity });
     mac.send({ t: "activity", v: 1, needsYou: 0, working: 0 });
     mac.send({ t: "activity", v: 1, needsYou: 0, working: 1 });
-    await vi.waitFor(() => expect(sent).toHaveLength(5));
+    await waitUntil(() => expect(sent).toHaveLength(5));
     expect(sent[4]!.url).toBe(`https://api.sandbox.push.apple.com/3/device/${start}`);
     expect(JSON.parse(sent[4]!.body).aps.event).toBe("start");
     for (const request of sent) {
@@ -1189,7 +1189,7 @@ describe("the Live Activity through the relay", () => {
     await setLiveSince(host.hostID, phone.device, since);
     const sent = apnsStandIn();
     mac.send({ t: "activity", v: 1, needsYou: 0, working: 1 });
-    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    await waitUntil(() => expect(sent).toHaveLength(1));
     const update = JSON.parse(sent[0]!.body).aps as Record<string, unknown>;
     expect(update.event).toBe("update");
     expect(update["stale-date"]).toBe(since + LIVE_LIMIT_SECONDS);
@@ -1197,7 +1197,7 @@ describe("the Live Activity through the relay", () => {
     // Past them iOS has ended it, so no end goes to it, and work that goes on starts a new one.
     await setLiveSince(host.hostID, phone.device, nowSeconds() - LIVE_LIMIT_SECONDS - 1);
     mac.send({ t: "activity", v: 1, needsYou: 0, working: 1 });
-    await vi.waitFor(() => expect(sent).toHaveLength(2));
+    await waitUntil(() => expect(sent).toHaveLength(2));
     expect(sent[1]!.url).toBe(`https://api.sandbox.push.apple.com/3/device/${start}`);
     expect(JSON.parse(sent[1]!.body).aps.event).toBe("start");
     expect((await stored(host.hostID)).devices![phone.device]!.liveSpent).toEqual([activity]);
@@ -1213,7 +1213,7 @@ describe("the Live Activity through the relay", () => {
     await giveLive(mac, phone.device, deviceToken(), { activity });
     const sent = apnsStandIn();
     mac.send({ t: "revoke", v: 1, id: phone.device });
-    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    await waitUntil(() => expect(sent).toHaveLength(1));
     expect(sent[0]!.url).toBe(`https://api.sandbox.push.apple.com/3/device/${activity}`);
     const end = JSON.parse(sent[0]!.body).aps as Record<string, number>;
     expect(end).toMatchObject({ event: "end", "content-state": { status: "done", needsYou: 0, working: 0 } });
@@ -1231,7 +1231,7 @@ describe("the Live Activity through the relay", () => {
     await giveLive(mac, phone.device, token, { start, activity });
     const sent = apnsStandIn(() => 410);
     mac.send({ t: "activity", v: 1, needsYou: 0, working: 1 });
-    await vi.waitFor(async () => expect((await stored(host.hostID)).devices![phone.device]!.liveToken).toBeUndefined());
+    await waitUntil(async () => expect((await stored(host.hostID)).devices![phone.device]!.liveToken).toBeUndefined());
     expect(sent).toHaveLength(1);
     expect((await stored(host.hostID)).devices![phone.device]).toMatchObject({ liveStart: start, liveSpent: [activity] });
     await settle(mac, phone.device);
@@ -1258,7 +1258,7 @@ describe("the Live Activity through the relay", () => {
     expect((await stored(host.hostID)).devices![phone.device]!.livePushed).toBeUndefined();
     status = 200;
     mac.send({ t: "activity", v: 1, needsYou: 0, working: 1 });
-    await vi.waitFor(() => expect(sent).toHaveLength(2));
+    await waitUntil(() => expect(sent).toHaveLength(2));
     expect(sent[1]!.url).toBe(`https://api.sandbox.push.apple.com/3/device/${start}`);
     // Its activity's token comes, and the work ends, but the end is not taken: the token is given back, and the next
     // counts end the activity.
@@ -1270,7 +1270,7 @@ describe("the Live Activity through the relay", () => {
     expect((await stored(host.hostID)).devices![phone.device]!.liveSpent).toBeUndefined();
     status = 200;
     mac.send({ t: "activity", v: 1, needsYou: 0, working: 0 });
-    await vi.waitFor(() => expect(sent).toHaveLength(4));
+    await waitUntil(() => expect(sent).toHaveLength(4));
     expect(sent[3]!.url).toBe(`https://api.sandbox.push.apple.com/3/device/${activity}`);
     expect(JSON.parse(sent[3]!.body).aps.event).toBe("end");
     // Taken, so the Mac hears nothing, and the relay is done with the token.
@@ -1291,14 +1291,14 @@ describe("the Live Activity through the relay", () => {
     const sent = apnsStandIn((url) => url.endsWith(`/${start}`) ? status : sent.length === 1 ? end.promise : 200);
     try {
       mac.send({ t: "activity", v: 1, needsYou: 0, working: 0 });
-      await vi.waitFor(() => expect(sent).toHaveLength(1));
+      await waitUntil(() => expect(sent).toHaveLength(1));
       expect(JSON.parse(sent[0]!.body).aps.event).toBe("end");
       mac.send({ t: "activity", v: 1, needsYou: 0, working: 1 });
-      await vi.waitFor(() => expect(sent).toHaveLength(2));
+      await waitUntil(() => expect(sent).toHaveLength(2));
       expect(sent[1]!.url).toBe(`https://api.sandbox.push.apple.com/3/device/${start}`);
       expect(JSON.parse(sent[1]!.body).aps.event).toBe("start");
       if (status === 410) {
-        await vi.waitFor(async () => expect((await stored(host.hostID)).devices![phone.device]!.liveStart).toBeUndefined());
+        await waitUntil(async () => expect((await stored(host.hostID)).devices![phone.device]!.liveStart).toBeUndefined());
       }
     } finally {
       end.resolve(500);
@@ -1314,7 +1314,7 @@ describe("the Live Activity through the relay", () => {
       expect((await stored(host.hostID)).activities).toEqual(beforeRetry);
       expect(sent).toHaveLength(2);
     } else {
-      await vi.waitFor(() => expect(sent).toHaveLength(3));
+      await waitUntil(() => expect(sent).toHaveLength(3));
       expect(sent[2]!.url).toBe(`https://api.sandbox.push.apple.com/3/device/${activity}`);
       expect(JSON.parse(sent[2]!.body).aps.event).toBe("update");
     }
@@ -1335,7 +1335,7 @@ describe("the Live Activity through the relay", () => {
     expect((await stored(host.hostID)).devices![phone.device]!.livePushed).toBeUndefined();
     await setEnv(signerStub(key.keyId), apnsSettings(key));
     mac.send({ t: "activity", v: 1, needsYou: 1, working: 0 });
-    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    await waitUntil(() => expect(sent).toHaveLength(1));
     expect(sent[0]!.url).toBe(`https://api.sandbox.push.apple.com/3/device/${start}`);
     expect(JSON.parse(sent[0]!.body).aps.event).toBe("start");
   });
@@ -1371,7 +1371,7 @@ describe("the Live Activity through the relay", () => {
     // Unpaired: `revoke` ends the running activity itself, with an end that has no owner, since the device is already
     // forgotten; and no update decided before goes any more.
     mac.send({ t: "revoke", v: 1, id: phone.device });
-    await vi.waitFor(() => expect(sent()).toHaveLength(2));
+    await waitUntil(() => expect(sent()).toHaveLength(2));
     expect(JSON.parse(sent()[1]!.body).aps.event).toBe("end");
     expect(Object.keys((await stored(host.hostID)).devices!)).toEqual([other.device]);
     expect(await send(token)).toBe(true);
@@ -1422,7 +1422,7 @@ describe("the Live Activity through the relay", () => {
     let status = 410;
     const sent = apnsStandIn(() => status);
     mac.send({ t: "activity", v: 1, needsYou: 0, working: 1 });
-    await vi.waitFor(async () => expect((await stored(host.hostID)).devices![phone.device]!.liveSpent).toEqual([start]));
+    await waitUntil(async () => expect((await stored(host.hostID)).devices![phone.device]!.liveSpent).toEqual([start]));
     const after = (await stored(host.hostID)).devices![phone.device]!;
     expect(after.liveStart).toBeUndefined();
     expect(after.livePushed).toBeUndefined();
@@ -1431,7 +1431,7 @@ describe("the Live Activity through the relay", () => {
     status = 200;
     await giveLive(mac, phone.device, token, { start: next });
     mac.send({ t: "activity", v: 1, needsYou: 0, working: 1 });
-    await vi.waitFor(() => expect(sent).toHaveLength(2));
+    await waitUntil(() => expect(sent).toHaveLength(2));
     expect(sent[1]!.url).toBe(`https://api.sandbox.push.apple.com/3/device/${next}`);
     expect(JSON.parse(sent[1]!.body).aps.event).toBe("start");
   });
@@ -1466,7 +1466,7 @@ describe("the Live Activity through the relay", () => {
     expect(kept.liveSince).toBeGreaterThanOrEqual(before);
     expect(kept.liveHeld).toBeUndefined();
     mac.send({ t: "activity", v: 1, needsYou: 1, working: 2 });
-    await vi.waitFor(() => expect(mine()).toHaveLength(1));
+    await waitUntil(() => expect(mine()).toHaveLength(1));
     expect(mine()[0]!.url).toBe(`https://api.sandbox.push.apple.com/3/device/${replacement}`);
     expect(JSON.parse(mine()[0]!.body).aps.event).toBe("update");
   });
@@ -1512,7 +1512,7 @@ describe("the Live Activity through the relay", () => {
     try {
       mac.send({ t: "activity", v: 1, needsYou: 0, working: 1 });
       mac.send({ t: "activity", v: 1, needsYou: 0, working: 2 });
-      await vi.waitFor(() => expect(sent).toHaveLength(2));
+      await waitUntil(() => expect(sent).toHaveLength(2));
       mac.send({ t: "activity", v: 1, needsYou: 0, working: 3 });
       expect(await mac.next()).toEqual({ t: "error", v: 1, code: "activity_limit" });
       expect(sent).toHaveLength(2);
@@ -1520,7 +1520,7 @@ describe("the Live Activity through the relay", () => {
       // The next hour has its own allowance.
       RelayObject.hourClock = () => (hour + 1) * HOUR + HOUR / 2;
       mac.send({ t: "activity", v: 1, needsYou: 0, working: 4 });
-      await vi.waitFor(() => expect(sent).toHaveLength(3));
+      await waitUntil(() => expect(sent).toHaveLength(3));
       expect((await stored(host.hostID)).activities).toEqual({ hour: hour + 1, count: 1 });
     } finally {
       RelayObject.activitiesPerHour = allowance;
@@ -1546,7 +1546,7 @@ describe("the Live Activity through the relay", () => {
       // The start is charged. The counts while its activity's token is still to come send nothing and are not charged,
       // so they leave the allowance to the counts that will update it.
       mac.send({ t: "activity", v: 1, needsYou: 0, working: 1 });
-      await vi.waitFor(() => expect(sent).toHaveLength(1));
+      await waitUntil(() => expect(sent).toHaveLength(1));
       for (const working of [2, 3, 4]) mac.send({ t: "activity", v: 1, needsYou: 0, working });
       await settle(mac, phone.device);
       expect(sent).toHaveLength(1);
@@ -1554,7 +1554,7 @@ describe("the Live Activity through the relay", () => {
       // Its token comes: the next count updates it, and is charged.
       await giveLive(mac, phone.device, token, { start, activity });
       mac.send({ t: "activity", v: 1, needsYou: 0, working: 5 });
-      await vi.waitFor(() => expect(sent).toHaveLength(2));
+      await waitUntil(() => expect(sent).toHaveLength(2));
       expect((await stored(host.hostID)).activities).toEqual({ hour, count: 2 });
       // Past the allowance the end the work's end asks for is not sent, nor kept as sent: the activity is still the
       // device's, and the same count in the next hour ends it.
@@ -1564,7 +1564,7 @@ describe("the Live Activity through the relay", () => {
       expect((await stored(host.hostID)).devices![phone.device]).toMatchObject({ liveToken: activity });
       RelayObject.hourClock = () => (hour + 1) * HOUR + HOUR / 2;
       mac.send({ t: "activity", v: 1, needsYou: 0, working: 0 });
-      await vi.waitFor(() => expect(sent).toHaveLength(3));
+      await waitUntil(() => expect(sent).toHaveLength(3));
       expect(sent[2]!.url).toBe(`https://api.sandbox.push.apple.com/3/device/${activity}`);
       expect(JSON.parse(sent[2]!.body).aps.event).toBe("end");
     } finally {
@@ -1656,7 +1656,7 @@ describe("the Live Activity through the relay", () => {
     const sent = apnsStandIn();
     const pushed = async () => (await stored(host.hostID)).devices![phone.device]!.livePushed;
     mac.send({ t: "activity", v: 1, needsYou: 0, working: 1 });
-    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    await waitUntil(() => expect(sent).toHaveLength(1));
     // The Mac hands the same registration on again, as at every `ready`, while the started activity's token is still
     // to come: the start's hold stays, and no second start goes.
     await giveLive(mac, phone.device, token, { start });
@@ -1669,7 +1669,7 @@ describe("the Live Activity through the relay", () => {
     await giveLive(mac, phone.device, reinstalled, { start: restart });
     expect(await pushed()).toBeUndefined();
     mac.send({ t: "activity", v: 1, needsYou: 0, working: 2 });
-    await vi.waitFor(() => expect(sent).toHaveLength(2));
+    await waitUntil(() => expect(sent).toHaveLength(2));
     expect(sent[1]!.url).toBe(`https://api.sandbox.push.apple.com/3/device/${restart}`);
     // Another environment alone, another build of the app, is a new registration too.
     mac.send({ t: "pushToken", v: 1, id: phone.device, token: reinstalled, env: "production", start: restart });
@@ -1677,7 +1677,7 @@ describe("the Live Activity through the relay", () => {
     expect((await stored(host.hostID)).devices![phone.device]).toMatchObject({ pushEnv: "production", liveStart: restart });
     expect(await pushed()).toBeUndefined();
     mac.send({ t: "activity", v: 1, needsYou: 0, working: 2 });
-    await vi.waitFor(() => expect(sent).toHaveLength(3));
+    await waitUntil(() => expect(sent).toHaveLength(3));
     expect(sent[2]!.url).toBe(`https://api.push.apple.com/3/device/${restart}`);
     for (const request of sent) expect(JSON.parse(request.body).aps.event).toBe("start");
   });

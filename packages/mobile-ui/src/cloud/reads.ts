@@ -30,7 +30,13 @@ export function companionApi(client: CloudClient): CompanionApi {
   return {
     companion: (shop) => of(client.companion(shop)),
     thread: (shop, id, page) => of(client.thread(shop, id, page)),
-    send: (input) => of(client.companionSend(input.shop, input.text)),
+    send: async (input) => {
+      const read = await client.companionSend(input.shop, input.text, input.file);
+      if (read.ok) return read.value;
+      // Once a send left the device, either a lost connection ("offline") or an unreadable body ("failed", such as a
+      // gateway error page after the server committed) is unconfirmed, never a definite server refusal.
+      throw new Error(read.refusal.kind);
+    },
   };
 }
 
@@ -76,6 +82,30 @@ export function taskThreadsOf(body: Obj): CloudThread[] | null {
     out.push({ id: t.id, title: t.title, at });
   }
   return out.toSorted((a, b) => b.at - a.at);
+}
+
+/** Whether one chat still exists on the server from `GET /v1/web/chat/threads/{id}?shop=`: only 404 `thread_not_found`
+ *  proves the chat is gone; a valid 200 page means it still exists; anything else (offline, 5xx, other 404, malformed 200)
+ *  is `unknown`, and an ended session is `ended` for the account check. */
+export type ThreadPresence = "exists" | "gone" | "unknown" | "ended";
+
+export function threadPresenceOf(result: CloudResult<CloudAnswer>, threadId?: string): ThreadPresence {
+  if (!result.ok) return "unknown";
+  const answer = result.value;
+  if (endsSession(answer)) return "ended";
+  if (answer.status === 404 && isObj(answer.body) && answer.body.error === "thread_not_found") return "gone";
+  if (
+    answer.status === 200 &&
+    isObj(answer.body) &&
+    isObj(answer.body.thread) &&
+    typeof answer.body.thread.id === "string" &&
+    (threadId === undefined ? answer.body.thread.id.length > 0 : answer.body.thread.id === threadId) &&
+    Array.isArray(answer.body.messages) &&
+    answer.body.messages.every((m) => messageOf(m) !== null && isObj(m) && msOf(m.at) !== null)
+  ) {
+    return "exists";
+  }
+  return "unknown";
 }
 
 /** A message of a cloud conversation, as a page draws it. */

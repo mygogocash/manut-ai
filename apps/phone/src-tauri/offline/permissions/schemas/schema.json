@@ -307,6 +307,18 @@
           "markdownDescription": "Denies the clear command without any pre-configured scope."
         },
         {
+          "description": "Enables the pending_removals command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-pending-removals",
+          "markdownDescription": "Enables the pending_removals command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the pending_removals command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-pending-removals",
+          "markdownDescription": "Denies the pending_removals command without any pre-configured scope."
+        },
+        {
           "description": "Enables the put command without any pre-configured scope.",
           "type": "string",
           "const": "allow-put",
@@ -329,6 +341,18 @@
           "type": "string",
           "const": "deny-read",
           "markdownDescription": "Denies the read command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the save_pending_removals command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-save-pending-removals",
+          "markdownDescription": "Enables the save_pending_removals command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the save_pending_removals command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-save-pending-removals",
+          "markdownDescription": "Denies the save_pending_removals command without any pre-configured scope."
         },
         {
           "description": "Enables the status command without any pre-configured scope.",
@@ -367,10 +391,10 @@
           "markdownDescription": "Denies the turn_on command without any pre-configured scope."
         },
         {
-          "description": "The phone's sealed offline copy: whether it is on and its size, turning it on (which makes its Keychain key) and off (which deletes it and wipes the key), Clear, adding what the page read, and reading it back for the offline page.\n\n#### This default permission set includes:\n\n- `allow-status`\n- `allow-turn-on`\n- `allow-turn-off`\n- `allow-clear`\n- `allow-put`\n- `allow-read`",
+          "description": "The phone's sealed offline copy: whether it is on and its size, turning it on (which makes its Keychain key) and off (which deletes it and wipes the key), Clear, adding what the page read, and reading it back for the offline page.\n\n#### This default permission set includes:\n\n- `allow-status`\n- `allow-turn-on`\n- `allow-turn-off`\n- `allow-clear`\n- `allow-put`\n- `allow-read`\n- `allow-pending-removals`\n- `allow-save-pending-removals`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "The phone's sealed offline copy: whether it is on and its size, turning it on (which makes its Keychain key) and off (which deletes it and wipes the key), Clear, adding what the page read, and reading it back for the offline page.\n\n#### This default permission set includes:\n\n- `allow-status`\n- `allow-turn-on`\n- `allow-turn-off`\n- `allow-clear`\n- `allow-put`\n- `allow-read`"
+          "markdownDescription": "The phone's sealed offline copy: whether it is on and its size, turning it on (which makes its Keychain key) and off (which deletes it and wipes the key), Clear, adding what the page read, and reading it back for the offline page.\n\n#### This default permission set includes:\n\n- `allow-status`\n- `allow-turn-on`\n- `allow-turn-off`\n- `allow-clear`\n- `allow-put`\n- `allow-read`\n- `allow-pending-removals`\n- `allow-save-pending-removals`"
         }
       ]
     }

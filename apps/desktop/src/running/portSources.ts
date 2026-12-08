@@ -7,7 +7,10 @@ export function portSource(row: PortRow): string | null {
   const sessions = getSessions();
   if (row.kind === "preview") {
     const key = chatOfPreview(row.session);
-    return key ? sessions.byKey(key)?.id ?? null : null;
+    if (!key) return null;
+    const byChat = sessions.byKey(key)?.id;
+    if (byChat) return byChat;
+    return key.startsWith("term:") ? sessions.getState().list.find((r) => r.id === key.slice(5))?.id ?? null : null;
   }
   return sessions.getState().list.find(r => (row.kind === "pty" ? sessions.ptyOf(r.id) : sessions.chatIdOf(r.id)) === row.session)?.id ?? null;
 }

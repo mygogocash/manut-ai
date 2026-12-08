@@ -85,6 +85,8 @@ export type TeamView = {
   /// Each member the owner paused alone, with when it began, left out while nobody is, so a team read is what it was before
   /// a member could be paused alone.
   pausedMembers?: Partial<Record<WorkerMember, string>>;
+  /// Optional plan cap on how many team members may be on this shop at once (item 327b), omitted when no cap is set.
+  memberLimit?: number;
 };
 export type AllowanceView = { id: string; scope: "order_status_reply"; from: string; to: string; timeZone: string;
   grantedAt: string };
@@ -153,9 +155,11 @@ function rulesOf(routine: StoredRoutine): Routine {
 }
 
 export function teamView(team: Team): TeamView {
+  const hasLimit = typeof team.memberLimit === "number" && Number.isSafeInteger(team.memberLimit) && team.memberLimit >= 0;
   return { paused: team.paused, since: team.since, members: team.members ? [...team.members] : [...WORKERS],
     names: { ...team.names }, faceRevs: { ...team.faceRevs }, jobs: "safe_point",
-    ...(team.pausedMembers && Object.keys(team.pausedMembers).length > 0 ? { pausedMembers: { ...team.pausedMembers } } : {}) };
+    ...(team.pausedMembers && Object.keys(team.pausedMembers).length > 0 ? { pausedMembers: { ...team.pausedMembers } } : {}),
+    ...(hasLimit ? { memberLimit: team.memberLimit } : {}) };
 }
 
 export function routineView(routine: StoredRoutine, team: Team, lastRun: RoutineRun | null, nowMs: number): RoutineView {

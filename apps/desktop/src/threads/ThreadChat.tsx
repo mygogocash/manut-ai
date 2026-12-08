@@ -1,6 +1,8 @@
 // A thread of a bot in the main column: the bot's own header, timeline and composer, fed by the thread's chat
 // (`fold:<bot>:<thread>`). Same Chat parts as the main chat; only where the words go differs.
+import { Banner } from "@manut/ui-kit";
 import { asksIn, useStore } from "../state/store";
+import { Icon } from "../ui/icons";
 import type { Bot } from "../lib/protocol";
 import { CostLine } from "../chat/parts/Header";
 import { Timeline } from "../chat/parts/Timeline";
@@ -20,6 +22,7 @@ import { ShowOlderMessages } from "./ShowOlderMessages";
 import { useConnection } from "../app/connection";
 import { boxLimit } from "../chat/parts/length";
 import { ANSWER_FACE } from "../chat/parts/faceSize";
+import { AddFromChatBanner } from "../pages/AddFromChatBanner";
 
 export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
   const s = useStore();
@@ -62,6 +65,13 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
         )}
       </header>
       <div className="pane" data-pane={key} data-testid="thread-chat" data-thread={thread}>
+        {conn.trouble && !conn.offline && (
+          <div className="chat-banner">
+            <Banner tone="warn" icon={<Icon name="circle-alert" />} say={t("states.trouble.say")} testId="chat-trouble">
+              {t("states.trouble")}
+            </Banner>
+          </div>
+        )}
         <Timeline
           bot={as}
           face={<Avatar bot={bot.name} size={ANSWER_FACE} />}
@@ -80,6 +90,7 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
             )
           }
         />
+        <AddFromChatBanner chatKey={key} items={chat?.items} />
         <Composer
           key={key}
           bot={as}
@@ -87,7 +98,7 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
           asking={asksIn(s, key).length > 0}
           history={promptsOf(chat?.items)}
           offline={bot.status === "offline" || away}
-          offlineText={away ? t("chat.connecting") : undefined}
+          offlineText={conn.trouble ? t("states.trouble.say") : away ? t("chat.connecting") : undefined}
           away={conn.away}
           maxChars={boxLimit()}
           onSend={(text, how) => void s.threadSend(bot.name, thread, text, how)}
@@ -100,7 +111,7 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
           tools={box ? <AgentBoxTools bot={bot.name} thread={thread} box={box} /> : undefined}
           onFolder={box ? pickFolder : undefined}
           mentions={box ? teammates(s.bots, bot.name, stateOf(s)) : undefined}
-          onAddMember={() => s.openPage("team")}
+          onAddMember={() => s.openAddMember(null)}
           onResumeMember={() => resumeTeam(s)}
           actions={!!box}
           // two rows, as in every chat (item 324)

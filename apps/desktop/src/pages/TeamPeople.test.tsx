@@ -416,3 +416,30 @@ describe("loading and not loading", () => {
     }
   });
 });
+
+describe("Item 327b People additions (last here and invite approval card)", () => {
+  it("shows Last here on a helper row when lastSeenAt is present and omits it when absent", () => {
+    setLang("en");
+    const withSeen = draw(props({ state: { kind: "ready", value: people({ helpers: [{ ...mint, lastSeenAt: at(11, 24, 9, 48) }] }) } }));
+    expect(after(withSeen, 'data-testid="team-people-last-here"')).toMatch(/^Last here today at 09:48/);
+    const withoutSeen = draw(props({ state: { kind: "ready", value: people({ helpers: [{ ...mint, lastSeenAt: null }] }) } }));
+    expect(withoutSeen).not.toContain('data-testid="team-people-last-here"');
+  });
+
+  it("renders the invite approval card naming the helper, contact, workspace and link honesty, and locks Approve offline", () => {
+    setLang("en");
+    const approvedAsk = { name: "Tum", contact: "tum@example.com", approval: { id: "ap-inv-1", revision: 1 } };
+    const html = renderToString(<InviteCard ask={approvedAsk} p={props()} online />);
+    expect(html).toContain('data-testid="team-people-invite-approval"');
+    expect(words(html)).toContain("Approve this invite?");
+    expect(words(html)).toContain("Tum");
+    expect(words(html)).toContain("tum@example.com");
+    expect(words(html)).toContain("Northlight Studio");
+    expect(words(html)).toContain("Manut AI does not send the invite.");
+    expect(tag(html, "team-people-approve-send")).not.toMatch(/aria-disabled="true"/);
+    expect(tag(html, "team-people-approve-cancel")).not.toMatch(/disabled/);
+    const offlineHtml = renderToString(<InviteCard ask={approvedAsk} p={props()} online={false} />);
+    expect(tag(offlineHtml, "team-people-approve-send")).toMatch(/aria-disabled="true"/);
+    expect(tag(offlineHtml, "team-people-approve-cancel")).not.toMatch(/disabled/);
+  });
+});

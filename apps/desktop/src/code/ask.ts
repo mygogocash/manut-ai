@@ -12,6 +12,7 @@
 // not cover whole (a plan, a tool that is not a file tool, a path the shell cut short, a change that names no file)
 // is left as it is.
 import { kitDecide, type Connection, type KitAction, type KitDecision } from "@manut/member-grants";
+import { trimEndChars } from "../lib/linearText";
 import { IN_GIT_DIR, folderOf, gitConfigFile, guardedPath, insideProject, keyFile, namesKeyFile, readCommand, ruleCovers, type ReadCommand, type Rule, type Say, type Where } from "./command";
 import type { KitProject } from "./project";
 import type { AskTool } from "../lib/protocol";
@@ -107,7 +108,7 @@ function absolute(p: string, where: Where): string | null {
   if (p === "~" || p.startsWith("~/")) return where.home ? where.home + p.slice(1) : null;
   if (p.startsWith("~")) return null;
   if (p.startsWith("/") || /^[A-Za-z]:[\\/]|^\\\\/.test(p)) return p;
-  return `${(where.cwd || where.root).replace(/[\\/]+$/, "")}/${p}`;
+  return `${trimEndChars(where.cwd || where.root, "/\\")}/${p}`;
 }
 
 /** Whether `p` is read from the folder it is used in, rather than from a root or the home folder. */
@@ -116,7 +117,7 @@ const relative = (p: string) => !(p.startsWith("/") || p.startsWith("~") || /^[A
 /** `p` as the project names it: from the project's folder when it is inside it, else as written. */
 function shown(p: string, where: Where): string {
   const abs = absolute(p, where);
-  const root = where.root.replace(/[\\/]+$/, "");
+  const root = trimEndChars(where.root, "/\\");
   if (abs === null || !root) return p;
   for (const sep of ["/", "\\"]) if (abs.startsWith(root + sep)) return abs.slice(root.length + 1);
   return p;

@@ -2212,6 +2212,7 @@ dependencies = [
  "tungstenite",
  "unicode-width",
  "vt100",
+ "webkit2gtk",
  "zeroize",
 ]
 

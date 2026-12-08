@@ -4,7 +4,7 @@ import { t } from "../i18n";
 import type { FilesHost, FileView } from "./fileRead";
 import { FileActions, FileEditorFlow, type EditState } from "./fileEdit";
 import { openBuffer, releaseBuffer } from "./editBuffers";
-import { ReadOnlyFile } from "./LaneFiles";
+import { ReadOnlyFile } from "./ReadOnlyFile";
 import { FileCompare } from "./FileCompare";
 import { setAutoSave, useAutoSave, useAutoSaveUnkept, useAutoSaver } from "./autoSave";
 
@@ -65,12 +65,14 @@ export function FileEditorView({ state: s, running, writable, flow, children, au
         <Button onClick={() => flow.discard()}>{t("files.discard")}</Button>
       </div>}
     </> : <>
-      {s.file.hash && writable ? <Button testId="lane-file-edit-start" onClick={() => flow.begin()}>{t("files.edit")}</Button> : <p className="mut">{t("files.notEditable")}</p>}
+      {/* The Edit button is in the file's toolbar (FileEditor), so this says only why there is none. */}
+      {!(s.file.hash && writable) && <p className="mut">{t("files.notEditable")}</p>}
       <ReadOnlyFile file={s.file} />
     </>}
   </section>;
 }
-export function FileEditor({ dir, file, host, running, actions }: { dir: string; file: FileView; host: FilesHost; running: boolean; actions: FileActions }) {
+/** `lead` is drawn first in the file's toolbar: the Open in the editor button and its error, which the lane's view owns. */
+export function FileEditor({ dir, file, host, running, actions, lead }: { dir: string; file: FileView; host: FilesHost; running: boolean; actions: FileActions; lead?: ReactNode }) {
   // The buffer is main's, held by the lane's folder and the file (editBuffers.ts), so an edit outlives this pane and is the same one the
   // lane's second window edits.
   const [flow] = useState(() => openBuffer(dir, file, host));
@@ -82,12 +84,14 @@ export function FileEditor({ dir, file, host, running, actions }: { dir: string;
   useAutoSaver(flow, autoSave);
   useEffect(() => { flow.accept(file); }, [flow, file]);
   useEffect(() => () => releaseBuffer(dir, file.path, flow), [dir, file.path, flow]);
-  return <><div className="lf-bar">
+  return <><div className="lf-toolbar" role="toolbar" aria-label={t("files.toolbar")} data-testid="lane-file-toolbar">
+    {lead}
     {host.laneFileRename && <>
       <Button disabled={state.editing || state.busy} onClick={() => actions.ask("rename", state.file)}>{t("files.rename")}</Button>
       <Button disabled={state.editing || state.busy} onClick={() => actions.ask("move", state.file)}>{t("files.move")}</Button>
     </>}
     {host.laneFileRemove && <Button disabled={state.editing || state.busy} onClick={() => actions.ask("delete", state.file)}>{t("files.delete")}</Button>}
+    {!state.editing && state.file.hash && host.laneFileSave && <Button testId="lane-file-edit-start" disabled={state.busy} onClick={() => flow.begin()}>{t("files.edit")}</Button>}
   </div><FileEditorView state={state} flow={flow} running={running} writable={!!host.laneFileSave} autoSave={autoSave} autoUnkept={autoUnkept} onAutoSave={setAutoSave}>
     <Suspense fallback={<p role="status">{t("files.loadingEditor")}</p>}>
       {state.editing && <CodeMirrorFile path={file.path} text={state.text} busy={state.busy && !state.autoSaving} onChange={(text) => flow.change(text)} onSave={() => void flow.save()} />}

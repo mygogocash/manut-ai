@@ -57,6 +57,7 @@ test("lists the canvas's sample: the owner marked you, Mint with when they joine
   await expect(mint).toContainText("Mint");
   await expect(mint.getByTestId("people-helper-since")).toHaveText(/^Helper since \d{1,2} \w+/);
   await expect(mint.getByTestId("people-helper-account")).toHaveText("mint@example.com. Signed in on 2 devices.");
+  await expect(mint.getByTestId("people-helper-last-here")).toContainText("Last here ");
   // the hours Mint wrote, as words, under the owner's switch that let her (item 237k)
   await expect(mint.getByTestId("people-helper-hours")).toHaveText("Usually online 18:00 to 22:00");
   await expect(mint.getByTestId("people-hours-switch")).toHaveAttribute("aria-checked", "true");
@@ -100,7 +101,13 @@ test("invites a helper by email: the link is shown with Copy link, the owner sen
   await expect(page.getByTestId("people-invite-form")).not.toContainText("We send");
   await expect(make).toBeEnabled();
   await make.click();
-  // the form is gone, the invite is first in the list and its link is open to copy and send
+  // The owner reviews and approves the invite approval card before the link is created (Cancel holds initial focus).
+  const approval = page.getByTestId("people-invite-approval");
+  await expect(approval).toBeVisible();
+  await expect(page.getByTestId("people-approve-cancel")).toBeFocused();
+  await page.getByTestId("people-approve-send").click();
+  // the form and approval card are gone, the invite is first in the list and its link is open to copy and send
+  await expect(approval).toHaveCount(0);
   await expect(page.getByTestId("people-invite-form")).toHaveCount(0);
   await expect(page.getByTestId("people-who-notice")).toHaveText("The invite for Tum is ready.");
   await expect(page.getByTestId("people-count")).toHaveText("2 people, 2 invited");
@@ -128,6 +135,8 @@ test("an invite for a LINE ID can be made, and says where it matters that nobody
   await page.getByTestId("people-contact").fill("nok.line");
   await expect(page.getByTestId("people-contact-note")).toContainText("Signing in with LINE is not built yet");
   await page.getByTestId("people-make").click();
+  await expect(page.getByTestId("people-invite-approval")).toBeVisible();
+  await page.getByTestId("people-approve-send").click();
   const nok = rows(page, "people-invite-row").first();
   await expect(nok).toContainText("Nok");
   await expect(nok).toContainText("Nobody can open a LINE invite yet");
@@ -172,6 +181,8 @@ test("a third place taken says the workspace has its three helpers and offers no
   await page.getByTestId("people-name").fill("Tum");
   await page.getByTestId("people-contact").fill("tum@example.com");
   await page.getByTestId("people-make").click();
+  await expect(page.getByTestId("people-invite-approval")).toBeVisible();
+  await page.getByTestId("people-approve-send").click();
   await expect(page.getByTestId("people-limit")).toHaveText("This workspace has its 3 helpers. Remove a helper or cancel an invite to invite someone else.");
   await expect(page.getByTestId("people-invite")).toBeDisabled();
   await page.getByTestId("people-link-done").click();
@@ -318,8 +329,8 @@ test("People sits in the Workspace group of the Settings list, after the team an
   expect(headings.map((h) => h.trim())).toEqual(["You", "Workspace", "App"]);
   const shop = await page.getByTestId("settings-group-shop").locator("[data-testid^=settings-nav-]").evaluateAll((els) => els.map((e) => e.getAttribute("data-testid")));
   expect(shop[0]).toBe("settings-nav-bots");
-  // the workspace's live links come last, after its team, people, permission and security (gap-share-chat, item 237k)
-  expect(shop.slice(-4)).toEqual(["settings-nav-people", "settings-nav-consent", "settings-nav-security", "settings-nav-sharing"]);
+  // the workspace's live links come last, after its team, people, permission, security and how Manut answers (gap-share-chat, item 237k, item 237x)
+  expect(shop.slice(-5)).toEqual(["settings-nav-people", "settings-nav-consent", "settings-nav-security", "settings-nav-answers", "settings-nav-sharing"]);
   // the workspace's Permission follows its People (item 232), and the developer pages' one entry comes after the groups (item 85h)
   const order = await page.locator(".st-nav").evaluate((nav) => [...nav.querySelectorAll("[data-testid]")].map((e) => e.getAttribute("data-testid")));
   expect(order.indexOf("settings-nav-consent")).toBe(order.indexOf("settings-nav-people") + 1);

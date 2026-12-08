@@ -11,6 +11,7 @@ export const RELAY_DIGEST = /^[A-Za-z0-9_-]{43}$/;
 export type RelayRole = "socket" | "phone";
 
 const RELAY_PATH = /^\/relay\/v1\/hosts\/([^/]*)\/(socket|phone)$/;
+const encoder = new TextEncoder();
 
 /// Only exactly "1" opens the relay. Unset, empty or anything else keeps every route closed.
 export function relayEnabled(env: { RELAY_ENABLED?: string }): boolean {
@@ -70,7 +71,7 @@ export function relaySourceGroup(address: string | null | undefined): string | n
 /// one address cannot be followed from one Mac's object to another's.
 async function relaySourceDigest(hostID: string, group: string): Promise<string> {
   const text = `gospark-relay-v1|source|${hostID}|${group}`;
-  return base64url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
+  return base64url(await crypto.subtle.digest("SHA-256", encoder.encode(text)));
 }
 
 /// A Mac's hello opens its door when its X9.63 key hashes to the host id in the path and its raw
@@ -84,7 +85,7 @@ export async function verifyHostHello(hostID: string, nonce: string, key: string
     const publicKey = await crypto.subtle.importKey("raw", keyBytes, { name: "ECDSA", namedCurve: "P-256" }, false,
       ["verify"]);
     return await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, publicKey, base64UrlDecode(sig),
-      new TextEncoder().encode(`gospark-relay-v1|host|${hostID}|${nonce}`));
+      encoder.encode(`gospark-relay-v1|host|${hostID}|${nonce}`));
   } catch {
     return false;
   }

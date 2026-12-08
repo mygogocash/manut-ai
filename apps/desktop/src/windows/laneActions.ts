@@ -213,7 +213,7 @@ export function createLaneActions(deps: LaneActionsDeps): LaneActions {
     },
     append(words) {
       if (disposed || state.locked || !words) return false;
-      const next = state.text.trim() ? `${state.text.replace(/\s+$/, "")}\n\n${words}` : words;
+      const next = state.text.trim() ? `${state.text.trimEnd()}\n\n${words}` : words;
       if (next.length > MAX_DRAFT_CHARS) return false;
       actions.type(next);
       return true;

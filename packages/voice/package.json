@@ -2,6 +2,7 @@
   "name": "@manut/voice",
   "private": true,
   "type": "module",
+  "sideEffects": false,
   "description": "Voice for every app (items 81 and 346a): what is decided before listening, the microphone and voice mode as state machines, the engine interfaces each platform fills, and the rule that voice never answers an ask, as cases each engine's tests run. No dependencies, for the desktop, the phone and the web alike.",
   "exports": {
     ".": "./src/index.ts"

@@ -19,7 +19,7 @@ import { askOpen } from "../../state/selectors";
 import type { AnswerRun } from "../../state/createStore";
 import type { ApprovalItem, AppState, AskExpiry, ClarifyItem, Store } from "../../state/store";
 import { askDisplay } from "../../windows/askDisplay";
-import { questionParts } from "../../windows/laneProjection";
+import { questionParts } from "../../windows/questionParts";
 import { personAnswered } from "../../measures/dial";
 
 /** The words of a settled approval's line, by the choice that settled it. */

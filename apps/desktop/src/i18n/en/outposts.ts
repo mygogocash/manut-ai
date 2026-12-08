@@ -1,8 +1,8 @@
 export const outposts = {
-  "outposts.title": "Your workspace's outposts",
+  "outposts.title": "Your workspace's work computers",
   "outposts.hint": "Every machine in your workspace, by the name it was given. Rename one so you can tell them apart. Removing one stops its work at once.",
-  "outposts.empty": "No outposts yet.",
-  "outposts.noOther": "No other outposts yet.",
+  "outposts.empty": "No work computers yet.",
+  "outposts.noOther": "No other work computers yet.",
   "outposts.mac": "A Mac with the app, added {day}",
   "outposts.cloud": "Wakes when work arrives. Costs nothing asleep.",
   "outposts.rename": "Rename",

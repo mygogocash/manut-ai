@@ -58,6 +58,7 @@ import { groupOf } from "./splitState";
 import { isCopyLinkKey, LINK_COPIED_EVENT } from "./termLink";
 import { TermShareCards } from "./TermShareCard";
 import { LanePane, ownFolderOf } from "../code/LanePane";
+import { TerminalLaneSplit, TerminalPreviewToggle, terminalLanePreview, terminalOwnerPreviewKey } from "../code/TerminalPreviewPane";
 import { SecretNeed } from "../code/SecretNeed";
 import { LaneOpens } from "../code/LaneOpens";
 import { PaneEdge, PaneToggle } from "../code/PaneEdge";
@@ -673,6 +674,16 @@ function againTip(rec: SessionRec): string {
   return continues(rec.agent) && rec.agentSession ? tr("ss.restartContinue", { agent }) : tr("ss.restartFolder", { agent });
 }
 
+/** The note a session carries (a refusal of Back to chat), drawn beside the terminal where the chat's composer is not mounted. */
+export function TermNote({ text }: { text: string | null | undefined }) {
+  // The region stays mounted while empty, so a refusal that arrives later is a change inside a live region and is announced.
+  return (
+    <div className={text ? "ss-ended" : undefined} role="status" data-testid="session-term-note">
+      {text ? <span className="ss-ended-t ss-ended-wrap">{text}</span> : null}
+    </div>
+  );
+}
+
 /** An ended session (chat or terminal): one quiet line, and Restart, which starts its agent again in the same folder
  *  and account (and, when its CLI could not continue its conversation, a new conversation instead). A session of an agent
  *  manut no longer offers (Kilo Code) says only that, with no Restart, and so does one of pi or OmO, which cannot ask before a
@@ -866,6 +877,19 @@ function SessionModel({ rec, options, note }: { rec: SessionRec; options: ModelO
   );
 }
 
+/** Move focus to an enabled header control when the terminal moves away, or to its moved-terminal placeholder. */
+export function focusTerminalAwayFallback(toggle: HTMLButtonElement | null): void {
+  const headerBtn = toggle?.parentElement?.querySelector<HTMLElement>("button:not(:disabled)");
+  if (headerBtn) {
+    headerBtn.focus();
+    return;
+  }
+  toggle
+    ?.closest("header")
+    ?.parentElement?.querySelector<HTMLElement>('[data-testid="session-terminal-moved"] button:not(:disabled)')
+    ?.focus();
+}
+
 export function SessionView() {
   const s = useStore();
   const ss = useSessions();
@@ -877,6 +901,8 @@ export function SessionView() {
   const rec = ss.list.find((r) => r.id === s.ui.session) ?? null;
   // the header's place for a lane's next step (code/LaneStep.tsx), which the lane's split fills
   const [stepSlot, setStepSlot] = useState<HTMLSpanElement | null>(null);
+  // Header toggle ref for restoring focus when closing the preview pane beside a lane running in its own terminal.
+  const termPreviewToggleRef = useRef<HTMLButtonElement | null>(null);
   // looking at a session sees what its row carried for the person (it rang, it finished): at once when it is opened,
   // and when the window comes back to it
   const shown = rec?.id ?? null;
@@ -948,6 +974,9 @@ export function SessionView() {
   // In the owner's view a lane's header is Kit's: its title, its state and the one button (item 251b). What it drops is the code's, and
   // the person asks for it with Settings › Under the hood › Code › Show the code. Only a lane is changed, and only in this view.
   const ownerHead = ownerLane(codeView, lane);
+  // A lane running in its own terminal gets a toggleable Preview pane in the developer's view, or the owner's one-line status when live (item 269b).
+  const termPreview = terminalLanePreview(rec, chatKey, showChat, codeView);
+  const termOwnerKey = terminalOwnerPreviewKey(rec, chatKey, showChat, codeView);
   // an approval or question of this chat is still open (the Needs-you model: answered, expired or its turn over closes it)
   const needs = !!chatKey && asksIn(s, chatKey).length > 0;
   // What the agent says is left in the background. Its count can hold a command, which has no row, so nothing is
@@ -1058,12 +1087,22 @@ export function SessionView() {
         {lane && <span className="ss-step-slot" ref={setStepSlot} />}
         {/* the owner has no pane, so a running preview's state and its Stop are said here, in one line */}
         {ownerHead && <OwnerPreview chatKey={chatKey!} />}
-        {(showRight || lane) && (
+        {!ownerHead && termOwnerKey && <OwnerPreview chatKey={termOwnerKey} />}
+        {(showRight || lane || !!termPreview) && (
           <div className="head-right ss-head-right" data-testid="head-right">
             {lane && showChat && !ownerHead && <ForkLaneAction id={rec.id} />}
             {/* only while the switch is on and the lane is here (item 163n) */}
             {lane && showChat && !ownerHead && <OpenLaneAction laneId={rec.id} />}
             {lane && showChat && !ownerHead && <PaneToggle />}
+            {termPreview && (
+              <TerminalPreviewToggle
+                previewKey={termPreview.key}
+                away={termAway}
+                buttonRef={(el) => {
+                  termPreviewToggleRef.current = el;
+                }}
+              />
+            )}
             {canToggle && !rec.forkFrom && !ownerHead && (
               <button
                 type="button"
@@ -1082,32 +1121,53 @@ export function SessionView() {
           </div>
         )}
       </header>
-      {mode === "terminal" && !showChat && groupOf(sp.groups, rec.id) ? (
-        // a TERMINALS session in a split: every pane shows, each as its session is (running, paused, ended)
-        <SplitView main={rec} pane={(r) => <SplitPane rec={r} />} />
-      ) : showChat ? (
-        lane ? <LaneSplit rec={rec} chatKey={chatKey!} chat={c} slot={stepSlot} view={codeView} /> : <ChatPane rec={rec} chatKey={chatKey!} />
-      ) : rec.paused || ((rec.status === "exited" || rec.status === "failed") && !getSessions().hasTerm(rec.id)) ? (
-        <TerminalIdle rec={rec} />
-      ) : rec.view === "chat" && mode !== "terminal" ? (
-        // a Hermes folder chat between its first message and the bridge's chat id: not a reason to start a terminal
-        <div className="pane ss-chat" data-testid="session-chat">
-          <div className="thread" data-testid="timeline">
-            <div className="day">{rec.status === "failed" ? (rec.error ? tr("ss.couldNotStartWhy", { agent: label, error: rec.error }) : tr("ss.agentCouldNotStart", { agent: label })) : tr("ss.startingAgent", { agent: label })}</div>
-          </div>
-        </div>
-      ) : (
-        <>
-          {/* a new key after Restart: a fresh terminal for the program started again. A TERMINALS session can split
-              (once split, the branch above draws every pane) */}
-          {mode === "terminal" ? (
-            <TerminalPane key={`${rec.id}-term-${getSessions().termRun(rec.id)}`} rec={rec} splits />
+      {(() => {
+        const body =
+          mode === "terminal" && !showChat && groupOf(sp.groups, rec.id) ? (
+            // a TERMINALS session in a split: every pane shows, each as its session is (running, paused, ended)
+            <SplitView main={rec} pane={(r) => <SplitPane rec={r} />} />
+          ) : showChat ? (
+            lane ? <LaneSplit rec={rec} chatKey={chatKey!} chat={c} slot={stepSlot} view={codeView} /> : <ChatPane rec={rec} chatKey={chatKey!} />
+          ) : rec.paused || ((rec.status === "exited" || rec.status === "failed") && !getSessions().hasTerm(rec.id)) ? (
+            <TerminalIdle rec={rec} />
+          ) : rec.view === "chat" && mode !== "terminal" ? (
+            // a Hermes folder chat between its first message and the bridge's chat id: not a reason to start a terminal
+            <div className="pane ss-chat" data-testid="session-chat">
+              <div className="thread" data-testid="timeline">
+                <div className="day">{rec.status === "failed" ? (rec.error ? tr("ss.couldNotStartWhy", { agent: label, error: rec.error }) : tr("ss.agentCouldNotStart", { agent: label })) : tr("ss.startingAgent", { agent: label })}</div>
+              </div>
+            </div>
           ) : (
-            <TerminalPane key={`${rec.id}-term-${getSessions().termRun(rec.id)}`} rec={rec} />
-          )}
-          {!canToggle && isEnded(rec) && <Ended rec={rec} />}
-        </>
-      )}
+            <>
+              {/* a new key after Restart: a fresh terminal for the program started again. A TERMINALS session can split
+                  (once split, the branch above draws every pane) */}
+              {/* the refusal of Back to chat (its program could not be closed): the chat's composer, which shows a session's note, is not
+                  mounted in this view, so without this the button would seem to do nothing (CodeRabbit on #615) */}
+              {rec.view === "terminal" && canToggle && <TermNote text={ss.notes[rec.id]} />}
+              {mode === "terminal" ? (
+                <TerminalPane key={`${rec.id}-term-${getSessions().termRun(rec.id)}`} rec={rec} splits />
+              ) : (
+                <TerminalPane key={`${rec.id}-term-${getSessions().termRun(rec.id)}`} rec={rec} />
+              )}
+              {!canToggle && isEnded(rec) && <Ended rec={rec} />}
+            </>
+          );
+        return termPreview ? (
+          <TerminalLaneSplit
+            previewKey={termPreview.key}
+            laneDir={termPreview.dir}
+            away={termAway}
+            onRestoreFocus={() => termPreviewToggleRef.current?.focus()}
+            // the toggle is disabled while the terminal is in another window, so focus goes to an enabled header control or
+            // falls back to a surviving button in the moved-terminal placeholder
+            onAwayFocus={() => focusTerminalAwayFallback(termPreviewToggleRef.current)}
+          >
+            {body}
+          </TerminalLaneSplit>
+        ) : (
+          body
+        );
+      })()}
     </>
   );
 }

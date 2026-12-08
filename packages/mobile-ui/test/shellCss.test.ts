@@ -744,7 +744,9 @@ describe("every stylesheet under src/, as item 336's will be", () => {
 
   it("keeps the tab bar inside the screen: the list is capped and its tabs shrink no lower than 44 points and labels truncate", () => {
     const css = readFileSync(join(PACKAGE, "src/shell/shell.css"), "utf8");
-    const block = (sel: string) => new RegExp(`${sel.replace(/\./g, "\\.")}\\s*\\{([^}]*)\\}`).exec(css)?.[1] ?? "";
+    // Escape backslashes along with every regex metacharacter before matching a literal CSS selector.
+    const block = (sel: string) =>
+      new RegExp(`${sel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\{([^}]*)\\}`).exec(css)?.[1] ?? "";
     expect(block(".ps-tab-list")).toMatch(/max-width:\s*100%/);
     expect(block(".ps-tab-item")).toMatch(/min-width:\s*44px/);
     expect(block(".ps-tab")).toMatch(/min-width:\s*44px/);
@@ -755,6 +757,13 @@ describe("every stylesheet under src/, as item 336's will be", () => {
 describe("the drawer's swipe actions", () => {
   it("hides Pin while the row is closed, since the row over it is transparent", () => {
     expect(rule(frame, ".pf-swipe:not([data-open]) .pf-swipe-acts")["visibility"]).toBe("hidden");
+  });
+
+  it("unclips the keyboard Actions button and draws its focus ring on :focus-visible", () => {
+    const focused = rule(frame, ".pf-act-sr.k-vh:focus-visible");
+    expect(focused["clip-path"]).toBe("none");
+    expect(focused["overflow"]).toBe("visible");
+    expect(focused["outline"]).toBe("2px solid var(--aui-focus)");
   });
 });
 

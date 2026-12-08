@@ -12,6 +12,8 @@ export const cloudReadsEn = {
   failed: "This couldn't be read from your workspace.",
   offline: "You're offline. Connect, then try again.",
   retry: "Try again",
+  /** A removal attempt could not be confirmed yet, so the chat may or may not be gone; the rows shown may be stale. */
+  removalUnsettled: "We couldn't confirm the chat was removed. Try again to check.",
   showEarlier: "Show earlier messages",
   readingEarlier: "Reading earlier messages",
   earlierFailed: "Earlier messages couldn't be read.",

@@ -4,4 +4,4 @@
 description = """
 The phone's sealed offline copy: whether it is on and its size, turning it on (which makes its Keychain key) and off (which deletes it and wipes the key), Clear, adding what the page read, and reading it back for the offline page.
 """
-permissions = ["allow-status", "allow-turn-on", "allow-turn-off", "allow-clear", "allow-put", "allow-read"]
+permissions = ["allow-status", "allow-turn-on", "allow-turn-off", "allow-clear", "allow-put", "allow-read", "allow-pending-removals", "allow-save-pending-removals"]

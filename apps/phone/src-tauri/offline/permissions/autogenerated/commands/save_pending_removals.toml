@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-save-pending-removals"
+description = "Enables the save_pending_removals command without any pre-configured scope."
+commands.allow = ["save_pending_removals"]
+
+[[permission]]
+identifier = "deny-save-pending-removals"
+description = "Denies the save_pending_removals command without any pre-configured scope."
+commands.deny = ["save_pending_removals"]

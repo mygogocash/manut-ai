@@ -1761,8 +1761,28 @@ thing it starts is the lane's preview, when the person presses Start.
   cannot be exposed through a listed link. The list is at most 20,000 input paths, 16 MiB of git output and 15 seconds
   including the checks, and says when cut. A session started in a subfolder reads that subfolder. The page draws the list as
   a tree, 200 rows at a time with Show more (item 255, below); Quick open searches the full bounded list. Refresh reads
-  again, as does a lane change event while the Files chip is shown. The file reader is above the tree and is focused and
-  scrolled into view after a successful pick.
+  again, as does a lane change event while the Files chip is shown.
+  - **Laid out as an editor's (item 352).** The view has two columns (`code/LaneFiles.tsx`, `code/filesplit.css`). The tree
+    column on the left is `FILES_TREE_PX` (240) wide and holds, top to bottom, a header of Quick open, Refresh and New file as
+    small icon buttons (their names are in `aria-label` and the tooltip, Quick open's with its key), the find field, and the
+    tree. While a search's hits are shown they take the tree's place with a Back to files button (Escape does the same), and
+    the query stays. The file column holds a row of tabs, then a toolbar of the open file's actions (Open in the editor,
+    Rename, Move, Delete, Edit; `FileEditor`), then the file; with no file open it says so in one line. The pure tab rules are
+    in `code/tabRules.ts`; the tabs are held by the lane's folder in `fileStore` (`FilesState.tabs`) for the app's session and
+    never in storage. A single click on a row or a found line opens a preview tab (its name in italics) that the next single
+    click replaces; a double click, a click on the preview tab's name, Quick open and an edit keep it. At most
+    `FILES_TABS_MAX` (8) tabs are kept: opening another closes the oldest tab with nothing unsaved, and when every tab has
+    unsaved edits nothing closes and the new file opens as a preview beyond the limit (so at most one tab is over it). A tab
+    with edits not yet saved (the buffer's words differ from the saved ones, or a save is going; `editBuffers.ts`) shows a dot
+    that a screen reader hears as words, and `closeFileTab` refuses to close it. Its x saves first when auto save is on and
+    otherwise asks: Save and close, Discard changes or Cancel (Escape), with Save focused; a save that fails leaves the tab open
+    and says so. A file renamed or moved keeps its tab under the new name; a deleted file's tab goes and the open file moves to
+    the tab beside it. A tab's keys are Left, Right, Home and End to move, and Delete to close; Command+W is not offered, as
+    `app/keys.ts` leaves it to the system. Below `FILES_FOLD_PX` (560) of the view's own width (measured on the view, not the
+    window) the tree folds behind a Files button in the tab row, which opens it over the file column with the focus in it; a
+    pick closes it and puts the focus in the file, Escape closes it and gives the focus back to the button. In a wide
+    window the lane pane takes its wide width while Files is shown so the two columns fit. The tree's keys and Quick open
+    work as in item 255.
   - **The tree and git's marks (item 255).** The page builds folders from the sorted list (`code/fileTree.ts`) and draws
     them as a WAI-ARIA tree (`code/FolderTree.tsx`, styled in `code/filetree.css`): folders first, then files, each by name
     without regard to letter case. A folder opens and shuts by a click, Enter or Space; the arrow keys, Home and End walk the
@@ -2066,15 +2086,26 @@ lane's own folder, says where it runs, and Open hands that address to the person
   secret's name the shell will not take, package.json changed, a preview already running, the manager not installed, Windows.
   Start again after any end.
 - **Its lines.** stdout and stderr go to the page as they come, every 50 ms and at most 500 at once, a line cut at 4 KiB, a progress
-  line read as what shows last; the shell keeps none. The page keeps the last 200, in memory only, with a terminal's escapes taken
-  out.
+  line read as what shows last; across a webview reload the shell keeps only a bounded in-memory ring of the last 200 lines and
+  up to 4 early URL-bearing lines (never on disk or in a log) so the reloaded page recovers the preview's address and tail. The
+  page keeps the last 200 lines, in memory only, with a terminal's escapes taken out.
 - **Open in browser.** `preview_open` takes only `http` or `https`, then `localhost`, `127.0.0.1` or `[::1]`, a port or none, and a
   closing `/` with nothing after it (`loopback_url`), and hands it to the system opener. The same address is what the pane draws
   while the preview runs ([The page in the pane](#the-page-in-the-pane)).
-- **Stop, and the other ends.** Stop hangs up the preview's process group, as a chat's close does, and kills what still runs 1.5
-  seconds later. A preview also stops when its lane's session closes, when the page loads again (`preview_close_all`) and when the
-  app quits; a start the shell answers after its lane closed is stopped at once. When its program ends by itself, what it started
-  goes with it.
+- **Stop, reload adoption, and the other ends (item 269b).** Stop hangs up the preview's process group, as a chat's close does,
+  and kills what still runs 1.5 seconds later. The Rust shell (`Shell.previews`) owns every preview process while the app runs:
+  on a main webview reload, `detach_pages` drops the old page's channel while keeping live previews running, the reloaded page
+  passes its restored lanes' folders to `preview_close_all(keep)` (reaping orphans whose lane closed or whose worktree vanished,
+  and stopping every preview when `keep` is empty; either request takes its reset ticket when it is dispatched, so one queued before a reload stops nothing once a newer reset exists, and a start dispatched before a reload is stopped and refused as `reloaded` rather than holding the old page's channel), and `adoptPreviews` reattaches live or detached-exited previews via
+  `preview_list` and `preview_adopt` (refusing stale reloads, double adoption, and missing worktrees, and stopping any preview
+  whose lane closed mid-adopt). A preview also stops when its lane's session closes and when the app quits (`RunEvent::Exit`),
+  so no dev server runs unseen after quit and no script auto-starts on relaunch without a click; a start the shell answers after
+  its lane closed is stopped at once. When its program ends by itself, what it started goes with it.
+- **A lane running in its own terminal (item 269b).** When a lane shows its terminal view (`TerminalPreviewPane.tsx`,
+  `termPreviewPane.ts`), the developer's header shows a Preview toggle button that opens a resizable Preview pane beside the
+  terminal (or beneath it under 820px), reusing `LanePreviewView`, `PreviewSampleFor`, `previewStore.ts`, and the same
+  localhost-only sandboxed frame and sample-secret rules without a chat composer; a preview started in chat stays live and visible
+  when switching to terminal view and back, and in the owner's view the header keeps `OwnerPreview` with Stop while a preview runs.
 - **What keeps running** lists each preview, tagged Preview and named by its lane, with the ports of everything it started; its Stop
   is the preview's own, so the pane says Stopped.
 - **Where.** macOS and Linux. On Windows the view says the preview runs on macOS and Linux for now.
@@ -2125,14 +2156,18 @@ session closed.
   the frame loads, whatever the CSP says, and it also keeps anything from taking the window to another site. It cannot tell the
   frame from the window, so it lets both load loopback pages and the app's own pages: the sandbox keeps the frame from moving the
   window, and the CSP keeps the app's pages out of the frame.
-- **The window told from the frame (item 269).** On macOS each of the two app windows also gets a hook in front of wry's as its
-  webview is made (`frame_hook.rs`, the outpost's navigation delegate lifted out so both use it; lib.rs `app_window_guard`'s
+- **The window told from the frame (items 269 and 269b).** On macOS each of the two app windows gets a delegate in front of wry's
+  as its webview is made (`frame_hook.rs`, the outpost's navigation delegate lifted out so both use it; lib.rs `app_window_guard`'s
   `on_webview_ready`). It reads WebKit's navigation action, which names the frame a navigation is for, and asks
   `app_window_may_load_for`: the window loads only the app's own pages, `about:blank` and, in a debug build, the dev server that
   serves them (its origin as Tauri's config names it at run time); a frame loads only `about:blank`, `about:srcdoc` and loopback
   pages by `loopback_url`'s rule with any path, never the app's own pages nor, in a debug build, the dev server's origin. It cancels
   what that refuses and hands the rest to wry's delegate, which still asks the one rule above, so a navigation goes ahead only when
-  both allow it. On Linux and Windows the hook is not put in place and wry's hook alone judges, as before.
+  both allow it. On Linux (item 269b), `frame_hook::install` connects to WebKitGTK's `decide-policy` signal: wry's navigation
+  handler blocks external sites before any request leaves, and our handler checks `ResponsePolicyDecision::is_main_frame_main_resource`
+  (checking both request and redirected response URIs) to enforce `app_window_may_load_for` before any document commits to the main
+  window or a subframe, while also guarding `NewWindowAction` and closing wry's fall-through on navigation actions without a URI. On
+  Windows the hook is not put in place and wry's hook alone judges, as before.
 - **No way into the app.** Tauri (2.12.5) puts its scripts, the invoke key among them, in the main frame only on macOS and Linux
   (WKWebView's and WebKitGTK's main-frame user scripts), so the frame has no `__TAURI_INTERNALS__`. It can still reach wry's `ipc`
   message handler and the `ipc://` scheme, and both reach Tauri, which drops a call without the key unanswered; a call with the key
@@ -4029,8 +4064,13 @@ and the old removed after, so a failure leaves the file under its old name, or u
 asks first, with Keep it holding the focus, and says that it cannot be undone there. Both drop the old name's allowance, which is kept
 by file name, so a renamed workflow is allowed again under its new name (item 91), and a file written under a deleted name later is
 never allowed by it. If the allowance record cannot be changed, the file's move or removal still stands and the answer is still done:
-an allowance for a file that is not there runs nothing. A webhook address made for the old name is not touched: it is listed with the
-addresses that have no workflow, for the person to stop. After a refusal or a failure the card's list is read again, so what it
+an allowance for a file that is not there runs nothing. Once the shell says the move is done (never on a refusal), the webhook address made for the old name is stopped through `stopHook`,
+the one road "Stop this address" takes (item 271d): forgotten on this Mac at once and told to the relay now while its link is up, except
+that if storage still holds the binding after the write (`unsaved`) the address is neither forgotten nor told to the relay, stays listed,
+and needs another Stop. With the link down the note says the relay could not be reached and that the address stops there the next time
+this Mac connects: the Mac then asks the relay to drop it, only when webhook addresses are enabled at the relay and its `ready` supplies
+the hooks list (the relay's `ready` lists what the Mac no longer keeps), and that is a request, not a confirmed removal. The note never says the address was stopped at the relay unless the unhook was sent. An address
+that had no file to start (made before this) is still listed for the person to stop. After a refusal or a failure the card's list is read again, so what it
 shows is what the folder holds; a result the shell could not confirm is said as that and never as "nothing changed".
 
 **Started by a webhook (item 109).** A workflow whose file names a `webhook` says under Steps and project what starts it ("Starts
@@ -4266,14 +4306,11 @@ and a closed lane's conversation in the + menu (Left for later).
   and session (`setsid`) and one an agent detached are not found; Windows has no reader, so the page draws nothing there; a
   long-lived `sh -c` that an agent keeps for its own use would be listed as a command; and so might a helper a shell's
   startup file leaves running (not seen yet).
-- The preview of a lane, past its second slice: Windows (an environment list of its own and the package manager's `.cmd` shim,
+- The preview of a lane, past item 269b: Windows (an environment list of its own and the package manager's `.cmd` shim,
   and for the page in the pane, a frame that does not hold Tauri's scripts, which WebView2 puts in every frame); the page in the
-  pane at `[::1]` (no CSP source names it); on Linux, the shell's hook telling the frame from the window (macOS has it since item
-  269; WebKitGTK's own decide-policy signal would be the way); a
-  preview from the Code page's lane row, where only the session view has one; the owner's own secrets once a vault exists
-  (`previewSecrets` already takes them as `added`); an address read from the ports a preview listens on when it prints none; a
-  preview kept through a reload or a restart of the app (every one stops); and a lane that runs in its own terminal, which has no
-  pane.
+  pane at `[::1]` (no CSP source names it); a preview kept across a full app quit and relaunch (previews survive webview reloads
+  while the app process runs, and stop cleanly on `RunEvent::Exit`); and a preview started directly from the Code page's lane row,
+  where only the session view has one.
 - Where an agent's shell is. Since item 116 every Claude Code the app starts (a chat, Buddy, a terminal, a title run)
   runs with `CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR=1` (`fixed_env` in `src-tauri/src/providers.rs`, set after the
   person's own variables), so its shell starts every command in the session's folder and a `cd` no longer carries to

@@ -16,6 +16,11 @@ struct ReadArgs: Decodable {
   let workspace: String?
 }
 
+struct ClearArgs: Decodable {
+  let workspace: String?
+  let person: String?
+}
+
 struct PutArgs: Decodable {
   let reason: String
   let person: String
@@ -29,6 +34,14 @@ struct ReadAnswer: Encodable {
   let person: String?
   let workspace: String?
   let snapshot: OfflineSnapshot?
+}
+
+struct PendingRemovalsArgs: Decodable {
+  let records: [OfflinePendingRemoval]
+}
+
+struct PendingRemovalsAnswer: Encodable {
+  let records: [OfflinePendingRemoval]
 }
 
 /// The page's sealed offline copy (apps/phone/src/offline.ts): its switch, what it holds, Clear, and the read the offline
@@ -57,7 +70,17 @@ class OfflinePlugin: Plugin {
   }
 
   @objc public func clear(_ invoke: Invoke) {
-    run(invoke) { try self.copy.clear() }
+    run(invoke) {
+      let raw = invoke.getRawArgs().trimmingCharacters(in: .whitespacesAndNewlines)
+      if raw.isEmpty || raw == "null" {
+        return try self.copy.clear()
+      }
+      let args = try invoke.parseArgs(ClearArgs.self)
+      if args.person != nil && args.workspace == nil {
+        throw OfflineError.invalid
+      }
+      return try self.copy.clear(workspace: args.workspace, person: args.person)
+    }
   }
 
   @objc public func put(_ invoke: Invoke) {
@@ -78,6 +101,18 @@ class OfflinePlugin: Plugin {
       }
       let opened = try self.copy.read(scope: asked)
       return ReadAnswer(person: opened?.scope.person, workspace: opened?.scope.workspace, snapshot: opened?.snapshot)
+    }
+  }
+
+  @objc public func pendingRemovals(_ invoke: Invoke) {
+    run(invoke) { PendingRemovalsAnswer(records: self.copy.pendingRemovals()) }
+  }
+
+  @objc public func savePendingRemovals(_ invoke: Invoke) {
+    run(invoke) {
+      let args = try invoke.parseArgs(PendingRemovalsArgs.self)
+      try self.copy.savePendingRemovals(args.records)
+      return true
     }
   }
 

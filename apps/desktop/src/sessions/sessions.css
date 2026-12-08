@@ -595,7 +595,6 @@ body.side-resizing * {
   text-overflow: ellipsis;
   min-width: 0;
 }
-
 /* the pull request the chat opened itself (item 100): a quiet link on the header's second line, in its colour and size */
 .ss-head-pr {
   padding: 0;
@@ -1018,6 +1017,13 @@ body.split-dragging .xterm {
   overflow: hidden;
   text-overflow: ellipsis;
   min-width: 0;
+}
+/* the terminal view's note is an instruction to act on, so it wraps whole instead of being clipped to one line */
+.ss-ended-t.ss-ended-wrap {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
 }
 /* the command to run, as inline code the way an answer shows one */
 .ss-ended-t code {

@@ -9,6 +9,8 @@ import { Avatar, Popover, SearchIcon } from "../ui";
 import { AskBox, BotChip, errorLine, PageHead, Toggle } from "./kit";
 import { CategoryIcon, DotsIcon } from "./icons";
 import { PluginLoad } from "./PluginLoad";
+import { addsOf } from "./pluginAdds";
+export { addsOf };
 
 type Tab = "installed" | "browse" | "builtin";
 const CATEGORIES = ["automation", "tools", "memory", "voice", "web", "desktop", "models", "platform", "general"] as const;
@@ -16,17 +18,6 @@ const TIERS = new Set(["official", "verified", "community", "bundled", "user"]);
 
 const tierWord = (tier: string) => (TIERS.has(tier) ? t(`plug.tier.${tier}` as Key) : tier);
 const catWord = (c: string) => ((CATEGORIES as readonly string[]).includes(c) ? t(`plug.cat.${c}` as Key) : c);
-const toolsWord = (n: number) => (n === 1 ? t("plug.tool1") : t("plug.tools", { n }));
-const hooksWord = (n: number) => (n === 1 ? t("plug.hook1") : t("plug.hooks", { n }));
-
-/** "4 tools · 1 hook" for a card's chips; a messaging platform says so. */
-export function addsOf(p: { tools: number; hooks: number; category: string }): string[] {
-  const out: string[] = [];
-  if (p.tools) out.push(toolsWord(p.tools));
-  if (p.hooks) out.push(hooksWord(p.hooks));
-  if (p.category === "platform") out.push(t("plug.channel"));
-  return out;
-}
 
 export function PluginsPage() {
   const s = useStore();

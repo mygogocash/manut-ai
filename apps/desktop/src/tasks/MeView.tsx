@@ -11,7 +11,7 @@ import { Spinner } from "../ui";
 import { openExternal } from "../lib/openExternal";
 import { setGroup, setMeAccount, setMentionsOpen, useTasks } from "./state";
 import { accountState, chipsFor, detectAccounts, groupRows, readAccount, readMore, refreshMe, shownAccounts, useMeData, waitingSince, type Chip, type MeRow } from "./me";
-import { Drawer, StateMark, ago } from "./TasksPage";
+import { Drawer, StateMark, ago } from "./taskParts";
 import { ME_SECTIONS, accountId, type MeItem, type MeSection, type TaskItem } from "./types";
 import "./tasks.css";
 

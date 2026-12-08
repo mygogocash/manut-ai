@@ -1,6 +1,6 @@
 // The state a session row shows and the notification for what a session did outside its chat: it waits for the
 // person, it stopped on an error, or it finished something they have not opened yet.
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { rowModel, type SessionRec } from "./agents";
 import { sessionNote } from "../lib/notify";
 import { MockHost } from "./host";
@@ -54,7 +54,8 @@ describe("the notification for a session's own state", () => {
 // ---- the sessions store: what it flags and tells while the person is elsewhere ----------------
 
 const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
-const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+// Fake timers drive MockHost's reply and exit timers and Date.now() together without wall-clock sleeps.
+const advance = (ms: number) => vi.advanceTimersByTimeAsync(ms);
 
 function setup() {
   (globalThis as { localStorage?: unknown }).localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
@@ -66,6 +67,15 @@ function setup() {
 }
 
 describe("a chat session the person is not looking at", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.clearAllTimers();
+    vi.useRealTimers();
+  });
+
   it("flags a finished answer, forgets it on the next turn or when opened, and tells when its program ends", async () => {
     const { ss, told } = setup();
     await ss.loadAgents();
@@ -73,7 +83,7 @@ describe("a chat session the person is not looking at", () => {
     ss.setDraft(id, { cwd: "/w/web-app" });
     await ss.start(id, "hello");
     expect(ss.getState().unseen[id]).toBeUndefined();
-    await wait(950);
+    await advance(950);
     expect(ss.getState().unseen[id]).toBe("end");
     expect(told).toEqual([]); // the answer's own notification is the chat's, not this one
 
@@ -82,16 +92,16 @@ describe("a chat session the person is not looking at", () => {
     expect(ss.getState().unseen[id]).toBeUndefined();
     await ss.interrupt(id);
 
-    await wait(50);
+    await advance(50);
     await ss.send(id, "again");
-    await wait(950);
+    await advance(950);
     expect(ss.getState().unseen[id]).toBe("end");
     ss.seen(id);
     expect(ss.getState().unseen[id]).toBeUndefined();
 
     // its program dies: the row carries it and one notification names the session
     await ss.send(id, "/die");
-    await wait(200);
+    await advance(200);
     expect(ss.getState().list[0].status).toBe("exited");
     expect(ss.getState().unseen[id]).toBe("end");
     // how long it ran rides along: an end within its first seconds notifies, a clean one after a real run does not

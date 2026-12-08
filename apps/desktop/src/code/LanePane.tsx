@@ -24,6 +24,7 @@ import { SessionRunning } from "../running/SessionRunning";
 import { CostLine } from "../chat/parts/Header";
 import "./lanepane.css";
 import { LaneFiles } from "./LaneFiles";
+import { runSamples } from "./runSamples";
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { keyedProps, keyShown, useKeys } from "../app/keyHints";
 import { currentKeys, isMacHere, type Keys } from "../app/keys";
@@ -48,7 +49,7 @@ import { laneTests, type LaneTests } from "./lane";
 import { laneOf, useLanesVersion } from "./laneStore";
 import { LanePreviewView, type LanePreviewProps } from "./LanePreview";
 import { PreviewSampleFor, PreviewSampleView } from "./PreviewSample";
-import { usePreviewVault } from "./previewVault";
+import { usePreviewVault, vaultCheck } from "./previewVault";
 import { useMovedVersion, withMoved } from "./secretMove";
 import { needsOfChat, onSample, usePreviewVersion, type Need } from "./preview";
 import { frameHere, framePlan } from "./previewFrame";
@@ -213,7 +214,7 @@ export function LanePaneView({ view, onView, width = null, keys = currentKeys(),
   return (
     // the diff, the tests and a preview's text can be selected and noted for the chat beside it (item 97, chat/box/SelectionNote.tsx);
     // ⌘F here is not the chat's find (item 150): this pane keeps the key for a find of its own (src/chat/find/host.ts)
-    <aside className="lpane" data-testid="lane-pane" data-view={view} data-note-source data-own-find data-sized={width !== null ? "" : undefined} style={width === null ? undefined : { "--lane-pane-w": `${width}px` } as CSSProperties} {...(view === "diff" && prefs.layout === "split" ? { "data-wide": "" } : {})}>
+    <aside className="lpane" data-testid="lane-pane" data-view={view} data-note-source data-own-find data-sized={width !== null ? "" : undefined} style={width === null ? undefined : { "--lane-pane-w": `${width}px` } as CSSProperties} {...((view === "diff" && prefs.layout === "split") || view === "files" ? { "data-wide": "" } : {})}>
       <div className="fgroup" role="group" aria-label={t("lane.pane.title")}>
         {VIEWS.map((v) => (
           // the kit's chip (item 328: the Developer view is drawn by the approved controls); each carries the key that does the same
@@ -346,13 +347,15 @@ export function LanePane({ chatKey, chat, laneDir = null, worktree = null, own =
   const vault = usePreviewVault(laneDir, previewSecrets(all, record.project?.envExample ?? null).map(([name]) => name));
   // The page starts the preview with every secret on its sample; the shell puts a value the project keeps in this Mac's keychain over
   // its sample as the process starts (item 293, preview_secrets.rs), so the page never holds a real one.
+  const sampleNow = vault.ready && !vault.checked ? [] : previewSecrets(all, record.project?.envExample ?? null).map(([name]) => name).filter((name) => !vault.kept.includes(name));
   const preview: LanePreviewProps = {
     dir: laneDir,
     record,
     // a secret the project keeps in the keychain runs with its real value, so it is not named as a sample
-    samples: previewSecrets(all, record.project?.envExample ?? null).map(([name]) => name).filter((name) => !vault.kept.includes(name)),
+    // while the folder's keychain read has not answered, nothing is known to be missing, so no sample is claimed
+    samples: runSamples(record, sampleNow),
     onStart: () => {
-      if (laneDir) void startPreview(chatKey, laneDir, all);
+      if (laneDir) void startPreview(chatKey, laneDir, all, vaultCheck(vault));
     },
     onStop: () => void stopPreview(chatKey),
     onOpen: () => void openPreview(chatKey),
