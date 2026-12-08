@@ -23,7 +23,7 @@ import { askKey, mayAnswerHere, offlineReadOf, type KeepWords, type Part, type W
 /** How many posts the feed card shows at first, and how many more each Show earlier updates adds. */
 const FEED_SHOWN = 5;
 /** The most a message to a cloud chat may hold: the API refuses text above 8,000 code points (apps/api/src/chat-store.ts `MAX_TEXT_CHARS`). The box counts UTF-16 units, which are never fewer than code points, so what it takes the API takes. */
-export const CLOUD_MESSAGE_MAX = 8000;
+const CLOUD_MESSAGE_MAX = 8000;
 const PLACE_WORD = (w: CloudReadsWords, place: FeedPlace): string => (place === "manut" ? w.opensManut : place === "more" ? w.opensMore : w.opensSettings);
 
 const iso = (ms: number) => new Date(ms).toISOString();

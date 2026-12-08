@@ -20,7 +20,7 @@ export interface ApiAnswer {
 }
 
 /** Why there is no answer: the network was not there, the answer exceeded the phone's 16 MiB cap, or anything else. */
-export type ApiFailure = "offline" | "failed" | "too_large";
+type ApiFailure = "offline" | "failed" | "too_large";
 
 export type ApiResult = ApiAnswer | { readonly error: ApiFailure };
 

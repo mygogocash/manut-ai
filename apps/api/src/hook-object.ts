@@ -172,7 +172,7 @@ export async function bodyId(raw: ArrayBuffer): Promise<string> {
 /// under the endpoint's signing secret, compared in constant time, and `t` within its tolerance (five minutes) either
 /// way; a wrong, missing, doubled or stale one is 401. The event's `id` is the delivery's id, which Stripe's retries keep,
 /// and its `created` must be fresh (STRIPE_FRESH_MS). Nothing else of the event is read.
-export async function checkStripe(secret: string, raw: ArrayBuffer, headers: Headers, nowMs: number): Promise<Checked> {
+async function checkStripe(secret: string, raw: ArrayBuffer, headers: Headers, nowMs: number): Promise<Checked> {
   if ((await verifyStripeSignature(secret, raw, headers.get("stripe-signature"), nowMs)) !== "valid") return { answer: 401 };
   const payload = readObject(raw);
   if (!payload) return { answer: 400 };

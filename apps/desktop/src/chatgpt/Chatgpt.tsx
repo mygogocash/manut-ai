@@ -30,7 +30,8 @@ import type { ImportedChat } from "./conversation";
 import { factProblem, saveFacts, splitFacts, type SaveResult } from "./facts";
 import { importReduce, percent, START, type ImportEvent, type ImportStep } from "./flow";
 import { CHATGPT } from "./history";
-import { chatgptOpen, closeChatgpt, openChatgpt, useChatgptOpen } from "./open";
+import { findHitMessage } from "./findAt";
+import { chatgptOpen, closeChatgpt, openChatgpt, useChatgptOpen, type ChatFoundAt } from "./open";
 import { markChatgptOffered, setupSeen, shouldOfferChatgpt, useChatgptOfferMade, type SetupSeen } from "./offer";
 import { canImport } from "../importPast/ImportPast";
 import { storedOldProfile, storedWritesCode, useImportRecord } from "../importPast/offer";
@@ -512,10 +513,22 @@ export interface ReaderViewProps {
   /** Continue with Manut; not drawn while the team has no lead to continue with */
   onContinue?: () => void;
   onClose: () => void;
+  /** the message a search found in this chat (311c); the reader opens there if that message still holds the words */
+  found?: ChatFoundAt;
 }
 
-export function ReaderView({ chat, nowMs = Date.now(), onContinue, onClose }: ReaderViewProps) {
+export function ReaderView({ chat, nowMs = Date.now(), onContinue, onClose, found }: ReaderViewProps) {
   const ready = chat !== null && chat !== "gone";
+  // A message that is gone or changed since the search (a second import) gives null: the top, with no mark.
+  const target = ready && found ? findHitMessage(chat, found.at, found.query) : null;
+  // The ref callback runs once the message is drawn, so a long chat scrolls only when its message exists, never on a timer.
+  const scrolled = useRef<string | null>(null);
+  const markRef = (el: HTMLLIElement | null) => {
+    const key = `${ready ? chat.id : ""}:${target}`;
+    if (!el || scrolled.current === key) return;
+    scrolled.current = key;
+    el.scrollIntoView?.({ block: "center" });
+  };
   const title = ready ? chat.title || t("thread.untitled") : t("gpt.from");
   const body =
     chat === null ? (
@@ -540,7 +553,19 @@ export function ReaderView({ chat, nowMs = Date.now(), onContinue, onClose }: Re
         </p>
         <ol className="gpt-msgs" data-testid="gpt-read-msgs" tabIndex={0} aria-label={title}>
           {chat.messages.map((m, i) => (
-            <li key={i} className={`gpt-msg ${m.role}`} data-role={m.role}>
+            <li
+              key={i}
+              ref={i === target ? markRef : undefined}
+              className={`gpt-msg ${m.role}${i === target ? " found" : ""}`}
+              data-role={m.role}
+              data-found={i === target ? "true" : undefined}
+              aria-current={i === target ? "true" : undefined}
+            >
+              {i === target && (
+                <span className="gpt-found" data-testid="gpt-read-found">
+                  {t("gpt.foundHere")}
+                </span>
+              )}
               <span className="gpt-who">{m.role === "user" ? t("gpt.you") : CHATGPT}</span>
               {m.text && <span className="gpt-text">{m.text}</span>}
               {m.files?.length ? (
@@ -572,7 +597,7 @@ export function ReaderView({ chat, nowMs = Date.now(), onContinue, onClose }: Re
   );
 }
 
-function ReaderDialog({ id }: { id: string }) {
+function ReaderDialog({ id, found }: { id: string; found?: ChatFoundAt }) {
   const [chat, setChat] = useState<ImportedChat | null | "gone">(null);
   useEffect(() => {
     let live = true;
@@ -596,7 +621,7 @@ function ReaderDialog({ id }: { id: string }) {
           continueWith(store, lead, chat);
         }
       : undefined;
-  return createPortal(<ReaderView chat={chat} onContinue={onContinue} onClose={closeChatgpt} />, document.body);
+  return createPortal(<ReaderView chat={chat} onContinue={onContinue} onClose={closeChatgpt} found={found} />, document.body);
 }
 
 /** The first launch's offer (item 311d): one question, and nothing is read until the person says yes. Any way out of it (Not now,
@@ -748,7 +773,7 @@ export function Chatgpt() {
   if (open.kind === "import") return <ImportDialog key={open.seq} />;
   if (open.kind === "memory") return <MemoryDialog key={open.seq} />;
   if (open.kind === "remove") return <RemoveDialog key={open.seq} ids={open.ids} title={open.title} />;
-  return <ReaderDialog key={open.seq} id={open.id} />;
+  return <ReaderDialog key={open.seq} id={open.id} found={open.found} />;
 }
 
 /** Settings › General's rows: import an export, and paste what ChatGPT remembers. */

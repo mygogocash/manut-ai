@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 /// Phone width, in CSS pixels: under it the shops table is drawn as a list of cards with the same four facts. The breakpoint is
 /// the width at which the side menu has already wrapped above the page and a table's four columns would not fit beside a
 /// shop's name.
-export const NARROW_PX = 640;
+const NARROW_PX = 640;
 
 const QUERY = `(max-width: ${NARROW_PX}px)`;
 

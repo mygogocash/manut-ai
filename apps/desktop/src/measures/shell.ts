@@ -29,7 +29,7 @@ export interface MeasuresLaunch {
   ends: number;
   pages: MeasuresPage[];
 }
-export interface MeasuresAsks {
+interface MeasuresAsks {
   /** Asks a person answered that reached them without Kit's dial having looked. */
   answered: number;
   /** Of those, the ones the dial's rules would have allowed by themselves, and the ones they would have refused. */

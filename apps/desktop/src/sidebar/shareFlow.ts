@@ -15,7 +15,7 @@ import { answerArtifactAsk, askToShareChat, withdrawArtifactAsk } from "../runti
 import type { ChatSharePlan, ChatShareTarget } from "../runtime/chatLinks";
 import type { ConversationRef } from "../threads/removeAsk";
 
-export type SharePhase = "loading" | "ready" | "creating" | "made" | "error";
+type SharePhase = "loading" | "ready" | "creating" | "made" | "error";
 
 export interface ShareState {
   /** The chat the dialog is about; null while it is closed. */

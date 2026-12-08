@@ -79,4 +79,5 @@ export const gpt: Record<keyof typeof en, string> = {
   "gpt.removing": "正在删除…",
   "gpt.removeFailed": "聊天没有被删除，仍在历史记录中。请重试。",
   "gpt.searchCapped": "并非每条导入的消息都能搜索：聊天很多或某个聊天很长时，其余部分只能按标题和最后一条消息找到。",
+  "gpt.foundHere": "搜索找到的消息",
 };

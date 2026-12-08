@@ -198,7 +198,7 @@ export function nextSort(current: SortState | null, column: SortColumn): SortSta
 
 /// A table of more shops than this is shown a page at a time, and one page is this many rows (the spec's "over 500, by 50").
 export const PAGING_OVER = 500;
-export const PAGE_SIZE = 50;
+const PAGE_SIZE = 50;
 
 export type PageOf<T> = { items: T[]; page: number; pageCount: number; from: number; to: number; total: number };
 

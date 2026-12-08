@@ -15,7 +15,7 @@
 import type { ApprovalAsk, AskState, MacRemote } from "@manut/machine-client";
 import { Button } from "@manut/ui-kit";
 import { useEffect, useId, useRef, type KeyboardEvent } from "react";
-import { CommandBox, NoteBanner } from "../asks/AskCards";
+import { approvalWords, CommandBox, NoteBanner, PlainFiles } from "../asks/AskCards";
 import type { MacStrings } from "../strings/mac";
 import type { FrameWords } from "../strings/frame";
 import { useSwipe } from "./hooks";
@@ -95,10 +95,11 @@ export function AskSheet({ m, words, ask, state, remote, live, close }: {
         <div className="pf-sheet-body">
           <div className="pf-sheet-ask">
             <h2 id={titleId} className="pf-sheet-title">
-              {ask.plan ? m.startPlan : ask.title || m.approvalNeeded}
+              {approvalWords(m, ask)}
             </h2>
             <div id={detailId} className="pf-sheet-detail">
               {ask.from && <p className="pf-sheet-from">{m.askedBy(ask.from)}</p>}
+              <PlainFiles ask={ask} />
               {ask.command && <CommandBox text={ask.command} testId="phone-sheet-command" />}
               {ask.long && <p className="hint pf-flat">{m.tooLongHere}</p>}
               {ask.keyed && <p className="hint pf-flat">{m.keyedHere}</p>}

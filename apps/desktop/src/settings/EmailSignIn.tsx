@@ -49,7 +49,7 @@ function spanText(seconds: number): string {
 }
 
 /** The words of a notice, and whether it is something that went wrong. */
-export function noticeWords(n: Notice): { text: string; error: boolean } {
+function noticeWords(n: Notice): { text: string; error: boolean } {
   switch (n.kind) {
     case "sent":
       return { text: t("dev.mail.sent", { time: spanText(n.life) }), error: false };

@@ -88,7 +88,7 @@ export type TeamView = {
   /// Optional plan cap on how many team members may be on this shop at once (item 327b), omitted when no cap is set.
   memberLimit?: number;
 };
-export type AllowanceView = { id: string; scope: "order_status_reply"; from: string; to: string; timeZone: string;
+type AllowanceView = { id: string; scope: "order_status_reply"; from: string; to: string; timeZone: string;
   grantedAt: string };
 
 /// Whether approval-core would let the owner grant an allowance on the routine: it replies, on a window that crosses

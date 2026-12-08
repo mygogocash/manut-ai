@@ -124,6 +124,7 @@ import { plan } from "./en/plan";
 import { plans } from "./en/plans";
 import { plug } from "./en/plug";
 import { pn } from "./en/pn";
+import { powers } from "./en/powers";
 import { pr } from "./en/pr";
 import { proj } from "./en/proj";
 import { prov } from "./en/prov";
@@ -327,6 +328,7 @@ export const en = {
   ...plans,
   ...plug,
   ...pn,
+  ...powers,
   ...pr,
   ...proj,
   ...prov,

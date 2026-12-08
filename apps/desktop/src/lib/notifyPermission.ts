@@ -12,7 +12,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 
 export type SystemPermission = "granted" | "denied" | "prompt" | "unsupported";
-export type AskedState = "none" | "asked" | "declined";
+type AskedState = "none" | "asked" | "declined";
 
 export interface NotifyPermissionState {
   /** System permission as last checked without invoking any OS prompt. */
@@ -108,7 +108,7 @@ function emit(next: NotifyPermissionState): void {
   for (const fn of [...listeners]) fn();
 }
 
-export function subscribeNotifyPermission(fn: () => void): () => void {
+function subscribeNotifyPermission(fn: () => void): () => void {
   listeners.add(fn);
   return () => listeners.delete(fn);
 }
@@ -118,7 +118,7 @@ export function getNotifyPermissionState(): NotifyPermissionState {
 }
 
 /** Checks the current OS or browser notification permission without ever invoking `requestPermission()`. */
-export async function checkSystemPermission(): Promise<SystemPermission> {
+async function checkSystemPermission(): Promise<SystemPermission> {
   try {
     if (isTauri()) {
       const n = await loadPlugin();

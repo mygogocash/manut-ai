@@ -35,7 +35,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /// The workspace's stored answer style, or defaults when the owner has never saved one.
-export function readAnswerStyle(kv: SyncKvStorage, tenant: string): StoredAnswerStyle {
+function readAnswerStyle(kv: SyncKvStorage, tenant: string): StoredAnswerStyle {
   return kv.get<StoredAnswerStyle>(key(tenant)) ?? { ...DEFAULT_ANSWER_STYLE, updatedAt: null };
 }
 
