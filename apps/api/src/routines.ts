@@ -45,11 +45,12 @@ import { workGate, type JobFlowEnv } from "./job-flow";
 import type { ModelProvider } from "./model-provider";
 import { orderStatusClaim } from "./night-replies";
 import { ownerCardOnProposal } from "./owner-line";
-import { bearer, callerOf, hasExactly, OWNER_SESSION, ownerActor, type PeopleEnv } from "./people";
+import { bearer, callerOf, hasExactly, ownerActor, type PeopleEnv } from "./people";
+import { OWNER_SESSION } from "./owner-session";
 import { operatorIdentity, proposeRoutineReply, sendAllowedReply, type PilotEnv } from "./pilot";
 import type { InboundMessage, PilotShopRecord } from "./pilot-store";
 import type { ClaimAnswer, Question, RoutineRun, RoutineState, StoredRoutine, Team } from "./routine-store";
-import { activeAllowance, ROUTINE_ID } from "./routine-store";
+import { activeAllowance, ADD_ID, ROUTINE_ID } from "./routine-store";
 import type { ActionProposalJSON, DraftJSON } from "./task-object";
 import {
   buildRoutine,
@@ -122,8 +123,8 @@ function isRoutinesPath(path: string): boolean {
 /// Pausing one member and resuming it are the owner's too, from the shop's own session (the redesign's "Pause or remove one
 /// member"): like adding, they send, post, pay and delete nothing, so they ask nothing; `sets` is what each route adds to the
 /// store's body.
-const MEMBER_ROUTES: Readonly<Record<string, { path: string; keys: string[]; sets?: Record<string, unknown> }>> = {
-  "POST /v1/team/add": { path: "/routines/team/add", keys: ["member"] },
+const MEMBER_ROUTES: Readonly<Record<string, { path: string; keys: string[]; optional?: string[]; sets?: Record<string, unknown> }>> = {
+  "POST /v1/team/add": { path: "/routines/team/add", keys: ["member"], optional: ["addId"] },
   "POST /v1/team/member/pause": { path: "/routines/team/member", keys: ["member"], sets: { paused: true } },
   "POST /v1/team/member/resume": { path: "/routines/team/member", keys: ["member"], sets: { paused: false } },
   "POST /v1/team/removal": { path: "/routines/team/removal", keys: ["member"] },
@@ -163,11 +164,20 @@ export async function routinesRoute(request: Request, url: URL, env: RoutineEnv,
     // A face is a picture: its route takes a body of its own size, and no other route's grows.
     const read = await bodyOf(request, route === "POST /v1/team/face" ? MAX_FACE_BODY_BYTES + 1024 : MAX_BODY_BYTES);
     if (read instanceof Response) return read;
-    // The shop is the session's: a body that names one is refused rather than read as another shop.
+    // The shop is the session's: a body that names `tenant` is always refused rather than read as another shop.
     if ("tenant" in read) return json({ error: "invalid_request" }, 400);
+    // Team writes accept an optional `expectedShop` assertion (item 327b): it never selects a shop (the session alone
+    // decides `caller.shop`), and fails closed with 409 `shop_mismatch` if the caller's session is for another shop.
+    if (path.startsWith("/v1/team/") && "expectedShop" in read) {
+      if (!isValidTenant(read.expectedShop)) return json({ error: "invalid_request" }, 400);
+      if (read.expectedShop !== tenant) return json({ error: "shop_mismatch" }, 409);
+      const { expectedShop: _checked, ...withoutExpected } = read;
+      body = withoutExpected;
+    } else {
+      body = read;
+    }
     const fields = REMOVAL_FIELDS[route];
-    if (fields && !removalBodyFits(route, read, fields)) return json({ error: "invalid_request" }, 400);
-    body = read;
+    if (fields && !removalBodyFits(route, body, fields)) return json({ error: "invalid_request" }, 400);
   }
   // Routines are a pilot shop's. A person's own sign-in is the owner of its own tenant, which is no shop: it has no team,
   // and a routine made for it would set a clock that fires for nothing, every time, for good. It is answered 404
@@ -184,7 +194,13 @@ export async function routinesRoute(request: Request, url: URL, env: RoutineEnv,
   }
   const memberRoute = MEMBER_ROUTES[route];
   if (memberRoute) {
-    if (!hasExactly(body, memberRoute.keys)) return json({ error: "invalid_request" }, 400);
+    const allowed = [...memberRoute.keys, ...(memberRoute.optional ?? [])];
+    const present = Object.keys(body);
+    const shapeOk = memberRoute.keys.every((k) => Object.hasOwn(body, k)) && present.every((k) => allowed.includes(k));
+    if (!shapeOk) return json({ error: "invalid_request" }, 400);
+    if ("addId" in body && (typeof body.addId !== "string" || !ADD_ID.test(body.addId))) {
+      return json({ error: "invalid_request" }, 400);
+    }
     // The store checks the owner again in the transaction that settles or removes, as memory's and the links' removals do.
     const owner = memberRoute.path === "/routines/team/add" ? {}
       : memberRoute.sets ? { ...memberRoute.sets, nowMs: Date.now() }
@@ -198,8 +214,14 @@ export async function routinesRoute(request: Request, url: URL, env: RoutineEnv,
     }
     const answer = (await response.json().catch(() => null)) as Record<string, unknown> | null;
     if (!answer) return json({ error: "routines_unavailable" }, 503);
-    // A change of members answers the team as every team read shows it.
-    return json(response.ok && answer.team ? { team: teamView(answer.team as Team) } : answer, response.status);
+    // A change of members answers the team as every team read shows it, preserving `alreadyAddedByThisRequest` on an
+    // idempotent `addId` replay so the caller knows its own earlier try succeeded rather than another device winning.
+    return json(
+      response.ok && answer.team
+        ? { team: teamView(answer.team as Team), ...(answer.alreadyAddedByThisRequest === true ? { alreadyAddedByThisRequest: true } : {}) }
+        : answer,
+      response.status,
+    );
   }
   // The log names the owner's linked account when an owner session made the change, as the owner's decisions do
   // (docs/several-shops.md), and the shop's own session otherwise.
@@ -224,7 +246,11 @@ async function allowanceChange(route: string, env: RoutineEnv, tenant: string, b
   // own session.
   const grantedBy = actor.kind === "owner" && actor.id ? actor.id : "owner";
   const granting = route === "POST /v1/routines/allowance";
-  const exact = granting ? hasExactly(body, ["routineId", "scope"]) && body.scope === "order_status_reply"
+  // A grant may name the night window the owner confirmed (`from` and `to`, both or neither): the store grants only while the
+  // routine still holds exactly that window, so hours changed from another screen are never covered unseen.
+  const named = granting && "from" in body ? ["routineId", "scope", "from", "to"] : ["routineId", "scope"];
+  const exact = granting ? hasExactly(body, named) && body.scope === "order_status_reply"
+    && (named.length === 2 || (typeof body.from === "string" && typeof body.to === "string"))
     : hasExactly(body, ["routineId"]);
   if (!exact || typeof body.routineId !== "string" || !ROUTINE_ID.test(body.routineId)) {
     return json({ error: "invalid_request" }, 400);
@@ -232,7 +258,7 @@ async function allowanceChange(route: string, env: RoutineEnv, tenant: string, b
   const nowMs = Date.now();
   const answer = granting
     ? await routineWrite(env, tenant, "/routines/allowance/grant", { routineId: body.routineId, role: "owner",
-      grantedBy, nowMs, actor })
+      grantedBy, nowMs, actor, ...(named.length === 4 ? { from: body.from, to: body.to } : {}) })
     : await routineWrite(env, tenant, "/routines/allowance/revoke", { routineId: body.routineId, nowMs, actor });
   // The store's 403 is a helper's role, which this route never sends; it is passed on as the store said it.
   if (answer?.status === 403) {
@@ -317,7 +343,7 @@ async function change(route: string, env: RoutineEnv, tenant: string, body: Reco
       return removeRoutine(env, tenant, body, actor);
     case "POST /v1/team/pause":
     case "POST /v1/team/resume":
-      return pauseTeam(env, tenant, route.endsWith("pause"), actor);
+      return hasExactly(body, []) ? pauseTeam(env, tenant, route.endsWith("pause"), actor) : json({ error: "invalid_request" }, 400);
     case "POST /v1/team/name":
       return hasExactly(body, ["member", "name"]) ? renameMember(env, tenant, body, actor) : json({ error: "invalid_request" }, 400);
     case "POST /v1/team/face":

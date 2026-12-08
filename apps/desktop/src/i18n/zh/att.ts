@@ -24,4 +24,6 @@ export const att: Record<keyof typeof en, string> = {
   "att.manyShow": "{n} 个文件，{size}。展开查看每个文件",
   "att.manyHide": "{n} 个文件，{size}。收起列表",
   "att.manyLeft": "{n} 个未添加",
+  "att.smaller": "发送时缩小",
+  "att.shrinkFailed": "无法把图片缩小",
 };

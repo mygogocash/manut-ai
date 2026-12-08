@@ -21,6 +21,7 @@
 /// the operator linked to the shop as its owner, and kept the same way under that account. Nothing here sends anything:
 /// an invite is a link the operator copies (LINE and email are parked).
 
+import { maskSecrets } from "@manut/mask-secrets";
 import {
   coverAt,
   HELPER_ACCESS,
@@ -36,9 +37,11 @@ import type { AuditActor } from "./audit-log";
 import { sha256Hex } from "./auth";
 import { readJsonBody } from "./body";
 import { isValidTenant } from "./companies";
+import { OWNER_SESSION } from "./owner-session";
 import { operatorIdentity } from "./pilot";
 import { keptIdentity, keptName, type DeviceKind, type OwnerSessionCheck, type PeopleView, type SessionCheck,
   type UsualHours } from "./people-store";
+export { OWNER_SESSION };
 import type { PilotShopRecord } from "./pilot-store";
 import { sessionOpenRefusal, type SessionLimitEnv } from "./session-limits";
 import { indexShop } from "./shops-store";
@@ -64,7 +67,7 @@ const HELPER_TOKEN = /^mhs1\.([A-Za-z0-9_-]{1,512})\.([0-9a-f]{64})$/;
 const OWNER_TOKEN = /^mos1\.([A-Za-z0-9_-]{1,512})\.([0-9a-f]{64})$/;
 /// What the shop's object answers to a change it understood: the change, or a refusal of the rules'. Anything else is
 /// the object failing, and is not passed on as if it were an answer.
-const ANSWERED = new Set([200, 400, 403, 404, 409]);
+const ANSWERED = new Set([200, 400, 403, 404, 409, 410]);
 
 function json(data: unknown, status = 200): Response {
   return Response.json(data, { status });
@@ -198,10 +201,6 @@ export type Caller =
 export function callerSees(caller: Caller, access: HelperAccess): boolean {
   return caller.role === "owner" || caller.sees[access] === true;
 }
-
-/// Who a decision or a change names when the shop's own session makes it, as `owner-link` names the owner's link
-/// (pilot.ts). An owner session names the account linked to the shop instead (docs/several-shops.md).
-export const OWNER_SESSION = "owner-session";
 
 /// Who the shop's audit log names for a change its owner makes from a session: the linked account by its id for an
 /// owner session, and `owner-session` for the shop's own session, as their decisions name them (approvals.ts). Never
@@ -345,9 +344,22 @@ async function peopleList(env: PeopleEnv, shop: PilotShopRecord, view: PeopleVie
     tenant: shop.tenant,
     owner: { name: shop.ownerName, account: ownerAccount ? { id: ownerAccount.id, linkedAt: iso(ownerAccount.linkedAt),
       devices: view.ownerDevices } : null },
-    helpers: state.helpers.map((helper) => ({ id: helper.id, name: names[helper.id] ?? "", identity: helper.identity,
-      joinedAt: iso(helper.joinedAt), devices: devices[helper.id] ?? 0, ...helperExtras(view, helper.id),
-      sees: helperSees(helper) })),
+    helpers: state.helpers.map((helper) => {
+      let latestSeen = 0;
+      for (const device of view.helperDevices) {
+        if (device.helperId === helper.id && device.seenAt > latestSeen) latestSeen = device.seenAt;
+      }
+      return {
+        id: helper.id,
+        name: names[helper.id] ?? "",
+        identity: helper.identity,
+        joinedAt: iso(helper.joinedAt),
+        devices: devices[helper.id] ?? 0,
+        lastSeenAt: latestSeen > 0 ? iso(latestSeen) : null,
+        ...helperExtras(view, helper.id),
+        sees: helperSees(helper),
+      };
+    }),
     invites,
     away: awayView(state, names, nowMs),
     passedOn: state.passedOn.map((passed) => ({ requestId: passed.requestId, kind: passed.kind, by: passed.by,
@@ -406,22 +418,53 @@ export async function peopleRoute(request: Request, url: URL, env: PeopleEnv, ct
   return change ? ownerRoute(request, url, env, change) : null;
 }
 
-type Write = (env: PeopleEnv, shop: PilotShopRecord, body: Record<string, unknown>, actor: AuditActor) =>
-  Promise<Response>;
+type OwnerAuthority = { owner: string; ownerSessionHash?: string };
+type Write = (env: PeopleEnv, shop: PilotShopRecord, body: Record<string, unknown>, actor: AuditActor,
+  authority?: OwnerAuthority) => Promise<Response>;
 
 /// One change to the shop's people: `keys` is the exact body the owner's session sends for it (the operator's also names
-/// the shop's `tenant`), `exact` checks what must be exact inside it, and `write` makes the change through its one
-/// operation of the shop's record (people-store.ts), whoever asks, so there is one way to make each change.
+/// the shop's `tenant`), `optional` lists optional keys the owner's session may also carry, `exact` checks what must be
+/// exact inside it, and `write` makes the change through its one operation of the shop's record (people-store.ts),
+/// whoever asks, so there is one way to make each change.
 ///
 /// `ownerOnly` marks a change only the owner's own session makes: the operator has no route for it, even on the owner's
-/// word, because what a helper may see is the owner's to grant (item 237i).
-type Change = { keys: readonly string[]; exact?: (body: Record<string, unknown>) => boolean; write: Write;
-  ownerOnly?: true };
+/// word, because what a helper may see or approve is the owner's alone (item 237i, item 327b).
+type Change = { keys: readonly string[]; optional?: readonly string[]; exact?: (body: Record<string, unknown>) => boolean;
+  write: Write; ownerOnly?: true };
+
+/// Whether `value` holds all required `keys` and only keys in `keys` plus `optional`.
+function hasAllowed(value: Record<string, unknown>, keys: readonly string[], optional: readonly string[] = []): boolean {
+  const allowed = [...keys, ...optional];
+  const present = Object.keys(value);
+  return keys.every((key) => Object.hasOwn(value, key)) && present.every((key) => allowed.includes(key));
+}
 
 /// The changes, by the last part of their path: `/v1/admin/people/<path>` for the operator, on the owner's word, and
 /// `/v1/people/<path>` for the owner's own session.
 const CHANGES: Readonly<Record<string, Change>> = {
-  invites: { keys: ["name", "identity"], exact: (body) => isExactIdentity(body.identity), write: createInvite },
+  invites: { keys: ["name", "identity"], optional: ["approval"],
+    exact: (body) => isExactIdentity(body.identity) && (body.approval === undefined || typeof body.approval === "string"),
+    write: createInvite },
+  // Item 327b: owner-only approval-core flow before creating an invite (`invites/approval` -> `invites/approval/decision`
+  // -> `invites` with `{ name, identity, approval }`).
+  "invites/approval": { keys: ["name", "identity"], ownerOnly: true, exact: (body) => isExactIdentity(body.identity),
+    write: async (env, shop, body, _actor, authority) => {
+      const name = keptName(body.name);
+      const identity = keptIdentity(body.identity);
+      if (!name || !identity || !authority) return json({ error: "invalid_request" }, 400);
+      return answered(await peopleCall(env, shop.tenant, "/people/invite/approval", {
+        name, identity, shopName: maskSecrets(shop.name), ...authority,
+      }));
+    } },
+  "invites/approval/decision": { keys: ["approval", "seenRevision", "approve"], ownerOnly: true,
+    exact: (body) => typeof body.approval === "string" && typeof body.approve === "boolean" &&
+      Number.isSafeInteger(body.seenRevision) && Number(body.seenRevision) >= 1,
+    write: async (env, shop, body, _actor, authority) => {
+      if (!authority) return json({ error: "invalid_request" }, 400);
+      return answered(await peopleCall(env, shop.tenant, "/people/invite/approval/decision", {
+        approval: body.approval, seenRevision: body.seenRevision, approve: body.approve, ...authority,
+      }));
+    } },
   "invites/revoke": { keys: ["inviteId"], write: async (env, shop, body, actor) => {
     if (typeof body.inviteId !== "string") return json({ error: "invalid_request" }, 400);
     const response = await peopleCall(env, shop.tenant, "/people/revoke-invite", { inviteId: body.inviteId, actor });
@@ -564,12 +607,16 @@ async function ownerRoute(request: Request, url: URL, env: PeopleEnv, change: Ch
     const parsed = await readJsonBody<unknown>(request, MAX_BODY_BYTES);
     if (!parsed.ok) return json({ error: parsed.error }, parsed.status);
     const body = parsed.value;
-    if (!isRecord(body) || !hasExactly(body, change.keys) || (change.exact && !change.exact(body))) {
+    if (!isRecord(body) || !hasAllowed(body, change.keys, change.optional) || (change.exact && !change.exact(body))) {
       return json({ error: "invalid_request" }, 400);
     }
     const shop = await readShop(env, caller.shop);
     if (!shop) return json({ error: "not_found" }, 404);
-    return await change.write(env, shop, body, ownerActor(caller));
+    const authority: OwnerAuthority = {
+      owner: caller.accountId ?? OWNER_SESSION,
+      ...(caller.accountId ? { ownerSessionHash: await sha256Hex(bearer(request)) } : {}),
+    };
+    return await change.write(env, shop, body, ownerActor(caller), authority);
   } catch {
     return json({ error: "people_unavailable" }, 503);
   }
@@ -606,16 +653,17 @@ async function helperOwnRoute(request: Request, url: URL, env: PeopleEnv): Promi
 /// `POST /v1/admin/people/invites` with `{ tenant, name, identity }`, or the owner's `POST /v1/people/invites` with
 /// `{ name, identity }`: an invite for one LINE account (`{ kind: "line", id }`) or one email (`{ kind: "email",
 /// address }`), for 7 days, once, and its link for whoever asked to copy and send. Nothing is sent.
-async function createInvite(env: PeopleEnv, shop: PilotShopRecord, body: Record<string, unknown>, actor: AuditActor):
-  Promise<Response> {
+async function createInvite(env: PeopleEnv, shop: PilotShopRecord, body: Record<string, unknown>, actor: AuditActor,
+  authority?: OwnerAuthority): Promise<Response> {
   const name = keptName(body.name);
   const identity = keptIdentity(body.identity);
   if (!name || !identity) return json({ error: "invalid_request" }, 400);
   const webOrigin = originOf(env.WEB_ORIGIN);
   if (!webOrigin) return json({ error: "not_configured", setting: "WEB_ORIGIN" }, 503);
   if (!usableSecret(env.APPROVAL_LINK_SECRET)) return json({ error: "not_configured", setting: "APPROVAL_LINK_SECRET" }, 503);
+  const approvalFields = body.approval !== undefined && authority ? { approval: body.approval, ...authority } : {};
   const response = await peopleCall(env, shop.tenant, "/people/invite", { inviteId: `inv-${crypto.randomUUID()}`,
-    identity, name, actor });
+    identity, name, actor, ...approvalFields });
   if (response.status !== 200) return answered(response);
   const { invite } = (await response.json()) as { invite: Invite };
   return json({ invite: inviteView(invite, name, Date.now()), inviteUrl: await inviteUrl(env, shop.tenant, invite) });

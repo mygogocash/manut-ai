@@ -10,6 +10,7 @@ import { isLinkId } from "../sessions/termLink";
 import { parseEntries, type ReachEntry } from "../jobs/reachList";
 import { cleanShellId } from "../sessions/term/settings";
 import { isObj } from "../lib/guards";
+import { isSafeKey } from "../lib/safeKey";
 import { boundWords, cutDraft } from "./draftCut";
 import { parseSavedRounds, type SavedRounds } from "../jobs/helperRestore";
 import { isDaemonId } from "../sessions/term/daemon";
@@ -186,7 +187,7 @@ const shortOf = (v: unknown, drafts: Record<string, string>): string[] =>
 const wordsOf = (v: unknown, keep: (k: string) => boolean): Record<string, string> => {
   if (!isObj(v)) return {};
   const out: Record<string, string> = {};
-  for (const [k, w] of Object.entries(v)) if (k && keep(k) && typeof w === "string" && w.trim()) out[k] = boundWords(w);
+  for (const [k, w] of Object.entries(v)) if (isSafeKey(k) && keep(k) && typeof w === "string" && w.trim()) out[k] = boundWords(w);
   return out;
 };
 /** `{ unsent }` when there are any, so a snapshot with none is as it was before they were kept. */
@@ -316,7 +317,7 @@ export function parseResume(raw: string | null | undefined): ResumeSnap | null {
   const sessions: SavedSession[] = [];
   for (const s of v.sessions.map(parseSession)) if (s && !sessions.some((x) => x.id === s.id)) sessions.push(s);
   const drafts: Record<string, string> = {};
-  for (const [k, d] of Object.entries(v.drafts)) if (k && typeof d === "string" && d) drafts[k] = cutDraft(d);
+  for (const [k, d] of Object.entries(v.drafts)) if (isSafeKey(k) && typeof d === "string" && d) drafts[k] = cutDraft(d);
   const leftOut = shortOf(v.leftOut, drafts);
   // A snapshot whose sessions the core holds (item 218) names the session shown without listing it: the store reads the view from
   // here alone, and the core's list was saved with it in the same write.

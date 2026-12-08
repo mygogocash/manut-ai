@@ -39,9 +39,15 @@ final class ApiClientTests: XCTestCase {
     XCTAssertFalse(configuration.httpShouldSetCookies)
     XCTAssertEqual(configuration.httpCookieAcceptPolicy, .never)
     XCTAssertEqual(configuration.requestCachePolicy, .reloadIgnoringLocalAndRemoteCacheData)
-    // The desktop's curl: ten seconds to connect, thirty in all.
+    // The desktop's curl: ten seconds to connect, thirty in all; chat sends keep the 11-minute server budget.
     XCTAssertEqual(configuration.timeoutIntervalForRequest, 10)
     XCTAssertEqual(configuration.timeoutIntervalForResource, 30)
+    let chat = ApiClient.chatConfiguration(from: configuration)
+    XCTAssertNil(chat.urlCache)
+    XCTAssertNil(chat.httpCookieStorage)
+    XCTAssertFalse(chat.httpShouldSetCookies)
+    XCTAssertEqual(chat.timeoutIntervalForRequest, 660)
+    XCTAssertEqual(chat.timeoutIntervalForResource, 660)
     XCTAssertEqual(ApiRules.maxAnswer, 16 * 1024 * 1024)
   }
 
@@ -120,7 +126,7 @@ final class ApiClientTests: XCTestCase {
     let line = "__Host-manut-sign-in=web-2.r; Max-Age=600; Path=/; Secure; HttpOnly; SameSite=Strict"
     StubServer.reply = { _ in .answer(status: 200, headers: ["Set-Cookie": line, "Content-Length": "2048"], body: Data(repeating: 0x61, count: 2048)) }
     let outcome = await client(maxAnswer: 1024).send(method: "POST", path: "/v1/web/shops", body: "{}")
-    XCTAssertEqual(outcome, .failure(.failed))
+    XCTAssertEqual(outcome, .failure(.tooLarge))
     XCTAssertEqual(store.cookies().map(\.value), ["web-2.r"], "the rotated session is not lost with the body")
   }
 
@@ -135,7 +141,7 @@ final class ApiClientTests: XCTestCase {
   func testAnAnswerOverTheCapFails() async {
     StubServer.reply = { _ in .answer(status: 200, headers: [:], body: Data(repeating: 0x61, count: 1025)) }
     let over = await client(maxAnswer: 1024).send(method: "GET", path: "/v1/web/shops", body: nil)
-    XCTAssertEqual(over, .failure(.failed))
+    XCTAssertEqual(over, .failure(.tooLarge))
     StubServer.reply = { _ in .answer(status: 200, headers: [:], body: Data(repeating: 0x61, count: 1024)) }
     let at = await client(maxAnswer: 1024).send(method: "GET", path: "/v1/web/shops", body: nil)
     XCTAssertEqual(try? at.get().body.count, 1024)
@@ -144,7 +150,7 @@ final class ApiClientTests: XCTestCase {
   func testAnAnswerThatSaysItIsTooLargeIsNotRead() async {
     StubServer.reply = { _ in .answer(status: 200, headers: ["Content-Length": "2048"], body: Data(repeating: 0x61, count: 2048)) }
     let outcome = await client(maxAnswer: 1024).send(method: "GET", path: "/v1/web/shops", body: nil)
-    XCTAssertEqual(outcome, .failure(.failed))
+    XCTAssertEqual(outcome, .failure(.tooLarge))
   }
 
   func testTheNetworkIsOfflineAndEverythingElseFailed() async {
@@ -196,5 +202,27 @@ final class ApiClientTests: XCTestCase {
       }
     }
     XCTAssertEqual(Set(store.cookies().map(\.name)), Set(shops.map { "__Host-manut-shop-\($0)" }))
+  }
+
+  func testSlowCompanionSendReceivesReplyBeyondOrdinaryDeadlineWhileOrdinaryRequestsTimeOut() async throws {
+    let config = stubConfiguration()
+    config.timeoutIntervalForRequest = 0.05
+    config.timeoutIntervalForResource = 0.05
+    let api = ApiClient(origin: devOrigin, jar: CookieJar(store: store, origin: devOrigin), configuration: config, chatTimeout: 0.6)
+    clients.append(api)
+
+    StubServer.reply = { [unowned self] _ in
+      .delayed(seconds: 0.18, json("{\"thread\":{\"id\":\"cmp-1\",\"segment\":1},\"message\":{\"id\":\"m1\",\"from\":\"owner\",\"text\":\"hi\",\"at\":\"2026-12-07T10:00:00Z\"},\"answer\":{\"id\":\"m2\",\"from\":\"buddy\",\"text\":\"slow reply\",\"at\":\"2026-12-07T10:01:00Z\"}}"))
+    }
+    let slowOrdinary = await api.send(method: "POST", path: "/v1/web/shops", body: "{}")
+    XCTAssertEqual(slowOrdinary, .failure(.offline))
+
+    let slowCompanion = try await api.send(
+      method: "POST",
+      path: "/v1/web/chat/messages",
+      body: "{\"shop\":\"t_1\",\"thread\":\"companion\",\"text\":\"hi\"}"
+    ).get()
+    XCTAssertEqual(slowCompanion.status, 200)
+    XCTAssertTrue(slowCompanion.body.contains("slow reply"))
   }
 }

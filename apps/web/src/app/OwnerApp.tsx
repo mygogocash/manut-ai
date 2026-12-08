@@ -1,10 +1,10 @@
 import type { OptionEffect } from "@manut/approval-core";
-import { cloudClient, type CloudClient, type CloudTransport, appStrings, type AppStrings, MacTab, type OpenedLink } from "@manut/mobile-ui";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { cloudClient, type CloudClient, type CloudTransport, appStrings, type AppStrings, type MacChatTarget, type OpenedLink } from "@manut/mobile-ui";
+import { Component, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useBriefFeed } from "./brief";
 import { useApiSetup, type PilotApi, type WebShop } from "../api";
 import { SHOP_TIME_ZONE } from "../format";
-import { joinStrings } from "../join/strings";
+import { signInEn } from "../signin/strings.en";
 import { CodeStep, EmailStep } from "../signin/CodeSteps";
 import { useCodeSignIn } from "../signin/useCodeSignIn";
 import { BrandMark, ChatIcon, CloudOffIcon, useColorScheme } from "../ui/marks";
@@ -20,7 +20,7 @@ import type { ShellView } from "./OwnerShell";
 import { MOBILE_SHELL } from "./shellSwitch";
 import { OneChat } from "./OneChat";
 import { appRefOf, isAppChatPath } from "../open/chatLink";
-import { usePathname } from "../router";
+import { returnPathOf, usePathname } from "../router";
 
 /// The owner's web app (`/app/`, docs/web-app.md): what a shop owner, or one of their helpers, adds to their phone's home
 /// screen. They sign in with a code sent to their email, see what waits for them across their shops, and approve or
@@ -87,6 +87,80 @@ function useHash(): string {
 
 /// The shell's code, loaded only with its switch on. With it off this is null in the build, and the import is dropped.
 const OwnerShell = MOBILE_SHELL ? lazy(() => import("./OwnerShell").then((mod) => ({ default: mod.OwnerShell }))) : null;
+/// The Your Mac tab's UI (MacTab, Management, Files, Preview, Terminal, Simulators), loaded lazily only when the Your Mac
+/// tab opens so `/app/`'s first load never parses Mac management views or CSS while opening Today or Sign in.
+function makeLazyMacTab() {
+  return lazy(() => import("./LazyMacTab"));
+}
+let LazyMacTab = makeLazyMacTab();
+
+/// True when an error is the browser failing to fetch a dynamic import (Chromium, Firefox, Safari and bundler wordings).
+/// A browser keeps that failure in its module map for the document, so only a new document can fetch the URL again.
+function isChunkLoadError(error: unknown): boolean {
+  const text = error instanceof Error ? `${error.name} ${error.message}` : String(error);
+  return /dynamically imported module|importing a module script failed|ChunkLoadError|Loading chunk .* failed/i.test(text);
+}
+
+/** Tab-level error boundary isolating dynamic `MacTab` chunk load failures from the running `/app/` session. Replaces the
+ *  cached rejected `lazy()` wrapper on Retry or unmount so retrying or returning to Your Mac fetches a fresh chunk. */
+export class MacTabBoundary extends Component<
+  {
+    readonly title: string;
+    readonly body: string;
+    readonly retryLabel: string;
+    readonly onRetry?: () => void;
+    /** A control that outlives the failure notice, to take focus before Retry's button is removed. */
+    readonly focusTarget?: () => HTMLElement | null;
+    /** Reloads the document; replaceable so a test can observe it. */
+    readonly reload?: () => void;
+    readonly children: ReactNode;
+  },
+  { readonly failed: boolean; readonly chunkFailed: boolean }
+> {
+  override state = { failed: false, chunkFailed: false };
+
+  static getDerivedStateFromError(error: unknown): { failed: boolean; chunkFailed: boolean } {
+    return { failed: true, chunkFailed: isChunkLoadError(error) };
+  }
+
+  override componentWillUnmount(): void {
+    if (this.state.failed) LazyMacTab = makeLazyMacTab();
+  }
+
+  override componentDidUpdate(
+    _prevProps: unknown,
+    prevState: { readonly failed: boolean; readonly chunkFailed: boolean },
+  ): void {
+    if (this.state.failed && !prevState.failed && document.activeElement === document.body) {
+      this.props.focusTarget?.()?.focus();
+    }
+  }
+
+  private readonly retry = () => {
+    // A failed chunk fetch is cached by the browser for this document, so a fresh `lazy()` would reject again without a new
+    // request. Only a reload makes the browser ask for the asset once it is back. The sign-in is a cookie and survives it.
+    if (this.state.chunkFailed) {
+      (this.props.reload ?? (() => window.location.reload()))();
+      return;
+    }
+    // The focused Retry button is about to leave the page, so focus moves first (a keyboard user would otherwise land on body).
+    this.props.focusTarget?.()?.focus();
+    LazyMacTab = makeLazyMacTab();
+    this.props.onRetry?.();
+    this.setState({ failed: false, chunkFailed: false });
+  };
+
+  override render(): ReactNode {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <Notice icon={<CloudOffIcon />} title={this.props.title} body={this.props.body}>
+        <button type="button" className="btn" style={{ minHeight: 44 }} onClick={this.retry}>
+          {this.props.retryLabel}
+        </button>
+      </Notice>
+    );
+  }
+}
 
 /// Who is signed in, read from the API once at opening: their shops, or the sign-in, or that signing in is off. A signed-out
 /// answer is read twice before it is believed: two of the person's tabs opening at once refresh one sign-in, and the
@@ -137,9 +211,9 @@ export function OwnerApp({ cloud: transport }: {
   // Sign-in, sign-out and the list of workspaces go through the shared cloud client (item 341c), as on the phone.
   const cloud = useMemo(() => cloudClient(transport ?? pilotTransport(api)), [transport, api]);
   const s = appStrings();
-  // The owner's app keeps its own words in English (docs/web-app.md), so its sign-in steps read the English table, whatever
-  // language the link pages next door speak.
-  const js = joinStrings("en");
+  // The owner's app keeps its own words in English (docs/web-app.md), reading only the English sign-in table so `/app/`
+  // never bundles the join page's five-language invite copy.
+  const js = signInEn;
   const scheme = useColorScheme();
   const online = useOnline();
   const hash = useHash();
@@ -160,17 +234,31 @@ export function OwnerApp({ cloud: transport }: {
   const [busy, setBusy] = useState<{ ask: string; effect: OptionEffect } | null>(null);
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState<string | null>(null);
-  const inFlight = useRef(false);
+  // The decision that holds the one-at-a-time lock: a token, so an answer from an ended session never releases a lock a newer
+  // decision holds (CodeRabbit on #759).
+  const inFlight = useRef<symbol | null>(null);
   const readSeq = useRef(0);
   // Counts the sign-ins this page has ended (sign-out, a deleted account, a linked chat's 401). An answer that was out when one
   // ended must not write its request into `answered` afterwards, or the next person to sign in on this tab would see it held.
   const sessionSeq = useRef(0);
+  // Orders overlapping confirmSession account checks so an older /v1/web/shops reply can never restore stale roles/shops.
+  const checkSeq = useRef(0);
+  const activeCheck = useRef<{ seq: number; session: number; done: Promise<boolean> } | null>(null);
   // The Your Mac tab's backend, made once: practice mode's pretend Mac, or the relay on this origin.
   const [mac] = useState(() => macSetup(mode, s.mac.passkeyName));
   // The browser's push subscription for the workspace notifications row (item 349), made once.
   const [subscriber] = useState(browserSubscriber);
   // A pairing link the page was opened with, taken out of the address as soon as the page runs.
   const [opened, setOpened] = useState<OpenedLink | null>(null);
+  // A Mac chat search result chosen in the shell's Search overlay, cleared whenever the Mac view stops rendering
+  // (for example, changing tabs, leaving `#mac`, or navigating to `/app/chat/...` while keeping `#mac` in the hash).
+  const [macTarget, setMacTarget] = useState<MacChatTarget | null>(null);
+  const showingMac = tab === "mac" && phase.name !== "starting" && !chatPath;
+  const wasMac = useRef(showingMac);
+  useEffect(() => {
+    if (wasMac.current && !showingMac) setMacTarget(null);
+    wasMac.current = showingMac;
+  }, [showingMac]);
   useEffect(() => {
     const take = () => {
       const found = takeOpenedLink();
@@ -220,25 +308,92 @@ export function OwnerApp({ cloud: transport }: {
   }, [online, start]);
 
   const shops = phase.name === "in" ? phase.shops : null;
+  // A link page that sent the visitor here to sign in (`?next=`, router.tsx `returnPathOf`) is where they go once they are in.
+  const signedIn = phase.name === "in";
+  useEffect(() => {
+    const back = signedIn ? returnPathOf(window.location.search) : null;
+    if (back) window.location.replace(back);
+  }, [signedIn]);
   // The owned workspace's update feed, for the morning brief on Home and in the Manut tab (item 350a, brief.ts).
   // The brief reads again with each refresh of the app's own below, so a summary published after the app opened arrives.
   const [briefTick, setBriefTick] = useState(0);
   const briefFeed = useBriefFeed(api, shops, online, briefTick);
 
+  /// Clears all signed-in in-memory session state and any pending decision lock so the next sign-in starts clean.
+  function clearSessionState(reasonNote?: string): void {
+    // A read begun before this sign-out must not set the signed-in view again when it ends.
+    readSeq.current += 1;
+    sessionSeq.current += 1;
+    activeCheck.current = null;
+    setReading(false);
+    // What the last person loaded must not wait in memory for the next one to sign in on this tab (as signOut() clears it).
+    setNeeds(null);
+    setReadAt(null);
+    setAnswered(new Map());
+    inFlight.current = null;
+    setBusy(null);
+    flow.reset(reasonNote);
+    setPhase({ name: "signIn" });
+  }
+
+  /// Ends the signed-in session in memory after a 401/ended answer (linked chat, needs read, or cloud search): clears loaded
+  /// private requests and returns to the sign-in screen so nothing from the ended session remains searchable in memory.
+  function sessionEnded(): void {
+    clearSessionState(s.signedOutBody);
+    // On a linked chat (`/app/chat/...`) keep the pathname so signing in again returns there; from More or an owner-only view,
+    // move to Home (`#today`) so the sign-in screen shows immediately instead of the signed-out More hub.
+    if (!chatPath && window.location.hash !== "#today") window.location.hash = "today";
+  }
+
+  /// A refusal of one workspace's session is not a sign-out: read the account before clearing the whole signed-in view, so
+  /// the person's other workspaces stay. True means still signed in; anything unknown leaves the view as it is.
+  async function confirmSession(why?: "signed_out" | "session_ended"): Promise<boolean> {
+    if (why === "signed_out") {
+      sessionEnded();
+      return false;
+    }
+    const session = sessionSeq.current;
+    const attempt = ++checkSeq.current;
+    const run = (async (): Promise<boolean> => {
+      const check = await cloud.workspaces();
+      if (session !== sessionSeq.current) return false;
+      if (attempt !== checkSeq.current) {
+        // Another check (or a newer workspace-list read) superseded this one within the same sign-in: never apply its
+        // stale workspaces, and follow the active check's outcome so valid recovery is not misreported as failed.
+        while (session === sessionSeq.current) {
+          const latest = activeCheck.current;
+          if (latest && latest.session === session && latest.seq === checkSeq.current && latest.seq !== attempt) {
+            const followed = await latest.done;
+            if (session !== sessionSeq.current) return false;
+            if (latest.seq === checkSeq.current) return followed;
+            continue;
+          }
+          break;
+        }
+        return check.ok && check.value.signedIn;
+      }
+      if (!check.ok) return false;
+      if (check.value.signedIn) {
+        refreshShops([...check.value.workspaces]);
+        return true;
+      }
+      sessionEnded();
+      return false;
+    })();
+    activeCheck.current = { seq: attempt, session, done: run };
+    return run;
+  }
+
   async function read(): Promise<void> {
     if (!shops) return;
+    const shopsRead = shops;
     const seq = ++readSeq.current;
     setReading(true);
     try {
-      const next = await readNeeds(api, shops);
+      const next = await readNeeds(api, shopsRead);
       if (seq !== readSeq.current) return;
       if (!next.ok && next.why === "signed_out") {
-        flow.reset(s.signedOutBody);
-        // What the last read held belongs to the session that has just ended.
-        setNeeds(null);
-        sessionSeq.current += 1;
-        setAnswered(new Map());
-        setPhase({ name: "signIn" });
+        sessionEnded();
         return;
       }
       if (!next.ok) {
@@ -246,15 +401,24 @@ export function OwnerApp({ cloud: transport }: {
         return;
       }
       setOffline(false);
-      setNeeds(next);
+      // If readNeeds reopened membership with added/changed workspaces, mark those unread before publishing so Home
+      // does not claim "Nothing needs you" while their approvals are still pending.
+      const published = next.shops ? reconcileNeeds(next, shopsRead, next.shops) : next;
+      setNeeds(published);
       // A shop that failed to list leaves its asks out, so a card whose ask is "gone" may only be unread: retire cards
       // after complete reads alone.
-      if (readInFull(next)) {
-        const listed = new Set(next.asks.map((ask) => askId(ask.approval)));
-        setAnswered((current) => reconcileAnswered(current, listed));
+      if (readInFull(published)) {
+        const listed = new Set(published.asks.map((ask) => askId(ask.approval)));
+        setAnswered((current) => reconcileAnswered(next.shops ? filterAnswered(current, next.shops) : current, listed));
+      } else if (next.shops) {
+        setAnswered((current) => filterAnswered(current, next.shops!));
       }
       setReadAt(Date.now());
-      if (next.shops) setPhase({ name: "in", shops: next.shops });
+      if (next.shops) {
+        checkSeq.current += 1;
+        activeCheck.current = null;
+        setPhase({ name: "in", shops: next.shops });
+      }
     } catch {
       if (seq === readSeq.current) setOffline(true);
     } finally {
@@ -294,20 +458,24 @@ export function OwnerApp({ cloud: transport }: {
 
   async function answer(ask: Ask, effect: OptionEffect): Promise<void> {
     if (inFlight.current || !online) return;
-    inFlight.current = true;
+    const lock = Symbol("decision");
+    inFlight.current = lock;
     const id = askId(ask.approval);
     const session = sessionSeq.current;
     setBusy({ ask: id, effect });
     let outcome: Outcome;
     try {
-      outcome = await decideAsk(api, ask, effect);
+      outcome = await decideAsk(api, ask, effect, () => session === sessionSeq.current);
       // An answer that was out when a sign-in ended is dropped whole, so it neither puts its card back nor reads again.
       if (session !== sessionSeq.current) return;
+      if (phaseNow.current.name !== "in" || !phaseNow.current.shops.some((w) => w.id === ask.shop.id && w.role === ask.shop.role)) return;
       const words = outcomeWords(s, outcome, ask, Date.now(), mode === "fake");
       setAnswered((current) => new Map(current).set(id, { ask, outcome, ...words }));
     } finally {
-      inFlight.current = false;
-      setBusy(null);
+      if (inFlight.current === lock) {
+        inFlight.current = null;
+        setBusy(null);
+      }
     }
     // The other requests can be answered again as soon as this one has its answer; reading the shops again does not
     // hold them.
@@ -316,19 +484,76 @@ export function OwnerApp({ cloud: transport }: {
     if (isOver(outcome) || outcome.kind === "unclear" || outcome.kind === "session_ended") await read();
   }
 
+  function reconcileNeeds(
+    current: Extract<NeedsRead, { ok: true }>,
+    prevShops: readonly WebShop[] | null,
+    nextShops: readonly WebShop[],
+  ): Extract<NeedsRead, { ok: true }> {
+    const scopeNow = new Map(nextShops.map((w) => [w.id, w]));
+    const prevById = new Map((prevShops ?? []).map((w) => [w.id, w]));
+    const unread = nextShops.filter((w) => {
+      const prev = prevById.get(w.id);
+      return !prev || prev.role !== w.role || prev.ready !== w.ready || prev.you !== w.you;
+    });
+    const unreadIds = new Set(unread.map((w) => w.id));
+    const keep = (id: string) => scopeNow.has(id);
+    const keepAsk = (ask: Ask) => {
+      const next = scopeNow.get(ask.shop.id);
+      return next !== undefined && next.role === ask.shop.role;
+    };
+    return {
+      ...current,
+      asks: current.asks.filter(keepAsk),
+      recent: current.recent.filter(keepAsk),
+      settledIds: current.settledIds.filter((k) => keep(k.slice(0, k.indexOf("/")))),
+      recentRead: current.recentRead.filter((id) => keep(id) && !unreadIds.has(id)),
+      // Preserve cached problem markers for unchanged workspaces, and mark added or changed scopes unread until loaded.
+      problems: [
+        ...current.problems.filter((p) => keep(p.shop.id) && !unreadIds.has(p.shop.id)),
+        ...unread.map((shop) => ({ shop, why: "unavailable" as const })),
+      ],
+      shops: current.shops ? current.shops.filter((w) => keep(w.id)) : null,
+    };
+  }
+
+  function filterAnswered(current: Map<string, Answered>, nextShops: readonly WebShop[]): Map<string, Answered> {
+    const scopeNow = new Map(nextShops.map((w) => [w.id, w]));
+    let changed = false;
+    const kept = new Map<string, Answered>();
+    for (const [id, one] of current) {
+      const next = scopeNow.get(one.ask.shop.id);
+      if (next && next.role === one.ask.shop.role) kept.set(id, one);
+      else changed = true;
+    }
+    return changed ? kept : current;
+  }
+
+  /// Applies refreshed workspace roles and membership returned by `webShops()` without reopening an ended session.
+  /// Filters `needs` and `answered` down to workspaces that remain present with the same role, and invalidates any
+  /// in-flight read when membership or roles change so stale removed-workspace approvals never reappear offline.
+  function refreshShops(nextShops: WebShop[]): void {
+    const scopeNow = new Map(nextShops.map((w) => [w.id, w]));
+    const prevShops = phaseNow.current.name === "in" ? phaseNow.current.shops : null;
+    const scopeChanged =
+      prevShops !== null &&
+      (prevShops.length !== nextShops.length ||
+        prevShops.some((w) => {
+          const next = scopeNow.get(w.id);
+          return !next || next.role !== w.role || next.ready !== w.ready || next.you !== w.you;
+        }));
+    if (scopeChanged) {
+      readSeq.current += 1;
+      setReading(false);
+    }
+    setNeeds((current) => (current && current.ok ? reconcileNeeds(current, prevShops, nextShops) : current));
+    setAnswered((current) => filterAnswered(current, nextShops));
+    setPhase((current) => (current.name === "in" ? { name: "in", shops: nextShops } : current));
+  }
+
   /// The account was deleted from Data controls (item 344b): the API cleared every cookie with its yes, so the app is signed out
   /// as it is after Sign out, with nothing more sent, and the address leaves the deleted account's page.
   function accountDeleted(): void {
-    // A read still out belongs to the account that is gone: moving the count on makes its late answer fail the guard in `read`, so
-    // it cannot set the requests again or reopen the signed-in session.
-    readSeq.current += 1;
-    sessionSeq.current += 1;
-    setReading(false);
-    setNeeds(null);
-    setReadAt(null);
-    setAnswered(new Map());
-    flow.reset();
-    setPhase({ name: "signIn" });
+    clearSessionState();
     window.location.hash = "today";
   }
 
@@ -342,24 +567,31 @@ export function OwnerApp({ cloud: transport }: {
         setSignOutError(ended.refusal.kind === "offline" ? s.signOutOffline : s.signOutFailed);
         return;
       }
-      readSeq.current += 1;
-      sessionSeq.current += 1;
-      setNeeds(null);
-      setReadAt(null);
-      setAnswered(new Map());
-      flow.reset();
+      clearSessionState();
       // Signing out is a person leaving, perhaps on a shared phone, so the address they typed goes too. (`reset` alone keeps
       // it, as a sign-in that merely ended should.)
       flow.typeEmail("");
-      setPhase({ name: "signIn" });
     } finally {
       setSigningOut(false);
     }
   }
 
+  const [macRetry, setMacRetry] = useState(0);
   let body: ReactNode;
   if (tab === "mac" && phase.name !== "starting" && !chatPath) {
-    body = <MacTab s={s} backend={mac.backend} practice={mac.practice} opened={opened} />;
+    body = (
+      <MacTabBoundary
+        title={s.startFailedTitle}
+        body={s.startFailedBody}
+        retryLabel={s.tryAgain}
+        onRetry={() => setMacRetry((n) => n + 1)}
+        focusTarget={() => document.querySelector<HTMLElement>('a[href="#mac"]')}
+      >
+        <Suspense fallback={<Loading label={s.opening} />}>
+          <LazyMacTab key={macRetry} s={s} backend={mac.backend} practice={mac.practice} opened={opened} target={macTarget} />
+        </Suspense>
+      </MacTabBoundary>
+    );
   } else switch (phase.name) {
     case "starting":
       body = <Loading label={s.opening} />;
@@ -386,18 +618,7 @@ export function OwnerApp({ cloud: transport }: {
       break;
     case "in":
       body = chatPath ? (
-        <OneChat key={pathname} api={api} chat={chatRef} s={s} onSignedOut={() => {
-          // A read begun before this sign-out must not set the signed-in view again when it ends.
-          readSeq.current += 1;
-          sessionSeq.current += 1;
-          // What the last person loaded must not wait in memory for the next one to sign in on this tab (as signOut() clears it);
-          // the chat's pathname stays, so signing in again returns to the linked chat.
-          setNeeds(null);
-          setReadAt(null);
-          setAnswered(new Map());
-          flow.reset(s.signedOutBody);
-          setPhase({ name: "signIn" });
-        }} />
+        <OneChat key={pathname} api={api} chat={chatRef} s={s} onSignedOut={sessionEnded} />
       ) : (
         <SignedIn
           s={s}
@@ -481,7 +702,10 @@ export function OwnerApp({ cloud: transport }: {
             }
             mac={mac}
             asks={searchableAsks(phase.name === "in", needs)}
-            {...(phase.name === "in" ? { workspaces: { shops: phase.shops, api }, onAccountDeleted: accountDeleted } : {})}
+            onOpenMac={setMacTarget}
+            {...(phase.name === "in"
+              ? { workspaces: { shops: phase.shops, api }, onAccountDeleted: accountDeleted, onSignedOut: sessionEnded, onShopsRefreshed: refreshShops }
+              : {})}
             {...(phase.name === "in" ? { account: shellAccount(phase.shops, online && !offline, signingOut, signOutError, () => void signOut()) } : {})}
             // The Manut tab's conversation, and in it the requests Needs you reads, answered through the same `answer`
             // (item 342): one road for every answer on this page.
@@ -494,6 +718,7 @@ export function OwnerApp({ cloud: transport }: {
               live: online && !offline,
               onAnswer: (ask, effect) => void answer(ask, effect),
               onPassedOn: () => void read(),
+              onSessionEnded: confirmSession,
             } : null}
             linkedChat={chatPath}
             mode={mode}

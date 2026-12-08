@@ -103,11 +103,20 @@ describe("the approval menu", () => {
         }),
       }),
     );
-    expect(rows(html, "session-mode")).toEqual(["default", "plan", "acceptEdits"]);
+    expect(rows(html, "session-mode")).toEqual(["default", "plan", "acceptEdits", "auto", "bypassPermissions"]);
     for (const l of KIT_LEVELS) expect(html).toContain(`data-testid="kit-box-level-${l}"`);
     expect(html).toMatch(/data-testid="kit-box-level-edits_alone"[^>]*aria-pressed="true"|aria-pressed="true"[^>]*data-testid="kit-box-level-edits_alone"/);
     for (const words of ["How much Kit does alone · shop", "Kit edits files alone.", "Going live always asks, at every level."]) expect(html).toContain(words);
-    expect(html).not.toMatch(/bypass|danger|skip/i);
+    // Bypass is on offer since item 355, its own line saying what it does; nothing names Claude Code's own flags or dontAsk
+    expect(html).toContain("Asks nothing: commands, pushes and network calls run");
+    expect(html).not.toMatch(/danger|dontAsk|skip-permissions/i);
+  });
+  it("item 355: with the agent named, Claude Code's Auto is its own and Bypass leads with the warning mark", () => {
+    const html = renderToString(createElement(ApprovalRows, { modes: modesOf("claude"), agent: "claude", current: "default", live: true, onPick: vi.fn(), testId: "session-mode" }));
+    expect(html).toContain("Runs what it judges safe; asks for the rest");
+    expect(html).not.toContain("Auto in folder");
+    expect(html).toMatch(/class="ss-item ss-mode-row skip"[^>]*data-mode="bypassPermissions"/);
+    expect(html.match(/ss-mode-row skip/g)).toHaveLength(1);
   });
 });
 

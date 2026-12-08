@@ -10,12 +10,16 @@ describe("the agent's own setting", () => {
     expect(ownSetting({ mode: "", approval: "never", sandbox: "workspaceWrite" })).toBe("No approvals");
     expect(ownSetting({ mode: "", approval: "on-request", sandbox: "dangerFullAccess" })).toBe("Full disk access");
   });
-  it("Claude Code's own bypassPermissions reads the same; its ask modes say nothing", () => {
-    expect(ownSetting({ mode: "bypassPermissions", approval: "bypassPermissions" })).toBe("No approvals");
-    for (const m of ["default", "plan", "acceptEdits"]) expect(ownSetting({ mode: m, approval: m })).toBeNull();
+  it("Claude Code's ask modes say nothing; a bypassPermissions it names without a mode of manut's reads as no approvals", () => {
+    expect(ownSetting({ mode: "", approval: "bypassPermissions" })).toBe("No approvals");
+    for (const m of ["default", "plan", "acceptEdits", "auto"]) expect(ownSetting({ mode: m, approval: m })).toBeNull();
   });
   it("one of manut's modes picked: the label is that mode again", () => {
     for (const m of ["read-only", "ask", "auto"]) expect(ownSetting({ mode: m, approval: "never", sandbox: "dangerFullAccess" })).toBeNull();
+  });
+  it("item 355: Bypass and Full access are manut's modes now, named by the chip and the lane's marks, never as the agent's own", () => {
+    expect(ownSetting({ mode: "bypassPermissions", approval: "bypassPermissions" })).toBeNull();
+    expect(ownSetting({ mode: "full-access", approval: "never", sandbox: "dangerFullAccess" })).toBeNull();
   });
   it("a setting that still asks in a sandbox, or nothing reported, says nothing", () => {
     expect(ownSetting({ mode: "", approval: "untrusted", sandbox: "workspaceWrite" })).toBeNull();

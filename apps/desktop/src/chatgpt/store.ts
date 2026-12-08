@@ -19,6 +19,9 @@ export interface ChatHead {
   preview: string;
   /** how many messages it has */
   count: number;
+  /** a fingerprint of the kept messages, so a re-import that picked another branch of a chat (same times, same count) still reads as changed;
+   *  absent on a head written before 311b */
+  sig?: string;
 }
 
 export interface ChatStore {
@@ -26,9 +29,25 @@ export interface ChatStore {
   get(id: string): Promise<ImportedChat | null>;
   /** Adds or replaces each chat, by its id. */
   put(chats: readonly ImportedChat[]): Promise<void>;
+  /** Removes each chat, head and messages together, by its id (item 311b). An id that is not there is not an error. */
+  remove(ids: readonly string[]): Promise<void>;
 }
 
-export const headOf = (c: ImportedChat): ChatHead => ({ id: c.id, title: c.title, created: c.created, updated: c.updated, preview: previewOf(c), count: c.messages.length });
+/** FNV-1a over every kept message's role and text: cheap, and only run when a chat is written. */
+function sigOf(c: ImportedChat): string {
+  let h = 0x811c9dc5;
+  const mix = (str: string) => {
+    for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 0x01000193);
+    h = Math.imul(h ^ 0xff, 0x01000193);
+  };
+  for (const m of c.messages) {
+    mix(m.role);
+    mix(m.text);
+  }
+  return (h >>> 0).toString(36);
+}
+
+export const headOf = (c: ImportedChat): ChatHead => ({ id: c.id, title: c.title, created: c.created, updated: c.updated, preview: previewOf(c), count: c.messages.length, sig: sigOf(c) });
 
 /** A store held in memory: the tests', and the page's where IndexedDB is not there. */
 export function memoryChatStore(): ChatStore {
@@ -38,6 +57,9 @@ export function memoryChatStore(): ChatStore {
     get: async (id) => chats.get(id) ?? null,
     put: async (list) => {
       for (const c of list) chats.set(c.id, c);
+    },
+    remove: async (ids) => {
+      for (const id of ids) chats.delete(id);
     },
   };
 }
@@ -50,6 +72,13 @@ const done = <T>(req: IDBRequest<T>): Promise<T> =>
   new Promise((resolve, reject) => {
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error ?? new Error("indexeddb"));
+  });
+
+const finished = (tx: IDBTransaction): Promise<void> =>
+  new Promise<void>((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error("indexeddb"));
+    tx.onabort = () => reject(tx.error ?? new Error("indexeddb"));
   });
 
 /** The store in this webview's IndexedDB. The database is opened once, on the first call. */
@@ -79,11 +108,16 @@ function idbChatStore(idb: IDBFactory = indexedDB, name = DB): ChatStore {
         heads.put(headOf(c));
         chats.put(c);
       }
-      await new Promise<void>((resolve, reject) => {
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => reject(tx.error ?? new Error("indexeddb"));
-        tx.onabort = () => reject(tx.error ?? new Error("indexeddb"));
-      });
+      await finished(tx);
+    },
+    // One transaction for both stores: a chat is never left with a head and no messages, or messages and no head.
+    remove: async (ids) => {
+      const tx = (await db()).transaction([HEADS, CHATS], "readwrite");
+      for (const id of ids) {
+        tx.objectStore(HEADS).delete(id);
+        tx.objectStore(CHATS).delete(id);
+      }
+      await finished(tx);
     },
   };
 }
@@ -94,6 +128,9 @@ let store: ChatStore | null = null;
 /** newest first */
 let heads: readonly ChatHead[] = [];
 let loading: Promise<void> | null = null;
+/** Which read of the heads is the latest: a read that finishes after a newer one began (an import and a removal close together)
+ *  must not put its older list back. */
+let readGen = 0;
 const listeners = new Set<() => void>();
 
 export function chatStore(): ChatStore {
@@ -102,16 +139,38 @@ export function chatStore(): ChatStore {
 
 /** Reads the heads again (after an import), newest first, and tells History. A store that cannot be read leaves the list as it was. */
 export function reloadHeads(): Promise<void> {
+  const gen = ++readGen;
   loading = chatStore()
     .heads()
     .then(
       (list) => {
+        if (gen !== readGen) return;
         heads = [...list].sort((a, b) => b.updated - a.updated);
         for (const fn of listeners) fn();
       },
       () => undefined,
     );
   return loading;
+}
+
+/** Removes the chats from this Mac (item 311b), then reads the heads again. Resolves true once the store confirmed the removal; on a
+ *  failure the store is as it was (one transaction) and the list is read again so it shows what is really kept, and it resolves
+ *  false for the caller to say so. */
+export async function removeChats(ids: readonly string[]): Promise<boolean> {
+  try {
+    await chatStore().remove(ids);
+  } catch {
+    await reloadHeads();
+    return false;
+  }
+  // The removal is committed, so History must not show these chats even when the read below fails: older reads are invalidated and the
+  // cached list is published without them first.
+  readGen++;
+  const gone = new Set(ids);
+  heads = heads.filter((h) => !gone.has(h.id));
+  for (const fn of listeners) fn();
+  await reloadHeads();
+  return true;
 }
 
 /** The chats brought over, newest first, as last read. */
@@ -137,4 +196,5 @@ export function setChatStoreForTests(next: ChatStore | null): void {
   store = next;
   heads = [];
   loading = null;
+  readGen++;
 }

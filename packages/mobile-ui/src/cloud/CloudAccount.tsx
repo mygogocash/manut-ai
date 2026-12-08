@@ -139,20 +139,33 @@ export function useCloudAccount(client: CloudClient, w: CloudWords, clock: () =>
   }, [resendAt, clock]);
   const waitLeft = resendAt === null ? 0 : Math.max(0, Math.ceil((resendAt - now) / 1000));
 
-  async function check(): Promise<void> {
+  /** Answers whether this check found the person still signed in: false for a sign-out, an unreachable API, or a newer check
+   *  that took over, so a page waiting on it resumes only on a confirmed recovery (CodeRabbit on #759). */
+  async function check(): Promise<boolean> {
     const mine = ++seq.current;
     setPhase({ name: "checking" });
-    if (wipePending.current) await signedOut();
+    // A sign-out the server ended but this device could not forget is finished here, before the session is read.
+    await client.retryForget();
     const result = await client.workspaces();
     // A newer check owns the answer; an old one must not wipe a copy the newer one may find signed in.
-    if (mine !== seq.current) return;
+    if (mine !== seq.current) return false;
     // Signed out on the API's word (a session it ended, or none on this device): no copy outlives it, and that holds
     // whether or not the card is still on the screen to say so.
+    // A wipe that was refused is retried here, on the API's word only: asked before the read, it could erase the copy a
+    // newer sign-in has just saved. Signed in again means the old copy was replaced, so nothing is left pending.
     if (result.ok && !result.value.signedIn) void signedOut();
-    if (!live.current) return;
+    else if (result.ok) wipePending.current = false;
+    const signedIn = result.ok && result.value.signedIn;
+    if (!live.current) return signedIn;
     if (!result.ok) setPhase({ name: "unreachable", offline: offline(result.refusal) });
-    else if (result.value.signedIn) setPhase({ name: "in", workspaces: result.value.workspaces });
-    else setPhase(result.value.emailSignIn ? { name: "out" } : { name: "off" });
+    else if (result.value.signedIn) {
+      setSignOutError(null);
+      setPhase({ name: "in", workspaces: result.value.workspaces });
+    } else {
+      setSignOutError(result.value.jarCleanupFailed ? w.signOutEnded : null);
+      setPhase(result.value.emailSignIn ? { name: "out" } : { name: "off" });
+    }
+    return signedIn;
   }
 
   // Reads who is signed in once, when the card first shows.
@@ -239,6 +252,9 @@ export function useCloudAccount(client: CloudClient, w: CloudWords, clock: () =>
     return once("signIn", async () => {
       setCodeError(null);
       setNotice(null);
+      // The old session is forgotten first: after the sign-in it would forget the new one.
+      await client.retryForget();
+      if (!live.current) return;
       const result = await client.signIn(address, typed);
       if (!live.current) return;
       if (!result.ok) {
@@ -276,7 +292,7 @@ export function useCloudAccount(client: CloudClient, w: CloudWords, clock: () =>
         setPhase({ name: "in", workspaces: recovered });
         return undefined;
       }
-      return check();
+      return check().then(() => undefined);
     });
   }
 
@@ -358,13 +374,36 @@ export function useCloudAccount(client: CloudClient, w: CloudWords, clock: () =>
     });
   }
 
+  /** Ends the signed-in session in memory immediately and wipes the sealed offline copy after `POST /v1/web/account/deletion`
+   *  answered 200. Leaves the signed-in phase before awaiting the offline wipe so private workspace data never remains
+   *  rendered during a slow erase, invalidates any in-flight workspace check, and never clobbers a newer sign-in if cleanup
+   *  finishes late. */
+  async function accountDeleted(): Promise<void> {
+    const mine = ++seq.current;
+    if (live.current) {
+      setCode("");
+      setEmailError(null);
+      setCodeError(null);
+      setNotice(null);
+      setSignOutError(null);
+      setPhase({ name: "out" });
+    }
+    await signedOut();
+    if (!live.current || mine !== seq.current) return;
+  }
+
+  /** Says that the deletion went through but this device could not clear its session, once the card is signed out. */
+  function deletionCleanupFailed(): void {
+    if (live.current) setSignOutError(w.signOutEnded);
+  }
+
   return {
     phase, email, code, busy, emailError, codeError, notice, signOutError, waitLeft,
-    check, start, cancel, sendCode, resend, signIn, typeCode, typeEmail, anotherEmail, signOut,
+    check, start, cancel, sendCode, resend, signIn, typeCode, typeEmail, anotherEmail, signOut, accountDeleted, deletionCleanupFailed,
   };
 }
 
-type CloudAccountState = ReturnType<typeof useCloudAccount>;
+export type CloudAccountState = ReturnType<typeof useCloudAccount>;
 
 /** The one session a frame's screens share (item 341e): the client and the account's state, so the Manut tab, Home and the
  *  chat list read under the session the card shows, and a read that finds the session ended asks the card to check it. */

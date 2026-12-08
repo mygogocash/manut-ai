@@ -46,8 +46,8 @@ describe("the Outposts box", () => {
   it("shows this Mac running, online, and how many steps it holds, as the canvas's row does", () => {
     const html = draw(pane(signedIn({ steps: 2 })));
     expect(words(html)).toBe(
-      "Outposts The machines your team works on. This Mac Running 2 steps Online Stop " +
-        "While your team works here, its browser opens in a window of its own and goes only to your own sites. The vault types passwords in. The AI never sees them.",
+      "Work computers The machines your team works on. This Mac Running 2 steps Online Stop " +
+        "While your team works here, its browser opens in a window of its own and goes only to your own sites. Saved sign-ins type the passwords in. The AI never sees them.",
     );
     expect(html).toContain('class="tag ok"');
     expect(words(draw(pane(signedIn({ steps: 1 }))))).toContain("This Mac Running 1 step Online Stop");
@@ -56,15 +56,15 @@ describe("the Outposts box", () => {
 
   it("says where it stands in every other case, with the one button that fits", () => {
     const cases: [OutpostContext, string, string | null, string | null][] = [
-      [{ kind: "practice" }, "This Mac can be an outpost once Manut AI is connected to your workspace.", null, null],
-      [{ kind: "signed_out" }, "Sign in to your workspace to use this Mac as an outpost.", null, null],
+      [{ kind: "practice" }, "This Mac can be a work computer once Manut AI is connected to your workspace.", null, null],
+      [{ kind: "signed_out" }, "Sign in to your workspace to use this Mac as a work computer.", null, null],
       // A shop the person helps at: only its owner may have this Mac run for it, so there is nothing to press.
-      [{ kind: "helper" }, "Only the workspace's owner can use this Mac as its outpost.", null, null],
-      [signedIn({ state: "unavailable" }), "This computer cannot be an outpost yet.", null, null],
+      [{ kind: "helper" }, "Only the workspace's owner can use this Mac as its work computer.", null, null],
+      [signedIn({ state: "unavailable" }), "This computer cannot be a work computer yet.", null, null],
       [signedIn({ state: "unregistered" }), "Not set up. Your team can read your own sites in a browser on this Mac.", null, "Register this Mac"],
       // Another shop's outpost: one keychain item, so registering it here moves it, and the row says so first.
       [signedIn({ state: "elsewhere" }), "This Mac works for another workspace. Register it here and it works for this workspace instead.", null, "Register this Mac"],
-      [signedIn({ state: "refused" }), "This Mac is no longer one of your workspace's outposts. Register it again to use it.", "Asleep", "Register this Mac"],
+      [signedIn({ state: "refused" }), "This Mac is no longer one of your workspace's work computers. Register it again to use it.", "Asleep", "Register this Mac"],
       [signedIn({ state: "stopped" }), "Stopped. Your team cannot use this Mac's browser until you start it again.", "Asleep", "Start"],
       [signedIn({ state: "idle" }), "Not running", "Asleep", "Start"],
     ];
@@ -95,7 +95,7 @@ describe("the Outposts box", () => {
   it("says why a registration did not happen", () => {
     expect(registeredError("registered")).toBeNull();
     expect(registeredError("owner_only")).toBe("Only the workspace's owner can add this Mac.");
-    expect(registeredError("too_many")).toBe("You already have 20 outposts. Remove one you no longer use, then add this Mac.");
+    expect(registeredError("too_many")).toBe("You already have 20 work computers. Remove one you no longer use, then add this Mac.");
     expect(registeredError("offline")).toBe("Offline: the Manut AI API cannot be reached.");
     expect(registeredError("keychain")).toBe("This Mac's key could not be kept in the keychain, so it is not set up. Try again.");
     expect(registeredError("left")).toBe("You no longer have access to this workspace, so this Mac was not added.");
@@ -130,7 +130,7 @@ describe("the Outposts box", () => {
 });
 
 describe("Customize's tabs", () => {
-  const memory: MemoryPaneProps = { state: LOADING, ui: MEMORY_START, nowMs: 0, dispatch: () => {}, onRemember: () => {}, onConfirm: () => {}, onCorrect: () => {}, onForget: () => {} };
+  const memory: MemoryPaneProps = { state: LOADING, ui: MEMORY_START, nowMs: 0, dispatch: () => {}, onRemember: () => {}, onConfirm: () => {}, onPick: () => {}, onCorrect: () => {}, onForget: () => {} };
   const routines: RoutinesPaneProps = { state: LOADING, ui: ROUTINES_START, nowMs: 0, dispatch: () => {}, onAdd: () => {}, onSwitch: () => {}, onRemove: () => {}, onNight: () => {} };
 
   it("draws Memory and routines first, and Connections with the Outposts box in place of memory", () => {

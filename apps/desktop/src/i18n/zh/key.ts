@@ -71,7 +71,7 @@ export const key: Record<keyof typeof en, string> = {
   "key.needsDigit": "请按住 {mods} 再按 1 到 9 中的一个数字键。",
   "key.limit": "一个操作最多可以有 {n} 个按键。请先移除一个。",
   "key.familyHint": "选择要一起按住的键，数字 1 到 9 保持不变。",
-  "key.stopHint": "打开的菜单、输入框或对话框会先使用 Esc。重置可恢复为 Esc。",
+  "key.stopHint": "打开的菜单、输入框或对话框会先使用 Esc。等待你回答的回合不会被 Esc 停止，而是跳到问题上。重置可恢复为 Esc。",
   "key.changedTag": "已更改",
   "key.pressAdd": "请按下要添加的按键。按 Esc 取消。",
   "key.reserved.pane": "{keys} 是终端分屏用的键，保持原样。",

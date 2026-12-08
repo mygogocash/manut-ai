@@ -10,7 +10,9 @@ import { MachineTerminals } from "../../desktop/src/remote/terminals";
 import { MachineViews } from "../../desktop/src/remote/views";
 import type { MachineSimulators } from "../../desktop/src/remote/simulators";
 import type { MachineFiles } from "../../desktop/src/remote/files";
+import type { MachineEditors } from "../../desktop/src/remote/editors";
 import { newGitHubSecret, newHookId, type HookDelivery, type HookDesk } from "../../desktop/src/workflows/hooks";
+import { waitUntil } from "./wait";
 
 /// The Mac's side of reaching it from a phone (item 78b, apps/desktop/src/remote/), run against the REAL relay object in
 /// workerd: the Mac is the desktop's own RemoteMac, with a keyring in memory and chats a test controls, and the phone is
@@ -93,7 +95,7 @@ const toB64Url = (bytes: Uint8Array) => {
 };
 
 /// A Mac on the real relay, switched on and through its hello.
-async function macOnRelay(carried: Carried[] = [], terminals?: MachineTerminals, views?: MachineViews, simulators?: MachineSimulators, hooks?: HookDesk, files?: MachineFiles) {
+async function macOnRelay(carried: Carried[] = [], terminals?: MachineTerminals, views?: MachineViews, simulators?: MachineSimulators, hooks?: HookDesk, files?: MachineFiles, editors?: MachineEditors) {
   const keyring = memoryKeyring();
   const chats = new FakeChats();
   const remote = new RemoteMac({
@@ -108,10 +110,11 @@ async function macOnRelay(carried: Carried[] = [], terminals?: MachineTerminals,
     ...(simulators ? { simulators } : {}),
     ...(hooks ? { hooks } : {}),
     ...(files ? { files } : {}),
+    ...(editors ? { editors } : {}),
     now: () => Date.now(),
   });
   await remote.turnOn();
-  await vi.waitFor(() => expect(remote.snapshot().link).toBe("ready"), { timeout: 5_000 });
+  await waitUntil(() => expect(remote.snapshot().link).toBe("ready"), { timeout: 5_000 });
   return { remote, keyring, chats, carried };
 }
 
@@ -145,7 +148,7 @@ describe("the Mac and a phone through the real relay", () => {
 
     // A session with K, and the six requests.
     const session = await phone.connect();
-    await vi.waitFor(() => expect(remote.snapshot().phones[0]?.connected).toBe(true), { timeout: 5_000 });
+    await waitUntil(() => expect(remote.snapshot().phones[0]?.connected).toBe(true), { timeout: 5_000 });
     const list = await session.request({ t: "list" });
     expect(list).toMatchObject({ t: "chats", chats: [{ chat: "buddy", title: PLAIN.title, state: "needs_you" }, { chat: "kit", state: "done" }] });
     const opened = await session.request({ t: "open", chat: "buddy" });
@@ -169,7 +172,7 @@ describe("the Mac and a phone through the real relay", () => {
 
     // Unpair: the Mac ends the session itself, and the relay is told.
     await remote.unpair(phone.deviceId!);
-    await vi.waitFor(() => expect(session.inbox.closed).not.toBeNull(), { timeout: 5_000 });
+    await waitUntil(() => expect(session.inbox.closed).not.toBeNull(), { timeout: 5_000 });
     remote.turnOff();
 
     // Nothing readable crossed: not a chat's or an ask's words, not the phone's name, not K, the code's secret or the
@@ -209,7 +212,7 @@ describe("the Mac and a phone through the real relay", () => {
     expect(await phone.pair(view.link, (code) => remote.typeCode(code), { rp: RP })).toBe("paired");
     const id = phone.deviceId!;
     const session = await phone.connect();
-    await vi.waitFor(() => expect(remote.snapshot().phones[0]?.connected).toBe(true), { timeout: 5_000 });
+    await waitUntil(() => expect(remote.snapshot().phones[0]?.connected).toBe(true), { timeout: 5_000 });
 
     // Paired as Answer, so a terminal is refused; Work alone is refused too; Work and Terminal, given at the Mac, opens one
     // after a passkey for exactly that opening.
@@ -240,7 +243,7 @@ describe("the Mac and a phone through the real relay", () => {
 
     // The session going away takes the terminal with it.
     session.close();
-    await vi.waitFor(() => expect(shell.close).toHaveBeenCalledWith(5), { timeout: 5_000 });
+    await waitUntil(() => expect(shell.close).toHaveBeenCalledWith(5), { timeout: 5_000 });
     expect(remote.snapshot().terminals).toEqual([]);
     remote.turnOff();
 
@@ -273,7 +276,7 @@ describe("the Mac and a phone through the real relay", () => {
     expect(await phone.pair(code.link, (digits) => remote.typeCode(digits), { rp: RP })).toBe("paired");
     const id = phone.deviceId!;
     const session = await phone.connect();
-    await vi.waitFor(() => expect(remote.snapshot().phones[0]?.connected).toBe(true), { timeout: 5_000 });
+    await waitUntil(() => expect(remote.snapshot().phones[0]?.connected).toBe(true), { timeout: 5_000 });
 
     // Paired as Answer, a preview is refused; at Work it opens after a passkey for exactly that port, and no address is asked.
     const open = { t: "view_open", port: 5173 };
@@ -308,7 +311,7 @@ describe("the Mac and a phone through the real relay", () => {
 
     // The session going away takes the window with it.
     session.close();
-    await vi.waitFor(() => expect(host.close).toHaveBeenCalledWith("native-view"), { timeout: 5_000 });
+    await waitUntil(() => expect(host.close).toHaveBeenCalledWith("native-view"), { timeout: 5_000 });
     remote.turnOff();
 
     // What crossed the relay held neither marker, as sent or as base64url or hex of it.
@@ -344,7 +347,7 @@ describe("the Mac and a phone through the real relay", () => {
     expect(await phone.pair(code.link, (digits) => remote.typeCode(digits), { rp: RP })).toBe("paired");
     const id = phone.deviceId!;
     const session = await phone.connect();
-    await vi.waitFor(() => expect(remote.snapshot().phones[0]?.connected).toBe(true), { timeout: 5_000 });
+    await waitUntil(() => expect(remote.snapshot().phones[0]?.connected).toBe(true), { timeout: 5_000 });
 
     // At Answer the simulators are refused whole; at Work they are listed, readable only inside the channel.
     expect(await session.request({ t: "sim_list" })).toMatchObject({ t: "refused", reason: "level" });
@@ -365,7 +368,7 @@ describe("the Mac and a phone through the real relay", () => {
     const shown = await session.request({ t: "view_input", view: String(opened.view), action: { kind: "picture", frame: null, offset: 0 } });
     expect(new TextDecoder().decode(fromBase64Url(String((shown.picture as { data: string }).data)))).toContain("private-simulator-screen");
     session.close();
-    await vi.waitFor(() => expect(host.close).toHaveBeenCalled(), { timeout: 5_000 });
+    await waitUntil(() => expect(host.close).toHaveBeenCalled(), { timeout: 5_000 });
     remote.turnOff();
 
     // Neither the simulator's name nor its screen crossed the relay readable, as sent or as base64url or hex of it.
@@ -412,7 +415,7 @@ describe("the Mac and a phone through the real relay", () => {
     expect(await phone.pair(code.link, (digits) => remote.typeCode(digits), { rp: RP })).toBe("paired");
     const id = phone.deviceId!;
     const session = await phone.connect();
-    await vi.waitFor(() => expect(remote.snapshot().phones[0]?.connected).toBe(true), { timeout: 5_000 });
+    await waitUntil(() => expect(remote.snapshot().phones[0]?.connected).toBe(true), { timeout: 5_000 });
 
     // Paired as Answer, a lane's files are refused whole; at Work its paths are listed with no passkey.
     expect(await session.request({ t: "files_list", chat: LANE })).toMatchObject({ t: "refused", reason: "level" });
@@ -451,6 +454,67 @@ describe("the Mac and a phone through the real relay", () => {
     }
   });
 
+  it("an opening in an editor on the machine crosses only sealed, and only with Work, Terminal and its passkey (item 278o)", async () => {
+    const carried: Carried[] = [];
+    const LANE = "agent:private-editor-marker";
+    const opened: unknown[] = [];
+    // The machine's editors as the server sees them (editors.ts's MachineEditors): one lane, two editors. The launcher itself
+    // (editorsHost.ts, the shell's folder_open.rs) has its own tests; what this checks is what of the request crosses the relay.
+    const editors: MachineEditors = {
+      installed: async () => ["vscode", "zed"],
+      check: async (target, editor) => ("chat" in target && target.chat !== LANE ? "no_lane" : editor === "vscode" || editor === "zed" ? null : "no_editor"),
+      open: async (target, editor, may) => {
+        const denied = may();
+        if (denied) return denied;
+        opened.push({ target, editor });
+        return null;
+      },
+    };
+    const { remote } = await macOnRelay(carried, undefined, undefined, undefined, undefined, undefined, editors);
+    const phone = new TestPhone({ name: "Somchai's iPhone", connect: (hostId) => socketTo(`/relay/v1/hosts/${hostId}/phone`, "phone", carried) });
+    expect(await remote.startPairing()).toBe(true);
+    const code = remote.snapshot().pairing;
+    if (code.phase !== "showing") throw new Error("no code");
+    expect(await phone.pair(code.link, (digits) => remote.typeCode(digits), { rp: RP })).toBe("paired");
+    const id = phone.deviceId!;
+    const session = await phone.connect();
+    await waitUntil(() => expect(remote.snapshot().phones[0]?.connected).toBe(true), { timeout: 5_000 });
+
+    const ask = { t: "editor_open", chat: LANE, editor: "vscode" };
+    // Below Work, and at Work without Terminal, the opening is refused whole, before any passkey is asked for.
+    expect(await session.request(ask)).toMatchObject({ t: "refused", reason: "level" });
+    await remote.setLevel(id, "work");
+    expect(await session.request(ask)).toMatchObject({ t: "refused", reason: "level" });
+    await remote.setTerminal(id, true);
+    // A chat that is no lane, and an editor outside the list, are refused before any passkey too, and nothing opens.
+    expect(await session.request({ ...ask, chat: "buddy" })).toMatchObject({ t: "refused", reason: "no_lane" });
+    expect(await session.request({ ...ask, editor: "/usr/bin/private-editor-marker" })).toMatchObject({ t: "refused", reason: "malformed" });
+    expect(opened).toEqual([]);
+
+    // With Work and Terminal it opens only after the passkey for exactly that chat and editor, and asks again each time.
+    for (let round = 0; round < 2; round += 1) {
+      const challenge = await session.request(ask);
+      expect(challenge.t).toBe("challenge");
+      const bytes = await decisionChallenge(fromBase64Url(String(challenge.nonce)), { deviceId: id, requestId: String(challenge.binding), revision: 1, optionId: String(challenge.option) });
+      const proof = await phone.authenticator.get(RP, bytes);
+      expect(await session.request({ ...ask, passkey: { challengeId: challenge.nonce, credentialId: toB64Url(proof.credentialId), clientDataJSON: toB64Url(proof.clientDataJSON),
+        authenticatorData: toB64Url(proof.authenticatorData), signature: toB64Url(proof.signature) } })).toMatchObject({ t: "done" });
+    }
+    expect(opened).toEqual([{ target: { chat: LANE }, editor: "vscode" }, { target: { chat: LANE }, editor: "vscode" }]);
+    session.close();
+    remote.turnOff();
+
+    // Neither the chat nor the refused editor's text crossed the relay readable, as sent or as base64url or hex of it.
+    expect(carried.length).toBeGreaterThan(10);
+    for (const { data } of carried) {
+      const frame = typeof data === "string" ? new TextEncoder().encode(data) : data;
+      for (const marker of ["private-editor-marker", LANE]) {
+        const raw = new TextEncoder().encode(marker);
+        for (const form of [raw, new TextEncoder().encode(toB64Url(raw)), new TextEncoder().encode(toHex(raw))]) expect(contains(frame, form), marker).toBe(false);
+      }
+    }
+  });
+
   it("ends a pairing on a wrong code and shuts its door on the relay", async () => {
     const { remote } = await macOnRelay();
     const phone = new TestPhone({ name: "Pixel", connect: (host) => socketTo(`/relay/v1/hosts/${host}/phone`, "phone", []) });
@@ -465,7 +529,7 @@ describe("the Mac and a phone through the real relay", () => {
     expect(outcome).not.toBe("paired");
     expect(remote.snapshot().pairing).toEqual({ phase: "failed", reason: "wrong_code" });
     // The one-use door no longer opens: the relay forgot it.
-    await vi.waitFor(async () => expect(await dialAs(remote.hostId!, door!.id, door!.token)).toBe(4401), { timeout: 5_000 });
+    await waitUntil(async () => expect(await dialAs(remote.hostId!, door!.id, door!.token)).toBe(4401), { timeout: 5_000 });
     remote.turnOff();
   });
 
@@ -483,9 +547,9 @@ describe("the Mac and a phone through the real relay", () => {
     await remote.unpair(phone.deviceId!);
     expect(remote.snapshot().phones).toEqual([]);
     await remote.turnOn();
-    await vi.waitFor(() => expect(remote.snapshot().link).toBe("ready"), { timeout: 5_000 });
+    await waitUntil(() => expect(remote.snapshot().link).toBe("ready"), { timeout: 5_000 });
     // At `ready` the relay still listed the phone, and the Mac revoked it: its token no longer opens the door.
-    await vi.waitFor(async () => expect(await dialAs(remote.hostId!, phone.deviceId!, token)).toBe(4401), { timeout: 5_000 });
+    await waitUntil(async () => expect(await dialAs(remote.hostId!, phone.deviceId!, token)).toBe(4401), { timeout: 5_000 });
     remote.turnOff();
   });
 });
@@ -500,7 +564,7 @@ describe("a webhook address made on the Mac, through the real relay and the real
     const carried: Carried[] = [];
     const { remote } = await macOnRelay(carried, undefined, undefined, undefined, desk);
     // the test configuration turns webhooks on, so the relay's ready lists this Mac's addresses: none yet
-    await vi.waitFor(() => expect(listed).toEqual([[]]), { timeout: 5_000 });
+    await waitUntil(() => expect(listed).toEqual([[]]), { timeout: 5_000 });
     expect(await remote.keepHook(id, "github", secret)).toBe("kept");
     // the kept address is in the list the card reads at once, not only at the next ready (item 109a)
     expect(remote.snapshot().hooks).toEqual([id]);
@@ -516,13 +580,13 @@ describe("a webhook address made on the Mac, through the real relay and the real
     });
     expect((await post(`sha256=${"0".repeat(64)}`)).status).toBe(401);
     expect((await post(`sha256=${signature}`)).status).toBe(200);
-    await vi.waitFor(() => expect(delivered).toHaveLength(1), { timeout: 5_000 });
+    await waitUntil(() => expect(delivered).toHaveLength(1), { timeout: 5_000 });
     // GitHub signs the body and not its headers, so the delivery's id is the SHA-256 of the signed body
     const bodyId = toHex(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(body))));
     expect(delivered[0]).toEqual({ hook: id, id: bodyId, event: "github.pull_request.opened", at: expect.any(Number) });
     // the Mac said it took it, so the relay sends it no more
     const sentTexts = () => carried.flatMap((c) => (c.side === "mac" && c.way === "sent" && typeof c.data === "string" ? [c.data] : []));
-    await vi.waitFor(() => expect(sentTexts().some((text) => text.includes('"t":"taken"'))).toBe(true), { timeout: 5_000 });
+    await waitUntil(() => expect(sentTexts().some((text) => text.includes('"t":"taken"'))).toBe(true), { timeout: 5_000 });
     // a redelivery, or the same body replayed with any X-GitHub-Delivery, is taken at the door and never reaches the Mac
     expect((await post(`sha256=${signature}`)).status).toBe(200);
     remote.turnOff();

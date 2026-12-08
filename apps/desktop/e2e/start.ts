@@ -70,6 +70,13 @@ export async function openCode(page: Page): Promise<void> {
   await expect(page.getByTestId("page-code")).toBeVisible();
 }
 
+/** A tab of the Code page's Developer view (item 351, src/code/DevTabs.tsx): Lanes, Terminals (the coding sessions with their + menu),
+ *  Phone simulators or Plans. What was stacked down the page is one tab at a time since then; the Tasks row stays at the strip's end. */
+export async function codeTab(page: Page, tab: "lanes" | "terminals" | "phones" | "plans"): Promise<void> {
+  await page.getByTestId(`dev-tab-${tab}`).click();
+  await expect(page.getByTestId(`dev-tab-${tab}`)).toHaveAttribute("aria-selected", "true");
+}
+
 /** A page of the sidebar's More (item 323): Artifacts and Customize were rows of their own before, and Activity and
  *  Automations were reached through History and Customize. More's button opens its menu, and the entry its page. */
 export async function openMore(page: Page, entry: "artifacts" | "customize" | "activity" | "automations" | "machines"): Promise<void> {
@@ -120,6 +127,9 @@ export async function settingsFromMenu(page: Page): Promise<void> {
 export async function settingsArrived(page: Page): Promise<void> {
   const win = page.getByTestId("settings-window");
   await expect(win).toBeVisible();
+  // Settings.slot loads lazily inside SettingsWindow (Perf Plan #9), so wait for its navigation rail before specs read
+  // nav items or measure boxes, avoiding races while PageFallback is still mounted.
+  await expect(win.locator(".st-nav")).toBeVisible();
   await win.evaluate(async (el) => {
     const arriving = (el.parentElement ?? el).getAnimations({ subtree: true }).filter((a) => a.effect?.getComputedTiming().iterations !== Infinity);
     await Promise.all(arriving.map((a) => a.finished.catch(() => undefined)));

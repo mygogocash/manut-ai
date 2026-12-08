@@ -170,6 +170,25 @@ test("Esc stops a running answer, but not while the search field has focus", asy
   await expect.poll(async () => (await mock("mock.calls")).calls.filter((c: any) => c.op === "chat.interrupt").length).toBe(1);
 });
 
+test("Esc leaves a turn alone while it waits on an ask: the ask stays open with focus on its first button, and Stop ends the turn (item 357)", async ({ page }) => {
+  await open(page);
+  await send(page, "/approve clean the build");
+  const card = page.getByTestId("card-approval");
+  await expect(card).toBeVisible();
+  await expect(page.getByTestId("stop")).toBeVisible();
+  const interrupts = async () => (await mock("mock.calls")).calls.filter((c: any) => c.op === "chat.interrupt").length;
+  await page.getByTestId("composer").focus();
+  await page.keyboard.press("Escape");
+  await expect(card.getByRole("button", { name: "Not now", exact: true })).toBeFocused();
+  await expect(page.getByTestId("pin-move-live")).toHaveText(/is waiting for your answer$/);
+  await expect(card).toBeVisible();
+  await expect(page.getByTestId("stop")).toBeVisible();
+  expect(await interrupts()).toBe(0);
+  // the Stop button still ends the turn
+  await page.getByTestId("stop").click();
+  await expect.poll(interrupts).toBe(1);
+});
+
 test("a risky command gets a warning line; the buttons stay the same", async ({ page }) => {
   await open(page);
   await send(page, "/approve clean the build");

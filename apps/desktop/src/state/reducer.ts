@@ -3,7 +3,7 @@
 import type { BridgeStatus } from "../lib/bridge";
 import type { Place } from "./navigation";
 import { t as tr, type Lang } from "../i18n";
-import type { FirstHello, FlowState } from "../onboarding/flow";
+import type { FirstHello, FirstRunAskState, FlowState } from "../onboarding/flow";
 import type { ShopProfile } from "../onboarding/shop";
 import type { FacePick } from "@manut/faces";
 import type {
@@ -172,7 +172,8 @@ export type Action =
   /** Manut's update feed (item 333a), returning to where it was opened from. */
   | { type: "ui.updates" }
   /** A page of the side menu fills the main column; `find` also asks History's search box for the focus. */
-  | { type: "ui.page"; page: MenuPage; find?: boolean; query?: string }
+  | { type: "ui.page"; page: MenuPage; find?: boolean; query?: string; tab?: "memory" | "connections" }
+  | { type: "ui.customizeTab.clear" }
   /** A history move restores navigation fields only. It never replays the action that opened the place. */
   | { type: "ui.navigate"; place: Place }
   | { type: "ui.lang"; lang: Lang }
@@ -181,6 +182,8 @@ export type Action =
   /** The first-run setup moved, opened again from Settings, or ended (null). */
   | { type: "ui.firstRun"; flow: FlowState | null }
   | { type: "ui.hello"; hello: FirstHello | null }
+  /** Manut's one-time in-chat follow-up for skipped first-run chip questions became pending or settled (item 329b). */
+  | { type: "ui.firstRunAsk"; ask: FirstRunAskState }
   | { type: "models"; bot: string; options: ModelOptions }
   | { type: "agentBox"; key: string; box: AgentBox | null }
   | { type: "model.set"; bot: string; current: ModelCurrent }
@@ -200,7 +203,10 @@ export type Action =
   | { type: "ui.roster"; roster: string[] }
   /** A sidebar row moved (drag or ⌥↑/⌥↓): the pin list and roster in their new order. */
   | { type: "ui.order"; pinned: string[]; roster: string[] }
-  | { type: "ui.focusAsk"; bot: string; id: string }
+  | { type: "ui.focusAsk"; bot: string; id: string; button?: boolean }
+  /** Opens My team with AddMember pre-filled on a role from chat (item 327b); never adds silently. */
+  | { type: "ui.addMemberDraft"; template: string | null; shop: string | null }
+  | { type: "ui.addMemberDraft.clear" }
   | { type: "ui.session"; id: string | null }
   /** After a restart: the panel, Plans view and open session as they were (resume.ts). */
   | { type: "ui.restore"; ui: Pick<Ui, "panelOpen" | "panelTab" | "runId"> & { runsFull: boolean; session: string | null } }
@@ -1039,8 +1045,8 @@ function reduceApp(state: AppState, a: Action): AppState | undefined {
       const chats = Object.fromEntries(
         Object.entries(state.chats).map(([k, c]) => [k, withItems(emptyChat(), c.items.filter((i) => i.kind === "approval" && !!i.shop))]),
       );
-      // A job of the last shop is not one of this shop's, so its canvas closes.
-      const ui = { ...state.ui, thread: null, canvas: null };
+      // A job of the last shop is not one of this shop's, so its canvas and any Add-member draft close.
+      const ui = { ...state.ui, thread: null, canvas: null, addMemberDraft: null, customizeTab: null };
       return { ...state, chats, threads: {}, routines: {}, automations: null, elsewhere: {}, peeks: {}, unread: {}, replyTo: {}, ui };
     }
     case "elsewhere":
@@ -1118,7 +1124,18 @@ function reduceUi(state: AppState, a: Action): AppState | undefined {
     case "ui.page":
       // A menu page is a place of its own, not a page in front of one, so it keeps no way back: the shortcuts that
       // leave a page for the chat (⌘., ⌘⇧G) call closeSettings, and from here that must land on the chat.
-      return { ...state, ui: { ...state.ui, view: a.page, back: "chat", ...(a.find ? { findSeq: state.ui.findSeq + 1, findQuery: a.query ?? "" } : {}) } };
+      return {
+        ...state,
+        ui: {
+          ...state.ui,
+          view: a.page,
+          back: "chat",
+          ...(a.find ? { findSeq: state.ui.findSeq + 1, findQuery: a.query ?? "" } : {}),
+          ...(a.page === "customize" ? { customizeTab: a.tab === "connections" ? "connections" : null } : {}),
+        },
+      };
+    case "ui.customizeTab.clear":
+      return state.ui.customizeTab === null ? state : { ...state, ui: { ...state.ui, customizeTab: null } };
     case "ui.lang":
       return { ...state, ui: { ...state.ui, lang: a.lang } };
     case "ui.shop":
@@ -1127,6 +1144,8 @@ function reduceUi(state: AppState, a: Action): AppState | undefined {
       return { ...state, ui: { ...state.ui, firstRun: a.flow } };
     case "ui.hello":
       return { ...state, ui: { ...state.ui, hello: a.hello } };
+    case "ui.firstRunAsk":
+      return { ...state, ui: { ...state.ui, firstRunAsk: a.ask } };
     case "ui.panel": {
       const open = a.open ?? !state.ui.panelOpen;
       // closing the panel also restores it: it opens again at its own width
@@ -1188,7 +1207,19 @@ function reduceUi(state: AppState, a: Action): AppState | undefined {
     case "ui.order":
       return { ...state, ui: { ...state.ui, pinned: a.pinned, roster: a.roster } };
     case "ui.focusAsk":
-      return { ...state, ui: { ...state.ui, focusAsk: { bot: a.bot, id: a.id, seq: (state.ui.focusAsk?.seq ?? 0) + 1 } } };
+      return { ...state, ui: { ...state.ui, focusAsk: { bot: a.bot, id: a.id, seq: (state.ui.focusAsk?.seq ?? 0) + 1, ...(a.button ? { button: true } : {}) } } };
+    case "ui.addMemberDraft":
+      return {
+        ...state,
+        ui: {
+          ...state.ui,
+          view: "team",
+          back: "chat",
+          addMemberDraft: { template: a.template, shop: a.shop, seq: (state.ui.addMemberDraft?.seq ?? 0) + 1 },
+        },
+      };
+    case "ui.addMemberDraft.clear":
+      return state.ui.addMemberDraft === null ? state : { ...state, ui: { ...state.ui, addMemberDraft: null } };
     default:
       return undefined;
   }

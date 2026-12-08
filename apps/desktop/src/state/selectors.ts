@@ -42,6 +42,63 @@ export interface Ask {
   ts: number;
 }
 
+/** Per-items lookup index so open-ask checks avoid rescanning every item and fanout on each ask. */
+interface AskIndex {
+  subById: Map<string, SubagentRow>;
+  activities: { startedAt: number; owner: number }[];
+  monotonic: boolean;
+}
+
+const askIndexCache = new WeakMap<readonly ChatItem[], AskIndex>();
+
+function askIndexOf(items: readonly ChatItem[]): AskIndex {
+  const cached = askIndexCache.get(items);
+  if (cached) return cached;
+  const subById = new Map<string, SubagentRow>();
+  const activities: { startedAt: number; owner: number }[] = [];
+  let monotonic = true;
+  let prevStartedAt = -Infinity;
+  for (const i of items) {
+    if (i.kind !== "activity") continue;
+    const startedAt = i.turn.startedAt;
+    if (!(startedAt >= prevStartedAt)) monotonic = false;
+    prevStartedAt = startedAt;
+    activities.push({ startedAt, owner: i.turn.endedAt ?? -1 });
+    for (const f of i.turn.fanouts ?? []) {
+      const seenInFanout = f.subs.length > 1 ? new Set<string>() : null;
+      for (const s of f.subs) {
+        if (seenInFanout) {
+          if (seenInFanout.has(s.id)) continue;
+          seenInFanout.add(s.id);
+        }
+        subById.set(s.id, s);
+      }
+    }
+  }
+  const index: AskIndex = { subById, activities, monotonic };
+  askIndexCache.set(items, index);
+  return index;
+}
+
+function ownerForAsk(index: AskIndex, limitMs: number): number | undefined {
+  const { activities, monotonic } = index;
+  if (!activities.length) return undefined;
+  if (monotonic) {
+    let lo = 0;
+    let hi = activities.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (activities[mid]!.startedAt <= limitMs) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo > 0 ? activities[lo - 1]!.owner : undefined;
+  }
+  for (let k = activities.length - 1; k >= 0; k--) {
+    if (activities[k]!.startedAt <= limitMs) return activities[k]!.owner;
+  }
+  return undefined;
+}
+
 /** False once the ask is answered, expired, or what raised it is gone: the turn it was asked in is over (it went
  *  unanswered), or the subagent that asked has ended. An ask of a subagent follows that subagent, not the turn: a
  *  background one runs on after the turn and still waits for the answer (Claude Code asks after its `result`, and
@@ -50,14 +107,10 @@ export interface Ask {
 export function askOpen(items: ChatItem[], it: ApprovalItem | ClarifyItem): boolean {
   if (it.expired) return false;
   if (it.kind === "approval" ? !!it.resolved : it.answer !== undefined) return false;
-  let sub: SubagentRow | undefined;
-  let owner: number | undefined;
-  for (const i of items) {
-    if (i.kind !== "activity") continue;
-    if (i.turn.startedAt <= it.ts * 1000 + 1) owner = i.turn.endedAt ?? -1;
-    if (it.subagent?.id) for (const f of i.turn.fanouts ?? []) sub = f.subs.find((s) => s.id === it.subagent!.id) ?? sub;
-  }
+  const index = askIndexOf(items);
+  const sub = it.subagent?.id ? index.subById.get(it.subagent.id) : undefined;
   if (sub) return !subagentEnded(sub);
+  const owner = ownerForAsk(index, it.ts * 1000 + 1);
   return !!it.outside || owner === undefined || owner === -1;
 }
 
@@ -119,17 +172,31 @@ export function selectSidebarBots(state: AppState): Bot[] {
   const { bots } = state;
   const { pinned, roster } = state.ui;
   if (sideCache && sideCache.bots === bots && sideCache.pinned === pinned && sideCache.roster === roster) return sideCache.out;
-  const listed = (roster ?? []).map((n) => bots.find((b) => b.name === n)).filter((b): b is Bot => !!b);
-  const pins = pinned.map((n) => listed.find((b) => b.name === n)).filter((b): b is Bot => !!b);
-  const out = [...pins, ...listed.filter((b) => !pinned.includes(b.name))];
+  const botsByName = new Map<string, Bot>();
+  for (const b of bots) if (!botsByName.has(b.name)) botsByName.set(b.name, b);
+  const listed: Bot[] = [];
+  const listedByName = new Map<string, Bot>();
+  for (const n of roster ?? []) {
+    const b = botsByName.get(n);
+    if (!b) continue;
+    listed.push(b);
+    if (!listedByName.has(b.name)) listedByName.set(b.name, b);
+  }
+  const pins: Bot[] = [];
+  for (const n of pinned) {
+    const b = listedByName.get(n);
+    if (b) pins.push(b);
+  }
+  const pinnedSet = new Set(pinned);
+  const out = [...pins, ...listed.filter((b) => !pinnedSet.has(b.name))];
   sideCache = { bots, pinned, roster, out };
   return out;
 }
 
 /** Profiles on this computer that are not in the roster: what the sidebar `+` offers, as Hermes lists them. */
 export function selectUnlisted(state: AppState): Bot[] {
-  const roster = state.ui.roster ?? [];
-  return state.bots.filter((b) => !roster.includes(b.name));
+  const rosterSet = new Set(state.ui.roster ?? []);
+  return state.bots.filter((b) => !rosterSet.has(b.name));
 }
 
 export function selectUnreadTotal(state: AppState): number {

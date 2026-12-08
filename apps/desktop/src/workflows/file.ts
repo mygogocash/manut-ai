@@ -55,9 +55,9 @@ export const STEPS_MAX = 20;
 /** A step's length cap, in characters. */
 export const STEP_MAX = 4000;
 /** A wait step's longest wait, in minutes: a day. A longer gap is a schedule's job. */
-const WAIT_MAX = 1440;
+export const WAIT_MAX = 1440;
 /** The words an `if` step looks for: at most this many characters. */
-const IF_MAX = 200;
+export const IF_MAX = 200;
 /** The fields a workflow file may have. Any other is refused by name, so a misspelt `shedule` is not quietly ignored. */
 const FIELDS = ["version", "name", "project", "agent", "steps", "schedule", "timeZone", "webhook", "level"] as const;
 

@@ -83,6 +83,8 @@ export interface ShopTeam {
   /** each member on the team the owner paused alone, with when it began (ms); absent while nobody is. The API leaves it out
    *  then too, and a read kept before a member could be paused alone has none. */
   pausedMembers?: Record<string, number>;
+  /** maximum AI team members the workspace's plan allows, when configured by the API (item 327b); absent when uncapped */
+  memberLimit?: number;
 }
 
 /** One of the team's routines as `GET /v1/routines` says it, the timing in the API's words (`@manut/routine-rules`). */
@@ -177,6 +179,9 @@ export interface ShopTask {
   /** ms; when the task's log says it was created, if the log still holds that entry */
   createdAt: number | null;
   updatedAt: number | null;
+  /** the task document's revision, which rises on every committed write, so a change of its words (the objective) that moves no
+   *  time still differs; absent or null when the API did not give one */
+  rev?: number | null;
   actions: ShopAction[];
   /** each member's run of it, in the order they were claimed; none for a task no member ran */
   attempts: ShopAttempt[];
@@ -371,6 +376,7 @@ function decodeTask(v: unknown, unreadable: unknown[]): ShopTask | null {
     state: str(doc.state),
     createdAt: isObj(created) ? ms(created.at) : null,
     updatedAt: ms(doc.updatedAt),
+    ...(int(doc.rev, 0, Number.MAX_SAFE_INTEGER) !== null ? { rev: int(doc.rev, 0, Number.MAX_SAFE_INTEGER) } : {}),
     actions: list(v.actions)
       .map((a) => decodeAction(a, taskId, unreadable))
       .filter((a): a is ShopAction => !!a),
@@ -428,9 +434,14 @@ export function decodeTeam(json: unknown): ShopTeam | null {
   if (!team || typeof team.paused !== "boolean") return null;
   const members = membersOf(team.members);
   const pausedMembers = pausedOf(team.pausedMembers, members);
+  const memberLimit =
+    typeof team.memberLimit === "number" && Number.isSafeInteger(team.memberLimit) && team.memberLimit >= 0
+      ? team.memberLimit
+      : undefined;
   return { paused: team.paused, since: team.paused ? ms(team.since) : null, members, names: decodeNames(team.names),
     faceRevs: decodeFaceRevs(team.faceRevs),
-    ...(team.jobs === "safe_point" ? { stopsJobs: true } : {}), ...(pausedMembers ? { pausedMembers } : {}) };
+    ...(team.jobs === "safe_point" ? { stopsJobs: true } : {}), ...(pausedMembers ? { pausedMembers } : {}),
+    ...(memberLimit !== undefined ? { memberLimit } : {}) };
 }
 
 /** `GET /v1/routines`' routines, in the order the API listed them (the order they were made). One with no id is kept in

@@ -265,6 +265,63 @@ describe("a terminal whose program the helper kept", () => {
     s.x.pressed("s9", s.t);
     expect(s.rec().keptSince).toBeUndefined();
   });
+
+  // Item 214b: closing a row while its adoption is in flight stops the adopted terminal as soon as daemonAdopt answers.
+  it("closes an adopted terminal immediately when its row is closed while adoption is in flight", async () => {
+    const calls: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    // Drive createTerminals directly with a daemonAdopt that pauses on `gate` until disposeTerm closes the row.
+    const term = new Terminal({ cols: 80, rows: 24, allowProposedApi: true, logLevel: "off" } as never);
+    const el = Object.assign(new EventTarget(), { remove() {} }) as unknown as HTMLElement;
+    const t0 = { term, raw: term, el, fit: { proposeDimensions: () => ({ cols: 80, rows: 24 }) }, run: 0, closed: false, hostId: null, settle: null, told: null, reflowed: false, keyed: false, heard: false, keyedHeard: false, undo: () => undefined } as unknown as Term;
+    const adopts = new Map<string, Adoptable>([["s9", { daemon: "local-00000001deadbeef", auto: false }]]);
+    let current: SessionRec = { id: "s9", agent: "shell", cwd: "/w/shop", startedAt: T, status: "starting", view: "terminal" };
+    const host = {
+      daemonAdopt: async (id: string): Promise<DaemonAdopted> => {
+        calls.push(`adopt:${id}`);
+        await gate;
+        return { id: 77, label: "shell", folder: "/w/shop", cols: 80, rows: 24, startedAtMs: T, dropped: 0, running: true, modes: plainModes(), replay: enc.encode("bye\r\n") };
+      },
+      ack: () => {},
+      resize: async () => {},
+      close: async (id: number) => void calls.push(`close:${id}`),
+      historyRead: async () => null,
+      historySave: async () => {},
+    } as unknown as SessionHost;
+    const deps: TerminalsDeps = {
+      host,
+      rec: (id) => (id === current.id ? current : undefined),
+      patchRec: (_id, p) => (current = { ...current, ...p }),
+      agents: () => [],
+      accountOf: () => undefined,
+      nameOf: () => "",
+      flag: () => false,
+      seen: () => {},
+      notifyState: () => null,
+      tellEnd: () => {},
+      setSessionFg: () => {},
+      ready: async () => undefined,
+      close: () => {},
+      graceFinish: () => {},
+      terms: new Map([["s9", t0]]),
+      histOf: new Map(),
+      termAgain: new Set(),
+      histBack: new Set(),
+      adopts,
+    };
+    const x = createTerminals(deps);
+    const adopting = x.startTerm("s9", t0);
+    await flush();
+    expect(calls).toEqual(["adopt:local-00000001deadbeef"]);
+    // Row closed before daemonAdopt resolves: disposeTerm marks t0 closed and deletes it from terms.
+    x.disposeTerm("s9");
+    release();
+    await adopting;
+    await flush();
+    expect(calls).toEqual(["adopt:local-00000001deadbeef", "close:77"]);
+    expect(adopts.size).toBe(0);
+  });
 });
 
 describe("a terminal the page started", () => {

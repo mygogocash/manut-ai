@@ -6,7 +6,12 @@
 // 2. The hidden printing rows still show it live: the spinner while output flows, the last printed line, then idle.
 // Render counts come from `window.__manutRenders` (dev builds only, termActivity.ts `countRender`).
 import { expect, test, type Page } from "@playwright/test";
-import { openCode, startDone } from "./start";
+import { codeTab, openCode as openCodePage, startDone } from "./start";
+/** The Code page on its Terminals tab (item 351), where the terminals' list is since the Developer view became one workspace. */
+async function openCode(page: Page): Promise<void> {
+  await openCodePage(page);
+  await codeTab(page, "terminals");
+}
 import { MOCK_PORT } from "./mockPort";
 
 const MOCK = MOCK_PORT;

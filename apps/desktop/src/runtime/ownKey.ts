@@ -1,7 +1,8 @@
 // Where Buddy gets its AI (item 304, docs/buddy-ai.md). Three roads, picked in Settings › Buddy's AI:
 //
-// - hosted: Manut AI's own free allowance, through apps/api. Off until the owner sets its size and prices, so it shows as
-//   "coming soon" unless the backend says it is on (`GET /v1/buddy/hosted`).
+// - hosted: Manut AI's own free allowance, through apps/api (hosted.ts, item 304b). Off until the owner sets its size and
+//   prices, so it shows as "coming soon" unless the backend says it is on (`GET /v1/buddy/hosted`), and is taken only where
+//   the runtime hands `ChoosingBuddy` a hosted Buddy (Practice has no backend, so it hands none).
 // - own: the person's own OpenAI or Anthropic key, kept in the keychain by the shell (src-tauri/src/own_key.rs) and sent
 //   only to that provider, from the shell. The page never holds the key after it is pasted: it hands it to the shell once
 //   and learns only whether one is kept.
@@ -10,7 +11,7 @@
 // With no choice made ("auto"), Buddy takes the first that can answer: hosted when it is on, then a kept key, then the
 // coding agent. So a person with only a ChatGPT account gets an answer once they paste a key, and no terminal is needed.
 //
-// On the key's road Buddy answers in words only: the shell offers the model no tool, so nothing it says acts, and nothing
+// On the key's road and the allowance's, Buddy answers in words only: the shell offers the model no tool, so nothing it says acts, and nothing
 // here opens an ask. Anything that acts stays on the roads that go through approval-core, as today.
 import type { AgentBox, ClarifyAnswers } from "../lib/protocol";
 import { t } from "../i18n";
@@ -287,13 +288,16 @@ export class ChoosingBuddy implements BuddyMind {
    *  its own does not send, so a provider is never asked (on the person's own key) after the person said Stop. */
   private readonly pending = new Map<string, { out: BuddyOut }>();
 
+  /** `hosted`: Buddy on Manut AI's free allowance (hosted.ts), where this runtime can reach it; without one (Practice, which has
+   *  no backend) the allowance is never taken and a choice of it says it is coming. */
   constructor(
     private readonly agent: BuddyMind,
     private readonly key: KeyBuddy,
     private readonly roads: Roads,
+    private readonly hostedMind: BuddyMind | null = null,
   ) {
     this.road = agent;
-    for (const m of [agent, key]) {
+    for (const m of hostedMind ? [agent, key, hostedMind] : [agent, key]) {
       m.onWho(() => m === this.road && this.whoChanged());
       m.onBox(() => m === this.road && this.boxChanged());
     }
@@ -307,17 +311,21 @@ export class ChoosingBuddy implements BuddyMind {
     for (const fn of [...this.boxListeners]) fn();
   }
 
-  /** The road the next message takes, or null when none can answer. Hosted is never taken yet: its chat is not wired to
-   *  the page in this slice (docs/buddy-ai.md, "Left"), so "auto" goes on to a key or the agent, and a choice of hosted
-   *  says it is coming. */
+  /** The road the next message takes, or null when none can answer. Hosted is taken only when this runtime has a hosted
+   *  Buddy and the backend says the allowance is on (`roads.hosted`, read afresh each message, a failed read as off): "auto"
+   *  takes it first, and otherwise goes on to a key or the agent; a choice of hosted while it is off says it is coming
+   *  ("hosted"). */
   async pick(): Promise<BuddyMind | "hosted" | null> {
     const seq = ++this.picks;
     const choice = this.roads.choice();
+    const hostedOn = this.hostedMind && (choice.runtime === "auto" || choice.runtime === "hosted") ? await this.roads.hosted().catch(() => false) : false;
+    const wantsKeys = (choice.runtime === "auto" && !hostedOn) || choice.runtime === "own";
     // An explicit choice does not need the key status, and the read can wait on the keychain being unlocked, so it must
     // not hold up the coding agent or the hosted message.
-    const keys = choice.runtime === "auto" || choice.runtime === "own" ? await this.roads.keys().catch(() => ({ openai: false, anthropic: false })) : { openai: false, anthropic: false };
+    const keys = wantsKeys ? await this.roads.keys().catch(() => ({ openai: false, anthropic: false })) : { openai: false, anthropic: false };
     let next: BuddyMind | "hosted" | null;
-    if (choice.runtime === "hosted") next = "hosted";
+    if (hostedOn && this.hostedMind) next = this.hostedMind;
+    else if (choice.runtime === "hosted") next = "hosted";
     else if (choice.runtime === "agent") next = this.agent;
     else if (choice.runtime === "own") {
       if (seq === this.picks) this.key.use(choice.provider);
@@ -399,12 +407,14 @@ export class ChoosingBuddy implements BuddyMind {
     this.pending.delete(key);
     this.agent.close(key);
     this.key.close(key);
+    this.hostedMind?.close(key);
     this.used.delete(key);
   }
   closeAll(): void {
     this.pending.clear();
     this.agent.closeAll();
     this.key.closeAll();
+    this.hostedMind?.closeAll();
     this.used.clear();
   }
   box(key: string): AgentBox {
@@ -429,6 +439,19 @@ export class ChoosingBuddy implements BuddyMind {
 export const HOSTED_PATH = "/v1/buddy/hosted";
 export function decodeHosted(json: unknown): boolean {
   return !!json && typeof json === "object" && (json as { on?: unknown }).on === true;
+}
+
+/** The allowance's state: off, or on with this month's allowance and spend in whole satang. */
+export type HostedStatus = { on: false } | { on: true; allowanceSatang: number; spentSatang: number };
+const isSatang = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
+/** `GET /v1/buddy/hosted`'s answer read strictly: on only with both amounts as whole, non-negative satang; null for anything
+ *  that is not one of the two shapes, which the reader says it could not tell. */
+export function decodeHostedStatus(json: unknown): HostedStatus | null {
+  if (!json || typeof json !== "object") return null;
+  const v = json as { on?: unknown; allowanceSatang?: unknown; spentSatang?: unknown };
+  if (v.on === false) return { on: false };
+  if (v.on === true && isSatang(v.allowanceSatang) && isSatang(v.spentSatang)) return { on: true, allowanceSatang: v.allowanceSatang, spentSatang: v.spentSatang };
+  return null;
 }
 
 /** The choice as page storage keeps it, read and written safely: a storage that is missing or refused keeps the default. */

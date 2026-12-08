@@ -56,7 +56,7 @@ describe("reading what waits", () => {
       ? { status: 401, body: { error: "unlinked", unlinkedAt: new Date(T0).toISOString(), shop } }
       : { status: 503, body: { error: "approvals_unavailable" } });
     const read = await readNeeds(stubApi({ webApprovals }), [OWNED, HELPED]);
-    expect(read).toEqual({ ok: true, asks: [], recent: [], unreadable: 0, shops: null, problems: [
+    expect(read).toEqual({ ok: true, asks: [], recent: [], settledIds: [], recentRead: [], unreadable: 0, shops: null, problems: [
       { shop: OWNED, why: "left", left: { why: "unlinked", at: T0 } }, { shop: HELPED, why: "unavailable" }] });
   });
 

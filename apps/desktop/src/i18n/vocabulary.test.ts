@@ -8,8 +8,8 @@ import { en } from "./en";
 
 /** The key prefixes whose English is said to everyone. A prefix that is not here is a developer area or not yet swept. */
 const EVERYDAY = [
-  "ab", "ask", "auto", "box", "chat", "cmp", "history", "id", "look", "mode", "nav", "pn", "row", "set", "side", "sounds",
-  "thread", "update", "watch",
+  "ab", "ask", "auto", "box", "chat", "cmp", "conn", "history", "id", "look", "mode", "nav", "outpost", "outposts", "pn", "reach", "row",
+  "rt", "set", "side", "signin", "sounds", "thread", "tl", "update", "vault", "watch",
 ];
 
 /** Keys inside an everyday area that name something a developer reads, with the reason each stays as it is. */
@@ -24,6 +24,9 @@ const DEVELOPER_KEYS: Record<string, string> = {
   "box.buddyFoot": "names the coding agent's own settings",
   "box.followHint": "Settings > Developer's follow-up modes",
   "box.keys.noSteer": "a coding agent's queue",
+  "reach.open.note": "the Kit lane card on a coding chat names that chat's agent and its Ask mode",
+  "reach.refusal.notRunning": "the Kit lane card: a coding chat's agent must be running",
+  "reach.refusal.agent": "the Kit lane card: a coding agent that will not start",
 };
 
 /** Keys that still say a retired word because another branch in the merge queue rewrites them (item 300 and its
@@ -72,7 +75,7 @@ describe("the everyday English words (item 308)", () => {
 describe("the everyday words in the other languages", () => {
   it("carries the same replaced key in all four dictionaries", async () => {
     const { DICT } = await import("./index");
-    for (const key of ["nav.addBot", "ask.offline", "thread.new", "thread.kind.chat", "mode.open"] as const) {
+    for (const key of ["nav.addBot", "ask.offline", "thread.new", "thread.kind.chat", "mode.open", "outpost.title", "outposts.title", "vault.title", "vault.add.save"] as const) {
       for (const l of ["ja", "ko", "zh"] as const) expect(DICT[l][key], `${l} ${key}`).not.toBe(en[key]);
     }
   });
@@ -81,6 +84,13 @@ describe("the everyday words in the other languages", () => {
 describe("the retired words in ja, ko and zh", () => {
   // bot, thread, teammate and conversation in each language's own words (the Chinese had three words for thread).
   const RETIRED = { ja: /ボット|スレッド|会話/, ko: /봇|스레드|대화/, zh: /机器人|线程|消息列|话题|队友|对话/ } as const;
+  // outpost, vault and operator in each language's own words (item 308d). Korean 보관함 means Archive in history/row,
+  // so conn.* checks 보관함 separately below without flagging Archive.
+  const RETIRED_MACHINERY = {
+    ja: /アウトポスト|保管庫|オペレーター/,
+    ko: /아웃포스트|금고|운영자/,
+    zh: /前哨|保险库|保管库|运营人员|运营者/,
+  } as const;
 
   it("are gone from every everyday key", async () => {
     const { DICT } = await import("./index");
@@ -89,13 +99,29 @@ describe("the retired words in ja, ko and zh", () => {
       expect(hits).toEqual([]);
     }
   });
+
+  it("do not say outpost, vault or operator in any everyday key (item 308d)", async () => {
+    const { DICT } = await import("./index");
+    for (const l of ["ja", "ko", "zh"] as const) {
+      const hits = everyday
+        .filter(([key]) => RETIRED_MACHINERY[l].test(DICT[l][key as keyof (typeof DICT)[typeof l]] ?? ""))
+        .map(([key]) => `${l} ${key}`);
+      expect(hits).toEqual([]);
+    }
+    const koConnVaultWord = Object.entries(DICT.ko)
+      .filter(([key, value]) => (key.startsWith("conn.") || key.startsWith("vault.") || key.startsWith("outpost.") || key.startsWith("outposts.")) && value.includes("보관함"))
+      .map(([key]) => key);
+    expect(koConnVaultWord).toEqual([]);
+  });
 });
 
 describe("review fixes on the other languages (item 308)", () => {
-  it("writes Korean particles that agree with chat, which ends in a consonant", async () => {
+  it("writes Korean particles that agree with chat, work computer, and saved sign-in", async () => {
     const { DICT } = await import("./index");
-    const bad = Object.entries(DICT.ko).filter(([, v]) => /채팅(로|가|를|예요)/.test(v)).map(([k]) => k);
-    expect(bad).toEqual([]);
+    const badChat = Object.entries(DICT.ko).filter(([, v]) => /채팅(로|가|를|예요)/.test(v)).map(([k]) => k);
+    const badComputer = Object.entries(DICT.ko).filter(([, v]) => /작업용 컴퓨터(이|을|으로|은|이에요)/.test(v)).map(([k]) => k);
+    const badSignIn = Object.entries(DICT.ko).filter(([, v]) => /저장된 로그인(가|를|로|는|예요)/.test(v)).map(([k]) => k);
+    expect([...badChat, ...badComputer, ...badSignIn]).toEqual([]);
   });
 
   it("translates the permanent-deletion warning and gives watch errors a next step in every language", async () => {
@@ -105,6 +131,17 @@ describe("review fixes on the other languages (item 308)", () => {
     expect(en["watch.why.noToken"]).toContain("Ask the team member");
     for (const l of ["ja", "ko", "zh"] as const) {
       for (const k of ["watch.why.scope", "watch.why.noToken"] as const) expect(DICT[l][k].length, `${l} ${k}`).toBeGreaterThan(DICT[l][k].split(/[。.]/)[0].length + 3);
+    }
+  });
+});
+
+describe("the Start chat button in the other languages (item 308c review)", () => {
+  it("is translated in ja, ko and zh, and each cost line names the button by the same words", async () => {
+    const { DICT } = await import("./index");
+    for (const l of ["ja", "ko", "zh"] as const) {
+      const button = DICT[l]["reach.buddy.open.yesBtn"];
+      expect(button, l).not.toBe(en["reach.buddy.open.yesBtn"]);
+      expect(DICT[l]["reach.buddy.open.cost"], l).toContain(button);
     }
   });
 });

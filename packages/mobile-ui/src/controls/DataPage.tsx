@@ -10,8 +10,9 @@
 //
 // Nothing here sends anything but from a button the person pressed.
 import { Button, Field } from "@manut/ui-kit";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { fill } from "../strings/frame";
+import { useEscape } from "../useEscape";
 import type { DataWords } from "./dataWords";
 import { namesMatch, type ChatItem, type DataApi, type Done, type OwnedConfirmation, type RemovalAsk } from "./model";
 import { useList } from "./ScheduledPage";
@@ -47,15 +48,46 @@ function Export({ w, api }: { w: DataWords; api: DataApi }) {
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  // Whether a prepared file waits for a second tap, because the system would not share it after the first one went stale.
+  const [ready, setReady] = useState(false);
+  const actions = useRef<HTMLDivElement>(null);
   async function run() {
     if (busy) return;
     setBusy(true);
     setSaid(null);
     setNote(null);
+    setReady(false);
     const got = await attempt(() => api.exportData());
     setBusy(false);
     if (got.ok) setSaid(fill(w.exported, { name: got.value }));
-    else setNote(say(w, got.code));
+    else {
+      setReady(got.code === "export_ready" && api.finishExport !== undefined);
+      setNote(say(w, got.code));
+    }
+  }
+  // Nothing is awaited before `finishExport`, so the share call still runs inside this tap's activation.
+  function share() {
+    if (busy || !api.finishExport) return;
+    // Taken now: a busy button may lose its focus before the answer comes, and this one is about to leave the page.
+    const hadFocus = actions.current?.querySelector('[data-testid="export-share"]') === document.activeElement;
+    const toSave = () => {
+      if (hadFocus) actions.current?.querySelector<HTMLElement>('[data-testid="export"]')?.focus();
+    };
+    setBusy(true);
+    setNote(null);
+    void attempt(() => api.finishExport!()).then((got) => {
+      setBusy(false);
+      if (got.ok) {
+        // Focus moves before the button that has it is taken away.
+        toSave();
+        setReady(false);
+        setSaid(fill(w.exported, { name: got.value }));
+      } else {
+        if (got.code !== "export_ready") toSave();
+        setReady(got.code === "export_ready");
+        setNote(say(w, got.code));
+      }
+    });
   }
   return (
     <section className="pc-section" aria-labelledby="data-export" data-testid="data-export">
@@ -63,10 +95,15 @@ function Export({ w, api }: { w: DataWords; api: DataApi }) {
         {w.exportTitle}
       </h2>
       <p className="pc-hint">{w.exportHint}</p>
-      <div className="pc-actions">
+      <div className="pc-actions" ref={actions}>
         <Button kind="secondary" busy={busy} busyLabel="…" onClick={() => void run()} testId="export">
           {w.exportButton}
         </Button>
+        {ready && (
+          <Button kind="secondary" busy={busy} busyLabel="…" onClick={share} testId="export-share">
+            {w.shareExportButton}
+          </Button>
+        )}
       </div>
       {said && (
         <p className="pc-say" role="status" data-testid="export-said">
@@ -92,14 +129,7 @@ function Chats({ w, api }: { w: DataWords; api: DataApi }) {
   const [asking, setAsking] = useState<{ chat: ChatItem; ask: RemovalAsk } | null>(null);
 
   // Escape closes the question without answering it: nothing is sent.
-  useEffect(() => {
-    if (!asking) return;
-    const key = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setAsking(null);
-    };
-    document.addEventListener("keydown", key);
-    return () => document.removeEventListener("keydown", key);
-  }, [asking]);
+  useEscape(asking !== null, () => setAsking(null));
 
   async function run<T>(id: string, work: () => Promise<Done<T>>): Promise<Done<T>> {
     setBusy(id);

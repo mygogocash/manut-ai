@@ -592,12 +592,14 @@ describe("event wait long-poll", () => {
     expect((await createTask(owner, taskId, id)).status).toBe(200);
     const tip = ((await (await call(owner, "GET", `/v1/tasks/${taskId}/events`)).json()) as { tip: number }).tip;
     const waiting = call(owner, "GET", `/v1/tasks/${taskId}/events/wait?after=${tip}&timeoutMs=8000`);
-    await delay(300);
+    // Wait long enough for the long-poll to enter its first 250ms sleep before the command lands, then wake on cycle 1.
+    await delay(100);
     const queued = await call(owner, "POST", `/v1/tasks/${taskId}/commands`, { type: "queue" }, { "idempotency-key": freshKey() });
     expect(queued.status).toBe(200);
-    const delivered = (await (await waiting).json()) as { events: { seq: number }[]; tip: number };
+    const delivered = (await (await waiting).json()) as { events: { seq: number }[]; tip: number; waitedMs: number };
     expect(delivered.events.length).toBeGreaterThan(0);
     expect(delivered.events.every((e) => e.seq > tip)).toBe(true);
+    expect(delivered.waitedMs).toBeGreaterThan(0);
   });
 
   it("empty waits end at the timeout with the tip", async () => {
@@ -606,12 +608,27 @@ describe("event wait long-poll", () => {
     expect((await createTask(owner, taskId, id)).status).toBe(200);
     const tip = ((await (await call(owner, "GET", `/v1/tasks/${taskId}/events`)).json()) as { tip: number }).tip;
     const started = Date.now();
-    const wait = await call(owner, "GET", `/v1/tasks/${taskId}/events/wait?after=${tip}&timeoutMs=600`);
+    // 350ms spans more than one 250ms poll cycle so multi-cycle timeout enforcement stays verified without three cycles.
+    const wait = await call(owner, "GET", `/v1/tasks/${taskId}/events/wait?after=${tip}&timeoutMs=350`);
     expect(wait.status).toBe(200);
     const body = (await wait.json()) as { events: unknown[]; tip: number; waitedMs: number };
     expect(body.events).toEqual([]);
     expect(body.tip).toBe(tip);
-    expect(Date.now() - started).toBeGreaterThanOrEqual(400);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(300);
+  });
+
+  it("a longer requested timeout is honoured across several poll cycles, not cut at the short one", async () => {
+    const { owner, id } = await world("tc-owner-18b", "Wait Co 18b");
+    const taskId = freshTask();
+    expect((await createTask(owner, taskId, id)).status).toBe(200);
+    const tip = ((await (await call(owner, "GET", `/v1/tasks/${taskId}/events`)).json()) as { tip: number }).tip;
+    // 700ms spans three 250ms poll cycles, so a handler that returned empty after one or two cycles (about 350ms) fails here.
+    const wait = await call(owner, "GET", `/v1/tasks/${taskId}/events/wait?after=${tip}&timeoutMs=700`);
+    expect(wait.status).toBe(200);
+    const body = (await wait.json()) as { events: unknown[]; tip: number; waitedMs: number };
+    expect(body.events).toEqual([]);
+    expect(body.tip).toBe(tip);
+    expect(body.waitedMs).toBeGreaterThanOrEqual(700);
   });
 
   it("non-members cannot wait on company tasks and cursors validate", async () => {

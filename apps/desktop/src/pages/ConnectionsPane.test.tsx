@@ -149,7 +149,7 @@ describe("the Vault box", () => {
   it("draws the canvas's box: each sign-in, who may use it, whether it works, when it was added, its Change, and Add a sign-in", () => {
     const html = vault(props());
     expect(words(html)).toBe(
-      "Vault Passwords are hidden from AI Sign-ins your team may use. The vault types the password in. The AI never sees it. " +
+      "Saved sign-ins Passwords are hidden from AI Sign-ins your team may use. The password is typed in for them. The AI never sees it. " +
         "Shopee Seller Centre Used by Nam and Ton, last today 09:02 Added 3 November Working Change Who uses it Rename Remove " +
         "Carrier portal The site refused the saved password today at 09:02. Added 3 November Needs a new password Change Who uses it Rename Remove " +
         "Add a sign-in",
@@ -173,10 +173,10 @@ describe("the Vault box", () => {
   });
 
   it("says it is reading, why it could not, or that the vault is empty", () => {
-    expect(words(vault(props({ state: LOADING })))).toContain("Reading the vault…");
+    expect(words(vault(props({ state: LOADING })))).toContain("Reading saved sign-ins…");
     // A refusal the tab knows is said in its own words, in the owner's language, whatever words the runtime used.
     expect(words(vault(props({ state: { kind: "unavailable", code: "owner_only", message: "Only Noi sees it." } })))).toContain(
-      "Only the workspace's owner sees and changes its sign-ins and outposts.",
+      "Only the workspace's owner sees and changes its sign-ins and work computers.",
     );
     expect(words(vault(props({ state: { kind: "unavailable", code: "offline", message: "Offline: the Manut AI API cannot be reached." } })))).toContain(
       "Offline: the Manut AI API cannot be reached.",
@@ -221,7 +221,7 @@ describe("the Vault box", () => {
 describe("the shop's outposts", () => {
   it("lists every outpost by its name, online or asleep, each with Rename and Remove", () => {
     expect(words(outposts(props()))).toBe(
-      "Your workspace's outposts Every machine in your workspace, by the name it was given. Rename one so you can tell them apart. Removing one stops its work at once. " +
+      "Your workspace's work computers Every machine in your workspace, by the name it was given. Rename one so you can tell them apart. Removing one stops its work at once. " +
         "Front desk Mac A Mac with the app, added 3 November Online Rename Remove " +
         "Cloud outpost Wakes when work arrives. Costs nothing asleep. Asleep Rename Remove",
     );
@@ -270,7 +270,7 @@ describe("the typed password", () => {
     expect(refused.ask).toEqual({ kind: "change", signIn: "signin-carrier", draft: { ...opened, password: "" } });
     expect(JSON.stringify(refused)).not.toContain(PASSWORD);
     const saved = connReduce(sending, { type: "done", notice: t("vault.saved") });
-    expect(saved).toEqual({ ask: null, busy: false, at: "vault", error: null, notice: "Saved. The vault types the new password from now on." });
+    expect(saved).toEqual({ ask: null, busy: false, at: "vault", error: null, notice: "Saved. The new password will be typed in from now on." });
   });
 
   it("is sent once, for the shop its row was read for, and comes back in no word the page shows", async () => {
@@ -313,7 +313,7 @@ describe("the typed password", () => {
     const tooLong = await connectionsDo(refusing("invalid_password"), DATA, { what: "password", signIn: "signin-carrier", password: PASSWORD });
     expect(tooLong.action).toEqual({ type: "failed", message: "A password is 1 to 1024 characters.", close: false });
     const helper = await connectionsDo(refusing("owner_only"), DATA, { what: "remove", outpost: "outpost-cloud" });
-    expect(helper.action).toEqual({ type: "failed", message: "Only the workspace's owner sees and changes its sign-ins and outposts.", close: false });
+    expect(helper.action).toEqual({ type: "failed", message: "Only the workspace's owner sees and changes its sign-ins and work computers.", close: false });
     const removed = await connectionsDo(refusing("outpost_not_found"), DATA, { what: "rename", outpost: "outpost-cloud", name: "Night" });
     expect(removed.data.outposts.map((o) => o.id)).toEqual(["outpost-mac"]);
     // A refusal the tab has no words of its own for is said in the runtime's.
@@ -381,7 +381,7 @@ describe("Connections in every language", () => {
 });
 
 describe("the Connections tab", () => {
-  const memory: MemoryPaneProps = { state: LOADING, ui: MEMORY_START, nowMs: 0, dispatch: () => {}, onRemember: () => {}, onConfirm: () => {}, onCorrect: () => {}, onForget: () => {} };
+  const memory: MemoryPaneProps = { state: LOADING, ui: MEMORY_START, nowMs: 0, dispatch: () => {}, onRemember: () => {}, onConfirm: () => {}, onPick: () => {}, onCorrect: () => {}, onForget: () => {} };
   const routines: RoutinesPaneProps = { state: LOADING, ui: ROUTINES_START, nowMs: 0, dispatch: () => {}, onAdd: () => {}, onSwitch: () => {}, onRemove: () => {}, onNight: () => {} };
   const thisMac = { row: outpostRow({ kind: "practice" }), busy: false, error: null, onAction: () => {} };
 
@@ -401,7 +401,7 @@ describe("the Connections tab", () => {
 });
 
 describe("this Mac, folded into its own row", () => {
-  const memory: MemoryPaneProps = { state: LOADING, ui: MEMORY_START, nowMs: 0, dispatch: () => {}, onRemember: () => {}, onConfirm: () => {}, onCorrect: () => {}, onForget: () => {} };
+  const memory: MemoryPaneProps = { state: LOADING, ui: MEMORY_START, nowMs: 0, dispatch: () => {}, onRemember: () => {}, onConfirm: () => {}, onPick: () => {}, onCorrect: () => {}, onForget: () => {} };
   const routines: RoutinesPaneProps = { state: LOADING, ui: ROUTINES_START, nowMs: 0, dispatch: () => {}, onAdd: () => {}, onSwitch: () => {}, onRemove: () => {}, onNight: () => {} };
   /** This Mac's Outposts box with what the shell said: running, and the id this Mac's outpost has on the shop's list. */
   const running = (id: string | null): OutpostPaneProps => ({
@@ -422,8 +422,8 @@ describe("this Mac, folded into its own row", () => {
   it("shows this Mac's record in its own row and leaves it out of the shop's list, so it is never shown twice", () => {
     const html = draw(running("outpost-mac"), props());
     expect(part(html, "outposts")).toBe(
-      "Outposts The machines your team works on. This Mac Running 2 steps Online Stop Named Front desk Mac Rename Remove " +
-        "While your team works here, its browser opens in a window of its own and goes only to your own sites. The vault types passwords in. The AI never sees them.",
+      "Work computers The machines your team works on. This Mac Running 2 steps Online Stop Named Front desk Mac Rename Remove " +
+        "While your team works here, its browser opens in a window of its own and goes only to your own sites. Saved sign-ins type the passwords in. The AI never sees them.",
     );
     expect(part(html, "shop-outposts")).not.toContain("Front desk Mac");
     expect(part(html, "shop-outposts")).toContain("Cloud outpost");
@@ -444,8 +444,8 @@ describe("this Mac, folded into its own row", () => {
 
   it("says no other outposts are listed when this Mac was the only one", () => {
     const only = props({ state: { kind: "ready", value: { ...DATA, outposts: [mac] } } });
-    expect(part(draw(running("outpost-mac"), only), "shop-outposts")).toContain("No other outposts yet.");
-    expect(part(draw(running(null), props({ state: { kind: "ready", value: { ...DATA, outposts: [] } } })), "shop-outposts")).toContain("No outposts yet.");
+    expect(part(draw(running("outpost-mac"), only), "shop-outposts")).toContain("No other work computers yet.");
+    expect(part(draw(running(null), props({ state: { kind: "ready", value: { ...DATA, outposts: [] } } })), "shop-outposts")).toContain("No work computers yet.");
   });
 
   it("asks Rename and Remove in this Mac's row, and says what they did there", () => {
@@ -669,7 +669,7 @@ describe("Add a sign-in", () => {
     const step = await connectionsDo(calls, DATA, { what: "add", fields });
     expect(sent).toEqual([["pilot:baan-mali", { site: "Carrier portal", origins: ["https://track.carrier.example"], username: "baan.mali", password: PASSWORD, members: ["nam"] }]]);
     expect(step.data.signIns.map((s) => s.id)).toEqual(["signin-shopee", "signin-carrier", "signin-new"]);
-    expect(step.action).toEqual({ type: "done", notice: "Added Carrier portal to the vault. Nam may use it from now on." });
+    expect(step.action).toEqual({ type: "done", notice: "Added Carrier portal to saved sign-ins. Nam may use it from now on." });
     expect(JSON.stringify(step)).not.toContain(PASSWORD);
     // A runtime whose refusal repeated it would still not get it on the page.
     const echoing: ConnectionsCalls = { ...noCalls, add: () => Promise.reject({ code: "refused", message: `could not add ${PASSWORD}` }) };
@@ -686,10 +686,10 @@ describe("Add a sign-in", () => {
     expect(await said("invalid_username")).toEqual(failed("The account's name is 1 to 256 characters."));
     expect(await said("invalid_password")).toEqual(failed("A password is 1 to 1024 characters."));
     expect(await said("invalid_members")).toEqual(failed("Choose who may use it: one or more of Nam, Pim, Ton and Kit."));
-    expect(await said("vault_not_configured")).toEqual(failed("The vault isn't ready yet, so nothing was saved. Try again in a few minutes. If it keeps happening, send a report from Settings › Report a problem."));
+    expect(await said("vault_not_configured")).toEqual(failed("Saving sign-ins isn't ready yet, so nothing was saved. Try again in a few minutes. If it keeps happening, send a report from Settings › Report a problem."));
     expect(await said("not_saved")).toEqual(failed("runtime words"));
-    expect(await said("owner_only")).toEqual(failed("Only the workspace's owner sees and changes its sign-ins and outposts."));
-    expect(await said("too_many_sign_ins")).toEqual(failed("You already have 50 sign-ins, the most the vault keeps. Remove one you no longer use, then add this one.", true));
+    expect(await said("owner_only")).toEqual(failed("Only the workspace's owner sees and changes its sign-ins and work computers."));
+    expect(await said("too_many_sign_ins")).toEqual(failed("You already have 50 sign-ins, the most that can be saved. Remove one you no longer use, then add this one.", true));
   });
 });
 
@@ -974,11 +974,11 @@ describe("Change, with the sign-in's account and addresses", () => {
     const done = await connectionsDo(calls, DATA, { what: "change", signIn: "signin-shopee", change });
     expect(sent).toEqual([["pilot:baan-mali", "signin-shopee", change]]);
     expect(done.data.signIns[0]).toEqual(moved);
-    expect(done.action).toEqual({ type: "done", notice: "Saved. The vault signs in to Shopee Seller Centre with this account and these addresses from now on." });
+    expect(done.action).toEqual({ type: "done", notice: "Saved. Sign-ins to Shopee Seller Centre use this account and these addresses from now on." });
     expect(JSON.stringify(done)).not.toContain(PASSWORD);
     const narrowed = await connectionsDo({ ...calls, change: async () => ({ signIn: shopee }) }, DATA,
       { what: "change", signIn: "signin-shopee", change: { ...change, origins: [shopee.origins[0]!], password: null } });
-    expect(narrowed.action).toEqual({ type: "done", notice: "Saved. The vault no longer types the password for Shopee Seller Centre at the addresses you took away." });
+    expect(narrowed.action).toEqual({ type: "done", notice: "Saved. The password for Shopee Seller Centre is no longer typed at the addresses you took away." });
     // The vault's refusals, in the owner's words; a runtime that repeats the password gets it on no page; a sign-in gone is
     // dropped.
     const refusing = (code: string, message = "runtime words"): ConnectionsCalls => ({ ...noCalls, change: () => Promise.reject({ code, message }) });
@@ -1037,7 +1037,7 @@ describe("Removing a sign-in", () => {
     const gone = await connectionsDo(refusing("sign_in_not_found"), DATA, { what: "removeSignIn", signIn: "signin-carrier" });
     expect(gone).toEqual({ data: { ...DATA, signIns: [shopee] }, action: { type: "failed", message: "That sign-in is no longer saved. Add it again to use it.", close: true } });
     const helper = await connectionsDo(refusing("owner_only"), DATA, { what: "removeSignIn", signIn: "signin-carrier" });
-    expect(helper).toEqual({ data: DATA, action: { type: "failed", message: "Only the workspace's owner sees and changes its sign-ins and outposts.", close: false } });
+    expect(helper).toEqual({ data: DATA, action: { type: "failed", message: "Only the workspace's owner sees and changes its sign-ins and work computers.", close: false } });
   });
 });
 

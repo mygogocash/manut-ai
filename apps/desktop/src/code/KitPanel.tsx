@@ -26,6 +26,7 @@ import { RunningPanel } from "../running/RunningPanel";
 import { ruleText, type Rule } from "./command";
 import { BringBack } from "./BringBack";
 import { projectName, sessionsWithKeys, useKeysVersion } from "./kitAsks";
+import { MoveOut } from "./MoveOut";
 import { showPull } from "../tasks/state";
 import { useRowMarks } from "../sidebar/rows";
 import { MachineRows } from "../machines/MachineRows";
@@ -57,6 +58,8 @@ import { folderLabels } from "./folderLabels";
 interface KeyNote {
   session: string;
   files: string[];
+  /** The session's own folder (a lane's, or the project's), where Move it out finds each file. */
+  folder?: string;
 }
 
 export interface KitPanelProps {
@@ -81,13 +84,15 @@ export interface KitPanelProps {
   onOpenPull?: LanesProps["onPull"];
   /** Ask Kit to fix a lane's failing checks (item 252). */
   onFixLane?: LanesProps["onFix"];
-  laneBack?: Pick<LanesProps, "backOpen" | "onBack" | "below" | "marks" | "away" | "onAway" | "jobOpen" | "onJob" | "onJobView">;
+  laneBack?: Pick<LanesProps, "root" | "backOpen" | "onBack" | "below" | "marks" | "away" | "onAway" | "jobOpen" | "onJob" | "onJobView" | "detailsOpen" | "onDetails">;
   onProject: (root: string) => void;
   onLevel: (level: KitLevel) => void;
   onAllow: (folder: string) => void;
   onDropRule: (rule: Rule) => void;
   onDropFolder: (folder: string) => void;
   onOpenSession: (id: string) => void;
+  /** Move it out for one file of a key note (item 293b; KitPanel fills it: MoveOut.tsx). Without it the note has only See the change. */
+  moveOut?: (folder: string, file: string) => ReactNode;
   /** What the project's own state adds under the keys: a preview on a sample, the main branch moving (KitPanel fills it). */
   children?: ReactNode;
   /** The lanes' folders kept on this computer, under the lanes (KitPanel fills it: KeptLanes.tsx). */
@@ -173,6 +178,8 @@ export function KitPanelView(p: KitPanelProps) {
           <button type="button" className="lk" onClick={() => p.onOpenSession(k.session)}>
             {t("kit.seeChange")}
           </button>
+          {/* each file's key can be moved into this Mac's keychain by the shell, so Kit never reads it (item 293b) */}
+          {p.moveOut && k.folder && k.files.map((f) => <div key={f}>{p.moveOut!(k.folder!, f)}</div>)}
         </div>
       ))}
 
@@ -264,7 +271,7 @@ export function codeProjects(cwds: readonly string[], added: readonly string[], 
  *  files back, then how far its branch is from its remote (item 146), then the note that the branch it was made from changed the
  *  files it changed (read in the lane's own folder for its own base, while that folder is on its branch), then Put up for review for
  *  a lane with a folder and a branch of its own. */
-function LaneBelow({ root, row, backOpen, onCloseBack }: { root: string; row: LaneRow; backOpen: boolean; onCloseBack: () => void }) {
+function LaneBelow({ root, row, board, backOpen, onCloseBack }: { root: string; row: LaneRow; board: boolean; backOpen: boolean; onCloseBack: () => void }) {
   // a lane that can no longer bring its files back (a turn began, or they were brought back) shuts its panel for good
   useEffect(() => {
     if (backOpen && !row.canBringBack) onCloseBack();
@@ -278,9 +285,10 @@ function LaneBelow({ root, row, backOpen, onCloseBack }: { root: string; row: La
     <>
       {backOpen && row.canBringBack ? <BringBack id={row.id} onClose={onCloseBack} /> : null}
       {own && row.worktree && <LaneSync worktree={row.worktree} mark={`${row.status}:${row.lastAt ?? 0}`} />}
-      {note && <MainMoved root={root} {...(row.dir ? { dir: row.dir } : {})} base={note.base} branch={note.branch} lane={row.id} />}
-      {own && row.worktree && <LaneReview root={root} worktree={row.worktree} branch={own.branch} title={row.title} />}
-      {own && row.worktree && <LaneFolderRemove worktree={row.worktree} status={row.status} />}
+      {/* the list's row holds these three itself, in its menu (item 353, LaneRowLine.tsx); the Board's card still draws them */}
+      {board && note && <MainMoved root={root} {...(row.dir ? { dir: row.dir } : {})} base={note.base} branch={note.branch} lane={row.id} />}
+      {board && own && row.worktree && <LaneReview root={root} worktree={row.worktree} branch={own.branch} title={row.title} />}
+      {board && own && row.worktree && <LaneFolderRemove worktree={row.worktree} status={row.status} />}
     </>
   );
 }
@@ -375,6 +383,8 @@ export function KitPanel({ onJobView }: { onJobView?: (job: string) => void } = 
   const rowMarks = useRowMarks();
   // the jobs (Ask several agents, item 102a) whose lanes are listed under their row
   const [jobsOpen, setJobsOpen] = useState<string[]>([]);
+  // the lanes whose details are shown under their row (item 353): this page's choice, kept apart from the lanes themselves
+  const [detailsFor, setDetailsFor] = useState<string[]>([]);
   // the time a turn has run moves while one does
   const now = useNow(lanes.some((l) => l.status === "working"), 1_000);
   // what a screen reader is told when a card turns into one that wants the person, followed in both views so a switch says nothing stale
@@ -398,8 +408,13 @@ export function KitPanel({ onJobView }: { onJobView?: (job: string) => void } = 
       </LanesEmpty>
     );
   const keys: KeyNote[] = sessionsWithKeys()
-    .map((k) => ({ session: k.chat.slice("agent:".length), files: k.files }))
-    .filter((k) => pathKey(ss.list.find((r) => r.id === k.session)?.cwd ?? "") === root);
+    .map((k) => {
+      const session = k.chat.slice("agent:".length);
+      const rec = ss.list.find((r) => r.id === session);
+      return { session, files: k.files, folder: rec?.lane?.dir || rec?.cwd || undefined, cwd: rec?.cwd ?? "" };
+    })
+    .filter((k) => pathKey(k.cwd) === root)
+    .map(({ cwd: _cwd, ...k }) => k);
   // the owner's box stands under the cards whether the project has lanes or not (items 251e and 328); the developer's only while the
   // project is empty
   let next: ReactNode;
@@ -418,6 +433,7 @@ export function KitPanel({ onJobView }: { onJobView?: (job: string) => void } = 
         projects={projects}
         project={project}
         keys={keys}
+        moveOut={(folder, file) => <MoveOut folder={folder} file={file} />}
         home={ss.home}
         lanes={lanes}
         now={now}
@@ -433,15 +449,19 @@ export function KitPanel({ onJobView }: { onJobView?: (job: string) => void } = 
           if (showPull(pull.source, pull.repo, pull.number, root)) getStore().actions.openTasks();
         }}
         laneBack={{
+          // the live page gives the lanes the project's folder, so a row reads its main-moved mark and holds its review (item 353)
+          root,
           backOpen: backFor,
           onBack: (id) => setBackFor((now) => (now === id ? null : id)),
-          below: (row) => <LaneBelow root={root} row={row} backOpen={backFor === row.id} onCloseBack={closeBack} />,
+          below: (row, board) => <LaneBelow root={root} row={row} board={board} backOpen={backFor === row.id} onCloseBack={closeBack} />,
           marks: rowMarks,
           away: awayOpen,
           onAway: () => setAwayOpen((v) => !v),
           jobOpen: jobsOpen,
           onJob: (job) => setJobsOpen((cur) => (cur.includes(job) ? cur.filter((j) => j !== job) : [...cur, job])),
           onJobView,
+          detailsOpen: detailsFor,
+          onDetails: (id) => setDetailsFor((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id])),
         }}
         onProject={setCodeProject}
         onLevel={(level) => updateKitProjects((x) => setLevel(x, root, level))}

@@ -35,7 +35,7 @@
 import { maskSecrets } from "@manut/mask-secrets";
 import { readJsonBody } from "./body";
 import { isValidTenant } from "./companies";
-import { sortableId } from "./pilot-store";
+import { sortableId } from "./storage-ids";
 import { tenantCall, type TenantDataEnv } from "./tenant-data";
 
 /// The most posts a shop keeps: the newest.

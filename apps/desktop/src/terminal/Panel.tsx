@@ -32,34 +32,22 @@ import { keysRecording } from "../app/keys";
 /** The thread view's hook (re-exported from ./state, which loads no terminal code): the open thread's folder. */
 import "./state";
 
-const PANEL_H_KEY = "manut.termpanel.h";
-export const PANEL_H_DEFAULT = 260;
-export const PANEL_H_MIN = 120;
+// The height is kept per workspace and project since item 351 (code/workspaceSizes.ts), which also keeps the Mac-wide value under
+// the old key for a project never sized.
+import { PANEL_H_DEFAULT, PANEL_H_MAX, PANEL_H_MIN, panelHeightIn, setPanelHeightIn, useWorkspaceSizes, type SizeScope } from "../code/workspaceSizes";
+import { useWorkspaceScope } from "../code/workspaceScope";
+export { PANEL_H_DEFAULT, PANEL_H_MIN } from "../code/workspaceSizes";
 /** what the view above keeps at the least */
 const ABOVE_MIN = 160;
 const STEP = 16;
 
-/** A saved height within [min, window - what the view above keeps]. */
+/** The tallest the panel may be in a window `winH` high: what the view above keeps is left to it, and never past the store's fixed ceiling. */
+const panelMaxH = (winH: number): number => Math.min(PANEL_H_MAX, Math.max(PANEL_H_MIN, winH - ABOVE_MIN));
+
+/** A saved height within [min, panelMaxH]. */
 export function clampPanelH(h: number, winH: number): number {
-  const max = Math.max(PANEL_H_MIN, winH - ABOVE_MIN);
+  const max = panelMaxH(winH);
   return Math.round(Math.min(max, Math.max(PANEL_H_MIN, Number.isFinite(h) ? h : PANEL_H_DEFAULT)));
-}
-
-function readH(): number {
-  try {
-    const v = Number(localStorage.getItem(PANEL_H_KEY));
-    return v > 0 ? v : PANEL_H_DEFAULT;
-  } catch {
-    return PANEL_H_DEFAULT;
-  }
-}
-
-function saveH(h: number): void {
-  try {
-    localStorage.setItem(PANEL_H_KEY, String(Math.round(h)));
-  } catch {
-    /* no storage */
-  }
 }
 
 /** The least height a pane keeps under a divider: four rows of the terminal's font and its padding. */
@@ -267,10 +255,14 @@ export function TerminalPanel() {
   const s = useStore();
   const mode = useResolvedTheme(s.ui.theme);
   const p = useTermPanel();
-  const [h, setH] = useState(readH);
+  // the height of the project in view: a lane's, the Code page's, or the workspace's own elsewhere
+  const scope = useWorkspaceScope();
+  useWorkspaceSizes();
+  const h = panelHeightIn(scope);
   const [winH, setWinH] = useState(() => window.innerHeight);
   const [drag, setDrag] = useState<number | null>(null);
-  const start = useRef<{ y: number; h: number } | null>(null);
+  // a drag writes to the project it began in, even if the view changed under it before it ended (rule 4)
+  const start = useRef<{ y: number; h: number; scope: SizeScope } | null>(null);
   const height = clampPanelH(drag ?? h, winH);
 
   useEffect(() => {
@@ -332,13 +324,9 @@ export function TerminalPanel() {
   const splitRightKey = useKeyShown("terminal-split-right");
   const splitDownKey = useKeyShown("terminal-split-down");
 
-  const set = (v: number) => {
-    const c = clampPanelH(v, window.innerHeight);
-    setH(c);
-    saveH(c);
-  };
+  const set = (v: number, at: SizeScope = scope) => setPanelHeightIn(at, clampPanelH(v, window.innerHeight));
   const end = () => {
-    if (start.current && drag !== null) set(drag);
+    if (start.current && drag !== null) set(drag, start.current.scope);
     start.current = null;
     setDrag(null);
   };
@@ -359,13 +347,15 @@ export function TerminalPanel() {
         aria-orientation="horizontal"
         aria-label={t("termpanel.resize")}
         aria-valuenow={height}
+        aria-valuemin={PANEL_H_MIN}
+        aria-valuemax={panelMaxH(winH)}
         tabIndex={0}
         data-testid="termpanel-resizer"
         onPointerDown={(e: PointerEvent<HTMLDivElement>) => {
           if (e.button !== 0) return;
           e.preventDefault();
           e.currentTarget.setPointerCapture?.(e.pointerId);
-          start.current = { y: e.clientY, h: height };
+          start.current = { y: e.clientY, h: height, scope };
           setDrag(height);
         }}
         onPointerMove={(e: PointerEvent<HTMLDivElement>) => {

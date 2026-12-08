@@ -44,6 +44,8 @@ function defaults(): Record<string, () => Response> {
       at: "2026-12-05T03:00:00.000Z", opens: { task: "task-a" }, params: { taskId: "task-a" } }] }),
     "TENANT GET /summary": () => Response.json({ on: true, hour: 8, minute: 0, timeZone: "Asia/Bangkok", language: "en",
       updatedAt: "2026-12-05T01:00:00.000Z" }),
+    "TENANT GET /answer-style": () => Response.json({ tone: "plain", length: "short", instructions: "Keep replies brief.",
+      updatedAt: "2026-12-07T02:00:00.000Z" }),
     "TENANT POST /pilot/prune": () => Response.json({ messagesPruned: 0 }),
     "TENANT POST /tenant-wipe": () => Response.json({ deletedAt: "2026-09-24T00:00:00.000Z", tasksWiped: 2 }),
     "TASK GET /export": () => Response.json({ task: { id: "unnamed" }, events: [], actions: [], attempts: [] }),
@@ -228,6 +230,7 @@ describe("tenant export fan-out", () => {
       chatLinks?: unknown[];
       updates?: unknown[];
       dailySummary?: unknown;
+      answerStyle?: unknown;
     };
     expect(body.tenant).toBe(TENANT);
     expect((body.tasks ?? []).map((entry) => entry.task?.id)).toEqual(TASK_IDS);
@@ -265,6 +268,9 @@ describe("tenant export fan-out", () => {
     // The daily summary's switch: on or off, its hour, zone and language.
     expect(body.dailySummary).toEqual({ on: true, hour: 8, minute: 0, timeZone: "Asia/Bangkok", language: "en",
       updatedAt: "2026-12-05T01:00:00.000Z" });
+    // The workspace's answer style: tone, length and bounded style instructions.
+    expect(body.answerStyle).toEqual({ tone: "plain", length: "short", instructions: "Keep replies brief.",
+      updatedAt: "2026-12-07T02:00:00.000Z" });
   });
 
   for (const [route, part] of [
@@ -286,6 +292,7 @@ describe("tenant export fan-out", () => {
     ["TENANT GET /chat-links/export", "chatLinks"],
     ["TENANT GET /updates/export", "updates"],
     ["TENANT GET /summary", "dailySummary"],
+    ["TENANT GET /answer-style", "answerStyle"],
     ["TENANT GET /index", "index"],
   ] as const) {
     it(`answers export_incomplete when the ${part} read fails`, async () => {

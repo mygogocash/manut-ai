@@ -7,7 +7,12 @@
 // page's storage) and written back, dimmed, under a "--- restored <time> ---" line before the new output; closing
 // removes it; Settings > Terminal turns it off. The bottom panel's tabs come back with their folders and scrollback.
 import { expect, test, type Page } from "@playwright/test";
-import { openCode, startDone, settingsFromMenu } from "./start";
+import { codeTab, openCode as openCodePage, startDone, settingsFromMenu } from "./start";
+/** The Code page on its Terminals tab (item 351), where the terminals' list is since the Developer view became one workspace. */
+async function openCode(page: Page): Promise<void> {
+  await openCodePage(page);
+  await codeTab(page, "terminals");
+}
 import { MOCK_PORT } from "./mockPort";
 
 const MOCK = MOCK_PORT;
@@ -33,6 +38,7 @@ const starts = async (page: Page) => (await calls(page)).filter((c) => c.op === 
 const saved = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem("manut.resume") || "null"));
 
 async function open(page: Page) {
+  await page.clock.install();
   await page.addInitScript((folder) => {
     if (!sessionStorage.getItem("__kept")) {
       for (const k of ["manut.sessions.recent", "manut.sessions.open", "manut.resume", "manut.termpanel.tabs", "__manutMockHistory", "manut.term"]) localStorage.removeItem(k);
@@ -93,7 +99,7 @@ test("a Claude Code terminal starts under an id manut made and continues it afte
   await expect(page.getByTestId("terminal")).toBeVisible();
   await expect(page.getByTestId("session-paused")).toHaveCount(0);
   await expect(page.locator(".xterm-rows").last()).toContainText("(mock)");
-  await page.waitForTimeout(300);
+  await page.clock.runFor(300);
   expect(await starts(page)).toHaveLength(1);
   // the id stays the same across a second restart
   await expect.poll(async () => (await saved(page))?.sessions?.find((s: { id: string }) => s.id === id)?.agentSession).toBe(conv);
@@ -134,10 +140,11 @@ test("a Codex terminal learns its conversation from its own Codex and continues 
   expect(first[0].sessionId).toBeUndefined();
   // its Codex answers the first prompt and holds its rollout open; 5 s after the start the page asks the shell
   await holds(page, id, A);
+  await page.clock.runFor(5_100);
   await expect.poll(() => conv(page, id), { timeout: 15_000 }).toBe(A);
   // the ask named only this terminal's pty, and asking stopped once it was answered
   const pty = await ptyOf(page, id);
-  await page.waitForTimeout(300);
+  await page.clock.runFor(300);
   expect(await asks(page)).toEqual([{ op: "own", agent: "codex", pty }]);
 
   await page.reload();
@@ -146,7 +153,7 @@ test("a Codex terminal learns its conversation from its own Codex and continues 
   await expect(page.getByTestId(`session-${id}`)).toBeVisible();
   // it starts by itself as `codex resume <id>` in the same folder, and asks for nothing again
   await expect.poll(() => starts(page)).toEqual([expect.objectContaining({ agent: "codex", cwd: FOLDER, resume: A })]);
-  await page.waitForTimeout(6_000);
+  await page.clock.runFor(6_000);
   expect(await asks(page)).toEqual([]);
 });
 
@@ -157,12 +164,14 @@ test("two Codex terminals in one folder each learn only their own conversation, 
   const b = await newTerm(page, "codex");
   // the second terminal's Codex answers first; the first one's has no rollout yet when both ask
   await holds(page, b, B);
+  await page.clock.runFor(5_100);
   await expect.poll(() => conv(page, b), { timeout: 15_000 }).toBe(B);
   await expect.poll(async () => (await asks(page)).length, { timeout: 15_000 }).toBeGreaterThanOrEqual(2);
   await flush(page);
   expect(await conv(page, a)).toBeUndefined();
   // then the first one's writes its own: it learns that one at its next ask, never the other's
   await holds(page, a, A);
+  await page.clock.runFor(15_100);
   await expect.poll(() => conv(page, a), { timeout: 20_000 }).toBe(A);
   expect(await conv(page, b)).toBe(B);
   // each ask named one of the two terminals' own ptys, nothing else
@@ -183,11 +192,13 @@ test("closing one of two Codex terminals in a folder never hands its conversatio
   await holds(page, b, B);
   const closedPty = await ptyOf(page, b);
   await closeRow(page, b);
+  await page.clock.runFor(5_100);
   await expect.poll(async () => (await asks(page)).length, { timeout: 15_000 }).toBeGreaterThanOrEqual(1);
   await flush(page);
   expect(await conv(page, a)).toBeUndefined();
   // the one left learns its own once its Codex writes it
   await holds(page, a, A);
+  await page.clock.runFor(15_100);
   await expect.poll(() => conv(page, a), { timeout: 20_000 }).toBe(A);
   expect((await asks(page)).map((r) => r.pty)).not.toContain(closedPty);
   await page.reload();
@@ -213,6 +224,7 @@ test("a Codex that exits to the shell gives its conversation to no other termina
   await openCode(page);
   await expect(page.getByTestId(`session-${b}`).getByTestId("term-row-mark")).toHaveAttribute("data-agent", "codex");
   // the first one asks after 5 s: its Codex holds nothing yet, so it learns nothing, and never the other's
+  await page.clock.runFor(5_100);
   await expect.poll(async () => (await asks(page)).length, { timeout: 15_000 }).toBeGreaterThanOrEqual(1);
   await flush(page);
   expect([await conv(page, a), await conv(page, b)]).toEqual([undefined, undefined]);
@@ -222,7 +234,7 @@ test("a Codex that exits to the shell gives its conversation to no other termina
   await startDone(page);
   await openCode(page);
   await expect(page.getByTestId(`session-${a}`)).toBeVisible();
-  await page.waitForTimeout(300);
+  await page.clock.runFor(300);
   expect(await starts(page)).toEqual([]);
 });
 
@@ -234,6 +246,7 @@ test("a Codex terminal started after another closed in its folder learns its own
   const second = await newTerm(page, "codex");
   expect(second).not.toBe(first);
   await holds(page, second, B);
+  await page.clock.runFor(5_100);
   await expect.poll(() => conv(page, second), { timeout: 15_000 }).toBe(B);
   await page.reload();
   await expect.poll(() => starts(page)).toEqual([expect.objectContaining({ agent: "codex", resume: B })]);
@@ -258,11 +271,13 @@ test("Resume right after a restart learns only the new Codex's own conversation"
   await page.getByTestId("session-resume").click();
   await expect.poll(() => starts(page)).toEqual([expect.objectContaining({ agent: "codex" })]);
   expect((await starts(page))[0].resume).toBeUndefined();
+  await page.clock.runFor(5_100);
   await expect.poll(async () => (await asks(page)).length, { timeout: 15_000 }).toBe(1);
   await flush(page);
   expect(await conv(page, a)).toBeUndefined();
   // once it answers, its own conversation is the one kept
   await holds(page, a, C);
+  await page.clock.runFor(15_100);
   await expect.poll(() => conv(page, a), { timeout: 20_000 }).toBe(C);
 });
 
@@ -275,7 +290,7 @@ test("an agent with no conversation of its own (Grok) still comes back paused an
   await openCode(page);
   await page.getByTestId(`session-${id}`).locator(".ss-open").click();
   await expect(page.getByTestId("session-paused")).toBeVisible();
-  await page.waitForTimeout(300);
+  await page.clock.runFor(300);
   expect(await starts(page)).toEqual([]);
 });
 
@@ -299,7 +314,7 @@ test("a paused terminal shows what it showed before the restart, dimmed under th
   // nothing started and no session terminal was made; typing there goes nowhere
   await page.getByTestId("session-paused-history").click();
   await page.keyboard.type("ls\r");
-  await page.waitForTimeout(300);
+  await page.clock.runFor(300);
   expect(await starts(page)).toEqual([]);
   expect((await calls(page)).filter((c) => c.op === "write")).toEqual([]);
   // Resume starts it, with the same history written back first
@@ -332,6 +347,7 @@ test("the scrollback comes back dimmed, under a divider, before the program's ne
   await openCode(page);
   await page.getByTestId(`session-${id}`).locator(".ss-open").click();
   await expect(screen(page)).toBeAttached();
+  await page.clock.runFor(450);
   // the kept text holds the old banner too: wait for the new program's own banner, below the divider
   const below = (r: string[]) => r.findLastIndex((l) => l.includes("(mock)")) > r.findIndex((l) => /^--- restored .+ ---$/.test(l));
   await expect.poll(async () => below(await rows(page))).toBe(true);
@@ -379,7 +395,7 @@ test("Keep terminal history off: one clear, and no history call after it", async
   await openCode(page);
   await page.getByTestId(`session-${id}`).locator(".ss-open").click();
   await expect(screen(page)).toContainText("(mock)");
-  await page.waitForTimeout(300);
+  await page.clock.runFor(300);
   expect(await history(page)).toEqual([]);
   expect(await rows(page)).not.toContainEqual(expect.stringMatching(/restored/));
   expect(before).toBeGreaterThan(0);
@@ -440,11 +456,12 @@ test("the bottom panel's tabs come back after a restart in their folders, with t
   await page.reload();
   await startDone(page);
   // nothing starts until the panel shows
-  await page.waitForTimeout(300);
+  await page.clock.runFor(300);
   expect(await page.evaluate(() => (window as unknown as { __manutShellCalls?: unknown[] }).__manutShellCalls ?? [])).toEqual([]);
   await page.keyboard.press("Control+Backquote");
   await expect(page.getByTestId("termpanel-tab")).toHaveText(["api", "api"]);
   await page.getByTestId("termpanel-tab").first().getByRole("tab").click();
+  await page.clock.runFor(450);
   // the kept text holds the old shell's first line too: wait for the new shell's, below the divider
   const sel = '[data-testid="termpanel-terminal"]:not([hidden]) .xterm-rows';
   await expect

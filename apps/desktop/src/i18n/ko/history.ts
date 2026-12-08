@@ -14,4 +14,5 @@ export const history: Record<keyof typeof en, string> = {
   "history.archive": "보관함",
   "history.archiveN": "보관함 ({n})",
   "history.pastMore": "가져온 프로젝트에서 Claude Code와 Codex 각각의 최신 채팅 {n}개를 보여 줍니다.",
+  "history.pastPartial": "Claude Code 또는 Codex의 오래된 채팅 일부를 읽지 못해 이 검색에서 제외했습니다.",
 };

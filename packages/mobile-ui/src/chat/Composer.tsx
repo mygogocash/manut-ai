@@ -10,7 +10,7 @@
 // With `mic` given and a voice engine in the host (item 346b), a microphone sits before Send: the words heard appear in the
 // box after what was typed, and nothing is sent by itself. Typing, Send or Escape ends the listening (Escape and the
 // button keep the words), and while an ask waits in the chat (`mic.asking`) the microphone is not shown.
-import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { SendIcon } from "../frame/icons";
 import { useMic, useVoiceHost } from "../voiceui/useVoice";
 import { MicButton } from "../voiceui/VoiceUi";
@@ -19,7 +19,7 @@ import "./chat.css";
 /** The most a message to a coding chat may hold, as the Mac's message form allows (mac/MachineWork.tsx `SendMessage`). */
 export const MESSAGE_MAX = 32000;
 
-export function Composer({ label, sendLabel, locked, send, mic, max = MESSAGE_MAX, attach = null, hasFile = false }: {
+export function Composer({ label, sendLabel, locked, send, mic, max = MESSAGE_MAX, attach = null, hasFile = false, inputRef }: {
   /** The box's name for a screen reader, and its placeholder. */
   label: string;
   sendLabel: string;
@@ -44,12 +44,16 @@ export function Composer({ label, sendLabel, locked, send, mic, max = MESSAGE_MA
   /** A file is attached and the page sends it with this message (item 343c): Send is ready with no words, since the file
    *  says something. A page whose wire does not take a file with no words never sets it. */
   hasFile?: boolean;
+  /** Optional ref to the composer textarea so nearby controls (such as attaching a file) can return keyboard focus to an
+   *  enabled input when `+` becomes disabled. */
+  inputRef?: RefObject<HTMLTextAreaElement | null>;
 }) {
   const [text, setText] = useState("");
   // Counts edits, so a send that went clears the box only when nothing was typed since it began, even when the person
   // typed and then restored the very words that were sent (CodeRabbit on #571).
   const edits = useRef(0);
   const id = useId();
+  const box = useRef<HTMLTextAreaElement>(null);
   const ready = (text.trim() !== "" || hasFile) && !locked;
   const hosted = useVoiceHost() !== null;
   const voice = useMic({
@@ -75,6 +79,8 @@ export function Composer({ label, sendLabel, locked, send, mic, max = MESSAGE_MA
     e?.preventDefault();
     if (!ready) return;
     // Sending ends the listening at once; what was heard is already in the box and goes with the message.
+    // A send whose page locks the box disables Send, so focus leaves it first and does not fall to the page (CodeRabbit rule: focus moves before the state change).
+    if (document.activeElement instanceof HTMLButtonElement && document.activeElement.form === box.current?.form) box.current?.focus();
     voice.cancel();
     const sent = text;
     const revision = edits.current;
@@ -107,6 +113,11 @@ export function Composer({ label, sendLabel, locked, send, mic, max = MESSAGE_MA
       </label>
       <textarea
         id={id}
+        ref={(node) => {
+          // The box is read here for focus, and the page that asked for inputRef reads it too.
+          box.current = node;
+          if (inputRef) inputRef.current = node;
+        }}
         className="pc-input"
         rows={1}
         value={text}

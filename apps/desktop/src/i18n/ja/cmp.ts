@@ -13,8 +13,9 @@ export const cmp: Record<keyof typeof en, string> = {
   "cmp.send": "送信",
   "cmp.regen": "再生成",
   "cmp.regenTip": "最後のメッセージをもう一度送って、新しい回答を作ります",
-  // The box's offline chip, length counter and + menu (item 324)
+  // The box's offline and server-trouble chips, length counter and + menu (item 324, 237v)
   "cmp.away": "オフライン · 下書きとして保存",
+  "cmp.trouble": "Manut AI に問題が発生中 · 下書きとして保存",
   "cmp.count": "{n} / {max}",
   "cmp.countSay": "{max} 文字中 {n} 文字",
   "cmp.tooLong": "メッセージにできる長さ（{max} 文字）を超えています。ファイルとして添付してください。",
@@ -24,4 +25,7 @@ export const cmp: Record<keyof typeof en, string> = {
   "cmp.plus.teammate": "チームメンバー",
   "cmp.plus.skills": "スキル",
   "cmp.plus.actions": "アクション",
+  "cmp.asFileRoom": "この文章をファイルとして添付する余地がありません。入力欄にはすでに {n} 個のファイルがあります。1 つ外してからもう一度お試しください。",
+  "cmp.asFileOne": "ここでは 1 通につきテキストファイルを 1 つ送れます。この入力欄にはすでに 1 つあります。先に送信するか、外してください。",
+  "cmp.asFileLong": "Manut が読めるファイルは最大 {max} 文字で、この文章はそれより長くなっています。短くするか、分けて送ってください。",
 };

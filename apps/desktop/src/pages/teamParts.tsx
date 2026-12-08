@@ -2,7 +2,7 @@
 // roles, the load and offline states, the top bar's buttons and the small pieces under them. TeamView in TeamPage.tsx calls the
 // `member…`, `team…` and `suggested…` functions below as plain functions, not as elements, because the page's tests read the
 // element tree TeamView returns and so need the tile, the menu and the grid to be in it.
-import type { KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Banner, Button, Skeleton, Tag } from "@manut/ui-kit";
 import { t } from "../i18n";
 import { useRestart } from "../sidebar/restart";
@@ -15,7 +15,7 @@ import { Icon } from "../ui/icons";
 import { pauseWords } from "./pause";
 import type { TeamState } from "../runtime/mission";
 import type { MemberAction } from "./team";
-import { columnsOf, nextTile, MANY_MEMBERS, nameKey, TILE_TONE, tileName, tileSentence, tileWord, tileDetail, type TileDetail } from "./teamTiles";
+import { columnsOf, memberAsOfLine, nextTile, MANY_MEMBERS, nameKey, TILE_TONE, tileName, tileSentence, tileWord, tileDetail, type TileDetail } from "./teamTiles";
 import type { TeamAddProps, TeamPauseProps, TeamRow } from "./TeamPage";
 
 /** The three dots of the More button. */
@@ -119,7 +119,136 @@ function AddButton({ add }: { add: TeamAddProps }) {
   );
 }
 
-/** The top bar: Pause everyone or Resume, and Add. */
+/** Compact overflow menu for the top bar on phone widths (<= 520px): holds Pause everyone / Resume and Add in one menu so
+ *  the top bar never crowds on a narrow screen while desktop keeps its direct buttons untouched (motion-shots.spec.ts). */
+function TeamTopMenu({
+  pause,
+  add,
+  state,
+  paused,
+  loading,
+  offline,
+}: {
+  pause: TeamPauseProps | null;
+  add: TeamAddProps | undefined;
+  state: TeamState | null;
+  paused: boolean;
+  loading: boolean;
+  offline: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const wasOpen = useRef(false);
+
+  useEffect(() => {
+    if (open) {
+      const target =
+        menuRef.current?.querySelector<HTMLButtonElement>('button:not([aria-disabled="true"])') ??
+        menuRef.current?.querySelector<HTMLButtonElement>("button");
+      target?.focus();
+    } else if (wasOpen.current && (!document.activeElement || document.activeElement === document.body)) {
+      triggerRef.current?.focus();
+    }
+    wasOpen.current = open;
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      const target = e.target as Node | null;
+      if (target && (menuRef.current?.contains(target) || triggerRef.current?.contains(target))) return;
+      setOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    return () => document.removeEventListener("mousedown", onDown);
+  }, [open]);
+
+  const showPause = !!pause && !(state && state.members.length === 0);
+  if (!showPause && !add) return null;
+
+  const pauseDisabled = !pause || pause.ui.busy || offline || (!paused && loading);
+  const pauseWhy = offline ? t("team.why.offline") : undefined;
+
+  return (
+    <div className="tt-acts-phone">
+      <button
+        ref={triggerRef}
+        type="button"
+        className="ib more tt-top-more"
+        aria-label={t("team.topMenu")}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        data-testid="team-top-menu-open"
+      >
+        <MoreGlyph />
+      </button>
+      {open && (
+        <div
+          ref={menuRef}
+          className="tmenu tt-top-menu"
+          role="menu"
+          aria-label={t("team.topMenu")}
+          data-testid="team-top-menu"
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.preventDefault();
+              setOpen(false);
+              triggerRef.current?.focus();
+              return;
+            }
+            if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+            e.preventDefault();
+            const items = [...e.currentTarget.querySelectorAll<HTMLButtonElement>("button")];
+            const at = items.indexOf(document.activeElement as HTMLButtonElement);
+            items[(at + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length]?.focus();
+          }}
+        >
+          {showPause && pause && (
+            <div>
+              <button
+                type="button"
+                role="menuitem"
+                className="tmenu-i"
+                aria-disabled={pauseDisabled || undefined}
+                onClick={() => {
+                  if (pauseDisabled) return;
+                  setOpen(false);
+                  if (paused) pause.onResume();
+                  else pause.onAsk();
+                }}
+                data-testid={paused ? "team-top-menu-resume" : "team-top-menu-pause"}
+              >
+                <span className="tmenu-l">{paused ? t("pause.resume") : t("pause.button")}</span>
+              </button>
+              {pauseWhy && <span className="tmenu-why">{pauseWhy}</span>}
+            </div>
+          )}
+          {add && (
+            <div>
+              <button
+                type="button"
+                role="menuitem"
+                className="tmenu-i"
+                aria-disabled={add.why ? true : undefined}
+                onClick={() => {
+                  if (add.why) return;
+                  setOpen(false);
+                  add.onOpen();
+                }}
+                data-testid="team-top-menu-add"
+              >
+                <span className="tmenu-l">{t("team.add.tile")}</span>
+              </button>
+              {add.why && <span className="tmenu-why">{add.why}</span>}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** The top bar: Pause everyone or Resume, and Add. Desktop buttons keep `display: contents` so their flex geometry stays
+ *  pixel-identical; on narrow screens (<= 520px) they collapse into `TeamTopMenu`. */
 export function teamActs({ pause, members, add, state, paused, loading, offline }: { pause: TeamPauseProps | undefined; members: TeamRow[]; add: TeamAddProps | undefined; state: TeamState | null; paused: boolean; loading: boolean; offline: boolean }) {
   // With no one but the lead to stop (or no team at all) there is nothing to pause, so the button is not offered. Pausing can
   // be undone, so it is the kit's quiet button, drawn as the flow draws it (no border, grey words), not red, which means failed
@@ -144,8 +273,11 @@ export function teamActs({ pause, members, add, state, paused, loading, offline 
   const addButton = drawn && add && <AddButton add={add} />;
   return pauseButton || addButton ? (
     <>
-      {pauseButton}
-      {addButton}
+      <div className="tt-acts-desktop">
+        {pauseButton}
+        {addButton}
+      </div>
+      <TeamTopMenu pause={drawn} add={drawn ? add : undefined} state={state} paused={paused} loading={loading} offline={offline} />
     </>
   ) : undefined;
 }
@@ -170,12 +302,14 @@ export interface TileContext {
   joined: string | null;
   now: number;
   twice: Set<string>;
+  /** true when the team page is showing cached offline data and per-member timestamps should be shown */
+  offline?: boolean;
   onMenu?: (name: string | null) => void;
 }
 
   /** One member's tile: the face, the name, the role, the status and what is going on, opening the member's chat, with the menu
    *  beside it. A plain function, so the elements are the view's own. */
-export function memberTile(m: TeamRow, { menu, joined, now, twice, onMenu }: TileContext) {
+function memberTile(m: TeamRow, { menu, joined, now, twice, offline, onMenu }: TileContext) {
     const open = menu === m.name && !!m.menu?.length;
     const restarts = !!m.menu?.some((a) => a.action === "restart" || a.action === "start");
     const detail = tileDetail(m.line, now);
@@ -184,7 +318,16 @@ export function memberTile(m: TeamRow, { menu, joined, now, twice, onMenu }: Til
     // a member whose name is shared already carries its role after the name, which the sentence then does not say twice
     // a member just added has nothing else to show yet: its face waves, and its status line says it joined
     const fresh = joined === m.name && m.status === "idle";
-    const sentence = tileSentence({ name: named, role: shared ? "" : m.description, status: m.status, detail, ...(fresh ? { word: t("team.s.joined") } : {}) });
+    const asOfText = offline ? memberAsOfLine(m.asOf) : null;
+    const signInText = m.needsSignIn ? t(m.needsSignIn === "line" ? "team.tile.needsLine" : "team.tile.needsSignIn") : null;
+    const sentence = tileSentence({
+      name: named,
+      role: shared ? "" : m.description,
+      status: m.status,
+      detail,
+      ...(fresh ? { word: t("team.s.joined") } : {}),
+      ...(signInText || asOfText ? { extra: [signInText, asOfText] } : {}),
+    });
     return (
       <li key={m.name} className="tt" data-flip={m.name} data-status={m.status} data-testid={`team-row-${m.name}`}>
         {/* the tile reads as one sentence, and opens the member; its face says its own status, the word beside it (a member just added waves while it is at rest) */}
@@ -203,8 +346,23 @@ export function memberTile(m: TeamRow, { menu, joined, now, twice, onMenu }: Til
             <Tag tone={fresh ? "ok" : TILE_TONE[m.status]}>{fresh ? t("team.s.joined") : tileWord(m.status)}</Tag>
           </span>
           {detail && <TileLine name={m.name} detail={detail} />}
+          {asOfText && (
+            <span className="tt-asof" data-testid={`team-asof-${m.name}`}>
+              {asOfText}
+            </span>
+          )}
         </button>
         {restarts && <RestartWait name={m.name} start={m.status === "offline"} />}
+        {signInText && (
+          <div className="tt-signin" data-testid={`team-needs-signin-${m.name}`}>
+            <span className="tt-signin-t">{signInText}</span>
+            {m.onConnect && (
+              <button type="button" className="lk tt-signin-act" onClick={m.onConnect} data-testid={`team-connect-${m.name}`}>
+                {t("team.tile.connect")}
+              </button>
+            )}
+          </div>
+        )}
         {m.look && (
           <button type="button" className="lk look tt-look" onClick={m.look} data-testid={`team-look-${m.name}`}>
             {t("home.look")}

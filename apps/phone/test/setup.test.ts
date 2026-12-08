@@ -1,7 +1,7 @@
 // What the app runs on (src/setup.ts): the API it may reach, the name it pairs by, the live backend only with an API and
 // with the app's own push (items 241 and 242), and Practice mode as the app is, with no notifications switch.
 import { DESKTOP_NAME } from "@manut/machine-client";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { memoryKeychain } from "../src/keychain";
 import { apiOriginOf, appName, phoneSetup, VaultWatch } from "../src/setup";
 
@@ -71,16 +71,26 @@ describe("the app's setup", () => {
   });
 
   it("gives Practice the full composer: its pretend Mac gives Work, and the floor still holds Terminal and Manage back", async () => {
-    const setup = phoneSetup({ ...options, apiOrigin: undefined, watch: new VaultWatch() });
-    const { backend, practice } = setup.practice();
-    expect(practice).toBeTruthy();
-    // A Mac as the vault keeps one; the pretend link reads only its two ids.
-    const opened = await backend.connect({ hostId: "P".repeat(43), deviceId: "0F8FAD5B-D9CB-469F-A165-70867728950E" } as never);
-    if (!opened.ok) throw new Error("practice did not connect");
-    const status = await opened.link.request({ t: "status" });
-    expect(status?.grant).toEqual({ level: "work", terminal: false, manage: false });
-    expect(await opened.link.request({ t: "term_open" })).toEqual({ t: "refused", reason: "level" });
-    opened.link.close();
+    // Advance only Practice mode's simulated connect/request sleeps (`wait(300)` and `200 ms`) deterministically instead of waiting wall time.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const setup = phoneSetup({ ...options, apiOrigin: undefined, watch: new VaultWatch() });
+      const { backend, practice } = setup.practice();
+      expect(practice).toBeTruthy();
+      // A Mac as the vault keeps one; the pretend link reads only its two ids.
+      const connecting = backend.connect({ hostId: "P".repeat(43), deviceId: "0F8FAD5B-D9CB-469F-A165-70867728950E" } as never);
+      await vi.runAllTimersAsync();
+      const opened = await connecting;
+      if (!opened.ok) throw new Error("practice did not connect");
+      const asking = opened.link.request({ t: "status" });
+      await vi.runAllTimersAsync();
+      const status = await asking;
+      expect(status?.grant).toEqual({ level: "work", terminal: false, manage: false });
+      expect(await opened.link.request({ t: "term_open" })).toEqual({ t: "refused", reason: "level" });
+      opened.link.close();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("tells the frame what the vault said", async () => {

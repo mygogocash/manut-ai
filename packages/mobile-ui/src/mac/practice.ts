@@ -21,6 +21,7 @@ import {
   readSentFile,
   readLimit,
   readQuery,
+  readScope,
   type SearchChat,
   searchChats,
   type SessionEnd,
@@ -119,7 +120,7 @@ const isOpen = (view: ChatView) => view.asks.some((a) => a.open);
 const PREVIEW_VIEW = "0b5c2d11-7e4a-4f0b-9c3d-2a1b3c4d5e6f";
 /// What a real, up-to-date Mac reports beside its work, so every line of Practice's machine card reads as a sentence. This is
 /// only the pretend Mac's sample: a live Mac that reports none of these still shows "Not reported", which is the truth.
-const PRACTICE_REPORT = {
+export const PRACTICE_REPORT = {
   version: "1.4.0",
   update: { newest: "1.4.0", state: "idle", reason: null },
   asks: 1,
@@ -305,8 +306,9 @@ class PracticeLink implements MacLink {
       case "search": {
         const q = readQuery(message.q);
         const limit = readLimit(message.limit);
-        if (q === null || limit === null || Object.keys(message).some((k) => !["t", "id", "q", "limit"].includes(k))) return refuse("malformed");
-        const found = searchChats(this.#chats.map(practiceTexts), q, { limit, now: () => Date.now(), mask: (text) => text });
+        const scope = readScope(message.scope);
+        if (q === null || limit === null || scope === null || Object.keys(message).some((k) => !["t", "id", "q", "limit", "scope"].includes(k))) return refuse("malformed");
+        const found = searchChats(this.#chats.map(practiceTexts), q, { limit, scope, now: () => Date.now(), mask: (text) => text });
         return { t: "found", hits: [...found.hits], partial: found.partial };
       }
       case "open":

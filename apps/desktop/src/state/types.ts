@@ -3,7 +3,7 @@
 // which re-exports every name here, so a UI node still imports the view model from the store alone.
 import type { BridgeStatus } from "../lib/bridge";
 import type { Lang } from "../i18n";
-import type { FirstHello, FlowState } from "../onboarding/flow";
+import type { FirstHello, FirstRunAskState, FlowState } from "../onboarding/flow";
 import type { ShopProfile } from "../onboarding/shop";
 import type { ThemeId } from "../theme/themes";
 import type { FacePick } from "@manut/faces";
@@ -211,6 +211,9 @@ export interface SentFile {
 export interface OutFile extends SentFile {
   attach: AttachKind;
   read: () => Promise<string>;
+  /** The file's own bytes, where `read` gives them changed (a picture sent smaller). Set aside saves these, so a draft keeps the
+   *  original and the smaller copy is made only when the message goes (item 324b). */
+  readOriginal?: () => Promise<string>;
   /** When the file was last changed (ms), where the box knows it. Set aside keeps it with the saved copy, so the file comes back from
    *  Drafts as the same file (`fileSig`) and not as one made at the moment it was read back. */
   modified?: number;
@@ -553,12 +556,21 @@ export interface Ui {
   firstRun: FlowState | null;
   /** The first chat's hello, shown once after a first run (src/onboarding/flow.ts `FirstHello`), or null. */
   hello: FirstHello | null;
+  /** Pre-filled Add-member handoff opened from chat (item 327b): opens My team with AddMember on `template` for `shop`,
+   *  never adding silently and always cleared on workspace switch. */
+  addMemberDraft: { template: string | null; shop: string | null; seq: number } | null;
+  /** One-shot Customize tab hint when opening Customize directly to Connections (e.g. from a tile's Connect button). */
+  customizeTab: "connections" | null;
+  /** Whether Manut still owes its one-time in-chat follow-up for chip questions skipped during the first run (item 329b). */
+  firstRunAsk: FirstRunAskState;
 }
 
 export interface FocusAsk {
   bot: string;
   id: string;
   seq: number;
+  /** Focus the card's first button, not the card (Esc on a turn that waits, item 357). */
+  button?: boolean;
 }
 
 /** The person's shops, as the runtime lists them for the switcher in the account row (`shops.list`). */

@@ -4,7 +4,7 @@
 // sends (the route, the shop's own session, exactly the fields the route reads), for every refusal it can get and the words each is
 // said in, for a shop the person only helps at, for the shop the change names, while only a kept read is shown, and for a change that
 // got no answer, which is never sent again.
-import { MAX_FACTS, MAX_TEXT } from "@manut/shop-memory";
+import { MAX_FACTS, MAX_TEXT, propose } from "@manut/shop-memory";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LANGS, setLang, t } from "../../i18n";
 import type { BridgeError } from "../../lib/protocol";
@@ -176,7 +176,6 @@ describe("what the page is told when the team's memory cannot be read", () => {
     const { api, req } = await opened();
     const whole = { id: "f1", text: "Free shipping", status: "confirmed", createdAt: T0, updatedAt: T0, source: { kind: "owner" } };
     for (const bad of [
-      { ...whole, status: "pending" },
       { ...whole, text: "" },
       { ...whole, id: "" },
       { ...whole, updatedAt: "yesterday" },
@@ -195,7 +194,7 @@ describe("what the page is told when the team's memory cannot be read", () => {
 
   it("decodes a fact the owner corrected, and every kind of source, as the package writes them", () => {
     const fact = { id: "f9", text: "Closed on Sundays", status: "confirmed", createdAt: 1000, updatedAt: 5000, correctedAt: 5000, source: { kind: "customer", chat: "c1" } };
-    expect(decodeFact(fact)).toEqual({ id: "f9", text: "Closed on Sundays", status: "confirmed", source: { kind: "customer", chat: "c1" }, at: 5, correctedAt: 5 });
+    expect(decodeFact(fact)).toEqual({ id: "f9", text: "Closed on Sundays", status: "confirmed", disputes: null, source: { kind: "customer", chat: "c1" }, at: 5, correctedAt: 5 });
     expect(decodeFact({ ...fact, correctedAt: undefined })?.correctedAt).toBeNull();
     for (const source of [{ kind: "owner" }, { kind: "document", name: "n", date: 4000 }, { kind: "edits", count: 3 }, { kind: "orders", days: 7 }, { kind: "connection", name: "n", detail: "d" }, { kind: "customer", chat: "c" }])
       expect(decodeSource(source), JSON.stringify(source)).not.toBeNull();
@@ -539,5 +538,79 @@ describe("a change that got no answer", () => {
     expect(posts.map((c) => c.body)).toEqual([{ text: "We ship on weekdays" }, { text: "We ship on weekdays" }]);
     // the fact exists once
     expect(shops.memory[SHOP_A.id].facts.filter((f) => f.text === "We ship on weekdays")).toHaveLength(1);
+  });
+});
+
+describe("Memory's doubts over the API (item 237w)", () => {
+  /** Northlight Studio's memory with "Open until 6" from its sheet and "Open until 8" from its calendar, which disagree. */
+  function disagreeing(shops: { memory: Record<string, unknown> }) {
+    const base = BAAN_MALI();
+    const six = propose(base, "Open until 6", { kind: "document", name: "opening hours", date: T0 }, T0);
+    if (!six.ok) throw new Error("six");
+    const eight = propose(six.state, "Open until 8", { kind: "connection", name: "Google Calendar", detail: "calendar" }, T0, six.fact.id);
+    if (!eight.ok) throw new Error("eight");
+    shops.memory[SHOP_A.id] = eight.state;
+    return { six: six.fact.id, eight: eight.fact.id };
+  }
+
+  it("reads both sides of a disagreement, each naming the other", async () => {
+    const { shops, req } = await opened();
+    const { six, eight } = disagreeing(shops);
+    const { facts } = await req("memory.list", {});
+    expect(facts.filter((f: { status: string }) => f.status === "disputed").map((f: { id: string; disputes: string }) => [f.id, f.disputes]))
+      .toEqual([[six, eight], [eight, six]]);
+  });
+
+  it("sends a pick as exactly its id, with the session of the workspace its list was read for, and answers both sides", async () => {
+    const { api, shops, req } = await opened([SHOP_A, SHOP_B, SHOP_C]);
+    const { six, eight } = disagreeing(shops);
+    await req("memory.list", {});
+    // The switcher moves on: the pick still goes to the workspace its list was read for.
+    await req("shops.switch", { shop: SHOP_C.id });
+    const picked = await req("memory.pick", { shop: SHOP_A.id, fact: eight });
+    expect(picked.fact).toMatchObject({ id: eight, status: "confirmed", disputes: null });
+    expect(picked.overruled).toMatchObject({ id: six, status: "overruled", disputes: null });
+    const sent = api.to("POST", "/v1/memory/pick");
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.body).toEqual({ id: eight });
+    expect(sent[0]!.bearer).toBe(OWNER_A);
+  });
+
+  it("refuses a pick at a workspace the person only helps at with nothing sent, and says the API's refusal", async () => {
+    const { api, shops, req } = await opened();
+    const { six } = disagreeing(shops);
+    expect((await refusal(req("memory.pick", { shop: SHOP_B.id, fact: six })))?.code).toBe("owner_only");
+    expect(api.to("POST", "/v1/memory/pick")).toHaveLength(0);
+    expect(await refusal(req("memory.pick", { shop: SHOP_A.id, fact: "f1" }))).toEqual({ code: "wrong_state", message: t("memory.refuse.wrong_state") });
+    api.on("POST", "/v1/memory/pick", { status: 403, json: { error: "owner_only" } });
+    expect((await refusal(req("memory.pick", { shop: SHOP_A.id, fact: six })))?.code).toBe("owner_only");
+  });
+
+  it("is not done when the answer cannot be read: one side missing, the wrong fact, or a side left in doubt", async () => {
+    const { api, shops, req } = await opened();
+    const { six, eight } = disagreeing(shops);
+    const side = (id: string, status: string) => ({ id, text: `Open ${id}`, status, createdAt: 1, updatedAt: 1, source: { kind: "owner" } });
+    for (const json of [
+      side(eight, "confirmed"),
+      { fact: side(eight, "confirmed") },
+      { fact: side(six, "confirmed"), overruled: side(eight, "overruled") },
+      { fact: side(eight, "disputed"), overruled: side(six, "overruled") },
+      { fact: side(eight, "confirmed"), overruled: side(six, "confirmed") },
+      { fact: side(eight, "confirmed"), overruled: side(eight, "overruled") },
+    ]) {
+      api.on("POST", "/v1/memory/pick", { status: 200, json });
+      expect(await refusal(req("memory.pick", { shop: SHOP_A.id, fact: eight })), JSON.stringify(json)).toEqual({ code: "unavailable", message: t("rt.change.unreadable") });
+    }
+  });
+
+  it("reads a state it does not know, and a disputed fact with no other side, as to be checked, never as used", async () => {
+    const { api, req } = await opened();
+    const whole = { id: "f1", text: "Free shipping", status: "confirmed", createdAt: T0, updatedAt: T0, source: { kind: "owner" } };
+    api.on("GET", "/v1/memory", { status: 200, json: { tenant: SHOP_A.id, forgottenCount: 0, facts: [
+      whole, { ...whole, id: "f2", text: "Archived words", status: "archived" }, { ...whole, id: "f3", text: "Half a pair", status: "disputed", disputes: "f9" },
+      { ...whole, id: "f4", text: "No partner", status: "disputed" }, { ...whole, id: "f5", text: "Not text", status: 7 },
+    ] } });
+    const { facts } = await req("memory.list", {});
+    expect(facts.map((f: { id: string; status: string }) => [f.id, f.status])).toEqual([["f1", "confirmed"], ["f2", "stale"], ["f3", "stale"], ["f4", "stale"], ["f5", "stale"]]);
   });
 });

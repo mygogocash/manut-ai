@@ -7,6 +7,7 @@
 // until this runtime answers it. Features the runtime does not have (see `RuntimeCapabilities`) still answer: a read
 // comes back empty and a write is refused with `unsupported`, so a stray call can never hang a screen.
 import { buddyPrompt } from "@manut/agent-prompts";
+import { maskSecrets } from "@manut/mask-secrets";
 import { InMemoryApprovalStore, openTransition, decideTransition, grantAllowance, revokeAllowance, type ApprovalRecord, type StandingAllowance } from "@manut/approval-core";
 import { createRoutine, describeTrigger, nextRun, type Routine } from "@manut/routine-rules";
 import {
@@ -16,7 +17,9 @@ import {
   correct as correctFact,
   emptyState,
   forget as forgetFact,
+  pick as pickFact,
   propose,
+  sourceChanged,
   remember as rememberFact,
   type Fact,
   type FactSource,
@@ -39,7 +42,7 @@ import type {
 import type { NodeSessionResult } from "../../harness/session";
 import { firstWords, type ThreadEvent, type ThreadOps } from "../../threads/types";
 import type { MemoryFact, MemorySource } from "../memory";
-import type { ActivityEvent, Job, PausedJob, TeamState } from "../mission";
+import type { ActivityEvent, Job, JobNextAct, JobStage, PausedJob, TeamState } from "../mission";
 import { MAX_ROUTINES, newRoutineRefusal, type NewRoutineRefusal, type RoutineRow } from "../routines";
 import {
   ACTIVITY_KEPT_MONTHS,
@@ -60,9 +63,10 @@ import {
   type BotSeed,
   type HistorySeed,
 } from "./seed";
-import { HELPED_INTRO, HELPED_REFUSAL, HELPED_SHOP, MADE_SHOP, OWN_SHOP, PRACTICE_OWNER_CODE, sampleAsks, sampleShops, SHOPS_SAID, type WaitingAsk } from "./shops";
+import { HELPED_INTRO, HELPED_REFUSAL, HELPED_SHOP, MADE_SHOP, OWN_SHOP, PRACTICE_OWNER_CODE, ownAsk, sampleAsks, sampleShops, SHOPS_SAID, type WaitingAsk } from "./shops";
 import { PracticeHelperPlace, PracticePeople, type PeopleResult } from "./people";
 import { PracticeGoogle, readPracticeGoogleStart, type GoogleResult } from "./google";
+import { PracticeAnswerStyle } from "./answerStyle";
 import { PracticeConsent } from "./consent";
 import { isShopTemplateId, MADE_SHOPS_LIMIT, shopNameOf } from "../makeShop";
 import { OWNER_CODE_LIFE_MS } from "../ownerCode";
@@ -72,16 +76,9 @@ import { aiChoice, ChoosingBuddy, KeyBuddy, onAiChoice } from "../ownKey";
 import { bytesOf } from "../../sessions/attach";
 import { getHost } from "../../sessions/host";
 import { t } from "../../i18n";
+import { OpError } from "../opError";
 
-/** A refusal, as the protocol's reply frame carries it. */
-export class OpError extends Error {
-  constructor(
-    readonly code: string,
-    message: string,
-  ) {
-    super(message);
-  }
-}
+export { OpError } from "../opError";
 
 /** Ops the app sends that are not in the protocol's op map (each lane kept its own beside it). */
 interface ExtraOps {
@@ -113,6 +110,28 @@ interface Wait {
   /** Asked by the coding agent Buddy answers through: the agent's own request id, which the answer goes back to. */
   agent?: string;
 }
+/** How many `jobs.next` presses Practice remembers as done; past it the oldest is forgotten. A press is redelivered within moments,
+ *  so a thousand covers a session many times over and keeps the map from growing for good. */
+export const NEXT_DONE_MAX = 1_000;
+
+/** A request a job's step raised again in Practice (item 237o): the job, the step's tool, and whether a failed step is tried
+ *  again or a stopped job started again. */
+interface JobAsk {
+  job: string;
+  tool: string;
+  why: "retry" | "restart";
+}
+
+/** Whether a step of a job's trace sends something out of the app (an email, a message, a post): such a step never runs again
+ *  without the owner's yes (item 237o). */
+const sends = (tool: string): boolean => /(^|\.)(send|post)\b/i.test(tool);
+
+/** The newest step of a job's trace that failed, or -1: the step Try this step again and Skip are about. */
+function failedStep(j: Pick<Job, "trace">): number {
+  for (let i = j.trace.length - 1; i >= 0; i--) if (j.trace[i].result === "fail") return i;
+  return -1;
+}
+
 interface Folder {
   bot: string;
   cwd: string;
@@ -148,6 +167,7 @@ const MEMORY_REFUSAL: Record<Refusal, string> = {
   forgotten: "You asked the team to forget this.",
   not_found: "No such fact.",
   full: `The team already holds ${MAX_FACTS} facts. Forget one first.`,
+  wrong_state: "This fact is waiting for a different answer.",
 };
 
 /** Where a fact came from, with a document's date in seconds as the protocol counts them. The package writes milliseconds. */
@@ -210,7 +230,8 @@ export class MockHost {
   private models: Record<string, ModelCurrent> = {};
   private avatars: Record<string, { rev: number; data: string }> = {};
   private turns: Record<string, Turn> = {};
-  private queues: Record<string, string[]> = {};
+  /** A held message keeps the workspace it was sent in, so its turn answers by that workspace's style after a switch. */
+  private queues: Record<string, { text: string; shop: string }[]> = {};
   private pending = new Map<string, Wait>();
   /** Every ask sent, by request id: `chat.open` sends the ones still waiting again, as a real runtime replays them. */
   private asked = new Map<string, MockEvent>();
@@ -235,6 +256,11 @@ export class MockHost {
   /** Practice's sample shops (shops.ts): the one every page shows, and their requests still waiting, by request id. */
   private shop = OWN_SHOP;
   private shopAsks = new Map<string, WaitingAsk>();
+  /** The requests a job's step raised again (item 237o), by request id: which job, which step's tool, and whether it was a step
+   *  tried again or a job started again, so the owner's answer moves that job on. */
+  private jobAsks = new Map<string, JobAsk>();
+  /** Every `jobs.next` press done, by its own id, with the job it answered: a second delivery answers the same and does nothing. */
+  private nextDone = new Map<string, string>();
   /** The shops the person made here with Make your shop (`shops.make`), oldest first. They live only as long as the page, as
    *  everything in Practice does, and nothing about them leaves it. */
   private made: ShopRow[] = [];
@@ -248,6 +274,8 @@ export class MockHost {
   private google = new PracticeGoogle(0);
   /** The consent to cloud work of the person's own shop and of the shops they made here, for Settings › Permission (consent.ts). */
   private consent = new PracticeConsent(OWN_SHOP, 0);
+  /** Per-workspace answer style (tone, length, bounded instructions) for Settings › How Manut answers (item 237x). */
+  private answerStyle = new PracticeAnswerStyle(OWN_SHOP, HELPED_SHOP, 0);
 
   /** What answers Buddy: the person's own coding agent (buddy.ts). */
   private readonly mind: BuddyMind;
@@ -326,18 +354,27 @@ export class MockHost {
     });
     this.activity = ACTIVITY_SEED.map(({ ago, ...e }) => ({ ...e, text: e.text ? { ...e.text } : null, at: boot - ago }));
     this.memory = MEMORY_SEED.reduce((state, s) => {
-      const learned = propose(state, s.text, s.source, Math.round((boot - s.ago) * 1000));
+      const at = Math.round((boot - s.ago) * 1000);
+      const against = s.against === undefined ? undefined : state.facts.find((f) => f.text === s.against)?.id;
+      if (s.against !== undefined && against === undefined) throw new Error(`the staged fact "${s.text}" disagrees with no staged fact`);
+      const learned = propose(state, s.text, s.source, at, against);
       if (!learned.ok) throw new Error(`the staged fact "${s.text}" was refused: ${learned.reason}`);
-      return learned.state;
+      if (!s.sourceChanged) return learned.state;
+      const doubted = sourceChanged(learned.state, learned.fact.id, at);
+      if (!doubted.ok) throw new Error(`the staged fact "${s.text}" could not be doubted: ${doubted.reason}`);
+      return doubted.state;
     }, emptyState());
     this.shop = OWN_SHOP;
     this.shopAsks = new Map();
+    this.jobAsks = new Map();
+    this.nextDone = new Map();
     this.made = [];
     this.vault = new PracticeVault(boot);
     this.people = new PracticePeople(boot);
     this.helped = new PracticeHelperPlace();
     this.google = new PracticeGoogle(boot, readPracticeGoogleStart());
     this.consent = new PracticeConsent(OWN_SHOP, boot);
+    this.answerStyle = new PracticeAnswerStyle(OWN_SHOP, HELPED_SHOP, boot);
     this.routines = ROUTINE_SEED.map((input) => {
       const made = createRoutine(input);
       if (!made.ok) throw new Error(`the staged routine "${input.name}" was refused: ${made.reason}`);
@@ -432,6 +469,7 @@ export class MockHost {
     if (!waiting) throw new OpError("not_found", `no pending approval ${id}`);
     if (!waiting.ev.choices.includes(choice)) throw new OpError("not_permitted", `Only ${waiting.shop.owner} can decide this`);
     this.shopAsks.delete(id);
+    this.settleJobAsk(id, choice);
     return {};
   }
 
@@ -571,11 +609,129 @@ export class MockHost {
     if (!answering) throw new OpError("paused", t("team.pauseOne.refused", { name: this.bots[bot]?.display_name ?? bot }));
   }
 
-  /** A job as the runtime reports it now: one that Pause everyone stopped reads "paused" from the moment of the pause. */
+  /** A job as the runtime reports it now: one that Pause everyone stopped reads "paused" from the moment of the pause. A job
+   *  that ended badly lists what Practice can do next for it (item 237o). */
   private jobView(j: Job): Job {
     const since = this.heldSince(j);
-    if (since === null) return copy(j);
+    if (since === null) {
+      // Practice has the road for every job that ended badly, so such a job lists what is left, even when that is nothing.
+      const ended = j.stage === "failed" || j.stage === "partly" || j.stage === "cancelled";
+      return copy(ended ? { ...j, next: this.nextFor(j) } : j);
+    }
     return copy({ ...j, stage: "paused" as const, at: since, steps: [...j.steps, { stage: "paused" as const, at: since }] });
+  }
+
+  /** What Practice can do next for a job (item 237o): try its failed step again or skip it when it failed, try the failed part
+   *  again when it was partly done, and start it again once the owner stopped it. A test replay sends nothing and is not run
+   *  again from here, and a job whose failed step was skipped has nothing left to try. */
+  private nextFor(j: Job): JobNextAct[] {
+    if (j.id.includes("-test-")) return [];
+    const failed = failedStep(j) !== -1;
+    if (j.stage === "failed") return failed ? ["retry", "skip"] : [];
+    if (j.stage === "partly") return failed ? ["retry"] : [];
+    if (j.stage === "cancelled") return ["restart"];
+    return [];
+  }
+
+  /** `jobs.next` (item 237o). The press's id is checked first, so a second delivery of a press that was done answers what it
+   *  answered and does nothing more, even though the job has moved since. Then the pause, the view the press was made on, and
+   *  whether the job offers the act. Nothing here sends: a step that sends raises a new request, and only the owner's yes to
+   *  it moves the job on (`settleJobAsk`). */
+  private nextJob(p: { job: string; act: JobNextAct; id: string; at: number }): { job: string; already: boolean } {
+    const id = this.needText(p.job, "job");
+    const press = this.needText(p.id, "id");
+    const job = this.jobs.find((j) => j.id === id);
+    if (!job) throw new OpError("not_found", `no job ${id}`);
+    const done = this.nextDone.get(press);
+    if (done !== undefined) return { job: done, already: true };
+    this.refusePaused(job.bot);
+    if (p.at !== this.jobView(job).at) throw new OpError("moved", t("job.practice.moved"));
+    if (!this.nextFor(job).includes(p.act)) throw new OpError("not_offered", t("job.practice.notOffered"));
+    const at = this.now();
+    let shown = job.id;
+    if (p.act === "skip") {
+      job.trace[failedStep(job)].result = "skipped";
+      this.moveJob(job, "partly", at);
+    } else if (p.act === "retry") {
+      const step = job.trace[failedStep(job)];
+      if (sends(step.tool)) this.askForJob(job, step.tool, "retry", at);
+      else {
+        job.trace.push({ tool: step.tool, found: t("job.practice.again"), ms: 0, costSatang: null, tokens: null, result: "running" });
+        this.moveJob(job, "working", at);
+        job.tookSeconds = null;
+      }
+    } else {
+      // A stopped job starts again as a new run, and the old one is kept as it was (flows/team.md, "Do it again").
+      this.seq += 1;
+      const tool = job.trace.find((s) => sends(s.tool))?.tool ?? null;
+      const run: Job = {
+        ...copy(job),
+        id: `${job.id}-run-${this.seq}`,
+        stage: "working",
+        at,
+        steps: [],
+        recipients: job.recipients.map((r) => ({ name: r.name, status: "waiting" as const })),
+        costSatang: 0,
+        tookSeconds: null,
+        trace: [],
+      };
+      this.jobs.push(run);
+      shown = run.id;
+      if (tool) this.askForJob(run, tool, "restart", at);
+      else {
+        run.trace.push({ tool: job.trace[0]?.tool ?? "start", found: t("job.practice.again"), ms: 0, costSatang: null, tokens: null, result: "running" });
+        this.moveJob(run, "working", at);
+      }
+    }
+    this.nextDone.set(press, shown);
+    if (this.nextDone.size > NEXT_DONE_MAX) this.nextDone.delete(this.nextDone.keys().next().value!);
+    return { job: shown, already: false };
+  }
+
+  /** A job reaches `stage` at `at`, as its timeline says. */
+  private moveJob(job: Job, stage: JobStage, at: number): void {
+    job.stage = stage;
+    job.at = at;
+    job.steps.push({ stage, at });
+  }
+
+  /** A step that sends asks the owner again, with a new request of its own (flows/approvals.md: never an earlier answer). */
+  private askForJob(job: Job, tool: string, why: JobAsk["why"], at: number): void {
+    const request = this.nextId("job-ask");
+    const ask = ownAsk(job.bot, /post/i.test(tool) ? "public_post" : "message", request, t("job.practice.ask", { title: job.title }), at);
+    this.shopAsks.set(request, ask);
+    this.jobAsks.set(request, { job: job.id, tool, why });
+    this.moveJob(job, "proposed", at);
+    this.broadcast(ask.ev);
+  }
+
+  /** The owner's answer to a request a job raised again: yes sends the step (a retried send now goes; a run started again
+   *  works), no sends nothing and leaves the job as it ended, for the owner to try again or leave. */
+  private settleJobAsk(request: string, choice: ApprovalChoice): void {
+    const asked = this.jobAsks.get(request);
+    this.jobAsks.delete(request);
+    const job = asked && this.jobs.find((j) => j.id === asked.job);
+    if (!asked || !job) return;
+    const at = this.now();
+    const yes = choice !== "deny";
+    if (asked.why === "restart") {
+      if (yes) {
+        this.moveJob(job, "approved", at);
+        job.trace.push({ tool: asked.tool, found: t("job.practice.again"), ms: 0, costSatang: null, tokens: null, result: "running" });
+        this.moveJob(job, "working", at);
+      } else this.moveJob(job, "cancelled", at);
+      return;
+    }
+    if (yes) {
+      this.moveJob(job, "approved", at);
+      job.trace.push({ tool: asked.tool, found: t("job.practice.sent"), ms: 0, costSatang: null, tokens: null, result: "pass" });
+      for (const r of job.recipients) if (r.status === "failed") r.status = "delivered";
+      this.moveJob(job, "sent", at);
+    } else {
+      job.trace.push({ tool: asked.tool, found: t("job.practice.notSent"), ms: 0, costSatang: null, tokens: null, result: "fail" });
+      const before = [...job.steps].reverse().find((s) => s.stage === "failed" || s.stage === "partly")?.stage ?? "failed";
+      this.moveJob(job, before, at);
+    }
   }
 
   /** Replay as a test: the job done again as a new one that drafts and sends nothing. It writes to nobody, so it has no
@@ -650,6 +806,7 @@ export class MockHost {
       id: f.id,
       text: f.text,
       status: f.status,
+      disputes: f.status === "disputed" && f.disputes !== undefined ? f.disputes : null,
       source: sourceView(f.source),
       at: f.updatedAt / 1000,
       correctedAt: f.correctedAt === undefined ? null : f.correctedAt / 1000,
@@ -779,7 +936,7 @@ export class MockHost {
     ];
   }
 
-  private startTurn(key: string, text: string): void {
+  private startTurn(key: string, text: string, shop: string = this.shop): void {
     const [bot, session] = splitKey(key);
     this.turns[key] = { id: this.nextId("turn"), timers: [], text };
     if (session === undefined) this.bots[bot].running = true;
@@ -791,7 +948,7 @@ export class MockHost {
     if (demo === "/interview") return this.scriptInterview(key);
     if (demo === "/delegate") return this.scriptDelegate(key);
     if (demo === "/shops") return this.scriptShops(key);
-    if (bot === "buddy") return this.answerThroughAgent(key, text);
+    if (bot === "buddy") return this.answerThroughAgent(key, text, shop);
     if (session !== undefined) return this.scriptThread(key, text);
     this.scriptNormal(key);
   }
@@ -808,19 +965,21 @@ export class MockHost {
     return rows.slice(0, Math.max(last, 0)).flatMap((m) => ((m.role === "user" || m.role === "assistant") && !m.id.startsWith("seed-") ? [{ role: m.role, text: m.text }] : []));
   }
 
-  /** Buddy's instructions for the shop the person views: the sample shop, what its team knows, and its members. */
-  private buddyInstructions(): string {
+  /** Buddy's instructions for the shop the person views: the sample shop, what its team knows, its answer style and its members. */
+  private buddyInstructions(shop: string): string {
+    const answerStyle = this.answerStyle.forPrompt(shop);
     return buddyPrompt({
       shop: { name: "the sample workspace", sells: "brand and web design for small businesses" },
       memory: this.memory,
       team: BOT_SEED.filter((b) => !b.is_default).map((b) => ({ name: this.bots[b.name]?.display_name || b.display_name, role: b.description.toLowerCase() })),
       practice: true,
+      ...(answerStyle ? { answerStyle, mask: maskSecrets } : {}),
     });
   }
 
   /** Buddy's message `text` in chat `key` goes to the agent, and what the agent does comes back as this turn's. Anything
    *  that arrives after the turn ended (Stop, a reset) is dropped. */
-  private answerThroughAgent(key: string, text: string): void {
+  private answerThroughAgent(key: string, text: string, shop: string): void {
     const turn = this.turns[key];
     turn.agent = true;
     const live = () => this.turns[key] === turn;
@@ -856,7 +1015,7 @@ export class MockHost {
         if (!this.turns[key]) this.ev(key, "turn.usage", { usage });
       },
     };
-    this.mind.send({ key, text, before: this.before(key, text), prompt: this.buddyInstructions() }, out);
+    this.mind.send({ key, text, before: this.before(key, text), prompt: this.buddyInstructions(shop) }, out);
   }
 
   /** An ask of Buddy's agent that will not be answered here: taken back in approval-core, and gone from the card. */
@@ -924,7 +1083,7 @@ export class MockHost {
       // busy, leaves the queue as it was and in order for the next resume.
       if (this.turns[key] || this.stoppedByPause(splitKey(key)[0])) return;
       const next = this.queues[key]?.shift();
-      if (next !== undefined) this.startTurn(key, next);
+      if (next !== undefined) this.startTurn(key, next.text, next.shop);
     });
   }
 
@@ -1080,12 +1239,12 @@ export class MockHost {
           }
         }
         // a message the app held back waits behind a turn that is still running
-        if (this.turns[key]) (this.queues[key] ??= []).push(text);
+        if (this.turns[key]) (this.queues[key] ??= []).push({ text, shop: this.shop });
         else this.startTurn(key, text);
         return { input_id };
       }
       this.history[b.name].push({ id: this.nextId("u"), role: "user", text, ts: this.now() });
-      if (this.turns[b.name]) (this.queues[b.name] ??= []).push(text);
+      if (this.turns[b.name]) (this.queues[b.name] ??= []).push({ text, shop: this.shop });
       else this.startTurn(b.name, text);
       return { input_id };
     },
@@ -1249,6 +1408,7 @@ export class MockHost {
 
     // ---- a member's own details
     "bots.rename": (p) => {
+      if (typeof p.shop === "string" && p.shop !== this.shop) throw new OpError("shop_moved", t("team.shopMoved"));
       const b = this.needBot(p);
       if (typeof p.name !== "string") throw new OpError("bad_request", "name must be text");
       const name = p.name.split(/\s+/).filter(Boolean).join(" ");
@@ -1428,6 +1588,7 @@ export class MockHost {
       return this.jobView(job);
     },
     "jobs.replay": (p) => this.replayJob(this.needText(p.job, "job")),
+    "jobs.next": (p) => this.nextJob(p),
     "activity.list": () => ({ events: copy([...this.activity].sort((x, y) => y.at - x.at)), keptMonths: ACTIVITY_KEPT_MONTHS }),
     // Practice's lists hold everything the sample shop has and never say there is more, so no screen asks; if one did, there is
     // nothing older to read.
@@ -1435,10 +1596,14 @@ export class MockHost {
     // Practice's demo jobs are told, not run by a model, so there is nothing to do again: no job view offers it, and an op sent
     // anyway is "not yet" (docs/connected-writes.md, 5: Practice's job view asks the member's demo thread instead).
     "jobs.redo": () => { throw new OpError("not_yet", t("rt.notYet")); },
-    "team.state": () => this.teamState(),
+    "team.state": (p) => {
+      if (typeof p?.shop === "string" && p.shop !== this.shop) throw new OpError("shop_moved", t("team.shopMoved"));
+      return this.teamState();
+    },
     // Pausing is the one op here that acts. Every member but the lead stops at once, except a turn that waits on the
     // owner's answer, which keeps waiting (nothing expires while paused). It touches nothing already done.
-    "team.pause": () => {
+    "team.pause": (p) => {
+      if (typeof p?.shop === "string" && p.shop !== this.shop) throw new OpError("shop_moved", t("team.shopMoved"));
       if (!this.paused) {
         this.paused = { since: this.now(), stopped: this.runningJobs().map((j) => j.id) };
         this.stopTurnsOf(null);
@@ -1460,7 +1625,8 @@ export class MockHost {
       job.tookSeconds = Math.max(0, Math.round(at - (job.steps[0]?.at ?? at)));
       return { job: id, already: false };
     },
-    "team.resume": () => {
+    "team.resume": (p) => {
+      if (typeof p?.shop === "string" && p.shop !== this.shop) throw new OpError("shop_moved", t("team.shopMoved"));
       if (this.paused) {
         this.paused = null;
         this.tellMembers();
@@ -1473,6 +1639,7 @@ export class MockHost {
     // Its turns stop at once but one that waits on the owner's answer, and its running jobs read paused. Pausing it again
     // changes nothing and keeps when it began.
     "team.pauseMember": (p) => {
+      if (typeof p.shop === "string" && p.shop !== this.shop) throw new OpError("shop_moved", t("team.shopMoved"));
       const bot = this.memberToPause(p.member);
       if (!this.pausedAlone.has(bot)) {
         this.pausedAlone.set(bot, { since: this.now(), stopped: this.jobs.filter((j) => j.bot === bot && j.stage === "working").map((j) => j.id) });
@@ -1482,6 +1649,7 @@ export class MockHost {
       return this.teamState();
     },
     "team.resumeMember": (p) => {
+      if (typeof p.shop === "string" && p.shop !== this.shop) throw new OpError("shop_moved", t("team.shopMoved"));
       const bot = this.memberToPause(p.member);
       if (this.pausedAlone.delete(bot)) {
         this.broadcast({ event: "bots.update", bot });
@@ -1501,6 +1669,13 @@ export class MockHost {
     "memory.list": () => this.atTeam(this.shop, MEMORY_WORDS, () => ({ shop: this.shop, facts: this.memory.facts.map((f) => this.factView(f)) })),
     "memory.remember": (p) => this.atTeam(p.shop, MEMORY_WORDS, () => ({ fact: this.applyMemory(rememberFact(this.memory, p.text, this.nowMs())) })),
     "memory.confirm": (p) => this.atTeam(p.shop, MEMORY_WORDS, () => ({ fact: this.applyMemory(confirmFact(this.memory, this.needText(p.fact, "fact"), this.nowMs())) })),
+    // "Which is right?" (item 237w): the package's pick, which answers both sides.
+    "memory.pick": (p) => this.atTeam(p.shop, MEMORY_WORDS, () => {
+      const picked = pickFact(this.memory, this.needText(p.fact, "fact"), this.nowMs());
+      if (!picked.ok) throw new OpError(picked.reason, MEMORY_REFUSAL[picked.reason]);
+      this.memory = picked.state;
+      return { fact: this.factView(picked.fact), overruled: this.factView(picked.overruled) };
+    }),
     "memory.correct": (p) => this.atTeam(p.shop, MEMORY_WORDS, () => ({ fact: this.applyMemory(correctFact(this.memory, this.needText(p.fact, "fact"), p.text, this.nowMs())) })),
     "memory.removal": p => this.atTeam(p.shop, MEMORY_WORDS, async () => {
       const fact = this.memory.facts.find(one => one.id === p.fact);
@@ -1686,8 +1861,13 @@ export class MockHost {
     // ---- Settings › People: the sample owner, helper and invite, which only the person's own shop has. The list is the shop
     // being viewed; a change acts on the shop its list was read for, as on the connected runtime.
     "people.list": () => this.atPeople(this.shop, () => ({ ok: true, value: this.people.list(OWN_SHOP, this.now()) })),
+    "people.inviteApproval": (p) => this.atPeople(p.shop, () => {
+      const opened = this.people.openInviteApproval(p.shop, p.name, p.identity, this.now());
+      return opened.ok ? { ok: true, value: { approval: opened.value } } : opened;
+    }),
+    "people.inviteApprovalDecision": (p) => this.atPeople(p.shop, () => this.people.decideInviteApproval(p.approval, p.approve, this.now())),
     "people.invite": (p) => this.atPeople(p.shop, () => {
-      const made = this.people.makeInvite(p.name, p.identity, this.now());
+      const made = this.people.makeInvite(p.name, p.identity, this.now(), p.approval);
       return made.ok ? { ok: true, value: { invite: made.value } } : made;
     }),
     "people.cancelInvite": (p) => this.atPeople(p.shop, () => {
@@ -1719,6 +1899,16 @@ export class MockHost {
       if (typeof p.cloudWork !== "boolean") throw new OpError("invalid_request", "Say true to allow cloud work or false to take it back.");
       return this.consent.set(p.shop, p.cloudWork, this.now());
     }),
+
+    // ---- Settings › How Manut answers (item 237x): readable by both owner and helper (read-only on HELPED_SHOP),
+    // writable by owner alone with validation and approval-invariance refusal.
+    "answers.read": () => this.answerStyle.read(this.shop, this.shop !== HELPED_SHOP),
+    "answers.set": (p) => {
+      const target = this.shopRows().find((r) => r.id === p.shop);
+      if (!target) throw new OpError("not_found", t("rt.notFound"));
+      if (target.role !== "owner") throw new OpError("owner_only", t("ans.err.ownerOnly"));
+      return this.answerStyle.set(p.shop, Object.fromEntries(Object.entries(p).filter(([name]) => name !== "shop")), this.now());
+    },
 
     // ---- The side menu's budget pill (item 247b): Practice calls no paid model and keeps no budget, so it has none to show, and a
     // made-up month would be a figure nobody spent.

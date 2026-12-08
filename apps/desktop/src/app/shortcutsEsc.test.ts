@@ -2,13 +2,17 @@
 // Stop has been given, and a key the person gave Stop only stops. The store is a fake with an answer running on demand, so what a
 // key did is read from the calls it made, on a Mac and off it.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-const h = vi.hoisted(() => ({ panelMax: false, running: false, restore: vi.fn(), interrupt: vi.fn() }));
+const h = vi.hoisted(() => ({ panelMax: false, running: false, asks: [] as { item: { id: string } }[], restore: vi.fn(), interrupt: vi.fn(), jump: vi.fn(), say: vi.fn() }));
 vi.mock("../state/store", () => ({
   getStore: () => ({
     getState: () => ({ ui: { firstRun: null, view: "chat", session: null, panelMax: h.panelMax, panelOpen: true }, selectedBot: "kami", chats: { kami: { turn: h.running ? { id: "turn-1" } : null } } }),
-    actions: { setPanelMax: h.restore, interrupt: h.interrupt },
+    actions: { setPanelMax: h.restore, interrupt: h.interrupt, jumpToAsk: h.jump },
   }),
+  // read at the key press, as the real selector is, so a test can answer the ask just before it
+  asksIn: () => h.asks,
+  askFrom: () => "Kit",
 }));
+vi.mock("../sidebar/pinnedDrag", () => ({ announce: h.say }));
 import { onShortcutKey } from "./shortcuts";
 import { forgetKeys, resetKeys, setKeys, setKeysRecording, type Chord } from "./keys";
 import { closePalette, openPalette } from "../palette/state";
@@ -33,8 +37,11 @@ const inside = (...kept: string[]) => ({ closest: (sel: string) => (sel.split(/\
 beforeEach(() => {
   h.panelMax = false;
   h.running = false;
+  h.asks = [];
   h.restore.mockReset();
   h.interrupt.mockReset();
+  h.jump.mockReset();
+  h.say.mockReset();
   closePalette({ restore: false });
   closeKeySheet({ restore: false });
 });
@@ -67,6 +74,44 @@ describe.each(PLATFORMS)("on $name", ({ platform, mac }) => {
     onShortcutKey(second);
     expect(second.defaultPrevented).toBe(true);
     expect(h.interrupt).toHaveBeenCalledTimes(1);
+  });
+
+  it("Esc leaves a turn that waits on an ask alone: no stop, focus goes to the newest ask's first button, and the page says so (item 357)", () => {
+    h.running = true;
+    h.asks = [{ item: { id: "approval-1" } }, { item: { id: "approval-2" } }];
+    const e = press();
+    onShortcutKey(e);
+    expect(e.defaultPrevented).toBe(true);
+    expect(h.interrupt).not.toHaveBeenCalled();
+    expect(h.jump).toHaveBeenCalledExactlyOnceWith("kami", "approval-2", { button: true });
+    expect(h.say).toHaveBeenCalledExactlyOnceWith("Kit is waiting for your answer");
+  });
+
+  it("an ask answered just before the press lets Esc stop the turn as before (the asks are read at the press)", () => {
+    h.running = true;
+    h.asks = [{ item: { id: "approval-1" } }];
+    h.asks = [];
+    onShortcutKey(press());
+    expect(h.interrupt).toHaveBeenCalledTimes(1);
+    expect(h.jump).not.toHaveBeenCalled();
+    expect(h.say).not.toHaveBeenCalled();
+  });
+
+  it("a menu that is open takes the Esc first even while an ask waits: the turn and the ask stay as they were", () => {
+    h.running = true;
+    h.asks = [{ item: { id: "approval-1" } }];
+    onShortcutKey(press({}, inside("[role=menu]")));
+    expect(h.interrupt).not.toHaveBeenCalled();
+    expect(h.jump).not.toHaveBeenCalled();
+  });
+
+  it("a key the person gave Stop still stops a turn that waits on an ask", () => {
+    expect(setKeys("stop", [moved(mac)], mac)).toEqual({ ok: true });
+    h.running = true;
+    h.asks = [{ item: { id: "approval-1" } }];
+    onShortcutKey(press(movedPress(mac)));
+    expect(h.interrupt).toHaveBeenCalledTimes(1);
+    expect(h.jump).not.toHaveBeenCalled();
   });
 
   it("with Stop on another key: Esc still takes a maximised panel back, and does not stop the answer", () => {

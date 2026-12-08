@@ -237,6 +237,15 @@ describe("Customize's reader and writer", () => {
     ]);
   });
 
+  it("shows every fact the API holds back as waiting, an unknown state included, and keeps the list (item 237w)", async () => {
+    const fact = (id: string, status: unknown) => ({ id, text: `Fact ${id}`, status, source: { kind: "document" }, updatedAt: 1 });
+    const { api } = recording(() => ok({ facts: [fact("f1", "confirmed"), fact("f2", "disputed"), fact("f3", "stale"),
+      fact("f4", "overruled"), fact("f5", "trusted"), fact("f6", 7)] }));
+    const list = await customizeApi(api, OWNER, WORDS).list();
+    expect(list.ok && list.value.map((f) => [f.id, f.status])).toEqual([["f1", "confirmed"], ["f2", "waiting"], ["f3", "waiting"],
+      ["f4", "waiting"], ["f5", "waiting"], ["f6", "waiting"]]);
+  });
+
   it("remembers, confirms and corrects, and says the API's refusals as codes", async () => {
     const customize = customizeApi(await practice(), OWNER, WORDS);
     const made = await customize.remember("We deliver on Sundays.");
@@ -354,6 +363,15 @@ describe("Customize's reader and writer", () => {
 describe("the budget", () => {
   it("reads the owner's in whole satang", async () => {
     expect(await readBudget(await practice(), OWNER)).toEqual({ spentSatang: 18_725, capSatang: 50_000 });
+  });
+
+  it("keeps freeCap only when the API says exactly true (item 305c)", async () => {
+    expect(await readBudget(recording(() => ok({ spentSatang: 1_275, capSatang: 2_000, freeCap: true })).api, "pilot:a"))
+      .toEqual({ spentSatang: 1_275, capSatang: 2_000, freeCap: true });
+    for (const freeCap of ["true", 1, false, null]) {
+      expect(await readBudget(recording(() => ok({ spentSatang: 1, capSatang: 2, freeCap })).api, "pilot:a"), String(freeCap))
+        .toEqual({ spentSatang: 1, capSatang: 2 });
+    }
   });
 
   it("gives a helper the owner has not let see it nothing", async () => {

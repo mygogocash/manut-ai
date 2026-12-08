@@ -81,3 +81,31 @@
 .pf-feed-box .pf-line[role="alert"] p {
   margin: 0;
 }
+
+/* A post that opens a place (item 341g): the whole row is the button, at least 44pt tall, with no look of its own. */
+.pf-feed-open {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.pf-feed-open:focus-visible {
+  outline: 2px solid var(--aui-focus);
+  outline-offset: 2px;
+}
+.pf-feed-open .sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

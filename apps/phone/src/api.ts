@@ -19,8 +19,8 @@ export interface ApiAnswer {
   readonly body: string;
 }
 
-/** Why there is no answer: the network was not there, or anything else, the plugin's refusals included. */
-type ApiFailure = "offline" | "failed";
+/** Why there is no answer: the network was not there, the answer exceeded the phone's 16 MiB cap, or anything else. */
+type ApiFailure = "offline" | "failed" | "too_large";
 
 export type ApiResult = ApiAnswer | { readonly error: ApiFailure };
 
@@ -45,10 +45,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object";
 }
 
-/** The plugin's answer as the page reads it: a status and a body, `offline`, or `failed` for anything else. */
+/** The plugin's answer as the page reads it: a status and a body, `offline`, `too_large`, or `failed` for anything else. */
 function resultOf(answer: unknown): ApiResult {
   if (!isRecord(answer)) return failed;
-  if (answer.error === "offline" || answer.error === "failed") return { error: answer.error };
+  if (answer.error === "offline" || answer.error === "failed" || answer.error === "too_large") return { error: answer.error };
   const { status, body } = answer;
   if (typeof status !== "number" || !Number.isInteger(status) || status < 100 || status > 599) return failed;
   if (typeof body !== "string") return failed;

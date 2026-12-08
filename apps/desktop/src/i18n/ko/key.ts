@@ -71,7 +71,7 @@ export const key: Record<keyof typeof en, string> = {
   "key.needsDigit": "{mods} 키를 누른 채로 1~9 숫자 키를 누르세요.",
   "key.limit": "동작 하나에는 키를 최대 {n}개까지 지정할 수 있습니다. 먼저 하나를 빼세요.",
   "key.familyHint": "함께 누를 키를 고릅니다. 숫자 1~9는 그대로입니다.",
-  "key.stopHint": "열려 있는 메뉴, 입력란, 대화상자가 Esc를 먼저 씁니다. 초기화하면 Esc로 돌아갑니다.",
+  "key.stopHint": "열려 있는 메뉴, 입력란, 대화상자가 Esc를 먼저 씁니다. 답을 기다리는 턴은 Esc로 멈추지 않고 질문으로 이동합니다. 초기화하면 Esc로 돌아갑니다.",
   "key.changedTag": "변경됨",
   "key.pressAdd": "추가할 키를 누르세요. Esc를 누르면 취소됩니다.",
   "key.reserved.pane": "{keys} 키는 터미널 창 키라서 그대로 둡니다.",

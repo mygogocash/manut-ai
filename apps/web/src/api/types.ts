@@ -556,6 +556,12 @@ export type WebPassOn = { shop: string; requestId: string; note: string };
 /// A text file may go with it (item 343): exactly `{ name, text }`, which the API masks and limits (docs/pilot-api.md, "Chat").
 type WebCompanionSend = { shop: string; text: string; file?: { name: string; text: string } };
 
+/// Scopes accepted by `POST /v1/web/search` (item 348a; docs/pilot-api.md, "Search").
+export type WebSearchScope = "all" | "approvals" | "chat" | "routines" | "memory";
+
+/// Body fields for `POST /v1/web/search`: the words always ride in the JSON body, never a URL query string.
+export type WebSearchInput = { shop: string; q: string; scope?: WebSearchScope; limit?: number };
+
 /// A shop route's answer as the web routes pass it on: its status and its JSON body, which the app reads field by field
 /// (src/app/asks.ts), since every answer of the decision route's table is one to show.
 export type WebAnswer = { status: number; body: unknown };
@@ -1156,6 +1162,9 @@ export interface PilotApi {
   /// allow; the daily summary (item 333b) is the owner's alone. Resolves as `webApprovals` does. Read for the morning brief
   /// (item 350a). `page.before` is the `next` cursor of the page before, as the route allows.
   webFeed(shop: string, page?: { before?: string }): Promise<WebAnswer>;
+  /// `POST /v1/web/search` with JSON body `{ shop, q, scope?, limit? }` and no URL query string (items 348a and 348c).
+  /// Resolves with status and body as `webApprovals` does so 401/403/429 refusals are shown honestly.
+  webSearch(input: WebSearchInput, options?: ReadOptions): Promise<WebAnswer>;
   /// `POST /v1/web/chat/threads/pin` with exactly `{ shop, id, pinned }` (item 343): the owner pins a task thread, or unpins
   /// it, on the server, so the pin follows them. Resolves as `webApprovals` does.
   webChatPin(input: { shop: string; id: string; pinned: boolean }): Promise<WebAnswer>;

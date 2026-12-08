@@ -112,7 +112,9 @@ export interface ActionState { kind: FileAction; path: string; to: string; track
 export class FileActions {
   private state: ActionState | null = null;
   private listeners = changes();
-  constructor(private dir: string, private host: FilesHost, private changed: (path: string | null) => void | Promise<void>) {}
+  /** `changed` is told the file to show now (null after a delete) and, for a rename, a move or a delete, which file the action was about, so
+   *  the Files tabs (item 352) can rename or close that file's tab. A new file has no earlier one. */
+  constructor(private dir: string, private host: FilesHost, private changed: (path: string | null, from?: { kind: FileAction; path: string }) => void | Promise<void>) {}
   get = () => this.state;
   subscribe = (f: () => void) => this.listeners.subscribe(f);
   private put(state: ActionState | null) { this.state = state; this.listeners.emit(); }
@@ -135,6 +137,6 @@ export class FileActions {
       else { if (!this.host.laneFileRename) throw new Error("unwritten"); await this.host.laneFileRename(this.dir, s.path, to); }
     } catch (e) { const error = errorCode(e); this.put({ ...s, tracked: error === "untracked" ? false : s.tracked, error }); return; }
     this.put(null);
-    await this.changed(s.kind === "delete" ? null : to);
+    await this.changed(s.kind === "delete" ? null : to, s.kind === "new" ? undefined : { kind: s.kind, path: s.path });
   }
 }

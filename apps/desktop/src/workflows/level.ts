@@ -4,7 +4,7 @@
 import type { KitLevel } from "@manut/member-grants";
 
 /** The dial's levels a workflow may name: every one but the top, which pushes and deletes alone. Lowest first. */
-const WORKFLOW_LEVELS = ["asks_every_time", "edits_alone", "edits_and_safe_commands"] as const satisfies readonly KitLevel[];
+export const WORKFLOW_LEVELS = ["asks_every_time", "edits_alone", "edits_and_safe_commands"] as const satisfies readonly KitLevel[];
 export type WorkflowLevel = (typeof WORKFLOW_LEVELS)[number];
 
 /** Whether `v` is a level a workflow may name; anything else, the top level included, is not. */

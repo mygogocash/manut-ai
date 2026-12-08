@@ -16,7 +16,7 @@
 // Connections and People ops do, so a change never lands on another shop because the switcher moved meanwhile. A runtime refuses
 // a shop the person only helps at (`owner_only`) with nothing sent, and a shop that is not theirs (`not_found`).
 import type { RemovalApproval } from "./removalIntent";
-import { emptyState, remember } from "@manut/shop-memory";
+import { emptyState, remember, type FactStatus } from "@manut/shop-memory";
 
 /** The longest fact id the API takes (`MAX_ID` in apps/api/src/memory-store.ts). The ids it makes ("f1", "f2", ...) are far
  *  shorter; the limit only keeps a body the API would refuse from being sent. */
@@ -43,13 +43,18 @@ export type MemorySource =
   | { kind: "connection"; name: string; detail: string }
   | { kind: "customer"; chat: string };
 
-/** A fact is `waiting` until the owner says it is true: something a customer said, which the team may not use. */
-type MemoryStatus = "confirmed" | "waiting";
+/** The package's closed set of states (`FactStatus` in `@manut/shop-memory`, item 237w). Only `confirmed` is used. `waiting` is
+ *  something a customer said, until the owner says it is true; `disputed` is one side of two facts that disagree, until the owner
+ *  picks; `stale` is a fact whose source changed, until Still true or Correct; `overruled` is the side the owner did not pick.
+ *  A runtime reads a state it does not know as `stale`: in doubt, never used. */
+type MemoryStatus = FactStatus;
 
 export interface MemoryFact {
   id: string;
   text: string;
   status: MemoryStatus;
+  /** The fact this one disagrees with, for a `disputed` fact; null otherwise. */
+  disputes: string | null;
   source: MemorySource;
   /** when it was last changed */
   at: number;
@@ -65,8 +70,12 @@ export interface MemoryOps {
   /** The owner's own fact, confirmed at once, in `shop` (as `memory.list` named it). Words the team already holds are refused
    *  (`already_known`), except a waiting fact, which this confirms instead of adding it twice. */
   "memory.remember": { params: { shop: string | null; text: string }; result: { fact: MemoryFact } };
-  /** "It's true": a waiting fact becomes one the team may use. Confirming a confirmed fact changes nothing. */
+  /** "It's true" on a waiting fact, and Still true on one whose source changed: it becomes one the team may use. Confirming a
+   *  confirmed fact changes nothing; one side of a disagreement is refused (`wrong_state`), since only a pick settles it. */
   "memory.confirm": { params: { shop: string | null; fact: string }; result: { fact: MemoryFact } };
+  /** "Which is right?": the owner says `fact`, one side of a disagreement, is. It becomes confirmed and the other side
+   *  overruled, and the answer holds both. Only the owner settles one; anything else is refused with nothing changed. */
+  "memory.pick": { params: { shop: string | null; fact: string }; result: { fact: MemoryFact; overruled: MemoryFact } };
   /** The owner's new words for a fact: confirmed, and marked as corrected. The fact keeps its source. */
   "memory.correct": { params: { shop: string | null; fact: string; text: string }; result: { fact: MemoryFact } };
   "memory.removal": { params: { shop: string | null; fact: string; text: string }; result: RemovalApproval };

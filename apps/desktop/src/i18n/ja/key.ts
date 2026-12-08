@@ -71,7 +71,7 @@ export const key: Record<keyof typeof en, string> = {
   "key.needsDigit": "{mods} のいずれかを押しながら 1〜9 の数字キーを押してください。",
   "key.limit": "1 つの操作に設定できるキーは最大 {n} 個です。先にどれかを外してください。",
   "key.familyHint": "押したままにするキーを選びます。数字の 1〜9 はそのままです。",
-  "key.stopHint": "開いているメニュー、入力欄、ダイアログが先に Esc を使います。「リセット」で Esc に戻せます。",
+  "key.stopHint": "開いているメニュー、入力欄、ダイアログが先に Esc を使います。回答待ちのターンは Esc では止まらず、質問に移動します。「リセット」で Esc に戻せます。",
   "key.changedTag": "変更済み",
   "key.pressAdd": "追加するキーを押してください。Esc でキャンセルします。",
   "key.reserved.pane": "{keys} はターミナルのペイン用のキーで、このままです。",

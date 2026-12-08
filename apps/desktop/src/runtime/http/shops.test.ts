@@ -122,6 +122,29 @@ describe("a shop's own session", () => {
     expect(served.opened[SHOP_A.id]).toBe(3);
   });
 
+  it("sends nothing when the caller stops it while the session is opened, and nothing again after a 401's reopen", async () => {
+    const { api, shops, served } = setup();
+    api.on("POST", "/v1/buddy/hosted/chat", { status: 200, json: { text: "Hi" } });
+    const stop = new AbortController();
+    const pending = shops.write(SHOP_A.id, "/v1/buddy/hosted/chat", { system: "s", messages: [] }, stop.signal);
+    stop.abort();
+    expect(await pending).toEqual({ kind: "refused", status: 0, code: "not_sent", json: null });
+    expect(api.to("POST", "/v1/buddy/hosted/chat")).toHaveLength(0);
+    // a held session that the shop refuses: Stop pressed while it is opened again sends the request no second time
+    served.refused.add(shopToken(SHOP_A.id, "owner", 1));
+    const again = new AbortController();
+    api.on("POST", "/v1/buddy/hosted/chat", (r) => {
+      if (served.refused.has(r.bearer!)) {
+        again.abort();
+        return { status: 401, json: { error: "unauthorized" } };
+      }
+      return { status: 200, json: { text: "Hi" } };
+    });
+    const second = await shops.write(SHOP_A.id, "/v1/buddy/hosted/chat", { system: "s", messages: [] }, again.signal);
+    expect(second).toMatchObject({ kind: "refused", code: "not_sent" });
+    expect(api.to("POST", "/v1/buddy/hosted/chat")).toHaveLength(1);
+  });
+
   it("opens a shop once for requests that find its session ended together", async () => {
     const { shops, served } = setup();
     await Promise.all([shops.read(SHOP_A.id, "/v1/approvals?state=open"), shops.read(SHOP_A.id, "/v1/approvals?state=open")]);

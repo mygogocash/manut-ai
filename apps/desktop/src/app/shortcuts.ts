@@ -34,14 +34,16 @@ import { terminalScriptIndex } from "./keys";
 import { getPlaces } from "../palette/places";
 import { folderGroups, getFolderPrefs, orderFolders } from "../sessions/folders";
 import { useEffect } from "react";
-import { getStore, selectAsks, selectSidebarBots, type Ask, type FocusAsk } from "../state/store";
+import { t as tr } from "../i18n";
+import { announce } from "../sidebar/pinnedDrag";
+import { askFrom, asksIn, getStore, selectAsks, selectSidebarBots, type Ask, type AppState, type FocusAsk } from "../state/store";
 import { getSessions } from "../sessions/sessions";
 import { openNewSessionMenu } from "../sessions/newMenu";
 import { requestNewChat } from "./newChat";
 import { SESSIONS_ENTRY } from "../sessions/entry";
 import { isTerminalRec } from "../sessions/agents";
 import { composing } from "../lib/ime";
-import { getTermPanel, toggleTerminal } from "../terminal/state";
+import { toggleTerminalPanel } from "../terminal/togglePanel";
 import { isFirstRunOpen } from "../onboarding/flow";
 import { listenMenuClose } from "./menuClose";
 import { paletteOpen, togglePalette, openQuickOpen } from "../palette/state";
@@ -87,7 +89,8 @@ export function shortcutFor(
   if (hit("session-prev")) return { kind: "session", step: -1 };
   if (hit("lane-prev")) return { kind: "lane", step: -1 };
   if (hit("lane-next")) return { kind: "lane", step: 1 };
-  if (hit("search")) return { kind: "search" };
+  // ⇧⌘P is Search's second default (item 354): a key the person saved for another action wins over it, as for New chat
+  if (hitOwn("search")) return { kind: "search" };
   if (hit("details")) return { kind: "details" };
   if (hit("settings")) return { kind: "settings" };
   if (hit("next-ask")) return { kind: "next-ask" };
@@ -114,6 +117,18 @@ export function shortcutFor(
   // quietly take that away too.
   if (isBareEsc(e)) return { kind: "restore" };
   return null;
+}
+
+/** A turn that waits on the person is left alone by a bare Esc (item 357): an Esc meant to close a menu must not end the work and mark
+ *  its ask "Not answered". Instead the focus goes to the newest open ask of chat `key`, and the page says so. The asks are read from `s`,
+ *  the state at this key press, so an ask answered a moment before lets Esc stop the turn as before. Stop's button never asks this. */
+function keepWaitingAsk(s: AppState, key: string): boolean {
+  const waiting = asksIn(s, key);
+  const newest = waiting[waiting.length - 1];
+  if (!newest) return false;
+  void getStore().actions.jumpToAsk(key, newest.item.id, { button: true });
+  announce(tr("ask.escWaiting", { name: askFrom(s, key) }));
+  return true;
 }
 
 /** The session ⌘⇧] / ⌘⇧[ goes to from `current` (none open: the first, or the last going back), wrapping. */
@@ -199,9 +214,7 @@ export function onTerminalKey(e: KeyboardEvent): void {
   e.preventDefault();
   e.stopPropagation();
   if (e.repeat) return;
-  const store = getStore();
-  if (!getTermPanel().open && store.getState().ui.panelMax) store.actions.setPanelMax(false);
-  toggleTerminal();
+  toggleTerminalPanel();
 }
 
 /** Every other shortcut, as its key goes up through the page (exported so a test can press one). */
@@ -217,10 +230,13 @@ export function onShortcutKey(e: KeyboardEvent): void {
     if (e.defaultPrevented || (e.target as Element | null)?.closest?.('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role=textbox], .xterm, .tfind, [data-own-find], [role=dialog], [role=menu], [role=listbox]')) return;
   }
   if (!SESSIONS_ENTRY && (hit.kind === "new-session" || hit.kind === "session" || hit.kind === "lane" || hit.kind === "lane-switcher")) return;
+  // Search's ⇧⌘P / Ctrl+Shift+P (item 354) is no program's key, so it opens the palette from a terminal too, as in an editor; ⌘K and
+  // Ctrl+K, which a terminal uses, stay the terminal's.
+  const commandKey = hit.kind === "search" && e.shiftKey;
   // In a terminal session, Ctrl+<key> belongs to the program (Ctrl+K kills a line); ⌘ on macOS stays ours.
-  if (!isMac() && inTerminal(e.target)) return;
+  if (!isMac() && inTerminal(e.target) && !commandKey) return;
   // ⌘K in a macOS terminal clears it (engine-input.ts); the terminal keeps the key
-  if (hit.kind === "search" && inTerminal(e.target)) return;
+  if (hit.kind === "search" && inTerminal(e.target) && !commandKey) return;
   // While the palette is open its field has the keys: only ⌘K (which closes it) is still a shortcut.
   if (paletteOpen() && hit.kind !== "search" && hit.kind !== "quick-open") return;
   // The key sheet is as modal: its own key closes it, and nothing behind it takes a key meanwhile (Esc is its own, in its field).
@@ -318,6 +334,7 @@ export function onShortcutKey(e: KeyboardEvent): void {
     const bot = s.selectedBot;
     if (s.ui.view === "chat" && bot && s.chats[bot]?.turn) {
       e.preventDefault();
+      if (isBareEsc(e) && keepWaitingAsk(s, bot)) return;
       void a.interrupt();
     } else if (s.ui.view === "session" && s.ui.session) {
       // a SESSIONS chat: Esc is the agent's own interrupt (Claude Code `interrupt`, Codex `turn/interrupt`,
@@ -325,6 +342,7 @@ export function onShortcutKey(e: KeyboardEvent): void {
       const key = getSessions().chatKey(s.ui.session);
       if (key && s.chats[key]?.turn) {
         e.preventDefault();
+        if (isBareEsc(e) && keepWaitingAsk(s, key)) return;
         void getSessions().interrupt(s.ui.session);
       }
     }

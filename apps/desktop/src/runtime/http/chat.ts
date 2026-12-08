@@ -47,7 +47,7 @@ import type { AttachResult, BridgeEvent, ShopRole, ShopRow } from "../../lib/pro
 import type { ThreadEvent, ThreadOpenResult, ThreadRow } from "../../threads/types";
 import { hideReachBlocks } from "../../jobs/reachBlocks";
 import { fromChatText, isBuddyNote, isMarkTitle } from "../../jobs/reachMarks";
-import { OpError } from "../mock/host";
+import { OpError } from "../opError";
 import type { Departure, ShopAnswer } from "./shops";
 import { TEAM } from "./view";
 
@@ -765,7 +765,8 @@ export class BuddyChat {
       case "not_found":
         return said(t("rt.chat.disabled"));
       case "budget_exceeded":
-        return said(t("rt.chat.budget"));
+        // A workspace that waits to be counted in reached its free allowance (item 305c), not a month's paid limit.
+        return said(t(json.freeCap === true ? "rt.chat.budgetFree" : "rt.chat.budget"));
       case "not_counted_in":
         return said(t("rt.chat.notCountedIn"));
       case "owner_only":

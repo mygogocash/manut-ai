@@ -5,7 +5,12 @@
 // (Ctrl+Shift+F is always find).
 import { expect, test, type Page } from "@playwright/test";
 import { feed, mock, modKey, newTerminal, openApp, platformIsMac, pointAt, settle, typed } from "./term-find-helpers";
-import { openChat, openCode, openHistory, settingsFromMenu } from "./start";
+import { codeTab, openChat, openCode as openCodePage, openHistory, settingsFromMenu } from "./start";
+/** The Code page on its Terminals tab (item 351), where the terminals' list is since the Developer view became one workspace. */
+async function openCode(page: Page): Promise<void> {
+  await openCodePage(page);
+  await codeTab(page, "terminals");
+}
 
 test.use({ colorScheme: "dark" });
 test.beforeEach(async () => {

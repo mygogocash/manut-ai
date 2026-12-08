@@ -65,7 +65,38 @@ describe("the side menu", () => {
 
   it("counts the open asks beside Needs you, and shows no count at 0", () => {
     expect(menu({ needs: 0 })).not.toContain('class="cnt"');
+    expect(menu({ needs: 0 })).not.toMatch(/aria-label="Needs you/);
     expect(menu({ needs: 4 })).toMatch(/data-testid="menu-needs"[^>]*>[\s\S]*?Needs you<\/span><span class="cnt" data-testid="menu-needs-count">4<\/span>/);
+  });
+
+  it("caps the Needs you pill at 99+ while keeping the exact count in the row's accessible name (item 237v)", () => {
+    const one = menu({ needs: 1 });
+    expect(one).toContain('aria-label="Needs you, 1 waiting"');
+    expect(one).toContain('<span class="cnt" data-testid="menu-needs-count">1</span>');
+
+    const atCap = menu({ needs: 99 });
+    expect(atCap).toContain('aria-label="Needs you, 99 waiting"');
+    expect(atCap).toContain('<span class="cnt" data-testid="menu-needs-count">99</span>');
+
+    const overCap = menu({ needs: 100 });
+    expect(overCap).toContain('aria-label="Needs you, 100 waiting"');
+    expect(overCap).toContain('<span class="cnt" data-testid="menu-needs-count">99+</span>');
+
+    const many = menu({ needs: 245 });
+    expect(many).toContain('aria-label="Needs you, 245 waiting"');
+    expect(many).toContain('<span class="cnt" data-testid="menu-needs-count">99+</span>');
+
+    for (const [lang, expectedAria] of [
+      ["ja", "対応が必要、120件待ち"],
+      ["ko", "확인 필요, 120건 대기 중"],
+      ["zh", "需要你处理，120 项等待处理"],
+    ] as const) {
+      setLang(lang);
+      const html = renderToString(<SideMenu current="needs" needs={120} recent={[]} settings={false} onRow={noop} onSearch={noop} onAccount={noop} />);
+      expect(html, lang).toContain(`aria-label="${expectedAria}"`);
+      expect(html, lang).toContain('<span class="cnt" data-testid="menu-needs-count">99+</span>');
+    }
+    setLang("en");
   });
 
   it("lists the chats under their day, newest first, and says so when there are none", () => {

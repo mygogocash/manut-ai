@@ -87,6 +87,26 @@ async function makeRoutine(page: Page, name: string, kind: string, at: string): 
 // ---- in Practice ----------------------------------------------------------------------------------------------------------------
 
 test.describe("in Practice", () => {
+  test("the top bar's line about reading and correcting is quiet: muted and smaller than the page's tabs", async ({ page }) => {
+    await openCustomize(page);
+    const lead = page.getByTestId("page-customize").locator("header.top .acts").getByText("You can read, correct and remove all of it");
+    await expect(lead).toBeVisible();
+    const tab = page.getByTestId("page-customize").locator("header.top").getByRole("tab").first();
+    const look = (l: typeof lead) => l.evaluate((e) => ({ color: getComputedStyle(e).color, size: parseFloat(getComputedStyle(e).fontSize) }));
+    const [line, tabs] = [await look(lead), await look(tab)];
+    // the muted token (src/theme/tokens.css, --aui-muted), and no larger than the tabs it sits beside
+    const muted = await page.evaluate(() => {
+      const probe = document.createElement("span");
+      probe.style.color = "var(--aui-muted)";
+      document.body.append(probe);
+      const c = getComputedStyle(probe).color;
+      probe.remove();
+      return c;
+    });
+    expect(line.color).toBe(muted);
+    expect(line.size).toBeLessThanOrEqual(tabs.size);
+  });
+
   test("lists what the team knows, remembers a fact the owner tells it and sends nothing anywhere", async ({ page }) => {
     const seen = requests(page);
     await openCustomize(page);
@@ -207,6 +227,45 @@ test.describe("in Practice", () => {
       await shot("stock");
     });
   }
+
+  // Memory's doubts (item 237w): the staged opening hours disagree, and the project plan behind a fact changed.
+  test("asks which of two facts is right and uses only the pick, and settles a fact whose source changed with Still true", async ({ page }) => {
+    const seen = requests(page);
+    await openCustomize(page);
+    const pair = page.getByTestId("memory-doubts").getByTestId("memory-pair");
+    await expect(pair).toHaveCount(1);
+    await expect(pair).toHaveAttribute("role", "group");
+    await expect(pair.getByTestId("fact-disputed")).toHaveCount(2);
+    await expect(page.getByTestId("memory-doubts")).toContainText("Which is right?");
+    // Neither side is with the team's facts until the owner picks.
+    await expect(page.getByTestId("memory-known")).not.toContainText("Open until");
+    await page.screenshot({ path: test.info().outputPath("doubts-before.png"), fullPage: true });
+
+    // Keyboard only: Tab reaches "This one" on the 8 pm side, and Enter picks it.
+    const pick8 = page.getByRole("button", { name: "This one is right: Open until 8 pm on weekdays" });
+    await pick8.focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("memory-doubts")).toHaveCount(0);
+    await expect(page.getByTestId("memory-known").getByTestId("fact").filter({ hasText: "Open until 8 pm on weekdays" })).toHaveCount(1);
+    // The focus follows the picked fact to its new row, never lost with the button.
+    await expect(page.getByTestId("memory-known").locator('[data-testid="fact"]').filter({ hasText: "Open until 8 pm on weekdays" })).toBeFocused();
+    const overruled = page.getByTestId("memory-overruled");
+    await expect(overruled).toContainText("Open until 6 pm on weekdays");
+    await expect(overruled).toContainText("You picked the other one");
+    await expect(page.getByTestId("memory-known")).not.toContainText("Open until 6 pm");
+
+    // Still true on the fact whose source changed moves it to the team's facts.
+    const check = page.getByTestId("memory-check");
+    await expect(check).toContainText("A website takes about 3 weeks");
+    await check.getByTestId("fact-still-true").click();
+    await expect(page.getByTestId("memory-check")).toHaveCount(0);
+    await expect(page.getByTestId("memory-known")).toContainText("A website takes about 3 weeks");
+    await expect(page.getByTestId("memory-error")).toHaveCount(0);
+    expect(await fits(page)).toBe(true);
+    await page.screenshot({ path: test.info().outputPath("doubts-after.png"), fullPage: true });
+    expect(seen.api).toEqual([]);
+    expect(seen.outside).toEqual([]);
+  });
 });
 
 // ---- over a stubbed desktop shell -----------------------------------------------------------------------------------------------

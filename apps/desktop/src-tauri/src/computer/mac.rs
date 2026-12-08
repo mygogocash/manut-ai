@@ -443,7 +443,8 @@ fn bundle_of(pid: i32, path: &str) -> String {
 fn bundle_in(path: &str) -> String {
     let Some(at) = path.rfind("/Contents/MacOS/") else { return String::new() };
     let root = &path[..at];
-    if !root.rsplit('/').next().is_some_and(|name| name.len() > 1 && name[1..].contains('.')) {
+    // Skip the first Unicode scalar rather than byte index 1 so non-ASCII bundle names never panic on a UTF-8 boundary.
+    if !root.rsplit('/').next().is_some_and(|name| name.chars().skip(1).any(|c| c == '.')) {
         return String::new();
     }
     let plist = format!("{root}/Contents/Info.plist");
@@ -463,14 +464,16 @@ mod tests {
     fn a_prompt_in_any_kind_of_bundle_reads_its_bundle_identifier() {
         let d = std::env::temp_dir().join(format!("mc-bundle-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
-        for (bundle, exe, id) in [("SecurityAgent.bundle", "SecurityAgent", "com.apple.SecurityAgent"), ("coreautha.bundle", "coreautha", "com.apple.LocalAuthentication.UIAgent"), ("TextEdit.app", "TextEdit", "com.apple.TextEdit"), ("Helper.xpc", "Helper", "com.example.helper")] {
+        for (bundle, exe, id) in [("SecurityAgent.bundle", "SecurityAgent", "com.apple.SecurityAgent"), ("coreautha.bundle", "coreautha", "com.apple.LocalAuthentication.UIAgent"), ("TextEdit.app", "TextEdit", "com.apple.TextEdit"), ("Helper.xpc", "Helper", "com.example.helper"), ("งาน.app", "App", "com.example.thai"), ("日本語.app", "App", "com.example.ja")] {
             let root = d.join(bundle).join("Contents");
             std::fs::create_dir_all(root.join("MacOS")).unwrap();
             std::fs::write(root.join("Info.plist"), format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>CFBundleIdentifier</key><string>{id}</string></dict></plist>")).unwrap();
             assert_eq!(bundle_in(&root.join("MacOS").join(exe).to_string_lossy()), id, "{bundle}");
         }
-        // a program in no bundle has none
+        // a program in no bundle, a leading-dot folder, or a single non-ASCII name without an extension has none and never panics
         assert_eq!(bundle_in("/usr/bin/python3"), "");
+        assert_eq!(bundle_in("/Applications/.app/Contents/MacOS/app"), "");
+        assert_eq!(bundle_in("/Applications/งาน/Contents/MacOS/app"), "");
         let _ = std::fs::remove_dir_all(&d);
         // and on this Mac, the two prompts' own bundles, as macOS ships them (read from their Info.plist, nothing run)
         for (path, id) in [

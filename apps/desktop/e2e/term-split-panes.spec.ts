@@ -7,7 +7,12 @@
 // Close Window does the same while a split has the keyboard, and closes the window otherwise). Rows in the split
 // carry a glyph, Plans draws the split small, and the split comes back after a restart. Bot chats never split.
 import { expect, test, type Page } from "@playwright/test";
-import { openChat, openCode } from "./start";
+import { codeTab, openChat, openCode as openCodePage } from "./start";
+/** The Code page on its Terminals tab (item 351), where the terminals' list is since the Developer view became one workspace. */
+async function openCode(page: Page): Promise<void> {
+  await openCodePage(page);
+  await codeTab(page, "terminals");
+}
 import { mock, openApp, platformIsMac } from "./term-find-helpers";
 import { splitBeside, type Side } from "./split-drag-helpers";
 

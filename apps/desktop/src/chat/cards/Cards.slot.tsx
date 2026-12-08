@@ -146,19 +146,33 @@ function FileList({ files }: { files: string[] }) {
   );
 }
 
+/** Bound remembered focus request sequences so long-lived sessions never retain an unbounded Set. */
+export const MAX_HANDLED_FOCUS = 64;
 /** Cards already scrolled to for a given focus request, so a re-mount does not steal focus again. */
 const handled = new Set<number>();
+
+/** Records a handled focus sequence with FIFO eviction at MAX_HANDLED_FOCUS, returning false if already handled. */
+export function markFocusHandled(seq: number): boolean {
+  if (handled.has(seq)) return false;
+  if (handled.size >= MAX_HANDLED_FOCUS) {
+    const oldest = handled.values().next().value;
+    if (oldest !== undefined) handled.delete(oldest);
+  }
+  handled.add(seq);
+  return true;
+}
 
 /** Scrolls the card into view and focuses it when the Needs-you strip or ⌘J asked for it. */
 function useFocusRequest(bot: string, id: string, ref: RefObject<HTMLElement | null>, open: boolean) {
   const req = useStore().ui.focusAsk;
   useEffect(() => {
-    if (!open || !req || req.bot !== bot || req.id !== id || handled.has(req.seq)) return;
+    if (!open || !req || req.bot !== bot || req.id !== id) return;
     const el = ref.current;
-    if (!el) return;
-    handled.add(req.seq);
+    if (!el || !markFocusHandled(req.seq)) return;
     el.scrollIntoView({ block: "center" });
-    el.focus({ preventScroll: true });
+    // Esc on a waiting turn (item 357) lands on the first answer, so Enter answers and Tab walks the rest
+    const target = req.button ? el.querySelector<HTMLElement>("button:not([disabled])") ?? el : el;
+    target.focus({ preventScroll: true });
   }, [req, bot, id, open, ref]);
 }
 

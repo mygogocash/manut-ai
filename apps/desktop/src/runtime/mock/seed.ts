@@ -269,6 +269,54 @@ export const JOB_SEED: readonly JobSeed[] = [
       step("email.send × 5", "5 accepted", 2_000),
     ],
   },
+  // Two jobs that ended badly (item 237o), so what a job offers next can be seen and tried: one whose send failed and sent
+  // nothing, and one that sent part of its messages. Neither is retried by itself; each waits for the owner's press.
+  {
+    id: "deposit-reminder",
+    title: "Deposit reminder to Kla",
+    goal: "Remind Kla that the deposit for the logo project is due.",
+    again: null,
+    bot: "nam",
+    steps: [
+      ["proposed", 2 * HOUR + 20 * MIN],
+      ["approved", 2 * HOUR + 15 * MIN],
+      ["failed", 2 * HOUR + 15 * MIN],
+    ],
+    summary: "Nam wrote Kla a reminder about the deposit, and after you approved it the email server refused it. Nothing was sent.",
+    recipients: [{ name: "Kla", status: "failed" }],
+    costSatang: 18,
+    tookSeconds: 12,
+    trace: [
+      step("invoices.find", "deposit for the logo project, due Friday", 600),
+      step("draft_reply", `${STANDARD}, 402 tokens`, 9_800, { costSatang: 18, tokens: 402 }),
+      step("email.send", "the email server refused it, nothing was sent", 1_400, { result: "fail" }),
+    ],
+  },
+  {
+    id: "thank-you-notes",
+    title: "Thank-you notes to 3 clients",
+    goal: "Thank the clients whose projects finished this week.",
+    again: "a project finishes",
+    bot: "nam",
+    steps: [
+      ["proposed", 26 * HOUR],
+      ["approved", 25 * HOUR],
+      ["partly", 25 * HOUR],
+    ],
+    summary: "Nam wrote 3 thank-you notes and sent them after you approved. 2 were delivered; the one to June bounced.",
+    recipients: [
+      { name: "Fon", status: "delivered" },
+      { name: "Gift", status: "read" },
+      { name: "June", status: "failed" },
+    ],
+    costSatang: 52,
+    tookSeconds: 31,
+    trace: [
+      step("projects.list", "3 finished this week", 700),
+      step("draft_reply", `${STANDARD}, 1,180 tokens`, 24_000, { costSatang: 52, tokens: 1_180 }),
+      step("email.send × 3", "2 of 3 accepted; June's address bounced", 1_600, { result: "fail" }),
+    ],
+  },
 ];
 
 /** An event as it is staged: `ago` is the seconds before the runtime started. */
@@ -315,10 +363,15 @@ export interface MemorySeed {
   text: string;
   source: FactSource;
   ago: number;
+  /** The words of an earlier seed fact this one disagrees with: the two are held back together until the owner picks (item 237w). */
+  against?: string;
+  /** Where it came from changed after it was learned: it is held back until Still true or Correct (item 237w). */
+  sourceChanged?: true;
 }
 
 /** What the design canvas's Customize board shows: four facts the team may use, each with where it came from, and one that a
- *  customer said and the owner has not confirmed. */
+ *  customer said and the owner has not confirmed. And the StatesSafety board's doubts (item 237w): two facts about the opening
+ *  hours that disagree, and a fact whose project plan changed. None of the three is used until the owner settles it. */
 export const MEMORY_SEED: readonly MemorySeed[] = [
   // Noon UTC, so that the day reads as 3 November in every time zone from -12 to +11.
   { text: "Rush work costs 25% more", source: { kind: "document", name: "rate card", date: Date.UTC(2026, 10, 3, 12) }, ago: 20 * DAY },
@@ -326,4 +379,8 @@ export const MEMORY_SEED: readonly MemorySeed[] = [
   { text: "Brand identity is the most asked for project", source: { kind: "orders", days: 90 }, ago: 3 * DAY },
   { text: "A logo project takes about 12 hours", source: { kind: "connection", name: "Google Sheets", detail: "time sheet" }, ago: 2 * DAY },
   { text: "Closed on Mondays", source: { kind: "customer", chat: "line-chat-3" }, ago: 5 * HOUR },
+  // The doubts come after the five above, so those keep the ids (f1 to f5) the canvas and the tests name.
+  { text: "A website takes about 3 weeks", source: { kind: "document", name: "project plan", date: Date.UTC(2026, 10, 5, 12) }, ago: 15 * DAY, sourceChanged: true },
+  { text: "Open until 6 pm on weekdays", source: { kind: "document", name: "opening hours", date: Date.UTC(2026, 10, 10, 12) }, ago: 12 * DAY },
+  { text: "Open until 8 pm on weekdays", source: { kind: "connection", name: "Google Calendar", detail: "studio calendar" }, ago: 1 * DAY, against: "Open until 6 pm on weekdays" },
 ];

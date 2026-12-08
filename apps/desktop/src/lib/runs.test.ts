@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { markFor } from "../ui/ModelIcon";
-import { attachDelegations, attachOwners, attachPlanned, cliName, countsOf, fromDag, isCliRun, fromDelegation, layerOf, nodeModel, routeTable, sortRuns, span, summary, type AgentRun, type DagRecord, type Delegation, type RouteRecord, liveSpan, lengthOf } from "./runs";
+import { attachDelegations, attachOwners, attachPlanned, cliName, countsOf, fromDag, isCliRun, fromDelegation, layerOf, nodeModel, repairedNodeIds, routeTable, sortRuns, span, summary, type AgentRun, type DagRecord, type Delegation, type RouteRecord, liveSpan, lengthOf } from "./runs";
 
 const fx = (name: string) => readFileSync(fileURLToPath(new URL(`./__fixtures__/${name}`, import.meta.url)), "utf-8");
 const rec = (name: string) => JSON.parse(fx(name)) as DagRecord;
@@ -246,5 +246,67 @@ describe("CLI runs (runs.cli, real bridge output over the redacted Claude Code a
     expect(text).not.toContain("(prompt removed)");
     expect(text).not.toContain("(step removed)");
     for (const n of [...claude.nodes, ...codex.nodes]) expect((n.summary ?? "").length).toBeLessThanOrEqual(600);
+  });
+});
+
+describe("repairedNodeIds and grouped attachDelegations", () => {
+  it("identifies fully repaired failed and blocked nodes while excluding partial or non-failed repairs", () => {
+    const mk = (id: string, state: AgentRun["nodes"][number]["state"], repairOf?: string) =>
+      ({ id, label: id, state, deps: [], attempts: [], layer: 0, repairOf }) as AgentRun["nodes"][number];
+    const nodes = [
+      mk("f-ok", "failed"),
+      mk("r1", "done", "f-ok"),
+      mk("r2", "done", "f-ok"),
+      mk("b-ok", "blocked"),
+      mk("r3", "done", "b-ok"),
+      mk("f-partial", "failed"),
+      mk("r4", "done", "f-partial"),
+      mk("r5", "running", "f-partial"),
+      mk("f-none", "failed"),
+      mk("done-node", "done"),
+      mk("r6", "done", "done-node"),
+    ];
+    expect([...repairedNodeIds(nodes)].sort()).toEqual(["b-ok", "f-ok"]);
+    expect(countsOf({ nodes })).toEqual({ nodes: 11, done: 6, running: 1, failed: 2, repaired: 2 });
+
+    // Empty-string node ids are valid targets in fromDag and must match isRepaired.
+    const emptyTarget = [mk("", "failed"), mk("fix-empty", "done", "")];
+    expect([...repairedNodeIds(emptyTarget)]).toEqual([""]);
+    expect(countsOf({ nodes: emptyTarget })).toEqual({ nodes: 2, done: 1, running: 0, failed: 0, repaired: 1 });
+  });
+
+  it("pairs attempts across multiple nodes when delegations arrive unsorted", () => {
+    const run: AgentRun = {
+      id: "dag:kami/multi",
+      kind: "dag",
+      title: "Multi",
+      owner: { type: "bot", id: "kami" },
+      state: "done",
+      started: 1_000,
+      updated: 1_040,
+      nodes: [
+        { id: "n1", label: "One", state: "done", deps: [], layer: 0, attempts: [{ n: 1, started: 1_010, outcome: "failed" }, { n: 2, started: 1_030, outcome: "done" }] },
+        { id: "n2", label: "Two", state: "done", deps: [], layer: 0, attempts: [{ n: 1, started: 1_020, outcome: "done" }] },
+      ],
+    };
+    const delegs: Delegation[] = [
+      {
+        id: "d2",
+        started: 1_030,
+        tasks: [{ index: 0, goal: "n1 retry", status: "completed", started: 1_030, model: "model-b", dag: { run: "multi", node: "n1" } }],
+      },
+      {
+        id: "d1",
+        started: 1_010,
+        tasks: [
+          { index: 0, goal: "n2 first", status: "completed", started: 1_020, model: "model-n2", dag: { run: "multi", node: "n2" } },
+          { index: 1, goal: "n1 first", status: "failed", started: 1_010, model: "model-a", dag: { run: "multi", node: "n1" } },
+        ],
+      },
+    ];
+    const out = attachDelegations(run, delegs);
+    expect(out.nodes[0]!.attempts.map((a) => a.model)).toEqual(["model-a", "model-b"]);
+    expect(out.nodes[0]!.model).toBe("model-b");
+    expect(out.nodes[1]!.model).toBe("model-n2");
   });
 });

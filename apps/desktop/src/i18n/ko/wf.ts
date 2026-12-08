@@ -146,6 +146,7 @@ export const wf: Record<keyof typeof en, string> = {
   "wf.why.withdrawn": "실행이 시작되기 전에 웹훅 주소가 중지되었습니다.",
   "wf.why.swapped": "레인을 만드는 동안 프로젝트 폴더가 링크로 바뀌어 아무것도 실행하지 않았습니다. 허용한 폴더가 맞는지 확인하세요.",
   "wf.hook.err.save": "이 Mac에 주소를 보관하지 못했습니다. 다시 시도하세요.",
+  "wf.hook.err.stopSave": "이 Mac에서 주소를 중지했다는 사실을 저장하지 못해 아직 작동 중입니다. 중지를 다시 누르세요.",
   "wf.hook.mismatch": "이 주소는 이 파일이 지금 지정한 것과 다른 웹훅용으로 만들어졌습니다. 중지하고 새로 만드세요.",
   // item 109b: an address whose secret the server can no longer open
   "wf.hook.unreadable.github": "서버가 이 주소의 비밀 값을 더 이상 읽을 수 없어 들어오는 웹훅을 모두 거절합니다. '새 비밀 값'을 눌러 새 값을 GitHub의 웹훅에 붙여 넣으세요.",

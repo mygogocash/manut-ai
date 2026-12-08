@@ -270,6 +270,7 @@
       },
       {
         "id": "task-issue",
+        "rev": 3,
         "title": "File the supplier's issue",
         "bot": "buddy",
         "stage": "approved",
@@ -277,6 +278,7 @@
       },
       {
         "id": "worker-task-handed",
+        "rev": 2,
         "title": "A reply to a customer",
         "bot": "pim",
         "stage": "drafted",
@@ -284,6 +286,7 @@
       },
       {
         "id": "task-sent",
+        "rev": 3,
         "title": "Reply to Khun Somchai",
         "bot": "buddy",
         "stage": "sent",
@@ -298,6 +301,7 @@
       },
       {
         "id": "task-reply",
+        "rev": 3,
         "title": "Reply to Khun Mali",
         "bot": "buddy",
         "stage": "proposed",
@@ -343,6 +347,7 @@
       },
       "task-issue": {
         "id": "task-issue",
+        "rev": 3,
         "title": "File the supplier's issue",
         "bot": "buddy",
         "stage": "approved",
@@ -367,6 +372,7 @@
       },
       "worker-task-handed": {
         "id": "worker-task-handed",
+        "rev": 2,
         "title": "A reply to a customer",
         "bot": "pim",
         "stage": "drafted",
@@ -412,6 +418,7 @@
       },
       "task-sent": {
         "id": "task-sent",
+        "rev": 3,
         "title": "Reply to Khun Somchai",
         "bot": "buddy",
         "stage": "sent",
@@ -473,6 +480,7 @@
       },
       "task-reply": {
         "id": "task-reply",
+        "rev": 3,
         "title": "Reply to Khun Mali",
         "bot": "buddy",
         "stage": "proposed",
@@ -806,6 +814,7 @@
       },
       {
         "id": "task-2",
+        "rev": 3,
         "title": "Order more candles",
         "bot": "buddy",
         "stage": "proposed",
@@ -813,6 +822,7 @@
       },
       {
         "id": "task-1",
+        "rev": 3,
         "title": "Reply to Khun Mali",
         "bot": "buddy",
         "stage": "proposed",
@@ -855,6 +865,7 @@
       },
       "task-2": {
         "id": "task-2",
+        "rev": 3,
         "title": "Order more candles",
         "bot": "buddy",
         "stage": "proposed",
@@ -875,6 +886,7 @@
       },
       "task-1": {
         "id": "task-1",
+        "rev": 3,
         "title": "Reply to Khun Mali",
         "bot": "buddy",
         "stage": "proposed",
