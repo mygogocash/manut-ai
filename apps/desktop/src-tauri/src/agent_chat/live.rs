@@ -646,6 +646,10 @@ impl ChatSessions {
     fn start_lane_in<F>(&self, agent_id: &str, cwd: &Path, resume: Option<&str>, account_env: &[(String, String)], files: Option<&Path>, suggest: bool, mode: Option<&str>, fork: bool, session: Option<&str>, adopt_only: bool, kept: bool, sink: F) -> Result<u32, String>
     where F: FnMut(ChatOut) + Send + 'static {
         let mine = crate::providers::stored_here(agent_id);
+        // Bypass (item 355) is its own start, which never attaches to or starts in the terminal helper
+        if let Some(m) = mode.filter(|m| skips_every_ask(agent_id, m)) {
+            return self.start_bypass(agent_id, cwd, resume, account_env, files, suggest, m, fork, adopt_only, kept, &mine, sink);
+        }
         let sink: ChatSink = Arc::new(Mutex::new(Box::new(sink)));
         // A session whose agent still runs in the daemon is handed back, never started a second time beside it. Only
         // an adoption-only start (the page coming back) may attach one that ended, to show how it ended. The same
@@ -767,6 +771,31 @@ impl ChatSessions {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn start_agent_fork_for_lane<F>(&self, agent_id: &str, cwd: &Path, resume: Option<&str>, account_env: &[(String, String)], files: Option<&Path>, suggest: bool, mode: Option<&str>, fork: bool, mine: &crate::providers::Stored, lane: Option<&str>, sink: F) -> Result<u32, String>
     where F: FnMut(ChatOut) + Send + 'static {
+        self.start_agent_in(agent_id, cwd, resume, account_env, files, suggest, mode, fork, mine, lane, false, sink)
+    }
+
+    /// The one start that may take a mode that skips every ask (item 355, call 6): a Claude Code lane the person moved to Bypass in
+    /// the main window's own approval menu (`chat_start` checks the caller), started again on its own conversation. Claude Code takes
+    /// `set_permission_mode bypassPermissions` only on a process started with `--allow-dangerously-skip-permissions`, so this start,
+    /// and no other, carries that flag beside `--permission-mode bypassPermissions`. It needs a conversation to continue (a new
+    /// lane never starts in Bypass), is never a copy, and never runs in the terminal helper: a kept lane, or the page taking one up
+    /// again, is refused, and the process is this app's own, so it ends with the app and the lane comes back in Ask.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn start_bypass<F>(&self, agent_id: &str, cwd: &Path, resume: Option<&str>, account_env: &[(String, String)], files: Option<&Path>, suggest: bool, mode: &str, fork: bool, adopt_only: bool, kept: bool, mine: &crate::providers::Stored, sink: F) -> Result<u32, String>
+    where F: FnMut(ChatOut) + Send + 'static {
+        start_mode_confirmed(agent_id, Some(mode))?;
+        if fork || adopt_only || kept {
+            return Err(format!("{}: not for a copy or a lane the terminal helper keeps", skip_refused(mode)));
+        }
+        if !resume.is_some_and(is_uuid) {
+            return Err(format!("{}: a lane turns it on for the conversation it has", skip_refused(mode)));
+        }
+        self.start_agent_in(agent_id, cwd, resume, account_env, files, suggest, Some(mode), false, mine, None, true, sink)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn start_agent_in<F>(&self, agent_id: &str, cwd: &Path, resume: Option<&str>, account_env: &[(String, String)], files: Option<&Path>, suggest: bool, mode: Option<&str>, fork: bool, mine: &crate::providers::Stored, lane: Option<&str>, confirmed: bool, sink: F) -> Result<u32, String>
+    where F: FnMut(ChatOut) + Send + 'static {
         // No process starts for an invalid fork: only Claude Code and Codex can copy a conversation, and only one they reported.
         if fork && (!matches!(agent_id, "claude" | "codex") || !resume.is_some_and(is_uuid)) {
             return Err("not a forkable conversation".into());
@@ -774,7 +803,9 @@ impl ChatSessions {
         // A copy always starts in the agent's Ask mode, whatever mode the source lane ran in and whatever the page names (item
         // 157): a looser mode must never follow a conversation into a new folder. Asking `start_mode` for none gives the careful
         // mode the same way a chat started without one gets it (item 89), so the fork has no path of its own to a looser mode.
-        let mode = start_mode(agent_id, if fork { None } else { mode })?;
+        let mode = if confirmed && !fork { start_mode_confirmed(agent_id, mode)? } else { start_mode(agent_id, if fork { None } else { mode })? };
+        // a confirmed Bypass start is this app's own process, never the terminal helper's (`start_bypass`)
+        let lane = if mode.is_some_and(|m| skips_every_ask(agent_id, m)) { None } else { lane };
         // The chat's folder is one its agent can change files in, whichever agent it is: noted beside the app's MCP list, whose
         // programs are never handed on from such a folder (`mcp_servers::agent_folders`).
         crate::mcp_servers::worked_in_here(cwd);
@@ -871,6 +902,11 @@ impl ChatSessions {
         // Claude Code starts in the chat's mode, named on its command line, so no `defaultMode` anywhere chooses it
         if let Some(m) = mode.filter(|_| agent_id == "claude") {
             argv.extend(["--permission-mode".into(), OsString::from(m)]);
+            // Bypass alone carries the flag that lets the process take it (item 355, call 6): no other start has it, and leaving
+            // Bypass is Claude Code's own switch on this process
+            if skips_every_ask(agent_id, m) {
+                argv.push(CLAUDE_BYPASS_ALLOW.into());
+            }
         }
         argv.extend(suggest_args(agent_id, suggest).iter().map(OsString::from));
         if let Some(r) = resume.filter(|_| thread.is_none()) {
@@ -2433,16 +2469,16 @@ mod tests {
             assert!(!argv.iter().any(|a| a == never), "{never}: {argv:?}");
         }
         // a mode the person picked is the one named, after the chat mode's own arguments and before theirs
-        for m in modes_for("claude") {
+        for m in modes_for("claude").iter().filter(|m| !skips_every_ask("claude", m)) {
             std::fs::remove_file(&seen).unwrap();
             c.start_agent_mine_in("claude", &project, None, &[], None, false, Some(m), &mine, |_| {}).unwrap();
             let argv = seen_lines(&seen);
             assert_eq!(the_one(&argv, "--permission-mode").as_deref(), Some(*m), "{argv:?}");
             assert_eq!(the_one(&argv, "--setting-sources").as_deref(), Some("user"), "{argv:?}");
         }
-        // a mode the app does not offer, or anything spelled like one, starts nothing at all
+        // a mode the app does not offer, Bypass at an ordinary start (item 355), or anything spelled like one, starts nothing at all
         std::fs::remove_file(&seen).unwrap();
-        for bad in ["bypassPermissions", "dontAsk", "auto", "manual", "Default", "default ", "", "plan\0", "--dangerously-skip-permissions", "default --settings={}", "read-only"] {
+        for bad in ["bypassPermissions", "dontAsk", "Auto", "manual", "Default", "default ", "", "plan\0", "--dangerously-skip-permissions", "default --settings={}", "read-only"] {
             assert!(c.start_agent_mine_in("claude", &project, None, &[], None, false, Some(bad), &mine, |_| {}).is_err(), "{bad:?}");
         }
         // an agent with no modes here takes none, and Codex none of Claude Code's
@@ -2458,6 +2494,64 @@ mod tests {
         let argv = seen_lines(&seen);
         assert_eq!(the_one(&argv, "--setting-sources").as_deref(), Some("user"), "{argv:?}");
         assert_eq!(the_one(&argv, "--permission-mode").as_deref(), Some("default"), "{argv:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Item 355, call 6: Claude Code takes Bypass only on a process started with `--allow-dangerously-skip-permissions`, so Bypass
+    /// is a start of its own: on the lane's own conversation, with that flag and `--permission-mode bypassPermissions`, and only
+    /// there. Every other start, a copy, a kept lane, a lane with no conversation yet and Codex's full access, starts nothing.
+    #[cfg(unix)]
+    #[test]
+    fn bypass_is_its_own_start_with_the_allow_flag_and_no_other_start_has_it() {
+        use crate::providers::Stored;
+        let base = std::env::temp_dir().join(format!("manut-lane-bypass-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let dir = base.canonicalize().unwrap();
+        let (prog, seen) = recorder(&dir, "fake-claude");
+        let project = dir.join("project");
+        std::fs::create_dir_all(&project).unwrap();
+        let c = ChatSessions::default();
+        let mine = Stored { path: prog.to_string_lossy().into_owned(), ..Stored::default() };
+        let conversation = "01a1c3b9-4b7f-7542-900c-c5f4dc80eefa";
+        // the ordinary starts, in every mode they take, never carry the flag
+        for m in [None, Some("default"), Some("plan"), Some("acceptEdits"), Some("auto")] {
+            let _ = std::fs::remove_file(&seen);
+            c.start_agent_mine_in("claude", &project, Some(conversation), &[], None, false, m, &mine, |_| {}).unwrap();
+            let argv = seen_lines(&seen);
+            assert!(!argv.iter().any(|a| a == CLAUDE_BYPASS_ALLOW || a == "bypassPermissions" || a.contains("dangerously")), "{m:?}: {argv:?}");
+            c.close_all();
+        }
+        // the confirmed start: the lane's own conversation, Bypass named, and the flag beside it
+        let _ = std::fs::remove_file(&seen);
+        c.start_bypass("claude", &project, Some(conversation), &[], None, false, "bypassPermissions", false, false, false, &mine, |_| {}).unwrap();
+        let argv = seen_lines(&seen);
+        assert_eq!(the_one(&argv, "--permission-mode").as_deref(), Some("bypassPermissions"), "{argv:?}");
+        assert_eq!(argv.iter().filter(|a| *a == CLAUDE_BYPASS_ALLOW).count(), 1, "{argv:?}");
+        assert_eq!(the_one(&argv, "--resume").as_deref(), Some(conversation), "{argv:?}");
+        assert!(!argv.iter().any(|a| a == "--dangerously-skip-permissions"), "{argv:?}");
+        c.close_all();
+        // what it refuses, before any program runs
+        let _ = std::fs::remove_file(&seen);
+        let refused: [(&str, Option<&str>, &str, bool, bool, bool); 6] = [
+            ("claude", None, "bypassPermissions", false, false, false),
+            ("claude", Some("not-a-uuid"), "bypassPermissions", false, false, false),
+            ("claude", Some(conversation), "bypassPermissions", true, false, false),
+            ("claude", Some(conversation), "bypassPermissions", false, true, false),
+            ("claude", Some(conversation), "bypassPermissions", false, false, true),
+            ("codex", Some(conversation), "full-access", false, false, false),
+        ];
+        for (agent, resume, mode, fork, adopt_only, kept) in refused {
+            let e = c.start_bypass(agent, &project, resume, &[], None, false, mode, fork, adopt_only, kept, &mine, |_| {}).unwrap_err();
+            assert!(e.contains("only from the lane's own approval menu"), "{agent} {resume:?} {fork} {adopt_only} {kept}: {e}");
+        }
+        // the page's own start sends a mode that skips every ask down the same road, and a start with none never reaches it
+        assert!(c.start_lane_with("claude", &project, None, &[], None, false, Some("bypassPermissions"), false, Some("s9"), false, false, |_| {}).is_err());
+        assert!(c.start_lane_with("codex", &project, Some(conversation), &[], None, false, Some("full-access"), false, Some("s9"), false, false, |_| {}).is_err());
+        assert!(c.start_agent_mine_in("claude", &project, Some(conversation), &[], None, false, Some("bypassPermissions"), &mine, |_| {}).is_err());
+        assert!(c.start_agent_mine_in("codex", &project, None, &[], None, false, Some("full-access"), &mine, |_| {}).is_err());
+        thread::sleep(Duration::from_millis(200));
+        assert!(!seen.exists(), "a refused Bypass started a program");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

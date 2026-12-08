@@ -18,7 +18,8 @@ import { CheckIcon } from "../chat/model/CheckIcon";
 import "../chat/model/model.css";
 import { ArrowUp, ChatIcon, ChevronDown, Popover, TerminalIcon, capsuleOf } from "../ui";
 import { composing } from "../lib/ime";
-import { modesOf, queueOff, steersOf, usageText } from "./controls";
+import { modeHint, modeLabel, modesOf, queueOff, skipsEveryAsk, steersOf, usageText } from "./controls";
+import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { ModelMenu } from "../chat/box/ModelMenu";
 import { ApprovalMenu, DialRows } from "../chat/box/ApprovalMenu";
 import { KIT_LEVELS } from "@manut/member-grants";
@@ -535,7 +536,8 @@ function LiveFoot({ rec }: { rec: SessionRec }) {
 }
 
 /** The session's approval level in the chat box (item 80): the agent's own preset, a quiet label in the composer row
- *  whose menu lists the modes manut offers for the agent (never one that skips approvals or lifts the sandbox), and
+ *  whose menu lists the modes manut offers for the agent (a lane's include Bypass or Full access since item 355: picking one
+ *  opens a card once per lane, `SkipCard`, and the chip takes the warning tone while it is on), and
  *  under them Kit's dial for the session's project, the same setting as the Code page's (code/KitPanel.tsx). An agent
  *  with no presets shows the dial's level. */
 function SessionApproval({ rec, modes: showModes = true }: { rec: SessionRec; modes?: boolean }) {
@@ -543,7 +545,19 @@ function SessionApproval({ rec, modes: showModes = true }: { rec: SessionRec; mo
   const live = rec.status === "running";
   const cur = ss.live[rec.id]?.mode ?? rec.mode;
   // the owner's box (item 251c) lists no mode of the agent's own: its button says the dial's level, as an agent with no presets does
-  const modes = showModes ? modesOf(rec.agent) : [];
+  const modes = showModes ? getSessions().modesFor(rec.id) : [];
+  // the mode that skips every ask the person picked, waiting on its card (item 355); null while no card is open
+  const [asking, setAsking] = useState<string | null>(null);
+  // the chip, which takes the focus back on every way out of the card: the menu row that opened it went with the menu
+  const chip = useRef<HTMLSpanElement>(null);
+  const closeCard = () => {
+    setAsking(null);
+    requestAnimationFrame(() => chip.current?.querySelector<HTMLButtonElement>("button[data-testid]")?.focus());
+  };
+  const pick = (m: string) => {
+    if (skipsEveryAsk(rec.agent, m) && !getSessions().skipConfirmed(rec.id)) setAsking(m);
+    else void getSessions().setMode(rec.id, m);
+  };
   // the agent's own setting, when it asks for nothing or reaches the whole disk: said where the mode is
   const own = ownSetting({ ...ss.live[rec.id], mode: cur });
   const project = useKitProject(rec.cwd);
@@ -555,12 +569,26 @@ function SessionApproval({ rec, modes: showModes = true }: { rec: SessionRec; mo
   // a helper lane runs in its agent's Ask mode, set by the job: its box says so and offers no other (item 102h, rule R3)
   const helper = !!rec.helperOf;
   return (
+    <>
+    {asking && (
+      <SkipCard
+        agent={rec.agent}
+        mode={asking}
+        onCancel={closeCard}
+        onConfirm={() => {
+          closeCard();
+          void getSessions().confirmSkip(rec.id, asking);
+        }}
+      />
+    )}
     <ApprovalMenu
+      wrapRef={chip}
       modes={helper ? [] : modes}
+      agent={rec.agent}
       current={cur}
       own={own ? { words: own, from: t("ctl.own.from", { agent: agentDef(rec.agent).label }) } : null}
       live={!helper && (live || !modes.length)}
-      onPick={(m) => void getSessions().setMode(rec.id, m)}
+      onPick={pick}
       label={helper ? t("helpers.run.modeSet") : t(`kit.level.${careful ? carefulLevel : project.level}`)}
       foot={rec.agent === "codex" ? t("ctl.modeFoot") : undefined}
       testId={modes.length ? "session-mode" : "session-approval"}
@@ -584,6 +612,35 @@ function SessionApproval({ rec, modes: showModes = true }: { rec: SessionRec; mo
         )
       }
     />
+    </>
+  );
+}
+
+/** The card that turns on a mode that skips every ask for one lane (item 355): what then runs unasked, that Kit is not asked, and
+ *  that Manut's own approvals still ask. The focus starts on Cancel; Cancel, Esc and a click outside leave the mode as it was, and
+ *  only Turn on sets it. Exported for its keyboard test. */
+export function SkipCard({ agent, mode, onCancel, onConfirm }: { agent: string; mode: string; onCancel: () => void; onConfirm: () => void }) {
+  const name = modeLabel(mode, agent);
+  return (
+    <ConfirmDialog
+      title={t("ctl.skip.title", { mode: name })}
+      testId="skip-card"
+      onCancel={onCancel}
+      buttons={(primary) => (
+        <>
+          <button ref={primary} type="button" className="upd-dlg-btn primary" onClick={onCancel} data-testid="skip-card-cancel">
+            {t("ctl.skip.cancel")}
+          </button>
+          <button type="button" className="upd-dlg-btn" onClick={onConfirm} data-testid="skip-card-on">
+            {t("ctl.skip.on", { mode: name })}
+          </button>
+        </>
+      )}
+    >
+      <p>{t("ctl.skip.body", { agent: agentDef(agent as SessionRec["agent"]).label })}</p>
+      <p>{t("ctl.skip.still")}</p>
+      <p>{t("ctl.skip.after")}</p>
+    </ConfirmDialog>
   );
 }
 
@@ -1002,6 +1059,9 @@ export function SessionView() {
   // open, so it is never "not looked at" here.
   const laneMark = lane && rec.status === "running" && !rec.paused ? laneMarkOf(laneStatus(laneFactsOf(rec, laneOf(chatKey), turn, needs ? 1 : 0)), false, capsuleOf(c?.turn)) : null;
   const termMark = mode === "terminal" ? terminalMark(rec, ss.unseen[rec.id]) : null;
+  // the mode in force, as the box's chip reads it, when it skips every ask and the agent runs (item 355)
+  const modeNow = ss.live[rec.id]?.mode ?? rec.mode;
+  const skipMode = rec.status === "running" && skipsEveryAsk(rec.agent, modeNow) ? modeNow : undefined;
   const status = rec.paused
     ? t("resume.pausedShort")
     : rec.view === "terminal" && canToggle
@@ -1035,6 +1095,12 @@ export function SessionView() {
           <span className="head-title" data-testid="session-title" title={name}>
             {name}
           </span>
+          {/* Bypass or Full access in force (item 355): the chip's words, marked beside the lane's name while it is on */}
+          {skipMode && (
+            <span className="ss-head-skip" data-testid="session-skip-mark" data-mode={skipMode} title={modeHint(skipMode, rec.agent)}>
+              {modeLabel(skipMode, rec.agent)}
+            </span>
+          )}
           {/* the same order as the row's second line: where, then which agent; the owner's header has neither, nor the request's link */}
           {!ownerHead && (
             <span className="ss-head-path" title={rec.cwd}>

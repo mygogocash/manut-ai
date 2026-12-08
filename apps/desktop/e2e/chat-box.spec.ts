@@ -66,8 +66,9 @@ test.describe("Kit's chat", () => {
     await expect(mode).toHaveText("Ask");
     await mode.click();
     const menu = page.getByTestId("session-mode-menu");
-    await expect(page.getByTestId("session-mode-opt")).toHaveText([/^Ask/, /^Plan/, /^Accept edits/]);
-    await expect(menu).not.toContainText(/bypass|skip|danger/i);
+    // item 355: Claude Code's Auto and Bypass follow its three; Bypass opens a card first (e2e/lane-skip-modes.spec.ts)
+    await expect(page.getByTestId("session-mode-opt")).toHaveText([/^Ask/, /^Plan/, /^Accept edits/, /^Auto/, /^Bypass/]);
+    await expect(menu).not.toContainText(/danger|dontAsk/i);
     await expect(menu.getByTestId("kit-box-level")).toContainText("How much Kit does alone · northlight-portal");
     await expect(page.getByTestId("kit-box-level-asks_every_time")).toHaveAttribute("aria-pressed", "true");
     await expect(menu).toContainText("Going live always asks, at every level.");
