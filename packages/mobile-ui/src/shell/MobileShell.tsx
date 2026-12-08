@@ -249,9 +249,17 @@ export function MobileShell(props: MobileShellProps) {
         <header ref={measured.top} className="ps-top">
           <div className="ps-row">
             <div className="ps-slot">{lead}</div>
-            <h1 ref={props.titleRef} tabIndex={-1} className="pf-title ps-title" data-testid="phone-title" aria-hidden={props.titleHidden || undefined}>
-              {props.title}
-            </h1>
+            {/* One level-one heading a page: where the page draws its own, the title stays in the bar for the eye and the focus
+                handoff but is no heading at all (a div), so the document's heading list has the page's alone. */}
+            {props.titleHidden ? (
+              <div ref={props.titleRef as Ref<HTMLDivElement>} tabIndex={-1} className="pf-title ps-title" data-testid="phone-title" aria-hidden="true">
+                {props.title}
+              </div>
+            ) : (
+              <h1 ref={props.titleRef} tabIndex={-1} className="pf-title ps-title" data-testid="phone-title">
+                {props.title}
+              </h1>
+            )}
             {practice ? <div className="ps-slot ps-slot-practice">{practice}</div> : null}
             {/* With Practice in the row and no page button, the empty end slot gives its width to the title (qaios2). */}
             <div className="ps-slot ps-slot-end" data-empty={(!props.action && !!practice) || undefined}>

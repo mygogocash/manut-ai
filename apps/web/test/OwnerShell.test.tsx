@@ -602,6 +602,16 @@ describe("the page's heading", () => {
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "go" }));
   });
 
+  it("leaves one level-one heading in the document where the page draws its own: Needs you, Workspaces, Your machines", () => {
+    for (const [view, title] of [["needs", s.needsTitle], ["shops", s.shopsTitle], ["mac", "Your machines"]] as const) {
+      const { unmount } = drawWith(<h1>{title}</h1>, view);
+      expect(document.querySelectorAll("h1")).toHaveLength(1);
+      expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(title);
+      expect(screen.getByTestId("phone-title").tagName).not.toBe("H1");
+      unmount();
+    }
+  });
+
   it("is the shell's title when the page draws none", () => {
     drawWith(<p>no heading</p>, "more");
     expect(screen.getAllByRole("heading", { level: 1 }).map((h) => h.textContent)).toEqual([s.shell.more]);
