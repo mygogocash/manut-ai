@@ -25,6 +25,7 @@ export const canvas: Record<keyof typeof en, string> = {
   "canvas.st.failed": "실패: {words}",
   "canvas.st.stopped": "멈춤: {words}",
   "canvas.st.planned": "예정: {words}",
+  "canvas.st.skipped": "건너뜀: {words}",
   "canvas.askStep": "허락을 기다리는 중",
   "canvas.openNeeds": "요청 열기",
   "canvas.needsHint": "요청은 '확인 필요'에 있어요. 답하기 전에는 아무것도 나가지 않아요.",
