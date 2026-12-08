@@ -84,6 +84,7 @@ import { local } from "./ko/local";
 import { look } from "./ko/look";
 import { machine } from "./ko/machine";
 import { machines } from "./ko/machines";
+import { made } from "./ko/made";
 import { make } from "./ko/make";
 import { mark } from "./ko/mark";
 import { mcp } from "./ko/mcp";
@@ -285,6 +286,7 @@ export const ko: Record<Key, string> = {
   ...look,
   ...machine,
   ...machines,
+  ...made,
   ...make,
   ...mark,
   ...mcp,

@@ -1,0 +1,138 @@
+// The list of what the team made (item 237q, MadeList.tsx), drawn from the state it is given: five rows while reading, a failed
+// read with Try again that is not the empty state, the empty state with one way to start, a chip with nothing in it, what the
+// workspace keeps nowhere yet, the next page and its limit, and the item opened beside the list. And the publish ask a Share…
+// opens in Practice, which shows what would be published with its Yes off.
+import { beforeEach, describe, expect, it } from "vitest";
+import { renderToString } from "react-dom/server";
+import { setLang } from "../i18n";
+import { MADE_HELD_MAX, type MadeItem } from "../runtime/made";
+import { withoutTags } from "../withoutTags";
+import { ArtifactsView, type ArtifactsViewProps } from "./ArtifactsPage";
+import { MadeView, type MadeViewProps } from "./MadeList";
+import type { MadeState } from "./made";
+
+const NOW = Date.UTC(2026, 11, 9, 5);
+const words = (html: string) => withoutTags(html).replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ");
+const POST: MadeItem = { id: "p1", kind: "post", title: "Spring teaser", who: "pim", at: NOW / 1000 - 60, status: "draft", body: { format: "text", text: "Spring is here." }, chat: { bot: "pim", job: "j1" } };
+const SHEET: MadeItem = { id: "s1", kind: "sheet", title: "Price list", who: "ton", at: NOW / 1000 - 120, status: "done", body: { format: "rows", rows: [["Item", "Price"], ["Tea", "40"]] }, chat: null };
+const MAKING: MadeItem = { id: "m1", kind: "page", title: "About page", who: "kit", at: NOW / 1000 - 30, status: "making", body: null, chat: null };
+const ready = (over: Partial<Extract<MadeState, { kind: "ready" }>> = {}): MadeState =>
+  ({ kind: "ready", shop: "ws-a", items: [POST, SHEET], next: null, missing: [], older: false, more: "idle", capped: false, ...over });
+
+function draw(over: Partial<MadeViewProps>): string {
+  const noop = () => {};
+  return renderToString(
+    <MadeView state={ready()} chip="all" open={null} nowMs={NOW} copied={false} note={null} canShare nameOf={(b) => b.toUpperCase()}
+      onChip={noop} onOpen={noop} onRetry={noop} onMore={noop} onChat={noop} onCopy={noop} onShare={noop} onAsk={noop} {...over} />,
+  );
+}
+const count = (html: string, id: string) => html.split(`data-testid="${id}"`).length - 1;
+
+beforeEach(() => setLang("en"));
+
+describe("the list's states", () => {
+  it("keeps five rows' shape while reading, and lists nothing", () => {
+    const html = draw({ state: { kind: "reading" } });
+    expect(html).toContain('aria-busy="true"');
+    expect(html.match(/made-skel/g)).toHaveLength(5);
+    expect(count(html, "made-item")).toBe(0);
+  });
+
+  it("says a failed read failed, with Try again, and never says the team made nothing", () => {
+    const html = draw({ state: { kind: "failed", message: "No connection" } });
+    expect(words(html)).toContain("Couldn't load what your team made. No connection");
+    expect(count(html, "made-retry")).toBe(1);
+    expect(count(html, "made-empty")).toBe(0);
+  });
+
+  it("says nothing was made yet with one way to start, only when the list is empty and there is no more", () => {
+    const html = draw({ state: ready({ items: [] }) });
+    expect(words(html)).toContain("Nothing made yet");
+    expect(count(html, "made-ask")).toBe(1);
+    expect(count(draw({ state: ready({ items: [], next: "x" }) }), "made-empty")).toBe(0);
+  });
+
+  it("lists each item with its kind, who made it, and its tag, newest first, a ring for one being made", () => {
+    const html = draw({ state: ready({ items: [MAKING, POST, SHEET] }) });
+    expect(count(html, "made-item")).toBe(3);
+    expect(html).toContain('role="listbox"');
+    expect(words(html)).toContain("PIM ·");
+    expect(html).toContain('data-status="making"');
+    expect(html).toContain('title="Spring teaser"');
+  });
+});
+
+describe("the filter chips", () => {
+  it("are a radio group, the chosen one checked, and filter the list to one kind", () => {
+    const html = draw({ chip: "sheet" });
+    expect(html).toContain('role="radiogroup"');
+    expect(html).toMatch(/aria-checked="true"[^>]*data-chip="sheet"/);
+    expect(count(html, "made-item")).toBe(1);
+    expect(html).toContain('data-id="s1"');
+  });
+
+  it("say a chip with nothing in it is empty, and offer Show all", () => {
+    const html = draw({ chip: "file" });
+    expect(words(html)).toContain("Nothing in Files yet.");
+    expect(count(html, "made-showall")).toBe(1);
+  });
+});
+
+describe("what is not listed", () => {
+  it("names the kinds the workspace keeps nowhere yet", () => {
+    expect(words(draw({ state: ready({ missing: ["page", "sheet"] }) }))).toContain("so they are not listed: Pages, Sheets.");
+  });
+
+  it("offers the next page, says when it failed, and says when the page holds its most", () => {
+    expect(count(draw({ state: ready({ next: "s1" }) }), "made-more")).toBe(1);
+    expect(count(draw({ state: ready({ next: "s1", more: "failed" }) }), "made-more-failed")).toBe(1);
+    const capped = draw({ state: ready({ capped: true }) });
+    expect(words(capped)).toContain(`Showing the newest ${MADE_HELD_MAX}.`);
+    expect(count(capped, "made-more")).toBe(0);
+  });
+});
+
+describe("an item opened beside the list", () => {
+  it("shows the thing itself with Open chat, Copy and Share…", () => {
+    const html = draw({ open: "p1" });
+    expect(count(html, "made-canvas")).toBe(1);
+    expect(words(html)).toContain("Spring is here.");
+    for (const id of ["made-chat", "made-copy", "made-share", "made-close"]) expect(count(html, id), id).toBe(1);
+  });
+
+  it("draws a sheet as a table, never an HTML page's code as a page", () => {
+    expect(draw({ open: "s1" })).toContain("<th scope=\"col\">Item</th>");
+    const page: MadeItem = { ...POST, id: "h1", kind: "page", body: { format: "html", text: "<script>x()</script>" } };
+    const html = draw({ state: ready({ items: [page] }), open: "h1" });
+    expect(html).not.toContain("<script>");
+    expect(html).toContain("&lt;script&gt;");
+  });
+
+  it("offers no Copy or Share for an item still being made, and says who is making it", () => {
+    const html = draw({ state: ready({ items: [MAKING] }), open: "m1" });
+    expect(words(html)).toContain("KIT is still making this.");
+    expect(html).toMatch(/disabled=""[^>]*data-testid="made-copy"/);
+    expect(html).toMatch(/disabled=""[^>]*data-testid="made-share"/);
+  });
+
+  it("holds Share… while another ask is open", () => {
+    expect(draw({ open: "p1", canShare: false })).toMatch(/disabled=""[^>]*data-testid="made-share"/);
+  });
+});
+
+describe("the publish ask a Share… opens in Practice", () => {
+  it("shows what would be published, says Practice publishes nothing, and keeps its Yes off", () => {
+    const noop = () => {};
+    const p: ArtifactsViewProps = {
+      state: { kind: "practice" }, links: [], busy: false, error: null, notice: null, copied: null, nowMs: NOW,
+      ask: { kind: "share", id: "a1", practice: true, plan: { shop: "ws-a", title: "Spring teaser", kind: "markdown", text: "Spring is here.", bytes: 15 } },
+      onShare: noop, onAnswer: noop, onOpen: noop, onCopy: noop, onRemove: noop, onSettings: noop, onRetry: noop,
+    };
+    const html = renderToString(<ArtifactsView {...p} />);
+    expect(words(html)).toContain("Publish “Spring teaser” as a public link?");
+    expect(words(html)).toContain("This is Practice, so nothing is published.");
+    expect(html).toMatch(/disabled=""[^>]*data-testid="art-ask-yes"/);
+    const connected = renderToString(<ArtifactsView {...p} state={{ kind: "ready", shop: "ws-a", publishing: "on" }} ask={{ ...p.ask!, practice: undefined } as ArtifactsViewProps["ask"]} />);
+    expect(connected).not.toMatch(/disabled=""[^>]*data-testid="art-ask-yes"/);
+  });
+});

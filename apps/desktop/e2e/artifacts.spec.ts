@@ -61,6 +61,67 @@ test("publishing links is off until turned on in Settings, and Practice says why
   expect(api).toEqual([]);
 });
 
+// Item 237q: the page lists what the sample team made, of every kind; a chip filters it; an item opens beside the list with Copy,
+// Open chat and Share…; Share… opens the publish ask showing what would be published, whose Yes Practice keeps off; and no request
+// reaches an API path.
+test("lists what the team made, filters it, opens one beside the list, copies it, opens its chat, and Share… asks first", async ({ page, context }) => {
+  const api: string[] = [];
+  page.on("request", (r) => {
+    if (/\/v1\//.test(r.url())) api.push(`${r.method()} ${r.url()}`);
+  });
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.addInitScript(() => localStorage.setItem("manut.artifacts", JSON.stringify({ publish: true })));
+  await page.goto("/");
+  await openMore(page, "artifacts");
+  const list = page.getByTestId("made-list");
+  await expect(list).toBeVisible();
+  for (const kind of ["post", "page", "sheet", "file"]) await expect(list.locator(`[data-kind="${kind}"]`).first()).toBeVisible();
+  await expect(page.getByTestId("made-missing")).toHaveCount(0);
+
+  // a chip filters the list to one kind, and the chips are a radio group
+  await page.locator('[data-testid="made-chip"][data-chip="sheet"]').click();
+  await expect(page.locator('[data-testid="made-chip"][data-chip="sheet"]')).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByTestId("made-item")).toHaveCount(1);
+  await expect(page.getByTestId("made-item")).toHaveAttribute("data-kind", "sheet");
+  // the sheet opens beside the list as a table, and Copy puts its rows on the clipboard
+  await page.getByTestId("made-item").click();
+  await expect(page.getByTestId("made-canvas")).toBeVisible();
+  await expect(page.getByTestId("made-body")).toContainText("INV-0412");
+  await page.getByTestId("made-copy").click();
+  await expect(page.getByTestId("made-copy")).toHaveText("Copied");
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain("Invoice\tClient\tAmount (฿)\nINV-0412\tAnn\t18,500");
+  // Esc closes the canvas and gives focus back to the item's row
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("made-canvas")).toHaveCount(0);
+  await expect(page.getByTestId("made-item")).toBeFocused();
+
+  // back to all, by keyboard, then the post: Share… opens the publish ask with exactly its words, Practice keeps its Yes off
+  await page.locator('[data-testid="made-chip"][data-chip="sheet"]').focus();
+  await page.keyboard.press("Home");
+  await page.locator('[data-testid="made-chip"][data-chip="post"]').click();
+  await page.locator('[data-testid="made-chip"][data-chip="all"]').click();
+  await expect(page.locator('[data-testid="made-chip"][data-chip="all"]')).toHaveAttribute("aria-checked", "true");
+  await page.locator('[data-testid="made-item"][data-kind="post"]').focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("made-canvas")).toContainText("The spring portfolio is almost here.");
+  await page.getByTestId("made-share").click();
+  const ask = page.getByTestId("art-ask");
+  await expect(ask).toHaveAttribute("data-kind", "share");
+  await expect(ask).toContainText("Publish “Spring launch teaser post” as a public link?");
+  await expect(page.getByTestId("art-ask-practice")).toBeVisible();
+  await expect(page.getByTestId("art-ask-yes")).toBeDisabled();
+  await page.getByTestId("art-ask-no").click();
+  await expect(ask).toHaveCount(0);
+  // focus goes back to the Share… that opened the ask
+  await expect(page.getByTestId("made-share")).toBeFocused();
+
+  // Open chat goes to Pim's chat with the job beside it
+  await page.getByTestId("made-chat").click();
+  await expect(page.getByTestId("canvas-title")).toHaveText("Spring launch teaser post");
+  await expect(page.getByTestId("composer").first()).toBeVisible();
+  expect(api).toEqual([]);
+});
+
 // Item 261: Settings › MCP and Skills lists Gemini CLI's and Grok's servers and skills from the shell's list (stood in for here by
 // `__manutAgentConfig`, whose entries carry what the real one must not send: a command, an environment value, a header, a path).
 // Names, sources and states reach the page and nothing else, and the page has no button that changes a server or a skill.
