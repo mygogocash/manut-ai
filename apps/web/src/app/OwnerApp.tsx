@@ -97,7 +97,7 @@ let LazyMacTab = makeLazyMacTab();
 
 /// True when an error is the browser failing to fetch a dynamic import (Chromium, Firefox, Safari and bundler wordings).
 /// A browser keeps that failure in its module map for the document, so only a new document can fetch the URL again.
-export function isChunkLoadError(error: unknown): boolean {
+function isChunkLoadError(error: unknown): boolean {
   const text = error instanceof Error ? `${error.name} ${error.message}` : String(error);
   return /dynamically imported module|importing a module script failed|ChunkLoadError|Loading chunk .* failed/i.test(text);
 }

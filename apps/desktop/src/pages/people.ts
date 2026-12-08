@@ -247,7 +247,7 @@ export const coverReady = (helper: string, day: string, nowMs: number): boolean 
 
 /** The one form or question open in the list: the Invite a helper form (and its live owner approval card once reviewed), or the
  *  question about removing a helper. Nothing is changed until the owner answers it. */
-export type PeopleAsk =
+type PeopleAsk =
   | { kind: "invite"; name: string; contact: string; approval?: InviteApproval | null }
   | { kind: "remove"; helper: string }
   | null;

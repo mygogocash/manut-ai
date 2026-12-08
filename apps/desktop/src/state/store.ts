@@ -204,7 +204,8 @@ export function notifySessionEvent(ev: BridgeEvent, state: AppState, store?: Pic
     ev.event === "approval.request" && shown.ask?.canApprove
       ? () => {
           const target = app();
-          return target ? approveFromNotification(target, note.bot, ev.request_id) : undefined;
+          // the revision the notification was made from, so its Approve never settles words changed since (item 237n)
+          return target ? approveFromNotification(target, note.bot, ev.request_id, ev.revision) : undefined;
         }
       : undefined;
   noteGate.offer(note.bot, empty ? "empty" : asks ? "ask" : "plain", () => void showNote(shown, open, ev.event === "message" && !!ev.watch, approve));
@@ -226,11 +227,14 @@ export async function openPeopleOf(shop: string, store: Pick<Store, "getState" |
  *  or the answer was refused or no word came back, the app comes forward on that card with what happened (a refusal's
  *  words under it), so a notification never swallows an answer. It is one surface among several that can hold an ask's
  *  buttons, so the entry says so (`from`), and refuses it for a lane whose asks another window holds (item 163e). */
-export async function approveFromNotification(store: Pick<Store, "getState" | "actions">, bot: string, requestId: string): Promise<void> {
+export async function approveFromNotification(store: Pick<Store, "getState" | "actions">, bot: string, requestId: string, seenRevision?: number): Promise<void> {
   const chat = store.getState().chats[bot];
   const item = chat?.items.find((i): i is ApprovalItem => i.kind === "approval" && i.request_id === requestId);
   if (item && askOpen(chat.items, item)) {
-    const error = await settleApproval(store, bot, item, "once", undefined, { from: "notification" });
+    // An ask that can be changed (item 237n) is answered at the revision the notification showed: one changed since is refused as
+    // changed, and the app comes forward on its card in the new words.
+    const seen = item.revision !== undefined ? { ...item, revision: seenRevision } : item;
+    const error = await settleApproval(store, bot, seen, "once", undefined, { from: "notification" });
     if (error === null) return;
     noteAsk(requestId, error);
   }

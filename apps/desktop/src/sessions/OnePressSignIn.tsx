@@ -8,7 +8,7 @@ import type { SessionHost } from "./host";
 import { reloadAccounts } from "../settings/accounts/useAccounts";
 
 /** The agents whose sign-in the shell starts with one press: the same two `agent_signin.rs` accepts. */
-export const ONE_PRESS: ReadonlySet<string> = new Set(["claude", "codex"]);
+const ONE_PRESS: ReadonlySet<string> = new Set(["claude", "codex"]);
 
 export type SignInPhase = "idle" | "waiting" | "done" | "not" | "failed";
 

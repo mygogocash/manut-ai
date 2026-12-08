@@ -5,8 +5,8 @@
 import { useSyncExternalStore } from "react";
 import { inTauri } from "../lib/tauri";
 
-export type HelperState = "off" | "unavailable" | "not_running" | "running";
-export type HelperHealth = "unknown" | "healthy" | "degraded";
+type HelperState = "off" | "unavailable" | "not_running" | "running";
+type HelperHealth = "unknown" | "healthy" | "degraded";
 
 export interface HelperStatus {
   /** The saved switch. With it off the page shows nothing of the helper, as before 153. */

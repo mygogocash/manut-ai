@@ -78,11 +78,18 @@ export const COMMAND_SEED: readonly SlashCommand[] = [
 ];
 
 /** What the scripted approval asks for: an outward-facing action, named exactly, as every real one will be. */
+/** The reply's words, which Change may edit (item 237n); the command is always written from the words the ask holds now. */
+const replyTo = (words: string): string => `Reply to Mali by email: "${words}"`;
+const FIRST_WORDS = "Your logo files will arrive tomorrow morning.";
+
 export const APPROVAL_SEED = {
   title: "Send a reply to a client",
-  command: 'Reply to Mali by email: "Your logo files will arrive tomorrow morning."',
+  words: FIRST_WORDS,
+  command: replyTo(FIRST_WORDS),
+  commandOf: replyTo,
   status: "Preparing the reply…",
-  done: (choice: string) => `Sent the reply (approved: ${choice}).`,
+  /** What Nam says once the reply went, naming the words that were sent, so a changed reply shows what went out. */
+  done: (choice: string, words: string = FIRST_WORDS) => `Sent the reply "${words}" (approved: ${choice}).`,
 } as const;
 
 export const CLARIFY_SEED = {

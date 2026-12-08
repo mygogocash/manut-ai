@@ -209,7 +209,7 @@ export async function saveChecked(
 }
 
 /** The longest file name the shell takes, in bytes (workflows.rs `NAME_MAX`). */
-export const FILE_NAME_MAX = 100;
+const FILE_NAME_MAX = 100;
 
 export type RenameCheck = { ok: true; file: string } | { ok: false; why: "name" | "same" | "exists" };
 

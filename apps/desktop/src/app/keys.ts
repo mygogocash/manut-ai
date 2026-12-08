@@ -539,7 +539,9 @@ export function givesWay(keys: Keys, action: KeyAction, c: Chord, mac: boolean):
   if (action !== "new-session" && action !== "new-chat" && action !== "search") return false;
   const defaults = defaultKeys(mac);
   const isDefault = (a: KeyAction, k: Chord) => defaults[a].some((d) => sameChord(k, d));
-  return isDefault(action, c) && KEY_ACTIONS.some((o) => o !== action && keys[o].some((d) => sameChord(c, d)) && !isDefault(o, c));
+  // Another action holds the chord by its effective chords: a saved lane switcher on ⌘P also opens on ⇧⌘P (`held`), and that press
+  // must stay the switcher's, as it was before Search's default came to ⇧⌘P.
+  return isDefault(action, c) && KEY_ACTIONS.some((o) => o !== action && held(o, keys[o]).some((d) => sameChord(c, d)) && !isDefault(o, c));
 }
 
 /** Whether two lists of chords are the same chords in the same order. */

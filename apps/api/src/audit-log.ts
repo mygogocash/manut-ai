@@ -285,7 +285,7 @@ export type AuditSubject = Partial<Record<(typeof AUDIT_SUBJECT_KEYS)[number], s
 /// What an action counted, for the ones that report counts (the webhook walk's page, item 109b): fixed names, each a whole
 /// number, so nothing but a count can be written there.
 const AUDIT_COUNT_KEYS = ["addresses", "resealed", "current", "unreadable", "remaining"] as const;
-export type AuditCounts = Partial<Record<(typeof AUDIT_COUNT_KEYS)[number], number>>;
+type AuditCounts = Partial<Record<(typeof AUDIT_COUNT_KEYS)[number], number>>;
 
 /// Who did it:
 /// - an operator, known only by the Cloudflare Access identity of the request (operators share one bearer key), or

@@ -9,13 +9,9 @@ import { useLaneProjectsRead } from "./KeptLanes";
 import { shownProject, useCodeProject } from "./codeProject";
 import type { SizeScope } from "./workspaceSizes";
 
-/** The project the Code page shows, worked out as Kit's panel works it out, so the page's sizes are the panel's project's. */
-export function useShownCodeProject(): string {
-  return useShownCodeProjectRead().project;
-}
-
-/** The Code page's project, and whether it is settled: false while the lanes' projects (one source of the list) have not been read
- *  yet, when the project shown may still change to one of them. */
+/** The project the Code page shows, worked out as Kit's panel works it out, so the page's sizes are the panel's project's, and
+ *  whether it is settled: false while the lanes' projects (one source of the list) have not been read yet, when the project shown
+ *  may still change to one of them. */
 function useShownCodeProjectRead(): { project: string; settled: boolean } {
   const ss = useSessions();
   const prefs = useFolderPrefs();

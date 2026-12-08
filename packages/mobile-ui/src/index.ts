@@ -4,8 +4,8 @@
 export { MobileHostProvider, useMobileHost, type HostHaptics, type MobileHost, type ShellStart, type WorkspaceChat, type WorkspaceChats, type YourMacProps } from "./host";
 export type { PinnedTab } from "./shell/model";
 export { FRAME_WORD_KEYS, fill, shellWordsOf, type FrameWordKey, type FrameWords, type MobileStrings, type MobileWords } from "./strings/frame";
-export { attachEn, editorWords, fileWords, machineManagementWords, macEn, previewWords, simWords, type MacStrings } from "./strings/mac";
-export { answerOf, ApprovalCard, CommandBox, NoteBanner, QuestionCard, SettledAsk } from "./asks/AskCards";
+export { attachEn, editorWords, fileWords, machineManagementWords, macEn, plainWords, previewWords, simWords, type MacStrings, type PlainWords } from "./strings/mac";
+export { answerOf, ApprovalCard, approvalWords, CommandBox, NoteBanner, PlainFiles, QuestionCard, SettledAsk } from "./asks/AskCards";
 export { MachineActions, NewThread, OperationNote, Picture, SendMessage } from "./mac/MachineWork";
 export { Notify } from "./mac/Notify";
 // The Your Mac tab and its panels (item rfd2 moved them here from apps/web/src/app/mac, so the phone and the web app both

@@ -19,7 +19,7 @@ export interface DevTab {
 }
 
 /** The tab shown of `tabs`: the kept one while it is offered, else the first (a tab whose tools left this Mac falls back). */
-export const shownTab = (tabs: readonly { id: CodeTab }[], kept: CodeTab): CodeTab => (tabs.some((x) => x.id === kept) ? kept : (tabs[0]?.id ?? kept));
+const shownTab = (tabs: readonly { id: CodeTab }[], kept: CodeTab): CodeTab => (tabs.some((x) => x.id === kept) ? kept : (tabs[0]?.id ?? kept));
 
 /** `top` is drawn above every tab's body (the offline line, the terminal helper's card, New project's panel), in the room's column,
  *  which keeps its `data-view` for what reads the view from the page. */

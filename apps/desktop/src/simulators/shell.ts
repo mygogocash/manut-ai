@@ -19,7 +19,7 @@ export type Device = SimDevice;
 export type Listing = SimListing;
 export interface Found { ios: boolean; android: boolean }
 export interface SimPicture { bytes: Uint8Array; width: number; height: number }
-export type SimInput = { kind: "click"; x: number; y: number } | { kind: "text"; text: string };
+type SimInput = { kind: "click"; x: number; y: number } | { kind: "text"; text: string };
 
 /** What the band and the phone's view host need of the shell. */
 export interface SimulatorShell {
@@ -75,7 +75,7 @@ export function refusal(error: unknown): string {
 
 /** The browser's stand-in answers as the shell does, on the wire (a picture as `{mime, data, width, height}`), and every
  *  answer is read again by the same readers as the shell's. */
-export type SimulatorStandIn = { [K in keyof SimulatorShell]?: (...args: Parameters<SimulatorShell[K]>) => Promise<unknown> };
+type SimulatorStandIn = { [K in keyof SimulatorShell]?: (...args: Parameters<SimulatorShell[K]>) => Promise<unknown> };
 type Globals = { __manutSimulators?: SimulatorStandIn };
 const standIn = (): SimulatorStandIn | undefined => (typeof window === "undefined" ? undefined : (window as unknown as Globals).__manutSimulators);
 

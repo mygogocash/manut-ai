@@ -129,6 +129,21 @@ describe("an imported chat, read", () => {
     expect(renderToString(<ReaderView chat="gone" onContinue={noop} onClose={noop} />)).toContain("gpt-read-gone");
     expect(renderToString(<ReaderView chat={toChat(withTools)} onClose={noop} />)).not.toContain("gpt-read-continue");
   });
+
+  it("marks the message a search found, and marks nothing when it is gone (311c)", () => {
+    setLang("en");
+    const chat = toChat(withTools)!;
+    const at = chat.messages.findIndex((m) => m.text.includes("Add up"));
+    const marked = renderToString(<ReaderView chat={chat} onClose={noop} found={{ at: `#${at}`, query: "add up" }} />);
+    expect(marked.match(/data-found="true"/g)).toHaveLength(1);
+    expect(marked).toContain("Found by your search");
+    expect(marked).toContain('aria-current="true"');
+    for (const found of [{ at: `#${chat.messages.length + 3}`, query: "add up" }, { at: `#${at}`, query: "no such words" }, undefined]) {
+      const html = renderToString(<ReaderView chat={chat} onClose={noop} found={found} />);
+      expect(html).not.toContain("data-found");
+      expect(html).not.toContain("Found by your search");
+    }
+  });
 });
 
 describe("Settings' rows", () => {

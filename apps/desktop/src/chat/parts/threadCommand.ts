@@ -8,7 +8,7 @@
 
 export const CHAT_CMD = "./chat";
 /** The old name, listed after `CHAT_CMD` wherever commands are listed. Remove it with the owner's word. */
-export const THREAD_CMD = "./thread";
+const THREAD_CMD = "./thread";
 /** Every name of the command, the current one first: the order the picker lists them in. */
 export const CHAT_COMMANDS = [CHAT_CMD, THREAD_CMD] as const;
 

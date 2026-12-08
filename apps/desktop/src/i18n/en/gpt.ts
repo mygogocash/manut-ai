@@ -81,4 +81,5 @@ export const gpt = {
   "gpt.removing": "Removing…",
   "gpt.removeFailed": "The chat was not removed. It is still in History. Try again.",
   "gpt.searchCapped": "Not every imported message is searched: when there are many chats, or one is very long, the rest is found only by title and last message.",
+  "gpt.foundHere": "Found by your search",
 };

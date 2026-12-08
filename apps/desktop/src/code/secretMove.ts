@@ -39,7 +39,7 @@ export interface SecretMover {
 
 const word = (e: unknown): string => (typeof e === "string" ? e : e instanceof Error ? e.message : "failed");
 
-export class TauriSecretMover implements SecretMover {
+class TauriSecretMover implements SecretMover {
   async ask(folder: string, file: string, name?: string) {
     const { invoke } = await import("@tauri-apps/api/core");
     try {
@@ -63,7 +63,7 @@ export class TauriSecretMover implements SecretMover {
 }
 
 /** No shell here (dev, e2e, Practice): a made-up move of a line it never reads, so the flow can be shown and nothing is written. */
-export class MockSecretMover implements SecretMover {
+class MockSecretMover implements SecretMover {
   private n = 0;
   private readonly asks = new Map<string, MoveAsk>();
   async ask(_folder: string, file: string, name?: string) {

@@ -34,7 +34,7 @@ export const canRemove = (row: Pick<ThreadRow, "kind">): boolean => row.kind ===
 
 /** One message of a thread as `thread.open` and `thread.older` give it. `files` (item 238d2) is on a person's message that carried a
  *  kept text file: its name and its length in characters, never its words. */
-export interface ThreadMessage {
+interface ThreadMessage {
   id: string;
   role: "user" | "assistant";
   text: string;

@@ -53,6 +53,11 @@ data-encoding = "2.11.1"
 # it, under the updater's reqwest), so nothing new is built; `default-features = false` asks for no feature the tree does
 # not already build it with.
 ring = { version = "0.17", default-features = false }
+# The relay's socket in the shell (item 206d, remote_relay.rs) speaks TLS to the API origin with the system's own
+# certificate check. Both crates are already in the tree under the updater's reqwest, at these versions and with these
+# features (ring as the one provider, std, TLS 1.2), so nothing new is built.
+rustls = { version = "0.23", default-features = false, features = ["std", "ring", "tls12"] }
+rustls-platform-verifier = "0.7"
 # Codex writes its finished sessions as `rollout-*.jsonl.zst` (zst.rs, item 106b). A pure-Rust decoder, pinned exactly.
 # `default-features = false, features = ["std"]` leaves out `hash`, which would pull in twox-hash, a crate the tree does
 # not hold: the hash only checks a frame's optional content checksum, and a damaged file is refused here by its decoding

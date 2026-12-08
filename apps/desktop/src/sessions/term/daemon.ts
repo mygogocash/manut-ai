@@ -17,7 +17,7 @@ export const KEPT_GONE = "kept lane unavailable; Resume to continue";
 /** What a quit does with what the helper keeps: ask each time (the default), or keep or stop for good. */
 export type DaemonQuit = "ask" | "keep" | "stop";
 export const DAEMON_QUITS: readonly DaemonQuit[] = ["ask", "keep", "stop"];
-export type DaemonState = "off" | "unavailable" | "not_running" | "running";
+type DaemonState = "off" | "unavailable" | "not_running" | "running";
 
 /** One program the helper keeps. `id` is the helper's own name for it (`s12-` and 16 random digits): the page saves it so it
  *  can take the program up again, and a leftover is never taken for a new one. */
@@ -166,7 +166,7 @@ export function plainModes(): TerminalModesSnapshot {
 
 /** A row's "kept while closed" line is only said for a stay of at least this long: a page that reloaded while the app ran
  *  was not "closed". */
-export const KEPT_LINE_MIN_MS = 60_000;
+const KEPT_LINE_MIN_MS = 60_000;
 
 /** How long a kept program ran while the app was closed, in whole minutes, or null when that was not long enough to say. */
 export function keptMinutes(closedAt: number | undefined, now: number): number | null {

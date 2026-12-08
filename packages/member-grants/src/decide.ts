@@ -1,8 +1,10 @@
 import type { ApprovalKind } from "@manut/approval-core";
 import { inPracticeMode, type Connection } from "./connection";
+import { neverOf } from "./powers";
 import { DEFAULT_ROSTER, isApprovalKind, ownerOf, type Roster } from "./roster";
 
-export type Refusal = "unknown_member" | "unknown_capability" | "unknown_kind";
+/// `never`: the owner set this power of this member to Never (item 237m), so nothing is asked and nothing is done.
+export type Refusal = "unknown_member" | "unknown_capability" | "unknown_kind" | "never";
 
 export type Decision =
   /// A read: no approval needed.
@@ -21,12 +23,17 @@ export type Decision =
 ///
 /// Rules no roster data can change: a write never answers `allowed`, so money and public posts always
 /// ask (or draft in practice); a write whose approval kind is not a known kind is refused.
+///
+/// `choices` is the member's kept record for this workspace (`MemberChoices`, item 237m), as the caller read it at the moment of
+/// use. A power it sets to Never is refused before anything else about the power is looked at, so no ask is made for it. A
+/// missing or unreadable record sets nothing to Never, and nothing in it can make a write answer `allowed`.
 export function decide(
   member: string,
   capability: string,
   connection: Connection | null | undefined,
   now: number,
   roster: Roster = DEFAULT_ROSTER,
+  choices?: unknown,
 ): Decision {
   const who = roster.find((m) => m.id === member);
   if (!who) return { answer: "refused", reason: "unknown_member" };
@@ -37,6 +44,8 @@ export function decide(
     if (!owner) return { answer: "refused", reason: "unknown_capability" };
     return { answer: "not_my_job", member: owner.id };
   }
+
+  if (neverOf(choices).has(mine.id)) return { answer: "refused", reason: "never" };
 
   if (mine.access === "write" && !isApprovalKind(mine.kind)) return { answer: "refused", reason: "unknown_kind" };
 

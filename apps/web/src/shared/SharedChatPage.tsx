@@ -23,7 +23,7 @@ type Phase =
   | { kind: "error" };
 
 /// What a refused read means for the page. Only a 410 says why the link ended; any other answer from the API is the one 404.
-export function phaseOfError(err: unknown): Phase {
+function phaseOfError(err: unknown): Phase {
   if (err instanceof ApiError && err.status === 410) return err.code === "switched_off" ? { kind: "off" } : { kind: "expired" };
   if (err instanceof ApiError && err.status > 0 && err.status < 500 && err.status !== 429) return { kind: "missing" };
   return { kind: "error" };

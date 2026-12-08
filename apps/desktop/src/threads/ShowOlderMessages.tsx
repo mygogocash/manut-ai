@@ -40,7 +40,7 @@ function useOlderMessages(bot: string, thread: string): { ui: OlderUi; show: () 
 
 /** The most pages read for one History hit: 40 pages of 50 messages, 2,000 messages above the newest. Past it the chat stays where it
  *  is, with Show older to go on by hand, so a hit never starts an unbounded read. */
-export const HIT_PAGES_MAX = 40;
+const HIT_PAGES_MAX = 40;
 
 /** The button, drawn while the conversation has older messages than it shows. */
 export function ShowOlderMessages({ bot, thread }: { bot: string; thread: string }) {
