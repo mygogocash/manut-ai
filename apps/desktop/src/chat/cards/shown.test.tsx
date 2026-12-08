@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { renderToString } from "react-dom/server";
 import { setLang } from "../../i18n";
 import type { ApprovalItem } from "../../state/store";
-import Cards from "./Cards.slot";
+import Cards, { MAX_HANDLED_FOCUS, markFocusHandled } from "./Cards.slot";
 
 const ask = (command: string, over: Partial<ApprovalItem> = {}): ApprovalItem => ({
   kind: "approval",
@@ -85,5 +85,23 @@ describe("an approval card's command", () => {
     expect(html).not.toMatch(/[​-‏‪-‮⁦-⁩]/);
     // the closed line too
     expect(renderToString(<Cards bot="agent:proj" item={ask(command, { resolved: "deny" })} />)).not.toMatch(/[‪-‮⁦-⁩]/);
+  });
+});
+
+describe("markFocusHandled", () => {
+  it("deduplicates recent focus sequences and evicts the oldest once past MAX_HANDLED_FOCUS", () => {
+    const base = 100_000;
+    expect(markFocusHandled(base)).toBe(true);
+    // Repeated remount with the same sequence does not re-focus.
+    expect(markFocusHandled(base)).toBe(false);
+    // Filling the remaining slots keeps `base` remembered without eviction.
+    for (let i = 1; i < MAX_HANDLED_FOCUS; i++) {
+      expect(markFocusHandled(base + i)).toBe(true);
+    }
+    expect(markFocusHandled(base)).toBe(false);
+    // Inserting one more sequence evicts `base` (FIFO) while retaining the newer sequences.
+    expect(markFocusHandled(base + MAX_HANDLED_FOCUS)).toBe(true);
+    expect(markFocusHandled(base + 1)).toBe(false);
+    expect(markFocusHandled(base)).toBe(true);
   });
 });

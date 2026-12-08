@@ -37,11 +37,14 @@ use serde::Serialize;
 /// The MCP server's name in Claude Code's configuration: its tools are `mcp__manut-computer__<tool>`.
 pub const SERVER: &str = "manut-computer";
 
-/// The two panes of System Settings the page opens, each a fixed address (the page names only the pane). These are the
+/// The panes of System Settings the page opens, each a fixed address (the page names only the pane). The first two are the
 /// addresses Orca opens for the same two permissions (`native/computer-use-macos/.../main.swift`,
-/// `openAccessibilitySettings` and `openScreenRecordingSettings`; `src/main/ipc/developer-permissions`).
+/// `openAccessibilitySettings` and `openScreenRecordingSettings`; `src/main/ipc/developer-permissions`). The third is the
+/// Files and Folders pane, where macOS lists the folders (Desktop, Documents, Downloads) an app was refused or allowed
+/// (item 324b, the chat column's folder-permission page).
 pub const ACCESSIBILITY_PANE: &str = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
 pub const SCREEN_PANE: &str = "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture";
+pub const FOLDERS_PANE: &str = "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders";
 
 /// What Settings › Computer shows, read without asking the person or macOS for anything.
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]
@@ -58,11 +61,12 @@ pub struct Status {
     pub signed: bool,
 }
 
-/// The address of `pane`, or None for anything but the two panes.
+/// The address of `pane`, or None for anything but the three panes.
 pub fn pane_address(pane: &str) -> Option<&'static str> {
     match pane {
         "accessibility" => Some(ACCESSIBILITY_PANE),
         "screen" => Some(SCREEN_PANE),
+        "folders" => Some(FOLDERS_PANE),
         _ => None,
     }
 }
@@ -96,7 +100,7 @@ pub async fn computer_status() -> Result<Status, String> {
     tauri::async_runtime::spawn_blocking(status).await.map_err(|e| e.to_string())
 }
 
-/// Opens `pane` ("accessibility" or "screen") of System Settings › Privacy & Security, where the person turns Manut AI
+/// Opens `pane` ("accessibility", "screen" or "folders") of System Settings › Privacy & Security, where the person turns Manut AI
 /// on. Grants nothing: only the person can, there.
 #[tauri::command]
 pub async fn computer_open(pane: String) -> Result<(), String> {
@@ -111,12 +115,13 @@ pub async fn computer_open(pane: String) -> Result<(), String> {
 mod tests {
     use super::*;
 
-    /// The page names a pane, never an address, and only the two panes open.
+    /// The page names a pane, never an address, and only the three panes open.
     #[test]
-    fn opens_only_the_two_panes_of_system_settings() {
+    fn opens_only_the_three_panes_of_system_settings() {
+        assert_eq!(pane_address("folders"), Some("x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders"));
         assert_eq!(pane_address("accessibility"), Some("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"));
         assert_eq!(pane_address("screen"), Some("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"));
-        for other in ["", "Accessibility", "microphone", "x-apple.systempreferences:com.apple.preference.security", "https://example.com", "screen "] {
+        for other in ["", "Accessibility", "microphone", "x-apple.systempreferences:com.apple.preference.security", "https://example.com", "screen ", "Folders", "files"] {
             assert_eq!(pane_address(other), None, "{other}");
         }
     }

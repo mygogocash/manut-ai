@@ -28,6 +28,7 @@
 //   else, and no answer is read for more than its fields. The address it was asked for is not kept either; the session
 //   keeps only the tenant the API made of it (`email:` and a hash).
 import { LinkDown, VaultUnavailable, type FetchLike, type SessionVault } from "./shell";
+import { isSafeKey } from "../../lib/safeKey";
 
 /** How long before expiry the access token is replaced. */
 export const REFRESH_EARLY_MS = 5 * 60_000;
@@ -169,7 +170,7 @@ function decodeShops(v: unknown): Record<string, ShopSessionRecord> {
   const out: Record<string, ShopSessionRecord> = {};
   if (!v || typeof v !== "object" || Array.isArray(v)) return out;
   for (const [shop, s] of Object.entries(v as Record<string, unknown>)) {
-    if (!text(shop, MAX_SHOP_ID) || !s || typeof s !== "object") continue;
+    if (!isSafeKey(shop) || !text(shop, MAX_SHOP_ID) || !s || typeof s !== "object") continue;
     const { role, accessToken, expiresAt } = s as Partial<ShopSessionRecord>;
     if ((role !== "owner" && role !== "helper") || !text(accessToken) || typeof expiresAt !== "number" || !Number.isFinite(expiresAt)) continue;
     out[shop] = { role, accessToken, expiresAt };

@@ -82,12 +82,20 @@ export function makeChatFinder(deps: FindDeps): ChatFinder {
   const locate = (): number => {
     if (at) {
       const key = at.key;
-      const here = matches.map((m, i) => ({ m, i })).filter(({ m }) => blocks[m.block]!.key === key);
-      const exact = here.find(({ m }) => m.start === at!.start);
-      if (exact) return exact.i;
-      let best: { m: Match; i: number } | undefined;
-      for (const h of here) if (!best || Math.abs(h.m.start - at.start) < Math.abs(best.m.start - at.start)) best = h;
-      if (best) return best.i;
+      const targetStart = at.start;
+      let bestIdx = -1;
+      let bestDist = Infinity;
+      for (let i = 0; i < matches.length; i++) {
+        const m = matches[i]!;
+        if (blocks[m.block]!.key !== key) continue;
+        if (m.start === targetStart) return i;
+        const dist = Math.abs(m.start - targetStart);
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestIdx = i;
+        }
+      }
+      if (bestIdx >= 0) return bestIdx;
     }
     return Math.min(Math.max(index, 0), matches.length - 1);
   };

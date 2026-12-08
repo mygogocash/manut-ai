@@ -3,12 +3,53 @@
 import { lang, locale, t } from "../i18n";
 import { pad } from "../lib/pad";
 
+/** Cap cached locale date formatters so dynamic locales cannot grow memory without bound. */
+export const MAX_TIME_FORMATTERS = 32;
+type DateFormatKind = "wd-short" | "wd-long" | "md" | "long-day" | "day-cur" | "day-year";
+const DATE_FORMAT_OPTIONS: Record<DateFormatKind, Intl.DateTimeFormatOptions> = {
+  "wd-short": { weekday: "short" },
+  "wd-long": { weekday: "long" },
+  md: { month: "short", day: "numeric" },
+  "long-day": { weekday: "long", month: "long", day: "numeric" },
+  "day-cur": { day: "numeric", month: "long" },
+  "day-year": { day: "numeric", month: "long", year: "numeric" },
+};
+const dateFormatters = new Map<string, Intl.DateTimeFormat>();
+
+function dateFormatter(loc: string, kind: DateFormatKind): Intl.DateTimeFormat {
+  const key = `${loc}\0${kind}`;
+  const cached = dateFormatters.get(key);
+  if (cached) return cached;
+  // Pin the cached formatter to UTC and pass the date's live local Y/M/D at UTC noon so a timezone change on the
+  // machine takes effect immediately without rebuilding Intl.DateTimeFormat on every call.
+  const fmt = new Intl.DateTimeFormat(loc, { ...DATE_FORMAT_OPTIONS[kind], timeZone: "UTC" });
+  if (dateFormatters.size >= MAX_TIME_FORMATTERS) {
+    const oldest = dateFormatters.keys().next().value;
+    if (oldest !== undefined) dateFormatters.delete(oldest);
+  }
+  dateFormatters.set(key, fmt);
+  return fmt;
+}
+
+function formatLocalDate(d: Date, loc: string, kind: DateFormatKind): string {
+  const tMs = d.getTime();
+  // Intl.DateTimeFormat.format throws a RangeError on an invalid Date, while toLocaleDateString returns "Invalid Date",
+  // so a malformed timestamp keeps the non-throwing native path and never reaches the cached formatter.
+  if (Number.isNaN(tMs)) return d.toLocaleDateString(loc, DATE_FORMAT_OPTIONS[kind]);
+  // Date.UTC maps years 0-99 to 1900-1999 before it resolves the day, so 29 Feb of year 0 would become 1 Mar. Setting
+  // year, month and day in one setUTCFullYear call avoids that remap.
+  const utc = new Date(0);
+  utc.setUTCFullYear(d.getFullYear(), d.getMonth(), d.getDate());
+  utc.setUTCHours(12, 0, 0, 0);
+  return dateFormatter(loc, kind).format(utc);
+}
+
 export const hhmm = (d: Date) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
 /** "Mon" / "周一"; "Monday" / "星期一" with `long`. */
-export const weekdayName = (d: Date, long = false) => d.toLocaleDateString(locale(), { weekday: long ? "long" : "short" });
+export const weekdayName = (d: Date, long = false) => formatLocalDate(d, locale(), long ? "wd-long" : "wd-short");
 /** "Nov 2" / "11月2日". */
-export const monthDay = (d: Date) => d.toLocaleDateString(locale(), { month: "short", day: "numeric" });
+export const monthDay = (d: Date) => formatLocalDate(d, locale(), "md");
 
 /** Sidebar time: "now" (<1 min), "14:02" (today), "Mon" (this week), "Nov 2" (older). */
 export function shortTime(ts: number, nowMs = Date.now()): string {
@@ -40,7 +81,7 @@ export function dayTime(atMs: number, nowMs = Date.now()): string {
 }
 
 /** A day in full: "Sunday, November 22" / "11月22日星期日". `atMs` in ms. */
-export const longDay = (atMs: number) => new Date(atMs).toLocaleDateString(locale(), { weekday: "long", month: "long", day: "numeric" });
+export const longDay = (atMs: number) => formatLocalDate(new Date(atMs), locale(), "long-day");
 
 /** "38s", "2m 41s", "1h 4m". */
 export function elapsed(ms: number): string {
@@ -57,5 +98,5 @@ export function elapsed(ms: number): string {
 export function dayText(sec: number, nowMs: number): string {
   const at = new Date(sec * 1000);
   const thisYear = at.getFullYear() === new Date(nowMs).getFullYear();
-  return at.toLocaleDateString(lang() === "en" ? "en-GB" : locale(), { day: "numeric", month: "long", ...(thisYear ? {} : { year: "numeric" }) });
+  return formatLocalDate(at, lang() === "en" ? "en-GB" : locale(), thisYear ? "day-cur" : "day-year");
 }

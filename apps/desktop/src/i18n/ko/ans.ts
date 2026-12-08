@@ -17,4 +17,8 @@ export const ans: Record<keyof typeof en, string> = {
   "ans.failHalfPlain": "답변이 중간에 멈췄어요.",
   "ans.failNone": "답변이 오지 않았어요: {why}",
   "ans.failNonePlain": "답변이 오지 않았어요.",
+  "ans.working": "{name} 작업 중: {line}",
+  "ans.versionOf": "답변 {n} / {m}",
+  "ans.versionPrev": "이전 답변",
+  "ans.versionNext": "다음 답변",
 };

@@ -10,6 +10,8 @@ export const states: Record<keyof typeof en, string> = {
   "states.tryAgain": "다시 시도",
   "states.offline": "오프라인이에요. 다시 연결되면 메시지를 보낼게요.",
   "states.offline.say": "오프라인.",
+  "states.trouble": "Manut AI에 문제가 생겼어요. 팀의 작업은 안전해요.",
+  "states.trouble.say": "Manut AI에 문제가 생겼어요.",
   "states.online.say": "다시 온라인이에요.",
   "states.waitingToSend": "보내기 대기 중",
   "states.onlyCanApprove": "{name}님만 승인할 수 있어요.",

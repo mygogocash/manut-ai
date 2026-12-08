@@ -14,12 +14,22 @@ it("checks a save in Rust and sends the whole list and pane index through shell_
   expect(h.invoke).toHaveBeenCalledWith("shell_start", expect.objectContaining({ cwd: "/project", script, shellId: null }));
   expect(h.invoke.mock.calls.map(([name]) => name)).not.toContain("session_write");
 });
-it("asks the helper to keep only a TERMINALS row's shell, never the bottom panel's (item 153f)", async () => {
+it("asks the helper to keep only a TERMINALS row's shell, and uses keepLocal for a bottom panel shell (items 153f and 214b)", async () => {
   vi.stubGlobal("window", { __TAURI_INTERNALS__: {} });
   const host = getShellHost();
   h.invoke.mockClear();
   await host.start("/project", 80, 24, () => {}, () => {});
+  await host.start("/project", 80, 24, () => {}, () => {}, undefined, undefined, "local");
   await host.start("/project", 80, 24, () => {}, () => {}, undefined, undefined, true);
-  const kept = h.invoke.mock.calls.filter(([name]) => name === "shell_start").map(([, args]) => (args as { kept: boolean }).kept);
-  expect(kept).toEqual([false, true]);
+  const flags = h.invoke.mock.calls
+    .filter(([name]) => name === "shell_start")
+    .map(([, args]) => {
+      const a = args as { kept: boolean; keepLocal: boolean };
+      return [a.kept, a.keepLocal];
+    });
+  expect(flags).toEqual([
+    [false, false],
+    [false, true],
+    [true, false],
+  ]);
 });

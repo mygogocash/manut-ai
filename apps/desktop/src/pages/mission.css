@@ -415,6 +415,13 @@
 .actv .kept {
   margin-left: auto;
 }
+/* Polite confirmation after an Activity CSV save (item 237v, more.md:214). */
+.actv .act-saved {
+  margin: 0;
+  color: var(--ink);
+  font-size: var(--fs-13);
+  font-weight: 500;
+}
 
 /* The list of events, and the details beside it. */
 .actv .split {

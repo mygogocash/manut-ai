@@ -151,6 +151,12 @@ it("shows what a machine sent and never runs it: markdown as plain text, a pictu
   expect(markdown).toContain("&lt;ScRiPt&gt;");
   const picture = renderToString(<RemoteFileView file={{ path: "logo.png", kind: "image", content: "data:image/png;base64,AAAA", cut: false }} />);
   expect(picture).toContain("<img src=\"data:image/png;base64,AAAA\"");
+  // Reject non-allowlisted image sources (external URLs, SVG data URLs, javascript:) as binary placeholders.
+  for (const bad of ["https://evil.example/pixel.png", "data:image/svg+xml;base64,PHN2Zz4=", "javascript:alert(1)"]) {
+    const rejected = renderToString(<RemoteFileView file={{ path: "x.png", kind: "image", content: bad, cut: false }} />);
+    expect(rejected, bad).not.toContain("<img");
+    expect(rejected, bad).toContain('data-testid="machine-file-binary"');
+  }
   const binary = renderToString(<RemoteFileView file={{ path: "a.bin", kind: "binary", content: "", cut: false }} />);
   expect(binary).not.toMatch(/<pre|<img/);
   expect(binary).toContain(t("files.binary"));

@@ -17,4 +17,8 @@ export const ans: Record<keyof typeof en, string> = {
   "ans.failHalfPlain": "这条回答中途停止了。",
   "ans.failNone": "没有收到回答：{why}",
   "ans.failNonePlain": "没有收到回答。",
+  "ans.working": "{name} 正在处理：{line}",
+  "ans.versionOf": "第 {n} 个回答，共 {m} 个",
+  "ans.versionPrev": "上一个回答",
+  "ans.versionNext": "下一个回答",
 };

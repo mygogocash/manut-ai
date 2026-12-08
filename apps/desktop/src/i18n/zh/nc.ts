@@ -12,6 +12,7 @@ export const nc: Record<keyof typeof en, string> = {
   "nc.chat": "聊天",
   "nc.make": "和 {kit} 一起做",
   "nc.needsNet": "需要网络连接",
+  "nc.troubleWait": "正在等待 Manut AI 恢复",
   "nc.offline": "你已离线。输入的内容会留在这里，等你重新连接。",
   "nc.ph.chat": "问 {name} 任何事",
   "nc.ph.make": "想让 {kit} 做什么？",
