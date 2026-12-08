@@ -6,18 +6,16 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 15, ready to build 1, waiting on another item 7, waiting on the owner 23, later 23, parked 4.
+In flight 12, ready to build 1, waiting on another item 7, waiting on the owner 23, later 23, parked 4.
 
-## In flight (15)
+## In flight (12)
 
 Started on a branch and not merged; the lead reviews each before it merges.
 
 | Item | Branch | What | Model |
 | --- | --- | --- | --- |
 | 206d | `feat/phone-roads-rust` | The phone's roads, the API origin and the simulator acts in the desktop's Rust core (after 206c): the relay's socket (its hello signed by the relay key the shell already ... | Opus |
-| 237l | `feat/member-page` | A team member's own page, and Add a member from ⌘K (237d; the canvas's Member and Search boards, `docs/design/redesign/flows/team.md:16`): a tile on the Team page opens ... | Sonnet |
 | 237m | `feat/member-never` | A member's power set to Never, and back to Asks first (237d; the canvas's Member board, `docs/design/redesign/flows/team.md:61`): the other answers are drawn and cannot ... | Opus |
-| 237n | `feat/ask-change` | The approval card's Change and Ask again (237d; the canvas's StatesApproval, `docs/design/redesign/flows/approvals.md:61`, `:145`): Change edits the words of a waiting ... | Opus |
 | 237p | `feat/allowance-offer` | A member's allowance offer on the Manut page (237d; the canvas's "earned trust" on Team, KitApproval and Map; `docs/design/redesign/flows/approvals.md:163-181`, "An ... | Opus |
 | 237q | `feat/artifacts-all` | Artifacts as everything the team made (237d; the canvas's Artifacts board, `docs/design/redesign/flows/more.md:31`): the page lists only the public links today ... | Opus |
 | 237t | `feat/routine-words` | A routine said in the owner's own words, and each routine's last run (237d; the canvas's Brain and StatesCustomize boards, `docs/design/redesign/flows/more.md:255-264`) ... | Opus |
@@ -25,7 +23,6 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | 263 | `feat/acp-env` | The ACP agents, the rest (row 101c, `docs/t3code-parity.md:47`, `docs/code-editor.md:953`): registry entries that need environment variables offered with a card for ... | Opus |
 | 304c | `feat/buddy-roads-rest` | The rest of Buddy's roads (304b): where the allowance answers in Connected, whose Buddy chat is the workspace's kept conversation on `/v1/chat/messages` (the owner's ... | Opus |
 | 309c | `feat/mac-plain-titles` | The Mac tab's plain approval titles (left by 309): the phone receives the ask over the relay (`remote/project.ts`) and draws the Mac's raw title with its own words ... | Opus |
-| 311c | `feat/import-open-at` | An imported chat opens at the message a search found (311b's History row shows the matching line, but the read-only reader opens at the top): scroll the reader to that ... | Sonnet |
 | 331d | `feat/phone-share-sheet` | Share a chat as a read-only link, the rest (#550): the phone's share sheet, and a helper sharing a chat they made (Buddy's chats are all the owner's, so a helper is ... | Sonnet |
 | 331k | `feat/phone-share-sheet` | The phone's share entry in a chat's row menu (#550): opens the same ask as the share sheet (`chatLinkAsk`, `chatLinkDecide` in `packages/mobile-ui`), from a row of the ... | Sonnet |
 | 342d | `feat/phone-pass-on` | Pass on in the phone's `CloudAsk` (the part of 342 left over): the web's `ManutThread.tsx` offers `pass-on` when a helper cannot decide an ask, but the phone's ... | Sonnet |
