@@ -35,6 +35,10 @@
 //
 // Nothing here touches the DOM, the store or the shell, so the API's tests run it against the real relay object in
 // workerd, and the desktop's tests against a fake socket.
+//
+// Since item 206d the desktop app does not use this class: the shell holds the socket (src-tauri/src/remote_relay.rs,
+// driven through shellRelay.ts), so a phone's session outlives a reload of the page. It stays for the web build's preview
+// and the tests that hand in no shell, and its message handling (`dispatchRelayMessage`, `readyLists`) is shared.
 
 import type { ApnsTarget } from "@manut/remote-channel";
 import type { LiveCounts } from "./live";
@@ -168,7 +172,7 @@ function readJson(text: string): Record<string, unknown> | null {
 
 /** The relay's `pushToken` for `id` (item 241): its token and environment, or no token to take it away; since item 242
  *  with the app's Live Activity tokens it has, a relay before which ignores them. */
-function pushTokenMessage(id: string, target: ApnsTarget | null): Record<string, unknown> {
+export function pushTokenMessage(id: string, target: ApnsTarget | null): Record<string, unknown> {
   if (target === null) return { t: "pushToken", v: 1, id, token: null };
   return { t: "pushToken", v: 1, id, token: target.token, env: target.env, ...(target.start ? { start: target.start } : {}),
     ...(target.activity ? { activity: target.activity } : {}) };
@@ -181,12 +185,77 @@ const hookIds = (value: unknown): string[] => (Array.isArray(value) ? value.filt
 /** Item 109b: the version an answer names, or null when it names none it could have made. */
 const askOf = (value: unknown): string | null => (typeof value === "string" && HOOK_ASK.test(value) ? value : null);
 
+/** What a `ready` says of webhook addresses (items 109 and 109b): no list says the relay takes none now, and no
+ *  `unreadable` says none is. Shared with the shell's socket (item 206d, shellRelay.ts), which hands the page its `ready`. */
+export function readyLists(message: Record<string, unknown>): { hooks: string[] | null; unreadable: string[] } {
+  const hooks = Array.isArray(message.hooks) ? hookIds(message.hooks) : null;
+  return { hooks, unreadable: hooks ? hookIds(message.unreadable) : [] };
+}
+
+/** The relay's messages that are neither a stream's nor the hello's, to `events`: a push address or token it forgot,
+ *  a delivery, the unreadable list, a webhook answer, an acknowledgement and a Live Activity refusal. Shared with the
+ *  shell's socket (item 206d, shellRelay.ts), which hands the page each of these as the relay sent it. */
+export function dispatchRelayMessage(message: Record<string, unknown>, events: LinkEvents): void {
+  if (message.v !== 1) return;
+  if (message.t === "webpush" && message.endpoint === null && typeof message.id === "string" && DEVICE_ID.test(message.id)) {
+    events.onPushGone?.(message.id, "webpush");
+  } else if (message.t === "pushToken" && message.token === null && typeof message.id === "string" && DEVICE_ID.test(message.id)) {
+    events.onPushGone?.(message.id, "pushToken");
+  } else if (message.t === "delivery") {
+    const delivery = parseDelivery(message);
+    if (delivery) events.onDelivery?.(delivery);
+  } else if (message.t === "unreadable" && Array.isArray(message.ids)) {
+    events.onUnreadable?.(hookIds(message.ids));
+  } else if (message.t === "hook" && typeof message.id === "string" && HOOK_ID.test(message.id)) {
+    events.onHookAnswer?.(message.id, "kept", askOf(message.ask));
+  } else if (message.t === "error" && typeof message.id === "string" && HOOK_ID.test(message.id) && typeof message.code === "string" &&
+      HOOK_ERRORS.has(message.code)) {
+    events.onHookAnswer?.(message.id, message.code as HookAnswer, askOf(message.ask));
+  } else if (message.t === "confirmed" && typeof message.id === "string" && HOOK_ID.test(message.id) && askOf(message.ask) !== null) {
+    events.onConfirmed?.(message.id, message.ask as string);
+  } else if (message.t === "reverted" && typeof message.id === "string" && HOOK_ID.test(message.id) && askOf(message.ask) !== null) {
+    events.onReverted?.(message.id, message.ask as string);
+  } else if (message.t === "error" && (message.code === "activity_limit" || message.code === "activity_failed")) {
+    // Item 242: counts that did not reach the phone would leave its Live Activity as it was, an end included, so they go
+    // again later.
+    events.onActivityRefused?.();
+  }
+  // `error` (`device_limit`, `push_address`, `push_token`, `push_limit`) and anything newer are not acted on: the Mac
+  // keeps at most seven phones and a door, checks an address or a token before it sends one, and pushes far less often
+  // than the relay allows.
+}
+
+/** What the host asks of the relay's road, whichever holds the socket: the page (`RelayLink`) or the shell (item 206d,
+ *  `ShellRelayLink` in shellRelay.ts). */
+export interface RelayRoad {
+  readonly state: LinkState;
+  readonly isReady: boolean;
+  start(): void;
+  stop(): void;
+  allowDevice(id: string, tokenHash: string): void;
+  revokeDevice(id: string): void;
+  setWebPush(id: string, endpoint: string | null): void;
+  setApnsToken(id: string, target: ApnsTarget | null): void;
+  push(devices: readonly string[]): boolean;
+  activity(counts: LiveCounts): boolean;
+  setPresence(state: RelayPresence, at: number): void;
+  keepHook(id: string, kind: HookKind, secret: string, ask: string): boolean;
+  dropHook(id: string): boolean;
+  confirmHook(id: string, ask: string): boolean;
+  revertHook(id: string, ask: string): boolean;
+  taken(hook: string, id: string): void;
+  sendFrame(stream: number, payload: Uint8Array): boolean;
+  closeStream(stream: number): void;
+  /** One whole message for a phone's session the shell answers (item 206d); the page's own link has none. */
+  sendMessage?(stream: number, session: number, message: Uint8Array): Promise<void>;
+}
+
 /** The string the Mac signs for the relay's challenge, exactly as `verifyHostHello` in `apps/api/src/relay.ts` checks it. */
 export function challengeMessage(hostId: string, nonce: string): string {
   return `gospark-relay-v1|host|${hostId}|${nonce}`;
 }
 
-export class RelayLink {
+export class RelayLink implements RelayRoad {
   readonly #url: string;
   readonly #identity: HostIdentity;
   readonly #connect: SocketFactory;
@@ -427,8 +496,7 @@ export class RelayLink {
         const devices = message?.devices;
         if (message?.t !== "ready" || message.v !== 1 || !Array.isArray(devices)) return this.#fail(socket, null);
         // Item 109: no list says the relay takes no webhook addresses now. Item 109b: no `unreadable` says none is.
-        const hooks = Array.isArray(message.hooks) ? hookIds(message.hooks) : null;
-        const unreadable = hooks ? hookIds(message.unreadable) : [];
+        const { hooks, unreadable } = readyLists(message);
         return this.#onReady(devices.filter((d): d is string => typeof d === "string" && DEVICE_ID.test(d)), hooks, unreadable);
       }
       if (typeof data === "string") return this.#relayMessage(data);
@@ -492,36 +560,13 @@ export class RelayLink {
       this.#events.onOpen(message.stream, message.device);
     } else if (message.t === "close" && isStream(message.stream)) {
       if (this.#streams.delete(message.stream)) this.#events.onClose(message.stream, typeof message.reason === "string" ? message.reason : "closed");
-    } else if (message.t === "webpush" && message.endpoint === null && typeof message.id === "string" && DEVICE_ID.test(message.id)) {
-      // The relay forgot this address because its push service said it is gone: it is not sent again.
-      this.#webPush.delete(message.id);
-      this.#events.onPushGone?.(message.id, "webpush");
-    } else if (message.t === "pushToken" && message.token === null && typeof message.id === "string" && DEVICE_ID.test(message.id)) {
-      // The relay forgot this token because APNs said it is no longer active (item 241): it is not sent again.
-      this.#apns.delete(message.id);
-      this.#events.onPushGone?.(message.id, "pushToken");
-    } else if (message.t === "delivery") {
-      const delivery = parseDelivery(message);
-      if (delivery) this.#events.onDelivery?.(delivery);
-    } else if (message.t === "unreadable" && Array.isArray(message.ids)) {
-      this.#events.onUnreadable?.(hookIds(message.ids));
-    } else if (message.t === "hook" && typeof message.id === "string" && HOOK_ID.test(message.id)) {
-      this.#events.onHookAnswer?.(message.id, "kept", askOf(message.ask));
-    } else if (message.t === "error" && typeof message.id === "string" && HOOK_ID.test(message.id) && typeof message.code === "string" &&
-        HOOK_ERRORS.has(message.code)) {
-      this.#events.onHookAnswer?.(message.id, message.code as HookAnswer, askOf(message.ask));
-    } else if (message.t === "confirmed" && typeof message.id === "string" && HOOK_ID.test(message.id) && askOf(message.ask) !== null) {
-      this.#events.onConfirmed?.(message.id, message.ask as string);
-    } else if (message.t === "reverted" && typeof message.id === "string" && HOOK_ID.test(message.id) && askOf(message.ask) !== null) {
-      this.#events.onReverted?.(message.id, message.ask as string);
-    } else if (message.t === "error" && (message.code === "activity_limit" || message.code === "activity_failed")) {
-      // Item 242: counts that did not reach the phone would leave its Live Activity as it was, an end included, so they go
-      // again later.
-      this.#events.onActivityRefused?.();
+    } else {
+      // The relay forgot an address its push service said is gone, or a token APNs said is no longer active: it is not
+      // sent again.
+      if (message.t === "webpush" && message.endpoint === null && typeof message.id === "string") this.#webPush.delete(message.id);
+      if (message.t === "pushToken" && message.token === null && typeof message.id === "string") this.#apns.delete(message.id);
+      dispatchRelayMessage(message, this.#events);
     }
-    // `error` (`device_limit`, `push_address`, `push_token`, `push_limit`) and anything newer are not acted on: the Mac
-    // keeps at most seven phones and a door, checks an address or a token before it sends one, and pushes far less often
-    // than the relay allows.
   }
 
   #frame(bytes: Uint8Array): void {

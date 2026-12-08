@@ -258,10 +258,10 @@ describe("shellGate", () => {
     expect(await gate.file!("n", "t")).toEqual({ refused: "not_taken" });
   });
 
-  it("offers the shell's passkey check for a server's origin (item 206b)", async () => {
+  it("offers the shell's passkey check, bound to the origin the shell kept and never one the page names (items 206b, 206d)", async () => {
     const said: string[] = [];
     const gate = shellGate(async <T,>(cmd: string) => { said.push(cmd); return undefined as T; });
-    gate.challenges!("https://dev.manut.xyz");
+    gate.challenges!();
     await Promise.resolve();
     expect(said).toEqual(["remote_passkey_begin"]);
   });
@@ -293,15 +293,16 @@ function fakeShell(answers: Record<string, (args: Record<string, unknown> | unde
 describe("shellChallenges (item 206b)", () => {
   it("tells the shell the server's origin before anything, and issues nothing when it refused it", async () => {
     const ok = fakeShell({ remote_passkey_issue: () => ({ id: NONCE, expiresAt: 61_000 }) });
-    const challenges = shellChallenges(ok.invoke, "https://dev.manut.xyz");
+    const challenges = shellChallenges(ok.invoke);
     const issued = await challenges.issue(BINDING, 0);
     expect(ok.said.map(([cmd]) => cmd)).toEqual(["remote_passkey_begin", "remote_passkey_issue"]);
-    expect(ok.said[0]![1]).toEqual({ origin: "https://dev.manut.xyz" });
+    // The page names no origin: the shell binds the check to the one it kept when the switch turned on (item 206d).
+    expect(ok.said[0]![1]).toBeUndefined();
     expect(ok.said[1]![1]).toEqual({ binding: BINDING });
     // The nonce is the shell's, and the bytes the phone signs are recomputed from it as the phone does.
     expect(issued).toEqual({ id: NONCE, nonce: fromBase64Url(NONCE), challenge: await decisionChallenge(fromBase64Url(NONCE), BINDING), expiresAt: 61_000 });
     const refused = fakeShell({ remote_passkey_begin: () => { throw "invalid"; } });
-    const none = shellChallenges(refused.invoke, "http://evil.example");
+    const none = shellChallenges(refused.invoke);
     await expect(none.issue(BINDING, 0)).rejects.toThrow(RemoteChannelError);
     expect(refused.said.map(([cmd]) => cmd)).toEqual(["remote_passkey_begin"]);
     expect(await none.verify(ANSWER, CONTEXT)).toEqual({ ok: false, refused: "unknown" });
@@ -310,16 +311,16 @@ describe("shellChallenges (item 206b)", () => {
   it("says busy when the shell's share is full, and invalid for anything else it says or a reply that is no challenge", async () => {
     for (const [thrown, problem] of [["busy", "busy"], ["invalid", "invalid"], ["unknown_device", "invalid"], [new Error("ipc"), "invalid"]] as const) {
       const shell = fakeShell({ remote_passkey_issue: () => { throw thrown; } });
-      const error = await shellChallenges(shell.invoke, "https://dev.manut.xyz").issue(BINDING, 0).catch((e: unknown) => e);
+      const error = await shellChallenges(shell.invoke).issue(BINDING, 0).catch((e: unknown) => e);
       expect(error instanceof RemoteChannelError && error.problem).toBe(problem);
     }
     const odd = fakeShell({ remote_passkey_issue: () => ({ id: 42 }) });
-    await expect(shellChallenges(odd.invoke, "https://dev.manut.xyz").issue(BINDING, 0)).rejects.toThrow(RemoteChannelError);
+    await expect(shellChallenges(odd.invoke).issue(BINDING, 0)).rejects.toThrow(RemoteChannelError);
   });
 
   it("sends the answer's bytes as base64url with the device its channel proved, never the page's passkey, and passes the shell's verdict on", async () => {
     const shell = fakeShell({ remote_passkey_verify: () => ({ binding: BINDING, signCount: 7 }) });
-    const challenges = shellChallenges(shell.invoke, "https://dev.manut.xyz");
+    const challenges = shellChallenges(shell.invoke);
     expect(await challenges.verify(ANSWER, CONTEXT)).toEqual({ ok: true, binding: BINDING, signCount: 7 });
     const sent = shell.said.find(([cmd]) => cmd === "remote_passkey_verify")![1]!;
     expect(sent).toEqual({ device: DEVICE, answer: { challengeId: NONCE, requestId: "req-1", revision: 2, optionId: "once", credentialId: "AQ", clientDataJSON: "Ag", authenticatorData: "Aw", signature: "BA" } });
@@ -329,25 +330,25 @@ describe("shellChallenges (item 206b)", () => {
   it("passes each refusal word on, and refuses as unknown, spending the challenge, whatever else the shell says or does", async () => {
     for (const word of ["expired", "other_choice", "bad_signature", "no_verification", "counter", "unknown_device"]) {
       const shell = fakeShell({ remote_passkey_verify: () => { throw word; } });
-      expect(await shellChallenges(shell.invoke, "https://dev.manut.xyz").verify(ANSWER, CONTEXT)).toEqual({ ok: false, refused: word });
+      expect(await shellChallenges(shell.invoke).verify(ANSWER, CONTEXT)).toEqual({ ok: false, refused: word });
       expect(shell.said.some(([cmd]) => cmd === "remote_passkey_spend")).toBe(false);
     }
     for (const said of [() => { throw "keychain /Users/someone"; }, () => ({ binding: BINDING }), () => ({ signCount: 1 }), () => null]) {
       const shell = fakeShell({ remote_passkey_verify: said });
-      expect(await shellChallenges(shell.invoke, "https://dev.manut.xyz").verify(ANSWER, CONTEXT)).toEqual({ ok: false, refused: "unknown" });
+      expect(await shellChallenges(shell.invoke).verify(ANSWER, CONTEXT)).toEqual({ ok: false, refused: "unknown" });
     }
     const unread = fakeShell({ remote_passkey_verify: () => { throw "invalid args `answer`"; } });
-    await shellChallenges(unread.invoke, "https://dev.manut.xyz").verify(ANSWER, CONTEXT);
+    await shellChallenges(unread.invoke).verify(ANSWER, CONTEXT);
     expect(unread.said.at(-1)).toEqual(["remote_passkey_spend", { id: NONCE, device: DEVICE }]);
     // Fields that are not bytes never reach the shell's check, and still spend the challenge.
     const garbled = fakeShell({});
-    expect(await shellChallenges(garbled.invoke, "https://dev.manut.xyz").verify({ ...ANSWER, signature: "MEUC" as unknown as Uint8Array }, CONTEXT)).toEqual({ ok: false, refused: "malformed" });
+    expect(await shellChallenges(garbled.invoke).verify({ ...ANSWER, signature: "MEUC" as unknown as Uint8Array }, CONTEXT)).toEqual({ ok: false, refused: "malformed" });
     expect(garbled.said.map(([cmd]) => cmd)).toEqual(["remote_passkey_begin", "remote_passkey_spend"]);
   });
 
   it("spends and revokes in the shell, and never throws for either", async () => {
     const shell = fakeShell({ remote_passkey_spend: () => { throw new Error("gone"); }, remote_passkey_revoke: () => { throw new Error("gone"); } });
-    const challenges = shellChallenges(shell.invoke, "https://dev.manut.xyz");
+    const challenges = shellChallenges(shell.invoke);
     expect(() => { challenges.spend(NONCE, DEVICE); challenges.revoke(DEVICE); }).not.toThrow();
     await Promise.resolve();
     expect(shell.said.slice(1)).toEqual([["remote_passkey_spend", { id: NONCE, device: DEVICE }], ["remote_passkey_revoke", { device: DEVICE }]]);
@@ -355,8 +356,8 @@ describe("shellChallenges (item 206b)", () => {
 });
 
 /** The page's `DecisionChallenges` behind the shell's interface, noting each call, as a stand-in for the shell's check. */
-function noted(calls: string[], origin: string): Challenges {
-  calls.push(`begin ${origin}`);
+function noted(calls: string[]): Challenges {
+  calls.push("begin");
   const page = new DecisionChallenges();
   return {
     issue: (binding, now) => { calls.push("issue"); return page.issue(binding, now); },
@@ -370,11 +371,11 @@ describe("the passkey check in the core (item 206b)", () => {
   it("issues and checks every challenge through the shell once the server begins, and drops a phone's at Unpair", async () => {
     const core = standInCore();
     const checks: string[] = [];
-    core.challenges = (origin) => noted(checks, origin);
+    core.challenges = () => noted(checks);
     const { start, work } = workDeps();
     const h = macHarness({ work, core });
     await turnOn(h);
-    expect(checks).toEqual([`begin ${RP.origin}`]);
+    expect(checks).toEqual(["begin"]);
     const phone = (await pairPhone(h)).phone;
     await h.remote.setLevel(phone.deviceId!, "work");
     const session = await phone.connect();
@@ -383,7 +384,7 @@ describe("the passkey check in the core (item 206b)", () => {
     expect(challenge.t).toBe("challenge");
     expect(await session.request({ ...START, passkey: await proof(phone, challenge) })).toMatchObject({ t: "done" });
     expect(start).toHaveBeenCalledTimes(1);
-    expect(checks).toEqual([`begin ${RP.origin}`, "issue", "verify"]);
+    expect(checks).toEqual(["begin", "issue", "verify"]);
     await h.remote.unpair(phone.deviceId!);
     expect(checks).toContain("revoke");
     h.remote.turnOff();
@@ -392,7 +393,7 @@ describe("the passkey check in the core (item 206b)", () => {
   it("keeps the page's own checks before the shell's: an answer from a phone the page holds no passkey for never reaches it", async () => {
     const core = standInCore();
     const checks: string[] = [];
-    core.challenges = (origin) => noted(checks, origin);
+    core.challenges = () => noted(checks);
     const h = macHarness({ core });
     await turnOn(h);
     const phone = (await pairPhone(h)).phone;

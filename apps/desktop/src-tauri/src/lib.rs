@@ -79,6 +79,7 @@ mod local_door;
 mod local_socket;
 mod remote_keys;
 mod remote_channel;
+mod remote_relay;
 mod remote_gate;
 mod remote_passkey;
 #[cfg(all(test, unix))]
@@ -778,16 +779,34 @@ async fn remote_keys_read() -> Result<Option<String>, String> {
 }
 
 /// The shell's own record of "Reach this Mac from your phone": the page turns it on after the person's consent and off
-/// with the switch. Off, the shell gives no K, signs nothing and adds no phone.
+/// with the switch. Off, the shell gives no K, signs nothing, adds no phone and keeps no relay socket. Turned on, it keeps
+/// `origin` as the one API origin the relay's socket and the passkey check bind to (item 206d, remote_relay.rs), until it
+/// turns off; an origin the relay does not live at is refused (`invalid`) and the switch stays as it was. A different
+/// origin while on ends everything bound to the old one, as turning off and on again would.
 #[tauri::command]
-fn remote_switch(on: bool) {
-    remote_keys::gate().set_switch(on);
-    // Work's grace never outlives the switch (item 206, remote_gate.rs): turned on again, every channel asks anew.
-    if !on {
-        remote_gate::reset();
-        // Nor does any session (item 206c): turned on again, every phone says its hello anew.
-        remote_channel::reset();
+fn remote_switch(webview: tauri::Webview, on: bool, origin: Option<String>) -> Result<(), String> {
+    remote_relay::main_only(&webview)?;
+    if on {
+        let origin = origin.ok_or_else(|| remote_channel::word::INVALID.to_string())?;
+        if remote_relay::keep_origin(&origin)? {
+            end_remote_sessions();
+        }
+        remote_keys::gate().set_switch(true);
+        return Ok(());
     }
+    remote_keys::gate().set_switch(false);
+    remote_relay::forget_origin();
+    end_remote_sessions();
+    Ok(())
+}
+
+/// Everything a switch's turning off ends: Work's grace (item 206, remote_gate.rs), every session (item 206c) and the
+/// relay's socket with its sessions (item 206d). Turned on again, every channel asks anew and every phone says its hello
+/// anew.
+fn end_remote_sessions() {
+    remote_relay::stop();
+    remote_gate::reset();
+    remote_channel::reset();
 }
 
 /// Opens (for at most five minutes, only while the switch is on) or closes the shell's window for adding one phone, while
@@ -3235,7 +3254,7 @@ pub fn run() {
 }
 
 /// The label of the app's own window (tauri.conf.json's window, which names none).
-const MAIN: &str = "main";
+pub(crate) const MAIN: &str = "main";
 
 /// Whether the window `label` may call an application command: the main window, and a registered secondary window for the
 /// bridge commands its registry lists. The windows that show someone else's pages (the outpost's and a machine's preview) never
@@ -3307,6 +3326,8 @@ fn chat_pages<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
                     // what the page took from the outbox and had not finished is now uncertain (item 219)
                     shell.outbox.page_gone(webview.label());
                 }
+                // Item 206d: the relay's socket and its phones' sessions outlive the page, and queue for the next one.
+                remote_relay::detach_page();
             }
             // item 217: a window's journal subscriptions go with the page that made them, whichever window it is
             if payload.event() == tauri::webview::PageLoadEvent::Started {
@@ -3598,6 +3619,12 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         remote_gate::remote_gate_reset,
         remote_gate::remote_gate_file,
         remote_gate::remote_passkey_begin,
+        remote_relay::remote_relay_start,
+        remote_relay::remote_relay_stop,
+        remote_relay::remote_relay_send,
+        remote_relay::remote_relay_message,
+        remote_relay::remote_relay_frame,
+        remote_relay::remote_relay_close,
         remote_gate::remote_passkey_issue,
         remote_gate::remote_passkey_verify,
         remote_gate::remote_passkey_spend,
