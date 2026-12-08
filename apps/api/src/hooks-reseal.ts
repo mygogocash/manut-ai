@@ -44,7 +44,7 @@ type Walked = { addresses: number; resealed: number; current: number; unreadable
 type Answer = { held: false } | { held: true; resealed: number; current: number; unreadable: number; remaining: number };
 
 function json(data: unknown, status = 200): Response {
-  return Response.json(data, { status });
+  return Response.json(data, { status, headers: { "cache-control": "no-store" } });
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -84,7 +84,13 @@ export async function hooksResealRoute(request: Request, url: URL, env: HooksRes
   }
   const index = env.HOOK_INDEX.get(env.HOOK_INDEX.idFromName(HOOK_INDEX_NAME));
   const page = await index.fetch(new Request(`https://hook-index/addresses${after === undefined ? "" : `?after=${after}`}`))
-    .then(async (answer) => (answer.ok ? ((await answer.json()) as { ids: string[]; next: string | null }) : null))
+    .then(async (answer) => {
+      if (!answer.ok) {
+        await answer.body?.cancel().catch(() => undefined);
+        return null;
+      }
+      return (await answer.json()) as { ids: string[]; next: string | null };
+    })
     .catch(() => null);
   if (!page) return json({ error: "hooks_unavailable" }, 503);
   const answers = await Promise.all(page.ids.map(async (id) => {
@@ -94,7 +100,11 @@ export async function hooksResealRoute(request: Request, url: URL, env: HooksRes
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ id }),
       }));
-      return answer.ok ? answerOf(await answer.json()) : null;
+      if (!answer.ok) {
+        await answer.body?.cancel().catch(() => undefined);
+        return null;
+      }
+      return answerOf(await answer.json());
     } catch {
       return null;
     }

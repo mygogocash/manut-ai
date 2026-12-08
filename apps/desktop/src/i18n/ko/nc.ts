@@ -12,6 +12,7 @@ export const nc: Record<keyof typeof en, string> = {
   "nc.chat": "채팅",
   "nc.make": "{kit}와 만들기",
   "nc.needsNet": "연결이 필요해요",
+  "nc.troubleWait": "Manut AI 복구를 기다리는 중이에요",
   "nc.offline": "오프라인이에요. 입력한 내용은 다시 연결될 때까지 여기에 남아요.",
   "nc.ph.chat": "{name}에게 무엇이든 물어보세요",
   "nc.ph.make": "{kit}에게 무엇을 만들게 할까요?",

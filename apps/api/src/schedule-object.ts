@@ -111,6 +111,11 @@ function wallParts(timeZone: string, atMs: number): { weekday: number; hour: num
       minute: "numeric",
       hourCycle: "h23",
     });
+    // Bound ICU formatter memory across distinct time zones while keeping active zones hot.
+    if (formatterCache.size >= MAX_FORMATTER_CACHE) {
+      const oldest = formatterCache.keys().next().value;
+      if (oldest !== undefined) formatterCache.delete(oldest);
+    }
     formatterCache.set(timeZone, formatter);
   }
   const parts = formatter.formatToParts(new Date(atMs));
@@ -122,6 +127,7 @@ function wallParts(timeZone: string, atMs: number): { weekday: number; hour: num
 const SCAN_DAYS = 16;
 
 const formatterCache = new Map<string, Intl.DateTimeFormat>();
+const MAX_FORMATTER_CACHE = 64;
 
 /// Next instant after `fromMs` whose wall-clock time in `timeZone` matches
 /// hour:minute on an enabled weekday. Nonexistent DST times never match and
@@ -543,6 +549,7 @@ export class ScheduleObject extends DurableObject {
         }),
       }),
     );
+    await created.body?.cancel().catch(() => undefined);
     // A failed mint claims nothing: the next alarm retries the same id. A
     // 404 is the one failure that retrying can never clear: the
     // deterministic task id is held by another tenant (a squat), and the
@@ -575,6 +582,7 @@ export class ScheduleObject extends DurableObject {
         body: JSON.stringify({ tenant: schedule.tenant, taskId }),
       }),
     );
+    await indexed.body?.cancel().catch(() => undefined);
     if (!indexed.ok) return;
     // The mint and index above await other objects: a concurrent save or
     // delete may have landed meanwhile. Re-read and only touch the schedule

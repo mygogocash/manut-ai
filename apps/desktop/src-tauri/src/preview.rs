@@ -44,7 +44,7 @@ use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -627,6 +627,8 @@ struct StreamState {
     /// First masked printed-address marker seen anywhere in the run, preserving `printedAddress` (which blocks listener
     /// fallback for non-loopback servers) even if more than `HISTORY_LINES` lines follow and no loopback URL ever prints.
     first_address_line: Option<String>,
+    /// True while a private key block opened by `mask::opens_key_block` continues across subsequent output lines/batches.
+    in_key_block: bool,
     /// Exit status recorded once the process finishes.
     exit: Option<PreviewExit>,
     /// True once exit has been delivered to a page or the entry has been reaped.
@@ -641,28 +643,52 @@ impl StreamState {
             lines: VecDeque::new(),
             first_loopback_url: None,
             first_address_line: None,
+            in_key_block: false,
             exit: None,
             closed: false,
         }
     }
 
-    fn record_lines(&mut self, batch: &[String]) {
+    /// Masks raw shell output lines once (preserving multi-line private key block state across reads and batches),
+    /// updates `lines`, `first_loopback_url`, and `first_address_line`, and returns the redacted batch for any live sink.
+    fn record_lines(&mut self, batch: &[String]) -> Vec<String> {
+        let mut out = Vec::with_capacity(batch.len());
         for line in batch {
-            if self.first_loopback_url.is_none() {
-                if let Some(url) = extract_loopback_dev_url(line) {
-                    self.first_loopback_url = Some(url);
+            let body = self.in_key_block && is_key_block_body(line);
+            self.in_key_block &= body;
+            let redacted = if body {
+                if line.trim().is_empty() {
+                    String::new()
+                } else {
+                    crate::mask::mask_mark().to_string()
                 }
-            }
-            let masked = crate::mask::mask_secrets(line);
-            if self.first_address_line.is_none() && has_printed_address(line) {
-                // Keep a redacted scheme marker if secret masking removed the URI itself so listener fallback stays blocked.
-                self.first_address_line = Some(if has_printed_address(&masked) { masked.clone() } else { "redacted://address".to_string() });
-            }
+            } else {
+                if self.first_loopback_url.is_none() {
+                    if let Some(url) = extract_loopback_dev_url(line) {
+                        self.first_loopback_url = Some(url);
+                    }
+                }
+                let masked = crate::mask::mask_secrets(line);
+                if self.first_address_line.is_none() && has_printed_address(line) {
+                    // Keep a redacted scheme marker if secret masking removed the URI itself so listener fallback stays blocked.
+                    self.first_address_line = Some(if has_printed_address(&masked) {
+                        masked.clone()
+                    } else {
+                        "redacted://address".to_string()
+                    });
+                }
+                if crate::mask::opens_key_block(line) {
+                    self.in_key_block = true;
+                }
+                masked
+            };
             if self.lines.len() >= HISTORY_LINES {
                 self.lines.pop_front();
             }
-            self.lines.push_back(masked);
+            self.lines.push_back(redacted.clone());
+            out.push(redacted);
         }
+        out
     }
 
     fn url_lines(&self) -> Vec<String> {
@@ -674,6 +700,16 @@ impl StreamState {
             Vec::new()
         }
     }
+}
+
+/// Whether `line` is a PEM private key body or header line continuing an open key block (matching `mask_stream::block_body`).
+fn is_key_block_body(line: &str) -> bool {
+    static BODY: OnceLock<regex::Regex> = OnceLock::new();
+    BODY.get_or_init(|| {
+        regex::Regex::new(r"^[ \t]*(?:[A-Za-z0-9+/=]*|[A-Za-z][A-Za-z-]*: [A-Za-z0-9,-]+)\r?\n?$")
+            .expect("key block body regex")
+    })
+    .is_match(line)
 }
 
 struct Live {
@@ -961,14 +997,14 @@ impl Previews {
                             Err(_) => break,
                         }
                     }
-                    if batch.len() > BATCH_MAX {
-                        batch.drain(..batch.len() - BATCH_MAX);
-                    }
                     let mut st = stream.lock().unwrap_or_else(|e| e.into_inner());
                     if !st.closed {
-                        st.record_lines(&batch);
+                        let mut masked_batch = st.record_lines(&batch);
+                        if masked_batch.len() > BATCH_MAX {
+                            masked_batch.drain(..masked_batch.len() - BATCH_MAX);
+                        }
                         if let Some(ref mut f) = st.sink {
-                            f(PreviewOut::Lines(batch));
+                            f(PreviewOut::Lines(masked_batch));
                         }
                     }
                 }
@@ -1379,9 +1415,17 @@ fn finish(pid: u32, child: &Arc<Mutex<Child>>, tree: &Arc<Option<ProcessTree>>, 
     }
     if !exited.load(Ordering::SeqCst) {
         let mut c = child.lock().unwrap_or_else(|e| e.into_inner());
-        if matches!(c.try_wait(), Ok(None)) {
-            signal_group(Some(pid), true);
-            let _ = c.kill();
+        match c.try_wait() {
+            Ok(None) => {
+                signal_group(Some(pid), true);
+                let _ = c.kill();
+                let _ = c.wait();
+                exited.store(true, Ordering::SeqCst);
+            }
+            Ok(Some(_)) => {
+                exited.store(true, Ordering::SeqCst);
+            }
+            Err(_) => {}
         }
     }
     if let Some(t) = tree.as_ref() {
@@ -2229,9 +2273,38 @@ mod tests {
 
         // Secrets in the live tail itself are masked before entering StreamState.
         let mut tail_secret = StreamState::new(Box::new(|_| {}), 0);
-        tail_secret.record_lines(&[format!("STRIPE_SECRET_KEY={fake_secret}")]);
+        let tail_out = tail_secret.record_lines(&[format!("STRIPE_SECRET_KEY={fake_secret}")]);
         assert_eq!(tail_secret.lines.len(), 1);
+        assert_eq!(tail_out, vec![tail_secret.lines[0].clone()]);
         assert!(!tail_secret.lines[0].contains(secret_prefix), "{:?}", tail_secret.lines);
+    }
+
+    #[test]
+    fn stream_state_redacts_multiline_key_block_across_batches_and_preserves_diagnostics() {
+        let mut state = StreamState::new(Box::new(|_| {}), 0);
+        let begin = ["-----BEGIN ", "RSA PRIVATE KEY-----"].concat();
+        let body_a = "MIIEowIBAAKCAQEA7V5k9exampleSecretBodyLineOne1234";
+        let body_b = "Proc-Type: 4,ENCRYPTED";
+        let end = ["-----END ", "RSA PRIVATE KEY-----"].concat();
+
+        let batch1 = state.record_lines(&[begin.clone(), body_a.to_string()]);
+        assert_eq!(batch1, vec![crate::mask::mask_secrets(&begin), "••••".to_string()]);
+
+        let batch2 = state.record_lines(&[
+            body_b.to_string(),
+            end.clone(),
+            "ready: listening on http://127.0.0.1:5173/".to_string(),
+        ]);
+        assert_eq!(
+            batch2,
+            vec![
+                "••••".to_string(),
+                crate::mask::mask_secrets(&end),
+                "ready: listening on http://127.0.0.1:5173/".to_string(),
+            ]
+        );
+        assert!(!state.lines.iter().any(|l| l.contains(body_a) || l.contains("Proc-Type")));
+        assert_eq!(state.url_lines(), vec!["http://localhost:5173/".to_string()]);
     }
 
     #[test]

@@ -51,7 +51,7 @@ export type SelfServeEnv = PeopleEnv & PilotEnv & {
 const MAX_BODY_BYTES = 16 * 1024;
 
 function json(data: unknown, status = 200): Response {
-  return Response.json(data, { status });
+  return Response.json(data, { status, headers: { "cache-control": "no-store" } });
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -133,7 +133,7 @@ async function makeOwnShop(request: Request, env: SelfServeEnv, first: boolean):
   // The day's sign-ups are full, all accounts together or from this source: nothing was reserved or written.
   if (begun !== null && "full" in begun) {
     return Response.json({ error: begun.fromHere ? "too_many_from_here" : "sign_ups_full", retryAfter: begun.full },
-      { status: 429, headers: { "retry-after": String(begun.full) } });
+      { status: 429, headers: { "cache-control": "no-store", "retry-after": String(begun.full) } });
   }
   // A failure whose slot may have been taken all the same (only the answer was lost) gives it back, as every failure below does.
   if (begun === null) {

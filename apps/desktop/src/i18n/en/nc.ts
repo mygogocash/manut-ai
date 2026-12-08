@@ -11,6 +11,7 @@ export const nc = {
   "nc.chat": "Chat",
   "nc.make": "Make with {kit}",
   "nc.needsNet": "Needs a connection",
+  "nc.troubleWait": "Waiting for Manut AI",
   "nc.offline": "You're offline. What you type waits here until you're back.",
   "nc.ph.chat": "Ask {name} anything",
   "nc.ph.make": "What should {kit} make?",

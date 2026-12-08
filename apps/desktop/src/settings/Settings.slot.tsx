@@ -23,6 +23,7 @@ import { runtimeKind } from "../runtime";
 import { shownId } from "../ui/face";
 import { Modes, Toggle } from "./window/controls";
 import { SoundsRows } from "./SoundsRows";
+import { NotifyStatus } from "./NotifyStatus";
 import { reasoningLabel } from "../chat/model/levels";
 import { APP_PAGES, HOOD_PAGES, LIST_ICON, inHood } from "./pages";
 import { GROUPS, mayOpen, pagesOf, type Viewer } from "./window/groups";
@@ -832,6 +833,7 @@ function GeneralPage() {
         <SavedRow title={t("set.notify")} hint={t("set.notifyHint")}>
           <NotifySeg />
         </SavedRow>
+        <NotifyStatus />
         <SavedRow title={t("set.notifyErrors")} hint={t("set.notifyErrorsHint")}>
           <NotifyErrorsSeg />
         </SavedRow>
