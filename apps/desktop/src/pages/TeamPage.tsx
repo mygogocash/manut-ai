@@ -738,7 +738,6 @@ function ShopTeam({ shop }: { shop: string | null }) {
   // not read" (CodeRabbit, 5 Dec 2026). A read that failed with the connection open is the page's Try again, not a loop.
   // And a switch of shops whose end the app has not seen: the runtime may show the other shop meanwhile, so the team is read once the shop is
   // known again, and a read on its way as the switcher was pressed is let go (state/createStore.ts `whileShown`, CodeRabbit, 5 Dec 2026).
-  const unsure = s.shops.switching !== null;
   // A change of the team's own Pause everyone moves none of the dependencies below, so the host's word of it reads the team again.
   const teamHeard = useTeamReread(getStore().actions.onBridgeEvent);
   useEffect(() => {
