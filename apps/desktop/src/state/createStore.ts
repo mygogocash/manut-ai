@@ -9,7 +9,7 @@ import { bareText } from "../chat/box/carry";
 import { SESSIONS_ENTRY } from "../sessions/entry";
 import { teamKey, teamLasts, type RuntimeAdapter } from "../runtime";
 import { factTextRefusal, type MemoryFact } from "../runtime/memory";
-import type { ActivityEvent, Job, JobRow, OlderState, TeamState } from "../runtime/mission";
+import type { ActivityEvent, Job, JobNextAct, JobRow, OlderState, TeamState } from "../runtime/mission";
 import type { NewRoutine, RoutineRow } from "../runtime/routines";
 import { heldFiles, promptText } from "../chat/parts/attachFiles";
 import { findTokens, toWire } from "../chat/parts/skillTokens";
@@ -172,6 +172,10 @@ export interface Actions {
   missionOlder(): Promise<{ older: OlderState }>;
   /** Do it again with a note (`jobs.redo`): answers once the run ended. Rejects with the runtime's own error, in words. */
   missionRedo(job: string, note: string): Promise<{ outcome: "drafted" } | { outcome: "failed"; reason: string }>;
+  /** The owner's next step for a job that ended badly (`jobs.next`, item 237o): try the failed step again, skip it, or start a
+   *  stopped job again. `id` is the press's own and `at` the job's latest move as the screen read it. Rejects with the runtime's
+   *  own error (`not_yet` where it has no road, `moved`, `not_offered`, `paused`). */
+  missionNext(job: string, act: JobNextAct, id: string, at: number): Promise<{ job: string; already: boolean }>;
   teamState(): Promise<TeamState>;
   /** Stops every member but the lead at the next safe point; unsends nothing. The members' rows learn of it through
    *  `bots.update`. */
@@ -1526,6 +1530,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     missionActivity: () => bridge.request("activity.list", {}),
     missionOlder: () => bridge.request("jobs.older", {}),
     missionRedo: (job, note) => bridge.request("jobs.redo", { job, note }),
+    missionNext: (job, act, id, at) => bridge.request("jobs.next", { job, act, id, at }),
     // Every team op names the workspace the screen expects (`shop`, item 327b) whenever a workspace is active, so neither a
     // read nor a write can silently act on another workspace if the switcher moved.
     teamState: () => whileShown(() => bridge.request("team.state", teamShopParam()), false),
