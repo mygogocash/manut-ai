@@ -33,6 +33,21 @@ export interface MessageView {
 /// What a phone may answer an approval with (project.ts `PhoneOption`).
 export type PhoneOption = "once" | "deny";
 
+/// Which plain sentence the Mac's card says for an approval (item 309c, project.ts `PlainView`), for the phone to say in its
+/// own words in place of the raw title. Each kind of sentence carries exactly what it needs: the one file it names, a
+/// count, or the tool's name; and `files` are names the phone shows under it as the Mac sent them. Every text in it is a
+/// part of the ask's title.
+export type PlainSays =
+  | { readonly says: "run" | "changeAny" | "deleteAny" | "readAny" | "fetch" }
+  | { readonly says: "change" | "delete" | "read"; readonly file: string }
+  | { readonly says: "changeN" | "deleteN" | "readN"; readonly n: number }
+  | { readonly says: "tool"; readonly tool: string };
+export type PlainAskWords = PlainSays & { readonly files: readonly string[] };
+
+/// The most names a plain sentence may show under it. The Mac sends at most one today (a name its title carried that the
+/// sentence cannot hold); a sentence with more is read as no sentence, so the phone draws the title.
+export const PLAIN_FILES_MAX = 8;
+
 export interface ApprovalAsk {
   readonly kind: "approval";
   readonly id: string;
@@ -40,6 +55,9 @@ export interface ApprovalAsk {
   readonly open: boolean;
   readonly ts: number;
   readonly title: string;
+  /// The card's plain sentence. Absent when the card keeps the title, from a Mac older than item 309c, or when what the Mac
+  /// sent was not of a known shape (`readPlain`): the phone then draws `title` as it always has.
+  readonly plain?: PlainAskWords;
   readonly command: string;
   /// The command is longer than the Mac sends a phone: `command` is its start, and it is allowed only on the Mac.
   readonly long?: true;
@@ -166,6 +184,29 @@ function optional<K extends string, V>(key: K, value: V | null | undefined): { [
   return (value === null || value === undefined ? {} : { [key]: value }) as { [P in K]?: V };
 }
 
+const PLAIN_BARE: readonly string[] = ["run", "changeAny", "deleteAny", "readAny", "fetch"];
+const PLAIN_FILE: readonly string[] = ["change", "delete", "read"];
+const PLAIN_COUNT: readonly string[] = ["changeN", "deleteN", "readN"];
+
+/// An approval's plain sentence, or null for none. Null for anything not of a known shape: no object, a `says` this build
+/// does not know (a newer Mac's sentence), a missing or empty name or count where the sentence needs one, `files` that are
+/// not a list of non-empty texts or are more than `PLAIN_FILES_MAX`, or any name that is not a part of the ask's title.
+/// That last keeps the promise that a sentence never shows the phone more than the title did, whatever a Mac sends.
+export function readPlain(value: unknown, title: string): PlainAskWords | null {
+  const o = obj(value);
+  if (!o || typeof o.says !== "string") return null;
+  const files = o.files === undefined ? [] : strs(o.files);
+  if (!files || files.length > PLAIN_FILES_MAX) return null;
+  const inTitle = (x: unknown): x is string => typeof x === "string" && x !== "" && title.includes(x);
+  if (!files.every(inTitle)) return null;
+  const says = o.says;
+  if (PLAIN_BARE.includes(says)) return { says: says as "run", files };
+  if (PLAIN_FILE.includes(says)) return inTitle(o.file) ? { says: says as "change", file: o.file, files } : null;
+  if (PLAIN_COUNT.includes(says)) return typeof o.n === "number" && Number.isSafeInteger(o.n) && o.n > 1 ? { says: says as "changeN", n: o.n, files } : null;
+  if (says === "tool") return inTitle(o.tool) ? { says, tool: o.tool, files } : null;
+  return null;
+}
+
 export function readAsk(value: unknown): AskView | null {
   const o = obj(value);
   const id = str(o?.id);
@@ -190,6 +231,7 @@ export function readAsk(value: unknown): AskView | null {
       open: o.open,
       ts,
       title,
+      ...optional("plain", readPlain(o.plain, title)),
       command,
       ...(long ? { long: true as const } : {}),
       ...(keyed ? { keyed: true as const } : {}),

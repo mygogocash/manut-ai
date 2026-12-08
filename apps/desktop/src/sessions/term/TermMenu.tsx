@@ -13,6 +13,7 @@ import { t, type Key } from "../../i18n";
 import { isMac } from "../../app/shortcuts";
 import { useStore } from "../../state/store";
 import { getSplit, groupOf } from "../splitState";
+import { onSplitKey } from "../splitActions";
 import { getTermPanel } from "../../terminal/state";
 import { MAX_PANES, panesOf } from "../../terminal/layout";
 import { TERM_MENU_EVENT, type TermMenuRequest } from "./menu-event";
@@ -87,7 +88,6 @@ async function split(host: Element, dir: "right" | "down"): Promise<void> {
   const to = splitTarget(host);
   if (!to) return;
   if ("session" in to) {
-    const { onSplitKey } = await import("../SplitView");
     onSplitKey(to.session, { kind: "split", dir });
   } else {
     const { focusPane, splitPane } = await import("../../terminal/state");

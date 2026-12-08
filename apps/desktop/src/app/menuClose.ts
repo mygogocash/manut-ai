@@ -13,17 +13,8 @@ import { getStore } from "../state/store";
 import { shellMenu } from "../windows/menuRequest";
 import { closePane, getTermPanel } from "../terminal/state";
 import { getSplit, groupOf, splitPaneOf } from "../sessions/splitState";
-
-/** How long after a pane closed on the key the menu's Close counts as the same press. */
-const SAME_PRESS_MS = 300;
-let lastPaneClose = -Infinity;
-
-/** A pane closed on the ⌘W key now (the menu may hear the same press). */
-export function markPaneClosed(): void {
-  lastPaneClose = performance.now();
-}
-
-const paneJustClosed = (): boolean => performance.now() - lastPaneClose < SAME_PRESS_MS;
+import { closeLone, leaveSplit } from "../sessions/splitActions";
+import { paneJustClosed } from "./paneClosed";
 
 // One press, one close: a held ⌘W repeats, and the menu hears every repeat. Without this each repeat would close the
 // next session that comes to the front, then the window. While ⌘W stays down after it closed something, the menu's
@@ -100,10 +91,8 @@ async function onMenuClose(heard = performance.now()): Promise<void> {
   const to = closeTarget(document.activeElement);
   if (to.kind === "panel") closePane(to.pane);
   else if (to.kind === "split") {
-    const { leaveSplit } = await import("../sessions/SplitView");
     leaveSplit(to.session);
   } else if (to.kind === "session") {
-    const { closeLone } = await import("../sessions/SplitView");
     if (!closeLone(to.session)) await closeWindow();
   } else await closeWindow();
 }
