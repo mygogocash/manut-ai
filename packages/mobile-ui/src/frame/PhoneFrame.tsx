@@ -410,6 +410,9 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   const hydrateInFlight = useRef<Promise<boolean> | null>(null);
   const persistChain = useRef<Promise<void>>(Promise.resolve());
   const retireDirtyRef = useRef(false);
+  const retireInFlightRef = useRef(false);
+  const retireRetryQueuedRef = useRef(false);
+  const flushPendingRetireRef = useRef<() => Promise<void>>(async () => undefined);
   const snapshotPendingRemovals = useCallback((): OfflinePendingRemoval[] => {
     const out: OfflinePendingRemoval[] = [];
     for (const [shop, entry] of pendingMap) {
@@ -496,6 +499,26 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     );
     return run;
   }, [practice, copy, snapshotPendingRemovals]);
+  const flushPendingRetire = useCallback(async (): Promise<void> => {
+    if (!retireDirtyRef.current) return;
+    if (retireInFlightRef.current) {
+      retireRetryQueuedRef.current = true;
+      return;
+    }
+    retireInFlightRef.current = true;
+    try {
+      await persistPendingRemovals();
+    } finally {
+      retireInFlightRef.current = false;
+      if (retireRetryQueuedRef.current) {
+        retireRetryQueuedRef.current = false;
+        if (retireDirtyRef.current && frameMounted.current) {
+          void flushPendingRetireRef.current();
+        }
+      }
+    }
+  }, [persistPendingRemovals]);
+  flushPendingRetireRef.current = flushPendingRetire;
   useEffect(() => {
     if (!showReads) setRemovedThreads((was) => (was.size === 0 ? was : new Map()));
   }, [showReads]);
@@ -557,7 +580,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   // ledger or, when `keptCopyOf` is null after restart, under the native lock via `clearScope`, failing closed if absent).
   // Retain any `"cleanup"` pending-removal records until local cleanup completes cleanly.
   const eraseOfflineCopy = useCallback((forWorkspace: string, person: string | null, confirmedRemoval = true, cleanupIds?: readonly string[]) => {
-    const finishCleanup = async () => {
+    const retireCleanedIds = () => {
       if (!cleanupIds || cleanupIds.length === 0) return;
       const entry = pendingMap.get(forWorkspace);
       if (!entry) return;
@@ -570,13 +593,13 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
       }
       if (entry.ids.size === 0) pendingMap.delete(forWorkspace);
       if (removedAny) {
+        retireDirtyRef.current = true;
         syncPendingShops();
-        const saved = await persistPendingRemovals();
-        if (!saved) retireDirtyRef.current = true;
       }
     };
     if (!copy) {
-      void finishCleanup();
+      retireCleanedIds();
+      void flushPendingRetire();
       return;
     }
     const failed = () => {
@@ -594,12 +617,23 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     }
     void (async () => {
       try {
-        const res = await clearScopedOffline(copy, person, forWorkspace);
+        // Chain onto `persistChain` so any prior `savePendingRemovals` commits before native `clearScope`, and prune
+        // `pendingMap` before `persistChain` resolves to any subsequent `savePendingRemovals`.
+        const step = persistChain.current.then(async () => {
+          const res = await clearScopedOffline(copy, person, forWorkspace);
+          if (res.ok) retireCleanedIds();
+          return res;
+        });
+        persistChain.current = step.then(
+          () => undefined,
+          () => undefined,
+        );
+        const res = await step;
         if (!res.ok) {
           failed();
           return;
         }
-        await finishCleanup();
+        await flushPendingRetire();
       } finally {
         if (lock && cleaningInFlight.current.get(forWorkspace) === lock) {
           cleaningInFlight.current.delete(forWorkspace);
@@ -609,7 +643,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
         }
       }
     })();
-  }, [copy, haptics, sayToast, pendingMap, syncPendingShops, persistPendingRemovals]);
+  }, [copy, haptics, sayToast, pendingMap, syncPendingShops, flushPendingRetire]);
   const retryCleanup = useCallback((shop: string, queueIfInFlight = false) => {
     const entry = pendingMap.get(shop);
     if (!entry) return;
@@ -659,13 +693,13 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
       if (reconnected) {
         if (retireDirtyRef.current) {
           retriedPersist = true;
-          void persistPendingRemovals();
+          void flushPendingRetire();
         }
         for (const shop of [...pendingMap.keys()]) retryCleanup(shop, true);
       } else if (workspaceId && visitedCleanupWs.current !== null && visitedCleanupWs.current !== workspaceId) {
         if (retireDirtyRef.current) {
           retriedPersist = true;
-          void persistPendingRemovals();
+          void flushPendingRetire();
         }
         retryCleanup(workspaceId, true);
       }
@@ -685,14 +719,14 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     if (!showReads || !reads.owner || !workspaceId) return;
     if (autoCheckedWs.current === workspaceId) return;
     autoCheckedWs.current = workspaceId;
-    if (retireDirtyRef.current && !retriedPersist) void persistPendingRemovals();
+    if (retireDirtyRef.current && !retriedPersist) void flushPendingRetire();
     retryCleanup(workspaceId);
     const entry = pendingMap.get(workspaceId);
     const hasProbeable = entry ? [...entry.ids.values()].some((v) => v.stage === "pending" || v.stage === "watch") : false;
     if (hasProbeable) {
       void reconcileRef.current(workspaceId, undefined, false);
     }
-  }, [online, pendingHydrated, ensureHydrated, workspaceId, showReads, reads.owner, pendingMap, retryCleanup, persistPendingRemovals]);
+  }, [online, pendingHydrated, ensureHydrated, workspaceId, showReads, reads.owner, pendingMap, retryCleanup, flushPendingRetire]);
   // Confirmed sign-out (`sessionOver`) or losing owner access to a workspace ends its uncertainty after scoped cleanup
   // (never attributing deletion, and never wiping records while session check is still `"checking"`, `"unreachable"`, or `ready: false`).
   useEffect(() => {
@@ -1477,7 +1511,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
           if (!confirm) void retryThreadsRef.current();
           return;
         }
-        if (retireDirtyRef.current) void persistPendingRemovals();
+        if (retireDirtyRef.current) void flushPendingRetire();
         if (confirm && activeShop !== null) {
           const person = accessNow.current.knownWorkspaces?.find((w) => w.id === activeShop)?.you ?? null;
           void reconcileUncertain(activeShop, { id: confirm.id, person }, true);
@@ -1496,7 +1530,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
       });
       return;
     }
-    if (retireDirtyRef.current) void persistPendingRemovals();
+    if (retireDirtyRef.current) void flushPendingRetire();
     if (confirm && shop !== null) {
       const person = knownWorkspaces?.find((w) => w.id === shop)?.you ?? workspace?.you ?? null;
       void reconcileUncertain(shop, { id: confirm.id, person }, true);

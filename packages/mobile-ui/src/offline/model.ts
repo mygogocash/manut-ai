@@ -194,10 +194,32 @@ export function viewOf(opened: Pick<OfflineOpened, "savedAt" | "entries">): Offl
 /** How many times each store's copy has been erased from outside the Storage card (sign-out, a session the API ended), and
  *  who wants to know. A read begun before an erase must not write after it, since the native `put` checks only the switch
  *  and would make a new key for the previous account's chats; and a card showing the copy must stop showing it. */
-const erasures = new WeakMap<OfflineStore, { count: number; listeners: Set<() => void>; writes: Set<Promise<unknown>> }>();
+const erasures = new WeakMap<
+  OfflineStore,
+  {
+    count: number;
+    globalErasure: number;
+    workspaceErasures: Map<string, number>;
+    scopeErasures: Map<string, number>;
+    listeners: Set<() => void>;
+    writes: Set<Promise<unknown>>;
+  }
+>();
 const erasureOf = (store: OfflineStore) => {
   let one = erasures.get(store);
-  if (!one) erasures.set(store, (one = { count: 0, listeners: new Set(), writes: new Set() }));
+  if (!one) {
+    erasures.set(
+      store,
+      (one = {
+        count: 0,
+        globalErasure: 0,
+        workspaceErasures: new Map(),
+        scopeErasures: new Map(),
+        listeners: new Set(),
+        writes: new Set(),
+      }),
+    );
+  }
   return one;
 };
 
@@ -205,6 +227,9 @@ const erasureOf = (store: OfflineStore) => {
 export function offlineErasing(store: OfflineStore): void {
   const one = erasureOf(store);
   one.count += 1;
+  one.globalErasure = one.count;
+  one.workspaceErasures.clear();
+  one.scopeErasures.clear();
   // The copy is going, so no scope's copy is on the disk to be told apart from a deletion's.
   ledgerOf(store).kept = null;
   for (const listener of [...one.listeners]) listener();
@@ -275,9 +300,18 @@ function settled(one: Ledger): void {
   for (const run of owed) run();
 }
 
-/** Serializes a scoped deletion clear with `keepRead` writes on the same store: invalidates older in-flight reads before
- *  they dispatch `put`, waits for any already-queued writes to finish first, checks the tracked copy scope, and clears
- *  only when `clearScope` succeeds (notifying erasure listeners). */
+function erasedSince(store: OfflineStore, scope: OfflineScope, since: number): boolean {
+  const one = erasureOf(store);
+  return (
+    one.globalErasure > since ||
+    (one.workspaceErasures.get(scope.workspace) ?? 0) > since ||
+    (one.scopeErasures.get(scopeKey(scope)) ?? 0) > since
+  );
+}
+
+/** Serializes a scoped deletion clear with `keepRead` writes on the same store: invalidates older in-flight reads within
+ *  the cleared scope before they dispatch `put`, waits for any already-queued writes to finish first, checks the tracked
+ *  copy scope, and clears only when `clearScope` succeeds (notifying erasure listeners). */
 export async function clearScopedOffline(
   store: OfflineStore,
   person: string | null,
@@ -285,8 +319,10 @@ export async function clearScopedOffline(
 ): Promise<{ ok: boolean }> {
   const eras = erasureOf(store);
   const one = ledgerOf(store);
-  // Invalidate older reads synchronously before queuing so any read not yet dispatched aborts instead of writing behind the clear.
+  // Invalidate older reads synchronously only within the cleared scope so other workspaces' pending reads still reach `put`.
   eras.count += 1;
+  if (person === null) eras.workspaceErasures.set(workspace, eras.count);
+  else eras.scopeErasures.set(scopeKey({ person, workspace }), eras.count);
   const run = async (): Promise<{ ok: boolean }> => {
     if (one.kept !== null && !sameCopy(one.kept, person, workspace)) return { ok: true };
     if (!store.clearScope) return { ok: one.kept === null };
@@ -312,7 +348,7 @@ export async function keepRead(store: OfflineStore | null | undefined, scope: Of
   // `since` is the erasure count when the read BEGAN: a read that walked pages past an erase began before it, so counting
   // from the moment of keeping would miss the erase that came while it walked.
   const before = since ?? offlineErasures(store);
-  if (offlineErasures(store) !== before) return false;
+  if (erasedSince(store, scope, before)) return false;
   if (stillWanted && !stillWanted()) return false;
   const writes = erasureOf(store).writes;
   const one = ledgerOf(store);
@@ -323,8 +359,8 @@ export async function keepRead(store: OfflineStore | null | undefined, scope: Of
   const write = async (): Promise<boolean> => {
     const status = await store.status();
     if (!status.ok || !status.value.on) return false;
-    // Signed out meanwhile: this read belongs to a session that is over and is kept nowhere.
-    if (offlineErasures(store) !== before) return false;
+    // Signed out or cleared for this scope meanwhile: this read is kept nowhere.
+    if (erasedSince(store, scope, before)) return false;
     // The page's own latch, asked again after the wait: a session its other reads found ended must not be saved even when no
     // erase has been announced yet.
     if (stillWanted && !stillWanted()) return false;

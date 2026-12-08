@@ -420,11 +420,11 @@ export function RemoveChatSheet({
         <div className="pf-sheet-body">
           <div className="pf-sheet-ask">
             <h2 id={titleId} className="pf-sheet-title">
-              {w.sheetTitle}
+              {phase.kind === "done" ? w.removed : w.sheetTitle}
             </h2>
             <div id={detailId} className="pf-sheet-detail">
               <p className="pf-sheet-plan" data-testid="phone-remove-title">
-                {fill(w.sheetBody, { title: shownTitle })}
+                {phase.kind === "done" ? w.removedNote : fill(w.sheetBody, { title: shownTitle })}
               </p>
             </div>
           </div>

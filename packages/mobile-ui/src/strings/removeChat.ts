@@ -27,6 +27,8 @@ export const removeChatEn = {
   close: "Close",
   /** Polite confirmation after step 3 removes the chat. */
   removed: "Chat removed.",
+  /** Accessible description shown when deletion completed after the host callback threw. */
+  removedNote: "This chat has been removed.",
   /** Warning when the chat was removed in the cloud, but clearing the local offline copy failed. */
   offlineClearFailed: "Chat removed, but the offline copy on this device couldn't be cleared. Clear it from Offline storage.",
   /** Shown when the device is offline and cannot open or settle a removal. */
