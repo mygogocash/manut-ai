@@ -35,6 +35,8 @@ export const removeChatEn = {
   uncertain: "We couldn't confirm whether the chat was removed. Check your chats before trying again.",
   /** Generic refusal when step 1 or step 2 failed and nothing was deleted. */
   failed: "That didn't work. Nothing was removed.",
+  /** Shown when saving local removal tracking failed before sending step 3. */
+  notSent: "That didn't work, so this try wasn't sent. Try again.",
   /** Known API refusal codes in plain words. */
   refusal: {
     offline: "You're offline. Connect, then try again.",

@@ -266,7 +266,7 @@ export function RemoveChatSheet({
         return;
       }
       if (persisted === false) {
-        setError(w.failed);
+        setError(w.notSent);
         return;
       }
       if (!onlineRef.current) {

@@ -275,6 +275,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     confirmed?: boolean;
     ownedBy?: string | null;
     prior?: PriorTrackedItem;
+    admissionToken?: symbol;
   };
   type TrackedShop = { person: string | null; ids: Map<string, TrackedItem>; seq: number };
   const pendingRemoval = useRef<Map<string, TrackedShop> | null>(null);
@@ -504,7 +505,8 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
           return;
         }
         if (!copy.clearScope) {
-          finishCleanup();
+          if (kept !== null) failed();
+          else finishCleanup();
           return;
         }
         offlineErasing(copy);
@@ -1082,13 +1084,15 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
             existsCount: prevItem.existsCount,
             ...(prevItem.confirmed !== undefined ? { confirmed: prevItem.confirmed } : {}),
           };
+    const admissionToken = Symbol();
     const nextItem: TrackedItem = prior
-      ? { stage: "pending", existsCount: 0, ownedBy: null, prior }
-      : { stage: "pending", existsCount: 0, ownedBy: attemptId ?? null };
+      ? { stage: "pending", existsCount: 0, ownedBy: null, prior, admissionToken }
+      : { stage: "pending", existsCount: 0, ownedBy: attemptId ?? null, admissionToken };
     tracked.ids.set(chatId, nextItem);
     const saved = await persistPendingRemovals();
     if (!saved) {
-      if (tracked.ids.get(chatId) === nextItem) {
+      const current = tracked.ids.get(chatId);
+      if (current && current.stage !== "cleanup" && current.admissionToken === admissionToken) {
         if (prevItem !== undefined) {
           tracked.ids.set(chatId, prevItem);
           tracked.person = prevPerson;
