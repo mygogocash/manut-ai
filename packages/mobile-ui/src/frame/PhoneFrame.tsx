@@ -639,6 +639,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
           cleaningInFlight.current.delete(forWorkspace);
           if (cleanupQueued.current.delete(forWorkspace) && frameMounted.current) {
             retryCleanupRef.current(forWorkspace, false);
+            if (retireDirtyRef.current) void flushPendingRetire();
           }
         }
       }
@@ -1412,18 +1413,16 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
         return next;
       });
       // A step 3 that now confirms the removal moves that chat to `"cleanup"` so retry never double-erases on doubt,
-      // while retaining the durable record until local offline cleanup completes.
-      let tracked = pendingMap.get(shop);
-      if (!tracked) {
-        tracked = { person, ids: new Map(), seq: 0 };
-        pendingMap.set(shop, tracked);
+      // while retaining the durable record until local offline cleanup completes (never restaging if already retired).
+      const tracked = pendingMap.get(shop);
+      const prevItem = tracked?.ids.get(id);
+      if (tracked && prevItem) {
+        tracked.ids.set(id, { stage: "cleanup", existsCount: prevItem.existsCount, confirmed: true, ownedBy: null });
+        syncPendingShops();
+        void persistPendingRemovals();
+        if (cleaningInFlight.current.has(shop)) cleanupQueued.current.add(shop);
+        else eraseOfflineCopy(shop, person, true, [id]);
       }
-      const prevItem = tracked.ids.get(id);
-      tracked.ids.set(id, { stage: "cleanup", existsCount: prevItem?.existsCount ?? 0, confirmed: true, ownedBy: null });
-      syncPendingShops();
-      void persistPendingRemovals();
-      if (cleaningInFlight.current.has(shop)) cleanupQueued.current.add(shop);
-      else eraseOfflineCopy(shop, person, true, [id]);
     }
     haptics?.notification("success");
     toasts.say(removeChatEn.removed);
@@ -1436,17 +1435,15 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   // Handles a step-3 reply that resolved after the sheet unmounted (e.g. owner access ended or workspace switched mid-flight).
   const handleBackgroundRemoved = (id: string, shop: string, person: string | null) => {
     if (!frameMounted.current) return;
-    let tracked = pendingMap.get(shop);
-    if (!tracked) {
-      tracked = { person, ids: new Map(), seq: 0 };
-      pendingMap.set(shop, tracked);
+    const tracked = pendingMap.get(shop);
+    const prevItem = tracked?.ids.get(id);
+    if (tracked && prevItem) {
+      tracked.ids.set(id, { stage: "cleanup", existsCount: prevItem.existsCount, confirmed: true, ownedBy: null });
+      syncPendingShops();
+      void persistPendingRemovals();
+      if (cleaningInFlight.current.has(shop)) cleanupQueued.current.add(shop);
+      else eraseOfflineCopy(shop, person, true, [id]);
     }
-    const prevItem = tracked.ids.get(id);
-    tracked.ids.set(id, { stage: "cleanup", existsCount: prevItem?.existsCount ?? 0, confirmed: true, ownedBy: null });
-    syncPendingShops();
-    void persistPendingRemovals();
-    if (cleaningInFlight.current.has(shop)) cleanupQueued.current.add(shop);
-    else eraseOfflineCopy(shop, person, true, [id]);
     const { session: hasSession, sessionOver: isOver, knownWorkspaces: workspacesNow } = accessNow.current;
     const ownerStillValid = workspacesNow === null || workspacesNow.some((w) => w.id === shop && w.role === "owner");
     if (!hasSession || isOver || !ownerStillValid) return;

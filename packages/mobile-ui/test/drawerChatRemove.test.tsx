@@ -1126,6 +1126,7 @@ describe("RemoveChatSheet (motionless approval sheet)", () => {
     expect(fireEvent.keyDown(confirmBtn, { key: "Enter" })).toBe(true);
     fireEvent.click(confirmBtn);
     await waitFor(() => expect(removedSpy).toHaveBeenCalledWith("cht-1"));
+    await waitFor(() => expect(screen.queryByTestId("phone-remove-sheet")).toBeNull());
     expect(list).toHaveLength(0);
     expect(document.activeElement).toBe(opener);
   });
@@ -4096,7 +4097,31 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
         ],
       },
     });
-    const viewA = renderFrame(baseA, offlineA);
+    let step2CallsA = 0;
+    let step3CallsA = 0;
+    const cht2Step2Done = deferred<void>();
+    const cht2Step3Entered = deferred<void>();
+    const cht2Step3Gate = deferred<void>();
+    const transportA: CloudTransport = {
+      ...baseA,
+      send: async (r) => {
+        if (r.method === "POST" && r.path === "/v1/web/chat/threads/removal/decision") {
+          step2CallsA += 1;
+          const res = await baseA.send(r);
+          if (step2CallsA === 2) cht2Step2Done.resolve();
+          return res;
+        }
+        if (r.method === "POST" && r.path === "/v1/web/chat/threads/remove") {
+          step3CallsA += 1;
+          if (step3CallsA === 2) {
+            cht2Step3Entered.resolve();
+            await cht2Step3Gate.promise;
+          }
+        }
+        return baseA.send(r);
+      },
+    };
+    const viewA = renderFrame(transportA, offlineA);
     const sideA = await screen.findByRole("navigation", { name: f["phone.menu"] });
     const rowsA = await within(sideA).findAllByTestId("phone-cloud-chat");
 
@@ -4112,22 +4137,28 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
     });
     await clearEntered.promise;
 
-    // While cht-1's clearScope is paused, start removing cht-2 so its pending save chains behind clearScope on persistChain.
+    // While cht-1's clearScope is paused, remove cht-2 and wait for Step 2 to finish so its pending save chains behind clearScope.
     const row2 = within(sideA).getByTestId("phone-cloud-chat");
     fireEvent.click(within(row2).getByRole("button", { name: /Actions for Confirm Friday shift/ }));
     fireEvent.click(within(row2).getByTestId("phone-chat-remove"));
     fireEvent.click(await screen.findByTestId("phone-remove-confirm"));
-    await Promise.resolve();
+    await cht2Step2Done.promise;
     // cht-2's pre-Step-3 save waits behind cht-1's clearScope.
     expect(savedA).toEqual([{ workspace: "t_1", person: "o-1", chatId: "cht-1", stage: "cleanup", existsCount: 0, confirmed: true }]);
 
     await act(async () => {
       clearGate.resolve();
     });
-    await waitFor(() => expect(savedA).toEqual([]));
-    // Once cht-1 is pruned before persistChain advances, cht-2's save never contains cht-1:cleanup.
-    expect(events.some((e) => e.startsWith("save:3:") && e.includes("cht-1"))).toBe(false);
+    await cht2Step3Entered.promise;
+    expect(step3CallsA).toBe(2);
+    // Once cht-1 is pruned before persistChain advances, cht-2's queued pending snapshot persists without cht-1.
+    expect(events.some((e) => e.includes("cht-2:pending") && !e.includes("cht-1"))).toBe(true);
     expect(events.indexOf("save:2:cht-1:cleanup")).toBeLessThan(events.indexOf("clear:1"));
+
+    await act(async () => {
+      cht2Step3Gate.resolve();
+    });
+    await waitFor(() => expect(savedA).toEqual([]));
     viewA.unmount();
 
     // (b) Reconnect arriving while the retirement save is pending queues one persistence retry (without re-calling clearScope) if that save fails.
@@ -4187,5 +4218,193 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
     expect(saveCallsB).toBe(2);
     expect(clearCallsB).toBe(1);
     viewB.unmount();
+  });
+
+  it("flushes dirty retirement persistence when draining a reconnect queued while clearScope was still in flight", async () => {
+    stubMedia(true);
+    let savedRecords: OfflinePendingRemoval[] = [
+      { workspace: "t_1", person: "o-1", chatId: "cht-1", stage: "cleanup", existsCount: 0, confirmed: true },
+    ];
+    let clearCalls = 0;
+    let saveCalls = 0;
+    const clearEntered = deferred<void>();
+    const clearGate = deferred<void>();
+    const okStatus = async () => ({ ok: true as const, value: { on: true, bytes: 100 } });
+    const offline: OfflineStore = {
+      status: okStatus,
+      turnOn: okStatus,
+      turnOff: okStatus,
+      put: async () => ({ ok: false, refusal: "failed" }),
+      read: async () => ({ ok: true, value: null }),
+      clear: vi.fn(async () => ({ ok: true as const, value: { on: true, bytes: 0 } })),
+      clearScope: vi.fn(async () => {
+        clearCalls += 1;
+        clearEntered.resolve();
+        await clearGate.promise;
+        return { ok: true as const, value: { on: true, bytes: 0 } };
+      }),
+      pendingRemovals: async () => ({ ok: true, value: savedRecords }),
+      savePendingRemovals: async (recs) => {
+        saveCalls += 1;
+        if (saveCalls === 1) return { ok: false, refusal: "failed" };
+        savedRecords = [...recs];
+        return { ok: true, value: null };
+      },
+    };
+    const base = frameCloud({
+      shops: [{ id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-1", ready: true }],
+      threadsByShop: { t_1: [{ id: "cht-2", title: "Confirm Friday shift" }] },
+    });
+    const view = renderFrame(base, offline);
+    await clearEntered.promise;
+    expect(clearCalls).toBe(1);
+
+    // Reconnect before clearScope finishes: retryCleanup queues `cleanupQueued` for `t_1`.
+    await act(async () => {
+      setNavigatorOnline(false);
+      window.dispatchEvent(new Event("offline"));
+    });
+    await act(async () => {
+      setNavigatorOnline(true);
+      window.dispatchEvent(new Event("online"));
+    });
+    expect(saveCalls).toBe(0);
+
+    // Once clearScope resolves and the first retirement save fails, draining `cleanupQueued` flushes the save without re-calling clearScope.
+    await act(async () => {
+      clearGate.resolve();
+    });
+    await waitFor(() => expect(savedRecords).toEqual([]));
+    expect(saveCalls).toBe(2);
+    expect(clearCalls).toBe(1);
+    view.unmount();
+  });
+
+  it("ignores a late Step 3 success once a reconnect probe already retired cleanup and a fresh read cached surviving chats", async () => {
+    stubMedia(true);
+    let savedRecords: OfflinePendingRemoval[] = [];
+    let storedEntries: unknown[] = [];
+    let clearCalls = 0;
+    let cht1Gone = false;
+    const step3Entered = deferred<void>();
+    const step3Gate = deferred<void>();
+    const okStatus = async () => ({ ok: true as const, value: { on: true, bytes: 100 } });
+    const offline: OfflineStore = {
+      status: okStatus,
+      turnOn: okStatus,
+      turnOff: okStatus,
+      put: async (_scope, entries) => {
+        storedEntries = [...entries];
+        return { ok: true, value: { on: true, bytes: 100 } };
+      },
+      read: async () => ({ ok: true, value: null }),
+      clear: vi.fn(async () => ({ ok: true as const, value: { on: true, bytes: 0 } })),
+      clearScope: vi.fn(async () => {
+        clearCalls += 1;
+        storedEntries = [];
+        return { ok: true as const, value: { on: true, bytes: 0 } };
+      }),
+      pendingRemovals: async () => ({ ok: true, value: savedRecords }),
+      savePendingRemovals: async (recs) => {
+        savedRecords = [...recs];
+        return { ok: true, value: null };
+      },
+    };
+    const base = frameCloud({
+      shops: [
+        { id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-1", ready: true },
+        { id: "t_2", name: "Second shop", ownerName: "Fon", role: "owner", you: "o-1", ready: true },
+      ],
+      threadsByShop: {
+        t_1: [
+          { id: "cht-1", title: "Restock jasmine rice" },
+          { id: "cht-2", title: "Confirm Friday shift" },
+        ],
+        t_2: [],
+      },
+    });
+    const transport: CloudTransport = {
+      ...base,
+      send: async (r) => {
+        if (r.method === "POST" && r.path === "/v1/web/chat/threads/remove") {
+          step3Entered.resolve();
+          await step3Gate.promise;
+          return { status: 200, body: { id: "cht-1" } };
+        }
+        if (r.method === "GET" && r.path === "/v1/web/chat/threads/cht-1") {
+          return cht1Gone
+            ? { status: 404, body: { error: "thread_not_found" } }
+            : { status: 200, body: { thread: { id: "cht-1", title: "Restock jasmine rice", updatedAt: 1 }, messages: [] } };
+        }
+        if (r.method === "GET" && r.path === "/v1/web/chat/threads" && (r.query?.shop ?? "t_1") === "t_1") {
+          return {
+            status: 200,
+            body: {
+              threads: [
+                ...(cht1Gone
+                  ? [{ id: "cht-2", title: "Confirm Friday shift", createdAt: iso(T0 - 120_000), updatedAt: iso(T0 - 120_000), messageCount: 1 }]
+                  : [
+                      { id: "cht-1", title: "Restock jasmine rice", createdAt: iso(T0 - 60_000), updatedAt: iso(T0 - 60_000), messageCount: 1 },
+                      { id: "cht-2", title: "Confirm Friday shift", createdAt: iso(T0 - 120_000), updatedAt: iso(T0 - 120_000), messageCount: 1 },
+                    ]),
+                { id: "cmp-t_1", title: "Live", createdAt: iso(T0), updatedAt: iso(T0), messageCount: 1, companion: true, segment: 1 },
+              ],
+              next: null,
+            },
+          };
+        }
+        return base.send(r);
+      },
+    };
+    const view = renderFrame(transport, offline, {
+      controls: () => ({
+        scheduled: null,
+        customize: null,
+        sites: null,
+        data: null,
+        readBudget: null,
+        hasPendingDeletion: false,
+      }),
+    });
+    const side = await screen.findByRole("navigation", { name: f["phone.menu"] });
+    const riceActions = await within(side).findByRole("button", { name: /Actions for Restock jasmine rice/ });
+    const riceRow = riceActions.closest("li")!;
+
+    // 1. Start removing cht-1 and hold its Step 3 response, then switch away (t_1 -> t_2) so the late reply routes to handleBackgroundRemoved.
+    fireEvent.click(riceActions);
+    fireEvent.click(within(riceRow).getByTestId("phone-chat-remove"));
+    fireEvent.click(await screen.findByTestId("phone-remove-confirm"));
+    await step3Entered.promise;
+
+    await act(async () => {
+      await view.prefs.update({ activeWorkspace: "t_2" });
+    });
+    await waitFor(() => expect(screen.queryByTestId("phone-remove-sheet")).toBeNull());
+
+    // 2. Return to t_1 while server reports cht-1 gone (404): probe runs scoped clear (clearCalls === 1) and retires savedRecords.
+    cht1Gone = true;
+    await act(async () => {
+      await view.prefs.update({ activeWorkspace: "t_1" });
+    });
+    await waitFor(() => expect(clearCalls).toBe(1));
+    await waitFor(() => expect(savedRecords).toEqual([]));
+
+    // 3. A fresh read started AFTER the erase caches surviving chat cht-2 into storedEntries.
+    fireEvent.click(await within(side).findByRole("button", { name: /^Confirm Friday shift/ }));
+    await waitFor(() => expect(storedEntries.length).toBeGreaterThan(0));
+    const cachedAfterRetire = [...storedEntries];
+
+    // 4. Held Step 3 success finally resolves -> handleBackgroundRemoved must NOT re-call clearScope or restage cleanup.
+    await act(async () => {
+      step3Gate.resolve();
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(clearCalls).toBe(1);
+    expect(savedRecords).toEqual([]);
+    expect(storedEntries).toEqual(cachedAfterRetire);
+    expect(within(side).queryByText("Restock jasmine rice")).toBeNull();
+    view.unmount();
   });
 });
