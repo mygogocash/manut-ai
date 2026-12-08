@@ -62,3 +62,6 @@ export const tucked = (keyboard: number): boolean => keyboard > 0;
 
 /** How far above the keyboard the docked pill sits, in CSS pixels (the brief: 8 to 12). shell.css holds the same number. */
 export const DOCK_GAP_PX = 10;
+
+// On a tablet the drawer stays open beside the page as a sidebar (Gate G2; machines.md), 300 CSS pixels wide: the width of
+// `.pf-drawer.side` in frame.css. No script reads it, so the stylesheet is its one home.

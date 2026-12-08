@@ -469,8 +469,7 @@
   -webkit-backdrop-filter: blur(24px) saturate(1.4);
   backdrop-filter: blur(24px) saturate(1.4);
 }
-/* On a tablet it stays open beside the page, 300 CSS pixels wide (Gate G2; machines.md: "On a tablet the drawer stays open as a
-   sidebar"). No script reads the width, so this is its one home. */
+/* On a tablet it stays open beside the page. */
 .pf-drawer.side {
   flex: none;
   width: 300px;
