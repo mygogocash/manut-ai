@@ -8,6 +8,7 @@ import worker, { type Env } from "../src/index";
 import { tenantCall, tenantDelete, tenantExport, tenantStub } from "../src/tenant-data";
 import { tenantSession } from "./authenticated-fixtures";
 import { admin, auditEntries, bindings, joinHelper, linkedOwner, setFlags, setupShop, WEB, type Shop } from "./people-fixtures";
+import { expectGrowthBelow, GROWTH_TIMEOUT_MS } from "./growth-check";
 
 /// Chat links (chat-links.ts, chat-link-store.ts; docs/pilot-api.md, "Chat links"): the owner's routes with a shop's session and
 /// a helper's, the switch, the copy made from the conversation the shop keeps (frozen, masked, details hidden by default),
@@ -111,31 +112,6 @@ function age(shop: Shop, id: string, ms: number): Promise<void> {
     const past = Date.now() - ms;
     await state.storage.put(key, { ...record, expiresAt: past, ...(record.endedAt ? { endedAt: past } : {}) });
   });
-}
-
-/// Proves how a read grows with its input without a limit in milliseconds, which a loaded machine breaks (the old check,
-/// `< 1000` for 40,000 characters, failed 11 times in 20 runs under load, and 472 ms is what the run takes on a quiet one). The
-/// same work is timed at a size and at four times that size, each the fastest of several rounds with the two sizes
-/// interleaved, so a pause from load hits both alike and the fastest round of each has none of it. Linear work grows about 4
-/// times, quadratic about 16 and cubic about 64, so a ceiling between two of them tells them apart on any machine. No
-/// absolute time is compared. The clock ticks in whole milliseconds, so `reps` repeats the work inside each timing.
-const GROWTH_BASE = 2500;
-const GROWTH_ROUNDS = 7;
-function expectGrowthBelow(max: number, work: (n: number) => string, reps = 1): void {
-  const timed = (n: number) => {
-    const started = performance.now();
-    for (let i = 0; i < reps; i++) work(n);
-    return performance.now() - started;
-  };
-  work(GROWTH_BASE);
-  let small = Infinity;
-  let large = Infinity;
-  for (let round = 0; round < GROWTH_ROUNDS; round++) {
-    small = Math.min(small, timed(GROWTH_BASE));
-    large = Math.min(large, timed(GROWTH_BASE * 4));
-  }
-  // A fast small run can still round to 0 on the clock, which would make any growth look infinite.
-  expect(large / Math.max(small, 1)).toBeLessThan(max);
 }
 
 beforeEach(async () => {
@@ -245,7 +221,7 @@ describe("hiding details", () => {
     expect(hideDetails("Balance $ +12.50")).toBe(`Balance ${HIDDEN}`);
     expect(hideDetails("Pay 40 baht or THB 40 or 2,000 satang")).toBe(`Pay ${HIDDEN} or ${HIDDEN} or ${HIDDEN}`);
     expect(hideDetails("Open at 9, 3 dishes, table 12, on 5 Dec")).toBe("Open at 9, 3 dishes, table 12, on 5 Dec");
-  });
+  }, GROWTH_TIMEOUT_MS);
 
   it("hides a negative amount written after its currency (CodeRabbit, 6 Dec 2026)", () => {
     expect(hideDetails("Balance THB -500")).toBe(`Balance ${HIDDEN}`);
@@ -323,7 +299,7 @@ describe("hiding details", () => {
   it("reads a long run of digits or letters in one pass, not again from each character", () => {
     expectGrowthBelow(10, (n) => hideDetails("1".repeat(n) + " " + "a".repeat(n)), 20);
     expect(hideDetails("Pay 500 baht, mail user@example.com")).toBe(`Pay ${HIDDEN}, mail ${HIDDEN}`);
-  });
+  }, GROWTH_TIMEOUT_MS);
 
   // `hideDetails` has no limit of its own: the thread store's are the bound on what reaches it (item 686b). The limits are read
   // from the store's constants, so a change to either moves this test with it.
