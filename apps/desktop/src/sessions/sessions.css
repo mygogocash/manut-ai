@@ -2158,7 +2158,3 @@ body.split-dragging .xterm {
   font-weight: 600;
   white-space: nowrap;
 }
-/* the approval chip's own wrapper, there only to hand the focus back to the chip when the card closes: no box of its own */
-.ss-skip-anchor {
-  display: contents;
-}

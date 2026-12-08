@@ -581,8 +581,8 @@ function SessionApproval({ rec, modes: showModes = true }: { rec: SessionRec; mo
         }}
       />
     )}
-    <span ref={chip} className="ss-skip-anchor">
     <ApprovalMenu
+      wrapRef={chip}
       modes={helper ? [] : modes}
       agent={rec.agent}
       current={cur}
@@ -612,7 +612,6 @@ function SessionApproval({ rec, modes: showModes = true }: { rec: SessionRec; mo
         )
       }
     />
-    </span>
     </>
   );
 }
