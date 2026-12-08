@@ -3006,6 +3006,17 @@ session answers 403 `owner_only`. Every routine starts without one, a template's
 | `POST /v1/routines/allowance` | `{ routineId, scope: "order_status_reply" }`, plus optionally `from` and `to`, the night window the owner confirmed (both or neither; 409 `window_changed` when the routine's window no longer matches) | `{ routine }` with its `allowance`. 409 `not_a_reply_routine` or `not_a_night_window` (the window must cross midnight); with no pair, or a pair that matches the routine's window, one already on answers unchanged and logs nothing (a stale pair answers 409 `window_changed` even then) |
 | `POST /v1/routines/allowance/revoke` | `{ routineId }` | `{ routine }` with `allowance: null`, from that instant; none on answers unchanged |
 
+**Run it again** (item 237t, 9 Dec 2026; `docs/decisions/237t-routine-words.md`). The owner's session alone runs one routine
+now; no operator route has it, and a helper's session answers 403 `owner_only`.
+
+| Method and path | Body, exactly | Answer |
+| --- | --- | --- |
+| `POST /v1/routines/run` | `{ routineId, press }`, `press` being the id of one press (`[A-Za-z0-9._-]`, 1 to 64 characters) | `{ run }`, the run as it ended (`done`, `failed` or `skipped` with its `reason`, and its `taskId` once a job started). The same press again answers the run it started and starts nothing. 409 `running` while the routine's newest run is still running, 409 with the hold's reason (`routine_paused`, `team_paused`, `member_off`, `member_paused`, `not_counted_in`, `routines_off`, `cloud_off`, `consent_required`) and no run written when it would not start, 404 `not_found` for a routine the shop does not have |
+
+The run is claimed by the clock's own transaction (`POST /routines/claim` with the `press`), and its job runs as a clock's does,
+started by the owner, with one difference: it never uses a night-replies allowance, so whatever it drafts that would reply, send,
+post, pay or delete waits for the owner through approval-core.
+
 Each routine in `RoutinesView` carries `allowance: { id, scope, from, to, timeZone, grantedAt } | null` (the window copied when
 it was granted, so changing the routine's hours never widens it) and `allowable` (a reply routine on a night window). Each change
 is `allowance.granted` or `allowance.revoked` in the audit log, naming the routine and the allowance.
