@@ -79,6 +79,7 @@ mod local_door;
 mod local_socket;
 mod remote_keys;
 mod remote_channel;
+mod remote_relay;
 mod remote_gate;
 mod remote_passkey;
 #[cfg(all(test, unix))]
@@ -778,16 +779,34 @@ async fn remote_keys_read() -> Result<Option<String>, String> {
 }
 
 /// The shell's own record of "Reach this Mac from your phone": the page turns it on after the person's consent and off
-/// with the switch. Off, the shell gives no K, signs nothing and adds no phone.
+/// with the switch. Off, the shell gives no K, signs nothing, adds no phone and keeps no relay socket. Turned on, it keeps
+/// `origin` as the one API origin the relay's socket and the passkey check bind to (item 206d, remote_relay.rs), until it
+/// turns off; an origin the relay does not live at is refused (`invalid`) and the switch stays as it was. A different
+/// origin while on ends everything bound to the old one, as turning off and on again would.
 #[tauri::command]
-fn remote_switch(on: bool) {
-    remote_keys::gate().set_switch(on);
-    // Work's grace never outlives the switch (item 206, remote_gate.rs): turned on again, every channel asks anew.
-    if !on {
-        remote_gate::reset();
-        // Nor does any session (item 206c): turned on again, every phone says its hello anew.
-        remote_channel::reset();
+fn remote_switch(webview: tauri::Webview, on: bool, origin: Option<String>) -> Result<(), String> {
+    remote_relay::main_only(&webview)?;
+    if on {
+        let origin = origin.ok_or_else(|| remote_channel::word::INVALID.to_string())?;
+        if remote_relay::keep_origin(&origin)? {
+            end_remote_sessions();
+        }
+        remote_keys::gate().set_switch(true);
+        return Ok(());
     }
+    remote_keys::gate().set_switch(false);
+    remote_relay::forget_origin();
+    end_remote_sessions();
+    Ok(())
+}
+
+/// Everything a switch's turning off ends: Work's grace (item 206, remote_gate.rs), every session (item 206c) and the
+/// relay's socket with its sessions (item 206d). Turned on again, every channel asks anew and every phone says its hello
+/// anew.
+fn end_remote_sessions() {
+    remote_relay::stop();
+    remote_gate::reset();
+    remote_channel::reset();
 }
 
 /// Opens (for at most five minutes, only while the switch is on) or closes the shell's window for adding one phone, while
@@ -2390,15 +2409,18 @@ async fn chat_close(shell: State<'_, Shell>, id: u32) -> Result<(), String> {
 /// Start Buddy's chat through `agent` (only Claude Code answers as Buddy, buddy_chat.rs) with Buddy's instructions
 /// `prompt`, which the shell writes to a file of Buddy's own and passes by its path. Events come on `on_event` as for
 /// `chat_start`, and once `{event:"exit", code, error}`. The chat runs as the account picked for new sessions of that
-/// agent, else the CLI's own, in `~/.manut/buddy/chat`.
+/// agent, else the CLI's own, in `~/.manut/buddy/chat`. `mode`: none or `default` starts in Ask; `bypassPermissions` starts
+/// in Bypass (item 356), only when the call came from the main window, checked here in the handler
+/// (`buddy_chat::bypass_at_start`); a second window, the outpost or any other webview is refused with the reason.
 #[tauri::command]
-async fn buddy_start(shell: State<'_, Shell>, agent: String, prompt: String, on_event: Channel<serde_json::Value>) -> Result<u32, String> {
+async fn buddy_start(webview: tauri::Webview, shell: State<'_, Shell>, agent: String, prompt: String, mode: Option<String>, on_event: Channel<serde_json::Value>) -> Result<u32, String> {
+    let bypass = buddy_bypass_from(webview.label(), mode.as_deref())?;
     let buddy = shell.buddy.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let home = user_home()?;
         let account_env = accounts::session_env_for(&home, &agent, None);
         accounts::prepare(&home, &agent, &account_env);
-        buddy_chat::start(&buddy, &home, &agent, &prompt, &account_env, move |out| {
+        buddy_chat::start(&buddy, &home, &agent, &prompt, &account_env, bypass, move |out| {
             let _ = on_event.send(match out {
                 ChatOut::Event(e) => e,
                 ChatOut::Exit(code, error) => serde_json::json!({"event": "exit", "code": code, "error": error}),
@@ -2649,6 +2671,12 @@ fn skip_from_label(label: &str, agent: &str, mode: Option<&str>) -> Result<(), S
     // an unknown agent is checked as both lanes' agents, so a chat the shell lost track of still refuses both names elsewhere
     let skips = if agent.is_empty() { ["claude", "codex"].iter().any(|a| agent_chat::skips_every_ask(a, m)) } else { agent_chat::skips_every_ask(agent, m) };
     if skips && label != MAIN { Err(agent_chat::skip_refused(m)) } else { Ok(()) }
+}
+
+/// Item 356, call 6: whether Buddy's chat starts in Bypass, for a call from the webview labelled `label`. Only the main window,
+/// whose approval menu confirms it on its card once per chat, may ask for it; every other webview is refused with the reason.
+fn buddy_bypass_from(label: &str, mode: Option<&str>) -> Result<bool, String> {
+    buddy_chat::bypass_at_start(label == MAIN, mode)
 }
 
 fn main_only(webview: &tauri::Webview) -> Result<(), String> {
@@ -3226,7 +3254,7 @@ pub fn run() {
 }
 
 /// The label of the app's own window (tauri.conf.json's window, which names none).
-const MAIN: &str = "main";
+pub(crate) const MAIN: &str = "main";
 
 /// Whether the window `label` may call an application command: the main window, and a registered secondary window for the
 /// bridge commands its registry lists. The windows that show someone else's pages (the outpost's and a machine's preview) never
@@ -3298,6 +3326,8 @@ fn chat_pages<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
                     // what the page took from the outbox and had not finished is now uncertain (item 219)
                     shell.outbox.page_gone(webview.label());
                 }
+                // Item 206d: the relay's socket and its phones' sessions outlive the page, and queue for the next one.
+                remote_relay::detach_page();
             }
             // item 217: a window's journal subscriptions go with the page that made them, whichever window it is
             if payload.event() == tauri::webview::PageLoadEvent::Started {
@@ -3589,6 +3619,12 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         remote_gate::remote_gate_reset,
         remote_gate::remote_gate_file,
         remote_gate::remote_passkey_begin,
+        remote_relay::remote_relay_start,
+        remote_relay::remote_relay_stop,
+        remote_relay::remote_relay_send,
+        remote_relay::remote_relay_message,
+        remote_relay::remote_relay_frame,
+        remote_relay::remote_relay_close,
         remote_gate::remote_passkey_issue,
         remote_gate::remote_passkey_verify,
         remote_gate::remote_passkey_spend,
@@ -3693,6 +3729,21 @@ mod tests {
         for (agent, mode) in [("claude", "bypassPermissions"), ("codex", "full-access"), ("", "full-access")] {
             assert_eq!(skip_from_label("main", agent, Some(mode)), Ok(()));
         }
+    }
+
+    /// Item 356, call 6: Buddy's chat starts in Bypass only for a call from the main window; every other webview is refused with
+    /// the reason, and a start with no mode, or Ask, is anyone's as before.
+    #[test]
+    fn only_the_main_window_starts_buddys_chat_in_bypass() {
+        use super::buddy_bypass_from;
+        for label in ["secondary", "outpost", "preview", "main-forged", "Main", ""] {
+            let e = buddy_bypass_from(label, Some("bypassPermissions")).unwrap_err();
+            assert!(e.contains("only from this chat's own approval menu in the main window"), "{label}: {e}");
+            assert_eq!(buddy_bypass_from(label, None), Ok(false));
+            assert_eq!(buddy_bypass_from(label, Some("default")), Ok(false));
+        }
+        assert_eq!(buddy_bypass_from("main", Some("bypassPermissions")), Ok(true));
+        assert_eq!(buddy_bypass_from("main", None), Ok(false));
     }
 
     /// Rule S12: the page reaches the terminal helper by a read-only status and by one stop that names a count (item 153i),

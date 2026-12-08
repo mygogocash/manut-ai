@@ -6,7 +6,7 @@ import type { ButtonHTMLAttributes, ReactNode } from "react";
 /** What a chip may carry beside its look, so a screen never needs a button of its own to say them: a tooltip, a name for a
  *  chip with no words of its own, the key that does the same (item 328: the Code pane's chips have keys), and the host's
  *  own `data-*` marks. Nothing here changes how the chip looks or what it does. */
-export type ChipExtra = Pick<ButtonHTMLAttributes<HTMLButtonElement>, "title" | "aria-label" | "aria-keyshortcuts"> & {
+type ChipExtra = Pick<ButtonHTMLAttributes<HTMLButtonElement>, "title" | "aria-label" | "aria-keyshortcuts"> & {
   [K in `data-${string}`]?: string | undefined;
 };
 

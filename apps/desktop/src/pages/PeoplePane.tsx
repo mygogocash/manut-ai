@@ -629,7 +629,7 @@ export function SafetyPane() {
 
 /** At a shop the person helps at: their own usual hours, which its owner sees as words on this page. The fields show only once the
  *  owner let them (`mayHours`); before that the section says whom to ask. Nothing reads the hours to decide anything. */
-export function MyHoursPane({ m, shop }: { m: MineProps; shop: string }) {
+function MyHoursPane({ m, shop }: { m: MineProps; shop: string }) {
   const { state } = m;
   const ready = hoursReady(m.from, m.to) && !m.busy;
   return (

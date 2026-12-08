@@ -880,7 +880,7 @@ The Code page's + menu (the Terminals header's +, the empty section's New sessio
   the shell (`buddy_chat.rs`), in `~/.manut/buddy/chat` and never in a project, with no dial: each of its asks is a card the
   person answers, settled through approval-core (`docs/runtime-adapter.md`, "Buddy in Practice mode"). An MCP tool's ask, in a
   lane or in Buddy's chat, says the tool and its server and carries its whole input. Its chat box is a lane's box (item 80), with
-  Buddy's own approval levels (Ask and Plan only, checked again in the shell), the models its Claude Code listed, a file kept as
+  Buddy's own approval levels (Ask, Plan, Auto and Bypass since item 356, checked again in the shell), the models its Claude Code listed, a file kept as
   a copy outside its folder and named by path, and Mention a teammate.
 
 `newMenu.test.ts` pins which agents each part lists, `ChatWay.test.tsx` draws the part and presses a row, `lanes.test.ts` takes a
@@ -1798,7 +1798,9 @@ thing it starts is the lane's preview, when the person presses Start.
     never in storage. A single click on a row or a found line opens a preview tab (its name in italics) that the next single
     click replaces; a double click, a click on the preview tab's name, Quick open and an edit keep it. At most
     `FILES_TABS_MAX` (8) tabs are kept: opening another closes the oldest tab with nothing unsaved, and when every tab has
-    unsaved edits nothing closes and the new file opens as a preview beyond the limit (so at most one tab is over it). A tab
+    unsaved edits nothing closes and the new file opens as a preview beyond the limit. That preview is itself replaced by the next
+    single click until an edit keeps it, so the count is over the limit by the tabs the person has edited and left unsaved, and is
+    not capped at one over: with eight unsaved tabs, editing a ninth and opening another file makes a tenth. A tab
     with edits not yet saved (the buffer's words differ from the saved ones, or a save is going; `editBuffers.ts`) shows a dot
     that a screen reader hears as words, and `closeFileTab` refuses to close it. Its x saves first when auto save is on and
     otherwise asks: Save and close, Discard changes or Cancel (Escape), with Save focused; a save that fails leaves the tab open
@@ -1806,7 +1808,9 @@ thing it starts is the lane's preview, when the person presses Start.
     the tab beside it. A tab's keys are Left, Right, Home and End to move, and Delete to close; Command+W is not offered, as
     `app/keys.ts` leaves it to the system. Below `FILES_FOLD_PX` (560) of the view's own width (measured on the view, not the
     window) the tree folds behind a Files button in the tab row, which opens it over the file column with the focus in it; a
-    pick closes it and puts the focus in the file, Escape closes it and gives the focus back to the button. In a wide
+    pick closes it and puts the focus in the file (a single click opens the preview at once and the tree closes `DOUBLE_CLICK_MS`
+    (350) later, so a double click still reaches the row and keeps the tab; a double click closes it at once), Escape closes it and
+    gives the focus back to the button, and focus moving to anything but the tree or that button closes it. In a wide
     window the lane pane takes its wide width while Files is shown so the two columns fit. The tree's keys and Quick open
     work as in item 255.
   - **The tree and git's marks (item 255).** The page builds folders from the sorted list (`code/fileTree.ts`) and draws
@@ -3371,8 +3375,8 @@ lane's box now lists:
   for the rest) and Bypass (`bypassPermissions`: nothing asks).
 - **Codex:** Read-only, Ask, Auto in folder and Full access (`full-access`: approval `never` with the `dangerFullAccess` sandbox,
   so no asks and no sandbox).
-- No other agent gains a mode. Buddy keeps Ask and Plan (`BUDDY_MODES`, `docs/runtime-adapter.md`), and a person's own ACP agent
-  stays held to the mode it opened in (`acp_chat::SKIPS_ASKS`, item 263, below), unchanged.
+- No other agent gains a mode. Buddy's chat has its own list, which item 356 widened to Ask, Plan, Auto and Bypass on these rules
+  (`BUDDY_MODES`, `docs/runtime-adapter.md`, "Buddy in Practice mode"), and a person's own ACP agent stays held to the mode it opened in (`acp_chat::SKIPS_ASKS`, item 263, below), unchanged.
 
 **Bypass and Full access, the two that skip every ask** (`skips_every_ask` in `agent_chat/mod.rs`, `skipsEveryAsk` in
 `sessions/controls.ts`):

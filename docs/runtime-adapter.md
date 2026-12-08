@@ -80,17 +80,38 @@ the design canvas draws its ask box: the text, then a + for Add context, the mod
   (`AgentBuddy.box` and `set` in `src/runtime/mock/buddy.ts`, read through the runtime's `agent.box` and `agent.set`). A running
   agent takes a choice at once; a new process is set to it before the conversation's next message, the model once that process
   has listed its models.
-- **Approval.** Ask (Claude Code's `default`, where everything that acts asks first; every conversation starts there) or Plan
-  (`plan`: Claude Code says what it would do, changes nothing, and asks to start on its plan, whose card shows the plan whole).
-  Nothing else: never `acceptEdits`, which would change files unasked in a folder the person names, and never a mode that skips
-  the asks (item 355 gave coding lanes Auto, Bypass and Full access, `docs/code-editor.md`, "A lane's approval levels"; Buddy
-  keeps these two until the owner says otherwise). A plan the person says yes to takes Claude Code back to Ask by itself, and the box follows. The menu's last line says
-  the person's own Claude Code settings can still let a tool run unasked, as Buddy's start always allowed.
-- **What the shell takes** (`buddy_chat::check`): an approval level of `BUDDY_MODES` (`default`, `plan`), an effort of Claude
-  Code's own levels (`CLAUDE_EFFORTS`), and a model only when that very process listed it at its start (`Adapter::models`, which
-  the Claude adapter keeps from its `initialize` answer); before it has listed any, no model is taken. Still refused: a picture as
-  the agent's image input, a rewind, a steer, and every mode outside the list (`acceptEdits`, `bypassPermissions`, `dontAsk`,
-  `auto`, and a flag such as `--dangerously-skip-permissions` in a mode's or a model's place).
+- **Approval.** Ask (Claude Code's `default`, where everything that acts asks first; every conversation starts there), Plan
+  (`plan`: Claude Code says what it would do, changes nothing, and asks to start on its plan, whose card shows the plan whole),
+  and, since item 356 on item 355's rules (`docs/decisions/356-buddy-auto-bypass.md`), Auto (`auto`: Claude Code runs the tool
+  calls it judges safe and asks for the rest) and Bypass (`bypassPermissions`: nothing asks). Never `acceptEdits`, which the owner
+  did not ask for, and never `dontAsk`. A plan the person says yes to takes Claude Code back to Ask by itself, and the box follows.
+  The menu's last line says that at Ask and Plan the person's own Claude Code settings can still let a tool run unasked, as
+  Buddy's start always allowed.
+- **Bypass** (item 356). A card asks once per chat, keyed by the workspace and the chat (`chat/box/buddySkip.ts`, 355's memory and
+  limit), naming the folder the agent works in, each MCP server Claude Code said it connected for the chat (at most `SERVERS_MAX`
+  names, then "and others"; before any process has said, that it is not known yet), that their tools then run unasked too, and
+  that Manut's computer use is off. Focus starts on Cancel; Cancel, Esc and a click outside leave the level as it was and give the
+  focus back to the chip. While it is on, the chip takes the warning tone and the chat's header (main chat or thread) marks it.
+  Claude Code takes Bypass only at a start, so the idle process is closed and the conversation's next message starts one in Bypass
+  (`buddy_start` with `mode`), handed what was said before as any new process is; it is refused while an answer runs. Only the main
+  window may start it (`buddy_bypass_from` in lib.rs, the webview's label read in the handler); a refused start puts the chat back
+  at the level it was at, says "Bypass was not turned on: <reason>" in the answer, and answers there. It is never a default: a new
+  chat, a thread made from Home's box (whose menu does not offer it) and a chat after the app restarts start in Ask; item 248 may
+  keep Auto but never Bypass (`KEPT_MODES`); and Bypass goes with the process it started, so a chat whose process ends or is
+  closed for room (`LIVE`) goes back to Ask. Leaving Bypass is an ordinary level sent to the running process.
+- **Manut's own tools under Bypass.** Buddy's agent is handed Manut's computer use (`computer/hub.rs`), whose cards ride on Claude
+  Code's own permission prompt (`computer/tap.rs`), which Bypass never sends: a Bypass start is not handed it, and Claude Code's
+  deny list names it besides (`--disallowedTools mcp__manut-computer mcp__manut-computer__*`, `buddy_chat::BYPASS_DENIED`; its
+  Agent SDK permissions page says a deny rule matches "even in `bypassPermissions` mode", and 2.1.339's binary says Bypass
+  "auto-approves every tool call (except explicit deny rules)"). Its room refuses every action without a yes from a card anyway
+  (`room::NO_YES`). Item 103's `manut-threads` asks through approval-core inside the app for each call, whatever the agent's mode,
+  and stays. The app's own MCP list (Settings, MCP and Skills) holds the person's own servers, which the card names.
+- **What the shell takes** (`buddy_chat::check`): an approval level of `BUDDY_MODES` but Bypass (`default`, `plan`, `auto`), an
+  effort of Claude Code's own levels (`CLAUDE_EFFORTS`), and a model only when that very process listed it at its start
+  (`Adapter::models`, which the Claude adapter keeps from its `initialize` answer); before it has listed any, no model is taken.
+  Bypass on a running process is refused ("Bypass starts Manut's chat again"). Still refused: a picture as the agent's image input,
+  a rewind, a steer, and every mode outside the list (`acceptEdits`, `dontAsk`, Codex's `full-access`, and a flag such as
+  `--dangerously-skip-permissions` in a mode's or a model's place).
 - **Add context.** Files: the shell keeps a copy under `~/.manut/buddy/files` (`buddy_file_save`, outside the folder the agent
   runs in; a copy older than a day goes at the next save), and the message names it by its path (`Attached file (a copy Manut AI
   saved; open it with your tools): <path>`), so Claude Code asks before it reads it; this was checked with one real message
@@ -163,10 +184,12 @@ The protocol ops are answered from the latest read (`src/runtime/http/host.ts`, 
 | `jobs.older` | Show older: reads the next page of the shop's older tasks and adds it to what `jobs.list` and `activity.list` list; answers `{ older: "more" \| "end" }` (Older tasks, below) |
 | every other read the screens make | empty (`elsewhere.list`, `plugins.list`, `runs.*`, …), or `not_found` for one thing asked by name |
 | `approval.respond` | the person's answer, through the decide route (Answering approvals, below) |
+| `approval.revise`, `approval.ask_again` | `not_yet` (item 237n): the API never revises a reply (a changed reply is a new proposal) and has no route to prepare an ask again, so Connected's asks carry neither `words` nor `ask_again` and the card offers neither Change nor Ask again. Practice offers both on its scripted reply ask (`docs/decisions/237n-ask-change.md`) |
 | `clarify.respond` | the owner's answer to one of Buddy's first-week questions (item 238a), `POST /v1/questions/answer` with exactly `{ questionId, text }` and the owner session of the shop the card's id names (Buddy's first-week questions, below). No other question reaches Connected, so an id that names none of the person's shops or questions is `not_found` |
 | `routine.list` | the shop's team routines, then its other schedules as routines, for the shop the switcher shows, with the shop they were read for (`shop`). A shop the person only helps at is refused `owner_only` (Customize › Memory and routines, below) |
 | `team.add`, `team.removal`, `team.removalDecision`, `team.remove` | for a shop the person owns (items 237e, 327b): every `team.*` op (and `bots.rename`) accepts optional `shop` naming the workspace the caller expects, refused `shop_moved` if the switcher has moved on (and sent as `expectedShop` to `/v1/team/*`). `team.add` adds a member from its template through `POST /v1/team/add` with `{ member, addId?, expectedShop? }` so a lost-reply retry with the same `addId` tells our own add (`alreadyAddedByThisRequest: true`) from another device's race (`409 already_on` -> `AddRaced`) and from an add whose member was already removed while that `addId` is still retained (`409 already_decided` -> terminal `AddSuperseded`, ending retries for that `addId` until an explicit new attempt; API retention is bounded to the last 32 IDs per member and is not permanent); removing one opens the shared removal approval for that member, settles it once and is consumed by `POST /v1/team/remove`, the request held live and never kept offline. `team.state` lists the members still to add as `templates` and optional `memberLimit` when the workspace has a plan cap. Practice keeps a fixed sample team (returning `not_yet` for `team.add` / `team.remove`), while enforcing the same optional `shop` check on `team.state`, `team.pause`, `team.resume`, `team.pauseMember`, `team.resumeMember`, and `bots.rename` |
 | `team.pauseMember`, `team.resumeMember` | for a shop the person owns (the redesign's "Pause or remove one member", 5 Dec 2026): Pause everyone's hold for one member on the team, never Buddy, through `POST /v1/team/member/pause` or `/resume` with exactly `{ member }` and the shop's own owner session. The member's routines skip (`member_paused`), nothing new starts for it and a job of its already running stops at its next safe point, as under Pause everyone; its requests stay in Needs you, answerable. `team.state` says who is paused alone as `pausedMembers` (seconds), and `bots.list` flags each one `paused`, kept offline in the sealed read. Practice does the same for its sample team, stopping the member's turns at once as its Pause everyone does, but leaving its asks answerable |
+| `team.powers`, `team.setPower` | item 237m: one member's write powers set to Never, or back to Asks first (`answer: "ask"`), owner only, for the shop shown (optional `shop`, refused `shop_moved`), answered as `{ member, never }`. Connected answers `unknown_op` until the API keeps a choice for each member and its workers pass it to `decide`, and the member's page then shows no choice. Practice keeps it for Nam, Pim and Ton by workspace and member (the person's own workspace in `localStorage`, `manut.practice.powers.v1`, so it outlives a restart; a workspace made in Practice for the run only), refuses a helper `not_owner`, a read power or Allowed `not_offered`/`bad_request`, and a write the computer will not keep `unavailable` with nothing changed. `decide` reads the record as the member's staged ask (`/approve`) is made: a Never makes no ask and the member says why. Setting Never withdraws that power's asks still waiting (`prompt.expired`, `cancelled`), and a yes that arrives after a Never set in another window is refused `never` and withdraws the ask; a no is taken as usual |
 | `routine.create`, `routine.remove`, `routine.pause`, `routine.resume`, `team.pause`, `team.resume`, and `automations.pause` and `.resume` of a team routine | for a shop the person owns, through apps/api's routines routes with that shop's session (A shop the person owns, and Customize › Memory and routines, below). Every `routine.*` change names the shop its list was read for |
 | `routine.run` | Run it again (item 237t): `POST /v1/routines/run` with exactly `{ routineId, press }` and the shop's own owner session, for a routine the read lists. The press id is the idempotency key, so a press sent again after a lost answer is the same run; the run it answers becomes the routine's `lastRun` in the kept read. Refusals in words: `running`, and a hold by its reason ("Not started: the routine is off."). Practice makes a job of the routine's member, whose ask, for work that asks first, waits in Needs you |
 | `routine.propose` | the owner's words as a routine to confirm (item 237t). Connected has no model to read them until row 304b, so it answers `needs_model` with the honest "Not yet: this needs a model, and none is connected." and sends nothing; Practice reads a few English shapes itself (`src/runtime/mock/routineWords.ts`) and says what it could not read |

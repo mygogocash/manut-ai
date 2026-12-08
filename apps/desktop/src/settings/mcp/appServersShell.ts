@@ -12,11 +12,11 @@
 import { inTauri } from "../../lib/tauri";
 
 export type ServerKind = "program" | "address";
-export type RefusalField = "name" | "kind" | "program" | "args" | "address" | "secrets" | "form";
+type RefusalField = "name" | "kind" | "program" | "args" | "address" | "secrets" | "form";
 const FIELDS: readonly RefusalField[] = ["name", "kind", "program", "args", "address", "secrets", "form"];
 
 /** A secret as the page is told of it: its name, and whether the keychain holds a value. Never the value. */
-export interface AppSecret {
+interface AppSecret {
   name: string;
   kept: boolean;
 }
@@ -55,7 +55,7 @@ export interface AppServer {
  *  session started in, a lane), where that agent could rewrite what runs; it is handed on again once it is moved out. `unmarked`: it does not
  *  carry the mark only a save or a switch in Settings puts on it (`mcp_servers::Entry::mark`), so it was added or changed outside the app, its
  *  `on` included, or saved before marks; a save from its Edit form mends it, and its values are kept. */
-export type Withheld = "reference" | "changed" | "earlier" | "agent_folder" | "unmarked";
+type Withheld = "reference" | "changed" | "earlier" | "agent_folder" | "unmarked";
 const WITHHELD: readonly Withheld[] = ["reference", "changed", "earlier", "agent_folder", "unmarked"];
 
 /** The whole list (`mcp_servers::Listing`). */
@@ -70,7 +70,7 @@ export interface AppServersList {
 }
 
 /** One secret as the form sends it: the value goes to the keychain once. An empty value keeps the one that is kept. */
-export interface AppSecretIn {
+interface AppSecretIn {
   name: string;
   value: string;
 }

@@ -9,10 +9,19 @@
 //   keeps its own number when no other stream has it, and otherwise is given one that is free. A frame or a close the host
 //   sends goes back down the road its stream came by, under that road's own number.
 // - A road taken away closes every stream that came by it, as its phones see their socket close.
+// - A road whose socket the shell holds (the relay's since item 206d, shellRelay.ts) hands the host a phone's session
+//   already open (`onSession`) and each whole message on it (`onMessage`), and takes each message to send whole
+//   (`sendMessage`): its frames never reach the page. The pairing door's streams still come as frames.
 import type { ApnsTarget } from "@manut/remote-channel";
 import type { LinkEvents, RelayPresence } from "./link";
 import type { LiveCounts } from "./live";
 import type { RoadEvents } from "./door";
+
+/** What the host hears from the roads: every road's streams and frames, and the sessions a road answers in the shell. */
+export interface HostRoadEvents extends RoadEvents {
+  onSession?(stream: number, device: string, session: number): void;
+  onMessage?(stream: number, message: Uint8Array): void;
+}
 
 /** What a road does for the host: the relay's link and the door both. */
 export interface Road {
@@ -29,12 +38,14 @@ export interface Road {
   push?(devices: readonly string[]): boolean;
   /** The Live Activity's counts (item 242), the relay's alone too. */
   activity?(counts: LiveCounts): boolean;
+  /** One whole message for a session the road answers in the shell (item 206d); a road with none has no such session. */
+  sendMessage?(stream: number, session: number, message: Uint8Array): Promise<void>;
 }
 
 export type RoadName = "relay" | "door" | "local";
 
 export class Roads {
-  readonly #events: RoadEvents;
+  readonly #events: HostRoadEvents;
   readonly #roads = new Map<RoadName, Road>();
   readonly #devices = new Map<string, string>();
   readonly #webPush = new Map<string, string>();
@@ -45,17 +56,25 @@ export class Roads {
   readonly #remote = new Map<number, { road: RoadName; stream: number }>();
   readonly #random: () => number;
 
-  constructor(events: RoadEvents, random: () => number = () => Math.floor(Math.random() * 0x1_0000_0000)) {
+  constructor(events: HostRoadEvents, random: () => number = () => Math.floor(Math.random() * 0x1_0000_0000)) {
     this.#events = events;
     this.#random = random;
   }
 
   /** The events a road is built with: its streams, under the host's numbers. */
-  eventsFor(road: RoadName): Pick<LinkEvents, "onOpen" | "onFrame" | "onClose"> {
+  eventsFor(road: RoadName): Pick<LinkEvents, "onOpen" | "onFrame" | "onClose"> & Required<Pick<HostRoadEvents, "onSession" | "onMessage">> {
     return {
       onOpen: (stream, device) => {
         const local = this.#take(road, stream);
         this.#events.onOpen(local, device);
+      },
+      onSession: (stream, device, session) => {
+        const local = this.#take(road, stream);
+        this.#events.onSession?.(local, device, session);
+      },
+      onMessage: (stream, message) => {
+        const local = this.#local.get(`${road}:${stream}`);
+        if (local !== undefined) this.#events.onMessage?.(local, message);
       },
       onFrame: (stream, payload) => {
         const local = this.#local.get(`${road}:${stream}`);
@@ -179,6 +198,15 @@ export class Roads {
     const at = this.#remote.get(stream);
     const road = at && this.#roads.get(at.road);
     return !!(at && road && road.sendFrame(at.stream, payload));
+  }
+
+  /** One whole message down the road `stream` came by, for a session that road answers in the shell. Rejects when the
+   *  stream is gone or its road has no such session, so the host ends the stream as it does for a seal that failed. */
+  async sendMessage(stream: number, session: number, message: Uint8Array): Promise<void> {
+    const at = this.#remote.get(stream);
+    const road = at && this.#roads.get(at.road);
+    if (!at || !road?.sendMessage) throw new Error("closed");
+    await road.sendMessage(at.stream, session, message);
   }
 
   /** The host closes `stream`: its road closes it, and the host hears nothing back for it. */

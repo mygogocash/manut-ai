@@ -299,7 +299,7 @@ export function laneStoresNow(): LaneStores {
 }
 
 /** The lines a set of changed files added and removed, in all. */
-export function diffCounts(files: readonly { added: number; removed: number }[]): { added: number; removed: number } {
+function diffCounts(files: readonly { added: number; removed: number }[]): { added: number; removed: number } {
   return files.reduce((n, f) => ({ added: n.added + f.added, removed: n.removed + f.removed }), { added: 0, removed: 0 });
 }
 
@@ -564,7 +564,7 @@ function JobItem({ group, now, open, onToggle, onView, lane }: { group: JobGroup
 
 /** What a lane's branch tag says when pointed at: where the branch was made, or why the folder is on another (the lane's header too,
  *  LaneStep.tsx). */
-export function branchTitle(b: LaneBranchTag): string {
+function branchTitle(b: LaneBranchTag): string {
   switch (b.kind) {
     case "own":
       return b.dir ? t("lane.madeFromIn", { base: b.base, folder: b.dir }) : t("lane.madeFrom", { base: b.base });

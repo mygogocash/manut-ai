@@ -120,7 +120,7 @@ const NONE: Readonly<Record<string, FacePick>> = {};
 /** The looks the person chose for the team being viewed (runtime/index.ts `teamKey`: this run's runtime and the shop the
  *  switcher shows), by member: Practice's Nam and a shop's Nam are each their own. The same object while neither the
  *  choices nor the shop change, so lookIn's memo holds. */
-export function chosenIn(state: Pick<LookState, "ui" | "shops">): Readonly<Record<string, FacePick>> {
+function chosenIn(state: Pick<LookState, "ui" | "shops">): Readonly<Record<string, FacePick>> {
   return own(state.ui?.faces ?? {}, teamKey(state.shops?.current ?? null)) ?? NONE;
 }
 

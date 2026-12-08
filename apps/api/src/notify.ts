@@ -25,7 +25,7 @@ import { tenantCall } from "./tenant-data";
 import { type WebPushEnv, webPushKey } from "./web-push";
 import { kindsFor } from "./workspace-push";
 
-export const NOTIFY_PATHS = ["/v1/notify", "/v1/notify/prefs", "/v1/notify/device", "/v1/notify/device/remove"] as const;
+const NOTIFY_PATHS = ["/v1/notify", "/v1/notify/prefs", "/v1/notify/device", "/v1/notify/device/remove"] as const;
 
 export type NotifyEnv = PeopleEnv & WebPushEnv & ApnsBindings;
 

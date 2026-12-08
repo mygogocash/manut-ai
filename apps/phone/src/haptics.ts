@@ -25,7 +25,7 @@ export interface Haptics {
   selection(options?: HapticOptions): void;
 }
 
-export interface HapticOptions {
+interface HapticOptions {
   /** True while the app is busy: no haptic is played. */
   busy?: boolean;
 }

@@ -3,9 +3,10 @@
 //! script injected into the window held what opens every phone's session. Now the shell learns each K from the phone's own
 //! keychain record (`learn`, beside `remote_gate::learn`), answers the hello, checks the finish and keeps the open
 //! channel, and no keychain read hands the page K. The one exception is pairing, which still makes a new phone's K in the
-//! page (`RemoteVault.add`), where it stays in memory until the phone is removed or the page reloads (row 206d moves
-//! that into the shell). The page hands the shell each frame that arrives and is handed each whole message, and
-//! the other way round.
+//! page (`RemoteVault.add`), where it stays in memory until the phone is removed or the page reloads. On the doors'
+//! roads the page hands the shell each frame that arrives and is handed each whole message, and the other way round.
+//! Since item 206d the relay's socket is the shell's (`remote_relay.rs`), and feeds its streams to this table directly:
+//! those sessions are the shell's own, which the page's commands cannot name and its reset does not end.
 //!
 //! This is `packages/remote-channel`'s `session.ts` (the Mac's side), `keys.ts` and `channel.ts`, ported step for step onto
 //! ring's ECDH P-256, HKDF-SHA-256, HMAC-SHA-256 and AES-256-GCM. The bytes on the wire are the same, so a phone cannot
@@ -385,6 +386,11 @@ pub struct Sessions {
     host: Option<[u8; 32]>,
     secrets: HashMap<String, Zeroizing<[u8; 32]>>,
     sessions: HashMap<u64, State>,
+    /// The sessions the shell's own relay socket holds (item 206d, `remote_relay.rs`), by id. The page never names one: its
+    /// commands refuse these ids as `closed`, and its reset at each new server leaves them running, so a paired phone's
+    /// session outlives the page reloading. Ids are never given twice, so an id left here after its session ended names
+    /// nothing; `take_id` prunes them.
+    relay: std::collections::HashSet<u64>,
     next: u64,
     /// Whether the server now running serves phones: false in the webhook-only mode (item 274) and after a reset, so a
     /// hello is refused until a new server says it is the whole one.
@@ -424,16 +430,61 @@ impl Sessions {
         self.sessions.clear();
     }
 
-    /// Ends every session (a new server, or the switch off), keeping what was learned.
+    /// Ends every session (the switch off, or a mode with no phones), the relay's included, keeping what was learned.
     pub fn reset(&mut self) {
         self.sessions.clear();
+        self.relay.clear();
         self.phones = false;
     }
 
-    /// Begins a new server: every session ends, and phones are admitted only if it is the whole mode.
+    /// Begins a new server: every session the page held ends, and phones are admitted only if it is the whole mode. The
+    /// relay socket's sessions are the shell's, not the page's, so a new server in the whole mode (the page reloading, say)
+    /// leaves them running; the webhook-only mode ends them too, since it serves no phone.
     pub fn begin(&mut self, phones: bool) {
-        self.reset();
+        if phones {
+            let relay = &self.relay;
+            self.sessions.retain(|id, _| relay.contains(id));
+        } else {
+            self.reset();
+        }
         self.phones = phones;
+    }
+
+    /// Whether `device` is a phone the record keeps, as the relay socket asks when a stream opens: a stream for any other
+    /// device is the pairing door's, whose frames the page still reads.
+    pub fn knows(&self, device: &str) -> bool {
+        self.secrets.contains_key(device)
+    }
+
+    /// Whether `id` is a session the relay socket holds now.
+    #[cfg(test)]
+    pub fn is_relay(&self, id: u64) -> bool {
+        self.relay.contains(&id) && self.sessions.contains_key(&id)
+    }
+
+    /// Refuses (`closed`) a session the relay socket holds, for the page's commands, which may name only the page's own.
+    pub fn page_owns(&self, id: u64) -> Result<(), &'static str> {
+        if self.relay.contains(&id) {
+            return Err(word::CLOSED);
+        }
+        Ok(())
+    }
+
+    /// A hello on the relay socket's stream for `claimed`, admitted as the page's is (`hello_for_phones`), and held as the
+    /// relay's. The caller reads the switch inside this table's lock.
+    pub fn hello_for_relay(&mut self, switch_on: bool, hello: &[u8], claimed: &str, now: Instant) -> Result<(u64, Vec<u8>), &'static str> {
+        let (id, welcome) = self.hello_for_phones(switch_on, hello, claimed, now)?;
+        self.relay.insert(id);
+        Ok((id, welcome))
+    }
+
+    /// The device of an open session, or `None` while it is a handshake or gone.
+    #[cfg(test)]
+    pub fn device_of(&self, id: u64) -> Option<&str> {
+        match self.sessions.get(&id) {
+            Some(State::Open(c)) => Some(c.device()),
+            _ => None,
+        }
     }
 
     /// A hello from the page, admitted only while the switch is on and the server serves phones. The caller reads the
@@ -469,6 +520,8 @@ impl Sessions {
     }
 
     fn take_id(&mut self) -> u64 {
+        let sessions = &self.sessions;
+        self.relay.retain(|id| sessions.contains_key(id));
         self.next += 1;
         self.next
     }
@@ -558,7 +611,8 @@ impl Sessions {
     }
 }
 
-static SESSIONS: LazyLock<Mutex<Sessions>> = LazyLock::new(|| Mutex::new(Sessions::default()));
+/// The one table for the process: the page's commands and the relay socket (`remote_relay.rs`) both use it.
+pub(crate) static SESSIONS: LazyLock<Mutex<Sessions>> = LazyLock::new(|| Mutex::new(Sessions::default()));
 
 fn with<T>(f: impl FnOnce(&mut Sessions) -> T) -> T {
     f(&mut SESSIONS.lock_or_recover())
@@ -614,7 +668,7 @@ pub async fn remote_channel_hello(hello: String, device: String) -> Result<Welco
 #[tauri::command]
 pub async fn remote_channel_finish(id: u64, finish: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        with(|s| s.finish_b64(id, &finish, Instant::now()))
+        with(|s| s.page_owns(id).and_then(|()| s.finish_b64(id, &finish, Instant::now())))
     })
     .await
     .map_err(|_| word::INVALID.to_string())?
@@ -625,7 +679,7 @@ pub async fn remote_channel_finish(id: u64, finish: String) -> Result<String, St
 #[tauri::command]
 pub async fn remote_channel_open(id: u64, frame: String) -> Result<Option<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        with(|s| s.open_b64(id, &frame)).map(|m| m.map(|m| b64(&Zeroizing::new(m))))
+        with(|s| s.page_owns(id).and_then(|()| s.open_b64(id, &frame))).map(|m| m.map(|m| b64(&Zeroizing::new(m))))
     })
     .await
     .map_err(|_| word::INVALID.to_string())?
@@ -637,7 +691,7 @@ pub async fn remote_channel_open(id: u64, frame: String) -> Result<Option<String
 pub async fn remote_channel_seal(id: u64, message: String) -> Result<Vec<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let bytes = from_b64(&message, MAX_MESSAGE_BYTES)?;
-        with(|s| s.seal(id, &bytes)).map(|frames| frames.iter().map(|f| b64(f)).collect())
+        with(|s| s.page_owns(id).and_then(|()| s.seal(id, &bytes))).map(|frames| frames.iter().map(|f| b64(f)).collect())
     })
     .await
     .map_err(|_| word::INVALID.to_string())?
@@ -647,7 +701,12 @@ pub async fn remote_channel_seal(id: u64, message: String) -> Result<Vec<String>
 /// Ends one session; nothing is said back.
 #[tauri::command]
 pub fn remote_channel_close(id: u64) {
-    with(|s| s.close(id));
+    // A session the relay socket holds is the shell's to end, never the page's.
+    with(|s| {
+        if s.page_owns(id).is_ok() {
+            s.close(id);
+        }
+    });
 }
 
 /// Ends every session, as a new server begins with none. `phones` is false for the webhook-only mode, whose hellos the
@@ -658,10 +717,52 @@ pub fn remote_channel_reset(phones: bool) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::remote_keys::{Device, HostKey};
     use serde_json::Value;
+
+    /// A phone for other modules' tests (the relay socket's, `remote_relay.rs`): says its hello, answers the welcome, then
+    /// seals and opens records, all through this module's own phone side.
+    pub(crate) struct TestPhone {
+        phone: Phone,
+        own: Option<(Vec<u8>, EphemeralPrivateKey)>,
+        channel: Option<Channel>,
+    }
+
+    impl TestPhone {
+        /// A phone `id` holding K = `k` repeated, for the record `test_doc` makes.
+        pub(crate) fn new(id: &str, k: u8) -> Self {
+            TestPhone { phone: phone(id, k), own: None, channel: None }
+        }
+
+        pub(crate) fn hello(&mut self) -> Vec<u8> {
+            let (hello, own) = self.phone.hello();
+            self.own = Some((hello.clone(), own));
+            hello
+        }
+
+        /// The finish for `welcome`; the phone's channel is then open.
+        pub(crate) fn finish(&mut self, welcome: &[u8]) -> Result<Vec<u8>, &'static str> {
+            let (hello, own) = self.own.take().ok_or(word::CLOSED)?;
+            let (finish, keys) = self.phone.welcome(&hello, own, welcome)?;
+            self.channel = Some(phone_channel(keys));
+            Ok(finish)
+        }
+
+        pub(crate) fn seal(&mut self, message: &[u8]) -> Vec<Vec<u8>> {
+            self.channel.as_mut().expect("open").seal(message).unwrap()
+        }
+
+        pub(crate) fn open(&mut self, frame: &[u8]) -> Result<Option<Vec<u8>>, &'static str> {
+            self.channel.as_mut().ok_or(word::CLOSED)?.open(frame)
+        }
+    }
+
+    /// The record the test phones belong to: made-up host coordinates and each `(id, k)` as a phone.
+    pub(crate) fn test_doc(phones: &[(&str, u8)]) -> Doc {
+        doc(phones.iter().map(|(id, k)| device(id, *k)).collect())
+    }
 
     /// The phone's side, test-only (`startSession` and `receiveWelcome`), so a whole session runs in Rust.
     struct Phone {
@@ -996,6 +1097,36 @@ mod tests {
         }
         assert_eq!(s.open(id, &frames[last]), Err(word::TOO_LARGE));
         assert_eq!(s.seal(id, b"x"), Err(word::CLOSED));
+    }
+
+    #[test]
+    fn the_relay_sockets_sessions_outlive_a_new_server_and_the_page_cannot_name_them() {
+        let mut s = Sessions::default();
+        s.learn(&doc(vec![device(DEVICE, 1), device(OTHER, 2)]));
+        s.begin(true);
+        // One session the relay socket holds, one the page holds.
+        let mut relay_phone = TestPhone::new(DEVICE, 1);
+        let hello = relay_phone.hello();
+        let (relay, welcome) = s.hello_for_relay(true, &hello, DEVICE, Instant::now()).unwrap();
+        let finish = relay_phone.finish(&welcome).unwrap();
+        assert_eq!(s.finish(relay, &finish, Instant::now()).as_deref(), Ok(DEVICE));
+        let (page, _) = open_session(&mut s, &phone(OTHER, 2));
+        assert!(s.is_relay(relay) && !s.is_relay(page));
+        assert_eq!(s.device_of(relay), Some(DEVICE));
+        // The page may name only its own.
+        assert_eq!(s.page_owns(relay), Err(word::CLOSED));
+        assert_eq!(s.page_owns(page), Ok(()));
+        // The page reloading begins a new server: its own session ends, the relay's goes on.
+        s.begin(true);
+        assert!(s.is_relay(relay));
+        assert_eq!(s.device_of(page), None);
+        assert_eq!(s.len(), 1);
+        // The webhook-only mode, and the switch's turning off, end the relay's too.
+        s.begin(false);
+        assert_eq!(s.len(), 0);
+        assert!(!s.is_relay(relay));
+        // Only a kept phone is the relay socket's to answer; any other stream is the pairing door's.
+        assert!(s.knows(DEVICE) && !s.knows(&nth(9)));
     }
 
     #[test]

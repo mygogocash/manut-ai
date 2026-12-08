@@ -21,7 +21,7 @@ export interface MockLocalHeld {
   screen: string;
 }
 
-export interface MockLocalKeep {
+interface MockLocalKeep {
   /** Eight lowercase hex digits standing for this app run, so an older run's name returns `gone`. */
   boot: string;
   held: MockLocalHeld[];

@@ -47,7 +47,7 @@ export type MemorySource =
  *  something a customer said, until the owner says it is true; `disputed` is one side of two facts that disagree, until the owner
  *  picks; `stale` is a fact whose source changed, until Still true or Correct; `overruled` is the side the owner did not pick.
  *  A runtime reads a state it does not know as `stale`: in doubt, never used. */
-export type MemoryStatus = FactStatus;
+type MemoryStatus = FactStatus;
 
 export interface MemoryFact {
   id: string;

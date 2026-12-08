@@ -65,7 +65,7 @@ const later = new Map<string, Set<string>>();
 const subs = new Set<() => void>();
 let version = 0;
 
-export function putOff(chat: string, name: string): void {
+function putOff(chat: string, name: string): void {
   const set = later.get(chat) ?? new Set<string>();
   set.add(name);
   later.set(chat, set);

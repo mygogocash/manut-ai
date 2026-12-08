@@ -448,6 +448,8 @@ test.describe("shots", () => {
       // Buddy's chat after Cmd+S: the line under the box
       await page.getByTestId("menu-team").click();
       await page.getByTestId("team-buddy").click();
+      // a tile opens the member's own page; Message there opens the chat (item 237l)
+      await page.getByTestId("member-message").click();
       await box(page).fill("Which shelf is the jasmine candle on?");
       await box(page).press("ControlOrMeta+s");
       await expect(page.getByTestId("composer-stashed")).toBeVisible();

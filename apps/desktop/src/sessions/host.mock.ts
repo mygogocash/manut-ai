@@ -366,6 +366,8 @@ export type MockGlobals = MockTurnGlobals & LocalKeepGlobals & {
   __manutMockSignedIn?: AgentId[];
   /** Buddy's stand-in Claude Code answers that it is not signed in. */
   __manutMockBuddySignedOut?: boolean;
+  /** e2e (item 356): the page stands in for a window that is not the main one, whose Bypass start the shell refuses */
+  __manutMockNotMain?: boolean;
   /** e2e: the Codex thread a chat resumes is gone (deleted or archived): the shell starts a new one */
   __manutMockGoneThreads?: boolean;
   /** The text the mock Claude Code suggests after a turn, when the chat was started with suggestions on (lib/suggest.ts). */
@@ -1073,13 +1075,23 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
 
   // ---- Buddy's chat: the same stand-in agent, on a list of its own, as the shell keeps Buddy's chats apart --------
   private buddies = new Map<number, MockChat>();
-  async buddyStart(agent: AgentId, prompt: string, onEvent: (ev: ChatEvent) => void) {
+  async buddyStart(agent: AgentId, prompt: string, onEvent: (ev: ChatEvent) => void, mode?: string) {
     // as the shell refuses it (buddy_chat::may_answer), and only once the agent is there
     if (agent !== "claude") throw new Error(`${agent} cannot answer as Manut`);
     if (!(this.g.__manutMockAgents ?? ["claude", "codex", "omh"]).includes(agent)) throw new Error(`${agentDef(agent).label} is not installed (no \`${agentDef(agent).program}\` found)`);
+    // as `buddy_chat::bypass_at_start` (item 356): Ask, or Bypass from the main window, which a test can stand in for losing
+    if (mode !== undefined && mode !== "default" && mode !== "bypassPermissions") throw new Error(`Manut's chat starts in Ask or Bypass, not ${mode}`);
+    if (mode === "bypassPermissions" && this.g.__manutMockNotMain) throw new Error("Bypass is turned on only from this chat's own approval menu in the main window");
     const id = ++this.next;
-    this.log({ op: "buddy.start", id, agent, prompt });
-    const c = new MockChat(agent, onEvent, undefined, "/home/you/.manut/buddy/chat", { signedOut: !!this.g.__manutMockBuddySignedOut });
+    this.log({ op: "buddy.start", id, agent, prompt, ...(mode ? { mode } : {}) });
+    // the person's own MCP servers as Claude Code reports them, with Manut's computer use, which a Bypass start is not handed
+    const mcp = [
+      { name: "github", status: "connected" },
+      { name: "notion", status: "connected" },
+      { name: "slack", status: "needs_auth" },
+      ...(mode === "bypassPermissions" ? [] : [{ name: "manut-computer", status: "connected" }]),
+    ];
+    const c = new MockChat(agent, onEvent, undefined, "/home/you/.manut/buddy/chat", { signedOut: !!this.g.__manutMockBuddySignedOut, mode: mode ?? "default", mcp });
     this.buddies.set(id, c);
     c.boot();
     return id;
@@ -1089,7 +1101,8 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
     const c = this.buddies.get(id);
     if (!c) throw new Error("no such session");
     // as the shell's `buddy_chat::check`: Buddy's own approval levels only, and a model the agent listed
-    if (input.kind === "mode" && !["default", "plan"].includes(input.mode)) throw new Error("Manut's chat takes a message, Stop, an answer, or a model, effort or approval level it offers");
+    if (input.kind === "mode" && input.mode === "bypassPermissions") throw new Error("Bypass starts Manut's chat again; it is not switched on a running chat");
+    if (input.kind === "mode" && !["default", "plan", "auto"].includes(input.mode)) throw new Error("Manut's chat takes a message, Stop, an answer, or a model, effort or approval level it offers");
     if (input.kind === "model" && !(MOCK_MODELS.claude ?? []).some((m) => m.id === input.model)) throw new Error(`${input.model} is not a model Claude Code offered in this chat`);
     c.input(input);
   }
@@ -1964,7 +1977,7 @@ const MOCK_CAREFUL: Partial<Record<AgentId, string>> = { claude: "default", code
 /** As the shell's `daemon::keepable` (item 268): every agent whose chat the terminal helper may keep, which is every chat agent
  *  but these. pi and OmO never ask, and DeepSeek Harness and Oh My Hermes run no process the helper could keep. */
 const NOT_KEPT_IN_HELPER: readonly string[] = ["pi", "omo", "dsh", "omh"];
-export const keptInHelper = (agent: string): boolean => !NOT_KEPT_IN_HELPER.includes(agent);
+const keptInHelper = (agent: string): boolean => !NOT_KEPT_IN_HELPER.includes(agent);
 
 /** One mock chat agent. `/approve` asks to run `rm -rf ./build`; `/slow` streams long enough to stop with
  *  Esc; `/exit` ends the program; `/title <name>` names the conversation as the agent; anything else gets a
@@ -2132,7 +2145,7 @@ class MockChat {
     private emit: (ev: ChatEvent) => void,
     resume?: string,
     private cwd = "",
-    private how: { fork?: boolean; noChat?: boolean; gone?: boolean; unguarded?: boolean; signedOut?: boolean; suggest?: string; mode?: string } = {},
+    private how: { fork?: boolean; noChat?: boolean; gone?: boolean; unguarded?: boolean; signedOut?: boolean; suggest?: string; mode?: string; mcp?: { name: string; status: string }[] } = {},
   ) {
     this.model = MOCK_MODELS[agent]?.[0]?.label ?? agentDef(agent).label;
     this.session = resume ?? `${agent}-mock-${Math.random().toString(16).slice(2, 10)}-0000-0000-000000000000`;
@@ -2184,7 +2197,7 @@ class MockChat {
       const c = MOCK_CONTROLS[this.agent];
       // the mode it started in, named at the start (item 89), as Claude Code's initialize and Codex's thread report it
       const mode = this.how.unguarded ? undefined : (this.how.mode ?? c?.mode);
-      this.emit({ event: "session.info", agent_session: this.session, ...(this.model ? { model: this.model } : {}), ...(c ? { effort: c.effort } : {}), ...(mode !== undefined ? { mode } : {}) });
+      this.emit({ event: "session.info", agent_session: this.session, ...(this.model ? { model: this.model } : {}), ...(c ? { effort: c.effort } : {}), ...(mode !== undefined ? { mode } : {}), ...(this.how.mcp ? { mcp: this.how.mcp } : {}) });
       // the thread's own approval policy and sandbox, as the Codex adapter reports them: the started mode's, unless a test
       // stands in for a Codex whose own config won over them
       if (this.agent === "codex")

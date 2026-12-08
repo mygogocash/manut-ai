@@ -8,7 +8,8 @@
 // Test-control ops (not part of the protocol): mock.calls, mock.submits, mock.emit {events}, mock.reset,
 // mock.shops {shops, current} (the person's shops, which `shops.list` answers; none until set, and none after a reset),
 // mock.cliTitle {agent, session, title} (the title a CLI wrote in its own session files),
-// mock.ask {bot, kind: approval|clarify|interview, timeout_ms?} (raise an ask on any bot, e.g. one not open),
+// mock.ask {bot, kind: approval|reply|clarify|interview, timeout_ms?} (raise an ask on any bot, e.g. one not open; `reply` is one whose
+// words Change can edit and that Ask again can prepare again once it timed out, item 237n),
 // mock.demo (Kami's live "Docs dark mode" plan on top of his list, its nodes' PRs in mixed states; `--demo` seeds it
 // at start and on every reset), mock.botMade {bot, kind: routine|plugin} (the bot made an automation or installed a
 // plugin from its chat: the bridge's poll would emit routines.update + routine.added, or plugin.added + plugins.update),
@@ -67,6 +68,10 @@
 // and lifting it starts what waited before it answers; a reset lifts it). The lane is a message's from the moment it is taken off the queue
 // until its turn starts, so a message sent meanwhile queues behind it, and it is dropped with whatever else the lane had waiting when the
 // lane's queue is dropped (chat.interrupt, folder.close, thread.remove, a member taken off the team, a reset),
+// mock.powers {on} (item 237m: team.powers / team.setPower, a member's write powers set to Never or back to Asks first, kept per shop
+// shown and member; off, and after every reset, they answer unknown_op as the Hermes bridge does, and the member's page then shows no
+// choice. On, a `/approve` to Nam, Pim or Ton whose staged power is Never makes no ask and says why, a Never set while that ask waits
+// withdraws it (prompt.expired, cancelled), and a yes to it after a Never is refused; a helper of the shop shown is refused `not_owner`),
 // mock.move {on} (the bridge died and came back on a new port: answers `{port}` once a second listener is up, then drops
 // every connection to the first port, which refuses WebSockets until `mock.move {on: false}` or mock.reset). A plain
 // `GET /mock/unmove?token=T` on the first port, which the app never sends, does what `mock.move {on: false}` does and answers 200, and it
@@ -638,11 +643,27 @@ let bots, history, models, turns, pending, idSeq, queues, avatars, folders, runs
  *  gives up, which does nothing once the ask was answered, cancelled or its turn ended. A spec that must make something happen before an ask
  *  gives up holds the moment instead of racing a timer on a slow machine (CodeRabbit, 5 Dec 2026). */
 const heldExpiries = new Map();
+/** Reply asks whose words can be changed (item 237n), by request id: { bot, words, revision }. Kept after they settle or time out. */
+const replyAsks = new Map();
+/** Reply asks that timed out, by request id: { bot, words }, for `approval.ask_again`. */
+const timedOutReplies = new Map();
+/** `approval.ask_again`'s record: the old request id to the new ask's, so asking again twice for one ask makes one new ask. */
+const askedAgain = new Map();
 // Automations and plugins: what the pages read and change (reset with everything else).
 let automations, plugins, inspected, offlineWrites;
 /** bots.restart: what the next restart answers per bot, which bot refused last (for "Restart anyway"). */
 let restartNext, restartRefused, pluginLoadNext;
 let team; // My team: null while the team ops are off, else { paused, since, removals: Map, refuse: Map }
+let powers = null; // mock.powers: null while off, else Map<shop shown, Map<member, Set<power set to Never>>>
+// The write powers the owner chooses for each member, as @manut/member-grants' roster lists them, and the one power each member's
+// staged ask (`/approve`) is for. The rule itself is `decide` and `withChoice` there; this stand-in keeps the same answers.
+const POWER_WRITES = {
+  nam: ["reply_customers", "place_orders", "change_orders"],
+  pim: ["publish_posts"],
+  ton: ["confirm_payment", "send_books", "ask_refund", "append_books"],
+};
+const STAGED_ASK_POWER = { nam: "reply_customers", pim: "publish_posts", ton: "send_books" };
+const POWER_WORDS = { reply_customers: "Reply to customers", publish_posts: "Publish posts", send_books: "Send the books" };
 // Manut's updates (item 333a): the posts `updates.list` answers, newest first, as the API's `GET /v1/feed` would after decoding, or
 // "refused" while mock.updates set it to refuse. Empty after every reset, as a new shop's feed is.
 let updatePosts = [];
@@ -819,6 +840,9 @@ function acctFind(p) {
 }
 
 function reset() {
+  replyAsks.clear();
+  timedOutReplies.clear();
+  askedAgain.clear();
   updatePosts = [];
   summarySwitch = { ...SUMMARY_OFF };
   held = false;
@@ -880,6 +904,7 @@ function reset() {
   restartRefused = new Set();
   pluginLoadNext = null;
   team = null;
+  powers = null;
   pending = new Map();
   heldExpiries.clear();
   asked = new Map();
@@ -1630,10 +1655,59 @@ const OPS = {
     const target = p.session !== undefined ? (needFolder(p, b), folderTurnKey(b.name, p.session)) : b.name;
     const wait = pending.get(id);
     if (!wait || wait.bot !== target || wait.kind !== "approval") throw new OpError("not_found", `no pending approval ${id}`);
+    // A yes to an ask whose power became Never while it waited does nothing (item 237m).
+    if (choice !== "deny" && neverNow(wait.power)) {
+      withdrawNever(id, wait);
+      throw new OpError("never", neverLine(wait.power.id));
+    }
+    const reply = replyAsks.get(id);
+    // a reply ask is taken only at the revision it holds now; an answer naming none was given to the first words (item 237n)
+    if (reply && (p.revision ?? 1) !== reply.revision) throw new OpError("changed", "It changed since you saw it.");
     pending.delete(id);
     clearTimeout(wait.timer);
+    if (reply) {
+      if (choice === "deny") endTurn(target, "interrupted");
+      else
+        schedule(target, [
+          ...tool(target, nextId("tool"), "send_reply", replyCommand(reply.words), 100, 300),
+          [400, () => say(target, `Sent the reply "${reply.words}" (approved: ${choice}).`)],
+          [500, () => endTurn(target, "done")],
+        ]);
+      return {};
+    }
     resumeApproval(target, choice);
     return {};
+  },
+  // Change (item 237n): a waiting reply ask's words, from the revision the person saw.
+  "approval.revise": (p) => {
+    const b = needBot(p);
+    const id = needStr(p, "request_id");
+    const wait = pending.get(id);
+    const reply = replyAsks.get(id);
+    if (!wait || wait.bot !== b.name || !reply) throw new OpError("not_found", `no pending approval ${id}`);
+    if (p.revision !== reply.revision) throw new OpError("changed", "It changed since you saw it.");
+    const words = typeof p.words === "string" ? p.words.trim() : "";
+    if (!words || words.length > ASK_WORDS_MAX) throw new OpError("bad_request", "bad words");
+    reply.words = words;
+    reply.revision += 1;
+    ev(b.name, "approval.request", replyEvent(id, reply));
+    return { revision: reply.revision, words, command: replyCommand(words) };
+  },
+  // Ask again (item 237n): a reply ask that timed out is prepared again as a new ask, in a new turn; the old one stays timed out.
+  "approval.ask_again": (p) => {
+    const b = needBot(p);
+    const id = needStr(p, "request_id");
+    if (askedAgain.has(id)) return { request_id: askedAgain.get(id) };
+    const old = timedOutReplies.get(id);
+    if (!old || old.bot !== b.name) throw new OpError("not_found", `no timed-out ask ${id}`);
+    if (laneBusy(b.name)) throw new OpError("busy", `${b.name} is busy`);
+    turns[b.name] = { timers: [], text: "(ask again)" };
+    bots[b.name].running = true;
+    ev(b.name, "bot.status", { status: bots[b.name].status, running: true });
+    ev(b.name, "turn.start");
+    const request_id = raiseReply(b.name, 0, old.words);
+    askedAgain.set(id, request_id);
+    return { request_id };
   },
   // Several shops: the list, a switch (which says `shops.update`, as the app's runtimes do), and a helper passing an ask
   // on to the owner, which this bridge only records (mock.calls) and answers as taken.
@@ -1778,6 +1852,8 @@ const OPS = {
   "team.removal": (p) => (checkTeamShop(p?.shop), teamRemoval(p.member)),
   "team.removalDecision": (p) => (checkTeamShop(p?.shop), teamDecision(p.approval, p.approve)),
   "team.remove": (p) => (checkTeamShop(p?.shop), teamRemove(p.member, p.approval)),
+  "team.powers": (p) => powersView(powersMember("team.powers", p)),
+  "team.setPower": (p) => setPower(p),
   "bots.info": (p) => {
     const b = needBot(p);
     const i = INFO_SEED[b.name] ?? { places: {}, first: null, skills: 0 };
@@ -2337,6 +2413,10 @@ const OPS = {
     broadcast({ event: "bots.update", bot: "" });
     return {};
   },
+  "mock.powers": (p) => {
+    powers = p.on === false ? null : new Map();
+    return {};
+  },
   "mock.teamRefuse": (p) => {
     if (!team) throw new OpError("bad_request", "turn the team on first (mock.team)");
     const which = needStr(p, "which");
@@ -2481,7 +2561,7 @@ const OPS = {
   "mock.ask": (p) => {
     const b = needBot(p);
     const kind = p.kind ?? "approval";
-    if (!["approval", "clarify", "interview"].includes(kind)) throw new OpError("bad_request", "kind is approval, clarify or interview");
+    if (!["approval", "reply", "clarify", "interview"].includes(kind)) throw new OpError("bad_request", "kind is approval, reply, clarify or interview");
     if (laneBusy(b.name)) throw new OpError("bad_request", `${b.name} is busy`);
     turns[b.name] = { timers: [], text: `(${kind})` };
     bots[b.name].running = true;
@@ -2489,8 +2569,17 @@ const OPS = {
     ev(b.name, "turn.start");
     // "held": the ask gives up only when the test says so (`mock.expire`)
     const timeout = p.timeout_ms === "held" ? "held" : Number.isInteger(p.timeout_ms) && p.timeout_ms > 0 ? p.timeout_ms : 0;
-    const request_id = kind === "approval" ? raiseApproval(b.name, timeout) : kind === "clarify" ? raiseClarify(b.name, timeout) : raiseInterview(b.name, timeout);
+    const request_id = kind === "approval" ? raiseApproval(b.name, timeout) : kind === "reply" ? raiseReply(b.name, timeout) : kind === "clarify" ? raiseClarify(b.name, timeout) : raiseInterview(b.name, timeout);
     return { request_id };
+  },
+  // A reply ask's words changed by someone else with no event to the page (item 237n): the page still shows the old revision, so a
+  // Change it makes is refused by the runtime as `changed`.
+  "mock.reviseQuiet": (p) => {
+    const reply = replyAsks.get(needStr(p, "request_id"));
+    if (!reply) throw new OpError("not_found", "no such reply ask");
+    reply.words = needStr(p, "words");
+    reply.revision += 1;
+    return { revision: reply.revision };
   },
   // The moment a held ask (`mock.ask` with `timeout_ms: "held"`) gives up. `expired` says whether it still could: false when the ask was
   // answered or cancelled first, or its turn ended.
@@ -2828,12 +2917,63 @@ function scriptDelegate(bot) {
   later(2600, () => sub(kids[1], 1, fail ? "failed" : "done", { summary: kids[1].out, seconds: 2.4 }));
 }
 
+// ---- A member's powers set to Never (item 237m), turned on by `mock.powers` ---------------------------------------------------------
+const shopShown = () => shops.current ?? "";
+/** The member's Never set in the shop shown, made on first use. */
+const neverSet = (member, shop = shopShown()) => {
+  if (!powers.has(shop)) powers.set(shop, new Map());
+  const byMember = powers.get(shop);
+  if (!byMember.has(member)) byMember.set(member, new Set());
+  return byMember.get(member);
+};
+/** Owner only, in the shop the request names, for a member on the team whose powers the owner chooses. */
+function powersMember(op, p) {
+  if (!powers) throw new OpError("unknown_op", `no such op: ${op}`);
+  checkTeamShop(p?.shop);
+  if (shops.shops.find((s) => s.id === shops.current)?.role === "helper") throw new OpError("not_owner", "Only the owner chooses what a member may do.");
+  const member = typeof p?.member === "string" ? p.member : "";
+  if (!Object.hasOwn(POWER_WRITES, member) || !bots[member]) throw new OpError("not_found", "This member is not on the team any more.");
+  return member;
+}
+const powersView = (member) => ({ member, never: POWER_WRITES[member].filter((id) => neverSet(member).has(id)) });
+const neverLine = (power) => `"${POWER_WORDS[power] ?? power}" is set to Never for me, so I didn't ask you and did nothing. You can set it back to Asks first on my page in Settings.`;
+/** Whether the power of a waiting or coming ask is Never now, read as the ask is made or answered. */
+const neverNow = (power) => Boolean(powers && power && neverSet(power.member, power.shop).has(power.id));
+/** An ask whose power is now Never stops waiting, so no answer can approve it, and its turn ends having done nothing. */
+function withdrawNever(id, wait) {
+  pending.delete(id);
+  clearTimeout(wait.timer);
+  ev(wait.bot, "prompt.expired", { request_id: id, reason: "cancelled", note: "Withdrawn: this is set to Never now." });
+  say(wait.bot, neverLine(wait.power.id));
+  endTurn(wait.bot, "done");
+}
+function setPower(p) {
+  const member = powersMember("team.setPower", p);
+  const answer = p?.answer;
+  const power = typeof p?.power === "string" ? p.power : "";
+  if ((answer !== "ask" && answer !== "never") || !POWER_WRITES[member].includes(power)) throw new OpError("not_offered", "That answer can't be chosen for this.");
+  const set = neverSet(member);
+  if (answer === "never") set.add(power);
+  else set.delete(power);
+  if (answer === "never") {
+    for (const [id, w] of [...pending]) if (pending.has(id) && w.power && w.power.member === member && w.power.id === power && w.power.shop === shopShown()) withdrawNever(id, w);
+  }
+  return powersView(member);
+}
+
 function scriptApproval(bot) {
   const request_id = nextId("approval");
+  const member = bot.split("\u0000")[0];
+  const power = Object.hasOwn(STAGED_ASK_POWER, member) ? { member, id: STAGED_ASK_POWER[member], shop: shopShown() } : undefined;
   schedule(bot, [
     [100, () => ev(bot, "status", { text: "Preparing to clean the build folder…" })],
     [300, () => {
-      pending.set(request_id, { bot, kind: "approval" });
+      // Read as the ask would be made: a power set to Never makes no ask and does nothing.
+      if (neverNow(power)) {
+        say(bot, neverLine(power.id));
+        return endTurn(bot, "done");
+      }
+      pending.set(request_id, { bot, kind: "approval", ...(power ? { power } : {}) });
       ev(bot, "approval.request", {
         request_id,
         title: "Run shell command",
@@ -2872,6 +3012,9 @@ function expireLater(bot, request_id, timeout) {
     heldExpiries.delete(request_id);
     if (!pending.has(request_id) || turns[bot] !== t) return false;
     pending.delete(request_id);
+    // a reply ask that timed out can be asked again, in the words it had last (item 237n)
+    const reply = replyAsks.get(request_id);
+    if (reply) timedOutReplies.set(request_id, { bot, words: reply.words });
     ev(bot, "prompt.expired", { request_id, reason: "timeout" });
     say(bot, "No answer, so I left it as it was.");
     endTurn(bot, "done");
@@ -2884,6 +3027,23 @@ function expireLater(bot, request_id, timeout) {
   const h = setTimeout(giveUp, timeout);
   t.timers.push(h);
   return h;
+}
+
+// A reply ask whose words can be changed (item 237n), as Practice's /approve is: Change revises it (`approval.revise`) and an answer is
+// taken only at the revision the ask holds now; once it times out, `approval.ask_again` prepares it again as a new ask. The app's own
+// Practice runtime does this through approval-core (runtime/mock/host.ts); this stand-in keeps the same rules in a few lines.
+const REPLY_FIRST_WORDS = "Your order ships tomorrow.";
+const ASK_WORDS_MAX = 2000; // src/lib/askWords.ts
+const replyCommand = (words) => `Reply to Mali by email: "${words}"`;
+function replyEvent(request_id, { words, revision }) {
+  return { request_id, title: "Send a reply to a client", command: replyCommand(words), choices: ["once", "session", "always", "deny"], words, revision, ask_again: true };
+}
+function raiseReply(bot, timeout, words = REPLY_FIRST_WORDS) {
+  const request_id = nextId("reply");
+  replyAsks.set(request_id, { bot, words, revision: 1 });
+  pending.set(request_id, { bot, kind: "approval", timer: expireLater(bot, request_id, timeout) });
+  ev(bot, "approval.request", { ...replyEvent(request_id, replyAsks.get(request_id)), ...(timeout ? { timeout_s: timeout === "held" ? 86400 : timeout / 1000 } : {}) });
+  return request_id;
 }
 
 function raiseApproval(bot, timeout) {

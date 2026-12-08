@@ -81,7 +81,7 @@ export function checkoutForm(request: CheckoutRequest): URLSearchParams {
 
 /// A Checkout Session as this backend keeps it: Stripe's id, the hosted page's address, the amount and currency Stripe
 /// says it will take, and when the session expires (milliseconds).
-export type CreatedCheckout = { id: string; url: string; amountSatang: number; currency: string; expiresAtMs: number };
+type CreatedCheckout = { id: string; url: string; amountSatang: number; currency: string; expiresAtMs: number };
 
 /// What Stripe said to one request for a session:
 /// - `created`, with the session, which is exactly what was asked for;

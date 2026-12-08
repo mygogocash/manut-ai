@@ -137,7 +137,7 @@ export function OwnerWorkView({ rows, marks, now, onOpen, news = "" }: OwnerWork
 /** How long the cards hold still before a change among them is said. A lane passes through a state for a moment: its turn ends, and
  *  Kit then runs the tests, so its card is Ready for some milliseconds, then Building until the tests end, then Ready. The news is of
  *  where a card came to rest, said once, and not of the moment between. */
-export const NEWS_SETTLE_MS = 1000;
+const NEWS_SETTLE_MS = 1000;
 
 /** The words a screen reader is told when one of `rows`' cards turns into one that wants the person (`cardNews`): the room learns it as
  *  the lane changes, never when it is opened, once the cards have held still for `NEWS_SETTLE_MS`, and keeps saying nothing new until

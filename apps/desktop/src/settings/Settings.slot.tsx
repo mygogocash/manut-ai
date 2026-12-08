@@ -48,6 +48,7 @@ import { QUIET_DAYS, setInbox, useInbox } from "../sidebar/inbox";
 import { TITLE_EFFORTS, TITLE_MODELS, setTitleModel, useTitleModel } from "../lib/titleModel";
 import { Icon, type IconName } from "../ui/icons";
 import { Row } from "./DevRow";
+import { choosesPowers, MemberPowers } from "./MemberPowers";
 import { SavedRow } from "./window/SavedRow";
 import { kept } from "./window/kept";
 import { useRowSave } from "./window/rowSave";
@@ -442,6 +443,7 @@ function BotPage({ bot }: { bot: Bot }) {
           </Value>
         </Row>
       </div>
+      {choosesPowers(bot.name) && <MemberPowers member={bot.name} name={bot.display_name} />}
     </div>
   );
 }
