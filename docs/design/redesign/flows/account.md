@@ -326,7 +326,7 @@ Pull requests that built today's version: #377 #403. Drawn on: C18.
 
 - Empty: “Nothing is shared.”
 - Loading: Creating… on the button.
-- Error: “Couldn't create the link.”
+- Error: “Couldn't create the link.” When the yes was sent and its answer lost: “Manut AI could not confirm whether the link was made.” with where to see and stop it (Settings › Sharing), and no second Create link.
 - Offline: Disabled offline.
 - No permission: Helpers can share only what they made.
 - Success: “Link copied”.

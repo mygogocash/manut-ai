@@ -1,8 +1,8 @@
 // The chat box's approval control (item 80), the same for Kit's chat and Buddy's: how much the agent may do before it
 // asks, as a quiet word in the box. Its menu offers only the levels the product already has: the agent's own presets
 // (sessions/controls.ts; a coding lane's include, since item 355, Claude Code's Bypass and Codex's Full access, which skip every
-// ask, are confirmed by a card once per lane and turn the chip to the warning tone while on; Buddy's are fewer,
-// runtime/mock/buddy.ts `BUDDY_MODES`) and, in a coding chat, Kit's dial for the project (packages/member-grants
+// ask, are confirmed by a card once per lane and turn the chip to the warning tone while on; Buddy's are Ask, Plan, Auto and,
+// since item 356, Bypass, confirmed once per chat in the same way, runtime/mock/buddy.ts `BUDDY_MODES`) and, in a coding chat, Kit's dial for the project (packages/member-grants
 // `KIT_LEVELS`), where going live asks at every level. It was a coding session's mode control (sessions/SessionView.tsx).
 import { useState, type ReactNode, type Ref } from "react";
 import "./box.css";

@@ -6,7 +6,7 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 1, ready to build 25, waiting on another item 8, waiting on the owner 24, later 32, parked 4.
+In flight 1, ready to build 24, waiting on another item 8, waiting on the owner 24, later 32, parked 4.
 
 ## In flight (1)
 
@@ -16,7 +16,7 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | --- | --- | --- | --- |
 | 237n | `feat/ask-change` | The approval card's Change and Ask again (237d; the canvas's StatesApproval, `docs/design/redesign/flows/approvals.md:61`, `:145`): Change edits the words of a waiting ... | Opus |
 
-## Ready to build (25)
+## Ready to build (24)
 
 Everything each depends on is done, and nothing waits on the owner.
 
@@ -36,7 +36,6 @@ Everything each depends on is done, and nothing waits on the owner.
 | 304c | The rest of Buddy's roads (304b): where the allowance answers in Connected, whose Buddy chat is the workspace's kept conversation on `/v1/chat/messages` (the owner's ... | Opus |
 | 309c | The Mac tab's plain approval titles (left by 309): the phone receives the ask over the relay (`remote/project.ts`) and draws the Mac's raw title with its own words ... | Opus |
 | 311c | An imported chat opens at the message a search found (311b's History row shows the matching line, but the read-only reader opens at the top): scroll the reader to that ... | Sonnet |
-| 311d | The first-launch ChatGPT import step (row 311's "Left"; 310 merged as #463 and 310b as #623): `importPast/offer.ts` offers Bring over on a first launch for someone who ... | Sonnet |
 | 331d | Share a chat as a read-only link, the rest (#550): the phone's share sheet, and a helper sharing a chat they made (Buddy's chats are all the owner's, so a helper is ... | Sonnet |
 | 331f | A live receipt read (what 331c left): an API route that reads a payment back for the receipt page, and the page drawn for `mode === "live"` instead of sample data only ... | Sonnet |
 | 331h | The desktop's lost answer to a share's decision (#718, `docs/decisions/331f-share-ask.md`): when the decision's response is lost the desktop says "Couldn't create the ... |  |
