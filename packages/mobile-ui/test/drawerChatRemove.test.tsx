@@ -2271,7 +2271,11 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
       shops: [{ id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-1", ready: true }],
       threadsByShop: { t_1: [{ id: "cht-1", title: "Restock jasmine rice" }] },
     });
-    const clearScope3 = vi.fn(async () => ({ ok: true as const, value: { on: true, bytes: 0 } }));
+    let clearScopeCalls3 = 0;
+    const clearScope3 = vi.fn(async () => {
+      clearScopeCalls3 += 1;
+      return clearScopeCalls3 === 1 ? ({ ok: false as const, refusal: "failed" as const }) : ({ ok: true as const, value: { on: true, bytes: 0 } });
+    });
     renderFrame(
       {
         ...base3,
@@ -2309,10 +2313,13 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
       shopsGate3.resolve({ status: 200, body: { shops: [{ id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "helper", you: "o-1", ready: true }] } });
     });
     await waitFor(() => expect(screen.queryByTestId("phone-remove-sheet")).toBeNull());
+    // First clearScope came from owner-loss and failed; releasing the held Step 3 uncertainty must trigger a new cleanup attempt.
+    await waitFor(() => expect(clearScope3).toHaveBeenCalledTimes(1));
     await act(async () => {
       step3Gate3.resolve();
     });
-    await waitFor(() => expect(clearScope3).toHaveBeenCalledWith({ workspace: "t_1", person: "o-1" }));
+    await waitFor(() => expect(clearScope3).toHaveBeenCalledTimes(2));
+    expect(clearScope3).toHaveBeenLastCalledWith({ workspace: "t_1", person: "o-1" });
     expect(within(side3).queryByTestId("phone-cloud-chats-pending")).toBeNull();
   });
 
@@ -2348,7 +2355,27 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
       readBudget: null,
       hasPendingDeletion: false,
     });
-    const { prefs } = renderFrame(transport, undefined, { controls: stubControls });
+    let savedRecords1: OfflinePendingRemoval[] = [];
+    const okStatus = async () => ({ ok: true as const, value: { on: true, bytes: 100 } });
+    const clearScope1 = vi.fn(async () => ({ ok: true as const, value: { on: true, bytes: 0 } }));
+    const { prefs } = renderFrame(
+      transport,
+      {
+        status: okStatus,
+        turnOn: okStatus,
+        turnOff: okStatus,
+        put: async () => ({ ok: false, refusal: "failed" }),
+        read: async () => ({ ok: true, value: null }),
+        clear: vi.fn(async () => ({ ok: true as const, value: { on: true, bytes: 0 } })),
+        clearScope: clearScope1,
+        pendingRemovals: async () => ({ ok: true, value: savedRecords1 }),
+        savePendingRemovals: async (recs) => {
+          savedRecords1 = [...recs];
+          return { ok: true, value: null };
+        },
+      },
+      { controls: stubControls },
+    );
 
     // Open cht-1 and start its Step 3 removal.
     const side = await screen.findByRole("navigation", { name: f["phone.menu"] });
@@ -2360,22 +2387,24 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
     fireEvent.click(await screen.findByTestId("phone-remove-confirm"));
     await sentRemove1.promise;
 
-    // Switch to t_2 (unmounting cht-1's sheet while Step 3 is in flight) and open cht-2's removal sheet.
+    // Switch to t_2 (still owned by o-1, so no owner-loss cleanup occurs yet) and open cht-2's removal sheet.
     await act(async () => {
       await prefs.update({ activeWorkspace: "t_2" });
     });
     await waitFor(() => expect(screen.queryByTestId("phone-remove-sheet")).toBeNull());
+    expect(clearScope1).not.toHaveBeenCalled();
     const rows2 = await within(side).findAllByTestId("phone-cloud-chat");
     expect(within(rows2[0]!).getByText("Confirm Friday shift")).toBeTruthy();
     fireEvent.click(within(rows2[0]!).getByRole("button", { name: /Actions for Confirm Friday shift/ }));
     fireEvent.click(within(rows2[0]!).getByTestId("phone-chat-remove"));
     await screen.findByTestId("phone-remove-confirm");
 
-    // Resolving cht-1's background removal leaves open cht-1 -> Manut while preserving cht-2's removal sheet.
+    // Resolving cht-1's background removal triggers scoped cleanup only after the reply while keeping cht-2's sheet open.
     await act(async () => {
       step3Gate1.resolve();
     });
-    await waitFor(() => expect(screen.getByTestId("phone-title").textContent).toContain(f["phone.manut"]));
+    await waitFor(() => expect(clearScope1).toHaveBeenCalledWith({ workspace: "t_1", person: "o-1" }));
+    await waitFor(() => expect(savedRecords1).toEqual([]));
     expect(screen.getByTestId("phone-remove-sheet").getAttribute("data-chat")).toBe("cht-2");
   });
 
@@ -2694,7 +2723,7 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
     probeMode = "gone";
     const view3 = renderFrame(transport, offline);
     await waitFor(() => expect(clear).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(savedRecords).toEqual([{ workspace: "t_1", person: "o-1", chatId: "cht-1", stage: "cleanup", existsCount: 0 }]));
+    await waitFor(() => expect(savedRecords).toEqual([{ workspace: "t_1", person: "o-1", chatId: "cht-1", stage: "cleanup", existsCount: 0, confirmed: true }]));
 
     // Next restart retries the incomplete local cleanup and deletes the durable record once clearScope succeeds.
     view3.unmount();
@@ -2934,5 +2963,305 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
     expect(step3CapCalls).toBe(0);
     expect(savedRecords).toHaveLength(MAX_PENDING_REMOVALS);
     view2.unmount();
+  });
+
+  it("keeps recovered unconfirmed cleanup warnings neutral across restarts and retries failed cleanup while mounted", async () => {
+    stubMedia(true);
+    let savedRecords: OfflinePendingRemoval[] = [{ workspace: "t_1", person: "o-1", chatId: "cht-1", stage: "cleanup", existsCount: 0, confirmed: false }];
+    let clearFail = true;
+    const okStatus = async () => ({ ok: true as const, value: { on: true, bytes: 100 } });
+    const clearScope = vi.fn(async () => (clearFail ? ({ ok: false as const, refusal: "failed" as const }) : ({ ok: true as const, value: { on: true, bytes: 0 } })));
+    const offline: OfflineStore = {
+      status: okStatus,
+      turnOn: okStatus,
+      turnOff: okStatus,
+      put: async () => ({ ok: false, refusal: "failed" }),
+      read: async () => ({ ok: true, value: null }),
+      clear: vi.fn(async () => ({ ok: true as const, value: { on: true, bytes: 0 } })),
+      clearScope,
+      pendingRemovals: async () => ({ ok: true, value: savedRecords }),
+      savePendingRemovals: async (recs) => {
+        savedRecords = [...recs];
+        return { ok: true, value: null };
+      },
+    };
+    const base = frameCloud({
+      shops: [
+        { id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-1", ready: true },
+        { id: "t_2", name: "Khao Hom", ownerName: "Fon", role: "owner", you: "o-1", ready: true },
+      ],
+      threadsByShop: {
+        t_1: [{ id: "cht-1", title: "Restock jasmine rice" }],
+        t_2: [{ id: "cht-2", title: "Confirm Friday shift" }],
+      },
+    });
+    const stubControls: MobileHost["controls"] = () => ({
+      scheduled: null,
+      customize: null,
+      sites: null,
+      data: null,
+      readBudget: null,
+      hasPendingDeletion: false,
+    });
+    const view1 = renderFrame(base, offline, { controls: stubControls });
+    // Startup recovery on unconfirmed cleanup fails with neutral offlineEn.failed (never Chat removed).
+    await waitFor(() => expect(clearScope).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.queryAllByText(offlineEn.failed).length).toBeGreaterThan(0));
+    expect(screen.queryByText(removeChatEn.offlineClearFailed)).toBeNull();
+    expect(savedRecords).toEqual([{ workspace: "t_1", person: "o-1", chatId: "cht-1", stage: "cleanup", existsCount: 0, confirmed: false }]);
+
+    // While staying mounted, switching away and back retries failed cleanup and retires the record once clearScope succeeds.
+    clearFail = false;
+    const side1 = await screen.findByRole("navigation", { name: f["phone.menu"] });
+    await act(async () => {
+      await view1.prefs.update({ activeWorkspace: "t_2" });
+    });
+    await within(side1).findByText("Confirm Friday shift");
+    await act(async () => {
+      await view1.prefs.update({ activeWorkspace: "t_1" });
+    });
+    await waitFor(() => expect(clearScope).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(savedRecords).toEqual([]));
+    view1.unmount();
+
+    // Confirmed deletion cleanup failure across reconnect retries without restarting and keeps confirmed warning on failure.
+    savedRecords = [{ workspace: "t_1", person: "o-1", chatId: "cht-1", stage: "cleanup", existsCount: 0, confirmed: true }];
+    clearFail = true;
+    clearScope.mockClear();
+    const view2 = renderFrame(base, offline, { controls: stubControls });
+    await waitFor(() => expect(clearScope).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.queryAllByText(removeChatEn.offlineClearFailed).length).toBeGreaterThan(0));
+    clearFail = false;
+    await act(async () => {
+      setNavigatorOnline(false);
+      window.dispatchEvent(new Event("offline"));
+    });
+    await act(async () => {
+      setNavigatorOnline(true);
+      window.dispatchEvent(new Event("online"));
+    });
+    await waitFor(() => expect(clearScope).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(savedRecords).toEqual([]));
+    view2.unmount();
+  });
+
+  it("resumes direct probing when returning from helper or ready:false owner workspace without wiping records", async () => {
+    stubMedia(true);
+    let savedRecords: OfflinePendingRemoval[] = [{ workspace: "t_1", person: "o-1", chatId: "cht-1", stage: "pending", existsCount: 0 }];
+    const okStatus = async () => ({ ok: true as const, value: { on: true, bytes: 100 } });
+    const clearScope = vi.fn(async () => ({ ok: true as const, value: { on: true, bytes: 0 } }));
+    const offline: OfflineStore = {
+      status: okStatus,
+      turnOn: okStatus,
+      turnOff: okStatus,
+      put: async () => ({ ok: false, refusal: "failed" }),
+      read: async () => ({ ok: true, value: null }),
+      clear: vi.fn(async () => ({ ok: true as const, value: { on: true, bytes: 0 } })),
+      clearScope,
+      pendingRemovals: async () => ({ ok: true, value: savedRecords }),
+      savePendingRemovals: async (recs) => {
+        savedRecords = [...recs];
+        return { ok: true, value: null };
+      },
+    };
+    const stubControls: MobileHost["controls"] = () => ({
+      scheduled: null,
+      customize: null,
+      sites: null,
+      data: null,
+      readBudget: null,
+      hasPendingDeletion: false,
+    });
+    let shopsCall = 0;
+    let threadsMode: "ok" | "401" = "ok";
+    let approvalsMode: "ok" | "fail" | "401" = "ok";
+    let cht1Gone = false;
+    let probes = 0;
+    const base = frameCloud({
+      shops: [
+        { id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-1", ready: true },
+        { id: "t_help", name: "Helper Shop", ownerName: "Noi", role: "helper", you: "h-1", ready: true },
+      ],
+      threadsByShop: {
+        t_1: [{ id: "cht-1", title: "Restock jasmine rice" }],
+      },
+    });
+    const transport: CloudTransport = {
+      ...base,
+      send: async (r) => {
+        if (r.method === "POST" && r.path === "/v1/web/shops") {
+          shopsCall += 1;
+          // Call 2 temporarily returns t_1 as owner with ready: false alongside ready t_help.
+          if (shopsCall === 2) {
+            return {
+              status: 200,
+              body: {
+                shops: [
+                  { id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-1", ready: false },
+                  { id: "t_help", name: "Helper Shop", ownerName: "Noi", role: "helper", you: "h-1", ready: true },
+                ],
+              },
+            };
+          }
+          return base.send(r);
+        }
+        if (r.method === "GET" && r.path === "/v1/web/chat/threads" && threadsMode === "401") {
+          threadsMode = "ok";
+          return { status: 401, body: { error: "session_ended" } };
+        }
+        if (r.method === "GET" && r.path === "/v1/web/approvals") {
+          if (approvalsMode === "401") {
+            approvalsMode = "ok";
+            return { status: 401, body: { error: "session_ended" } };
+          }
+          if (approvalsMode === "fail") {
+            return { status: 503, body: { error: "unavailable" } };
+          }
+        }
+        if (r.method === "GET" && r.path === "/v1/web/chat/threads/cht-1") {
+          probes += 1;
+          return cht1Gone
+            ? { status: 404, body: { error: "thread_not_found" } }
+            : { status: 200, body: { thread: { id: "cht-1", title: "Restock jasmine rice", updatedAt: 1 }, messages: [] } };
+        }
+        return base.send(r);
+      },
+    };
+    const view = renderFrame(transport, offline, { controls: stubControls });
+    const side = await screen.findByRole("navigation", { name: f["phone.menu"] });
+    await waitFor(() => expect(probes).toBe(1));
+    await waitFor(() => expect(savedRecords[0]?.existsCount).toBe(1));
+
+    // Trigger session refresh that temporarily lists t_1 as owner with ready: false: must NOT erase offline copy or retire pending records.
+    threadsMode = "401";
+    approvalsMode = "fail";
+    fireEvent.click(within(side).getByTestId("phone-cloud-chats-retry"));
+    await waitFor(() => expect(shopsCall).toBe(2));
+    // Helper workspace becomes active with no cloud chat list; t_1 pending removal and offline copy remain intact.
+    await waitFor(() => expect(within(side).queryByTestId("phone-cloud-chat")).toBeNull());
+    expect(clearScope).not.toHaveBeenCalled();
+    expect(savedRecords).toEqual([{ workspace: "t_1", person: "o-1", chatId: "cht-1", stage: "pending", existsCount: 2 }]);
+
+    // Retrying asks on Home triggers a fresh session check via approvals 401 -> recovers t_1 ready: true and resumes probing.
+    const probesBeforeReady = probes;
+    fireEvent.click(within(side).getByTestId("phone-row-home"));
+    const homeRetry = await screen.findByRole("button", { name: cloudReadsEn.retry });
+    approvalsMode = "401";
+    fireEvent.click(homeRetry);
+    await waitFor(() => expect(shopsCall).toBeGreaterThanOrEqual(3));
+    await within(side).findByText("Restock jasmine rice");
+    await waitFor(() => expect(probes).toBeGreaterThan(probesBeforeReady));
+
+    // Switch to helper workspace (reads.owner = false), delete on server, and return to t_1: probe must NOT be suppressed.
+    const probesBeforeHelper = probes;
+    await act(async () => {
+      await view.prefs.update({ activeWorkspace: "t_help" });
+    });
+    await waitFor(() => expect(within(side).queryByTestId("phone-cloud-chat")).toBeNull());
+    cht1Gone = true;
+    await act(async () => {
+      await view.prefs.update({ activeWorkspace: "t_1" });
+    });
+    await waitFor(() => expect(probes).toBeGreaterThan(probesBeforeHelper));
+    await waitFor(() => expect(clearScope).toHaveBeenCalledWith({ workspace: "t_1", person: "o-1" }));
+    await waitFor(() => expect(savedRecords).toEqual([]));
+    view.unmount();
+  });
+
+  it("keeps earlier uncertainty when a later attempt fails or goes offline mid-save, and deletes only own undispatched record", async () => {
+    stubMedia(true);
+    let savedRecords: OfflinePendingRemoval[] = [];
+    const okStatus = async () => ({ ok: true as const, value: { on: true, bytes: 100 } });
+    const saveGate = deferred<void>();
+    let holdSave = false;
+    const offline: OfflineStore = {
+      status: okStatus,
+      turnOn: okStatus,
+      turnOff: okStatus,
+      put: async () => ({ ok: false, refusal: "failed" }),
+      read: async () => ({ ok: true, value: null }),
+      clear: vi.fn(async () => ({ ok: true as const, value: { on: true, bytes: 0 } })),
+      clearScope: vi.fn(async () => ({ ok: true as const, value: { on: true, bytes: 0 } })),
+      pendingRemovals: async () => ({ ok: true, value: savedRecords }),
+      savePendingRemovals: async (recs) => {
+        if (holdSave) await saveGate.promise;
+        savedRecords = [...recs];
+        return { ok: true, value: null };
+      },
+    };
+    const base = frameCloud({
+      shops: [{ id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-1", ready: true }],
+      threadsByShop: { t_1: [{ id: "cht-1", title: "Restock jasmine rice" }] },
+    });
+    let mode: "expire" | "uncertain" | "ok" = "expire";
+    let step2Calls = 0;
+    let step3Calls = 0;
+    const transport: CloudTransport = {
+      ...base,
+      send: async (r) => {
+        if (r.method === "POST" && r.path === "/v1/web/approvals/decide") {
+          step2Calls += 1;
+        }
+        if (r.method === "POST" && r.path === "/v1/web/chat/threads/remove") {
+          step3Calls += 1;
+          if (mode === "expire") return { status: 409, body: { error: "approval_expired" } };
+          if (mode === "uncertain") throw new Error("socket closed");
+        }
+        if (r.method === "GET" && r.path === "/v1/web/chat/threads/cht-1") {
+          return { status: 200, body: { thread: { id: "cht-1", title: "Restock jasmine rice", updatedAt: 1 }, messages: [] } };
+        }
+        return base.send(r);
+      },
+    };
+    const view = renderFrame(transport, offline);
+    const side = await screen.findByRole("navigation", { name: f["phone.menu"] });
+    const row = (await within(side).findAllByTestId("phone-cloud-chat"))[0]!;
+
+    // 1. First attempt goes offline during onBeforeRemove save: cancels cleanly before Step 3, keeping approved sheet retryable on reconnect.
+    holdSave = true;
+    fireEvent.click(within(row).getByRole("button", { name: /Actions for Restock jasmine rice/ }));
+    fireEvent.click(within(row).getByTestId("phone-chat-remove"));
+    fireEvent.click(await screen.findByTestId("phone-remove-confirm"));
+    await act(async () => {
+      setNavigatorOnline(false);
+      window.dispatchEvent(new Event("offline"));
+    });
+    await act(async () => {
+      holdSave = false;
+      saveGate.resolve();
+    });
+    await waitFor(() => expect(screen.getByTestId("phone-remove-error").textContent).toBe(removeChatEn.offline));
+    expect(step3Calls).toBe(0);
+    expect(savedRecords).toEqual([]);
+
+    // Reconnect and click Confirm again: Step 2 is NOT repeated (settledYes stayed true); approval_expired on first attempt clears its own record.
+    await act(async () => {
+      setNavigatorOnline(true);
+      window.dispatchEvent(new Event("online"));
+    });
+    const step2BeforeRetry = step2Calls;
+    fireEvent.click(screen.getByTestId("phone-remove-confirm"));
+    await waitFor(() => expect(step3Calls).toBe(1));
+    expect(step2Calls).toBe(step2BeforeRetry);
+    await waitFor(() => expect(savedRecords).toEqual([]));
+    fireEvent.click(screen.getByTestId("phone-remove-later"));
+    await waitFor(() => expect(screen.queryByTestId("phone-remove-sheet")).toBeNull());
+
+    // 2. First real Step 3 goes uncertain -> Attempt 2 fails with approval_expired -> earlier uncertainty MUST remain persisted.
+    mode = "uncertain";
+    fireEvent.click(within(row).getByRole("button", { name: /Actions for Restock jasmine rice/ }));
+    fireEvent.click(within(row).getByTestId("phone-chat-remove"));
+    fireEvent.click(await screen.findByTestId("phone-remove-confirm"));
+    await waitFor(() => expect(savedRecords).toEqual([{ workspace: "t_1", person: "o-1", chatId: "cht-1", stage: "pending", existsCount: 1 }]));
+    fireEvent.click(screen.getByTestId("phone-remove-later"));
+    await waitFor(() => expect(screen.queryByTestId("phone-remove-sheet")).toBeNull());
+
+    mode = "expire";
+    fireEvent.click(within(row).getByRole("button", { name: /Actions for Restock jasmine rice/ }));
+    fireEvent.click(within(row).getByTestId("phone-chat-remove"));
+    fireEvent.click(await screen.findByTestId("phone-remove-confirm"));
+    await waitFor(() => expect(step3Calls).toBe(3));
+    expect(savedRecords).toEqual([{ workspace: "t_1", person: "o-1", chatId: "cht-1", stage: "pending", existsCount: 1 }]);
+    view.unmount();
   });
 });

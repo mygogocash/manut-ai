@@ -54,6 +54,8 @@ export interface OfflinePendingRemoval {
   readonly chatId: string;
   readonly stage: "pending" | "watch" | "cleanup";
   readonly existsCount: number;
+  /** True only when the server confirmed deletion; false/omitted for access-loss cleanup so recovery keeps warnings neutral. */
+  readonly confirmed?: boolean;
 }
 
 /** What a platform gives the page. Every call answers; none throws. */

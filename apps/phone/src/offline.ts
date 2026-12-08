@@ -35,13 +35,21 @@ function statusOf(answer: unknown): OfflineStatus | null {
 
 function pendingRemovalOf(value: unknown): OfflinePendingRemoval | null {
   if (!isRecord(value)) return null;
-  const { workspace, person, chatId, stage, existsCount } = value;
+  const { workspace, person, chatId, stage, existsCount, confirmed } = value;
   if (typeof workspace !== "string" || !workspace || workspace.length > 200) return null;
   if (person !== null && person !== undefined && (typeof person !== "string" || !person || person.length > 200)) return null;
   if (typeof chatId !== "string" || !chatId || chatId.length > 200) return null;
   if (stage !== "pending" && stage !== "watch" && stage !== "cleanup") return null;
   if (typeof existsCount !== "number" || !Number.isSafeInteger(existsCount) || existsCount < 0 || existsCount > 10) return null;
-  return { workspace, person: person ?? null, chatId, stage, existsCount };
+  if (confirmed !== undefined && confirmed !== null && typeof confirmed !== "boolean") return null;
+  return {
+    workspace,
+    person: person ?? null,
+    chatId,
+    stage,
+    existsCount,
+    ...(typeof confirmed === "boolean" ? { confirmed } : {}),
+  };
 }
 
 function pendingRemovalsOf(answer: unknown): readonly OfflinePendingRemoval[] | null {
@@ -115,7 +123,14 @@ export function phoneOffline(call: PluginCall = invoke): OfflineStore {
     savePendingRemovals: async (records) => {
       try {
         await call(command("save_pending_removals"), {
-          records: records.map(({ workspace, person, chatId, stage, existsCount }) => ({ workspace, person, chatId, stage, existsCount })),
+          records: records.map(({ workspace, person, chatId, stage, existsCount, confirmed }) => ({
+            workspace,
+            person,
+            chatId,
+            stage,
+            existsCount,
+            ...(typeof confirmed === "boolean" ? { confirmed } : {}),
+          })),
         });
         return ok(null);
       } catch (error) {

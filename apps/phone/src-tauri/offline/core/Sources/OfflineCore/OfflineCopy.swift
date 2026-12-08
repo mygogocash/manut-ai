@@ -11,13 +11,15 @@ public struct OfflinePendingRemoval: Codable, Equatable {
   public let chatId: String
   public let stage: String
   public let existsCount: Int
+  public let confirmed: Bool?
 
-  public init(workspace: String, person: String?, chatId: String, stage: String, existsCount: Int) {
+  public init(workspace: String, person: String?, chatId: String, stage: String, existsCount: Int, confirmed: Bool? = nil) {
     self.workspace = workspace
     self.person = person
     self.chatId = chatId
     self.stage = stage
     self.existsCount = existsCount
+    self.confirmed = confirmed
   }
 
   public var valid: Bool {

@@ -100,7 +100,10 @@ describe("the offline plugin's page side", () => {
   });
 
   it("reads and persists validated pending removal records via manut-offline without Keychain prompts", async () => {
-    const records = [{ workspace: "t_1", person: "o-1", chatId: "cht-1", stage: "pending" as const, existsCount: 1 }];
+    const records = [
+      { workspace: "t_1", person: "o-1", chatId: "cht-1", stage: "pending" as const, existsCount: 1 },
+      { workspace: "t_1", person: "o-1", chatId: "cht-2", stage: "cleanup" as const, existsCount: 0, confirmed: false },
+    ];
     const p = plugin({
       "plugin:manut-offline|pending_removals": {
         records: [

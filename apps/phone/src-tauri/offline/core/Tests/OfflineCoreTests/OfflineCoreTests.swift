@@ -411,6 +411,7 @@ extension OfflineCopyTests {
     let records = [
       OfflinePendingRemoval(workspace: "shop_1", person: "owner_1", chatId: "c1", stage: "pending", existsCount: 0),
       OfflinePendingRemoval(workspace: "shop_2", person: nil, chatId: "c2", stage: "watch", existsCount: 3),
+      OfflinePendingRemoval(workspace: "shop_2", person: "owner_1", chatId: "c3", stage: "cleanup", existsCount: 1, confirmed: false),
     ]
     try copy1.savePendingRemovals(records)
     XCTAssertEqual(keys.confirms, 0, "saving pending removals never touches Keychain or Face ID")

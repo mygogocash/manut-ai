@@ -55,9 +55,9 @@ export interface RemoveChatSheetProps {
   /** Called once step 3 succeeds and the chat is gone. */
   onRemoved: (id: string) => void;
   /** Awaited after step-2 approval and before dispatching step 3 so the removal is durably recorded first (returning false aborts step 3). */
-  onBeforeRemove?: (id: string, workspace: string) => Promise<boolean | void> | boolean | void;
-  /** Called when step 3 fails definitively with a non-uncertain refusal that proves the server did not delete the chat. */
-  onRemoveNotApplied?: (id: string, workspace: string) => void;
+  onBeforeRemove?: (id: string, workspace: string, attemptId?: string) => Promise<boolean | void> | boolean | void;
+  /** Called when step 3 fails definitively with a non-uncertain refusal or is aborted before dispatch, so only that attempt's unconfirmed record is rolled back. */
+  onRemoveNotApplied?: (id: string, workspace: string, attemptId?: string) => void;
   /** Called if step 3 succeeded after the sheet already unmounted or switched workspaces, so local cleanup still runs. */
   onBackgroundRemoved?: (id: string, workspace: string) => void;
   /** Called when step 3 left the device with no clear answer so the host refreshes its chat list from the server. */
@@ -99,6 +99,7 @@ export function RemoveChatSheet({
   // Generation and mount guards ensure a late answer after close, unmount or workspace switch changes nothing.
   const liveRef = useRef(true);
   const genRef = useRef(0);
+  const attemptSeqRef = useRef(0);
   const busyRef = useRef<Busy>(null);
   const onlineRef = useRef(online);
   onlineRef.current = online;
@@ -249,18 +250,24 @@ export function RemoveChatSheet({
         setPhase({ kind: "ready", ask, approved: true });
       }
 
+      const attemptId = `${mine}-${++attemptSeqRef.current}`;
       let persisted: boolean | void = true;
       try {
-        persisted = await beforeRemoveRef.current?.(chatId, stepWorkspace);
+        persisted = await beforeRemoveRef.current?.(chatId, stepWorkspace, attemptId);
       } catch {
         persisted = false;
       }
       if (!liveRef.current || genRef.current !== mine) {
-        if (persisted !== false) removeNotAppliedRef.current?.(chatId, stepWorkspace);
+        if (persisted !== false) removeNotAppliedRef.current?.(chatId, stepWorkspace, attemptId);
         return;
       }
       if (persisted === false) {
         setError(w.failed);
+        return;
+      }
+      if (!onlineRef.current) {
+        removeNotAppliedRef.current?.(chatId, stepWorkspace, attemptId);
+        setError(w.offline);
         return;
       }
 
@@ -269,7 +276,7 @@ export function RemoveChatSheet({
         if (removed.ok) backgroundRemovedRef.current?.(chatId, stepWorkspace);
         else if (removed.uncertain) backgroundUncertainRef.current?.(chatId, stepWorkspace);
         else if (!removed.ended && removed.code === "thread_not_found") backgroundRemovedRef.current?.(chatId, stepWorkspace);
-        else if (!removed.ended) removeNotAppliedRef.current?.(chatId, stepWorkspace);
+        else if (!removed.ended) removeNotAppliedRef.current?.(chatId, stepWorkspace, attemptId);
         return;
       }
       if (!removed.ok) {
@@ -289,7 +296,7 @@ export function RemoveChatSheet({
         if (removed.code === "thread_not_found") {
           backgroundRemovedRef.current?.(chatId, stepWorkspace);
         } else {
-          removeNotAppliedRef.current?.(chatId, stepWorkspace);
+          removeNotAppliedRef.current?.(chatId, stepWorkspace, attemptId);
         }
         if (isTerminalRemovalCode(removed.code)) {
           keepFocusInSheet();

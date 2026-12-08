@@ -13,23 +13,37 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function parsePendingRemoval(item: unknown): OfflinePendingRemoval | null {
+  if (!isRecord(item)) return null;
+  const { workspace, person, chatId, stage, existsCount, confirmed } = item;
+  if (typeof workspace !== "string" || !workspace || workspace.length > 200) return null;
+  if (person !== null && person !== undefined && (typeof person !== "string" || !person || person.length > 200)) return null;
+  if (typeof chatId !== "string" || !chatId || chatId.length > 200) return null;
+  if (stage !== "pending" && stage !== "watch" && stage !== "cleanup") return null;
+  if (typeof existsCount !== "number" || !Number.isSafeInteger(existsCount) || existsCount < 0 || existsCount > 10) return null;
+  if (confirmed !== undefined && confirmed !== null && typeof confirmed !== "boolean") return null;
+  return {
+    workspace,
+    person: person ?? null,
+    chatId,
+    stage,
+    existsCount,
+    ...(typeof confirmed === "boolean" ? { confirmed } : {}),
+  };
+}
+
 /** Validates and deduplicates raw pending removal records by `(workspace, chatId)`. */
 export function sanitizePendingRemovals(raw: unknown): OfflinePendingRemoval[] {
   if (!Array.isArray(raw)) return [];
   const seen = new Set<string>();
   const out: OfflinePendingRemoval[] = [];
   for (const item of raw) {
-    if (!isRecord(item)) continue;
-    const { workspace, person, chatId, stage, existsCount } = item;
-    if (typeof workspace !== "string" || !workspace || workspace.length > 200) continue;
-    if (person !== null && person !== undefined && (typeof person !== "string" || !person || person.length > 200)) continue;
-    if (typeof chatId !== "string" || !chatId || chatId.length > 200) continue;
-    if (stage !== "pending" && stage !== "watch" && stage !== "cleanup") continue;
-    if (typeof existsCount !== "number" || !Number.isSafeInteger(existsCount) || existsCount < 0 || existsCount > 10) continue;
-    const key = `${workspace}\0${chatId}`;
+    const parsed = parsePendingRemoval(item);
+    if (!parsed) continue;
+    const key = `${parsed.workspace}\0${parsed.chatId}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    out.push({ workspace, person: person ?? null, chatId, stage, existsCount });
+    out.push(parsed);
     if (out.length >= MAX_PENDING_REMOVALS) break;
   }
   return out;
@@ -40,14 +54,9 @@ export function countValidPendingRemovals(raw: unknown): number {
   if (!Array.isArray(raw)) return 0;
   const seen = new Set<string>();
   for (const item of raw) {
-    if (!isRecord(item)) continue;
-    const { workspace, person, chatId, stage, existsCount } = item;
-    if (typeof workspace !== "string" || !workspace || workspace.length > 200) continue;
-    if (person !== null && person !== undefined && (typeof person !== "string" || !person || person.length > 200)) continue;
-    if (typeof chatId !== "string" || !chatId || chatId.length > 200) continue;
-    if (stage !== "pending" && stage !== "watch" && stage !== "cleanup") continue;
-    if (typeof existsCount !== "number" || !Number.isSafeInteger(existsCount) || existsCount < 0 || existsCount > 10) continue;
-    seen.add(`${workspace}\0${chatId}`);
+    const parsed = parsePendingRemoval(item);
+    if (!parsed) continue;
+    seen.add(`${parsed.workspace}\0${parsed.chatId}`);
   }
   return seen.size;
 }
