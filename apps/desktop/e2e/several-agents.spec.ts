@@ -161,13 +161,16 @@ test("SAFETY: an ask answered in a column is decided in Needs you and in the lan
   // each lane asks, and each ask card is in its own column
   for (const id of ids) await expect(page.getByTestId(`jv-col-${id}`).getByTestId("card-approval")).toBeVisible();
   await expect(page.getByTestId(`jv-col-${ids[0]}`).getByTestId(`jv-state-${ids[0]}`)).toHaveText("Needs you");
-  // Needs you lists both
-  const asks = () => page.evaluate(async () => {
+  // Needs you lists both. Only the lanes' own chats are counted: the suite's mock bridge is shared by the specs of one worker, and
+  // one that ran before may have left an ask of its own member waiting there.
+  const keys: string[] = await page.evaluate((all) => all.map((id) => (window as any).__manutSessions.chatKey(id)), ids);
+  const asks = () => page.evaluate(async (lanes) => {
     const store = (await import(/* @vite-ignore */ "/src/state/store.ts" as string)) as any;
     const st = store.getStore().getState();
-    return store.selectAsks(st).map((a: { bot: string; item: { request_id: string } }) => ({ bot: a.bot, request: a.item.request_id }));
-  });
-  expect(await asks()).toHaveLength(2);
+    return store.selectAsks(st).map((a: { bot: string; item: { request_id: string } }) => ({ bot: a.bot, request: a.item.request_id }))
+      .filter((a: { bot: string }) => lanes.includes(a.bot));
+  }, keys);
+  await expect.poll(asks).toHaveLength(2);
   // the ask of the first lane's chat (the list is oldest first, and the first lane started first)
   const key = await page.evaluate((id) => (window as any).__manutSessions.chatKey(id), ids[0]);
   const first = ((await asks()) as { bot: string; request: string }[]).find((a) => a.bot === key)!;
