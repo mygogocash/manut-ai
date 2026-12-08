@@ -1,10 +1,10 @@
 import type { OptionEffect } from "@manut/approval-core";
-import { cloudClient, type CloudClient, type CloudTransport, appStrings, type AppStrings, MacTab, type MacChatTarget, type OpenedLink } from "@manut/mobile-ui";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { cloudClient, type CloudClient, type CloudTransport, appStrings, type AppStrings, type MacChatTarget, type OpenedLink } from "@manut/mobile-ui";
+import { Component, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useBriefFeed } from "./brief";
 import { useApiSetup, type PilotApi, type WebShop } from "../api";
 import { SHOP_TIME_ZONE } from "../format";
-import { joinStrings } from "../join/strings";
+import { signInEn } from "../signin/strings.en";
 import { CodeStep, EmailStep } from "../signin/CodeSteps";
 import { useCodeSignIn } from "../signin/useCodeSignIn";
 import { BrandMark, ChatIcon, CloudOffIcon, useColorScheme } from "../ui/marks";
@@ -87,6 +87,80 @@ function useHash(): string {
 
 /// The shell's code, loaded only with its switch on. With it off this is null in the build, and the import is dropped.
 const OwnerShell = MOBILE_SHELL ? lazy(() => import("./OwnerShell").then((mod) => ({ default: mod.OwnerShell }))) : null;
+/// The Your Mac tab's UI (MacTab, Management, Files, Preview, Terminal, Simulators), loaded lazily only when the Your Mac
+/// tab opens so `/app/`'s first load never parses Mac management views or CSS while opening Today or Sign in.
+function makeLazyMacTab() {
+  return lazy(() => import("./LazyMacTab"));
+}
+let LazyMacTab = makeLazyMacTab();
+
+/// True when an error is the browser failing to fetch a dynamic import (Chromium, Firefox, Safari and bundler wordings).
+/// A browser keeps that failure in its module map for the document, so only a new document can fetch the URL again.
+export function isChunkLoadError(error: unknown): boolean {
+  const text = error instanceof Error ? `${error.name} ${error.message}` : String(error);
+  return /dynamically imported module|importing a module script failed|ChunkLoadError|Loading chunk .* failed/i.test(text);
+}
+
+/** Tab-level error boundary isolating dynamic `MacTab` chunk load failures from the running `/app/` session. Replaces the
+ *  cached rejected `lazy()` wrapper on Retry or unmount so retrying or returning to Your Mac fetches a fresh chunk. */
+export class MacTabBoundary extends Component<
+  {
+    readonly title: string;
+    readonly body: string;
+    readonly retryLabel: string;
+    readonly onRetry?: () => void;
+    /** A control that outlives the failure notice, to take focus before Retry's button is removed. */
+    readonly focusTarget?: () => HTMLElement | null;
+    /** Reloads the document; replaceable so a test can observe it. */
+    readonly reload?: () => void;
+    readonly children: ReactNode;
+  },
+  { readonly failed: boolean; readonly chunkFailed: boolean }
+> {
+  override state = { failed: false, chunkFailed: false };
+
+  static getDerivedStateFromError(error: unknown): { failed: boolean; chunkFailed: boolean } {
+    return { failed: true, chunkFailed: isChunkLoadError(error) };
+  }
+
+  override componentWillUnmount(): void {
+    if (this.state.failed) LazyMacTab = makeLazyMacTab();
+  }
+
+  override componentDidUpdate(
+    _prevProps: unknown,
+    prevState: { readonly failed: boolean; readonly chunkFailed: boolean },
+  ): void {
+    if (this.state.failed && !prevState.failed && document.activeElement === document.body) {
+      this.props.focusTarget?.()?.focus();
+    }
+  }
+
+  private readonly retry = () => {
+    // A failed chunk fetch is cached by the browser for this document, so a fresh `lazy()` would reject again without a new
+    // request. Only a reload makes the browser ask for the asset once it is back. The sign-in is a cookie and survives it.
+    if (this.state.chunkFailed) {
+      (this.props.reload ?? (() => window.location.reload()))();
+      return;
+    }
+    // The focused Retry button is about to leave the page, so focus moves first (a keyboard user would otherwise land on body).
+    this.props.focusTarget?.()?.focus();
+    LazyMacTab = makeLazyMacTab();
+    this.props.onRetry?.();
+    this.setState({ failed: false, chunkFailed: false });
+  };
+
+  override render(): ReactNode {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <Notice icon={<CloudOffIcon />} title={this.props.title} body={this.props.body}>
+        <button type="button" className="btn" style={{ minHeight: 44 }} onClick={this.retry}>
+          {this.props.retryLabel}
+        </button>
+      </Notice>
+    );
+  }
+}
 
 /// Who is signed in, read from the API once at opening: their shops, or the sign-in, or that signing in is off. A signed-out
 /// answer is read twice before it is believed: two of the person's tabs opening at once refresh one sign-in, and the
@@ -137,9 +211,9 @@ export function OwnerApp({ cloud: transport }: {
   // Sign-in, sign-out and the list of workspaces go through the shared cloud client (item 341c), as on the phone.
   const cloud = useMemo(() => cloudClient(transport ?? pilotTransport(api)), [transport, api]);
   const s = appStrings();
-  // The owner's app keeps its own words in English (docs/web-app.md), so its sign-in steps read the English table, whatever
-  // language the link pages next door speak.
-  const js = joinStrings("en");
+  // The owner's app keeps its own words in English (docs/web-app.md), reading only the English sign-in table so `/app/`
+  // never bundles the join page's five-language invite copy.
+  const js = signInEn;
   const scheme = useColorScheme();
   const online = useOnline();
   const hash = useHash();
@@ -395,9 +469,22 @@ export function OwnerApp({ cloud: transport }: {
     }
   }
 
+  const [macRetry, setMacRetry] = useState(0);
   let body: ReactNode;
   if (tab === "mac" && phase.name !== "starting" && !chatPath) {
-    body = <MacTab s={s} backend={mac.backend} practice={mac.practice} opened={opened} target={macTarget} />;
+    body = (
+      <MacTabBoundary
+        title={s.startFailedTitle}
+        body={s.startFailedBody}
+        retryLabel={s.tryAgain}
+        onRetry={() => setMacRetry((n) => n + 1)}
+        focusTarget={() => document.querySelector<HTMLElement>('a[href="#mac"]')}
+      >
+        <Suspense fallback={<Loading label={s.opening} />}>
+          <LazyMacTab key={macRetry} s={s} backend={mac.backend} practice={mac.practice} opened={opened} target={macTarget} />
+        </Suspense>
+      </MacTabBoundary>
+    );
   } else switch (phase.name) {
     case "starting":
       body = <Loading label={s.opening} />;

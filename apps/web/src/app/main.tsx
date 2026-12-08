@@ -5,6 +5,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { ApiProvider } from "../api";
 import { ApiGate } from "../api/ApiGate";
+import { ErrorBoundary } from "../ErrorBoundary";
 import { loadBrandFonts } from "../fonts";
 import { OwnerApp } from "./OwnerApp";
 import { registerWorker } from "./register";
@@ -22,18 +23,20 @@ loadBrandFonts();
 // app's API is made at once, so the deployed app draws in its first frame.
 createRoot(root).render(
   <StrictMode>
-    <ApiGate>
-      {(setup) => {
-        // The live app signs in, signs out and lists its workspaces through the shared cloud client on the browser's fetch (item
-        // 341c); practice mode has no API to fetch, and the app answers those calls from its practice world.
-        const cloud = setup.mode === "live" && setup.origin ? webTransport({ origin: setup.origin }) : undefined;
-        return (
-          <ApiProvider value={setup}>
-            <OwnerApp {...(cloud ? { cloud } : {})} />
-          </ApiProvider>
-        );
-      }}
-    </ApiGate>
+    <ErrorBoundary>
+      <ApiGate>
+        {(setup) => {
+          // The live app signs in, signs out and lists its workspaces through the shared cloud client on the browser's fetch (item
+          // 341c); practice mode has no API to fetch, and the app answers those calls from its practice world.
+          const cloud = setup.mode === "live" && setup.origin ? webTransport({ origin: setup.origin }) : undefined;
+          return (
+            <ApiProvider value={setup}>
+              <OwnerApp {...(cloud ? { cloud } : {})} />
+            </ApiProvider>
+          );
+        }}
+      </ApiGate>
+    </ErrorBoundary>
   </StrictMode>,
 );
 

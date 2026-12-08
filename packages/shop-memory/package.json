@@ -2,6 +2,7 @@
   "name": "@manut/shop-memory",
   "private": true,
   "type": "module",
+  "sideEffects": false,
   "description": "What the team knows about one shop: facts, where they came from, and the owner's say over them.",
   "exports": { ".": "./src/index.ts" },
   "scripts": {
