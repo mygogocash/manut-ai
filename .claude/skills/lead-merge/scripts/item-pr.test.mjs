@@ -346,6 +346,7 @@ describe("finish-item.sh and the item's pull request", () => {
 printf 'ci-wait\\037%s\\037%s\\037\\036' "$1" "$2" >> "${gh}/calls"
 [ -n "\${WAIT_DIRTIES:-}" ] && echo stray > "${lead}/stray.txt"
 [ -n "\${WAIT_CLOSES:-}" ] && echo "[]" > "${gh}/open.json"
+[ -n "\${WAIT_COMMITS:-}" ] && git -C "${item}" commit -q --allow-empty -m late
 exit "\${WAIT_VERDICT:-0}"
 `);
     chmodSync(join(bin, "ci-wait.sh"), 0o755);
@@ -483,6 +484,13 @@ exit "\${WAIT_VERDICT:-0}"
     assert.equal(d.status, 1);
     assert.match(d.out, /the lead's worktree has uncommitted files: nothing merged/);
     assert.equal(dirtied.leadHead(), before);
+    // The helper pushed again while CI ran: the entry is kept for the queue's next pass (75), not held (CodeRabbit on #727).
+    const pushed = world("fin-draft-pushed", { draft: true });
+    const leadBefore = pushed.leadHead();
+    const p = pushed.finish({ WAIT_COMMITS: "1" }, "--ci");
+    assert.equal(p.status, 75, p.out);
+    assert.match(p.out, /feat\/x moved here while CI ran: nothing merged/);
+    assert.equal(pushed.leadHead(), leadBefore);
     // The pull request was closed while CI ran.
     const closed = world("fin-draft-closed", { draft: true });
     const c = closed.finish({ WAIT_CLOSES: "1" }, "--ci");
@@ -516,7 +524,9 @@ exit "\${WAIT_VERDICT:-0}"
       writeFileSync(join(w.gh, "on-ready"), `${during}\n`);
       const before = w.leadHead();
       const { status, out } = w.finish({}, "--ci");
-      assert.equal(status, 1, `${name}: ${out}`);
+      // The item's own branch moving is 75, which the queue keeps queued for its next pass; every other refusal is held
+      // (CodeRabbit on #727).
+      assert.equal(status, name === "pushed" || name === "committed" ? 75 : 1, `${name}: ${out}`);
       assert.match(out, said, name);
       assert.deepEqual(w.steps(), ["read", "ci-wait", "read", "pr ready 41", "read"], name);
       // Nothing merged anywhere: not on the lead's branch, nor on the branch or detached head its worktree went to, and
