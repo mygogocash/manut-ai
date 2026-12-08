@@ -71,4 +71,17 @@ export const files: Record<keyof typeof en, string> = {
   "files.autoSaveHint": "입력을 멈추고 1초 뒤에 초안을 저장합니다. 디스크에서 바뀐 파일은 덮어쓰지 않습니다.",
   "files.autoPaused": "직전 저장이 완료되지 않아 자동 저장을 멈췄습니다. 직접 한 번 저장하면 다시 시작됩니다.",
   "files.autoSaveUnkept": "이 설정을 이 컴퓨터에 저장하지 못해서 앱을 닫을 때까지만 유지됩니다.",
+  // The Files view laid out as an editor's (item 352)
+  "files.listLabel": "파일 목록",
+  "files.tabs": "열린 파일",
+  "files.tabClose": "{name} 닫기",
+  "files.tabUnsaved": "{name}에 저장하지 않은 변경이 있습니다",
+  "files.tabPreview": "{name} (미리보기, 두 번 열면 유지됩니다)",
+  "files.closeAsk": "{name}을(를) 닫기 전에 수정한 부분을 저장할까요?",
+  "files.closeSave": "저장하고 닫기",
+  "files.closeSaveFailed": "{name}을(를) 저장하지 못해서 계속 열려 있습니다.",
+  "files.treeShow": "파일",
+  "files.treeBack": "파일로 돌아가기",
+  "files.noFileOpen": "열린 파일이 없습니다. 목록에서 하나를 고르세요.",
+  "files.toolbar": "파일 작업",
 };
