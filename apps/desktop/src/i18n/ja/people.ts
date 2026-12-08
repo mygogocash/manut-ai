@@ -166,4 +166,12 @@ export const people: Record<keyof typeof en, string> = {
   "people.sees.chatsOn": "{name}さんはお客さまとのチャットと注文を見られるようになりました。",
   "people.sees.chatsOff": "{name}さんはお客さまとのチャットと注文を見られなくなりました。",
   "people.sees.same": "{name}さんの設定は変わりませんでした。",
+  // Item 327b: owner approval card before creating an invite link
+  "people.approve.title": "この招待を承認しますか？",
+  "people.approve.workspace": "ワークスペース",
+  "people.approve.linkNote": "Manut AIは招待を送信しません。承認すると、あなた自身で送る1回限りのリンクが作られます。",
+  "people.approve.confirm": "承認してリンクを作る",
+  "people.err.approvalRequired": "リンクを作る前に、まず招待を承認してください。",
+  "people.err.approvalDeclined": "その招待は承認されませんでした。何も作られていません。",
+  "people.err.approvalExpired": "招待の承認が期限切れになりました。リンクを作るにはもう一度確認してください。",
 };

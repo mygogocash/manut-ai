@@ -19,6 +19,7 @@ import { FirstRunAskCard } from "../onboarding/FirstRunAskCard";
 import { useConnection } from "../app/connection";
 import { boxLimit } from "./parts/length";
 import { useStuck } from "./useStuck";
+import { AddFromChatBanner } from "../pages/AddFromChatBanner";
 
 /** The selected bot's one main chat: header, timeline, composer. A chat that answers through the person's own coding
  *  agent (Buddy in Practice) has the chat box's own choices (item 80): the model and its effort and the approval level
@@ -96,6 +97,7 @@ export function Chat() {
             ) : undefined
           }
         />
+        <AddFromChatBanner chatKey={bot.name} items={chat?.items} />
         <Composer
           key={bot.name}
           bot={bot}
@@ -122,7 +124,7 @@ export function Chat() {
           tools={box ? <AgentBoxTools bot={bot.name} box={box} /> : Picker && (can("models") || (bot.name === BUDDY && canPickTeamModel(s.shops, runtimeKind() === "http"))) && s.agentBox[bot.name] === null ? <Picker bot={bot} chat={chat} inBox /> : undefined}
           onFolder={box ? pickFolder : undefined}
           mentions={box ? teammates(s.bots, bot.name, stateOf(s)) : undefined}
-          onAddMember={() => s.openPage("team")}
+          onAddMember={() => s.openAddMember(null)}
           onResumeMember={() => resumeTeam(s)}
           actions={!!box}
           // the box in two rows in every chat (item 324, the design system's Composer): the words across it, the bar under them

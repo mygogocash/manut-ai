@@ -850,9 +850,16 @@ describe("routines, schedules, team, questions and night allowance", () => {
     expect(removeMember.status).toBe(200);
     expect((removeMember.body.team as { members: string[] }).members).not.toContain("ton");
 
-    const addedBack = await browser.send("POST", "/v1/web/team/add", { shop: owned.tenant, member: "ton" });
+    // The proxy must pass `addId` through: if it were dropped from the allowed keys the add would answer 400, and the replay
+    // would not be told apart from another device's add.
+    const addedBack = await browser.send("POST", "/v1/web/team/add", { shop: owned.tenant, member: "ton", addId: "add-ton-1" });
     expect(addedBack.status).toBe(200);
     expect((addedBack.body.team as { members: string[] }).members).toContain("ton");
+    const replayed = await browser.send("POST", "/v1/web/team/add", { shop: owned.tenant, member: "ton", addId: "add-ton-1" });
+    expect(replayed.status).toBe(200);
+    expect(replayed.body.alreadyAddedByThisRequest).toBe(true);
+    const otherAdd = await browser.send("POST", "/v1/web/team/add", { shop: owned.tenant, member: "ton", addId: "add-ton-2" });
+    expect(otherAdd.status).toBe(409);
 
     // Answer a first-week question once; answering again is refused.
     const answered = await browser.send("POST", "/v1/web/questions/answer", {

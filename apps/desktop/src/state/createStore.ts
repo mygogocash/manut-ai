@@ -74,7 +74,7 @@ import { setChatRoute, chatRoute, folderKey, isSessionChat, chatTarget } from ".
 import { editBack, queueReady, mustHold } from "./queue";
 import { selectSidebarBots, selectUnlisted } from "./selectors";
 import { reduce, type Action } from "./reducer";
-import { AddUnsure, settledAdd } from "./teamAdd";
+import { AddRaced, AddUnsure, settledAdd, settledAddWithId } from "./teamAdd";
 import { createNavigation } from "./navigation";
 import { askDisplay } from "../windows/askDisplay";
 import { bringChatForward, bringSessionForward, returnBeforeScopeChange, sessionAwayAnywhere } from "../windows/holder";
@@ -147,7 +147,8 @@ export interface Actions {
   /** Open the Tasks page (src/tasks: issues and pull requests, read-only). */
   openTasks(): void;
   /** Open one of the side menu's pages; `find` (the palette's "Search History for ...") also focuses History's search box, with `query` in it. */
-  openPage(page: MenuPage, opts?: { find?: boolean; query?: string }): void;
+  openPage(page: MenuPage, opts?: { find?: boolean; query?: string; tab?: "memory" | "connections" }): void;
+  clearCustomizeTab(): void;
   /** Open one job (`jobs.list`'s id) as the canvas beside the place shown (item 325), with its steps; `openDraft` opens the
    *  same job leading with the draft it wrote; `closeCanvas` closes either. The shop's activity log is a page, and returns to
    *  where it was opened from. */
@@ -180,8 +181,11 @@ export interface Actions {
    *  Its asks stay in Needs you, answerable. */
   teamPauseMember(member: string): Promise<TeamState>;
   teamResumeMember(member: string): Promise<TeamState>;
-  /** Adds a member to the viewed shop's team from its template (item 237e), and answers the team as it now stands. */
-  teamAdd(member: string): Promise<TeamState>;
+  /** Adds a member to the viewed shop's team from its template (items 237e, 327b), with an optional idempotent `addId`. */
+  teamAdd(member: string, addId?: string): Promise<TeamState>;
+  /** Opens My team with AddMember pre-filled on a role from chat (item 327b); never adds a member silently. */
+  openAddMember(template?: string | null): void;
+  clearAddMemberDraft(): void;
   /** Gives a member just added the name the owner chose (`bots.rename`), held as the team's writes are: refused while a switch of shops is on
    *  its way, and waited for by one. */
   teamRename(member: string, name: string): Promise<void>;
@@ -916,14 +920,18 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
 
   const reloadBots = async () => {
     try {
+      const at = shopMoves;
       const before = new Set(state.bots.map((b) => b.name));
       const r = await bridge.request("bots.list", {});
+      // Drop a slow bots.list from an earlier workspace so it never overwrites the newly viewed workspace's roster.
+      if (shopMoves !== at) return;
       dispatch({ type: "bots", bots: r.bots });
       ensureRoster();
       // a reconnect whose bots.list failed left chats unread (stale): read them now, so their held rows go out
       const names = new Set(state.bots.map((b) => b.name));
       const stale = Object.entries(state.chats).filter(([n, c]) => c.stale && c.loaded && names.has(n)).map(([n]) => n);
       await Promise.allSettled(stale.map(loadChat));
+      if (shopMoves !== at) return;
       // a profile that appeared since: ask it too (only new names, so a bots.update storm asks nobody twice)
       await Promise.allSettled(
         selectUnlisted(state).filter((b) => !before.has(b.name) && !state.chats[b.name]?.loaded).map((b) => peekAsks(b.name)),
@@ -999,17 +1007,19 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
    *  the answer), and under Pause everyone the member's menu cannot show it, since the effective flags do not change. So after a refusal that
    *  may have gone through the team is read once, never sent again, still inside `whileShown`'s own shop check and with the shop's moves counted
    *  as the add's are: a member that is still on the team and holds as asked is the answer, and any other result is the refusal (CodeRabbit on #546). */
+  const teamShopParam = (): { shop?: string } => (state.shops.current ? { shop: state.shops.current } : {});
   const memberHold = async (member: string, paused: boolean): Promise<TeamState> => {
     const at = shopMoves;
+    const expected = teamShopParam();
     try {
-      return await bridge.request(paused ? "team.pauseMember" : "team.resumeMember", { member });
+      return await bridge.request(paused ? "team.pauseMember" : "team.resumeMember", { member, ...expected });
     } catch (e) {
       const code = (e as { code?: unknown } | null)?.code;
       if (code !== "unavailable" && code !== "offline" && code !== "disconnected") throw e;
       if (shopMoves !== at) throw e;
       let read: TeamState;
       try {
-        read = await bridge.request("team.state", {});
+        read = await bridge.request("team.state", { ...expected });
       } catch {
         throw e;
       }
@@ -1502,7 +1512,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       void loadAutomations();
     },
     openTasks: () => dispatch({ type: "ui.tasks" }),
-    openPage: (page, opts) => dispatch({ type: "ui.page", page, find: opts?.find, query: opts?.query }),
+    openPage: (page, opts) => dispatch({ type: "ui.page", page, find: opts?.find, query: opts?.query, tab: opts?.tab }),
+    clearCustomizeTab: () => dispatch({ type: "ui.customizeTab.clear" }),
     openJob: (job) => dispatch({ type: "ui.canvas", canvas: { kind: "job", job } }),
     openDraft: (job) => dispatch({ type: "ui.canvas", canvas: { kind: "draft", job } }),
     openCanvas: (canvas) => dispatch({ type: "ui.canvas", canvas }),
@@ -1515,38 +1526,62 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     missionActivity: () => bridge.request("activity.list", {}),
     missionOlder: () => bridge.request("jobs.older", {}),
     missionRedo: (job, note) => bridge.request("jobs.redo", { job, note }),
-    // A read too is the shop's the runtime shows: in the gap of a switch it would be the other shop's team, kept under this one's name.
-    teamState: () => whileShown(() => bridge.request("team.state", {}), false),
-    teamPause: () => whileShown(() => bridge.request("team.pause", {})),
-    teamResume: () => whileShown(() => bridge.request("team.resume", {})),
+    // Every team op names the workspace the screen expects (`shop`, item 327b) whenever a workspace is active, so neither a
+    // read nor a write can silently act on another workspace if the switcher moved.
+    teamState: () => whileShown(() => bridge.request("team.state", teamShopParam()), false),
+    teamPause: () => whileShown(() => bridge.request("team.pause", teamShopParam())),
+    teamResume: () => whileShown(() => bridge.request("team.resume", teamShopParam())),
     teamPauseMember: (member) => whileShown(() => memberHold(member, true)),
     teamResumeMember: (member) => whileShown(() => memberHold(member, false)),
-    teamAdd: (member) =>
+    openAddMember: (template = null) => dispatch({ type: "ui.addMemberDraft", template, shop: state.shops.current }),
+    clearAddMemberDraft: () => dispatch({ type: "ui.addMemberDraft.clear" }),
+    teamAdd: (member, addId) =>
       whileShown(async () => {
         // the shop the add is made in, to know it again when the add is answered or the team is read after it was not
         const at = shopMoves;
+        const expected = teamShopParam();
+        const rereadSameShop = async () => {
+          if (shopMoves !== at) throw new Error("shop moved");
+          const read = await bridge.request("team.state", { ...expected });
+          if (shopMoves !== at) throw new Error("shop moved");
+          return read;
+        };
         let team: TeamState;
         try {
-          team = await bridge.request("team.add", { member });
+          team = await bridge.request("team.add", { member, ...expected, ...(addId !== undefined ? { addId } : {}) });
         } catch (e) {
-          // A reply that did not come is not a member that was not made: the team is read again before the add is called refused, and a
-          // member it lists is one the add made, so the dialog goes on and the roster below lists it (teamAdd.ts) (CodeRabbit, 5 Dec 2026).
-          // The team read has to be the shop's the add was made in: the runtime answers for the shop it shows, so after a switch a member
-          // it lists may be another shop's, and the add is then not known to have gone through. Any failure of the read is `AddUnsure`
-          // (settledAdd), so a move before or during it says that, with the add's own words (CodeRabbit, 5 Dec 2026).
-          team = await settledAdd(member, e, async () => {
-            if (shopMoves !== at) throw new Error("shop moved", { cause: e });
-            const read = await bridge.request("team.state", {});
-            if (shopMoves !== at) throw new Error("shop moved", { cause: e });
-            return read;
-          });
+          if (addId !== undefined) {
+            try {
+              team = await settledAddWithId(
+                member,
+                e,
+                async () => {
+                  if (shopMoves !== at) throw teamRefusal("team.shopMoved", "shop_moved");
+                  return await bridge.request("team.add", { member, ...expected, addId });
+                },
+                rereadSameShop,
+              );
+            } catch (settledErr) {
+              // Even when another device won the race (`AddRaced`), refresh the roster so the member shows up, then
+              // rethrow `AddRaced` so the dialog never overwrites the other device's custom name.
+              if (settledErr instanceof AddRaced && shopMoves === at) {
+                await reloadBots().catch(() => undefined);
+                if (shopMoves === at) listBot(member, true);
+              }
+              throw settledErr;
+            }
+          } else {
+            // Legacy caller without `addId`: check whether the member landed on the same shop's team before saying refused.
+            team = await settledAdd(member, e, async () => {
+              if (shopMoves !== at) throw new Error("shop moved", { cause: e });
+              const read = await bridge.request("team.state", { ...expected });
+              if (shopMoves !== at) throw new Error("shop moved", { cause: e });
+              return read;
+            });
+          }
         }
         // The sidebar and the Team page both read the roster the person lists, and the later `bots.update` only seeds an EMPTY one
-        // (`ensureRoster`), so a member the owner just added is listed here, not left to that event (CodeRabbit, 4 Dec 2026). Not when the
-        // shop moved meanwhile: the roster in the store is then another shop's, which has its own member list read for it (`readShop`), and
-        // a member made in the shop that was left is not listed in it. The sidebar shows only a member the bot list knows, so the list is
-        // read first, for a runtime that sends no `bots.update` for an add; a read that fails leaves that event to bring it, and the add
-        // stands (item 237e).
+        // (`ensureRoster`), so a member the owner just added is listed here, not left to that event (CodeRabbit, 4 Dec 2026).
         if (shopMoves === at) await reloadBots().catch(() => undefined);
         if (shopMoves === at) {
           listBot(member, true);
@@ -1558,21 +1593,17 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         // member there: whether it did is not known for the shop shown, which is what `AddUnsure` says, with the add's own words.
         throw (e as { code?: unknown } | null)?.code === "shop_moved" ? new AddUnsure(e) : e;
       }),
-    // The name a member just added goes by. `bots.rename` names no shop either, so it goes through the same hold as the add: refused while a
-    // switch is on its way, and waited for by one, so a custom name never lands on the member of the same id in another shop. A refused rename
-    // leaves the member under its template's name (addMemberRules.ts `addTeamMember`) (CodeRabbit, 5 Dec 2026).
+    // The name a member just added goes by. `bots.rename` names the active workspace (`shop`) and goes through the same hold as the add.
     teamRename: async (member, name) => {
-      // And only in the shop it was added in. A press of the switcher is held for, but the runtime can show another shop by itself between the
-      // add's answer and the rename (the shop in view left, and `shops.update` said so), which no hold covers (CodeRabbit, 5 Dec 2026).
       const at = addedAt.get(member);
       addedAt.delete(member);
       if (at !== undefined && at !== shopMoves) throw teamRefusal("team.shopMoved", "shop_moved");
-      const r = await whileShown(() => bridge.request("bots.rename", { bot: member, name }));
+      const r = await whileShown(() => bridge.request("bots.rename", { bot: member, name, ...teamShopParam() }));
       dispatch({ type: "bots", bots: state.bots.map((b) => (b.name === member ? { ...b, display_name: r.display_name } : b)) });
     },
-    teamRemoval: (member) => whileShown(() => bridge.request("team.removal", { member })),
-    teamRemovalDecision: (approval, approve) => whileShown(() => bridge.request("team.removalDecision", { approval, approve })),
-    teamRemove: (member, approval) => whileShown(() => bridge.request("team.remove", { member, approval })),
+    teamRemoval: (member) => whileShown(() => bridge.request("team.removal", { member, ...teamShopParam() })),
+    teamRemovalDecision: (approval, approve) => whileShown(() => bridge.request("team.removalDecision", { approval, approve, ...teamShopParam() })),
+    teamRemove: (member, approval) => whileShown(() => bridge.request("team.remove", { member, approval, ...teamShopParam() })),
     memoryList: () => bridge.request("memory.list", {}),
     memoryRemember: (shop, text) => bridge.request("memory.remember", { shop, text }),
     memoryConfirm: (shop, fact) => bridge.request("memory.confirm", { shop, fact }),

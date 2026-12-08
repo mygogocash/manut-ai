@@ -96,4 +96,18 @@ export const team = {
   "team.people.to": "To",
   "team.people.hoursWhy": "Hours for {name} are not available yet, so nothing limits when {name} can help.",
   "team.people.empty": "Just you. Invite someone to help.",
+  // Item 327b: plan member limit, phone top menu, per-member offline time, Needs LINE prompt, helper last here, add from chat
+  "team.why.limit": "This workspace has reached its limit of {max} team members.",
+  "team.why.limitReached": "This workspace has reached its team member limit.",
+  "team.topMenu": "Team actions",
+  "team.tile.asOf": "As of {time}",
+  "team.tile.needsLine": "Needs LINE",
+  "team.tile.needsSignIn": "Needs a sign-in",
+  "team.tile.connect": "Connect",
+  "team.people.lastHere": "Last here {when}",
+  "team.fromChat.role": "Want to add {name} ({role}) to your team?",
+  "team.fromChat.any": "Want to add a member to your team?",
+  "team.fromChat.openRole": "Add {name}",
+  "team.fromChat.open": "Add a member",
+  "team.fromChat.dismiss": "Not now",
 };
