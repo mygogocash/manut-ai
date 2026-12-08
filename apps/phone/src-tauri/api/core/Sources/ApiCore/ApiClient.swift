@@ -17,8 +17,10 @@ public final class ApiClient: NSObject, URLSessionDataDelegate, @unchecked Senda
   private let jar: CookieJar
   private let maxAnswer: Int
   private var session: URLSession!
-  /// Each running request's state, by its task. URLSession calls the delegate on its own queue; the lock keeps the table.
-  private var running: [Int: Pending] = [:]
+  private var chatSession: URLSession!
+  private let chatTimeout: TimeInterval
+  /// Each running request's state, keyed by `ObjectIdentifier(task)` so `session` and `chatSession` never collide.
+  private var running: [ObjectIdentifier: Pending] = [:]
   private let lock = NSLock()
 
   private final class Pending {
@@ -49,22 +51,39 @@ public final class ApiClient: NSObject, URLSessionDataDelegate, @unchecked Senda
     return configuration
   }
 
+  /// Session settings for `POST /v1/web/chat/messages`, preserving every isolation/no-cache/no-cookie setting while
+  /// matching the server's 11-minute chat reply budget (`ApiRules.chatTimeout`).
+  public static func chatConfiguration(
+    from base: URLSessionConfiguration = ApiClient.configuration(),
+    timeout: TimeInterval = ApiRules.chatTimeout
+  ) -> URLSessionConfiguration {
+    let configuration = (base.copy() as? URLSessionConfiguration) ?? ApiClient.configuration()
+    configuration.timeoutIntervalForRequest = timeout
+    configuration.timeoutIntervalForResource = timeout
+    return configuration
+  }
+
   /// `origin` is nil in a build with no API, which answers every request `failed`.
   public init(
     origin: ApiOrigin?, jar: CookieJar, configuration: URLSessionConfiguration = ApiClient.configuration(),
+    chatTimeout: TimeInterval = ApiRules.chatTimeout,
     maxAnswer: Int = ApiRules.maxAnswer
   ) {
     self.origin = origin
     self.jar = jar
+    self.chatTimeout = chatTimeout
     self.maxAnswer = maxAnswer
     super.init()
-    // The session holds its delegate until it is invalidated; the app keeps one client for its life.
+    // The sessions hold their delegate until invalidated; the app keeps one client for its life.
     self.session = URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
+    self.chatSession = URLSession(configuration: Self.chatConfiguration(from: configuration, timeout: chatTimeout),
+                                  delegate: self, delegateQueue: nil)
   }
 
   /// Ends the session, for the tests, which make one client each.
   public func invalidate() {
     session.invalidateAndCancel()
+    chatSession.invalidateAndCancel()
   }
 
   /// The page's `request`: an answer for any status, or why there is none.
@@ -72,9 +91,11 @@ public final class ApiClient: NSObject, URLSessionDataDelegate, @unchecked Senda
     guard let origin, let checked = ApiRules.check(method: method, path: path, body: body) else { return .failure(.failed) }
     // Read together: a clear after this point makes the answer's cookies stale (see `CookieJar.generation`).
     let (cookie, generation) = await jar.snapshot(web: checked.web)
-    guard let request = ApiRules.urlRequest(checked, origin: origin, cookie: cookie) else { return .failure(.failed) }
+    let timeout = checked.isChatSend ? chatTimeout : nil
+    guard let request = ApiRules.urlRequest(checked, origin: origin, cookie: cookie, timeoutInterval: timeout) else { return .failure(.failed) }
+    let targetSession = checked.isChatSend ? chatSession! : session!
     let (outcome, setCookie) = await withCheckedContinuation { continuation in
-      start(request) { continuation.resume(returning: ($0, $1)) }
+      start(request, on: targetSession) { continuation.resume(returning: ($0, $1)) }
     }
     // Kept whatever became of the body: the headers were the API's, and the cookie in them is already its answer.
     if let setCookie { await jar.absorb(setCookie, generation: generation) }
@@ -89,11 +110,12 @@ public final class ApiClient: NSObject, URLSessionDataDelegate, @unchecked Senda
   }
 
   private func start(
-    _ request: URLRequest, done: @escaping (Result<(HTTPURLResponse, Data), ApiRefusal>, String?) -> Void
+    _ request: URLRequest, on targetSession: URLSession,
+    done: @escaping (Result<(HTTPURLResponse, Data), ApiRefusal>, String?) -> Void
   ) {
-    let task = session.dataTask(with: request)
+    let task = targetSession.dataTask(with: request)
     lock.lock()
-    running[task.taskIdentifier] = Pending(done: done)
+    running[ObjectIdentifier(task)] = Pending(done: done)
     lock.unlock()
     task.resume()
   }
@@ -101,7 +123,7 @@ public final class ApiClient: NSObject, URLSessionDataDelegate, @unchecked Senda
   private func pending(_ task: URLSessionTask) -> Pending? {
     lock.lock()
     defer { lock.unlock() }
-    return running[task.taskIdentifier]
+    return running[ObjectIdentifier(task)]
   }
 
   // MARK: URLSession's delegate
@@ -157,7 +179,7 @@ public final class ApiClient: NSObject, URLSessionDataDelegate, @unchecked Senda
 
   public func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
     lock.lock()
-    let state = running.removeValue(forKey: task.taskIdentifier)
+    let state = running.removeValue(forKey: ObjectIdentifier(task))
     lock.unlock()
     guard let state else { return }
     state.done(Self.outcome(response: task.response, error: error, redirected: state.redirected,

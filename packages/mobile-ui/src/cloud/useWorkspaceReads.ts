@@ -68,6 +68,7 @@ export function offlineReadOf(words: KeepWords, read: {
   thread?: { id: string; title: string; messages: readonly CloudMessage[] };
   feed?: { words: FeedWords; posts: readonly FeedPost[] };
   asks?: readonly ShopApproval[];
+  settledAsks?: readonly string[];
 }): OfflineRead {
   const threads: OfflineThread[] = (read.threads ?? []).map((t) => ({ id: t.id, title: t.title, at: t.at }));
   const messages: OfflineMessage[] = [];
@@ -88,6 +89,9 @@ export function offlineReadOf(words: KeepWords, read: {
     const text = detailOf(a.record.request).text;
     if (text) feed.push({ id: `ask/${a.record.request.id}`, text, at: a.record.request.createdAt, ask: true });
   }
+  for (const requestId of read.settledAsks ?? []) {
+    feed.push({ id: `ask/${requestId}`, text: "", at: 0, ask: false, removed: true });
+  }
   return { threads, messages, feed };
 }
 
@@ -104,7 +108,7 @@ export interface WorkspaceReadsInput {
   /** The workspace to read, or null while there is none (signed out, or none ready): nothing is read. */
   workspace: CloudWorkspace | null;
   /** Asks the account to check the session (CloudAccount `check`), once a read found it over. */
-  ended: () => void;
+  ended: () => void | Promise<unknown>;
   offline: OfflineStore | null | undefined;
   keepWords: KeepWords;
   /** The feed's words; with none, the feed is not read. */
@@ -112,6 +116,10 @@ export interface WorkspaceReadsInput {
   /** The Face ID sheet's line, should keeping to the copy ask for it. */
   reason: string;
   clock?: () => number;
+  /** Skip reading the companion here when the host mounts `ManutThread` directly (item 342c), avoiding duplicate reads. */
+  skipCompanion?: boolean;
+  /** Skip reading open approvals here when the host reads them through `useCloudNeeds` (item 342c), avoiding duplicate reads. */
+  skipAsks?: boolean;
 }
 
 /** The most pages the feed read follows: the route's page is 50 posts, so ten reach back over 500, far more than a day, and
@@ -143,7 +151,7 @@ async function readFeed(client: CloudClient, shop: string): Promise<ReadOf<{ pos
 
 const EMPTY_OUTCOMES: ReadonlyMap<string, Outcome> = new Map();
 
-export function useWorkspaceReads({ client, workspace, ended, offline, keepWords, feedWords, reason, clock = Date.now }: WorkspaceReadsInput) {
+export function useWorkspaceReads({ client, workspace, ended, offline, keepWords, feedWords, reason, clock = Date.now, skipCompanion = false, skipAsks = false }: WorkspaceReadsInput) {
   const owner = workspace?.role === "owner";
   const [threads, setThreads] = useState<Part<CloudThread[]>>({ state: "none" });
   // The workspace the parts below were last loaded for. On the render where the active workspace has just changed, the
@@ -191,7 +199,7 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
     // One check for however many reads found the session over at once; the check itself goes to the account.
     if (endedOnce.current) return;
     endedOnce.current = true;
-    ended();
+    void ended();
   }, [ended]);
 
   /** The requests that wait, read for one workspace. `mine` is the generation it began under: a read that answers after the
@@ -280,21 +288,25 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
       setCompanion({ state: "none" });
     } else {
       setThreads({ state: "loading" });
-      setCompanion({ state: "loading" });
-      reads.push(
-        readThreads(shop, mine, since),
-        openCompanion(companionApi(client), shop).then((read) => {
-          if (!still()) return;
-          if (!read.ok) {
-            const why = companionWhy(read.why);
-            if (why === "ended") over();
-            setCompanion({ state: "failed", offline: why === "offline" });
-            return;
-          }
-          setCompanion({ state: "ok", value: read.value });
-          keep({ companion: read.value.messages }, since);
-        }),
-      );
+      reads.push(readThreads(shop, mine, since));
+      if (skipCompanion) {
+        setCompanion({ state: "none" });
+      } else {
+        setCompanion({ state: "loading" });
+        reads.push(
+          openCompanion(companionApi(client), shop).then((read) => {
+            if (!still()) return;
+            if (!read.ok) {
+              const why = companionWhy(read.why);
+              if (why === "ended") over();
+              setCompanion({ state: "failed", offline: why === "offline" });
+              return;
+            }
+            setCompanion({ state: "ok", value: read.value });
+            keep({ companion: read.value.messages }, since);
+          }),
+        );
+      }
     }
     if (feedWords) {
       setFeed({ state: "loading" });
@@ -314,9 +326,10 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
       setFeed({ state: "none" });
       setFeedPartial(false);
     }
-    reads.push(readAsks(shop, mine, since));
+    if (skipAsks) setAsks({ state: "none" });
+    else reads.push(readAsks(shop, mine, since));
     await Promise.all(reads);
-  }, [client, workspace, owner, feedWords, keep, over, readAsks, readThreads, erasedNow]);
+  }, [client, workspace, owner, feedWords, keep, over, readAsks, readThreads, erasedNow, skipCompanion, skipAsks]);
 
   // Read once for each workspace the session names; Retry reads again.
   // oxlint-disable-next-line react/exhaustive-deps

@@ -12,13 +12,17 @@
 // The Your Mac page itself (pairing, the Macs and their controls) is the host's (host.tsx `YourMac`).
 import type { MacBackend, MacRemote } from "@manut/machine-client";
 import { BrandMark, Button, Skeleton, ToastShelf, useToasts } from "@manut/ui-kit";
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChatTitle } from "../chat/ChatTitle";
 import { CloudAccount, CloudSessionProvider, useCloudSession } from "../cloud/CloudAccount";
 import { cloudClient, type CloudWorkspace } from "../cloud/client";
-import { CloudChatPage, CloudManutPage, FeedCard } from "../cloud/CloudPages";
+import { CloudChatPage, FeedCard } from "../cloud/CloudPages";
+import { companionShopOf, type SessionEndWhy } from "../cloud/ManutThread";
+import { appStringsFrom, PhoneManutThread } from "../cloud/PhoneManutThread";
+import { readInFull } from "../cloud/needs";
+import { useCloudNeeds } from "../cloud/useCloudNeeds";
 import { useWorkspaceReads } from "../cloud/useWorkspaceReads";
-import { briefCardOf, dismissBrief, dismissedBriefs } from "../cloud/brief";
+import { briefCardOf, briefsOf, dismissBrief, dismissedBriefs } from "../cloud/brief";
 import { detailOf } from "../cloud/asks";
 import { offlineEn } from "../strings/offline";
 import { cloudReadsEn } from "../strings/cloudReads";
@@ -39,7 +43,7 @@ import { AskSheet } from "./AskSheet";
 import { useAskHaptics } from "./askHaptics";
 import { ChatPage } from "./ChatPage";
 import { Drawer, placeOf, type Page } from "./Drawer";
-import { useBackOnline, useKeyboardInset, useNow, useSwipe, useWide } from "./hooks";
+import { useBackOnline, useKeyboardInset, useNow, useOnline, useSwipe, useWide } from "./hooks";
 import { voiceWords } from "../voiceui/words";
 import { CallIcon, CustomizeIcon, LockIcon, MacIcon, NeedsIcon, NewChatIcon, ScheduledIcon, VoiceIcon } from "./icons";
 import {
@@ -164,7 +168,11 @@ function useKnownWorkspaces(): readonly CloudWorkspace[] | null {
     if (phase === null || phase.name === "out" || phase.name === "off" || phase.name === "email" || phase.name === "code") setKnown(null);
     else if (phase.name === "in") setKnown(phase.workspaces);
   }, [phase]);
-  return phase?.name === "in" ? phase.workspaces : known;
+  if (phase?.name === "in") return phase.workspaces;
+  // A signed-out phase shows no workspace on its first render: the effect above clears `known` only after that render commits,
+  // and the thread must not render the last person's private content for even that one render.
+  if (phase === null || phase.name === "out" || phase.name === "off" || phase.name === "email" || phase.name === "code") return null;
+  return known;
 }
 
 /** The frame, with the one cloud session its screens share where the host has a cloud (item 341e). */
@@ -191,11 +199,13 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   const now = useNow(clock);
   const drawerId = useId();
   const toasts = useToasts();
-  // The workspace a signed-in phone reads (item 341e): its conversations, its lifelong conversation with Manut, its update
-  // feed and its requests, through the shared cloud client. None in practice, with no API, or signed out.
+  // The workspaces a signed-in phone reads (item 341e, item 342c): cloud task chats and the update feed through
+  // `useWorkspaceReads`, approvals across every workspace through `useCloudNeeds`, and the lifelong Manut conversation
+  // through the shared `ManutThread`. None in practice, with no API, or signed out.
   const session = useCloudSession();
   const { offline: copy } = useMobileHost();
   const knownWorkspaces = useKnownWorkspaces();
+  const workspaces = useMemo(() => knownWorkspaces ?? [], [knownWorkspaces]);
   const phaseName = session?.account.phase.name ?? null;
   // On the render where the phase turns signed out the cached list is still known (it is dropped by an effect after it), so
   // what the workspace's reads hold is not drawn then: its chat titles must not show for even one render after the session
@@ -205,9 +215,52 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     () => (session && knownWorkspaces ? pickActiveWorkspace(knownWorkspaces, host.controls ? prefs.activeWorkspace : null) : null),
     [session, knownWorkspaces, host.controls, prefs.activeWorkspace],
   );
+  const frame = useRef<HTMLDivElement>(null);
+  const title = useRef<HTMLHeadingElement>(null);
+  // Tracks the last focused element inside the frame so if a state change (such as offline or approval-read failure)
+  // removes a focused Call button or approval action, focus moves cleanly to a stable enabled target instead of body.
+  const lastFocused = useRef<HTMLElement | null>(null);
+  const handOffBeforeOffline = useCallback(() => {
+    const active = document.activeElement;
+    if (!(active instanceof HTMLElement)) return;
+    if (active.getAttribute("data-testid") === "chat-call" || active.getAttribute("data-testid") === "home-voice") {
+      title.current?.focus();
+      return;
+    }
+    const askCard = active.closest<HTMLElement>("[data-ask]");
+    if (askCard && active !== askCard) askCard.focus();
+  }, []);
+  const online = useOnline(handOffBeforeOffline);
+  const appS = useMemo(() => appStringsFrom(s, f), [s, f]);
   const check = session?.account.check;
+  const clearSession = session?.account.accountDeleted;
   const keepWords = useMemo(() => ({ you: m.you, manut: f["phone.manut"] }), [m.you, f]);
-  const ended = useMemo(() => () => void check?.(), [check]);
+  // One account check per wave of 401/403 refusals across feed, threads, approvals and companion so simultaneous failures
+  // never clear the offline copy or query `/v1/web/shops` twice. Cleared in `finally` so a later refusal checks again.
+  const endedOnce = useRef<Promise<boolean> | null>(null);
+  // Answers whether the check found the person still signed in, so a page whose read was refused may read again after a
+  // confirmed recovery and never after a sign-out. A refusal that joins a check already running shares its answer.
+  const ended = useCallback(
+    (why?: SessionEndWhy): Promise<boolean> => {
+      if (why === "signed_out") {
+        // Confirmed account sign-out (e.g. Pass on 401 signed_out): run the local session cleanup immediately without
+        // waiting on `/v1/web/shops`, which could fail unreachable and keep the old workspaces/offline copy alive.
+        endedOnce.current = null;
+        void clearSession?.();
+        return Promise.resolve(false);
+      }
+      if (endedOnce.current) return endedOnce.current;
+      if (!check) return Promise.resolve(false);
+      const running: Promise<boolean> = Promise.resolve(check())
+        .catch(() => false)
+        .finally(() => {
+          if (endedOnce.current === running) endedOnce.current = null;
+        });
+      endedOnce.current = running;
+      return running;
+    },
+    [check, clearSession],
+  );
   const reads = useWorkspaceReads({
     client: session?.client ?? NO_CLIENT,
     workspace: session ? workspace : null,
@@ -217,10 +270,55 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     feedWords: words.feed ?? null,
     reason: offlineEn.reason,
     clock,
+    skipCompanion: true,
+    skipAsks: true,
+  });
+  const cloudNeedsState = useCloudNeeds({
+    client: session?.client ?? NO_CLIENT,
+    workspaces: session ? workspaces : [],
+    live: online,
+    s: appS,
+    ended,
+    offline: copy,
+    offlineWorkspace: workspace,
+    keepWords,
+    reason: offlineEn.reason,
+    clock,
   });
   const cloudOn = session !== null && workspace !== null;
   // What the reads hold is drawn only while the session is not known to be over (see `sessionOver`).
   const showReads = cloudOn && !sessionOver;
+  const companionWs = cloudOn ? companionShopOf(workspaces) : null;
+  const cloudLive = online && !(cloudNeedsState.needs && !cloudNeedsState.needs.ok && cloudNeedsState.needs.why === "offline");
+  const cloudBriefs = useMemo(
+    () =>
+      showReads && reads.owner && reads.feed.state === "ok" && workspace !== null && workspace.id === companionWs?.id
+        ? briefsOf(reads.feed.value)
+        : [],
+    [showReads, reads.owner, reads.feed, workspace, companionWs?.id],
+  );
+  // Tracks which cloud-controlled Voice / Call header buttons are currently shown so capability changes only hand off focus
+  // when they will actually remove the focused cloud control (never touching paired-Mac Call or Voice buttons).
+  const cloudVoiceControlRef = useRef<{ shop: string | null; call: boolean; homeVoice: boolean }>({
+    shop: null,
+    call: false,
+    homeVoice: false,
+  });
+  // Whether the owned workspace's companion currently allows sending, reported by `ManutThread` so Voice and Call wait for it.
+  const [cloudCanSend, setCloudCanSend] = useState<{ shop: string; can: boolean | null } | null>(null);
+  const onCloudCanSend = useCallback((shop: string, can: boolean | null) => {
+    if (can !== true) {
+      const ctrl = cloudVoiceControlRef.current;
+      const active = document.activeElement;
+      if (ctrl.shop === shop && active instanceof HTMLElement) {
+        const testId = active.getAttribute("data-testid");
+        if ((testId === "chat-call" && ctrl.call) || (testId === "home-voice" && ctrl.homeVoice)) {
+          title.current?.focus();
+        }
+      }
+    }
+    setCloudCanSend({ shop, can });
+  }, []);
   // The morning brief (item 350a): the newest daily summary in the feed just read, for the owner (the API gives a summary to
   // no one else), unless it was dismissed on this device. Dismissing tells no one: it is kept in this device's storage.
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(() => dismissedBriefs());
@@ -335,7 +433,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     controlsWords: s.controls,
     dataLabel: s.data?.data,
     openData,
-    onEnded: ended,
+    onEnded: () => void ended(),
     onAccountDeleted,
     onChatRemoved,
     clock,
@@ -364,8 +462,15 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     putTop(null);
   };
   const shellHost = useMemo(() => (sw ? { ...host, onSearch: openSearch, onSettings: openSettings } : host), [host, sw, openSearch, openSettings]);
-  const frame = useRef<HTMLDivElement>(null);
-  const title = useRef<HTMLHeadingElement>(null);
+  const frameRef = useCallback((root: HTMLDivElement | null) => {
+    frame.current = root;
+    if (!root) return;
+    const onFocusIn = (e: FocusEvent) => {
+      if (e.target instanceof HTMLElement) lastFocused.current = e.target;
+    };
+    root.addEventListener("focusin", onFocusIn);
+    return () => root.removeEventListener("focusin", onFocusIn);
+  }, []);
 
   const page = stack ? topOf(stack) : null;
   const ready = machines?.ready === true;
@@ -556,9 +661,61 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     (x) => x <= EDGE_PX && !modalOpen,
   );
 
+  const cloudManut = cloudOn && page?.kind === "manut";
+  const cloudMayTalk =
+    voice != null &&
+    cloudOn &&
+    cloudLive &&
+    readInFull(cloudNeedsState.needs) &&
+    companionWs !== null &&
+    cloudCanSend !== null &&
+    cloudCanSend.shop === companionWs.id &&
+    cloudCanSend.can === true;
+  // End cloud voice mode if connectivity, approvals completeness, or chat availability drops while the Manut tab is active.
+  useEffect(() => {
+    if (cloudManut && (!cloudLive || !cloudMayTalk)) setCalling(false);
+  }, [cloudManut, cloudLive, cloudMayTalk]);
+  // Safety net for non-browser-event transitions (such as an offline needs-read failure, canSend turning false, or an
+  // approval refresh settling/removing a focused card) that remove Call or AskCard action buttons while keyboard focus was on them.
+  const restoreLostFocus = useCallback(() => {
+    const prev = lastFocused.current;
+    if (!prev || prev.isConnected) return;
+    if (document.activeElement !== document.body && document.activeElement !== null) return;
+    if (prev.getAttribute("data-testid") === "chat-call" || prev.getAttribute("data-testid") === "home-voice") {
+      title.current?.focus();
+      return;
+    }
+    const focusKey = prev.closest<HTMLElement>("[data-ask-focus]")?.getAttribute("data-ask-focus");
+    if (focusKey) {
+      const card = frame.current?.querySelector<HTMLElement>(`[data-ask-focus="${CSS.escape ? CSS.escape(focusKey) : focusKey}"]`);
+      if (card) {
+        card.focus();
+        if (document.activeElement === card) return;
+      }
+      title.current?.focus();
+      return;
+    }
+    const askIdAttr = prev.closest<HTMLElement>("[data-ask]")?.getAttribute("data-ask");
+    if (askIdAttr) {
+      const card = frame.current?.querySelector<HTMLElement>(`[data-ask="${CSS.escape ? CSS.escape(askIdAttr) : askIdAttr}"]`);
+      if (card) {
+        card.focus();
+        if (document.activeElement === card) return;
+      }
+      title.current?.focus();
+    }
+  }, []);
+  useLayoutEffect(() => {
+    restoreLostFocus();
+  }, [cloudLive, cloudMayTalk, restoreLostFocus]);
+  useLayoutEffect(() => {
+    restoreLostFocus();
+  }, [cloudNeedsState.needs, cloudNeedsState.answered, restoreLostFocus]);
+
   const pill = practice ? (practiceNote ?? { note: f["phone.practiceNote"] }) : null;
   const barePractice = pill ? { words: shellWords, note: pill } : null;
   if (!machines || !ready) {
+    cloudVoiceControlRef.current = { shop: null, call: false, homeVoice: false };
     return (
       <BareFrame {...(bar ? { bar } : {})} practice={barePractice}>
         <Skeleton label={m.checking} lines={["100%", "72%"]} />
@@ -566,6 +723,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     );
   }
   if (entries.length === 0 && !hasCloudSurface) {
+    cloudVoiceControlRef.current = { shop: null, call: false, homeVoice: false };
     return (
       <BareFrame {...(bar ? { bar } : {})} practice={barePractice}>
         <YourMac machines={machines} now={clock} />
@@ -583,10 +741,18 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   // phone sends to it as the composer does. Where the page is `buddy` (which a phone cannot send to) neither is shown.
   const manutTarget = manutPage(chats, cloudOn);
   const manutRemote = manutTarget.kind === "chat" ? entries.find((e) => e.id === manutTarget.place.host)?.remote : undefined;
-  const voiceFromHome = voice != null && manutTarget.kind === "chat" && mayTalk(manutRemote, manutTarget.place.chat);
+  const voiceFromHome = voice != null && ((manutTarget.kind === "chat" && mayTalk(manutRemote, manutTarget.place.chat)) || (manutTarget.kind === "manut" && cloudMayTalk));
   const onManut = stack !== null && tabOf(stack[0], pinnedIds) === "manut";
   const callHere =
-    voice != null && onManut && page?.kind === "chat" && remote !== null && view?.phase === "paired" && view.open?.view.chat === page.place.chat && mayTalk(remote, page.place.chat);
+    voice != null &&
+    onManut &&
+    ((page?.kind === "chat" && remote !== null && view?.phase === "paired" && view.open?.view.chat === page.place.chat && mayTalk(remote, page.place.chat)) ||
+      (cloudManut && cloudMayTalk));
+  cloudVoiceControlRef.current = {
+    shop: companionWs?.id ?? null,
+    call: Boolean(cloudManut && cloudMayTalk),
+    homeVoice: Boolean(manutTarget.kind === "manut" && cloudMayTalk),
+  };
   const startVoice = () => {
     // After moveTo, which clears the flag: the chat opens with voice mode asked for.
     onTab("manut");
@@ -607,8 +773,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
         }
       : null;
   const markWhere = multi || cloudList !== null;
-  // The Manut tab on a signed-in phone is a chat too: the lifelong conversation, under the floating title (item 341e).
-  const cloudManut = cloudOn && page?.kind === "manut";
+  // The Manut tab on a signed-in phone is a chat too: the lifelong conversation, under the floating title (items 341e, 342c).
   const chatLike = page?.kind === "chat" || page?.kind === "cloud" || cloudManut;
   const controlPage = page?.kind === "scheduled" || page?.kind === "customize" || page?.kind === "sites" || page?.kind === "data";
   const heading =
@@ -684,8 +849,15 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   } else if (page.kind === "home") {
     const feed = showReads && words.feed ? <FeedCard feed={reads.feed} words={words.feed} w={cloudReadsEn} s={s} now={now} retry={() => void reads.retry()} pinned={brief?.id} partial={reads.feedPartial}
       open={{ has: { settings: sw != null }, go: (place) => (place === "settings" ? openSettings() : go({ kind: place })) }} /> : null;
-    const waiting = showReads && reads.asks.state === "ok" ? reads.asks.value : [];
-    const first = waiting[0] ? (detailOf(waiting[0].record.request).text ?? cloudReadsEn.waiting) : "";
+    // A request in both listings was settled between the two reads, so the recent record is the true one and the open one is not
+    // counted. The match is on workspace and request id, not revision, as in the Manut thread.
+    const settledNow = new Set(
+      cloudNeedsState.needs?.ok
+        ? [...cloudNeedsState.needs.settledIds, ...cloudNeedsState.needs.recent.map((one) => `${one.shop.id}/${one.approval.record.request.id}`)]
+        : [],
+    );
+    const waiting = showReads && cloudNeedsState.needs?.ok ? cloudNeedsState.needs.asks.filter((one) => !settledNow.has(`${one.shop.id}/${one.approval.record.request.id}`)) : [];
+    const first = waiting[0] ? (detailOf(waiting[0].approval.record.request).text ?? cloudReadsEn.waiting) : "";
     const cloudNeeds = waiting.length > 0 ? { count: waiting.length, title: first, open: () => go({ kind: "manut" }) } : null;
     // The brief's card goes to Manut's updates under the deck, where it is the newest line among the rest.
     const openFeed = () => {
@@ -696,12 +868,15 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     const briefShown = brief ? { card: brief, dismiss: () => setDismissed(dismissBrief(brief.id, undefined, dismissed)) } : null;
     // A request list that failed or is still being read is not an empty one: Home says so, with the way to read it again, and
     // promises all clear only after a read that came back empty (CodeRabbit on #571).
-    const asksUnread = cloudOn && reads.asks.state !== "ok";
-    const asksFailed = cloudOn && reads.asks.state === "failed" ? reads.asks : null;
+    const asksUnread = cloudOn && !readInFull(cloudNeedsState.needs);
+    const asksFailed =
+      cloudOn && cloudNeedsState.needs !== null && (!cloudNeedsState.needs.ok || cloudNeedsState.needs.problems.length > 0 || cloudNeedsState.needs.unreadable > 0)
+        ? { offline: !cloudNeedsState.needs.ok && cloudNeedsState.needs.why === "offline" }
+        : null;
     const unread = asksFailed ? (
       <div className="pf-flat" data-testid="cloud-asks-failed">
         <p className="hint" role="status">{asksFailed.offline ? cloudReadsEn.offline : cloudReadsEn.failed}</p>
-        <Button kind="secondary" onClick={() => void reads.retryAsks()}>
+        <Button kind="secondary" onClick={() => void cloudNeedsState.retry()}>
           {cloudReadsEn.retry}
         </Button>
       </div>
@@ -773,7 +948,8 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   } else if (page.kind === "new") {
     content = <NewPage m={m} machines={machines} done={() => go({ kind: "manut" })} message={page.message} />;
   } else if (cloudManut && workspace) {
-    content = <CloudManutPage reads={reads} workspace={workspace} w={cloudReadsEn} s={s} manut={f["phone.manut"]} now={now} briefMark={f["phone.briefMark"]} />;
+    // Rendered in the persistent `companion-slot` below so switching tabs never drops an in-flight send or scroll position.
+    content = null;
   } else {
     // `patient` ends the wait for the first page and nothing else: the loading lines follow the Macs' lists, however late.
     content = <ManutPage s={s} words={f} machines={machines} chats={chats} multi={multi} settled={settled} now={now} go={go} />;
@@ -825,11 +1001,24 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
       // Home's composer pill, or its one line saying why there is none, sits in the shell's slot above the tab bar. No other
       // page has one yet (the chat keeps its own foot until item 338).
       pill={page?.kind === "more" && (sw || onSearch) ? <MorePill words={moreWordsOf(f)} /> : page?.kind === "home" && entries.length > 0 ? <HomeComposer words={f} state={composerState(canStart)} mic={voice != null} onStart={(message) => go(message === undefined ? { kind: "new" } : { kind: "new", message })} /> : null}
-      notes={bar}
+      notes={
+        cloudOn && !online ? (
+          <>
+            {bar}
+            <div className="pf-notes" data-testid="phone-cloud-offline">
+              <div className="banner warn" role="status">
+                <span className="grow">{appS.offlineBody}</span>
+              </div>
+            </div>
+          </>
+        ) : (
+          bar
+        )
+      }
       keyboard={keyboard}
       wide={wide}
       modal={modalOpen}
-      rootRef={frame}
+      rootRef={frameRef}
       rootProps={edge}
       sidebar={<Drawer m={m} words={f} chats={chats} cloud={cloudList} page={page} now={now} canStart={canStart} multi={markWhere} go={go} modal={false} open close={closeMenu} id={drawerId} inert={sheetOn} />}
       drawer={<Drawer m={m} words={f} chats={chats} cloud={cloudList} page={page} now={now} canStart={canStart} multi={markWhere} go={go} modal open={menu} close={closeMenu} id={drawerId} />}
@@ -853,6 +1042,30 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
         </>
       }
     >
+      {cloudOn && session && page !== null && (
+        // Keeps the lifelong Manut thread mounted while signed in so switching to Home or More never drops an in-flight
+        // send, failed retry, attached file, or earlier-message scroll position (item 342c). Sign-out unmounts it cleanly.
+        <div style={{ display: cloudManut ? "contents" : "none" }} data-testid="companion-slot">
+          <PhoneManutThread
+            s={appS}
+            client={session.client}
+            workspaces={workspaces}
+            needsState={cloudNeedsState}
+            live={cloudLive}
+            visible={cloudManut}
+            now={now}
+            briefs={cloudBriefs}
+            offline={copy}
+            offlineWorkspaceId={workspace?.id ?? null}
+            keepWords={keepWords}
+            reason={offlineEn.reason}
+            ended={ended}
+            clock={clock}
+            call={{ on: calling && cloudManut, set: setCalling }}
+            onCanSend={onCloudCanSend}
+          />
+        </div>
+      )}
       {content}
     </MobileShell>
     </MobileHostProvider>

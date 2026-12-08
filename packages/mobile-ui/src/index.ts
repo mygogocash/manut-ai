@@ -42,9 +42,20 @@ export {
   type CompanionApi, type CompanionMessage, type CompanionRefusal, type Pager, type Read, type Segment, type WebAnswer,
 } from "./cloud/companion";
 export {
-  answerable, askId, choicesOf, decodeApprovals, detailOf, isAsk, optionFor, parseAskId, readDecision, readListing,
-  type AskDetail, type Left, type Listing, type Outcome, type ShopApproval,
+  answerable, askId, choicesOf, decodeApprovals, detailOf, isAsk, optionFor, outcomeSettles, parseAskId, readDecision, readListing,
+  type AskDetail, type Left, type Listing, type Outcome, type PassedOn, type ShopApproval,
 } from "./cloud/asks";
+export {
+  CloudOfflineError, cloudNeedsApi, decideAsk, isOver, mayAnswer, readInFull, readNeeds, searchableAsks, whoDecided,
+  type Ask, type NeedsApi, type NeedsRead, type ShopProblem,
+} from "./cloud/needs";
+export { answeredWords, AskCard, askParts, langOf, NeedsNotices, outcomeWords, type Tone } from "./cloud/AskCard";
+export {
+  COMPANION_MESSAGE_MAX, companionShopOf, ManutThread, manutThreadApi, PASS_ON_MAX_CHARS, passable, timelineOf,
+  type Answered, type ManutThreadApi, type ManutThreadProps,
+} from "./cloud/ManutThread";
+export { scopedAskKey, useCloudNeeds, type CloudAnswered, type CloudNeedsInput, type CloudNeedsState } from "./cloud/useCloudNeeds";
+export { appStringsFrom, PhoneManutThread, type PhoneManutThreadProps } from "./cloud/PhoneManutThread";
 export {
   companionApi, endsSession, FEED_KINDS, feedOf, feedSentence, readAnswer, taskThreadsOf, threadPageOf,
   type CloudMessage, type CloudThread, type FeedKind, type FeedPost, type FeedWords, type ReadOf, type ThreadPage,

@@ -2,7 +2,7 @@
 // JSON text, every status read as an answer, and the plugin's two refusals, a malformed answer or a missing plugin read
 // as `failed`. The rules themselves are the Swift side's (src-tauri/api/core, `swift test`).
 import { describe, expect, it } from "vitest";
-import { cloudClient } from "@manut/mobile-ui";
+import { cloudClient, companionApi, openCompanion, sendToCompanion } from "@manut/mobile-ui";
 import { answered, phoneApi, phoneTransport, type PluginCall } from "../src/api";
 
 function plugin(answer: (command: string, args?: Record<string, unknown>) => unknown) {
@@ -180,5 +180,33 @@ describe("the phone's cloud transport", () => {
       for (const key of Object.keys(args ?? {})) expect(["method", "path", "body"]).toContain(key);
       expect(JSON.stringify(args ?? {})).not.toMatch(/cookie|token|__Host|https?:/i);
     }
+  });
+
+  it("delivers a delayed companion send response through phoneTransport without timing out prematurely", async () => {
+    const api = companionApi(cloudClient(phoneTransport(plugin(async (_command, args) => {
+      if (args?.path === "/v1/web/chat/companion?shop=t_1") {
+        return { status: 200, body: JSON.stringify({ current: { id: "cmp-1", segment: 1 }, earlier: [] }) };
+      }
+      if (args?.path === "/v1/web/chat/threads/cmp-1?shop=t_1&limit=30") {
+        return { status: 200, body: JSON.stringify({ messages: [], next: null }) };
+      }
+      if (args?.path === "/v1/web/chat/messages") {
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        return {
+          status: 200,
+          body: JSON.stringify({
+            thread: { id: "cmp-1", segment: 1 },
+            message: { id: "m1", from: "owner", text: "Hi Manut", at: "2026-12-07T10:00:00Z" },
+            answer: { id: "m2", from: "buddy", text: "Delayed answer", at: "2026-12-07T10:01:00Z" },
+          }),
+        };
+      }
+      return { status: 200, body: "{}" };
+    }).api)));
+    const opened = await openCompanion(api, "t_1");
+    if (!opened.ok) throw new Error(opened.why);
+    const sent = await sendToCompanion(api, "t_1", "Hi Manut", opened.value);
+    if (!sent.ok) throw new Error(sent.why);
+    expect(sent.value.messages.map((m) => m.text)).toEqual(["Hi Manut", "Delayed answer"]);
   });
 });

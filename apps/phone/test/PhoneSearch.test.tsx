@@ -211,7 +211,7 @@ describe("PhoneFrame live Search overlay (item 348c)", () => {
     const cloud = mockCloud("helper");
     const pretend = practiceBackend({ paired: false });
     render(<PhoneFrame s={s} words={phoneWords} backend={grantFloor(pretend)} practice={null} cloud={cloud.transport} />);
-    await screen.findByTestId("cloud-manut");
+    await screen.findByTestId("companion-thread");
 
     await openSearchFromDrawer();
     expect(screen.queryByTestId("search-scope-routines")).toBeNull();
@@ -262,7 +262,7 @@ describe("PhoneFrame live Search overlay (item 348c)", () => {
     cloud.setSearchOffline(true);
     const pretend = practiceBackend({ paired: false });
     render(<PhoneFrame s={s} words={phoneWords} backend={grantFloor(pretend)} practice={null} cloud={cloud.transport} />);
-    await screen.findByTestId("cloud-manut");
+    await screen.findByTestId("companion-thread");
 
     await openSearchFromDrawer();
     fireEvent.change(screen.getByTestId("search-input"), { target: { value: "December" } });
