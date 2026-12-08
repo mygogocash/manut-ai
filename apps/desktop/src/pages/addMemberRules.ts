@@ -6,8 +6,9 @@
 // its reason, rather than leave it out or pretend: the connected runtime adds a member from a ready template, by the template's
 // own name (`team.add`), and keeps no choice of powers, since what a member may do is the one roster in @manut/member-grants.
 import { mayChoose, powersOf, standingAnswer, type Capability, type PowerAnswer } from "@manut/member-grants";
-import { t, type Key } from "../i18n";
+import { t } from "../i18n";
 import { MEMBER_TEMPLATES, type TeamState } from "../runtime/mission";
+import { powerWords } from "../runtime/powerWords";
 import { AddRaced, AddSuperseded, AddUnsure } from "../state/teamAdd";
 import { nameKey } from "./teamTiles";
 
@@ -77,33 +78,13 @@ export interface PowerRow {
   choices: { answer: PowerAnswer; may: boolean }[];
 }
 
-const CAPABILITY_WORDS: Readonly<Record<string, Key>> = {
-  read_orders: "addm.cap.read_orders",
-  order_status: "addm.cap.order_status",
-  reply_customers: "addm.cap.reply_customers",
-  place_orders: "addm.cap.place_orders",
-  change_orders: "addm.cap.change_orders",
-  draft_posts: "addm.cap.draft_posts",
-  publish_posts: "addm.cap.publish_posts",
-  read_payments: "addm.cap.read_payments",
-  check_slips: "addm.cap.check_slips",
-  draft_books: "addm.cap.draft_books",
-  confirm_payment: "addm.cap.confirm_payment",
-  send_books: "addm.cap.send_books",
-  ask_refund: "addm.cap.ask_refund",
-  append_books: "addm.cap.append_books",
-  // the lead's and Kit's powers, so a member's own page (item 237l) does not say "nothing is listed" for them
-  route_work: "addm.cap.route_work",
-  run_command: "addm.cap.run_command",
-};
-
 const ANSWERS: readonly PowerAnswer[] = ["allowed", "ask", "never"];
 
 /** The powers of a role, from the roster the rules read (`@manut/member-grants`), each in words. A capability the dictionary has
  *  no words for is left out, never shown by its id. */
 export function powerRows(member: string): PowerRow[] {
   return powersOf(member).flatMap((c: Capability) => {
-    const word = CAPABILITY_WORDS[c.id];
+    const word = powerWords(c.id);
     return word ? [{ id: c.id, label: t(word), standing: standingAnswer(c), choices: ANSWERS.map((answer) => ({ answer, may: mayChoose(c, answer) })) }] : [];
   });
 }

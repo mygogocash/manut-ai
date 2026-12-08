@@ -68,6 +68,10 @@
 // and lifting it starts what waited before it answers; a reset lifts it). The lane is a message's from the moment it is taken off the queue
 // until its turn starts, so a message sent meanwhile queues behind it, and it is dropped with whatever else the lane had waiting when the
 // lane's queue is dropped (chat.interrupt, folder.close, thread.remove, a member taken off the team, a reset),
+// mock.powers {on} (item 237m: team.powers / team.setPower, a member's write powers set to Never or back to Asks first, kept per shop
+// shown and member; off, and after every reset, they answer unknown_op as the Hermes bridge does, and the member's page then shows no
+// choice. On, a `/approve` to Nam, Pim or Ton whose staged power is Never makes no ask and says why, a Never set while that ask waits
+// withdraws it (prompt.expired, cancelled), and a yes to it after a Never is refused; a helper of the shop shown is refused `not_owner`),
 // mock.move {on} (the bridge died and came back on a new port: answers `{port}` once a second listener is up, then drops
 // every connection to the first port, which refuses WebSockets until `mock.move {on: false}` or mock.reset). A plain
 // `GET /mock/unmove?token=T` on the first port, which the app never sends, does what `mock.move {on: false}` does and answers 200, and it
@@ -650,6 +654,16 @@ let automations, plugins, inspected, offlineWrites;
 /** bots.restart: what the next restart answers per bot, which bot refused last (for "Restart anyway"). */
 let restartNext, restartRefused, pluginLoadNext;
 let team; // My team: null while the team ops are off, else { paused, since, removals: Map, refuse: Map }
+let powers = null; // mock.powers: null while off, else Map<shop shown, Map<member, Set<power set to Never>>>
+// The write powers the owner chooses for each member, as @manut/member-grants' roster lists them, and the one power each member's
+// staged ask (`/approve`) is for. The rule itself is `decide` and `withChoice` there; this stand-in keeps the same answers.
+const POWER_WRITES = {
+  nam: ["reply_customers", "place_orders", "change_orders"],
+  pim: ["publish_posts"],
+  ton: ["confirm_payment", "send_books", "ask_refund", "append_books"],
+};
+const STAGED_ASK_POWER = { nam: "reply_customers", pim: "publish_posts", ton: "send_books" };
+const POWER_WORDS = { reply_customers: "Reply to customers", publish_posts: "Publish posts", send_books: "Send the books" };
 // Manut's updates (item 333a): the posts `updates.list` answers, newest first, as the API's `GET /v1/feed` would after decoding, or
 // "refused" while mock.updates set it to refuse. Empty after every reset, as a new shop's feed is.
 let updatePosts = [];
@@ -890,6 +904,7 @@ function reset() {
   restartRefused = new Set();
   pluginLoadNext = null;
   team = null;
+  powers = null;
   pending = new Map();
   heldExpiries.clear();
   asked = new Map();
@@ -1640,6 +1655,11 @@ const OPS = {
     const target = p.session !== undefined ? (needFolder(p, b), folderTurnKey(b.name, p.session)) : b.name;
     const wait = pending.get(id);
     if (!wait || wait.bot !== target || wait.kind !== "approval") throw new OpError("not_found", `no pending approval ${id}`);
+    // A yes to an ask whose power became Never while it waited does nothing (item 237m).
+    if (choice !== "deny" && neverNow(wait.power)) {
+      withdrawNever(id, wait);
+      throw new OpError("never", neverLine(wait.power.id));
+    }
     const reply = replyAsks.get(id);
     // a reply ask is taken only at the revision it holds now; an answer naming none was given to the first words (item 237n)
     if (reply && (p.revision ?? 1) !== reply.revision) throw new OpError("changed", "It changed since you saw it.");
@@ -1832,6 +1852,8 @@ const OPS = {
   "team.removal": (p) => (checkTeamShop(p?.shop), teamRemoval(p.member)),
   "team.removalDecision": (p) => (checkTeamShop(p?.shop), teamDecision(p.approval, p.approve)),
   "team.remove": (p) => (checkTeamShop(p?.shop), teamRemove(p.member, p.approval)),
+  "team.powers": (p) => powersView(powersMember("team.powers", p)),
+  "team.setPower": (p) => setPower(p),
   "bots.info": (p) => {
     const b = needBot(p);
     const i = INFO_SEED[b.name] ?? { places: {}, first: null, skills: 0 };
@@ -2391,6 +2413,10 @@ const OPS = {
     broadcast({ event: "bots.update", bot: "" });
     return {};
   },
+  "mock.powers": (p) => {
+    powers = p.on === false ? null : new Map();
+    return {};
+  },
   "mock.teamRefuse": (p) => {
     if (!team) throw new OpError("bad_request", "turn the team on first (mock.team)");
     const which = needStr(p, "which");
@@ -2891,12 +2917,63 @@ function scriptDelegate(bot) {
   later(2600, () => sub(kids[1], 1, fail ? "failed" : "done", { summary: kids[1].out, seconds: 2.4 }));
 }
 
+// ---- A member's powers set to Never (item 237m), turned on by `mock.powers` ---------------------------------------------------------
+const shopShown = () => shops.current ?? "";
+/** The member's Never set in the shop shown, made on first use. */
+const neverSet = (member, shop = shopShown()) => {
+  if (!powers.has(shop)) powers.set(shop, new Map());
+  const byMember = powers.get(shop);
+  if (!byMember.has(member)) byMember.set(member, new Set());
+  return byMember.get(member);
+};
+/** Owner only, in the shop the request names, for a member on the team whose powers the owner chooses. */
+function powersMember(op, p) {
+  if (!powers) throw new OpError("unknown_op", `no such op: ${op}`);
+  checkTeamShop(p?.shop);
+  if (shops.shops.find((s) => s.id === shops.current)?.role === "helper") throw new OpError("not_owner", "Only the owner chooses what a member may do.");
+  const member = typeof p?.member === "string" ? p.member : "";
+  if (!Object.hasOwn(POWER_WRITES, member) || !bots[member]) throw new OpError("not_found", "This member is not on the team any more.");
+  return member;
+}
+const powersView = (member) => ({ member, never: POWER_WRITES[member].filter((id) => neverSet(member).has(id)) });
+const neverLine = (power) => `"${POWER_WORDS[power] ?? power}" is set to Never for me, so I didn't ask you and did nothing. You can set it back to Asks first on my page in Settings.`;
+/** Whether the power of a waiting or coming ask is Never now, read as the ask is made or answered. */
+const neverNow = (power) => Boolean(powers && power && neverSet(power.member, power.shop).has(power.id));
+/** An ask whose power is now Never stops waiting, so no answer can approve it, and its turn ends having done nothing. */
+function withdrawNever(id, wait) {
+  pending.delete(id);
+  clearTimeout(wait.timer);
+  ev(wait.bot, "prompt.expired", { request_id: id, reason: "cancelled", note: "Withdrawn: this is set to Never now." });
+  say(wait.bot, neverLine(wait.power.id));
+  endTurn(wait.bot, "done");
+}
+function setPower(p) {
+  const member = powersMember("team.setPower", p);
+  const answer = p?.answer;
+  const power = typeof p?.power === "string" ? p.power : "";
+  if ((answer !== "ask" && answer !== "never") || !POWER_WRITES[member].includes(power)) throw new OpError("not_offered", "That answer can't be chosen for this.");
+  const set = neverSet(member);
+  if (answer === "never") set.add(power);
+  else set.delete(power);
+  if (answer === "never") {
+    for (const [id, w] of [...pending]) if (pending.has(id) && w.power && w.power.member === member && w.power.id === power && w.power.shop === shopShown()) withdrawNever(id, w);
+  }
+  return powersView(member);
+}
+
 function scriptApproval(bot) {
   const request_id = nextId("approval");
+  const member = bot.split("\u0000")[0];
+  const power = Object.hasOwn(STAGED_ASK_POWER, member) ? { member, id: STAGED_ASK_POWER[member], shop: shopShown() } : undefined;
   schedule(bot, [
     [100, () => ev(bot, "status", { text: "Preparing to clean the build folder…" })],
     [300, () => {
-      pending.set(request_id, { bot, kind: "approval" });
+      // Read as the ask would be made: a power set to Never makes no ask and does nothing.
+      if (neverNow(power)) {
+        say(bot, neverLine(power.id));
+        return endTurn(bot, "done");
+      }
+      pending.set(request_id, { bot, kind: "approval", ...(power ? { power } : {}) });
       ev(bot, "approval.request", {
         request_id,
         title: "Run shell command",
