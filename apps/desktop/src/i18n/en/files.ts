@@ -70,4 +70,17 @@ export const files = {
   "files.autoSaveHint": "Saves your draft a second after you stop typing. It never replaces a file that changed on disk.",
   "files.autoPaused": "Auto save is paused because the last save did not go through. Save once yourself and it starts again.",
   "files.autoSaveUnkept": "This setting could not be saved on this computer, so it holds only until you close the app.",
+  // The Files view laid out as an editor's (item 352)
+  "files.listLabel": "Files list",
+  "files.tabs": "Open files",
+  "files.tabClose": "Close {name}",
+  "files.tabUnsaved": "{name} has changes that are not saved",
+  "files.tabPreview": "{name} (preview, open it twice to keep it)",
+  "files.closeAsk": "Save your changes to {name} before closing it?",
+  "files.closeSave": "Save and close",
+  "files.closeSaveFailed": "{name} could not be saved, so it is still open.",
+  "files.treeShow": "Files",
+  "files.treeBack": "Back to files",
+  "files.noFileOpen": "No file is open. Pick one from the list.",
+  "files.toolbar": "File actions",
 };
