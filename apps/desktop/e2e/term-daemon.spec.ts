@@ -3,7 +3,12 @@
 // what these specs hold to: ending a person's work is a press, so Stop everything asks first with a card that names how many, a quit
 // with Keep ends nothing, and a page load, a program the helper no longer has and a number that changed end nothing either.
 import { expect, test, type Page } from "@playwright/test";
-import { openCode, openSettings, startDone } from "./start";
+import { codeTab, openCode as openCodePage, openSettings, startDone } from "./start";
+/** The Code page on its Terminals tab (item 351), where the terminals' list is since the Developer view became one workspace. */
+async function openCode(page: Page): Promise<void> {
+  await openCodePage(page);
+  await codeTab(page, "terminals");
+}
 
 const FOLDER = "/home/you/code/web-app";
 const A = "s1-0123456789abcdef";

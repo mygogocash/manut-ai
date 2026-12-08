@@ -6,7 +6,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { usePlatform } from "./term-find-helpers";
-import { chatOpen, openCode, shortcutsPage } from "./start";
+import { codeTab, chatOpen, openCode, shortcutsPage } from "./start";
 import { MOCK_PORT } from "./mockPort";
 
 const MOCK = MOCK_PORT;
@@ -226,6 +226,8 @@ test("an empty Code page shows the + menu's key beside what opens it: New lane, 
   await expect(lanes).toBeVisible();
   expect(await capsOf(lanes.getByTestId("lanes-band"))).toEqual(capsShift("N"));
   await expect(page.getByTestId("lane-new")).toHaveAttribute("title", new RegExp(`\\(${esc(shownShift("N"))}\\)$`));
+  // the empty terminals' row is on the Developer view's Terminals tab (item 351)
+  await codeTab(page, "terminals");
   const start = page.getByTestId("session-start");
   await expect(start).toBeVisible();
   expect(await capsOf(start)).toEqual(capsShift("N"));

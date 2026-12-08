@@ -1,7 +1,7 @@
 // The Code room's Developer view as one workspace (item 351, docs/design/351-dev-workspace.md): what was stacked down a 736px page
 // (the lanes, the coding sessions, the phone simulators, the coding plans) is one tab at a time, the full height of the window below
 // the top bar, each tab's body scrolling on its own. The tab is kept per workspace and project (workspaceSizes.ts). The Tasks row
-// stands at the strip's end as a button, since all it does is open the Tasks page. The lanes' own list is the side menu's; the Lanes
+// and New session's + stand at the strip's end: the one only opens the Tasks page, and the other is on every tab. The lanes' own list is the side menu's; the Lanes
 // tab is their overview, with what waits on the person.
 import { useRef, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { t } from "../i18n";
@@ -19,17 +19,14 @@ export const shownTab = (tabs: readonly { id: CodeTab }[], kept: CodeTab): CodeT
 
 /** `top` is drawn above every tab's body (the offline line, the terminal helper's card, New project's panel), in the room's column,
  *  which keeps its `data-view` for what reads the view from the page. */
-/** `force` shows a tab for a while without keeping it (the Terminals tab while its + menu is wanted); a press on a tab is the person's
- *  own, kept, and tells `onPick`. */
-export function DevTabs({ scope, tabs, end, top, col, force, onPick }: { scope: SizeScope; tabs: readonly DevTab[]; end?: ReactNode; top?: ReactNode; col?: RefObject<HTMLDivElement | null>; force?: CodeTab; onPick?: () => void }) {
+export function DevTabs({ scope, tabs, end, top, col }: { scope: SizeScope; tabs: readonly DevTab[]; end?: ReactNode; top?: ReactNode; col?: RefObject<HTMLDivElement | null> }) {
   useWorkspaceSizes();
-  const on = shownTab(tabs, force ?? codeTabIn(scope));
+  const on = shownTab(tabs, codeTabIn(scope));
   const strip = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const pick = (id: CodeTab) => {
-    onPick?.();
-    setCodeTabIn(scope, id);
     if (id === on) return;
+    setCodeTabIn(scope, id);
     // each tab starts at its top, as a page does: the place reached down one tab means nothing in another
     body.current?.scrollTo({ top: 0 });
   };

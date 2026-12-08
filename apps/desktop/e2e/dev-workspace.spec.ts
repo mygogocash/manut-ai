@@ -261,26 +261,30 @@ test("the terminal key shows and hides the bottom panel on the Code page, and th
   await expect(page.getByTestId("lanes-band")).toBeVisible();
 });
 
-test("New lane on the Lanes tab opens the + menu on the Terminals tab, and its close goes back to Lanes with the keyboard there", async ({ page }) => {
+test("New session's + is at the tab strip's end on every tab: New lane on the Lanes tab opens its menu there, inside the window", async ({ page }) => {
   await page.setViewportSize({ width: 1024, height: 720 });
   await startIn(page, "Add a PromptPay QR to the checkout.");
   await openCode(page);
   await expect(page.getByTestId("dev-tab-lanes")).toHaveAttribute("aria-selected", "true");
   await page.getByTestId("lane-new").click();
-  await expect(page.getByTestId("session-menu")).toBeVisible();
-  await expect(page.getByTestId("dev-tab-terminals")).toHaveAttribute("aria-selected", "true");
-  await page.keyboard.press("Escape");
-  await expect(page.getByTestId("session-menu")).toHaveCount(0);
+  const menu = page.getByTestId("session-menu");
+  await expect(menu).toBeVisible();
+  // the page stays on Lanes, where the lane or job about to start will be listed
   await expect(page.getByTestId("dev-tab-lanes")).toHaveAttribute("aria-selected", "true");
-  await expect(page.getByTestId("lanes-band")).toBeVisible();
-  await expect(page.getByTestId("dev-tab-lanes")).toBeFocused();
-  // the + of the Terminals tab itself opens its menu there, and its close leaves the page on Terminals
+  const m = (await menu.boundingBox())!;
+  expect(m.x).toBeGreaterThanOrEqual(0);
+  expect(m.x + m.width).toBeLessThanOrEqual(1024);
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  await expect(page.getByTestId("session-new")).toBeFocused();
+  // one + on every tab, and the Terminals list's header has none of its own: one menu for a press
+  for (const tab of ["terminals", "plans", "lanes"] as const) {
+    await page.getByTestId(`dev-tab-${tab}`).click();
+    await expect(page.getByTestId("session-new")).toHaveCount(1);
+  }
   await page.getByTestId("dev-tab-terminals").click();
   await page.getByTestId("session-new").click();
-  await expect(page.getByTestId("session-menu")).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(page.getByTestId("dev-tab-terminals")).toHaveAttribute("aria-selected", "true");
-  await expect(page.getByTestId("session-new")).toBeFocused();
+  await expect(page.getByTestId("session-menu")).toHaveCount(1);
 });
 
 test("Simple view looks as it did: the reading column, Kit's panel in the owner's form, no tabs and no terminals' list", async ({ page }) => {

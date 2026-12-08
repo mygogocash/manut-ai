@@ -2,7 +2,12 @@
 // kept locally in the app (with the terminal helper off), redraws their screens without dimmed restored history or a
 // fresh start, and stops any kept terminal whose row or panel tab closes before adoption finishes.
 import { expect, test, type Page } from "@playwright/test";
-import { openCode, startDone } from "./start";
+import { codeTab, openCode as openCodePage, startDone } from "./start";
+/** The Code page on its Terminals tab (item 351), where the terminals' list is since the Developer view became one workspace. */
+async function openCode(page: Page): Promise<void> {
+  await openCodePage(page);
+  await codeTab(page, "terminals");
+}
 import { mock } from "./term-find-helpers";
 
 const FOLDER = "/home/you/code/web-app";

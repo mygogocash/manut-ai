@@ -52,7 +52,7 @@ import { listDrawn } from "../measures/start";
 import { pickTitle } from "./titles";
 import { useTitleModel } from "../lib/titleModel";
 import { wantsTitle } from "./titleWords";
-import { noteNewMenuClosed, onOpenNewSessionMenu, useShells, type NewMenuStart } from "./newMenu";
+import { onOpenNewSessionMenu, useShells, type NewMenuStart } from "./newMenu";
 import { openMoveProject, openNewMachineThread } from "../machines/chat";
 import { moveTargets } from "../machines/moveRun";
 import { localMoves } from "../remote/localMoves";
@@ -116,54 +116,56 @@ export function listFolder(folder: string): void {
   requestAnimationFrame(() => [...document.querySelectorAll<HTMLElement>('[data-testid="term-group"]')].find((g) => g.dataset.cwd === got)?.scrollIntoView({ block: "nearest" }));
 }
 
-export function SessionsHeader() {
+/** The TERMINALS list's header: its name, Collapse all, and the + that opens the New session menu. Since item 351 the Code page's
+ *  Developer view draws the two halves apart: the name over the list on its Terminals tab (`plus={false}`), and the + alone at the end of
+ *  its tab strip (`label={false}`, the menu aligned to its right), where every tab has it, so the Lanes tab's New lane, ⇧⌘N and the
+ *  palette open the menu wherever the page is. Only a header with its + hears those, so one menu opens for a press. */
+export function SessionsHeader({ label = true, plus: withPlus = true, align = "left" }: { label?: boolean; plus?: boolean; align?: "left" | "right" } = {}) {
   const [open, setOpen] = useState(false);
   // how the menu was asked for: the + button asks for none, the Lanes band's New lane asks for the chat choice in its folder
   const [start, setStart] = useState<NewMenuStart | undefined>(undefined);
   const plus = useRef<HTMLButtonElement>(null);
   // the + menu's key, as the person set it, in the button's tooltip (item 167d)
   const newKey = useKeyShown("new-session");
-  useEffect(
-    () =>
-      onOpenNewSessionMenu((s) => {
-        setStart(s);
-        setOpen(true);
-      }),
-    [],
+  useEffect(() => {
+    if (!withPlus) return;
+    return onOpenNewSessionMenu((s) => {
+      setStart(s);
+      setOpen(true);
+    });
+  }, [withPlus]);
+  const add = withPlus && (
+    <span className="ss-add">
+      {label && <CollapseAllButton />}
+      {/* "New session", not "New terminal": the menu it opens starts a chat with Kit too */}
+      <button
+        ref={plus}
+        type="button"
+        className="ss-plus"
+        aria-label={t("sessions.newBand")}
+        {...keyedProps(t("sessions.new"), newKey)}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => {
+          setStart(undefined);
+          setOpen((v) => !v);
+        }}
+        data-testid="session-new"
+      >
+        <PlusIcon />
+      </button>
+      {open && <NewSessionMenu onClose={() => setOpen(false)} trigger={plus} start={start} align={align} />}
+    </span>
   );
+  if (!label) return <div className="ss-plus-only">{add}</div>;
   return (
     <div className="side-sh side-sh-row">
       <span>{t("nav.terminals")}</span>
-      <span className="ss-add">
-        <CollapseAllButton />
-        {/* "New session", not "New terminal": the menu it opens starts a chat with Kit too */}
-        <button
-          ref={plus}
-          type="button"
-          className="ss-plus"
-          aria-label={t("sessions.newBand")}
-          {...keyedProps(t("sessions.new"), newKey)}
-          aria-haspopup="menu"
-          aria-expanded={open}
-          onClick={() => {
-            setStart(undefined);
-            setOpen((v) => !v);
-          }}
-          data-testid="session-new"
-        >
-          <PlusIcon />
-        </button>
-        {open && (
-          <NewSessionMenu
-            onClose={() => {
-              setOpen(false);
-              noteNewMenuClosed();
-            }}
-            trigger={plus}
-            start={start}
-          />
-        )}
-      </span>
+      {add || (
+        <span className="ss-add">
+          <CollapseAllButton />
+        </span>
+      )}
       <TermLinkGone />
     </div>
   );
@@ -298,7 +300,9 @@ function useMoreBelow(el: RefObject<HTMLDivElement | null>, on: boolean, shape: 
  *  the focus, so ⌘N then Enter still starts a terminal), then one "More agents" row that opens the agents that are not
  *  installed, dimmed, each with its install line as text (picking one copies that line; manut installs nothing). Picking
  *  one of those starts it in its own terminal at once. Arrow keys move through both parts, Enter picks, Esc closes. */
-function NewSessionMenu({ onClose, trigger, start }: { onClose: () => void; trigger: RefObject<HTMLButtonElement | null>; start?: NewMenuStart }) {
+/** `align` is the menu's edge that lines up with its button: the left one under a list's header, the right one at the right end of the
+ *  Code page's tab strip (item 351), so the menu stays inside the window. */
+function NewSessionMenu({ onClose, trigger, start, align = "left" }: { onClose: () => void; trigger: RefObject<HTMLButtonElement | null>; start?: NewMenuStart; align?: "left" | "right" }) {
   const ss = useSessions();
   const accounts = useAccounts();
   // Cursor's and Antigravity's own sign-in reads (item 260), written by this menu on opening and by Settings › Providers
@@ -499,7 +503,7 @@ function NewSessionMenu({ onClose, trigger, start }: { onClose: () => void; trig
     );
   };
   if (source)
-    return <Popover open onClose={close} align="left" side={fit?.side ?? "bottom"} width={MENU_W} label={t("lane.from.title")} className={`ss-pop${!fit ? " ss-pop-measuring" : ""}`}>
+    return <Popover open onClose={close} align={align} side={fit?.side ?? "bottom"} width={MENU_W} label={t("lane.from.title")} className={`ss-pop${!fit ? " ss-pop-measuring" : ""}`}>
       <div ref={box} role="menu" aria-label={t("lane.from.title")} data-testid="session-menu" onKeyDown={(e) => {
         const items = [...(box.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? [])];
         const i = items.indexOf(document.activeElement as HTMLButtonElement);
@@ -518,7 +522,7 @@ function NewSessionMenu({ onClose, trigger, start }: { onClose: () => void; trig
     </Popover>;
   if (asking)
     return (
-      <Popover open onClose={close} align="left" side={fit?.side ?? "bottom"} width={ASK_W} label={t("several.title")} className={`ss-pop${!fit ? " ss-pop-measuring" : ""}`}>
+      <Popover open onClose={close} align={align} side={fit?.side ?? "bottom"} width={ASK_W} label={t("several.title")} className={`ss-pop${!fit ? " ss-pop-measuring" : ""}`}>
         {/* placed as the menu is: on the side with room, and the panel scrolls inside what is left (a chat box under three rows is tall) */}
         <div ref={box} data-testid="ask-wrap">
           <div className="ss-scroll" style={fit ? { maxHeight: fit.max } : undefined} data-testid="ask-scroll">
@@ -529,12 +533,12 @@ function NewSessionMenu({ onClose, trigger, start }: { onClose: () => void; trig
     );
   if (past)
     return (
-      <Popover open onClose={close} align="left" side={fit?.side ?? "bottom"} width={MENU_W} label={t("ss.past.title", { agent: agentLabel(past, ss.agents) })} className="ss-pop">
+      <Popover open onClose={close} align={align} side={fit?.side ?? "bottom"} width={MENU_W} label={t("ss.past.title", { agent: agentLabel(past, ss.agents) })} className="ss-pop">
         <PastList agent={past} onBack={() => setPast(null)} onPick={() => close("pick")} />
       </Popover>
     );
   return (
-    <Popover open onClose={close} align="left" side={fit?.side ?? "bottom"} width={MENU_W} label={t("sessions.new")} className={`ss-pop${ready && !fit ? " ss-pop-measuring" : ""}`}>
+    <Popover open onClose={close} align={align} side={fit?.side ?? "bottom"} width={MENU_W} label={t("sessions.new")} className={`ss-pop${ready && !fit ? " ss-pop-measuring" : ""}`}>
       <div
         ref={box}
         role="menu"

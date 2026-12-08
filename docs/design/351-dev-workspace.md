@@ -45,7 +45,7 @@ At 1440 x 900 (the side menu at its default 196px):
 +--------------+----------------------------------------------------------------------------+
 | side menu    | Code                               [Simple|Developer]  [New project]       |  top bar
 |              +----------------------------------------------------------------------------+
-| New chat     | [Lanes] [Terminals] [Phone simulators] [Coding plans]   Tasks GitHub GitLab |  tab strip
+| New chat     | [Lanes] [Terminals] [Phone simulators] [Coding plans]  Tasks GitHub GitLab + |  tab strip
 | ...          +----------------------------------------------------------------------------+
 | northlight   |                                                                            |
 |  * lane 1    |  the tab's own body, the full width, scrolling on its own                  |
@@ -73,7 +73,7 @@ A lane open (its row pressed in the side menu or on the Lanes tab):
 
 At 1024 x 720 it is the same, narrower: the side menu keeps its width, the chat keeps at least 360px beside the pane (the
 pane's container rule, `code/lanepane.css`), and below a lane column of 820px the pane goes under the chat as it did. The
-tab strip stays one line at 1024: four short labels and the Tasks row fit in 828px, and the labels scroll sideways
+tab strip stays one line at 1024: four short labels, the Tasks row and the + fit in 828px, and the labels scroll sideways
 rather than wrap where a language's words are longer.
 
 ## Each region's size
@@ -112,12 +112,13 @@ They were bands stacked below the lanes. Now Terminals, Phone simulators and Pla
 Tasks is a button at the strip's end:
 
 - **Lanes**: Kit's panel (the first visit's cards while they last).
-- **Terminals**: the coding sessions, with their + menu (`side-sessions`, as before). A + menu asked for from another tab (the
-  Lanes tab's New lane, ⇧⌘N) turns the page to this tab, whose header opens the menu, as a press elsewhere already opened the
-  Code page for it; the menu's close turns it back, so a lane or job started from Lanes is seen there.
+- **Terminals**: the coding sessions (`side-sessions`, as before), under their header's name and Collapse all.
 - **Phone simulators**: only where this Mac's shell can list them.
 - **Coding plans**: the coding plans' use, only where the runtime reads their logins.
 - **Tasks** (not a tab): the Tasks row at the strip's end, since all it does is open the Tasks page.
+- **New session's +** (not a tab): at the strip's very end, on every tab, with its menu aligned to its right edge. The Lanes tab's
+  New lane, ⇧⌘N, Tasks' Start a lane and the palette open that menu wherever the page is, and the page stays on its tab, so a lane
+  or job started from Lanes is listed there.
 
 The shell's terminals are not a tab: they are the bottom panel, on every page as before. ⌃\` (`terminal` in `app/keys.ts`)
 shows it, opening a first terminal when there is none, and hides it, and the panel keeps its height per project. Opening a

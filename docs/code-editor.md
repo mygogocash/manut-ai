@@ -5050,7 +5050,9 @@ phone simulators, the coding plans) stacked down it. It is now laid out as AI ID
   and kept lanes the side menu's one-line rows have no room for).
 - **The Code page** (`src/code/DevTabs.tsx`) fills the window's height below its top bar and does not scroll: a strip of tabs, Lanes,
   Terminals (the coding sessions with their + menu), Phone simulators (only where the shell can list them) and Plans (only where the
-  runtime reads the plans' logins), with the Tasks row at the strip's end, and under it the chosen tab's body, which scrolls on its own.
+  runtime reads the plans' logins), with the Tasks row and New session's + at the strip's end, and under it the chosen tab's body,
+  which scrolls on its own. The + is on every tab, so New lane, ⇧⌘N and the palette open its menu (aligned to its right edge) without
+  leaving the tab; the Terminals list's header keeps its name and Collapse all.
   The strip is a tab list: one Tab stop, the arrow keys and Home and End move and pick. The tab is kept per workspace and project, and a
   tab whose tools have left the Mac falls back to the first.
 - **An open lane** is the chat in the centre with the pane on the right, as before (167f).

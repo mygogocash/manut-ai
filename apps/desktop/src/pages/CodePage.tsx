@@ -22,7 +22,7 @@
 // the developer's its Developer view, and the switch between the two sits at the right of the top bar once the first visit is over
 // (its fourth card asks the same). The room has its own states around Kit's panel: a line while the window is offline, and the
 // flow's words with Try again in place of the panel if drawing it threw, so the rest of the page and the lanes go on.
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@manut/ui-kit";
 import { t } from "../i18n";
 import "../sessions/sessions.css";
@@ -34,7 +34,7 @@ import { KitPanel } from "../code/KitPanel";
 import { SideBySide, type Again } from "../jobs/SideBySide";
 import { BOX_KEY } from "../jobs/AskSeveralPanel";
 import { setDraft } from "../app/drafts";
-import { onNewMenuClosed, openNewSessionMenu, useNewMenuWaiting } from "../sessions/newMenu";
+import { openNewSessionMenu } from "../sessions/newMenu";
 import { NewProject } from "../code/NewProject";
 import { getHost } from "../sessions/host";
 import { MenuPageFrame } from "./MenuPage";
@@ -96,36 +96,6 @@ export function CodePage() {
   };
   // whose tab the Developer view shows: this workspace's, for the project the page shows (item 351)
   const scope = useWorkspaceScope();
-  // A + menu asked for while no header of one is drawn (the Lanes tab's New lane, ⇧⌘N on another tab, Tasks' Start a lane): the
-  // menu's header is the Terminals tab's, so the Developer view shows that tab for as long as the menu is wanted, and the header that
-  // mounts there opens the menu at once, as it does when a press elsewhere opens this page. The kept tab is not written: when the menu
-  // closes the page is on the tab it was on, so a lane or a job started from the Lanes tab is shown there, and a project shown only
-  // after the page has loaded cannot take the menu's tab away from under it. A press on a tab meanwhile is the person's own.
-  // The Simple view draws no header and is left as it was.
-  const menuWaits = useNewMenuWaiting();
-  const [forMenu, setForMenu] = useState(false);
-  if (menuWaits && !forMenu && !owner && SESSIONS_ENTRY) setForMenu(true);
-  useEffect(() => {
-    let frame = 0;
-    const off = onNewMenuClosed(() => {
-      setForMenu((was) => {
-        if (!was) return was;
-        // The menu gave the focus back to its + button, which goes with the Terminals tab: it moves to the tab the page goes back
-        // to, unless something else has it (a lane the menu started, whose box takes the keys).
-        cancelAnimationFrame(frame);
-        frame = requestAnimationFrame(() => {
-          const at = document.activeElement;
-          if (at && at !== document.body && at.isConnected) return;
-          document.querySelector<HTMLElement>('.dev-ws-tab[aria-selected="true"]')?.focus();
-        });
-        return false;
-      });
-    });
-    return () => {
-      off();
-      cancelAnimationFrame(frame);
-    };
-  }, []);
   // the phone simulators' shell, made once for the page's life: a new one at each render would start its listing over (SimulatorsBand)
   const [sims] = useState(simulatorShell);
   // the first visit's choices while they last, then Kit's panel: the Simple view's whole body and the Developer view's Lanes tab
@@ -173,10 +143,14 @@ export function CodePage() {
         // terminals in the bottom panel under it, which the terminal key shows and hides.
         <DevTabs
           scope={scope}
-          force={forMenu ? "terminals" : undefined}
-          onPick={() => setForMenu(false)}
           col={col}
-          end={<TasksBar />}
+          end={
+            <>
+              <TasksBar />
+              {/* New session's + and its menu, on every tab: New lane, ⇧⌘N and the palette open it wherever the page is */}
+              {SESSIONS_ENTRY && <SessionsHeader label={false} align="right" />}
+            </>
+          }
           top={
             <>
               {SESSIONS_ENTRY && !online && <RoomOffline />}
@@ -211,7 +185,7 @@ export function CodePage() {
                           setMenu({ x: e.clientX || box.left + 8, y: e.clientY || box.top + 8, focus });
                         }}
                       >
-                        <SessionsHeader />
+                        <SessionsHeader plus={false} />
                         <SessionList />
                         {menu && <SessionBackgroundMenu at={menu} onClose={closeMenu} />}
                       </section>

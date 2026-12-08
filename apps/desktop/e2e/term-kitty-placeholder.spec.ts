@@ -4,7 +4,12 @@
 // each cell of the overlay holds that quarter's colour, not blank and not a half-block mosaic. A Kitty picture placed
 // at the cursor (no U=1) still goes to xterm's image add-on, and with Show images off nothing is kept or painted.
 import { expect, test, type Page } from "@playwright/test";
-import { openCode } from "./start";
+import { codeTab, openCode as openCodePage } from "./start";
+/** The Code page on its Terminals tab (item 351), where the terminals' list is since the Developer view became one workspace. */
+async function openCode(page: Page): Promise<void> {
+  await openCodePage(page);
+  await codeTab(page, "terminals");
+}
 import { feed, mock, newTerminal, openApp } from "./term-find-helpers";
 
 test.beforeEach(async () => {
