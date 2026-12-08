@@ -6,7 +6,7 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 1, ready to build 21, waiting on another item 6, waiting on the owner 24, later 32, parked 4.
+In flight 1, ready to build 26, waiting on another item 8, waiting on the owner 24, later 32, parked 4.
 
 ## In flight (1)
 
@@ -16,7 +16,7 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | --- | --- | --- | --- |
 | 237n | `feat/ask-change` | The approval card's Change and Ask again (237d; the canvas's StatesApproval, `docs/design/redesign/flows/approvals.md:61`, `:145`): Change edits the words of a waiting ... | Opus |
 
-## Ready to build (21)
+## Ready to build (26)
 
 Everything each depends on is done, and nothing waits on the owner.
 
@@ -42,9 +42,14 @@ Everything each depends on is done, and nothing waits on the owner.
 | 331f | A live receipt read (what 331c left): an API route that reads a payment back for the receipt page, and the page drawn for `mode === "live"` instead of sample data only ... | Sonnet |
 | 331h | The desktop's lost answer to a share's decision (#718, `docs/decisions/331f-share-ask.md`): when the decision's response is lost the desktop says "Couldn't create the ... |  |
 | 342d | Pass on in the phone's `CloudAsk` (the part of 342 left over): the web's `ManutThread.tsx` offers `pass-on` when a helper cannot decide an ask, but the phone's ... | Sonnet |
+| 352 | A lane's Files laid out as an editor's (the owner, 8 Dec 2026, from the review on #819): the Files chip (items 149 and 255, `code/LaneFiles.tsx`, `code/FolderTree.tsx`) ... | Sonnet |
+| 353 | Lanes in List as rows of one line (the owner, 8 Dec 2026, from the review on #819; `docs/decisions/2026-12-08-ade-plan-items.md`): a lane is a card about 300px tall in ... | Sonnet |
+| 354 | The command palette as an editor's (the owner, 8 Dec 2026, from the review on #819): ⌘K opens the palette (`palette/Palette.tsx`, `palette/registry.ts`) and ⌘P quick ... | Sonnet |
+| 355 | Auto and Bypass in a lane's approval menu (the owner, 8 Dec 2026: "for approval should also support bypass and auto mode"). This replaces, for coding lanes only, the ... | Opus |
+| 357 | Esc leaves a turn alone while it waits on the person (the owner, 8 Dec 2026, answering #819's "Needs the owner": yes): today Esc in the chat box stops the turn ... | Sonnet |
 | 686b | The limit-plus-one boundary check for the link snapshot's use of `hideDetails` (left by 686; `hideDetails` has no limit of its own, the thread store does ... | Sonnet |
 
-## Waiting on another item (6)
+## Waiting on another item (8)
 
 | Item | What | Waits for | Model |
 | --- | --- | --- | --- |
@@ -54,6 +59,8 @@ Everything each depends on is done, and nothing waits on the owner.
 | 331i | The phone app opening a chat link (what 331b left, `docs/decisions/331b-chat-link.md`): the iPhone app handles `/open/chat/<workspace>/<chat>` universal links and shows ... | 243, 331e | Sonnet |
 | 341h | Apple sign-in on the phone (the part of 341 left over): the phone's sign-in card (`packages/mobile-ui/src/cloud/CloudAccount.tsx`) takes the email code only, and Apple ... | 243 | Opus |
 | 350 | Mobile roadmap convergence (mobile redesign Phase 3): wire proactive Morning Brief (333) into Home Card Deck and `Manut`; load approved Thai dictionary (334) and ... | 334, 243, 206d, 244 | Opus |
+| 351 | The Code room's Developer view as one workspace, as AI IDEs lay theirs out (the owner, 8 Dec 2026, from the review on #819): Developer is a page 736px wide today whose ... | 353 | Opus |
+| 356 | Auto and Bypass for Buddy (the owner, 8 Dec 2026, answering #828's "Needs the owner": yes; `docs/decisions/2026-12-08-ade-plan-items.md`): Buddy's approval menu ... | 355 | Opus |
 
 ## Waiting on the owner (24)
 

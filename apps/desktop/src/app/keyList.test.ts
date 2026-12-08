@@ -34,7 +34,7 @@ describe("the sheet lists every key", () => {
     expect(settable.map((r) => r.action).sort((a, b) => String(a).localeCompare(String(b)))).toEqual([...KEY_ACTIONS].filter((a) => a !== "open-window").sort((a, b) => a.localeCompare(b)));
     for (const g of groups) for (const r of g.rows) if (r.action) expect(GROUP_OF[r.action], r.id).toBe(g.group);
     const row = (a: string) => settable.find((r) => r.action === a)!;
-    expect(row("search").keys).toEqual(["⌘K"]);
+    expect(row("search").keys).toEqual(["⌘K", "⇧⌘P"]);
     // ⌘N and ⌘⇧O both start a new chat with Manut, and both are listed; a new session is ⌘⇧N (item 301)
     expect(row("new-chat").keys).toEqual(["⌘N", "⇧⌘O"]);
     expect(row("new-session").keys).toEqual(["⇧⌘N"]);
@@ -65,9 +65,9 @@ describe("the sheet lists every key", () => {
     expect(rowsOf(sheetGroups(currentKeys(true), true)).find((r) => r.action === "member")!.keys).toEqual(["⌥⌘1 … ⌥⌘9"]);
   });
 
-  it("is drawn for the keyboard: Ctrl+K and Ctrl+Shift+S off a Mac", () => {
+  it("is drawn for the keyboard: Ctrl+K, Ctrl+Shift+P and Ctrl+Shift+S off a Mac", () => {
     const rows = rowsOf(sheetGroups(defaultKeys(false), false));
-    expect(rows.find((r) => r.action === "search")!.keys).toEqual(["Ctrl+K"]);
+    expect(rows.find((r) => r.action === "search")!.keys).toEqual(["Ctrl+K", "Ctrl+Shift+P"]);
     expect(rows.find((r) => r.action === "sidebar")!.keys).toEqual(["Ctrl+Shift+S"]);
     expect(rows.find((r) => r.action === "lane-switcher")).toMatchObject({ label: "Switch lanes", keys: [] });
   });
