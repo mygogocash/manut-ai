@@ -430,8 +430,9 @@ describe("what a window's entry can reach", () => {
   });
 
   it("is, for the bootstrap before the shell has answered, the shell commands and the question whether this is a shell", () => {
-    // `./main` and `./secondary` are loaded only after the answer, so they are where this walk stops
-    expect(reach("windows/bootstrap.ts", ["windows/main.tsx", "windows/secondary.ts"])).toEqual({
+    // `./main`, `./secondary` and the language (`../i18n`, which holds no store, runtime or service) are loaded only
+    // after the answer, so they are where this walk stops
+    expect(reach("windows/bootstrap.ts", ["windows/main.tsx", "windows/secondary.ts", "i18n/index.ts"])).toEqual({
       files: ["lib/tauri.ts", "windows/bootstrap.ts", "windows/bridge.ts", "windows/hearHints.ts", "windows/protocol.ts", "windows/quietListen.ts", "windows/types.ts"],
       packages: ["@tauri-apps/api/core", "@tauri-apps/api/event"],
       styles: [],
@@ -443,8 +444,8 @@ describe("what a window's entry can reach", () => {
     expect(edges(join(SRC, "main.tsx"))).toEqual({ static: ["./lib/tauri", "./windows/bootstrap"], dynamic: [] });
   });
 
-  it("loads the owner's start-up and the secondary's entry only by a dynamic import, after the answer", () => {
-    expect(edges(join(SRC, "windows/bootstrap.ts"))).toEqual({ static: ["../lib/tauri", "./bridge"], dynamic: ["./main", "./secondary"] });
+  it("loads the language, the owner's start-up and the secondary's entry only by a dynamic import, after the answer", () => {
+    expect(edges(join(SRC, "windows/bootstrap.ts"))).toEqual({ static: ["../lib/tauri", "./bridge"], dynamic: ["../i18n", "./main", "./secondary"] });
   });
 });
 

@@ -85,6 +85,7 @@ import { local } from "./ko/local";
 import { look } from "./ko/look";
 import { machine } from "./ko/machine";
 import { machines } from "./ko/machines";
+import { made } from "./ko/made";
 import { make } from "./ko/make";
 import { mark } from "./ko/mark";
 import { mcp } from "./ko/mcp";
@@ -96,6 +97,7 @@ import { menu } from "./ko/menu";
 import { mode } from "./ko/mode";
 import { move } from "./ko/move";
 import { mfeed } from "./ko/mfeed";
+import { alwoffer } from "./ko/alwoffer";
 import { mp } from "./ko/mp";
 import { nav } from "./ko/nav";
 import { nc } from "./ko/nc";
@@ -123,6 +125,7 @@ import { plan } from "./ko/plan";
 import { plans } from "./ko/plans";
 import { plug } from "./ko/plug";
 import { pn } from "./ko/pn";
+import { powers } from "./ko/powers";
 import { pr } from "./ko/pr";
 import { proj } from "./ko/proj";
 import { prov } from "./ko/prov";
@@ -200,6 +203,7 @@ import { wfform } from "./ko/wfform";
 import { wfstep } from "./ko/wfstep";
 import { win } from "./ko/win";
 import { worktrees } from "./ko/worktrees";
+import { wsx } from "./ko/wsx";
 import { zone } from "./ko/zone";
 
 export const ko: Record<Key, string> = {
@@ -288,6 +292,7 @@ export const ko: Record<Key, string> = {
   ...look,
   ...machine,
   ...machines,
+  ...made,
   ...make,
   ...mark,
   ...mcp,
@@ -299,6 +304,7 @@ export const ko: Record<Key, string> = {
   ...mode,
   ...move,
   ...mfeed,
+  ...alwoffer,
   ...mp,
   ...nav,
   ...nc,
@@ -326,6 +332,7 @@ export const ko: Record<Key, string> = {
   ...plans,
   ...plug,
   ...pn,
+  ...powers,
   ...pr,
   ...proj,
   ...prov,
@@ -403,5 +410,6 @@ export const ko: Record<Key, string> = {
   ...wfstep,
   ...win,
   ...worktrees,
+  ...wsx,
   ...zone,
 };

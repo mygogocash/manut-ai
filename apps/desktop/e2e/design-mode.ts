@@ -119,6 +119,8 @@ export function designModeCases() {
 
   test("what crosses to the app is one bounded message of the fixed shape, with no control's contents, handler or token", async ({ page }) => {
     await page.getByTestId("lane-design-toggle").click();
+    // the switch reaches the frame by postMessage, so the overlay is armed a moment after the click; a pick before that lands on the page
+    await expect(host(page)).toHaveCount(1);
     await pick(page, "#card", { dx: 6, dy: 6 });
     await expect(page.getByTestId("lane-design-note")).toContainText("div: Card title");
     await expect(page.getByTestId("lane-design-sees").locator("pre")).not.toContainText("private");

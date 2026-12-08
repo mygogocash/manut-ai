@@ -34,7 +34,7 @@ export interface ChatStore {
 }
 
 /** FNV-1a over every kept message's role and text: cheap, and only run when a chat is written. */
-export function sigOf(c: ImportedChat): string {
+function sigOf(c: ImportedChat): string {
   let h = 0x811c9dc5;
   const mix = (str: string) => {
     for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 0x01000193);
@@ -82,7 +82,7 @@ const finished = (tx: IDBTransaction): Promise<void> =>
   });
 
 /** The store in this webview's IndexedDB. The database is opened once, on the first call. */
-export function idbChatStore(idb: IDBFactory = indexedDB, name = DB): ChatStore {
+function idbChatStore(idb: IDBFactory = indexedDB, name = DB): ChatStore {
   let opened: Promise<IDBDatabase> | null = null;
   const db = () =>
     (opened ??= new Promise<IDBDatabase>((resolve, reject) => {

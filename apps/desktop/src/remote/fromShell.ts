@@ -31,7 +31,7 @@ export function shellKeyring(): Keyring {
     read: async () => readKeyDoc(await invoke<string | null>("remote_keys_read")),
     makeHost: () => invoke<void>("remote_host_make"),
     signHost: (message) => invoke<string>("remote_host_sign", { message }),
-    setSwitch: (on) => invoke<void>("remote_switch", { on }),
+    setSwitch: (on, origin) => invoke<void>("remote_switch", { on, origin: origin ?? null }),
     setPairing: (open) => invoke<void>("remote_pairing", { open }),
     addDevice: (device) => invoke<void>("remote_keys_add_device", { device }),
     touchDevice: (id, lastSeen, signCount) => invoke<void>("remote_keys_touch_device", { id, lastSeen, signCount }),

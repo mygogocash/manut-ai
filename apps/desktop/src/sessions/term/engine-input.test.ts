@@ -187,6 +187,13 @@ describe("Cmd keys on macOS stay the app's", () => {
     expect(isAppKey(k("v", { ctrlKey: true }), true)).toBe(false);
     expect(isAppKey(k("v", { metaKey: true }), false)).toBe(false);
   });
+  it("keeps Ctrl+Shift+P, the palette's key, off macOS, and leaves Ctrl+K and Ctrl+P to the program", () => {
+    expect(isAppKey(k("P", { ctrlKey: true, shiftKey: true }), false)).toBe(true);
+    expect(isAppKey(k("k", { ctrlKey: true }), false)).toBe(false);
+    expect(isAppKey(k("p", { ctrlKey: true }), false)).toBe(false);
+    expect(isAppKey(k("P", { ctrlKey: true, shiftKey: true, altKey: true }), false)).toBe(false);
+    expect(isAppKey(k("P", { ctrlKey: true, shiftKey: true }), true)).toBe(false);
+  });
 });
 
 describe("Cmd+A selects the terminal on macOS", () => {

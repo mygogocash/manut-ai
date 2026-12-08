@@ -142,7 +142,7 @@ export interface NextState {
   error: { kind: "refused"; reason: string } | { kind: "unknown" } | null;
 }
 
-export const NEXT_IDLE: NextState = { busy: null, done: null, error: null };
+const NEXT_IDLE: NextState = { busy: null, done: null, error: null };
 
 /** The errors that mean the request may have reached the runtime and its answer was lost, as against a refusal in the runtime's
  *  own words. A lost answer is never said to have changed nothing. */

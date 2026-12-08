@@ -16,7 +16,7 @@
 import { useEffect, useRef, type FormEvent } from "react";
 import { Spinner } from "@manut/ui-kit";
 import "./onboarding.css";
-import { LANG_NAMES, LANG_TAG, LANGS, t, type Lang } from "../i18n";
+import { LANG_NAMES, LANG_TAG, LANGS, preloadLangs, t, type Lang } from "../i18n";
 import { holdImeEnter } from "../lib/ime";
 import { useOnline } from "../lib/online";
 import { startedOrigin } from "../runtime/link";
@@ -229,6 +229,10 @@ export function OnboardingView({ flow, lang, connected, offline, onEvent, onLang
     if (shown.current === screen) return;
     shown.current = screen;
     document.getElementById("frun-title")?.focus();
+  }, [screen]);
+  // Welcome offers the four languages, so they load while it shows and the one picked there switches at once.
+  useEffect(() => {
+    if (screen === "welcome") preloadLangs();
   }, [screen]);
 
   if (screen === "welcome") {

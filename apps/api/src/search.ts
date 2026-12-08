@@ -48,7 +48,7 @@ const OPAQUE_FIELD = /(?:^id$|Id$|^hash$|Hash$|^operationType$|^recipient$|^url$
 const NO_STORE = { "cache-control": "no-store" };
 
 /// What a hit opens on the screen.
-export type SearchOpens =
+type SearchOpens =
   | { kind: "approval"; taskId: string; requestId: string }
   | { kind: "thread"; threadId: string; messageId?: string }
   | { kind: "routine"; routineId: string }

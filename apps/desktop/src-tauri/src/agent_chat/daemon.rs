@@ -219,6 +219,7 @@ impl Seed {
                     program: c.program.clone(),
                     args: vec![],
                     install: String::new(),
+                    registry: String::new(),
                 };
                 let row = crate::custom_agents::adapter_row(&entry);
                 Ok(Box::new(Acp::new(row, &self.cwd, self.resume.as_deref()).with_mcp(self.mcp_notes())))
@@ -1052,6 +1053,7 @@ impl ChatSessions {
                 program: agent.into(),
                 args: vec![],
                 install: String::new(),
+                registry: String::new(),
             });
             seed = seed.with_custom(&entry);
         }

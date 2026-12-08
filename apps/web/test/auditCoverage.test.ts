@@ -76,6 +76,9 @@ const API_AUDIT_ACTIONS = [
   "helper.hours_set",
   "helper.hours_cleared",
   "helper.device_signed_out",
+  "owner.device_signed_out",
+  "owner.devices_signed_out",
+  "shop.renamed",
   "owner_line.code_issued",
   "owner_line.linked",
   "owner_line.unlinked",
@@ -124,6 +127,7 @@ const API_AUDIT_ACTIONS = [
   "allowance.granted",
   "allowance.revoked",
   "reply.allowed",
+  "allowance.declined",
 ];
 
 const NOW = "2026-11-24T03:00:00.000Z";

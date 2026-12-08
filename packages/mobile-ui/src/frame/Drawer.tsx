@@ -25,6 +25,7 @@ import { usePrefs } from "../more/usePrefs";
 import type { MacStrings } from "../strings/mac";
 import { fill, type FrameWords } from "../strings/frame";
 import { removeChatEn, type RemoveChatWords } from "../strings/removeChat";
+import { shareChatEn, type ShareChatWords } from "../strings/shareChat";
 import { keepTab } from "./AskSheet";
 import { MemberFace } from "./Face";
 import { useSwipe } from "./hooks";
@@ -107,6 +108,8 @@ function ChatItem({
   onRemove,
   removeOffline = false,
   removeWords = removeChatEn,
+  onShare,
+  shareWords = shareChatEn,
   open,
   setOpen,
   go,
@@ -124,6 +127,9 @@ function ChatItem({
   onRemove?: (() => void) | undefined;
   removeOffline?: boolean;
   removeWords?: Pick<RemoveChatWords, "remove" | "removeNamed" | "offline">;
+  /** Only passed for owner cloud chats (item 331k): opens the share sheet. Disabled offline, as Remove is. */
+  onShare?: (() => void) | undefined;
+  shareWords?: Pick<ShareChatWords, "share" | "shareNamed">;
   open: boolean;
   setOpen: (open: boolean) => void;
   go: () => void;
@@ -135,10 +141,12 @@ function ChatItem({
   const rowBtn = useRef<HTMLButtonElement>(null);
   const actsBox = useRef<HTMLDivElement>(null);
   const removeBtn = useRef<HTMLButtonElement>(null);
+  const shareBtn = useRef<HTMLButtonElement>(null);
   const [removeDisabled, setRemoveDisabled] = useState(removeOffline);
   const focusTrayOnOpen = useRef(false);
   const canRemove = onRemove !== undefined;
-  const actionCount = (canPin ? 1 : 0) + (canRemove ? 1 : 0);
+  const canShare = onShare !== undefined;
+  const actionCount = (canPin ? 1 : 0) + (canShare ? 1 : 0) + (canRemove ? 1 : 0);
   const hasActions = actionCount > 0;
   // When ArrowLeft opened the tray, move focus to its first enabled action once inert clears (keep row focus if all disabled).
   useEffect(() => {
@@ -148,7 +156,8 @@ function ChatItem({
   }, [open]);
   // Move focus back to the row before disabling the focused Remove button when going offline so focus never drops to body.
   useLayoutEffect(() => {
-    if (removeOffline && removeBtn.current && document.activeElement === removeBtn.current) {
+    const focused = document.activeElement;
+    if (removeOffline && focused !== null && (focused === removeBtn.current || focused === shareBtn.current)) {
       rowBtn.current?.focus();
     }
     setRemoveDisabled(removeOffline);
@@ -204,6 +213,24 @@ function ChatItem({
               }}
             >
               {pinned ? words["phone.unpinChat"] : words["phone.pinChat"]}
+            </button>
+          )}
+          {canShare && (
+            <button
+              ref={shareBtn}
+              type="button"
+              className="pf-act"
+              data-testid="phone-chat-share"
+              aria-label={fill(shareWords.shareNamed, { title: chat.title })}
+              disabled={removeDisabled}
+              title={removeOffline ? removeWords.offline : undefined}
+              onClick={() => {
+                if (removeOffline) return;
+                closeActions();
+                onShare();
+              }}
+            >
+              {shareWords.share}
             </button>
           )}
           {canRemove && (
@@ -289,6 +316,9 @@ export interface CloudChats {
   offline?: boolean;
   /** Optional localized copy for the Remove swipe action; defaults to `removeChatEn`. */
   removeWords?: Pick<RemoveChatWords, "remove" | "removeNamed" | "offline">;
+  /** Opens the share sheet for a chat (owner only; omitted for helpers, who never see Share). Item 331k. */
+  share?: (chat: { readonly id: string; readonly title: string }) => void;
+  shareWords?: Pick<ShareChatWords, "share" | "shareNamed">;
   /** The chats could not be read: the line to say so and the button that reads again. A failed read is not an empty list. */
   failed?: { readonly text: string; readonly retryLabel: string; readonly retry: () => void };
   /** An uncertain removal could not be settled yet: polite status line with a button to check again. */
@@ -397,6 +427,8 @@ export function Drawer({ m, words, chats, cloud = null, page, now, canStart, mul
           pinned={chat.pinned}
           canPin
           onRemove={workspace?.remove ? () => workspace.remove!({ id: chat.id, title: chat.title }) : undefined}
+          onShare={workspace?.share ? () => workspace.share!({ id: chat.id, title: chat.title }) : undefined}
+          {...(workspace?.shareWords ? { shareWords: workspace.shareWords } : {})}
           removeOffline={workspace?.offline ?? false}
           {...(workspace?.removeWords ? { removeWords: workspace.removeWords } : {})}
           open={swiped === key}
@@ -534,6 +566,8 @@ export function Drawer({ m, words, chats, cloud = null, page, now, canStart, mul
                   pinned={false}
                   canPin={false}
                   onRemove={cloud.remove ? () => cloud.remove!({ id: chat.id, title: chat.title }) : undefined}
+                  onShare={cloud.share ? () => cloud.share!({ id: chat.id, title: chat.title }) : undefined}
+                  {...(cloud.shareWords ? { shareWords: cloud.shareWords } : {})}
                   removeOffline={cloud.offline ?? false}
                   {...(cloud.removeWords ? { removeWords: cloud.removeWords } : {})}
                   open={swiped === key}

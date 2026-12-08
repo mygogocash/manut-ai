@@ -1,0 +1,62 @@
+// What the team made (item 237q, made.ts): a page at a time with a named limit, Copy as the item shows, and the exact page the
+// publish ask would show for an item.
+import { describe, expect, it } from "vitest";
+import { MAX_TITLE, shareRefusal } from "./artifacts";
+import { copyText, MADE_PAGE, markdownTable, pageOf, sharePlanOf, type MadeItem } from "./made";
+
+const item = (n: number, over: Partial<MadeItem> = {}): MadeItem => ({
+  id: `i${String(n).padStart(4, "0")}`, kind: "post", title: `Item ${n}`, who: "pim", at: 10_000 - n, status: "draft",
+  body: { format: "text", text: `words ${n}` }, chat: { bot: "pim", job: `j${n}` }, ...over,
+});
+
+describe("a page of what the team made", () => {
+  it("answers MADE_PAGE items newest first and where to read next, and the rest after that, ending with null", () => {
+    const all = Array.from({ length: MADE_PAGE + 1 }, (_, i) => item(i)).reverse();
+    const first = pageOf(all, null);
+    expect(first.items).toHaveLength(MADE_PAGE);
+    expect(first.items[0].id).toBe("i0000");
+    expect(first.next).toBe(first.items[MADE_PAGE - 1].id);
+    const second = pageOf(all, first.next);
+    expect(second.items.map((i) => i.id)).toEqual([`i00${MADE_PAGE}`]);
+    expect(second.next).toBeNull();
+  });
+
+  it("says there is no next page when the list is exactly MADE_PAGE long", () => {
+    expect(pageOf(Array.from({ length: MADE_PAGE }, (_, i) => item(i)), null).next).toBeNull();
+  });
+
+  it("keeps one order for two items made in the same second, and starts again for a cursor that names nothing", () => {
+    const a = item(1, { id: "b", at: 5 });
+    const b = item(2, { id: "a", at: 5 });
+    expect(pageOf([a, b], null).items.map((i) => i.id)).toEqual(["a", "b"]);
+    expect(pageOf([a, b], "gone").items.map((i) => i.id)).toEqual(["a", "b"]);
+  });
+});
+
+describe("Copy", () => {
+  it("copies the words as shown, a sheet as tab-separated rows, and nothing for an item still being made", () => {
+    expect(copyText(item(1))).toBe("words 1");
+    expect(copyText({ body: { format: "rows", rows: [["A", "B"], ["1\t2", "x\ny"]] } })).toBe("A\tB\n1 2\tx y");
+    expect(copyText({ body: null })).toBeNull();
+  });
+});
+
+describe("the page Share… asks to publish", () => {
+  it("is a post's words as Markdown, a page's HTML as HTML, and a sheet as a Markdown table, for the workspace given", () => {
+    expect(sharePlanOf(item(1), "ws-a")).toEqual({ shop: "ws-a", title: "Item 1", kind: "markdown", text: "words 1", bytes: 7 });
+    expect(sharePlanOf(item(2, { body: { format: "html", text: "<h1>Hi</h1>" } }), "ws-a")?.kind).toBe("html");
+    const sheet = sharePlanOf(item(3, { body: { format: "rows", rows: [["Name", "Price"], ["Tea", "40"]] } }), "ws-a");
+    expect(sheet?.text).toBe("| Name | Price |\n| --- | --- |\n| Tea | 40 |");
+    expect(sharePlanOf(item(4, { body: null }), "ws-a")).toBeNull();
+  });
+
+  it("escapes a cell's pipe and line breaks, and pads a short row, so a cell stays one cell", () => {
+    expect(markdownTable([["a|b", "c"], ["d\ne"]])).toBe("| a\\|b | c |\n| --- | --- |\n| d e |  |");
+  });
+
+  it("cuts a long title to one the API takes", () => {
+    const plan = sharePlanOf(item(5, { title: "x".repeat(MAX_TITLE + 1) }), "ws-a");
+    expect(plan?.title).toHaveLength(MAX_TITLE);
+    expect(plan && shareRefusal(plan)).toBeNull();
+  });
+});

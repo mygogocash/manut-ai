@@ -72,7 +72,7 @@ interface DisplayDeps {
 }
 
 /** The scope (runtime and shop, `LaneAccess.scope`) the lane in the window was moved under, kept for the next page of main. */
-export interface ScopeMemo {
+interface ScopeMemo {
   get(): string | null;
   set(scope: string | null): void;
 }
@@ -80,7 +80,7 @@ export interface ScopeMemo {
 const MEMO_KEY = "manut.window.scope";
 /** Session storage, which a reload of main's page keeps. Storage that cannot be read or written is no memo, so no kept window is taken
  *  up, which is the window closing as it did before item 221. */
-export const sessionMemo: ScopeMemo = {
+const sessionMemo: ScopeMemo = {
   get() {
     try {
       return sessionStorage.getItem(MEMO_KEY);

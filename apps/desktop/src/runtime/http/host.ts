@@ -76,6 +76,7 @@ import { CHAT_MODEL_PATH, decodeChatModel, MODEL_PROVIDER, modelOptions } from "
 import { BuddyChat, isChatId, isConversationId, type ChatLink } from "./chat";
 import { connectionHandlers, type OwnerLink } from "./connections";
 import { budgetHandlers } from "./budget";
+import { workspaceHandlers } from "./workspace";
 import { answerStyleHandlers } from "./answerStyle";
 import { consentHandlers } from "./consent";
 import { googleHandlers } from "./google";
@@ -102,6 +103,8 @@ import { decodeTeam, decodeTeamRoutines, ROSTER_ORDER, readShop, readTaskPage, t
 import { departureOf, listShops, ShopSessions, type Departure, type Left, type ShopAnswer } from "./shops";
 import { attentionRows, automationRows, memberName, onTeam, pendingAsks, routineRows, taskOpen, team, TEAM, threadRows } from "./view";
 import { activityOf, jobOf, jobRows, redoRefusal, teamStateOf } from "./work";
+import { CONNECTED_MISSING, madeOf } from "./made";
+import { pageOf } from "../made";
 import { decodeRedo, JOBS_REDO_PATH, redoNote, redoWords } from "./redo";
 
 /** A read of the shop while open, every minute. */
@@ -201,6 +204,8 @@ const routineWords = (code: string): string | null => (code === "full" ? t("rout
 /** The owner's night-replies allowance on a routine (item 237j): turned on, and taken back. */
 const ALLOW_ROUTINE_PATH = "/v1/routines/allowance";
 const REVOKE_ROUTINE_PATH = "/v1/routines/allowance/revoke";
+/** The owner's Not now on the allowance offered for a routine (item 237p). */
+const DECLINE_OFFER_PATH = "/v1/routines/allowance/decline";
 /** What the API's two refusals of a grant say in words of the owner's: the routine does not reply, or does not run at night. */
 const allowanceWords = (code: string): string | null =>
   code === "not_a_reply_routine" ? t("routines.night.err.notReply") : code === "not_a_night_window" ? t("routines.night.err.notNight") : null;
@@ -271,7 +276,7 @@ type Recent = { records: ShopApproval[] } | { left: Departure };
 const scheduleSig = (s: ShopSnapshot) =>
   JSON.stringify([
     s.schedules.map((x) => [x.id, x.name, x.revision, x.enabled, x.nextFire, x.hour, x.minute, x.weekdays]),
-    (s.routines ?? []).map((r) => [r.id, r.name, r.member, r.when, r.paused, r.next, r.asksFirst, r.allowance?.grantedAt ?? null, r.allowable]),
+    (s.routines ?? []).map((r) => [r.id, r.name, r.member, r.when, r.paused, r.next, r.asksFirst, r.allowance?.grantedAt ?? null, r.allowable, r.allowanceOffer]),
   ]);
 
 /** The signature of what the team shows: who is on it, and each one's status, work and pause, and the team's own Pause everyone. The
@@ -290,7 +295,7 @@ const memberWords = (code: string): string | null =>
     : null;
 
 /** The writes the owner makes to a shop's team (`change`): refused while only a kept read is shown, as every write is. */
-const TEAM_CHANGES = new Set(["jobs.stop", "team.pause", "team.resume", "team.pauseMember", "team.resumeMember", "team.add", "team.removal", "team.removalDecision", "team.remove", "routine.create", "routine.pause", "routine.resume", "routine.allowNightReplies", "routine.stopNightReplies", "routine.removal", "routine.removalDecision", "routine.remove", "automations.pause", "automations.resume", "automations.remove", "bots.rename", "bots.set_avatar"]);
+const TEAM_CHANGES = new Set(["jobs.stop", "team.pause", "team.resume", "team.pauseMember", "team.resumeMember", "team.add", "team.removal", "team.removalDecision", "team.remove", "routine.create", "routine.pause", "routine.resume", "routine.allowNightReplies", "routine.stopNightReplies", "routine.declineOffer", "routine.removal", "routine.removalDecision", "routine.remove", "automations.pause", "automations.resume", "automations.remove", "bots.rename", "bots.set_avatar"]);
 /** Buddy's chat's writes (chat.ts): a message, a conversation prepared, and a conversation removed. Refused while only a kept read is
  *  shown, as every write is (a steer too, though live it only says `rejected`): a conversation made then could not be sent to, a message is never held to be sent later, and a removal
  *  needs the live API to delete anything. */
@@ -1499,6 +1504,19 @@ export class HttpHost {
     return teamRoutineRow(routine);
   }
 
+  /** The owner's Not now on the night replies offered for one of `shop`'s routines (item 237p): `POST /v1/routines/allowance/decline`
+   *  with exactly `{ routineId }`, for a routine the read lists for that workspace only; a helper's is refused `owner_only` with
+   *  nothing sent, as every change is. It grants and revokes nothing; its answer is the routine as it now stands. */
+  private async declineOffer(named: unknown, routineId: unknown): Promise<RoutineRow> {
+    const { shop, work } = this.ownedTeam(named);
+    if (typeof routineId !== "string" || !work.routines.some((r) => r.id === routineId)) throw notFound();
+    const json = (await this.change(shop, DECLINE_OFFER_PATH, { routineId })) as { routine?: unknown } | null;
+    const [routine] = decodeTeamRoutines({ routines: [json?.routine ?? null] }, []);
+    if (!routine || routine.id !== routineId) throw new OpError("unavailable", t("rt.change.noReply"));
+    this.showTeam(shop.id, (w) => ({ ...w, routines: w.routines.map((r) => (r.id === routine.id ? routine : r)) }));
+    return teamRoutineRow(routine);
+  }
+
   /** A person in no shops has no team to give routines to: only their own sign-in's schedules, which no session changes. The API
    *  answers a person's own sign-in 404, so nothing is sent for it. */
   private noTeam(named: unknown): void {
@@ -2047,6 +2065,11 @@ export class HttpHost {
       // Writes: answering an ask, through the decide route, and a helper passing one on.
       "approval.respond": (p) => (member(p), this.answer(p.request_id, p.choice)),
       "approval.pass_on": (p) => (member(p), this.passOn(p.request_id, p.note)),
+      // Change and Ask again (item 237n) are not here yet: the API never revises a reply (a changed reply is a new proposal,
+      // apps/api/src/task-object.ts) and has no route to prepare an ask again, so its asks carry neither `words` nor `ask_again`
+      // and the card offers neither. A request for one anyway is refused with nothing sent.
+      "approval.revise": notYet,
+      "approval.ask_again": notYet,
       "shops.list": () => this.shopList(),
       "shops.switch": (p) => this.switchTo(p.shop),
       "shops.make": (p) => this.makeShop(p),
@@ -2159,6 +2182,13 @@ export class HttpHost {
       // a job's view here lists no `next`, so the canvas offers none of these and says so, and Do it again with a note
       // (`jobs.redo`) stays the way to run a member's job again. An op sent anyway is refused in words, never pretended.
       "jobs.next": notYet,
+      // What the team made (item 237q): the drafts the read of the viewed workspace holds (made.ts), a page at a time.
+      "made.list": async (p) => {
+        const snapshot = await this.current();
+        const older = olderOf(snapshot);
+        const page = pageOf(madeOf(snapshot, this.now()), typeof p?.after === "string" ? p.after : null);
+        return { shop: snapshot.viewing ?? null, ...page, missing: [...CONNECTED_MISSING], ...(older ? { older } : {}) };
+      },
       "activity.list": async () => {
         const snapshot = await this.current();
         const older = olderOf(snapshot);
@@ -2182,6 +2212,11 @@ export class HttpHost {
       "team.removal": (p) => this.memberRemoval(p.member, p.shop),
       "team.removalDecision": (p) => this.decideMemberRemoval(p.approval, p.approve, p.shop),
       "team.remove": (p) => this.removeMember(p.member, p.approval, p.shop),
+      // A member's powers set to Never (item 237m) are kept by Practice only until the API keeps a choice for each member and its
+      // workers read it in `decide`: answered as no such op, so the member's page offers no choice here rather than one the
+      // members would not keep.
+      "team.powers": () => { throw new OpError("unknown_op", t("rt.notFound")); },
+      "team.setPower": () => { throw new OpError("unknown_op", t("rt.notFound")); },
       // What the team knows: the shop's facts, read and changed with the owner's session (memory.ts). Held in the page that asked,
       // and in no read of the shop that is kept.
       ...memoryHandlers(this.ownerLink()),
@@ -2201,6 +2236,7 @@ export class HttpHost {
       "routine.removalDecision": (p) => this.decideRoutineRemoval(p),
       "routine.allowNightReplies": async (p) => ({ routine: await this.allowNightReplies(p.shop, p.routine, true) }),
       "routine.stopNightReplies": async (p) => ({ routine: await this.allowNightReplies(p.shop, p.routine, false) }),
+      "routine.declineOffer": async (p) => ({ routine: await this.declineOffer(p.shop, p.routine) }),
       "routine.remove": (p) => this.removeRoutine(p),
       // Customize › Connections: the shop's vault and outposts, with the owner's session (connections.ts).
       ...connectionHandlers(this.ownerLink()),
@@ -2229,6 +2265,9 @@ export class HttpHost {
       ...updateHandlers(this.ownerLink()),
       // The side menu's budget pill (item 247b): the month's AI spend and cap of the shop the switcher shows, with its own session.
       ...budgetHandlers(this.ownerLink()),
+      // Settings › General's workspace and Security's own devices (item 237u, workspace.ts): a rename reads the person's
+      // workspaces again so the switcher shows the new name.
+      ...workspaceHandlers(this.ownerLink(), { renamed: () => this.refresh() }),
     };
   })();
 }

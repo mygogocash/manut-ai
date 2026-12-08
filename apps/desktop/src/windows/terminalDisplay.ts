@@ -52,7 +52,7 @@ export interface DisplayOptions {
 }
 
 export const SETTLE_MS = 150;
-export const RETRY_MS = 1500;
+const RETRY_MS = 1500;
 /** The most one key intent carries, in bytes: well under the protocol's 32 KiB, and a paste is cut into several. */
 const KEYS_BYTES = 16 * 1024;
 /** The most typed text kept while the owner is not answering; beyond it new text is dropped, not queued without end. */

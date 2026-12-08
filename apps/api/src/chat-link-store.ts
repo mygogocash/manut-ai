@@ -71,7 +71,7 @@ const MAX_KEPT = 200;
 /// The newest messages a copy holds. A conversation holds up to 1,000; the page says when a copy starts later than its first.
 export const SNAPSHOT_MESSAGES = 200;
 /// How long an ended link's record stays, without its messages, so its page can say why it does not open.
-export const TOMBSTONE_MS = 30 * 24 * 60 * 60 * 1000;
+const TOMBSTONE_MS = 30 * 24 * 60 * 60 * 1000;
 /// The bytes a request to these paths may carry: ids and a flag only, since the copy is read here and never sent in.
 const MAX_BODY_BYTES = 4 * 1024;
 const SECRET = /^[A-Za-z0-9_-]{32}$/;
@@ -100,7 +100,7 @@ const SHARE_NO = "keep";
 export const HIDDEN = "•••";
 
 /// One message of a copy. `file` is an attached file's name, kept only when details were included.
-export type SnapshotMessage = { from: "owner" | "buddy"; text: string; at: number; file?: string };
+type SnapshotMessage = { from: "owner" | "buddy"; text: string; at: number; file?: string };
 
 /// Why a link stopped before its time: the owner stopped it, or the conversation was deleted.
 type Ended = "stopped" | "deleted";
@@ -126,7 +126,7 @@ type StoredChatLink = {
 };
 
 /// A link as the owner's list shows it: everything but the secret's hash, times in milliseconds.
-export type ChatLinkView = { id: string; thread: string; title: string; includeDetails: boolean; by: string; createdAt: number;
+type ChatLinkView = { id: string; thread: string; title: string; includeDetails: boolean; by: string; createdAt: number;
   expiresAt: number; opens: number; messages: number };
 
 const enc = encodeURIComponent;
@@ -145,7 +145,7 @@ const keys = {
 /// will show and the size it has now, with or without details, open to anyone who has the link, read-only, for
 /// `linkLastsMs`, copying at most `copiesNewest` of its newest messages. A yes copies them only while the conversation still
 /// holds exactly `messages` and shows exactly `title`, so what is shared is what the ask named (item 331g).
-export type ShareAskDetail = {
+type ShareAskDetail = {
   action: "chat.link.create";
   tenant: string;
   shopName: string;

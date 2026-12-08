@@ -24,7 +24,7 @@ const LINE_PUSH_URL = "https://api.line.me/v2/bot/message/push";
 /// ("POST https://api.line.me/v2/bot/message/reply"). Only Manut AI's own
 /// account answers through it (owner-line.ts): a shop's customers are always
 /// answered by an approved push.
-export const LINE_REPLY_URL = "https://api.line.me/v2/bot/message/reply";
+const LINE_REPLY_URL = "https://api.line.me/v2/bot/message/reply";
 
 /// https://developers.line.biz/en/reference/messaging-api/#send-push-message
 /// and #send-reply-message: "messages ... Max: 5".

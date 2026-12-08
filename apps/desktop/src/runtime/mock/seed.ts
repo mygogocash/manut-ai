@@ -5,6 +5,7 @@
 import type { RoutineInput } from "@manut/routine-rules";
 import type { FactSource } from "@manut/shop-memory";
 import type { BotStatus, ModelProvider, Skill, SlashCommand } from "../../lib/protocol";
+import type { MadeBody, MadeKind } from "../made";
 import { OWNER, type ActivityEvent, type JobRecipient, type JobStage, type TraceStep } from "../mission";
 
 export interface BotSeed {
@@ -78,11 +79,18 @@ export const COMMAND_SEED: readonly SlashCommand[] = [
 ];
 
 /** What the scripted approval asks for: an outward-facing action, named exactly, as every real one will be. */
+/** The reply's words, which Change may edit (item 237n); the command is always written from the words the ask holds now. */
+const replyTo = (words: string): string => `Reply to Mali by email: "${words}"`;
+const FIRST_WORDS = "Your logo files will arrive tomorrow morning.";
+
 export const APPROVAL_SEED = {
   title: "Send a reply to a client",
-  command: 'Reply to Mali by email: "Your logo files will arrive tomorrow morning."',
+  words: FIRST_WORDS,
+  command: replyTo(FIRST_WORDS),
+  commandOf: replyTo,
   status: "Preparing the reply…",
-  done: (choice: string) => `Sent the reply (approved: ${choice}).`,
+  /** What Nam says once the reply went, naming the words that were sent, so a changed reply shows what went out. */
+  done: (choice: string, words: string = FIRST_WORDS) => `Sent the reply "${words}" (approved: ${choice}).`,
 } as const;
 
 export const CLARIFY_SEED = {
@@ -130,6 +138,16 @@ export interface JobSeed {
   trace: readonly TraceStep[];
   /** the words the member wrote for the owner to read, when the job drafted something (`Job.draft`) */
   draft?: string;
+  /** what the job made that the Artifacts page lists (item 237q): each post, page, sheet or file, with what it holds, or no body
+   *  while the job is still making it. Its status and time are the job's own, read when listed. */
+  made?: readonly MadeSeed[];
+}
+
+/** One thing a staged job made (runtime/made.ts). */
+export interface MadeSeed {
+  kind: MadeKind;
+  title: string;
+  body?: MadeBody;
 }
 
 const step = (tool: string, found: string, ms: number, more: Partial<Omit<TraceStep, "tool" | "found" | "ms">> = {}): TraceStep => ({
@@ -210,6 +228,7 @@ export const JOB_SEED: readonly JobSeed[] = [
     costSatang: 31,
     tookSeconds: null,
     trace: [step("draft_post", "first draft, 2 captions", 14_000, { costSatang: 31, tokens: 640, result: "running" })],
+    made: [{ kind: "page", title: "Portfolio page captions" }],
   },
   {
     id: "daily-summary",
@@ -230,6 +249,29 @@ export const JOB_SEED: readonly JobSeed[] = [
       step("invoices.list", "6 invoices yesterday", 2_100),
       step("write_summary", `${CAREFUL}, 311 tokens`, 6_900, { costSatang: 14, tokens: 311 }),
     ],
+    made: [
+      {
+        kind: "file",
+        title: "Yesterday's invoice summary",
+        body: { format: "markdown", text: "# Yesterday's invoices\n\n6 invoices, ฿84,200 in all. Two are for the Riverside project.\n\nNothing is overdue." },
+      },
+      {
+        kind: "sheet",
+        title: "Yesterday's invoices",
+        body: {
+          format: "rows",
+          rows: [
+            ["Invoice", "Client", "Amount (฿)"],
+            ["INV-0412", "Ann", "18,500"],
+            ["INV-0413", "Bee", "9,200"],
+            ["INV-0414", "Chai", "21,000"],
+            ["INV-0415", "Dao", "12,000"],
+            ["INV-0416", "Riverside", "15,500"],
+            ["INV-0417", "Riverside", "8,000"],
+          ],
+        },
+      },
+    ],
   },
   {
     id: "teaser-post",
@@ -244,6 +286,14 @@ export const JOB_SEED: readonly JobSeed[] = [
     tookSeconds: 11,
     trace: [step("draft_post", `${STANDARD}, 588 tokens`, 11_000, { costSatang: 28, tokens: 588 })],
     draft: "The spring portfolio is almost here. Join the list to see it first.",
+    made: [
+      { kind: "post", title: "Spring launch teaser post", body: { format: "text", text: "The spring portfolio is almost here. Join the list to see it first." } },
+      {
+        kind: "page",
+        title: "Spring launch sign-up page",
+        body: { format: "html", text: "<h1>Spring portfolio</h1>\n<p>New work, out this spring. Leave your email to see it first.</p>" },
+      },
+    ],
   },
   {
     id: "order-status",

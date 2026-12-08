@@ -64,7 +64,8 @@ describe("two choices raced on one ask", () => {
     expect(await card).toEqual({ kind: "accepted", choice: "deny" });
     expect(await phone).toMatchObject({ kind: "elsewhere", how: "decided", choice: "deny", words: "Not approved" });
     expect(reached).toHaveBeenCalledTimes(1);
-    expect(reached).toHaveBeenCalledWith(item.request_id, "deny", bot);
+    // the scripted reply carries its revision (item 237n), and the answer names the one the card showed
+    expect(reached).toHaveBeenCalledWith(item.request_id, "deny", bot, undefined, undefined, 1);
     expect((store.getState().chats[bot].items.find((i) => i.id === item.id) as ApprovalItem).resolved).toBe("deny");
   });
 
@@ -86,7 +87,7 @@ describe("two choices raced on one ask", () => {
     await note;
     expect(await card).toMatchObject({ kind: "elsewhere", choice: "once" });
     expect(reached).toHaveBeenCalledTimes(1);
-    expect(reached).toHaveBeenCalledWith(item.request_id, "once", bot);
+    expect(reached).toHaveBeenCalledWith(item.request_id, "once", bot, undefined, undefined, 1);
   });
 
   it("answers one request however many surfaces press, and the same words each of the others reads as a line", async () => {

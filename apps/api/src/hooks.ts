@@ -47,10 +47,10 @@ export const DELIVERY_ID = /^[A-Za-z0-9_-]{1,128}$/;
 export const HOOK_SECRET = /^[\x21-\x7e]{16,256}$/;
 
 /// The ceiling every other body the Worker accepts has.
-export const MAX_HOOK_BODY_BYTES = 256 * 1024;
+const MAX_HOOK_BODY_BYTES = 256 * 1024;
 
 /// The only request headers handed to an address's object: what its checks read, and nothing else of the request.
-export const HOOK_HEADERS = ["x-hub-signature-256", "x-github-event", "stripe-signature"] as const;
+const HOOK_HEADERS = ["x-hub-signature-256", "x-github-event", "stripe-signature"] as const;
 
 const HOOK_PATH = /^\/v1\/inbound\/hook\/([^/]*)$/;
 

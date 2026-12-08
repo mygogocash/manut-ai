@@ -409,3 +409,92 @@ describe("the runner's order-status claim", () => {
     expect(orderStatusClaim("Where is ORD-1042? I paid $250", refs, "rt-1")).toBeNull();
   });
 });
+
+// Item 237p: the allowance offered to the owner after a routine's asks were approved unchanged five times in a row. The
+// count is the task object's report of a person's decision on a claimed reply; the offer is the routine read's
+// `allowanceOffer`; Not now is the owner's alone and grants nothing.
+describe("the allowance offered for a routine", () => {
+  const storedOffer = async (tenant: string, routineId: string) => {
+    const read = await tenantCall(bindings, tenant, `/routines?tenant=${encodeURIComponent(tenant)}`);
+    const state = (await read.json()) as { routines: { id: string; offer?: { approved: string[]; seen: string[]; declinedAt?: number } }[] };
+    return state.routines.find((r) => r.id === routineId)?.offer;
+  };
+  const tally = (tenant: string, routineId: string, requestId: string, outcome: string) =>
+    tenantCall(bindings, tenant, "/routines/offer/tally", { method: "POST",
+      headers: { "content-type": "application/json", "x-routines": "1" },
+      body: JSON.stringify({ tenant, routineId, requestId, outcome }) });
+  const offered = async (owner: { authorization: string }, routineId: string) => {
+    const listed = await asSession<{ routines: (RoutineView & { allowanceOffer: boolean })[] }>(owner, "GET", "/v1/routines");
+    return listed.body.routines.find((r) => r.id === routineId)?.allowanceOffer;
+  };
+  const decline = (headers: { authorization: string }, body: unknown) =>
+    asSession<{ routine: RoutineView & { allowanceOffer: boolean }; error?: string }>(headers, "POST",
+      "/v1/routines/allowance/decline", body);
+
+  it("counts a person's unchanged approval of a claimed reply once, and never the allowance's own settle", async () => {
+    const { shop, owner } = await nightShop();
+    await orderPaid(shop, "ORD-6006");
+    let noon = Date.now() + 4 * DAY;
+    while (bangkok(noon, 0) !== "12:00") noon += 60_000;
+    // The allowance is on but this run is outside its window, so the claimed reply waits for the owner.
+    const routine = await replyRoutine(owner, { kind: "window", from: "12:02", to: "11:58" });
+    await grant(owner, routine.id);
+    await customerWrites(shop, "Where is my order ORD-6006?");
+    await runLater(shop, routine.id, noon);
+    vi.spyOn(Date, "now").mockRestore();
+    const [reply] = await replies(shop);
+    expect(reply).toMatchObject({ state: "proposed" });
+    expect(await storedOffer(shop.tenant, routine.id)).toBeUndefined();
+    const task = taskStub(reply!.taskId);
+    const press = () => task.fetch(new Request(`https://task/requests/${reply!.actionId}/decision`, { method: "POST",
+      headers: { "content-type": "application/json", "x-tenant": shop.tenant },
+      body: JSON.stringify({ optionId: "approve", seenRevision: 1, decidedBy: "owner", role: "owner" }) }));
+    expect((await press()).status).toBe(200);
+    expect(await storedOffer(shop.tenant, routine.id)).toEqual({ approved: [reply!.actionId], seen: [reply!.actionId] });
+    // A second press is refused by approval-core and counts nothing more.
+    await press();
+    expect((await tally(shop.tenant, routine.id, reply!.actionId, "unchanged")).status).toBe(200);
+    expect(await storedOffer(shop.tenant, routine.id)).toEqual({ approved: [reply!.actionId], seen: [reply!.actionId] });
+  });
+
+  it("is offered after five unchanged approvals in a row, not after four, and not once one was changed", async () => {
+    const { shop, owner } = await nightShop();
+    const routine = await replyRoutine(owner, { kind: "window", from: "21:00", to: "08:00" });
+    expect(routine).toMatchObject({ allowanceOffer: false });
+    for (const id of ["a1", "a2", "a3", "a4"]) await tally(shop.tenant, routine.id, id, "unchanged");
+    expect(await offered(owner, routine.id)).toBe(false);
+    await tally(shop.tenant, routine.id, "a5", "changed");
+    await tally(shop.tenant, routine.id, "a6", "unchanged");
+    expect(await offered(owner, routine.id)).toBe(false);
+    for (const id of ["a7", "a8", "a9", "a10"]) await tally(shop.tenant, routine.id, id, "unchanged");
+    expect(await offered(owner, routine.id)).toBe(true);
+    // A daytime reply routine and a brief are never offered, whatever their count.
+    const day = await replyRoutine(owner, { kind: "window", from: "09:00", to: "17:00" });
+    for (const id of ["b1", "b2", "b3", "b4", "b5"]) await tally(shop.tenant, day.id, id, "unchanged");
+    expect(await offered(owner, day.id)).toBe(false);
+  });
+
+  it("Not now is the owner's exact body alone, records the decline, and rests the offer; turning it on spends it", async () => {
+    const { shop, owner } = await nightShop();
+    const routine = await replyRoutine(owner, { kind: "window", from: "21:00", to: "08:00" });
+    for (const id of ["c1", "c2", "c3", "c4", "c5"]) await tally(shop.tenant, routine.id, id, "unchanged");
+    const helper = await joinHelper(shop);
+    expect((await decline(helper.headers, { routineId: routine.id })).status).toBe(403);
+    expect((await decline(owner, { routineId: routine.id, extra: 1 })).body).toEqual({ error: "invalid_request" });
+    expect(await offered(owner, routine.id)).toBe(true);
+    const said = await decline(owner, { routineId: routine.id });
+    expect(said.status).toBe(200);
+    expect(said.body.routine).toMatchObject({ allowanceOffer: false, allowance: null });
+    expect((await storedOffer(shop.tenant, routine.id))?.approved).toEqual([]);
+    const log = await auditEntries(shop.tenant);
+    expect(log.find((entry) => entry.action === "allowance.declined")).toMatchObject({ subject: { routineId: routine.id },
+      actor: { kind: "owner" } });
+    expect(log.some((entry) => entry.action === "allowance.granted")).toBe(false);
+    // Five more unchanged approvals do not bring it back while the decline rests.
+    for (const id of ["c6", "c7", "c8", "c9", "c10"]) await tally(shop.tenant, routine.id, id, "unchanged");
+    expect(await offered(owner, routine.id)).toBe(false);
+    // Turning it on from the grant spends what was counted.
+    await grant(owner, routine.id);
+    expect((await storedOffer(shop.tenant, routine.id))?.approved).toEqual([]);
+  });
+});

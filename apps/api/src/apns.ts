@@ -219,7 +219,7 @@ export const WORKSPACE_ALERT_TITLE = "Manut AI needs you";
 export const WORKSPACE_ALERT_ONE = "One new thing waits for you";
 export const WORKSPACE_ALERT_MANY = "%@ new things wait for you";
 /// The workspace's own coalescing key, so its alert and the relay's ("manut-mac") never replace each other.
-export const WORKSPACE_COLLAPSE_ID = "manut-workspace";
+const WORKSPACE_COLLAPSE_ID = "manut-workspace";
 
 /// The workspace's alert to one device token, for `count` new things (1 to 99; the caller caps it).
 export function workspaceAlertRequest(config: ApnsConfig, target: ApnsTarget, bearer: string, now: number, count: number):
@@ -240,7 +240,7 @@ export function workspaceAlertRequest(config: ApnsConfig, target: ApnsTarget, be
 
 /// What a Live Activity may show (item 242; docs/ios-design.md, question 5, as the owner settled it on 3 Dec 2026): one
 /// status word and two counts, nothing a chat says.
-export const ACTIVITY_STATUSES = ["needs_you", "working", "done"] as const;
+const ACTIVITY_STATUSES = ["needs_you", "working", "done"] as const;
 export type ActivityStatus = (typeof ACTIVITY_STATUSES)[number];
 export type ActivityContent = { readonly status: ActivityStatus; readonly needsYou: number; readonly working: number };
 /// The highest count a push carries. The Mac sends no more (apps/desktop/src/remote/live.ts), and the widget shows

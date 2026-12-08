@@ -13,7 +13,7 @@ export interface CoreSessionsPort {
 
 /** How long the boot waits for the core's list before it restores from the snapshot alone, so a shell that does not answer never
  *  keeps the window blank. The core answers from memory, in about a millisecond. */
-export const CORE_READ_MS = 2_000;
+const CORE_READ_MS = 2_000;
 
 /** The core's list in the desktop app, or null in a page with no shell. */
 export function shellCoreSessions(): CoreSessionsPort | null {

@@ -19,11 +19,11 @@ import { addTerminalTab, closePane, closeTerminalTab, equalizePanes, focusBefore
 import { attachTerm, disposeTerm, dropOnPane, focusTerm, relookTerms, showTerm, wireFileDrop } from "./terms";
 import { clampRatio, isPane, MAX_PANES, panesOf, PANE_MIN_ROWS, PANE_MIN_W, type Layout } from "./layout";
 import { readTermSettings } from "../sessions/term/settings";
-import { useDimStyle } from "../sessions/SplitView";
+import { useDimStyle } from "../sessions/splitActions";
 import { isMac } from "../app/shortcuts";
 import { keyedProps, useKeyShown } from "../app/keyHints";
 import { composing } from "../lib/ime";
-import { markPaneClosed } from "../app/menuClose";
+import { markPaneClosed } from "../app/paneClosed";
 import { fgName, TermRowMark } from "../sessions/TermRowMark";
 import { Icon } from "../ui/icons";
 import { panelPaneKey } from "./panelKeys";
@@ -38,11 +38,11 @@ import { PANEL_H_DEFAULT, PANEL_H_MAX, PANEL_H_MIN, panelHeightIn, setPanelHeigh
 import { useWorkspaceScope } from "../code/workspaceScope";
 export { PANEL_H_DEFAULT, PANEL_H_MIN } from "../code/workspaceSizes";
 /** what the view above keeps at the least */
-export const ABOVE_MIN = 160;
+const ABOVE_MIN = 160;
 const STEP = 16;
 
 /** The tallest the panel may be in a window `winH` high: what the view above keeps is left to it, and never past the store's fixed ceiling. */
-export const panelMaxH = (winH: number): number => Math.min(PANEL_H_MAX, Math.max(PANEL_H_MIN, winH - ABOVE_MIN));
+const panelMaxH = (winH: number): number => Math.min(PANEL_H_MAX, Math.max(PANEL_H_MIN, winH - ABOVE_MIN));
 
 /** A saved height within [min, panelMaxH]. */
 export function clampPanelH(h: number, winH: number): number {

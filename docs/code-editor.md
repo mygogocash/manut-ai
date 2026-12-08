@@ -1215,8 +1215,8 @@ start, so a file changed by hand never starts what the page would refuse.
   - **Not offered twice, and not offered when unsafe.** An entry that is an agent manut already offers (by its id, by any
     program it could run, or as Claude's, Codex's, Antigravity's and pi's own ACP adapters) says "In Providers as ...";
     one whose program a person's own agent runs says "Added as ...". Not offered, with the reason: one the registry's
-    checks set aside, one with no way to run here, one that needs an environment variable (a person's own agent gets
-    none), one whose arguments are not one of the start lines read here (`STARTS`: none, `acp`, `--acp`, `--acp=true`,
+    checks set aside, one with no way to run here, one that names an environment variable manut never sets for an agent
+    (`PATH`, `HOME`, `TERM`, a locale, `DYLD_*`, `LD_*`, an account's home variable; `acp_env::name_ok`), one whose arguments are not one of the start lines read here (`STARTS`: none, `acp`, `--acp`, `--acp=true`,
     `acp serve`, `serve acp`, `--mode acp`; the rule turned round, so a later pin cannot bring in an option that skips an
     ask), and one the checks below refuse.
   - **The same card and the same writer.** Add… asks the shell for the card (`acp_registry_preview`), drafted as a bot's
@@ -1226,6 +1226,16 @@ start, so a file changed by hand never starts what the page would refuse.
     `custom_agent_confirm`, the one writer of `~/.manut/custom-agents.json`, which checks the entry again. The registry names
     no session modes (its schema has none), so an agent from it starts in its own default mode with no argument of manut's
     changing it, and its asks come through `session/request_permission` as any person's own agent's do.
+  - **Variables kept in the keychain (item 263c, `docs/decisions/263c-acp-env.md`).** An entry that names environment
+    variables is offered with Variables…: a card that lists each name with the registry's own value as a suggestion, a
+    field, Save (Replace once kept) and Remove, and says that the agent itself receives each value and can use it as it
+    likes. A value goes from the field to the shell once (`acp_env_save`, main window only), into the keychain (service
+    `xyz.manut.desktop.acp-env`, account `<registry id>/<NAME>`), and is never handed back: the page asks only which names
+    are kept (`acp_env_kept`). Add… shows only once every name is kept, and the shell refuses the card otherwise
+    (`why:env`). The added agent records the registry's id (`CustomAgent::registry`); just before its process starts the
+    shell reads exactly the names the pinned entry declares, while the agent still runs the entry's program with its
+    arguments, into the process's environment. A missing value refuses the start and names the variable; a keychain that
+    cannot be read refuses it with a retry; a hand-added agent gets none.
   - **Held to the mode it opened in (item 263).** An agent from the registry is a person's own agent once added, with the
     same row (`custom_agents::adapter_row`), so it is held exactly as one added by hand: to the mode its conversation
     opened in, the agent's own default (`AcpAgent::holds_opening`). Any other mode it reports later is set back as a row
@@ -1798,7 +1808,9 @@ thing it starts is the lane's preview, when the person presses Start.
     never in storage. A single click on a row or a found line opens a preview tab (its name in italics) that the next single
     click replaces; a double click, a click on the preview tab's name, Quick open and an edit keep it. At most
     `FILES_TABS_MAX` (8) tabs are kept: opening another closes the oldest tab with nothing unsaved, and when every tab has
-    unsaved edits nothing closes and the new file opens as a preview beyond the limit (so at most one tab is over it). A tab
+    unsaved edits nothing closes and the new file opens as a preview beyond the limit. That preview is itself replaced by the next
+    single click until an edit keeps it, so the count is over the limit by the tabs the person has edited and left unsaved, and is
+    not capped at one over: with eight unsaved tabs, editing a ninth and opening another file makes a tenth. A tab
     with edits not yet saved (the buffer's words differ from the saved ones, or a save is going; `editBuffers.ts`) shows a dot
     that a screen reader hears as words, and `closeFileTab` refuses to close it. Its x saves first when auto save is on and
     otherwise asks: Save and close, Discard changes or Cancel (Escape), with Save focused; a save that fails leaves the tab open
@@ -1806,7 +1818,9 @@ thing it starts is the lane's preview, when the person presses Start.
     the tab beside it. A tab's keys are Left, Right, Home and End to move, and Delete to close; Command+W is not offered, as
     `app/keys.ts` leaves it to the system. Below `FILES_FOLD_PX` (560) of the view's own width (measured on the view, not the
     window) the tree folds behind a Files button in the tab row, which opens it over the file column with the focus in it; a
-    pick closes it and puts the focus in the file, Escape closes it and gives the focus back to the button. In a wide
+    pick closes it and puts the focus in the file (a single click opens the preview at once and the tree closes `DOUBLE_CLICK_MS`
+    (350) later, so a double click still reaches the row and keeps the tab; a double click closes it at once), Escape closes it and
+    gives the focus back to the button, and focus moving to anything but the tree or that button closes it. In a wide
     window the lane pane takes its wide width while Files is shown so the two columns fit. The tree's keys and Quick open
     work as in item 255.
   - **The tree and git's marks (item 255).** The page builds folders from the sorted list (`code/fileTree.ts`) and draws

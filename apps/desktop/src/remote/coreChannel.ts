@@ -2,7 +2,9 @@
 // holds K, answers each hello, checks each finish and keeps the open channel: the page hands it the frames that arrive and
 // is handed each whole message, and never holds a phone's K or a session's keys. Without the shell (the web build's
 // preview and the tests that hand in none) the page answers with `@manut/remote-channel` itself, as it did before this
-// item, so both sides of a session are the same bytes either way (remote_channel_vector.json pins them).
+// item, so both sides of a session are the same bytes either way (remote_channel_vector.json pins them). Since item 206d
+// these are the doors' sessions only: the relay's are answered by the shell's own socket (shellRelay.ts), and a reset
+// here leaves them running.
 import {
   type Channel,
   RemoteChannelError,

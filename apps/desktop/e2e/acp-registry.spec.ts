@@ -135,6 +135,48 @@ test("Add… opens the confirm card from the registry; Cancel writes nothing; Ad
   expect((await calls(page)).filter((c) => c.op === "custom.confirm").map((c) => c.agent)).toEqual(["goose"]);
 });
 
+test("an entry that names a variable shows its card; Save keeps only the name on the page; the entry is then offered", async ({ page }) => {
+  await open(page);
+  const name = "AUGMENT_DISABLE_AUTO_UPDATE";
+  await page.getByTestId("acpreg-search").fill("auggie");
+  const row = page.getByTestId("acpreg-row-auggie");
+  await expect(page.getByTestId("acpreg-env-missing-auggie")).toHaveText(`Needs a value for ${name}`);
+  await expect(page.getByTestId("acpreg-add-auggie")).toHaveCount(0);
+  await page.getByTestId("acpreg-keys-auggie").click();
+  const card = page.getByTestId("acpreg-env-auggie");
+  await expect(card).toBeVisible();
+  await expect(page.getByTestId("acpreg-env-note")).toContainText("itself receives each value as an environment variable");
+  await expect(card).toContainText("The registry suggests 1");
+  await expect(page.getByTestId(`acpreg-env-state-${name}`)).toHaveText("No value kept");
+  const field = page.getByTestId(`acpreg-env-input-${name}`);
+  await expect(field).toBeFocused();
+  await expect(field).toHaveAttribute("type", "password");
+  await field.fill("made-up-e2e-value");
+  await shot(page, "acp-registry-env-card", row);
+  // Enter saves, as the Save button does
+  await field.press("Enter");
+  await expect(page.getByTestId(`acpreg-env-state-${name}`)).toHaveText("Kept in the keychain");
+  await expect(field).toHaveValue("");
+  // the page and the stand-in keychain hold the name alone, never the value
+  expect(await page.content()).not.toContain("made-up-e2e-value");
+  const kept = await page.evaluate(() => JSON.stringify((window as unknown as { __manutAcpEnv?: unknown }).__manutAcpEnv ?? null));
+  expect(kept).toBe(JSON.stringify({ auggie: [name] }));
+  expect(kept).not.toContain("made-up");
+  // the entry is offered now; Escape closes the card and focus goes back to its opener
+  await field.press("Escape");
+  await expect(card).toHaveCount(0);
+  await expect(page.getByTestId("acpreg-keys-auggie")).toBeFocused();
+  await expect(page.getByTestId("acpreg-env-missing-auggie")).toHaveCount(0);
+  await shot(page, "acp-registry-env-offered", row);
+  await page.getByTestId("acpreg-add-auggie").click();
+  await expect(page.getByTestId("agent-confirm")).toBeVisible();
+  await page.getByTestId("agent-confirm-add").click();
+  await expect(page.getByTestId("agent-confirm")).toHaveCount(0);
+  expect(await file(page)).toEqual([{ id: "auggie-cli", label: "Auggie CLI", program: "auggie", args: ["--acp"], install: expect.stringContaining("npm install -g @augmentcode/auggie"), registry: "auggie" }]);
+  await expect(page.getByTestId("acpreg-why-auggie")).toHaveText("Added as Auggie CLI");
+  await expect(page.getByTestId("acpreg-keys-auggie")).toBeVisible();
+});
+
 test("an npm agent's card shows the line to install it with, which the app never runs, and says it is not installed yet", async ({ page }) => {
   await open(page, "light");
   await page.getByTestId("acpreg-search").fill("dirac");

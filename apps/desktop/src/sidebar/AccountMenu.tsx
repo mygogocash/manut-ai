@@ -7,7 +7,7 @@
 // the keyboard sheet (⌘/) and Report a problem…, the two kinds of help the app has. Sign out… is offered while a sign-in is held
 // (the connected runtime): it opens Settings › Developer, where the sign-out is today, so there is still one way to sign out.
 import { useEffect, useRef, useState } from "react";
-import { LANG_NAMES, LANGS, t, type Lang } from "../i18n";
+import { LANG_NAMES, LANGS, preloadLangs, t, type Lang } from "../i18n";
 import { keyShown, useKeys } from "../app/keyHints";
 import { isMacHere, type KeyAction } from "../app/keys";
 import { Icon, type IconName } from "../ui/icons";
@@ -73,7 +73,11 @@ function AccountItems({ p, close }: { p: AccountMenuProps; close: (back?: boolea
       {step === "main" && (
         <>
           <Item icon="gear" words={t("nav.settings")} testId="acct-settings" keyAction="settings" onPress={run(p.onSettings)} />
-          <Item icon="globe" words={t("lang.title")} testId="acct-lang" aria={{ haspopup: true }} onPress={() => setStep("lang")} />
+          <Item icon="globe" words={t("lang.title")} testId="acct-lang" aria={{ haspopup: true }} onPress={() => {
+            // The languages load while the person reads the list, so the one they pick switches at once.
+            preloadLangs();
+            setStep("lang");
+          }} />
           <Item icon="circle-question" words={t("menu.help")} testId="acct-help" aria={{ haspopup: true }} onPress={() => setStep("help")} />
           {p.signedIn && (
             <>

@@ -48,13 +48,13 @@ export async function dragRowOnto(page: Page, id: string, onto: string, side: Si
 }
 
 /** Put session `add` in a new pane on the `side` of `at`'s pane, as a row dropped there does: the same store action
- *  (src/sessions/SplitView.tsx `splitWith`) that the drop calls. A row cannot be dragged onto an open terminal any more
+ *  (src/sessions/splitActions.tsx `splitWith`) that the drop calls. A row cannot be dragged onto an open terminal any more
  *  (the list is on the Code page, which takes the main column the terminal fills), so a spec whose subject is not the
  *  drop builds its split with this instead, and says so where it does. */
 export async function splitBeside(page: Page, at: string, add: string, side: Side = "right") {
   await page.evaluate(
     async ([a, b, s]) => {
-      const m = (await import(/* @vite-ignore */ "/src/sessions/SplitView.tsx" as string)) as { splitWith(at: string, add: string, dir: Side): void };
+      const m = (await import(/* @vite-ignore */ "/src/sessions/splitActions.tsx" as string)) as { splitWith(at: string, add: string, dir: Side): void };
       m.splitWith(a, b, s);
     },
     [at, add, side] as const,

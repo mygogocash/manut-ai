@@ -88,7 +88,7 @@ export type ShellView = "today" | "needs" | "chat" | "shops" | "mac" | "more" | 
 
 /// What Home shows of the signed-in person's workspaces (item 337): their name where a workspace holds it, how many requests
 /// wait with the oldest one's line, and whether the first read of them has come back.
-export interface ShellHome {
+interface ShellHome {
   name: string | null;
   waiting: number;
   oldest: string | null;
@@ -109,7 +109,7 @@ const NO_SHOPS: readonly WebShop[] = [];
 
 /// The workspace the controls work on until the person chooses another: the first they own, else the first they are in (the one
 /// Settings has always named).
-export function defaultWorkspace(shops: readonly WebShop[]): WebShop | undefined {
+function defaultWorkspace(shops: readonly WebShop[]): WebShop | undefined {
   return shops.find((one) => one.role === "owner") ?? shops[0];
 }
 
@@ -540,7 +540,9 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
   const [sendable, setSendable] = useState<{ shop: string; can: boolean | null } | null>(null);
   const canSend = sendable !== null && sendable.shop === companionId && sendable.can === true;
   const onCanSend = useCallback((shop: string, can: boolean | null) => setSendable({ shop, can }), []);
-  const mayTalk = voice !== null && signedIn && thread !== null && thread.live && companionShopOf(thread.shops) !== null && canSend;
+  // May a chat with Manut be started now? The same test as Voice minus the browser's microphone: the Manut tab works here.
+  const mayStart = signedIn && thread !== null && thread.live && companionShopOf(thread.shops) !== null && canSend;
+  const mayTalk = voice !== null && mayStart;
   // The connection to the conversation. A request made while it is down must not wait for it to return and then start listening
   // with no new press; while it is up, a request waits as long as the approvals read takes.
   const threadLive = thread?.live ?? false;
@@ -792,13 +794,14 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
         back={parent ? () => go(parent) : null}
         menu={wide ? null : { open: menu, controls: drawerId, onOpen: () => setMenu(true) }}
         practice={practice ? { note: practice } : null}
-        // The cloud cannot start a chat from Home until item 338, so the pill slot says so in the phone's one line, by the same
-        // rule the phone uses, rather than showing nothing.
+        // Home starts a chat where the Manut tab would open a working thread (item 338): signed in, the conversation live and
+        // its API accepting a message (`canSend`, read by ManutThread, which also covers the role and the operator's switch).
+        // Where it would not, the pill slot says so in the phone's one line, by the same rule the phone uses.
         pill={
           view === "more" ? (
             <MorePill words={moreWords} />
           ) : homeView ? (
-            <HomeComposer words={{ "phone.askAnything": "", "phone.cannotStart": w.cannotStart }} state={composerState(false)} onStart={() => go("chat")} />
+            <HomeComposer words={{ "phone.askAnything": w.askAnything, "phone.cannotStart": w.cannotStart }} state={composerState(mayStart)} onStart={() => go("chat")} />
           ) : null
         }
         notes={notes}
