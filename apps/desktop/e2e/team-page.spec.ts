@@ -15,7 +15,14 @@ const MOCK = MOCK_PORT;
 const SHOTS = process.env.MANUT_SHOTS || "";
 
 async function mockAt(port: number, op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${port}/?token=e2e`);
+  // Validate and mask the port to an integer in 1..65535 and build the loopback URL structurally (CodeQL #66).
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new RangeError(`invalid mock bridge port: ${String(port)}`);
+  }
+  const safePort = port & 0xffff;
+  const url = new URL("ws://127.0.0.1/?token=e2e");
+  url.port = String(safePort);
+  const ws = new WebSocket(url.toString());
   await new Promise<void>((res, rej) => {
     ws.onopen = () => res();
     ws.onerror = () => rej(new Error("mock websocket error"));
@@ -38,7 +45,9 @@ const mock = (op: string, params: Record<string, unknown> = {}) => mockAt(MOCK, 
  *  brings it back whatever the test did, so one test that failed offline does not leave the next with a bridge nobody can reach. */
 let gone: number | null = null;
 async function bridgeGoes(): Promise<void> {
-  gone = (await mock("mock.move", { on: true })).port as number;
+  const moved = Number((await mock("mock.move", { on: true })).port);
+  expect(Number.isInteger(moved) && moved >= 1 && moved <= 65535, `invalid moved mock bridge port: ${String(moved)}`).toBe(true);
+  gone = moved & 0xffff;
 }
 async function bridgeComes(): Promise<void> {
   // The way back is a plain GET on the first port, which takes no WebSocket while the bridge is moved but answers HTTP, and the bridge does
@@ -98,6 +107,12 @@ test.beforeEach(async () => {
   await mock("mock.team", { on: true });
 });
 test.afterEach(bridgeComes);
+
+test("mockAt refuses non-integer and out-of-range ports before opening a WebSocket", async () => {
+  for (const bad of [0, -1, 65536, 1.5, Number.NaN, "80@evil.test" as unknown as number]) {
+    await expect(mockAt(bad, "mock.calls")).rejects.toThrow(RangeError);
+  }
+});
 
 test.describe("See the team", () => {
   test("the column is the reading width and sits in the middle of a wide window (QA round 2)", async ({ page }) => {
