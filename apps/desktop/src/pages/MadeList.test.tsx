@@ -183,10 +183,13 @@ describe("an open item's menu, rename form and removal ask (item 237q2)", () => 
     expect(count(draw({ state: ready({ items: [POST, KEPT] }), open: "p1", changes: ask(false) }), "made-ask")).toBe(0);
   });
 
-  it("says a change's outcome once, politely for done and as an alert for a failure", () => {
-    const ok = draw({ state: ready({ items: [KEPT] }), open: "s1", changes: changes({ kind: "idle" }, { kind: "ok", text: "Saved." }) });
-    expect(ok).toMatch(/role="status"[^>]*data-testid="made-change-note"[^>]*>Saved\./);
+  it("says a change's outcome in one polite region that is there before anything is said, under the list", () => {
+    const quiet = draw({ state: ready({ items: [KEPT] }), changes: changes() });
+    expect(quiet).toMatch(/aria-live="polite" data-testid="made-change-note"><\/p>/);
+    const ok = draw({ state: ready({ items: [KEPT] }), changes: changes({ kind: "idle" }, { kind: "ok", text: "Deleted." }) });
+    expect(ok).toMatch(/class="art-msg" aria-live="polite" data-testid="made-change-note">Deleted\./);
     const err = draw({ state: ready({ items: [KEPT] }), open: "s1", changes: changes({ kind: "idle" }, { kind: "err", text: "Nothing was saved. Try again." }) });
-    expect(err).toMatch(/role="alert"[^>]*data-testid="made-change-note"/);
+    expect(err).toMatch(/class="art-msg err" aria-live="polite" data-testid="made-change-note">Nothing was saved/);
+    expect(count(err, "made-change-note")).toBe(1);
   });
 });

@@ -1209,15 +1209,29 @@ change (`src/runtime/artifactAsks.ts`).
 
 ## What the team made
 
-Item 237q (the design is at the top of `docs/decisions/237q-artifacts-all.md`). Above the links, the Artifacts page lists every
-post, page, sheet and file the team made in the workspace shown, through one op, `made.list` (`src/runtime/made.ts`), `MADE_PAGE`
-(50) at a time newest first, with a cursor; the page holds at most `MADE_HELD_MAX` (1000) and then says it shows the newest only.
-Neither runtime keeps a new store for it: Practice reads its sample jobs (`made` on a job in `runtime/mock/seed.ts`, only in the
-sample workspace), and the connected runtime reads the drafts its read of the workspace already holds (`runtime/http/made.ts`: a
-post draft is a post, the daily summary a file; a reply's draft is not listed), and names pages and sheets as `missing`, which
-the page says. Share… on an item opens the publish ask above with the item's own text (a sheet as a Markdown table, an HTML page
-as HTML); in Practice that ask is shown with its Yes off. Copy copies what the item shows (a sheet as tab-separated rows). A read
-for a workspace no longer shown is dropped, and a failed read is said, never shown as an empty list.
+Items 237q and 237q2 (the designs are at the top of `docs/decisions/237q-artifacts-all.md` and in
+`docs/decisions/237q2-artifacts-rest.md`). Above the links, the Artifacts page lists every post, page, sheet and file the team
+made in the workspace shown, through one op, `made.list` (`src/runtime/made.ts`), `MADE_PAGE` (50) at a time newest first, with a
+cursor the page passes back as it is; the page holds at most `MADE_HELD_MAX` (1000) and then says it shows the newest only.
+Practice reads its sample jobs (`made` on a job in `runtime/mock/seed.ts`, only in the sample workspace). The connected runtime
+merges two sources (`runtime/http/made.ts`): the drafts its read of the workspace already holds (a post draft is a post, the daily
+summary a file; a reply's draft is not listed) and the pages and sheets the API keeps (`GET /v1/made`, `docs/pilot-api.md`, "What
+the team made"). One cursor of time and id walks both, and a page stops at the API page's last item while the API has more, so
+nothing is listed twice or skipped. An API older than the store answers 404, and pages and sheets are then named as `missing`; a
+helper the owner does not let see chats is answered `owner_only`, and lists nothing kept. Share… on an item opens the publish ask
+above with the item's own text (a sheet as a Markdown table, an HTML page as HTML); in Practice that ask is shown with its Yes
+off. Copy copies what the item shows (a sheet as tab-separated rows). A read for a workspace no longer shown is dropped, and a
+failed read is said, never shown as an empty list.
+
+The open item's menu (`src/pages/MadeList.tsx`, `src/pages/madeChanges.ts`) holds Rename, Download and Delete…. Rename and
+Delete… are offered for an item marked `changeable`: in Practice every sample item, on Connected an item the API keeps in a
+workspace the person owns, never a task's draft (the task's) and never a helper's. `made.rename` sends the name and the name the
+person saw; `made.removal`, `made.removalDecision` and `made.remove` are the removal ask's three steps through `RemovalIntent`,
+as an artifact link's removal is, and Practice answers them the same way for its samples. Download saves what Copy gives through
+the shell's `save_text_file` (`src-tauri/src/csv_save.rs`, a txt, md, html or tsv file, the name a suggestion and never a path),
+and says it works in the app in a plain browser. A change whose answer was lost reads the list again and says it could not be
+confirmed. A workspace switch, a sign-in change and the page going away drop every change on its way and settle an open removal
+ask no.
 
 ## Skills shared by a link
 

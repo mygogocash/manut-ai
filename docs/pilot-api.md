@@ -379,12 +379,13 @@ type SubscriptionPayment = {
 // the LINE display names cached for the shop's customers, `{ lineUserId, displayName }[]`. `audit: { entries, missed }`
 // is the shop's audit log, oldest first ("Audit log", below). `memory: { facts, forgottenCount }` is what the team knows
 // about the shop ("Memory", below). `signIns` and `outposts` are the vault's site sign-ins and the outposts, as the
-// operator lists them, never a password or a credential ("Vault sign-ins and outposts", below). `deletedAt` is there once
+// operator lists them, never a password or a credential ("Vault sign-ins and outposts", below). `made` is the pages and
+// sheets the team made, each with what it holds ("What the team made", below). `deletedAt` is there once
 // the shop was deleted.
 // Saved whole.
 // If any part cannot be read, the answer is 500 `{ "error": "export_incomplete", "failed": [...] }` naming
 // the parts ("index", a task id, "connections", "signIns", "outposts", "consent", "attention", "pilot", "model",
-// "audit", "memory", "schedules", "tombstone"),
+// "audit", "memory", "made", "schedules", "tombstone"),
 // never a 200 that quietly leaves them out. A deleted shop with nothing left answers 404 `tenant_deleted`.
 // Every export answer, whole or not, carries `cache-control: no-store`: it holds customers' words.
 type ShopExport = { tenant: string; exportedAt: string; deletedAt?: string; [part: string]: unknown };
@@ -4248,6 +4249,53 @@ The tenant wipe removes every record, text and way in, so no link of a deleted s
 
 **Not built yet.** Rendering Markdown on the server; a way for someone who is not the owner to report a link (the owner must
 decide how a link is taken down on a complaint); and a way to see how often a link was opened.
+
+## What the team made
+
+A page (HTML or Markdown) or a sheet (rows of cells) a member of the AI team made in a job, kept for the workspace (item 237q2;
+`apps/api/src/made.ts`, `made-store.ts`; the calls are in `docs/decisions/237q2-artifacts-rest.md`). Nothing is public: an item is
+read only with the workspace's own session, and sharing one is the artifact links' publish ask above. The desktop lists these
+beside the drafts it reads from the tasks (`docs/runtime-adapter.md`, "What the team made").
+
+**Who makes them.** Nothing on Connected makes a page or a sheet yet: the four worker jobs are a reply, a post, the daily summary
+and a books append to the owner's own Google sheet, none of them a page or a sheet the app keeps. The record is ready for the
+first job that does: it calls `keepMade(env, tenant, { member, taskId, attemptId, kind, name, body })` (`made.ts`), which keeps
+the item once per attempt. A second call for the same attempt answers the item the first kept (`again: true`), or `item: null`
+when the owner deleted it since, which stays deleted. `kind` is `page` with `body` exactly `{ format: "html" | "markdown", text }`
+(text not blank, no NUL or lone surrogate), or `sheet` with `body` exactly `{ format: "rows", rows }` (1 to 1,000 rows of 1 to 50
+string cells). Refusals: 400 `invalid_request` (`member` a roster code, `taskId` and `attemptId` ids, `name` by the rule below),
+400 `invalid_body`, 413 `{ error: "too_large", max: 131072 }` over 128 KiB of the body as JSON, and 409
+`{ error: "too_many", max: 100 }` once the workspace keeps 100 items (nothing older is dropped to make room). Each keep writes
+`made.kept`, by the worker's attempt, naming the item and the task by id.
+
+**A name** is 1 to 120 characters once trimmed with no control or line-separator character, the artifact links' title rule,
+so any item can be shared under its own name. A keep and a rename take the same rule.
+
+**The routes.** Each takes the workspace's session (`callerOf`). The order is who is asking (401 or 503), the role (403), the
+method (405), the query and the body (400), and only then the workspace's record.
+
+- `GET /v1/made` and `GET /v1/made?at=<ms>&id=<id>` answer `{ items, next }` with `cache-control: no-store`: newest first (by
+  `createdAt`, then by id), at most 50 items and at most 1 MiB of bodies a page (a page stops before the item that would pass it,
+  and always holds one), each `{ id, kind, name, member, taskId, bytes, createdAt, updatedAt, body }`, times in Unix
+  milliseconds. `next` is `{ at, id }` of the last item to read after, or null at the end. The cursor is both `at` and `id` or
+  neither; its `id` may be any id of `[A-Za-z0-9._:-]`, up to 200, since the desktop pages the drafts and these with one cursor
+  and a draft's id is only compared. Any other query answers 400 `invalid_request`. The owner reads it, and a helper once the
+  owner lets them see chats (`callerSees(caller, "chats")`, as `GET /v1/tasks`); any other helper is answered 403 `owner_only`.
+- `POST /v1/made/rename` with exactly `{ id, name, was }`: the owner's alone (a helper 403 `owner_only`). `name` by the rule above
+  (400 `invalid_name`); `was` is the name the owner saw, and a rename of an item named something else now answers 409
+  `made_changed`, so a late rename cannot undo a newer one. The same name again changes nothing and answers as done. Answers
+  `{ id, name, updatedAt }` and writes `made.renamed`. A missing item answers 404 `not_found`.
+- `POST /v1/made/removal` with exactly `{ id, name }` opens a ten-minute approval-core `command`, answering `{ request }`, its
+  `detail` `{ action: "made.remove", tenant, shopName, madeId, name }`, bound to the requesting owner (`shopName` masked, empty for
+  a person's own sign-in). The name must be the item's now, else 409 `made_changed`. Options are `remove` (approve) and `keep`
+  (decline). `POST /v1/made/removal/decision` with exactly `{ approval, seenRevision, approve }` settles the owner's press once.
+  `POST /v1/made/remove` with exactly `{ id, approval }` consumes the settled, unexpired, unconsumed owner yes naming this item
+  and workspace, with the record, its body and the audit entry `made.removed` in one transaction, and answers `{ id }`. A yes
+  for an item renamed since answers 409 `made_changed`; the approval refusals are the same as an artifact link's. The consumed
+  marker keeps no name. All three are the owner's alone.
+
+**Export and deletion.** The tenant export carries `made`, each item with its body and the attempt that made it. The tenant wipe
+removes every record, body, the attempts' keys and the removal asks.
 
 ## Skill links
 

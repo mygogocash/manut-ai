@@ -406,7 +406,12 @@ export function ArtifactsPage() {
     remove: (ask) => getStore().actions.madeRemove(ask),
     save: (name, ext, text) => saveText(name, ext, text),
     renamed: (shop, id, name) => loader.current?.renamed(shop, id, name),
-    removed: (shop, id) => loader.current?.removed(shop, id),
+    removed: (shop, id) => {
+      loader.current?.removed(shop, id);
+      // The canvas goes with the deleted item, so focus goes to the list's row that takes focus, never lost to the page.
+      setOpenItem((open) => (open === id ? null : open));
+      requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-testid="made-item"][tabindex="0"]')?.focus());
+    },
     reload: () => void loader.current?.reload(),
     onChange: (state, note) => setChange({ state, note }),
   });
@@ -768,7 +773,7 @@ export function ArtifactsPage() {
             onCopy={copyMade}
             onShare={(item) => void shareMade(item)}
             onAsk={() => void getStore().actions.selectBot("buddy")}
-            practice={shown.kind === "practice"}
+            practice={kind !== "http" || origin === null}
             changes={{
               state: change.state,
               note: change.note,

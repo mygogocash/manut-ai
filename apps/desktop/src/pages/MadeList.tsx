@@ -289,11 +289,6 @@ function Canvas(p: MadeViewProps & { item: MadeItem; practice: boolean }) {
         <button type="button" className="btn ghost" onClick={close} data-testid="made-close">{t("made.close")}</button>
       </div>
       {p.note && <p className="art-msg err" role="alert" data-testid="made-note">{p.note}</p>}
-      {c?.note && (
-        <p className={`art-msg${c.note.kind === "err" ? " err" : ""}`} role={c.note.kind === "err" ? "alert" : "status"} data-testid="made-change-note">
-          {c.note.text}
-        </p>
-      )}
     </section>
   );
 }
@@ -384,6 +379,13 @@ export function MadeView(p: MadeViewProps & { practice?: boolean }) {
               {s.more === "failed" && <p className="art-msg err" role="alert" data-testid="made-more-failed">{t("made.moreFailed")}</p>}
               {s.capped && <p className="art-warn" role="note" data-testid="made-capped">{t("made.capped", { max: MADE_HELD_MAX })}</p>}
               {s.older && <p className="art-warn" role="note" data-testid="made-older">{t("made.older")}</p>}
+              {/* One polite region for every change's outcome, there before any is said, so each is read once. It sits under the list
+                  rather than in the canvas, which a delete takes away with its item. */}
+              {p.changes && (
+                <p className={`art-msg${p.changes.note?.kind === "err" ? " err" : ""}`} aria-live="polite" data-testid="made-change-note">
+                  {p.changes.note?.text ?? ""}
+                </p>
+              )}
             </div>
             {open && <Canvas {...p} item={open} practice={p.practice === true} />}
           </div>
