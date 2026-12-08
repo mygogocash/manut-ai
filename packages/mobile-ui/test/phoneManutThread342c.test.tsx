@@ -2842,4 +2842,207 @@ describe("PhoneFrame focus restoration and workspace-scoped daily briefs (#759 C
     });
     expect(hook.result.current.answered.has(scopedAskKey(ask))).toBe(false);
   });
+
+  it("moves focus to the composer textarea before a retryable receipt Try again removes its button", async () => {
+    let sends = 0;
+    const { client } = makeClient(async (r) => {
+      if (r.path === "/v1/web/chat/companion") return { status: 200, body: { current: { id: "cmp-1", segment: 1 }, earlier: [] } };
+      if (r.path === "/v1/web/chat/threads/cmp-1") return { status: 200, body: { messages: [], next: null } };
+      if (r.path === "/v1/web/chat/messages") {
+        sends += 1;
+        if (sends === 1) return { status: 503, body: { error: "unavailable" } };
+        return {
+          status: 200,
+          body: {
+            thread: { id: "cmp-1", segment: 1 },
+            message: { id: "m1", from: "owner", text: "Retry me", at: iso(T0) },
+            answer: { id: "m2", from: "buddy", text: "Sent on retry", at: iso(T0 + 1000) },
+          },
+        };
+      }
+      return { status: 200, body: {} };
+    });
+    render(
+      <ManutThread
+        s={appEn}
+        api={manutThreadApi(client)}
+        shops={[WS_A]}
+        needs={{ ok: true, asks: [], recent: [], settledIds: [], recentRead: [], problems: [], unreadable: 0, shops: null }}
+        answered={new Map()}
+        busy={null}
+        live
+        onAnswer={() => undefined}
+        onPassedOn={() => undefined}
+      />,
+    );
+    const box = await screen.findByLabelText(appEn.companion.messageLabel);
+    fireEvent.change(box, { target: { value: "Retry me" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    });
+    const tryAgain = await screen.findByTestId("companion-again");
+    tryAgain.focus();
+    expect(document.activeElement).toBe(tryAgain);
+
+    await act(async () => {
+      fireEvent.click(tryAgain);
+      await Promise.resolve();
+    });
+    expect(screen.queryByTestId("companion-again")).toBeNull();
+    expect(document.activeElement).toBe(box);
+  });
+
+  it("reconciles pre-existing on-disk approvals after a restart when a complete listing omits them, preserving chats and feed", async () => {
+    const entries = new Map<string, OfflineEntry>([
+      ["thread:companion", { kind: "thread", id: "companion", at: T0, body: JSON.stringify({ title: "Manut" }) }],
+      ["message:companion/m1", { kind: "message", id: "companion/m1", at: T0, body: JSON.stringify({ thread: "companion", from: "Manut", text: "Hello" }) }],
+      ["feed:post-1", { kind: "feed", id: "post-1", at: T0, body: JSON.stringify({ text: "Daily brief", ask: false }) }],
+      ["feed:ask/req-stale", { kind: "feed", id: "ask/req-stale", at: T0, body: JSON.stringify({ text: "Approve old transfer?", ask: true }) }],
+    ]);
+    const done = { ok: true as const, value: { on: true, bytes: 100 } };
+    const store: OfflineStore = {
+      status: async () => done,
+      turnOn: async () => done,
+      turnOff: async () => done,
+      clear: async () => (entries.clear(), done),
+      put: async (_scope, batch) => {
+        for (const item of batch) entries.set(`${item.kind}:${item.id}`, item);
+        return done;
+      },
+      read: async () => ({ ok: true, value: { scope: { person: "o-a", workspace: WS_A.id }, savedAt: T0, entries: [...entries.values()] } }),
+    };
+
+    // First mount with an incomplete listing: stored approval `req-stale` must stay on disk.
+    let failRecent = true;
+    const { client } = makeClient(async (r) => {
+      if (r.path === "/v1/web/approvals") {
+        if (r.query?.state === "open") return { status: 200, body: { state: "open", approvals: [] } };
+        return failRecent ? { status: 500, body: {} } : { status: 200, body: { state: "recent", approvals: [] } };
+      }
+      return { status: 200, body: {} };
+    });
+    const hook = renderHook(() =>
+      useCloudNeeds({
+        client,
+        workspaces: [WS_A],
+        live: true,
+        s: appEn,
+        ended: async () => true,
+        offline: store,
+        keepWords: { you: "You", manut: "Manut" },
+        reason: "test",
+        clock: () => T0,
+      }),
+    );
+    await waitFor(() => expect(hook.result.current.needs?.ok).toBe(true));
+    expect(viewOf({ savedAt: T0, entries: [...entries.values()] }).feed.some((f) => f.id === "ask/req-stale")).toBe(true);
+
+    // Next complete listing omits `req-stale` from both open and recent: it is tombstoned while chats & feed stay intact.
+    failRecent = false;
+    await act(async () => {
+      await hook.result.current.retry();
+    });
+    await waitFor(() => {
+      const view = viewOf({ savedAt: T0, entries: [...entries.values()] });
+      expect(view.feed.some((f) => f.id === "ask/req-stale")).toBe(false);
+      expect(view.feed.some((f) => f.id === "post-1")).toBe(true);
+      expect(view.threads[0]?.messages[0]?.text).toBe("Hello");
+    });
+  });
+
+  it("uses the confirmed post-recent open listing when saving offline approvals so settled R is tombstoned", async () => {
+    const entries = new Map<string, OfflineEntry>();
+    const done = { ok: true as const, value: { on: true, bytes: 100 } };
+    const store: OfflineStore = {
+      status: async () => done,
+      turnOn: async () => done,
+      turnOff: async () => done,
+      clear: async () => (entries.clear(), done),
+      put: async (_scope, batch) => {
+        for (const item of batch) entries.set(`${item.kind}:${item.id}`, item);
+        return done;
+      },
+      read: async () => ({ ok: true, value: { scope: { person: "o-a", workspace: WS_A.id }, savedAt: T0, entries: [...entries.values()] } }),
+    };
+    let phase: "initial" | "after_unclear" | "settled_after_first_open" = "initial";
+    let step = 0;
+    const req = approval("req-offline-confirm", { text: "Confirm settlement" });
+    const { client } = makeClient(async (r) => {
+      if (r.path === "/v1/web/approvals" && r.method === "GET") {
+        if (r.query?.state === "open") {
+          if (phase === "initial") return { status: 200, body: { state: "open", approvals: [req] } };
+          if (phase === "after_unclear") return { status: 200, body: { state: "open", approvals: [] } };
+          step += 1;
+          return { status: 200, body: { state: "open", approvals: step === 1 ? [req] : [] } };
+        }
+        return { status: 200, body: { state: "recent", approvals: [] } };
+      }
+      if (r.method === "POST") return { error: "offline" };
+      return { status: 200, body: {} };
+    });
+    const ask: Ask = { shop: WS_A, approval: decodeApprovals({ approvals: [req] }, [])[0]! };
+    const hook = renderHook(() =>
+      useCloudNeeds({
+        client,
+        workspaces: [WS_A],
+        live: true,
+        s: appEn,
+        ended: async () => true,
+        offline: store,
+        keepWords: { you: "You", manut: "Manut" },
+        reason: "test",
+        clock: () => T0,
+      }),
+    );
+    await waitFor(() =>
+      expect(viewOf({ savedAt: T0, entries: [...entries.values()] }).feed.some((f) => f.id === "ask/req-offline-confirm")).toBe(true),
+    );
+    phase = "after_unclear";
+    await act(async () => {
+      await hook.result.current.answer(ask, "approve");
+    });
+    phase = "settled_after_first_open";
+    await act(async () => {
+      await hook.result.current.retry();
+    });
+    // Both live state and offline copy reflect the confirmed open listing (R gone), while keeping the unclear hold.
+    expect(hook.result.current.answered.get(scopedAskKey(ask))?.outcome.kind).toBe("unclear");
+    expect(hook.result.current.needs?.ok && hook.result.current.needs.asks).toEqual([]);
+    await waitFor(() =>
+      expect(viewOf({ savedAt: T0, entries: [...entries.values()] }).feed.some((f) => f.id === "ask/req-offline-confirm")).toBe(false),
+    );
+  });
+
+  it("arms one-shot offline recovery when reconnecting while an offline read error is visible", async () => {
+    let calls = 0;
+    const { client } = makeClient(async (r) => {
+      if (r.path === "/v1/web/approvals") {
+        calls += 1;
+        // Read #1 fails offline while disconnected (call 1), reconnect read #2 also fails offline (call 2),
+        // then the armed one-shot retry #3 succeeds (calls 3 & 4 for open + recent)!
+        if (calls <= 2) return { error: "offline" };
+        return { status: 200, body: { state: r.query?.state, approvals: [] } };
+      }
+      return { status: 200, body: {} };
+    });
+    const hook = renderHook(
+      ({ live }: { live: boolean }) =>
+        useCloudNeeds({
+          client,
+          workspaces: [WS_A],
+          live,
+          s: appEn,
+          ended: async () => true,
+          offline: null,
+          keepWords: { you: "You", manut: "Manut" },
+          reason: "test",
+          clock: () => T0,
+        }),
+      { initialProps: { live: false } },
+    );
+    await waitFor(() => expect(hook.result.current.needs).toEqual({ ok: false, why: "offline" }));
+    // Reconnect: first reconnect read fails offline, then the armed one-shot retry succeeds automatically.
+    hook.rerender({ live: true });
+    await waitFor(() => expect(hook.result.current.needs?.ok).toBe(true));
+  });
 });

@@ -921,7 +921,18 @@ function Thread({
                 {one.why ? <span className="pc-why">{`. ${w.why[one.why]}`}</span> : null}
               </p>
               {one.state === "failed" && one.why !== null && one.why !== "offline" && !finalCompanionRefusal(one.why) && (
-                <button type="button" className="btn pc-again" style={TOUCH} disabled={sending || !live || sessionOver} onClick={() => send(one.text, one)} data-testid="companion-again">
+                <button
+                  type="button"
+                  className="btn pc-again"
+                  style={TOUCH}
+                  disabled={sending || !live || sessionOver}
+                  onClick={() => {
+                    // Retrying moves this row back to sending and removes Try again, so return focus to the composer first.
+                    composerInput.current?.focus();
+                    send(one.text, one);
+                  }}
+                  data-testid="companion-again"
+                >
                   {w.tryAgain}
                 </button>
               )}

@@ -9,10 +9,10 @@
 //   ask flag only (never option ids, revisions or recipients) and guarded by the erasure generation captured before the read.
 import type { OptionEffect } from "@manut/approval-core";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { keepRead, offlineErasures, onOfflineErased, type OfflineStore } from "../offline/model";
+import { keepRead, offlineErasures, onOfflineErased, viewOf, type OfflineStore } from "../offline/model";
 import type { AppStrings } from "../strings/app";
 import { outcomeWords, type Tone } from "./AskCard";
-import { askId, outcomeSettles, readListing, type Outcome } from "./asks";
+import { askId, isAsk, outcomeSettles, readListing, type Outcome, type ShopApproval } from "./asks";
 import type { CloudClient, CloudWorkspace } from "./client";
 import type { WebAnswer } from "./companion";
 import { cloudNeedsApi, decideAsk, isOver, mayAnswer, readInFull, readNeeds, type Ask, type NeedsRead } from "./needs";
@@ -167,7 +167,28 @@ export function useCloudNeeds({ client, workspaces, live, s, ended, offline, off
         }
         const complete = !next.problems.some((p) => p.shop.id === target.id);
         let storeMap = savedAsksRef.current.get(offline);
-        const prevSaved = storeMap?.get(storeScopeKey);
+        let prevSaved = storeMap?.get(storeScopeKey);
+        if (complete && prevSaved === undefined) {
+          // After an app restart, seed `prevSaved` from the stored approval entries for this scope so asks settled
+          // while closed are tombstoned without touching chat or regular feed entries.
+          const st = await offline.status().catch(() => null);
+          if (!stillSameScope() || offlineErasures(offline) !== since) return;
+          if (st?.ok && st.value.on) {
+            const existing = await offline.read(reason, scope).catch(() => null);
+            if (!stillSameScope() || offlineErasures(offline) !== since) return;
+            if (existing?.ok) {
+              const diskIds = new Set<string>();
+              if (existing.value) {
+                for (const item of viewOf(existing.value).feed) {
+                  if (item.ask && item.id.startsWith("ask/")) diskIds.add(item.id.slice("ask/".length));
+                }
+              }
+              prevSaved = diskIds;
+              if (!storeMap) savedAsksRef.current.set(offline, (storeMap = new Map()));
+              storeMap.set(storeScopeKey, diskIds);
+            }
+          }
+        }
         if (complete && prevSaved) {
           for (const reqId of prevSaved) {
             if (!openIds.has(reqId)) settledAsks.add(reqId);
@@ -255,6 +276,7 @@ export function useCloudNeeds({ client, workspaces, live, s, ended, offline, off
     // must not keep a request that settled as one still waiting (CodeRabbit on #759, rule 3).
     const settled = new Set(next.settledIds);
     const cleared: string[] = [];
+    let effectiveNext = next;
     if (unclearAt.current.size > 0) {
       const open = new Map(next.asks.map((one) => [scopedAskKey(one), one.shop.id] as const));
       const recentRead = new Set(next.recentRead);
@@ -269,8 +291,9 @@ export function useCloudNeeds({ client, workspaces, live, s, ended, offline, off
       }
       if (candidates.size > 0) {
         // Confirm each candidate against a fresh post-recent open listing so a settled request omitted by a bounded
-        // recent listing never drops its unclear hold.
+        // recent listing never drops its unclear hold, and carry confirmed open lists into state and offline writes.
         let sawSignedOut = false;
+        const confirmedOpen = new Map<string, { shop: CloudWorkspace; approvals: ShopApproval[]; unreadable: number }>();
         await Promise.all(
           [...candidates.entries()].map(async ([shopId, keys]) => {
             let ans: WebAnswer;
@@ -289,6 +312,8 @@ export function useCloudNeeds({ client, workspaces, live, s, ended, offline, off
             }
             const listing = readListing(ans);
             if (!listing.ok) return;
+            const shop = list.find((w) => w.id === shopId);
+            if (shop) confirmedOpen.set(shopId, { shop, approvals: listing.approvals.filter(isAsk), unreadable: listing.unreadable.length });
             const liveKeys = new Set(
               listing.approvals
                 .filter((a) => a.standing.state === "open")
@@ -305,11 +330,29 @@ export function useCloudNeeds({ client, workspaces, live, s, ended, offline, off
           void endedRef.current("signed_out");
           return;
         }
+        if (confirmedOpen.size > 0) {
+          const asks: Ask[] = next.asks.filter((one) => !confirmedOpen.has(one.shop.id));
+          let unreadable = next.unreadable;
+          for (const entry of confirmedOpen.values()) {
+            for (const approval of entry.approvals) asks.push({ shop: entry.shop, approval });
+            if (entry.unreadable > 0) unreadable = Math.max(unreadable, entry.unreadable);
+          }
+          asks.sort(
+            (a, b) =>
+              a.approval.record.request.createdAt - b.approval.record.request.createdAt ||
+              (a.approval.record.request.id < b.approval.record.request.id
+                ? -1
+                : a.approval.record.request.id > b.approval.record.request.id
+                  ? 1
+                  : 0),
+          );
+          effectiveNext = { ...next, asks, unreadable };
+        }
       }
     }
     recoverOffline.current = false;
     lastReadRef.current = { seq, session, scopeKey, since };
-    setNeedsState({ scope: scopeKey, read: next });
+    setNeedsState({ scope: scopeKey, read: effectiveNext });
     if (cleared.length > 0) {
       for (const key of cleared) unclearAt.current.delete(key);
       setAnswered((current) => {
@@ -318,12 +361,12 @@ export function useCloudNeeds({ client, workspaces, live, s, ended, offline, off
         return kept;
       });
     }
-    if (readInFull(next)) {
-      const listed = new Set(next.asks.map(scopedAskKey));
+    if (readInFull(effectiveNext)) {
+      const listed = new Set(effectiveNext.asks.map(scopedAskKey));
       setAnswered((current) => reconcileAnswered(current, listed));
     }
     // Keep only open asks of the active offline workspace in its AAD-bound offline copy, and reconcile settled asks.
-    keepOffline(next, list, seq, session, scopeKey, since);
+    keepOffline(effectiveNext, list, seq, session, scopeKey, since);
   }, [client, offline, keepOffline]);
   readRef.current = read;
 
@@ -396,10 +439,9 @@ export function useCloudNeeds({ client, workspaces, live, s, ended, offline, off
       return;
     }
     if (wsKey === "") return;
+    recoverOffline.current = true;
     if (current !== null && !current.ok && current.why === "offline") {
       void read();
-    } else {
-      recoverOffline.current = true;
     }
   }, [live, wsKey, read]);
 

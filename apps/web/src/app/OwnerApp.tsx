@@ -319,9 +319,8 @@ export function OwnerApp({ cloud: transport }: {
   const [briefTick, setBriefTick] = useState(0);
   const briefFeed = useBriefFeed(api, shops, online, briefTick);
 
-  /// Ends the signed-in session in memory after a 401/ended answer (linked chat, needs read, or cloud search): clears loaded
-  /// private requests and returns to the sign-in screen so nothing from the ended session remains searchable in memory.
-  function sessionEnded(): void {
+  /// Clears all signed-in in-memory session state and any pending decision lock so the next sign-in starts clean.
+  function clearSessionState(reasonNote?: string): void {
     // A read begun before this sign-out must not set the signed-in view again when it ends.
     readSeq.current += 1;
     sessionSeq.current += 1;
@@ -333,8 +332,14 @@ export function OwnerApp({ cloud: transport }: {
     setAnswered(new Map());
     inFlight.current = null;
     setBusy(null);
-    flow.reset(s.signedOutBody);
+    flow.reset(reasonNote);
     setPhase({ name: "signIn" });
+  }
+
+  /// Ends the signed-in session in memory after a 401/ended answer (linked chat, needs read, or cloud search): clears loaded
+  /// private requests and returns to the sign-in screen so nothing from the ended session remains searchable in memory.
+  function sessionEnded(): void {
+    clearSessionState(s.signedOutBody);
     // On a linked chat (`/app/chat/...`) keep the pathname so signing in again returns there; from More or an owner-only view,
     // move to Home (`#today`) so the sign-in screen shows immediately instead of the signed-out More hub.
     if (!chatPath && window.location.hash !== "#today") window.location.hash = "today";
@@ -381,10 +386,11 @@ export function OwnerApp({ cloud: transport }: {
 
   async function read(): Promise<void> {
     if (!shops) return;
+    const shopsRead = shops;
     const seq = ++readSeq.current;
     setReading(true);
     try {
-      const next = await readNeeds(api, shops);
+      const next = await readNeeds(api, shopsRead);
       if (seq !== readSeq.current) return;
       if (!next.ok && next.why === "signed_out") {
         sessionEnded();
@@ -395,12 +401,17 @@ export function OwnerApp({ cloud: transport }: {
         return;
       }
       setOffline(false);
-      setNeeds(next);
+      // If readNeeds reopened membership with added/changed workspaces, mark those unread before publishing so Home
+      // does not claim "Nothing needs you" while their approvals are still pending.
+      const published = next.shops ? reconcileNeeds(next, shopsRead, next.shops) : next;
+      setNeeds(published);
       // A shop that failed to list leaves its asks out, so a card whose ask is "gone" may only be unread: retire cards
       // after complete reads alone.
-      if (readInFull(next)) {
-        const listed = new Set(next.asks.map((ask) => askId(ask.approval)));
+      if (readInFull(published)) {
+        const listed = new Set(published.asks.map((ask) => askId(ask.approval)));
         setAnswered((current) => reconcileAnswered(current, listed));
+      } else if (next.shops) {
+        setAnswered((current) => filterAnswered(current, next.shops!));
       }
       setReadAt(Date.now());
       if (next.shops) {
@@ -473,18 +484,56 @@ export function OwnerApp({ cloud: transport }: {
     if (isOver(outcome) || outcome.kind === "unclear" || outcome.kind === "session_ended") await read();
   }
 
-  /// Applies refreshed workspace roles and membership returned by `webShops()` without reopening an ended session.
-  /// Filters `needs` and `answered` down to workspaces that remain present with the same role, and invalidates any
-  /// in-flight read when membership or roles change so stale removed-workspace approvals never reappear offline.
-  function refreshShops(nextShops: WebShop[]): void {
+  function reconcileNeeds(
+    current: Extract<NeedsRead, { ok: true }>,
+    prevShops: readonly WebShop[] | null,
+    nextShops: readonly WebShop[],
+  ): Extract<NeedsRead, { ok: true }> {
     const scopeNow = new Map(nextShops.map((w) => [w.id, w]));
-    const prevShops = phaseNow.current.name === "in" ? phaseNow.current.shops : null;
     const prevById = new Map((prevShops ?? []).map((w) => [w.id, w]));
     const unread = nextShops.filter((w) => {
       const prev = prevById.get(w.id);
       return !prev || prev.role !== w.role || prev.ready !== w.ready || prev.you !== w.you;
     });
     const unreadIds = new Set(unread.map((w) => w.id));
+    const keep = (id: string) => scopeNow.has(id);
+    const keepAsk = (ask: Ask) => {
+      const next = scopeNow.get(ask.shop.id);
+      return next !== undefined && next.role === ask.shop.role;
+    };
+    return {
+      ...current,
+      asks: current.asks.filter(keepAsk),
+      recent: current.recent.filter(keepAsk),
+      settledIds: current.settledIds.filter((k) => keep(k.slice(0, k.indexOf("/")))),
+      recentRead: current.recentRead.filter((id) => keep(id) && !unreadIds.has(id)),
+      // Preserve cached problem markers for unchanged workspaces, and mark added or changed scopes unread until loaded.
+      problems: [
+        ...current.problems.filter((p) => keep(p.shop.id) && !unreadIds.has(p.shop.id)),
+        ...unread.map((shop) => ({ shop, why: "unavailable" as const })),
+      ],
+      shops: current.shops ? current.shops.filter((w) => keep(w.id)) : null,
+    };
+  }
+
+  function filterAnswered(current: Map<string, Answered>, nextShops: readonly WebShop[]): Map<string, Answered> {
+    const scopeNow = new Map(nextShops.map((w) => [w.id, w]));
+    let changed = false;
+    const kept = new Map<string, Answered>();
+    for (const [id, one] of current) {
+      const next = scopeNow.get(one.ask.shop.id);
+      if (next && next.role === one.ask.shop.role) kept.set(id, one);
+      else changed = true;
+    }
+    return changed ? kept : current;
+  }
+
+  /// Applies refreshed workspace roles and membership returned by `webShops()` without reopening an ended session.
+  /// Filters `needs` and `answered` down to workspaces that remain present with the same role, and invalidates any
+  /// in-flight read when membership or roles change so stale removed-workspace approvals never reappear offline.
+  function refreshShops(nextShops: WebShop[]): void {
+    const scopeNow = new Map(nextShops.map((w) => [w.id, w]));
+    const prevShops = phaseNow.current.name === "in" ? phaseNow.current.shops : null;
     const scopeChanged =
       prevShops !== null &&
       (prevShops.length !== nextShops.length ||
@@ -496,54 +545,15 @@ export function OwnerApp({ cloud: transport }: {
       readSeq.current += 1;
       setReading(false);
     }
-    setNeeds((current) => {
-      if (!current || !current.ok) return current;
-      const keep = (id: string) => scopeNow.has(id);
-      const keepAsk = (ask: Ask) => {
-        const next = scopeNow.get(ask.shop.id);
-        return next !== undefined && next.role === ask.shop.role;
-      };
-      return {
-        ...current,
-        asks: current.asks.filter(keepAsk),
-        recent: current.recent.filter(keepAsk),
-        settledIds: current.settledIds.filter((k) => keep(k.slice(0, k.indexOf("/")))),
-        recentRead: current.recentRead.filter((id) => keep(id) && !unreadIds.has(id)),
-        // Preserve cached problem markers for unchanged workspaces, and mark added or changed scopes unread until loaded.
-        problems: [
-          ...current.problems.filter((p) => keep(p.shop.id) && !unreadIds.has(p.shop.id)),
-          ...unread.map((shop) => ({ shop, why: "unavailable" as const })),
-        ],
-        shops: current.shops ? current.shops.filter((w) => keep(w.id)) : null,
-      };
-    });
-    setAnswered((current) => {
-      let changed = false;
-      const kept = new Map<string, Answered>();
-      for (const [id, one] of current) {
-        const next = scopeNow.get(one.ask.shop.id);
-        if (next && next.role === one.ask.shop.role) kept.set(id, one);
-        else changed = true;
-      }
-      return changed ? kept : current;
-    });
+    setNeeds((current) => (current && current.ok ? reconcileNeeds(current, prevShops, nextShops) : current));
+    setAnswered((current) => filterAnswered(current, nextShops));
     setPhase((current) => (current.name === "in" ? { name: "in", shops: nextShops } : current));
   }
 
   /// The account was deleted from Data controls (item 344b): the API cleared every cookie with its yes, so the app is signed out
   /// as it is after Sign out, with nothing more sent, and the address leaves the deleted account's page.
   function accountDeleted(): void {
-    // A read still out belongs to the account that is gone: moving the count on makes its late answer fail the guard in `read`, so
-    // it cannot set the requests again or reopen the signed-in session.
-    readSeq.current += 1;
-    sessionSeq.current += 1;
-    activeCheck.current = null;
-    setReading(false);
-    setNeeds(null);
-    setReadAt(null);
-    setAnswered(new Map());
-    flow.reset();
-    setPhase({ name: "signIn" });
+    clearSessionState();
     window.location.hash = "today";
   }
 
@@ -557,17 +567,10 @@ export function OwnerApp({ cloud: transport }: {
         setSignOutError(ended.refusal.kind === "offline" ? s.signOutOffline : s.signOutFailed);
         return;
       }
-      readSeq.current += 1;
-      sessionSeq.current += 1;
-      activeCheck.current = null;
-      setNeeds(null);
-      setReadAt(null);
-      setAnswered(new Map());
-      flow.reset();
+      clearSessionState();
       // Signing out is a person leaving, perhaps on a shared phone, so the address they typed goes too. (`reset` alone keeps
       // it, as a sign-in that merely ended should.)
       flow.typeEmail("");
-      setPhase({ name: "signIn" });
     } finally {
       setSigningOut(false);
     }

@@ -305,8 +305,10 @@ describe("an answer still out when the person signs out", () => {
       const api = stubApi({
         webShops: async () => {
           shopsCalls += 1;
-          if (shopsCalls === 1) return { signedIn: true, shops: [OWNED] };
-          if (shopsCalls === 2) {
+          // #1 initial openSession, #2 sendToCompanion's api.reopen() (before endSession runs),
+          // #3 confirmSession check #1 (from endSession), #4 confirmSession check #2 (from owner_only poll).
+          if (shopsCalls <= 2) return { signedIn: true, shops: [OWNED] };
+          if (shopsCalls === 3) {
             notifyFirstCheck();
             return new Promise((resolve) => {
               releaseFirstCheck = resolve;
@@ -331,7 +333,8 @@ describe("an answer still out when the person signs out", () => {
         }),
         webCompanionSend: async () => {
           sendCalls += 1;
-          if (sendCalls === 1) return { status: 401, body: { error: "session_ended" } };
+          // Both initial send and sendToCompanion's reopen-retry return 401 session_ended so ManutThread invokes endSession.
+          if (sendCalls <= 2) return { status: 401, body: { error: "session_ended" } };
           return {
             status: 200,
             body: {
@@ -355,22 +358,26 @@ describe("an answer still out when the person signs out", () => {
       });
       await secondCheckStarted;
 
-      // Resolve stale check #1 first, then confirm check #2 with the same workspace: recovery must clear Try again and unlock.
+      // Resolve stale check #1 first: Send must stay disabled with a nonempty draft while active check #2 is pending.
       await act(async () => {
         releaseFirstCheck({ signedIn: true, shops: [OWNED] });
         await Promise.resolve();
       });
+      fireEvent.change(screen.getByLabelText("Message Manut"), { target: { value: "Recovered" } });
+      expect((screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(true);
+
       await act(async () => {
         releaseSecondCheck({ signedIn: true, shops: [OWNED] });
         await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
       });
-      expect(screen.queryByTestId("companion-again")).toBeNull();
-      // Let the next switch poll confirm canSend is back on, then verify sending works.
+      expect(screen.queryByTestId("companion-recheck")).toBeNull();
+      // Let the next switch poll confirm canSend is back on, then verify Send enables and delivers the draft.
       await act(async () => {
         await vi.advanceTimersByTimeAsync(30_000);
         await Promise.resolve();
       });
-      fireEvent.change(screen.getByLabelText("Message Manut"), { target: { value: "Recovered" } });
       expect((screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(false);
       fireEvent.click(screen.getByTestId("chat-send"));
       await act(async () => {
@@ -431,5 +438,135 @@ describe("an answer still out when the person signs out", () => {
       await Promise.resolve();
     });
     await screen.findByText("Nothing needs you");
+  });
+
+  it("marks workspaces added by readNeeds reopen unread until their own approvals load", async () => {
+    window.history.replaceState(null, "", "/app/?shell=1#today");
+    const OWNED_B = { ...OWNED, id: "t_b", name: "Khao Soi" };
+    let shopsCalls = 0;
+    let triggerReopen = false;
+    let notifyReopenedB: () => void = () => undefined;
+    const reopenedBStarted = new Promise<void>((resolve) => {
+      notifyReopenedB = resolve;
+    });
+    let releaseReopenedB: (answer: WebAnswer) => void = () => undefined;
+    const api = stubApi({
+      webShops: async () => {
+        shopsCalls += 1;
+        return { signedIn: true, shops: shopsCalls === 1 ? [OWNED] : [OWNED, OWNED_B] };
+      },
+      webApprovals: async (shop, state): Promise<WebAnswer> => {
+        if (triggerReopen && shop === OWNED.id && state === "open") {
+          triggerReopen = false;
+          return { status: 401, body: { error: "session_ended" } };
+        }
+        if (shopsCalls >= 2 && shop === OWNED_B.id && state === "open") {
+          notifyReopenedB();
+          return new Promise((resolve) => {
+            releaseReopenedB = resolve;
+          });
+        }
+        return listing(state);
+      },
+      webCompanion: async () => ({ status: 200, body: { current: { id: "cmp-1", segment: 1 }, earlier: [] } }),
+      webChatThread: async () => ({ status: 200, body: { messages: [], next: null } }),
+    });
+    renderWithApi(<OwnerApp />, api);
+    await screen.findByText("Nothing needs you");
+
+    // Trigger a Needs read whose reopen expands membership to [OWNED, OWNED_B].
+    triggerReopen = true;
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+      await Promise.resolve();
+    });
+    await reopenedBStarted;
+    // OWNED_B's listing has not finished yet, so Home must NOT show "Nothing needs you".
+    expect(document.body.textContent).not.toContain("Nothing needs you");
+
+    await act(async () => {
+      releaseReopenedB(listing("open"));
+      await Promise.resolve();
+    });
+    await screen.findByText("Nothing needs you");
+  });
+
+  it("releases the decision lock on manual sign-out so the next sign-in can answer approvals immediately", async () => {
+    window.history.replaceState(null, "", "/app/?shell=1#chat");
+    let signedIn = true;
+    let decideCalls = 0;
+    let releaseFirstDecision: (answer: WebAnswer) => void = () => undefined;
+    let releaseSecondDecision: (answer: WebAnswer) => void = () => undefined;
+    const api = stubApi({
+      webShops: async () => (signedIn ? { signedIn: true, shops: [OWNED] } : { signedIn: false, emailSignIn: true }),
+      webApprovals: async (_shop, state): Promise<WebAnswer> =>
+        state === "recent"
+          ? listing("recent")
+          : listing(
+              "open",
+              approvalJson({
+                id: `req-signout-${signedIn ? "1" : "2"}`,
+                createdAt: T0,
+                detail: { actionId: "a1", operationType: "line.message.push", targetResourceId: "bot", recipient: "U-1", text: REPLY },
+              }),
+            ),
+      webDecide: () => {
+        decideCalls += 1;
+        if (decideCalls === 1) {
+          return new Promise<WebAnswer>((resolve) => {
+            releaseFirstDecision = resolve;
+          });
+        }
+        return new Promise<WebAnswer>((resolve) => {
+          releaseSecondDecision = resolve;
+        });
+      },
+      webSignOut: async () => {
+        signedIn = false;
+      },
+      requestEmailCode: async () => ({ sent: true as const, expiresIn: 600, resendIn: 60 }),
+      webSignIn: async () => {
+        signedIn = true;
+      },
+      webCompanion: async () => ({ status: 200, body: { current: { id: "cmp-1", segment: 1 }, earlier: [] } }),
+      webChatThread: async () => ({ status: 200, body: { messages: [], next: null } }),
+    });
+    renderWithApi(<OwnerApp />, api);
+    await waitFor(() => expect(document.querySelector("[data-ask]")).toBeTruthy());
+
+    // Start decision #1 and sign out before it resolves.
+    const approve1 = Array.from(document.querySelectorAll("[data-ask] button")).find((b) => b.textContent === "Approve") as HTMLElement;
+    fireEvent.click(approve1);
+    expect(decideCalls).toBe(1);
+    fireEvent.click(await screen.findByTestId("shell-tab-more"));
+    fireEvent.click(await screen.findByTestId("more-settings"));
+    fireEvent.click(await screen.findByTestId("settings-out"));
+    await act(async () => void (await new Promise((r) => setTimeout(r, 50))));
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    fireEvent.click(screen.getByTestId("shell-tab-manut"));
+    await screen.findByLabelText("Email");
+
+    // Sign in again while decision #1 is STILL pending: the new sign-in can answer immediately.
+    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "ton@northlight.example" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+    await screen.findByRole("heading", { name: "Check your email" });
+    fireEvent.change(screen.getByLabelText("6-digit code"), { target: { value: "482915" } });
+    fireEvent.click(await screen.findByTestId("shell-tab-manut"));
+    await waitFor(() => expect(document.querySelector("[data-ask]")).toBeTruthy());
+
+    const approve2 = Array.from(document.querySelectorAll("[data-ask] button")).find((b) => b.textContent === "Approve") as HTMLElement;
+    fireEvent.click(approve2);
+    expect(decideCalls).toBe(2);
+
+    // Resolving decision #1 late must NOT release decision #2's lock or write stale state.
+    await act(async () => {
+      releaseFirstDecision({ status: 200, body: { result: { ok: true }, action: "confirmed" } });
+      await Promise.resolve();
+    });
+    expect(decideCalls).toBe(2);
+    await act(async () => {
+      releaseSecondDecision({ status: 200, body: { result: { ok: true }, action: "confirmed" } });
+      await Promise.resolve();
+    });
   });
 });
