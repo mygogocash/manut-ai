@@ -21,6 +21,9 @@ export function announceSessionEnded(): void {
   const sender = channel();
   if (!sender) return;
   try {
+    // A BroadcastChannel's postMessage takes the message alone and reaches only this origin's tabs; the target origin the rule asks
+    // for belongs to window.postMessage, which this is not.
+    // oxlint-disable-next-line unicorn/require-post-message-target-origin
     sender.postMessage(ENDED);
   } finally {
     sender.close();

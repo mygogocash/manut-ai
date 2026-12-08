@@ -89,15 +89,18 @@ test("the + menu's Chat with Kit starts a lane: a New session chat in the chip's
 
   // on the Code page, the Lanes band lists it, and its row opens it again; TERMINALS does not list it
   await openCode(page);
-  // the page keeps the Terminals tab picked above, so the lanes' rows are a tab away
-  await codeTab(page, "lanes");
   const id = await page.evaluate(() => (window as any).__manutSessions.getState().list[0].id as string);
+  // The terminals' list is drawn only while its tab is shown, so it is read there, before Lanes is picked: TERMINALS does not list
+  // the lane (CodeRabbit on #830). The page keeps the Terminals tab picked above.
+  await codeTab(page, "terminals");
+  await expect(page.getByTestId("side-sessions")).toBeVisible();
+  await expect(page.getByTestId(`session-${id}`)).toHaveCount(0);
+  await codeTab(page, "lanes");
   const row = lane(page, id);
   await expect(row).toContainText("Add a PromptPay QR to the checkout");
   await showDetails(page, id);
   await expect(row).toContainText("Kit · Claude Code");
   await expect(row.getByTestId("lane-branch")).toHaveText("kit/add-promptpay-qr-checkout");
-  await expect(page.getByTestId(`session-${id}`)).toHaveCount(0);
   await row.locator(".rowl").click();
   await expect(page.getByTestId("lane-pane")).toBeVisible();
 });

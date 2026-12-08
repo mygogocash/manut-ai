@@ -122,7 +122,7 @@ describe("the row's menu entries", () => {
     expect(html).toMatch(/role="menuitem"[^>]*data-testid="lane-merge-main"/);
     expect(html).toContain("Let Kit merge");
     expect(mergeOnlyLead(switched, "/repo", null)).toBeUndefined();
-    expect(mergeOnlyLead({ ...switched, helper: true } as LaneRow, "/repo", moved)).toBeUndefined();
+    expect(mergeOnlyLead({ ...switched, helper: { lead: "s0", n: 1, leadTitle: "Checkout" } }, "/repo", moved)).toBeUndefined();
     expect(mergeOnlyLead(switched, undefined, moved)).toBeUndefined();
   });
 });

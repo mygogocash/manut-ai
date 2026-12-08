@@ -35,7 +35,7 @@ import "./state";
 // The height is kept per workspace and project since item 351 (code/workspaceSizes.ts), which also keeps the Mac-wide value under
 // the old key for a project never sized.
 import { PANEL_H_DEFAULT, PANEL_H_MAX, PANEL_H_MIN, panelHeightIn, setPanelHeightIn, useWorkspaceSizes, type SizeScope } from "../code/workspaceSizes";
-import { useWorkspaceScope } from "../code/workspaceScope";
+import { useWorkspaceScopeRead } from "../code/workspaceScope";
 export { PANEL_H_DEFAULT, PANEL_H_MIN } from "../code/workspaceSizes";
 /** what the view above keeps at the least */
 export const ABOVE_MIN = 160;
@@ -256,7 +256,9 @@ export function TerminalPanel() {
   const mode = useResolvedTheme(s.ui.theme);
   const p = useTermPanel();
   // the height of the project in view: a lane's, the Code page's, or the workspace's own elsewhere
-  const scope = useWorkspaceScope();
+  // A size is written only under a settled scope: on the Code page the project shown can change once the lanes' projects are read,
+  // so until then the separator takes no drag or key (CodeRabbit on #830), and is drawn as it is.
+  const { scope, settled } = useWorkspaceScopeRead();
   useWorkspaceSizes();
   const h = panelHeightIn(scope);
   const [winH, setWinH] = useState(() => window.innerHeight);
@@ -351,8 +353,9 @@ export function TerminalPanel() {
         aria-valuemax={panelMaxH(winH)}
         tabIndex={0}
         data-testid="termpanel-resizer"
+        aria-disabled={settled ? undefined : true}
         onPointerDown={(e: PointerEvent<HTMLDivElement>) => {
-          if (e.button !== 0) return;
+          if (e.button !== 0 || !settled) return;
           e.preventDefault();
           e.currentTarget.setPointerCapture?.(e.pointerId);
           start.current = { y: e.clientY, h: height, scope };
@@ -366,10 +369,17 @@ export function TerminalPanel() {
         onPointerUp={end}
         onPointerCancel={end}
         onLostPointerCapture={end}
-        onDoubleClick={() => set(PANEL_H_DEFAULT)}
+        onDoubleClick={() => settled && set(PANEL_H_DEFAULT)}
         onKeyDown={(e: KeyboardEvent<HTMLDivElement>) => {
+          // Enter gives the default height back, as a double click does and as the lane pane's edge does (docs/design/351-dev-workspace.md)
+          if (e.key === "Enter") {
+            e.preventDefault();
+            if (settled) set(PANEL_H_DEFAULT);
+            return;
+          }
           if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
           e.preventDefault();
+          if (!settled) return;
           const step = e.shiftKey ? STEP * 4 : STEP;
           set(height + (e.key === "ArrowUp" ? step : -step));
         }}
