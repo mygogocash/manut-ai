@@ -4143,7 +4143,12 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
     fireEvent.click(within(row2).getByTestId("phone-chat-remove"));
     fireEvent.click(await screen.findByTestId("phone-remove-confirm"));
     await cht2Step2Done.promise;
-    // cht-2's pre-Step-3 save waits behind cht-1's clearScope.
+    // Flush microtasks/macrotask so RemoveChatSheet's Step 2 continuation invokes recordPendingBeforeStep3 and chains cht-2's
+    // admission save onto persistChain behind the held clear:1 before clearGate is released.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(events).toEqual(["save:1:cht-1:pending", "save:2:cht-1:cleanup", "clear:1"]);
     expect(savedA).toEqual([{ workspace: "t_1", person: "o-1", chatId: "cht-1", stage: "cleanup", existsCount: 0, confirmed: true }]);
 
     await act(async () => {
@@ -4151,9 +4156,14 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
     });
     await cht2Step3Entered.promise;
     expect(step3CallsA).toBe(2);
-    // Once cht-1 is pruned before persistChain advances, cht-2's queued pending snapshot persists without cht-1.
-    expect(events.some((e) => e.includes("cht-2:pending") && !e.includes("cht-1"))).toBe(true);
-    expect(events.indexOf("save:2:cht-1:cleanup")).toBeLessThan(events.indexOf("clear:1"));
+    // save:3 taking the very first slot after clear:1 proves cht-2 queued onto persistChain while clear:1 was held (ahead of
+    // cht-1's retirement flush), and exact equality proves the first save containing cht-2:pending excludes pruned cht-1.
+    expect(events.slice(0, 4)).toEqual([
+      "save:1:cht-1:pending",
+      "save:2:cht-1:cleanup",
+      "clear:1",
+      "save:3:cht-2:pending",
+    ]);
 
     await act(async () => {
       cht2Step3Gate.resolve();
