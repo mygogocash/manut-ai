@@ -121,6 +121,7 @@ import { plan } from "./ja/plan";
 import { plans } from "./ja/plans";
 import { plug } from "./ja/plug";
 import { pn } from "./ja/pn";
+import { powers } from "./ja/powers";
 import { pr } from "./ja/pr";
 import { proj } from "./ja/proj";
 import { prov } from "./ja/prov";
@@ -322,6 +323,7 @@ export const ja: Record<Key, string> = {
   ...plans,
   ...plug,
   ...pn,
+  ...powers,
   ...pr,
   ...proj,
   ...prov,

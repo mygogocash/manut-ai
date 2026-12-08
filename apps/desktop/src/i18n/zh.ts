@@ -121,6 +121,7 @@ import { plan } from "./zh/plan";
 import { plans } from "./zh/plans";
 import { plug } from "./zh/plug";
 import { pn } from "./zh/pn";
+import { powers } from "./zh/powers";
 import { pr } from "./zh/pr";
 import { proj } from "./zh/proj";
 import { prov } from "./zh/prov";
@@ -322,6 +323,7 @@ export const zh: Record<Key, string> = {
   ...plans,
   ...plug,
   ...pn,
+  ...powers,
   ...pr,
   ...proj,
   ...prov,

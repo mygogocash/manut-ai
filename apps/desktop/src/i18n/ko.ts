@@ -121,6 +121,7 @@ import { plan } from "./ko/plan";
 import { plans } from "./ko/plans";
 import { plug } from "./ko/plug";
 import { pn } from "./ko/pn";
+import { powers } from "./ko/powers";
 import { pr } from "./ko/pr";
 import { proj } from "./ko/proj";
 import { prov } from "./ko/prov";
@@ -322,6 +323,7 @@ export const ko: Record<Key, string> = {
   ...plans,
   ...plug,
   ...pn,
+  ...powers,
   ...pr,
   ...proj,
   ...prov,

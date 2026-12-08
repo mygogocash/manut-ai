@@ -2178,6 +2178,11 @@ export class HttpHost {
       "team.removal": (p) => this.memberRemoval(p.member, p.shop),
       "team.removalDecision": (p) => this.decideMemberRemoval(p.approval, p.approve, p.shop),
       "team.remove": (p) => this.removeMember(p.member, p.approval, p.shop),
+      // A member's powers set to Never (item 237m) are kept by Practice only until the API keeps a choice for each member and its
+      // workers read it in `decide`: answered as no such op, so the member's page offers no choice here rather than one the
+      // members would not keep.
+      "team.powers": () => { throw new OpError("unknown_op", t("rt.notFound")); },
+      "team.setPower": () => { throw new OpError("unknown_op", t("rt.notFound")); },
       // What the team knows: the shop's facts, read and changed with the owner's session (memory.ts). Held in the page that asked,
       // and in no read of the shop that is kept.
       ...memoryHandlers(this.ownerLink()),

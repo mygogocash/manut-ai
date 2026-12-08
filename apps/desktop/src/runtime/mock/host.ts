@@ -75,6 +75,10 @@ import { bytesOf } from "../../sessions/attach";
 import { getHost } from "../../sessions/host";
 import { t } from "../../i18n";
 import { OpError } from "../opError";
+import { chosenAnswer, decide, powersOf, type Connection } from "@manut/member-grants";
+import { powerWords } from "../powerWords";
+import type { MemberPowers, PowerChoice } from "../mission";
+import { PracticePowers, PowersNotSaved } from "./powers";
 
 export { OpError } from "../opError";
 
@@ -107,7 +111,18 @@ interface Wait {
   qids?: string[];
   /** Asked by the coding agent Buddy answers through: the agent's own request id, which the answer goes back to. */
   agent?: string;
+  /** The member's power the ask is for, and the workspace it was asked in (item 237m): setting that power to Never withdraws it. */
+  power?: { bot: string; id: string; shop: string };
 }
+
+/** The power of each member's staged ask (`/approve`, item 237m), as @manut/member-grants names it, so `decide` reads the member's
+ *  choice for it. Only the members the owner can choose for are here: Buddy asks nothing of its own, and Kit's asks follow its own
+ *  dial (`kitDecide`). */
+const STAGED_ASK_POWER: Readonly<Record<string, string>> = { nam: "reply_customers", pim: "publish_posts", ton: "send_books" };
+/** The members whose powers the owner chooses in Practice. */
+export const CHOOSING_MEMBERS: readonly string[] = Object.keys(STAGED_ASK_POWER);
+/** Practice's sample sign-ins are long past their practice days, so `decide` answers a write as an ask, as the staged ask shows it. */
+const PRACTICE_SIGN_IN: Connection = { connected: true, connectedAt: 0, practiceDays: 0 };
 interface Folder {
   bot: string;
   cwd: string;
@@ -194,6 +209,8 @@ export interface MockHostOptions {
   pace?: number;
   /** What answers Buddy (buddy.ts). None: a computer with no coding agent, where Buddy says what to install. */
   buddy?: BuddyMind;
+  /** Where the person's own workspace keeps its members' choices (item 237m); `localStorage` unless a test hands in its own. */
+  powersStore?: Pick<Storage, "getItem" | "setItem">;
 }
 
 export class MockHost {
@@ -246,6 +263,8 @@ export class MockHost {
   private consent = new PracticeConsent(OWN_SHOP, 0);
   /** Per-workspace answer style (tone, length, bounded instructions) for Settings › How Manut answers (item 237x). */
   private answerStyle = new PracticeAnswerStyle(OWN_SHOP, HELPED_SHOP, 0);
+  /** Each member's powers as the owner chose them, by workspace (item 237m). */
+  private readonly powers: PracticePowers;
 
   /** What answers Buddy: the person's own coding agent (buddy.ts). */
   private readonly mind: BuddyMind;
@@ -256,6 +275,7 @@ export class MockHost {
     this.now = opts.now ?? (() => Date.now() / 1000);
     this.pace = opts.pace ?? 1;
     this.mind = opts.buddy ?? new AgentBuddy(() => NO_AGENTS);
+    this.powers = "powersStore" in opts ? new PracticePowers(opts.powersStore) : new PracticePowers();
     this.reset();
     // what answers Buddy changed (an agent installed or removed): the model line says so at the next read of the team
     this.mind.onWho(() => {
@@ -337,6 +357,7 @@ export class MockHost {
     this.google = new PracticeGoogle(boot, readPracticeGoogleStart());
     this.consent = new PracticeConsent(OWN_SHOP, boot);
     this.answerStyle = new PracticeAnswerStyle(OWN_SHOP, HELPED_SHOP, boot);
+    this.powers.reset();
     this.routines = ROUTINE_SEED.map((input) => {
       const made = createRoutine(input);
       if (!made.ok) throw new Error(`the staged routine "${input.name}" was refused: ${made.reason}`);
@@ -397,6 +418,10 @@ export class MockHost {
       case "team.resumeMember":
       case "jobs.stop":
         throw new OpError("not_yet", HELPED_REFUSAL);
+      // What a member may do is the owner's to choose (item 237m), and a helper neither reads nor changes it.
+      case "team.powers":
+      case "team.setPower":
+        throw new OpError("not_owner", t("powers.notOwner"));
     }
     return undefined;
   }
@@ -785,7 +810,7 @@ export class MockHost {
     this.ev(key, "bot.status", { status: this.bots[bot].status, running: true });
     this.ev(key, "turn.start");
     const demo = DEMO_COMMANDS.find((c) => text === c || text.startsWith(`${c} `));
-    if (demo === "/approve") return this.scriptApproval(key);
+    if (demo === "/approve") return this.scriptApproval(key, shop);
     if (demo === "/clarify") return this.scriptClarify(key);
     if (demo === "/interview") return this.scriptInterview(key);
     if (demo === "/delegate") return this.scriptDelegate(key);
@@ -953,18 +978,87 @@ export class MockHost {
     ]);
   }
 
-  private scriptApproval(key: string): void {
+  private scriptApproval(key: string, shop: string): void {
     const request_id = this.nextId("approval");
+    const bot = splitKey(key)[0];
+    const power = Object.hasOwn(STAGED_ASK_POWER, bot) ? { bot, id: STAGED_ASK_POWER[bot]!, shop } : undefined;
     this.schedule(key, [
       [100, () => this.ev(key, "status", { text: APPROVAL_SEED.status })],
       [
         300,
         () => {
-          this.pending.set(request_id, { key, kind: "approval" });
+          // The member's choice is read now, as the ask would be made (item 237m): a power set to Never makes no ask and does
+          // nothing, and the member says why in its chat.
+          if (power && this.neverNow(power)) {
+            this.say(key, this.neverLine(power.id));
+            return this.endTurn(key, "done");
+          }
+          this.pending.set(request_id, { key, kind: "approval", ...(power ? { power } : {}) });
           this.ev(key, "approval.request", { request_id, title: APPROVAL_SEED.title, command: APPROVAL_SEED.command, choices: [...CHOICES] });
         },
       ],
     ]);
+  }
+
+  /** Whether the member's power is set to Never in that workspace now, by `decide` reading the record as it stands (item 237m). */
+  private neverNow(p: NonNullable<Wait["power"]>): boolean {
+    const d = decide(p.bot, p.id, PRACTICE_SIGN_IN, this.nowMs(), undefined, this.powers.read(p.shop, p.bot));
+    return d.answer === "refused" && d.reason === "never";
+  }
+
+  /** What a member says when a power it was about to ask for is set to Never. */
+  private neverLine(power: string): string {
+    const words = powerWords(power);
+    return words ? t("powers.saidNever", { power: t(words) }) : t("powers.saidNeverAny");
+  }
+
+  /** Withdraws an ask whose power is now Never: it stops waiting (its card says so), so no answer can approve it, and the member's
+   *  turn ends having done nothing. Taken out of `pending` first, so an answer that arrives after is `not_found`. */
+  private withdrawNever(id: string, w: Wait): string {
+    this.pending.delete(id);
+    const line = this.neverLine(w.power!.id);
+    this.ev(w.key, "prompt.expired", { request_id: id, reason: "cancelled", note: t("powers.withdrawn") });
+    this.say(w.key, line);
+    this.endTurn(w.key, "done");
+    return line;
+  }
+
+  /** The member whose powers the owner chooses, in the workspace the request names: owner only, as `helpedView` refuses a helper's. */
+  private choosingMember(p: { member?: unknown; shop?: unknown }): string {
+    if (typeof p.shop === "string" && p.shop !== this.shop) throw new OpError("shop_moved", t("team.shopMoved"));
+    const member = typeof p.member === "string" ? p.member : "";
+    if (!CHOOSING_MEMBERS.includes(member) || !Object.hasOwn(this.bots, member)) throw new OpError("not_found", t("team.members.notOn"));
+    return member;
+  }
+
+  private powersView(member: string): MemberPowers {
+    const kept = this.powers.read(this.shop, member);
+    // Read through the package's own reading, so the page shows exactly what `decide` will read.
+    return { member, never: powersOf(member).filter((c) => chosenAnswer(c, kept) === "never").map((c) => c.id) };
+  }
+
+  private setPower(p: { member?: unknown; power?: unknown; answer?: unknown; shop?: unknown }): MemberPowers {
+    const member = this.choosingMember(p);
+    const power = typeof p.power === "string" ? p.power : "";
+    const answer = p.answer;
+    if (answer !== "ask" && answer !== "never") throw new OpError("bad_request", t("powers.notOffered"));
+    const shop = this.shop;
+    let chose;
+    try {
+      chose = this.powers.choose(shop, member, power, answer as PowerChoice);
+    } catch (e) {
+      if (e instanceof PowersNotSaved) throw new OpError("unavailable", t("powers.notSaved"));
+      throw e;
+    }
+    if (!chose.ok) throw new OpError(chose.reason === "not_offered" ? "not_offered" : "not_found", t("powers.notOffered"));
+    if (answer === "never") {
+      // Each turn's own end clears what else it waited on, so an ask already gone with its turn is not withdrawn twice.
+      for (const [id, w] of [...this.pending]) {
+        if (this.pending.has(id) && w.power && w.power.bot === member && w.power.id === power && w.power.shop === shop) this.withdrawNever(id, w);
+      }
+    }
+    this.broadcast({ event: "bots.update", bot: member });
+    return this.powersView(member);
   }
 
   private resumeApproval(key: string, choice: ApprovalChoice): void {
@@ -1112,6 +1206,9 @@ export class MockHost {
       if (!CHOICES.includes(p.choice)) throw new OpError("bad_request", "bad choice");
       const wait = this.pending.get(id);
       if (!wait || wait.key !== key || wait.kind !== "approval") throw new OpError("not_found", `no pending approval ${id}`);
+      // Checked again as it is answered (item 237m): a Never set while the ask waited, here or in another window, means a yes does
+      // nothing. A no is taken as usual.
+      if (wait.power && p.choice !== "deny" && this.neverNow(wait.power)) throw new OpError("never", this.withdrawNever(id, wait));
       this.pending.delete(id);
       this.resumeApproval(key, p.choice);
       return {};
@@ -1498,6 +1595,9 @@ export class MockHost {
       }
       return this.teamState();
     },
+    // A member's powers as the owner chose them (item 237m): Never, or back to Asks first, for each write of Nam, Pim and Ton.
+    "team.powers": (p) => this.powersView(this.choosingMember(p)),
+    "team.setPower": (p) => this.setPower(p),
     // Practice's sample team is fixed, so it offers no member to add and none to remove (its team state has no `templates`).
     // Choosing the team is the connected runtime's, where the owner adds each member from its template (item 237e).
     "team.add": () => { throw new OpError("not_yet", t("rt.notYet")); },
