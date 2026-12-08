@@ -269,6 +269,54 @@ export const JOB_SEED: readonly JobSeed[] = [
       step("email.send × 5", "5 accepted", 2_000),
     ],
   },
+  // Two jobs that ended badly (item 237o), so what a job offers next can be seen and tried: one whose send failed and sent
+  // nothing, and one that sent part of its messages. Neither is retried by itself; each waits for the owner's press.
+  {
+    id: "deposit-reminder",
+    title: "Deposit reminder to Kla",
+    goal: "Remind Kla that the deposit for the logo project is due.",
+    again: null,
+    bot: "nam",
+    steps: [
+      ["proposed", 2 * HOUR + 20 * MIN],
+      ["approved", 2 * HOUR + 15 * MIN],
+      ["failed", 2 * HOUR + 15 * MIN],
+    ],
+    summary: "Nam wrote Kla a reminder about the deposit, and after you approved it the email server refused it. Nothing was sent.",
+    recipients: [{ name: "Kla", status: "failed" }],
+    costSatang: 18,
+    tookSeconds: 12,
+    trace: [
+      step("invoices.find", "deposit for the logo project, due Friday", 600),
+      step("draft_reply", `${STANDARD}, 402 tokens`, 9_800, { costSatang: 18, tokens: 402 }),
+      step("email.send", "the email server refused it, nothing was sent", 1_400, { result: "fail" }),
+    ],
+  },
+  {
+    id: "thank-you-notes",
+    title: "Thank-you notes to 3 clients",
+    goal: "Thank the clients whose projects finished this week.",
+    again: "a project finishes",
+    bot: "nam",
+    steps: [
+      ["proposed", 26 * HOUR],
+      ["approved", 25 * HOUR],
+      ["partly", 25 * HOUR],
+    ],
+    summary: "Nam wrote 3 thank-you notes and sent them after you approved. 2 were delivered; the one to June bounced.",
+    recipients: [
+      { name: "Fon", status: "delivered" },
+      { name: "Gift", status: "read" },
+      { name: "June", status: "failed" },
+    ],
+    costSatang: 52,
+    tookSeconds: 31,
+    trace: [
+      step("projects.list", "3 finished this week", 700),
+      step("draft_reply", `${STANDARD}, 1,180 tokens`, 24_000, { costSatang: 52, tokens: 1_180 }),
+      step("email.send × 3", "2 of 3 accepted; June's address bounced", 1_600, { result: "fail" }),
+    ],
+  },
 ];
 
 /** An event as it is staged: `ago` is the seconds before the runtime started. */

@@ -25,6 +25,7 @@ export const canvas: Record<keyof typeof en, string> = {
   "canvas.st.failed": "失敗: {words}",
   "canvas.st.stopped": "停止: {words}",
   "canvas.st.planned": "予定: {words}",
+  "canvas.st.skipped": "スキップ: {words}",
   "canvas.askStep": "あなたの許可を待っています",
   "canvas.openNeeds": "リクエストを開く",
   "canvas.needsHint": "リクエストは「対応が必要」にあります。あなたが答えるまで何も送られません。",
