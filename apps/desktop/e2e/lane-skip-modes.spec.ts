@@ -79,6 +79,7 @@ for (const c of CASES) {
     await page.keyboard.press("Escape");
     await expect(card).toHaveCount(0);
     await expect(mode).toHaveText(c.ask);
+    await expect(mode).toBeFocused();
     await expect(page.getByTestId("session-skip-mark")).toHaveCount(0);
     // Cancel leaves it too
     await mode.click();

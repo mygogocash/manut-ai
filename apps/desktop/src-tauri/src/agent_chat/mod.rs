@@ -195,9 +195,12 @@ fn codex_mode(mode: &str) -> Option<(&'static str, &'static str)> {
     }
 }
 
-/// The mode a Codex thread reports (approval policy and sandbox type), when it is one of ours.
+/// The mode a Codex thread reports (approval policy and sandbox type), when it is one of ours. Full access is never read
+/// from a thread (item 355): a thread reports its mode only as it starts or resumes, and none starts in Full access
+/// ([`Codex::starting_in`]), so `never` with `dangerFullAccess` there is Codex's own configuration, said as the agent's own
+/// (src/sessions/ownSetting.ts). Full access chosen in the lane is said by the adapter as it takes it (`Input::Mode`).
 fn codex_mode_of(policy: &str, sandbox: &str) -> Option<&'static str> {
-    modes_for("codex").iter().copied().find(|m| codex_mode(m) == Some((policy, sandbox)))
+    modes_for("codex").iter().copied().filter(|m| !skips_every_ask("codex", m)).find(|m| codex_mode(m) == Some((policy, sandbox)))
 }
 
 /// One entry of `session.commands`: a command or skill the agent itself reported, typed after `prefix`.
@@ -855,10 +858,11 @@ mod tests {
     }
 
     #[test]
-    fn codex_full_access_is_never_with_no_sandbox_both_ways() {
+    fn codex_full_access_is_never_with_no_sandbox_and_never_read_back_from_a_thread() {
         assert_eq!(codex_mode("full-access"), Some(("never", "dangerFullAccess")));
-        assert_eq!(codex_mode_of("never", "dangerFullAccess"), Some("full-access"));
-        for m in modes_for("codex") {
+        // a thread that reports never with no sandbox runs Codex's own configuration: never read back as the lane's Full access
+        assert_eq!(codex_mode_of("never", "dangerFullAccess"), None);
+        for m in modes_for("codex").iter().filter(|m| !skips_every_ask("codex", m)) {
             let (p, s) = codex_mode(m).unwrap();
             assert_eq!(codex_mode_of(p, s), Some(*m));
         }

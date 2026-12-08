@@ -1650,8 +1650,8 @@ mod tests {
         let st = run(&mut x, &[r#"{"id":2,"result":{"thread":{"id":"t"},"model":"m","approvalPolicy":"on-request","sandbox":{"type":"readOnly"}}}"#.into()]);
         let _ = st;
         assert_eq!(codex_mode_of("on-request", "readOnly"), Some("read-only"));
-        // item 355: never with no sandbox is manut's Full access now, marked on the lane while it is on
-        assert_eq!(codex_mode_of("never", "dangerFullAccess"), Some("full-access"));
+        // item 355: a thread's never with no sandbox is still Codex's own configuration, not the lane's Full access
+        assert_eq!(codex_mode_of("never", "dangerFullAccess"), None);
         let st = run(&mut x, &[r#"{"method":"thread/tokenUsage/updated","params":{"threadId":"t","turnId":"u","tokenUsage":{"last":{"totalTokens":41250,"inputTokens":41000,"cachedInputTokens":0,"outputTokens":250,"reasoningOutputTokens":0},"total":{"totalTokens":90000,"inputTokens":1,"cachedInputTokens":0,"outputTokens":1,"reasoningOutputTokens":0},"modelContextWindow":258400}}}"#.into()]);
         assert_eq!(of(&st.events, "session.usage")[0], &json!({"event": "session.usage", "used": 41250, "max": 258400}));
         let st = run(&mut x, &[r#"{"id":4,"result":{"data":[{"cwd":"/w/proj","skills":[{"name":"review","description":"Long text","shortDescription":"Review a change","enabled":true,"path":"/home/u/.codex/skills/review/SKILL.md","scope":"user"},{"name":"off","description":"x","enabled":false,"path":"/p","scope":"user"}],"errors":[]}]}}"#.into()]);

@@ -548,6 +548,12 @@ function SessionApproval({ rec, modes: showModes = true }: { rec: SessionRec; mo
   const modes = showModes ? getSessions().modesFor(rec.id) : [];
   // the mode that skips every ask the person picked, waiting on its card (item 355); null while no card is open
   const [asking, setAsking] = useState<string | null>(null);
+  // the chip, which takes the focus back on every way out of the card: the menu row that opened it went with the menu
+  const chip = useRef<HTMLSpanElement>(null);
+  const closeCard = () => {
+    setAsking(null);
+    requestAnimationFrame(() => chip.current?.querySelector<HTMLButtonElement>("button[data-testid]")?.focus());
+  };
   const pick = (m: string) => {
     if (skipsEveryAsk(rec.agent, m) && !getSessions().skipConfirmed(rec.id)) setAsking(m);
     else void getSessions().setMode(rec.id, m);
@@ -568,13 +574,14 @@ function SessionApproval({ rec, modes: showModes = true }: { rec: SessionRec; mo
       <SkipCard
         agent={rec.agent}
         mode={asking}
-        onCancel={() => setAsking(null)}
+        onCancel={closeCard}
         onConfirm={() => {
-          setAsking(null);
+          closeCard();
           void getSessions().confirmSkip(rec.id, asking);
         }}
       />
     )}
+    <span ref={chip} className="ss-skip-anchor">
     <ApprovalMenu
       modes={helper ? [] : modes}
       agent={rec.agent}
@@ -605,6 +612,7 @@ function SessionApproval({ rec, modes: showModes = true }: { rec: SessionRec; mo
         )
       }
     />
+    </span>
     </>
   );
 }

@@ -2,8 +2,9 @@
 // policy and sandbox, as the agent itself reported them in `session.info` (Codex `approval: never`,
 // `sandbox: dangerFullAccess`; Claude Code's `permissionMode`). Read-only: these values are only recognised to say
 // so in plain words. manut never sends or writes these spellings itself (controls.ts holds the modes it offers). Since item 355
-// a coding lane's own Bypass (`bypassPermissions`) and Full access (`full-access`, reported as `never` with `dangerFullAccess`)
-// are modes manut offers, so once one is the mode in force this says nothing and the chip, the header and the row name it.
+// a coding lane's Bypass (`bypassPermissions`) and Full access (`full-access`) are modes manut offers, so once one is the mode in
+// force this says nothing and the chip and the header name it. A Codex thread that reports `never` with `dangerFullAccess` as it
+// starts is still its own configuration (the shell's `codex_mode_of` never reads it as Full access), said here as before.
 import { t } from "../i18n";
 import { MODES } from "./controls";
 
