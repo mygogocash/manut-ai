@@ -431,3 +431,111 @@
   background: var(--aui-subtle);
   white-space: pre-wrap;
 }
+
+/* A lane in the list as one row of one line (item 353, LaneRowLine.tsx). Its height is the named LANE_ROW_PX (set as --lane-row-px on
+   the row) and nothing inside may make it taller: the title is cut with an ellipsis (its whole text is its tooltip), the branch gives
+   way after it, and the small parts keep their size. The Board's card (.lane-column) is not drawn by this and keeps its own styles. */
+.kitp .lane-rowed .lane-line {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: var(--lane-row-px, 40px);
+  min-width: 0;
+  overflow: hidden;
+}
+.kitp .lane-rowed .lane-line .rowl {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 100%;
+  min-height: 0;
+  padding-top: 0;
+  padding-bottom: 0;
+  flex-wrap: nowrap;
+  gap: 8px;
+  align-items: center;
+}
+.kitp .lane-rowed .lane-line .l1 {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kitp .lane-rowed .lane-line .lane-branch {
+  flex: 0 1 auto;
+  max-width: 160px;
+  min-width: 0;
+}
+.kitp .lane-rowed .lane-line .k-tag,
+.kitp .lane-rowed .lane-diff,
+.kitp .lane-rowed .lane-checks,
+.kitp .lane-rowed .lane-moved,
+.kitp .lane-rowed .lane-time {
+  flex: none;
+  white-space: nowrap;
+}
+.kitp .lane-rowed .lane-diff {
+  font-size: var(--fs-12);
+}
+.kitp .lane-rowed .lane-diff .add {
+  color: var(--aui-success);
+}
+.kitp .lane-rowed .lane-diff .del {
+  color: var(--aui-danger);
+}
+.kitp .lane-rowed .lane-checks[data-tone="ok"] {
+  color: var(--aui-success);
+}
+.kitp .lane-rowed .lane-checks[data-tone="fail"] {
+  color: var(--aui-danger);
+}
+.kitp .lane-rowed .lane-checks[data-tone="run"] {
+  color: var(--aui-info);
+}
+.kitp .lane-rowed .lane-moved {
+  display: inline-flex;
+  color: var(--aui-warning, var(--aui-muted));
+}
+.kitp .lane-rowed .lane-time {
+  font-size: var(--fs-12);
+}
+.kitp .lane-rowed .lane-chev,
+.kitp .lane-rowed .lane-next {
+  flex: none;
+}
+.kitp .lane-rowed .lane-chev {
+  width: 22px;
+  height: 22px;
+  border-radius: var(--r-sm);
+  color: var(--aui-muted);
+}
+.kitp .lane-rowed .lane-next {
+  padding: 2px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--aui-surface);
+  color: var(--ink);
+  font-size: var(--fs-12-5);
+  white-space: nowrap;
+}
+/* The menu's button sits in the row, always shown: it is the only place the row's actions are, so it is not hidden until hover. */
+.kitp .lane-rowed .lane-more-wrap {
+  flex: none;
+}
+.kitp .lane-rowed .lane-more {
+  position: static;
+  opacity: 1;
+}
+.kitp .lane-rowed .lane-details {
+  padding: 0 0 4px 26px;
+}
+.kitp .lane-rowed .banner.kitm {
+  margin: 4px 10px 8px;
+}
+/* The open lane's main-moved box (LaneMovedBox.tsx): it sits above the lane's chat outside the Code page, so it carries the panel's
+   own class for the banner's styles, and stands in from the lane's edges. */
+.kitp.lane-moved-box {
+  margin: 8px 12px 0;
+  max-height: 40vh;
+  overflow-y: auto;
+}

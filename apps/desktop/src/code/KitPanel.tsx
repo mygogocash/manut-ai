@@ -84,7 +84,7 @@ export interface KitPanelProps {
   onOpenPull?: LanesProps["onPull"];
   /** Ask Kit to fix a lane's failing checks (item 252). */
   onFixLane?: LanesProps["onFix"];
-  laneBack?: Pick<LanesProps, "backOpen" | "onBack" | "below" | "marks" | "away" | "onAway" | "jobOpen" | "onJob" | "onJobView">;
+  laneBack?: Pick<LanesProps, "root" | "backOpen" | "onBack" | "below" | "marks" | "away" | "onAway" | "jobOpen" | "onJob" | "onJobView" | "detailsOpen" | "onDetails">;
   onProject: (root: string) => void;
   onLevel: (level: KitLevel) => void;
   onAllow: (folder: string) => void;
@@ -271,7 +271,7 @@ export function codeProjects(cwds: readonly string[], added: readonly string[], 
  *  files back, then how far its branch is from its remote (item 146), then the note that the branch it was made from changed the
  *  files it changed (read in the lane's own folder for its own base, while that folder is on its branch), then Put up for review for
  *  a lane with a folder and a branch of its own. */
-function LaneBelow({ root, row, backOpen, onCloseBack }: { root: string; row: LaneRow; backOpen: boolean; onCloseBack: () => void }) {
+function LaneBelow({ root, row, board, backOpen, onCloseBack }: { root: string; row: LaneRow; board: boolean; backOpen: boolean; onCloseBack: () => void }) {
   // a lane that can no longer bring its files back (a turn began, or they were brought back) shuts its panel for good
   useEffect(() => {
     if (backOpen && !row.canBringBack) onCloseBack();
@@ -285,9 +285,10 @@ function LaneBelow({ root, row, backOpen, onCloseBack }: { root: string; row: La
     <>
       {backOpen && row.canBringBack ? <BringBack id={row.id} onClose={onCloseBack} /> : null}
       {own && row.worktree && <LaneSync worktree={row.worktree} mark={`${row.status}:${row.lastAt ?? 0}`} />}
-      {note && <MainMoved root={root} {...(row.dir ? { dir: row.dir } : {})} base={note.base} branch={note.branch} lane={row.id} />}
-      {own && row.worktree && <LaneReview root={root} worktree={row.worktree} branch={own.branch} title={row.title} />}
-      {own && row.worktree && <LaneFolderRemove worktree={row.worktree} status={row.status} />}
+      {/* the list's row holds these three itself, in its menu (item 353, LaneRowLine.tsx); the Board's card still draws them */}
+      {board && note && <MainMoved root={root} {...(row.dir ? { dir: row.dir } : {})} base={note.base} branch={note.branch} lane={row.id} />}
+      {board && own && row.worktree && <LaneReview root={root} worktree={row.worktree} branch={own.branch} title={row.title} />}
+      {board && own && row.worktree && <LaneFolderRemove worktree={row.worktree} status={row.status} />}
     </>
   );
 }
@@ -382,6 +383,8 @@ export function KitPanel({ onJobView }: { onJobView?: (job: string) => void } = 
   const rowMarks = useRowMarks();
   // the jobs (Ask several agents, item 102a) whose lanes are listed under their row
   const [jobsOpen, setJobsOpen] = useState<string[]>([]);
+  // the lanes whose details are shown under their row (item 353): this page's choice, kept apart from the lanes themselves
+  const [detailsFor, setDetailsFor] = useState<string[]>([]);
   // the time a turn has run moves while one does
   const now = useNow(lanes.some((l) => l.status === "working"), 1_000);
   // what a screen reader is told when a card turns into one that wants the person, followed in both views so a switch says nothing stale
@@ -446,15 +449,19 @@ export function KitPanel({ onJobView }: { onJobView?: (job: string) => void } = 
           if (showPull(pull.source, pull.repo, pull.number, root)) getStore().actions.openTasks();
         }}
         laneBack={{
+          // the live page gives the lanes the project's folder, so a row reads its main-moved mark and holds its review (item 353)
+          root,
           backOpen: backFor,
           onBack: (id) => setBackFor((now) => (now === id ? null : id)),
-          below: (row) => <LaneBelow root={root} row={row} backOpen={backFor === row.id} onCloseBack={closeBack} />,
+          below: (row, board) => <LaneBelow root={root} row={row} board={board} backOpen={backFor === row.id} onCloseBack={closeBack} />,
           marks: rowMarks,
           away: awayOpen,
           onAway: () => setAwayOpen((v) => !v),
           jobOpen: jobsOpen,
           onJob: (job) => setJobsOpen((cur) => (cur.includes(job) ? cur.filter((j) => j !== job) : [...cur, job])),
           onJobView,
+          detailsOpen: detailsFor,
+          onDetails: (id) => setDetailsFor((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id])),
         }}
         onProject={setCodeProject}
         onLevel={(level) => updateKitProjects((x) => setLevel(x, root, level))}

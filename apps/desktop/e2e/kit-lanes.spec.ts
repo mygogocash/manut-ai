@@ -7,6 +7,7 @@
 // calls; the first test starts one from the menu itself, as a person does.
 import { expect, test, type Page } from "@playwright/test";
 import { codeTab, openCode } from "./start";
+import { showDetails } from "./lane-rows";
 
 const ROOT = "/home/you/code/northlight-portal";
 /** Where the mock shell makes this project's lanes' folders, as lane.rs names them. */
@@ -91,6 +92,7 @@ test("the + menu's Chat with Kit starts a lane: a New session chat in the chip's
   const id = await page.evaluate(() => (window as any).__manutSessions.getState().list[0].id as string);
   const row = lane(page, id);
   await expect(row).toContainText("Add a PromptPay QR to the checkout");
+  await showDetails(page, id);
   await expect(row).toContainText("Kit · Claude Code");
   await expect(row.getByTestId("lane-branch")).toHaveText("kit/add-promptpay-qr-checkout");
   await expect(page.getByTestId(`session-${id}`)).toHaveCount(0);
@@ -141,6 +143,7 @@ test("a lane gets a branch and a folder of its own, made from the branch the dev
   await expect(row.getByTestId("lane-branch")).toHaveText("kit/add-promptpay-qr-checkout");
   await expect(row.getByTestId("lane-branch")).toHaveAttribute("title", `Made from main, in a folder of its own: ${dir}. Kit never pushes or merges from here.`);
   await expect(row).toContainText("Add a PromptPay QR to the checkout");
+  await showDetails(page, id);
   await expect(row).toContainText("Kit · Claude Code");
 });
 
@@ -162,6 +165,7 @@ test("is Checked only after a run whose output says its tests passed, with their
   // the turn ends while the person is on the Code page, so the lane is not looked at (item 167b) and its line says when it finished first;
   // a turn that ended before the page changed was looked at, which e2e/lane-mark.spec.ts holds, so the words are optional here. The
   // stand-in agent edits one file (src/checkout.tsx) before it runs the tests, and the line says both, as the canvas's does
+  await showDetails(page, id);
   await expect(lane(page, id).getByTestId("lane-line")).toHaveText(/^(Finished at \d\d:\d\d\. )?Edited 1 file and ran 14 tests\.$/);
 });
 
@@ -172,7 +176,9 @@ test("is Tests failed after a run that failed, with how many, and which test", a
   const row = lane(page, id);
   await expect(row.getByTestId("lane-state")).toHaveText("Tests failed");
   await expect(row.getByTestId("lane-state")).toHaveAttribute("data-mark", "err");
+  await showDetails(page, id);
   await expect(row.getByTestId("lane-line")).toHaveText(/^(Finished at \d\d:\d\d\. )?1 of 14 tests failed\. Nothing is live\.$/);
+  await showDetails(page, id);
   await expect(row.getByTestId("lane-failed")).toHaveText("promptpay > locks the amount into the QR");
 });
 
@@ -181,6 +187,7 @@ test("never says Checked for a run it could not read", async ({ page }) => {
   await send(page, id, "/kit unread");
   await openCode(page);
   await expect(lane(page, id).getByTestId("lane-state")).toHaveText("Not confirmed");
+  await showDetails(page, id);
   await expect(lane(page, id).getByTestId("lane-line")).toHaveText(/^(Finished at \d\d:\d\d\. )?Kit ran the tests, but the result could not be read\. Nothing is marked as passed\.$/);
   await expect(page.getByTestId("lanes")).not.toContainText("Checked");
 });
@@ -193,6 +200,7 @@ test("is Working while the turn runs, names the step and the time, and says noth
   await expect(state).toHaveAttribute("data-mark", "run");
   await expect(state).toContainText("Running tests");
   await expect(state).toContainText(/\d+s/);
+  await showDetails(page, id);
   await expect(lane(page, id).getByTestId("lane-line")).toHaveText("Kit works on a separate branch. Nothing is live.");
   // the run ends, and its output says the tests passed
   await expect(state).toHaveText("Checked: 14 tests passed", { timeout: 10_000 });
@@ -204,6 +212,7 @@ test("is Needs you while Kit asks, and Answer Kit opens the lane", async ({ page
   await openCode(page);
   const row = lane(page, id);
   await expect(row.getByTestId("lane-state")).toHaveText("Needs you");
+  await showDetails(page, id);
   await expect(row.getByTestId("lane-line")).toContainText("Kit asks: Allow pnpm add qrcode?");
   await row.getByRole("button", { name: "Answer Kit" }).click();
   await expect(page.getByTestId("card-approval")).toBeVisible();
@@ -216,6 +225,7 @@ test("is Reverted after the turn is taken back, and the next turn is a lane at w
   await expect(lane(page, id).getByTestId("lane-state")).toHaveText("Checked: 14 tests passed");
   await page.evaluate((i) => (window as any).__manutSessions.rewind(i), id);
   await expect(lane(page, id).getByTestId("lane-state")).toHaveText("Reverted");
+  await showDetails(page, id);
   await expect(lane(page, id).getByTestId("lane-line")).toContainText("The files stay as they are.");
   await send(page, id, "/kit slow");
   await expect(lane(page, id).getByTestId("lane-state")).toContainText("Running tests");
@@ -261,6 +271,7 @@ test("a name that is taken gets a number, and a folder that is no repository get
   await expect(lane(page, b)).toBeVisible();
   await expect(lane(page, b).getByTestId("lane-branch")).toHaveCount(0);
   await send(page, b, "/kit slow");
+  await showDetails(page, b);
   await expect(lane(page, b).getByTestId("lane-line")).toHaveText("Kit is working in this folder. Nothing is live.");
 });
 
@@ -273,6 +284,7 @@ test("the lane's states are in the owner's language", async ({ page }) => {
   });
   await openCode(page);
   await expect(lane(page, id).getByTestId("lane-state")).toHaveText("测试未通过");
+  await showDetails(page, id);
   await expect(lane(page, id).getByTestId("lane-line")).toHaveText(/^(完成于 \d\d:\d\d。 )?14 个测试中有 1 个未通过。没有任何内容上线。$/);
 });
 
@@ -362,9 +374,13 @@ test("names each failing and passing pull request check on the lane row and top 
   const id = await startIn(page, "Add a PromptPay QR to the checkout.");
   await openCode(page);
   const row = lane(page, id);
+  await showDetails(page, id);
   await expect(row.getByTestId("lane-pr")).toHaveText("Pull request #12 (Open)");
+  await showDetails(page, id);
   await expect(row.getByTestId("lane-pr-checks")).toHaveText("lint failed. Tests passed.");
+  await showDetails(page, id);
   await expect(row.getByTestId("lane-pr-checks")).toHaveAttribute("data-tone", "fail");
+  await showDetails(page, id);
   await expect(row.getByTestId("lane-fix")).toHaveText("Ask Kit to fix it");
 
   // Opening the lane names the failing check in the top bar beside Merge too.

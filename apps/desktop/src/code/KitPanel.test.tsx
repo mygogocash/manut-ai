@@ -215,7 +215,7 @@ describe("the lanes", () => {
     const rewound = [{ event: "rewound", id: "m-1", text: "PromptPay QR at checkout" }].reduce((l, ev, i) => noteLane(l, ev, 1_000 + i), emptyLane());
     const reverted = laneRowOf({ rec: { id: "s1", agent: "claude", cwd: root, status: "running", promptTitle: "PromptPay QR at checkout", lane: { name: "kit/promptpay-qr", base: "main" } }, agent: "Claude Code", lane: rewound, turn: null, asks: [], canBringBack: true });
     const onBack = vi.fn();
-    const p = props({ lanes: [reverted], laneBack: { backOpen: "s1", onBack, below: (r) => createElement("p", { "data-testid": "under" }, `panel of ${r.id}`) } });
+    const p = props({ lanes: [reverted], laneBack: { backOpen: "s1", detailsOpen: ["s1"], onBack, below: (r) => createElement("p", { "data-testid": "under" }, `panel of ${r.id}`) } });
     expect(byId(p, "under").map((e) => e.props.children)).toEqual(["panel of s1"]);
     const link = byId(p, "lane-back")[0];
     expect(link.props["aria-expanded"]).toBe(true);

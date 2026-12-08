@@ -61,16 +61,21 @@ test("Board takes the page's width: in a wide window every column, and every lan
   // column was behind a scroll that macOS draws only while it moves.
   await page.setViewportSize({ width: 1440, height: 900 });
   const ids: string[] = [];
-  for (const [first, then] of [["Add a PromptPay QR to the checkout.", "/kit pass"], ["Round the price list to whole baht.", "/kit fail"], ["Explain how checkout works.", ""]] as const) {
+  // Each lane's turn is let finish before the next starts, so the columns hold settled states (all three in Checked or Tests
+  // failed, the last as "Not run yet"). A lane still working when the page is measured would fill another column of 280px,
+  // and a Board with more full columns than the window holds is allowed to scroll sideways.
+  const lanes = [["Add a PromptPay QR to the checkout.", "/kit pass", "checked"], ["Round the price list to whole baht.", "/kit fail", "checked"], ["Explain how checkout works.", "", "checked"]] as const;
+  for (const [first, then] of lanes) {
     const id = await startIn(page, first);
     if (then) await send(page, id, then);
+    await expect(page.getByTestId("session-status")).toHaveText("Ready");
     ids.push(id);
   }
   await openCode(page);
   await page.getByTestId("lane-view-board").click();
   const board = page.getByTestId("lane-board");
   await expect(board).toBeVisible();
-  for (const id of ids) await expect(board.getByTestId(`lane-${id}`)).toBeVisible();
+  for (const [n, id] of ids.entries()) await expect(page.getByTestId(`lane-column-${lanes[n][2]}`).getByTestId(`lane-${id}`)).toBeVisible();
   expect(await board.evaluate((b) => b.scrollWidth - b.clientWidth)).toBeLessThanOrEqual(1);
   for (const column of ["needs", "unseen", "working", "checked", "review", "merged", "removed"]) {
     await expect(page.getByTestId(`lane-column-${column}`).locator("h3")).toBeInViewport({ ratio: 1 });
