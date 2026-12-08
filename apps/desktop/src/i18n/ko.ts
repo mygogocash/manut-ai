@@ -97,6 +97,7 @@ import { menu } from "./ko/menu";
 import { mode } from "./ko/mode";
 import { move } from "./ko/move";
 import { mfeed } from "./ko/mfeed";
+import { alwoffer } from "./ko/alwoffer";
 import { mp } from "./ko/mp";
 import { nav } from "./ko/nav";
 import { nc } from "./ko/nc";
@@ -302,6 +303,7 @@ export const ko: Record<Key, string> = {
   ...mode,
   ...move,
   ...mfeed,
+  ...alwoffer,
   ...mp,
   ...nav,
   ...nc,

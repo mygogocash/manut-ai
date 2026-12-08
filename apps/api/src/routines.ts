@@ -137,7 +137,7 @@ const SESSION_ROUTES = new Set(["GET /v1/routines", "POST /v1/routines", "POST /
   "POST /v1/routines/resume", "POST /v1/routines/removal", "POST /v1/routines/removal/decision", "POST /v1/routines/remove",
   "POST /v1/team/pause", "POST /v1/team/resume", "POST /v1/questions/answer", "POST /v1/team/name", "POST /v1/team/face",
   "GET /v1/team/face", "POST /v1/routines/allowance",
-  "POST /v1/routines/allowance/revoke", ...Object.keys(MEMBER_ROUTES)]);
+  "POST /v1/routines/allowance/revoke", "POST /v1/routines/allowance/decline", ...Object.keys(MEMBER_ROUTES)]);
 
 /// The owner's three removal steps and the exact fields each takes (item 238b, docs/connected-writes.md, 2). The shop and
 /// the owner are the session's, so nothing else is read, and `{ routineId }` alone is refused.
@@ -228,7 +228,8 @@ export async function routinesRoute(request: Request, url: URL, env: RoutineEnv,
   const actor = ownerActor(caller);
   // The night-replies allowance is the owner's alone, from the owner's own session: it is answered here and never by
   // `change`, which the operator's routes share, so no operator route can turn it on for a shop.
-  if (route === "POST /v1/routines/allowance" || route === "POST /v1/routines/allowance/revoke") {
+  if (route === "POST /v1/routines/allowance" || route === "POST /v1/routines/allowance/revoke" ||
+      route === "POST /v1/routines/allowance/decline") {
     return allowanceChange(route, env, tenant, body, actor);
   }
   return change(route, env, tenant, body, actor);
@@ -240,12 +241,16 @@ export async function routinesRoute(request: Request, url: URL, env: RoutineEnv,
 /// press agreed to is written in the request itself, and anything more is refused rather than read. The rule is
 /// approval-core's (`grantAllowance`, `revokeAllowance`), applied in the shop's object with its audit entry in the same
 /// write. A helper never gets here (`owner_only` above), and the store refuses a helper's role again.
+/// `POST /v1/routines/allowance/decline` with exactly `{ routineId }` (item 237p) is the owner's Not now on the offered
+/// allowance: it grants and revokes nothing, and only rests the offer (`@manut/member-grants`' offer.ts).
 async function allowanceChange(route: string, env: RoutineEnv, tenant: string, body: Record<string, unknown>,
   actor: AuditActor): Promise<Response> {
   // The allowance names who granted it as a decision would name its decider: the owner's linked account, or the shop's
   // own session.
   const grantedBy = actor.kind === "owner" && actor.id ? actor.id : "owner";
   const granting = route === "POST /v1/routines/allowance";
+  // Not now on the offered allowance (item 237p) takes exactly `{ routineId }` and records only the decline.
+  const declining = route === "POST /v1/routines/allowance/decline";
   // A grant may name the night window the owner confirmed (`from` and `to`, both or neither): the store grants only while the
   // routine still holds exactly that window, so hours changed from another screen are never covered unseen.
   const named = granting && "from" in body ? ["routineId", "scope", "from", "to"] : ["routineId", "scope"];
@@ -259,7 +264,8 @@ async function allowanceChange(route: string, env: RoutineEnv, tenant: string, b
   const answer = granting
     ? await routineWrite(env, tenant, "/routines/allowance/grant", { routineId: body.routineId, role: "owner",
       grantedBy, nowMs, actor, ...(named.length === 4 ? { from: body.from, to: body.to } : {}) })
-    : await routineWrite(env, tenant, "/routines/allowance/revoke", { routineId: body.routineId, nowMs, actor });
+    : await routineWrite(env, tenant, declining ? "/routines/allowance/decline" : "/routines/allowance/revoke",
+      { routineId: body.routineId, nowMs, actor });
   // The store's 403 is a helper's role, which this route never sends; it is passed on as the store said it.
   if (answer?.status === 403) {
     await answer.body?.cancel();

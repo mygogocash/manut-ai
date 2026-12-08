@@ -555,7 +555,7 @@ describe("a shop the person owns", () => {
     schedules: [],
     attention: [],
     team: { paused: true, since: NOW - 120_000, members: ["pim", "ton"], names: { pim: "Mook" }, faceRevs: { pim: 7 } },
-    routines: [{ id: "rt-1", name: "Weekly post", action: "send", member: "pim", when: "Every Monday at 10:00", timeZone: "Asia/Bangkok", asksFirst: true, paused: false, next: NOW + 3_600_000, trigger: { kind: "weekly", weekdays: [1], at: "10:00", extra: "RAW-TRIGGER-SECRET" }, allowance: null, allowable: false }],
+    routines: [{ id: "rt-1", name: "Weekly post", action: "send", member: "pim", when: "Every Monday at 10:00", timeZone: "Asia/Bangkok", asksFirst: true, paused: false, next: NOW + 3_600_000, trigger: { kind: "weekly", weekdays: [1], at: "10:00", extra: "RAW-TRIGGER-SECRET" }, allowance: null, allowable: false, allowanceOffer: false }],
     questions: [{ id: "q1", text: "What is the one thing customers ask you most?" }],
   });
   const owned = (): ShopSnapshot => ({

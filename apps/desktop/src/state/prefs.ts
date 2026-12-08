@@ -225,6 +225,7 @@ export function initialState(): AppState {
       hello: null,
       addMemberDraft: null,
       customizeTab: null,
+      customizeNight: null,
       firstRunAsk,
     },
   };
