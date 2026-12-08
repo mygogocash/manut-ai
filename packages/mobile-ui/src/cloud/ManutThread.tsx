@@ -937,7 +937,7 @@ function Settled({ s, ask, outcome, now }: { s: AppStrings; ask: Ask; outcome: A
   // What the card said, with its fallbacks for a request that carries no text, so a settled entry still names the action.
   const words = askParts(s, ask).words;
   return (
-    <div className="box" style={{ padding: "10px 12px", display: "flex", flexDirection: "column", gap: 4 }} data-testid="companion-settled" data-ask={ask.approval.record.request.id}>
+    <div className="box" tabIndex={-1} style={{ padding: "10px 12px", display: "flex", flexDirection: "column", gap: 4 }} data-testid="companion-settled" data-ask={ask.approval.record.request.id}>
       <span className="mut" style={{ fontSize: 12.5 }}>
         {ask.shop.name}
       </span>

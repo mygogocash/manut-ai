@@ -3,6 +3,7 @@
 // second delivery does nothing (settle-once), two workspaces with the same request id never collide, pass-on note limit
 // and limit plus one, offline read-only enforcement, erasure-race protection on the offline copy, and keyboard focus return.
 import { decodeRecord, encodeRecord, encodeStanding } from "@manut/approval-core";
+import { memoryVault, systemTimers, type MacBackend } from "@manut/machine-client";
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -11,6 +12,7 @@ import {
   AskCard,
   cloudClient,
   companionApi,
+  createCloudControlsFactory,
   decideAsk,
   decodeApprovals,
   ManutThread,
@@ -28,10 +30,14 @@ import {
   type CloudReply,
   type CloudRequest,
   type CloudWorkspace,
+  type MobileHost,
   type OfflineEntry,
   type OfflineStore,
 } from "../src";
+import { mfeed as feedEn } from "../../../apps/desktop/src/i18n/en/mfeed";
+import { PhoneFrame } from "../src/frame";
 import { OfflineStorage } from "../src/offline/OfflineStorage";
+import { createMemoryPrefsStore } from "../src/prefsSchema";
 import { phoneStrings, phoneWords } from "./words";
 
 const T0 = Date.parse("2026-12-05T03:00:00Z");
@@ -933,5 +939,151 @@ describe("shared ManutThread pass-on bounds, offline lock and keyboard focus", (
     } finally {
       spy.mockRestore();
     }
+  });
+});
+
+function nobodyBackend(): MacBackend {
+  return {
+    vault: memoryVault(),
+    timers: systemTimers,
+    now: () => Date.now(),
+    passkeys: { available: false, create: () => Promise.reject(new Error("none")), get: () => Promise.reject(new Error("none")) },
+    relay: async () => "on",
+    pair: async () => ({ ok: false, why: "bad_link" }),
+    connect: async () => ({ ok: false, end: { why: "refused" } }),
+  };
+}
+
+describe("PhoneFrame focus restoration and workspace-scoped daily briefs (#759 CodeRabbit)", () => {
+  it("restores focus when an approval refresh settles a focused approval without an offline event or voice engine", async () => {
+    const WS_A2: CloudWorkspace = { id: "t_a2", name: "Noi Studio", ownerName: "Noi", role: "owner", you: "o-a", ready: true };
+    let shopCalls = 0;
+    let settled = false;
+    let releaseRecheck: () => void = () => undefined;
+    const recheckGate = new Promise<void>((resolve) => {
+      releaseRecheck = resolve;
+    });
+    const host: MobileHost = {
+      YourMac: () => null,
+      // No voice engine (`cloudMayTalk` stays false) and online stays true (`cloudLive` stays true).
+      cloud: {
+        send: async (r) => {
+          if (r.path === "/v1/web/shops") {
+            shopCalls += 1;
+            if (shopCalls >= 2) await recheckGate;
+            return { status: 200, body: { shops: [WS_A, WS_A2] } };
+          }
+          if (r.path === "/v1/web/chat/companion") return { status: 200, body: { current: { id: "cmp-1", segment: 1, companion: true }, earlier: [] } };
+          if (r.path === "/v1/web/chat/threads/cmp-1") return { status: 200, body: { thread: { id: "cmp-1" }, messages: [], next: null } };
+          if (r.path === "/v1/web/chat/threads") return { status: 200, body: { threads: [] } };
+          if (r.path === "/v1/web/feed") return { status: 200, body: { posts: [], next: null } };
+          if (r.path === "/v1/web/approvals") {
+            if (r.query?.shop === WS_A2.id && !settled) {
+              // Triggers one deduplicated `ended()` -> `check()` recovery refresh after read 1.
+              return { status: 401, body: { error: "session_ended" } };
+            }
+            if (r.query?.shop === WS_A.id) {
+              if (r.query?.state === "open") {
+                return { status: 200, body: { state: "open", approvals: settled ? [] : [approval("req-focus", { text: "Send invoice #42" })] } };
+              }
+              return {
+                status: 200,
+                body: {
+                  state: "recent",
+                  approvals: settled
+                    ? [
+                        approval("req-focus", {
+                          text: "Send invoice #42",
+                          standing: {
+                            state: "decided",
+                            reason: "decided",
+                            decision: { requestId: "req-focus", optionId: "approve", seenRevision: 1, role: "owner", decidedBy: "o-a", decidedAt: T0 },
+                          },
+                        }),
+                      ]
+                    : [],
+                },
+              };
+            }
+            return { status: 200, body: { state: r.query?.state, approvals: [] } };
+          }
+          return { status: 200, body: {} };
+        },
+        forget: async () => true,
+        mayHaveSession: async () => true,
+      },
+    };
+    render(
+      <MobileHostProvider host={host}>
+        <PhoneFrame s={phoneStrings()} words={{ ...phoneWords, feed: feedEn }} backend={nobodyBackend()} practice={false} clock={() => T0} />
+      </MobileHostProvider>,
+    );
+    const ask = await screen.findByTestId("companion-ask");
+    const approveBtn = within(ask).getByRole("button", { name: appEn.approve });
+    approveBtn.focus();
+    expect(document.activeElement).toBe(approveBtn);
+    await waitFor(() => expect(shopCalls).toBeGreaterThanOrEqual(2));
+    // Refresh settles `req-focus` without any offline event; `cloudLive` stays true and `cloudMayTalk` stays false.
+    settled = true;
+    await act(async () => {
+      releaseRecheck();
+      await Promise.resolve();
+    });
+    const settledCard = await screen.findByTestId("companion-settled");
+    await waitFor(() => expect(document.activeElement).toBe(settledCard));
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
+  it("passes daily summaries to PhoneManutThread only when the active workspace is the companion workspace", async () => {
+    const WS_B_OWNED: CloudWorkspace = { id: "t_b_owned", name: "Khao Soi", ownerName: "Fon", role: "owner", you: "o-a", ready: true };
+    const prefs = createMemoryPrefsStore();
+    await prefs.update({ activeWorkspace: WS_B_OWNED.id });
+    const host: MobileHost = {
+      YourMac: () => null,
+      prefs,
+      controls: createCloudControlsFactory({ isOnline: () => true }),
+      cloud: {
+        send: async (r) => {
+          if (r.path === "/v1/web/shops") return { status: 200, body: { shops: [WS_A, WS_B_OWNED] } };
+          if (r.path === "/v1/web/chat/companion") return { status: 200, body: { current: { id: "cmp-1", segment: 1, companion: true }, earlier: [] } };
+          if (r.path === "/v1/web/chat/threads/cmp-1") return { status: 200, body: { thread: { id: "cmp-1" }, messages: [{ id: "m1", from: "buddy", text: "Hello from A", at: iso(T0 - 120_000) }], next: null } };
+          if (r.path === "/v1/web/chat/threads") return { status: 200, body: { threads: [] } };
+          if (r.path === "/v1/web/approvals") return { status: 200, body: { state: r.query?.state, approvals: [] } };
+          if (r.path === "/v1/web/feed") {
+            const posts =
+              r.query?.shop === WS_B_OWNED.id
+                ? [{ id: "sum-b", kind: "summary", member: "manut", at: iso(T0 - 60_000), text: "Workspace B brief only", opens: null, params: {} }]
+                : [{ id: "sum-a", kind: "summary", member: "manut", at: iso(T0 - 60_000), text: "Workspace A brief only", opens: null, params: {} }];
+            return { status: 200, body: { posts, next: null } };
+          }
+          return { status: 200, body: {} };
+        },
+        forget: async () => true,
+        mayHaveSession: async () => true,
+      },
+    };
+    render(
+      <MobileHostProvider host={host}>
+        <PhoneFrame s={phoneStrings()} words={{ ...phoneWords, feed: feedEn }} backend={nobodyBackend()} practice={false} clock={() => T0} />
+      </MobileHostProvider>,
+    );
+    const thread = await screen.findByTestId("companion-thread");
+    await within(thread).findByText("Hello from A");
+    // Home confirms Workspace B's feed (with its daily summary) has loaded, yet WS_A's companion thread does not draw it.
+    fireEvent.click(screen.getByTestId("shell-tab-home"));
+    await screen.findByTestId("home-feed");
+    expect(await screen.findAllByText("Workspace B brief only")).not.toHaveLength(0);
+    fireEvent.click(screen.getByTestId("shell-tab-manut"));
+    expect(within(thread).queryByTestId("companion-brief")).toBeNull();
+    expect(within(thread).queryByText("Workspace B brief only")).toBeNull();
+
+    // Switching the active workspace back to WS_A (the companion workspace) shows WS_A's own summary in the thread.
+    fireEvent.click(screen.getByTestId("shell-tab-more"));
+    fireEvent.click(await screen.findByTestId("more-settings"));
+    const group = await screen.findByTestId("settings-workspaces");
+    fireEvent.click(within(group).getByText(WS_A.name));
+    fireEvent.click(screen.getByTestId("settings-close"));
+    fireEvent.click(screen.getByTestId("shell-tab-manut"));
+    expect(await within(thread).findByText("Workspace A brief only")).toBeTruthy();
   });
 });

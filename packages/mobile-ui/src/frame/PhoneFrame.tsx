@@ -276,10 +276,14 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   const cloudOn = session !== null && workspace !== null;
   // What the reads hold is drawn only while the session is not known to be over (see `sessionOver`).
   const showReads = cloudOn && !sessionOver;
+  const companionWs = cloudOn ? companionShopOf(workspaces) : null;
   const cloudLive = online && !(cloudNeedsState.needs && !cloudNeedsState.needs.ok && cloudNeedsState.needs.why === "offline");
   const cloudBriefs = useMemo(
-    () => (showReads && reads.owner && reads.feed.state === "ok" ? briefsOf(reads.feed.value) : []),
-    [showReads, reads.owner, reads.feed],
+    () =>
+      showReads && reads.owner && reads.feed.state === "ok" && workspace !== null && workspace.id === companionWs?.id
+        ? briefsOf(reads.feed.value)
+        : [],
+    [showReads, reads.owner, reads.feed, workspace, companionWs?.id],
   );
   // Whether the owned workspace's companion currently allows sending, reported by `ManutThread` so Voice and Call wait for it.
   const [cloudCanSend, setCloudCanSend] = useState<{ shop: string; can: boolean | null } | null>(null);
@@ -630,7 +634,6 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   );
 
   const cloudManut = cloudOn && page?.kind === "manut";
-  const companionWs = cloudOn ? companionShopOf(workspaces) : null;
   const cloudMayTalk =
     voice != null &&
     cloudOn &&
@@ -644,9 +647,9 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   useEffect(() => {
     if (cloudManut && (!cloudLive || !cloudMayTalk)) setCalling(false);
   }, [cloudManut, cloudLive, cloudMayTalk]);
-  // Safety net for non-browser-event transitions (such as an offline needs-read failure or canSend turning false) that
-  // remove Call or AskCard action buttons while keyboard focus was on them.
-  useLayoutEffect(() => {
+  // Safety net for non-browser-event transitions (such as an offline needs-read failure, canSend turning false, or an
+  // approval refresh settling/removing a focused card) that remove Call or AskCard action buttons while keyboard focus was on them.
+  const restoreLostFocus = useCallback(() => {
     const prev = lastFocused.current;
     if (!prev || prev.isConnected) return;
     if (document.activeElement !== document.body && document.activeElement !== null) return;
@@ -659,11 +662,17 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
       const card = frame.current?.querySelector<HTMLElement>(`[data-ask="${CSS.escape ? CSS.escape(askIdAttr) : askIdAttr}"]`);
       if (card) {
         card.focus();
-        return;
+        if (document.activeElement === card) return;
       }
       title.current?.focus();
     }
-  }, [cloudLive, cloudMayTalk]);
+  }, []);
+  useLayoutEffect(() => {
+    restoreLostFocus();
+  }, [cloudLive, cloudMayTalk, restoreLostFocus]);
+  useLayoutEffect(() => {
+    restoreLostFocus();
+  }, [cloudNeedsState.needs, cloudNeedsState.answered, restoreLostFocus]);
 
   const pill = practice ? (practiceNote ?? { note: f["phone.practiceNote"] }) : null;
   const barePractice = pill ? { words: shellWords, note: pill } : null;
