@@ -2,7 +2,11 @@
 // than the form: no shell or interpreter, no built-in program), one chip per block, and chips only in a bot's main
 // chat and Hermes folder chats, never a CLI agent's session chat. The chip opens the form's own confirm card, filled
 // from the draft; nothing is written until its Add.
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
+import { markdownRenderer } from "./Markdown";
+
+// Markdown loads its renderer on first use (item rfb3); these tests draw it at once, so it is loaded first.
+beforeAll(() => markdownRenderer.load());
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { draftBot, draftsAllowed, parseDrafts, stripDrafts } from "./agentDraft";

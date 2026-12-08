@@ -326,7 +326,11 @@ for (const lang of ["en", "ja", "ko", "zh"]) {
     const mode = row.getByTestId("session-mode");
     await expect(mode).toBeVisible();
     for (const value of ["plan", "auto", "bypassPermissions", "default"]) {
+      // a menu still closing from the last pick would take this click as its own close, so wait for it
+      await expect(mode).toHaveAttribute("aria-expanded", "false");
       await mode.click();
+      // the menu opens inside the window: its first level is not above the top of the page
+      expect((await page.locator("[data-testid=session-mode-menu]").evaluate((m) => m.parentElement!.getBoundingClientRect().top)), `${lang}: the menu starts above the window`).toBeGreaterThanOrEqual(0);
       await page.locator(`[data-testid=session-mode-opt][data-mode="${value}"]`).click();
       // Bypass opens its card once per lane: Turn on is the second button
       const card = page.getByTestId("skip-card");
