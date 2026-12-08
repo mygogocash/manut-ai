@@ -7,7 +7,12 @@
 // page's storage) and written back, dimmed, under a "--- restored <time> ---" line before the new output; closing
 // removes it; Settings > Terminal turns it off. The bottom panel's tabs come back with their folders and scrollback.
 import { expect, test, type Page } from "@playwright/test";
-import { openCode, startDone, settingsFromMenu } from "./start";
+import { codeTab, openCode as openCodePage, startDone, settingsFromMenu } from "./start";
+/** The Code page on its Terminals tab (item 351), where the terminals' list is since the Developer view became one workspace. */
+async function openCode(page: Page): Promise<void> {
+  await openCodePage(page);
+  await codeTab(page, "terminals");
+}
 import { MOCK_PORT } from "./mockPort";
 
 const MOCK = MOCK_PORT;

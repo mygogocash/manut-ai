@@ -19,7 +19,7 @@ import "../chat/model/model.css";
 import { ArrowUp, ChatIcon, ChevronDown, Popover, TerminalIcon, capsuleOf } from "../ui";
 import { composing } from "../lib/ime";
 import { modeHint, modeLabel, modesOf, queueOff, skipsEveryAsk, steersOf, usageText } from "./controls";
-import { ConfirmDialog } from "../ui/ConfirmDialog";
+import { SkipCard } from "../chat/box/SkipCard";
 import { ModelMenu } from "../chat/box/ModelMenu";
 import { ApprovalMenu, DialRows } from "../chat/box/ApprovalMenu";
 import { KIT_LEVELS } from "@manut/member-grants";
@@ -63,6 +63,7 @@ import { TerminalLaneSplit, TerminalPreviewToggle, terminalLanePreview, terminal
 import { SecretNeed } from "../code/SecretNeed";
 import { LaneOpens } from "../code/LaneOpens";
 import { PaneEdge, PaneToggle } from "../code/PaneEdge";
+import { paneWidthIn, useWorkspaceSizes, type SizeScope } from "../code/workspaceSizes";
 import { usePane } from "../code/paneState";
 import { LaneHeadTags, LaneTop } from "../code/LaneStep";
 import { LaneMovedBox } from "../code/LaneMovedBox";
@@ -315,6 +316,10 @@ function ChatPaneBody({ rec, chatKey }: { rec: SessionRec; chatKey: string }) {
  *  over the chat and the pane. The step is drawn in both views, so that a switch of view never takes back an ask that waits. */
 function LaneSplit({ rec, chatKey, chat, slot, view }: { rec: SessionRec; chatKey: string; chat: Chat | undefined; slot: Element | null; view: CodeView }) {
   const pane = usePane();
+  // the pane's width is this workspace and project's own (item 351, code/workspaceSizes.ts), else the Mac-wide one
+  const scope: SizeScope = { workspace: useStore().shops.current ?? "", project: rec.cwd ?? "" };
+  useWorkspaceSizes();
+  const kept = paneWidthIn(scope);
   const [drag, setDrag] = useState<number | null>(null);
   // While the lane is in its own window (item 163g, 163h) the window holds its pane as well as its chat: the lane has one interactive
   // display, so main's pane is not drawn and cannot edit a file or show a preview beside the window's. The edit buffers it showed stay in
@@ -337,10 +342,10 @@ function LaneSplit({ rec, chatKey, chat, slot, view }: { rec: SessionRec; chatKe
         )
       }
       chat={<ChatPane rec={rec} chatKey={chatKey} />}
-      edge={<PaneEdge width={drag ?? pane.width} onDrag={setDrag} />}
+      edge={<PaneEdge width={drag ?? kept} onDrag={setDrag} scope={scope} />}
       // A lane keeps its selected chip; a preview runs only in the lane's own folder. A session with no lane of its own works in the
       // developer's folder: its Diff is read there with git, by when it began (item 249).
-      pane={<LanePane key={chatKey} chatKey={chatKey} chat={chat} laneDir={rec.lane?.dir || null} worktree={rec.lane?.worktree || null} own={ownFolderOf(rec)} width={drag ?? pane.width} />}
+      pane={<LanePane key={chatKey} chatKey={chatKey} chat={chat} laneDir={rec.lane?.dir || null} worktree={rec.lane?.worktree || null} own={ownFolderOf(rec)} width={drag ?? kept} />}
     />
   );
 }
@@ -585,6 +590,7 @@ function SessionApproval({ rec, modes: showModes = true }: { rec: SessionRec; mo
       <SkipCard
         agent={rec.agent}
         mode={asking}
+        scope="lane"
         onCancel={closeCard}
         onConfirm={() => {
           closeCard();
@@ -624,34 +630,6 @@ function SessionApproval({ rec, modes: showModes = true }: { rec: SessionRec; mo
       }
     />
     </>
-  );
-}
-
-/** The card that turns on a mode that skips every ask for one lane (item 355): what then runs unasked, that Kit is not asked, and
- *  that Manut's own approvals still ask. The focus starts on Cancel; Cancel, Esc and a click outside leave the mode as it was, and
- *  only Turn on sets it. Exported for its keyboard test. */
-export function SkipCard({ agent, mode, onCancel, onConfirm }: { agent: string; mode: string; onCancel: () => void; onConfirm: () => void }) {
-  const name = modeLabel(mode, agent);
-  return (
-    <ConfirmDialog
-      title={t("ctl.skip.title", { mode: name })}
-      testId="skip-card"
-      onCancel={onCancel}
-      buttons={(primary) => (
-        <>
-          <button ref={primary} type="button" className="upd-dlg-btn primary" onClick={onCancel} data-testid="skip-card-cancel">
-            {t("ctl.skip.cancel")}
-          </button>
-          <button type="button" className="upd-dlg-btn" onClick={onConfirm} data-testid="skip-card-on">
-            {t("ctl.skip.on", { mode: name })}
-          </button>
-        </>
-      )}
-    >
-      <p>{t("ctl.skip.body", { agent: agentDef(agent as SessionRec["agent"]).label })}</p>
-      <p>{t("ctl.skip.still")}</p>
-      <p>{t("ctl.skip.after")}</p>
-    </ConfirmDialog>
   );
 }
 

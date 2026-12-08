@@ -50,4 +50,7 @@ export const room = {
   "room.offline": "You are offline. Kit needs a connection to keep building.",
   // two folders of one name, told apart in the Simple view by the folder each is in: a name, never a path
   "room.folderIn": "{name} (in {parent})",
+  // The Developer view's tabs (item 351): what was stacked down the page, one at a time beside the lanes
+  "room.tabs": "Developer view",
+  "room.tab.plans": "Coding plans",
 };

@@ -27,10 +27,10 @@ import { actorOr, auditPutSync, type AuditActor } from "./audit-log";
 import { sha256Hex } from "./auth";
 import { readJsonBody } from "./body";
 import { isValidTenant } from "./companies";
-import { keyPages, sortableId } from "./pilot-store";
+import { keyPages, sortableId } from "./storage-ids";
 import { base64url } from "./relay";
 import { artifactRemoval } from "./removal-approval";
-import { OWNER_SESSION } from "./people";
+import { OWNER_SESSION } from "./owner-session";
 import { shopSessionWorks } from "./people-store";
 
 /// The most text one page holds, in UTF-8 bytes: 128 KiB, a long page with a few small inline images. The desktop sends a

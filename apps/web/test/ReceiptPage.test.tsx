@@ -1,5 +1,6 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { ApiProvider, type PilotApi } from "../src/api";
 import { stubApi, renderWithApi } from "./helpers";
 import { DEMO_RECEIPT_TOKENS, loadDemoReceipt } from "../src/receipt/demo";
 import { ReceiptPage } from "../src/receipt/ReceiptPage";
@@ -162,5 +163,117 @@ describe("the receipt's practice answers", () => {
     const s = receiptStrings("en");
     expect(s.domainLine("baandang.co", 2)).toBe("baandang.co · 2 years");
     expect(s.refundedLine("5 Dec")).toBe("Refunded 5 Dec");
+  });
+});
+
+// A live receipt (item 331j): the page reads `GET /v1/web/receipt` and keeps four states apart.
+describe("a live receipt", () => {
+  const WORKSPACE = "0123456789abcdef0123456789abcdef";
+  const TOKEN = `${WORKSPACE}.sub-0abcdefgh-001-0a1b2c3d`;
+  const RECEIPT = {
+    reference: "sub-0abcdefgh-001-0a1b2c3d",
+    item: "subscription",
+    amountSatang: 49900,
+    currency: "thb",
+    paidAt: "2026-12-04T07:05:00Z",
+    business: "Baan Mali",
+  };
+  const renderLive = (webReceipt: PilotApi["webReceipt"], token = TOKEN) =>
+    renderWithApi(<ReceiptPage token={token} />, stubApi({ webReceipt }), "live");
+
+  it("draws the owner's receipt in whole satang with who was paid and its reference, and offers no file", async () => {
+    const webReceipt = vi.fn(async (_token: string) => ({ status: 200, body: { receipt: RECEIPT } }));
+    renderLive(webReceipt);
+    const card = await screen.findByRole("article", { name: "Receipt" });
+    expect(webReceipt).toHaveBeenCalledWith(TOKEN);
+    expect(rows()).toEqual([
+      ["Manut AI subscription", "฿499.00"],
+      ["VAT 7% (included)", "฿32.64"],
+      ["Total", "฿499.00"],
+    ]);
+    expect(within(card).getByText("Paid", { selector: ".tag" })).toBeTruthy();
+    expect(within(card).getByText("Paid 4 Dec 2026 14:05")).toBeTruthy();
+    expect(within(card).getByText("From Baan Mali")).toBeTruthy();
+    expect(within(card).getByText("Reference sub-0abcdefgh-001-0a1b2c3d")).toBeTruthy();
+    // No PDF is made for a live receipt, so none is offered, and nothing says one is coming.
+    expect(screen.queryByRole("button", { name: "Download PDF" })).toBeNull();
+    expect(screen.queryByRole("note")).toBeNull();
+  });
+
+  it("shows loading while the read is out", () => {
+    renderLive(() => new Promise(() => undefined));
+    expect(screen.getByRole("status").getAttribute("aria-busy")).toBe("true");
+    expect(screen.queryByRole("article", { name: "Receipt" })).toBeNull();
+  });
+
+  it("says the same words for every refusal, and sends nothing for a token of the wrong shape", async () => {
+    const refused = vi.fn(async (_token: string) => ({ status: 404, body: { error: "receipt_not_found" } }));
+    const first = renderLive(refused);
+    const card = await screen.findByRole("article", { name: "This receipt can't be opened" });
+    const shown = card.textContent;
+    expect(screen.getByRole("link", { name: "Sign in" }).getAttribute("href")).toBe(`/app/?next=%2Freceipt%2F${encodeURIComponent(TOKEN)}`);
+    expect(screen.queryByRole("table")).toBeNull();
+    first.unmount();
+
+    for (const bad of ["", "nope", TOKEN.toUpperCase(), `${TOKEN}0`, TOKEN.replace(".", "-"), "demo-receipt"]) {
+      const none = vi.fn(async (_token: string) => ({ status: 200, body: { receipt: RECEIPT } }));
+      const view = renderLive(none, bad);
+      expect((await screen.findByRole("article", { name: "This receipt can't be opened" })).textContent).toBe(shown);
+      expect(none).not.toHaveBeenCalled();
+      view.unmount();
+    }
+  });
+
+  it("keeps a failed read apart from not found, and reads again when asked", async () => {
+    const webReceipt = vi.fn<PilotApi["webReceipt"]>()
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce({ status: 503, body: { error: "web_unavailable" } })
+      // A 404 that is not the API's own refusal (an older API, a proxy) is a read that failed, not "not found".
+      .mockResolvedValueOnce({ status: 404, body: { error: "not_found" } })
+      .mockResolvedValue({ status: 200, body: { receipt: RECEIPT } });
+    renderLive(webReceipt);
+    for (let tried = 0; tried < 3; tried += 1) {
+      expect(await screen.findByRole("heading", { level: 1, name: "Couldn't load this receipt." })).toBeTruthy();
+      expect(screen.queryByText("This receipt can't be opened")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    }
+    expect(await screen.findByRole("article", { name: "Receipt" })).toBeTruthy();
+    expect(webReceipt).toHaveBeenCalledTimes(4);
+  });
+
+  it("treats an answer that is not exactly a receipt as a failed read, never a half-drawn card", async () => {
+    for (const receipt of [
+      { ...RECEIPT, amountSatang: 499.5 },
+      { ...RECEIPT, amountSatang: -1 },
+      { ...RECEIPT, amountSatang: "49900" },
+      { ...RECEIPT, currency: "usd" },
+      { ...RECEIPT, item: "domain" },
+      { ...RECEIPT, business: "" },
+      { ...RECEIPT, paidAt: "not a date" },
+      null,
+    ]) {
+      const view = renderLive(async () => ({ status: 200, body: { receipt } }));
+      expect(await screen.findByRole("heading", { level: 1, name: "Couldn't load this receipt." })).toBeTruthy();
+      expect(screen.queryByRole("table")).toBeNull();
+      view.unmount();
+    }
+  });
+
+  it("drops an answer that lands after the person moved to another receipt", async () => {
+    let late: (answer: { status: number; body: unknown }) => void = () => undefined;
+    const other = `${WORKSPACE}.sub-0abcdefgh-002-0a1b2c3d`;
+    const webReceipt = vi.fn((token: string) => token === TOKEN
+      ? new Promise<{ status: number; body: unknown }>((resolve) => { late = resolve; })
+      : Promise.resolve({ status: 200, body: { receipt: { ...RECEIPT, reference: "sub-0abcdefgh-002-0a1b2c3d", amountSatang: 12300 } } }));
+    const view = renderLive(webReceipt);
+    view.rerender(
+      <ApiProvider value={{ api: stubApi({ webReceipt }), mode: "live" }}><ReceiptPage token={other} /></ApiProvider>,
+    );
+    expect(await screen.findByText("Reference sub-0abcdefgh-002-0a1b2c3d")).toBeTruthy();
+    await act(async () => {
+      late({ status: 200, body: { receipt: RECEIPT } });
+    });
+    expect(screen.getByText("Reference sub-0abcdefgh-002-0a1b2c3d")).toBeTruthy();
+    expect(screen.queryByText("Reference sub-0abcdefgh-001-0a1b2c3d")).toBeNull();
   });
 });

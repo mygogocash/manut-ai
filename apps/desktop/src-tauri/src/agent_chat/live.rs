@@ -1095,18 +1095,29 @@ impl ChatSessions {
     /// Start Buddy's chat ([`crate::buddy_chat`]): Claude Code in its chat mode with Buddy's fixed arguments and the
     /// instructions file `prompt_file`, in Buddy's own folder `cwd`, through the same Claude adapter a coding session
     /// uses, so its asks reach the page as cards in the same way. The program comes from the allow-list, as always.
-    pub fn start_buddy<F>(&self, cwd: &Path, prompt_file: &Path, account_env: &[(String, String)], sink: F) -> Result<u32, String>
+    pub fn start_buddy<F>(&self, cwd: &Path, prompt_file: &Path, account_env: &[(String, String)], bypass: bool, sink: F) -> Result<u32, String>
     where
         F: FnMut(ChatOut) + Send + 'static,
     {
-        self.start_buddy_mine(cwd, prompt_file, account_env, &crate::providers::stored_here("claude"), sink)
+        self.start_buddy_mine_in(cwd, prompt_file, account_env, &crate::providers::stored_here("claude"), bypass, sink)
     }
 
     /// [`ChatSessions::start_buddy`] with Claude Code's Settings › Providers settings `mine`. Claude Code turned off starts
     /// no Buddy either, and the path set there is the program. Nothing else of the person's reaches Buddy's start: no extra
-    /// argument (Buddy's `--permission-mode default` stays the last word on its asks) and no variable, only the home its
-    /// account runs with.
+    /// argument (Buddy's own `--permission-mode`, Ask unless the main window started it in Bypass, stays the last word on its
+    /// asks) and no variable, only the home its account runs with.
+    #[cfg(test)]
     pub(crate) fn start_buddy_mine<F>(&self, cwd: &Path, prompt_file: &Path, account_env: &[(String, String)], mine: &crate::providers::Stored, sink: F) -> Result<u32, String>
+    where
+        F: FnMut(ChatOut) + Send + 'static,
+    {
+        self.start_buddy_mine_in(cwd, prompt_file, account_env, mine, false, sink)
+    }
+
+    /// [`ChatSessions::start_buddy_mine`], in Bypass when `bypass` (item 356, `buddy_chat::bypass_at_start`): Claude Code's
+    /// command line then names Bypass, the flag that lets it take it and the deny list (`buddy_chat::claude_argv`), and
+    /// computer use is not handed over, since its cards ride on the very asks Bypass skips (`buddy_chat::BYPASS_DENIED`).
+    pub(crate) fn start_buddy_mine_in<F>(&self, cwd: &Path, prompt_file: &Path, account_env: &[(String, String)], mine: &crate::providers::Stored, bypass: bool, sink: F) -> Result<u32, String>
     where
         F: FnMut(ChatOut) + Send + 'static,
     {
@@ -1115,10 +1126,10 @@ impl ChatSessions {
         if let Some(path) = unrecognized_program("claude") {
             adapter = Unrecognized::wrap(adapter, "claude", &path);
         }
-        let argv = crate::buddy_chat::claude_argv(launch, prompt_file)?;
+        let argv = crate::buddy_chat::claude_argv(launch, prompt_file, bypass)?;
         let through_cmd = argv.first().is_some_and(|p| p == "cmd.exe");
-        // Buddy's agent may use the computer as a coding chat's may, through the same card (computer/hub.rs)
-        let (mut argv, adapter, sink, computer) = with_computer(true, argv, adapter, sink);
+        // Buddy's agent may use the computer as a coding chat's may, through the same card (computer/hub.rs), except in Bypass
+        let (mut argv, adapter, sink, computer) = with_computer(!bypass, argv, adapter, sink);
         let env = crate::providers::session_env("claude", mine, account_env, false);
         // Buddy is handed the app's own servers that are on, and as an added account the person's own Claude Code servers, as
         // a coding chat is (item 261). Its folder is Buddy's own, where there is normally no local scope, so the person's are
@@ -2037,6 +2048,16 @@ mod tests {
         want.push("VAR=".into());
         want.push(format!("HOME_VAR={}", home.display()));
         assert_eq!(seen_lines(&seen), want);
+
+        // Buddy in Bypass (item 356): the same start through the real launcher, with Bypass, its allow flag and the deny list
+        std::fs::remove_file(&seen).unwrap();
+        c.start_buddy_mine_in(&dir, &prompt, &[], &mine, true, |_| {}).unwrap();
+        let argv = seen_lines(&seen);
+        assert_eq!(the_one(&argv, "--permission-mode").as_deref(), Some("bypassPermissions"), "{argv:?}");
+        assert_eq!(argv.iter().filter(|a| *a == CLAUDE_BYPASS_ALLOW).count(), 1, "{argv:?}");
+        assert_eq!(the_one(&argv, "--disallowedTools").as_deref(), Some("mcp__manut-computer"), "{argv:?}");
+        assert!(argv.iter().any(|a| a == "mcp__manut-computer__*"), "{argv:?}");
+        assert!(!argv.iter().any(|a| a == "--dangerously-skip-permissions" || a == "--plugin-dir"), "{argv:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
