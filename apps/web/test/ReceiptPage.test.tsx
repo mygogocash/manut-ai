@@ -1,8 +1,10 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { MAX_SPLIT_SATANG } from "@manut/format";
 import { describe, expect, it, vi } from "vitest";
 import { ApiProvider, type PilotApi } from "../src/api";
 import { stubApi, renderWithApi } from "./helpers";
 import { DEMO_RECEIPT_TOKENS, loadDemoReceipt } from "../src/receipt/demo";
+import { announceSessionEnded } from "../src/app/sessionSignal";
 import { ReceiptPage } from "../src/receipt/ReceiptPage";
 import { receiptStrings } from "../src/receipt/strings";
 
@@ -181,7 +183,7 @@ describe("a live receipt", () => {
   const renderLive = (webReceipt: PilotApi["webReceipt"], token = TOKEN) =>
     renderWithApi(<ReceiptPage token={token} />, stubApi({ webReceipt }), "live");
 
-  it("draws the owner's receipt in whole satang with who was paid and its reference, and offers no file", async () => {
+  it("draws the owner's receipt in whole satang with the workspace it is billed to and its reference, and offers no file", async () => {
     const webReceipt = vi.fn(async (_token: string) => ({ status: 200, body: { receipt: RECEIPT } }));
     renderLive(webReceipt);
     const card = await screen.findByRole("article", { name: "Receipt" });
@@ -193,7 +195,7 @@ describe("a live receipt", () => {
     ]);
     expect(within(card).getByText("Paid", { selector: ".tag" })).toBeTruthy();
     expect(within(card).getByText("Paid 4 Dec 2026 14:05")).toBeTruthy();
-    expect(within(card).getByText("From Baan Mali")).toBeTruthy();
+    expect(within(card).getByText("Billed to Baan Mali")).toBeTruthy();
     expect(within(card).getByText("Reference sub-0abcdefgh-001-0a1b2c3d")).toBeTruthy();
     // No PDF is made for a live receipt, so none is offered, and nothing says one is coming.
     expect(screen.queryByRole("button", { name: "Download PDF" })).toBeNull();
@@ -245,6 +247,11 @@ describe("a live receipt", () => {
     for (const receipt of [
       { ...RECEIPT, amountSatang: 499.5 },
       { ...RECEIPT, amountSatang: -1 },
+      // A paid card splits out its VAT, which takes 1 satang up to MAX_SPLIT_SATANG: zero and the limit plus one are refused
+      // where they are read, never thrown while the card is drawn (CodeRabbit on #867).
+      { ...RECEIPT, amountSatang: 0 },
+      { ...RECEIPT, amountSatang: MAX_SPLIT_SATANG + 1 },
+      { ...RECEIPT, amountSatang: Number.MAX_SAFE_INTEGER },
       { ...RECEIPT, amountSatang: "49900" },
       { ...RECEIPT, currency: "usd" },
       { ...RECEIPT, item: "domain" },
@@ -257,6 +264,31 @@ describe("a live receipt", () => {
       expect(screen.queryByRole("table")).toBeNull();
       view.unmount();
     }
+  });
+
+  // A receipt is private to the owner's session, so a sign-out in another tab takes the card off this one at once and asks for
+  // a sign-in (CodeRabbit on #867).
+  it("stops showing the receipt when another tab signs out", async () => {
+    renderLive(async () => ({ status: 200, body: { receipt: RECEIPT } }));
+    await screen.findByRole("article", { name: "Receipt" });
+    announceSessionEnded();
+    await waitFor(() => expect(screen.queryByRole("article", { name: "Receipt" })).toBeNull());
+    expect(screen.queryByText("Billed to Baan Mali")).toBeNull();
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(screen.getByRole("link", { name: "Sign in" }).getAttribute("href")).toBe(`/app/?next=%2Freceipt%2F${encodeURIComponent(TOKEN)}`);
+  });
+
+  it("drops a read that was still out when another tab signed out", async () => {
+    let late: (answer: { status: number; body: unknown }) => void = () => undefined;
+    renderLive(() => new Promise((resolve) => { late = resolve; }));
+    announceSessionEnded();
+    const signIn = await screen.findByRole("link", { name: "Sign in" });
+    await act(async () => {
+      late({ status: 200, body: { receipt: RECEIPT } });
+    });
+    expect(screen.queryByRole("article", { name: "Receipt" })).toBeNull();
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(signIn.isConnected).toBe(true);
   });
 
   it("drops an answer that lands after the person moved to another receipt", async () => {

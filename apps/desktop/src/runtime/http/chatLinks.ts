@@ -82,10 +82,12 @@ export function chatLinkHandlers(link: OwnerLink, target: Target, allowed: () =>
     if (answer.kind === "left") throw link.departed(shop, answer.departure);
     if (answer.kind === "refused") throw chatLinkRefusal(answer.code);
     if (answer.kind === "signed_out") throw new OpError("signed_out", t("rt.signedOut"));
+    // The API answers this 503 before it reads the ask or makes anything (chat-links.ts), so it is a known refusal even to the
+    // decision's yes, and is read before the unknown below (CodeRabbit on #847).
+    if (answer.kind === "unavailable" && answer.code === "web_origin_not_configured") throw chatLinkRefusal(answer.code);
     // The decision's yes may have reached the API and made the link before its answer was lost, so it is said as unknown (rule 7).
     if (deciding) throw unconfirmed();
     if (answer.kind === "offline") throw new OpError("offline", t("rt.offline"));
-    if (answer.code === "web_origin_not_configured") throw chatLinkRefusal(answer.code);
     throw new OpError("unavailable", changing ? t("shr.err.create") : t("shr.err.unavailable"));
   };
   const open = () => {

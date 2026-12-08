@@ -27,7 +27,7 @@ export const ja: ReceiptStrings = {
   signInBody: "領収書は公開されていません。",
   signIn: "サインイン",
   subscriptionLine: "Manut AI のサブスクリプション",
-  fromLine: (business) => `発行元: ${business}`,
+  billedToLine: (business) => `宛名: ${business}`,
   referenceLine: (reference) => `参照番号: ${reference}`,
   notFoundTitle: "この領収書を開けません",
   notFoundBody: "領収書が存在しないか、あなたが所有していないワークスペースのものかもしれません。そのワークスペースのオーナーとしてサインインすると表示できます。",
