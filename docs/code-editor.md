@@ -32,8 +32,10 @@ state that needs the owner: a real GitHub account, money, a real sign-in or real
 
 The Lanes band has List and Board, remembered on this Mac as `manut.lanes.view`. List starts as before. Board
 shows columns in the switcher’s order of what needs the person: Needs you, Not looked at, Working, Checked or
-Tests failed, In review, Merged, Removed. Empty columns say “No lanes here.” quietly. The columns scroll
-horizontally within the band when they do not fit.
+Tests failed, In review, Merged, Removed. Empty columns say “No lanes here.” quietly and are only 112px wide, so the
+columns that hold lanes keep their 280px. While Board is shown the room takes the page's whole width instead of its
+736px reading column (8 Dec 2026), so at 1440 wide all seven columns show; the columns scroll horizontally within
+the band when they still do not fit.
 
 The first three columns and the latest-movement order come from `code/switcherCycle.ts` (`bucketLanes`, item
 167c). The remaining lanes split by the request the app has read: merged first, then open or draft in In review,
