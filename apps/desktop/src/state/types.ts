@@ -606,6 +606,9 @@ export interface AppState {
   hello: HelloResult | null;
   lastError: string | null;
   bots: Bot[];
+  /** Whether `bots.list` has been read for the shop shown: "pending" until its first answer, "failed" when that answer never came. An empty
+   *  `bots` means "no team" only once this is "read" (a press on Manut waits on it, docs/decisions/offer-race.md). */
+  botsRead: "pending" | "read" | "failed";
   selectedBot: string | null;
   chats: Record<string, Chat>;
   unread: Record<string, number>;
