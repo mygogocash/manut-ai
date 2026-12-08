@@ -135,7 +135,9 @@ export type BuddyChatInput =
  *  an agent id and Buddy's instructions cross to the shell, which writes the instructions to a file of its own. */
 export interface BuddyHost {
   agents(): Promise<AgentInfo[]>;
-  buddyStart(agent: AgentId, prompt: string, onEvent: (ev: ChatEvent) => void): Promise<number>;
+  /** `mode`: `bypassPermissions` to start in Bypass (item 356), which the shell takes from the main window alone
+   *  (`buddy_chat::bypass_at_start`); none for Ask, as every other start. */
+  buddyStart(agent: AgentId, prompt: string, onEvent: (ev: ChatEvent) => void, mode?: string): Promise<number>;
   buddyInput(id: number, input: BuddyChatInput): Promise<void>;
   buddyClose(id: number): Promise<void>;
   /** Stop every one of Buddy's chats, those a page before this one started included. */

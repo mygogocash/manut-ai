@@ -137,11 +137,12 @@ export class TauriHost implements SessionHost, BuddyHost, OwnKeyHost {
     const { invoke } = await this.core();
     await invoke("chat_close", { id });
   }
-  async buddyStart(agent: AgentId, prompt: string, onEvent: (ev: ChatEvent) => void) {
+  async buddyStart(agent: AgentId, prompt: string, onEvent: (ev: ChatEvent) => void, mode?: string) {
     const { invoke, Channel } = await this.core();
     const ch = new Channel<ChatEvent>();
     ch.onmessage = (ev) => onEvent(ev);
-    return invoke<number>("buddy_start", { agent, prompt, onEvent: ch });
+    // the mode is named only when set, so every other start calls the shell exactly as before
+    return invoke<number>("buddy_start", { agent, prompt, ...(mode ? { mode } : {}), onEvent: ch });
   }
   async buddyInput(id: number, input: BuddyChatInput) {
     const { invoke } = await this.core();
