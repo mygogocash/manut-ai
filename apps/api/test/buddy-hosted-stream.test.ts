@@ -2,7 +2,7 @@ import { createExecutionContext, runInDurableObject, waitOnExecutionContext } fr
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buddyHostedRoute, BUDDY_HOSTED_MODEL, BUDDY_HOSTED_STREAM_PATH, type BuddyHostedEnv } from "../src/buddy-hosted";
 import worker, { type Env } from "../src/index";
-import { MAX_STREAM_TEXT_BYTES } from "../src/model-gateway";
+import { MAX_STREAM_TEXT_BYTES, streamModel } from "../src/model-gateway";
 import { ProviderError, type ChatResult, type ModelProvider, type StreamPiece } from "../src/model-provider";
 import { tenantDelete } from "../src/tenant-data";
 import { admin, bindings, joinHelper, linkedOwner, setupShop, shopConsents, type Shop } from "./people-fixtures";
@@ -250,6 +250,27 @@ describe("a Stop", () => {
     const opened = await post(headers, body(), provider);
     await opened.response.body!.cancel();
     await opened.settled();
+    expect(provider.aborted).toBe(true);
+    expect(await settledOnce(shop.tenant)).toMatchObject({ outcome: "unreadable" });
+  });
+});
+
+describe("the gateway's stream, stopped before a single read", () => {
+  it("settles once on stop() and ends the provider's stream, though its text was never read", async () => {
+    const { shop } = await ownedShop();
+    const provider = streaming(async function* (signal) {
+      yield { type: "usage", inputTokens: 40 };
+      await aborted(signal);
+    });
+    const opened = await streamModel(bindings, shop.tenant,
+      { model: BUDDY_HOSTED_MODEL, system: "You are Buddy.", messages: [{ role: "user", content: "hello" }], maxOutputTokens: 64 },
+      { provider });
+    expect(opened.ok).toBe(true);
+    if (!opened.ok) return;
+    expect((await usage(shop.tenant)).holds).toHaveLength(1);
+    opened.stream.stop();
+    opened.stream.stop();
+    expect(await opened.stream.ended).toMatchObject({ outcome: "stopped", charged: "worst_case" });
     expect(provider.aborted).toBe(true);
     expect(await settledOnce(shop.tenant)).toMatchObject({ outcome: "unreadable" });
   });

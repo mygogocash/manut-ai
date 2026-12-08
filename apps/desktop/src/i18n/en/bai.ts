@@ -51,6 +51,9 @@ export const bai = {
   "bai.h.busy": "Manut AI is busy right now. Wait a minute, then send your message again.",
   "bai.h.notSent": "Manut AI cannot be reached right now, so your message was not sent. Send it again when you are back online.",
   "bai.h.unknown": "Manut AI did not answer, and we could not confirm whether your message reached it. Send it again to try once more.",
+  "bai.h.cut": "The answer was longer than the free allowance gives, so it stops here.",
+  "bai.h.broken": "The answer stopped part way, and we could not confirm how much of the allowance it used. Send your message again to try once more.",
+  "bai.h.alreadySent": "This message was already sent once, so it was not sent again. Send a new message to ask again.",
   "bai.h.refused": "Manut AI could not take this message. Send it again, or choose another way to answer in Settings › Manut's AI.",
   "bai.h.noFiles": "Attaching files works with a coding agent. With Manut AI's free allowance, paste the text into your message instead.",
 };

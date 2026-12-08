@@ -4768,7 +4768,8 @@ answers the smaller of the shop's cap and the allowance, and the shop's spend th
 **`POST /v1/buddy/hosted/chat`** with `{ system, messages: [{ role: "user" | "assistant", text }] }`: `system` and each text
 are non-empty (at most 16,000 and 20,000 characters), at most 100 messages, the first from the user, no other keys, the body
 at most 256 KB; anything else is 400 `invalid_request`. Off, it answers 404 `{ "error": "not_enabled" }` before the session,
-the body or any store is read. On, it answers `{ "text": "..." }` in one piece: this slice does not stream. The call is one
+the body or any store is read. On, it answers `{ "text": "..." }` in one piece (the streamed answer is the next section's
+route). The call is one
 call through the model gateway (`docs/model-gateway.md`) on `claude-haiku-5-5` with at most 1,024 output tokens, so the
 gateway holds the worst case before the provider is asked and settles at the provider's own counts. It needs the shop's consent to cloud work, as the shop's own chat does: 403 `consent_required` before the meter is read or the provider asked. Answers: 402
 `{ "error": "allowance_used" }` (the allowance, or the shop's cap, would be passed; nothing is held or sent), 403
@@ -4780,3 +4781,27 @@ within the allowance, else 402 before anything is held. The gateway's hold then 
 racing past the check can overshoot the allowance (never the cap) by one call's worst case, a fraction of a satang. The
 allowance counts all of the shop's model spend this month, the team's calls included, since the meter keeps no per-feature
 total. While on, every try counts in `CHAT_LIMITER`; while off nothing does.
+
+### Buddy's hosted allowance, streamed (item 304c)
+
+**`POST /v1/buddy/hosted/stream`** with `{ requestId, system, messages }`: `system` and `messages` exactly as for
+`/v1/buddy/hosted/chat`, and `requestId` the caller's own name for this one message, 16 to 64 letters, digits, `-` or `_`,
+made once and never reused. Everything before the provider is asked is the same as for the whole answer, in the same order
+and with the same answers (404 `not_enabled` while off; 401; 403 `owner_only` for a helper, with nothing sent; 400;
+403 `consent_required`; 402 `allowance_used`), plus 409 `{ "error": "already_sent" }` when the meter already holds or has
+settled a call for this `requestId` (this month or within the last day), with nothing held or sent. A provider that refuses
+before it begins to answer is 502 or 503 `provider_error` with `retryable`, its hold released, as for the whole answer.
+
+Once the provider begins, the answer is 200 `application/x-ndjson; charset=utf-8` with `cache-control: no-store`, one JSON
+object a line: `{ "type": "text", "text": "..." }` for each piece as the provider gives it, then exactly one
+`{ "type": "end", "outcome": "done" | "cut" | "broken" }`. `cut`: the answer passed 256 KB of text
+(`MAX_STREAM_TEXT_BYTES`) and was stopped there. `broken`: the provider's stream broke, sent nothing for 30 seconds
+(`STREAM_IDLE_MS`), or ended without its usage; what was used could not be confirmed.
+
+**One hold, one settlement.** The gateway holds the worst case before the provider is asked, as for the whole answer, and
+settles it exactly once however the stream ends: at the provider's own counts when it said both (a whole stream, or a break
+after its last usage), and otherwise at the hold's worst case (`unreadable`), as a whole answer whose usage cannot be read
+is settled, because a provider that had begun to answer may have billed. Closing the connection (the person's Stop) stops the
+provider's stream and settles the same way; the settlement runs on after the connection closes (`ctx.waitUntil`). A
+settlement that is lost leaves the hold to expire and be charged its worst case, as for every call. The same rate limit
+(`CHAT_LIMITER`) counts every try while on.
