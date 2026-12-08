@@ -258,6 +258,10 @@ export function Timeline({
     const ro = new ResizeObserver(() => {
       if (pinned.current) el.scrollTop = el.scrollHeight;
     });
+    // The column itself too: it gets shorter when the box under it grows with a long message, the terminal opens below it (⌃`)
+    // or the window does. Its scrollTop stays as it was then, so without this the newest lines of a column at its bottom went
+    // under the box, and no scroll event came to say so.
+    ro.observe(el);
     // and each turn's activity: a fan-out card grows after its turn ended, as its subagents report back
     for (const row of el.querySelectorAll(".row-assistant, .row-activity")) ro.observe(row);
     return () => ro.disconnect();
