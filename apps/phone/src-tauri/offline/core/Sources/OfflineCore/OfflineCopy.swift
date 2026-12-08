@@ -1,6 +1,34 @@
 import CryptoKit
 import Foundation
 
+/// A chat removal whose step 3 left the device and has not yet finished server settlement and local cleanup.
+/// Contains opaque identifiers and stage only (never chat words or secrets) so it lives in UserDefaults with no Face ID.
+public struct OfflinePendingRemoval: Codable, Equatable {
+  public static let stages: Set<String> = ["pending", "watch", "cleanup"]
+
+  public let workspace: String
+  public let person: String?
+  public let chatId: String
+  public let stage: String
+  public let existsCount: Int
+
+  public init(workspace: String, person: String?, chatId: String, stage: String, existsCount: Int) {
+    self.workspace = workspace
+    self.person = person
+    self.chatId = chatId
+    self.stage = stage
+    self.existsCount = existsCount
+  }
+
+  public var valid: Bool {
+    !workspace.isEmpty && workspace.utf8.count <= 200
+      && (person == nil || (!person!.isEmpty && person!.utf8.count <= 200))
+      && !chatId.isEmpty && chatId.utf8.count <= 200
+      && Self.stages.contains(stage)
+      && existsCount >= 0 && existsCount <= 10
+  }
+}
+
 /// Whether the person turned the copy on. Off by default (Gate G5: chats live in memory only unless the person chooses a
 /// sealed copy, docs/decisions/345-offline-cache.md). A protocol, so the tests never touch the Mac's own preferences.
 public protocol OfflineSwitch: AnyObject {
@@ -8,6 +36,8 @@ public protocol OfflineSwitch: AnyObject {
   /// Whose copy is kept: the person and workspace of the last read kept, so the copy can be opened offline at launch,
   /// when the cloud cannot be asked who is signed in. Nil when nothing is kept.
   var scope: OfflineScope? { get set }
+  /// Chat removals persisted before step 3 leaves the device until settlement and local cleanup finish.
+  var pendingRemovals: [OfflinePendingRemoval] { get set }
 }
 
 /// The app's switch: a Boolean and the kept copy's two ids in a UserDefaults suite of its own, apart from the prefs
@@ -18,6 +48,8 @@ public final class DefaultsSwitch: OfflineSwitch {
   public static let key = "xyz.manut.ios.offline.on.v1"
   public static let personKey = "xyz.manut.ios.offline.person.v1"
   public static let workspaceKey = "xyz.manut.ios.offline.workspace.v1"
+  public static let pendingRemovalsKey = "xyz.manut.ios.offline.pendingRemovals.v1"
+  public static let maxPendingRemovals = 64
   private let defaults: UserDefaults?
 
   public init(defaults: UserDefaults? = UserDefaults(suiteName: DefaultsSwitch.suite)) {
@@ -43,6 +75,33 @@ public final class DefaultsSwitch: OfflineSwitch {
       } else {
         defaults?.removeObject(forKey: Self.personKey)
         defaults?.removeObject(forKey: Self.workspaceKey)
+      }
+    }
+  }
+
+  public var pendingRemovals: [OfflinePendingRemoval] {
+    get {
+      guard let data = defaults?.data(forKey: Self.pendingRemovalsKey),
+        let decoded = try? JSONDecoder().decode([OfflinePendingRemoval].self, from: data)
+      else { return [] }
+      var seen = Set<String>()
+      var kept: [OfflinePendingRemoval] = []
+      for item in decoded where item.valid {
+        let key = "\(item.workspace)\u{0}\(item.chatId)"
+        if seen.insert(key).inserted {
+          kept.append(item)
+          if kept.count >= Self.maxPendingRemovals { break }
+        }
+      }
+      return kept
+    }
+    set {
+      if newValue.isEmpty {
+        defaults?.removeObject(forKey: Self.pendingRemovalsKey)
+        return
+      }
+      if let data = try? OfflineCopy.encoder.encode(newValue) {
+        defaults?.set(data, forKey: Self.pendingRemovalsKey)
       }
     }
   }
@@ -118,6 +177,29 @@ public final class OfflineCopy {
     lock.lock()
     defer { lock.unlock() }
     return OfflineStatus(on: toggle.on, bytes: size())
+  }
+
+  /// Reads pending removal records persisted across app restarts (no Keychain/Face ID touch).
+  public func pendingRemovals() -> [OfflinePendingRemoval] {
+    lock.lock()
+    defer { lock.unlock() }
+    return toggle.pendingRemovals
+  }
+
+  /// Persists pending removal records after strict field and count validation (no Keychain/Face ID touch).
+  public func savePendingRemovals(_ records: [OfflinePendingRemoval]) throws {
+    lock.lock()
+    defer { lock.unlock() }
+    guard records.count <= DefaultsSwitch.maxPendingRemovals, records.allSatisfy(\.valid) else {
+      throw OfflineError.invalid
+    }
+    var seen = Set<String>()
+    for item in records {
+      guard seen.insert("\(item.workspace)\u{0}\(item.chatId)").inserted else {
+        throw OfflineError.invalid
+      }
+    }
+    toggle.pendingRemovals = records
   }
 
   /// Turns the switch on: Face ID is confirmed first, then the key is made, so a person who closes the sheet leaves it

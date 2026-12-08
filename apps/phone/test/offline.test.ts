@@ -98,4 +98,32 @@ describe("the offline plugin's page side", () => {
     expect(phoneHost(phoneStrings(), backend, { kind: "practice" } as never, null, undefined, undefined, store).offline).toBeNull();
     expect(phoneHost(phoneStrings(), backend, null).offline).toBeNull();
   });
+
+  it("reads and persists validated pending removal records via manut-offline without Keychain prompts", async () => {
+    const records = [{ workspace: "t_1", person: "o-1", chatId: "cht-1", stage: "pending" as const, existsCount: 1 }];
+    const p = plugin({
+      "plugin:manut-offline|pending_removals": {
+        records: [
+          ...records,
+          { workspace: "", person: "o-1", chatId: "cht-bad", stage: "pending", existsCount: 0 },
+          { workspace: "t_1", person: "o-1", chatId: "cht-bad-stage", stage: "other", existsCount: 0 },
+        ],
+      },
+      "plugin:manut-offline|save_pending_removals": true,
+    });
+    const store = phoneOffline(p.call);
+    expect(await store.pendingRemovals?.()).toEqual({ ok: true, value: records });
+    expect(await store.savePendingRemovals?.(records)).toEqual({ ok: true, value: null });
+    expect(p.calls).toEqual([
+      { command: "plugin:manut-offline|pending_removals", args: undefined },
+      { command: "plugin:manut-offline|save_pending_removals", args: { records } },
+    ]);
+
+    const refused = plugin({
+      "plugin:manut-offline|pending_removals": "failed",
+      "plugin:manut-offline|save_pending_removals": "invalid",
+    });
+    expect(await phoneOffline(refused.call).pendingRemovals?.()).toEqual({ ok: false, refusal: "failed" });
+    expect(await phoneOffline(refused.call).savePendingRemovals?.(records)).toEqual({ ok: false, refusal: "invalid" });
+  });
 });

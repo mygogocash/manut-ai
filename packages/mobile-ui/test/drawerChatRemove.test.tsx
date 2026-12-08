@@ -30,6 +30,7 @@ import {
   type CloudRequest,
   type CloudTransport,
   type MobileHost,
+  type OfflinePendingRemoval,
   type OfflineStore,
   type RemovalChat,
   type WorkspaceChats,
@@ -432,6 +433,44 @@ describe("cloudChatRemoval (3-step approval-core adapter)", () => {
     removeGate.resolve({ status: 200, body: { id: target.id } });
     expect(await r1).toEqual({ ok: true, value: null });
     expect(sent.filter((r) => r.path === "/v1/web/chat/threads/remove")).toHaveLength(1);
+  });
+
+  it("binds Step 3 request and reply verification to mine.chatId even if caller mutates chat.id in flight", async () => {
+    const firstGate = deferred<CloudReply>();
+    const secondGate = deferred<CloudReply>();
+    let step3Count = 0;
+    const { client, sent } = fakeTransport((req) => {
+      if (req.path === "/v1/web/chat/threads/removal") return { status: 200, body: { request: makeWireRequest({ id: `rem-mut-${++step3Count}` }) } };
+      if (req.path === "/v1/web/chat/threads/removal/decision") {
+        const body = req.body as { approval: string };
+        return { status: 200, body: { decision: makeWireDecision({ requestId: body.approval }) } };
+      }
+      return step3Count === 1 ? firstGate.promise : secondGate.promise;
+    });
+    const api = cloudChatRemoval(client, "t_1", () => T0);
+
+    const target1 = { id: "cht-1", title: "Restock jasmine rice" };
+    const ask1 = await api.open(target1);
+    if (!ask1.ok) throw new Error("expected open");
+    expect(await api.decide(ask1.value, true)).toEqual({ ok: true, value: null });
+    const inFlight1 = api.remove(target1, ask1.value);
+    target1.id = "cht-mutated";
+    // Reply echoes the mutated id instead of bound mine.chatId: treated as bad_response + uncertain.
+    firstGate.resolve({ status: 200, body: { id: "cht-mutated" } });
+    expect(await inFlight1).toEqual({ ok: false, code: "bad_response", uncertain: true });
+
+    const target2 = { id: "cht-1", title: "Restock jasmine rice" };
+    const ask2 = await api.open(target2);
+    if (!ask2.ok) throw new Error("expected open");
+    expect(await api.decide(ask2.value, true)).toEqual({ ok: true, value: null });
+    const inFlight2 = api.remove(target2, ask2.value);
+    target2.id = "cht-mutated";
+    secondGate.resolve({ status: 200, body: { id: "cht-1" } });
+    expect(await inFlight2).toEqual({ ok: true, value: null });
+    expect(sent.filter((r) => r.path === "/v1/web/chat/threads/remove").map((r) => r.body)).toEqual([
+      { shop: "t_1", id: "cht-1", approval: "rem-mut-1" },
+      { shop: "t_1", id: "cht-1", approval: "rem-mut-2" },
+    ]);
   });
 });
 
@@ -2463,5 +2502,251 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
       expect(c.hasSheet).toBe(false);
       expect(c.hasPrivateTitle).toBe(false);
     }
+  });
+
+  it("evacuates focus from a vanishing gone row on tablet before unmounting it, while leaving focus on surviving controls alone", async () => {
+    stubMedia(true);
+    const heldCheck = deferred<CloudReply>();
+    const base = frameCloud({
+      shops: [{ id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-1", ready: true }],
+      threadsByShop: {
+        t_1: [
+          { id: "cht-1", title: "Restock jasmine rice" },
+          { id: "cht-2", title: "Confirm Friday shift" },
+        ],
+      },
+    });
+    let droppedRemoved = false;
+    const transport: CloudTransport = {
+      ...base,
+      send: async (r) => {
+        if (r.method === "POST" && r.path === "/v1/web/chat/threads/remove") {
+          droppedRemoved = true;
+          throw new Error("connection lost");
+        }
+        // Keep cht-1 in the refreshed threads list while its direct GET /threads/{id} probe stays pending.
+        if (droppedRemoved && r.method === "GET" && r.path === "/v1/web/chat/threads/cht-1") {
+          return heldCheck.promise;
+        }
+        return base.send(r);
+      },
+    };
+    renderFrame(transport);
+    const side = await removeFirstInSidebar();
+    await waitFor(() => expect(screen.getByTestId("phone-remove-sheet").textContent).toContain(removeChatEn.uncertain));
+    // Closing the uncertain removal sheet restores focus to cht-1's row while checkThread is still pending and both rows render.
+    fireEvent.click(screen.getByTestId("phone-remove-later"));
+    await waitFor(() => expect(screen.queryByTestId("phone-remove-sheet")).toBeNull());
+    const row1 = (await within(side).findByText("Restock jasmine rice")).closest("button")!;
+    expect(document.activeElement).toBe(row1);
+
+    await act(async () => {
+      heldCheck.resolve({ status: 404, body: { error: "thread_not_found" } });
+    });
+    const survivingRow = (await within(side).findByText("Confirm Friday shift")).closest("button")!;
+    await waitFor(() => expect(within(side).queryByText("Restock jasmine rice")).toBeNull());
+    expect(document.activeElement).toBe(survivingRow);
+  });
+
+  it("leaves focus untouched when a gone row unmounts while focus is already on a surviving control", async () => {
+    stubMedia(true);
+    const heldCheck = deferred<CloudReply>();
+    const base = frameCloud({
+      shops: [{ id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-1", ready: true }],
+      threadsByShop: {
+        t_1: [
+          { id: "cht-1", title: "Restock jasmine rice" },
+          { id: "cht-2", title: "Confirm Friday shift" },
+        ],
+      },
+    });
+    let droppedRemoved = false;
+    const transport: CloudTransport = {
+      ...base,
+      send: async (r) => {
+        if (r.method === "POST" && r.path === "/v1/web/chat/threads/remove") {
+          droppedRemoved = true;
+          throw new Error("connection lost");
+        }
+        if (droppedRemoved && r.method === "GET" && r.path === "/v1/web/chat/threads/cht-1") {
+          return heldCheck.promise;
+        }
+        return base.send(r);
+      },
+    };
+    renderFrame(transport);
+    const side = await removeFirstInSidebar();
+    fireEvent.click(screen.getByTestId("phone-remove-later"));
+    await waitFor(() => expect(screen.queryByTestId("phone-remove-sheet")).toBeNull());
+    const survivingRow = (await within(side).findByText("Confirm Friday shift")).closest("button")!;
+    survivingRow.focus();
+    expect(document.activeElement).toBe(survivingRow);
+
+    await act(async () => {
+      heldCheck.resolve({ status: 404, body: { error: "thread_not_found" } });
+    });
+    await waitFor(() => expect(within(side).queryByText("Restock jasmine rice")).toBeNull());
+    expect(document.activeElement).toBe(survivingRow);
+  });
+
+  it("persists unresolved removals before Step 3 dispatch, recovers as unknown across restarts, and retains records until local cleanup finishes", async () => {
+    stubMedia(true);
+    const step3Dispatched = deferred<void>();
+    const step3Held = deferred<CloudReply>();
+    let probeMode: "500" | "gone" = "500";
+    let clearShouldFail = true;
+    let savedRecords: OfflinePendingRemoval[] = [];
+    const clear = vi.fn(async () => (clearShouldFail ? { ok: false as const, refusal: "failed" as const } : { ok: true as const, value: { on: true, bytes: 0 } }));
+    const okStatus = async () => ({ ok: true as const, value: { on: true, bytes: 100 } });
+    const offline: OfflineStore = {
+      status: okStatus,
+      turnOn: okStatus,
+      turnOff: okStatus,
+      put: okStatus,
+      read: async () => ({ ok: true, value: null }),
+      clear,
+      clearScope: clear,
+      pendingRemovals: async () => ({ ok: true, value: savedRecords }),
+      savePendingRemovals: async (recs) => {
+        savedRecords = [...recs];
+        return { ok: true, value: null };
+      },
+    };
+
+    const base = frameCloud({
+      shops: [{ id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-1", ready: true }],
+      threadsByShop: { t_1: [{ id: "cht-1", title: "Restock jasmine rice" }] },
+    });
+    const transport: CloudTransport = {
+      ...base,
+      send: async (r) => {
+        if (r.method === "POST" && r.path === "/v1/web/chat/threads/remove") {
+          step3Dispatched.resolve();
+          return step3Held.promise;
+        }
+        if (r.method === "GET" && r.path === "/v1/web/chat/threads/cht-1") {
+          return probeMode === "500"
+            ? { status: 500, body: { error: "internal" } }
+            : { status: 404, body: { error: "thread_not_found" } };
+        }
+        return base.send(r);
+      },
+    };
+
+    const view1 = renderFrame(transport, offline);
+    const side1 = await screen.findByRole("navigation", { name: f["phone.menu"] });
+    const rows1 = await within(side1).findAllByTestId("phone-cloud-chat");
+    fireEvent.click(within(rows1[0]!).getByRole("button", { name: /Actions for Restock jasmine rice/ }));
+    fireEvent.click(within(rows1[0]!).getByTestId("phone-chat-remove"));
+    fireEvent.click(await screen.findByTestId("phone-remove-confirm"));
+    await step3Dispatched.promise;
+    // Durable record is persisted BEFORE Step 3 settles.
+    expect(savedRecords).toEqual([{ workspace: "t_1", person: "o-1", chatId: "cht-1", stage: "pending", existsCount: 0 }]);
+
+    // Simulate terminating the app while Step 3 is mid-flight, then restarting while direct check returns 500.
+    view1.unmount();
+    const view2 = renderFrame(transport, offline);
+    const side2 = await screen.findByRole("navigation", { name: f["phone.menu"] });
+    await within(side2).findByTestId("phone-cloud-chats-pending");
+    // Unsettled outcome stays unknown and never erases the offline copy while probe is 500.
+    expect(clear).not.toHaveBeenCalled();
+    expect(savedRecords).toEqual([{ workspace: "t_1", person: "o-1", chatId: "cht-1", stage: "pending", existsCount: 0 }]);
+
+    // Next restart sees 404 thread_not_found, but clearScope fails: record stays retained in "cleanup" until local cleanup succeeds.
+    view2.unmount();
+    probeMode = "gone";
+    const view3 = renderFrame(transport, offline);
+    await waitFor(() => expect(clear).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(savedRecords).toEqual([{ workspace: "t_1", person: "o-1", chatId: "cht-1", stage: "cleanup", existsCount: 0 }]));
+
+    // Next restart retries the incomplete local cleanup and deletes the durable record once clearScope succeeds.
+    view3.unmount();
+    clearShouldFail = false;
+    const view4 = renderFrame(transport, offline);
+    await waitFor(() => expect(clear).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(savedRecords).toEqual([]));
+    view4.unmount();
+  });
+
+  it("keeps a durable watch trigger after 3 exists checks so a late step-3 delete still erases the offline copy", async () => {
+    stubMedia(true);
+    let serverDeletedLate = false;
+    let probeCalls = 0;
+    const clear = vi.fn(async () => ({ ok: true as const, value: { on: true, bytes: 0 } }));
+    const okStatus = async () => ({ ok: true as const, value: { on: true, bytes: 100 } });
+    const offline: OfflineStore = {
+      status: okStatus,
+      turnOn: okStatus,
+      turnOff: okStatus,
+      put: okStatus,
+      read: async () => ({ ok: true, value: null }),
+      clear,
+      clearScope: clear,
+    };
+    const base = frameCloud({
+      shops: [
+        { id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-1", ready: true },
+        { id: "t_2", name: "Second shop", ownerName: "Fon", role: "owner", you: "o-1", ready: true },
+      ],
+      threadsByShop: {
+        t_1: [
+          { id: "cht-1", title: "Restock jasmine rice" },
+          { id: "cht-2", title: "Confirm Friday shift" },
+        ],
+        t_2: [{ id: "cht-2a", title: "Other shop task" }],
+      },
+    });
+    const transport: CloudTransport = {
+      ...base,
+      send: async (r) => {
+        if (r.method === "POST" && r.path === "/v1/web/chat/threads/remove") throw new Error("connection lost");
+        if (r.method === "GET" && r.path === "/v1/web/chat/threads/cht-1") {
+          probeCalls += 1;
+          return serverDeletedLate
+            ? { status: 404, body: { error: "thread_not_found" } }
+            : { status: 200, body: { thread: { id: "cht-1" }, messages: [], next: null } };
+        }
+        return base.send(r);
+      },
+    };
+    const stubControls: MobileHost["controls"] = () => ({
+      scheduled: null,
+      customize: null,
+      sites: null,
+      data: null,
+      readBudget: null,
+      hasPendingDeletion: false,
+    });
+    const { prefs } = renderFrame(transport, offline, { controls: stubControls });
+
+    const side = await screen.findByRole("navigation", { name: f["phone.menu"] });
+    const rows = await within(side).findAllByTestId("phone-cloud-chat");
+    fireEvent.click(within(rows[0]!).getByRole("button", { name: /Actions for Restock jasmine rice/ }));
+    fireEvent.click(within(rows[0]!).getByTestId("phone-chat-remove"));
+    fireEvent.click(await screen.findByTestId("phone-remove-confirm"));
+    await waitFor(() => expect(screen.getByTestId("phone-remove-sheet").textContent).toContain(removeChatEn.uncertain));
+    fireEvent.click(screen.getByTestId("phone-remove-later"));
+    await waitFor(() => expect(screen.queryByTestId("phone-remove-sheet")).toBeNull());
+    // 1st exists probe happened on uncertainty; 2 more Retries reach MAX_STILL_LISTED_READS (3) and drop the Retry notice.
+    await waitFor(() => expect(probeCalls).toBe(1));
+    fireEvent.click(await within(side).findByTestId("phone-cloud-chats-retry"));
+    await waitFor(() => expect(probeCalls).toBe(2));
+    fireEvent.click(await within(side).findByTestId("phone-cloud-chats-retry"));
+    await waitFor(() => expect(probeCalls).toBe(3));
+    await waitFor(() => expect(within(side).queryByTestId("phone-cloud-chats-pending")).toBeNull());
+    expect(clear).not.toHaveBeenCalled();
+
+    // Server now commits the late delete after the 3rd exists result. Switching workspaces and back triggers the watch probe.
+    serverDeletedLate = true;
+    await act(async () => {
+      await prefs.update({ activeWorkspace: "t_2" });
+    });
+    await within(side).findByText("Other shop task");
+    await act(async () => {
+      await prefs.update({ activeWorkspace: "t_1" });
+    });
+    await waitFor(() => expect(probeCalls).toBe(4));
+    await waitFor(() => expect(clear).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(within(side).queryByText("Restock jasmine rice")).toBeNull());
   });
 });

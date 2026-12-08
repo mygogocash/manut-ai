@@ -116,6 +116,7 @@ describe("retryThreads and checkThread (useWorkspaceReads)", () => {
       onEnded,
       onThread: (id) => {
         if (id === "cht-live") return { status: 200, body: { thread: { id }, messages: [], next: null } };
+        if (id === "cht-bad-at") return { status: 200, body: { thread: { id }, messages: [{ id: "m1", from: "owner", text: "hi", at: "not-a-timestamp" }], next: null } };
         if (id === "cht-wrong-id") return { status: 200, body: { thread: { id: "cht-other" }, messages: [], next: null } };
         if (id === "cht-gone") return { status: 404, body: { error: "thread_not_found" } };
         if (id === "cht-other-404") return { status: 404, body: { error: "not_found" } };
@@ -128,8 +129,9 @@ describe("retryThreads and checkThread (useWorkspaceReads)", () => {
     });
     await waitFor(() => expect(hook.result.current.threads.state).toBe("ok"));
 
-    // Even when the capped list is empty, a 200 on the chat itself reports "exists"; wrong thread.id reports "unknown".
+    // Even when the capped list is empty, a 200 on the chat itself reports "exists"; malformed message.at or wrong thread.id reports "unknown".
     expect(await hook.result.current.checkThread("t_1", "cht-live")).toBe("exists");
+    expect(await hook.result.current.checkThread("t_1", "cht-bad-at")).toBe("unknown");
     expect(await hook.result.current.checkThread("t_1", "cht-wrong-id")).toBe("unknown");
     expect(await hook.result.current.checkThread("t_1", "cht-gone")).toBe("gone");
     expect(await hook.result.current.checkThread("t_1", "cht-other-404")).toBe("unknown");

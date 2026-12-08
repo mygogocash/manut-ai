@@ -95,7 +95,7 @@ export function threadPresenceOf(result: CloudResult<CloudAnswer>, threadId?: st
     typeof answer.body.thread.id === "string" &&
     (threadId === undefined ? answer.body.thread.id.length > 0 : answer.body.thread.id === threadId) &&
     Array.isArray(answer.body.messages) &&
-    answer.body.messages.every((m) => messageOf(m) !== null)
+    answer.body.messages.every((m) => messageOf(m) !== null && isObj(m) && msOf(m.at) !== null)
   ) {
     return "exists";
   }

@@ -34,6 +34,7 @@ final class MemoryKeys: SealKeyStore {
 final class MemorySwitch: OfflineSwitch {
   var on = false
   var scope: OfflineScope?
+  var pendingRemovals: [OfflinePendingRemoval] = []
 }
 
 /// The Keychain's answers, for `KeychainSealKey`: one item by service and account, and every call written down.
@@ -399,6 +400,41 @@ extension OfflineCopyTests {
     toggle.scope = nil
     _ = try c.clear(workspace: "shop_2", person: "person_1")
     XCTAssertTrue(FileManager.default.fileExists(atPath: c.file.path))
+  }
+
+  func testPendingRemovalsPersistAcrossDefaultsSwitchRestartsAndRejectInvalidRecords() throws {
+    let suite = "xyz.manut.offline.test.\(UUID().uuidString)"
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { UserDefaults().removePersistentDomain(forName: suite) }
+    let keys = MemoryKeys()
+    let copy1 = OfflineCopy(file: makeCopy(keys: keys, toggle: MemorySwitch()).file, keys: keys, toggle: DefaultsSwitch(defaults: defaults))
+    let records = [
+      OfflinePendingRemoval(workspace: "shop_1", person: "owner_1", chatId: "c1", stage: "pending", existsCount: 0),
+      OfflinePendingRemoval(workspace: "shop_2", person: nil, chatId: "c2", stage: "watch", existsCount: 3),
+    ]
+    try copy1.savePendingRemovals(records)
+    XCTAssertEqual(keys.confirms, 0, "saving pending removals never touches Keychain or Face ID")
+
+    let copy2 = OfflineCopy(file: copy1.file, keys: keys, toggle: DefaultsSwitch(defaults: defaults))
+    XCTAssertEqual(copy2.pendingRemovals(), records)
+    XCTAssertEqual(keys.confirms, 0)
+
+    XCTAssertThrowsError(try copy2.savePendingRemovals([OfflinePendingRemoval(workspace: "", person: nil, chatId: "c1", stage: "pending", existsCount: 0)])) {
+      XCTAssertEqual($0 as? OfflineError, .invalid)
+    }
+    XCTAssertThrowsError(try copy2.savePendingRemovals([OfflinePendingRemoval(workspace: "shop_1", person: nil, chatId: "c1", stage: "bogus", existsCount: 0)])) {
+      XCTAssertEqual($0 as? OfflineError, .invalid)
+    }
+    XCTAssertThrowsError(try copy2.savePendingRemovals([
+      OfflinePendingRemoval(workspace: "shop_1", person: nil, chatId: "c1", stage: "pending", existsCount: 0),
+      OfflinePendingRemoval(workspace: "shop_1", person: nil, chatId: "c1", stage: "watch", existsCount: 3),
+    ])) {
+      XCTAssertEqual($0 as? OfflineError, .invalid)
+    }
+    XCTAssertEqual(copy2.pendingRemovals(), records, "invalid save leaves existing pending removals intact")
+
+    try copy2.savePendingRemovals([])
+    XCTAssertEqual(copy2.pendingRemovals(), [])
   }
 }
 

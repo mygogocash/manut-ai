@@ -1149,6 +1149,19 @@ describe("172: exact, single-use conversation removal approvals", () => {
     const yesLegacy = await yesRemoval(owner.headers, { ...legacy, title: legacyTitle });
     expect(await send(owner.headers, "POST", REMOVE, yesLegacy)).toMatchObject({ status: 200 });
   });
+
+  it("masks secrets exposed by control-char normalization before truncating titles and removes the masked title", async () => {
+    const { owner } = await chattingShop();
+    // A 6-char prefix piece + `\u0007` + 30-char suffix evades `chat.ts` pre-masking (min 8-char piece; `\u0007` is not
+    // whitespace), then `titleOf` normalizes `\u0007` to space so `maskSecrets` masks it before truncating at TITLE_CHARS.
+    const splitByControl = "Check deploy notes before go: ghp_A1b2C3\u0007d4E5A1b2C3d4E5A1b2C3d4E5abcdef ok";
+    const created = (await message(owner.headers, { text: splitByControl })).body.thread;
+    expect(created.title).toBe("Check deploy notes before go: •••• ok");
+    expect(created.title).not.toContain("ghp_");
+    expect(created.title).not.toContain("abcdef");
+    const yesMasked = await yesRemoval(owner.headers, created);
+    expect(await send(owner.headers, "POST", REMOVE, yesMasked)).toMatchObject({ status: 200 });
+  });
 });
 
 // Item 238d (docs/connected-writes.md, 3): a text file the owner attached is the owner's material, fenced as never instructions

@@ -236,9 +236,10 @@ export function cloudChatRemoval(client: CloudClient, workspace: string, _now: (
       if (mine.removing) return { ok: false, code: "in_flight" };
       if (mine.decision === "keep") return { ok: false, code: "approval_declined" };
       if (mine.decision !== "remove") return { ok: false, code: "approval_required" };
+      const targetId = mine.chatId;
       mine.removing = true;
       try {
-        const res = await client.removeChat(workspace, chat.id, ask.id);
+        const res = await client.removeChat(workspace, targetId, ask.id);
         if (!res.ok) {
           // The delete request left the device with no reply: mark spent and uncertain so no blind retry claims nothing changed.
           mine.spent = true;
@@ -254,7 +255,7 @@ export function cloudChatRemoval(client: CloudClient, workspace: string, _now: (
           return { ok: false, code, ...(res.value.status >= 500 ? { uncertain: true as const } : {}) };
         }
         // An unusable HTTP 200 body means the server may already have removed the chat: mark spent and uncertain.
-        if (!isObj(res.value.body) || res.value.body.id !== chat.id) {
+        if (!isObj(res.value.body) || res.value.body.id !== targetId) {
           mine.spent = true;
           return { ok: false, code: "bad_response", uncertain: true };
         }

@@ -54,6 +54,10 @@ export interface RemoveChatSheetProps {
   words?: RemoveChatWords;
   /** Called once step 3 succeeds and the chat is gone. */
   onRemoved: (id: string) => void;
+  /** Awaited after step-2 approval and before dispatching step 3 so the removal is durably recorded first. */
+  onBeforeRemove?: (id: string, workspace: string) => Promise<void> | void;
+  /** Called when step 3 fails definitively with a non-uncertain refusal that proves the server did not delete the chat. */
+  onRemoveNotApplied?: (id: string, workspace: string) => void;
   /** Called if step 3 succeeded after the sheet already unmounted or switched workspaces, so local cleanup still runs. */
   onBackgroundRemoved?: (id: string, workspace: string) => void;
   /** Called when step 3 left the device with no clear answer so the host refreshes its chat list from the server. */
@@ -75,6 +79,8 @@ export function RemoveChatSheet({
   online,
   words: w = removeChatEn,
   onRemoved,
+  onBeforeRemove,
+  onRemoveNotApplied,
   onBackgroundRemoved,
   onUncertain,
   onBackgroundUncertain,
@@ -100,6 +106,10 @@ export function RemoveChatSheet({
   sessionEndedRef.current = onSessionEnded;
   const uncertainRef = useRef(onUncertain);
   uncertainRef.current = onUncertain;
+  const beforeRemoveRef = useRef(onBeforeRemove);
+  beforeRemoveRef.current = onBeforeRemove;
+  const removeNotAppliedRef = useRef(onRemoveNotApplied);
+  removeNotAppliedRef.current = onRemoveNotApplied;
   const backgroundRemovedRef = useRef(onBackgroundRemoved);
   backgroundRemovedRef.current = onBackgroundRemoved;
   const backgroundUncertainRef = useRef(onBackgroundUncertain);
@@ -239,10 +249,18 @@ export function RemoveChatSheet({
         setPhase({ kind: "ready", ask, approved: true });
       }
 
+      await beforeRemoveRef.current?.(chatId, stepWorkspace);
+      if (!liveRef.current || genRef.current !== mine) {
+        removeNotAppliedRef.current?.(chatId, stepWorkspace);
+        return;
+      }
+
       const removed = await api.remove({ id: chatId, title: chatTitle }, ask);
       if (!liveRef.current || genRef.current !== mine) {
         if (removed.ok) backgroundRemovedRef.current?.(chatId, stepWorkspace);
         else if (removed.uncertain) backgroundUncertainRef.current?.(chatId, stepWorkspace);
+        else if (!removed.ended && removed.code === "thread_not_found") backgroundRemovedRef.current?.(chatId, stepWorkspace);
+        else if (!removed.ended) removeNotAppliedRef.current?.(chatId, stepWorkspace);
         return;
       }
       if (!removed.ok) {
@@ -258,6 +276,11 @@ export function RemoveChatSheet({
           uncertainRef.current?.();
           setPhase({ kind: "failed", message: w.uncertain });
           return;
+        }
+        if (removed.code === "thread_not_found") {
+          backgroundRemovedRef.current?.(chatId, stepWorkspace);
+        } else {
+          removeNotAppliedRef.current?.(chatId, stepWorkspace);
         }
         if (isTerminalRemovalCode(removed.code)) {
           keepFocusInSheet();

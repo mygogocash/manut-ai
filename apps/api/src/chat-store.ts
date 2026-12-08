@@ -70,6 +70,7 @@ import { isValidTenant } from "./companies";
 import { keyPages, sortableId } from "./pilot-store";
 // The two stores call each other's functions only when a request runs, never as they load, so the cycle is safe: a chat link
 // copies a conversation (`threadSnapshot`), and deleting a conversation ends its links (`endThreadLinks`).
+import { maskSecrets } from "@manut/mask-secrets";
 import { endThreadLinks } from "./chat-link-store";
 import { foldQuery, MAX_QUERY_CHARS, snippetOf } from "./search-match";
 
@@ -276,9 +277,9 @@ export function isKeptMediaFile(file: unknown): file is KeptMediaFile {
     isWhole(file.widthPx, 1, MAX_IMAGE_EDGE_PX) && isWhole(file.heightPx, 1, MAX_IMAGE_EDGE_PX);
 }
 
-/// A thread's title: the first words of the owner's first message, on one line without control chars, cut at TITLE_CHARS.
+/// A thread's title: the first words of the owner's first message, on one line without control chars, masked and cut at TITLE_CHARS.
 function titleOf(text: string): string {
-  const cleaned = text.replace(/[\p{Cc}\p{Zl}\p{Zp}\s]+/gu, " ").trim();
+  const cleaned = maskSecrets(text.replace(/[\p{Cc}\p{Zl}\p{Zp}\s]+/gu, " ").trim());
   const line = [...(cleaned || "Chat")];
   return line.length <= TITLE_CHARS ? line.join("") : `${line.slice(0, TITLE_CHARS - 1).join("").trimEnd()}…`;
 }

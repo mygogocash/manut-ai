@@ -47,6 +47,15 @@ export interface OfflineClearScope {
   readonly person: string | null;
 }
 
+/** A cloud chat removal whose step 3 was dispatched or went uncertain, kept across restarts until settled and locally cleaned up. */
+export interface OfflinePendingRemoval {
+  readonly workspace: string;
+  readonly person: string | null;
+  readonly chatId: string;
+  readonly stage: "pending" | "watch" | "cleanup";
+  readonly existsCount: number;
+}
+
 /** What a platform gives the page. Every call answers; none throws. */
 export interface OfflineStore {
   /** Whether it is on and its size. Reads no key, so asks for no Face ID. */
@@ -63,6 +72,10 @@ export interface OfflineStore {
   put(scope: OfflineScope, entries: readonly OfflineEntry[], now: number, reason: string): Promise<OfflineResult<OfflineStatus>>;
   /** The copy, under `scope` or, with none, under the scope it was kept for (offline at launch); null when none opens. */
   read(reason: string, scope?: OfflineScope): Promise<OfflineResult<OfflineOpened | null>>;
+  /** Pending chat removals persisted across restarts (UserDefaults via `manut-offline`, no Face ID). */
+  pendingRemovals?(): Promise<OfflineResult<readonly OfflinePendingRemoval[]>>;
+  /** Persists pending chat removals across restarts (UserDefaults via `manut-offline`, no Face ID). */
+  savePendingRemovals?(records: readonly OfflinePendingRemoval[]): Promise<OfflineResult<null>>;
 }
 
 /** The cap the store keeps to, as the desktop's cache does: 11 MiB on the disk, seal included. */

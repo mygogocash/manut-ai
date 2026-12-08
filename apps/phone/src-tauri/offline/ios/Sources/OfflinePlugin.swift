@@ -36,6 +36,14 @@ struct ReadAnswer: Encodable {
   let snapshot: OfflineSnapshot?
 }
 
+struct PendingRemovalsArgs: Decodable {
+  let records: [OfflinePendingRemoval]
+}
+
+struct PendingRemovalsAnswer: Encodable {
+  let records: [OfflinePendingRemoval]
+}
+
 /// The page's sealed offline copy (apps/phone/src/offline.ts): its switch, what it holds, Clear, and the read the offline
 /// page shows. The seal, the Keychain key and the cap are `OfflineCopy` (OfflineCore); this is the thin part Tauri calls.
 /// Tauri calls each command on its own queue, never the main one, so a call that waits on Face ID holds up nothing on the
@@ -93,6 +101,18 @@ class OfflinePlugin: Plugin {
       }
       let opened = try self.copy.read(scope: asked)
       return ReadAnswer(person: opened?.scope.person, workspace: opened?.scope.workspace, snapshot: opened?.snapshot)
+    }
+  }
+
+  @objc public func pendingRemovals(_ invoke: Invoke) {
+    run(invoke) { PendingRemovalsAnswer(records: self.copy.pendingRemovals()) }
+  }
+
+  @objc public func savePendingRemovals(_ invoke: Invoke) {
+    run(invoke) {
+      let args = try invoke.parseArgs(PendingRemovalsArgs.self)
+      try self.copy.savePendingRemovals(args.records)
+      return true
     }
   }
 
