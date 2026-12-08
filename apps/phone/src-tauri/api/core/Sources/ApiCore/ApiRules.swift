@@ -50,6 +50,9 @@ public struct CheckedRequest: Equatable, Sendable {
   public let body: Data?
   /// A `/v1/web/` route, which gets the header, the origin and the cookies; the others get none of them.
   public let web: Bool
+  /// Whether this is a chat-send POST (`POST /v1/web/chat/messages`), whose model wait uses the chat deadline instead
+  /// of the short request timeout.
+  public var isChatSend: Bool { method == .post && target == "/v1/web/chat/messages" }
 }
 
 /// Which requests the page may make through the pipe, and how each is sent.
@@ -61,6 +64,10 @@ public enum ApiRules {
   public static let maxAnswer = 16 * 1024 * 1024
   /// The longest path and query, as the desktop's (`MAX_URL`) less the origin.
   public static let maxTarget = 2048
+  /// Ordinary request deadline in seconds (matching desktop `curl_args`).
+  public static let requestTimeout: TimeInterval = 30
+  /// Companion / chat send deadline in seconds (matching web `WEB_CHAT_DEADLINE_MS`: 11 minutes).
+  public static let chatTimeout: TimeInterval = 11 * 60
   /// The routes outside `/v1/web/` that the page may call: the API's health, and the one step of the owner's sign-in
   /// that comes before any session (apps/web/src/signin/useCodeSignIn.ts asks `requestEmailCode`, which is this route;
   /// the code itself is exchanged by `POST /v1/web/sign-in`). They get no cookie, no origin and no web header.
@@ -93,9 +100,10 @@ public enum ApiRules {
   }
 
   /// The request as URLSession sends it, with every header the pipe adds and none from the page, which names none.
-  public static func urlRequest(_ checked: CheckedRequest, origin: ApiOrigin, cookie: String?) -> URLRequest? {
+  public static func urlRequest(_ checked: CheckedRequest, origin: ApiOrigin, cookie: String?, timeoutInterval: TimeInterval? = nil) -> URLRequest? {
     guard let url = URL(string: origin.text + checked.target) else { return nil }
-    var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 30)
+    let deadline = timeoutInterval ?? (checked.isChatSend ? chatTimeout : requestTimeout)
+    var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: deadline)
     request.httpMethod = checked.method.rawValue
     request.httpShouldHandleCookies = false
     if let body = checked.body {

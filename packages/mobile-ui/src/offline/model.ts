@@ -105,6 +105,8 @@ export interface OfflineFeedItem {
   readonly text: string;
   readonly at: number;
   readonly ask: boolean;
+  /** True when reconciling a previously saved ask that is now settled so the store replaces and hides it. */
+  readonly removed?: boolean;
 }
 
 /** What the page read, to keep. */
@@ -145,7 +147,12 @@ export function entriesOf(read: OfflineRead): OfflineEntry[] {
   }
   for (const f of read.feed ?? []) {
     if (!id(f.id) || !text(f.text) || !moment(f.at)) continue;
-    out.push({ kind: "feed", id: f.id, at: f.at, body: JSON.stringify({ text: f.text, ask: f.ask === true }) });
+    out.push({
+      kind: "feed",
+      id: f.id,
+      at: f.at,
+      body: JSON.stringify({ text: f.text, ask: f.ask === true, ...(f.removed ? { removed: true } : {}) }),
+    });
   }
   return out;
 }
@@ -172,7 +179,7 @@ export function viewOf(opened: Pick<OfflineOpened, "savedAt" | "entries">): Offl
       threads.set(entry.id, { id: entry.id, title: body.title, at: entry.at, messages: [] });
     } else if (entry.kind === "message" && id(body.thread) && text(body.from) && text(body.text)) {
       messages.push({ id: entry.id, thread: body.thread, from: body.from, text: body.text, at: entry.at });
-    } else if (entry.kind === "feed" && text(body.text)) {
+    } else if (entry.kind === "feed" && text(body.text) && body.removed !== true) {
       feed.push({ id: entry.id, text: body.text, at: entry.at, ask: body.ask === true });
     }
   }
@@ -271,7 +278,7 @@ function settled(one: Ledger): void {
 /** Keeps what was read, when the copy is on: a copy that is off, or a read with nothing whole in it, sends nothing to the
  *  store. Answers whether anything was kept; a refusal is not the page's to show, since reading went on as it would have. */
 export async function keepRead(store: OfflineStore | null | undefined, scope: OfflineScope | null, read: OfflineRead,
-  now: number, reason: string, since?: number): Promise<boolean> {
+  now: number, reason: string, since?: number, stillWanted?: () => boolean): Promise<boolean> {
   if (!store || !scope || !id(scope.person) || !id(scope.workspace)) return false;
   const entries = entriesOf(read);
   if (entries.length === 0) return false;
@@ -279,6 +286,7 @@ export async function keepRead(store: OfflineStore | null | undefined, scope: Of
   // from the moment of keeping would miss the erase that came while it walked.
   const before = since ?? offlineErasures(store);
   if (offlineErasures(store) !== before) return false;
+  if (stillWanted && !stillWanted()) return false;
   const writes = erasureOf(store).writes;
   const one = ledgerOf(store);
   const key = scopeKey(scope);
@@ -290,6 +298,9 @@ export async function keepRead(store: OfflineStore | null | undefined, scope: Of
     if (!status.ok || !status.value.on) return false;
     // Signed out meanwhile: this read belongs to a session that is over and is kept nowhere.
     if (offlineErasures(store) !== before) return false;
+    // The page's own latch, asked again after the wait: a session its other reads found ended must not be saved even when no
+    // erase has been announced yet.
+    if (stillWanted && !stillWanted()) return false;
     const sent = store.put(scope, entries, now, reason);
     writes.add(sent);
     try {

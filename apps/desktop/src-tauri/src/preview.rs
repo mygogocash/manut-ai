@@ -2330,11 +2330,11 @@ mod tests {
         assert_eq!(extract_loopback_dev_url("สวัสดีhttp://127.0.0.1:8080/ok"), Some("http://localhost:8080/".to_string()));
 
         // Secrets in the live tail itself are masked before entering StreamState.
-        let mut tail_secret = StreamState::new(Box::new(|_| {}), 0);
-        let tail_out = tail_secret.record_lines(&[format!("STRIPE_SECRET_KEY={fake_secret}")]);
-        assert_eq!(tail_secret.lines.len(), 1);
-        assert_eq!(tail_out, vec![tail_secret.lines[0].clone()]);
-        assert!(!tail_secret.lines[0].contains(secret_prefix), "{:?}", tail_secret.lines);
+        let mut tail_state = StreamState::new(Box::new(|_| {}), 0);
+        let tail_out = tail_state.record_lines(&[format!("STRIPE_SECRET_KEY={fake_secret}")]);
+        assert_eq!(tail_state.lines.len(), 1);
+        assert_eq!(tail_out, vec![tail_state.lines[0].clone()]);
+        assert!(!tail_state.lines[0].contains(secret_prefix), "live tail must mask secret prefix");
     }
 
     #[test]

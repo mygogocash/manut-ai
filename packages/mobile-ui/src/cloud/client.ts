@@ -208,14 +208,16 @@ export interface CloudClient {
   approvals(workspace: string, state: "open" | "recent"): Promise<CloudResult<CloudAnswer>>;
   /** `POST /v1/web/approvals/{requestId}/decision` with exactly `{ shop, optionId, seenRevision }`: as `approvals`. */
   decide(input: { workspace: string; requestId: string; optionId: string; seenRevision: number }): Promise<CloudResult<CloudAnswer>>;
+  /** `POST /v1/web/approvals/{requestId}/pass-on` with exactly `{ shop, note }`: a helper hands an owner-only request on with a note, deciding nothing. */
+  passOn(input: { workspace: string; requestId: string; note: string }): Promise<CloudResult<CloudAnswer>>;
   /** `GET /v1/web/chat/threads?shop=` (owner only): the workspace's conversations, as `approvals`. Item 341e. */
   threads(workspace: string): Promise<CloudResult<CloudAnswer>>;
   /** `GET /v1/web/chat/threads/{id}?shop=[&before=&limit=]` (owner only): a page of one conversation, as `approvals`. */
   thread(workspace: string, id: string, page?: { before?: string; limit?: number }): Promise<CloudResult<CloudAnswer>>;
   /** `GET /v1/web/chat/companion?shop=` (owner only): the lifelong conversation's segments, as `approvals`. */
   companion(workspace: string): Promise<CloudResult<CloudAnswer>>;
-  /** `POST /v1/web/chat/messages` with exactly `{ shop, thread: "companion", text }` (owner only), as `approvals`. */
-  companionSend(workspace: string, text: string): Promise<CloudResult<CloudAnswer>>;
+  /** `POST /v1/web/chat/messages` with `{ shop, thread: "companion", text }` and an optional text `file` (owner only), as `approvals`. */
+  companionSend(workspace: string, text: string, file?: { name: string; text: string }): Promise<CloudResult<CloudAnswer>>;
   /** `POST /v1/web/chat/messages` with exactly `{ shop, thread, text }` (owner only), the reply to a task chat (item 341g), as `approvals`. */
   chatSend(workspace: string, thread: string, text: string): Promise<CloudResult<CloudAnswer>>;
   /** `GET /v1/web/feed?shop=[&before=]`: Manut's updates (item 333a), a helper's as the owner's switches allow, as `approvals`. */
@@ -569,6 +571,13 @@ export function cloudClient(transport: CloudTransport): CloudClient {
         body: { shop: input.workspace, optionId: input.optionId, seenRevision: input.seenRevision },
       }),
 
+    passOn: (input) =>
+      answer({
+        method: "POST",
+        path: `/v1/web/approvals/${encodeURIComponent(input.requestId)}/pass-on`,
+        body: { shop: input.workspace, note: input.note },
+      }),
+
     threads: (workspace) => answer({ method: "GET", path: "/v1/web/chat/threads", query: { shop: workspace } }),
 
     thread: (workspace, id, page) =>
@@ -585,8 +594,8 @@ export function cloudClient(transport: CloudTransport): CloudClient {
 
     companion: (workspace) => answer({ method: "GET", path: "/v1/web/chat/companion", query: { shop: workspace } }),
 
-    companionSend: (workspace, text) =>
-      answer({ method: "POST", path: "/v1/web/chat/messages", body: { shop: workspace, thread: "companion", text } }),
+    companionSend: (workspace, text, file) =>
+      answer({ method: "POST", path: "/v1/web/chat/messages", body: { shop: workspace, thread: "companion", text, ...(file ? { file } : {}) } }),
 
     chatSend: (workspace, thread, text) => answer({ method: "POST", path: "/v1/web/chat/messages", body: { shop: workspace, thread, text } }),
 

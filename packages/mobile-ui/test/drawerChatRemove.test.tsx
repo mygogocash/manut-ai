@@ -1393,8 +1393,13 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
     fireEvent.click(within(remaining).getByRole("button", { name: /Actions for Confirm Friday shift/ }));
     fireEvent.click(within(remaining).getByTestId("phone-chat-remove"));
     fireEvent.click(await screen.findByTestId("phone-remove-confirm"));
-    await waitFor(() => expect(screen.queryByTestId("phone-remove-sheet")).toBeNull());
-    expect(await screen.findByTestId("cloud-manut")).toBeTruthy();
+    await waitFor(() => {
+      expect(screen.queryByTestId("phone-remove-sheet")).toBeNull();
+      expect(screen.queryByTestId("cloud-chat")).toBeNull();
+      expect(screen.getByTestId("companion-slot").style.display).toBe("contents");
+    });
+    expect(await screen.findByTestId("companion-thread")).toBeTruthy();
+    expect(screen.getByTestId("phone-title").textContent).toBe(f["phone.manut"]);
     expect(document.activeElement).toBe(screen.getByTestId("phone-title"));
   });
 

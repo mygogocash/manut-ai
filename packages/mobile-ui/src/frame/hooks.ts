@@ -7,6 +7,33 @@ import { swipeOf } from "./model";
 /** How often the page's times ("Today", "5 minutes ago") are read again while nothing else changes. */
 export const CLOCK_MS = 30_000;
 
+/** Whether the device reports a network connection, updated on browser online/offline events. Offline is the one state a
+ *  page knows before asking, so approval buttons and sends lock immediately instead of letting someone tap a stale ask.
+ *  When `beforeOffline` is given, it runs synchronously right before flipping offline so focused controls that are about
+ *  to unmount or disable can transfer focus cleanly first. */
+export function useOnline(beforeOffline?: () => void): boolean {
+  const [online, setOnline] = useState(() => (typeof navigator === "undefined" ? true : navigator.onLine !== false));
+  const beforeRef = useRef(beforeOffline);
+  beforeRef.current = beforeOffline;
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const update = () => {
+      const next = typeof navigator === "undefined" ? true : navigator.onLine !== false;
+      if (!next) beforeRef.current?.();
+      setOnline(next);
+    };
+    window.addEventListener("online", update);
+    window.addEventListener("offline", update);
+    // Re-sample immediately after attaching listeners so a drop between initial render and effect mount is never missed.
+    update();
+    return () => {
+      window.removeEventListener("online", update);
+      window.removeEventListener("offline", update);
+    };
+  }, []);
+  return online;
+}
+
 /** The time now, in milliseconds, moved on every `CLOCK_MS`, so a page left open through midnight, or for an hour, still
  *  says the right day and "ago". `clock` is the app's `Date.now`; a test hands its own. */
 export function useNow(clock: () => number): number {
@@ -37,23 +64,6 @@ export function useBackOnline(machines: Machines | null, back: () => void): void
       }
     }
   });
-}
-
-/** Whether the device reports network connectivity right now, following the browser's online and offline events. */
-export function useOnline(): boolean {
-  const [online, setOnline] = useState(() => (typeof navigator === "undefined" ? true : navigator.onLine !== false));
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const sync = () => setOnline(typeof navigator === "undefined" ? true : navigator.onLine !== false);
-    sync();
-    window.addEventListener("online", sync);
-    window.addEventListener("offline", sync);
-    return () => {
-      window.removeEventListener("online", sync);
-      window.removeEventListener("offline", sync);
-    };
-  }, []);
-  return online;
 }
 
 /** Where the drawer stays open as a sidebar (machines.md: "On a tablet the drawer stays open as a sidebar"). The markup
