@@ -167,6 +167,10 @@ export type SubscriptionCheckout = {
   paidAt?: string;
 };
 
+/// A subscription payment's own id, as `sortableId("sub", ...)` makes it: a prefix, nine base 36 digits of the time, three of
+/// a sequence and eight hex of a random part. Exactly 26 characters, so a receipt link's token has a fixed length.
+export const SUBSCRIPTION_PAYMENT_ID = /^sub-[0-9a-z]{9}-[0-9a-z]{3}-[0-9a-f]{8}$/;
+
 /// Stripe's ids (connectors/stripe.ts): a Checkout Session's and a PaymentIntent's.
 const CHECKOUT_ID = /^cs_[A-Za-z0-9_]{1,250}$/;
 const PAYMENT_INTENT_ID = /^pi_[A-Za-z0-9_]{1,250}$/;
@@ -281,6 +285,8 @@ export async function pilotTenantRoute(storage: DurableObjectStorage, request: R
           payments: await values<SubscriptionPayment>(storage, keys.subscriptions(tenant), { reverse: true,
             limit: MAX_LISTED_PAYMENTS }),
         });
+      case "GET /pilot/receipt":
+        return readReceipt(storage, tenant, url.searchParams.get("id") ?? "");
       case "GET /pilot/gate":
         return readGateRecords(storage, tenant);
       case "GET /pilot/export":
@@ -697,6 +703,30 @@ async function recordStripePayment(storage: DurableObjectStorage, tenant: string
       subject: { paymentId: payment.id, checkoutId }, outcome: "ok", amountSatang }, nowMs)),
   });
   return json({ recorded: true, payment });
+}
+
+/// What a payment's receipt page shows (receipt.ts, item 331j): only the fields a receipt draws, never the slip's reference or
+/// note, the PaymentIntent, the checkout or the operator's name. A payment is stored only once it is confirmed (Stripe's
+/// webhook, or the operator who saw the money), so a pending one has no record here and answers 404 like an unknown id.
+/// Every payment here was made in Thai baht, since an amount is whole satang and a Stripe payment is recorded only at its
+/// checkout's own currency, which is checked to be the one this backend asked for.
+async function readReceipt(storage: DurableObjectStorage, tenant: string, id: string) {
+  if (!SUBSCRIPTION_PAYMENT_ID.test(id)) return json({ error: "not_found" }, 404);
+  const [payment, shop] = await Promise.all([
+    storage.get<SubscriptionPayment>(keys.subscription(tenant, id)),
+    storage.get<PilotShopRecord>(keys.shop(tenant)),
+  ]);
+  if (!payment || !shop || !Number.isSafeInteger(payment.amountSatang)) return json({ error: "not_found" }, 404);
+  return json({
+    receipt: {
+      reference: payment.id,
+      item: "subscription",
+      amountSatang: payment.amountSatang,
+      currency: "thb",
+      paidAt: payment.confirmedAt,
+      business: shop.name,
+    },
+  });
 }
 
 /// What the pilot gate reads for the shop (pilot-gate.ts): the shop with its

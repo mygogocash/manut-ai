@@ -9,7 +9,9 @@
 //! - `--permission-mode default`, the most careful mode the lanes' dial offers: everything that acts (a file changed, a
 //!   command run, an MCP tool) asks first. It is named on the command line so a `defaultMode` in the person's own
 //!   settings can never start Buddy in a mode that skips the asks. The person's own allow rules still hold, as they do
-//!   in a terminal session of theirs.
+//!   in a terminal session of theirs. The one other start (item 356) is Bypass, which the main window's approval menu
+//!   asks for after its card ([`bypass_at_start`]): `--permission-mode bypassPermissions`, the flag that lets Claude Code
+//!   take it, a deny list for Manut's computer use ([`BYPASS_DENIED`]), and no computer use handed over.
 //! - `--no-session-persistence`: Buddy's chats are not kept in Claude Code's own list of conversations.
 //! - `--append-system-prompt-file <file>`: who Buddy is (`buddyPrompt` in packages/agent-prompts), added to Claude
 //!   Code's own instructions and never in their place, so its tools and skills work as they always do. The text is the
@@ -44,11 +46,31 @@ pub const BUDDY_AGENTS: [&str; 1] = ["claude"];
 pub const BUDDY_CLAUDE_ARGS: [&str; 3] = ["--permission-mode", "default", "--no-session-persistence"];
 
 /// The approval levels the page may choose for Buddy's chat, as Claude Code's own permission modes: `default`, where
-/// everything that acts asks first (Buddy starts in it, [`BUDDY_CLAUDE_ARGS`]), and `plan`, where Claude Code says what
-/// it would do and changes nothing until the person says yes to the plan, which takes it back to `default`. Never
-/// `acceptEdits`, which changes files unasked in a folder the person names and leaves Buddy nothing to undo it with,
-/// and never a mode that skips the asks (`bypassPermissions`, `dontAsk`, `auto`).
-pub const BUDDY_MODES: [&str; 2] = ["default", "plan"];
+/// everything that acts asks first (Buddy starts in it, [`BUDDY_CLAUDE_ARGS`]); `plan`, where Claude Code says what it
+/// would do and changes nothing until the person says yes to the plan, which takes it back to `default`; `auto`, where
+/// Claude Code runs the tool calls it judges safe and asks for the rest; and `bypassPermissions`, where nothing asks (item
+/// 356, on item 355's rules). Bypass is never a start's mode unless the main window's own approval menu asked for it
+/// ([`bypass_at_start`]), and never switched on a running process ([`allowed`]): it is a start of its own
+/// ([`claude_argv`]), without Manut's computer use. Never `acceptEdits`, which the owner did not ask for and which changes
+/// files unasked in a folder the person names, and never `dontAsk`.
+pub const BUDDY_MODES: [&str; 4] = ["default", "plan", "auto", "bypassPermissions"];
+
+/// Buddy's Bypass (item 356): the only one of [`BUDDY_MODES`] that skips every ask.
+pub const BUDDY_BYPASS: &str = "bypassPermissions";
+
+/// Manut's own tools that ask only through the agent's own permission prompt, denied to Buddy's agent while Bypass is on
+/// (item 356, call 4), by Claude Code's own deny list (`--disallowedTools`). Its Agent SDK permissions page says a deny rule
+/// is checked before the mode and a matching call "is denied this way even in `bypassPermissions` mode", and names a server's
+/// tools as `mcp__<server>__*` (the bare `mcp__<server>` too, for a deny rule); both are given. Computer use
+/// (`computer/tap.rs`) is the one such tool: its cards ride on Claude Code's `can_use_tool`, which Bypass never sends (its
+/// room would refuse every action with no yes, `room::NO_YES`, but a tool that can only fail must not be offered). Its server
+/// is not handed to a Bypass start at all (`ChatSessions::start_buddy_mine_in`); the deny rule holds besides, so a server
+/// of that name from anywhere else is refused as well. Item 103's `manut-threads` is not here: each of its calls asks
+/// through `packages/approval-core` inside the app (`reachAsks.ts`), whatever the agent's mode.
+pub const BYPASS_DENIED: [&str; 2] = ["mcp__manut-computer", "mcp__manut-computer__*"];
+
+/// Why a Bypass start is refused: it is turned on only from the chat's own approval menu in the main window.
+pub const BYPASS_REFUSED: &str = "Bypass is turned on only from this chat's own approval menu in the main window";
 
 /// The longest instructions the page may hand over (`BUDDY_PROMPT_CHARS` in packages/agent-prompts).
 pub const PROMPT_CHARS: usize = 16_000;
@@ -91,12 +113,14 @@ pub fn may_answer(agent: &str) -> bool {
 /// What the page may send Buddy's chat: a message (text only: an attached file goes by its path in the text), Stop, the
 /// answer to an ask or a question, and the chat box's choices: an approval level of [`BUDDY_MODES`], an effort of
 /// Claude Code's own levels ([`CLAUDE_EFFORTS`]), and a model, which [`check`] holds to the ones Claude Code listed.
-/// Never a rewind, a steer or a picture as the agent's image input.
+/// Never a rewind, a steer or a picture as the agent's image input. Never Bypass either: Claude Code takes it only on a
+/// process started with `--allow-dangerously-skip-permissions`, so it is a start of its own ([`bypass_at_start`]); leaving it
+/// is an ordinary level sent to that process.
 pub fn allowed(input: &Input) -> bool {
     match input {
         Input::Send { images, .. } => images.is_empty(),
         Input::Interrupt | Input::Approve { .. } | Input::Clarify { .. } | Input::Model { .. } => true,
-        Input::Mode { mode } => BUDDY_MODES.contains(&mode.as_str()),
+        Input::Mode { mode } => BUDDY_MODES.contains(&mode.as_str()) && mode != BUDDY_BYPASS,
         Input::Effort { effort } => CLAUDE_EFFORTS.contains(&effort.as_str()),
         _ => false,
     }
@@ -106,6 +130,9 @@ pub fn allowed(input: &Input) -> bool {
 /// Claude Code itself listed at the start of this chat's process (kept by its adapter in the shell,
 /// `ChatSessions::models`). The page never names a model of its own, so before Claude Code has listed any, none is taken.
 pub fn check(input: &Input, offered: &[String]) -> Result<(), String> {
+    if matches!(input, Input::Mode { mode } if mode == BUDDY_BYPASS) {
+        return Err("Bypass starts Manut's chat again; it is not switched on a running chat".into());
+    }
     if !allowed(input) {
         return Err("Manut's chat takes a message, Stop, an answer, or a model, effort or approval level it offers".into());
     }
@@ -184,14 +211,37 @@ pub fn write_prompt(home: &Path, prompt: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
+/// Whether Buddy's chat starts in Bypass (item 356), from the mode the page named for the start: none or `default` starts
+/// in Ask, as every chat does; Bypass only when the call came from the main window (`from_main`, the calling webview's label
+/// read in the handler, `buddy_start` in lib.rs), whose approval menu confirmed it on its card; anything else is refused.
+/// Plan and Auto are not a start's mode: the page sets them on the running process, as it always has.
+pub fn bypass_at_start(from_main: bool, mode: Option<&str>) -> Result<bool, String> {
+    match mode {
+        None | Some("default") => Ok(false),
+        Some(BUDDY_BYPASS) if from_main => Ok(true),
+        Some(BUDDY_BYPASS) => Err(BYPASS_REFUSED.into()),
+        Some(other) => Err(format!("Manut's chat starts in Ask or Bypass, not {other}")),
+    }
+}
+
 /// Claude Code's whole command line as Buddy: the program as it is launched (`launch`, from the allow-list), its chat
 /// mode, Buddy's fixed arguments and the instructions file. On Windows a `.cmd` shim runs through `cmd.exe /c`, which
 /// reads the line itself, so the file's path goes through [`cmd_path_arg`] there, and a path it refuses refuses the start.
-pub fn claude_argv(launch: Vec<OsString>, prompt_file: &Path) -> Result<Vec<OsString>, String> {
+/// `bypass` (item 356, [`bypass_at_start`]): `--permission-mode bypassPermissions` in place of `default`, the flag that lets
+/// the process take it (`agent_chat::CLAUDE_BYPASS_ALLOW`), and Claude Code's deny list naming [`BYPASS_DENIED`]. No other
+/// start carries either.
+pub fn claude_argv(launch: Vec<OsString>, prompt_file: &Path, bypass: bool) -> Result<Vec<OsString>, String> {
     let mut argv = launch;
     let through_cmd = argv.first().is_some_and(|p| p == "cmd.exe");
     argv.extend(CLAUDE_CHAT_ARGS.iter().map(OsString::from));
-    argv.extend(BUDDY_CLAUDE_ARGS.iter().map(OsString::from));
+    if bypass {
+        argv.extend(["--permission-mode", BUDDY_BYPASS, crate::agent_chat::CLAUDE_BYPASS_ALLOW].map(OsString::from));
+        argv.extend(BUDDY_CLAUDE_ARGS.iter().skip(2).map(OsString::from));
+        argv.push("--disallowedTools".into());
+        argv.extend(BYPASS_DENIED.iter().map(OsString::from));
+    } else {
+        argv.extend(BUDDY_CLAUDE_ARGS.iter().map(OsString::from));
+    }
     argv.push("--append-system-prompt-file".into());
     if through_cmd {
         argv.push(cmd_path_arg(&prompt_file.to_string_lossy())?.into());
@@ -202,8 +252,10 @@ pub fn claude_argv(launch: Vec<OsString>, prompt_file: &Path) -> Result<Vec<OsSt
 }
 
 /// Starts Buddy's chat through `agent` with `prompt`, as the account `account_env` names (the one picked for new
-/// sessions, else the CLI's own). The instructions file is removed when the chat ends.
-pub fn start<F>(chats: &ChatSessions, home: &Path, agent: &str, prompt: &str, account_env: &[(String, String)], mut sink: F) -> Result<u32, String>
+/// sessions, else the CLI's own). The instructions file is removed when the chat ends. `bypass`: started in Bypass
+/// ([`bypass_at_start`], item 356).
+#[allow(clippy::too_many_arguments)]
+pub fn start<F>(chats: &ChatSessions, home: &Path, agent: &str, prompt: &str, account_env: &[(String, String)], bypass: bool, mut sink: F) -> Result<u32, String>
 where
     F: FnMut(ChatOut) + Send + 'static,
 {
@@ -213,7 +265,7 @@ where
     let cwd = chat_dir(home)?;
     let file = write_prompt(home, prompt)?;
     let gone = file.clone();
-    let started = chats.start_buddy(&cwd, &file, account_env, move |out| {
+    let started = chats.start_buddy(&cwd, &file, account_env, bypass, move |out| {
         if matches!(out, ChatOut::Exit(..)) {
             let _ = std::fs::remove_file(&gone);
         }
@@ -245,7 +297,7 @@ mod tests {
         }
         let c = ChatSessions::default();
         let h = home("refused");
-        assert!(start(&c, &h, "codex", "You are Manut.", &[], |_| {}).unwrap_err().contains("cannot answer as Manut"));
+        assert!(start(&c, &h, "codex", "You are Manut.", &[], false, |_| {}).unwrap_err().contains("cannot answer as Manut"));
         // refused before anything is written
         assert!(!buddy_dir(&h).exists());
         let _ = std::fs::remove_dir_all(h);
@@ -253,7 +305,7 @@ mod tests {
 
     #[test]
     fn the_command_line_is_the_chat_mode_then_the_careful_mode_then_the_instructions_file() {
-        let argv = claude_argv(vec!["/opt/bin/claude".into()], Path::new("/Users/me/.manut/buddy/prompts/1.md")).unwrap();
+        let argv = claude_argv(vec!["/opt/bin/claude".into()], Path::new("/Users/me/.manut/buddy/prompts/1.md"), false).unwrap();
         let mut want: Vec<&str> = vec!["/opt/bin/claude"];
         want.extend(CLAUDE_CHAT_ARGS);
         want.extend(["--permission-mode", "default", "--no-session-persistence", "--append-system-prompt-file", "/Users/me/.manut/buddy/prompts/1.md"]);
@@ -268,9 +320,9 @@ mod tests {
     #[test]
     fn through_cmd_the_file_is_escaped_or_refused() {
         let launch = vec![OsString::from("cmd.exe"), "/c".into(), r"C:\npm\claude.cmd".into()];
-        let argv = claude_argv(launch.clone(), Path::new(r"C:\Users\a&b\.manut\buddy\prompts\1.md")).unwrap();
+        let argv = claude_argv(launch.clone(), Path::new(r"C:\Users\a&b\.manut\buddy\prompts\1.md"), false).unwrap();
         assert_eq!(argv.last().unwrap(), r"C:\Users\a^&b\.manut\buddy\prompts\1.md");
-        assert!(claude_argv(launch, Path::new(r"C:\Users\100%\.manut\buddy\prompts\1.md")).is_err());
+        assert!(claude_argv(launch, Path::new(r"C:\Users\100%\.manut\buddy\prompts\1.md"), false).is_err());
     }
 
     #[test]
@@ -308,10 +360,11 @@ mod tests {
         assert!(ok(json!({"kind": "interrupt"})));
         assert!(ok(json!({"kind": "approve", "request_id": "r1", "choice": "once"})));
         assert!(ok(json!({"kind": "clarify", "request_id": "r1", "answer": "yes"})));
-        // the approval levels, both of which ask before anything acts
-        assert_eq!(BUDDY_MODES, ["default", "plan"]);
+        // the approval levels (item 356 adds Auto and Bypass); every one but Bypass is set on the running process
+        assert_eq!(BUDDY_MODES, ["default", "plan", "auto", "bypassPermissions"]);
         assert!(ok(json!({"kind": "mode", "mode": "default"})));
         assert!(ok(json!({"kind": "mode", "mode": "plan"})));
+        assert!(ok(json!({"kind": "mode", "mode": "auto"})));
         // Claude Code's own effort levels, the same list its adapter sends
         for e in CLAUDE_EFFORTS {
             assert!(ok(json!({"kind": "effort", "effort": e})), "{e}");
@@ -324,10 +377,13 @@ mod tests {
     #[test]
     fn a_level_that_skips_the_asks_and_anything_else_the_page_names_is_refused() {
         let refused = |v: serde_json::Value| check(&input(v), &offered()).is_err();
-        // every mode that skips asking, or changes files unasked, and anything spelled like one
-        for mode in ["acceptEdits", "bypassPermissions", "dontAsk", "auto", "--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "Default", "plan ", "", "default\0"] {
+        // every mode Buddy does not offer (Accept edits, dontAsk, Codex's full access), Bypass on a running process, and
+        // anything spelled like one
+        for mode in ["acceptEdits", "bypassPermissions", "dontAsk", "full-access", "manual", "--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "Default", "plan ", "Auto", "auto ", "", "default\0"] {
             assert!(refused(json!({"kind": "mode", "mode": mode})), "{mode:?}");
         }
+        let e = check(&input(json!({"kind": "mode", "mode": "bypassPermissions"})), &offered()).unwrap_err();
+        assert!(e.contains("starts Manut's chat again"), "{e}");
         for effort in ["", "minimal", "ultra", "HIGH", "--max", "max "] {
             assert!(refused(json!({"kind": "effort", "effort": effort})), "{effort:?}");
         }
@@ -342,8 +398,43 @@ mod tests {
         assert!(refused(json!({"kind": "rewind"})));
         assert!(refused(json!({"kind": "rewind_to", "id": "m1"})));
         assert!(refused(json!({"kind": "steer", "id": "m1", "text": "x"})));
-        // and the start never carries a mode of the page's: the fixed arguments stay as they were
+        // and an ordinary start carries no mode of the page's: the fixed arguments stay as they were
         assert_eq!(BUDDY_CLAUDE_ARGS, ["--permission-mode", "default", "--no-session-persistence"]);
+    }
+
+    /// Item 356, calls 2 and 6: a start is in Ask unless the main window asked for Bypass; any other mode, or Bypass from
+    /// anywhere else, is refused with the reason before anything is written or run.
+    #[test]
+    fn a_start_is_in_ask_unless_the_main_window_asked_for_bypass() {
+        assert_eq!(bypass_at_start(true, None), Ok(false));
+        assert_eq!(bypass_at_start(false, None), Ok(false));
+        assert_eq!(bypass_at_start(true, Some("default")), Ok(false));
+        assert_eq!(bypass_at_start(true, Some("bypassPermissions")), Ok(true));
+        assert_eq!(bypass_at_start(false, Some("bypassPermissions")), Err(BYPASS_REFUSED.to_string()));
+        for other in ["plan", "auto", "acceptEdits", "dontAsk", "full-access", "Bypasspermissions", "bypassPermissions ", ""] {
+            assert!(bypass_at_start(true, Some(other)).is_err(), "{other:?}");
+        }
+    }
+
+    /// Item 356, calls 4 and 7: a Bypass start names Bypass, the flag that lets Claude Code take it and the deny list for
+    /// Manut's computer use, each once; an ordinary start has none of the three.
+    #[test]
+    fn a_bypass_start_carries_the_allow_flag_and_denies_computer_use() {
+        let file = Path::new("/Users/me/.manut/buddy/prompts/1.md");
+        let argv = claude_argv(vec!["/opt/bin/claude".into()], file, true).unwrap();
+        let mut want: Vec<&str> = vec!["/opt/bin/claude"];
+        want.extend(CLAUDE_CHAT_ARGS);
+        want.extend(["--permission-mode", "bypassPermissions", "--allow-dangerously-skip-permissions", "--no-session-persistence", "--disallowedTools", "mcp__manut-computer", "mcp__manut-computer__*", "--append-system-prompt-file", "/Users/me/.manut/buddy/prompts/1.md"]);
+        assert_eq!(argv, want.iter().map(OsString::from).collect::<Vec<_>>());
+        assert!(!argv.iter().any(|a| a == "--dangerously-skip-permissions" || a == "default"), "{argv:?}");
+        // every ask the agent still raises (its own deny rules aside) comes to the page as before
+        assert!(argv.windows(2).any(|w| w[0] == "--permission-prompt-tool" && w[1] == "stdio"));
+        let plain = claude_argv(vec!["/opt/bin/claude".into()], file, false).unwrap();
+        for never in ["bypassPermissions", "--allow-dangerously-skip-permissions", "--disallowedTools"] {
+            assert!(!plain.iter().any(|a| a == never), "{never}");
+        }
+        // the denied names are computer use's own server, as Claude Code names its tools
+        assert!(BYPASS_DENIED.iter().all(|d| d.starts_with(&format!("mcp__{}", crate::computer::SERVER))));
     }
 
     #[test]
