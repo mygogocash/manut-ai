@@ -540,4 +540,34 @@ describe("OwnerShell live Search overlay (item 348c)", () => {
     expect(await screen.findByText(s.mac.chooseMachine, {}, { timeout: 3000 })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "December client update" })).toBeNull();
   });
+
+  it("clears the Mac search target when a linked chat `/app/chat/...` replaces `#mac` without changing the hash", async () => {
+    window.history.replaceState(null, "", "/app/?shell=1&demo=machines#more");
+    const api = await signedInPracticeApi();
+    renderWithApi(<OwnerApp />, api, "fake");
+
+    fireEvent.click(await screen.findByTestId("more-search", {}, { timeout: 5000 }));
+    const input = await screen.findByTestId("search-input");
+    await waitFor(() => expect(screen.getByTestId("search-scope-projects")).toBeTruthy(), { timeout: 3000 });
+    fireEvent.change(input, { target: { value: "all-clients" } });
+    await waitFor(
+      () => expect(within(screen.getByTestId("search-waiting")).getAllByRole("button", { name: /Practice Mac mini/ })).toHaveLength(1),
+      { timeout: SEARCH_DEBOUNCE_MS + 2500 },
+    );
+
+    fireEvent.click(within(screen.getByTestId("search-waiting")).getByRole("button", { name: /Practice Mac mini/ }));
+    await waitFor(() => expect(window.location.hash).toBe("#mac"));
+    expect(await screen.findByRole("heading", { name: "December client update" }, { timeout: 3000 })).toBeTruthy();
+
+    // Navigating to a linked cloud chat replaces the Mac view while leaving `#mac` in the URL hash.
+    window.history.pushState(null, "", `/app/chat/${PRACTICE_SHOPS[0]!.id}/${PRACTICE_CHAT.chat}#mac`);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    await waitFor(() => expect(screen.queryByRole("heading", { name: "December client update" })).toBeNull());
+
+    // Returning from `/app/chat/...` to `/app/?shell=1#mac` shows the machine landing instead of sticking on the old chat.
+    window.history.pushState(null, "", "/app/?shell=1&demo=machines#mac");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    expect(await screen.findByText(s.mac.chooseMachine, {}, { timeout: 3000 })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "December client update" })).toBeNull();
+  }, 15_000);
 });

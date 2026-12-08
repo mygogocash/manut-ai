@@ -171,13 +171,15 @@ export function OwnerApp({ cloud: transport }: {
   const [subscriber] = useState(browserSubscriber);
   // A pairing link the page was opened with, taken out of the address as soon as the page runs.
   const [opened, setOpened] = useState<OpenedLink | null>(null);
-  // A Mac chat search result chosen in the shell's Search overlay, cleared once the user leaves `#mac`.
+  // A Mac chat search result chosen in the shell's Search overlay, cleared whenever the Mac view stops rendering
+  // (for example, changing tabs, leaving `#mac`, or navigating to `/app/chat/...` while keeping `#mac` in the hash).
   const [macTarget, setMacTarget] = useState<MacChatTarget | null>(null);
-  const wasMac = useRef(tab === "mac");
+  const showingMac = tab === "mac" && phase.name !== "starting" && !chatPath;
+  const wasMac = useRef(showingMac);
   useEffect(() => {
-    if (wasMac.current && tab !== "mac") setMacTarget(null);
-    wasMac.current = tab === "mac";
-  }, [tab]);
+    if (wasMac.current && !showingMac) setMacTarget(null);
+    wasMac.current = showingMac;
+  }, [showingMac]);
   useEffect(() => {
     const take = () => {
       const found = takeOpenedLink();
