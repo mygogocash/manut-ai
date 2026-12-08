@@ -33,7 +33,7 @@ export const ctl: Record<keyof typeof en, string> = {
   "ctl.mode.bypass": "Bypass",
   "ctl.mode.fullAccess": "Full access",
   "ctl.hint.claudeAuto": "安全だと思うことは実行し、残りは確認します",
-  "ctl.hint.bypass": "何も確認しません。コマンド、プッシュ、オンラインでの操作もすべて実行します",
+  "ctl.hint.bypass": "何も確認しません。コマンド、プッシュ、オンライン操作も実行します",
   "ctl.hint.fullAccess": "何も確認せず、このコンピューター上で届く範囲にも制限がありません",
   "ctl.skip.title": "このレーンで {mode} をオンにしますか？",
   "ctl.skip.body": "{agent} はあなたに確認せずに、コマンドの実行、ファイルの変更、プッシュ、インターネットへのアクセスを行います。Kit にも確認しません。",
