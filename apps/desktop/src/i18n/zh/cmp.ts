@@ -13,8 +13,9 @@ export const cmp: Record<keyof typeof en, string> = {
   "cmp.send": "发送",
   "cmp.regen": "重新生成",
   "cmp.regenTip": "再发送一次你的最后一条消息，生成新的回答",
-  // The box's offline chip, length counter and + menu (item 324)
+  // The box's offline and server-trouble chips, length counter and + menu (item 324, 237v)
   "cmp.away": "离线 · 已存为草稿",
+  "cmp.trouble": "Manut AI 暂时遇到问题 · 已存为草稿",
   "cmp.count": "{n} / {max}",
   "cmp.countSay": "{n} / {max} 个字符",
   "cmp.tooLong": "超过了消息的长度上限（{max} 个字符）。请改为作为文件附加。",
@@ -24,4 +25,7 @@ export const cmp: Record<keyof typeof en, string> = {
   "cmp.plus.teammate": "团队成员",
   "cmp.plus.skills": "技能",
   "cmp.plus.actions": "操作",
+  "cmp.asFileRoom": "没有空间把这段文字作为文件附上：输入框里已有 {n} 个文件。请移除一个后再试。",
+  "cmp.asFileOne": "这里每条消息只能带一个文本文件，而输入框里已经有一个。请先发送或移除它。",
+  "cmp.asFileLong": "Manut 最多能读取文件的 {max} 个字符，而这段文字更长。请缩短，或分几次发送。",
 };

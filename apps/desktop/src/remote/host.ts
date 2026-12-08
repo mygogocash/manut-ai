@@ -368,10 +368,11 @@ export class RemoteMac {
 
   /** Item 109: lets webhook address `id` go at the relay now while its link is up; otherwise its next `ready` does. Nothing
    *  of its secrets is left to finish (item 109c): the server forgets them with it. */
-  dropHook(id: string): void {
+  dropHook(id: string): boolean {
     this.#keptAsks.delete(id);
     this.#dropSettles(id, () => true);
-    this.#relay?.dropHook(id);
+    // item 271d: false says the link was down, so the relay lets the address go at its next `ready` instead
+    return this.#relay?.dropHook(id) ?? false;
   }
 
   /** Item 109b: the person was shown the new secret the relay kept for address `id` under version `ask`; see HookRoad

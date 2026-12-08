@@ -71,9 +71,10 @@ const CODE_SHAPE = /^[0-9A-HJKMNP-TV-Z]{8}$/;
 const CODE_DRAWS = 3;
 /// The owner's shops come first in a list, then the ones they help at.
 const ROLE_ORDER: Readonly<Record<ShopRole, number>> = { owner: 0, helper: 1 };
+const decoder = new TextDecoder();
 
 function json(data: unknown, status = 200): Response {
-  return Response.json(data, { status });
+  return Response.json(data, { status, headers: { "cache-control": "no-store" } });
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -207,7 +208,7 @@ async function ownerCode(request: Request, env: PeopleEnv, person: SignedInPerso
   if (read.value.byteLength > 0) {
     let value: unknown;
     try {
-      value = JSON.parse(new TextDecoder().decode(read.value));
+      value = JSON.parse(decoder.decode(read.value));
     } catch {
       return json({ error: "invalid_json" }, 400);
     }

@@ -103,6 +103,8 @@ export const act = {
   "act.exp.go": "Download CSV",
   "act.exp.notYet": "Not yet: this version cannot save a file here, so nothing was exported.",
   "act.exp.failed": "The file could not be saved, so nothing was exported. Try another folder.",
+  // polite confirmation after saving an Activity CSV (more.md:240, 237v); never claims a folder or filename since the person picks both
+  "act.exp.downloaded": "Downloaded",
   "act.csv.date": "Date",
   "act.csv.time": "Time",
   "act.csv.event": "Event",

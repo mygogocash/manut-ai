@@ -11,6 +11,7 @@ import {
   cloudConsentUrl,
   cloudCustomizeApi,
   cloudDataApi,
+  cloudExportName,
   cloudScheduledApi,
   cloudSitesApi,
   createCloudControlsFactory,
@@ -1293,5 +1294,11 @@ describe("a held account deletion belongs to the person and the deletion that ma
     expect(api.pending()).toEqual(conf);
     expect(await api.deleteAccount(conf)).toEqual({ ok: false, code: "name_mismatch" });
     expect(api.pending()).toBeNull();
+  });
+
+  it("builds export filenames with linear trimming across dashes, punctuation-only names, and long inputs", () => {
+    expect(cloudExportName("---Baan Mali Shop---", NOW)).toBe("manut-ai-export-baan-mali-shop-2026-12-07.json");
+    expect(cloudExportName("...!!!...", NOW)).toBe("manut-ai-export-workspace-2026-12-07.json");
+    expect(cloudExportName(`${"-".repeat(50_000)}Shop!`, NOW)).toBe("manut-ai-export-shop-2026-12-07.json");
   });
 });

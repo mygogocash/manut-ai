@@ -306,6 +306,48 @@ describe("the daily run", () => {
     expect((await read(owner)).body.on).toBe(false);
   });
 
+  it("gives every save a stamp strictly later than the one held, even for many saves inside one millisecond", async () => {
+    const { shop } = await ownedShop();
+    // The clock is held still, so every save really lands in the same millisecond: a stamp taken from the clock alone would repeat.
+    vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-07T05:00:00.000Z"));
+    const stamps: string[] = [];
+    for (let i = 0; i < 8; i++) {
+      const saved = await tenantCall(bindings, shop.tenant, "/summary", { method: "POST",
+        headers: { "content-type": "application/json", "x-summary": "1" }, body: JSON.stringify({ tenant: shop.tenant, on: true, hour: i }) });
+      expect(saved.status).toBe(200);
+      stamps.push(((await saved.json()) as { updatedAt: string }).updatedAt);
+    }
+    for (let i = 1; i < stamps.length; i++) expect(Date.parse(stamps[i]!)).toBeGreaterThan(Date.parse(stamps[i - 1]!));
+  });
+
+  it("keeps a newer save that lands between the failed turn-on's read and its rollback write", async () => {
+    const { owner, shop } = await ownedShop();
+    let clocks = 0;
+    let newer = false;
+    const racing = viaHooks({
+      schedule: async (request, call) => {
+        if (request.method === "POST" && new URL(request.url).pathname === "/summary-clock" && ++clocks >= 2) {
+          throw new Error("connection lost");
+        }
+        return call();
+      },
+      // Another device's save commits just before the rollback's write reaches the store, which is the window a read-then-write left open.
+      tenant: async (request, call) => {
+        if (request.method === "POST" && new URL(request.url).pathname === "/summary" && !newer && (await request.clone().text()).includes("ifUpdatedAt")) {
+          newer = true;
+          const saved = await tenantCall(bindings, shop.tenant, "/summary", { method: "POST",
+            headers: { "content-type": "application/json", "x-summary": "1" }, body: JSON.stringify({ tenant: shop.tenant, on: true, hour: 10 }) });
+          expect(saved.status).toBe(200);
+        }
+        return call();
+      },
+    });
+    expect((await post(owner, racing, { on: true, hour: 9 }))?.status).toBe(503);
+    expect(newer).toBe(true);
+    // The rollback was refused by the store's compare, so the other device's save stands.
+    expect((await read(owner)).body).toMatchObject({ on: true, hour: 10 });
+  });
+
   it("answers a committed turn-on as kept when only the second clock request fails, the third making it", async () => {
     const { shop, owner } = await ownedShop();
     let clocks = 0;

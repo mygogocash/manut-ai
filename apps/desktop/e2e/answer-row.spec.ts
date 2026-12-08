@@ -106,9 +106,15 @@ test("Regenerate is a replay of words already in the chat: it neither carries th
   await mock("mock.answer", { bot: "kami", text: "Once more: sales were ฿4,250." });
   await last.getByTestId("bubble-regenerate").click();
   await expect(page.getByTestId("bubble-bot").filter({ hasText: "Once more:" })).toBeVisible();
-  // the words went again as they were, with no reply target on them, and the chip is still there for the next message
-  await expect(page.getByTestId("bubble-user").filter({ hasText: "And yesterday?" })).toHaveCount(2);
+  // the words went again as they were, with no reply target on them, and the chip is still there for the next message. The new answer
+  // replaced the old one in the column (item 324b): one message of those words, one answer, and a flip back to the first
+  await expect(page.getByTestId("bubble-user").filter({ hasText: "And yesterday?" })).toHaveCount(1);
   await expect(page.getByTestId("bubble-user").last().getByTestId("bubble-reply")).toHaveCount(0);
+  await expect(page.getByTestId("answer-flip-at")).toHaveText("2 / 2");
+  await page.getByTestId("answer-flip-prev").click();
+  await expect(page.getByTestId("answer-flip-at")).toHaveText("1 / 2");
+  await expect(page.getByTestId("bubble-bot").filter({ hasText: "Once more:" })).toHaveCount(0);
+  await expect(page.getByTestId("bubble-bot").filter({ hasText: SECOND })).toBeVisible();
   await expect(page.getByTestId("reply-chip")).toHaveText("#og-dev · thread");
 });
 

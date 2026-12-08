@@ -22,4 +22,7 @@ export const att = {
   "att.manyShow": "{n} files, {size}. Show each file",
   "att.manyHide": "{n} files, {size}. Hide the list",
   "att.manyLeft": "{n} not attached",
+  // the chat column's states (item 324b)
+  "att.smaller": "Sent smaller",
+  "att.shrinkFailed": "could not make the picture smaller",
 };

@@ -6,24 +6,79 @@
 //
 // Everything here is pure: the store holds a FlowState while the setup is open and moves it with flowReduce, and saves and
 // ends the setup itself (createStore.ts, firstRunMake), because only the store can write to this computer.
-import { cut, DOES, NAME_LIMIT, toggleIn, togglePlace, type Channel, type Does, type ShopProfile } from "./shop";
+import { cleanShop, cut, DOES, NAME_LIMIT, toggleIn, togglePlace, type Channel, type Does, type ShopProfile } from "./shop";
 
 /** Set to "1" once the setup was finished. The fork already read this key to tell a first run from a later one (i18n
  *  `readLang` takes the system's language only before it is set), so the setup reuses it rather than adding a second answer
  *  to the same question. */
 export const ONBOARDED_KEY = "manut.onboarded";
 
+/** Keeps the current screen and in-progress draft when the window closes midway through an unfinished first run (item
+ *  329b; docs/design/redesign/flows/account.md, "Closing the window mid-way resumes at the same question next time").
+ *  Cleared as soon as the setup finishes or returns to Welcome, and never written when Settings re-opens setup later. */
+export const FIRST_RUN_RESUME_KEY = "manut.firstRun.resume";
+
+/** Tracks whether Manut still owes its one-time in-chat follow-up for chip questions skipped during the first run (item
+ *  329b; docs/design/redesign/flows/account.md, "Partial: Skipped the questions: Manut asks them later, once, in chat").
+ *  Set to "pending" when a first run finishes with both chip rows empty, and to "done" once answered or skipped. */
+export const FIRST_RUN_ASK_KEY = "manut.firstRun.ask";
+
+/** Whether the one-time in-chat follow-up for skipped first-run questions is still waiting on the person. */
+export type FirstRunAskState = "pending" | null;
+
 /** Welcome, the name, then the two optional chip rows (the flow's steps 1 and 2, one question per page). */
 export type Screen = "welcome" | "name" | "about";
 
-/** Where the setup opens: Welcome on a first run, the question when Settings opens it again. */
+/** Where the setup opens: Welcome on a first run, the question it left off on after a mid-way close, or the name when
+ *  Settings opens it again. */
 export type FirstRunEntry = Screen;
 
-/** Whether the setup opens as the app starts, given what this computer holds under ONBOARDED_KEY: on Welcome until it was
- *  finished once, and never on its own after that. Anything but "1" counts as not yet, so a computer that cannot keep the
- *  answer shows the setup each time rather than skip it unseen. */
-export function firstRunEntry(onboarded: string | null): FirstRunEntry | null {
-  return onboarded === "1" ? null : "welcome";
+/** Saved mid-way first-run position and draft read back from `FIRST_RUN_RESUME_KEY`. */
+export interface FirstRunResume {
+  screen: Screen;
+  draft: ShopProfile;
+}
+
+const isScreen = (v: unknown): v is Screen => v === "welcome" || v === "name" || v === "about";
+
+/** Parses the mid-way first-run resume snapshot from storage, sanitizing every field and clamping `"about"` back to
+ *  `"name"` if the workspace name is blank (so a tampered or incomplete copy never strands the person on a screen
+ *  `firstRunMake` refuses to finish). */
+export function parseFirstRunResume(raw: string | null | undefined, savedShop: ShopProfile): FirstRunResume | null {
+  if (!raw) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
+  const o = parsed as Record<string, unknown>;
+  if (!isScreen(o.screen)) return null;
+  const rawDraft = typeof o.draft === "object" && o.draft !== null && !Array.isArray(o.draft) ? (o.draft as Record<string, unknown>) : null;
+  const cleaned = rawDraft ? cleanShop(rawDraft) : cleanShop(savedShop);
+  // Preserve mid-typing spaces (including an intentionally cleared input) on the name field while keeping it single-line
+  // and bounded to NAME_LIMIT; fall back to the saved workspace name only when the draft omits `shop`.
+  const shop = rawDraft && typeof rawDraft.shop === "string" ? nameFrom(rawDraft.shop) : savedShop.shop;
+  const draft: ShopProfile = { ...cleaned, shop };
+  const screen: Screen = o.screen === "about" && !draft.shop.trim() ? "name" : o.screen;
+  return { screen, draft };
+}
+
+/** Whether the setup opens as the app starts, given what this computer holds under ONBOARDED_KEY (and any mid-way resume
+ *  snapshot from FIRST_RUN_RESUME_KEY): on the saved question or Welcome until it was finished once, and never on its
+ *  own after that. Anything but "1" counts as not yet, so a computer that cannot keep the answer shows the setup each
+ *  time rather than skip it unseen. */
+export function firstRunEntry(onboarded: string | null, resume?: FirstRunResume | null): FirstRunEntry | null {
+  if (onboarded === "1") return null;
+  return resume ? resume.screen : "welcome";
+}
+
+/** Whether Manut still owes its one-time in-chat question for skipped first-run chips: only after the first run finished,
+ *  only when `FIRST_RUN_ASK_KEY` was explicitly marked `"pending"`, and only while both chip rows are still empty. */
+export function parseFirstRunAsk(raw: string | null | undefined, shop: Pick<ShopProfile, "does" | "places">, onboarded: string | null): FirstRunAskState {
+  if (onboarded !== "1" || raw !== "pending") return null;
+  return unanswered(shop) ? "pending" : null;
 }
 
 /** What the question still needs before Continue creates the workspace: a name of one to NAME_LIMIT characters. */

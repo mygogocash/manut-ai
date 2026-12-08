@@ -264,12 +264,21 @@ function parseIntOptional(value: string | undefined): number | undefined {
   return Number.parseInt(value, 10);
 }
 
-// This defines valid path characters for a link with a suffix, the first `[]` of the regex includes
-// characters the path is not allowed to _start_ with, the second `[]` includes characters not
-// allowed at all in the path. If the characters show up in both regexes the link will stop at that
-// character, otherwise it will stop at a space character.
-const linkWithSuffixPathCharacters =
-  /(?<path>(?:file:\/\/\/)?[^\s|<>[({][^\s|<>]*)$/;
+// Linear-time replacement for `/(?<path>(?:file:\/\/\/)?[^\s|<>[({][^\s|<>]*)$/`:
+// scans backward from the end of `beforeSuffix` while characters are allowed in paths,
+// then skips leading disallowed start characters (`[`, `(`, `{`).
+const isSuffixPathStop = (ch: string): boolean => ch === "|" || ch === "<" || ch === ">" || /\s/.test(ch);
+const isDisallowedPathStart = (ch: string): boolean => ch === "[" || ch === "(" || ch === "{";
+
+function matchPathBeforeSuffix(beforeSuffix: string): { index: number; path: string } | null {
+  const n = beforeSuffix.length;
+  if (n === 0 || isSuffixPathStop(beforeSuffix[n - 1])) return null;
+  let start = n - 1;
+  while (start > 0 && !isSuffixPathStop(beforeSuffix[start - 1])) start -= 1;
+  while (start < n && isDisallowedPathStart(beforeSuffix[start])) start += 1;
+  if (start >= n) return null;
+  return { index: start, path: beforeSuffix.slice(start) };
+}
 
 export function detectLinks(line: string, os: OperatingSystem): IParsedLink[] {
   // 1: Detect all links on line via suffixes first
@@ -344,14 +353,10 @@ function detectLinksViaSuffix(line: string): IParsedLink[] {
   const suffixes = detectLinkSuffixes(line);
   for (const suffix of suffixes) {
     const beforeSuffix = line.substring(0, suffix.suffix.index);
-    const possiblePathMatch = beforeSuffix.match(linkWithSuffixPathCharacters);
-    if (
-      possiblePathMatch &&
-      possiblePathMatch.index !== undefined &&
-      possiblePathMatch.groups?.path
-    ) {
+    const possiblePathMatch = matchPathBeforeSuffix(beforeSuffix);
+    if (possiblePathMatch) {
       let linkStartIndex = possiblePathMatch.index;
-      let path = possiblePathMatch.groups.path;
+      let path = possiblePathMatch.path;
       // Extract a path prefix if it exists (not part of the path, but part of the underlined
       // section)
       let prefix: ILinkPartialRange | undefined;

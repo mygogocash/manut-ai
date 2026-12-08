@@ -8,6 +8,9 @@ export const states = {
   "states.tryAgain": "Try again",
   "states.offline": "Offline. Messages will send when you’re back.",
   "states.offline.say": "Offline.",
+  // server trouble told apart from offline (account.md, item 237v); status link waits on an owner address
+  "states.trouble": "Manut AI is having trouble. Your team's work is safe.",
+  "states.trouble.say": "Manut AI is having trouble.",
   "states.online.say": "Back online.",
   "states.waitingToSend": "Waiting to send",
   "states.onlyCanApprove": "Only {name} can approve this.",
