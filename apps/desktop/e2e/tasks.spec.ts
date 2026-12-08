@@ -258,7 +258,8 @@ test("a row opens the read-only drawer; Start in thread opens an Ask-mode coding
   expect(sent.text.startsWith(`https://github.com/${REPO}/issues/1836\n\n#1836 Measurement path for the Claude composer calibration\n\n## What`)).toBe(true);
   expect(sent.text.endsWith("\n\nWork on this issue.")).toBe(true);
   expect(new TextEncoder().encode(sent.text).length).toBeLessThan(4096 + 300);
-  await openCode(page);
+  await openCodePage(page);
+  await codeTab(page, "lanes");
   await expect(page.getByTestId("lane-title").filter({ hasText: "#1836 Measurement path" })).toBeVisible();
 });
 
@@ -276,7 +277,8 @@ test("select three issues and Start 3 lanes: one Ask-mode lane each, through the
   const starts = (await taskLaneCalls(page)).filter((c) => c.op === "chat.start");
   expect(starts).toHaveLength(3);
   expect(starts.every((c) => c.agent === "codex" && c.mode === "ask")).toBe(true);
-  await openCode(page);
+  await openCodePage(page);
+  await codeTab(page, "lanes");
   await expect(page.getByTestId("lane-title")).toHaveCount(3);
   for (const n of [1836, 1817, 1815]) await expect(page.getByTestId("lane-title").filter({ hasText: `#${n} ` })).toBeVisible();
   expect((await taskCalls(page)).every((c: any) => ["status", "remote", "list", "view", "ghAccounts", "me", "board", "pullView", "methods", "otherRemote", "otherBoard"].includes(c.op))).toBe(true);
@@ -321,7 +323,8 @@ test("lanes waiting for a place when the app closes are still waiting, in order,
   expect(starts).toHaveLength(2);
   expect(starts.every((c) => c.agent === "codex" && c.mode === "ask")).toBe(true);
   expect(await sent()).toEqual([first, second]);
-  await openCode(page);
+  await openCodePage(page);
+  await codeTab(page, "lanes");
   const titles = page.getByTestId("lane-title");
   for (const n of [...ran, first, second]) await expect(titles.filter({ hasText: `#${n} ` })).toHaveCount(1);
   await expect(titles.filter({ hasText: `#${closed.issue} ` })).toHaveCount(0);

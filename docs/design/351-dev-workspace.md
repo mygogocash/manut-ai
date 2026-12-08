@@ -84,7 +84,7 @@ rather than wrap where a language's words are longer.
 | Chat (centre) | the rest | 360px (the pane's container rule) | the rest | not kept: it is what is left |
 | Pane (right) | the CSS basis, 380px (520px on a wide view) | `PANE_MIN` 240 | `PANE_MAX` 880 | per workspace and project |
 | Terminals (bottom) | `PANEL_H_DEFAULT` 260px | `PANEL_H_MIN` 120 | `PANEL_H_MAX` 1600, and never more than the window less `ABOVE_MIN` 160 | per workspace and project |
-| Code page's tab | Lanes | | | per workspace and project |
+| Code page's tab | Lanes | | | per workspace (the project is left out: adding a folder from the Terminals tab changes the project shown, and the page would turn to Lanes) |
 
 The side menu stays one width for the whole Mac: it is the app's, shown in every room, and a width that changed with the
 project would move every room's left edge when a lane of another project opened.

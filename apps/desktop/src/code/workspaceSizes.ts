@@ -138,7 +138,7 @@ export function setPanelHeightIn(s: SizeScope, h: number): void {
   }
 }
 
-/** The Code page's tab in scope `s`. A tab is the project's own: a new project opens on Lanes. */
+/** The Code page's tab in scope `s`. The page keeps it per workspace, with no project (`DevTabs`); a workspace never set opens on Lanes. */
 export const codeTabIn = (s: SizeScope): CodeTab => find(s)?.tab ?? CODE_TAB_DEFAULT;
 export const setCodeTabIn = (s: SizeScope, tab: CodeTab): void => put(s, { tab });
 

@@ -50,8 +50,8 @@ import { SimulatorsBand } from "../simulators/SimulatorsBand";
 import { CodeViewSwitch } from "../code/CodeViewSwitch";
 import { RoomGuard, RoomOffline } from "../code/roomStates";
 import { useOnline } from "../lib/online";
+import { useStore } from "../state/store";
 import { DevTabs } from "../code/DevTabs";
-import { useWorkspaceScope } from "../code/workspaceScope";
 import { simulatorShell } from "../simulators/shell";
 
 /** A press on the section itself, not on a row, a control or a menu: what opens the section's own menu. */
@@ -94,8 +94,8 @@ export function CodePage() {
     setDraft(BOX_KEY, a.text);
     openNewSessionMenu({ chat: true, folder: a.cwd, again: a.picks });
   };
-  // whose tab the Developer view shows: this workspace's, for the project the page shows (item 351)
-  const scope = useWorkspaceScope();
+  // whose tab the Developer view shows: the workspace's (item 351)
+  const workspace = useStore().shops.current ?? "";
   // the phone simulators' shell, made once for the page's life: a new one at each render would start its listing over (SimulatorsBand)
   const [sims] = useState(simulatorShell);
   // the first visit's choices while they last, then Kit's panel: the Simple view's whole body and the Developer view's Lanes tab
@@ -142,7 +142,7 @@ export function CodePage() {
         // The Developer view is one workspace (item 351): the tabs below the top bar, the full height of the window, and the
         // terminals in the bottom panel under it, which the terminal key shows and hides.
         <DevTabs
-          scope={scope}
+          workspace={workspace}
           col={col}
           end={
             <>

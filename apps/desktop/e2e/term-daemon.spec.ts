@@ -244,7 +244,9 @@ test.describe("a terminal the helper kept", () => {
 test.describe("What keeps running", () => {
   test("offers a kept terminal the page has no row for, with Open and Stop, and never one it has a row for", async ({ page }) => {
     await open(page, { on: true, held: [kept(A, { screen: "from the helper\r\n" }), kept(B, { label: "shell", folder: FOLDER })] }, [row("s1", A)]);
-    await openCode(page);
+    await openCodePage(page);
+    // what keeps running is under Kit's panel, on the Lanes tab
+    await codeTab(page, "lanes");
     const list = page.getByTestId("kept-terminals");
     await expect(list).toBeVisible();
     // s1 has a row; only the shell the page has no row for is listed
@@ -260,7 +262,9 @@ test.describe("What keeps running", () => {
 
   test("Open takes it up as a terminal with its screen as it stands", async ({ page }) => {
     await open(page, { on: true, held: [kept(A, { label: "shell", screen: "still here\r\n" })] }, [row("s1")]);
-    await openCode(page);
+    await openCodePage(page);
+    // what keeps running is under Kit's panel, on the Lanes tab
+    await codeTab(page, "lanes");
     await expect(page.getByTestId("kept-row")).toHaveCount(1);
     await page.getByTestId("kept-open").click();
     await expect(page.getByTestId("terminal")).toBeVisible();

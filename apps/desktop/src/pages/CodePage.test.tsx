@@ -121,9 +121,9 @@ const page = (view: CodeView) => {
   setCodeView(view);
   return renderToString(createElement(CodePage));
 };
-/** The developer's page on tab `tab` (item 351), kept for the shown project of the workspace the stand-in store shows (none). */
+/** The developer's page on tab `tab` (item 351), kept for the workspace the stand-in store shows (none), whatever its project. */
 const devPage = (tab: CodeTab) => {
-  setCodeTabIn({ workspace: "", project: SHOP }, tab);
+  setCodeTabIn({ workspace: "", project: "" }, tab);
   return page("developer");
 };
 /** Every tab of the developer's page, one after another: what was stacked down the page before item 351. */

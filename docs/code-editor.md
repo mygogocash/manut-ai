@@ -5070,7 +5070,7 @@ phone simulators, the coding plans) stacked down it. It is now laid out as AI ID
   runtime reads the plans' logins), with the Tasks row and New session's + at the strip's end, and under it the chosen tab's body,
   which scrolls on its own. The + is on every tab, so New lane, ⇧⌘N and the palette open its menu (aligned to its right edge) without
   leaving the tab; the Terminals list's header keeps its name and Collapse all.
-  The strip is a tab list: one Tab stop, the arrow keys and Home and End move and pick. The tab is kept per workspace and project, and a
+  The strip is a tab list: one Tab stop, the arrow keys and Home and End move and pick. The tab is kept per workspace (not per project: adding a folder from the Terminals tab changes the project shown), and a
   tab whose tools have left the Mac falls back to the first.
 - **An open lane** is the chat in the centre with the pane on the right, as before (167f).
 - **The terminals** are the bottom panel on every page (`src/terminal/Panel.tsx`), which ⌃` shows (starting a first terminal when
@@ -5084,4 +5084,4 @@ phone simulators, the coding plans) stacked down it. It is now laid out as AI ID
 - **Tests.** `src/code/workspaceSizes.test.ts`, `src/pages/CodePage.test.tsx` (the tabs, one body at a time, the kept tab and a damaged
   one) and `e2e/dev-workspace.spec.ts` (at 1440x900 and 1024x720 no two regions overlap and the window never scrolls; the newest chat line
   stays in view when the panel opens and when the pane's edge moves; each edge by a drag and by its keys within its limits; each
-  project's sizes and tab after a reload; ⌃` on the Code page; a keyboard-only pass of the strip; Simple view as it was).
+  project's sizes, and the workspace's tab, after a reload; ⌃` on the Code page; a keyboard-only pass of the strip; Simple view as it was).
