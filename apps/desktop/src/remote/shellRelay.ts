@@ -10,11 +10,14 @@
 import type { ApnsTarget } from "@manut/remote-channel";
 import { dispatchRelayMessage, pushTokenMessage, readyLists, type LinkEvents, type LinkState, type RelayPresence, type RelayRoad } from "./link";
 import type { LiveCounts } from "./live";
-import type { RemoteMode } from "./host";
 import { fromBase64, toBase64 } from "./coreChannel";
 import { HOOK_ASK, HOOK_ID, type HookKind } from "../workflows/hooks";
 
 type Invoke = <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
+
+/** The link's mode, as host.ts's `RemoteMode` says it: the whole link, or the webhook-only one (item 274). Written here,
+ *  not imported from host.ts, so the web app, which imports the gate, does not pull the host into its build. */
+export type RelayMode = "phones" | "hooks";
 
 /** What the shell's socket tells the host beyond what a page's socket does: a phone's session opened in the shell, with the
  *  id every message for it names, and each whole message on it. */
@@ -28,7 +31,7 @@ export interface ShellRelayDeps {
   /** The channel the shell's events come over (Tauri's `Channel`, which the app imports when it is first needed), made
    *  around `onEvent`, or a test's stand-in. */
   channel(onEvent: (event: unknown) => void): unknown;
-  mode: RemoteMode;
+  mode: RelayMode;
   events: ShellRelayEvents;
 }
 
