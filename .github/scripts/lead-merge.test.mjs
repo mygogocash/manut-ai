@@ -286,7 +286,7 @@ exit "\${WAIT_VERDICT:-0}"
     const w = world("moved");
     const before = w.leadHead();
     const { status, out } = w.finish({ WAIT_PUSHES: "1" }, "--ci");
-    assert.equal(status, 1);
+    assert.equal(status, 75, "the item's own branch moving is 75: the queue keeps it queued for its next pass, never held");
     assert.match(out, /moved (here|on GitHub) while CI ran: nothing merged/);
     assert.equal(w.leadHead(), before);
   });
