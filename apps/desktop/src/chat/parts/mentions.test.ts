@@ -1,4 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
+import { markdownRenderer } from "./Markdown";
+
+// Markdown loads its renderer on first use (item rfb3); these tests draw it at once, so it is loaded first.
+beforeAll(() => markdownRenderer.load());
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { botResolver, findMentions } from "./mentions";

@@ -84,6 +84,20 @@ import { bringChatForward, bringSessionForward, returnBeforeScopeChange, session
 
 /** What an answer to an ask came to at the runtime: taken, or not, with the runtime's own word for why when it gave one. */
 export type AnswerRun = { readonly ok: true } | { readonly ok: false; readonly code?: string };
+/** What a Change came to at the runtime: the ask waits at `revision` in the runtime's words, or why not (`unknown` when no reply came). */
+export type ReviseRun = { readonly ok: true; readonly revision: number } | { readonly ok: false; readonly code?: string };
+/** What an Ask again came to: the new ask's id, or why not (`unknown` when no reply came). */
+export type AskAgainRun = { readonly ok: true; readonly requestId: string } | { readonly ok: false; readonly code?: string };
+
+/** The runtime's refusals that are known to have changed nothing: a Change or an Ask again refused with one of these was not made. */
+const REFUSED_UNCHANGED = new Set(["changed", "already_decided", "not_found", "bad_request", "busy", "not_offered", "not_yet", "unknown_op", "offline", "paused", "expired", "superseded", "withdrawn"]);
+
+/** A failed Change or Ask again's code: the runtime's word when it is a refusal that changed nothing, and `unknown` for anything
+ *  else (no reply, a dropped connection, an error with no code), since the change may have been made. */
+const runCode = (e: unknown): string => {
+  const code = (e as { code?: unknown } | null)?.code;
+  return typeof code === "string" && REFUSED_UNCHANGED.has(code) ? code : "unknown";
+};
 
 /** Result of answering Manut's one-time in-chat follow-up for skipped first-run questions (item 329b). */
 export type FirstRunAskResult =
@@ -127,7 +141,13 @@ export interface Actions {
   /** `by`: who decided, when it is not the person at this Mac (a paired phone's device id); kept on the card. It never throws: what
    *  it came to is what it answers, so the one entry that reports a settlement (chat/cards/respond.ts) can tell a taken answer from a
    *  refused one and from one whose reply never came. */
-  respondApproval(requestId: string, choice: ApprovalChoice, bot?: string, by?: string, askGen?: number): Promise<AnswerRun>;
+  respondApproval(requestId: string, choice: ApprovalChoice, bot?: string, by?: string, askGen?: number, revision?: number): Promise<AnswerRun>;
+  /** Change (item 237n): the waiting ask's words become `words` at the runtime (`approval.revise`, approval-core's revise rule),
+   *  from `revision`, the one the person saw. Sends nothing. Never throws: a refusal says its code, and a call that failed after it
+   *  began says `unknown`, since the change may have been made. */
+  reviseApproval(requestId: string, words: string, revision: number, bot?: string, askGen?: number): Promise<ReviseRun>;
+  /** Ask again (item 237n): the member prepares the timed-out ask `requestId` again as a new ask, whose id it answers. Never throws. */
+  askAgain(requestId: string, bot?: string): Promise<AskAgainRun>;
   /** A helper passes an ask of their shop on to its owner with a note (`approval.pass_on`); the card shows the note once
    *  the runtime took it. */
   passOnApproval(requestId: string, note: string, bot?: string): Promise<void>;
@@ -1427,14 +1447,15 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         fail(e);
       }
     },
-    async respondApproval(requestId, choice, bot, by, askGen) {
+    async respondApproval(requestId, choice, bot, by, askGen, revision) {
       const b = botArg(bot);
       if (!b) return { ok: false };
       try {
         const route = chatRoute(b);
         if (route) await (askGen !== undefined ? route.approve(requestId, choice, by, askGen) : by ? route.approve(requestId, choice, by) : route.approve(requestId, choice));
         else if (isSessionChat(b)) throw new Error(tr("ask.sessionEnded"));
-        else await bridge.request("approval.respond", { bot: b, request_id: requestId, choice });
+        // the revision goes only for an ask that has one, so every other ask's request keeps the exact shape it always had
+        else await bridge.request("approval.respond", { bot: b, request_id: requestId, choice, ...(revision !== undefined ? { revision } : {}) });
         dispatch({ type: "approval.resolved", bot: b, request_id: requestId, choice, ...(by ? { by } : {}), ...(askGen !== undefined ? { ask_gen: askGen } : {}) });
         return { ok: true };
       } catch (e) {
@@ -1442,6 +1463,30 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         // the runtime's own word for a refusal (`already_decided`, `not_found`, `unknown` for a reply that never came), when it gave one
         const code = (e as { code?: unknown } | null)?.code;
         return typeof code === "string" ? { ok: false, code } : { ok: false };
+      }
+    },
+    // Change and Ask again go only to a runtime that offered them on the ask's own event (`words` and `revision`, `ask_again`); a
+    // coding session's chat has neither, so it is refused here with nothing sent. Neither writes the app's error line: the card
+    // says what became of its own press.
+    async reviseApproval(requestId, words, revision, bot, askGen) {
+      const b = botArg(bot);
+      if (!b || chatRoute(b) || isSessionChat(b)) return { ok: false, code: "not_offered" };
+      try {
+        const r = await bridge.request("approval.revise", { bot: b, request_id: requestId, revision, words });
+        dispatch({ type: "approval.revised", bot: b, request_id: requestId, ...(askGen !== undefined ? { ask_gen: askGen } : {}), revision: r.revision, words: r.words, command: r.command });
+        return { ok: true, revision: r.revision };
+      } catch (e) {
+        return { ok: false, code: runCode(e) };
+      }
+    },
+    async askAgain(requestId, bot) {
+      const b = botArg(bot);
+      if (!b || chatRoute(b) || isSessionChat(b)) return { ok: false, code: "not_offered" };
+      try {
+        const r = await bridge.request("approval.ask_again", { bot: b, request_id: requestId });
+        return { ok: true, requestId: r.request_id };
+      } catch (e) {
+        return { ok: false, code: runCode(e) };
       }
     },
     async passOnApproval(requestId, note, bot) {

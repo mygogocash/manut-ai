@@ -61,5 +61,5 @@ whole flow in the browser, both themes.
 
 ## Left
 
-- Opening a chat that a search found at the message that matched (311c): the row shows the matching line, the reader opens at the top.
+- Opening a chat that a search found opens the reader at the message that matched (311c), marked "Found by your search" and with `aria-current`; if that message is gone or changed since a re-import, it opens at the top with no mark (`src/chatgpt/findAt.ts`).
 - Removing every imported chat at once (a Settings row); each chat is removed from its History row today.

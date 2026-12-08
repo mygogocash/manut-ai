@@ -233,3 +233,84 @@ test("a file renamed keeps its tab under the new name, and a deleted file's tab 
   await expect(tabs(page)).toHaveCount(1);
   await expect(tab(page, "f0.txt")).toHaveCount(1);
 });
+
+test("the close question of a dirty tab is reached and answered with the keyboard alone, and the focus always lands somewhere", async ({ page }) => {
+  await lane(page);
+  await row(page, "f0.txt").dblclick();
+  await editTo(page, "changed\n");
+  const title = tab(page, "f0.txt").getByRole("tab");
+  await title.focus();
+  await page.keyboard.press("Delete");
+  const save = page.getByTestId("lane-file-tab-ask-save");
+  await expect(save).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.getByTestId("lane-file-tab-ask-discard")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.getByTestId("lane-file-tab-ask-cancel")).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(page.getByTestId("lane-file-tab-ask-discard")).toBeFocused();
+  // Escape cancels, and the focus goes back to the tab that asked
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("lane-file-tab-ask")).toHaveCount(0);
+  await expect(title).toBeFocused();
+  // Enter on Cancel is a cancel too
+  await page.keyboard.press("Delete");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await expect(title).toBeFocused();
+  // Enter on Save saves, closes the last tab, and the focus is on a control that is still there
+  await page.keyboard.press("Delete");
+  await expect(save).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(tabs(page)).toHaveCount(0);
+  await expect(page.getByTestId("lane-files-quick")).toBeFocused();
+  expect(await page.evaluate(() => (window as any).__manutLaneFolder["*"].contents["f0.txt"].content)).toBe("changed\n");
+});
+
+test("a file saved and closed is read afresh from disk when it is opened again", async ({ page }) => {
+  await lane(page);
+  await row(page, "f0.txt").dblclick();
+  await editTo(page, "mine\n");
+  await tab(page, "f0.txt").getByTestId("lane-file-tab-close").click();
+  await page.getByTestId("lane-file-tab-ask-save").click();
+  await expect(tabs(page)).toHaveCount(0);
+  // the file changes on disk meanwhile; the tab, opened again, shows it and is not held in the old edit session
+  await page.evaluate(() => { const f = (window as any).__manutLaneFolder["*"].contents["f0.txt"]; f.content = "from outside\n"; delete f.hash; });
+  await row(page, "f0.txt").dblclick();
+  await expect(page.getByTestId("lane-file-text")).toContainText("from outside");
+});
+
+test("in the folded tree a double click keeps the tab, focus leaving the tree closes it, and Back to files keeps the focus", async ({ page }) => {
+  await lane(page);
+  await row(page, "f4.txt").click();
+  await widen(page, 559);
+  const fold = page.getByTestId("lane-files-fold");
+  await fold.click();
+  await row(page, "f6.txt").dblclick();
+  await expect(page.getByTestId("lane-files-tree")).toHaveCount(0);
+  await expect(tab(page, "f6.txt")).toHaveCount(1);
+  await expect(tab(page, "f6.txt")).not.toHaveAttribute("data-preview", "true");
+  // a single click still previews, once the tree has closed on its own
+  await fold.click();
+  await row(page, "f7.txt").click();
+  await expect(page.getByTestId("lane-files-tree")).toHaveCount(0);
+  await expect(tab(page, "f7.txt")).toHaveAttribute("data-preview", "true");
+  // Tab past the tree's last control: the tree closes rather than the focus going behind it
+  await fold.click();
+  await page.getByTestId("lane-files-query").focus();
+  await page.getByTestId("lane-files-query").fill("words");
+  await page.keyboard.press("Enter");
+  const back = page.getByTestId("lane-files-back");
+  await expect(back).toBeVisible();
+  await back.click();
+  await expect(page.getByTestId("lane-files-query")).toBeFocused();
+  await page.getByTestId("lane-files-query").press("Enter");
+  await expect(back).toBeVisible();
+  await back.focus();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("lane-files-query")).toBeFocused();
+  await page.getByTestId("lane-files-query").focus();
+  for (let i = 0; i < 40 && (await page.getByTestId("lane-files-tree").count()); i++) await page.keyboard.press("Tab");
+  await expect(page.getByTestId("lane-files-tree")).toHaveCount(0);
+});

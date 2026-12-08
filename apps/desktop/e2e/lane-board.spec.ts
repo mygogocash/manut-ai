@@ -64,10 +64,13 @@ test("Board takes the page's width: in a wide window every column, and every lan
   // Each lane's turn is let finish before the next starts, so the columns hold settled states (all three in Checked or Tests
   // failed, the last as "Not run yet"). A lane still working when the page is measured would fill another column of 280px,
   // and a Board with more full columns than the window holds is allowed to scroll sideways.
-  const lanes = [["Add a PromptPay QR to the checkout.", "/kit pass", "checked"], ["Round the price list to whole baht.", "/kit fail", "checked"], ["Explain how checkout works.", "", "checked"]] as const;
-  for (const [first, then] of lanes) {
+  const lanes = [["Add a PromptPay QR to the checkout.", "/kit pass", "checked", "checked"], ["Round the price list to whole baht.", "/kit fail", "checked", "tests_failed"], ["Explain how checkout works.", "", "checked", null]] as const;
+  for (const [first, then, , status] of lanes) {
     const id = await startIn(page, first);
     if (then) await send(page, id, then);
+    // The lane's own Checked mark is the end of its work: the header reads Ready between the first turn and the held follow-up, so
+    // waiting on it alone let the next lane start while this one's /kit turn was still to run.
+    if (status) await expect(page.getByTestId("lane-head-state").first()).toHaveAttribute("data-status", status);
     await expect(page.getByTestId("session-status")).toHaveText("Ready");
     ids.push(id);
   }
