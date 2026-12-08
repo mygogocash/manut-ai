@@ -82,6 +82,8 @@ export interface OfflineFeedItem {
   readonly text: string;
   readonly at: number;
   readonly ask: boolean;
+  /** True when reconciling a previously saved ask that is now settled so the store replaces and hides it. */
+  readonly removed?: boolean;
 }
 
 /** What the page read, to keep. */
@@ -122,7 +124,12 @@ export function entriesOf(read: OfflineRead): OfflineEntry[] {
   }
   for (const f of read.feed ?? []) {
     if (!id(f.id) || !text(f.text) || !moment(f.at)) continue;
-    out.push({ kind: "feed", id: f.id, at: f.at, body: JSON.stringify({ text: f.text, ask: f.ask === true }) });
+    out.push({
+      kind: "feed",
+      id: f.id,
+      at: f.at,
+      body: JSON.stringify({ text: f.text, ask: f.ask === true, ...(f.removed ? { removed: true } : {}) }),
+    });
   }
   return out;
 }
@@ -149,7 +156,7 @@ export function viewOf(opened: Pick<OfflineOpened, "savedAt" | "entries">): Offl
       threads.set(entry.id, { id: entry.id, title: body.title, at: entry.at, messages: [] });
     } else if (entry.kind === "message" && id(body.thread) && text(body.from) && text(body.text)) {
       messages.push({ id: entry.id, thread: body.thread, from: body.from, text: body.text, at: entry.at });
-    } else if (entry.kind === "feed" && text(body.text)) {
+    } else if (entry.kind === "feed" && text(body.text) && body.removed !== true) {
       feed.push({ id: entry.id, text: body.text, at: entry.at, ask: body.ask === true });
     }
   }

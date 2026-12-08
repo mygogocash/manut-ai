@@ -179,7 +179,7 @@ export function AskCard({
         </p>
       )}
       {outcome && (
-        <div className={`banner ${outcome.tone}`} role={outcome.tone === "err" || outcome.tone === "warn" ? "alert" : "status"}>
+        <div className={`banner ${outcome.tone}`} role="status">
           {outcome.tone === "ok" && <CheckIcon />}
           <span className="grow">{outcome.text}</span>
         </div>

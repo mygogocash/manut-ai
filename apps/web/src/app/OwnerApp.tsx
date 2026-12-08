@@ -347,7 +347,10 @@ export function OwnerApp({ cloud: transport }: {
     const check = await cloud.workspaces();
     if (session !== sessionSeq.current) return false;
     if (!check.ok) return false;
-    if (check.value.signedIn) return true;
+    if (check.value.signedIn) {
+      refreshShops([...check.value.workspaces]);
+      return true;
+    }
     sessionEnded();
     return false;
   }

@@ -94,4 +94,36 @@ describe("an answer still out when the person signs out", () => {
     expect(screen.queryByLabelText("Email")).toBeNull();
     expect(document.body.textContent).toContain("Private companion note");
   });
+
+  it("applies the refreshed workspace list from confirmSession when a workspace role downgrades to helper", async () => {
+    window.history.replaceState(null, "", "/app/?shell=1#chat");
+    let shopsCalls = 0;
+    const api = stubApi({
+      webShops: async () => {
+        shopsCalls += 1;
+        // Initial load sees OWNED as owner; confirmSession sees it downgraded to helper (leaving no owned shop).
+        return {
+          signedIn: true,
+          shops: [shopsCalls === 1 ? OWNED : { ...OWNED, role: "helper" }],
+        };
+      },
+      webApprovals: async (_shop, state): Promise<WebAnswer> => listing(state === "recent" ? "recent" : "open"),
+      webCompanion: async () =>
+        shopsCalls === 1
+          ? { status: 200, body: { current: { id: "cmp-1", segment: 1 }, earlier: [] } }
+          : { status: 403, body: { error: "owner_only" } },
+      webChatThread: async () => ({
+        status: 200,
+        body: { messages: [{ id: "m1", from: "owner", text: "Owner only note", at: new Date(T0).toISOString() }], next: null },
+      }),
+      webCompanionSend: async () => ({ status: 403, body: { error: "owner_only" } }),
+    });
+    renderWithApi(<OwnerApp />, api);
+    await screen.findByText("Owner only note");
+    fireEvent.change(screen.getByLabelText("Message Manut"), { target: { value: "Trigger owner_only" } });
+    fireEvent.click(screen.getByTestId("chat-send"));
+    // confirmSession stays signed in and passes refreshed shops to refreshShops, closing the downgraded companion view.
+    await screen.findByTestId("companion-no-owned");
+    expect(screen.queryByLabelText("Email")).toBeNull();
+  });
 });

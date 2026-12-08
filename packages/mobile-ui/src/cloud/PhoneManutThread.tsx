@@ -1,7 +1,7 @@
 // The phone's Manut tab wired to the shared `ManutThread` through the phone's cloud client (item 342c): lifelong thread
 // segments and scrollback, text attachments, verified Seen receipts, honest send receipts, inline Cloud approvals through
 // `useCloudNeeds`, helper pass-on, daily summaries, and sealed offline copy updates guarded against sign-out races.
-import { useCallback, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { keepRead, offlineErasures, type OfflineStore } from "../offline/model";
 import { en as appEn, type AppStrings } from "../strings/app";
 import type { FrameWords, MobileStrings } from "../strings/frame";
@@ -9,7 +9,7 @@ import type { Call } from "../voiceui/useCall";
 import type { Brief } from "./brief";
 import type { CloudClient, CloudWorkspace } from "./client";
 import type { CompanionMessage } from "./companion";
-import { ManutThread, manutThreadApi, type SessionEndWhy } from "./ManutThread";
+import { companionShopOf, ManutThread, manutThreadApi, type SessionEndWhy } from "./ManutThread";
 import type { CloudNeedsState } from "./useCloudNeeds";
 import { offlineReadOf, type KeepWords } from "./useWorkspaceReads";
 
@@ -93,6 +93,21 @@ export function PhoneManutThread({
     [offline, reason],
   );
 
+  const companionId = useMemo(() => companionShopOf(workspaces)?.id ?? null, [workspaces]);
+  const unkeptCompanion = useRef<string | null>(null);
+  const [refreshSeq, setRefreshSeq] = useState(0);
+  useEffect(() => {
+    if (!offline || companionId === null || offlineWorkspaceId === undefined) return;
+    if (offlineWorkspaceId !== companionId) {
+      unkeptCompanion.current = companionId;
+      return;
+    }
+    if (unkeptCompanion.current === companionId && live) {
+      unkeptCompanion.current = null;
+      setRefreshSeq((n) => n + 1);
+    }
+  }, [companionId, offlineWorkspaceId, live, offline]);
+
   return (
     <ManutThread
       s={s}
@@ -114,6 +129,7 @@ export function PhoneManutThread({
       onSessionEnded={ended}
       onRetryNeeds={() => void needsState.retry()}
       holdUnclear
+      refreshTrigger={refreshSeq}
     />
   );
 }

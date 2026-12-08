@@ -575,6 +575,10 @@ describe("what CodeRabbit's third round asked for (rules 1, 2, 4, 5, 7)", () => 
       await hook.result.current.retry();
     });
     await waitFor(() => expect(hook.result.current.answered.has(scopedAskKey(ask))).toBe(false));
+    await act(async () => {
+      await hook.result.current.answer(ask, "approve");
+    });
+    expect(decisions).toBe(2);
   });
 
   it("does not send a decision whose lock was released while the session reopened, and does not write its outcome", async () => {

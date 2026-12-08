@@ -102,6 +102,8 @@ export type ManutThreadProps = {
   onRetryNeeds?: () => void;
   /** Offer no second answer on a card whose last answer came back unclear (the phone, whose hook then re-reads first). */
   holdUnclear?: boolean;
+  /** Incremented by the host when this workspace becomes the active offline copy target so it refreshes into storage. */
+  refreshTrigger?: number;
 };
 
 /** One entry of the timeline. */
@@ -227,6 +229,7 @@ function Thread({
   onSessionEnded,
   onRetryNeeds,
   holdUnclear = false,
+  refreshTrigger = 0,
 }: ManutThreadProps) {
   const w = s.companion;
   // A send whose answer never came (the connection failed) may have gone, so it is "Not confirmed"; "Didn't send" is for a
@@ -262,10 +265,14 @@ function Thread({
   const sessionEndedNow = useRef(false);
   // The same latch as state, so the composer and Try again lock while an account check is pending.
   const [sessionOver, setSessionOver] = useState(false);
-  // Tracks the erasure generation at which each message key was freshly read or confirmed, plus the highest erasure
-  // generation seen on this mount, so messages read before Clear can never be re-saved under a later post-Clear count.
+  // Tracks the erasure generation AND session ending generation at which each message key was freshly read or confirmed,
+  // plus the highest erasure generation seen on this mount, so pre-Clear or pre-ending rows cannot be saved later.
   const erasureFloor = useRef(0);
-  const msgErasure = useRef<Map<string, number>>(new Map());
+  const msgErasure = useRef<Map<string, { erasure: number; ending: number }>>(new Map());
+  // Tracks whether the initial opening read failed with `session_ended` (so a confirmed recovery retries opening once).
+  const openingRefused = useRef(false);
+  const openingRecovered = useRef(false);
+  const prevShop = useRef<string | null>(null);
   // Records which loaded or sent messages should be handed to the host's offline copy once React commits `pager`, keeping
   // every `setPager` updater pure (StrictMode runs updaters twice). Null skips the write (e.g. when a send's reread ended).
   const pendingSave = useRef<{ shop: string; since?: number } | null>(null);
@@ -321,6 +328,11 @@ function Thread({
             setSessionOver(false);
             setCheckFailed(false);
             checkAgain.current = null;
+            if (openingRefused.current && !openingRecovered.current) {
+              openingRefused.current = false;
+              openingRecovered.current = true;
+              setAttempt((n) => n + 1);
+            }
           } else {
             setCheckFailed(true);
           }
@@ -375,10 +387,18 @@ function Thread({
 
   // Opening the tab reads the conversation once; a workspace changing reads it again.
   useEffect(() => {
-    if (!shopId) return;
+    if (prevShop.current !== shopId) {
+      prevShop.current = shopId;
+      openingRecovered.current = false;
+    }
+    if (!shopId) {
+      openingRefused.current = false;
+      return;
+    }
     let gone = false;
     openSeq.current += 1;
     pendingSave.current = null;
+    openingRefused.current = false;
     sessionEndedNow.current = false;
     setSessionOver(false);
     setCheckFailed(false);
@@ -389,6 +409,7 @@ function Thread({
     atEnd.current = true;
     const since = beforeReadRef.current?.();
     if (since !== undefined && since > erasureFloor.current) erasureFloor.current = since;
+    const ending = endings.current;
     setPager(null);
     setProblem(null);
     setSwitch(null);
@@ -397,15 +418,19 @@ function Thread({
     void openCompanion(api, shopId).then((read) => {
       if (gone || !mounted.current) return;
       if (read.ok) {
+        openingRefused.current = false;
         const gen = since ?? 0;
-        const map = new Map<string, number>();
-        for (const m of read.value.messages) map.set(m.key, gen);
-        msgErasure.current = map;
-        queueSave(shopId, since);
+        if (!sessionEndedNow.current && ending === endings.current) {
+          const map = new Map<string, { erasure: number; ending: number }>();
+          for (const m of read.value.messages) map.set(m.key, { erasure: gen, ending });
+          msgErasure.current = map;
+          queueSave(shopId, since);
+        }
         setPager(read.value);
       } else {
         setProblem(read.why);
         if (read.why === "signed_out" || read.why === "session_ended") {
+          openingRefused.current = read.why === "session_ended";
           endSession(read.why);
         } else if (read.why === "owner_only") ownerOnly();
       }
@@ -416,6 +441,15 @@ function Thread({
     };
   }, [api, shopId, attempt, queueSave, endSession, ownerOnly]);
 
+  const lastRefresh = useRef(refreshTrigger);
+  useEffect(() => {
+    if (refreshTrigger !== lastRefresh.current) {
+      lastRefresh.current = refreshTrigger;
+      openingRecovered.current = false;
+      setAttempt((n) => n + 1);
+    }
+  }, [refreshTrigger]);
+
   // Hands committed companion messages to the host's offline copy once per update, outside any React state updater.
   useEffect(() => {
     if (!pager || !pendingSave.current) return;
@@ -425,10 +459,11 @@ function Thread({
     const ending = endings.current;
     const opening = openSeq.current;
     const floor = since === undefined ? erasureFloor.current : Math.max(since, erasureFloor.current);
-    // Persist only messages confirmed at or after the active erasure floor; never include pre-Clear or session-refused rows.
+    // Persist only messages confirmed at or after the active erasure floor and in the active session generation;
+    // never include pre-Clear or session-refused rows.
     const eligible = pager.messages.filter((m) => {
-      const gen = msgErasure.current.get(m.key);
-      return gen !== undefined && gen >= floor;
+      const mark = msgErasure.current.get(m.key);
+      return mark !== undefined && mark.erasure >= floor && mark.ending === ending;
     });
     if (pager.messages.length > 0 && eligible.length === 0) return;
     // A refusal that lands while the host's save waits on its store ends this save for good, even when the account
@@ -502,11 +537,11 @@ function Thread({
     const gen = since ?? 0;
     // A page whose read began before a session refusal never gets provenance, even when the account check has since lifted
     // the latch: it may hold rows read under the ended session, so only the offline copy leaves it out (it still shows).
-    if (!sessionEndedNow.current) {
-      for (const one of ending === endings.current ? page.messages : []) {
+    if (!sessionEndedNow.current && ending === endings.current) {
+      for (const one of page.messages) {
         // Only rows this earlier-page read fetched get provenance: a held send receipt that the pager returned again was
         // deliberately left out of `msgErasure` and stays out.
-        if (!held.has(one.key) && !msgErasure.current.has(one.key)) msgErasure.current.set(one.key, gen);
+        if (!held.has(one.key) && !msgErasure.current.has(one.key)) msgErasure.current.set(one.key, { erasure: gen, ending });
       }
       if (shopId) queueSave(shopId, since);
     }
@@ -595,6 +630,8 @@ function Thread({
           }
           if (read.why === "signed_out" || read.why === "session_ended") {
             endSession(read.why);
+          } else if (read.why === "owner_only") {
+            ownerOnly();
           }
           return;
         }
@@ -610,20 +647,19 @@ function Thread({
         // `msgErasure` and offline saves.
         if (ended || ending !== endings.current) {
           if (ended) sessionEndedNow.current = true;
-          pendingSave.current = null;
         } else {
           const gen = since ?? 0;
           const currentNow = pagerNow.current;
           const newest = currentNow?.messages.at(-1);
           const replacing = !currentNow || !newest || !fresh.messages.some((one) => one.key === newest.key);
           if (replacing) {
-            const map = new Map<string, number>();
-            for (const one of fresh.messages) map.set(one.key, gen);
+            const map = new Map<string, { erasure: number; ending: number }>();
+            for (const one of fresh.messages) map.set(one.key, { erasure: gen, ending });
             msgErasure.current = map;
           } else {
             const held = new Set(currentNow.messages.map((one) => one.key));
             for (const one of fresh.messages) {
-              if (!held.has(one.key)) msgErasure.current.set(one.key, gen);
+              if (!held.has(one.key)) msgErasure.current.set(one.key, { erasure: gen, ending });
             }
           }
           queueSave(shopId, since);
@@ -727,7 +763,16 @@ function Thread({
     <div className="banner warn" role="status" data-testid="companion-problem">
       <span className="grow">{w.why[problem]}</span>
       {!finalCompanionRefusal(problem) && (
-        <button type="button" className="btn" style={TOUCH} onClick={() => setAttempt((n) => n + 1)} data-testid="companion-retry">
+        <button
+          type="button"
+          className="btn"
+          style={TOUCH}
+          onClick={() => {
+            openingRecovered.current = false;
+            setAttempt((n) => n + 1);
+          }}
+          data-testid="companion-retry"
+        >
           {w.tryAgain}
         </button>
       )}
@@ -1022,7 +1067,7 @@ function PassOn({
       const err = (answer.body as { error?: unknown } | null)?.error;
       // Another device already passed this request on: refresh the approval list so the card shows the server's recorded note.
       if (answer.status === 409 && err === "already_passed") {
-        wrapRef.current?.closest("article")?.focus();
+        if (wrapRef.current?.contains(document.activeElement)) wrapRef.current.closest("article")?.focus();
         onPassedOn();
         setState("failed");
         return;

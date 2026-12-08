@@ -20,14 +20,17 @@ import {
   manutThreadApi,
   MobileHostProvider,
   offlineErasing,
+  openCompanion,
   PASS_ON_MAX_CHARS,
   PhoneManutThread,
   readInFull,
   readNeeds,
+  readOlder,
   scopedAskKey,
   sendToCompanion,
   timelineOf,
   useCloudNeeds,
+  viewOf,
   type Ask,
   type CloudReply,
   type CloudRequest,
@@ -41,6 +44,7 @@ import { PhoneFrame } from "../src/frame";
 import { OfflineStorage } from "../src/offline/OfflineStorage";
 import { createMemoryPrefsStore } from "../src/prefsSchema";
 import { phoneStrings, phoneWords } from "./words";
+import { standIn } from "./voiceStandIn";
 
 const T0 = Date.parse("2026-12-05T03:00:00Z");
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -1208,19 +1212,26 @@ describe("PhoneFrame focus restoration and workspace-scoped daily briefs (#759 C
     }
   });
 
-  it("treats JSON 503 chat_unavailable from sendToCompanion as unconfirmed without offering Try again", async () => {
+  it("distinguishes pre-admission 503 chat_unavailable and history GETs (unavailable) from post-commit callId (unconfirmed)", async () => {
     const pager = { messages: [], queue: [], cursor: null, done: true, live: null, canSend: true };
-    const { client: client503 } = makeClient(async () => ({ status: 503, body: { error: "chat_unavailable" } }));
-    const res503 = await sendToCompanion(manutThreadApi(client503), WS_A.id, "Hello", pager);
-    expect(res503).toEqual({ ok: false, why: "offline" });
+    const { client: clientPre } = makeClient(async () => ({ status: 503, body: { error: "chat_unavailable" } }));
+    expect(await openCompanion(manutThreadApi(clientPre), WS_A.id)).toEqual({ ok: false, why: "unavailable" });
+    expect(await readOlder(manutThreadApi(clientPre), WS_A.id, { ...pager, queue: [{ id: "cmp-0", segment: 0 }], done: false })).toEqual({ ok: false, why: "unavailable" });
+    expect(await sendToCompanion(manutThreadApi(clientPre), WS_A.id, "Hello", pager)).toEqual({ ok: false, why: "unavailable" });
 
-    // In ManutThread, 503 chat_unavailable shows Not confirmed with no Try again, while 503 unavailable offers Try again.
-    let mode: "chat_unavailable" | "unavailable" = "chat_unavailable";
+    const { client: clientCommitted } = makeClient(async () => ({ status: 503, body: { error: "chat_unavailable", callId: "call-1" } }));
+    expect(await sendToCompanion(manutThreadApi(clientCommitted), WS_A.id, "Hello", pager)).toEqual({ ok: false, why: "offline" });
+
+    // In ManutThread, 503 chat_unavailable with callId shows Not confirmed with no Try again,
+    // while pre-admission 503 chat_unavailable (no callId) shows Didn't send with Try again.
+    let mode: "committed" | "preadmission" = "committed";
     const { client } = makeClient(async (r) => {
       if (r.path === "/v1/web/chat/companion") return { status: 200, body: { current: { id: "cmp-1", segment: 1 }, earlier: [], canSend: true } };
       if (r.path === "/v1/web/chat/threads/cmp-1") return { status: 200, body: { messages: [], next: null } };
       if (r.path === "/v1/web/chat/messages") {
-        return { status: 503, body: { error: mode } };
+        return mode === "committed"
+          ? { status: 503, body: { error: "chat_unavailable", callId: "call-1" } }
+          : { status: 503, body: { error: "chat_unavailable" } };
       }
       return { status: 200, body: {} };
     });
@@ -1248,8 +1259,8 @@ describe("PhoneFrame focus restoration and workspace-scoped daily briefs (#759 C
     expect(screen.getByTestId("companion-receipt").textContent).toContain(appEn.companion.notConfirmed);
     expect(screen.queryByTestId("companion-again")).toBeNull();
 
-    mode = "unavailable";
-    fireEvent.change(box, { target: { value: "Definite failure" } });
+    mode = "preadmission";
+    fireEvent.change(box, { target: { value: "Pre-admission failure" } });
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
     });
@@ -1609,12 +1620,18 @@ describe("PhoneFrame focus restoration and workspace-scoped daily briefs (#759 C
     const WS_B_OWNED: CloudWorkspace = { id: "t_b_owned", name: "Khao Soi", ownerName: "Fon", role: "owner", you: "o-b", ready: true };
     const puts: Array<{ scope: { person: string; workspace: string }; entries: OfflineEntry[] }> = [];
     let holdGate: Promise<void> | null = null;
+    let notifyStatusGate: (() => void) | null = null;
+    let sendSeq = 0;
+    const threadMessages = [{ id: "m1", from: "buddy", text: "Hello from A", at: iso(T0 - 120_000) }];
     const prefs = createMemoryPrefsStore();
     await prefs.update({ activeWorkspace: WS_B_OWNED.id });
     const done = { ok: true as const, value: { on: true, bytes: 0 } };
     const store: OfflineStore = {
       status: async () => {
-        if (holdGate) await holdGate;
+        if (holdGate) {
+          notifyStatusGate?.();
+          await holdGate;
+        }
         return done;
       },
       turnOn: async () => done,
@@ -1635,7 +1652,7 @@ describe("PhoneFrame focus restoration and workspace-scoped daily briefs (#759 C
         send: async (r) => {
           if (r.path === "/v1/web/shops") return { status: 200, body: { shops: [WS_A, WS_B_OWNED] } };
           if (r.path === "/v1/web/chat/companion") return { status: 200, body: { current: { id: "cmp-1", segment: 1, companion: true }, earlier: [] } };
-          if (r.path === "/v1/web/chat/threads/cmp-1") return { status: 200, body: { thread: { id: "cmp-1" }, messages: [{ id: "m1", from: "buddy", text: "Hello from A", at: iso(T0 - 120_000) }], next: null } };
+          if (r.path === "/v1/web/chat/threads/cmp-1") return { status: 200, body: { thread: { id: "cmp-1" }, messages: [...threadMessages], next: null } };
           if (r.path === "/v1/web/chat/threads") return { status: 200, body: { threads: [] } };
           if (r.path === "/v1/web/feed") return { status: 200, body: { posts: [], next: null } };
           if (r.path === "/v1/web/approvals") {
@@ -1648,12 +1665,18 @@ describe("PhoneFrame focus restoration and workspace-scoped daily briefs (#759 C
             return { status: 200, body: { state: r.query?.state, approvals: [] } };
           }
           if (r.path === "/v1/web/chat/messages") {
+            sendSeq += 1;
+            const mId = sendSeq === 1 ? "m2" : "m4";
+            const aId = sendSeq === 1 ? "m3" : "m5";
+            const msg = { id: mId, from: "owner", text: `Send ${sendSeq} in A`, at: iso(T0 + sendSeq * 2000) };
+            const ans = { id: aId, from: "buddy", text: `Reply ${sendSeq} in A`, at: iso(T0 + sendSeq * 2000 + 1000) };
+            threadMessages.push(msg, ans);
             return {
               status: 200,
               body: {
                 thread: { id: "cmp-1", segment: 1 },
-                message: { id: "m2", from: "owner", text: "Send in A", at: iso(T0) },
-                answer: { id: "m3", from: "buddy", text: "Reply in A", at: iso(T0 + 1000) },
+                message: msg,
+                answer: ans,
               },
             };
           }
@@ -1675,31 +1698,411 @@ describe("PhoneFrame focus restoration and workspace-scoped daily briefs (#759 C
     expect(puts.some((p) => p.scope.workspace === WS_A.id)).toBe(false);
 
     // Sending in WS_A's companion while WS_B_OWNED is selected still does not write WS_A to offline storage.
-    fireEvent.change(screen.getByLabelText(appEn.companion.messageLabel), { target: { value: "Send in A" } });
+    fireEvent.change(screen.getByLabelText(appEn.companion.messageLabel), { target: { value: "Send 1 in A" } });
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
     });
-    await within(thread).findByText("Reply in A");
+    await within(thread).findByText("Reply 1 in A");
     expect(puts.some((p) => p.scope.workspace === WS_A.id)).toBe(false);
 
-    // Switch to WS_A, start a companion write whose store.status awaits `holdGate`, switch back to WS_B_OWNED before
-    // resolving `holdGate`, and verify the pending WS_A write is cancelled before `put`.
+    // Switching active workspace preference from B to A refreshes both A's companion and A's already-loaded asks into storage.
     await act(async () => {
       await prefs.update({ activeWorkspace: WS_A.id });
     });
+    await waitFor(() => {
+      const aPuts = puts.filter((p) => p.scope.workspace === WS_A.id);
+      expect(aPuts.some((p) => p.entries.some((e) => e.id === "companion/cmp-1/m2"))).toBe(true);
+      expect(aPuts.some((p) => p.entries.some((e) => e.id === "ask/req-a"))).toBe(true);
+    });
+
+    // Send 2 in WS_A (fresh m4/m5): wait until its save actually enters store.status() on holdGate,
+    // then perform a preference-only switch back to WS_B_OWNED, release holdGate, and confirm m4/m5 never put.
     let releaseHold: () => void = () => undefined;
     holdGate = new Promise<void>((resolve) => {
       releaseHold = resolve;
     });
-    fireEvent.change(screen.getByLabelText(appEn.companion.messageLabel), { target: { value: "Send in A" } });
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    const statusAtGate = new Promise<void>((resolve) => {
+      notifyStatusGate = resolve;
     });
+    const putsForABeforeSwitch = puts.filter((p) => p.scope.workspace === WS_A.id).length;
+    const putsForBBeforeSwitch = puts.filter((p) => p.scope.workspace === WS_B_OWNED.id).length;
+    fireEvent.change(await screen.findByLabelText(appEn.companion.messageLabel), { target: { value: "Send 2 in A" } });
+    fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    await statusAtGate;
+    holdGate = null;
+    notifyStatusGate = null;
     await act(async () => {
       await prefs.update({ activeWorkspace: WS_B_OWNED.id });
       releaseHold();
       await Promise.resolve();
     });
-    expect(puts.some((p) => p.scope.workspace === WS_A.id)).toBe(false);
+    await waitFor(() => expect(puts.filter((p) => p.scope.workspace === WS_B_OWNED.id).length).toBeGreaterThan(putsForBBeforeSwitch));
+    expect(puts.filter((p) => p.scope.workspace === WS_A.id).length).toBe(putsForABeforeSwitch);
+    expect(puts.some((p) => p.entries.some((e) => e.id.includes("m4") || e.id.includes("m5")))).toBe(false);
+  });
+
+  it("uses one polite status role (never alert) for AskCard unclear warnings while keeping warn banner styling", () => {
+    const ask: Ask = { shop: WS_A, approval: decodedAsk(WS_A, "req-warn", { text: "Send update?" }).approval };
+    render(
+      <AskCard
+        s={appEn}
+        ask={ask}
+        outcome={{ outcome: { kind: "unclear" }, tone: "warn", text: appEn.unclear }}
+        busy={null}
+        live
+        holdUnclear
+        onAnswer={() => undefined}
+      />,
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
+    const status = screen.getByRole("status");
+    expect(status.className).toContain("banner warn");
+    expect(status.textContent).toBe(appEn.unclear);
+  });
+
+  it("retries a refused opening companion read once after confirmed recovery without losing pager on later refusals", async () => {
+    let companionCalls = 0;
+    let checkCalls = 0;
+    let allowOpen = false;
+    const { client } = makeClient(async (r) => {
+      if (r.path === "/v1/web/chat/companion") {
+        companionCalls += 1;
+        if (!allowOpen) return { status: 401, body: { error: "session_ended" } };
+        return { status: 200, body: { current: { id: "cmp-1", segment: 1 }, earlier: [], canSend: true } };
+      }
+      if (r.path === "/v1/web/chat/threads/cmp-1") {
+        return { status: 200, body: { messages: [{ id: "m1", from: "buddy", text: "Recovered hello", at: iso(T0) }], next: null } };
+      }
+      return { status: 200, body: {} };
+    });
+    const ended = async () => {
+      checkCalls += 1;
+      allowOpen = true;
+      return true;
+    };
+    render(
+      <PhoneManutThread
+        s={appEn}
+        client={client}
+        workspaces={[WS_A]}
+        needsState={{ needs: { ok: true, asks: [], recent: [], settledIds: [], recentRead: [], problems: [], unreadable: 0, shops: null }, answered: new Map(), busy: null, retry: async () => undefined, answer: async () => undefined }}
+        live
+        visible
+        now={T0}
+        briefs={[]}
+        offline={null}
+        keepWords={{ you: "You", manut: "Manut" }}
+        reason="r"
+        ended={ended}
+      />,
+    );
+    expect(await screen.findByText("Recovered hello")).toBeTruthy();
+    expect(companionCalls).toBe(2);
+    expect(checkCalls).toBe(1);
+    expect(screen.queryByTestId("companion-problem")).toBeNull();
+  });
+
+  it("does not re-save opening messages rejected by an ending even when a subsequent send persists", async () => {
+    const puts: Array<{ scope: { person: string; workspace: string }; entries: OfflineEntry[] }> = [];
+    let holdFirstStatus: Promise<void> | null = null;
+    let releaseFirstStatus: () => void = () => undefined;
+    let notifyFirstStatus: (() => void) | null = null;
+    const done = { ok: true as const, value: { on: true, bytes: 0 } };
+    const store: OfflineStore = {
+      status: async () => {
+        if (holdFirstStatus) {
+          notifyFirstStatus?.();
+          await holdFirstStatus;
+        }
+        return done;
+      },
+      turnOn: async () => done,
+      turnOff: async () => done,
+      clear: async () => done,
+      put: async (scope, entries) => (puts.push({ scope, entries: [...entries] }), done),
+      read: async () => ({ ok: true, value: null }),
+    };
+    const { client } = makeClient(async (r) => {
+      if (r.path === "/v1/web/chat/companion") {
+        return { status: 200, body: { current: { id: "cmp-2", segment: 2 }, earlier: [{ id: "cmp-1", segment: 1 }], canSend: true } };
+      }
+      if (r.path === "/v1/web/chat/threads/cmp-2") {
+        const olderFiller = Array.from({ length: 29 }, (_, i) => ({
+          id: `fill-${i}`,
+          from: "buddy",
+          text: `Filler ${i}`,
+          at: iso(T0 - (120 - i) * 1000),
+        }));
+        return {
+          status: 200,
+          body: {
+            messages: [...olderFiller, { id: "m2", from: "buddy", text: "Pre-ending opening", at: iso(T0 - 60_000) }],
+            next: null,
+          },
+        };
+      }
+      if (r.path === "/v1/web/chat/threads/cmp-1") {
+        return { status: 401, body: { error: "session_ended" } };
+      }
+      if (r.path === "/v1/web/chat/messages") {
+        return {
+          status: 200,
+          body: {
+            thread: { id: "cmp-2", segment: 2 },
+            message: { id: "m3", from: "owner", text: "Post-recovery send", at: iso(T0) },
+            answer: { id: "m4", from: "buddy", text: "Post-recovery reply", at: iso(T0 + 1000) },
+          },
+        };
+      }
+      return { status: 200, body: {} };
+    });
+    holdFirstStatus = new Promise<void>((resolve) => (releaseFirstStatus = resolve));
+    const firstStatusEntered = new Promise<void>((resolve) => (notifyFirstStatus = resolve));
+    render(
+      <PhoneManutThread
+        s={appEn}
+        client={client}
+        workspaces={[WS_A]}
+        needsState={{ needs: { ok: true, asks: [], recent: [], settledIds: [], recentRead: [], problems: [], unreadable: 0, shops: null }, answered: new Map(), busy: null, retry: async () => undefined, answer: async () => undefined }}
+        live
+        visible
+        now={T0}
+        briefs={[]}
+        offline={store}
+        keepWords={{ you: "You", manut: "Manut" }}
+        reason="r"
+        ended={async () => true}
+      />,
+    );
+    await screen.findByText("Pre-ending opening");
+    await firstStatusEntered;
+    holdFirstStatus = null;
+    notifyFirstStatus = null;
+
+    // Trigger Show earlier messages which hits 401 session_ended while opening's save is awaiting store.status().
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("companion-earlier"));
+      await Promise.resolve();
+    });
+    // Release the held opening save: it must be rejected by the ending check, leaving Pre-ending opening visible.
+    await act(async () => {
+      releaseFirstStatus();
+      await Promise.resolve();
+    });
+    expect(puts).toHaveLength(0);
+    expect(screen.getByText("Pre-ending opening")).toBeTruthy();
+
+    // Subsequent send succeeds and saves ONLY m3/m4, never restoring the rejected m2 opening message.
+    fireEvent.change(screen.getByLabelText(appEn.companion.messageLabel), { target: { value: "Post-recovery send" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    });
+    await within(screen.getByTestId("companion-thread")).findByText("Post-recovery reply");
+    expect(puts.length).toBeGreaterThan(0);
+    expect(puts.some((p) => p.entries.some((e) => e.id === "companion/cmp-2/m3"))).toBe(true);
+    expect(puts.some((p) => p.entries.some((e) => e.id === "companion/cmp-2/m2"))).toBe(false);
+  });
+
+  it("preserves user focus if moved away while Pass on fails with 409 already_passed", async () => {
+    const moneyAsk = decodedAsk(WS_B, "req-pass-409", { kind: "money", text: "Pay supplier 9,000 baht." });
+    let releasePass: (reply: CloudReply) => void = () => undefined;
+    const { client } = makeClient(async (r) => {
+      if (r.path.endsWith("/pass-on")) return new Promise<CloudReply>((resolve) => (releasePass = resolve));
+      return { status: 200, body: {} };
+    });
+    render(
+      <ManutThread
+        s={appEn}
+        api={manutThreadApi(client)}
+        shops={[WS_B]}
+        needs={{ ok: true, asks: [moneyAsk], recent: [], settledIds: [], recentRead: [], problems: [], unreadable: 0, shops: null }}
+        answered={new Map()}
+        busy={null}
+        live
+        onAnswer={() => undefined}
+        onPassedOn={() => undefined}
+        now={T0}
+      />,
+    );
+    const form = await screen.findByTestId("companion-pass-on");
+    const box = within(form).getByLabelText(appEn.companion.passOnNote("Lek")) as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: "Please approve" } });
+    fireEvent.submit(form);
+
+    // Move focus to the card's sibling Retry/other button or outer control before 409 already_passed lands.
+    const external = document.createElement("button");
+    external.textContent = "Other";
+    document.body.appendChild(external);
+    external.focus();
+    expect(document.activeElement).toBe(external);
+
+    await act(async () => {
+      releasePass({ status: 409, body: { error: "already_passed" } });
+      await Promise.resolve();
+    });
+    expect(document.activeElement).toBe(external);
+    external.remove();
+  });
+
+  it("runs local sign-out cleanup immediately when GET /v1/web/approvals returns 401 signed_out even if /v1/web/shops is unreachable", async () => {
+    let shopsCalls = 0;
+    const clearCalls: number[] = [];
+    const done = { ok: true as const, value: { on: true, bytes: 0 } };
+    const store: OfflineStore = {
+      status: async () => done,
+      turnOn: async () => done,
+      turnOff: async () => done,
+      clear: async () => (clearCalls.push(1), done),
+      put: async () => done,
+      read: async () => ({ ok: true, value: null }),
+    };
+    const host: MobileHost = {
+      YourMac: () => null,
+      offline: store,
+      cloud: {
+        send: async (r) => {
+          if (r.path === "/v1/web/shops") {
+            shopsCalls += 1;
+            if (shopsCalls === 1) return { status: 200, body: { shops: [WS_A] } };
+            return { error: "offline" };
+          }
+          if (r.path === "/v1/web/approvals") return { status: 401, body: { error: "signed_out" } };
+          return { status: 200, body: { current: { id: "cmp-1", segment: 1 }, earlier: [], threads: [], posts: [], next: null, messages: [] } };
+        },
+        forget: async () => true,
+        mayHaveSession: async () => true,
+      },
+    };
+    render(
+      <MobileHostProvider host={host}>
+        <PhoneFrame s={phoneStrings()} words={{ ...phoneWords, feed: feedEn }} backend={nobodyBackend()} practice={false} clock={() => T0} />
+      </MobileHostProvider>,
+    );
+    await screen.findByRole("button", { name: cloudEn.start });
+    expect(clearCalls.length).toBeGreaterThan(0);
+  });
+
+  it("removes settled approvals from the existing sealed offline copy while preserving unrelated chat and feed entries", async () => {
+    const entries = new Map<string, OfflineEntry>([
+      ["feed:post-1", { kind: "feed", id: "post-1", at: T0 - 10_000, body: JSON.stringify({ text: "Daily feed post", ask: false }) }],
+      ["thread:companion", { kind: "thread", id: "companion", at: T0 - 5000, body: JSON.stringify({ title: "Manut" }) }],
+      ["message:companion/m1", { kind: "message", id: "companion/m1", at: T0 - 5000, body: JSON.stringify({ thread: "companion", from: "Manut", text: "Kept message" }) }],
+    ]);
+    let savedAt = T0;
+    const done = { ok: true as const, value: { on: true, bytes: 100 } };
+    const store: OfflineStore = {
+      status: async () => done,
+      turnOn: async () => done,
+      turnOff: async () => done,
+      clear: async () => (entries.clear(), done),
+      put: async (_scope, batch, now) => {
+        savedAt = now;
+        for (const e of batch) entries.set(`${e.kind}:${e.id}`, e);
+        return done;
+      },
+      read: async () => ({ ok: true, value: { scope: { person: "o-a", workspace: WS_A.id }, savedAt, entries: [...entries.values()] } }),
+    };
+    let settled = false;
+    const { client } = makeClient(async (r) => {
+      if (r.path === "/v1/web/approvals") {
+        if (r.query?.state === "open") {
+          return { status: 200, body: { state: "open", approvals: settled ? [] : [approval("req-r", { text: "Pay supplier 2,500 baht?" })] } };
+        }
+        return {
+          status: 200,
+          body: {
+            state: "recent",
+            approvals: settled
+              ? [
+                  approval("req-r", {
+                    standing: {
+                      state: "decided",
+                      reason: "decided",
+                      decision: { requestId: "req-r", optionId: "approve", seenRevision: 1, role: "owner", decidedBy: "o-a", decidedAt: T0 },
+                    },
+                  }),
+                ]
+              : [],
+          },
+        };
+      }
+      return { status: 200, body: {} };
+    });
+    const hook = renderHook(() =>
+      useCloudNeeds({
+        client,
+        workspaces: [WS_A],
+        live: true,
+        s: appEn,
+        ended: async () => true,
+        offline: store,
+        keepWords: { you: "You", manut: "Manut" },
+        reason: "r",
+        clock: () => T0,
+      }),
+    );
+    await waitFor(() => expect(entries.has("feed:ask/req-r")).toBe(true));
+
+    // Settle req-r with zero open asks remaining: settled ask is reconciled out of viewOf while chat and feed entries remain.
+    settled = true;
+    await act(async () => {
+      await hook.result.current.retry();
+    });
+    await waitFor(() => {
+      const opened = viewOf({ savedAt, entries: [...entries.values()] });
+      expect(opened.feed.some((f) => f.id === "ask/req-r")).toBe(false);
+      expect(opened.feed.some((f) => f.id === "post-1")).toBe(true);
+      expect(opened.threads[0]?.messages[0]?.text).toBe("Kept message");
+    });
+  });
+
+  it("moves focus to the page title before removing a focused Call button when canSend becomes false", async () => {
+    let companionCalls = 0;
+    let maySend = true;
+    const host: MobileHost = {
+      YourMac: () => null,
+      voice: standIn().engines,
+      voicePlatform: "web",
+      cloud: {
+        send: async (r) => {
+          if (r.path === "/v1/web/shops") return { status: 200, body: { shops: [WS_A] } };
+          if (r.path === "/v1/web/chat/companion") {
+            companionCalls += 1;
+            return { status: 200, body: { current: { id: "cmp-1", segment: 1, companion: true }, earlier: [], canSend: maySend } };
+          }
+          if (r.path === "/v1/web/chat/threads/cmp-1") return { status: 200, body: { thread: { id: "cmp-1" }, messages: [], next: null } };
+          if (r.path === "/v1/web/chat/threads") return { status: 200, body: { threads: [] } };
+          if (r.path === "/v1/web/feed") return { status: 200, body: { posts: [], next: null } };
+          if (r.path === "/v1/web/approvals") return { status: 200, body: { state: r.query?.state, approvals: [] } };
+          return { status: 200, body: {} };
+        },
+        forget: async () => true,
+        mayHaveSession: async () => true,
+      },
+    };
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      render(
+        <MobileHostProvider host={host}>
+          <PhoneFrame s={phoneStrings()} words={{ ...phoneWords, feed: feedEn }} backend={nobodyBackend()} practice={false} clock={() => T0} />
+        </MobileHostProvider>,
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(100);
+      });
+      const callBtn = screen.getByTestId("chat-call");
+      callBtn.focus();
+      expect(document.activeElement).toBe(callBtn);
+
+      maySend = false;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30_000);
+      });
+      expect(companionCalls).toBeGreaterThanOrEqual(2);
+      expect(screen.queryByTestId("chat-call")).toBeNull();
+      expect(document.activeElement).toBe(screen.getByTestId("phone-title"));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

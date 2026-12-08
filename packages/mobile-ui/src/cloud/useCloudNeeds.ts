@@ -88,6 +88,10 @@ export function useCloudNeeds({ client, workspaces, live, s, ended, offline, off
   const readSeq = useRef(0);
   // Generation counter for sessions; sign-out invalidates every in-flight read and decision.
   const sessionSeq = useRef(0);
+  // Remembers which open request IDs were last written to the offline copy per workspace so settled asks omitted
+  // from a later listing can be removed even when no open asks remain.
+  const savedAsksRef = useRef<Map<string, Set<string>>>(new Map());
+  const lastReadRef = useRef<{ seq: number; session: number; scopeKey: string } | null>(null);
   const onlineNow = useRef(live);
   onlineNow.current = live;
   const wsKeyNow = useRef(wsKey);
@@ -116,6 +120,65 @@ export function useCloudNeeds({ client, workspaces, live, s, ended, offline, off
     };
   }, []);
 
+  const offlineScopeKey =
+    offlineWorkspace === undefined ? "" : offlineWorkspace ? `${offlineWorkspace.id}:${offlineWorkspace.you ?? ""}` : "none";
+
+  const keepOffline = useCallback(
+    (next: Extract<NeedsRead, { ok: true }>, list: readonly CloudWorkspace[], seq: number, session: number, scopeKey: string, since: number) => {
+      const target = offlineWorkspaceNow.current === undefined ? workspaceOf(list) : offlineWorkspaceNow.current;
+      const scope = target?.you ? { person: target.you, workspace: target.id } : null;
+      if (!target || !scope) return;
+      const settled = new Set(next.settledIds);
+      const targetAsks = next.asks
+        .filter((one) => one.shop.id === target.id && !settled.has(`${one.shop.id}/${one.approval.record.request.id}`))
+        .map((one) => one.approval);
+      const openIds = new Set(targetAsks.map((a) => a.record.request.id));
+      const settledAsks = new Set<string>();
+      const prefix = `${target.id}/`;
+      for (const key of next.settledIds) {
+        if (key.startsWith(prefix)) {
+          const reqId = key.slice(prefix.length);
+          if (reqId && !openIds.has(reqId)) settledAsks.add(reqId);
+        }
+      }
+      for (const entry of answeredNow.current.values()) {
+        if (entry.ask.shop.id === target.id && outcomeSettles(entry.outcome)) {
+          const reqId = entry.ask.approval.record.request.id;
+          if (!openIds.has(reqId)) settledAsks.add(reqId);
+        }
+      }
+      if (!next.problems.some((p) => p.shop.id === target.id)) {
+        const prevSaved = savedAsksRef.current.get(target.id);
+        if (prevSaved) {
+          for (const reqId of prevSaved) {
+            if (!openIds.has(reqId)) settledAsks.add(reqId);
+          }
+        }
+      }
+      const stillSameScope = () =>
+        mounted.current &&
+        seq === readSeq.current &&
+        session === sessionSeq.current &&
+        scopeKey === wsKeyNow.current &&
+        (offlineWorkspaceNow.current === undefined || offlineWorkspaceNow.current?.id === target.id);
+      void keepRead(
+        offline,
+        scope,
+        offlineReadOf(keepWordsRef.current, { asks: targetAsks, settledAsks: [...settledAsks] }),
+        clockRef.current(),
+        reason,
+        since,
+        stillSameScope,
+      ).then(
+        (kept) => {
+          if (kept && stillSameScope()) savedAsksRef.current.set(target.id, openIds);
+        },
+        () => false,
+      );
+    },
+    [offline, reason],
+  );
+
   const read = useCallback(async (auto = false): Promise<void> => {
     if (!auto) recoveries.current = 1;
     const list = workspacesNow.current;
@@ -135,10 +198,10 @@ export function useCloudNeeds({ client, workspaces, live, s, ended, offline, off
     const api = cloudNeedsApi(client, {
       reopen: false,
       // Only let the current read notify the account check so a superseded read's 401 never triggers after a switch.
-      onSessionEnded: () => {
+      onSessionEnded: (why) => {
         if (!stillActive()) return;
-        const check = endedRef.current();
-        if (!check || typeof check.then !== "function") return;
+        const check = endedRef.current(why);
+        if (!check || typeof check.then !== "function" || why === "signed_out") return;
         // A confirmed recovery reads again for the same scope, so the approvals the refused read left out come back; a
         // sign-out, an unreachable check or a newer read leaves things as they are.
         void check.then((signedIn) => {
@@ -166,6 +229,7 @@ export function useCloudNeeds({ client, workspaces, live, s, ended, offline, off
       return;
     }
     recoverOffline.current = false;
+    lastReadRef.current = { seq, session, scopeKey };
     setNeedsState({ scope: scopeKey, read: next });
     // A read that began after an unclear answer and lists the request still open is the proof it was not recorded: the
     // outcome is cleared and the card may be answered again. A request not listed is settled or gone, and stays as it is.
@@ -196,14 +260,9 @@ export function useCloudNeeds({ client, workspaces, live, s, ended, offline, off
       const listed = new Set(next.asks.map(scopedAskKey));
       setAnswered((current) => reconcileAnswered(current, listed));
     }
-    // Keep only open asks of the active offline workspace in its AAD-bound offline copy, stripped to words and ask flag.
-    const target = offlineWorkspaceNow.current === undefined ? workspaceOf(list) : offlineWorkspaceNow.current;
-    const scope = target?.you ? { person: target.you, workspace: target.id } : null;
-    const targetAsks = target ? next.asks.filter((one) => one.shop.id === target.id && !settled.has(`${one.shop.id}/${one.approval.record.request.id}`)).map((one) => one.approval) : [];
-    const stillSameScope = () =>
-      stillActive() && (offlineWorkspaceNow.current === undefined || offlineWorkspaceNow.current?.id === target?.id);
-    void keepRead(offline, scope, offlineReadOf(keepWordsRef.current, { asks: targetAsks }), clockRef.current(), reason, since, stillSameScope).catch(() => false);
-  }, [client, offline, reason]);
+    // Keep only open asks of the active offline workspace in its AAD-bound offline copy, and reconcile settled asks.
+    keepOffline(next, list, seq, session, scopeKey, since);
+  }, [client, offline, keepOffline]);
   readRef.current = read;
 
   useEffect(() => {
@@ -213,6 +272,8 @@ export function useCloudNeeds({ client, workspaces, live, s, ended, offline, off
       inFlight.current = null;
       inFlightShop.current = null;
       unclearAt.current.clear();
+      savedAsksRef.current.clear();
+      lastReadRef.current = null;
       recoverOffline.current = false;
       setNeedsState(null);
       setAnswered(new Map());
@@ -243,6 +304,24 @@ export function useCloudNeeds({ client, workspaces, live, s, ended, offline, off
   // Recover automatically after returning online from an offline read failure without polling on server errors.
   const needsNow = useRef(needs);
   needsNow.current = needs;
+  const prevOfflineScope = useRef(offlineScopeKey);
+  useEffect(() => {
+    if (prevOfflineScope.current === offlineScopeKey) return;
+    prevOfflineScope.current = offlineScopeKey;
+    if (wsKey === "") return;
+    const cur = needsNow.current;
+    const meta = lastReadRef.current;
+    if (cur?.ok && meta && meta.session === sessionSeq.current && meta.scopeKey === wsKey) {
+      const target = offlineWorkspaceNow.current === undefined ? workspaceOf(workspacesNow.current) : offlineWorkspaceNow.current;
+      if (target && cur.problems.some((p) => p.shop.id === target.id && p.why === "unavailable") && onlineNow.current) {
+        void readRef.current();
+      } else {
+        keepOffline(cur, workspacesNow.current, readSeq.current, sessionSeq.current, wsKey, offline ? offlineErasures(offline) : 0);
+      }
+    } else if (cur !== null && !cur.ok && onlineNow.current) {
+      void readRef.current();
+    }
+  }, [wsKey, offlineScopeKey, offline, keepOffline]);
   useEffect(() => {
     const current = needsNow.current;
     if (!live) {

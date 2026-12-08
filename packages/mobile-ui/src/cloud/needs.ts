@@ -57,7 +57,7 @@ export interface NeedsApi {
  *  notifies `onSessionEnded` instead of opening sessions itself, so the account card owns the one check. */
 export function cloudNeedsApi(
   client: CloudClient,
-  options: { reopen?: boolean; onSessionEnded?: () => void } = {},
+  options: { reopen?: boolean; onSessionEnded?: (why?: "signed_out" | "session_ended") => void } = {},
 ): NeedsApi {
   const from = async (call: Promise<CloudResult<CloudAnswer>>): Promise<WebAnswer> => {
     const read = await call;
@@ -65,7 +65,11 @@ export function cloudNeedsApi(
       if (read.refusal.kind === "offline") throw new CloudOfflineError();
       return { status: 0, body: {} };
     }
-    if (endsSession(read.value)) options.onSessionEnded?.();
+    if (endsSession(read.value)) {
+      const body = read.value.body;
+      const err = typeof body === "object" && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>).error : undefined;
+      options.onSessionEnded?.(read.value.status === 401 && err === "signed_out" ? "signed_out" : "session_ended");
+    }
     return read.value;
   };
   const api: NeedsApi = {

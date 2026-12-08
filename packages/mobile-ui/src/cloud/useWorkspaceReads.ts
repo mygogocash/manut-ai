@@ -68,6 +68,7 @@ export function offlineReadOf(words: KeepWords, read: {
   thread?: { id: string; title: string; messages: readonly CloudMessage[] };
   feed?: { words: FeedWords; posts: readonly FeedPost[] };
   asks?: readonly ShopApproval[];
+  settledAsks?: readonly string[];
 }): OfflineRead {
   const threads: OfflineThread[] = (read.threads ?? []).map((t) => ({ id: t.id, title: t.title, at: t.at }));
   const messages: OfflineMessage[] = [];
@@ -87,6 +88,9 @@ export function offlineReadOf(words: KeepWords, read: {
   for (const a of read.asks ?? []) {
     const text = detailOf(a.record.request).text;
     if (text) feed.push({ id: `ask/${a.record.request.id}`, text, at: a.record.request.createdAt, ask: true });
+  }
+  for (const requestId of read.settledAsks ?? []) {
+    feed.push({ id: `ask/${requestId}`, text: "", at: 0, ask: false, removed: true });
   }
   return { threads, messages, feed };
 }

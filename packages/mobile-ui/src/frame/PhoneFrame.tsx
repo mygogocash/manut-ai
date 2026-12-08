@@ -299,7 +299,18 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   );
   // Whether the owned workspace's companion currently allows sending, reported by `ManutThread` so Voice and Call wait for it.
   const [cloudCanSend, setCloudCanSend] = useState<{ shop: string; can: boolean | null } | null>(null);
-  const onCloudCanSend = useCallback((shop: string, can: boolean | null) => setCloudCanSend({ shop, can }), []);
+  const onCloudCanSend = useCallback((shop: string, can: boolean | null) => {
+    if (can !== true) {
+      const active = document.activeElement;
+      if (
+        active instanceof HTMLElement &&
+        (active.getAttribute("data-testid") === "chat-call" || active.getAttribute("data-testid") === "home-voice")
+      ) {
+        title.current?.focus();
+      }
+    }
+    setCloudCanSend({ shop, can });
+  }, []);
   // The morning brief (item 350a): the newest daily summary in the feed just read, for the owner (the API gives a summary to
   // no one else), unless it was dismissed on this device. Dismissing tells no one: it is kept in this device's storage.
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(() => dismissedBriefs());
