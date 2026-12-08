@@ -62,6 +62,3 @@ export const tucked = (keyboard: number): boolean => keyboard > 0;
 
 /** How far above the keyboard the docked pill sits, in CSS pixels (the brief: 8 to 12). shell.css holds the same number. */
 export const DOCK_GAP_PX = 10;
-
-/** The tablet's sidebar, in points (Gate G2; machines.md: "On a tablet the drawer stays open as a sidebar"). */
-export const SIDEBAR_PX = 300;
