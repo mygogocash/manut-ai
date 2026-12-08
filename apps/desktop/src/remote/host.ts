@@ -37,6 +37,7 @@ import {
   type RandomBytes,
   type RelyingParty,
   DecisionChallenges,
+  RemoteChannelError,
   apnsTargetOf,
   apnsTargetOk,
   pushAddressOk,
@@ -45,7 +46,8 @@ import { DESKTOP_NAME } from "@manut/machine-client";
 import { type Keyring, type PairedPhone, RemoteVault } from "./keys";
 import { type Session, type Sessions, pageSessions } from "./coreChannel";
 import { type Level, OFFERED_LEVELS } from "./levels";
-import { type LinkState, type RelayProbe, type SocketFactory, type Timers, RelayLink, relaySocketUrl } from "./link";
+import type { ShellRelayEvents } from "./shellRelay";
+import { type LinkState, type RelayProbe, type RelayRoad, type SocketFactory, type Timers, RelayLink, relaySocketUrl } from "./link";
 import { PairingDoor, type PairingView } from "./pairing";
 import { DoorLink, type DoorShell } from "./door";
 import { Roads } from "./roads";
@@ -254,7 +256,7 @@ export class RemoteMac {
   #generation = 0;
   #statusTimer: unknown = null;
   /** Item 109: the relay's own link, for webhook addresses, which only it carries. */
-  #relay: RelayLink | null = null;
+  #relay: RelayRoad | null = null;
   /** The relay's last list of addresses while its link is up (see RemoteSnapshot `hooks`). */
   #hooks: readonly string[] | null | undefined = undefined;
   /** Item 109b: the relay's last word on which addresses' secrets the server cannot open, while its link is up. */
@@ -561,7 +563,7 @@ export class RemoteMac {
   /** One delivery: handed to the workflows after the ones before it, and `taken` once they are done with it, started or
    *  skipped. A delivery the workflows could not handle is taken all the same: it was noted before anything started, so
    *  sending it again would start nothing. */
-  #onDelivery(relay: RelayLink, delivery: HookDelivery): void {
+  #onDelivery(relay: RelayRoad, delivery: HookDelivery): void {
     const desk = this.#deps.hooks;
     this.#deliveries = this.#deliveries.then(async () => {
       try {
@@ -619,7 +621,7 @@ export class RemoteMac {
     }
     // The shell's own switch goes on first: until then it makes no key and gives no K.
     const vault = await this.#deps.keyring
-      .setSwitch(true)
+      .setSwitch(true, this.#deps.origin)
       .then(() => RemoteVault.open(this.#deps.keyring, true))
       .catch(() => null);
     if (generation !== this.#generation) return;
@@ -641,7 +643,7 @@ export class RemoteMac {
     const rp = relyingParty(origin);
     // In the desktop app the shell issues and checks every passkey challenge (item 206b, coreGate.ts `shellChallenges`), told
     // this origin first so it checks each answer against this relying party; elsewhere the page keeps its own, as before.
-    this.#challenges = this.#deps.core?.challenges?.(rp.origin) ?? new DecisionChallenges(this.#deps.random ? { random: this.#deps.random } : {});
+    this.#challenges = this.#deps.core?.challenges?.() ?? new DecisionChallenges(this.#deps.random ? { random: this.#deps.random } : {});
     // In the desktop app the shell holds K and every session (item 206c, coreGate.ts `shellSessions`), ending what an
     // earlier server held; elsewhere the page answers with the K its vault holds, as before.
     this.#sessions = this.#deps.core?.sessions?.(!hooksOnly) ?? pageSessions(() => this.#vault?.identity?.hostId ?? null, (id) => this.#vault?.secretFor(id));
@@ -649,14 +651,10 @@ export class RemoteMac {
       onOpen: (stream, device) => this.#onOpen(stream, device),
       onFrame: (stream, payload) => this.#onFrame(stream, payload),
       onClose: (stream) => this.#onClose(stream),
+      onSession: (stream, device, session) => this.#onSession(stream, device, session),
+      onMessage: (stream, message) => this.#onMessage(stream, message),
     });
-    const relay: RelayLink = new RelayLink({
-      url,
-      identity,
-      connect: this.#deps.connect,
-      probe: this.#deps.probe,
-      timers: this.#timers,
-      events: {
+    const relayEvents: ShellRelayEvents = {
         ...link.eventsFor("relay"),
         onState: (state) => {
           this.#linkState = state;
@@ -681,7 +679,16 @@ export class RemoteMac {
         onConfirmed: (id, ask) => this.#onSettled(id, ask, "confirm"),
         onReverted: (id, ask) => this.#onSettled(id, ask, "revert"),
         onUnreadable: (ids) => this.#onUnreadable(ids),
-      },
+    };
+    // In the desktop app the shell holds the relay's socket (item 206d, shellRelay.ts): it signs the hello, answers every
+    // phone's session and outlives a reload of this page. Elsewhere the page dials the relay itself, as before.
+    const relay: RelayRoad = this.#deps.core?.relay?.(mode, relayEvents) ?? new RelayLink({
+      url,
+      identity,
+      connect: this.#deps.connect,
+      probe: this.#deps.probe,
+      timers: this.#timers,
+      events: relayEvents,
     });
     link.setRoad("relay", relay);
     this.#relay = relay;
@@ -1178,6 +1185,54 @@ export class RemoteMac {
     this.#streams.set(stream, { state: door ? { kind: "door" } : { kind: "hello" }, claimed: device, reading: Promise.resolve(), sending: Promise.resolve(), beside: 0, waiting: [] });
   }
 
+  /** A paired phone's session the shell opened on its own socket (item 206d): the hello and the finish were the shell's, so
+   *  the stream begins open. The shell answered only a phone its record keeps; the page's own record is checked again
+   *  here, as after a finish. */
+  #onSession(stream: number, device: string, session: number): void {
+    const vault = this.#vault;
+    if (this.#hooksOnly || !vault?.has(device)) {
+      this.#link?.closeStream(stream);
+      return;
+    }
+    const s: Stream = {
+      state: { kind: "open", channel: this.#shellSession(stream, session), deviceId: device },
+      claimed: device, reading: Promise.resolve(), sending: Promise.resolve(), beside: 0, waiting: [],
+    };
+    this.#streams.set(stream, s);
+    // the phone learns, inside the channel, where this Mac's door over the tailnet is, or that it has none (78f-2c)
+    void this.#send(stream, s, this.#road(device));
+    void vault.seen(device, this.#deps.now()).catch(() => undefined);
+    this.#changed();
+  }
+
+  /** A session the shell holds, as the host's streams hold one: each message goes whole to the shell, which seals it for
+   *  exactly this session and sends its frames; nothing is opened here, since each message arrives opened. */
+  #shellSession(stream: number, session: number): Session {
+    const closed = () => Promise.reject(new RemoteChannelError("closed"));
+    return {
+      finish: closed,
+      open: closed,
+      seal: async (message) => {
+        const link = this.#link;
+        if (!link) throw new RemoteChannelError("closed");
+        await link.sendMessage(stream, session, message);
+        return [];
+      },
+      // The host's own ending of the stream closes it at the road (`#endStream`), and the shell ends the session there.
+      close: () => undefined,
+    };
+  }
+
+  /** One whole message of a session the shell holds, read in order as a frame of the page's own session is. */
+  #onMessage(stream: number, message: Uint8Array): void {
+    const s = this.#streams.get(stream);
+    if (s?.state.kind !== "open") return;
+    const generation = this.#generation;
+    s.reading = s.reading
+      .then(() => (generation === this.#generation ? this.#receive(stream, s, message) : undefined))
+      .catch(() => this.#endStream(stream));
+  }
+
   #onFrame(stream: number, payload: Uint8Array): void {
     const s = this.#streams.get(stream);
     if (!s) return;
@@ -1232,31 +1287,37 @@ export class RemoteMac {
         // Opened in order, as the channel's records must be.
         const message = await state.channel.open(payload);
         if (message === null) return;
-        // Ended while it was being opened (its phone's socket closed in that turn, say): the channel checks that it is open
-        // when it has decrypted a frame, but the session can end before this reads what it handed over. Begun anyway, it would
-        // find its Work session gone with the stream (`#forget`) and make one anew, and an act carrying its own passkey would
-        // act for a phone that has gone, with nothing to carry its answer (item 110b).
-        if (this.#streams.get(stream) !== s) return;
-        const server = this.#server;
-        if (!server) throw new Error("off");
-        const { lane, begin } = server.receive(state.deviceId, message, String(stream));
-        const answer = () => begin().then((list) => { for (const reply of list) void this.#send(stream, s, reply); });
-        // A request that waits on a phone simulator's tools, or only looks (serve.ts `laneOf`), is answered beside the line
-        // (item 110a): the ones after it do not wait for it, so a cold boot never holds the phone's `status` and `list` past
-        // their 20-second deadline, which ends its session. Its own answer is sent when it is done; the phone matches each
-        // answer to its request by id.
-        if (lane === "tools") return this.#besideLine(stream, s, answer);
-        if (lane === "look") {
-          // A picture or a listing takes no place and waits for none: it is begun at once (`laneOf`).
-          void answer().catch(() => this.#endStream(stream));
-          return;
-        }
-        await answer();
-        return;
+        return this.#receive(stream, s, message);
       }
       default:
         throw new Error("closed");
     }
+  }
+
+  /** One whole message from an open session, opened by the page's own session or by the shell's (item 206d). */
+  async #receive(stream: number, s: Stream, message: Uint8Array): Promise<void> {
+    const state = s.state;
+    if (state.kind !== "open") return;
+    // Ended while it was being opened (its phone's socket closed in that turn, say): the channel checks that it is open
+    // when it has decrypted a frame, but the session can end before this reads what it handed over. Begun anyway, it would
+    // find its Work session gone with the stream (`#forget`) and make one anew, and an act carrying its own passkey would
+    // act for a phone that has gone, with nothing to carry its answer (item 110b).
+    if (this.#streams.get(stream) !== s) return;
+    const server = this.#server;
+    if (!server) throw new Error("off");
+    const { lane, begin } = server.receive(state.deviceId, message, String(stream));
+    const answer = () => begin().then((list) => { for (const reply of list) void this.#send(stream, s, reply); });
+    // A request that waits on a phone simulator's tools, or only looks (serve.ts `laneOf`), is answered beside the line
+    // (item 110a): the ones after it do not wait for it, so a cold boot never holds the phone's `status` and `list` past
+    // their 20-second deadline, which ends its session. Its own answer is sent when it is done; the phone matches each
+    // answer to its request by id.
+    if (lane === "tools") return this.#besideLine(stream, s, answer);
+    if (lane === "look") {
+      // A picture or a listing takes no place and waits for none: it is begun at once (`laneOf`).
+      void answer().catch(() => this.#endStream(stream));
+      return;
+    }
+    await answer();
   }
 
   /** Answers a request beside its session's line: at once while fewer than `BESIDE_AT_ONCE` are being answered so, or else
