@@ -65,8 +65,8 @@ import { LaneOpens } from "../code/LaneOpens";
 import { PaneEdge, PaneToggle } from "../code/PaneEdge";
 import { paneWidthIn, useWorkspaceSizes, type SizeScope } from "../code/workspaceSizes";
 import { usePane } from "../code/paneState";
-import { LaneHeadTags, LaneTop } from "../code/LaneStep";
-import { LaneMovedBox } from "../code/LaneMovedBox";
+import { LaneHeadTags } from "../code/LaneStep";
+import { LaneSplitTop } from "../code/LaneSplitTop";
 import { useCodeView, type CodeView } from "../code/codeView";
 import { LaneSplitView, OwnerPreview, boxChips, ownerLane } from "../code/ownerLane";
 import { showsCode } from "../code/viewChoice";
@@ -331,16 +331,9 @@ function LaneSplit({ rec, chatKey, chat, slot, view }: { rec: SessionRec; chatKe
     <LaneSplitView
       view={view}
       paneOff={pane.hidden || away}
-      // a new key for each lane, so each walks its own steps and an ask left waiting is taken back when the lane goes
-      top={
-        rec.lane?.worktree && (
-          <>
-            <LaneTop key={chatKey} root={rec.cwd} worktree={rec.lane.worktree} branch={rec.lane.name} title={pickTitle(rec, folderName(rec.cwd)).title} slot={slot} view={view} />
-            {/* the list's row has only a mark for main having moved; the full box is here, once, in the open lane (item 353) */}
-            {showsCode(view) && <LaneMovedBox key={`moved-${chatKey}`} rec={rec} branchNow={live?.branch} />}
-          </>
-        )
-      }
+      // the lane's next step, for a lane with a folder of its own, and the full main-moved box, once, in the open lane (item 353), for any
+      // lane with a branch of its own, a restored one with no folder included (code/LaneSplitTop.tsx)
+      top={<LaneSplitTop rec={rec} chatKey={chatKey} title={pickTitle(rec, folderName(rec.cwd)).title} slot={slot} view={view} branchNow={live?.branch} />}
       chat={<ChatPane rec={rec} chatKey={chatKey} />}
       edge={<PaneEdge width={drag ?? kept} onDrag={setDrag} scope={scope} />}
       // A lane keeps its selected chip; a preview runs only in the lane's own folder. A session with no lane of its own works in the
