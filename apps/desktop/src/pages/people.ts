@@ -16,7 +16,7 @@ import { sameIdentity } from "@manut/people-rules";
 import { hhmm, sameDay } from "../app/time";
 import { lang, locale, t, type Key } from "../i18n";
 import { isBridgeError, type ShopRow } from "../lib/protocol";
-import { MAX_HELPER_NAME, MAX_HELPERS, helperNameOf, hoursOk, identityOk, type HelperAccess, type HelperDevice, type HelperDeviceKind, type HelperSees, type PersonIdentity, type ShopAway, type ShopHelper, type ShopInvite, type ShopPeople, type ShopRemoval, type UsualHours } from "../runtime/people";
+import { MAX_HELPER_NAME, MAX_HELPERS, helperNameOf, hoursOk, identityOk, type HelperAccess, type HelperDevice, type HelperDeviceKind, type HelperSees, type InviteApproval, type PersonIdentity, type ShopAway, type ShopHelper, type ShopInvite, type ShopPeople, type ShopRemoval, type UsualHours } from "../runtime/people";
 import { dayText } from "./memory";
 
 // ---- what the page says -----------------------------------------------------------------------------------------------------
@@ -245,9 +245,12 @@ export const coverReady = (helper: string, day: string, nowMs: number): boolean 
 
 // ---- what is open on the page ---------------------------------------------------------------------------------------------------
 
-/** The one form or question open in the list: the Invite a helper form with its fields, or the question about removing a helper.
- *  Nothing is changed until the owner answers it. */
-type PeopleAsk = { kind: "invite"; name: string; contact: string } | { kind: "remove"; helper: string } | null;
+/** The one form or question open in the list: the Invite a helper form (and its live owner approval card once reviewed), or the
+ *  question about removing a helper. Nothing is changed until the owner answers it. */
+export type PeopleAsk =
+  | { kind: "invite"; name: string; contact: string; approval?: InviteApproval | null }
+  | { kind: "remove"; helper: string }
+  | null;
 
 export interface PeopleUi {
   ask: PeopleAsk;
@@ -273,13 +276,15 @@ export type PeopleAction =
   | { type: "openInvite" }
   | { type: "name"; text: string }
   | { type: "contact"; text: string }
+  | { type: "inviteApproval"; approval: InviteApproval }
+  | { type: "backInvite" }
   | { type: "askRemove"; helper: string }
   | { type: "cancel" }
   | { type: "coverHelper"; helper: string }
   | { type: "coverDay"; day: string }
   | { type: "begin"; at: "who" | "cover" }
   | { type: "done"; notice: string; made?: string | null; resetCover?: boolean }
-  | { type: "failed"; message: string; close: boolean }
+  | { type: "failed"; message: string; close: boolean; clearApproval?: boolean }
   | { type: "dismiss" }
   | { type: "copied"; invite: string }
   | { type: "uncopy" }
@@ -292,9 +297,13 @@ export function peopleReduce(s: PeopleUi, a: PeopleAction): PeopleUi {
     case "openInvite":
       return s.busy ? s : { ...s, ask: { kind: "invite", name: "", contact: "" }, at: "who", error: null, notice: null };
     case "name":
-      return !s.busy && s.ask?.kind === "invite" ? { ...s, ask: { ...s.ask, name: a.text } } : s;
+      return !s.busy && s.ask?.kind === "invite" && !s.ask.approval ? { ...s, ask: { ...s.ask, name: a.text } } : s;
     case "contact":
-      return !s.busy && s.ask?.kind === "invite" ? { ...s, ask: { ...s.ask, contact: a.text } } : s;
+      return !s.busy && s.ask?.kind === "invite" && !s.ask.approval ? { ...s, ask: { ...s.ask, contact: a.text } } : s;
+    case "inviteApproval":
+      return s.ask?.kind === "invite" ? { ...s, busy: false, error: null, notice: null, ask: { ...s.ask, approval: a.approval } } : s;
+    case "backInvite":
+      return !s.busy && s.ask?.kind === "invite" ? { ...s, error: null, ask: { ...s.ask, approval: null } } : s;
     case "askRemove":
       return s.busy ? s : { ...s, ask: { kind: "remove", helper: a.helper }, at: "who", error: null, notice: null };
     case "cancel":
@@ -308,9 +317,15 @@ export function peopleReduce(s: PeopleUi, a: PeopleAction): PeopleUi {
     case "done":
       return { ...s, ask: null, busy: false, error: null, notice: a.notice, made: a.made === undefined ? s.made : a.made, cover: a.resetCover ? { helper: "", day: "" } : s.cover };
     // A refusal keeps the form or question open, so the owner can read why and try again (a name fixed), unless what it was about
-    // is gone.
+    // is gone. A stale or declined invite approval clears its card so the owner returns to the form and can ask again.
     case "failed":
-      return { ...s, busy: false, error: a.message, notice: null, ask: a.close ? null : s.ask };
+      return {
+        ...s,
+        busy: false,
+        error: a.message,
+        notice: null,
+        ask: a.close ? null : a.clearApproval && s.ask?.kind === "invite" ? { ...s.ask, approval: null } : s.ask,
+      };
     case "dismiss":
       return { ...s, made: null };
     case "copied":
@@ -343,6 +358,15 @@ const REFUSALS = new Map<string, () => string>([
   ["helper_only", () => t("people.err.helperOnly")],
   ["bad_hours", () => t("people.err.hours")],
   ["unknown_device", () => t("people.err.deviceGone")],
+  ["approval_required", () => t("people.err.approvalRequired")],
+  ["approval_mismatch", () => t("people.err.approvalRequired")],
+  ["approval_consumed", () => t("people.err.approvalRequired")],
+  ["approval_pending", () => t("people.err.approvalRequired")],
+  ["approval_declined", () => t("people.err.approvalDeclined")],
+  ["approval_expired", () => t("people.err.approvalExpired")],
+  ["approval_not_found", () => t("people.err.approvalExpired")],
+  ["approval_owner_mismatch", () => t("people.err.ownerOnly")],
+  ["already_decided", () => t("people.err.approvalExpired")],
 ]);
 
 export function refusalText(code: string, message: string): string {
@@ -361,7 +385,9 @@ export const helperShopWords = (shop: Pick<ShopRow, "name" | "owner">): string =
 
 /** The changes, which the page sends through its own client of the runtime. */
 export interface PeopleCalls {
-  invite(shop: string, name: string, identity: PersonIdentity): Promise<{ invite: ShopInvite }>;
+  inviteApproval?: (shop: string, name: string, identity: PersonIdentity) => Promise<{ approval: InviteApproval }>;
+  inviteApprovalDecision?: (shop: string, approval: InviteApproval, approve: boolean) => Promise<Record<string, never>>;
+  invite(shop: string, name: string, identity: PersonIdentity, approval?: string): Promise<{ invite: ShopInvite }>;
   cancelInvite(shop: string, invite: string): Promise<{ invite: string }>;
   remove(shop: string, helper: string): Promise<ShopRemoval>;
   setAway(shop: string, helper: string, until: number): Promise<{ away: ShopAway }>;
@@ -371,7 +397,9 @@ export interface PeopleCalls {
 }
 
 export type PeopleDo =
-  | { what: "invite"; name: string; contact: string }
+  | { what: "openInviteApproval"; name: string; contact: string }
+  | { what: "approveInvite"; name: string; contact: string; approval: InviteApproval }
+  | { what: "invite"; name: string; contact: string; approval?: string }
   | { what: "cancel"; invite: string }
   | { what: "remove"; helper: string }
   | { what: "away"; helper: string; until: number }
@@ -389,10 +417,31 @@ export interface PeopleStep {
 /** Asks the runtime to make the change, on the shop the list was read for, and says what the list is now and how the page moves on.
  *  A row the runtime says is gone is dropped, since the owner is looking at a list that went out of date. */
 export async function peopleDo(calls: PeopleCalls, data: ShopPeople, todo: PeopleDo, nowMs: number = Date.now()): Promise<PeopleStep> {
+  // Tracks whether `approveInvite` already settled step 2 (`inviteApprovalDecision`) before step 3 (`invite`) threw, so the UI
+  // always clears the settled approval card instead of getting stuck retrying a decision that would fail with `already_decided`.
+  let approvalSettled = false;
   try {
     switch (todo.what) {
+      case "openInviteApproval": {
+        if (!calls.inviteApproval) {
+          const { invite } = await calls.invite(data.shop, todo.name, identityOf(todo.contact));
+          return { data: { ...data, invites: [invite, ...data.invites.filter((i) => i.id !== invite.id)] }, action: { type: "done", notice: t("people.inv.made", { name: nameOrHelper(invite.name) }), made: invite.id }, reread: false };
+        }
+        const { approval } = await calls.inviteApproval(data.shop, todo.name, identityOf(todo.contact));
+        return { data, action: { type: "inviteApproval", approval }, reread: false };
+      }
+      case "approveInvite": {
+        if (calls.inviteApprovalDecision) {
+          await calls.inviteApprovalDecision(data.shop, todo.approval, true);
+          approvalSettled = true;
+        }
+        const { invite } = await calls.invite(data.shop, todo.name, identityOf(todo.contact), todo.approval.id);
+        return { data: { ...data, invites: [invite, ...data.invites.filter((i) => i.id !== invite.id)] }, action: { type: "done", notice: t("people.inv.made", { name: nameOrHelper(invite.name) }), made: invite.id }, reread: false };
+      }
       case "invite": {
-        const { invite } = await calls.invite(data.shop, todo.name, identityOf(todo.contact));
+        const { invite } = await (todo.approval !== undefined
+          ? calls.invite(data.shop, todo.name, identityOf(todo.contact), todo.approval)
+          : calls.invite(data.shop, todo.name, identityOf(todo.contact)));
         return { data: { ...data, invites: [invite, ...data.invites.filter((i) => i.id !== invite.id)] }, action: { type: "done", notice: t("people.inv.made", { name: nameOrHelper(invite.name) }), made: invite.id }, reread: false };
       }
       case "cancel": {
@@ -445,6 +494,17 @@ export async function peopleDo(calls: PeopleCalls, data: ShopPeople, todo: Peopl
     // What the question was about is gone: close it, so the owner is looking at the list as it now is. A change whose outcome the
     // page cannot tell is never said to be done: the list is read again to see (`MOVED_ON`).
     const gone = code === "not_a_helper" || code === "unknown_invite" || code === "not_pending";
-    return { data, action: { type: "failed", message, close: gone }, reread: MOVED_ON.has(code) };
+    const clearApproval =
+      approvalSettled ||
+      code === "approval_required" ||
+      code === "approval_mismatch" ||
+      code === "approval_consumed" ||
+      code === "approval_pending" ||
+      code === "approval_declined" ||
+      code === "approval_expired" ||
+      code === "approval_not_found" ||
+      code === "approval_owner_mismatch" ||
+      code === "already_decided";
+    return { data, action: { type: "failed", message, close: gone, ...(clearApproval ? { clearApproval: true } : {}) }, reread: MOVED_ON.has(code) };
   }
 }

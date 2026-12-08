@@ -61,15 +61,16 @@
 
 import { MAX_CHAT_FILE_BYTES } from "./chat-files";
 import { MAX_IMAGE_EDGE_PX, MAX_PDF_PAGES, priceOf } from "./model-price";
-import { OWNER_SESSION } from "./people";
+import { OWNER_SESSION } from "./owner-session";
 import { shopSessionWorks } from "./people-store";
 import { chatRemoval } from "./removal-approval";
 import { actorOr, auditPutSync, type AuditActor } from "./audit-log";
 import { readJsonBody } from "./body";
 import { isValidTenant } from "./companies";
-import { keyPages, sortableId } from "./pilot-store";
+import { keyPages, sortableId } from "./storage-ids";
 // The two stores call each other's functions only when a request runs, never as they load, so the cycle is safe: a chat link
 // copies a conversation (`threadSnapshot`), and deleting a conversation ends its links (`endThreadLinks`).
+import { maskSecrets } from "@manut/mask-secrets";
 import { endThreadLinks } from "./chat-link-store";
 import { foldQuery, MAX_QUERY_CHARS, snippetOf } from "./search-match";
 
@@ -276,9 +277,10 @@ export function isKeptMediaFile(file: unknown): file is KeptMediaFile {
     isWhole(file.widthPx, 1, MAX_IMAGE_EDGE_PX) && isWhole(file.heightPx, 1, MAX_IMAGE_EDGE_PX);
 }
 
-/// A thread's title: the first words of the owner's first message, on one line, cut at TITLE_CHARS characters.
+/// A thread's title: the first words of the owner's first message, on one line without control chars, masked and cut at TITLE_CHARS.
 function titleOf(text: string): string {
-  const line = [...text.replace(/\s+/g, " ").trim()];
+  const cleaned = maskSecrets(text.replace(/[\p{Cc}\p{Zl}\p{Zp}\s]+/gu, " ").trim());
+  const line = [...(cleaned || "Chat")];
   return line.length <= TITLE_CHARS ? line.join("") : `${line.slice(0, TITLE_CHARS - 1).join("").trimEnd()}…`;
 }
 

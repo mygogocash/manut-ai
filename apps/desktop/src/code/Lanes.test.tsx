@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { LANGS, setLang, t } from "../i18n";
 import { emptyLane, noteLane, type LaneRecord } from "./lane";
 import { sessionRowKey, type RowMarks } from "../sidebar/rows";
-import { LaneLooksView, LanesView, helperGroups, jobGroups, laneBase, laneKey, laneNoteBase, laneRowOf, paneInMain, planProgress, type LaneRow, type LaneRowInput } from "./Lanes";
+import { LaneLooksView, LanesView as ListView, helperGroups, jobGroups, laneBase, laneKey, laneNoteBase, laneRowOf, paneInMain, planProgress, type LaneRow, type LaneRowInput } from "./Lanes";
 import { LOOK_VIEWS } from "./paneState";
 import { withoutTags } from "../withoutTags";
 
@@ -133,6 +133,10 @@ describe("a lane's row", () => {
     expect(row({ lane: feed(tests(true, "all done")) }).status).toBe("unconfirmed");
   });
 });
+
+/** The list with every row's details open (item 353): most of this file asserts the lines a lane says about itself, which a row keeps behind its
+ *  chevron. The row as it is closed has its own tests (LaneRowLine.test.tsx). */
+const LanesView = (p: Parameters<typeof ListView>[0]) => ListView({ detailsOpen: p.rows.map((r) => r.id), ...p });
 
 // ---- drawn ---------------------------------------------------------------------------------------------------------
 
@@ -261,9 +265,9 @@ describe("the Lanes band", () => {
     const rows = canvas();
     const buttons = drawn(LanesView({ rows, now: 100_000, onOpen })).filter((e) => {
       const id = e.props["data-testid"];
-      return e.type === "button" && !(typeof id === "string" && id.startsWith("lane-view-"));
+      return e.type === "button" && !(typeof id === "string" && (id.startsWith("lane-view-") || id === "lane-expand"));
     });
-    // one row button and, for the lane that needs Kit's answer, the link
+    // one row button and, for the lane that needs Kit's answer, its one next step on the row (the chevron only shows details)
     expect(buttons).toHaveLength(4);
     for (const b of buttons) (b.props.onClick as () => void)();
     expect(onOpen.mock.calls.map((c) => c[0])).toEqual(["s1", "s2", "s3", "s3"]);
@@ -422,7 +426,7 @@ describe("pinned, settled, snoozed and archived lanes (item 76)", () => {
   it("marks a pinned lane with its pin and a settled one as settled", () => {
     const out = renderToString(createElement(LanesView, { rows: canvas(), now: NOW, onOpen: vi.fn(), marks: { [sessionRowKey({ id: "s1" })]: { pinned: 1 }, [sessionRowKey({ id: "s2" })]: { settled: true } } }));
     expect(out).toContain('data-testid="lane-pin"');
-    expect(out).toMatch(/class="lane settled"[^>]*data-testid="lane-s2"/);
+    expect(out).toMatch(/class="lane lane-rowed settled"[^>]*data-testid="lane-s2"/);
   });
 
   it("says on a lane settled by itself why, and nothing on one the person settled (item 94)", () => {
@@ -687,12 +691,12 @@ describe("the Lanes band draws one mark a lane, and a lane not looked at as the 
     const a = lane(out, "a");
     const b = lane(out, "b");
     expect(a).toContain('data-not-looked="true"');
-    expect(a).toMatch(/class="grow l1 unread" data-testid="lane-title"/);
+    expect(a).toMatch(/class="grow l1 unread"[^>]*data-testid="lane-title"/);
     expect(a).toContain('data-testid="lane-finished">Finished at 14:32.</span> Edited 3 files and ran 14 tests.');
     // the mark is the same Checked tag, with no tone of its own, and it says how many tests passed
     expect(a).toMatch(/class="k-tag" data-mark="ok" data-tone="ok" data-testid="lane-state"[^>]*><i aria-hidden="true"><\/i>Checked: 14 tests passed</);
     expect(b).not.toContain("data-not-looked");
-    expect(b).toMatch(/class="grow l1" data-testid="lane-title"/);
+    expect(b).toMatch(/class="grow l1"[^>]*data-testid="lane-title"/);
     expect(b).not.toContain("lane-finished");
     expect(b).toContain("Edited 3 files and ran 14 tests.");
   });
@@ -881,5 +885,127 @@ describe("how far a lane Kit is building has got (item 328)", () => {
     // a lane that asks, or one whose turn ended, has no progress, whatever its list said
     expect(row({ asks: ["Which year?"], turn: { status: "", startedAt: 1, plan: plan(true, false) } })).not.toHaveProperty("progress");
     expect(row({ turn: null })).not.toHaveProperty("progress");
+  });
+});
+
+describe("each check named on a lane's row (item 237r)", () => {
+  const rowWithChecks = (checks: NonNullable<LaneRow["pull"]>["checks"], extra: Partial<LaneRow> = {}): LaneRow[] =>
+    canvas().map((r, i) =>
+      i === 0
+        ? {
+            ...r,
+            effort: "high",
+            pull: { source: "github", repo: "o/r", number: 12, state: "open", title: "PromptPay QR", checks },
+            ...extra,
+          }
+        : r,
+    );
+
+  it("names failing and passing checks beside the pull request link, matching the canvas", () => {
+    const out = renderToString(
+      createElement(LanesView, {
+        rows: rowWithChecks({
+          passed: 1,
+          failed: 1,
+          pending: 0,
+          total: 2,
+          items: [
+            { name: "lint", state: "failed" },
+            { name: "Tests", state: "passed" },
+          ],
+        }),
+        now: 100_000,
+        onOpen: vi.fn(),
+        onFix: vi.fn(),
+      }),
+    );
+    expect(out).toContain("Pull request #12 (Open)");
+    expect(out).toContain('data-testid="lane-pr-checks"');
+    expect(out).toContain('data-tone="fail"');
+    expect(out).toContain("lint failed. Tests passed.");
+    expect(out).toContain("Ask Kit to fix it");
+  });
+
+  it("uses semantic tones for running and passing named checks, falls back to counts when names are absent, and omits empty checks", () => {
+    const running = renderToString(
+      createElement(LanesView, {
+        rows: rowWithChecks({
+          passed: 1,
+          failed: 0,
+          pending: 1,
+          total: 2,
+          items: [
+            { name: "e2e", state: "pending" },
+            { name: "lint", state: "passed" },
+          ],
+        }),
+        now: 100_000,
+        onOpen: vi.fn(),
+      }),
+    );
+    expect(running).toContain('data-tone="run"');
+    expect(running).toContain("e2e running. lint passed.");
+
+    const passed = renderToString(
+      createElement(LanesView, {
+        rows: rowWithChecks({ passed: 1, failed: 0, pending: 0, total: 1, items: [{ name: "Tests", state: "passed" }] }),
+        now: 100_000,
+        onOpen: vi.fn(),
+      }),
+    );
+    expect(passed).toContain('data-tone="ok"');
+    expect(passed).toContain("Tests passed.");
+
+    const countOnly = renderToString(
+      createElement(LanesView, {
+        rows: rowWithChecks({ passed: 2, failed: 1, pending: 0, total: 3 }),
+        now: 100_000,
+        onOpen: vi.fn(),
+      }),
+    );
+    expect(countOnly).toContain("1 failing");
+
+    const none = renderToString(createElement(LanesView, { rows: rowWithChecks({ passed: 0, failed: 0, pending: 0, total: 0 }), now: 100_000, onOpen: vi.fn() }));
+    expect(none).not.toContain("lane-pr-checks");
+    const unknown = renderToString(createElement(LanesView, { rows: rowWithChecks(null), now: 100_000, onOpen: vi.fn() }));
+    expect(unknown).not.toContain("lane-pr-checks");
+  });
+
+  it("masks secrets in check names and draws cleanly in all four languages", () => {
+    const secret = `ghp_${"D".repeat(36)}`;
+    const masked = renderToString(
+      createElement(LanesView, {
+        rows: rowWithChecks({
+          passed: 0,
+          failed: 1,
+          pending: 0,
+          total: 1,
+          items: [{ name: `lint ${secret}`, state: "failed" }],
+        }),
+        now: 100_000,
+        onOpen: vi.fn(),
+      }),
+    );
+    expect(masked).not.toContain(secret);
+    expect(masked).toContain("lint •••• failed.");
+
+    const named = rowWithChecks({
+      passed: 1,
+      failed: 1,
+      pending: 0,
+      total: 2,
+      items: [
+        { name: "lint", state: "failed" },
+        { name: "Tests", state: "passed" },
+      ],
+    });
+    for (const lang of LANGS) {
+      setLang(lang);
+      const out = renderToString(createElement(LanesView, { rows: named, now: 100_000, onOpen: vi.fn() }));
+      expect(out, lang).toContain("lint");
+      expect(out, lang).toContain("Tests");
+      expect(out, lang).not.toMatch(/prs\.checks\.|\{[a-z]+\}/);
+    }
+    setLang("en");
   });
 });

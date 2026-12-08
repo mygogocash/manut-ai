@@ -2,7 +2,7 @@
 // the refusal leaves the member's place open, and a member the read lists is one the add made (CodeRabbit, 5 Dec 2026).
 import { describe, expect, it, vi } from "vitest";
 import type { TeamState } from "../runtime/mission";
-import { AddUnsure, settledAdd } from "./teamAdd";
+import { AddRaced, AddSuperseded, AddUnsure, settledAdd, settledAddWithId } from "./teamAdd";
 
 const team = (members: string[]): TeamState => ({ paused: false, since: null, members, routines: 0, running: [], holds: "team", templates: [] });
 const refusal = (code: string, message = "No reply from the API. Checking whether it changed.") => Object.assign(new Error(message), { code });
@@ -75,5 +75,80 @@ describe("AddUnsure", () => {
     expect(new AddUnsure({ message: "gone" }).message).toBe("gone");
     expect(new AddUnsure(null).message).toBe("");
     expect(new AddUnsure({ message: 3 }).message).toBe("");
+  });
+});
+
+describe("settledAddWithId (item 327b idempotent addId)", () => {
+  it("throws AddRaced with fresh team state when already_on proves another device added the member first", async () => {
+    const latest = team(["nam"]);
+    const retry = vi.fn();
+    const reread = vi.fn(async () => latest);
+    const err = await settledAddWithId("nam", refusal("already_on", "Already on team"), retry, reread).catch((e) => e);
+    expect(err).toBeInstanceOf(AddRaced);
+    expect((err as AddRaced).team).toBe(latest);
+    expect(retry).not.toHaveBeenCalled();
+    expect(reread).toHaveBeenCalledTimes(1);
+  });
+
+  it("rethrows the refusal instead of AddRaced when already_on rereads a team without the member", async () => {
+    const said = refusal("already_on", "Already on team");
+    const retry = vi.fn();
+    const reread = vi.fn(async () => team(["pim"]));
+    await expect(settledAddWithId("nam", said, retry, reread)).rejects.toBe(said);
+    expect(retry).not.toHaveBeenCalled();
+    expect(reread).toHaveBeenCalledTimes(1);
+  });
+
+  it("retries once on lost reply (unavailable/disconnected) and succeeds when replay confirms our addId", async () => {
+    const now = team(["nam"]);
+    const retry = vi.fn(async () => ({ ...now, alreadyAddedByThisRequest: true }));
+    const reread = vi.fn();
+    await expect(settledAddWithId("nam", refusal("unavailable"), retry, reread)).resolves.toMatchObject({
+      members: ["nam"],
+      alreadyAddedByThisRequest: true,
+    });
+    expect(retry).toHaveBeenCalledTimes(1);
+    expect(reread).not.toHaveBeenCalled();
+  });
+
+  it("throws AddRaced when the lost-reply retry gets already_on (another device won during the drop)", async () => {
+    const latest = team(["nam"]);
+    const retry = vi.fn(async () => {
+      throw refusal("already_on", "Already on");
+    });
+    const reread = vi.fn(async () => latest);
+    const err = await settledAddWithId("nam", refusal("disconnected"), retry, reread).catch((e) => e);
+    expect(err).toBeInstanceOf(AddRaced);
+    expect((err as AddRaced).team).toBe(latest);
+  });
+
+  it("throws AddSuperseded on already_decided (directly or on lost-reply retry) when a retained addId was removed after commit", async () => {
+    const decidedErr = refusal("already_decided", "Already decided");
+    const retry = vi.fn(async () => {
+      throw decidedErr;
+    });
+    const reread = vi.fn();
+    const fromRetry = await settledAddWithId("nam", refusal("unavailable", "Dropped"), retry, reread).catch((e) => e);
+    expect(fromRetry).toBeInstanceOf(AddSuperseded);
+    expect((fromRetry as AddSuperseded).message).toBe("Already decided");
+    expect(retry).toHaveBeenCalledTimes(1);
+    expect(reread).not.toHaveBeenCalled();
+
+    const fromInitial = await settledAddWithId("nam", decidedErr, retry, reread).catch((e) => e);
+    expect(fromInitial).toBeInstanceOf(AddSuperseded);
+    expect((fromInitial as AddSuperseded).message).toBe("Already decided");
+  });
+
+  it("throws AddUnsure when the lost-reply retry fails with any non-already_on error including signed_out", async () => {
+    const retryUnavailable = vi.fn(async () => {
+      throw refusal("unavailable", "Still down");
+    });
+    const reread = vi.fn();
+    await expect(settledAddWithId("nam", refusal("unavailable", "Dropped"), retryUnavailable, reread)).rejects.toBeInstanceOf(AddUnsure);
+    const retrySignedOut = vi.fn(async () => {
+      throw refusal("signed_out", "Signed out");
+    });
+    await expect(settledAddWithId("nam", refusal("disconnected", "Bridge dropped"), retrySignedOut, reread)).rejects.toBeInstanceOf(AddUnsure);
+    expect(reread).not.toHaveBeenCalled();
   });
 });

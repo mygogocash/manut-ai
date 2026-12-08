@@ -34,8 +34,8 @@ export function buildGroups(c: PaletteCtx, query: string, chats: readonly Row[])
   const act = doRows(c);
   const found = q ? [...chats] : [];
   const lanes = q || c.lanes?.codeMode ? laneRows(c) : [];
-  // the open lane's own: Open in <editor> and the pane's looks, Diff, Preview and Tests (item 249)
-  const own = c.lanes?.rows.some((r) => r.id === c.lanes?.current) ? act.filter((r) => r.id === "do:open-editor:session" || r.id.startsWith("do:lane-pane:")) : [];
+  // the open lane's own: Open in <editor>, Put up for review (item 354) and the pane's looks, Diff, Preview and Tests (item 249)
+  const own = c.lanes?.rows.some((r) => r.id === c.lanes?.current) ? act.filter((r) => r.id === "do:open-editor:session" || r.id === "do:lane-review" || r.id.startsWith("do:lane-pane:")) : [];
   const groups: Group[] = [
     { key: "lanes", heading: "pal.lanes", rows: lanes, icon: "code" },
     { key: "lane-actions", heading: "pal.laneActions", rows: own, icon: "code" },

@@ -18,7 +18,6 @@ import { RemovalIntent } from "../runtime/removalIntent";
 import { useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { MenuIcon as EntryIcon } from "../ui/MenuIcon";
 import "./customize.css";
-import { weekdayName } from "../app/time";
 import { t } from "../i18n";
 import { can } from "../runtime";
 import type { MemoryFact } from "../runtime/memory";
@@ -35,24 +34,21 @@ import { thisMacRecord } from "./connections";
 import { OutpostPane, useOutpost, type OutpostPaneProps } from "./OutpostPane";
 import { correctionReady, groupFacts, MEMORY_START, memoryCallsFor, memoryDo, memoryReduce, rememberReady, sourceLine, type MemoryAction, type MemoryDo, type MemoryUi } from "./memory";
 import {
-  FORM_ACTIONS,
-  FORM_WHENS,
-  formAsksFirst,
   formProblem,
   nameLine,
   nightWindow,
   whenLine,
   nextLine,
-  problemText,
   ROUTINES_START,
   routineCallsFor,
   routineDo,
   routinesReduce,
   type RoutineDo,
-  type RoutineForm,
   type RoutinesAction,
   type RoutinesUi,
 } from "./routines";
+import { RoutineFormView } from "./RoutineFormView";
+export { RoutineFormView };
 import { Icon } from "../ui/icons";
 
 /** A fact's words with each run of Thai set in its own language, as the canvas does for "ค่ะ", so it is drawn in a Thai face.
@@ -74,6 +70,15 @@ function Words({ text }: { text: string }) {
   );
 }
 
+/** Puts the focus on fact `id`'s row once the page has drawn it in its new list. The memory pane is the one place rows carry a
+ *  `data-fact`, and a row that is not there (the list was read again and it moved on) leaves the focus where it is. */
+function focusFact(id: string): void {
+  requestAnimationFrame(() => {
+    const row = document.querySelector<HTMLElement>(`[data-testid="memory-pane"] [data-fact="${CSS.escape(id)}"]`);
+    row?.focus();
+  });
+}
+
 const Band = ({ left, right }: { left: string; right: string }) => (
   <div className="band">
     <span>{left}</span>
@@ -92,6 +97,8 @@ export interface MemoryPaneProps {
   dispatch: (a: MemoryAction) => void;
   onRemember: () => void;
   onConfirm: (id: string) => void;
+  /** "This one", on one side of two facts that disagree */
+  onPick: (id: string) => void;
   /** Save, in the open editor of this fact */
   onCorrect: (id: string) => void;
   /** Forget it, in the open question of this fact */
@@ -100,10 +107,20 @@ export interface MemoryPaneProps {
   onRetry?: () => void;
 }
 
-function FactRow({ fact, p, waiting }: { fact: MemoryFact; p: MemoryPaneProps; waiting: boolean }) {
+/** Which list a row is in, which says what it offers (groupFacts in memory.ts): the team's facts (Correct, Forget), what waits
+ *  (It's true, Forget), one side of a disagreement (This one), a fact to check (Still true, Correct, Forget), and the side the
+ *  owner did not pick (Forget). */
+type RowKind = "known" | "waiting" | "pair" | "check" | "overruled";
+
+const ROW_TEST_ID: Record<RowKind, string> = {
+  known: "fact", waiting: "fact-waiting", pair: "fact-disputed", check: "fact-check", overruled: "fact-overruled",
+};
+
+function FactRow({ fact, p, kind }: { fact: MemoryFact; p: MemoryPaneProps; kind: RowKind }) {
   const { ui, dispatch } = p;
   const ask = ui.ask && ui.ask.fact === fact.id ? ui.ask : null;
-  const row = waiting ? "fact-waiting" : "fact";
+  const waiting = kind !== "known";
+  const row = ROW_TEST_ID[kind];
   const cls = waiting ? "rowl fact waits" : "rowl fact";
   const cancel = () => dispatch({ type: "cancel" });
   // Escape closes the question; an Enter or Escape that only finishes or cancels a composition does nothing (formKeys.ts).
@@ -161,15 +178,39 @@ function FactRow({ fact, p, waiting }: { fact: MemoryFact; p: MemoryPaneProps; w
       </div>
     );
 
+  const forgetButton = (
+    <button type="button" className={kind === "check" ? "lk" : "btn"} disabled={ui.busy} onClick={() => dispatch({ type: "forget", fact: fact.id })} aria-label={`${t("memory.forget")}: ${fact.text}`} data-testid="fact-forget">
+      {t("memory.forget")}
+    </button>
+  );
+  // The row takes the focus (never by Tab) when the owner's answer moves the fact to another list, so focus is not lost with
+  // the button that was pressed (focusFact).
   return (
-    <div className={cls} data-testid={row} data-fact={fact.id}>
+    <div className={cls} data-testid={row} data-fact={fact.id} tabIndex={-1}>
       <div className="grow">
         <div className="strong">
           <Words text={fact.text} />
         </div>
         <div className={waiting ? "small" : "mut small"}>{sourceLine(fact, p.nowMs)}</div>
       </div>
-      {waiting ? (
+      {kind === "pair" ? (
+        <button type="button" className="btn dark" disabled={ui.busy} onClick={() => p.onPick(fact.id)} aria-label={t("memory.doubt.pickLabel", { text: fact.text })} data-testid="fact-pick">
+          {t("memory.doubt.pick")}
+        </button>
+      ) : kind === "check" ? (
+        <>
+          <span className="tag">{t("memory.check.tag")}</span>
+          <button type="button" className="btn dark" disabled={ui.busy} onClick={() => p.onConfirm(fact.id)} aria-label={t("memory.stillTrueLabel", { text: fact.text })} data-testid="fact-still-true">
+            {t("memory.stillTrue")}
+          </button>
+          <button type="button" className="lk" disabled={ui.busy} onClick={() => dispatch({ type: "correct", fact: fact.id, text: fact.text })} aria-label={`${t("memory.correct")}: ${fact.text}`} data-testid="fact-correct">
+            {t("memory.correct")}
+          </button>
+          {forgetButton}
+        </>
+      ) : kind === "overruled" ? (
+        forgetButton
+      ) : waiting ? (
         <>
           <span className="tag">{t("memory.notConfirmed")}</span>
           <button type="button" className="btn dark" disabled={ui.busy} onClick={() => p.onConfirm(fact.id)} data-testid="fact-confirm">
@@ -196,7 +237,7 @@ function FactRow({ fact, p, waiting }: { fact: MemoryFact; p: MemoryPaneProps; w
 function MemoryPane(p: MemoryPaneProps) {
   const { state, ui } = p;
   const loading = state.kind === "loading";
-  const { known, waiting } = state.kind === "ready" ? groupFacts(state.value) : { known: [], waiting: [] };
+  const { known, pairs, check, waiting, overruled } = groupFacts(state.kind === "ready" ? state.value : []);
   return (
     <div className="pane" data-arrive="memory" data-arrive-rows=".rowl.fact" data-testid="memory-pane" aria-busy={loading || undefined}>
       {ui.error && (
@@ -217,16 +258,44 @@ function MemoryPane(p: MemoryPaneProps) {
           ) : (
             <LoadFailed details={state.message} onRetry={p.onRetry ?? (() => {})} testId="memory-failed" />
           ))}
-        {state.kind === "ready" && known.length === 0 && <Empty icon={<MenuIcon row="customize" />} title={t("customize.emptyTitle")} text={t("customize.emptyText")} testId="customize-empty" />}
+        {state.kind === "ready" && state.value.length === 0 && <Empty icon={<MenuIcon row="customize" />} title={t("customize.emptyTitle")} text={t("customize.emptyText")} testId="customize-empty" />}
         {known.map((f) => (
-          <FactRow key={f.id} fact={f} p={p} waiting={false} />
+          <FactRow key={f.id} fact={f} p={p} kind="known" />
         ))}
       </div>
+      {/* Two facts that disagree, each pair shown together and neither used until the owner picks (item 237w). */}
+      {pairs.length > 0 && (
+        <div className="part" data-testid="memory-doubts">
+          <Band left={t("memory.doubt.title")} right={t("memory.doubt.note")} />
+          {pairs.map(([a, b]) => (
+            <div key={`${a.id}:${b.id}`} className="pair" role="group" aria-label={t("memory.doubt.title")} data-testid="memory-pair">
+              <FactRow fact={a} p={p} kind="pair" />
+              <FactRow fact={b} p={p} kind="pair" />
+            </div>
+          ))}
+        </div>
+      )}
+      {check.length > 0 && (
+        <div className="part" data-testid="memory-check">
+          <Band left={t("memory.check.title")} right={t("memory.check.note")} />
+          {check.map((f) => (
+            <FactRow key={f.id} fact={f} p={p} kind="check" />
+          ))}
+        </div>
+      )}
       {waiting.length > 0 && (
         <div className="part" data-testid="memory-waiting">
           <Band left={t("memory.waiting")} right={t("memory.waitingNote")} />
           {waiting.map((f) => (
-            <FactRow key={f.id} fact={f} p={p} waiting />
+            <FactRow key={f.id} fact={f} p={p} kind="waiting" />
+          ))}
+        </div>
+      )}
+      {overruled.length > 0 && (
+        <div className="part" data-testid="memory-overruled">
+          <Band left={t("memory.overruled.title")} right={t("memory.overruled.note")} />
+          {overruled.map((f) => (
+            <FactRow key={f.id} fact={f} p={p} kind="overruled" />
           ))}
         </div>
       )}
@@ -271,128 +340,6 @@ export interface RoutinesPaneProps {
   onNight: (row: RoutineRow, on: boolean) => void;
   /** Try again, after a read that failed in a way the app did not word for people */
   onRetry?: () => void;
-}
-
-/** Monday first, as a shop's week runs; a weekday is 0 for Sunday, as the package counts. */
-const WEEK = [1, 2, 3, 4, 5, 6, 0] as const;
-/** A day of the week by its short name in the page's language. 2023-01-01 was a Sunday. */
-const dayName = (d: number) => weekdayName(new Date(2023, 0, 1 + d));
-const MONTH_DAYS = Array.from({ length: 28 }, (_, i) => i + 1);
-
-/** The New routine form. The job page draws it too, filled in from a job (Do this whenever, src/pages/jobActions.ts), so a
- *  routine made there is made by the very form and rules Customize uses. */
-export function RoutineFormView({ p, f }: { p: Pick<RoutinesPaneProps, "ui" | "dispatch" | "onAdd">; f: RoutineForm }) {
-  const set = (patch: Partial<RoutineForm>) => p.dispatch({ type: "set", patch });
-  const busy = p.ui.saving;
-  const timeOfDay = f.when === "daily" || f.when === "weekly" || f.when === "monthly";
-  return (
-    <form
-      className="box rform"
-      aria-label={t("routines.form.title")}
-      data-testid="routine-form"
-      onKeyDown={formKeys(() => p.dispatch({ type: "close" }))}
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (!busy) p.onAdd();
-      }}
-    >
-      <div className="field">
-        <label htmlFor="routine-name">{t("routines.form.does")}</label>
-        <input id="routine-name" className="input" type="text" value={f.name} placeholder={t("routines.form.doesHint")} autoFocus disabled={busy} onChange={(e) => set({ name: e.target.value })} />
-      </div>
-      <div className="field">
-        <label htmlFor="routine-kind">{t("routines.form.kind")}</label>
-        <select id="routine-kind" className="input" value={f.action} disabled={busy} onChange={(e) => set({ action: e.target.value as RoutineForm["action"] })} data-testid="routine-kind">
-          {FORM_ACTIONS.map((a) => (
-            <option key={a} value={a}>
-              {t(`routines.kind.${a}`)}
-            </option>
-          ))}
-        </select>
-        {formAsksFirst(f) && (
-          <p className="help" data-testid="routine-asks">
-            <span className="tag">{t("routines.asksFirst")}</span> {t("routines.form.asks")}
-          </p>
-        )}
-      </div>
-      <div className="field">
-        <label htmlFor="routine-when">{t("routines.form.when")}</label>
-        <select id="routine-when" className="input" value={f.when} disabled={busy} onChange={(e) => set({ when: e.target.value as RoutineForm["when"] })} data-testid="routine-when">
-          {FORM_WHENS.map((w) => (
-            <option key={w} value={w}>
-              {t(`routines.when.${w}`)}
-            </option>
-          ))}
-        </select>
-      </div>
-      {f.when === "weekly" && (
-        <fieldset className="field days" data-testid="routine-days">
-          <legend>{t("routines.form.days")}</legend>
-          <div className="chips">
-            {WEEK.map((d) => (
-              <label key={d} className={f.weekdays.includes(d) ? "daychip on" : "daychip"}>
-                <input type="checkbox" value={d} checked={f.weekdays.includes(d)} disabled={busy} onChange={() => p.dispatch({ type: "weekday", day: d })} />
-                {dayName(d)}
-              </label>
-            ))}
-          </div>
-        </fieldset>
-      )}
-      {f.when === "monthly" && (
-        <div className="field">
-          <label htmlFor="routine-day">{t("routines.form.day")}</label>
-          <select id="routine-day" className="input" value={f.day} disabled={busy} onChange={(e) => set({ day: e.target.value })} data-testid="routine-day">
-            {MONTH_DAYS.map((n) => (
-              <option key={n} value={String(n)}>
-                {n}
-              </option>
-            ))}
-            <option value="last">{t("routines.form.dayLast")}</option>
-          </select>
-        </div>
-      )}
-      {f.when === "window" && (
-        <div className="pair">
-          <div className="field">
-            <label htmlFor="routine-from">{t("routines.form.from")}</label>
-            <input id="routine-from" className="input" type="time" value={f.from} disabled={busy} onChange={(e) => set({ from: e.target.value })} />
-          </div>
-          <div className="field">
-            <label htmlFor="routine-to">{t("routines.form.to")}</label>
-            <input id="routine-to" className="input" type="time" value={f.to} disabled={busy} onChange={(e) => set({ to: e.target.value })} />
-          </div>
-        </div>
-      )}
-      {f.when === "stock" && (
-        <div className="field">
-          <label htmlFor="routine-threshold">{t("routines.form.threshold")}</label>
-          <input id="routine-threshold" className="input" type="number" min="1" step="1" value={f.threshold} disabled={busy} onChange={(e) => set({ threshold: e.target.value })} />
-          <p className="help" data-testid="routine-stock-note">
-            {t("routines.form.stockNote")}
-          </p>
-        </div>
-      )}
-      {timeOfDay && (
-        <div className="field">
-          <label htmlFor="routine-at">{t("routines.form.at")}</label>
-          <input id="routine-at" className="input" type="time" value={f.at} disabled={busy} onChange={(e) => set({ at: e.target.value })} />
-        </div>
-      )}
-      {p.ui.problem && (
-        <p className="msg err" role="alert" data-testid="routine-problem">
-          {problemText(p.ui.problem)}
-        </p>
-      )}
-      <div className="chips">
-        <button type="submit" className="btn dark" disabled={busy} data-testid="routine-add">
-          {t("routines.form.add")}
-        </button>
-        <button type="button" className="btn" disabled={busy} onClick={() => p.dispatch({ type: "close" })} data-testid="routine-cancel">
-          {t("routines.form.cancel")}
-        </button>
-      </div>
-    </form>
-  );
 }
 
 /** The owner's "night replies" switch on a reply routine that runs across midnight: while it is off the card only says it asks first;
@@ -664,7 +611,13 @@ const itemsOf = <T,>(l: Load<Listed<T>>): Load<T[]> => (l.kind === "ready" ? { k
 
 export function CustomizePage() {
   const s = useStore();
-  const [tab, setTab] = useState<CustomizeTab>("memory");
+  const [tab, setTab] = useState<CustomizeTab>(() => (s.ui.customizeTab === "connections" ? "connections" : "memory"));
+  useEffect(() => {
+    if (s.ui.customizeTab !== "connections") return;
+    setTab("connections");
+    s.clearCustomizeTab();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [s.ui.customizeTab]);
   const outpost = useOutpost(s.shops.current, s.shops.list);
   const vault = useConnections(tab === "connections", s.shops.current);
   const google = useGoogle(tab === "connections", s.shops.current, () => s.openPage("needs"));
@@ -783,6 +736,9 @@ export function CustomizePage() {
     setFacts({ kind: "ready", value: { shop, items: step.facts } });
     memoryDispatch(step.action);
     if (todo.what === "forget" && step.action.type === "done") forgetIntent.current = null;
+    // "It's true", Still true and a pick move the fact to the team's list, and the button pressed goes with its old row: the focus
+    // follows the fact to its new row rather than falling to the page.
+    if ((todo.what === "pick" || todo.what === "confirm") && step.action.type === "done") focusFact(todo.fact);
     if (step.reread) void rereadFacts(at);
   };
   const routine = async (todo: RoutineDo) => {
@@ -883,6 +839,7 @@ export function CustomizePage() {
     dispatch: memoryQuestion,
     onRemember: () => void remember({ what: "remember", text: memoryUi.add }),
     onConfirm: (fact) => void remember({ what: "confirm", fact }),
+    onPick: (fact) => void remember({ what: "pick", fact }),
     onCorrect: (fact) => {
       const ask = memoryUi.ask;
       if (ask?.kind === "correct" && ask.fact === fact) void remember({ what: "correct", fact, text: ask.draft });

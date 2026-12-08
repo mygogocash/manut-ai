@@ -24,6 +24,8 @@ export const addm = {
   "addm.again": "Try again",
   "addm.failed": "Couldn't add {name}. Nothing was created.",
   "addm.unsure": "Couldn't tell whether {name} was added. Check your team, then try again.",
+  "addm.raced": "{name} was just added on another device. Check your team to see how it was named.",
+  "addm.superseded": "{name} was added and then removed. Start again to add this member.",
   "addm.gone": "{name} can't be added any more. It may already be on your team. Close this to check, or go back and pick another role.",
   "addm.back": "Back",
   "addm.close": "Cancel",
@@ -46,4 +48,6 @@ export const addm = {
   "addm.cap.send_books": "Send the books",
   "addm.cap.ask_refund": "Ask for a refund",
   "addm.cap.append_books": "Add a month's books to your sheet",
+  "addm.cap.route_work": "Hand each job to the right member",
+  "addm.cap.run_command": "Run commands on your computer",
 };

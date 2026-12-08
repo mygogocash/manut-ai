@@ -3,7 +3,7 @@
 // screen as a picture from memory, an Android tap and typing, text the keyboard cannot type (or with more `%s` than one
 // typing takes, item 110a) refused before anything is sent, and Erase behind its own confirm. No simulator, Simulator.app or tool runs; the stand-in only records each call.
 import { expect, test, type Page } from "@playwright/test";
-import { openCode } from "./start";
+import { codeTab, openCode } from "./start";
 
 const IPHONE = "ios:0A1B2C3D-4E5F-4061-8293-A4B5C6D7E8F9";
 const PIXEL = "android:Pixel_9_API_36";
@@ -54,6 +54,7 @@ test("with neither tool on the Mac the band says so plainly and offers nothing",
   await standIn(page, { ios: false, android: false });
   await page.goto("/");
   await openCode(page);
+  await codeTab(page, "phones");
   const band = page.getByTestId("sims");
   await expect(band.getByTestId("sims-none")).toContainText("Neither is installed");
   await expect(band.getByTestId("sims-open")).toHaveCount(0);
@@ -63,6 +64,7 @@ test("the band lists, starts, shows a screen, taps and types on Android, and era
   await standIn(page);
   await page.goto("/");
   await openCode(page);
+  await codeTab(page, "phones");
   const band = page.getByTestId("sims");
   await expect(band).toContainText("Nothing runs until you open this.");
   await expect(band.getByTestId("sims-row-ios")).toHaveCount(0);

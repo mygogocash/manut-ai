@@ -71,4 +71,17 @@ export const files: Record<keyof typeof en, string> = {
   "files.autoSaveHint": "入力をやめて1秒後に下書きを保存します。ディスク上で変更されたファイルは上書きしません。",
   "files.autoPaused": "直前の保存が完了しなかったため、自動保存を一時停止しています。ご自身で一度保存すると再開します。",
   "files.autoSaveUnkept": "この設定はこのコンピューターに保存できなかったため、アプリを閉じるまでの間だけ有効です。",
+  // The Files view laid out as an editor's (item 352)
+  "files.listLabel": "ファイル一覧",
+  "files.tabs": "開いているファイル",
+  "files.tabClose": "{name} を閉じる",
+  "files.tabUnsaved": "{name} に保存していない変更があります",
+  "files.tabPreview": "{name}(プレビュー、2 回開くと保持されます)",
+  "files.closeAsk": "{name} を閉じる前に変更を保存しますか?",
+  "files.closeSave": "保存して閉じる",
+  "files.closeSaveFailed": "{name} を保存できなかったため、開いたままです。",
+  "files.treeShow": "ファイル",
+  "files.treeBack": "ファイルに戻る",
+  "files.noFileOpen": "開いているファイルはありません。一覧から選んでください。",
+  "files.toolbar": "ファイルの操作",
 };

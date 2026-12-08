@@ -22,10 +22,10 @@
 //   own state, and what the team knows stays out of the file kept for offline use. While only a kept read of
 //   the shop is shown (the API cannot be reached), nothing here is sent or read: the kept read holds none of it, and a change made
 //   blind could act on a list that moved on.
-import { MAX_FACTS, MAX_TEXT } from "@manut/shop-memory";
+import { MAX_FACTS, MAX_TEXT, statusOf } from "@manut/shop-memory";
 import { t } from "../../i18n";
 import { factIdOk, factTextRefusal, type MemoryFact, type MemoryOps, type MemorySource } from "../memory";
-import { OpError } from "../mock/host";
+import { OpError } from "../opError";
 import type { OwnerLink } from "./connections";
 import type { ShopAnswer } from "./shops";
 import { RemovalRequests } from "./removal";
@@ -35,6 +35,7 @@ import { isObj } from "../../lib/guards";
 const MEMORY_PATH = "/v1/memory";
 const REMEMBER_PATH = "/v1/memory/remember";
 const CONFIRM_PATH = "/v1/memory/confirm";
+const PICK_PATH = "/v1/memory/pick";
 const CORRECT_PATH = "/v1/memory/correct";
 const FORGET_PATH = "/v1/memory/forget";
 
@@ -69,17 +70,31 @@ export function decodeSource(v: unknown): MemorySource | null {
   }
 }
 
-/** One fact of the API's answer (`Fact` in docs/pilot-api.md), its times in seconds, or null when this build cannot read it whole:
- *  a status it does not know above all, since it is never shown as used or as waiting on a guess. */
+/** One fact of the API's answer (`Fact` in docs/pilot-api.md), its times in seconds, or null when this build cannot read it whole.
+ *  A status this build does not know is read as `stale` (the package's `statusOf`, item 237w): held back and shown to be checked,
+ *  never shown as used. A disputed fact must name the fact it disagrees with, or it is read as `stale` too. */
 export function decodeFact(v: unknown): MemoryFact | null {
   if (!isObj(v) || !factIdOk(v.id) || typeof v.text !== "string" || v.text === "") return null;
-  if (v.status !== "confirmed" && v.status !== "waiting") return null;
   const updatedAt = num(v.updatedAt);
   const source = decodeSource(v.source);
   // the owner's correction is optional, but one that is there must be a time
   const correctedAt = v.correctedAt === undefined ? null : num(v.correctedAt);
   if (updatedAt === null || source === null || (v.correctedAt !== undefined && correctedAt === null)) return null;
-  return { id: v.id, text: v.text, status: v.status, source, at: updatedAt / 1000, correctedAt: correctedAt === null ? null : correctedAt / 1000 };
+  const read = statusOf(v.status);
+  const disputes = read === "disputed" && factIdOk(v.disputes) && v.disputes !== v.id ? v.disputes : null;
+  const status = read === "disputed" && disputes === null ? "stale" : read;
+  return { id: v.id, text: v.text, status, disputes, source, at: updatedAt / 1000, correctedAt: correctedAt === null ? null : correctedAt / 1000 };
+}
+
+/** The list with every disagreement whole: a disputed fact whose partner is not in the list, or does not name it back, is
+ *  read as `stale`, since a pair with one side cannot be picked. The package's `normalise`, said over the protocol's facts. */
+export function wholePairs(facts: readonly MemoryFact[]): MemoryFact[] {
+  const byId = new Map(facts.map((f) => [f.id, f]));
+  return facts.map((f) => {
+    if (f.status !== "disputed") return f;
+    const other = f.disputes === null ? undefined : byId.get(f.disputes);
+    return other?.status === "disputed" && other.disputes === f.id ? f : { ...f, status: "stale", disputes: null };
+  });
 }
 
 /** Every fact of `GET /v1/memory`, in the order the API kept them (the order they were made), or null when the answer is not a
@@ -87,7 +102,7 @@ export function decodeFact(v: unknown): MemoryFact | null {
 export function decodeFacts(json: unknown): MemoryFact[] | null {
   if (!isObj(json) || !Array.isArray(json.facts)) return null;
   const facts = json.facts.map(decodeFact);
-  return facts.every((f): f is MemoryFact => f !== null) ? facts : null;
+  return facts.every((f): f is MemoryFact => f !== null) ? wholePairs(facts) : null;
 }
 
 /** What the page says when the API refused a change, by its code: the package's refusals in plain words (the page says them in
@@ -100,6 +115,7 @@ const REFUSED: Record<string, () => string> = {
   invalid_text: () => t("memory.refuse.invalid_text", { max: MAX_TEXT }),
   already_known: () => t("memory.refuse.already_known"),
   full: () => t("memory.refuse.full", { max: MAX_FACTS }),
+  wrong_state: () => t("memory.refuse.wrong_state"),
 };
 
 const refusal = (code: string): OpError => new OpError(code, (REFUSED[code] ?? (() => t("rt.change.refused")))());
@@ -144,9 +160,11 @@ export function memoryHandlers(link: OwnerLink): Handlers {
     return v;
   };
   /** The fact an answer to a change holds, which must be the one the change was about; else it is not one this build can read. */
+  // Remember, "It's true", Still true and Correct each leave the fact confirmed: an answer in any other state (one this build
+  // does not know, read as stale, above all) is not shown as done.
   const changed = (json: unknown, id?: string): MemoryFact => {
     const made = decodeFact(json);
-    if (!made || (id !== undefined && made.id !== id)) throw new OpError("unavailable", t("rt.change.unreadable"));
+    if (!made || made.status !== "confirmed" || (id !== undefined && made.id !== id)) throw new OpError("unavailable", t("rt.change.unreadable"));
     return made;
   };
   /** A fact's new words: what the package would refuse is refused here, and what is sent is trimmed, as the package keeps it. */
@@ -179,6 +197,21 @@ export function memoryHandlers(link: OwnerLink): Handlers {
       const shop = target(p.shop);
       const id = fact(p.fact);
       return { fact: changed(ok(await link.write(shop, CONFIRM_PATH, { id }), shop, true), id) };
+    },
+
+    // "Which is right?" (item 237w). The answer must hold both sides as the pick left them, the picked one confirmed and the other
+    // overruled; anything else is unreadable, never done, and the page reads the list again to see.
+    "memory.pick": async (p) => {
+      link.live();
+      const shop = target(p.shop);
+      const id = fact(p.fact);
+      const json = ok(await link.write(shop, PICK_PATH, { id }), shop, true);
+      const picked = isObj(json) ? decodeFact(json.fact) : null;
+      const overruled = isObj(json) ? decodeFact(json.overruled) : null;
+      if (!picked || !overruled || picked.id !== id || picked.status !== "confirmed" || overruled.status !== "overruled" || overruled.id === id) {
+        throw new OpError("unavailable", t("rt.change.unreadable"));
+      }
+      return { fact: picked, overruled };
     },
 
     "memory.correct": async (p) => {

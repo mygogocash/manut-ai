@@ -185,9 +185,10 @@ export function createHttpApi(options: HttpApiOptions): PilotApi {
   /// The end of the line of web requests waiting for their turn (see `send`); it never rejects.
   let webTail: Promise<void> = Promise.resolve();
 
-  /// One request, answered with the response it got, whatever its status; one that never got an answer is ApiError 0
-  /// `network`. Every route goes through here, so the key, the cookies and the body are decided in one place.
-  async function send(req: Request): Promise<Response> {
+  /// One request, answered with the response it got plus a cleanup hook that detaches any caller-abort listener once the
+  /// response body is consumed; one that never got an answer is ApiError 0 `network`. Every route goes through here, so the
+  /// key, the cookies and the body are decided in one place.
+  async function send(req: Request): Promise<{ response: Response; finish: () => void }> {
     const headers: Record<string, string> = { accept: "application/json", ...req.headers };
     if (req.web) headers["x-manut-web"] = "1";
     if (req.admin) {
@@ -230,11 +231,19 @@ export function createHttpApi(options: HttpApiOptions): PilotApi {
     // fetch is aborted and also raced, so the queue is released even where a stand-in fetch ignores its signal.
     let timer: ReturnType<typeof setTimeout> | undefined;
     let onCallerAbort: (() => void) | undefined;
+    const detachAbort = () => {
+      if (onCallerAbort) {
+        req.signal?.removeEventListener("abort", onCallerAbort);
+        onCallerAbort = undefined;
+      }
+    };
+    // Kept true when headers arrive so aborting the caller's signal still aborts the fetch while the body streams.
+    let keepAbort = false;
     // Set when the deadline passed: the caller is told "network" at once, but the queue is released only when the fetch
     // has settled (its cookies stored) or the grace is over (see WEB_SETTLE_GRACE_MS).
     let cutOff: { cut: AbortController; settled: Promise<unknown> } | undefined;
     try {
-      if (!req.web) return await doFetch(`${origin}${req.path}${query}`, init);
+      if (!req.web) return { response: await doFetch(`${origin}${req.path}${query}`, init), finish: detachAbort };
       const cut = new AbortController();
       if (req.signal) {
         if (req.signal.aborted) cut.abort();
@@ -253,13 +262,15 @@ export function createHttpApi(options: HttpApiOptions): PilotApi {
           reject(new ApiError(0, "network"));
         }, req.deadlineMs ?? WEB_HEADERS_DEADLINE_MS);
       });
-      return await Promise.race([answer, deadline]);
+      const response = await Promise.race([answer, deadline]);
+      keepAbort = true;
+      return { response, finish: detachAbort };
     } catch (error) {
       if (error instanceof ApiError) throw error;
       throw new ApiError(0, "network");
     } finally {
       if (timer !== undefined) clearTimeout(timer);
-      if (onCallerAbort) req.signal?.removeEventListener("abort", onCallerAbort);
+      if (!keepAbort) detachAbort();
       if (cutOff) {
         const { cut, settled } = cutOff;
         let grace: ReturnType<typeof setTimeout> | undefined;
@@ -274,15 +285,19 @@ export function createHttpApi(options: HttpApiOptions): PilotApi {
   }
 
   async function request<T>(req: Request): Promise<T> {
-    const response = await send(req);
-    if (!response.ok) throw await errorOf(response, req.signal);
-    if (req.empty) return undefined as T;
+    const { response, finish } = await send(req);
     try {
-      return (await response.json()) as T;
-    } catch {
-      // A read that is taken back while its body is still on its way fails here, with the status of the answer whose headers had come. It
-      // got no answer, as one taken back before its headers did (`send`), and it is not the API sending something that is not JSON.
-      throw req.signal?.aborted ? new ApiError(0, "network") : new ApiError(response.status, "bad_response");
+      if (!response.ok) throw await errorOf(response, req.signal);
+      if (req.empty) return undefined as T;
+      try {
+        return (await response.json()) as T;
+      } catch {
+        // A read that is taken back while its body is still on its way fails here, with the status of the answer whose headers had come. It
+        // got no answer, as one taken back before its headers did (`send`), and it is not the API sending something that is not JSON.
+        throw req.signal?.aborted ? new ApiError(0, "network") : new ApiError(response.status, "bad_response");
+      }
+    } finally {
+      finish();
     }
   }
 
@@ -612,7 +627,7 @@ export function createHttpApi(options: HttpApiOptions): PilotApi {
     // A refusal of the invite (used, expired, revoked, unknown, another account) is an answer the page shows, so it
     // resolves whatever its status; only an answer that is not one of these is an error.
     acceptInvite: async (input) => {
-      const response = await send({
+      const { response, finish } = await send({
         method: "POST",
         path: "/v1/people/accept",
         body: { token: input.inviteToken },
@@ -620,9 +635,13 @@ export function createHttpApi(options: HttpApiOptions): PilotApi {
       });
       let parsed: unknown;
       try {
-        parsed = await response.json();
-      } catch {
-        parsed = undefined;
+        try {
+          parsed = await response.json();
+        } catch {
+          parsed = undefined;
+        }
+      } finally {
+        finish();
       }
       const answer = joinAnswerOf(parsed);
       if (answer) return answer;
@@ -650,12 +669,16 @@ export function createHttpApi(options: HttpApiOptions): PilotApi {
     },
     // Signed out is an answer, with whether signing in by email is on at all; anything else that is not a list is an error.
     webShops: async (): Promise<WebSession> => {
-      const response = await send({ method: "POST", path: "/v1/web/shops", body: {}, web: true });
+      const { response, finish } = await send({ method: "POST", path: "/v1/web/shops", body: {}, web: true });
       let parsed: unknown;
       try {
-        parsed = await response.json();
-      } catch {
-        parsed = undefined;
+        try {
+          parsed = await response.json();
+        } catch {
+          parsed = undefined;
+        }
+      } finally {
+        finish();
       }
       if (response.ok && isRecord(parsed) && Array.isArray(parsed.shops)) return { signedIn: true, shops: webShopsOf(parsed) };
       if (response.status === 401 && isRecord(parsed) && parsed.error === "signed_out") {
@@ -700,11 +723,31 @@ export function createHttpApi(options: HttpApiOptions): PilotApi {
       answerOf(send({ method: "POST", path: "/v1/web/chat/threads/pin", body: { shop: input.shop, id: input.id, pinned: input.pinned }, web: true })),
     webFeed: (shop, page) =>
       answerOf(send({ method: "GET", path: "/v1/web/feed", query: { shop, ...(page?.before === undefined ? {} : { before: page.before }) }, web: true })),
+    webSearch: (input, options) =>
+      answerOf(
+        send({
+          method: "POST",
+          path: "/v1/web/search",
+          // Search words always travel in the JSON body and never in a URL query string because request logs keep URLs.
+          body: {
+            shop: input.shop,
+            q: input.q,
+            ...(input.scope === undefined ? {} : { scope: input.scope }),
+            ...(input.limit === undefined ? {} : { limit: input.limit }),
+          },
+          web: true,
+          noStore: true,
+          ...(options?.signal ? { signal: options.signal } : {}),
+        }),
+        options?.signal,
+      ),
     webSignOut: async () => {
       await request<unknown>({ method: "POST", path: "/v1/web/sign-out", body: {}, web: true });
     },
     webChatByLink: (shop, thread, before) =>
       answerOf(send({ method: "GET", path: "/v1/web/chat/link", query: before === undefined ? { shop, thread } : { shop, thread, before }, web: true })),
+    // A receipt is private, so the browser is told not to keep a copy of it either.
+    webReceipt: (token) => answerOf(send({ method: "GET", path: "/v1/web/receipt", query: { token }, web: true, noStore: true })),
     webNotify: (shop) => answerOf(send({ method: "GET", path: "/v1/web/notify", query: { shop }, web: true })),
     webNotifyPrefs: (shop, on) => answerOf(send({ method: "PUT", path: "/v1/web/notify/prefs", body: { shop, on }, web: true })),
     webNotifyDevice: (shop, web) =>
@@ -756,13 +799,15 @@ export function createHttpApi(options: HttpApiOptions): PilotApi {
 }
 
 /// A web route's answer with its JSON body, whatever its status: the app reads it field by field. An answer that is not
-/// JSON is the API failing (`bad_response`).
-async function answerOf(sent: Promise<Response>): Promise<WebAnswer> {
-  const response = await sent;
+/// JSON is the API failing (`bad_response`), except when the caller aborted while reading the body (`network`).
+async function answerOf(sent: Promise<{ response: Response; finish: () => void }>, signal?: AbortSignal): Promise<WebAnswer> {
+  const { response, finish } = await sent;
   try {
     return { status: response.status, body: (await response.json()) as unknown };
   } catch {
-    throw new ApiError(response.status, "bad_response");
+    throw signal?.aborted ? new ApiError(0, "network") : new ApiError(response.status, "bad_response");
+  } finally {
+    finish();
   }
 }
 

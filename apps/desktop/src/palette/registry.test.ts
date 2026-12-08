@@ -112,7 +112,7 @@ describe("every action it lists is reachable elsewhere in the app", () => {
     expect(pages).toEqual(["openPage(artifacts)", "openPage(code)", "openPage(customize)", "openPage(history)", "openPage(home)", "openPage(needs)", "openPage(team)"]);
     const settings = calls.filter((c) => c.startsWith("openSettings"));
     expect(settings).toEqual([
-      "openSettings(general)", "openSettings(bots)", "openSettings(bot:buddy)", "openSettings(bot:nam)", "openSettings(people)", "openSettings(appearance)", "openSettings(shortcuts)", "openSettings(ai)", "openSettings(voice)", "openSettings(updates)", "openSettings(sharing)", "openSettings(remote)", "openSettings(machines)",
+      "openSettings(general)", "openSettings(bots)", "openSettings(bot:buddy)", "openSettings(bot:nam)", "openSettings(people)", "openSettings(appearance)", "openSettings(shortcuts)", "openSettings(ai)", "openSettings(voice)", "openSettings(updates)", "openSettings(answers)", "openSettings(sharing)", "openSettings(remote)", "openSettings(machines)",
       "openSettings(terminal)", "openSettings(code)", "openSettings(providers)", "openSettings(computer)", "openSettings(worktrees)", "openSettings(source)", "openSettings(artifacts)", "openSettings(mcp)", "openSettings(workflows)", "openSettings(developer)", "openSettings(report)",
     ]);
   });
@@ -217,6 +217,24 @@ describe("an action that needs a place that is not open is not listed", () => {
     row.run();
     expect(calls).toEqual(["newThread(buddy)"]);
   });
+
+  it("offers Make with Kit as a new chat with Kit, and nothing while Kit cannot be reached (item 237l)", () => {
+    expect(doRows(ctx()).map((r) => r.id)).not.toContain("do:new-chat-kit");
+    expect(doRows(ctx({ kit: null })).map((r) => r.id)).not.toContain("do:new-chat-kit");
+    const row = doRows(ctx({ kit: { name: "kit", displayName: "Kit" } })).find((r) => r.id === "do:new-chat-kit")!;
+    expect(row.label).toBe("Make with Kit");
+    row.run();
+    expect(calls).toEqual(["newThread(kit)"]);
+  });
+
+  it("offers Add a member only where the page has an Add, and it opens that page's dialog (item 237l)", () => {
+    expect(doRows(ctx()).map((r) => r.id)).not.toContain("do:add-member");
+    const row = doRows(ctx({ addMember: spy("addMember") })).find((r) => r.id === "do:add-member")!;
+    expect(row.label).toBe("Add a member");
+    row.run();
+    // one call to the page's own opener: the palette adds nobody
+    expect(calls).toEqual(["addMember()"]);
+  });
 });
 
 describe("a row shows the key of its action (item 167d)", () => {
@@ -303,6 +321,49 @@ describe("the pane's Diff, Preview and Tests from the palette (item 249)", () =>
       setLang(lang);
       const rows = looks(ctx({ lang, lanePane: { show: spy("show") } }));
       expect(rows.map((r) => r.label), lang).toEqual([t("lane.show.diff"), t("lane.show.preview"), t("lane.show.tests")]);
+    }
+  });
+});
+
+describe("Put up for review and the terminals from the palette (item 354)", () => {
+  const rowOf = (c: PaletteCtx, id: string) => doRows(c).find((r) => r.id === id);
+  const lanes = { codeMode: true, current: "s1", rows: [{ id: "s1", title: "Shop checkout", branch: { name: "kit/qr" }, status: "working", notLooked: false }] as never, open: spy("openLane") };
+
+  it("offers Put up for review only while the lane in view has its button, and runs the lane's own press", () => {
+    expect(rowOf(ctx(), "do:lane-review")).toBeUndefined();
+    expect(rowOf(ctx({ laneReview: null }), "do:lane-review")).toBeUndefined();
+    const row = rowOf(ctx({ laneReview: { start: spy("start") } }), "do:lane-review")!;
+    expect(row.label).toBe("Put up for review");
+    // the lane's button has no key of its own, so the row shows none
+    expect(row.keyAction).toBeUndefined();
+    expect(row.fixedKey).toBeUndefined();
+    row.run();
+    expect(calls).toEqual(["start()"]);
+  });
+
+  it("puts it with the open lane's actions, and finds it by 'review'", () => {
+    const c = ctx({ lanes, laneReview: { start: spy("start") } });
+    expect(buildGroups(c, "", []).find((g) => g.key === "lane-actions")!.rows.map((r) => r.id)).toEqual(["do:lane-review"]);
+    expect(flat(buildGroups(c, "review", []))[0].id).toBe("do:lane-review");
+    expect(flat(buildGroups(ctx(), "put up for review", [])).some((r) => r.id === "do:lane-review")).toBe(false);
+  });
+
+  it("offers Show terminals while the panel is hidden and Hide terminals while it shows, with the key the person set for it", () => {
+    expect(rowOf(ctx(), "do:terminals")).toBeUndefined();
+    const hidden = rowOf(ctx({ terminals: { open: false, toggle: spy("toggle") } }), "do:terminals")!;
+    const shown = rowOf(ctx({ terminals: { open: true, toggle: spy("toggle") } }), "do:terminals")!;
+    expect([hidden.label, shown.label]).toEqual(["Show terminals", "Hide terminals"]);
+    expect([hidden.keyAction, shown.keyAction]).toEqual(["terminal", "terminal"]);
+    hidden.run();
+    shown.run();
+    expect(calls).toEqual(["toggle()", "toggle()"]);
+  });
+
+  it("is said in every language", () => {
+    for (const lang of LANGS) {
+      setLang(lang);
+      const c = ctx({ lang, laneReview: { start: spy("start") }, terminals: { open: false, toggle: spy("toggle") } });
+      expect([rowOf(c, "do:lane-review")!.label, rowOf(c, "do:terminals")!.label], lang).toEqual([t("review.start"), t("pal.terminalsShow")]);
     }
   });
 });

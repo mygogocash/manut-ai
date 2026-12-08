@@ -1629,7 +1629,7 @@ mod tests {
         assert!(!read.contains("FAKE000000"));
         assert!(!read.contains("ignored"));
         let read: serde_json::Value = serde_json::from_str(&read).unwrap();
-        assert!(read["ports"][0]["label"].as_str().unwrap().contains(crate::tasks::mask_mark()));
+        assert!(read["ports"][0]["label"].as_str().unwrap().contains(crate::mask::mask_mark()));
         for label in ["Web\u{202e}", "\u{1b}[31mWeb", "STRIPE_SECRET_KEY=sk-\u{200b}FAKE0000000000000000TEST"] {
             std::fs::write(&file, serde_json::json!({"ports": [{"port": 3000, "label": label}]}).to_string()).unwrap();
             let read: serde_json::Value = serde_json::from_str(&port_config(&dir).unwrap()).unwrap();

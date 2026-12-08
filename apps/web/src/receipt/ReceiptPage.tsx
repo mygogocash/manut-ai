@@ -3,8 +3,10 @@ import { formatMoney, formatSignedMoney, splitVat } from "@manut/format";
 import { useApiSetup } from "../api";
 import { formatClock, formatIsoDate, formatShortDate } from "../format";
 import { ActionButton, ActionLink, LinkActions, LinkCard, LinkPage, LinkSkeleton } from "../ui/link";
+import { signInThenReturn } from "../router";
 import { linkLocale } from "../ui/locale";
 import { loadDemoReceipt, type ReceiptOutcome, type ReceiptView } from "./demo";
+import { loadLiveReceipt } from "./live";
 import { receiptStrings, type ReceiptStrings } from "./strings";
 
 /// A payment's receipt, as the page an accountant can keep or be sent (item 331, docs/design/redesign/flows/weblinks.md): one
@@ -12,9 +14,10 @@ import { receiptStrings, type ReceiptStrings } from "./strings";
 /// says "Pending" where Paid would be and offers no file, a refunded one keeps both its lines, and a visitor with no right to
 /// the receipt sees only a sign-in, because receipts are not public.
 ///
-/// This is a practice page: nothing in the API reads a receipt yet (receipt/demo.ts says why), so App.tsx draws it for the
-/// sample data only and a live environment answers the path as any other that does not exist. Money is whole satang all the
-/// way to the screen and shows two decimals every time, from `@manut/format`.
+/// In practice mode it is drawn from sample data (receipt/demo.ts). Live (item 331j) it reads `GET /v1/web/receipt`
+/// (receipt/live.ts) and shows one of four things: loading, the receipt, "can't be opened" (the same words for every refusal, so
+/// the page never says whether a receipt exists) and "could not be read" for a request that failed, which are kept apart. Money
+/// is whole satang all the way to the screen and shows two decimals every time, from `@manut/format`.
 
 type Phase = { name: "loading" } | { name: "error" } | { name: "ready"; outcome: ReceiptOutcome };
 
@@ -22,7 +25,7 @@ type Phase = { name: "loading" } | { name: "error" } | { name: "ready"; outcome:
 const APP_PATH = "/app/";
 
 export function ReceiptPage({ token }: { token: string }) {
-  const { mode } = useApiSetup();
+  const { api, mode } = useApiSetup();
   const locale = linkLocale();
   const s = receiptStrings(locale);
   const [phase, setPhase] = useState<Phase>({ name: "loading" });
@@ -33,7 +36,7 @@ export function ReceiptPage({ token }: { token: string }) {
     let cancelled = false;
     setPhase({ name: "loading" });
     setNoFile(false);
-    loadDemoReceipt(token).then(
+    (mode === "fake" ? loadDemoReceipt(token) : loadLiveReceipt(api, token)).then(
       (outcome) => {
         if (!cancelled) setPhase({ name: "ready", outcome });
       },
@@ -44,7 +47,7 @@ export function ReceiptPage({ token }: { token: string }) {
     return () => {
       cancelled = true;
     };
-  }, [token, attempt]);
+  }, [api, mode, token, attempt]);
 
   let title = s.title;
   let card;
@@ -61,13 +64,14 @@ export function ReceiptPage({ token }: { token: string }) {
         </LinkActions>
       </LinkCard>
     );
-  } else if (phase.outcome.kind === "signIn") {
-    title = s.signInTitle;
+  } else if (phase.outcome.kind === "signIn" || phase.outcome.kind === "notFound") {
+    const missing = phase.outcome.kind === "notFound";
+    title = missing ? s.notFoundTitle : s.signInTitle;
     card = (
-      <LinkCard key="sign-in" title={s.signInTitle}>
-        <p>{s.signInBody}</p>
+      <LinkCard key={missing ? "not-found" : "sign-in"} title={title}>
+        <p>{missing ? s.notFoundBody : s.signInBody}</p>
         <LinkActions>
-          <ActionLink kind="primary" href={APP_PATH} autoFocus>
+          <ActionLink kind="primary" href={signInThenReturn(APP_PATH, `/receipt/${encodeURIComponent(token)}`)} autoFocus>
             {s.signIn}
           </ActionLink>
         </LinkActions>
@@ -99,7 +103,7 @@ function ReceiptCard({
 }) {
   const { status } = receipt;
   const tagText = status === "paid" ? s.tagPaid : status === "pending" ? s.tagPending : s.tagRefunded;
-  const item = s.domainLine(receipt.domain, receipt.years);
+  const item = receipt.live ? s.subscriptionLine : s.domainLine(receipt.domain, receipt.years);
   const amount = (satang: number) => formatSignedMoney(satang, { always: true });
   // The sentence under the lines: when it was paid and who approved it, or that it is still settling.
   let note: string;
@@ -149,7 +153,13 @@ function ReceiptCard({
         )}
       </table>
       <p className="hint">{note}</p>
-      {status !== "pending" && (
+      {receipt.live && (
+        <>
+          <p className="hint">{s.fromLine(receipt.live.business)}</p>
+          <p className="hint">{s.referenceLine(receipt.live.reference)}</p>
+        </>
+      )}
+      {status !== "pending" && !receipt.live && (
         <LinkActions>
           <ActionButton onClick={onDownload}>{s.download}</ActionButton>
         </LinkActions>

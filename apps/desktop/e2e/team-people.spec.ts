@@ -63,6 +63,7 @@ test("lists the owner, Mint and Beam under the members' tiles", async ({ page })
   await expect(mint(page)).toContainText("Mint");
   await expect(mint(page).getByTestId("team-people-since")).toHaveText(/^Helper since \d{1,2} \w+/);
   await expect(mint(page)).toContainText("mint@example.com. Signed in on 2 devices.");
+  await expect(mint(page).getByTestId("team-people-last-here")).toContainText("Last here ");
   const beam = page.locator('[data-testid="team-people-invite"]');
   await expect(beam).toHaveCount(1);
   await expect(beam).toContainText("Beam");
@@ -171,6 +172,26 @@ test("the invite is a dialog: its focus, what makes it ready, the link to send, 
   await expect(make).not.toHaveAttribute("aria-disabled", "true");
   await shot(page, "invite-ready");
   await make.click();
+  // Opening the approval card puts focus on the safe Cancel button; Escape declines cleanly without creating an invite.
+  const approval = page.getByTestId("team-people-invite-approval");
+  await expect(approval).toBeVisible();
+  await expect(approval).toContainText("Approve this invite?");
+  await expect(approval).toContainText("Tum");
+  await expect(approval).toContainText("tum@example.com");
+  await expect(page.getByTestId("team-people-approve-cancel")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(approval).toHaveCount(0);
+  await expect(page.locator('[data-testid="team-people-invite"]')).toHaveCount(1);
+
+  // Re-open, review, and approve to create the one-time link.
+  await open.click();
+  await page.getByTestId("team-people-name").fill("Tum");
+  await page.getByTestId("team-people-contact").fill("tum@example.com");
+  await make.click();
+  await expect(approval).toBeVisible();
+  await expect(page.getByTestId("team-people-approve-cancel")).toBeFocused();
+  await page.getByTestId("team-people-approve-send").click();
+  await expect(approval).toHaveCount(0);
   await expect(form).toHaveCount(0);
   await expect(page.getByTestId("people-who-notice")).toHaveText("The invite for Tum is ready.");
   const tum = page.locator('[data-testid="team-people-invite"]').first();
@@ -199,4 +220,33 @@ test("Practice has a fixed team: Add says so and opens nothing, and nothing sugg
   await page.getByTestId("team-add-tile").click({ force: true });
   await expect(page.getByTestId("addm")).toHaveCount(0);
   await expect(page.getByTestId("team-suggest")).toHaveCount(0);
+});
+
+test("a tile opens the member's page in Practice: its role, its powers read only and the jobs Practice lists for it (item 237l)", async ({ page }) => {
+  await openTeam(page);
+  await page.getByTestId("team-nam").click();
+  const member = page.getByTestId("member-page");
+  await expect(member).toHaveAttribute("data-member", "nam");
+  await expect(page.getByTestId("member-role")).not.toBeEmpty();
+  await expect(page.getByTestId("member-power-read_orders")).toContainText("Allowed");
+  await expect(page.getByTestId("member-power-reply_customers")).toContainText("Asks first");
+  await expect(member.locator("select, input[type=checkbox], [role=switch]")).toHaveCount(0);
+  // Practice lists Nam's overdue-invoices job, and only Nam's
+  await expect(page.getByTestId("member-job").filter({ hasText: "Replies about overdue invoices" })).toHaveCount(1);
+  await expect(page.getByTestId("member-jobs-failed")).toHaveCount(0);
+  await shot(page, "member");
+  await page.getByTestId("member-back").click();
+  await expect(page.getByTestId("team-nam")).toBeFocused();
+});
+
+test("Command menu, Add a member, opens the Team page's own dialog or its reason, and adds nothing in Practice (item 237l)", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByTestId("menu-team")).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+k");
+  await expect(page.getByTestId("palette")).toBeVisible();
+  await page.getByTestId("palette-input").fill("add a member");
+  await page.getByTestId("palette-row").filter({ hasText: "Add a member" }).first().click();
+  // the Team page is what opened; Practice has a fixed team, so the page says why and no dialog adds anyone
+  await expect(page.getByTestId("page-team")).toBeVisible();
+  await expect(page.getByTestId("addm")).toHaveCount(0);
 });

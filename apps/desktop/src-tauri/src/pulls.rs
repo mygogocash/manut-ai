@@ -464,7 +464,7 @@ fn gl_checks(v: &Value) -> Option<tasks::Checks> {
         _ => return None,
     };
     let status = pipeline.get("status")?.as_str()?.to_ascii_lowercase();
-    let one = |passed, failed, pending| tasks::Checks { passed, failed, pending, total: 1 };
+    let one = |passed, failed, pending| tasks::Checks { passed, failed, pending, total: 1, ..Default::default() };
     match status.as_str() {
         "" => None,
         "success" | "skipped" => Some(one(1, 0, 0)),
@@ -969,7 +969,13 @@ pub(crate) mod tests {
                 mergeable: Some("MERGEABLE".into()),
                 status: Some("CLEAN".into()),
                 review: Some("approved".into()),
-                checks: Some(tasks::Checks { passed: 1, failed: 0, pending: 0, total: 1 }),
+                checks: Some(tasks::Checks {
+                    passed: 1,
+                    failed: 0,
+                    pending: 0,
+                    total: 1,
+                    items: vec![tasks::NamedCheck { name: "plan".into(), state: "passed".into() }],
+                }),
             }
         );
         // what a real merged request answered on 3 Dec 2026: GitHub's own UNKNOWN twice, and no review rule
@@ -1020,7 +1026,7 @@ pub(crate) mod tests {
         // a null the host wrote is not a list either, and an empty list is the host saying that none are listed
         assert_eq!(gh_ready_of(serde_json::json!({"statusCheckRollup": serde_json::Value::Null})).checks, None);
         let listed_none = gh_ready_of(serde_json::json!({"statusCheckRollup": []}));
-        assert_eq!(listed_none.checks, Some(tasks::Checks { passed: 0, failed: 0, pending: 0, total: 0 }));
+        assert_eq!(listed_none.checks, Some(tasks::Checks::default()));
     }
 
     #[test]
@@ -1119,13 +1125,39 @@ pub(crate) mod tests {
         ]);
         let answer = gh_answer(serde_json::json!({ "statusCheckRollup": rollup }));
         let r = parse_ready(Source::Github, &answer).unwrap();
-        assert_eq!(r.checks, Some(tasks::Checks { passed: 4, failed: 1, pending: 2, total: 7 }));
+        assert_eq!(
+            r.checks,
+            Some(tasks::Checks {
+                passed: 4,
+                failed: 1,
+                pending: 2,
+                total: 7,
+                items: vec![
+                    tasks::NamedCheck { name: "e".into(), state: "failed".into() },
+                    tasks::NamedCheck { name: "d".into(), state: "pending".into() },
+                    tasks::NamedCheck { name: "ci/y".into(), state: "pending".into() },
+                    tasks::NamedCheck { name: "a".into(), state: "passed".into() },
+                    tasks::NamedCheck { name: "c".into(), state: "passed".into() },
+                    tasks::NamedCheck { name: "ci/x".into(), state: "passed".into() },
+                    tasks::NamedCheck { name: "b".into(), state: "skipped".into() },
+                ],
+            })
+        );
         // the very counts tasks.rs gives the same answer on a list
         let v: Value = serde_json::from_str(&answer).unwrap();
         assert_eq!(r.checks, tasks::gh_item(&v, true).checks);
         // only a skipped check: it is passed, and never failed or pending
         let skipped = gh_ready_of(serde_json::json!({"statusCheckRollup": [{"__typename": "CheckRun", "name": "b", "status": "COMPLETED", "conclusion": "SKIPPED"}]}));
-        assert_eq!(skipped.checks, Some(tasks::Checks { passed: 1, failed: 0, pending: 0, total: 1 }));
+        assert_eq!(
+            skipped.checks,
+            Some(tasks::Checks {
+                passed: 1,
+                failed: 0,
+                pending: 0,
+                total: 1,
+                items: vec![tasks::NamedCheck { name: "b".into(), state: "skipped".into() }],
+            })
+        );
     }
 
     #[test]
@@ -1142,7 +1174,7 @@ pub(crate) mod tests {
                 mergeable: None,
                 status: Some("mergeable".into()),
                 review: None,
-                checks: Some(tasks::Checks { passed: 1, failed: 0, pending: 0, total: 1 }),
+                checks: Some(tasks::Checks { passed: 1, failed: 0, pending: 0, total: 1, ..Default::default() }),
             }
         );
     }
@@ -1198,7 +1230,7 @@ pub(crate) mod tests {
     #[test]
     fn gitlab_s_pipeline_statuses_are_counted_as_github_s_checks_are() {
         let checks = |pipeline: Value| gl_ready_of(serde_json::json!({ "head_pipeline": pipeline })).checks;
-        let one = |passed, failed, pending| Some(tasks::Checks { passed, failed, pending, total: 1 });
+        let one = |passed, failed, pending| Some(tasks::Checks { passed, failed, pending, total: 1, ..Default::default() });
         let status = |s: &str| checks(serde_json::json!({"id": 1, "status": s}));
         assert_eq!(status("success"), one(1, 0, 0));
         // a skipped pipeline counts as passed, as a skipped check does on GitHub
@@ -1230,7 +1262,7 @@ pub(crate) mod tests {
         assert_eq!(older.checks, None);
         // and beside a head_pipeline it changes nothing
         let both = gl_ready_of(serde_json::json!({"head_pipeline": {"id": 4, "status": "failed"}, "pipeline": {"id": 3, "status": "success"}}));
-        assert_eq!(both.checks, Some(tasks::Checks { passed: 0, failed: 1, pending: 0, total: 1 }));
+        assert_eq!(both.checks, Some(tasks::Checks { passed: 0, failed: 1, pending: 0, total: 1, ..Default::default() }));
     }
 
     #[test]
@@ -1301,7 +1333,7 @@ pub(crate) mod tests {
         let glab = stand_in(&dir, &format!("case \"$1 $2\" in\n\"mr view\") cat '{}'; exit 0;;\nesac\nexit 2", dir.join("answer.json").display()));
         let b = Boards::with(dir.join("none"), glab, Duration::ZERO);
         let r = b.ready(Source::Gitlab, "shop/sub/site", 9).unwrap();
-        assert_eq!((r.status.as_deref(), r.checks), (Some("ci_still_running"), Some(tasks::Checks { passed: 0, failed: 0, pending: 1, total: 1 })));
+        assert_eq!((r.status.as_deref(), r.checks), (Some("ci_still_running"), Some(tasks::Checks { passed: 0, failed: 0, pending: 1, total: 1, ..Default::default() })));
         assert_eq!(log_lines(&dir), vec!["mr view 9 --repo shop/sub/site --output json ".to_string()]);
         let _ = fs::remove_dir_all(dir);
     }
@@ -1323,5 +1355,38 @@ pub(crate) mod tests {
         // glab missing: said so
         assert_eq!(b.board(Source::Gitlab, "shop/site"), Err("glab is not installed".into()));
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn board_list_carries_named_checks_from_github_and_omits_empty_items_from_gitlab() {
+        let gh = parse_board(Source::Github, GH_BOARD_OUT).unwrap();
+        let by_num = |n: u64| gh.items.iter().find(|p| p.item.number == n).unwrap().item.checks.as_ref().unwrap();
+        // #41 has two passing checks in arrival order.
+        assert_eq!(
+            by_num(41).items,
+            vec![
+                tasks::NamedCheck { name: "build".into(), state: "passed".into() },
+                tasks::NamedCheck { name: "test".into(), state: "passed".into() },
+            ]
+        );
+        // #42 has one running check and one passed check; pending is ordered ahead of passed.
+        assert_eq!(
+            by_num(42).items,
+            vec![
+                tasks::NamedCheck { name: "test".into(), state: "pending".into() },
+                tasks::NamedCheck { name: "build".into(), state: "passed".into() },
+            ]
+        );
+        // #46 has a failing check named directly on the list read.
+        assert_eq!(by_num(46).items, vec![tasks::NamedCheck { name: "build".into(), state: "failed".into() }]);
+
+        // GitLab lists carry only pipeline status words and omit empty check items on the wire.
+        let gl = parse_board(Source::Gitlab, GL_BOARD_OUT).unwrap();
+        for p in &gl.items {
+            if let Some(c) = &p.item.checks {
+                assert!(c.items.is_empty());
+                assert!(!serde_json::to_string(c).unwrap().contains("items"));
+            }
+        }
     }
 }

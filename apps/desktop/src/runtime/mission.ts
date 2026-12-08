@@ -43,6 +43,9 @@ export interface JobRow {
   stage: JobStage;
   /** when it last moved: the time of its latest step */
   at: number;
+  /** the task document's revision, when the API gave one: it rises on every committed write, so History's search reads a job
+   *  again after an edit that moved neither `at` nor `stage` */
+  rev?: number;
 }
 
 /** How a message to one customer stands. `waiting` has not gone out yet. */
@@ -55,8 +58,14 @@ export interface JobRecipient {
 }
 
 /** How a step of the trace ended; null while the step has no verdict (most steps just run). `stopped` is a step a stop ended
- *  before it finished (Connected's `cancelled` outcome), which the canvas strikes through rather than ticks (item 325). */
-export type TraceResult = "pass" | "fail" | "running" | "stopped";
+ *  before it finished (Connected's `cancelled` outcome), which the canvas strikes through rather than ticks (item 325).
+ *  `skipped` is a failed step the owner chose to Skip (item 237o): it did not happen, and the job says Partly done. */
+export type TraceResult = "pass" | "fail" | "running" | "stopped" | "skipped";
+
+/** What the owner can ask of a job after it ended badly (item 237o; flows/team.md "Watch a job", Error and Partial): `retry`
+ *  tries the step that failed once more, `skip` leaves it undone and goes on, and `restart` starts a stopped job again from the
+ *  start. Each is the owner's own press: nothing is ever retried by itself (flows/approvals.md, Error). */
+export type JobNextAct = "retry" | "skip" | "restart";
 
 /** One tool call or model call of a job, for the developers' view. */
 export interface TraceStep {
@@ -69,6 +78,9 @@ export interface TraceStep {
   /** tokens a model step used, or null */
   tokens: number | null;
   result: TraceResult | null;
+  /** what the member saw at this step, in plain words, when the runtime keeps step snapshots for Replay (item 325b);
+   *  absent when the runtime only records the summary in `found` */
+  saw?: string;
 }
 
 /** A job, whole: what the owner reads on top of its page and what a developer reads under the hood. */
@@ -96,6 +108,14 @@ export interface Job extends JobRow {
    *  beside the chat shows at full size (item 325). Absent when it drafted nothing. A draft is never sent from there: anything
    *  that goes out asks first, through the approval the member's own work raises. */
   draft?: string;
+  /** what the runtime can do next for this job, where it has a road for it (`jobs.next`; item 237o). Absent where it has none:
+   *  the connected runtime cannot run one step again yet, and the canvas then says so rather than draw a button that would only
+   *  be refused. Empty where it has the road and nothing is left for this job (a failed step already skipped). */
+  next?: JobNextAct[];
+  /** plain-word labels for steps the member plans to take next, when the runtime knows them (item 325b). Drawn hollow
+   *  after the current step while the job is still going; absent when the runtime does not report upcoming steps, and
+   *  never invented by the page. */
+  plannedSteps?: string[];
 }
 
 /** The kinds the activity log filters by, in the order its chips show them. */
@@ -175,6 +195,8 @@ export interface TeamState {
    *  cannot, and the page then draws a member's Pause unavailable. A member paused alone is held as Pause everyone holds the team
    *  (`holds` says how), and its requests stay in Needs you, answerable. */
   pausedMembers?: Record<string, number>;
+  /** Maximum AI team members the workspace's plan allows, when configured by the API (item 327b). Absent when uncapped. */
+  memberLimit?: number;
 }
 
 /** What a list of the shop's work (`jobs.list`, `activity.list`) says about the work it does not hold: `more` when the shop has
@@ -204,24 +226,32 @@ export interface MissionOps {
   /** Newest first. `keptMonths` is how long the shop's log keeps an event before it is deleted for good, or null when the
    *  runtime keeps no fixed span (the connected runtime's events are the shop's tasks, kept until the shop deletes them). */
   "activity.list": { params: Record<string, never>; result: { events: ActivityEvent[]; keptMonths: number | null; older?: OlderState } };
-  "team.state": { params: Record<string, never>; result: TeamState };
+  "team.state": { params: { shop?: string }; result: TeamState };
   /** Stops every member at the next safe point and starts nothing new. Unsends nothing, takes no page offline. */
-  "team.pause": { params: Record<string, never>; result: TeamState };
-  "team.resume": { params: Record<string, never>; result: TeamState };
+  "team.pause": { params: { shop?: string }; result: TeamState };
+  "team.resume": { params: { shop?: string }; result: TeamState };
   /** Pause everyone's hold for one member (never the lead): its routines skip and nothing new starts for it, until
    *  `team.resumeMember`. It answers nothing and cancels nothing the member asked. Owner only. */
-  "team.pauseMember": { params: { member: string }; result: TeamState };
-  "team.resumeMember": { params: { member: string }; result: TeamState };
+  "team.pauseMember": { params: { member: string; shop?: string }; result: TeamState };
+  "team.resumeMember": { params: { member: string; shop?: string }; result: TeamState };
   /** Stops one running job at its next safe point (the connected runtime: `POST /v1/jobs/stop`, the owner's). Nothing already sent is
    *  taken back, and the job can run again. `already` is true when the job had stopped before the stop reached it (the API's
    *  `not_running`), which is not a failure: the screen says so and reads the job again. */
   "jobs.stop": { params: { job: string }; result: { job: string; already: boolean } };
-  /** Adds a member to the viewed shop's team from its template (one of `TeamState.templates`). It sends, posts, pays and deletes
-   *  nothing, so it asks nothing; the member's own work still asks first. */
-  "team.add": { params: { member: string }; result: TeamState };
+  /** The owner's own next step for a job that failed, stopped part-way or was cancelled (item 237o): `retry` the step that
+   *  failed, `skip` it, or `restart` a stopped job. `id` is the press's own, made once: a second delivery of the same id does
+   *  nothing more and answers `already`. `at` is the job's latest move as the screen read it, so a press made on an older view
+   *  is refused `moved` rather than acting on a job that has changed since. A step that sends, posts, pays or deletes never runs
+   *  from here: it asks again, with a new request in Needs you, and an earlier answer is never reused. `job` is the job to show
+   *  next (a restart is a new run, and the old one is kept). Refused `not_offered` for an act the job's `next` does not list,
+   *  `paused` while its member is held, and `not_yet` where the runtime has no road for it (the connected runtime, today). */
+  "jobs.next": { params: { job: string; act: JobNextAct; id: string; at: number }; result: { job: string; already: boolean } };
+  /** Adds a member to the viewed shop's team from its template (one of `TeamState.templates`). Optional `addId` lets a lost-reply
+   *  retry tell our own add (`alreadyAddedByThisRequest: true`) from another device's race win (`409 already_on`, item 327b). */
+  "team.add": { params: { member: string; shop?: string; addId?: string }; result: TeamState & { alreadyAddedByThisRequest?: boolean } };
   /** Opens the shared removal approval for exactly this member; `team.removalDecision` settles it once, and `team.remove`
    *  takes the member off only with that yes, consumed in the same write. Nothing of the member's is deleted. */
-  "team.removal": { params: { member: string }; result: RemovalApproval };
-  "team.removalDecision": { params: { approval: RemovalApproval; approve: boolean }; result: Record<string, never> };
-  "team.remove": { params: { member: string; approval: string }; result: TeamState };
+  "team.removal": { params: { member: string; shop?: string }; result: RemovalApproval };
+  "team.removalDecision": { params: { approval: RemovalApproval; approve: boolean; shop?: string }; result: Record<string, never> };
+  "team.remove": { params: { member: string; approval: string; shop?: string }; result: TeamState };
 }

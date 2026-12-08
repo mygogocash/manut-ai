@@ -14,4 +14,5 @@ export const history: Record<keyof typeof en, string> = {
   "history.archive": "アーカイブ",
   "history.archiveN": "アーカイブ ({n})",
   "history.pastMore": "取り込んだプロジェクトについて、Claude Code と Codex それぞれの新しいチャット {n} 件を表示しています。",
+  "history.pastPartial": "Claude Code または Codex の古いチャットの一部を読み込めなかったため、この検索の対象外です。",
 };

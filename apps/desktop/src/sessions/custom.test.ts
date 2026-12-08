@@ -2,7 +2,7 @@
 // after them; the confirm card's command is exactly what the shell will run; nothing is written before the card's
 // Add; a person's own agent joins the + menu's ACP tier and opens a chat through the generic ACP adapter; removing
 // it ends its open sessions.
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { acpRow, isCustom, menuOrder, missingNote, opensAs, parseAcpRow, registerAcp, terminalAgents } from "./agents";
 import { agentsPageModel, cardCommand, mockCheck, whyOf, whyText, type CustomPreview } from "./custom";
 import { MockHost, type MockCall } from "./host";
@@ -140,6 +140,15 @@ describe("the confirm card", () => {
 });
 
 describe("a person's own agent in SESSIONS", () => {
+  // Drive MockHost's scripted ACP reply timers deterministically instead of sleeping 900 ms in wall time.
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.clearAllTimers();
+    vi.useRealTimers();
+  });
+
   it("opens a chat through the generic ACP adapter; removing it ends its open session and the menu forgets it", async () => {
     const storage = new Map<string, string>();
     (globalThis as { localStorage?: unknown }).localStorage = { getItem: (k: string) => storage.get(k) ?? null, setItem: (k: string, v: string) => void storage.set(k, v), removeItem: (k: string) => void storage.delete(k) };
@@ -151,7 +160,7 @@ describe("a person's own agent in SESSIONS", () => {
     expect(acpRow("stub")?.custom).toBe(true);
     const id = ss.draft("stub");
     await ss.start(id, "hello");
-    await new Promise((r) => setTimeout(r, 900));
+    await vi.advanceTimersByTimeAsync(900);
     expect(((g.__manutSessionCalls as MockCall[]) ?? []).find((c) => c.op === "chat.start")).toMatchObject({ agent: "stub" });
     expect(ss.getState().list.find((r) => r.id === id)!.status).toBe("running");
     // the chat answered (the mock speaks what the ACP adapter emits)

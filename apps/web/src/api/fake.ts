@@ -64,6 +64,19 @@ import { practiceChatByLink } from "./practiceChatLink";
 import { PRACTICE_SHOPS, practiceOwner, type PracticeOwner } from "./practiceOwner";
 import { isCode, normalizeEmail } from "./email";
 import { endOfShopDay, formatIsoDate } from "../format";
+import {
+  APP_SIGN_IN_OFF,
+  DEMO_DELETION_TOKENS,
+  DEMO_JOIN_TOKENS,
+  DEMO_SHARED_TOKENS,
+  DEMO_TOKENS,
+  PRACTICE_OWNER_CODES,
+  PRACTICE_SIGN_IN_CODE,
+} from "./practiceConstants";
+
+// The fixed words moved to practiceConstants.ts so the pages that only name them need not load this file; they are
+// still exported from here for the tests and the code that already imports them from the fake.
+export { APP_SIGN_IN_OFF, DEMO_DELETION_TOKENS, DEMO_JOIN_TOKENS, DEMO_SHARED_TOKENS, DEMO_TOKENS, PRACTICE_OWNER_CODES, PRACTICE_SIGN_IN_CODE };
 import * as peopleRules from "@manut/people-rules";
 import { createRoutine as makeRule, describeTrigger, nextRun, type Routine as RuleRoutine } from "@manut/routine-rules";
 import type { Away, Invite, PeopleState } from "@manut/people-rules";
@@ -377,29 +390,6 @@ export const PRACTICE_CHANNEL_SECRET = "practice-channel-secret";
 /// The channel secret of Manut AI's practice account, which signs deliveries to `deliverOwnerLineWebhook`.
 export const PRACTICE_OWNER_LINE_SECRET = "practice-owner-line-secret";
 
-/// The code every practice sign-in by email takes. Practice sends no email, so the join page says it aloud. It is the code
-/// the desktop's Practice sign-in says (apps/desktop/src/settings/emailFlow.ts), so both apps' practice reads the same.
-export const PRACTICE_SIGN_IN_CODE = "123456";
-
-/// The join page's demo links (`/join/{token}`). Each is about Noi Photography, a shop that is not on the console's list,
-/// and answers as its name says whoever signs in, so practising one changes nothing anywhere. `signInOff` stands for an
-/// environment where signing in by email is off, which every real one is today. Two stand for an accept that gets no
-/// answer, so the page's checking card and its no-connection card can be seen and measured, which a real, quick answer
-/// would never leave on screen: `checking` never answers (the card stays as it is until the page is closed) and `offline`
-/// cannot reach the API. Any other token is an unknown invite, but a practice invite's own link from a People page
-/// (`practice-<invite id>`), which that shop's people answer.
-export const DEMO_JOIN_TOKENS = {
-  joined: "demo-join",
-  wrongEmail: "demo-join-wrong",
-  wrongLine: "demo-join-line",
-  expired: "demo-join-expired",
-  used: "demo-join-used",
-  revoked: "demo-join-revoked",
-  signInOff: "demo-join-off",
-  checking: "demo-join-checking",
-  offline: "demo-join-offline",
-} as const;
-
 /// The shop the join page's demo links are about, its owner, and the name its owner gave the invite.
 export const DEMO_JOIN_SHOP = {
   id: "pilot:practice-khao-soi-nimman",
@@ -410,61 +400,6 @@ export const DEMO_JOIN_SHOP = {
 
 /// The join page's sign-in-off demo link, wherever it is open.
 const SIGN_IN_OFF_PATH = new RegExp(`^/join/${DEMO_JOIN_TOKENS.signInOff}/?$`);
-
-/// The owner's app opened with this query stands for an environment where signing in by email is off, as every real one
-/// is today: `/app/?demo=sign-in-off`.
-export const APP_SIGN_IN_OFF = "demo=sign-in-off";
-
-/// The link codes the practice world holds, as an owner's app shows them (`XXXX-XXXX`). Each works once, and a code goes the first
-/// time it is tried, whatever the answer. The sample world's accounts are Fon's, whom Northlight Studio already has, Dao's and a guest's.
-export const PRACTICE_OWNER_CODES = {
-  /// Dao's account: it links Willow Tutoring, or any shop that has no account linked.
-  dao: "7K0M-4X1R",
-  /// Fon's account, the one Northlight Studio already has: the link it has, and nothing written.
-  fon: "2WNZ-5H8T",
-  /// An account that is neither: it links a shop that has none, and is refused with 409 on one that has.
-  guest: "5CPV-8EJ3",
-  /// A code past its 15 minutes: 410.
-  ranOut: "9BDF-3G6S",
-} as const;
-
-export const DEMO_TOKENS = {
-  waiting: "demo",
-  failed: "demo-failed",
-  unknown: "demo-unknown",
-  sent: "demo-sent",
-  declined: "demo-declined",
-  expiredRequest: "demo-old",
-  expiredLink: "demo-expired",
-  /// A long Thai message and a long Thai reply, in a shop with a long Thai name.
-  longThai: "demo-long-thai",
-  /// A long order id and link that have nowhere to break, in a message, a reply and a customer's name.
-  longLink: "demo-long-link",
-  /// A link that cannot be read, as on a phone with no connection.
-  offline: "demo-offline",
-} as const;
-
-export const DEMO_DELETION_TOKENS = {
-  waiting: "demo-delete",
-  deleting: "demo-delete-deleting",
-  deleted: "demo-delete-done",
-  kept: "demo-delete-kept",
-  unanswered: "demo-delete-old",
-  expiredLink: "demo-delete-expired",
-  /// A shop with a long Thai name, and counts in the millions.
-  longName: "demo-delete-long",
-  /// A link that cannot be read, as on a phone with no connection.
-  offline: "demo-delete-offline",
-} as const;
-
-/// The practice's chat links (gap-share-chat): one that opens, one stopped, one past its seven days and one that cannot be
-/// read on a dead connection. Any other key is the one 404 every unknown link gets.
-export const DEMO_SHARED_TOKENS = {
-  live: "demo-shared",
-  stopped: "demo-shared-stopped",
-  expired: "demo-shared-expired",
-  offline: "demo-shared-offline",
-} as const;
 
 /// The chat the live practice link shows, as the API would send it: masked, details left out, a day into its seven.
 function demoSharedChat(nowMs: number): SharedChatView {
@@ -2172,6 +2107,11 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
       await quiet(() => undefined);
       return webSession ? webSession.world.feed(shop) : { status: 401, body: { error: "session_ended", shop } };
     },
+    webSearch: async (input, options) => {
+      await quiet(() => undefined);
+      if (options?.signal?.aborted) throw new ApiError(0, "network");
+      return webSession ? webSession.world.search(input) : { status: 401, body: { error: "session_ended", shop: input.shop } };
+    },
     webSignOut: async () => {
       await quiet(() => {
         webSession = null;
@@ -2182,6 +2122,12 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
       return webSession
         ? practiceChatByLink(PRACTICE_SHOPS, shop, thread, now())
         : { status: 401, body: { error: "signed_out", emailSignIn: !signInOff() } };
+    },
+    // Practice mode draws its receipts from sample data (receipt/demo.ts) and never asks the API; a pretend workspace has no
+    // payments, so any read is the one refusal.
+    webReceipt: async () => {
+      await quiet(() => undefined);
+      return { status: 404, body: { error: "receipt_not_found" } };
     },
     // Practice mode keeps the toggle in memory, and has no push key: nothing can reach a phone from a pretend workspace.
     webNotify: async (shop) => {
@@ -2321,6 +2267,7 @@ const MEMORY_STATUS: Record<Refusal, number> = {
   already_known: 409,
   forgotten: 409,
   full: 409,
+  wrong_state: 409,
 };
 
 /// A link code as an operator typed it, in the one form it is kept in: capitals, with no spaces or dashes, and with the letters

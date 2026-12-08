@@ -56,6 +56,45 @@ test("Board keeps the columns, one mark per card, quiet empty columns and the vi
   await expect(page.getByTestId("lane-view-list")).toHaveAttribute("aria-pressed", "true");
 });
 
+test("Board takes the page's width: in a wide window every column, and every lane in it, is in view with no sideways scroll", async ({ page }) => {
+  // Seven columns of lanes once sat in the room's reading column (736px): two and a half showed, and a lane in Checked or a later
+  // column was behind a scroll that macOS draws only while it moves.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const ids: string[] = [];
+  // Each lane's turn is let finish before the next starts, so the columns hold settled states (all three in Checked or Tests
+  // failed, the last as "Not run yet"). A lane still working when the page is measured would fill another column of 280px,
+  // and a Board with more full columns than the window holds is allowed to scroll sideways.
+  const lanes = [["Add a PromptPay QR to the checkout.", "/kit pass", "checked", "checked"], ["Round the price list to whole baht.", "/kit fail", "checked", "tests_failed"], ["Explain how checkout works.", "", "checked", null]] as const;
+  for (const [first, then, , status] of lanes) {
+    const id = await startIn(page, first);
+    if (then) await send(page, id, then);
+    // The lane's own Checked mark is the end of its work: the header reads Ready between the first turn and the held follow-up, so
+    // waiting on it alone let the next lane start while this one's /kit turn was still to run.
+    if (status) await expect(page.getByTestId("lane-head-state").first()).toHaveAttribute("data-status", status);
+    await expect(page.getByTestId("session-status")).toHaveText("Ready");
+    ids.push(id);
+  }
+  await openCode(page);
+  await page.getByTestId("lane-view-board").click();
+  const board = page.getByTestId("lane-board");
+  await expect(board).toBeVisible();
+  for (const [n, id] of ids.entries()) await expect(page.getByTestId(`lane-column-${lanes[n][2]}`).getByTestId(`lane-${id}`)).toBeVisible();
+  expect(await board.evaluate((b) => b.scrollWidth - b.clientWidth)).toBeLessThanOrEqual(1);
+  for (const column of ["needs", "unseen", "working", "checked", "review", "merged", "removed"]) {
+    await expect(page.getByTestId(`lane-column-${column}`).locator("h3")).toBeInViewport({ ratio: 1 });
+  }
+  for (const id of ids) {
+    const at = (await board.getByTestId(`lane-${id}`).boundingBox())!;
+    expect(at.x).toBeGreaterThanOrEqual(0);
+    expect(at.x + at.width).toBeLessThanOrEqual(1440);
+  }
+  // the list is the Developer view's workspace column again (1200px, item 351): Board's unbounded width is Board's alone
+  await page.getByTestId("lane-view-list").click();
+  await expect(page.getByTestId("lanes")).toBeVisible();
+  const col = await page.getByTestId("page-code").locator(".col").boundingBox();
+  expect(col!.width).toBeLessThanOrEqual(1200 + 1);
+});
+
 for (const source of ["click", "keyboard"] as const) test(`${source} opens the asking lane with its card in view and nothing answered, sent or started`, async ({ page }) => {
   const done = await startIn(page, "Add a PromptPay QR to the checkout.");
   await send(page, done, "/kit pass");

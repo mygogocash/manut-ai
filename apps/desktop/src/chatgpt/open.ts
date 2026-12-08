@@ -2,7 +2,19 @@
 // chat being read. One at a time, over whatever shows; App.tsx draws whichever it is (Chatgpt.tsx).
 import { useSyncExternalStore } from "react";
 
-export type ChatgptOpen = { seq: number } & ({ kind: "import" } | { kind: "memory" } | { kind: "chat"; id: string });
+/** Where a search found a message of a chat: the message's id (searchIndex.ts) and the words searched, which the reader checks again. */
+export interface ChatFoundAt {
+  at: string;
+  query: string;
+}
+
+export type ChatgptOpen = { seq: number } & (
+  | { kind: "offer" }
+  | { kind: "import" }
+  | { kind: "memory" }
+  | { kind: "chat"; id: string; found?: ChatFoundAt }
+  | { kind: "remove"; ids: readonly string[]; title: string }
+);
 
 let opened: ChatgptOpen | null = null;
 let seq = 0;
@@ -11,7 +23,7 @@ const emit = () => {
   for (const fn of listeners) fn();
 };
 
-type What = { kind: "import" } | { kind: "memory" } | { kind: "chat"; id: string };
+type What = ChatgptOpen extends infer U ? (U extends { seq: number } ? Omit<U, "seq"> : never) : never;
 
 /** Opens one dialog in place of any other: a chat opened from History while the import is open replaces it. */
 export function openChatgpt(what: What): void {

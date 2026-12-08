@@ -12,6 +12,7 @@
 import type { BridgeEvent } from "./protocol";
 import { t } from "../i18n";
 import { outsideSettings, presentOutside, routeAction, type Outside, type PresentContext, type Shown, type ShownAction } from "./outside";
+import { hasGrantedPermission, noteNotifyWanted } from "./notifyPermission";
 import { askTold, toldReady } from "./askTold";
 import { bringChatForward, bringLaneForward } from "../windows/holder";
 import { isMacPlatform } from "./platform";
@@ -271,23 +272,6 @@ type Plugin = typeof import("@tauri-apps/plugin-notification");
 let plugin: Promise<Plugin> | null = null;
 const loadPlugin = (): Promise<Plugin> => (plugin ??= import("@tauri-apps/plugin-notification"));
 
-async function askPermission(): Promise<boolean> {
-  try {
-    if (isTauri()) {
-      const n = await loadPlugin();
-      return (await n.isPermissionGranted()) || (await n.requestPermission()) === "granted";
-    }
-    if (typeof Notification !== "undefined") return Notification.permission === "granted" || (await Notification.requestPermission()) === "granted";
-    return false;
-  } catch {
-    return false;
-  }
-}
-
-/** Asked once, and what it said holds for the page: several notifications arriving together share the one question. */
-let permission: Promise<boolean> | null = null;
-const permitted = (): Promise<boolean> => (permission ??= askPermission());
-
 /** The bot to open when manut next gets focus after a desktop notification. The plugin reports a click only while its
  *  listener works, and not every button brings the app forward, so this stays as the way a note still opens its chat. */
 let openOnFocus: (() => void) | null = null;
@@ -434,7 +418,13 @@ export async function showOutside(src: Outside, handlers: Handlers = {}, tag = "
   const settings = outsideSettings();
   const context: PresentContext = { hideDetails: settings.hideDetails, quiet: settings.quiet, now: Date.now(), waiting, lastWaitedShownAt };
   const shown = presentOutside(src, context);
-  if (!shown || !(await permitted())) return false;
+  if (!shown) return false;
+  // Never pop macOS's or the browser's permission sheet from a background notification (item 237v): deliver only once
+  // permission is granted, and mark that a notification tried to ring so Manut AI can ask in its own words first.
+  if (!(await hasGrantedPermission())) {
+    noteNotifyWanted();
+    return false;
+  }
   try {
     if (isTauri()) {
       await toSystem(shown, handlers);

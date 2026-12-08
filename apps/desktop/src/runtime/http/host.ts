@@ -68,7 +68,7 @@ import type { NodeSessionResult } from "../../harness/session";
 import type { ThreadEvent, ThreadOps } from "../../threads/types";
 import { isObj } from "../../lib/guards";
 import { factTextRefusal } from "../memory";
-import { OpError } from "../mock/host";
+import { OpError } from "../opError";
 import { decisionPath, outcomeOf, type Closing, type Outcome } from "./answer";
 import { answerable, isAsk, optionFor, parseAskId, parseShopAskId, type ShopApproval } from "./approvals";
 import { CACHE_MAX_AGE_MS, type CachedRead, type ShopCache } from "./cache";
@@ -76,6 +76,7 @@ import { CHAT_MODEL_PATH, decodeChatModel, MODEL_PROVIDER, modelOptions } from "
 import { BuddyChat, isChatId, isConversationId, type ChatLink } from "./chat";
 import { connectionHandlers, type OwnerLink } from "./connections";
 import { budgetHandlers } from "./budget";
+import { answerStyleHandlers } from "./answerStyle";
 import { consentHandlers } from "./consent";
 import { googleHandlers } from "./google";
 import { shopRoutines, teamRoutineRow } from "./customize";
@@ -273,13 +274,20 @@ const scheduleSig = (s: ShopSnapshot) =>
     (s.routines ?? []).map((r) => [r.id, r.name, r.member, r.when, r.paused, r.next, r.asksFirst, r.allowance?.grantedAt ?? null, r.allowable]),
   ]);
 
-/** The signature of what the team shows: who is on it, and each one's status, work and pause. */
-const teamSig = (s: ShopSnapshot | null) => JSON.stringify(team(s).map((b) => [b.name, b.display_name, b.avatar_rev, b.status, b.running, b.paused ?? false]));
+/** The signature of what the team shows: who is on it, and each one's status, work and pause, and the team's own Pause everyone. The
+ *  team's own state is in it because every member can already read as held (each paused alone) while Pause everyone is off or on, and
+ *  the Team page's Resume everyone control reads that state, so a change of it alone must still reach the page (CodeRabbit on #613). */
+const teamSig = (s: ShopSnapshot | null) =>
+  JSON.stringify([s?.team?.paused ?? false, team(s).map((b) => [b.name, b.display_name, b.avatar_rev, b.status, b.running, b.paused ?? false])]);
 
 /** The API's refusals of a change to who is on the team (item 237e), in words; null for one the general words cover. */
 const memberWords = (code: string): string | null =>
-  code === "already_on" ? t("team.members.alreadyOn") : code === "not_on_team" ? t("team.members.notOn")
-    : code === "approval_expired" ? t("team.members.expired") : null;
+  code === "already_on" ? t("team.members.alreadyOn")
+    : code === "not_on_team" ? t("team.members.notOn")
+    : code === "approval_expired" ? t("team.members.expired")
+    : code === "shop_mismatch" ? t("team.shopMoved")
+    : code === "member_limit" ? t("team.why.limitReached")
+    : null;
 
 /** The writes the owner makes to a shop's team (`change`): refused while only a kept read is shown, as every write is. */
 const TEAM_CHANGES = new Set(["jobs.stop", "team.pause", "team.resume", "team.pauseMember", "team.resumeMember", "team.add", "team.removal", "team.removalDecision", "team.remove", "routine.create", "routine.pause", "routine.resume", "routine.allowNightReplies", "routine.stopNightReplies", "routine.removal", "routine.removalDecision", "routine.remove", "automations.pause", "automations.resume", "automations.remove", "bots.rename", "bots.set_avatar"]);
@@ -302,6 +310,8 @@ export class HttpHost {
   private readonly devices: DeviceWatch;
   /** The routine removal asks this runtime opened and how each was settled, live only (removal.ts). */
   private readonly routineRemovals = new RemovalRequests();
+  /** Cleanup hooks registered by sub-handlers (e.g. live invite approvals) to drop held in-memory state on sign-out or stop. */
+  private readonly onForget: (() => void)[] = [];
   /** What the screens are answered from: the latest good read, or while the API cannot be reached the kept one. */
   private snapshot: ShopSnapshot | null = null;
   /** The shop the person chose to view, when they are in several; the first one listed until they choose. */
@@ -422,6 +432,7 @@ export class HttpHost {
     this.closings.clear();
     this.chat.forget();
     this.forgotten += 1;
+    for (const clear of this.onForget) clear();
     this.viewing = null;
     this.departed = [];
     this.firstAsked = false;
@@ -442,6 +453,7 @@ export class HttpHost {
       this.closings.clear();
       this.chat.forget();
       this.forgotten += 1;
+      for (const clear of this.onForget) clear();
       this.viewing = null;
       this.departed = [];
       this.firstAsked = false;
@@ -1285,13 +1297,23 @@ export class HttpHost {
     return { model: p.model, provider: MODEL_PROVIDER.slug, reasoning: "" };
   }
 
-  /** Pause everyone, or Resume everyone: `POST /v1/team/pause` or `/v1/team/resume` with exactly `{}`, for the shop viewed.
+  /** Checks that an optional `expectedShop` named by the caller matches the viewed shop before acting, refusing `shop_moved`
+   *  with nothing sent if the switcher has already moved on (item 327b). */
+  private expectedTeam(expectedShop?: string): { shop: ShopRow; snapshot: ShopSnapshot; work: ShopWork } {
+    const viewing = this.snapshot?.viewing;
+    const expected = typeof expectedShop === "string" ? expectedShop : undefined;
+    if (expected !== undefined && expected !== viewing) throw new OpError("shop_moved", t("team.shopMoved"));
+    return this.ownedTeam(expected ?? viewing);
+  }
+
+  /** Pause everyone, or Resume everyone: `POST /v1/team/pause` or `/v1/team/resume` with `{ expectedShop }`, for the shop viewed.
    *  apps/api's pause holds the team's routines and, since item 239, stops each running job at its next safe point unless a
    *  request of it waits for the owner (`jobs: "safe_point"`). Its answer is the team as it now stands, shown at once. */
-  private async pauseTeam(paused: boolean): Promise<TeamState> {
-    const { shop } = this.ownedTeam(this.snapshot?.viewing);
+  private async pauseTeam(paused: boolean, expectedShop?: string): Promise<TeamState> {
+    const { shop } = this.expectedTeam(expectedShop);
     const ticket = this.teamTicket(shop.id);
-    const answered = decodeTeam(await this.change(shop, paused ? "/v1/team/pause" : "/v1/team/resume", {}));
+    const answered = decodeTeam(await this.change(shop, paused ? "/v1/team/pause" : "/v1/team/resume",
+      { expectedShop: shop.id }, memberWords));
     if (!answered) throw new OpError("unavailable", t("rt.change.noReply"));
     this.showTeamAnswer(shop.id, ticket, answered);
     const state = this.snapshot && teamStateOf(this.snapshot);
@@ -1385,60 +1407,65 @@ export class HttpHost {
   }
 
   /** A member the viewed shop's owner may add or remove: one of the roster's (Nam, Pim, Ton), on the team (`on`) or not. */
-  private teamMember(member: unknown, on: boolean): { shop: ShopRow } {
-    const { shop, work } = this.ownedTeam(this.snapshot?.viewing);
+  private teamMember(member: unknown, on: boolean, expectedShop?: string, allowAlreadyOn = false): { shop: ShopRow } {
+    const { shop, work } = this.expectedTeam(expectedShop);
     if (typeof member !== "string" || !(ROSTER_ORDER as readonly string[]).includes(member) ||
-        work.team.members.includes(member) !== on) throw notFound();
+        (!allowAlreadyOn && work.team.members.includes(member) !== on)) throw notFound();
     return { shop };
   }
 
-  /** Adds a member from its template: `POST /v1/team/add` with exactly `{ member }` (item 237e). */
-  private async addMember(member: unknown): Promise<TeamState> {
-    const { shop } = this.teamMember(member, false);
+  /** Adds a member from its template: `POST /v1/team/add` with `{ member, expectedShop, addId? }` (items 237e, 327b).
+   *  When `addId` is given, an already-listed member is still sent to the API so an idempotent retry can tell our own lost-reply
+   *  add (`alreadyAddedByThisRequest: true`) from another device's race win (`409 already_on`). */
+  private async addMember(member: unknown, expectedShop?: string, addId?: string): Promise<TeamState & { alreadyAddedByThisRequest?: boolean }> {
+    const { shop } = this.teamMember(member, false, expectedShop, addId !== undefined);
     const ticket = this.teamTicket(shop.id);
-    return this.showMembers(shop, await this.change(shop, "/v1/team/add", { member }, memberWords), ticket);
+    const body: Record<string, unknown> = { member, expectedShop: shop.id, ...(addId !== undefined ? { addId } : {}) };
+    const json = await this.change(shop, "/v1/team/add", body, memberWords);
+    const state = this.showMembers(shop, json, ticket);
+    return isObj(json) && json.alreadyAddedByThisRequest === true ? { ...state, alreadyAddedByThisRequest: true } : state;
   }
 
-  /** Pauses or resumes one member of the shop viewed: `POST /v1/team/member/pause` or `/resume` with exactly `{ member }`. It is
+  /** Pauses or resumes one member of the shop viewed: `POST /v1/team/member/pause` or `/resume` with `{ member, expectedShop }`. It is
    *  apps/api's Pause everyone for that member alone (the same hold, `pauseHold`): its routines skip, nothing new starts for it and a
    *  job of its already running stops at its next safe point, and its requests stay in Needs you, answerable. Only a member the read lists on the team is
    *  sent; Buddy, the lead, is never paused alone. The answer is the team as it now stands, shown at once. */
-  private async pauseMember(member: unknown, paused: boolean): Promise<TeamState> {
-    const { shop } = this.teamMember(member, true);
+  private async pauseMember(member: unknown, paused: boolean, expectedShop?: string): Promise<TeamState> {
+    const { shop } = this.teamMember(member, true, expectedShop);
     const ticket = this.teamTicket(shop.id);
     return this.showMembers(shop, await this.change(shop, paused ? "/v1/team/member/pause" : "/v1/team/member/resume",
-      { member }, memberWords), ticket);
+      { member, expectedShop: shop.id }, memberWords), ticket);
   }
 
-  /** Opens the shared removal approval for exactly this member: `POST /v1/team/removal` with `{ member }`. The request is held
+  /** Opens the shared removal approval for exactly this member: `POST /v1/team/removal` with `{ member, expectedShop }`. The request is held
    *  here, live, until the member is removed; nothing of it is kept offline. */
-  private async memberRemoval(member: unknown): Promise<RemovalApproval> {
-    const { shop } = this.teamMember(member, true);
-    const json = await this.change(shop, "/v1/team/removal", { member }, memberWords);
+  private async memberRemoval(member: unknown, expectedShop?: string): Promise<RemovalApproval> {
+    const { shop } = this.teamMember(member, true, expectedShop);
+    const json = await this.change(shop, "/v1/team/removal", { member, expectedShop: shop.id }, memberWords);
     const approval = this.memberRemovals.opened(json, shop.id, member as string, { action: "team.member.remove", memberId: member as string });
     if (!approval) throw new OpError("unavailable", t("rt.change.unreadable"));
     return approval;
   }
 
   /** The owner's yes or no to a removal this runtime opened, settled once: `POST /v1/team/removal/decision`. */
-  private async decideMemberRemoval(approval: RemovalApproval, approve: boolean): Promise<Record<string, never>> {
-    const { shop } = this.ownedTeam(this.snapshot?.viewing);
+  private async decideMemberRemoval(approval: RemovalApproval, approve: boolean, expectedShop?: string): Promise<Record<string, never>> {
+    const { shop } = this.expectedTeam(expectedShop);
     const held = isObj(approval) ? this.memberRemovals.get(approval.id, shop.id) : null;
     if (!held || held.request.revision !== approval.revision) throw new OpError("approval_required", t("rt.change.refused"));
     const json = await this.change(shop, "/v1/team/removal/decision",
-      { approval: approval.id, seenRevision: approval.revision, approve }, memberWords);
+      { approval: approval.id, seenRevision: approval.revision, approve, expectedShop: shop.id }, memberWords);
     if (!this.memberRemovals.decided(approval.id, json, approve)) throw new OpError("unavailable", t("rt.change.unreadable"));
     return {};
   }
 
-  /** Takes the member off only with the yes held for exactly it: `POST /v1/team/remove` with `{ member, approval }`. */
-  private async removeMember(member: unknown, approval: unknown): Promise<TeamState> {
-    const { shop } = this.teamMember(member, true);
+  /** Takes the member off only with the yes held for exactly it: `POST /v1/team/remove` with `{ member, approval, expectedShop }`. */
+  private async removeMember(member: unknown, approval: unknown, expectedShop?: string): Promise<TeamState> {
+    const { shop } = this.teamMember(member, true, expectedShop);
     const held = typeof approval === "string" ? this.memberRemovals.get(approval, shop.id, member as string) : null;
     if (!held?.approved) throw new OpError("approval_required", t("rt.change.refused"));
     if (held.request.expiresAt! <= Date.now()) throw new OpError("approval_expired", t("team.members.expired"));
     const ticket = this.teamTicket(shop.id);
-    const state = this.showMembers(shop, await this.change(shop, "/v1/team/remove", { member, approval }, memberWords), ticket);
+    const state = this.showMembers(shop, await this.change(shop, "/v1/team/remove", { member, approval, expectedShop: shop.id }, memberWords), ticket);
     this.memberRemovals.consumed(approval as string);
     return state;
   }
@@ -1614,17 +1641,17 @@ export class HttpHost {
 
   /** The shop and member a change to a member's look is for: the shop viewed, owned by the person, and a member of its team. Manut
    *  keeps his name and face and is refused with nothing sent. */
-  private lookOf(bot: unknown): { shop: ShopRow; member: string } {
+  private lookOf(bot: unknown, expectedShop?: string): { shop: ShopRow; member: string } {
     // The team is the shop's first: a person in no shop has none (not yet), and a shop they help at is its owner's.
-    const { shop } = this.ownedTeam(this.snapshot?.viewing);
+    const { shop } = this.expectedTeam(expectedShop);
     if (bot === TEAM) throw new OpError("buddy_keeps", t("rt.face.buddyKeeps"));
     return { shop, member: String(bot) };
   }
 
-  /** `bots.rename`: `POST /v1/team/name` with exactly `{ member, name }`, the name trimmed and one line of at most 64 characters, for
+  /** `bots.rename`: `POST /v1/team/name` with `{ member, name, expectedShop }`, the name trimmed and one line of at most 64 characters, for
    *  the shop viewed. `""` goes back to the roster's own name. The name shown is the one the API answers, which it has masked. */
   private async renameMember(p: OpMap["bots.rename"]["params"]): Promise<OpMap["bots.rename"]["result"]> {
-    const { shop, member } = this.lookOf(p.bot);
+    const { shop, member } = this.lookOf(p.bot, p.shop);
     const checked = nameToSend(p.name);
     if (!checked.ok) throw new OpError(checked.code, identityWords(checked.code) ?? t("rt.change.refused"));
     // Two renames of one member can be out at once and answer in either order, so each takes a number as it is sent and only the
@@ -1634,7 +1661,8 @@ export class HttpHost {
     let before: string | undefined;
     const json = await this.lookQueued(shop.id, member, () => {
       before = this.nameHeld(shop.id, member);
-      return this.change(shop, TEAM_NAME_PATH, { member, name: checked.name }, identityWords);
+      return this.change(shop, TEAM_NAME_PATH, { member, name: checked.name, expectedShop: shop.id },
+        (code) => identityWords(code) ?? memberWords(code));
     });
     if (!isObj(json) || json.member !== member || typeof json.name !== "string") throw new OpError("unavailable", t("rt.change.unreadable"));
     const name = json.name;
@@ -1873,7 +1901,7 @@ export class HttpHost {
       },
       inShops: () => !!this.snapshot?.shops,
       read: (shop, path) => (shop === null ? this.session.read(path) : this.shopSessions.read(shop, path)),
-      write: (shop, path, body) => (shop === null ? this.session.write(path, body) : this.shopSessions.write(shop, path, body)),
+      write: (shop, path, body, signal) => (shop === null ? this.session.write(path, body) : this.shopSessions.write(shop, path, body, signal)),
       put: (shop, path, body) => this.shopSessions.put(shop, path, body),
       writeVia: (shop, path, body, through) =>
         shop === null ? this.session.writeVia(path, body, through) : this.shopSessions.writeVia(shop, path, body, through),
@@ -2019,6 +2047,11 @@ export class HttpHost {
       // Writes: answering an ask, through the decide route, and a helper passing one on.
       "approval.respond": (p) => (member(p), this.answer(p.request_id, p.choice)),
       "approval.pass_on": (p) => (member(p), this.passOn(p.request_id, p.note)),
+      // Change and Ask again (item 237n) are not here yet: the API never revises a reply (a changed reply is a new proposal,
+      // apps/api/src/task-object.ts) and has no route to prepare an ask again, so its asks carry neither `words` nor `ask_again`
+      // and the card offers neither. A request for one anyway is refused with nothing sent.
+      "approval.revise": notYet,
+      "approval.ask_again": notYet,
       "shops.list": () => this.shopList(),
       "shops.switch": (p) => this.switchTo(p.shop),
       "shops.make": (p) => this.makeShop(p),
@@ -2127,13 +2160,18 @@ export class HttpHost {
       // Replay as a test needs a route that runs a task again as a draft that sends nothing, which the API does not have yet
       // (item 237a). The connected runtime's members already draft and never send, so nothing is lost by waiting for it.
       "jobs.replay": notYet,
+      // Trying one step again, skipping it, or starting a stopped job again needs a route the API does not have yet (item 237o):
+      // a job's view here lists no `next`, so the canvas offers none of these and says so, and Do it again with a note
+      // (`jobs.redo`) stays the way to run a member's job again. An op sent anyway is refused in words, never pretended.
+      "jobs.next": notYet,
       "activity.list": async () => {
         const snapshot = await this.current();
         const older = olderOf(snapshot);
         return { events: activityOf(snapshot), keptMonths: null, ...(older ? { older } : {}) };
       },
-      "team.state": async () => {
+      "team.state": async (p) => {
         const snapshot = await this.current();
+        if (typeof p?.shop === "string" && p.shop !== snapshot.viewing) throw new OpError("shop_moved", t("team.shopMoved"));
         const state = teamStateOf(snapshot);
         if (state) return state;
         const viewed = snapshot.viewing ? partOf(snapshot, snapshot.viewing) : undefined;
@@ -2141,14 +2179,14 @@ export class HttpHost {
         return notYetShow();
       },
       "jobs.stop": (p) => this.stopJob(p.job),
-      "team.pause": () => this.pauseTeam(true),
-      "team.resume": () => this.pauseTeam(false),
-      "team.pauseMember": (p) => this.pauseMember(p.member, true),
-      "team.resumeMember": (p) => this.pauseMember(p.member, false),
-      "team.add": (p) => this.addMember(p.member),
-      "team.removal": (p) => this.memberRemoval(p.member),
-      "team.removalDecision": (p) => this.decideMemberRemoval(p.approval, p.approve),
-      "team.remove": (p) => this.removeMember(p.member, p.approval),
+      "team.pause": (p) => this.pauseTeam(true, p?.shop),
+      "team.resume": (p) => this.pauseTeam(false, p?.shop),
+      "team.pauseMember": (p) => this.pauseMember(p.member, true, p.shop),
+      "team.resumeMember": (p) => this.pauseMember(p.member, false, p.shop),
+      "team.add": (p) => this.addMember(p.member, p.shop, p.addId),
+      "team.removal": (p) => this.memberRemoval(p.member, p.shop),
+      "team.removalDecision": (p) => this.decideMemberRemoval(p.approval, p.approve, p.shop),
+      "team.remove": (p) => this.removeMember(p.member, p.approval, p.shop),
       // What the team knows: the shop's facts, read and changed with the owner's session (memory.ts). Held in the page that asked,
       // and in no read of the shop that is kept.
       ...memoryHandlers(this.ownerLink()),
@@ -2175,9 +2213,15 @@ export class HttpHost {
       // the owner about shows in Needs you at once, from a new read of the shop.
       ...googleHandlers(this.ownerLink(), { asked: () => this.refresh() }),
       // Settings › People: who can use Manut AI for the shop, invites, removal and cover, with the owner's session (people.ts).
-      ...peopleHandlers(this.ownerLink()),
+      ...peopleHandlers(this.ownerLink(), {
+        generation: () => this.forgotten,
+        chain: () => this.session.signInChain,
+        onForget: (clear) => this.onForget.push(clear),
+      }),
       // Settings › Permission: the shop's consent to cloud work, read, given and withdrawn with the owner's session (consent.ts).
       ...consentHandlers(this.ownerLink()),
+      // Settings › How Manut answers: per-workspace tone, length and bounded instructions (item 237x, answerStyle.ts).
+      ...answerStyleHandlers(this.ownerLink()),
       // The owner's link code, asked for with the sign-in and handed to the page that asked: held nowhere here (ownerCode.ts).
       ...ownerCodeHandlers(this.ownerLink()),
       // The Artifacts page: the shop's public links, each publish and removal only after its ask settled with a yes, and nothing

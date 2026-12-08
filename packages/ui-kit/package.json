@@ -2,6 +2,7 @@
   "name": "@manut/ui-kit",
   "private": true,
   "type": "module",
+  "sideEffects": ["**/*.css"],
   "description": "Manut AI's design tokens (tokens.json, app.css, type-scale.css), shared motion (motion.css) and its controls: React 19 components with their stylesheet (controls.css), the one copy every app draws from.",
   "exports": {
     ".": "./src/index.ts",

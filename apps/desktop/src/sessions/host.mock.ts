@@ -3,12 +3,13 @@ import { readFiles, readFile, readSearch, relativeFile } from "../code/fileRead"
 import { MASK, maskSecrets } from "../lib/secrets";
 import { AGENTS, acpRow, agentDef, asksFirst, HERMES_LABEL, type AcpRow, type AgentId, type AgentInfo } from "./agents";
 import { mockPtyOut, nextMockPty } from "./fg";
+import { adoptLocalKeep, appendLocalScreen, closeLocalKeep, exitLocalKeep, localNameOf, registerLocalKeep, resetLocalKeep, type LocalKeepGlobals } from "./localKeepMock";
 import mockAcpAgents from "./mockAcpAgents.json";
 import { MockTurnFiles, type MockTurnGlobals, type TurnFilesHost } from "./turnFiles";
 import { botRefusal, mockCheck, mockNewId, type CustomEntry, type CustomList, type CustomPreview, type CustomWhy } from "./custom";
 import { withMine, type RegistryList } from "../settings/agents/acpRegistry";
 import type { AskTool } from "../lib/protocol";
-import { steersOf } from "./controls";
+import { skipsEveryAsk, steersOf } from "./controls";
 import { withoutHelperPolicy } from "../jobs/helperPolicy";
 import { withoutReachNote } from "../jobs/reachList";
 import { withoutShareNote } from "../jobs/shareBlocks";
@@ -23,6 +24,7 @@ import { isLaneBranch, type KeptLane, type LaneCleaned, type LaneLanded, type La
 import { readLaneFolder, readLaneReview } from "../code/laneFolder";
 import { readLaneRemote } from "../code/laneRemote";
 import { readAgentConfig, type AgentConfig } from "../settings/mcp/agentConfig";
+import { readCloneProgress, readGithubRepoList, type CloneProgress, type GithubRepoList } from "../code/cloneFrom";
 import { readPulled, readTools, type MergeMark, type MergeMethod, type NewProjectMade, type Pulled, type RepoAsk, type ReviewAsk, type ReviewDone, type ReviewDraft, type SourceTools } from "../code/source";
 import { checkArgs, checkVars, homeVarOf, rulesOf, signinAgent, versionAgent, type ProviderPatch, type ProviderView, type SignIn } from "../settings/providers/model";
 import { NO_SKIPS, type ImportFound } from "../importPast/offer";
@@ -128,6 +130,8 @@ export interface MockCall {
   mode?: string;
   /** start: the id manut made for a new Claude Code conversation (`--session-id`) */
   sessionId?: string;
+  /** reset: the kept local terminals named to survive this page load */
+  terminals?: string[];
   account?: string;
   input?: ChatInput | BuddyChatInput;
   /** buddy.start: Buddy's instructions as the page handed them over */
@@ -254,7 +258,7 @@ export interface MockDaemon {
   held: (DaemonHeld & { screen?: string })[];
 }
 
-export type MockGlobals = MockTurnGlobals & {
+export type MockGlobals = MockTurnGlobals & LocalKeepGlobals & {
   /** e2e: the mock terminal helper (item 153f); none = the shell says nothing of one, as an older shell does */
   __manutMockDaemon?: MockDaemon;
   /** e2e: the shell asks at a quit (`daemon-quit-ask`): calls what listens, with how many terminals and agents run */
@@ -354,12 +358,16 @@ export type MockGlobals = MockTurnGlobals & {
   /** e2e: what git says of each folder for the main branch moving (src/code/moved.ts; none = the canvas's project, a
    *  lane whose main moved; a folder left out: nothing to say) */
   __manutMoved?: Record<string, GitView>;
+  /** The branches main moved under, when a spec wants only some of a project's lanes moved (item 353); none: every branch the answer is asked for. */
+  __manutMovedOnly?: string[];
   /** e2e: these agents are an old version that never answers in chat mode (the shell's start deadline ends them) */
   __manutMockNoChat?: AgentId[];
   /** ACP agents the mock host treats as signed in (the others of MOCK_SIGNED_OUT answer -32000). */
   __manutMockSignedIn?: AgentId[];
   /** Buddy's stand-in Claude Code answers that it is not signed in. */
   __manutMockBuddySignedOut?: boolean;
+  /** e2e (item 356): the page stands in for a window that is not the main one, whose Bypass start the shell refuses */
+  __manutMockNotMain?: boolean;
   /** e2e: the Codex thread a chat resumes is gone (deleted or archived): the shell starts a new one */
   __manutMockGoneThreads?: boolean;
   /** The text the mock Claude Code suggests after a turn, when the chat was started with suggestions on (lib/suggest.ts). */
@@ -491,9 +499,14 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
   private log(c: MockCall) {
     (this.g.__manutSessionCalls ??= []).push(c);
   }
-  async reset() {
-    this.log({ op: "reset" });
+  async sessionLocalName(id: number) {
+    return localNameOf(this.g, id);
+  }
+  async reset(keep?: string[], terminals?: string[]) {
+    this.log({ op: "reset", ...(keep?.length ? { keep } : {}), ...(terminals?.length ? { terminals } : {}) });
     this.live.clear();
+    // Mirror `close_local_with`: only app-kept local terminals named in `terminals` stay detached; every other ends on load.
+    resetLocalKeep(this.g, terminals ?? []);
     // like the shell's reset: what the helper keeps is let go of and runs on, and the new page adopts it
     for (const h of this.g.__manutMockDaemon?.held ?? []) {
       h.attached = false;
@@ -763,6 +776,25 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
   }
   async daemonAdopt(id: string, onData: (d: Uint8Array | string) => void, onExit: (c: number | null) => void): Promise<DaemonAdopted> {
     this.log({ op: "daemon.adopt", id });
+    if (id.startsWith("local-") && this.g.__manutMockLocalKeep) {
+      const n = nextMockPty();
+      const kept = adoptLocalKeep(this.g, id, n);
+      const out = (text: string) => {
+        appendLocalScreen(kept, text);
+        onData(text);
+      };
+      const exit = (code: number | null) => {
+        exitLocalKeep(this.g, kept.id, code);
+        onExit(code);
+      };
+      if (kept.running) {
+        this.live.set(n, { agent: kept.label, line: "", out, exit });
+        mockPtyOut(n, out);
+      } else {
+        setTimeout(() => onExit(kept.exitCode), 0);
+      }
+      return { id: n, label: kept.label, folder: kept.folder, cols: kept.cols, rows: kept.rows, startedAtMs: kept.startedAtMs, dropped: 0, running: kept.running, ...(kept.fg ? { fg: kept.fg } : {}), modes: plainModes(), replay: utf8.encode(kept.screen ?? "") };
+    }
     const d = this.daemon();
     const kept = d?.on ? d.held.find((h) => h.id === id) : undefined;
     if (!d || !kept) throw new Error("gone");
@@ -850,11 +882,18 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
     if (sessionId && !convs[sessionId]) this.putConvs({ ...convs, [sessionId]: { cwd } });
     // a resumed Codex holds its own conversation's rollout open again
     if (agent === "codex" && resume) (this.g.__manutMockCodexOwn ??= {})[id] = resume;
-    const out = (d: string) => {
+    const rawOut = (d: string) => {
       (this.g.__manutSessionFlow ??= []).push({ op: "feed", id, bytes: utf8.encode(d).length });
       onData(d);
     };
-    this.live.set(id, { agent, line: "", out, exit: onExit, ...(conv ? { conv } : {}) });
+    const keepLocally = !this.daemon()?.on && !!this.g.__manutMockLocalKeep;
+    const registered = keepLocally ? registerLocalKeep(this.g, id, agent, cwd, cols, rows, rawOut) : null;
+    const out = registered?.out ?? rawOut;
+    const exit = (c: number | null) => {
+      if (registered) exitLocalKeep(this.g, registered.id, c);
+      onExit(c);
+    };
+    this.live.set(id, { agent, line: "", out, exit, ...(conv ? { conv } : {}) });
     this.keep(id, agent, cwd, cols, rows);
     mockPtyOut(id, out);
     setTimeout(() => {
@@ -869,7 +908,7 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
           if (this.live.get(id)?.out !== out) return;
           out(`${agent === "codex" ? "\x1b[?2004l\x1b[?1049l" : ""}${refusal}\r\n`);
           this.live.delete(id);
-          onExit(1);
+          exit(1);
         },
         agent === "codex" ? (this.g.__manutMockCodexRefuseMs ?? 30) : 0,
       );
@@ -944,14 +983,20 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
   }
   async close(id: number) {
     this.log({ op: "close", id });
-    this.live.delete(id);
+    const held = this.live.delete(id);
+    closeLocalKeep(this.g, id);
     // a program the helper kept for it goes with it, as a close ends the program
     const d = this.daemon();
+    let kept = false;
     for (const [heldId, n] of [...this.adopted]) {
       if (n !== id) continue;
+      kept = true;
       this.adopted.delete(heldId);
       if (d) d.held = d.held.filter((h) => h.id !== heldId);
     }
+    // As the shell answers (item crfj): a mock program ends at once, so its exit is confirmed, but not for an id this page does not
+    // hold, nor for one the helper keeps, whose end the real helper never reports to the app.
+    return held && !kept;
   }
 
   // ---- chat: a scripted agent with the same events the Rust adapters emit -------------------
@@ -990,6 +1035,9 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
     if (adoptOnly) throw new Error(KEPT_GONE);
     // as the shell's `start_mode`: a mode the agent does not offer starts nothing, and none is its careful one (item 89)
     if (mode !== undefined && !(MOCK_MODES[agent] ?? []).includes(mode)) throw new Error(MOCK_MODES[agent] ? `not a mode Manut AI offers: ${mode}` : `${agent} has no permission mode here (${mode})`);
+    // as the shell's `start_bypass` (item 355): a mode that skips every ask starts only Claude Code's Bypass, on the lane's own
+    // conversation, never a copy and never a kept lane; Codex's Full access is never a start's mode
+    if (skipsEveryAsk(agent, mode) && (agent !== "claude" || !resume || fork || savedKept)) throw new Error(`${mode} is turned on only from the lane's own approval menu in the main window, and never at a start`);
     const c = new MockChat(agent, onEvent, fork ? undefined : resume, cwd, {
       mode: mode ?? MOCK_CAREFUL[agent],
       fork,
@@ -1027,13 +1075,23 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
 
   // ---- Buddy's chat: the same stand-in agent, on a list of its own, as the shell keeps Buddy's chats apart --------
   private buddies = new Map<number, MockChat>();
-  async buddyStart(agent: AgentId, prompt: string, onEvent: (ev: ChatEvent) => void) {
+  async buddyStart(agent: AgentId, prompt: string, onEvent: (ev: ChatEvent) => void, mode?: string) {
     // as the shell refuses it (buddy_chat::may_answer), and only once the agent is there
     if (agent !== "claude") throw new Error(`${agent} cannot answer as Manut`);
     if (!(this.g.__manutMockAgents ?? ["claude", "codex", "omh"]).includes(agent)) throw new Error(`${agentDef(agent).label} is not installed (no \`${agentDef(agent).program}\` found)`);
+    // as `buddy_chat::bypass_at_start` (item 356): Ask, or Bypass from the main window, which a test can stand in for losing
+    if (mode !== undefined && mode !== "default" && mode !== "bypassPermissions") throw new Error(`Manut's chat starts in Ask or Bypass, not ${mode}`);
+    if (mode === "bypassPermissions" && this.g.__manutMockNotMain) throw new Error("Bypass is turned on only from this chat's own approval menu in the main window");
     const id = ++this.next;
-    this.log({ op: "buddy.start", id, agent, prompt });
-    const c = new MockChat(agent, onEvent, undefined, "/home/you/.manut/buddy/chat", { signedOut: !!this.g.__manutMockBuddySignedOut });
+    this.log({ op: "buddy.start", id, agent, prompt, ...(mode ? { mode } : {}) });
+    // the person's own MCP servers as Claude Code reports them, with Manut's computer use, which a Bypass start is not handed
+    const mcp = [
+      { name: "github", status: "connected" },
+      { name: "notion", status: "connected" },
+      { name: "slack", status: "needs_auth" },
+      ...(mode === "bypassPermissions" ? [] : [{ name: "manut-computer", status: "connected" }]),
+    ];
+    const c = new MockChat(agent, onEvent, undefined, "/home/you/.manut/buddy/chat", { signedOut: !!this.g.__manutMockBuddySignedOut, mode: mode ?? "default", mcp });
     this.buddies.set(id, c);
     c.boot();
     return id;
@@ -1043,7 +1101,8 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
     const c = this.buddies.get(id);
     if (!c) throw new Error("no such session");
     // as the shell's `buddy_chat::check`: Buddy's own approval levels only, and a model the agent listed
-    if (input.kind === "mode" && !["default", "plan"].includes(input.mode)) throw new Error("Manut's chat takes a message, Stop, an answer, or a model, effort or approval level it offers");
+    if (input.kind === "mode" && input.mode === "bypassPermissions") throw new Error("Bypass starts Manut's chat again; it is not switched on a running chat");
+    if (input.kind === "mode" && !["default", "plan", "auto"].includes(input.mode)) throw new Error("Manut's chat takes a message, Stop, an answer, or a model, effort or approval level it offers");
     if (input.kind === "model" && !(MOCK_MODELS.claude ?? []).some((m) => m.id === input.model)) throw new Error(`${input.model} is not a model Claude Code offered in this chat`);
     c.input(input);
   }
@@ -1433,21 +1492,57 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
     this.log({ op: "project.new", path: p });
     return { folder: p, name: p.slice(p.lastIndexOf("/") + 1), existed: there === "empty" };
   }
-  /** As the shell (repo_clone.rs): the same folder rules as `projectNew`, a GitHub address only, and a repository named in
-   *  `__manutCloneFails` refused with git's words. Logged as `project.clone`. */
-  async projectClone(url: string, path: string): Promise<NewProjectMade> {
+  /** As the shell (repo_clone.rs): the same folder rules as `projectNew`, a GitHub address only, optional streamed progress steps
+   *  from `__manutCloneProgress` or `__manutCloneEmit`, and a repository named in `__manutCloneFails` refused with git's words.
+   *  Logged as `project.clone`. */
+  async projectClone(url: string, path: string, onProgress?: (progress: CloneProgress) => void): Promise<NewProjectMade> {
     const m = url.trim().match(/^(?:https:\/\/(?:www\.)?github\.com\/)?([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9._-]{1,100}?)(?:\.git)?\/?$/);
     if (!m || m[2] === "." || m[2] === "..") throw new Error("not_github");
+    // What the folder held before the attempt, so a failure puts back exactly that: a folder that was empty stays empty, and only a
+    // branch this attempt made goes (CodeRabbit on #615).
+    const key = path.replace(/\/+$/, "");
+    const folderWas = this.g.__manutFolders?.[key];
+    // The fixture's own repository counts as having its branch even while the map is unset, as `branch()` and `laneWorktree()` read it.
+    const branchWas = this.g.__manutBranches ? this.g.__manutBranches[key]
+      : key === "/home/you/code/manut" ? "feat/session-controls" : undefined;
     const made = await this.projectNew(path);
-    const g = this.g as unknown as { __manutCloneFails?: string[]; __manutCloneHold?: Promise<void> };
-    if (g.__manutCloneHold) await g.__manutCloneHold;
+    const g = this.g as unknown as {
+      __manutCloneFails?: string[];
+      __manutCloneHold?: Promise<void>;
+      __manutCloneProgress?: unknown[];
+      __manutCloneEmit?: (raw: unknown) => void;
+    };
+    const emit = (raw: unknown) => {
+      if (!onProgress) return;
+      const p = readCloneProgress(raw);
+      if (p) onProgress(p);
+    };
+    if (Array.isArray(g.__manutCloneProgress)) {
+      for (const step of g.__manutCloneProgress) emit(step);
+    }
+    if (onProgress) g.__manutCloneEmit = emit;
+    try {
+      if (g.__manutCloneHold) await g.__manutCloneHold;
+    } finally {
+      if (g.__manutCloneEmit === emit) delete g.__manutCloneEmit;
+    }
     if (g.__manutCloneFails?.includes(`${m[1]}/${m[2]}`)) {
-      delete this.g.__manutFolders?.[made.folder];
-      if (!made.existed) delete this.g.__manutBranches?.[made.folder];
+      if (this.g.__manutFolders) {
+        if (folderWas === undefined) delete this.g.__manutFolders[made.folder];
+        else this.g.__manutFolders[made.folder] = folderWas;
+      }
+      if (this.g.__manutBranches && branchWas === undefined) delete this.g.__manutBranches[made.folder];
       throw new Error("clone_failed:fatal: repository not found");
     }
     this.log({ op: "project.clone", path: made.folder, name: `${m[1]}/${m[2]}` });
     return made;
+  }
+  /** Lists GitHub repositories in the browser mock from `__manutGithubRepos`, falling back to `not_signed_in` when unset. */
+  async projectGithubRepos(): Promise<GithubRepoList> {
+    const g = this.g as unknown as { __manutGithubRepos?: unknown };
+    const parsed = g.__manutGithubRepos !== undefined ? readGithubRepoList(g.__manutGithubRepos) : null;
+    if (parsed) return parsed;
+    return { state: "not_signed_in", repos: [], error: "" };
   }
   /** The new repositories' asks, by id: answered once, as review.rs's are. */
   private repoAsks = new Map<string, { state: "waiting" | "decided" | "withdrawn"; ask: RepoAsk }>();
@@ -1687,6 +1782,7 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
     // a lane's folder is a worktree of the developer's repository: the base moved there as it did for the developer
     const v = (this.g.__manutMoved ?? { [MOCK_MOVED_ROOT]: MOCK_MOVED })[this.repoOf(cwd)];
     if (!v) return null;
+    if (this.g.__manutMovedOnly && !this.g.__manutMovedOnly.includes(o.branch ?? "")) return null;
     // the diffs of the paths asked for, as the shell gives them (only a path both sides changed)
     const both = (o.show ?? []).flatMap((p) => v.both.filter((b) => b.path === p));
     // as the shell reads it: the branch the folder has checked out now (a lane's own in its folder), against the branch the
@@ -1868,12 +1964,13 @@ const MOCK_CONTROLS: Partial<Record<AgentId, { mode?: string; efforts: string[];
     max: 1_000_000,
   },
 };
-const MOCK_MODES: Partial<Record<AgentId, string[]>> = { claude: ["default", "plan", "acceptEdits"], codex: ["read-only", "ask", "auto"] };
+const MOCK_MODES: Partial<Record<AgentId, string[]>> = { claude: ["default", "plan", "acceptEdits", "auto", "bypassPermissions"], codex: ["read-only", "ask", "auto", "full-access"] };
 /** A Codex mode as the approval policy and sandbox its thread reports (`codex_mode` in src-tauri/src/agent_chat.rs). */
 const CODEX_MOCK_POLICY: Record<string, { approval: string; sandbox: string }> = {
   "read-only": { approval: "on-request", sandbox: "readOnly" },
   ask: { approval: "untrusted", sandbox: "workspaceWrite" },
   auto: { approval: "on-request", sandbox: "workspaceWrite" },
+  "full-access": { approval: "never", sandbox: "dangerFullAccess" },
 };
 /** The mode a chat starts in when the page names none, as the shell's `careful_mode`. */
 const MOCK_CAREFUL: Partial<Record<AgentId, string>> = { claude: "default", codex: "ask" };
@@ -2048,7 +2145,7 @@ class MockChat {
     private emit: (ev: ChatEvent) => void,
     resume?: string,
     private cwd = "",
-    private how: { fork?: boolean; noChat?: boolean; gone?: boolean; unguarded?: boolean; signedOut?: boolean; suggest?: string; mode?: string } = {},
+    private how: { fork?: boolean; noChat?: boolean; gone?: boolean; unguarded?: boolean; signedOut?: boolean; suggest?: string; mode?: string; mcp?: { name: string; status: string }[] } = {},
   ) {
     this.model = MOCK_MODELS[agent]?.[0]?.label ?? agentDef(agent).label;
     this.session = resume ?? `${agent}-mock-${Math.random().toString(16).slice(2, 10)}-0000-0000-000000000000`;
@@ -2100,7 +2197,7 @@ class MockChat {
       const c = MOCK_CONTROLS[this.agent];
       // the mode it started in, named at the start (item 89), as Claude Code's initialize and Codex's thread report it
       const mode = this.how.unguarded ? undefined : (this.how.mode ?? c?.mode);
-      this.emit({ event: "session.info", agent_session: this.session, ...(this.model ? { model: this.model } : {}), ...(c ? { effort: c.effort } : {}), ...(mode !== undefined ? { mode } : {}) });
+      this.emit({ event: "session.info", agent_session: this.session, ...(this.model ? { model: this.model } : {}), ...(c ? { effort: c.effort } : {}), ...(mode !== undefined ? { mode } : {}), ...(this.how.mcp ? { mcp: this.how.mcp } : {}) });
       // the thread's own approval policy and sandbox, as the Codex adapter reports them: the started mode's, unless a test
       // stands in for a Codex whose own config won over them
       if (this.agent === "codex")
@@ -2181,6 +2278,8 @@ class MockChat {
     }
     if (i.kind === "mode") {
       if (!(MOCK_MODES[this.agent] ?? []).includes(i.mode)) throw new Error(`not a mode Manut AI offers: ${i.mode}`);
+      // as the Claude Code adapter: Bypass starts the lane again, it is never switched on a running process (item 355)
+      if (this.agent === "claude" && skipsEveryAsk("claude", i.mode)) throw new Error("Bypass starts the lane again; it is not switched on a running process");
       this.at(20, () => this.emit({ event: "session.info", mode: i.mode }));
       return;
     }

@@ -42,11 +42,13 @@ import { sha256Hex } from "./auth";
 import { readBodyBytes, readJsonBody } from "./body";
 import { ownerVaultRoute } from "./browser-control";
 import { chatRoute, MESSAGE_BODY_BYTES, type ChatEnv } from "./chat";
+import { chatLinksRoute } from "./chat-links";
 import { MESSAGE_ID, THREAD_ID } from "./chat-store";
 import { isValidTenant } from "./companies";
 import { emailExchange, emailSignIn, type EmailSignInEnv } from "./email-code";
 import { googleRoute, type GoogleRouteEnv } from "./google-connect";
 import { memoryRoute } from "./memory";
+import { parseReceiptToken, RECEIPT_REFUSED, receiptRead } from "./receipt";
 import { notifyRoute, type NotifyEnv } from "./notify";
 import { hasExactly } from "./people";
 import { routinesRoute, type RoutineEnv } from "./routines";
@@ -75,6 +77,8 @@ export type WebSessionFlags = () => Promise<{
   officeCloud: boolean;
   officeExternalWrites: boolean;
   buddyChat: boolean;
+  /// Chat links' switch (chat-links.ts). Optional, so a caller that never proxies a chat link need not read it; absent is off.
+  chatLinks?: boolean;
 }>;
 
 export const SIGN_IN_COOKIE = "__Host-manut-sign-in";
@@ -172,6 +176,10 @@ const callApprovals = (env: WebSessionEnv, _ctx: ExecutionContext, flags: WebSes
   (request, url) => approvalsRoute(request, url, env, flags);
 const callChat = (env: WebSessionEnv, _ctx: ExecutionContext, flags: WebSessionFlags): InnerCall =>
   (request, url) => chatRoute(request, url, env, flags);
+/// Chat links (chat-links.ts): the list, the ask to share one conversation and its decision, and a stop (item 331f), so
+/// a device with no desktop runtime, the phone, shares through the same server-held ask the desktop uses.
+const callChatLinks = (env: WebSessionEnv, _ctx: ExecutionContext, flags: WebSessionFlags): InnerCall =>
+  (request, url) => chatLinksRoute(request, url, env, async () => ({ chatLinks: (await flags()).chatLinks === true }));
 const callRoutines = (env: WebSessionEnv, ctx: ExecutionContext, _flags: WebSessionFlags): InnerCall =>
   (request, url) => routinesRoute(request, url, env, ctx);
 const callMemory = (env: WebSessionEnv, ctx: ExecutionContext, _flags: WebSessionFlags): InnerCall =>
@@ -260,6 +268,19 @@ const SHOP_ROUTES: ReadonlyMap<string, ShopRouteEntry> = new Map([
     },
   }],
 
+  // Chat links (item 331f): no route here makes a link on a conversation's id alone; only the ask's yes does.
+  ["/v1/web/chat-links", { GET: { innerPath: "/v1/chat-links", query: [], target: callChatLinks } }],
+  ["/v1/web/chat-links/ask", {
+    POST: { method: "POST", innerPath: "/v1/chat-links/ask", keys: { exact: ["thread", "includeDetails"] }, target: callChatLinks },
+  }],
+  ["/v1/web/chat-links/ask/decision", {
+    POST: { method: "POST", innerPath: "/v1/chat-links/ask/decision", keys: { exact: ["approval", "seenRevision", "approve"] },
+      target: callChatLinks },
+  }],
+  ["/v1/web/chat-links/stop", {
+    POST: { method: "POST", innerPath: "/v1/chat-links/stop", keys: { exact: ["id"] }, target: callChatLinks },
+  }],
+
   // Routines, schedules, team and first-week questions
   ["/v1/web/routines", {
     GET: { innerPath: "/v1/routines", query: [], target: callRoutines },
@@ -297,7 +318,8 @@ const SHOP_ROUTES: ReadonlyMap<string, ShopRouteEntry> = new Map([
     POST: {
       method: "POST",
       innerPath: "/v1/routines/allowance",
-      keys: { exact: ["routineId", "scope"] },
+      // `from` and `to` are the night window the owner confirmed; the routine refuses with 409 when it has changed since.
+      keys: { allowed: ["routineId", "scope", "from", "to"], required: ["routineId", "scope"] },
       target: callRoutines,
     },
   }],
@@ -322,7 +344,7 @@ const SHOP_ROUTES: ReadonlyMap<string, ShopRouteEntry> = new Map([
     POST: { method: "POST", innerPath: "/v1/team/member/resume", keys: { exact: ["member"] }, target: callRoutines },
   }],
   ["/v1/web/team/add", {
-    POST: { method: "POST", innerPath: "/v1/team/add", keys: { exact: ["member"] }, target: callRoutines },
+    POST: { method: "POST", innerPath: "/v1/team/add", keys: { allowed: ["member", "addId"], required: ["member"] }, target: callRoutines },
   }],
   ["/v1/web/team/removal", {
     POST: { method: "POST", innerPath: "/v1/team/removal", keys: { exact: ["member"] }, target: callRoutines },
@@ -511,6 +533,7 @@ export async function webSessionRoute(request: Request, url: URL, env: WebSessio
       }, ctx, flags);
     }
 
+    if (url.pathname === "/v1/web/receipt") return await receiptByLink(request, url, env, jar);
     if (url.pathname === "/v1/web/chat/link") return await chatByLink(request, url, env, jar, ctx, flags);
 
     const thread = /^\/v1\/web\/chat\/threads\/([^/]+)$/.exec(url.pathname);
@@ -886,6 +909,41 @@ async function chatByLink(request: Request, url: URL, env: WebSessionEnv, jar: J
   if (response.status === 403 || response.status === 404 || error === "invalid_request") {
     return answer(CHAT_LINK_REFUSED, 404, cookies);
   }
+  return answer(body, response.status, cookies, retryHeader(response));
+}
+
+/// `GET /v1/web/receipt?token=<receipt token>`: reads one payment's receipt for its page (item 331j, receipt.ts). The token
+/// names a workspace and a payment and grants nothing, so the read is `GET /v1/receipt` under the person's own session for
+/// that workspace, which checks in its handler that they are its owner. Every way of being refused answers one 404
+/// `receipt_not_found` with no other word: a token of the wrong shape (refused before any lookup), signed out (the cookies
+/// are still cleared, as every route here does), no session for that workspace, a helper, a removed session, a payment of
+/// another workspace, one never confirmed and one that does not exist. An outage or a limit keeps its own answer, and the
+/// refreshed sign-in cookies, so the page can say it could not read the receipt and try again.
+async function receiptByLink(request: Request, url: URL, env: WebSessionEnv, jar: Jar): Promise<Response> {
+  if (request.method !== "GET") return answer({ error: "method_not_allowed" }, 405);
+  const names = [...url.searchParams.keys()];
+  if (names.length !== 1 || names[0] !== "token") return answer(RECEIPT_REFUSED, 404);
+  const named = parseReceiptToken(url.searchParams.get("token"));
+  if (!named) return answer(RECEIPT_REFUSED, 404);
+  const cookies: string[] = [];
+  if (!(await stillSignedIn(env, jar, cookies))) {
+    const ended = signedOut(env, jar);
+    return answer(RECEIPT_REFUSED, 404, ended.headers.getSetCookie());
+  }
+  const held = await heldFor(jar, named.workspace);
+  if (!held) return answer(RECEIPT_REFUSED, 404, cookies);
+  const sent = inner(url, `/v1/receipt?id=${encodeURIComponent(named.paymentId)}`, "GET", held.token);
+  let response: Response | null;
+  try {
+    response = await receiptRead(sent.request, sent.url, env);
+  } catch {
+    return answer({ error: "web_unavailable" }, 503, cookies);
+  }
+  if (!response) return answer(RECEIPT_REFUSED, 404, cookies);
+  const body = await jsonOf(response);
+  if (response.ok) return answer(body, 200, cookies);
+  if (response.status === 401) return answer(RECEIPT_REFUSED, 404, [...cookies, clearCookie(held.name)]);
+  if (response.status === 403 || response.status === 404 || response.status === 400) return answer(RECEIPT_REFUSED, 404, cookies);
   return answer(body, response.status, cookies, retryHeader(response));
 }
 

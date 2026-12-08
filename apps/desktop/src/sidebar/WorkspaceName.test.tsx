@@ -8,7 +8,9 @@ import { setLang } from "../i18n";
 import { WorkspaceMenu } from "./WorkspaceMenu";
 
 const css = readFileSync(fileURLToPath(new URL("./menu.css", import.meta.url)), "utf8");
-const rule = (sel: string) => css.match(new RegExp(`${sel.replace(/[.]/g, "\\.")}\\s*\\{([^}]*)\\}`))?.[1] ?? "";
+// Escape backslashes along with every regex metacharacter before matching a literal CSS selector.
+const rule = (sel: string) =>
+  css.match(new RegExp(`${sel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\{([^}]*)\\}`))?.[1] ?? "";
 
 describe("the workspace's name in the sidebar", () => {
   it("wraps to two lines and is not forced onto one", () => {

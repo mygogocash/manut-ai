@@ -81,7 +81,7 @@ it("Delete asks with the filename and untracked warning; Cancel writes nothing, 
   actions.ask("delete", file({ tracked: false }));
   const pending = actions.confirm(); await actions.confirm(); await pending;
   expect(remove).toHaveBeenCalledExactlyOnceWith("/lane", "src/a.ts", true);
-  expect(changed).toHaveBeenCalledWith(null); expect(actions.get()).toBeNull();
+  expect(changed).toHaveBeenCalledWith(null, { kind: "delete", path: expect.any(String) }); expect(actions.get()).toBeNull();
 });
 it("a file becoming untracked reopens the Delete warning; path failures preserve the action", async () => {
   const remove = vi.fn().mockRejectedValueOnce(new Error("untracked")).mockResolvedValue(undefined);

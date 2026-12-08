@@ -5,6 +5,7 @@ import { isMacHere } from "../app/keys";
 import { t } from "../i18n";
 import { Icon } from "../ui/icons";
 import { clampPaneWidth, PANE_MAX, PANE_MIN, setPaneWidth, togglePane, usePane } from "./paneState";
+import { setPaneWidthIn, type SizeScope } from "./workspaceSizes";
 
 export function PaneToggle() {
   const { hidden } = usePane();
@@ -13,7 +14,10 @@ export function PaneToggle() {
   return <button type="button" className="ss-toggle" aria-label={label} aria-expanded={!hidden} {...keyedProps(label, key)} onClick={togglePane} data-testid="lane-pane-toggle"><Icon name="panel-right" /></button>;
 }
 
-export function PaneEdge({ width, onDrag }: { width: number | null; onDrag: (width: number | null) => void }) {
+/** The edge between a lane's chat and its pane. Given a `scope` (item 351) the width it sets is that workspace and project's own;
+ *  without one it is the Mac-wide width, as the terminal preview's pane keeps it. */
+export function PaneEdge({ width, onDrag, scope }: { width: number | null; onDrag: (width: number | null) => void; scope?: SizeScope }) {
+  const setWidth = (w: number | null, at = scope) => (at ? setPaneWidthIn(at, w) : setPaneWidth(w));
   const edge = useRef<HTMLDivElement>(null);
   const [measured, setMeasured] = useState(width ?? 380);
   useEffect(() => {
@@ -25,11 +29,12 @@ export function PaneEdge({ width, onDrag }: { width: number | null; onDrag: (wid
     observer.observe(pane);
     return () => observer.disconnect();
   }, []);
-  const start = useRef<{ x: number; width: number } | null>(null);
+  // A drag writes to the project it began in, even if another lane is shown by the time it ends (rule 4).
+  const start = useRef<{ x: number; width: number; scope?: SizeScope } | null>(null);
   const latest = useRef<number | null>(null);
   const actual = (el: HTMLElement) => el.parentElement?.querySelector<HTMLElement>(".lpane")?.getBoundingClientRect().width ?? width ?? 380;
   const end = () => {
-    if (start.current && latest.current !== null) setPaneWidth(latest.current);
+    if (start.current && latest.current !== null) setWidth(latest.current, start.current.scope);
     start.current = null;
     latest.current = null;
     onDrag(null);
@@ -41,7 +46,7 @@ export function PaneEdge({ width, onDrag }: { width: number | null; onDrag: (wid
       if (e.button !== 0) return;
       e.preventDefault();
       e.currentTarget.setPointerCapture?.(e.pointerId);
-      start.current = { x: e.clientX, width: actual(e.currentTarget) };
+      start.current = { x: e.clientX, width: actual(e.currentTarget), scope };
     }}
     onPointerMove={(e) => {
       if (!start.current) return;
@@ -49,12 +54,12 @@ export function PaneEdge({ width, onDrag }: { width: number | null; onDrag: (wid
       onDrag(latest.current);
     }}
     onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end}
-    onDoubleClick={() => setPaneWidth(null)}
+    onDoubleClick={() => setWidth(null)}
     onKeyDown={(e) => {
-      if (e.key === "Enter") { e.preventDefault(); setPaneWidth(null); }
+      if (e.key === "Enter") { e.preventDefault(); setWidth(null); }
       else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
         e.preventDefault();
-        setPaneWidth(actual(e.currentTarget) + (e.key === "ArrowLeft" ? 1 : -1) * (e.shiftKey ? 64 : 16));
+        setWidth(actual(e.currentTarget) + (e.key === "ArrowLeft" ? 1 : -1) * (e.shiftKey ? 64 : 16));
       }
     }}
   />;

@@ -23,6 +23,7 @@ import { runtimeKind } from "../runtime";
 import { shownId } from "../ui/face";
 import { Modes, Toggle } from "./window/controls";
 import { SoundsRows } from "./SoundsRows";
+import { NotifyStatus } from "./NotifyStatus";
 import { reasoningLabel } from "../chat/model/levels";
 import { APP_PAGES, HOOD_PAGES, LIST_ICON, inHood } from "./pages";
 import { GROUPS, mayOpen, pagesOf, type Viewer } from "./window/groups";
@@ -158,6 +159,15 @@ export default function Settings({ page }: SlotProps["settings"]) {
     body.current?.scrollTo?.({ top: 0 });
   }, [query]);
   useEffect(() => () => scopeTo(null), []);
+  // When Settings resolves lazily inside an already-mounted SettingsWindow, SettingsWindow focused its own dialog box
+  // while the tab list was still loading. Move focus onto the selected tab once mounted so arrow keys work right away,
+  // without stealing focus if a sub-page or the user has already focused another control inside the window.
+  useEffect(() => {
+    const win = document.querySelector<HTMLElement>('[data-testid="settings-window"]');
+    if (win && document.activeElement === win) {
+      win.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
+    }
+  }, []);
   const sought = useRef<string | null>(null);
   const was = useRef(marked);
   useEffect(() => {
@@ -823,6 +833,7 @@ function GeneralPage() {
         <SavedRow title={t("set.notify")} hint={t("set.notifyHint")}>
           <NotifySeg />
         </SavedRow>
+        <NotifyStatus />
         <SavedRow title={t("set.notifyErrors")} hint={t("set.notifyErrorsHint")}>
           <NotifyErrorsSeg />
         </SavedRow>

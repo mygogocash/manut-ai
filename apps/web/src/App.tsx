@@ -1,7 +1,7 @@
-import { useEffect, useMemo } from "react";
-import { ApiProvider, createApi, type ApiSetup } from "./api";
-import { APP_SIGN_IN_OFF, DEMO_DELETION_TOKENS, DEMO_JOIN_TOKENS, DEMO_SHARED_TOKENS, DEMO_TOKENS, PRACTICE_OWNER_CODES } from "./api/fake";
-import { OwnerApp } from "./app/OwnerApp";
+import { useEffect } from "react";
+import { ApiProvider, type ApiSetup } from "./api";
+import { ApiGate } from "./api/ApiGate";
+import { APP_SIGN_IN_OFF, DEMO_DELETION_TOKENS, DEMO_JOIN_TOKENS, DEMO_SHARED_TOKENS, DEMO_TOKENS, PRACTICE_OWNER_CODES } from "./api/practiceConstants";
 import { ApprovePage } from "./approve/ApprovePage";
 import { DeletePage } from "./delete/DeletePage";
 import { loadBrandFonts } from "./fonts";
@@ -10,16 +10,20 @@ import { DEMO_OPEN_TOKENS } from "./open/demo";
 import { OpenChatPage, OpenPage } from "./open/OpenPage";
 import { PRACTICE_CHAT, PRACTICE_HELPED_CHAT } from "./api/practiceChatLink";
 import { openPath } from "./open/chatLink";
-import { OpsConsole } from "./ops/OpsConsole";
 import { PaidPage } from "./paid/PaidPage";
 import { DEMO_RECEIPT_TOKENS } from "./receipt/demo";
 import { ReceiptPage } from "./receipt/ReceiptPage";
 import { Link, matchRoute, usePathname } from "./router";
 import { SharedChatPage } from "./shared/SharedChatPage";
 import { BrandMark, useColorScheme } from "./ui/marks";
+import { LazyOpsConsole, LazyOwnerApp } from "./lazyRoutes";
 
 export function App({ setup }: { setup?: ApiSetup }) {
-  const api = useMemo(() => setup ?? createApi(), [setup]);
+  // Practice mode's fake API is a chunk of its own, so the pages wait for it there and only there (api/ApiGate.tsx).
+  return <ApiGate {...(setup ? { setup } : {})}>{(api) => <Pages api={api} />}</ApiGate>;
+}
+
+function Pages({ api }: { api: ApiSetup }) {
   const route = matchRoute(usePathname());
   // The join page asks no other origin for anything, its fonts included (fonts.ts); every other page has the brand's.
   const joining = route.name === "join";
@@ -37,18 +41,18 @@ export function App({ setup }: { setup?: ApiSetup }) {
       ) : route.name === "shared" ? (
         <SharedChatPage key={route.token} token={route.token} />
       ) : route.name === "ops" ? (
-        <OpsConsole />
+        <LazyOpsConsole />
       ) : route.name === "app" ? (
-        <OwnerApp />
+        <LazyOwnerApp />
       ) : route.name === "openChat" ? (
         // A chat link's hand-off page (item 331b), live and in practice: it reads nothing and opens the chat only where the
         // API lets the visitor see it.
         <OpenChatPage key={route.ref ? openPath(route.ref) : "none"} chat={route.ref} />
       ) : route.name === "paid" ? (
         <PaidPage />
-      ) : route.name === "receipt" && api.mode === "fake" ? (
-        // The receipt and the hand-off to the app are previews of the drawn pages, with sample data only: no live link opens
-        // them, and a live environment answers their paths as any other that does not exist (receipt/demo.ts, open/OpenPage.tsx).
+      ) : route.name === "receipt" ? (
+        // A receipt, in practice from sample data and live (item 331j) from the API's read for a signed-in owner. The hand-off
+        // below is still a preview of the drawn page, with sample data only (open/OpenPage.tsx).
         <ReceiptPage key={route.token} token={route.token} />
       ) : route.name === "open" && api.mode === "fake" ? (
         <OpenPage key={route.token} token={route.token} />

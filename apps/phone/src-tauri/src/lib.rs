@@ -128,14 +128,27 @@ mod tests {
     }
 
     #[test]
-    fn registers_the_offline_plugin_and_its_permission_opens_its_six_commands_and_nothing_else() {
+    fn registers_the_offline_plugin_and_its_permission_opens_its_eight_commands_and_nothing_else() {
         assert_eq!(tauri_plugin_manut_offline::init::<tauri::Wry>().name(), "manut-offline");
         assert!(include_str!("lib.rs").contains(".plugin(tauri_plugin_manut_offline::init())"));
         assert!(include_str!("../capabilities/default.json").contains("\"manut-offline:default\""));
         let default = include_str!("../offline/permissions/default.toml");
         let allowed: Vec<&str> = default.split('"').filter(|s| s.starts_with("allow-")).collect();
-        assert_eq!(allowed, ["allow-status", "allow-turn-on", "allow-turn-off", "allow-clear", "allow-put", "allow-read"]);
-        assert!(include_str!("../offline/build.rs").contains(r#"&["status", "turn_on", "turn_off", "clear", "put", "read"]"#));
+        assert_eq!(
+            allowed,
+            [
+                "allow-status",
+                "allow-turn-on",
+                "allow-turn-off",
+                "allow-clear",
+                "allow-put",
+                "allow-read",
+                "allow-pending-removals",
+                "allow-save-pending-removals",
+            ]
+        );
+        assert!(include_str!("../offline/build.rs")
+            .contains(r#"&["status", "turn_on", "turn_off", "clear", "put", "read", "pending_removals", "save_pending_removals"]"#));
         // The copy is the only thing kept on purpose; the web view itself stays incognito (Gate G5).
         assert!(include_str!("../tauri.conf.json").contains("\"incognito\": true"));
     }

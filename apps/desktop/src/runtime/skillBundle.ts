@@ -145,7 +145,7 @@ const SPACE = "[\\t \\u00a0\\u1680\\u2000-\\u200a\\u202f\\u205f\\u3000\\ufeff]";
 const BANG_TICK = new RegExp(`!${SPACE}*[\`$]`);
 /** A fence of three or more backticks or tildes whose word starts with `!`, or with a `$` an argument could make one: the
  *  many-line form of the same. */
-const BANG_FENCE = new RegExp(`(\`{3,}|~{3,})${SPACE}*[!$]`);
+const BANG_FENCE = new RegExp(`(?:\`\`\`|~~~)${SPACE}*[!$]`);
 /** Whether `text` holds a command Claude Code would run as the skill loads ([`BANG_TICK`], [`BANG_FENCE`]). */
 const runsOnLoad = (text: string): boolean => BANG_TICK.test(text) || BANG_FENCE.test(text);
 /** One plain setting at the top: a name of letters, digits, `_` and `-`, then a colon and a space or the line's end, and what

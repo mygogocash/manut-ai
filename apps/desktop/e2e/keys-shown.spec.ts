@@ -6,7 +6,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { usePlatform } from "./term-find-helpers";
-import { chatOpen, openCode, shortcutsPage } from "./start";
+import { codeTab, chatOpen, openCode, shortcutsPage } from "./start";
 import { MOCK_PORT } from "./mockPort";
 
 const MOCK = MOCK_PORT;
@@ -78,7 +78,7 @@ test("⌘/ opens the key sheet over the page: every key by group, a search that 
   const settable = await page.locator('[data-row^="key:"]').count();
   expect(settable).toBeGreaterThanOrEqual(12);
   await expect(page.locator("[data-testid=keysheet-change]")).toHaveCount(settable);
-  await expect(sheet.locator('[data-row="key:search"]').getByTestId("keysheet-keys")).toHaveText(shown("K"));
+  await expect(sheet.locator('[data-row="key:search"]').getByTestId("keysheet-keys")).toHaveText(shown("K") + (shown("P").startsWith("⌘") ? "⇧⌘P" : "Ctrl+Shift+P")); // ⌘K, and ⇧⌘P as an editor opens its commands (item 354)
   await expect(sheet.locator('[data-row="key:key-sheet"]').getByTestId("keysheet-keys")).toHaveText(shown("/"));
   for (const [action, label, key] of [["nav-back", "Go back", "["], ["nav-forward", "Go forward", "]"]]) {
     const row = page.getByTestId("keysheet-group-go").locator(`[data-row="key:${action}"]`);
@@ -226,6 +226,8 @@ test("an empty Code page shows the + menu's key beside what opens it: New lane, 
   await expect(lanes).toBeVisible();
   expect(await capsOf(lanes.getByTestId("lanes-band"))).toEqual(capsShift("N"));
   await expect(page.getByTestId("lane-new")).toHaveAttribute("title", new RegExp(`\\(${esc(shownShift("N"))}\\)$`));
+  // the empty terminals' row is on the Developer view's Terminals tab (item 351)
+  await codeTab(page, "terminals");
   const start = page.getByTestId("session-start");
   await expect(start).toBeVisible();
   expect(await capsOf(start)).toEqual(capsShift("N"));

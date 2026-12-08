@@ -13,7 +13,7 @@ import { BUDDY_MODES } from "../../runtime/mock/buddy";
 import { addAt, folderLabel, matchMembers, mentionAt, putMention, withAction, withFolders } from "./context";
 import { ApprovalRows, DialRows } from "./ApprovalMenu";
 import { ModelMenu } from "./ModelMenu";
-import { boxLabel, boxOn, teammates } from "./AgentBox";
+import { boxLabel, boxLevels, boxOn, teammates } from "./AgentBox";
 
 afterEach(() => setLang("en"));
 
@@ -73,14 +73,47 @@ describe("Add context: a mention, an action, a folder", () => {
 describe("the approval menu", () => {
   const rows = (html: string, id: string) => [...html.matchAll(new RegExp(`data-testid="${id}-opt" data-mode="([^"]+)"`, "g"))].map((m) => m[1]);
 
-  it("offers Buddy asking first and planning first only, in plain words, and never a level that skips asking", () => {
-    expect(BUDDY_MODES).toEqual(["default", "plan"]);
-    const html = renderToString(
-      createElement(ApprovalRows, { modes: BUDDY_MODES, current: "default", live: true, onPick: vi.fn(), hint: (m: string) => t(m === "plan" ? "box.hint.plan" : "box.hint.ask"), foot: t("box.buddyFoot", { agent: "Claude Code" }), testId: "box-approval" }),
+  /** Buddy's menu as AgentBox.tsx draws it: the agent named, its own plain words under each level. */
+  const buddyRows = (modes: readonly string[]) =>
+    renderToString(
+      createElement(ApprovalRows, {
+        modes,
+        agent: "claude",
+        current: "default",
+        live: true,
+        onPick: vi.fn(),
+        hint: (m: string) => t(({ default: "box.hint.ask", plan: "box.hint.plan", auto: "box.hint.auto", bypassPermissions: "box.hint.bypass" } as const)[m as "plan"]),
+        foot: t("box.buddyFoot", { agent: "Claude Code" }),
+        testId: "box-approval",
+      }),
     );
-    expect(rows(html, "box-approval")).toEqual(["default", "plan"]);
-    for (const words of ["Ask", "Plan", "Asks you before it changes, sends or runs anything", "changes nothing until you say yes", "except for what your own Claude Code settings already allow"]) expect(html).toContain(words);
-    expect(html).not.toMatch(/acceptEdits|Accept edits|bypass|skip|danger|dontAsk/i);
+
+  it("item 356: offers Buddy Ask, Plan, Auto and Bypass in plain words, Bypass with the warning mark, and never Accept edits", () => {
+    expect(BUDDY_MODES).toEqual(["default", "plan", "auto", "bypassPermissions"]);
+    const html = buddyRows(BUDDY_MODES);
+    expect(rows(html, "box-approval")).toEqual(["default", "plan", "auto", "bypassPermissions"]);
+    for (const words of ["Ask", "Plan", "Auto", "Bypass", "Asks you before it changes, sends or runs anything", "changes nothing until you say yes", "Does what it judges safe without asking; asks you for the rest", "Asks nothing: commands, files, the internet and your MCP servers&#x27; tools all run", "At Ask and Plan, Claude Code asks before it acts"]) expect(html).toContain(words);
+    expect(html).toMatch(/ss-mode-row skip"[^>]*data-mode="bypassPermissions"/);
+    expect(html).not.toMatch(/acceptEdits|Accept edits|danger|dontAsk|skip-permissions/i);
+  });
+
+  it("item 356: names the four levels in every language, the modes' names kept in English", () => {
+    const hints: Record<string, string[]> = {
+      ja: ["安全と判断したものは確認せずに行い", "何も確認しません"],
+      ko: ["안전하다고 판단한 것은 묻지 않고", "아무것도 묻지 않습니다"],
+      zh: ["它判断安全的操作直接做", "什么都不问"],
+    };
+    for (const [lang, words] of Object.entries(hints)) {
+      setLang(lang as "ja");
+      const html = buddyRows(BUDDY_MODES);
+      expect(rows(html, "box-approval")).toEqual(["default", "plan", "auto", "bypassPermissions"]);
+      for (const w of [...words, "Ask", "Plan", "Auto", "Bypass"]) expect(html, lang).toContain(w);
+    }
+  });
+
+  it("item 356: Home's box, for a chat it has not made yet, never offers Bypass", () => {
+    expect(boxLevels(BUDDY_MODES, true)).toEqual(["default", "plan", "auto"]);
+    expect(boxLevels(BUDDY_MODES, false)).toEqual(["default", "plan", "auto", "bypassPermissions"]);
   });
 
   it("offers Kit the agent's own presets, then the dial for the project, where going live asks at every level", () => {
@@ -103,11 +136,20 @@ describe("the approval menu", () => {
         }),
       }),
     );
-    expect(rows(html, "session-mode")).toEqual(["default", "plan", "acceptEdits"]);
+    expect(rows(html, "session-mode")).toEqual(["default", "plan", "acceptEdits", "auto", "bypassPermissions"]);
     for (const l of KIT_LEVELS) expect(html).toContain(`data-testid="kit-box-level-${l}"`);
     expect(html).toMatch(/data-testid="kit-box-level-edits_alone"[^>]*aria-pressed="true"|aria-pressed="true"[^>]*data-testid="kit-box-level-edits_alone"/);
     for (const words of ["How much Kit does alone · shop", "Kit edits files alone.", "Going live always asks, at every level."]) expect(html).toContain(words);
-    expect(html).not.toMatch(/bypass|danger|skip/i);
+    // Bypass is on offer since item 355, its own line saying what it does; nothing names Claude Code's own flags or dontAsk
+    expect(html).toContain("Asks nothing: commands, pushes and network calls run");
+    expect(html).not.toMatch(/danger|dontAsk|skip-permissions/i);
+  });
+  it("item 355: with the agent named, Claude Code's Auto is its own and Bypass leads with the warning mark", () => {
+    const html = renderToString(createElement(ApprovalRows, { modes: modesOf("claude"), agent: "claude", current: "default", live: true, onPick: vi.fn(), testId: "session-mode" }));
+    expect(html).toContain("Runs what it judges safe; asks for the rest");
+    expect(html).not.toContain("Auto in folder");
+    expect(html).toMatch(/class="ss-item ss-mode-row skip"[^>]*data-mode="bypassPermissions"/);
+    expect(html.match(/ss-mode-row skip/g)).toHaveLength(1);
   });
 });
 

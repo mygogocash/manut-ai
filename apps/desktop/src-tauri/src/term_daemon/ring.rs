@@ -293,7 +293,7 @@ mod tests {
             let mut ring = TerminalRing::new(cap).unwrap();
             ring.push(b"\x1b[?200");
             ring.push(b"4h\n");
-            ring.push(&vec![b'x'; 100]);
+            ring.push(&[b'x'; 100]);
             assert!(ring.mode_snapshot().is_enabled(2004));
             assert!(ring.bytes().is_empty());
             assert_eq!(ring.dropped(), 109);

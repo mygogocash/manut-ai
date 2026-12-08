@@ -105,11 +105,15 @@ async function mintSession(tenant: string, deviceId: string, email: string | und
   const refresh = randomToken();
   const csrf = randomToken();
   const kept = email ? { email } : {};
+  const [accessHash, refreshHash, csrfHash] = await Promise.all([
+    sha256Hex(access),
+    sha256Hex(refresh),
+    sha256Hex(csrf),
+  ]);
   return {
     access, refresh, csrf,
-    session: { tenant, deviceId, exp: now + ACCESS_TTL_SECONDS, refreshHash: await sha256Hex(refresh),
-      csrfHash: await sha256Hex(csrf), ...kept },
-    grant: { accessHash: await sha256Hex(access), tenant, deviceId, exp: now + REFRESH_TTL_SECONDS, born: now, ...kept },
+    session: { tenant, deviceId, exp: now + ACCESS_TTL_SECONDS, refreshHash, csrfHash, ...kept },
+    grant: { accessHash, tenant, deviceId, exp: now + REFRESH_TTL_SECONDS, born: now, ...kept },
   };
 }
 
@@ -123,8 +127,14 @@ function sessionWrites(minted: Minted, generation: number): Record<string, Sessi
   };
 }
 
+/// Every client-facing auth response sets `cache-control: no-store` so access tokens, refresh tokens, CSRF tokens, and
+/// sign-in outcomes are never retained by shared or browser caches.
+function noStoreJson(data: unknown, status = 200, extra: Record<string, string> = {}): Response {
+  return Response.json(data, { status, headers: { "cache-control": "no-store", ...extra } });
+}
+
 function sessionAnswer(minted: Minted): Response {
-  return Response.json({
+  return noStoreJson({
     accessToken: minted.access,
     refreshToken: minted.refresh,
     csrf: minted.csrf,
@@ -254,7 +264,7 @@ export class AuthObject extends DurableObject {
   private async exchange(request: Request): Promise<Response> {
     let body: { provider?: unknown; identityToken?: unknown; nonce?: unknown; deviceId?: unknown; authorizationCode?: unknown };
     const exchanged = await readJsonBody<typeof body>(request, MAX_BODY_BYTES);
-    if (!exchanged.ok) return Response.json({ error: exchanged.error }, { status: exchanged.status });
+    if (!exchanged.ok) return noStoreJson({ error: exchanged.error }, exchanged.status);
     body = exchanged.value;
     if (body !== null && typeof body === "object" && body.provider === "email") return this.exchangeEmail(body);
     if (
@@ -269,12 +279,12 @@ export class AuthObject extends DurableObject {
       // rather than dropped.
       (body.authorizationCode !== undefined && !isAuthorizationCode(body.authorizationCode))
     ) {
-      return Response.json({ error: "invalid_request" }, { status: 400 });
+      return noStoreJson({ error: "invalid_request" }, 400);
     }
     // The test key's private half is committed, so it is honoured only on a test Worker (test-origin.ts).
     const testKeys = testWorker(this.authEnv) ? this.authEnv.TEST_JWKS_JSON : undefined;
     if (!this.authEnv.APPLE_CLIENT_ID && !testKeys) {
-      return Response.json({ error: "identity_not_configured" }, { status: 400 });
+      return noStoreJson({ error: "identity_not_configured" }, 400);
     }
     let tenant: string;
     let identityExpiry: number;
@@ -289,10 +299,13 @@ export class AuthObject extends DurableObject {
       identityExpiry = identity.exp;
       email = identity.email;
     } catch {
-      return Response.json({ error: "invalid_identity" }, { status: 401 });
+      return noStoreJson({ error: "invalid_identity" }, 401);
     }
-    const minted = await mintSession(tenant, body.deviceId, email);
-    const usedKey = `used:${await sha256Hex(body.identityToken)}`;
+    const [minted, usedHash] = await Promise.all([
+      mintSession(tenant, body.deviceId, email),
+      sha256Hex(body.identityToken),
+    ]);
+    const usedKey = `used:${usedHash}`;
     // Verification can suspend; consuming the token and issuing its session are one
     // transaction, so concurrent devices cannot both exchange the same signed identity.
     const issued = await this.ctx.storage.transaction(async (storage) => {
@@ -303,7 +316,7 @@ export class AuthObject extends DurableObject {
       await alarmBy(storage, identityExpiry);
       return true;
     });
-    if (!issued) return Response.json({ error: "invalid_identity" }, { status: 401 });
+    if (!issued) return noStoreJson({ error: "invalid_identity" }, 401);
     if (isAuthorizationCode(body.authorizationCode)) await this.keepAppleToken(tenant, body.authorizationCode);
     return sessionAnswer(minted);
   }
@@ -334,19 +347,21 @@ export class AuthObject extends DurableObject {
   /// without one is refused before anything is kept.
   private async emailCode(request: Request): Promise<Response> {
     const parsed = await readJsonBody<unknown>(request, MAX_BODY_BYTES);
-    if (!parsed.ok) return Response.json({ error: parsed.error }, { status: parsed.status });
+    if (!parsed.ok) return noStoreJson({ error: parsed.error }, parsed.status);
     const address = codeRequestAddress(parsed.value);
-    if (!address) return Response.json({ error: "invalid_request" }, { status: 400 });
+    if (!address) return noStoreJson({ error: "invalid_request" }, 400);
     const sender = emailSignIn(this.authEnv);
-    if (!sender) return Response.json({ error: "email_not_configured" }, { status: 400 });
+    if (!sender) return noStoreJson({ error: "email_not_configured" }, 400);
     const source = codeSource(request.headers.get("x-code-source"));
-    if (!source) return Response.json({ error: "invalid_request" }, { status: 400 });
+    if (!source) return noStoreJson({ error: "invalid_request" }, 400);
     const secret = this.authEnv.APPROVAL_LINK_SECRET;
     const account = await emailAccount(address);
     const code = sixDigitCode();
-    const mac = await macEmailCode(secret, account, code);
-    const [fromHere, fromAnywhere] = await Promise.all([
-      macCodeSource(secret, source, account), macCodeSource(secret, source)]);
+    const [mac, fromHere, fromAnywhere] = await Promise.all([
+      macEmailCode(secret, account, code),
+      macCodeSource(secret, source, account),
+      macCodeSource(secret, source),
+    ]);
     const key = codeKey(account);
     // The limits are read and the new code stored and counted in one transaction, so two requests for one address at
     // once send one code, and the day's count never misses a send. The day's limits come first: they are the same for
@@ -362,11 +377,11 @@ export class AuthObject extends DurableObject {
       return decision;
     });
     if (!decided.ok) {
-      return Response.json({ error: decided.error, retryAfter: decided.retryAfter },
-        { status: decided.status, headers: { "retry-after": String(decided.retryAfter) } });
+      return noStoreJson({ error: decided.error, retryAfter: decided.retryAfter },
+        decided.status, { "retry-after": String(decided.retryAfter) });
     }
     this.ctx.waitUntil(deliver(sender, codeEmail(address, code)));
-    return Response.json({ sent: true, expiresIn: CODE_TTL_SECONDS, resendIn: RESEND_SECONDS });
+    return noStoreJson({ sent: true, expiresIn: CODE_TTL_SECONDS, resendIn: RESEND_SECONDS });
   }
 
   /// Signs in with a code sent by email (email-code.ts). The tenant is `email:` and the SHA-256 of the address, and the
@@ -376,12 +391,14 @@ export class AuthObject extends DurableObject {
   /// stores the session, so of two devices racing with one code, exactly one is signed in.
   private async exchangeEmail(body: unknown): Promise<Response> {
     const asked = emailExchange(body);
-    if (!asked) return Response.json({ error: "invalid_request" }, { status: 400 });
-    if (!emailSignIn(this.authEnv)) return Response.json({ error: "email_not_configured" }, { status: 400 });
+    if (!asked) return noStoreJson({ error: "invalid_request" }, 400);
+    if (!emailSignIn(this.authEnv)) return noStoreJson({ error: "email_not_configured" }, 400);
     const account = await emailAccount(asked.address);
     const tenant = emailTenant(account);
-    const tried = await macEmailCode(this.authEnv.APPROVAL_LINK_SECRET, account, asked.code);
-    const minted = await mintSession(tenant, asked.deviceId, asked.address);
+    const [tried, minted] = await Promise.all([
+      macEmailCode(this.authEnv.APPROVAL_LINK_SECRET, account, asked.code),
+      mintSession(tenant, asked.deviceId, asked.address),
+    ]);
     const key = codeKey(account);
     const outcome = await this.ctx.storage.transaction(async (storage) => {
       const result = tryCode(readCodeRecord(await storage.get(key)), (mac) => timingSafeEqual(mac, tried),
@@ -396,9 +413,9 @@ export class AuthObject extends DurableObject {
     });
     if (outcome.kind === "right") return sessionAnswer(minted);
     if (outcome.kind === "wrong") {
-      return Response.json({ error: "wrong_code", triesLeft: outcome.triesLeft }, { status: 401 });
+      return noStoreJson({ error: "wrong_code", triesLeft: outcome.triesLeft }, 401);
     }
-    return Response.json({ error: "code_ended" }, { status: 401 });
+    return noStoreJson({ error: "code_ended" }, 401);
   }
 
   /// One alarm covers consumed identities and email sign-in records together; no token, code or claim body is stored.
@@ -453,35 +470,37 @@ export class AuthObject extends DurableObject {
   private async refresh(request: Request): Promise<Response> {
     let body: { refreshToken?: unknown; deviceId?: unknown };
     const refreshed = await readJsonBody<typeof body>(request, MAX_BODY_BYTES);
-    if (!refreshed.ok) return Response.json({ error: refreshed.error }, { status: refreshed.status });
+    if (!refreshed.ok) return noStoreJson({ error: refreshed.error }, refreshed.status);
     body = refreshed.value;
     if (typeof body.refreshToken !== "string" || typeof body.deviceId !== "string") {
-      return Response.json({ error: "invalid_request" }, { status: 400 });
+      return noStoreJson({ error: "invalid_request" }, 400);
     }
-    const presentedHash = await sha256Hex(body.refreshToken);
     const access = randomToken();
     const refresh = randomToken();
     const csrf = randomToken();
-    const accessHash = await sha256Hex(access);
-    const refreshHash = await sha256Hex(refresh);
-    const csrfHash = await sha256Hex(csrf);
+    const [presentedHash, accessHash, refreshHash, csrfHash] = await Promise.all([
+      sha256Hex(body.refreshToken),
+      sha256Hex(access),
+      sha256Hex(refresh),
+      sha256Hex(csrf),
+    ]);
     // Reading the grant, checking the wipe and rotating both credentials must
     // commit together. A wipe racing this call either invalidates its new pair
     // or makes this transaction refuse the old generation.
     return this.ctx.storage.transaction(async (storage) => {
       const grant = await storage.get<RefreshRec>(`srt:${presentedHash}`);
       if (!grant || grant.deviceId !== body.deviceId) {
-        return Response.json({ error: "invalid_grant" }, { status: 401 });
+        return noStoreJson({ error: "invalid_grant" }, 401);
       }
       const now = Date.now() / 1000;
       const generation = wipeGeneration(await storage.get(`wiped:${grant.tenant}`));
       await storage.delete([`sat:${grant.accessHash}`, `srt:${presentedHash}`, sessionIndexKey(grant.tenant, presentedHash)]);
       if (grant.exp <= now || wipeGeneration(grant.wipeGeneration) !== generation) {
-        return Response.json({ error: "invalid_grant" }, { status: 401 });
+        return noStoreJson({ error: "invalid_grant" }, 401);
       }
       const born = grant.born ?? now;
       if (now - born > REFRESH_ABSOLUTE_TTL_SECONDS) {
-        return Response.json({ error: "session_expired" }, { status: 401 });
+        return noStoreJson({ error: "session_expired" }, 401);
       }
       const email = grant.email ? { email: grant.email } : {};
       const session: SessionRec = { tenant: grant.tenant, deviceId: grant.deviceId,
@@ -492,19 +511,19 @@ export class AuthObject extends DurableObject {
       await storage.put({ [`sat:${accessHash}`]: session, [`srt:${refreshHash}`]: next,
         [sessionIndexKey(grant.tenant, refreshHash)]: row });
       await alarmBy(storage, session.exp);
-      return Response.json({ accessToken: access, refreshToken: refresh, csrf,
+      return noStoreJson({ accessToken: access, refreshToken: refresh, csrf,
         expiresIn: ACCESS_TTL_SECONDS, tenant: grant.tenant });
     });
   }
 
   private async revoke(request: Request): Promise<Response> {
     const header = request.headers.get("authorization") ?? "";
-    if (!header.startsWith("Bearer ")) return Response.json({ error: "unauthorized" }, { status: 401 });
+    if (!header.startsWith("Bearer ")) return noStoreJson({ error: "unauthorized" }, 401);
     const accessHash = await sha256Hex(header.slice("Bearer ".length));
     const session = await this.ctx.storage.get<SessionRec>(`sat:${accessHash}`);
-    if (!session) return Response.json({ error: "invalid_session" }, { status: 401 });
+    if (!session) return noStoreJson({ error: "invalid_session" }, 401);
     await this.forget(accessHash, session.refreshHash, session.tenant);
-    return Response.json({ revoked: true });
+    return noStoreJson({ revoked: true });
   }
 
   private async verify(request: Request): Promise<Response> {
@@ -561,7 +580,7 @@ export class AuthObject extends DurableObject {
     const session = await this.ctx.storage.get<SessionRec>(`sat:${accessHash}`);
     if (!session || session.exp <= Date.now() / 1000) return Response.json({ ok: false });
     if (!session.csrfHash) return Response.json({ ok: false });
-    return Response.json({ ok: (await sha256Hex(body.csrf)) === session.csrfHash });
+    return Response.json({ ok: timingSafeEqual(await sha256Hex(body.csrf), session.csrfHash) });
   }
 
   /// Account-level company-creation entitlement. Absent means not entitled:

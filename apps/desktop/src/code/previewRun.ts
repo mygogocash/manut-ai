@@ -154,13 +154,17 @@ export const startedRun = (run: PreviewRun, id: number): PreviewRun => (isLive(r
 /** The shell would not start it, and why. */
 export const refusedRun = (run: PreviewRun, why: string): PreviewRun => ({ ...run, phase: "failed", id: null, why });
 
+/** Whether any of `lines` prints an address (a scheme, `://` and something after it), once its escapes are taken out. The run and
+ *  the adoption's buffer both ask this, so what the buffer keeps apart is exactly what the run would have counted. */
+export const printsAddress = (lines: readonly string[]): boolean => lines.some((line) => /\b[a-z][a-z0-9+.-]*:\/\/\S+/i.test(withoutEscapes(line)));
+
 /** It printed `lines`. They are kept as a person reads them, the last `TAIL` of them; while it is starting (or quiet) the first
  *  address of this computer among them (`findDevUrl`) is where it runs. Nothing is taken after it ended. */
 export function linesRun(run: PreviewRun, lines: readonly string[]): PreviewRun {
   if (!isLive(run) || lines.length === 0) return run;
   const plain = lines.map(withoutEscapes);
   const kept = [...run.lines, ...plain].slice(-TAIL);
-  const printedAddress = run.printedAddress || plain.some(line => /\b[a-z][a-z0-9+.-]*:\/\/\S+/i.test(line));
+  const printedAddress = run.printedAddress || printsAddress(plain);
   const found = run.url === null && (run.phase === "starting" || run.phase === "quiet") ? findDevUrl(lines) : null;
   return found ? { ...run, lines: kept, printedAddress, url: found.url, phase: "running" } : { ...run, lines: kept, printedAddress };
 }
@@ -178,6 +182,36 @@ export function exitRun(run: PreviewRun, code: number | null, stopped: boolean):
 /** At `now`: a preview that runs and printed no address within `wait` of its Start is no longer said to be starting. */
 export function waitedRun(run: PreviewRun, now: number, wait: number = START_WAIT_MS): PreviewRun {
   return run.phase === "starting" && run.id !== null && now - run.since >= wait ? { ...run, phase: "quiet" } : run;
+}
+
+/** How an adopted preview had already ended while no page listened. */
+export interface PreviewExit {
+  code: number | null;
+  stopped: boolean;
+}
+
+/** Rebuilds a lane's run from what the shell kept across a webview reload: early URL-bearing lines are scanned first so a
+ *  loopback address (or a refused address blocking listener fallback) survives past the 200-line tail, then the tail lines are
+ *  kept verbatim, and an exit that occurred while detached transitions the run to stopped or ended. */
+export function adoptedRun(input: {
+  id: number;
+  label: string;
+  since: number;
+  urlLines: readonly string[];
+  lines: readonly string[];
+  exit: PreviewExit | null;
+  now: number;
+  wait?: number;
+}): PreviewRun {
+  let run = startedRun(startingRun(input.label, input.since), input.id);
+  // Early URL lines recover the printed address or refused-address marker without displacing the newest tail lines.
+  if (input.urlLines.length > 0) {
+    const scanned = linesRun(run, input.urlLines);
+    run = { ...scanned, lines: [] };
+  }
+  if (input.lines.length > 0) run = linesRun(run, input.lines);
+  if (input.exit) return exitRun(run, input.exit.code, input.exit.stopped);
+  return waitedRun(run, input.now, input.wait ?? START_WAIT_MS);
 }
 
 /** The last lines the view shows, each with any key hidden by the app's one masker: a dev server can print anything. */
@@ -204,6 +238,7 @@ export function whyWords(why: string): { key: Key; vars?: Record<string, string>
     changed: "lane.preview.why.changed",
     running: "lane.preview.why.running",
     unsupported: "lane.preview.why.unsupported",
+    unconfirmed: "lane.preview.why.unconfirmed",
   };
   if (Object.prototype.hasOwnProperty.call(codes, why)) return { key: codes[why] };
   const missing = /^missing:(pnpm|yarn|bun|npm)$/.exec(why);

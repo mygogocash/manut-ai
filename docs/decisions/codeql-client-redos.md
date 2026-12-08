@@ -1,0 +1,5 @@
+# CodeQL alert #69: replace trailing-slash regex in mobile cloud client
+
+| Date | Decision | Why | By | Undo by |
+| --- | --- | --- | --- | --- |
+| 8 Dec 2026 | Replace `options.origin.replace(/\/+$/, "")` in `webTransport` (`packages/mobile-ui/src/cloud/client.ts`) with a backward `charCodeAt` loop stripping trailing `/` bytes (`charCode === 47`). | GitHub CodeQL alert `#69` (`high`, `js/polynomial-redos`) flagged `/\/+$/` because an unanchored `+` quantifier before `$` backtracks quadratically on long runs of `/` that do not sit at the end of the string. Scanning backward from `options.origin.length` strips trailing slashes identically in O(n) worst-case time (O(1) when no trailing slash is present) with zero regex backtracking. | Claude | Replace the backward trailing-slash loop in `webTransport` in `packages/mobile-ui/src/cloud/client.ts` with `const origin = options.origin.replace(/\/+$/, "");`, remove the trailing-slash linear-time test from `packages/mobile-ui/test/cloudClient.test.ts`, and delete `docs/decisions/codeql-client-redos.md`. |

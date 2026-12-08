@@ -26,10 +26,23 @@ const ask = (over: Partial<ApprovalItem> = {}): ApprovalItem => ({
 });
 const tool = (over: Partial<AskTool>): AskTool => ({ kind: "other", ...over });
 
+/** Extracts visible text from `renderToString` markup without single-pass regex tag stripping. */
+function stripTags(html: string): string {
+  let out = "";
+  let depth = 0;
+  for (const ch of html) {
+    if (ch === "<") depth += 1;
+    else if (ch === ">" && depth > 0) depth -= 1;
+    else if (depth === 0) out += ch;
+  }
+  return out;
+}
+
 /** The text of an element by its test id, as a person reads it. */
 function textOf(html: string, testid: string): string | null {
-  const m = new RegExp(`data-testid="${testid}"[^>]*>([\\s\\S]*?)</(?:div|pre|details)>`).exec(html);
-  return m ? m[1]!.replace(/<[^>]+>/g, "").replaceAll("&quot;", '"').replaceAll("&#x27;", "'").replaceAll("&amp;", "&") : null;
+  const escaped = testid.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const m = new RegExp(`data-testid="${escaped}"[^>]*>([\\s\\S]*?)</(?:div|pre|details)>`).exec(html);
+  return m ? stripTags(m[1]!).replaceAll("&quot;", '"').replaceAll("&#x27;", "'").replaceAll("&amp;", "&") : null;
 }
 const titleOf = (html: string) => /<div class="card-title">([\s\S]*?)<\/div>/.exec(html)?.[1];
 const buttons = (html: string) => [...html.matchAll(/<button[^>]*data-choice="([a-z]+)"[^>]*>([^<]*)<\/button>/g)].map((m) => [m[1], m[2]]);
@@ -269,6 +282,7 @@ describe("what Approve sends", () => {
     // Approve is the button whose choice is `once`, as Allow once was, and it settles through the one call
     expect(buttons(renderToString(<Cards bot="nam" item={item} />)).find(([, label]) => label === "Approve")?.[0]).toBe("once");
     expect(await settleApproval(store, "nam", item, "once", undefined, { from: "card" })).toBeNull();
-    expect(sent).toEqual([JSON.stringify(["approval.respond", { bot: "nam", request_id: item.request_id, choice: "once" }])]);
+    // the same request, with the revision an ask that can be changed now carries (item 237n), added last
+    expect(sent).toEqual([JSON.stringify(["approval.respond", { bot: "nam", request_id: item.request_id, choice: "once", revision: 1 }])]);
   });
 });

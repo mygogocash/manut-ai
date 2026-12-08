@@ -207,6 +207,14 @@ and `aria-keyshortcuts` (Search, the side menu's Hide and Show, Settings, Detail
 Full view), and the Lanes band's New lane and the empty Terminals row show the + menu's key beside what they open. Every one reads
 the key the person set (`src/app/keyHints.ts`), and shows none for an action they gave none.
 
+**Built (item 354, `docs/decisions/354-palette-parity.md`).** AI editors open their commands on ⇧⌘P (Ctrl+Shift+P off a Mac), so Search
+has it as a second default beside ⌘K: settable in Settings › Shortcuts, listed on the key sheet, giving way to a key the person saved
+for another action (`givesWay`), and working from a terminal, where ⌘K and Ctrl+K stay the terminal's. The palette has two more lane
+commands. Put up for review is offered while the open lane's header button is Put up for review and its step is closed, and starts the
+same flow the button does (the draft, then its one ask; `code/laneReview.ts`); it shows no key, since the button has none. Show
+terminals or Hide terminals, by the panel's state, shows the `terminal` key (⌃` by default) and is offered wherever that key works. Neither
+sends or settles anything, and no Run tests row exists: a project's test script is already a command.
+
 ### An agent's state, and needing the person
 
 **Paradev.** Principle 2's four states and the one glyph; a dot on each tab

@@ -161,9 +161,12 @@ export const lane: Record<keyof typeof en, string> = {
   "lane.preview.why.bad_env": "비밀 값의 이름을 설정할 수 없었어요.",
   "lane.preview.why.changed": "읽은 뒤에 package.json이 바뀌었어요. 명령을 다시 확인하고 시작을 누르세요.",
   "lane.preview.why.running": "이 레인의 미리보기가 이미 실행 중이에요.",
+  "lane.preview.why.unconfirmed": "이 폴더의 미리보기가 이미 실행 중인지 확인하지 못했어요. 시작을 다시 눌러 주세요.",
   "lane.preview.why.unsupported": "미리보기는 지금은 macOS와 Linux에서만 실행돼요.",
   "lane.preview.why.missing": "이 컴퓨터에 {manager}가 설치되어 있지 않아요.",
   "lane.preview.why.other": "{words}",
+  "lane.preview.showPane": "미리보기 창 보기",
+  "lane.preview.hidePane": "미리보기 창 숨기기",
   "lane.away": "다시 알림과 보관됨 ({n})",
   "lane.pr": "풀 리퀘스트 #{n} ({state})",
   "lane.prTip": "작업에서 열기",
@@ -331,4 +334,9 @@ export const lane: Record<keyof typeof en, string> = {
   "lane.fixAsk": "풀 리퀘스트 #{n}의 검사가 실패했어요. 무엇이 실패했는지 읽고 고친 다음, 무엇을 바꿨는지 알려 주세요.",
   "lane.free": "AI 예산에서 비용이 들지 않아요.",
   "lane.atLimit": "플랜 한도에서 멈췄어요. AI 예산은 쓰지 않아요.",
+  // item 353: a lane as one row in the list
+  "lane.row.moved": "Kit이 작업하는 동안 {base}이(가) 바뀌었습니다",
+  "lane.row.details": "자세히 보기",
+  "lane.row.diff": "{added}줄 추가, {removed}줄 삭제",
+  "lane.row.changed": "마지막 변경 {time}",
 };

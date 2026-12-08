@@ -166,6 +166,8 @@ test("one send starts one lane for each row, each in its agent's Ask mode and a 
   await job.getByTestId("lane-job-toggle").click();
   const lanes = job.locator(".job-lanes > .lane");
   await expect(lanes).toHaveCount(3);
+  // who works on a lane is among the lines behind its row's chevron
+  await lanes.first().getByTestId("lane-expand").click();
   await expect(lanes.first()).toContainText("Kit · Claude Code");
   await lanes.nth(1).locator(".rowl").click();
   await expect(page.getByTestId("lane-pane")).toBeVisible();

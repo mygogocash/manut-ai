@@ -161,9 +161,12 @@ export const lane: Record<keyof typeof en, string> = {
   "lane.preview.why.bad_env": "秘密の値の名前を設定できませんでした。",
   "lane.preview.why.changed": "読んだあとで package.json が変わりました。コマンドをもう一度確かめて、開始を押してください。",
   "lane.preview.why.running": "このレーンのプレビューはもう実行中です。",
+  "lane.preview.why.unconfirmed": "このフォルダのプレビューがすでに実行中か確認できませんでした。もう一度「開始」を押してください。",
   "lane.preview.why.unsupported": "プレビューは今のところ macOS と Linux でだけ動きます。",
   "lane.preview.why.missing": "このコンピューターには {manager} がインストールされていません。",
   "lane.preview.why.other": "{words}",
+  "lane.preview.showPane": "プレビューパネルを表示",
+  "lane.preview.hidePane": "プレビューパネルを隠す",
   "lane.away": "スヌーズ中とアーカイブ ({n})",
   "lane.pr": "プルリクエスト #{n}（{state}）",
   "lane.prTip": "タスクで開く",
@@ -331,4 +334,9 @@ export const lane: Record<keyof typeof en, string> = {
   "lane.fixAsk": "プルリクエスト #{n} のチェックが失敗しました。何が失敗したかを読んで直し、何を変えたか教えてください。",
   "lane.free": "AI の予算からは費用がかかりません。",
   "lane.atLimit": "プランの上限で止まりました。AI の予算は使いません。",
+  // item 353: a lane as one row in the list
+  "lane.row.moved": "Kit の作業中に {base} が変わりました",
+  "lane.row.details": "詳細を表示",
+  "lane.row.diff": "{added} 行追加、{removed} 行削除",
+  "lane.row.changed": "最後の変更 {time}",
 };

@@ -23,9 +23,42 @@
   min-height: 0;
   display: flex;
 }
-.ss-lane-body > .ss-chat {
+.ss-lane-body > .ss-chat,
+.ss-lane-body > .ss-term-main {
   flex: 3 1 440px;
   min-width: 0;
+}
+.ss-lane-body > .ss-term-main {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+/* Header inside the preview pane beside a lane running in its own terminal (item 269b). */
+.lp-term-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.lp-term-title {
+  font-weight: 500;
+  color: var(--ink);
+}
+.lp-term-close {
+  flex: none;
+}
+/* Quiet live indicator dot on the terminal preview header button while a preview runs. */
+.lp-term-toggle {
+  position: relative;
+}
+.lp-term-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--aui-success);
 }
 
 .lpane {
@@ -410,7 +443,8 @@
   .ss-lane-body {
     flex-direction: column;
   }
-  .ss-lane-body > .ss-chat {
+  .ss-lane-body > .ss-chat,
+  .ss-lane-body > .ss-term-main {
     flex: 1 1 0;
   }
   .lpane {

@@ -57,7 +57,13 @@ const words = (l: Locator) =>
     return (c.textContent ?? "").replace(/\s+/g, " ").trim();
   });
 
+const clocked = new WeakSet<Page>();
+
 async function openRuns(page: Page, bot = "kami") {
+  if (!clocked.has(page)) {
+    clocked.add(page);
+    await page.clock.install();
+  }
   await page.goto("/");
   await chatOpen(page);
   if (bot !== "kami") {
@@ -115,8 +121,12 @@ async function rewrite(page: Page, fix: (op: string, result: any) => void) {
     });
   });
 }
-/** The entrance (boxes one by one, then the lines) is over. */
-const settled = (page: Page) => page.waitForTimeout(1500);
+/** The entrance (boxes one by one, then the lines) is over: advance the browser clock past RunGraph's entrance timer
+ *  and wait for any active CSS transitions to finish. */
+const settled = async (page: Page) => {
+  await page.clock.runFor(1500);
+  await eased(page);
+};
 /** Every CSS transition that is running has finished (the 120ms ease of a box, a line's colour): what is read next
  *  is the end style. The dash on a running edge is an animation, not a transition, and goes on. */
 const eased = (page: Page) => page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a instanceof CSSTransition).map((a) => a.finished.catch(() => null))).then(() => undefined));
@@ -1108,7 +1118,7 @@ test("full view: the text under the boxes keeps its own clicks and keys while th
   await card.click();
   await expect(f.getByTestId("run-drawer")).toHaveAttribute("data-node", id!);
   // and it stays open: the click did not also land on the canvas, which closes the drawer
-  await page.waitForTimeout(200);
+  await page.clock.runFor(200);
   await expect(f.getByTestId("run-drawer")).toHaveCount(1);
   await f.getByRole("button", { name: "Close node" }).click();
   await expect(f.getByTestId("run-drawer")).toHaveCount(0);
@@ -1430,7 +1440,8 @@ test("full view: drag moves a box and its lines; the position is kept; Reset res
   expect(JSON.parse(saved!)).toHaveProperty("t3-doctor");
   await page.keyboard.press("Escape");
   await page.getByTestId("graph-expand").click();
-  await page.waitForTimeout(300);
+  await expect(full(page).locator('[data-testid="run-node"][data-node="t3-doctor"]')).toBeVisible();
+  await page.clock.runFor(300);
   expect(await full(page).locator('[data-testid="run-node"][data-node="t3-doctor"]').evaluate((e: HTMLElement) => e.offsetLeft)).toBe(local[0]);
   // Reset puts it back where the layout put it
   await full(page).getByTestId("run-reset").click();
@@ -1453,7 +1464,7 @@ test("full view: zoom keys, Fit and the wheel; empty space pans", async ({ page 
   const vw = page.viewportSize()!.width;
   await expect.poll(async () => Math.round(await page.getByTestId("details").evaluate((e) => e.getBoundingClientRect().right))).toBe(vw);
   await expect.poll(async () => Math.round(await page.locator(".main").evaluate((e) => e.getBoundingClientRect().width))).toBe(0);
-  await page.waitForTimeout(250); // the refit after the panel grew
+  await page.clock.runFor(250); // the refit after the panel grew
   // it opens with the first frontier at the top, the run going on under the fold. Its widest frontier (nine) is a
   // little too long for the window, so the drawing is shown a little smaller than the text's own size: never
   // under four fifths of it for that
@@ -1533,10 +1544,11 @@ test("reduced motion: no entrance and no dash", async ({ browser }) => {
   await openRuns(page);
   await page.getByTestId("graph-expand").click();
   await expect(full(page).getByTestId("run-node")).toHaveCount(6);
-  // Reduced motion ends a move at once rather than removing it (docs/motion.md): nothing is still playing, every
-  // animation named is over within a millisecond and never repeats, and no dash is drawn
-  await page.waitForTimeout(300);
-  expect(await full(page).locator(".bv *").evaluateAll((els) => els.flatMap((e) => e.getAnimations()).filter((a) => a.playState === "running").length)).toBe(0);
+  // Reduced motion ends a move at once rather than removing it (docs/motion.md): nothing stays playing, every
+  // animation named is over within a millisecond and never repeats, and no dash is drawn.
+  await expect
+    .poll(() => full(page).locator(".bv *").evaluateAll((els) => els.flatMap((e) => e.getAnimations()).filter((a) => a.playState === "running").length), { timeout: 1_000 })
+    .toBe(0);
   expect(
     await full(page).locator(".bv *").evaluateAll((els) =>
       els.filter((e) => {

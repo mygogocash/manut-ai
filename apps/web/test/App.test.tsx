@@ -68,19 +68,29 @@ describe("routing", () => {
     await waitFor(() => expect(document.title).toBe("Join a workspace"));
   });
 
-  it("draws the receipt and the hand-off to the app for sample data only: a live environment does not know their paths", () => {
-    for (const path of ["/receipt/demo-receipt", "/open/demo-open"]) {
-      window.history.replaceState(null, "", path);
-      const practice = render(<App setup={{ api: createFakeApi(), mode: "fake" }} />);
-      expect(screen.queryByRole("heading", { name: "This page does not exist" })).toBeNull();
-      expect(screen.getByRole("note").textContent).toMatch(/^Practice mode\./);
-      practice.unmount();
-      // A live API opens neither: the same words as any path that is not a page, and nothing about what it might have been.
-      const live = render(<App setup={{ api: createFakeApi(), mode: "live" }} />);
-      expect(screen.getByRole("heading", { level: 1, name: "This page does not exist" })).toBeTruthy();
-      expect(screen.queryByRole("article")).toBeNull();
-      live.unmount();
-    }
+  it("draws the hand-off to the app for sample data only: a live environment does not know its path", () => {
+    window.history.replaceState(null, "", "/open/demo-open");
+    const practice = render(<App setup={{ api: createFakeApi(), mode: "fake" }} />);
+    expect(screen.queryByRole("heading", { name: "This page does not exist" })).toBeNull();
+    expect(screen.getByRole("note").textContent).toMatch(/^Practice mode\./);
+    practice.unmount();
+    // A live API opens no hand-off: the same words as any path that is not a page, and nothing about what it might have been.
+    render(<App setup={{ api: createFakeApi(), mode: "live" }} />);
+    expect(screen.getByRole("heading", { level: 1, name: "This page does not exist" })).toBeTruthy();
+    expect(screen.queryByRole("article")).toBeNull();
+    window.history.replaceState(null, "", "/");
+  });
+
+  it("draws the receipt in practice from sample data, and live from the API's read, with no sample data there (item 331j)", async () => {
+    window.history.replaceState(null, "", "/receipt/demo-receipt");
+    const practice = render(<App setup={{ api: createFakeApi(), mode: "fake" }} />);
+    expect(await screen.findByRole("article", { name: "Receipt" })).toBeTruthy();
+    expect(screen.getByRole("note").textContent).toMatch(/^Practice mode\./);
+    practice.unmount();
+    // Live, a sample token is no receipt: the page's own "can't be opened", never the sample's amounts.
+    render(<App setup={{ api: createFakeApi(), mode: "live" }} />);
+    expect(await screen.findByRole("article", { name: "This receipt can't be opened" })).toBeTruthy();
+    expect(screen.queryByRole("table")).toBeNull();
     window.history.replaceState(null, "", "/");
   });
 
@@ -162,15 +172,15 @@ describe("routing", () => {
     expect(screen.queryByRole("list", { name: "Link codes for a workspace's People page" })).toBeNull();
   });
 
-  it("uses the fake when VITE_API_ORIGIN is absent or empty", () => {
-    expect(createApi(undefined).mode).toBe("fake");
-    expect(createApi("  ").mode).toBe("fake");
-    expect(createApi("https://api.example.test").mode).toBe("live");
+  it("uses the fake when VITE_API_ORIGIN is absent or empty", async () => {
+    expect((await createApi(undefined)).mode).toBe("fake");
+    expect((await createApi("  ")).mode).toBe("fake");
+    expect((await createApi("https://api.example.test")).mode).toBe("live");
   });
 
   it("calls the API that served the page when VITE_API_ORIGIN is same-origin", async () => {
     const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({}));
-    const setup = createApi(" same-origin ");
+    const setup = await createApi(" same-origin ");
     expect(setup.mode).toBe("live");
     await setup.api.getApproval("tok");
     expect(String(fetch.mock.calls[0]?.[0])).toBe(`${window.location.origin}/v1/pilot/approvals/tok`);
@@ -190,6 +200,6 @@ describe("routing", () => {
       window.history.pushState(null, "", "/ops");
       window.dispatchEvent(new PopStateEvent("popstate"));
     });
-    expect(screen.getByLabelText("Operator key")).toBeTruthy();
+    expect(await screen.findByLabelText("Operator key")).toBeTruthy();
   });
 });

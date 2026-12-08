@@ -4,9 +4,13 @@
 // Rules this module keeps:
 // - While Settings › Artifacts › Allow sharing chats by link is off, nothing here is sent, a read included: every op is refused
 //   `switched_off` first.
-// - A link is made only from an ask the person settled with a yes (src/runtime/artifactAsks.ts, `askToShareChat`), taken once, and
-//   sent as exactly `{ thread, includeDetails }` with the API's id of the conversation the ask named, with the session of the shop
-//   it is of. The API makes the copy from what it keeps, so no text of the desktop's is ever sent.
+// - A link is made only from an ask the person settled with a yes (src/runtime/artifactAsks.ts, `askToShareChat`), taken once. That
+//   one yes then goes through the API's own ask (item 331f, docs/decisions/331f-share-ask.md), the only way the API makes a link:
+//   `POST /v1/chat-links/ask` with exactly `{ thread, includeDetails }`, the API's id of the conversation the ask named, then
+//   `POST /v1/chat-links/ask/decision` with the person's answer, with the session of the shop it is of. The API's ask must name
+//   what the person said yes to here (that conversation, that details choice); one that names anything else is answered no, so
+//   a yes here never settles a different ask there. The API makes the copy from what it keeps, so no text of the desktop's is
+//   ever sent.
 // - Only the owner shares Buddy's conversations: a helper made none of them (the API refuses a helper any chat), so a shop the person
 //   helps at is refused `not_yours` with nothing sent. The list and a stop go with the session of the shop they name.
 // - A conversation the API does not keep (any chat but Buddy's conversations, one this run no longer knows, one whose first message
@@ -18,12 +22,14 @@ import { isObj } from "../../lib/guards";
 import { artifactSettings } from "../../lib/artifactLinks";
 import { takeSettled } from "../artifactAsks";
 import type { ChatLink, ChatLinkOps, ChatPublishing } from "../chatLinks";
-import { OpError } from "../mock/host";
+import { OpError } from "../opError";
 import type { OwnerLink } from "./connections";
 import type { ShopAnswer } from "./shops";
 
 const LINKS_PATH = "/v1/chat-links";
 const STOP_PATH = "/v1/chat-links/stop";
+const ASK_PATH = "/v1/chat-links/ask";
+const DECISION_PATH = "/v1/chat-links/ask/decision";
 const PUBLISHING: readonly ChatPublishing[] = ["on", "feature_disabled", "web_origin_not_configured"];
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null);
 
@@ -59,6 +65,9 @@ const REFUSED: Record<string, () => string> = {
   too_many: () => t("shr.err.tooMany"),
 };
 
+/** The yes was sent but its answer did not come back whole: the link may exist, and the list of open links is where to see it. */
+export const unconfirmed = (): OpError => new OpError("unconfirmed", t("shr.err.unconfirmed"));
+
 export const chatLinkRefusal = (code: string): OpError => new OpError(code, (REFUSED[code] ?? (() => t("shr.err.create")))());
 
 type Handlers = { [K in keyof ChatLinkOps]: (p: ChatLinkOps[K]["params"]) => Promise<ChatLinkOps[K]["result"]> };
@@ -67,11 +76,14 @@ type Target = (bot: string, thread: string) => { shop: string; api: string; titl
 /** The chat link ops over `link`. `target` finds a conversation the API keeps (BuddyChat's `shareTarget`, for Buddy's own); `allowed`
  *  is the Settings switch (tests give their own). */
 export function chatLinkHandlers(link: OwnerLink, target: Target, allowed: () => boolean = () => artifactSettings().chats): Handlers {
-  const ok = (answer: ShopAnswer, shop: string, changing: boolean): unknown => {
+  /** `changing` is a write; `deciding` is the one write whose yes may have made a link, so a lost answer to it is unknown, not a failure. */
+  const ok = (answer: ShopAnswer, shop: string, changing: boolean, deciding = false): unknown => {
     if (answer.kind === "ok") return answer.json;
     if (answer.kind === "left") throw link.departed(shop, answer.departure);
     if (answer.kind === "refused") throw chatLinkRefusal(answer.code);
     if (answer.kind === "signed_out") throw new OpError("signed_out", t("rt.signedOut"));
+    // The decision's yes may have reached the API and made the link before its answer was lost, so it is said as unknown (rule 7).
+    if (deciding) throw unconfirmed();
     if (answer.kind === "offline") throw new OpError("offline", t("rt.offline"));
     if (answer.code === "web_origin_not_configured") throw chatLinkRefusal(answer.code);
     throw new OpError("unavailable", changing ? t("shr.err.create") : t("shr.err.unavailable"));
@@ -114,10 +126,26 @@ export function chatLinkHandlers(link: OwnerLink, target: Target, allowed: () =>
       const found = conversation(plan.bot, plan.thread);
       // The ask named this conversation of this shop; a conversation that moved shops since is not the one the person said yes to.
       if (found.shop !== plan.shop) throw chatLinkRefusal("not_settled");
-      const json = ok(await link.write(found.shop, LINKS_PATH, { thread: found.api, includeDetails: plan.includeDetails }), found.shop, true);
+      const opened = ok(await link.write(found.shop, ASK_PATH, { thread: found.api, includeDetails: plan.includeDetails }), found.shop, true);
+      const request = isObj(opened) && isObj(opened.request) ? opened.request : null;
+      const detail = request && isObj(request.detail) ? request.detail : null;
+      if (!request || typeof request.id !== "string" || !Number.isSafeInteger(request.revision) || !detail) {
+        throw new OpError("unavailable", t("shr.err.create"));
+      }
+      const same = detail.action === "chat.link.create" && detail.threadId === found.api && detail.includeDetails === plan.includeDetails;
+      // The owner may have switched sharing off while the ask was on its way: that no is the owner's, so the ask is declined.
+      // The API holds no copy of the switch, so a change after this line and before it settles cannot be caught here.
+      const stillOn = allowed();
+      const approve = same && stillOn;
+      // Only a yes can have made a link; a no that was lost changed nothing worth warning about, so it keeps the plain failure.
+      const json = ok(await link.write(found.shop, DECISION_PATH, { approval: request.id, seenRevision: request.revision, approve }),
+        found.shop, true, approve);
+      if (!stillOn) throw chatLinkRefusal("switched_off");
+      if (!same) throw chatLinkRefusal("not_settled");
       const made = isObj(json) && isObj(json.link) ? decodeChatLink(json.link) : null;
       const url = isObj(json) && isObj(json.link) && typeof json.link.url === "string" && /^https?:\/\//.test(json.link.url) ? json.link.url : null;
-      if (!made || !url) throw new OpError("unavailable", t("shr.err.create"));
+      // A yes that answered 200 without a link we can read may still have made one.
+      if (!made || !url) throw unconfirmed();
       return { link: made, url };
     },
 

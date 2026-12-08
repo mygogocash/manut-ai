@@ -30,7 +30,7 @@ import { MERGE_METHODS, type MergeMethod } from "../code/source";
 import type { TaskHost } from "./host";
 import { BoardWatch, checksWord, foldersOfRepo, readiness, READINESS, REFRESH_MS, repoKey, reviewWord, rowOf, type BoardRow, type BoardState, type OtherRow } from "./board";
 import { clearPick, useTasks } from "./state";
-import { ago } from "./TasksPage";
+import { ago } from "./taskParts";
 import { SOURCE_NAME } from "./TasksBar";
 import { openNewSessionMenu } from "../sessions/newMenu";
 import { pullLaneSource } from "./pulls";

@@ -184,7 +184,8 @@ export function createTerminals(d: TerminalsDeps) {
     const r = rec(id);
     if (!r || !host.daemonAdopt) return false;
     const shell = isShell(r.agent);
-    const io: TermIo = shell ? getShellHost() : host;
+    // Adoption returns a host pty owned by `host` (identical `session_*` commands in Tauri, and matching `MockHost` in browser specs).
+    const io: TermIo = host;
     const owner = ownerOf(t);
     t.io = io;
     t.hostId = null;
@@ -258,14 +259,14 @@ export function createTerminals(d: TerminalsDeps) {
       // and a Resume asks the helper again, so a Claude Code row never runs `--resume` on a conversation its kept copy is still
       // writing.
       if (adoptGone(e)) return false;
-      if (terms.get(id) !== t || t.run !== run) return true;
+      if (terms.get(id) !== t || t.run !== run || t.closed) return true;
       adopts.set(id, kept);
       t.closed = true;
       patchRec(id, { status: "exited", exitCode: null, paused: true, error: tr("daemon.kept.unreachable") });
       return true;
     }
-    if (t.run !== run) {
-      // replaced while it was taken up (the person pressed Restart): closed as a replaced start is
+    if (t.run !== run || t.closed || terms.get(id) !== t) {
+      // Replaced (Restart) or closed while adoption was in flight: close the adopted program right away so it never lingers.
       void io.close(a.id).catch(() => undefined);
       return true;
     }
@@ -291,9 +292,11 @@ export function createTerminals(d: TerminalsDeps) {
       const tell = a.running ? ({ cols, rows }: { cols: number; rows: number }) => io.resize(a.id, cols, rows).catch(() => undefined) : async () => undefined;
       await attachFromDaemon({ term: t.term, el: t.el, modes: a.modes, replay: a.replay.byteLength ? [a.replay] : [], realSize: () => fitted(t), resize: tell });
     } catch (e) {
+      if (t.run !== run || t.closed || terms.get(id) !== t) return true;
       // the program is ours all the same: what failed is only the picture of its old screen
       void owner.print(`\x1b[31m${errText(e)}\x1b[0m\r\n`);
     }
+    if (t.run !== run || t.closed || terms.get(id) !== t) return true;
     t.told = { cols: t.term.cols, rows: t.term.rows };
     t.reflowed = false;
     port.release();
@@ -580,8 +583,8 @@ export function createTerminals(d: TerminalsDeps) {
         if (machineUpdateHeld()) throw new Error("updating");
         hostId = await host.start(r.agent, workDir(r), cols, rows, onData, onExit, resume, accountOf(r), sessionId, link);
       }
-      if (t.run !== run) {
-        // replaced while starting
+      if (t.run !== run || t.closed || terms.get(id) !== t) {
+        // Replaced or closed while starting: stop the program before attaching foreground watchers or state.
         void io.close(hostId).catch(() => undefined);
         return;
       }
@@ -590,11 +593,6 @@ export function createTerminals(d: TerminalsDeps) {
       // the TERMINALS row's mark follows the CLI the shell sees in the foreground (`session-fg`)
       fgOff.get(id)?.();
       fgOff.set(id, onSessionFg(hostId, (agent) => setSessionFg(id, agent)));
-      if (t.closed) {
-        // closed while starting
-        void io.close(hostId);
-        return;
-      }
       if (sessionId) patchRec(id, { agentSession: sessionId });
       port.release();
       // the program started at this size; one that changed while it started is sent now

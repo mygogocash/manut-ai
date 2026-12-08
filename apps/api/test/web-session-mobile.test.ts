@@ -1,10 +1,12 @@
 import { createExecutionContext, runInDurableObject, waitOnExecutionContext } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { codeKey, emailAccount, emailTenant } from "../src/email-code";
+import { CODE_DAY_KEY, codeKey, emailAccount, emailTenant } from "../src/email-code";
 import { testOutbox } from "../src/email-sender";
 import worker, { type Env } from "../src/index";
 import { proposeFact } from "../src/memory";
-import { tenantCall } from "../src/tenant-data";
+import { RECEIPT_TOKEN_LENGTH, receiptToken } from "../src/receipt";
+import { tenantCall, tenantStub } from "../src/tenant-data";
+import { forgetChatLinkSwitch } from "../src/chat-links";
 import { ACCESS_COOKIE, SHOP_COOKIE_PREFIX, SIGN_IN_COOKIE, shopCookieName } from "../src/web-session";
 import { callbackPath, googleEnv, installGoogle, lastMonth, world } from "./google-fixtures";
 import {
@@ -26,6 +28,7 @@ import {
   type Shop,
   type SignedIn,
 } from "./people-fixtures";
+import { withinRateLimitWindow } from "./rate-limit-window";
 import { sourceWorker } from "./source-worker";
 
 // Full mobile web `/app/` cookie-proxy routes (item 341b, web-session.ts), tested in real workerd against the real
@@ -71,8 +74,9 @@ function codeFor(email: string): string {
 
 async function forgetSends(email: string): Promise<void> {
   const key = codeKey(await emailAccount(email));
+  // Reset both the per-account send log and the shared daily counter so cumulative test sign-ins never hit ALL_DAILY_CODES (503 codes_paused).
   await runInDurableObject(bindings.AUTH.get(bindings.AUTH.idFromName("auth")), async (_instance, state) => {
-    await state.storage.delete(key);
+    await state.storage.delete([key, CODE_DAY_KEY]);
   });
 }
 
@@ -204,6 +208,10 @@ describe("CSRF, origin, method, headers and rate limits across all new mobile ro
     ["POST", "/v1/web/chat/threads/removal/decision", { shop: sampleShop, approval: "ap-1", seenRevision: 1, approve: true }],
     ["POST", "/v1/web/chat/threads/remove", { shop: sampleShop, id: "th-1", approval: "ap-1" }],
     ["POST", "/v1/web/chat/threads/pin", { shop: sampleShop, id: "th-1", pinned: true }],
+    ["GET", `/v1/web/chat-links?shop=${encodeURIComponent(sampleShop)}`],
+    ["POST", "/v1/web/chat-links/ask", { shop: sampleShop, thread: "cht-1", includeDetails: false }],
+    ["POST", "/v1/web/chat-links/ask/decision", { shop: sampleShop, approval: "ap-1", seenRevision: 1, approve: true }],
+    ["POST", "/v1/web/chat-links/stop", { shop: sampleShop, id: "chl-1" }],
     ["GET", `/v1/web/chat/model?shop=${encodeURIComponent(sampleShop)}`],
     ["POST", "/v1/web/chat/model", { shop: sampleShop, model: "claude-haiku-5-5" }],
     ["GET", `/v1/web/routines?shop=${encodeURIComponent(sampleShop)}`],
@@ -310,26 +318,26 @@ describe("CSRF, origin, method, headers and rate limits across all new mobile ro
   });
 
   it("enforces ingress rate limits on web chat, self-serve shop creation and account deletion", async () => {
-    const browser = new Browser();
-    const deletionIp = freshIp();
-    for (let i = 0; i < 10; i++) {
-      expect((await browser.send("POST", "/v1/web/account/deletion", { owned: [] }, { ip: deletionIp })).status).toBe(401);
-    }
-    const delLimited = await browser.send("POST", "/v1/web/account/deletion", { owned: [] }, { ip: deletionIp });
+    const exhaust = (method: string, path: string, body: unknown, limit: number) =>
+      withinRateLimitWindow(
+        async () => {
+          const browser = new Browser();
+          const ip = freshIp();
+          for (let i = 0; i < limit; i++) {
+            expect((await browser.send(method, path, body, { ip })).status).toBe(401);
+          }
+          return browser.send(method, path, body, { ip });
+        },
+        (result) => result.status === 429,
+      );
+
+    const delLimited = await exhaust("POST", "/v1/web/account/deletion", { owned: [] }, 10);
     expect(delLimited.status).toBe(429);
 
-    const shopIp = freshIp();
-    for (let i = 0; i < 10; i++) {
-      expect((await browser.send("POST", "/v1/web/shops/new", { name: "X", ownerName: "Y", template: null }, { ip: shopIp })).status).toBe(401);
-    }
-    const shopLimited = await browser.send("POST", "/v1/web/shops/new", { name: "X", ownerName: "Y", template: null }, { ip: shopIp });
+    const shopLimited = await exhaust("POST", "/v1/web/shops/new", { name: "X", ownerName: "Y", template: null }, 10);
     expect(shopLimited.status).toBe(429);
 
-    const chatIp = freshIp();
-    for (let i = 0; i < 60; i++) {
-      expect((await browser.send("GET", "/v1/web/chat/threads?shop=pilot%3Ax", undefined, { ip: chatIp })).status).toBe(401);
-    }
-    const chatLimited = await browser.send("GET", "/v1/web/chat/threads?shop=pilot%3Ax", undefined, { ip: chatIp });
+    const chatLimited = await exhaust("GET", "/v1/web/chat/threads?shop=pilot%3Ax", undefined, 60);
     expect(chatLimited.status).toBe(429);
   });
 
@@ -740,6 +748,17 @@ describe("routines, schedules, team, questions and night allowance", () => {
     });
     expect(refusedBrief.status).toBe(409);
 
+    // A grant that names a window the routine no longer holds is refused, and the allowance stays off until the owner confirms again.
+    const staleWindow = await browser.send("POST", "/v1/web/routines/allowance", {
+      shop: owned.tenant, routineId: routine.id, scope: "order_status_reply", from: "20:00", to: "07:00",
+    });
+    expect(staleWindow.status).toBe(409);
+    expect(staleWindow.body.error).toBe("window_changed");
+    const halfWindow = await browser.send("POST", "/v1/web/routines/allowance", {
+      shop: owned.tenant, routineId: routine.id, scope: "order_status_reply", from: "22:00",
+    });
+    expect(halfWindow.status).toBe(400);
+
     const granted = await browser.send("POST", "/v1/web/routines/allowance", {
       shop: owned.tenant,
       routineId: routine.id,
@@ -749,6 +768,13 @@ describe("routines, schedules, team, questions and night allowance", () => {
     const allowance = (granted.body.routine as { allowance: { id: string; scope: string } }).allowance;
     expect(allowance.scope).toBe("order_status_reply");
     expect(typeof allowance.id).toBe("string");
+
+    // A grant naming the window the routine holds is the same grant, and answers the allowance already on.
+    const matched = await browser.send("POST", "/v1/web/routines/allowance", {
+      shop: owned.tenant, routineId: routine.id, scope: "order_status_reply", from: "22:00", to: "07:00",
+    });
+    expect(matched.status).toBe(200);
+    expect((matched.body.routine as { allowance: { id: string } }).allowance.id).toBe(allowance.id);
 
     // A second grant while active is idempotent under approval-core and keeps the same allowance id.
     const grantedTwice = await browser.send("POST", "/v1/web/routines/allowance", {
@@ -825,9 +851,16 @@ describe("routines, schedules, team, questions and night allowance", () => {
     expect(removeMember.status).toBe(200);
     expect((removeMember.body.team as { members: string[] }).members).not.toContain("ton");
 
-    const addedBack = await browser.send("POST", "/v1/web/team/add", { shop: owned.tenant, member: "ton" });
+    // The proxy must pass `addId` through: if it were dropped from the allowed keys the add would answer 400, and the replay
+    // would not be told apart from another device's add.
+    const addedBack = await browser.send("POST", "/v1/web/team/add", { shop: owned.tenant, member: "ton", addId: "add-ton-1" });
     expect(addedBack.status).toBe(200);
     expect((addedBack.body.team as { members: string[] }).members).toContain("ton");
+    const replayed = await browser.send("POST", "/v1/web/team/add", { shop: owned.tenant, member: "ton", addId: "add-ton-1" });
+    expect(replayed.status).toBe(200);
+    expect(replayed.body.alreadyAddedByThisRequest).toBe(true);
+    const otherAdd = await browser.send("POST", "/v1/web/team/add", { shop: owned.tenant, member: "ton", addId: "add-ton-2" });
+    expect(otherAdd.status).toBe(409);
 
     // Answer a first-week question once; answering again is refused.
     const answered = await browser.send("POST", "/v1/web/questions/answer", {
@@ -1526,5 +1559,175 @@ describe("workspace notifications from the web app (item 349)", () => {
     expect(await kept()).toHaveLength(1);
     expect((await browser.send("POST", "/v1/web/sign-out", {})).status).toBe(200);
     expect(await kept()).toHaveLength(0);
+  });
+});
+
+describe("sharing a chat from a device with no desktop runtime (item 331f)", () => {
+  beforeEach(async () => {
+    expect((await setFlags({ chatLinks: true })).status).toBe(200);
+    forgetChatLinkSwitch();
+  });
+  afterEach(async () => {
+    expect((await setFlags({ chatLinks: false })).status).toBe(200);
+    forgetChatLinkSwitch();
+  });
+
+  it("asks, settles once and makes the link only through the server-held ask, and refuses a helper and every other way", async () => {
+    const { owned, helped, browser } = await ownerAndHelper();
+    await shopConsents(owned.tenant);
+    const sent = await browser.send("POST", "/v1/web/chat/messages", { shop: owned.tenant, text: "Our prices" }, { env: standInEnv });
+    expect(sent.status).toBe(200);
+    const thread = (sent.body.thread as { id: string }).id;
+
+    // Exactly the ask's fields beside `shop`; there is no web route that makes a link on the conversation alone.
+    expect((await browser.send("POST", "/v1/web/chat-links/ask", { shop: owned.tenant, thread })).status).toBe(400);
+    expect((await browser.send("POST", "/v1/web/chat-links/ask",
+      { shop: owned.tenant, thread, includeDetails: false, approval: "x" })).status).toBe(400);
+    expect((await browser.send("POST", "/v1/web/chat-links", { shop: owned.tenant, thread, includeDetails: false })).status).toBe(405);
+
+    const opened = await browser.send("POST", "/v1/web/chat-links/ask", { shop: owned.tenant, thread, includeDetails: false });
+    expect(opened.status).toBe(200);
+    const request = opened.body.request as { id: string; kind: string; revision: number; detail: { threadId: string } };
+    expect(request).toMatchObject({ kind: "public_post", revision: 1, detail: { threadId: thread } });
+    const listPath = `/v1/web/chat-links?shop=${encodeURIComponent(owned.tenant)}`;
+    expect((await browser.send("GET", listPath)).body).toMatchObject({ publishing: "on", links: [] });
+
+    const decision = { shop: owned.tenant, approval: request.id, seenRevision: request.revision, approve: true };
+    const made = await browser.send("POST", "/v1/web/chat-links/ask/decision", decision);
+    expect(made.status).toBe(200);
+    const link = made.body.link as { id: string; url: string };
+    expect(link.url).toMatch(/\/shared\/[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{32}$/);
+    expect(made.text).not.toMatch(SHOP_TOKEN);
+    // A replay of the same press makes nothing more, and names the link the first one made.
+    expect(await browser.send("POST", "/v1/web/chat-links/ask/decision", decision))
+      .toMatchObject({ status: 409, body: { error: "already_decided", linkId: link.id } });
+    expect(((await browser.send("GET", listPath)).body.links as { id: string }[]).map((one) => one.id)).toEqual([link.id]);
+    expect((await browser.send("POST", "/v1/web/chat-links/stop", { shop: owned.tenant, id: link.id })).body).toEqual({ id: link.id });
+
+    // Where the person only helps, they can share none of the owner's conversations.
+    expect(await browser.send("POST", "/v1/web/chat-links/ask", { shop: helped.tenant, thread, includeDetails: false }))
+      .toMatchObject({ status: 403, body: { error: "not_yours" } });
+  });
+});
+
+describe("a receipt's read (item 331j): only the workspace's owner reads it, and every refusal answers alike", () => {
+  const readPath = (token: string) => `/v1/web/receipt?token=${encodeURIComponent(token)}`;
+  const REFUSED = { error: "receipt_not_found" };
+
+  /// A payment recorded for `tenant`, as the operator does once the money is seen, and its receipt token.
+  async function paid(tenant: string, amountSatang = 49900): Promise<{ id: string; token: string }> {
+    const made = await admin<{ id: string }>("POST", "/v1/admin/pilot/subscription-payments",
+      { tenant, amountSatang, slipRef: `KB-${crypto.randomUUID()}`, slipNote: "private note from the slip" });
+    expect(made.status).toBe(200);
+    const token = receiptToken(tenant, made.body.id);
+    expect(token).not.toBeNull();
+    return { id: made.body.id, token: token! };
+  }
+
+  it("reads a recorded payment for its owner, with only what a receipt shows, in whole satang", async () => {
+    const { owned, browser } = await ownerAndHelper();
+    const { id, token } = await paid(owned.tenant);
+    expect(token).toHaveLength(RECEIPT_TOKEN_LENGTH);
+
+    const read = await browser.send("GET", readPath(token));
+    expect(read.status).toBe(200);
+    expect(read.body).toEqual({
+      receipt: {
+        reference: id,
+        item: "subscription",
+        amountSatang: 49900,
+        currency: "thb",
+        paidAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
+        business: "Baan Mali",
+      },
+    });
+    expect(Number.isInteger((read.body.receipt as { amountSatang: number }).amountSatang)).toBe(true);
+    // Nothing of the slip, the shop's other records or a credential goes out with it.
+    expect(read.text).not.toMatch(/KB-|private note|slipRef|pi_|cs_|tenant|pilot:/);
+    expect(read.text).not.toMatch(SHOP_TOKEN);
+  });
+
+  it("answers a signed-out visitor, a malformed token, an unknown payment and another workspace's payment with one 404", async () => {
+    const { owned, helped, browser } = await ownerAndHelper();
+    const mine = await paid(owned.tenant);
+    const theirs = await paid(helped.tenant);
+    const other = await setupShop("Som Tam Corner");
+    const strangers = await paid(other.tenant);
+    const unknown = receiptToken(owned.tenant, "sub-000000000-000-00000000")!;
+    // A payment of the helped workspace named under the owned one's id, and the owned payment under another workspace's.
+    const crossed = receiptToken(owned.tenant, theirs.id)!;
+
+    const refusals: [string, string][] = [
+      ["unknown payment", readPath(unknown)],
+      ["another workspace's payment under its own workspace", readPath(strangers.token)],
+      ["a payment id of another workspace under mine", readPath(crossed)],
+      ["no token", "/v1/web/receipt"],
+      ["empty token", readPath("")],
+      ["one character short", readPath(mine.token.slice(0, -1))],
+      ["one character long", readPath(`${mine.token}0`)],
+      ["upper case", readPath(mine.token.toUpperCase())],
+      ["no dot", readPath(mine.token.replace(".", "-"))],
+      ["a payment id alone", readPath(mine.id)],
+      ["a path in it", readPath(`../${mine.token.slice(3)}`)],
+      ["a second key", `${readPath(mine.token)}&shop=${encodeURIComponent(owned.tenant)}`],
+      ["the token twice", `${readPath(mine.token)}&token=${mine.token}`],
+    ];
+    for (const [label, path] of refusals) {
+      const refused = await browser.send("GET", path);
+      expect([label, refused.status, refused.body]).toEqual([label, 404, REFUSED]);
+    }
+    const signedOut = await new Browser().send("GET", readPath(mine.token));
+    expect([signedOut.status, signedOut.body]).toEqual([404, REFUSED]);
+    // The owner still reads their own, so none of the above was the route being closed.
+    expect((await browser.send("GET", readPath(mine.token))).status).toBe(200);
+  });
+
+  it("refuses a helper of the workspace, with every grant on, exactly as it refuses a stranger", async () => {
+    const { helped, browser, helperId } = await ownerAndHelper();
+    const theirs = await paid(helped.tenant);
+    const refused = await browser.send("GET", readPath(theirs.token));
+    expect([refused.status, refused.body]).toEqual([404, REFUSED]);
+
+    const ownerEmail = address("helped-owner");
+    const ownerPerson = await lifted(ownerEmail);
+    await linkAccount(helped, ownerPerson);
+    const owner = new Browser();
+    expect((await owner.signIn(ownerEmail)).status).toBe(200);
+    expect((await owner.shops()).status).toBe(200);
+    const opened = await asSession<{ session: { accessToken: string } }>(
+      ownerPerson.headers, "POST", "/v1/shops/session", { shop: helped.tenant },
+    );
+    const ownerHeaders = { authorization: `Bearer ${opened.body.session.accessToken}` };
+    for (const access of ["sales", "chats"]) {
+      expect((await asSession(ownerHeaders, "POST", "/v1/people/access", { helperId, access, on: true })).status).toBe(200);
+    }
+    expect((await browser.send("GET", readPath(theirs.token))).body).toEqual(REFUSED);
+    expect((await owner.send("GET", readPath(theirs.token))).status).toBe(200);
+  });
+
+  it("keeps whole satang for any amount and refuses a stored amount that is not whole", async () => {
+    const { owned, browser } = await ownerAndHelper();
+    for (const amountSatang of [1, 24900, 49900, 1234567]) {
+      const { token } = await paid(owned.tenant, amountSatang);
+      const read = await browser.send("GET", readPath(token));
+      expect((read.body.receipt as { amountSatang: number }).amountSatang).toBe(amountSatang);
+      expect(read.text).toContain(`"amountSatang":${amountSatang},`);
+    }
+    // A record that somehow holds a fraction is not a receipt: money here is never a float.
+    const bad = await paid(owned.tenant);
+    await runInDurableObject(tenantStub(bindings, owned.tenant), async (_instance, state) => {
+      const key = `pilot-sub:${encodeURIComponent(owned.tenant)}:${bad.id}`;
+      const record = (await state.storage.get<Record<string, unknown>>(key))!;
+      await state.storage.put(key, { ...record, amountSatang: 499.5 });
+    });
+    expect((await browser.send("GET", readPath(bad.token))).body).toEqual(REFUSED);
+  });
+
+  it("is a read only: any other method is refused and nothing is changed", async () => {
+    const { owned, browser } = await ownerAndHelper();
+    const { token } = await paid(owned.tenant);
+    for (const method of ["POST", "PUT", "DELETE"]) {
+      expect((await browser.send(method, readPath(token))).status).toBe(405);
+    }
   });
 });

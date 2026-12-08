@@ -174,6 +174,24 @@ describe("the browser stand-in", () => {
     expect(out.ok && out.list.servers.map((s) => [s.name, s.heldIn])).toEqual([["shop-db", "/Users/fon"], ["other", undefined], ["far", undefined]]);
   });
 
+  // item 298d: a lane's folder is named with the folder reason only, and never beside a noted folder
+  it("reads a lane folder only with the folder reason and no noted folder", async () => {
+    const rows = [
+      { ...SERVER, withheld: "agent_folder", heldBy: "/Users/fon/lanes/kit-a" },
+      { ...SERVER, name: "noted", withheld: "agent_folder", heldIn: "/Users/fon", heldBy: "/Users/fon/lanes/kit-a" },
+      { ...SERVER, name: "other", withheld: "changed", heldBy: "/Users/fon/lanes/kit-a" },
+      { ...SERVER, name: "far", withheld: "agent_folder", heldBy: "/x".repeat(3000) },
+    ];
+    const invoke = vi.fn(async () => ({ available: true, readable: true, keychain: true, servers: rows }));
+    const out = await tauriAppServersShell(async () => ({ invoke: invoke as never })).list();
+    expect(out.ok && out.list.servers.map((s) => [s.name, s.heldIn, s.heldBy])).toEqual([
+      ["shop-db", undefined, "/Users/fon/lanes/kit-a"],
+      ["noted", "/Users/fon", undefined],
+      ["other", undefined, undefined],
+      ["far", undefined, undefined],
+    ]);
+  });
+
   it("the stand-in forgets a folder: what it alone held back is handed again, and a folder not noted is refused", async () => {
     const { g, shell } = fresh();
     await shell.save(draft());

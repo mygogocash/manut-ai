@@ -7,6 +7,7 @@ import { keyedProps, useKeyShown } from "../../app/keyHints";
 import { t } from "../../i18n";
 import { PanelButton } from "./PanelButton";
 import { spentWords } from "./costWords";
+import { BuddySkipMark } from "../box/AgentBox";
 import type { ChatSpent } from "../../state/usage";
 
 /** Header: avatar + name (toggles Details), the places chip slot, and on the right the right panel's button. No model
@@ -30,6 +31,8 @@ export function Header({ bot }: { bot: Bot }) {
         <Avatar bot={bot.name} size={26} />
         <span className="head-title">{bot.display_name}</span>
       </button>
+      {/* Bypass on in this chat (item 356): the chip's words, beside the name while it is on */}
+      <BuddySkipMark box={s.ui.thread ? null : (s.agentBox[bot.name] ?? null)} />
       {Places && <Places bot={bot} />}
       {/* Manut's own chat is the Manut page, whose updates from the team are a page of their own (item 333a). The button sits
           beside the right side rather than in it, which keeps the panel's button alone there as item 85f left it. */}

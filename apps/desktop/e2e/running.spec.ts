@@ -4,7 +4,7 @@
 // mock host lists what the spec seeds through `window.__manutMockRunning` and records each stop on
 // `window.__manutRunningCalls`. The Code page lists a project once a session runs in its folder, so each test starts one.
 import { expect, test, type Page } from "@playwright/test";
-import { openCode } from "./start";
+import { codeTab, openCode } from "./start";
 
 const ROOT = "/home/you/code/northlight-portal";
 const OTHER = "/home/you/code/storefront";
@@ -73,13 +73,15 @@ test("says nothing runs, then lists a dev server with its age and port, and Stop
   await expect(page.getByTestId("running-none")).toBeVisible();
 });
 
-test("sits under Kit's panel, before the terminals", async ({ page }) => {
+test("sits under Kit's panel on the Lanes tab; the terminals are a tab of their own (item 351)", async ({ page }) => {
   const kit = await page.getByTestId("kit-panel").boundingBox();
   const run = await page.getByTestId("running-panel").boundingBox();
-  const terms = await page.getByTestId("side-sessions").boundingBox();
-  expect(kit && run && terms).toBeTruthy();
+  expect(kit && run).toBeTruthy();
   expect(run!.y).toBeGreaterThan(kit!.y + kit!.height - 1);
-  expect(terms!.y).toBeGreaterThan(run!.y + run!.height - 1);
+  await expect(page.getByTestId("side-sessions")).toHaveCount(0);
+  await codeTab(page, "terminals");
+  await expect(page.getByTestId("side-sessions")).toBeVisible();
+  await expect(page.getByTestId("running-panel")).toHaveCount(0);
 });
 
 test("shows CPU and memory for the app, terminal, lane, preview and command in the existing panel", async ({ page }, info) => {

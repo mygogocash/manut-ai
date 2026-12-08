@@ -123,6 +123,7 @@ function taskOf(task: ShopTask) {
     state: task.state,
     createdAt: task.createdAt,
     updatedAt: task.updatedAt,
+    ...(task.rev != null ? { rev: task.rev } : {}),
     actions: task.actions.map((a) => ({
       id: a.id,
       taskId: a.taskId,
@@ -192,7 +193,15 @@ function workOf(w: ShopWork) {
     tasks: w.tasks.map(taskOf),
     schedules: w.schedules.map(scheduleOf),
     attention: w.attention.map(attentionOf),
-    team: { paused: w.team.paused, since: w.team.since, members: w.team.members, names: w.team.names, ...(w.team.stopsJobs ? { stopsJobs: true } : {}), ...(w.team.pausedMembers ? { pausedMembers: { ...w.team.pausedMembers } } : {}) },
+    team: {
+      paused: w.team.paused,
+      since: w.team.since,
+      members: w.team.members,
+      names: w.team.names,
+      ...(w.team.stopsJobs ? { stopsJobs: true } : {}),
+      ...(w.team.pausedMembers ? { pausedMembers: { ...w.team.pausedMembers } } : {}),
+      ...(w.team.memberLimit !== undefined ? { memberLimit: w.team.memberLimit } : {}),
+    },
     routines: w.routines.map((r) => ({
       id: r.id,
       name: r.name,
@@ -261,7 +270,8 @@ function readTask(v: unknown): ShopTask | null {
   const attempts = every(v.attempts, readAttempt);
   const draft = readDraft(v.draft);
   if (!actions || !attempts || draft === undefined) return null;
-  return { id, title, objective, state, createdAt, updatedAt, actions, attempts, draft, raw: null };
+  // an older saved copy has no revision: it reads as none, never as a failed read
+  return { id, title, objective, state, createdAt, updatedAt, ...(isNum(v.rev) ? { rev: v.rev } : {}), actions, attempts, draft, raw: null };
 }
 
 function readSchedule(v: unknown): ShopSchedule | null {
@@ -299,9 +309,11 @@ function readTeam(v: unknown): ShopTeam | null {
   // `stopsJobs` is optional in the file: a copy kept before item 239 has none, and reads as a pause that holds routines only,
   // whose words promise less, never more, until the next live read says otherwise.
   if (v.stopsJobs !== undefined && v.stopsJobs !== true) return null;
+  if (v.memberLimit !== undefined && (typeof v.memberLimit !== "number" || !Number.isSafeInteger(v.memberLimit) || v.memberLimit < 0)) return null;
   // The names are what the file keeps of the team's look; a face is never kept, so a kept read shows none until the API answers.
   const team = { paused: v.paused, since: v.since, members: v.members, names: decodeNames(v.names), faceRevs: {},
-    ...(v.stopsJobs ? { stopsJobs: true } : {}) };
+    ...(v.stopsJobs ? { stopsJobs: true } : {}),
+    ...(v.memberLimit !== undefined ? { memberLimit: v.memberLimit } : {}) };
   // Who was paused alone came after version 6 was sealed, so a kept read from before has none, which reads as nobody paused
   // alone. One that is there but cannot be read makes the team unreadable, as any other field does.
   if (v.pausedMembers === undefined) return team;

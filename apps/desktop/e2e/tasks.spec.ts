@@ -1,7 +1,7 @@
 // Tasks (src/tasks), against the mock bridge and the mock task host (window.__manutTasks). The Tasks row is on the
 // Code page now (src/pages/CodePage.tsx, under the terminals), where the sidebar's row was, so every spec opens Code
 // before it reaches for the row:
-// 1. the Tasks row sits on the Code page under the terminals; each source mark opens the page on that source;
+// 1. the Tasks row sits on the Code page at the end of its tab strip (item 351); each source mark opens the page on that source;
 // 2. filters and kinds reach the host as fixed words (list calls recorded in window.__manutTaskCalls); search filters
 //    the page; pagination asks for the next page;
 // 3. a row opens the read-only drawer (description, comments, checks for a PR, Open in browser);
@@ -15,7 +15,12 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { chatOpen, openCode, openSettings, startDone, openHistory } from "./start";
+import { codeTab, chatOpen, openCode as openCodePage, openSettings, startDone, openHistory } from "./start";
+/** The Code page on its Terminals tab (item 351), where the terminals' list is since the Developer view became one workspace. */
+async function openCode(page: Page): Promise<void> {
+  await openCodePage(page);
+  await codeTab(page, "terminals");
+}
 import { taskLaneCalls, taskLaneTitles, taskSends } from "./task-lanes";
 import { MOCK_PORT } from "./mockPort";
 
@@ -175,12 +180,15 @@ test.describe("shots", () => {
   });
 });
 
-test("the Tasks row sits on the Code page under the terminals, and each mark opens its source", async ({ page }) => {
+test("the Tasks row sits on the Code page at the end of the Developer view's tab strip, and each mark opens its source", async ({ page }) => {
   await setup(page);
   await openCode(page);
+  // since item 351 it is beside the tabs, on every tab, above the tab's body (the terminals' list here)
   const bar = await page.getByTestId("tasks-bar").boundingBox();
   const terminals = await page.getByTestId("side-sessions").boundingBox();
-  expect(bar!.y).toBeGreaterThanOrEqual(terminals!.y + terminals!.height - 1);
+  const tabs = await page.getByRole("tablist", { name: "Developer view" }).boundingBox();
+  expect(bar!.y + bar!.height).toBeLessThanOrEqual(terminals!.y + 1);
+  expect(bar!.x).toBeGreaterThan(tabs!.x + tabs!.width);
   // the bar's marks are the sources the page offers: GitHub and GitLab, never Linear
   await expect(page.getByTestId("tasks-bar").locator('[data-testid^="tasks-bar-"]')).toHaveCount(2);
   await expect(page.getByTestId("tasks-bar-linear")).toHaveCount(0);
@@ -250,7 +258,8 @@ test("a row opens the read-only drawer; Start in thread opens an Ask-mode coding
   expect(sent.text.startsWith(`https://github.com/${REPO}/issues/1836\n\n#1836 Measurement path for the Claude composer calibration\n\n## What`)).toBe(true);
   expect(sent.text.endsWith("\n\nWork on this issue.")).toBe(true);
   expect(new TextEncoder().encode(sent.text).length).toBeLessThan(4096 + 300);
-  await openCode(page);
+  await openCodePage(page);
+  await codeTab(page, "lanes");
   await expect(page.getByTestId("lane-title").filter({ hasText: "#1836 Measurement path" })).toBeVisible();
 });
 
@@ -268,7 +277,8 @@ test("select three issues and Start 3 lanes: one Ask-mode lane each, through the
   const starts = (await taskLaneCalls(page)).filter((c) => c.op === "chat.start");
   expect(starts).toHaveLength(3);
   expect(starts.every((c) => c.agent === "codex" && c.mode === "ask")).toBe(true);
-  await openCode(page);
+  await openCodePage(page);
+  await codeTab(page, "lanes");
   await expect(page.getByTestId("lane-title")).toHaveCount(3);
   for (const n of [1836, 1817, 1815]) await expect(page.getByTestId("lane-title").filter({ hasText: `#${n} ` })).toBeVisible();
   expect((await taskCalls(page)).every((c: any) => ["status", "remote", "list", "view", "ghAccounts", "me", "board", "pullView", "methods", "otherRemote", "otherBoard"].includes(c.op))).toBe(true);
@@ -313,7 +323,8 @@ test("lanes waiting for a place when the app closes are still waiting, in order,
   expect(starts).toHaveLength(2);
   expect(starts.every((c) => c.agent === "codex" && c.mode === "ask")).toBe(true);
   expect(await sent()).toEqual([first, second]);
-  await openCode(page);
+  await openCodePage(page);
+  await codeTab(page, "lanes");
   const titles = page.getByTestId("lane-title");
   for (const n of [...ran, first, second]) await expect(titles.filter({ hasText: `#${n} ` })).toHaveCount(1);
   await expect(titles.filter({ hasText: `#${closed.issue} ` })).toHaveCount(0);

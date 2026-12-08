@@ -10,7 +10,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { openCode } from "./start";
+import { codeTab, openCode } from "./start";
 
 const SHOTS = process.env.MANUT_SHOTS || "";
 const SITE = "/home/you/code/baanmali-site";
@@ -40,6 +40,8 @@ async function setup(page: Page, theme: "dark" | "light" = "light", over: Record
   );
   await page.goto("/");
   await openCode(page);
+  // the projects' folders are the Terminals tab's list (item 351)
+  await codeTab(page, "terminals");
 }
 
 const calls = (page: Page) => page.evaluate(() => (((window as any).__manutSessionCalls ?? []) as any[]).filter((c) => ["project.new", "repo.ask", "repo.settle"].includes(c.op)));
@@ -65,7 +67,9 @@ test("a project's own icon shows only as an image, on its folder header and in K
   await expect(img).toBeVisible();
   await expect(img).toHaveAttribute("src", ICON);
   expect(await img.evaluate((e) => e.tagName)).toBe("IMG");
+  await codeTab(page, "lanes");
   await expect(page.getByTestId("kit-panel").getByTestId("project-icon")).toHaveAttribute("src", ICON);
+  await codeTab(page, "terminals");
   // nothing of the file is in the page: no svg element of its, no script, and its script never ran
   expect(await page.evaluate(() => [...document.querySelectorAll("script")].some((s) => s.textContent?.includes("__iconRan")))).toBe(false);
   await page.waitForTimeout(200);
@@ -283,4 +287,46 @@ test("a clone shows that it is running, and a failure says why in words and keep
   // the way back to a new folder is still there
   await page.getByTestId("np-from-folder").click();
   await expect(page.getByTestId("np-make")).toBeVisible();
+});
+
+// Item 258b: picking a repository from the signed-in gh list and watching git's streamed percentage progress bar.
+test("Open a project from GitHub: lists the person's repositories, filters them, and clones with percentage progress", async ({ page }) => {
+  await setup(page, "light", {
+    __manutGithubRepos: {
+      state: "ready",
+      repos: [
+        { full_name: "you/web-store", description: "Online storefront", private: true, updated_at: "2026-12-07T00:00:00Z" },
+        { full_name: "you/ledger-api", description: "Accounting service", private: false, updated_at: "2026-12-06T00:00:00Z" },
+      ],
+      error: "",
+    },
+  });
+  await page.evaluate(() => {
+    (window as any).__manutCloneHold = new Promise<void>((go) => ((window as any).__manutCloneGo = go));
+  });
+  await page.getByTestId("np-open").click();
+  await page.getByTestId("np-from-github").click();
+  await expect(page.getByTestId("np-repos-list")).toBeVisible();
+  await expect(page.getByTestId("np-repo-item")).toHaveCount(2);
+
+  await page.getByTestId("np-repos-filter").fill("accounting");
+  await expect(page.getByTestId("np-repo-item")).toHaveCount(1);
+  await page.getByTestId("np-repo-item").first().click();
+  await expect(page.getByTestId("np-clone-url")).toHaveValue("you/ledger-api");
+  await expect(page.getByTestId("np-path")).toHaveValue("~/ledger-api");
+
+  await page.getByTestId("np-clone-go").click();
+  await expect(page.getByTestId("np-clone-wait")).toBeVisible();
+
+  await page.evaluate(() => (window as any).__manutCloneEmit?.({ stage: "receiving", percent: 42 }));
+  await expect(page.getByTestId("np-clone-bar")).toHaveAttribute("aria-valuenow", "42");
+  await expect(page.getByTestId("np-clone-wait")).toContainText("Receiving objects (42%)");
+
+  await page.evaluate(() => (window as any).__manutCloneEmit?.({ stage: "resolving", percent: 88 }));
+  await expect(page.getByTestId("np-clone-bar")).toHaveAttribute("aria-valuenow", "88");
+  await expect(page.getByTestId("np-clone-wait")).toContainText("Resolving deltas (88%)");
+
+  await page.evaluate(() => (window as any).__manutCloneGo());
+  await expect(page.getByTestId("np-cloned")).toContainText("ledger-api is cloned from GitHub");
+  await expect(group(page, "/home/you/ledger-api")).toBeVisible();
 });

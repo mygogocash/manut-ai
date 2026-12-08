@@ -1,0 +1,15 @@
+/* Shared Manut thread styles (item 342c): keeps inline AskCards full width inside the thread even when cloud.css is also
+   loaded, and gives the helper pass-on textarea a 44-point touch minimum. Held to shellCss.test.ts. */
+.pf-thread > .pc-ask-wrap {
+  padding: 0;
+  align-items: stretch;
+}
+.pc-ask-wrap > .box {
+  width: 100%;
+}
+.pc-pass-note {
+  min-height: 44px;
+  padding: 8px 10px;
+  line-height: 1.5;
+  resize: vertical;
+}

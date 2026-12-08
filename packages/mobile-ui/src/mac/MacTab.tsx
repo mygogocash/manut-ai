@@ -21,11 +21,12 @@ import { MachineTelemetry, MachineManagement, UpdateAll } from "./Management";
 import { MachinePreviewPanel } from "./Preview";
 import { MachineTerminalPanel } from "./Terminal";
 import { MachineSimulatorsPanel } from "./Simulators";
+import { MachineEditorPanel } from "./Editor";
 import { MachineDrafts, MachineFilesPanel } from "./Files";
 import "./machines.css";
 import type { PracticeBackend } from "./practice";
 import { browserScanner, type Scanner } from "./scan";
-import type { OpenedLink } from "./opened";
+import type { MacChatTarget, OpenedLink } from "./opened";
 
 // The ask cards, the command box, the notifications switch and the one list of Macs are shared with the iPhone app's frame
 // and live beside this file (item 335b). They keep their names here, for what imports them from this file.
@@ -52,8 +53,8 @@ function useWatched(machines: Machines | null): void {
 /// leaves its life to its maker, so no second session to a Mac is opened. Without it the tab makes its own from `backend`.
 /// `chats` is whether a paired Mac shows its chats here; the iPhone app's More page, which has the chats in its own drawer,
 /// leaves them out so there is one place to read a chat. It is on everywhere else.
-export function MacTab({ s, backend, machines: given = null, chats = true, practice = null, opened = null, scanner, now = Date.now }: {
-  s: AppStrings; backend: MacBackend; machines?: Machines | null; chats?: boolean; practice?: PracticeBackend | null; opened?: OpenedLink | null; scanner?: Scanner; now?: () => number;
+export function MacTab({ s, backend, machines: given = null, chats = true, practice = null, opened = null, target = null, scanner, now = Date.now }: {
+  s: AppStrings; backend: MacBackend; machines?: Machines | null; chats?: boolean; practice?: PracticeBackend | null; opened?: OpenedLink | null; target?: MacChatTarget | null; scanner?: Scanner; now?: () => number;
 }) {
   const own = useMachines(given ? null : backend), m = s.mac;
   useWatched(given);
@@ -67,6 +68,31 @@ export function MacTab({ s, backend, machines: given = null, chats = true, pract
     taken.current = opened;
     if (machines.entries.length > 0) { setNewThread(false); machines.pairAnother(); }
   }, [machines, ready, opened]);
+  // A chat chosen elsewhere (e.g. Search on `/app/`): select its Mac as soon as the list is ready, then open the chat once
+  // that Mac's session finishes loading as paired. If the user manually switches machines before it pairs, leave their choice.
+  const targetEntry = target ? (machines?.entries.find((e) => e.id === target.host) ?? null) : null;
+  const targetPhase = targetEntry?.remote.view.phase ?? null;
+  const selectedTarget = useRef<MacChatTarget | null>(null);
+  const takenTarget = useRef<MacChatTarget | null>(null);
+  useEffect(() => {
+    if (!machines || !ready || !chats || !target || takenTarget.current === target) return;
+    if (!targetEntry) {
+      takenTarget.current = target;
+      return;
+    }
+    if (selectedTarget.current !== target) {
+      selectedTarget.current = target;
+      setNewThread(false);
+      machines.select(target.host);
+    }
+    if (targetPhase === "paired") {
+      takenTarget.current = target;
+      if (machines.selected !== target.host) return;
+      void targetEntry.remote.openChat(target.chat);
+    } else if (targetPhase === "unpaired" || targetPhase === "unavailable") {
+      takenTarget.current = target;
+    }
+  }, [machines, ready, chats, target, targetEntry, targetPhase]);
   if (!machines?.ready) return <Loading label={m.checking} />;
   const remote = machines.current;
   const view = remote?.view;
@@ -130,13 +156,18 @@ function SingleMachine({ s, remote, view, chats, practice, opened, scanner, now 
         : <CodeForm m={m} remote={remote} opened={opened} {...(scanner ? { scanner } : {})} />}
     </>;
     case "pairing": return <PairingCard m={m} step={view.step} practice={practice} />;
-    case "paired": return <>
-      <Paired s={s} view={view} remote={remote} chats={chats} now={now} />
-      <MachineTerminalPanel m={m} remote={remote} name={view.machine?.status.name ?? m.machine} />
-      <MachineSimulatorsPanel m={m} remote={remote} />
-      <OperationNote m={m} operation={view.operation} />
-      <MachineActions m={m} remote={remote} forget={<Forget m={m} remote={remote} forgetting={view.forgetting} />} />
-    </>;
+    case "paired": {
+      const machineName = view.machine?.status.name ?? m.machine;
+      return <>
+        <Paired s={s} view={view} remote={remote} chats={chats} now={now} />
+        <MachineTerminalPanel m={m} remote={remote} name={machineName} />
+        <MachineSimulatorsPanel m={m} remote={remote} />
+        {/* Listed-project opening (item 278p) sits on the machine overview above OperationNote; an open chat shows its own lane card when it is a coding chat, never two editor cards at once. */}
+        {!(chats && view.open) && <MachineEditorPanel m={m} remote={remote} name={machineName} />}
+        <OperationNote m={m} operation={view.operation} />
+        <MachineActions m={m} remote={remote} forget={<Forget m={m} remote={remote} forgetting={view.forgetting} />} />
+      </>;
+    }
   }
 }
 
@@ -548,6 +579,7 @@ function ChatScreen({ s, open, live, greyed, remote, now }: { s: AppStrings; ope
       )}
       {view.chat.startsWith("agent:") && <MachinePreviewPanel key={`preview:${view.chat}`} m={m} remote={remote} />}
       {view.chat.startsWith("agent:") && <MachineFilesPanel key={`files:${view.chat}`} m={m} remote={remote} files={open.files} chat={view.chat} machine={machineName} note={(n) => <NoteBanner m={m} note={n} />} />}
+      {view.chat.startsWith("agent:") && <MachineEditorPanel key={`editor:${view.chat}`} m={m} remote={remote} name={machineName} chat={view.chat} />}
       <MachineDrafts m={m} remote={remote} drafts={drafts} machine={machineName} shown={open.files?.file?.hash && remote.may("file_save") ? { chat: view.chat, path: open.files.file.path } : null} />
       {view.chat.startsWith("agent:") && <SendMessage key={view.chat} m={m} remote={remote} />}
       {view.state !== "done" && live && remote.may("stop") && (

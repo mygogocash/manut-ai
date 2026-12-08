@@ -25,4 +25,9 @@ export const zh: ReceiptStrings = {
   signInTitle: "登录后查看此收据",
   signInBody: "收据不公开。",
   signIn: "登录",
+  subscriptionLine: "Manut AI 订阅",
+  fromLine: (business) => `开具方：${business}`,
+  referenceLine: (reference) => `参考编号 ${reference}`,
+  notFoundTitle: "无法打开这张收据",
+  notFoundBody: "这张收据可能不存在，或属于你不是所有者的工作区。请以该工作区所有者的身份登录后查看。",
 };

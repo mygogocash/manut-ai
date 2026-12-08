@@ -166,4 +166,12 @@ export const people: Record<keyof typeof en, string> = {
   "people.sees.chatsOn": "{name} 现在可以查看客户聊天和订单了。",
   "people.sees.chatsOff": "{name} 不再能查看客户聊天和订单了。",
   "people.sees.same": "{name} 的设置没有变化。",
+  // Item 327b: owner approval card before creating an invite link
+  "people.approve.title": "批准这个邀请吗？",
+  "people.approve.workspace": "工作区",
+  "people.approve.linkNote": "Manut AI 不会发送邀请。批准后会生成一个一次性链接，由你自己发给对方。",
+  "people.approve.confirm": "批准并生成链接",
+  "people.err.approvalRequired": "生成链接前，请先批准这个邀请。",
+  "people.err.approvalDeclined": "该邀请未获批准。没有创建任何内容。",
+  "people.err.approvalExpired": "该邀请的批准已超时。请重新确认以生成链接。",
 };

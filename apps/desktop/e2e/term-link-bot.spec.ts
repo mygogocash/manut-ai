@@ -5,7 +5,12 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { openCode, startDone } from "./start";
+import { codeTab, openCode as openCodePage, startDone } from "./start";
+/** The Code page on its Terminals tab (item 351), where the terminals' list is since the Developer view became one workspace. */
+async function openCode(page: Page): Promise<void> {
+  await openCodePage(page);
+  await codeTab(page, "terminals");
+}
 import { MOCK_PORT } from "./mockPort";
 
 const MOCK = MOCK_PORT;
@@ -37,6 +42,7 @@ async function shot(page: Page, name: string) {
 }
 
 async function open(page: Page, theme?: "dark" | "light") {
+  await page.clock.install();
   await page.addInitScript(
     ([folder, th]) => {
       if (!sessionStorage.getItem("__kept")) {
@@ -86,9 +92,16 @@ const writes = (page: Page, id: string) =>
     // a CLI row runs on the agent host, a Shell row on the login-shell host: what either was sent
     return [...(w.__manutSessionCalls ?? []), ...(w.__manutShellCalls ?? [])].filter((c) => c.op === "write" && c.id === pty).map((c) => c.data ?? "");
   }, id);
-/** A bot puts a request in the session's inbox (what the OMH tool writes). */
-const ask = (page: Page, link: string, prompt: string, from = "Kami") =>
-  page.evaluate(([l, p, f]) => ((window as unknown as W).__manutMockInbox ??= []).push({ id: `${Date.now()}`, link: l!, prompt: p!, from: f!, session: "s-1" }), [link, prompt, from] as const);
+/** A bot puts a request in the session's inbox (what the OMH tool writes), then advances the clock past one poll tick. */
+const ask = async (page: Page, link: string, prompt: string, from = "Kami") => {
+  await page.evaluate(([l, p, f]) => ((window as unknown as W).__manutMockInbox ??= []).push({ id: `${Date.now()}`, link: l!, prompt: p!, from: f!, session: "s-1" }), [link, prompt, from] as const);
+  await page.clock.runFor(1_550);
+};
+/** Advances the clock past one termShare poll tick so the session's status file is written immediately. */
+const waitForLink = async (page: Page, link: string) => {
+  await page.clock.runFor(1_550);
+  await expect.poll(async () => Object.keys(await files(page))).toContain(link);
+};
 
 test.beforeEach(async () => {
   await mock("mock.reset");
@@ -102,6 +115,8 @@ test("a TERMINALS session has a status file with its title, CLI, folder, state a
   await page.locator(".xterm-helper-textarea").last().focus();
   await page.keyboard.type("hello there");
   await page.keyboard.press("Enter");
+  await expect(page.locator(".xterm-rows").last()).toContainText("hello there");
+  await page.clock.runFor(1_550);
   await expect.poll(async () => (await files(page))[link]?.title).toBe("checkout build");
   const f = (await files(page))[link]!;
   expect(f.agent).toBe("claude");
@@ -109,6 +124,7 @@ test("a TERMINALS session has a status file with its title, CLI, folder, state a
   expect(["working", "waiting"]).toContain(f.state);
   await expect.poll(async () => (await files(page))[link]?.lastLine).toContain("hello there");
   await page.evaluate(([i]) => (window as unknown as W).__manutSessions.close(i!), [id] as const);
+  await page.clock.runFor(1_550);
   await expect.poll(async () => Object.keys(await files(page))).not.toContain(link);
 });
 
@@ -116,7 +132,7 @@ test("a bot's request shows a card and types nothing until Allow; Deny types not
   await open(page);
   const id = await newTerm(page, "shell");
   const link = await linkId(page, id);
-  await expect.poll(async () => Object.keys(await files(page))).toContain(link);
+  await waitForLink(page, link);
   const before = await writes(page, id);
   await ask(page, link, "rm -rf build\nmake");
   const card = page.getByTestId("term-share-card");
@@ -133,11 +149,11 @@ test("a bot's request shows a card and types nothing until Allow; Deny types not
   await expect(card).toHaveCount(1);
   await expect.poll(() => page.evaluate(() => (window as unknown as W).__manutBadge)).toBeGreaterThan(0);
   // several looks later, still nothing typed
-  await page.waitForTimeout(3500);
+  await page.clock.runFor(3500);
   expect(await writes(page, id)).toEqual(before);
   await card.getByRole("button", { name: "Not now" }).click();
   await expect(card).toHaveCount(0);
-  await page.waitForTimeout(2000);
+  await page.clock.runFor(2000);
   expect(await writes(page, id)).toEqual(before);
   await expect(page.locator(".xterm-rows").last()).not.toContainText("rm -rf build");
 });
@@ -146,7 +162,7 @@ test("Approve types the prompt and Enter once; the next request asks again", asy
   await open(page);
   const id = await newTerm(page, "shell");
   const link = await linkId(page, id);
-  await expect.poll(async () => Object.keys(await files(page))).toContain(link);
+  await waitForLink(page, link);
   const before = (await writes(page, id)).length;
   // a control sequence in the prompt never reaches the program
   await ask(page, link, "echo hi\x1b[2J\x07");
@@ -154,7 +170,7 @@ test("Approve types the prompt and Enter once; the next request asks again", asy
   await expect.poll(async () => (await writes(page, id)).slice(before)).toEqual(["echo hi[2J\r"]);
   await ask(page, link, "second");
   await expect(page.getByTestId("term-share-card")).toHaveCount(1);
-  await page.waitForTimeout(2000);
+  await page.clock.runFor(2000);
   expect((await writes(page, id)).slice(before)).toEqual(["echo hi[2J\r"]);
 });
 
@@ -162,7 +178,7 @@ test("every request asks: two from Kami are two cards, and the second types noth
   await open(page);
   const a = await newTerm(page, "shell");
   const la = await linkId(page, a);
-  await expect.poll(async () => Object.keys(await files(page))).toContain(la);
+  await waitForLink(page, la);
   const ours = async () => (await writes(page, a)).filter((d) => d === "one\r" || d === "two\r");
   await ask(page, la, "one");
   const card = page.getByTestId("term-share-card");
@@ -175,7 +191,7 @@ test("every request asks: two from Kami are two cards, and the second types noth
   await expect(card).toHaveCount(1);
   await expect(card.locator(".card-title")).toHaveText("Kami wants to type into Shell");
   await expect(card.getByTestId("term-share-prompt")).toHaveText("two");
-  await page.waitForTimeout(3500);
+  await page.clock.runFor(3500);
   expect(await ours()).toEqual(["one\r"]);
   await card.getByRole("button", { name: "Approve" }).click();
   await expect.poll(ours).toEqual(["one\r", "two\r"]);
@@ -186,7 +202,7 @@ test("an allowed many-line prompt is one bracketed paste while its terminal is p
   await open(page);
   const a = await newTerm(page, "shell");
   const la = await linkId(page, a);
-  await expect.poll(async () => Object.keys(await files(page))).toContain(la);
+  await waitForLink(page, la);
   // the program turns bracketed paste on
   await page.evaluate((i) => {
     const w = window as unknown as W & { __manutMockOut(id: number, d: string): boolean };
@@ -198,6 +214,7 @@ test("an allowed many-line prompt is one bracketed paste while its terminal is p
   // another session on the page; the first one is parked (short thresholds, as the park tests use)
   await newTerm(page, "shell");
   await page.evaluate(() => (window as unknown as { __manutPark: { set(o: object): void } }).__manutPark.set({ hiddenMs: 200, idleMs: 200, sweepMs: 100 }));
+  await page.clock.runFor(350);
   await expect.poll(() => page.evaluate(() => (window as unknown as { __manutPark: { parked(): number } }).__manutPark.parked())).toBe(1);
   await ask(page, la, "first line\nsecond line");
   // its card is on a's terminal, which is hidden and parked: the same Approve, answered without showing it
@@ -213,13 +230,14 @@ test("a request to a paused terminal shows its card there: Deny, or Resume and s
   await open(page);
   const a = await newTerm(page, "shell");
   const la = await linkId(page, a);
-  await expect.poll(async () => Object.keys(await files(page))).toContain(la);
+  await waitForLink(page, la);
   // manut restarts: the shell comes back paused, nothing runs
   await page.reload();
   await startDone(page);
   await openCode(page);
   await page.getByTestId(`session-${a}`).locator(".ss-open").click();
   await expect(page.getByTestId("session-paused")).toBeVisible();
+  await page.clock.runFor(1_550);
   await expect.poll(async () => (await files(page))[la]?.state).toBe("ended");
   await ask(page, la, "first request");
   const card = page.getByTestId("term-share-card");
@@ -239,7 +257,7 @@ test("a request to a paused terminal shows its card there: Deny, or Resume and s
   await expect(page.getByTestId("terminal")).toBeVisible();
   await expect.poll(async () => (await writes(page, a)).filter((d) => d.includes("request")), { timeout: 15_000 }).toEqual(["second request\r"]);
   await expect(card).toHaveCount(0);
-  await page.waitForTimeout(1500);
+  await page.clock.runFor(1500);
   expect((await writes(page, a)).filter((d) => d.includes("request"))).toEqual(["second request\r"]);
 });
 

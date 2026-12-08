@@ -6,6 +6,7 @@
 // and changes only who answers: the in-process runtime (`src/runtime/mock`) today, a real backend later. An op group
 // a runtime does not have is declared in its `RuntimeCapabilities`, not removed from here.
 
+import type { AnswerStyleOps } from "../runtime/answerStyle";
 import type { ConnectionOps } from "../runtime/connections";
 import type { BudgetOps } from "../runtime/budget";
 import type { ConsentOps } from "../runtime/consent";
@@ -368,6 +369,9 @@ export interface AgentBox {
   /** the approval levels it may run at (its own permission modes), and this chat's */
   approvals: string[];
   approval: string;
+  /** the MCP servers the agent said it connected, by name, without Manut's own computer use, for Bypass's card (item 356):
+   *  absent or null before it said; `more` when it connected others besides those named */
+  servers?: { names: string[]; more: boolean } | null;
 }
 
 // ---- requests -------------------------------------------------------------------------------
@@ -419,7 +423,7 @@ export interface FolderResumeResult extends FolderOpenResult {
  *  vault and outposts, in `src/runtime/connections.ts`; Settings › People, the helpers around the shop, in
  *  `src/runtime/people.ts`; Settings › Permission, the shop's consent to cloud work, in `src/runtime/consent.ts`; and the
  *  owner's link code, in `src/runtime/ownerCode.ts`; the side menu's budget pill, in `src/runtime/budget.ts`). */
-export interface OpMap extends MissionOps, MemoryOps, RoutineOps, ConnectionOps, PeopleOps, GoogleOps, ConsentOps, MakeShopOps, OwnerCodeOps, ArtifactOps, ChatLinkOps, UpdateOps, BudgetOps {
+export interface OpMap extends MissionOps, MemoryOps, RoutineOps, ConnectionOps, PeopleOps, GoogleOps, ConsentOps, AnswerStyleOps, MakeShopOps, OwnerCodeOps, ArtifactOps, ChatLinkOps, UpdateOps, BudgetOps {
   hello: { params: Record<string, never>; result: HelloResult };
   "bots.list": { params: Record<string, never>; result: { bots: Bot[] } };
   "chat.open": { params: { bot: string; existing_only?: boolean }; result: ChatOpenResult };
@@ -440,9 +444,28 @@ export interface OpMap extends MissionOps, MemoryOps, RoutineOps, ConnectionOps,
    *  or Hermes refused). The bridge never sends a refused steer another way. */
   /** queued = taken; rejected = no agent saw it (safe to send normally); uncertain = may already be with the agent */
   "chat.steer": { params: { bot: string; text: string; session?: string }; result: { status: "queued" | "rejected" | "uncertain" } };
+  /** `revision`: the revision of the ask the person answered, sent only for an ask whose event carried one (item 237n). The
+   *  runtime decides at that revision, so an answer given to words that were changed since is refused (`changed`), never moved
+   *  onto the new words. */
   "approval.respond": {
-    params: { bot: string; request_id: string; choice: ApprovalChoice; session?: string };
+    params: { bot: string; request_id: string; choice: ApprovalChoice; session?: string; revision?: number };
     result: Record<string, never>;
+  };
+  /** Change on an approval card (item 237n): the waiting ask's words become `words`, through approval-core's revise rule, and the
+   *  ask waits again at the next revision, which the result names. Only an ask whose event carried `words` and `revision` takes it.
+   *  Refused `changed` when `revision` is no longer the ask's own (someone else changed it first), `already_decided` or
+   *  `not_found` when it is over, and `bad_request` for words that are empty or longer than `ASK_WORDS_MAX` (lib/askWords.ts). Nothing is sent by it:
+   *  the answer that follows, at the new revision, is what sends. */
+  "approval.revise": {
+    params: { bot: string; request_id: string; revision: number; words: string; session?: string };
+    /** The ask as it now waits: its revision, its words as the runtime keeps them, and its command written from them. */
+    result: { revision: number; words: string; command: string };
+  };
+  /** Ask again on an approval card that timed out (item 237n): the member prepares the ask again as a new one, with a new request id,
+   *  which the result names. The old ask is never reopened. Asking again for the same old ask twice gives the same new ask, once. */
+  "approval.ask_again": {
+    params: { bot: string; request_id: string; session?: string };
+    result: { request_id: string };
   };
   /** A helper hands the shop's owner an ask they may not decide, with a note (1 to 500 characters once trimmed). It decides
    *  nothing: the ask keeps waiting for the owner. Only an ask whose event offered `pass_on` takes it. */
@@ -528,7 +551,7 @@ export interface OpMap extends MissionOps, MemoryOps, RoutineOps, ConnectionOps,
     result: ModelCurrent;
   };
   /** Display name only; "" goes back to the profile's own name. The profile id never changes. */
-  "bots.rename": { params: { bot: string; name: string }; result: { display_name: string } };
+  "bots.rename": { params: { bot: string; name: string; shop?: string }; result: { display_name: string } };
   "bots.avatar": { params: { bot: string }; result: { rev: number | null; data: string | null } };
   "bots.set_avatar": {
     params: { bot: string; data?: string; clear?: boolean };
@@ -890,6 +913,13 @@ export type BridgeEvent =
       passed_on?: PassedOnNote;
       /** The generation the core stamped on this ask of an app chat (`AgentAsks::stamp`); a press carries it back so it can settle only this ask. */
       ask_gen?: number;
+      /** The words the member would send, the one part of the ask a person may change, and the ask's revision in approval-core
+       *  (item 237n). Both present: the card offers Change (`approval.revise`), and every answer carries the revision back. An ask
+       *  sent again with a higher revision is the same ask in new words. A runtime that cannot revise an ask sends neither. */
+      words?: string;
+      revision?: number;
+      /** Once it has timed out, the member can prepare this ask again as a new one (`approval.ask_again`): the card offers Ask again. */
+      ask_again?: boolean;
     })
   | (EventBase & {
       event: "clarify.request";

@@ -90,11 +90,12 @@ final class FakeKeychain: KeychainCalls, @unchecked Sendable {
   func kinds() -> [String] { calls.map(\.kind) }
 }
 
-/// What the stand-in server answers: a status, headers and a body, or a redirect, or a network error.
-enum Reply {
+/// What the stand-in server answers: a status, headers and a body, or a redirect, or a network error, or a delayed reply.
+indirect enum Reply {
   case answer(status: Int, headers: [String: String], body: Data)
   case redirect(to: String)
   case error(URLError.Code)
+  case delayed(seconds: TimeInterval, Reply)
 }
 
 /// A server inside URLSession: every request the client makes is recorded here and answered by `reply`, so the tests
@@ -120,6 +121,9 @@ final class StubServer: URLProtocol {
     return seen
   }
 
+  private let cancelLock = NSLock()
+  private var cancelled = false
+
   override class func canInit(with request: URLRequest) -> Bool { true }
   override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
@@ -129,7 +133,15 @@ final class StubServer: URLProtocol {
     Self.bodies.append(request.httpBody ?? request.httpBodyStream.map(Self.read))
     let reply = Self.reply
     Self.lock.unlock()
-    switch reply(request) {
+    deliver(reply(request))
+  }
+
+  private func deliver(_ outcome: Reply) {
+    cancelLock.lock()
+    let stopped = cancelled
+    cancelLock.unlock()
+    if stopped { return }
+    switch outcome {
     case .answer(let status, let headers, let body):
       let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)!
       client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
@@ -143,10 +155,18 @@ final class StubServer: URLProtocol {
       client?.urlProtocolDidFinishLoading(self)
     case .error(let code):
       client?.urlProtocol(self, didFailWithError: URLError(code))
+    case .delayed(let seconds, let inner):
+      DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { [weak self] in
+        self?.deliver(inner)
+      }
     }
   }
 
-  override func stopLoading() {}
+  override func stopLoading() {
+    cancelLock.lock()
+    cancelled = true
+    cancelLock.unlock()
+  }
 
   private static func read(_ stream: InputStream) -> Data {
     stream.open()
