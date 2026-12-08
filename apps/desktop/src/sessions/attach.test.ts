@@ -1,7 +1,7 @@
 // Files in a SESSIONS chat: the pure helpers (which pictures go to the agent as its image input, the message that
 // names the other files, the shell quoting of a dropped path, the restart book), and the sessions store sending
 // files with the mock host, in a running chat and in a draft, failing without sending, and closing removing them.
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { bytesOf, inlinePicture, INLINE_MAX, parseSentFiles, pathsTyped, putSentFiles, shellQuote, wireText } from "./attach";
 import { MockHost, type MockCall } from "./host";
 import { createSessions } from "./sessions";
@@ -90,7 +90,8 @@ const out = (name: string, text: string, kind: OutFile["kind"] = "file"): OutFil
   read: async () => btoa(text),
 });
 
-const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+// Fake timers drive MockHost's scripted agent replies deterministically without waiting on wall-clock sleeps.
+const advance = (ms: number) => vi.advanceTimersByTimeAsync(ms);
 
 async function running(ss: ReturnType<typeof setup>["ss"], agent: "claude" | "codex" | "omo" = "claude", store?: ReturnType<typeof setup>["store"]) {
   await ss.loadAgents();
@@ -98,12 +99,20 @@ async function running(ss: ReturnType<typeof setup>["ss"], agent: "claude" | "co
   ss.setDraft(id, { cwd: "/w/app" });
   await ss.start(id, "/status");
   // the first answer ends (a message sent while a turn runs waits in manut, steer queue sessions)
-  for (let k = 0; k < 60 && store?.getState().chats[ss.chatKey(id)!]?.turn; k++) await wait(25);
-  await wait(50);
+  for (let k = 0; k < 60 && store?.getState().chats[ss.chatKey(id)!]?.turn; k++) await advance(25);
+  await advance(50);
   return id;
 }
 
 describe("files in a session chat", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.clearAllTimers();
+    vi.useRealTimers();
+  });
   it("a running chat saves each file in the session's folder; pictures go as images, others by path", async () => {
     const { ss, store, calls } = setup();
     const id = await running(ss, "claude", store);
@@ -160,7 +169,7 @@ describe("files in a session chat", () => {
     await ss.sendFiles(id, "", [out("a.txt", "x")]);
     expect(JSON.parse(storage.get("manut.sessions.files")!)[id]).toBeTruthy();
     ss.close(id);
-    await wait(20);
+    await advance(20);
     expect(calls().some((c) => c.op === "file.remove" && c.session === id)).toBe(true);
     expect(JSON.parse(storage.get("manut.sessions.files")!)[id]).toBeUndefined();
   });
@@ -178,7 +187,7 @@ describe("files in a session chat", () => {
     const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation((u) => void revoked.push(u));
     try {
       ss.close(id);
-      await wait(20);
+      await advance(20);
       expect(revoked).toEqual([mine]);
       expect(revoked).not.toContain(theirs);
     } finally {
@@ -199,7 +208,7 @@ describe("files in a session chat", () => {
     host.files.set(`/home/you/.manut/session-files/${id}/1-a.png`, new Uint8Array([1, 2]));
     const fresh = createSessions(again.host, () => again.store);
     fresh.restore([{ id, agent: "claude", cwd: "/w/app", startedAt: 1, view: "chat", running: false, messages: [{ ...userMsg, id: userMsg.id }] }]);
-    await wait(30);
+    await advance(30);
     const items = again.store.getState().chats[fresh.chatKey(id)!].items.filter((i) => i.kind === "user");
     expect(items).toHaveLength(1);
     expect(items[0]).toMatchObject({ text: "look" });

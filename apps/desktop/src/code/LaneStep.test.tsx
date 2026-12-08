@@ -124,6 +124,21 @@ describe("the one button names the step the branch is at", () => {
       ["conflict", "fail"],
     ]);
     expect(requestWords({ ...PULL, checks: checks(1, 1, 1) })[0]).toMatchObject({ tone: "fail" });
+    expect(
+      requestWords({
+        ...PULL,
+        checks: {
+          passed: 1,
+          failed: 1,
+          pending: 0,
+          total: 2,
+          items: [
+            { name: "lint", state: "failed" },
+            { name: "Tests", state: "passed" },
+          ],
+        },
+      })[0],
+    ).toEqual({ id: "checks", text: "lint failed", tone: "fail" });
     expect(requestWords({ ...PULL, checks: checks(1, 0, 1) })[0]).toMatchObject({ tone: "run" });
   });
 

@@ -39,7 +39,7 @@ import {
   type ShopOutpost,
   type VaultSignIn,
 } from "../connections";
-import { OpError } from "../mock/host";
+import { OpError } from "../opError";
 import type { FetchLike } from "./shell";
 import type { Departure, ShopAnswer } from "./shops";
 import { isObj } from "../../lib/guards";

@@ -24,4 +24,6 @@ export const att: Record<keyof typeof en, string> = {
   "att.manyShow": "{n} 個のファイル、{size}。1 つずつ表示",
   "att.manyHide": "{n} 個のファイル、{size}。一覧を閉じる",
   "att.manyLeft": "{n} 個は添付されません",
+  "att.smaller": "縮小して送信",
+  "att.shrinkFailed": "画像を小さくできませんでした",
 };

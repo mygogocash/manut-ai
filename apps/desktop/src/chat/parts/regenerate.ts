@@ -25,7 +25,7 @@ export function regenerateTarget(items: readonly TimelineItem[]): RegenerateTarg
       if (answerAt < 0) return null;
       if (it.error || it.wait || it.held || it.steered || it.steerUnknown || it.files?.length || !it.text.trim()) return null;
       const answer = items[answerAt];
-      if (answer.kind !== "assistant" || answer.watch || !answer.text.trim()) return null;
+      if (answer.kind !== "assistant" || answer.watch || answer.id.startsWith("clarify-note-") || !answer.text.trim()) return null;
       return { answer: answer.id, text: it.text };
     }
     if (it.kind === "assistant" && answerAt < 0) answerAt = i;

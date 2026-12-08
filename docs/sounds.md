@@ -28,10 +28,13 @@ finish is news, which `@manut/notify-rules` makes with no sound, so the chime is
 
 Heaven, Highwire, Iridium, Krypton and Kzurb Sonar are from the Android Open Source Project
 (`platform/frameworks/base/data/sounds`, revision `1cdfff555f4a21f71ccc978290e2e212e2f8b168`, Apache-2.0; Highwire and Kzurb
-Sonar credit Dr. MAD). GoSpark had converted each OGG to 16-bit AIFF; here `afconvert -f WAVE -d LEI16` turned each AIFF into
-16-bit PCM WAV, keeping its rate and channels. The files are in `apps/desktop/src/assets/sounds/`, with
-`AndroidSoundSources.json` (the source path, the source's SHA-256, the AIFF's and the WAV's). The notice and the licence are in
-`apps/desktop/THIRD_PARTY_NOTICES.md`; the credit is in `CREDITS.md`. They ship in the app; nothing is downloaded.
+Sonar credit Dr. MAD). GoSpark had converted each OGG to 16-bit AIFF; item 131 turned each AIFF into 16-bit PCM WAV with
+`afconvert -f WAVE -d LEI16`, and refactor #8 re-encoded each WAV to 128 kbps constrained-VBR AAC-LC in an `.m4a` container
+(`afconvert -f m4af -d aac -b 128000 -q 127 -s 2`), keeping its sample rate and channels (if a platform cannot decode AAC,
+`player.ts` falls back to the synthesized default chime). The files are in `apps/desktop/src/assets/sounds/`, with
+`AndroidSoundSources.json` (the source path, the source's SHA-256, the AIFF's, the intermediate WAV's and the `.m4a`'s). The
+notice and the licence are in `apps/desktop/THIRD_PARTY_NOTICES.md`; the credit is in `CREDITS.md`. They ship in the app;
+nothing is downloaded.
 
 ## Tests make no sound
 

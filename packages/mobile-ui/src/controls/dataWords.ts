@@ -95,6 +95,8 @@ export interface DataWords {
   exportTitle: string;
   exportHint: string;
   exportButton: string;
+  /** The second tap that hands over a file already prepared, when the system needs a fresh tap to share it. */
+  shareExportButton: string;
   /** `{name}`: the file that was saved. */
   exported: string;
   chatsTitle: string;

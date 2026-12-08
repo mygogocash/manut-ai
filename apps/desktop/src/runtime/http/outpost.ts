@@ -11,7 +11,7 @@
 // the shop the page shows: that shop's own owner session (shops.ts), or the sign-in while the person is in no shops, so a
 // pilot shop the operator made, which no sign-in carries, can have this Mac as its outpost (docs/several-shops.md). The
 // API answers a person's own sign-in 404, its tenant being no shop (24 Nov 2026), which reads as `no_shop`.
-import { OpError } from "../mock/host";
+import { OpError } from "../opError";
 import type { OwnerLink } from "./connections";
 import { LinkDown, type FetchLike } from "./shell";
 import type { ApiSession } from "./session";

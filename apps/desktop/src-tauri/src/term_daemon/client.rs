@@ -885,6 +885,24 @@ impl Backend {
         None
     }
 }
+// Decode a 64-character lowercase hex secret into 32 bytes so the parsing path can be tested without touching the OS keychain.
+fn decode_key_hex(value: &str) -> Result<Zeroizing<[u8; 32]>, String> {
+    if value.len() != 64 {
+        return Err(failed());
+    }
+    let mut bytes = Zeroizing::new([0; 32]);
+    let (pairs, _) = value.as_bytes().as_chunks::<2>();
+    for (i, pair) in pairs.iter().enumerate() {
+        let digit = |b: u8| match b {
+            b'0'..=b'9' => Some(b - b'0'),
+            b'a'..=b'f' => Some(b - b'a' + 10),
+            _ => None,
+        };
+        bytes[i] = digit(pair[0]).ok_or_else(failed)? * 16 + digit(pair[1]).ok_or_else(failed)?;
+    }
+    Ok(bytes)
+}
+
 fn key() -> Result<Zeroizing<[u8; 32]>, String> {
     // Reuse the existing generic-password boundary; malformed existing material is never silently replaced.
     use crate::api_link::mac::{default_keychain, read_item, write_item};
@@ -892,20 +910,7 @@ fn key() -> Result<Zeroizing<[u8; 32]>, String> {
     let _lock = LOCK.lock().unwrap();
     let store = default_keychain()?;
     if let Some(value) = read_item(&store, "term-daemon").map_err(String::from)? {
-        if value.len() != 64 {
-            return Err(failed());
-        }
-        let mut bytes = Zeroizing::new([0; 32]);
-        for (i, pair) in value.as_bytes().chunks_exact(2).enumerate() {
-            let digit = |b: u8| match b {
-                b'0'..=b'9' => Some(b - b'0'),
-                b'a'..=b'f' => Some(b - b'a' + 10),
-                _ => None,
-            };
-            bytes[i] =
-                digit(pair[0]).ok_or_else(failed)? * 16 + digit(pair[1]).ok_or_else(failed)?;
-        }
-        return Ok(bytes);
+        return decode_key_hex(&value);
     }
     let mut bytes = Zeroizing::new([0; 32]);
     bytes[..16].copy_from_slice(&super::os::random());
@@ -1357,5 +1362,35 @@ mod tests {
         );
         assert_eq!(client.list().unwrap().len(), 1);
         client.close(&a.id);
+    }
+
+    #[test]
+    fn decode_key_hex_decodes_distinct_byte_pairs_and_refuses_malformed_input() {
+        use std::fmt::Write as _;
+        let expected: [u8; 32] =
+            std::array::from_fn(|i| ((i as u8).wrapping_mul(7)).wrapping_add(0x0a));
+        let mut hex = String::with_capacity(64);
+        for b in expected {
+            write!(&mut hex, "{b:02x}").unwrap();
+        }
+        assert_eq!(*decode_key_hex(&hex).unwrap(), expected);
+
+        let too_long = format!("{hex}00");
+        let bad_high = format!("g{}", &hex[1..]);
+        let bad_low = format!("{}z", &hex[..63]);
+        let uppercase = hex.to_uppercase();
+        let non_ascii_64_bytes = "é".repeat(32);
+        for malformed in [
+            "",
+            &hex[..62],
+            &hex[..63],
+            &too_long,
+            &bad_high,
+            &bad_low,
+            &uppercase,
+            &non_ascii_64_bytes,
+        ] {
+            assert_eq!(decode_key_hex(malformed).unwrap_err(), failed());
+        }
     }
 }

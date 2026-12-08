@@ -569,7 +569,7 @@ pub fn open_editor(
         &dir.to_string_lossy(),
         editor,
         Some(&folder_open::At {
-            path: target.into(),
+            path: target,
             row,
             col: None,
         }),

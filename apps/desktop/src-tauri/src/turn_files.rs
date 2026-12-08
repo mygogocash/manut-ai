@@ -1363,7 +1363,8 @@ impl<'a> Book<'a> {
         let root = PathBuf::from(&o.meta.root);
         if ok {
             let starts = Self::starts(&o);
-            let before = starts.iter().filter(|s| s.n < undo.n).last();
+            // Scan in reverse so finding the newest start before `undo.n` stops immediately instead of visiting every item.
+            let before = starts.iter().rev().find(|s| s.n < undo.n);
             // saved before anything is dropped: it takes content ids from the undo snapshot, whose copies must still
             // be there when it is saved
             let mut m = scan(&o.store, self.home, &root, Some(&undo), true, &self.limits)?;

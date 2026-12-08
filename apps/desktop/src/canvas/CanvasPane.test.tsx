@@ -61,7 +61,7 @@ describe("the canvas pane", () => {
   function open(onClose: () => void, inside: React.ReactNode = <input data-testid="inner" />) {
     act(() =>
       root.render(
-        <div data-testid="stage">
+        <div className="stage" data-testid="stage">
           <textarea data-testid="composer" />
           <button type="button" data-testid="opener">
             Open
@@ -72,7 +72,7 @@ describe("the canvas pane", () => {
     q("opener").focus();
     act(() =>
       root.render(
-        <div data-testid="stage">
+        <div className="stage" data-testid="stage">
           <textarea data-testid="composer" />
           <button type="button" data-testid="opener">
             Open
@@ -89,7 +89,7 @@ describe("the canvas pane", () => {
   function close() {
     act(() =>
       root.render(
-        <div data-testid="stage">
+        <div className="stage" data-testid="stage">
           <textarea data-testid="composer" />
           <button type="button" data-testid="opener">
             Open
@@ -130,7 +130,7 @@ describe("the canvas pane", () => {
     open(vi.fn());
     act(() =>
       root.render(
-        <div data-testid="stage">
+        <div className="stage" data-testid="stage">
           <textarea data-testid="composer" />
         </div>,
       ),
@@ -168,7 +168,7 @@ describe("the canvas pane", () => {
   const draw = (shows: string, inside: React.ReactNode, onOver?: (over: boolean) => void) =>
     act(() =>
       root.render(
-        <div data-testid="stage">
+        <div className="stage" data-testid="stage">
           <textarea data-testid="composer" />
           <CanvasPane label="Job, beside the chat" onClose={vi.fn()} shows={shows} onOver={onOver}>
             {inside}
@@ -176,6 +176,33 @@ describe("the canvas pane", () => {
         </div>,
       ),
     );
+
+  it("measures the stage, not a box-less `display: contents` slot around it, so a narrow stage still covers and a wide one is sized", () => {
+    act(() =>
+      root.render(
+        <div className="stage" data-testid="stage">
+          <div data-testid="slot" style={{ display: "contents" }}>
+            <CanvasPane label="Job, beside the chat" onClose={vi.fn()} shows="job:a">
+              <p />
+            </CanvasPane>
+          </div>
+        </div>,
+      ),
+    );
+    // A real browser gives the slot no box; jsdom has no layout, so say so.
+    q("slot").getBoundingClientRect = () => ({ width: 0 }) as DOMRect;
+    const stage = host.querySelector<HTMLElement>('[data-testid="stage"]')!;
+    stage.getBoundingClientRect = () => ({ width: 600 }) as DOMRect;
+    act(() => {
+      window.dispatchEvent(new Event("resize"));
+    });
+    expect(q("canvas").dataset.over).toBe("true");
+    stage.getBoundingClientRect = () => ({ width: 1600 }) as DOMRect;
+    act(() => {
+      window.dispatchEvent(new Event("resize"));
+    });
+    expect(q("canvas").dataset.over).not.toBe("true");
+  });
 
   it("takes the focus back when another job replaces the one whose button had it (Replay's Open), so Esc still reaches it", () => {
     draw("job:a", <button data-testid="replay-open">Open</button>);
@@ -226,5 +253,29 @@ describe("the canvas pane", () => {
     expect(onOver).toHaveBeenLastCalledWith(true);
     close();
     expect(onOver).toHaveBeenLastCalledWith(false);
+  });
+
+  it("lets onEscape consume Esc before closing, and calls onOtherKey on non-Escape keys outside composition", () => {
+    const onClose = vi.fn();
+    const onEscape = vi.fn().mockReturnValueOnce(true).mockReturnValueOnce(false);
+    const onOtherKey = vi.fn();
+    act(() =>
+      root.render(
+        <div data-testid="stage">
+          <CanvasPane label="Job, beside the chat" onClose={onClose} onEscape={onEscape} onOtherKey={onOtherKey}>
+            <input data-testid="inner" />
+          </CanvasPane>
+        </div>,
+      ),
+    );
+    const first = press("Escape", q("canvas"));
+    expect(first.defaultPrevented).toBe(true);
+    expect(onClose).not.toHaveBeenCalled();
+    press("a", q("inner"));
+    expect(onOtherKey).toHaveBeenCalledTimes(1);
+    press("a", q("inner"), { isComposing: true });
+    expect(onOtherKey).toHaveBeenCalledTimes(1);
+    press("Escape", q("canvas"));
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

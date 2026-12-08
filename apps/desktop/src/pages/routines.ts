@@ -8,6 +8,7 @@ import { createRoutine, mustAskFirst, type RoutineRefusal, type Trigger } from "
 import { lang, locale, t } from "../i18n";
 import { MAX_ROUTINES, problemWords, type NewRoutine, type RoutineRow } from "../runtime/routines";
 import { unavailable } from "./load";
+import { trimEndWhitespaceAndChars } from "../lib/linearText";
 import { withZone } from "../lib/zone";
 
 /** A routine put in its place after it changed: where it stood, or last when the list did not have it. */
@@ -72,7 +73,7 @@ export function whenLine(row: Pick<RoutineRow, "when" | "timeZone">, nowMs: numb
  *  routine the runtime says always asks gets that. One the runtime cannot say anything about gets nothing, never a claim
  *  that it does not ask. */
 export function nameLine(row: Pick<RoutineRow, "name" | "asksFirst">): string {
-  return row.asksFirst === true ? t("routines.nameAsks", { name: row.name.replace(/[\s.。…]+$/u, "") }) : row.name;
+  return row.asksFirst === true ? t("routines.nameAsks", { name: trimEndWhitespaceAndChars(row.name, ".\u3002\u2026") }) : row.name;
 }
 
 /** The night a routine's "night replies" switch is about, as two times of day: the window the owner agreed to when it is on, else the
