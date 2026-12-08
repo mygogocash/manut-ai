@@ -274,6 +274,53 @@
   color: var(--aui-muted);
   margin: 4px 10px 8px;
 }
+/* Manut AI's notification pre-prompt and off-status lines under "Notify me" (item 237v). */
+.st-notify-wrap.empty {
+  display: contents;
+}
+.st-notify-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.st-notify-inline-act {
+  flex: none;
+}
+.st-notify-ask {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 10px 12px;
+  margin: 2px 0 4px;
+  border-radius: var(--rad);
+  background: var(--aui-subtle);
+}
+.st-notify-copy {
+  min-width: 0;
+  flex: 1 1 260px;
+}
+.st-notify-copy b {
+  display: block;
+  font-size: var(--fs-13);
+  font-weight: 500;
+  color: var(--ink);
+}
+.st-notify-copy span {
+  display: block;
+  margin-top: 2px;
+  font-size: var(--fs-12-5);
+  color: var(--aui-muted);
+}
+.st-notify-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
 /* a group of rows: space and the band above it hold them together, not a box */
 .st-grp {
   display: flex;

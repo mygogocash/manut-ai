@@ -3,6 +3,8 @@ export const menu = {
   // Recent, and each page's empty state
   "menu.label": "Main",
   "menu.needs": "Needs you",
+  "menu.needsAriaOne": "{label}, 1 waiting",
+  "menu.needsAria": "{label}, {n} waiting",
   "menu.team": "Team",
   "menu.code": "Code",
   "menu.artifacts": "Artifacts",

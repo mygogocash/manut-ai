@@ -477,3 +477,23 @@ test("a failed outbox take is tried again after the agent exited, since its row 
   sink({ event: "exit", code: 0 });
   await vi.waitFor(() => expect(calls).toEqual([["s1", false], ["s1", true]]), { timeout: 3000 });
 });
+
+// CodeRabbit on #726: a refused close's drain records a replayed event's ordinal, so a later reconnect skips that event as seen. The
+// drain must therefore draw the chat again from the saved messages first, as the live path does, or the restored chat keeps what it was
+// restored with and the replayed message lands on top of it.
+test("a refused close's drain draws an adopted chat again from its saved messages before the first replayed event", async () => {
+  const messages = [{ id: "local-1", role: "user" as const, text: "start", ts: 1 }, { id: "m1", role: "assistant" as const, text: "ok", ts: 1 }];
+  const t = await rig({ saved: [saved({ messages })] });
+  const sink = t.sinks.get(7)!;
+  let refuse: (e: Error) => void = () => {};
+  t.host.chatClose = () => new Promise<void>((_, reject) => { refuse = reject; });
+  const switching = t.sessions.setView("s1", "terminal");
+  sink({ event: "message", id: "m2", text: "newer", replay: true, daemon_event: "chat-7:1" } as unknown as ChatEvent);
+  refuse(new Error("close refused"));
+  await switching;
+  // the reconnect's next replayed event comes on the live path: it must not be the first of the process, which would reset the chat and
+  // drop the message the drain applied
+  sink({ event: "message", id: "m3", text: "newest", replay: true, daemon_event: "chat-7:2" } as unknown as ChatEvent);
+  const texts = t.store.getState().chats["agent:s1"]!.messages.map((m) => m.text);
+  expect(texts).toEqual(["start", "ok", "newer", "newest"]);
+});

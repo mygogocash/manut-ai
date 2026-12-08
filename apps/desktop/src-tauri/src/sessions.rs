@@ -71,6 +71,17 @@ pub enum Mode {
     Terminal,
 }
 
+/// How a login shell started by [`Sessions::start_shell_with`] is kept across page loads or quits (items 153f and 214b).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShellKeep {
+    /// Ends on a page load and on quit (one-shot lane scripts and sign-in terminals).
+    None,
+    /// Kept in this app process across a page load only (`sessions/keep.rs`), never in the terminal helper: ends on quit.
+    Local,
+    /// Kept by the terminal helper across quits when on, else kept locally across a page load (a TERMINALS Shell row).
+    Helper,
+}
+
 /// The built-in agents. With [`crate::acp_agents::ACP_LIST`] this is the whole allow-list ([`agent`]); adding a
 /// program to either is a boundary change (Oh My Hermes' docs/OMHER-BOUNDARY.md rule 11). Claude Code, Codex and OmO are the main
 /// agents (their own adapters); the UI names that tier (`main` in src/sessions/agents.ts).
@@ -1481,21 +1492,24 @@ impl Sessions {
     }
 
     /// The same, saying whether the terminal helper may keep it. A TERMINALS Shell row's shell may (`kept`): its row saves the helper's
-    /// name for it and a later page takes it up again (item 153f). The bottom panel's shell runs in the app, as scripts and sign-in
-    /// do, until a later item adopts panel tabs: it has no row to come back to, so a shell the helper kept for it would run on with no
-    /// owner after every reload and every quit with Keep, and pile up until the helper refused new terminals.
+    /// name for it and a later page takes it up again (item 153f). A shell with `kept == false` ends on reload and quit.
     #[allow(clippy::too_many_arguments)]
     pub fn start_shell_as<F>(&self, cwd: Option<&str>, shell: Option<&str>, home: &Path, cols: u16, rows: u16, kept: bool, sink: F) -> Result<(u32, PathBuf, Option<String>), String>
     where
         F: FnMut(Output) + Send + 'static,
     {
-        self.start_shell_with(cwd, shell, || home.to_path_buf(), cols, rows, kept, sink)
+        self.start_shell_with(cwd, shell, || home.to_path_buf(), cols, rows, if kept { ShellKeep::Helper } else { ShellKeep::None }, sink)
     }
 
-    /// [`Self::start_shell_as`] with the fallback folder asked for only at the final directory check, so a folder that goes away
-    /// between an earlier check and this one still lands in the scratch folder and not in a cached home (item 298d).
+    /// Start the person's login shell with an explicit keeping policy (items 153f and 214b). A TERMINALS Shell row uses
+    /// [`ShellKeep::Helper`] so the terminal helper keeps it across quits when on and this process keeps it across page loads
+    /// otherwise. The bottom panel's shell uses [`ShellKeep::Local`] so a page load keeps it in this process without ever
+    /// handing it to the helper, where a panel tab has no TERMINALS row to own it after a quit. One-shot lane scripts use
+    /// [`ShellKeep::None`] so they always end with the page that started them. The fallback folder is asked for only at the final
+    /// directory check, so a folder that goes away between an earlier check and this one still lands in the scratch folder and not
+    /// in a cached home (item 298d).
     #[allow(clippy::too_many_arguments)]
-    pub fn start_shell_with<F>(&self, cwd: Option<&str>, shell: Option<&str>, fallback: impl FnOnce() -> PathBuf, cols: u16, rows: u16, kept: bool, sink: F) -> Result<(u32, PathBuf, Option<String>), String>
+    pub fn start_shell_with<F>(&self, cwd: Option<&str>, shell: Option<&str>, fallback: impl FnOnce() -> PathBuf, cols: u16, rows: u16, keep: ShellKeep, sink: F) -> Result<(u32, PathBuf, Option<String>), String>
     where
         F: FnMut(Output) + Send + 'static,
     {
@@ -1506,7 +1520,11 @@ impl Sessions {
             _ => fallback(),
         };
         let command = command_for(argv, &at, None, &[]);
-        let id = if kept { self.spawn_kept("shell", command, &at, &[], cols, rows, sink)? } else { self.spawn_cmd(command, &at, &[], cols, rows, sink)? };
+        let id = match keep {
+            ShellKeep::Helper => self.spawn_kept("shell", command, &at, &[], cols, rows, sink)?,
+            ShellKeep::Local => self.spawn_cmd_as(command, &at, &[], cols, rows, true, sink)?,
+            ShellKeep::None => self.spawn_cmd(command, &at, &[], cols, rows, sink)?,
+        };
         Ok((id, at, missing))
     }
 
@@ -4267,12 +4285,12 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let s = Sessions::default();
         let (id, at, _) = s
-            .start_shell_with(Some(dir.to_str().unwrap()), None, || panic!("a folder that is there needs no fallback"), 80, 24, false, |_| {})
+            .start_shell_with(Some(dir.to_str().unwrap()), None, || panic!("a folder that is there needs no fallback"), 80, 24, ShellKeep::None, |_| {})
             .unwrap();
         assert_eq!(at, dir);
         s.close(id);
         std::fs::remove_dir_all(&dir).unwrap();
-        let (id, at, _) = s.start_shell_with(Some(dir.to_str().unwrap()), None, || scratch.clone(), 80, 24, false, |_| {}).unwrap();
+        let (id, at, _) = s.start_shell_with(Some(dir.to_str().unwrap()), None, || scratch.clone(), 80, 24, ShellKeep::None, |_| {}).unwrap();
         assert_eq!(at, scratch, "a folder removed after an earlier check lands in scratch, not home");
         s.close(id);
         let _ = std::fs::remove_dir_all(&base);

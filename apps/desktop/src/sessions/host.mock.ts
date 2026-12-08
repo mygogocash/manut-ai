@@ -3,6 +3,7 @@ import { readFiles, readFile, readSearch, relativeFile } from "../code/fileRead"
 import { MASK, maskSecrets } from "../lib/secrets";
 import { AGENTS, acpRow, agentDef, asksFirst, HERMES_LABEL, type AcpRow, type AgentId, type AgentInfo } from "./agents";
 import { mockPtyOut, nextMockPty } from "./fg";
+import { adoptLocalKeep, appendLocalScreen, closeLocalKeep, exitLocalKeep, localNameOf, registerLocalKeep, resetLocalKeep, type LocalKeepGlobals } from "./localKeepMock";
 import mockAcpAgents from "./mockAcpAgents.json";
 import { MockTurnFiles, type MockTurnGlobals, type TurnFilesHost } from "./turnFiles";
 import { botRefusal, mockCheck, mockNewId, type CustomEntry, type CustomList, type CustomPreview, type CustomWhy } from "./custom";
@@ -129,6 +130,8 @@ export interface MockCall {
   mode?: string;
   /** start: the id manut made for a new Claude Code conversation (`--session-id`) */
   sessionId?: string;
+  /** reset: the kept local terminals named to survive this page load */
+  terminals?: string[];
   account?: string;
   input?: ChatInput | BuddyChatInput;
   /** buddy.start: Buddy's instructions as the page handed them over */
@@ -255,7 +258,7 @@ export interface MockDaemon {
   held: (DaemonHeld & { screen?: string })[];
 }
 
-export type MockGlobals = MockTurnGlobals & {
+export type MockGlobals = MockTurnGlobals & LocalKeepGlobals & {
   /** e2e: the mock terminal helper (item 153f); none = the shell says nothing of one, as an older shell does */
   __manutMockDaemon?: MockDaemon;
   /** e2e: the shell asks at a quit (`daemon-quit-ask`): calls what listens, with how many terminals and agents run */
@@ -492,9 +495,14 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
   private log(c: MockCall) {
     (this.g.__manutSessionCalls ??= []).push(c);
   }
-  async reset() {
-    this.log({ op: "reset" });
+  async sessionLocalName(id: number) {
+    return localNameOf(this.g, id);
+  }
+  async reset(keep?: string[], terminals?: string[]) {
+    this.log({ op: "reset", ...(keep?.length ? { keep } : {}), ...(terminals?.length ? { terminals } : {}) });
     this.live.clear();
+    // Mirror `close_local_with`: only app-kept local terminals named in `terminals` stay detached; every other ends on load.
+    resetLocalKeep(this.g, terminals ?? []);
     // like the shell's reset: what the helper keeps is let go of and runs on, and the new page adopts it
     for (const h of this.g.__manutMockDaemon?.held ?? []) {
       h.attached = false;
@@ -764,6 +772,25 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
   }
   async daemonAdopt(id: string, onData: (d: Uint8Array | string) => void, onExit: (c: number | null) => void): Promise<DaemonAdopted> {
     this.log({ op: "daemon.adopt", id });
+    if (id.startsWith("local-") && this.g.__manutMockLocalKeep) {
+      const n = nextMockPty();
+      const kept = adoptLocalKeep(this.g, id, n);
+      const out = (text: string) => {
+        appendLocalScreen(kept, text);
+        onData(text);
+      };
+      const exit = (code: number | null) => {
+        exitLocalKeep(this.g, kept.id, code);
+        onExit(code);
+      };
+      if (kept.running) {
+        this.live.set(n, { agent: kept.label, line: "", out, exit });
+        mockPtyOut(n, out);
+      } else {
+        setTimeout(() => onExit(kept.exitCode), 0);
+      }
+      return { id: n, label: kept.label, folder: kept.folder, cols: kept.cols, rows: kept.rows, startedAtMs: kept.startedAtMs, dropped: 0, running: kept.running, ...(kept.fg ? { fg: kept.fg } : {}), modes: plainModes(), replay: utf8.encode(kept.screen ?? "") };
+    }
     const d = this.daemon();
     const kept = d?.on ? d.held.find((h) => h.id === id) : undefined;
     if (!d || !kept) throw new Error("gone");
@@ -851,11 +878,18 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
     if (sessionId && !convs[sessionId]) this.putConvs({ ...convs, [sessionId]: { cwd } });
     // a resumed Codex holds its own conversation's rollout open again
     if (agent === "codex" && resume) (this.g.__manutMockCodexOwn ??= {})[id] = resume;
-    const out = (d: string) => {
+    const rawOut = (d: string) => {
       (this.g.__manutSessionFlow ??= []).push({ op: "feed", id, bytes: utf8.encode(d).length });
       onData(d);
     };
-    this.live.set(id, { agent, line: "", out, exit: onExit, ...(conv ? { conv } : {}) });
+    const keepLocally = !this.daemon()?.on && !!this.g.__manutMockLocalKeep;
+    const registered = keepLocally ? registerLocalKeep(this.g, id, agent, cwd, cols, rows, rawOut) : null;
+    const out = registered?.out ?? rawOut;
+    const exit = (c: number | null) => {
+      if (registered) exitLocalKeep(this.g, registered.id, c);
+      onExit(c);
+    };
+    this.live.set(id, { agent, line: "", out, exit, ...(conv ? { conv } : {}) });
     this.keep(id, agent, cwd, cols, rows);
     mockPtyOut(id, out);
     setTimeout(() => {
@@ -870,7 +904,7 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
           if (this.live.get(id)?.out !== out) return;
           out(`${agent === "codex" ? "\x1b[?2004l\x1b[?1049l" : ""}${refusal}\r\n`);
           this.live.delete(id);
-          onExit(1);
+          exit(1);
         },
         agent === "codex" ? (this.g.__manutMockCodexRefuseMs ?? 30) : 0,
       );
@@ -946,6 +980,7 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
   async close(id: number) {
     this.log({ op: "close", id });
     const held = this.live.delete(id);
+    closeLocalKeep(this.g, id);
     // a program the helper kept for it goes with it, as a close ends the program
     const d = this.daemon();
     let kept = false;
@@ -1445,6 +1480,13 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
   async projectClone(url: string, path: string, onProgress?: (progress: CloneProgress) => void): Promise<NewProjectMade> {
     const m = url.trim().match(/^(?:https:\/\/(?:www\.)?github\.com\/)?([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9._-]{1,100}?)(?:\.git)?\/?$/);
     if (!m || m[2] === "." || m[2] === "..") throw new Error("not_github");
+    // What the folder held before the attempt, so a failure puts back exactly that: a folder that was empty stays empty, and only a
+    // branch this attempt made goes (CodeRabbit on #615).
+    const key = path.replace(/\/+$/, "");
+    const folderWas = this.g.__manutFolders?.[key];
+    // The fixture's own repository counts as having its branch even while the map is unset, as `branch()` and `laneWorktree()` read it.
+    const branchWas = this.g.__manutBranches ? this.g.__manutBranches[key]
+      : key === "/home/you/code/manut" ? "feat/session-controls" : undefined;
     const made = await this.projectNew(path);
     const g = this.g as unknown as {
       __manutCloneFails?: string[];
@@ -1467,8 +1509,11 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
       if (g.__manutCloneEmit === emit) delete g.__manutCloneEmit;
     }
     if (g.__manutCloneFails?.includes(`${m[1]}/${m[2]}`)) {
-      delete this.g.__manutFolders?.[made.folder];
-      if (!made.existed) delete this.g.__manutBranches?.[made.folder];
+      if (this.g.__manutFolders) {
+        if (folderWas === undefined) delete this.g.__manutFolders[made.folder];
+        else this.g.__manutFolders[made.folder] = folderWas;
+      }
+      if (this.g.__manutBranches && branchWas === undefined) delete this.g.__manutBranches[made.folder];
       throw new Error("clone_failed:fatal: repository not found");
     }
     this.log({ op: "project.clone", path: made.folder, name: `${m[1]}/${m[2]}` });

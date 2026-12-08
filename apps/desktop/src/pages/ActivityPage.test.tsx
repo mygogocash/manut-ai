@@ -403,3 +403,55 @@ describe("the Date filter (item 307)", () => {
     expect(html).toMatch(/<div class="datel-group"><span class="lab datel" id="act-date-l">Date<\/span><div role="group" aria-labelledby="act-date-l" class="fgroup">/);
   });
 });
+
+describe("Downloaded confirmation after CSV save (item 237v)", () => {
+  it("keeps a polite status live region mounted before save and announces Downloaded once saved", async () => {
+    const log = await demoLog();
+    const before = draw({ load: { kind: "ready", value: log } });
+    expect(before).toMatch(/<p class="vh" role="status" aria-live="polite" data-testid="act-export-saved"><\/p>/);
+
+    const afterSave = draw({
+      load: { kind: "ready", value: log },
+      exporting: { ...EXPORT_START, saved: true },
+    });
+    expect(afterSave).toMatch(/<p class="act-saved" role="status" aria-live="polite" data-testid="act-export-saved">Downloaded<\/p>/);
+    // Never claim a fixed Downloads folder or unverified filename because the person picks both in the save dialog.
+    expect(words(afterSave)).not.toContain("Downloads folder");
+    expect(words(afterSave)).not.toContain("in your Downloads");
+  });
+
+  it("announces Downloaded in every language the app supports", async () => {
+    const log = await demoLog();
+    for (const [lang, expected] of [
+      ["en", "Downloaded"],
+      ["ja", "ダウンロードしました"],
+      ["ko", "다운로드됨"],
+      ["zh", "已下载"],
+    ] as const) {
+      setLang(lang);
+      const html = renderToString(
+        <ActivityView
+          load={{ kind: "ready", value: log }}
+          nowMs={NOW}
+          filters={NO_FILTERS}
+          onFilter={() => {}}
+          people={[]}
+          face={() => null}
+          person={(w) => ({ name: w, role: "" })}
+          pickedId={null}
+          onPick={() => {}}
+          shown={new Set()}
+          onShow={() => {}}
+          onHide={() => {}}
+          exporting={{ ...EXPORT_START, saved: true }}
+          onExport={() => {}}
+          onDownload={() => {}}
+          onBack={() => {}}
+          onOpenJob={() => {}}
+        />,
+      );
+      expect(words(html), lang).toContain(expected);
+    }
+    setLang("en");
+  });
+});

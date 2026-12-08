@@ -60,6 +60,7 @@ export { briefNoticed, reduce } from "./reducer";
 export type { Action } from "./reducer";
 export { newWatchRows, onBridgeEvent, createStore } from "./createStore";
 export type { Actions, AnswerRun, BoxChange, BridgeLike, FirstRunAskResult, Store, StoreOptions } from "./createStore";
+import { notifyEnabledChanged } from "../lib/notifyPermission";
 
 // ---- app singleton + hook -------------------------------------------------------------------
 
@@ -75,6 +76,7 @@ export function notifyEnabled(): boolean {
 export function setNotifyEnabled(on: boolean): void {
   try {
     localStorage.setItem("manut.notify", on ? "on" : "off");
+    notifyEnabledChanged();
   } catch {
     /* no storage */
   }
