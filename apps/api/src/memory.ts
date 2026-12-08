@@ -17,7 +17,8 @@ import { emptyState, FACT_STATUSES, normalise, usable, type Fact, type FactSourc
 import type { AuditActor } from "./audit-log";
 import { readJsonBody } from "./body";
 import { isValidTenant } from "./companies";
-import { bearer, callerOf, hasExactly, ownerActor, OWNER_SESSION, queryNamesSession, readShop, type PeopleEnv } from "./people";
+import { bearer, callerOf, hasExactly, ownerActor, queryNamesSession, readShop, type PeopleEnv } from "./people";
+import { OWNER_SESSION } from "./owner-session";
 import { sha256Hex } from "./auth";
 import { maskSecrets } from "@manut/mask-secrets";
 import { operatorIdentity } from "./pilot";

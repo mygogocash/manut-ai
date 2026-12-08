@@ -42,12 +42,12 @@ import {
   type GoogleEnv,
 } from "./google";
 import type { JobFlags, JobFlowEnv } from "./job-flow";
+import { OWNER_SESSION } from "./owner-session";
 import {
   bearer,
   callerOf,
   hasExactly,
   isShopSession,
-  OWNER_SESSION,
   ownerActor,
   peopleCall,
   queryNamesSession,

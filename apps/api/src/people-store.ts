@@ -54,11 +54,8 @@ import type { Identity, Invite, PassedOn, PeopleState, RequestFacts } from "@man
 import { actorOr, auditPutSync, type AuditAction, type AuditActor, type AuditRecord } from "./audit-log";
 import { readJsonBody } from "./body";
 import { isValidTenant } from "./companies";
+import { OWNER_SESSION } from "./owner-session";
 import { postSafely } from "./update-store";
-
-/// Who a decision or a change names when the shop's own session makes it, as `owner-link` names the owner's link
-/// (pilot.ts). An owner session names the account linked to the shop instead (docs/several-shops.md).
-export const OWNER_SESSION = "owner-session";
 
 /// How long an owner's invite approval stays open before expiring, matching `removal-approval.ts`.
 const INVITE_APPROVAL_TTL_MS = 10 * 60 * 1000;
