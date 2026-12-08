@@ -651,8 +651,8 @@ dictionaries (`tailscale.*`). Nothing shows them yet: the Sharing and access pag
 
 **Built: the door, in the shell (78f's second part, slice 78f-2a, 27 Nov 2026).** `src-tauri/src/remote_door.rs` and
 `src-tauri/src/tailscale_serve.rs`, with the commands `tailscale_door_on`, `tailscale_door_off`, `door_devices`,
-`door_status`, `door_send` and `door_close`. Nothing on the page calls them yet (78f-2b), so the road cannot be turned on
-from the app.
+`door_status`, `door_send` (gone since item 206h) and `door_close`. Nothing on the page calls them yet (78f-2b), so the
+road cannot be turned on from the app.
 
 - The door listens on 127.0.0.1 only, on one fixed port, 47100 (`DOOR_PORT`), so the phone page's policy can name it and
   nothing wider; never 443, 8443 or 10000. It is the relay object made small: this Mac's own route
