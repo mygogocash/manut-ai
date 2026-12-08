@@ -58,6 +58,7 @@ import { gate } from "./ja/gate";
 import { gathered } from "./ja/gathered";
 import { google } from "./ja/google";
 import { gpt } from "./ja/gpt";
+import { gptoffer } from "./ja/gptoffer";
 import { graph } from "./ja/graph";
 import { harness } from "./ja/harness";
 import { head } from "./ja/head";
@@ -259,6 +260,7 @@ export const ja: Record<Key, string> = {
   ...gathered,
   ...google,
   ...gpt,
+  ...gptoffer,
   ...graph,
   ...harness,
   ...head,
