@@ -6,7 +6,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLang, t } from "../../i18n";
 import type { BridgeEvent } from "../../lib/protocol";
 import { createStore, selectAsks } from "../../state/store";
-import { AgentBuddy, LIVE, noneSaid, parsePicks, PICKS_KEY, PICKS_MAX, whySaid, withBefore } from "./buddy";
+import { AgentBuddy, buddyFolder, LIVE, noneSaid, parsePicks, PICKS_KEY, PICKS_MAX, SERVERS_MAX, whySaid, withBefore } from "./buddy";
+import { skipConfirmations } from "../../sessions/skipAsk";
+import { buddySkips, mayPick } from "../../chat/box/buddySkip";
 import { StandInBuddyHost } from "./buddyKit";
 import { lastsAcrossRuns } from "./host";
 import { MockHost, MockRuntime } from "./index";
@@ -288,7 +290,7 @@ describe("Manut's chat box (item 80)", () => {
 
   it("starts at the most careful level, with no model of ours before the agent has listed its own", async () => {
     const { rt } = await open();
-    expect(await box(rt)).toEqual({ agent: "claude", label: "Claude Code", models: [], model: "", running: "", efforts: [], effort: "", approvals: ["default", "plan"], approval: "default" });
+    expect(await box(rt)).toEqual({ agent: "claude", label: "Claude Code", models: [], model: "", running: "", efforts: [], effort: "", approvals: ["default", "plan", "auto", "bypassPermissions"], approval: "default", servers: null });
     // a member's chat answers from the demo, so it has no box of its own
     expect((await rt.request("agent.box", { bot: "nam" })).box).toBeNull();
     await expect(rt.request("agent.set", { bot: "nam", approval: "plan" })).rejects.toMatchObject({ code: "bad_request" });
@@ -329,13 +331,13 @@ describe("Manut's chat box (item 80)", () => {
     expect(await box(rt, thread as string)).toMatchObject({ model: "", effort: "", approval: "default" });
   });
 
-  it("refuses a level that skips the asks, and anything the agent did not list, and sends the agent nothing", async () => {
+  it("refuses a level Buddy does not offer, and anything the agent did not list, and sends the agent nothing", async () => {
     const { rt, agent } = await open();
     agent.answer = null;
     await rt.request("chat.send", { bot: "buddy", text: "hi" });
     await vi.advanceTimersByTimeAsync(10);
     listed(agent);
-    for (const approval of ["acceptEdits", "bypassPermissions", "dontAsk", "auto", "--dangerously-skip-permissions"])
+    for (const approval of ["acceptEdits", "dontAsk", "Auto", "full-access", "bypassPermissions ", "--dangerously-skip-permissions"])
       await expect(rt.request("agent.set", { bot: "buddy", approval })).rejects.toMatchObject({ code: "bad_request" });
     await expect(rt.request("agent.set", { bot: "buddy", model: "opus-9" })).rejects.toMatchObject({ code: "bad_request" });
     await expect(rt.request("agent.set", { bot: "buddy", effort: "ultra" })).rejects.toMatchObject({ code: "bad_request" });
@@ -429,8 +431,12 @@ describe("Manut's chat box (item 80)", () => {
     listed(agent);
     await vi.advanceTimersByTimeAsync(0);
     expect(store.getState().agentBox.buddy?.models.map((m) => m.id)).toEqual(["default", "opus", "haiku"]);
-    expect(await store.actions.setAgentBox({ approval: "bypassPermissions" }, "buddy")).toMatch(/not an approval level Manut offers/);
+    expect(await store.actions.setAgentBox({ approval: "acceptEdits" }, "buddy")).toMatch(/not an approval level Manut offers/);
     expect(store.getState().agentBox.buddy?.approval).toBe("default");
+    // Bypass, before its card was confirmed for this chat (item 356), is refused before it reaches the runtime
+    expect(await store.actions.setAgentBox({ approval: "bypassPermissions" }, "buddy")).toBe("Bypass is turned on only from this chat's own approval menu, after its card.");
+    expect(store.getState().agentBox.buddy?.approval).toBe("default");
+    expect(agent.starts).toHaveLength(1);
     expect(await store.actions.setAgentBox({ model: "opus" }, "buddy")).toBeNull();
     expect(store.getState().agentBox.buddy?.model).toBe("opus");
     // a member's chat has none
@@ -478,7 +484,9 @@ describe("Manut's chat box (item 80)", () => {
       await vi.advanceTimersByTimeAsync(10);
       expect(kinds(agent, 2)).toEqual(["send plan my sale"]);
       const items = store.getState().chats[`fold:buddy:${thread}`].items;
-      expect(items.some((i) => i.kind === "system" && /^Not changed: .*not an approval level Manut offers/.test(i.text))).toBe(true);
+      expect(items.some((i) => i.kind === "system" && /^Not changed: .*only from this chat's own approval menu/.test(i.text))).toBe(true);
+      // a new chat starts in Ask (item 356): its agent was started without Bypass
+      expect(agent.starts[1]).not.toHaveProperty("mode");
     });
 
     it("asks the runtime to set nothing when nothing was picked, so no empty request can come back refused and be said in the thread", async () => {
@@ -578,8 +586,8 @@ describe("Manut's chat box (item 80)", () => {
       expect(run.agent.inputs.filter((x) => x.input.kind === "model")).toEqual([]);
     });
 
-    it("never brings back an approval level Manut does not offer, whatever the storage holds", async () => {
-      for (const approval of ["acceptEdits", "bypassPermissions", "dontAsk", "auto", "--dangerously-skip-permissions"]) {
+    it("never brings back Bypass or a level Manut does not offer, whatever the storage holds", async () => {
+      for (const approval of ["acceptEdits", "bypassPermissions", "dontAsk", "full-access", "--dangerously-skip-permissions"]) {
         const run = await start(pageStorage({ v: 1, picks: [["buddy", { approval, effort: "low" }]] }));
         expect((await box(run.rt)).approval).toBe("default");
         await run.rt.request("chat.send", { bot: "buddy", text: "hi" });
@@ -779,6 +787,171 @@ describe("Manut's welcome", () => {
     const en = (host.handle("chat.open", { bot: "buddy" }) as { messages: { text: string }[] }).messages[0].text;
     expect(en).toMatch(/I answer through a coding agent you already have on this computer, such as Claude Code/);
     expect(en).not.toMatch(/sample answer/i);
+  });
+});
+
+// Item 356: Auto and Bypass for Buddy, on item 355's rules. Auto is a level like Plan, set on the running process and kept past a
+// restart; Bypass is a start of its own, never kept, and goes with the process it started.
+describe("Auto and Bypass in Manut's chat (item 356)", () => {
+  const box = async (rt: MockRuntime, session?: string) => (await rt.request("agent.box", session ? { bot: "buddy", session } : { bot: "buddy" })).box!;
+  const modes = (agent: StandInBuddyHost) => agent.inputs.filter((x) => x.input.kind === "mode").map((x) => (x.input.kind === "mode" ? x.input.mode : ""));
+  /** One answered message, so a process runs and sits idle between answers. */
+  async function answered(rt: MockRuntime, text = "hi") {
+    await rt.request("chat.send", { bot: "buddy", text });
+    await vi.advanceTimersByTimeAsync(1_500);
+  }
+
+  it("sets Auto on the running process, as Plan is, and never sends Bypass to one", async () => {
+    const { rt, agent } = await open();
+    await answered(rt);
+    await rt.request("agent.set", { bot: "buddy", approval: "auto" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(modes(agent)).toEqual(["auto"]);
+    expect(agent.starts).toHaveLength(1);
+  });
+
+  it("starts the conversation again in Bypass on its next message, handed what was said, and the box says Bypass", async () => {
+    const { rt, agent } = await open();
+    await answered(rt, "the invoice is 4471");
+    await rt.request("agent.set", { bot: "buddy", approval: "bypassPermissions" });
+    // the idle process went, and nothing new started yet
+    expect(agent.closed).toEqual([1]);
+    expect(agent.starts).toHaveLength(1);
+    expect((await box(rt)).approval).toBe("bypassPermissions");
+    await answered(rt, "go on");
+    expect(agent.starts.map((s) => s.mode)).toEqual([undefined, "bypassPermissions"]);
+    // its first message carries the conversation, and no level goes to it as an input
+    expect(agent.sent(2)[0]).toMatch(/Earlier in this conversation[\s\S]*the invoice is 4471[\s\S]*go on$/);
+    expect(modes(agent)).toEqual([]);
+    agent.emit(2, { event: "session.info", mode: "bypassPermissions" });
+    expect((await box(rt)).approval).toBe("bypassPermissions");
+  });
+
+  it("is turned on between answers only: while one runs it is refused and nothing is closed", async () => {
+    const { rt, agent } = await open();
+    agent.answer = null;
+    await rt.request("chat.send", { bot: "buddy", text: "hi" });
+    await vi.advanceTimersByTimeAsync(10);
+    await expect(rt.request("agent.set", { bot: "buddy", approval: "bypassPermissions" })).rejects.toMatchObject({ code: "bad_request", message: expect.stringMatching(/wait for the answer to finish/) });
+    expect(agent.closed).toEqual([]);
+    expect((await box(rt)).approval).toBe("default");
+  });
+
+  it("goes back to the level it was at, with the reason, when the shell refuses the Bypass start, and answers there", async () => {
+    const agent = new StandInBuddyHost();
+    const { rt, said } = await open(agent);
+    await answered(rt);
+    await rt.request("agent.set", { bot: "buddy", approval: "auto" });
+    agent.emit(1, { event: "session.info", mode: "auto" });
+    await rt.request("agent.set", { bot: "buddy", approval: "bypassPermissions" });
+    agent.refuseBypass = "Bypass is turned on only from this chat's own approval menu in the main window";
+    await answered(rt, "go on");
+    expect(said().some((x) => x.includes("Bypass was not turned on: Bypass is turned on only from this chat's own approval menu in the main window"))).toBe(true);
+    // one refused Bypass start, then one in Ask, set back to Auto before the message went
+    expect(agent.starts.map((s) => s.mode)).toEqual([undefined, undefined]);
+    expect((await box(rt)).approval).toBe("auto");
+    expect(modes(agent)).toEqual(["auto", "auto"]);
+    expect(agent.sent(2)).toHaveLength(1);
+  });
+
+  it("goes with the process it started: one that ends or is closed leaves the conversation in Ask", async () => {
+    const { rt, agent } = await open();
+    await answered(rt);
+    await rt.request("agent.set", { bot: "buddy", approval: "bypassPermissions" });
+    await answered(rt, "go on");
+    agent.emit(2, { event: "exit", code: 0 });
+    expect((await box(rt)).approval).toBe("default");
+    await answered(rt, "again");
+    expect(agent.starts.map((s) => s.mode)).toEqual([undefined, "bypassPermissions", undefined]);
+  });
+
+  it("is left with the level the person picks next, sent to the process as any level is", async () => {
+    const { rt, agent } = await open();
+    await answered(rt);
+    await rt.request("agent.set", { bot: "buddy", approval: "bypassPermissions" });
+    await answered(rt, "go on");
+    await rt.request("agent.set", { bot: "buddy", approval: "default" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(modes(agent)).toEqual(["default"]);
+    expect(agent.starts).toHaveLength(2);
+  });
+
+  it("names the MCP servers the agent connected, not Manut's computer use or one that did not connect, up to its limit", async () => {
+    const { rt, agent } = await open();
+    await answered(rt);
+    agent.emit(1, { event: "session.info", mcp: [{ name: "github", status: "connected" }, { name: "manut-computer", status: "connected" }, { name: "slack", status: "needs_auth" }, { name: "github", status: "connected" }, { name: "", status: "connected" }] });
+    expect((await box(rt)).servers).toEqual({ names: ["github"], more: false });
+    const many = Array.from({ length: SERVERS_MAX + 1 }, (_, i) => ({ name: `s${i}`, status: "connected" }));
+    agent.emit(1, { event: "session.info", mcp: many });
+    const b = await box(rt);
+    expect(b.servers?.names).toHaveLength(SERVERS_MAX);
+    expect(b.servers?.more).toBe(true);
+    agent.emit(1, { event: "session.info", mcp: many.slice(0, SERVERS_MAX) });
+    expect((await box(rt)).servers?.more).toBe(false);
+  });
+
+  it("keeps Auto past a restart but never Bypass (item 248)", async () => {
+    // an effort kept by an earlier run, so the test can see what else is kept beside the level
+    const data = new Map<string, string>([[PICKS_KEY, JSON.stringify({ v: 1, picks: [["buddy", { effort: "low" }]] })]]);
+    const storage = { getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => void data.set(k, v), removeItem: (k: string) => void data.delete(k) };
+    const agent = new StandInBuddyHost();
+    const kept = new AgentBuddy(() => agent, { store: storage, lasts: lastsAcrossRuns });
+    kept.set("buddy", { approval: "auto" });
+    expect(JSON.parse(data.get(PICKS_KEY)!).picks).toEqual([["buddy", { approval: "auto", effort: "low" }]]);
+    kept.set("buddy", { approval: "bypassPermissions" });
+    // the chat keeps Bypass for this run, but what is kept for the next is the rest of its choices
+    expect(kept.box("buddy").approval).toBe("bypassPermissions");
+    expect(JSON.parse(data.get(PICKS_KEY)!).picks).toEqual([["buddy", { effort: "low" }]]);
+    expect(new AgentBuddy(() => agent, { store: storage, lasts: lastsAcrossRuns }).box("buddy").approval).toBe("default");
+    expect(parsePicks(JSON.stringify({ v: 1, picks: [["buddy", { approval: "auto" }]] }), lastsAcrossRuns).get("buddy")).toEqual({ approval: "auto" });
+    expect(parsePicks(JSON.stringify({ v: 1, picks: [["buddy", { approval: "bypassPermissions" }]] }), lastsAcrossRuns).size).toBe(0);
+  });
+
+  it("puts the folder in the home's own separator", () => {
+    expect(buddyFolder("/Users/you")).toBe("/Users/you/.manut/buddy/chat");
+    expect(buddyFolder("/Users/you/")).toBe("/Users/you/.manut/buddy/chat");
+    expect(buddyFolder("C:\\Users\\you")).toBe("C:\\Users\\you\\.manut\\buddy\\chat");
+  });
+});
+
+// Item 356, call 3: the card is asked once per chat, keyed by the workspace and the chat, and every road to the runtime passes it.
+describe("Bypass's card, once per chat and workspace (item 356)", () => {
+  it("is asked again in another chat and in another workspace, and forgets its oldest past the limit", () => {
+    const skips = skipConfirmations(3);
+    expect(mayPick("ws1", "buddy", "bypassPermissions", skips)).toBe(false);
+    skips.add("ws1", "buddy");
+    expect(mayPick("ws1", "buddy", "bypassPermissions", skips)).toBe(true);
+    expect(mayPick("ws1", "fold:buddy:t1", "bypassPermissions", skips)).toBe(false);
+    expect(mayPick("ws2", "buddy", "bypassPermissions", skips)).toBe(false);
+    expect(mayPick(null, "buddy", "bypassPermissions", skips)).toBe(false);
+    // every other level goes as before, confirmed or not
+    for (const level of ["default", "plan", "auto", undefined]) expect(mayPick("ws2", "x", level, skips)).toBe(true);
+    for (const chat of ["a", "b", "c"]) skips.add("ws1", chat);
+    expect(mayPick("ws1", "buddy", "bypassPermissions", skips)).toBe(false);
+  });
+
+  it("lets the app's store set Bypass only once the card was confirmed for that chat, and the level stays exactly as it was until then", async () => {
+    const agent = new StandInBuddyHost();
+    const rt = new MockRuntime(new MockHost({ now: () => T0, buddy: new AgentBuddy(() => agent) }));
+    const store = createStore(rt, { now: () => T0 * 1000, firstRoster: "all" });
+    await store.actions.init();
+    await store.actions.send("hi");
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect(await store.actions.setAgentBox({ approval: "auto" }, "buddy")).toBeNull();
+    // Cancel on the card sends nothing; a caller that skipped it is refused, and Auto stays
+    expect(await store.actions.setAgentBox({ approval: "bypassPermissions" }, "buddy")).toMatch(/after its card/);
+    expect(store.getState().agentBox.buddy?.approval).toBe("auto");
+    expect(agent.closed).toEqual([]);
+    buddySkips.add(store.getState().shops?.current ?? null, "buddy");
+    try {
+      expect(await store.actions.setAgentBox({ approval: "bypassPermissions" }, "buddy")).toBeNull();
+      expect(store.getState().agentBox.buddy?.approval).toBe("bypassPermissions");
+      // the same chat again needs no card, and a thread of it does
+      expect(mayPick(store.getState().shops?.current ?? null, "buddy", "bypassPermissions")).toBe(true);
+      expect(mayPick(store.getState().shops?.current ?? null, "fold:buddy:t1", "bypassPermissions")).toBe(false);
+    } finally {
+      buddySkips.clear();
+    }
   });
 });
 
