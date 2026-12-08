@@ -1,6 +1,6 @@
 import { createExecutionContext, runDurableObjectAlarm, runInDurableObject, waitOnExecutionContext } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { EXPORT_SNAPSHOT_CHARS, HIDDEN, hideDetails, MAX_LIVE_CHAT_LINKS, MAX_SHARE_ASKS, SHARE_ASK_KEPT_MS, SHARE_ASK_MS, SNAPSHOT_MESSAGES, wipeChatLinksTenant }
+import { EXPORT_SNAPSHOT_CHARS, HIDDEN, hideDetails, MAX_KEPT_SHARE_ASKS, MAX_LIVE_CHAT_LINKS, MAX_SHARE_ASKS, SHARE_ASK_KEPT_MS, SHARE_ASK_MS, SNAPSHOT_MESSAGES, wipeChatLinksTenant }
   from "../src/chat-link-store";
 import { forgetChatLinkSwitch } from "../src/chat-links";
 import worker, { type Env } from "../src/index";
@@ -624,6 +624,99 @@ describe("the share ask (item 331f)", () => {
     const thread = await keep(shop, "Hi", "Hello");
     for (let i = 0; i < MAX_SHARE_ASKS; i++) expect((await ask(owner, thread)).status).toBe(200);
     expect(await ask(owner, thread)).toMatchObject({ status: 409, body: { error: "too_many_asks", max: MAX_SHARE_ASKS } });
+  });
+
+  it("refuses a yes once messages were added after the ask, publishes nothing, and leaves the ask waiting (item 331g)", async () => {
+    const { shop, owner } = await ownedShop();
+    const thread = await keep(shop, "Hi", "Hello");
+    const request = (await ask(owner, thread)).body.request as Ask;
+    expect(request.detail.messages).toBe(2);
+    await keep(shop, "Pay ฿1,250 to 081-234-5678", "Done", thread);
+    expect(await decideAsk(owner, request, true)).toMatchObject({ status: 409, body: { error: "thread_changed" } });
+    expect(await linksMade(shop)).toBe(0);
+    expect((await list(owner)).body.links).toEqual([]);
+    expect((await storedKeys(shop)).filter((key) => !key.startsWith("chat-link-ask:"))).toEqual([]);
+    expect(((await storedAsk(shop, request.id))!.record as { status: string }).status).toBe("pending");
+    // A new ask names the conversation as it is now, and its yes shares exactly that.
+    const fresh = (await ask(owner, thread)).body.request as Ask;
+    expect(fresh.detail.messages).toBe(4);
+    expect((await decideAsk(owner, fresh, true)).status).toBe(200);
+    expect(await linksMade(shop)).toBe(1);
+  });
+
+  it("does not clean up an expired link's copy when its yes is refused thread_changed (item 331g)", async () => {
+    const { shop, owner } = await ownedShop();
+    const thread = await keep(shop, "Hi", "Hello");
+    const old = (await create(owner, thread)).body.link as Link;
+    // Opening an ask sweeps too, so the link expires only after the ask is open.
+    const request = (await ask(owner, thread)).body.request as Ask;
+    await expire(shop, old.id);
+    await keep(shop, "One more", "Reply", thread);
+    const before = await storedKeys(shop);
+    expect(before.some((key) => key.startsWith("chat-link-msg:"))).toBe(true);
+    expect(await decideAsk(owner, request, true)).toMatchObject({ status: 409, body: { error: "thread_changed" } });
+    // The refusal wrote nothing: the expired link's messages are still there for a later sweep to take.
+    expect(await storedKeys(shop)).toEqual(before);
+  });
+
+  it("audits a no as it audits a yes, by the ask's and the conversation's ids only (item 331g)", async () => {
+    const { shop, owner } = await ownedShop();
+    const thread = await keep(shop, "Hi", "Hello");
+    const request = (await ask(owner, thread)).body.request as Ask;
+    expect((await decideAsk(owner, request, false)).status).toBe(200);
+    const declined = (await auditEntries(shop.tenant)).filter((e) => e.action === "approval.decided");
+    expect(declined).toHaveLength(1);
+    expect(declined[0]).toMatchObject({ actor: { kind: "owner" }, subject: { requestId: request.id, threadId: thread },
+      outcome: "declined" });
+    expect(Object.keys(declined[0]!.subject).sort()).toEqual(["requestId", "threadId"]);
+    // A replayed no is refused and audits nothing more.
+    expect((await decideAsk(owner, request, false)).status).toBe(409);
+    expect((await auditEntries(shop.tenant)).filter((e) => e.action === "approval.decided")).toHaveLength(1);
+  });
+
+  it("counts only waiting asks against MAX_SHARE_ASKS, and still answers a settled one already_decided (item 331g)", async () => {
+    const { shop, owner } = await ownedShop();
+    const thread = await keep(shop, "Hi", "Hello");
+    const asks: Ask[] = [];
+    for (let i = 0; i < MAX_SHARE_ASKS; i++) asks.push((await ask(owner, thread)).body.request as Ask);
+    expect(await ask(owner, thread)).toMatchObject({ status: 409, body: { error: "too_many_asks" } });
+    // One answered and one expired free two places; neither is waiting any more.
+    expect((await decideAsk(owner, asks[0]!, false)).status).toBe(200);
+    await expireAsk(shop, asks[1]!.id);
+    expect((await ask(owner, thread)).status).toBe(200);
+    expect((await ask(owner, thread)).status).toBe(200);
+    expect(await ask(owner, thread)).toMatchObject({ status: 409, body: { error: "too_many_asks", max: MAX_SHARE_ASKS } });
+    expect(await decideAsk(owner, asks[0]!, true)).toMatchObject({ status: 409, body: { error: "already_decided" } });
+    expect(await decideAsk(owner, asks[1]!, true)).toMatchObject({ status: 410, body: { error: "approval_expired" } });
+  });
+
+  it("keeps at most MAX_KEPT_SHARE_ASKS, dropping the settled ones that expire first and never a waiting one (item 331g)", async () => {
+    const { shop, owner } = await ownedShop();
+    const thread = await keep(shop, "Hi", "Hello");
+    const waiting = (await ask(owner, thread)).body.request as Ask;
+    const settled = (await ask(owner, thread)).body.request as Ask;
+    expect((await decideAsk(owner, settled, false)).status).toBe(200);
+    // Fill the store to the limit with copies of the settled ask, each expiring a little later than the one before, so the
+    // original settled ask is the first to go.
+    await runInDurableObject(tenantStub(bindings, shop.tenant), async (_instance, state) => {
+      const key = [...(await state.storage.list({ prefix: "chat-link-ask:" })).keys()].find((k) => k.endsWith(settled.id))!;
+      const stored = (await state.storage.get<{ record: { request: { expiresAt: number } } }>(key))!;
+      const prefix = key.slice(0, key.length - settled.id.length);
+      for (let i = 0; i < MAX_KEPT_SHARE_ASKS - 2; i++) {
+        await state.storage.put(`${prefix}copy-${i}`, { ...stored, record: { ...stored.record,
+          request: { ...stored.record.request, expiresAt: stored.record.request.expiresAt + 1 + i } } });
+      }
+    });
+    const countAsks = async () => (await storedKeys(shop)).filter((key) => key.startsWith("chat-link-ask:")).length;
+    expect(await countAsks()).toBe(MAX_KEPT_SHARE_ASKS);
+    expect((await ask(owner, thread)).status).toBe(200);
+    expect(await countAsks()).toBe(MAX_KEPT_SHARE_ASKS);
+    expect(await storedAsk(shop, settled.id)).toBeUndefined();
+    expect(await storedAsk(shop, waiting.id)).toBeDefined();
+    // The dropped ask's replay still makes nothing; the waiting one can still be answered.
+    expect(await decideAsk(owner, settled, true)).toMatchObject({ status: 404, body: { error: "approval_not_found" } });
+    expect((await decideAsk(owner, waiting, true)).status).toBe(200);
+    expect(await linksMade(shop)).toBe(1);
   });
 
   it("sweeps an ask past its kept time by the shop's alarm, with no new ask, and keeps one still inside it", async () => {

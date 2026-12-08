@@ -59,6 +59,7 @@ export type AppStrings = {
     cancel: string;
     pinned: string;
     unpinned: string;
+    pinsFull: string;
     search: string;
     settings: string;
     /// Home (item 337), under the keys the phone's dictionaries use (`phone.greetNamed` and the rest).
@@ -342,6 +343,7 @@ export const en: AppStrings = {
     cancel: "Cancel",
     pinned: "{name} is pinned to the tab bar.",
     unpinned: "{name} is no longer pinned.",
+    pinsFull: "The tab bar's two spots hold pins that are hidden in this workspace. Unpin one in the workspace where it shows, then pin this.",
     search: "Search",
     settings: "Settings",
     greetNamed: "{greeting}, {name}",
@@ -515,6 +517,7 @@ export const en: AppStrings = {
     exportTitle: "Export",
     exportHint: "A file with everything kept for this workspace, for you to keep. It holds your customers' words, so keep it safe.",
     exportButton: "Save a copy",
+    shareExportButton: "Share the file",
     exported: "Saved as {name}.",
     chatsTitle: "Delete a chat",
     chatsHint: "A deleted chat and its messages are gone for good.",
@@ -538,7 +541,9 @@ export const en: AppStrings = {
       not_owner_now: "You no longer own one of these workspaces. Close this and look again.",
       deletion_running: "A deletion is already running. Wait a moment, then press again.",
       export_incomplete: "Part of the export could not be read. Nothing was saved. Try again.",
+      too_large: "This export is too large for the phone app. Open Manut AI in a browser (/app/) to save a copy.",
       save_failed: "The file could not be saved. Try again.",
+      export_ready: "The file is ready. Press Share the file to save it.",
       thread_changed: "That chat changed while you were looking. Look again.",
       thread_not_found: "That chat is gone already.",
       approval_expired: "That question ran out, so nothing was deleted. Press Delete to ask again.",

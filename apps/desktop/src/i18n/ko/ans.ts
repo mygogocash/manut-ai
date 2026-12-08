@@ -46,4 +46,8 @@ export const ans: Record<keyof typeof en, string> = {
   "ans.err.weakensApprovals": "승인을 건너뛰거나 묻지 않고 보내라는 지침은 저장할 수 없어요. 승인은 항상 먼저 확인해요.",
   "ans.err.unavailable": "지금은 답변 방식을 불러올 수 없어요. 다시 시도해 주세요.",
   "ans.err.unreadable": "답변 방식 응답을 읽을 수 없어요. 다시 시도해 주세요.",
+  "ans.working": "{name} 작업 중: {line}",
+  "ans.versionOf": "답변 {n} / {m}",
+  "ans.versionPrev": "이전 답변",
+  "ans.versionNext": "다음 답변",
 };

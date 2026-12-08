@@ -46,4 +46,8 @@ export const ans: Record<keyof typeof en, string> = {
   "ans.err.weakensApprovals": "承認を省略したり確認なしで送信したりする指示は保存できません。承認は常に事前に確認します。",
   "ans.err.unavailable": "回答スタイルを読み込めませんでした。もう一度お試しください。",
   "ans.err.unreadable": "回答スタイルの読み込み結果を確認できませんでした。もう一度お試しください。",
+  "ans.working": "{name} が作業中: {line}",
+  "ans.versionOf": "回答 {n} / {m}",
+  "ans.versionPrev": "前の回答",
+  "ans.versionNext": "次の回答",
 };

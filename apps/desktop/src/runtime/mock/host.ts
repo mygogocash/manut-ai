@@ -74,16 +74,9 @@ import { aiChoice, ChoosingBuddy, KeyBuddy, onAiChoice } from "../ownKey";
 import { bytesOf } from "../../sessions/attach";
 import { getHost } from "../../sessions/host";
 import { t } from "../../i18n";
+import { OpError } from "../opError";
 
-/** A refusal, as the protocol's reply frame carries it. */
-export class OpError extends Error {
-  constructor(
-    readonly code: string,
-    message: string,
-  ) {
-    super(message);
-  }
-}
+export { OpError } from "../opError";
 
 /** Ops the app sends that are not in the protocol's op map (each lane kept its own beside it). */
 interface ExtraOps {

@@ -23,6 +23,7 @@ import { isLaneBranch, type KeptLane, type LaneCleaned, type LaneLanded, type La
 import { readLaneFolder, readLaneReview } from "../code/laneFolder";
 import { readLaneRemote } from "../code/laneRemote";
 import { readAgentConfig, type AgentConfig } from "../settings/mcp/agentConfig";
+import { readCloneProgress, readGithubRepoList, type CloneProgress, type GithubRepoList } from "../code/cloneFrom";
 import { readPulled, readTools, type MergeMark, type MergeMethod, type NewProjectMade, type Pulled, type RepoAsk, type ReviewAsk, type ReviewDone, type ReviewDraft, type SourceTools } from "../code/source";
 import { checkArgs, checkVars, homeVarOf, rulesOf, signinAgent, versionAgent, type ProviderPatch, type ProviderView, type SignIn } from "../settings/providers/model";
 import { NO_SKIPS, type ImportFound } from "../importPast/offer";
@@ -1438,21 +1439,57 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
     this.log({ op: "project.new", path: p });
     return { folder: p, name: p.slice(p.lastIndexOf("/") + 1), existed: there === "empty" };
   }
-  /** As the shell (repo_clone.rs): the same folder rules as `projectNew`, a GitHub address only, and a repository named in
-   *  `__manutCloneFails` refused with git's words. Logged as `project.clone`. */
-  async projectClone(url: string, path: string): Promise<NewProjectMade> {
+  /** As the shell (repo_clone.rs): the same folder rules as `projectNew`, a GitHub address only, optional streamed progress steps
+   *  from `__manutCloneProgress` or `__manutCloneEmit`, and a repository named in `__manutCloneFails` refused with git's words.
+   *  Logged as `project.clone`. */
+  async projectClone(url: string, path: string, onProgress?: (progress: CloneProgress) => void): Promise<NewProjectMade> {
     const m = url.trim().match(/^(?:https:\/\/(?:www\.)?github\.com\/)?([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9._-]{1,100}?)(?:\.git)?\/?$/);
     if (!m || m[2] === "." || m[2] === "..") throw new Error("not_github");
+    // What the folder held before the attempt, so a failure puts back exactly that: a folder that was empty stays empty, and only a
+    // branch this attempt made goes (CodeRabbit on #615).
+    const key = path.replace(/\/+$/, "");
+    const folderWas = this.g.__manutFolders?.[key];
+    // The fixture's own repository counts as having its branch even while the map is unset, as `branch()` and `laneWorktree()` read it.
+    const branchWas = this.g.__manutBranches ? this.g.__manutBranches[key]
+      : key === "/home/you/code/manut" ? "feat/session-controls" : undefined;
     const made = await this.projectNew(path);
-    const g = this.g as unknown as { __manutCloneFails?: string[]; __manutCloneHold?: Promise<void> };
-    if (g.__manutCloneHold) await g.__manutCloneHold;
+    const g = this.g as unknown as {
+      __manutCloneFails?: string[];
+      __manutCloneHold?: Promise<void>;
+      __manutCloneProgress?: unknown[];
+      __manutCloneEmit?: (raw: unknown) => void;
+    };
+    const emit = (raw: unknown) => {
+      if (!onProgress) return;
+      const p = readCloneProgress(raw);
+      if (p) onProgress(p);
+    };
+    if (Array.isArray(g.__manutCloneProgress)) {
+      for (const step of g.__manutCloneProgress) emit(step);
+    }
+    if (onProgress) g.__manutCloneEmit = emit;
+    try {
+      if (g.__manutCloneHold) await g.__manutCloneHold;
+    } finally {
+      if (g.__manutCloneEmit === emit) delete g.__manutCloneEmit;
+    }
     if (g.__manutCloneFails?.includes(`${m[1]}/${m[2]}`)) {
-      delete this.g.__manutFolders?.[made.folder];
-      if (!made.existed) delete this.g.__manutBranches?.[made.folder];
+      if (this.g.__manutFolders) {
+        if (folderWas === undefined) delete this.g.__manutFolders[made.folder];
+        else this.g.__manutFolders[made.folder] = folderWas;
+      }
+      if (this.g.__manutBranches && branchWas === undefined) delete this.g.__manutBranches[made.folder];
       throw new Error("clone_failed:fatal: repository not found");
     }
     this.log({ op: "project.clone", path: made.folder, name: `${m[1]}/${m[2]}` });
     return made;
+  }
+  /** Lists GitHub repositories in the browser mock from `__manutGithubRepos`, falling back to `not_signed_in` when unset. */
+  async projectGithubRepos(): Promise<GithubRepoList> {
+    const g = this.g as unknown as { __manutGithubRepos?: unknown };
+    const parsed = g.__manutGithubRepos !== undefined ? readGithubRepoList(g.__manutGithubRepos) : null;
+    if (parsed) return parsed;
+    return { state: "not_signed_in", repos: [], error: "" };
   }
   /** The new repositories' asks, by id: answered once, as review.rs's are. */
   private repoAsks = new Map<string, { state: "waiting" | "decided" | "withdrawn"; ask: RepoAsk }>();

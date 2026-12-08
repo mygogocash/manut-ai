@@ -75,6 +75,23 @@
 .msg-acts .msg-act.failed {
   color: var(--danger);
 }
+/* the "1 / 2" flip between a regenerated answer and the ones before it (answerVersions.ts) */
+.msg-flip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0;
+  margin-right: 4px;
+  font-size: var(--fs-12-5);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.msg-acts .msg-flip .msg-act {
+  padding: 0 4px;
+}
+.msg-acts .msg-flip .msg-act:disabled {
+  opacity: 0.4;
+  pointer-events: none;
+}
 .msg-cost {
   margin-left: 6px;
   font-size: var(--fs-12);

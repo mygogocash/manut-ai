@@ -24,4 +24,7 @@ export const cmp: Record<keyof typeof en, string> = {
   "cmp.plus.teammate": "团队成员",
   "cmp.plus.skills": "技能",
   "cmp.plus.actions": "操作",
+  "cmp.asFileRoom": "没有空间把这段文字作为文件附上：输入框里已有 {n} 个文件。请移除一个后再试。",
+  "cmp.asFileOne": "这里每条消息只能带一个文本文件，而输入框里已经有一个。请先发送或移除它。",
+  "cmp.asFileLong": "Manut 最多能读取文件的 {max} 个字符，而这段文字更长。请缩短，或分几次发送。",
 };

@@ -143,3 +143,11 @@
   align-items: center;
   min-height: 44px;
 }
+/* Keep shared kit text fields at 44pt touch height and buttons at Thai-safe 1.45 line height even when control pages render standalone. */
+.pc-page .k-in {
+  min-height: 44px;
+}
+.pc-page .k-btn {
+  min-height: 44px;
+  line-height: 1.45;
+}

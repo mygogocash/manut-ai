@@ -46,4 +46,8 @@ export const ans: Record<keyof typeof en, string> = {
   "ans.err.weakensApprovals": "说明不能跳过审批或要求不经询问直接发送。所有审批都会先向你确认。",
   "ans.err.unavailable": "暂时无法加载 Manut 的回答方式，请重试。",
   "ans.err.unreadable": "收到了无法识别的回答方式数据，请重试。",
+  "ans.working": "{name} 正在处理：{line}",
+  "ans.versionOf": "第 {n} 个回答，共 {m} 个",
+  "ans.versionPrev": "上一个回答",
+  "ans.versionNext": "下一个回答",
 };

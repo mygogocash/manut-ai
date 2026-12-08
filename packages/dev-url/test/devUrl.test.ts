@@ -103,3 +103,13 @@ describe("empty input", () => {
     expect(findDevUrl(["compiling...", "done"])).toBeNull();
   });
 });
+
+describe("adversarial long input (ReDoS guard)", () => {
+  it("rejects a 50k-character punctuation-heavy URL authority in linear time", () => {
+    findDevUrl(["http://localhost:3000."]);
+    const evil = `http://${".".repeat(50_000)}a`;
+    const started = performance.now();
+    expect(findDevUrl([evil])).toBeNull();
+    expect(performance.now() - started).toBeLessThan(25);
+  });
+});

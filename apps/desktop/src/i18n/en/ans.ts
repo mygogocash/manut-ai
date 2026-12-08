@@ -49,4 +49,8 @@ export const ans = {
   "ans.err.weakensApprovals": "Instructions cannot skip approvals or send without asking. Approvals always ask you first.",
   "ans.err.unavailable": "Could not load how Manut answers right now. Try again.",
   "ans.err.unreadable": "Received an unexpected response for how Manut answers. Try again.",
+  "ans.working": "{name} is working: {line}",
+  "ans.versionOf": "Answer {n} of {m}",
+  "ans.versionPrev": "Earlier answer",
+  "ans.versionNext": "Later answer",
 };

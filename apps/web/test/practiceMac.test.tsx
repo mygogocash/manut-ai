@@ -1,17 +1,25 @@
 import { render } from "@testing-library/react";
-import { expect, it } from "vitest";
-import { readMachine, type MachineInfo, type MacLink } from "@manut/machine-client";
+import { expect, it, onTestFinished } from "vitest";
+import { readMachine, type MachineInfo, type MacLink, type Timers } from "@manut/machine-client";
 import { MachineTelemetry, practiceBackend, appEn as en } from "@manut/mobile-ui";
 
 // Practice's pretend Mac (QA round 1, 5 Dec 2026): every line of its machine card reads as a sentence, and the sample
 // chats and project say nothing a person reads as "shop" (the owner, 4 Dec 2026).
 
+// PracticeBackend delays connect/request with timers to mimic real network pacing; instant timers keep the same async
+// contract without sleeping 2.7s of wall clock across four unit tests.
+const quickTimers: Timers = {
+  set: (run) => setTimeout(run, 0),
+  clear: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+};
+
 async function practiceLink(): Promise<{ link: MacLink; info: MachineInfo }> {
-  const backend = practiceBackend({ paired: true });
+  const backend = practiceBackend({ paired: true, timers: quickTimers });
   await backend.relay();
   const [mac] = await backend.vault.list();
   const connected = await backend.connect(mac!);
   if (!connected.ok) throw new Error("practice did not connect");
+  onTestFinished(() => connected.link.close());
   const status = await connected.link.request({ t: "status" });
   const info = status && readMachine(status);
   if (!info) throw new Error("practice sent no readable status");

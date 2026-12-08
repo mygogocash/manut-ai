@@ -71,6 +71,22 @@ describe("the list", () => {
   it("colours a check only by what it means", () => {
     expect(checksWord(pull(1)).tone).toBe("ok");
     expect(checksWord(pull(1, { checks: { passed: 1, failed: 1, pending: 1, total: 3 } }))).toEqual({ text: t("prs.checks.failing", { n: 1 }), tone: "fail" });
+    expect(
+      checksWord(
+        pull(1, {
+          checks: {
+            passed: 1,
+            failed: 1,
+            pending: 0,
+            total: 2,
+            items: [
+              { name: "lint", state: "failed" },
+              { name: "Tests", state: "passed" },
+            ],
+          },
+        }),
+      ),
+    ).toEqual({ text: "lint failed", tone: "fail" });
     expect(checksWord(pull(1, { checks: { passed: 0, failed: 0, pending: 2, total: 2 } })).tone).toBe("run");
     expect(checksWord(pull(1, { checks: null })).tone).toBe("none");
     expect(reviewWord(pull(1))).toBe("");
