@@ -89,6 +89,8 @@ test("the + menu's Chat with Kit starts a lane: a New session chat in the chip's
 
   // on the Code page, the Lanes band lists it, and its row opens it again; TERMINALS does not list it
   await openCode(page);
+  // the page keeps the Terminals tab picked above, so the lanes' rows are a tab away
+  await codeTab(page, "lanes");
   const id = await page.evaluate(() => (window as any).__manutSessions.getState().list[0].id as string);
   const row = lane(page, id);
   await expect(row).toContainText("Add a PromptPay QR to the checkout");
