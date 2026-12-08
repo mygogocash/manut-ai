@@ -12,8 +12,12 @@
 //   (`.claude/rules/coderabbit-standard.md`, rule 1).
 // - What the API would refuse is refused here first, with nothing sent: a message of more characters than the route takes,
 //   and instructions longer than it takes. The conversation is cut to the route's own limits, newest kept.
-// - The API answers whole (the gateway does not stream yet, docs/model-gateway.md), so the answer reaches the chat at once
-//   when it comes, as one delta and then the whole message.
+// - Streamed when the link can (item 304c): each piece reaches the chat as a delta as it comes, then the whole message.
+//   A piece is said only while its answer is still the one wanted: after Stop, close, a switch of workspace or a sign-out
+//   (`HostedScope`), a late piece is dropped and the request stopped. A link that cannot stream answers whole, as one
+//   delta and then the whole message (304b).
+// - A streamed message carries an id of its own (`requestId`), made once when it is sent, so the API refuses a second
+//   delivery of it (`already_sent`) rather than spend the allowance twice.
 import type { AgentBox, ClarifyAnswers } from "../lib/protocol";
 import { t } from "../i18n";
 import type { BuddyLine, BuddyMind, BuddyOut, BuddyTurn, BuddyWho, BuddyChoice } from "./mock/buddy";
@@ -50,9 +54,94 @@ export interface HostedChat {
   messages: BuddyLine[];
 }
 
+/** The route that streams the answer (apps/api/src/buddy-hosted.ts, `BUDDY_HOSTED_STREAM_PATH`). */
+export const HOSTED_STREAM_PATH = "/v1/buddy/hosted/stream";
+
+/** How a streamed answer ended. `done`: whole. `cut`: the API stopped it at its length limit. `broken`: it stopped part way,
+ *  so what it used could not be confirmed. Anything that stopped it before it began is a `HostedReply` refusal, as for a
+ *  whole answer. */
+export type HostedEnd = { kind: "done" } | { kind: "cut" } | { kind: "broken" } | Exclude<HostedReply, { kind: "ok" }>;
+
 /** What posts a message to the route: the owner's session of the workspace being viewed, in the app (runtime/http/hostedLink.ts). */
 export interface HostedLink {
   chat(body: HostedChat, signal: AbortSignal): Promise<HostedReply>;
+  /** The same message, its answer streamed: `onText` is called with each piece as it comes. A link without it answers whole. */
+  stream?(body: HostedChat & { requestId: string }, signal: AbortSignal, onText: (text: string) => void): Promise<HostedEnd>;
+}
+
+/** Which workspace and sign-in an answer belongs to, read when the message is sent and again at each piece: a piece that
+ *  comes after it changed (a switch of workspace, a sign-out, someone else's sign-in) is dropped and the request stopped.
+ *  Null while there is no sign-in. */
+export type HostedScope = () => string | null;
+
+/** The most one line of the streamed answer may hold, and the most the whole answer may, in UTF-8 bytes. The API sends a
+ *  piece of a few words a line and at most 256 KB of text an answer (apps/api/src/model-gateway.ts, `MAX_STREAM_TEXT_BYTES`),
+ *  which JSON's escapes can make up to six times longer; past either, the answer is not one the API sends, and it is read as
+ *  broken. */
+export const HOSTED_MAX_LINE_BYTES = 64 * 1024;
+export const HOSTED_MAX_STREAM_BYTES = 6 * 256 * 1024 + 64 * 1024;
+
+/** Reads the streamed answer's lines (`{ type: "text", text }`, then one `{ type: "end", outcome }`) from chunks of text as they
+ *  arrive, which may split a line or hold several. Answers each piece of text through `onText`; `end()` says how it ended once
+ *  the chunks stop: the end line's outcome, or `broken` for a stream that stopped before it, held a line it could not read,
+ *  or passed a limit. Nothing after the end line is read. */
+export class HostedLines {
+  private held = "";
+  private bytes = 0;
+  private ended: "done" | "cut" | "broken" | null = null;
+
+  constructor(private readonly onText: (text: string) => void) {}
+
+  /** Takes the next chunk; false once nothing more will be read (ended, or broken). */
+  push(chunk: string): boolean {
+    if (this.ended) return false;
+    this.bytes += encoder.encode(chunk).byteLength;
+    if (this.bytes > HOSTED_MAX_STREAM_BYTES) return this.stop("broken");
+    this.held += chunk;
+    let at: number;
+    while ((at = this.held.indexOf("\n")) >= 0) {
+      const line = this.held.slice(0, at);
+      this.held = this.held.slice(at + 1);
+      if (encoder.encode(line).byteLength > HOSTED_MAX_LINE_BYTES) return this.stop("broken");
+      if (!this.line(line)) return false;
+    }
+    if (encoder.encode(this.held).byteLength > HOSTED_MAX_LINE_BYTES) return this.stop("broken");
+    return true;
+  }
+
+  /** How the stream ended, once its chunks have stopped. */
+  end(): "done" | "cut" | "broken" {
+    return this.ended ?? "broken";
+  }
+
+  private stop(how: "done" | "cut" | "broken"): false {
+    this.ended = how;
+    this.held = "";
+    return false;
+  }
+
+  private line(line: string): boolean {
+    if (!line.trim()) return true;
+    let value: unknown;
+    try {
+      value = JSON.parse(line);
+    } catch {
+      return this.stop("broken");
+    }
+    if (typeof value !== "object" || value === null) return this.stop("broken");
+    const v = value as { type?: unknown; text?: unknown; outcome?: unknown };
+    if (v.type === "text" && typeof v.text === "string") {
+      if (v.text) this.onText(v.text);
+      return true;
+    }
+    if (v.type === "end") return this.stop(v.outcome === "done" || v.outcome === "cut" ? v.outcome : "broken");
+    return this.stop("broken");
+  }
+}
+
+/** A new message's own id, as the API takes it (16 to 64 letters, digits, `-` or `_`). */
+export function hostedRequestId(): string {
+  return `buddy-${crypto.randomUUID()}`;
 }
 
 const chars = (text: string): number => [...text].length;
@@ -85,8 +174,12 @@ export function hostedLines(before: readonly BuddyLine[], text: string, system =
 }
 
 /** The plain words for a hosted answer that was not an answer. */
-export function hostedSaid(reply: Exclude<HostedReply, { kind: "ok" }> | { kind: "too_long" }): string {
+export function hostedSaid(reply: Exclude<HostedReply, { kind: "ok" }> | { kind: "too_long" | "cut" | "broken" }): string {
   switch (reply.kind) {
+    case "cut":
+      return t("bai.h.cut");
+    case "broken":
+      return t("bai.h.broken");
     case "signed_out":
       return t("bai.h.signedOut");
     case "no_shop":
@@ -109,6 +202,8 @@ export function hostedSaid(reply: Exclude<HostedReply, { kind: "ok" }> | { kind:
           return t("bai.h.busy");
         case "not_sent":
           return t("bai.h.notSent");
+        case "already_sent":
+          return t("bai.h.alreadySent");
         default:
           return t("bai.h.refused");
       }
@@ -121,7 +216,10 @@ export class HostedBuddy implements BuddyMind {
    *  whose entry is not its own is not said. */
   private readonly running = new Map<string, { stop: AbortController; out: BuddyOut }>();
 
-  constructor(private readonly link: () => HostedLink | null) {}
+  constructor(
+    private readonly link: () => HostedLink | null,
+    private readonly scope: HostedScope = () => "",
+  ) {}
 
   who(): BuddyWho {
     return { model: t("bai.hosted"), provider: "manut" };
@@ -148,14 +246,57 @@ export class HostedBuddy implements BuddyMind {
     if (!turn.prompt.trim() || chars(turn.prompt) > HOSTED_MAX_SYSTEM_CHARS) return fail(hostedSaid({ kind: "refused", status: 400, code: "invalid_request" }));
     const run = { stop: new AbortController(), out };
     this.running.set(turn.key, run);
-    const mine = () => this.running.get(turn.key) === run;
+    // Taken before anything is sent: a piece or an answer that comes after the workspace or the sign-in changed is not this
+    // answer's any more.
+    const scope = this.scope();
+    const mine = () => this.running.get(turn.key) === run && scope !== null && this.scope() === scope;
     const finish = (fn: () => void) => {
-      if (!mine()) return;
+      if (!mine()) {
+        // A late answer, or one from a workspace or sign-in no longer shown: dropped, and its request stopped.
+        if (this.running.get(turn.key) === run) this.running.delete(turn.key);
+        run.stop.abort();
+        return;
+      }
       this.running.delete(turn.key);
       fn();
     };
+    if (scope === null) {
+      this.running.delete(turn.key);
+      return fail(hostedSaid({ kind: "signed_out" }));
+    }
+    const chat = { system: turn.prompt, messages };
+    if (link.stream) {
+      const stream = link.stream.bind(link);
+      let said = "";
+      const onText = (text: string) => {
+        if (!mine()) {
+          // Stop, close, a switch or a sign-out came first: the piece is dropped and the request stopped.
+          run.stop.abort();
+          return;
+        }
+        said += text;
+        out.step("delta", { text });
+      };
+      void Promise.resolve()
+        .then(() => stream({ ...chat, requestId: hostedRequestId() }, run.stop.signal, onText))
+        .then(
+          (end) =>
+            finish(() => {
+              if (end.kind === "done" && said.trim()) {
+                out.say(said);
+                out.end("done");
+              } else if (end.kind === "done" || end.kind === "cut" || end.kind === "broken") {
+                // What came stays, and the reason follows it; an answer with no words is not taken for a whole one.
+                const why = hostedSaid(end.kind === "done" ? { kind: "unknown" } : end);
+                fail(said.trim() ? `${said}\n\n${why}` : why);
+              } else fail(hostedSaid(end));
+            }),
+          () => finish(() => fail(said.trim() ? `${said}\n\n${hostedSaid({ kind: "broken" })}` : hostedSaid({ kind: "unknown" }))),
+        );
+      return;
+    }
     void Promise.resolve()
-      .then(() => link.chat({ system: turn.prompt, messages }, run.stop.signal))
+      .then(() => link.chat(chat, run.stop.signal))
       .then(
         (reply) =>
           finish(() => {

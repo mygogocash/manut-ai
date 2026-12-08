@@ -51,6 +51,7 @@ const row = (over: Partial<RoutineRow> = {}): RoutineRow => ({
   nightReplies: null,
   nightRepliesAllowable: false,
   nightWindow: null,
+  allowanceOffer: false,
   ...over,
 });
 

@@ -196,7 +196,7 @@ describe("the team's routines", () => {
     // the list says the shop it was read for, which every change names
     expect(shop).toBe(SHOP_A.id);
     expect(routines.map((r: { id: string }) => r.id)).toEqual(["rt-0001-brief", "rt-0002-post", "rt-0003-books", "sched-own"]);
-    expect(routines[0]).toEqual({ id: "rt-0001-brief", name: "Morning brief", when: "Every day at 08:00", action: "brief", asksFirst: false, enabled: true, next: (T0 + 7 * 3600_000) / 1000, timeZone: "Asia/Bangkok", removable: true, nightReplies: null, nightRepliesAllowable: false, nightWindow: null });
+    expect(routines[0]).toEqual({ id: "rt-0001-brief", name: "Morning brief", when: "Every day at 08:00", action: "brief", asksFirst: false, enabled: true, next: (T0 + 7 * 3600_000) / 1000, timeZone: "Asia/Bangkok", removable: true, nightReplies: null, nightRepliesAllowable: false, nightWindow: null, allowanceOffer: false });
     expect(routines[2]).toMatchObject({ id: "rt-0003-books", enabled: false, next: null, asksFirst: true, action: "send", removable: true });
     // the shop's own schedule says nothing about the work, as before, and is shown and never changed
     expect(routines[3]).toMatchObject({ id: "sched-own", action: null, asksFirst: null, removable: false });
@@ -601,11 +601,24 @@ describe("the owner's night replies on a reply routine", () => {
     expect(writes(api).slice(before)).toEqual([]);
   });
 
+  it("reads the offer (item 237p), says Not now through .../decline with exactly { routineId }, and sends nothing for a routine the read does not list", async () => {
+    const { api, req } = await opened({ routines: [routineJson(), nightReplyJson({ allowanceOffer: true })], schedules: [] });
+    expect((await req("routine.list", {})).routines.map((r: { allowanceOffer: boolean }) => r.allowanceOffer)).toEqual([false, true]);
+    const before = writes(api).length;
+    const said = await req("routine.declineOffer", { shop: SHOP_A.id, routine: "rt-0002-night" });
+    expect(writes(api).slice(before)).toEqual([["POST", "/v1/routines/allowance/decline", OWNER_A, { routineId: "rt-0002-night" }]]);
+    // It grants nothing: the routine stays off, and no longer offered.
+    expect(said.routine).toMatchObject({ id: "rt-0002-night", nightReplies: null, allowanceOffer: false });
+    expect((await req("routine.list", {})).routines[1]).toMatchObject({ allowanceOffer: false, nightReplies: null });
+    expect(await refusal(req("routine.declineOffer", { shop: SHOP_A.id, routine: "rt-9999-none" }))).toMatchObject({ code: "not_found" });
+    expect(writes(api).slice(before)).toHaveLength(1);
+  });
+
   it("refuses a helper's shop owner_only, sending nothing: a helper may decide a reply but not decide that replies need nobody", async () => {
     const { api, req } = await night();
     await req("shops.switch", { shop: SHOP_B.id });
     const before = writes(api).length;
-    for (const op of ["routine.allowNightReplies", "routine.stopNightReplies"])
+    for (const op of ["routine.allowNightReplies", "routine.stopNightReplies", "routine.declineOffer"])
       expect(await refusal(req(op, { shop: SHOP_B.id, routine: "rt-0002-night" })), op).toMatchObject({ code: "owner_only" });
     expect(writes(api).slice(before)).toEqual([]);
   });

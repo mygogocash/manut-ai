@@ -9,6 +9,7 @@
 import { buddyPrompt } from "@manut/agent-prompts";
 import { maskSecrets } from "@manut/mask-secrets";
 import { InMemoryApprovalStore, openTransition, decideTransition, grantAllowance, requestStanding, reviseTransition, revokeAllowance, type ApprovalRecord, type StandingAllowance } from "@manut/approval-core";
+import { allowanceOffer, declineTally, EMPTY_TALLY, OFFER_AFTER_UNCHANGED, spendTally, type OfferTally } from "@manut/member-grants";
 import { askWords } from "../../lib/askWords";
 import { createRoutine, describeTrigger, nextRun, type Routine } from "@manut/routine-rules";
 import {
@@ -70,6 +71,8 @@ import { PracticeHelperPlace, PracticePeople, type PeopleResult } from "./people
 import { PracticeGoogle, readPracticeGoogleStart, type GoogleResult } from "./google";
 import { PracticeAnswerStyle } from "./answerStyle";
 import { PracticeConsent } from "./consent";
+import { MockWorkspace } from "./workspace";
+import { workspaceNameOf } from "../workspace";
 import { isShopTemplateId, MADE_SHOPS_LIMIT, shopNameOf } from "../makeShop";
 import { OWNER_CODE_LIFE_MS } from "../ownerCode";
 import { PracticeVault, type VaultResult } from "./vault";
@@ -227,7 +230,16 @@ interface StoredRoutine {
   /** the owner's night-replies allowance, off until granted. Practice only remembers it: nothing is ever sent in Practice, so
    *  this never settles a reply, it only lets the page show how the real switch behaves. */
   allowance?: StandingAllowance;
+  /** what counts towards offering that allowance (item 237p, `@manut/member-grants`' offer.ts) */
+  offer?: OfferTally;
 }
+
+/** Practice has no asks of its own to count, so its night-replies routine starts with five approved unchanged, which is what the
+ *  offer waits for: the card shows on the Manut page and goes through the grant's real confirm (docs/decisions/237p). */
+const OFFER_SEED: OfferTally = (() => {
+  const ids = Array.from({ length: OFFER_AFTER_UNCHANGED }, (_, i) => `practice-ask-${i + 1}`);
+  return { approved: ids, seen: ids };
+})();
 
 /** A folder chat's or thread's turn runs under its own key; its events go out as the bot's, tagged `session`. */
 const turnKey = (bot: string, session: string) => `${bot}\u0000${session}`;
@@ -306,6 +318,8 @@ export class MockHost {
   private consent = new PracticeConsent(OWN_SHOP, 0);
   /** Per-workspace answer style (tone, length, bounded instructions) for Settings › How Manut answers (item 237x). */
   private answerStyle = new PracticeAnswerStyle(OWN_SHOP, HELPED_SHOP, 0);
+  /** Settings › General's workspace and Security's own devices (item 237u, workspace.ts). */
+  private workspace = new MockWorkspace(OWN_SHOP);
   /** Each member's powers as the owner chose them, by workspace (item 237m). */
   private readonly powers: PracticePowers;
 
@@ -418,12 +432,13 @@ export class MockHost {
     this.helped = new PracticeHelperPlace();
     this.google = new PracticeGoogle(boot, readPracticeGoogleStart());
     this.consent = new PracticeConsent(OWN_SHOP, boot);
+    this.workspace = new MockWorkspace(OWN_SHOP);
     this.answerStyle = new PracticeAnswerStyle(OWN_SHOP, HELPED_SHOP, boot);
     this.powers.reset();
     this.routines = ROUTINE_SEED.map((input) => {
       const made = createRoutine(input);
       if (!made.ok) throw new Error(`the staged routine "${input.name}" was refused: ${made.reason}`);
-      return { routine: made.routine, enabled: true };
+      return { routine: made.routine, enabled: true, ...(made.routine.id === "night-replies" ? { offer: OFFER_SEED } : {}) };
     });
   }
 
@@ -893,7 +908,7 @@ export class MockHost {
 
   /** A routine as the runtime reports it now. A routine that is off has no next run, and the package gives none to an event
    *  (stock); it counts milliseconds and the protocol seconds. */
-  private routineView({ routine, enabled, allowance }: StoredRoutine): RoutineRow {
+  private routineView({ routine, enabled, allowance, offer }: StoredRoutine): RoutineRow {
     const next = enabled ? nextRun(routine, this.nowMs()) : null;
     const on = allowance && allowance.revokedAt === undefined ? allowance : null;
     const grant = this.grantNight(routine);
@@ -910,7 +925,20 @@ export class MockHost {
       nightReplies: on && { from: on.window.from, to: on.window.to, timeZone: on.window.timeZone, since: on.grantedAt / 1000 },
       nightRepliesAllowable: grant !== null,
       nightWindow: grant && { from: grant.window.from, to: grant.window.to },
+      // A reply routine is Nam's, as the API gives it when none is named (routine-setup.ts, `defaultMember`). Practice has one
+      // person, the owner.
+      allowanceOffer: allowanceOffer({ role: "owner", routine: { ...routine, member: routine.action === "reply" ? "nam" : "ton" },
+        ...(allowance ? { allowance } : {}), tally: offer ?? EMPTY_TALLY, now: this.nowMs() }).offer,
     };
+  }
+
+  /** The owner's Not now on the allowance offered for a routine (item 237p): the count starts again and the offer rests. */
+  private declineOffer(id: unknown): RoutineRow {
+    const key = this.needText(id, "routine");
+    const stored = this.routines.find((r) => r.routine.id === key);
+    if (!stored) throw new OpError("not_found", "No such routine.");
+    stored.offer = declineTally(stored.offer ?? EMPTY_TALLY, this.nowMs());
+    return this.routineView(stored);
   }
 
   /** What approval-core would grant on this routine now, or null when it would refuse (a routine that does not reply, or whose
@@ -939,6 +967,7 @@ export class MockHost {
       throw new OpError("invalid_request", "Night replies cannot be turned on for this routine.");
     }
     stored.allowance = made.allowance;
+    if (stored.offer) stored.offer = spendTally(stored.offer);
     return this.routineView(stored);
   }
 
@@ -2009,6 +2038,7 @@ export class MockHost {
     }),
     "routine.allowNightReplies": (p) => this.atTeam(p.shop, ROUTINES_WORDS, () => ({ routine: this.setNightReplies(p.routine, true) })),
     "routine.stopNightReplies": (p) => this.atTeam(p.shop, ROUTINES_WORDS, () => ({ routine: this.setNightReplies(p.routine, false) })),
+    "routine.declineOffer": (p) => this.atTeam(p.shop, ROUTINES_WORDS, () => ({ routine: this.declineOffer(p.routine) })),
     "routine.remove": (p) =>
       this.atTeam(p.shop, ROUTINES_WORDS, () => {
         const key = this.needText(p.routine, "routine");
@@ -2152,13 +2182,53 @@ export class MockHost {
     "budget.read": () => {
       throw new OpError("no_budget", "Practice spends nothing from an AI budget.");
     },
+
+    // ---- Settings › General's workspace and Security's own devices (item 237u). Only a workspace the person owns here: Noi
+    // Photography, which they help at, is refused as the API refuses a helper. Practice has no email, so no deletion link is
+    // ever said to be sent.
+    "workspace.rename": (p) => {
+      const shop = this.ownedHere(p.shop);
+      const name = workspaceNameOf(p.name);
+      if (!name) throw new OpError("invalid_name", t("wsx.err.failed"));
+      this.workspace.rename(shop, name);
+      const made = this.made.find((one) => one.id === shop);
+      if (made) made.name = name;
+      this.soon(() => this.broadcast({ event: "shops.update", bot: "buddy" }));
+      return { shop, name };
+    },
+    "workspace.export": (p) => {
+      const shop = this.ownedHere(p.shop);
+      const name = this.shopRows().find((one) => one.id === shop)?.name ?? "";
+      return { shop, text: this.workspace.exportOf(shop, name, this.now()) };
+    },
+    "workspace.askDeletion": (p) => {
+      this.ownedHere(p.shop);
+      throw new OpError("practice", t("wsx.err.failed"));
+    },
+    "workspace.devices": () => ({ ...this.workspace.list(this.ownedHere(this.shop), this.now()) }),
+    "workspace.signOutDevice": (p) => {
+      const done = this.workspace.signOut(this.ownedHere(p.shop), p.device, this.now());
+      if (done !== "ok") throw new OpError(done, t("wsx.err.failed"));
+      return { device: p.device };
+    },
+    "workspace.signOutOthers": (p) => ({ signedOut: this.workspace.signOutOthers(this.ownedHere(p.shop), this.now()) }),
   };
+
+  /** `shop` when the person owns it here, or the refusal the API would give: `owner_only` at Noi Photography, `not_found` else. */
+  private ownedHere(shop: unknown): string {
+    const row = this.shopRows().find((one) => one.id === shop);
+    if (!row) throw new OpError("not_found", t("rt.notFound"));
+    if (row.role !== "owner") throw new OpError("owner_only", t("wsx.err.failed"));
+    return row.id;
+  }
 
   /** The person's shops as the switcher lists them: the ones they own first (their own sample shop, then each one they made
    *  here, oldest first), then Noi Photography, which they help at, as the API lists a person's shops. */
   private shopRows(): ShopRow[] {
     const [own, ...helped] = sampleShops();
-    return [own!, ...this.made.map((shop) => ({ ...shop })), ...helped];
+    // A rename in Settings (item 237u) is kept for as long as the page, as everything in Practice is.
+    const renamed = this.workspace.nameOf(own!.id);
+    return [renamed ? { ...own!, name: renamed } : own!, ...this.made.map((shop) => ({ ...shop })), ...helped];
   }
 
   /** Make your shop, in Practice: a shop of the person's own, named as they typed, with no network. It refuses as the API

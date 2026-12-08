@@ -168,8 +168,9 @@ export interface Actions {
   /** Open the Tasks page (src/tasks: issues and pull requests, read-only). */
   openTasks(): void;
   /** Open one of the side menu's pages; `find` (the palette's "Search History for ...") also focuses History's search box, with `query` in it. */
-  openPage(page: MenuPage, opts?: { find?: boolean; query?: string; tab?: "memory" | "connections" }): void;
+  openPage(page: MenuPage, opts?: { find?: boolean; query?: string; tab?: "memory" | "connections"; night?: { shop: string | null; routine: string } }): void;
   clearCustomizeTab(): void;
+  clearCustomizeNight(): void;
   /** Open one job (`jobs.list`'s id) as the canvas beside the place shown (item 325), with its steps; `openDraft` opens the
    *  same job leading with the draft it wrote; `closeCanvas` closes either. The shop's activity log is a page, and returns to
    *  where it was opened from. */
@@ -239,6 +240,8 @@ export interface Actions {
   routineRemove(shop: string | null, routine: string, approval?: string): Promise<{ routine: string }>;
   routineAllowNightReplies(shop: string | null, routine: string): Promise<{ routine: RoutineRow }>;
   routineStopNightReplies(shop: string | null, routine: string): Promise<{ routine: RoutineRow }>;
+  /** The owner's Not now on the night replies offered for a routine (item 237p): grants nothing. */
+  routineDeclineOffer(shop: string | null, routine: string): Promise<{ routine: RoutineRow }>;
   /** The Artifacts page (item 83): the shop's public links, and a publish or a removal of one by the id of the ask the person
    *  settled with a yes (src/runtime/artifactAsks.ts). Nothing else can publish or remove a link. */
   artifactsList(): Promise<OpMap["artifacts.list"]["result"]>;
@@ -1569,8 +1572,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       void loadAutomations();
     },
     openTasks: () => dispatch({ type: "ui.tasks" }),
-    openPage: (page, opts) => dispatch({ type: "ui.page", page, find: opts?.find, query: opts?.query, tab: opts?.tab }),
+    openPage: (page, opts) => dispatch({ type: "ui.page", page, find: opts?.find, query: opts?.query, tab: opts?.tab, night: opts?.night }),
     clearCustomizeTab: () => dispatch({ type: "ui.customizeTab.clear" }),
+    clearCustomizeNight: () => dispatch({ type: "ui.customizeNight.clear" }),
     openJob: (job) => dispatch({ type: "ui.canvas", canvas: { kind: "job", job } }),
     openDraft: (job) => dispatch({ type: "ui.canvas", canvas: { kind: "draft", job } }),
     openCanvas: (canvas) => dispatch({ type: "ui.canvas", canvas }),
@@ -1679,6 +1683,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     routineRemove: (shop, routine, approval) => bridge.request("routine.remove", { shop, routine, approval }),
     routineAllowNightReplies: (shop, routine) => bridge.request("routine.allowNightReplies", { shop, routine }),
     routineStopNightReplies: (shop, routine) => bridge.request("routine.stopNightReplies", { shop, routine }),
+    routineDeclineOffer: (shop, routine) => bridge.request("routine.declineOffer", { shop, routine }),
     artifactsList: () => bridge.request("artifacts.list", {}),
     madeList: (after) => bridge.request("made.list", after ? { after } : {}),
     updatesList: (before) => bridge.request("updates.list", before === undefined ? {} : { before }),

@@ -123,8 +123,16 @@ export type HelperDevice = { sessionId: string; helperId: string; device: Device
 /// lifted session's tenant), which only the shop's own export carries out of the backend; and when it was linked.
 export type OwnerAccount = { id: string; subject: string; linkedAt: number };
 
-/// One owner shop session: the linked account it belongs to, when it runs out, and when unlinking ended it.
-type OwnerSession = { sessionId: string; accountId: string; expiresAt: number; endedAt?: number };
+/// One owner shop session: the linked account it belongs to, when it runs out, and when unlinking ended it. `device`,
+/// `openedAt` and `seenAt` are for the owner's own devices on the Security page (item 237u), as a helper session's are, and
+/// absent on sessions opened before it.
+type OwnerSession = { sessionId: string; accountId: string; expiresAt: number; endedAt?: number; device?: DeviceKind;
+  openedAt?: number; seenAt?: number };
+
+/// One of the owner's own devices as the Security page lists it (item 237u): the session's id (no credential), its kind,
+/// when it was opened and last seen, and whether it is the session that asked.
+export type OwnerDevice = { sessionId: string; device: DeviceKind | null; openedAt: number; seenAt: number;
+  current: boolean };
 
 /// The linked account's own deletion of the shop, while it runs: the account, by its link's id, and the owner confirmation
 /// (pilot-store.ts) it decides.
@@ -228,7 +236,18 @@ function livingSessions<T extends { expiresAt: number }>(sessions: Record<string
 
 /// When a session was opened: as it was kept, or for a session opened before that was kept, its end less the time every
 /// session lasts, which is the same thing.
-const openedAtOf = (session: HelperSession) => session.openedAt ?? session.expiresAt - SIGN_IN_LISTED_MS;
+/// An owner session lasts as long as a helper's (people.ts mints both with `HELPER_SESSION_TTL_MS`), so the same holds.
+const openedAtOf = (session: { openedAt?: number; expiresAt: number }) => session.openedAt ?? session.expiresAt - SIGN_IN_LISTED_MS;
+
+/// The linked account's devices running at `nowMs`, last seen first, with the one `tokenHash` names marked as the device
+/// asking. Only the account linked now has any: a session of an account unlinked since is not listed.
+function ownerDevicesFor(record: PeopleRecord, tokenHash: string, nowMs: number): OwnerDevice[] {
+  return Object.entries(record.ownerSessions ?? {})
+    .filter(([, session]) => ownerSessionLive(record, session, nowMs))
+    .map(([hash, session]) => ({ sessionId: session.sessionId, device: session.device ?? null,
+      openedAt: openedAtOf(session), seenAt: session.seenAt ?? openedAtOf(session), current: hash === tokenHash }))
+    .sort((a, b) => Number(b.current) - Number(a.current) || b.seenAt - a.seenAt);
+}
 
 /// Each helper device running at `nowMs`, of helpers the shop still has, last seen first.
 function helperDevicesOf(record: PeopleRecord, nowMs: number): HelperDevice[] {
@@ -420,8 +439,9 @@ function entry(actor: unknown, fallback: AuditActor, action: AuditAction, subjec
   return { record: who ? { actor: who, action, subject, outcome: "ok" } : null, missed: action };
 }
 
-/// The longest name the owner may give a helper, in characters after outer spaces are trimmed.
-const MAX_NAME = 80;
+/// The longest name the owner may give a helper, or a workspace (self-serve.ts, and its rename, workspace-settings.ts), in
+/// Unicode code points after outer spaces are trimmed: the unit `keptName` counts and the record keeps.
+export const MAX_NAME = 80;
 
 /// A name as a person reads it: no outer spaces, 1 to 80 characters, and no control characters, so a name can never
 /// break a line in the console or a log.
@@ -806,7 +826,9 @@ const OPERATIONS: Readonly<Record<string, Operation>> = {
     if (!text(body.subject) || !account || account.subject !== body.subject) return refused(403, "not_the_owner");
     const fields = sessionFields(body);
     if (!fields) return refused(400, "invalid_request");
-    const session: OwnerSession = { sessionId: fields.sessionId, accountId: account.id, expiresAt: fields.expiresAt };
+    const device = deviceOf(body.device);
+    const session: OwnerSession = { sessionId: fields.sessionId, accountId: account.id, expiresAt: fields.expiresAt,
+      ...(device ? { device } : {}), openedAt: nowMs, seenAt: nowMs };
     const live = Object.entries(record.ownerSessions ?? {}).filter(([, one]) => ownerSessionLive(record, one, nowMs))
       .sort(([, a], [, b]) => a.expiresAt - b.expiresAt);
     const ending = new Set(live.slice(0, Math.max(0, live.length + 1 - MAX_OWNER_SESSIONS)).map(([hash]) => hash));
@@ -818,10 +840,76 @@ const OPERATIONS: Readonly<Record<string, Operation>> = {
     };
   },
 
-  /// `{ tokenHash }`: whether an owner session still works, and whose it is. Reads only.
+  /// `{ tokenHash }`: whether an owner session still works, and whose it is. It reads only, except that a working session
+  /// last seen more than `SEEN_STEP_MS` ago is marked seen now, in a quiet write with no audit entry and no ping, for the
+  /// owner's own devices on the Security page (item 237u), as a helper session's check does.
   "POST /people/owner-session-check": (record, body, nowMs) => {
+    const sessions = record.ownerSessions ?? {};
+    const held = heldSession(sessions, body.tokenHash);
+    const checked = held ? checkOwnerSession(record, held.session, nowMs) : UNAUTHORIZED;
+    if (!held || !checked.ok || nowMs - (held.session.seenAt ?? openedAtOf(held.session)) < SEEN_STEP_MS) {
+      return { answer: { status: 200, body: checked } };
+    }
+    return {
+      answer: { status: 200, body: checked },
+      next: { ...record, ownerSessions: { ...sessions, [held.hash]: { ...held.session, seenAt: nowMs } } },
+      quiet: true,
+    };
+  },
+
+  /// `{ tokenHash }`: the owner's own devices (item 237u), for the session `tokenHash` names, which must still work: every
+  /// live session of the account linked now, with that one marked. Reads only. A session that does not work is answered as
+  /// a check answers it.
+  "POST /people/owner-devices": (record, body, nowMs) => {
     const held = heldSession(record.ownerSessions ?? {}, body.tokenHash);
-    return { answer: { status: 200, body: held ? checkOwnerSession(record, held.session, nowMs) : UNAUTHORIZED } };
+    const checked = held ? checkOwnerSession(record, held.session, nowMs) : UNAUTHORIZED;
+    if (!held || !checked.ok) return refused(401, checked.ok ? "unauthorized" : checked.error);
+    return { answer: { status: 200, body: { devices: ownerDevicesFor(record, held.hash, nowMs) } } };
+  },
+
+  /// `{ tokenHash, sessionId, actor }`: the owner signs one of their other devices out from the Security page (item 237u).
+  /// It ends that one session as the device's own sign-out does (`end-owner-session`), in one write with its audit entry,
+  /// and no other. Only a live session of the account the asking session belongs to can be named: another account's (one
+  /// unlinked since included), a helper's, one that ended or one that never was are each `unknown_device`, the same answer,
+  /// and nothing is written. The session asking is `this_device`: this device signs out through the app's one sign-out.
+  "POST /people/end-owner-device": (record, body, nowMs) => {
+    if (!text(body.sessionId)) return refused(400, "invalid_request");
+    const sessions = record.ownerSessions ?? {};
+    const asking = heldSession(sessions, body.tokenHash);
+    const checked = asking ? checkOwnerSession(record, asking.session, nowMs) : UNAUTHORIZED;
+    if (!asking || !checked.ok) return refused(401, checked.ok ? "unauthorized" : checked.error);
+    if (asking.session.sessionId === body.sessionId) return refused(409, "this_device");
+    const held = Object.entries(sessions).find(([, session]) => session.sessionId === body.sessionId &&
+      session.accountId === checked.accountId && ownerSessionLive(record, session, nowMs));
+    if (!held) return refused(404, "unknown_device");
+    const { [held[0]]: _signedOut, ...ownerSessions } = sessions;
+    return {
+      answer: { status: 200, body: { signedOut: held[1].sessionId } },
+      next: { ...record, ownerSessions },
+      audit: entry(body.actor, { kind: "owner", id: checked.accountId }, "owner.device_signed_out",
+        { ownerAccountId: checked.accountId }),
+    };
+  },
+
+  /// `{ tokenHash, actor }`: Sign out everywhere else (item 237u): every other live session of the account the asking
+  /// session belongs to ends, in one write with one audit entry, and the asking session stays. With no other session it
+  /// answers `signedOut: 0` and writes nothing.
+  "POST /people/end-owner-others": (record, body, nowMs) => {
+    const sessions = record.ownerSessions ?? {};
+    const asking = heldSession(sessions, body.tokenHash);
+    const checked = asking ? checkOwnerSession(record, asking.session, nowMs) : UNAUTHORIZED;
+    if (!asking || !checked.ok) return refused(401, checked.ok ? "unauthorized" : checked.error);
+    const ending = Object.entries(sessions).filter(([hash, session]) => hash !== asking.hash &&
+      session.accountId === checked.accountId && ownerSessionLive(record, session, nowMs)).map(([hash]) => hash);
+    if (ending.length === 0) return { answer: { status: 200, body: { signedOut: 0 } } };
+    const gone = new Set(ending);
+    const ownerSessions = Object.fromEntries(Object.entries(sessions).filter(([hash]) => !gone.has(hash)));
+    return {
+      answer: { status: 200, body: { signedOut: ending.length } },
+      next: { ...record, ownerSessions },
+      audit: entry(body.actor, { kind: "owner", id: checked.accountId }, "owner.devices_signed_out",
+        { ownerAccountId: checked.accountId }),
+    };
   },
 
   /// `{ tokenHash }`: a device signs the owner's account out of this shop: that one session ends, and no other, in one
@@ -877,7 +965,9 @@ export function ownerMadeRecord(tenant: string, owner: unknown, nowMs: number):
   const fields = sessionFields(owner);
   if (!fields) return null;
   const ownerAccount: OwnerAccount = { id: owner.accountId, subject: owner.subject, linkedAt: nowMs };
-  const session: OwnerSession = { sessionId: fields.sessionId, accountId: ownerAccount.id, expiresAt: fields.expiresAt };
+  const device = deviceOf(owner.device);
+  const session: OwnerSession = { sessionId: fields.sessionId, accountId: ownerAccount.id, expiresAt: fields.expiresAt,
+    ...(device ? { device } : {}), openedAt: nowMs, seenAt: nowMs };
   return {
     key: key(tenant),
     record: { state: rules.emptyPeople(tenant, OWNER_ID), names: {}, sessions: {}, ownerAccount,

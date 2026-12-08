@@ -153,3 +153,24 @@
   opacity: 0.45;
   cursor: default;
 }
+/* The allowance offered for a routine (item 237p): a quiet card above the posts, its question, the line on what it covers and
+   never covers in the second-line ink, and its two buttons. */
+.mpage .mfeed-offer {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-lg);
+  background: var(--soft);
+}
+.mpage .mfeed-offer-ask {
+  margin: 0;
+  color: var(--ink);
+  font-size: var(--fs-13);
+}
+.mpage .mfeed-offer-covers {
+  margin: 0;
+  color: var(--aui-muted);
+  font-size: var(--fs-12);
+}
