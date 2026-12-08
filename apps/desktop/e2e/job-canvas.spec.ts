@@ -223,6 +223,8 @@ test("a failed job offers Try this step again and Skip, and its retried send ask
   // the request is Nam's, in Nam's chat, and only the owner's yes sends it
   await page.getByTestId("menu-team").click();
   await page.getByTestId("team-nam").click();
+  // a tile opens the member's own page; Message there opens the chat (item 237l)
+  await page.getByTestId("member-message").click();
   const card = page.getByTestId("timeline").getByTestId("card-approval").filter({ hasText: "Send again: Deposit reminder to Kla" });
   await expect(card).toHaveCount(1);
   await card.getByRole("button", { name: "Approve", exact: true }).click();
