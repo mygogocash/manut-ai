@@ -90,7 +90,7 @@ const OwnerShell = MOBILE_SHELL ? lazy(() => import("./OwnerShell").then((mod) =
 /// The Your Mac tab's UI (MacTab, Management, Files, Preview, Terminal, Simulators), loaded lazily only when the Your Mac
 /// tab opens so `/app/`'s first load never parses Mac management views or CSS while opening Today or Sign in.
 function makeLazyMacTab() {
-  return lazy(() => import("@manut/mobile-ui").then((mod) => ({ default: mod.MacTab })));
+  return lazy(() => import("./LazyMacTab"));
 }
 let LazyMacTab = makeLazyMacTab();
 
