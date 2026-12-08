@@ -90,6 +90,7 @@ import { make } from "./en/make";
 import { mark } from "./en/mark";
 import { mcp } from "./en/mcp";
 import { md } from "./en/md";
+import { member } from "./en/member";
 import { memory } from "./en/memory";
 import { mention } from "./en/mention";
 import { menu } from "./en/menu";
@@ -292,6 +293,7 @@ export const en = {
   ...mark,
   ...mcp,
   ...md,
+  ...member,
   ...memory,
   ...mention,
   ...menu,
