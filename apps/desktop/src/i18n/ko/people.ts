@@ -166,4 +166,12 @@ export const people: Record<keyof typeof en, string> = {
   "people.sees.chatsOn": "이제 {name} 님이 고객 채팅과 주문을 볼 수 있어요.",
   "people.sees.chatsOff": "이제 {name} 님은 고객 채팅과 주문을 볼 수 없어요.",
   "people.sees.same": "{name} 님의 설정은 바뀌지 않았어요.",
+  // Item 327b: owner approval card before creating an invite link
+  "people.approve.title": "이 초대를 승인할까요?",
+  "people.approve.workspace": "워크스페이스",
+  "people.approve.linkNote": "Manut AI는 초대를 직접 보내지 않아요. 승인하면 직접 전달할 일회용 링크가 만들어져요.",
+  "people.approve.confirm": "승인하고 링크 만들기",
+  "people.err.approvalRequired": "링크를 만들기 전에 먼저 초대를 승인해 주세요.",
+  "people.err.approvalDeclined": "초대가 승인되지 않았어요. 아무것도 만들어지지 않았어요.",
+  "people.err.approvalExpired": "초대 승인 시간이 지났어요. 링크를 만들려면 다시 확인해 주세요.",
 };

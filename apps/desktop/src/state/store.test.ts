@@ -1147,7 +1147,7 @@ describe("store", () => {
       const answers: unknown[] = [];
       for (const [, run] of ops(store.actions)) answers.push(await run());
       expect(answers).toEqual([teamOf("b"), teamOf("b"), teamOf("b"), approval, {}, teamOf("b"), undefined, teamOf("b")]);
-      expect(teamCalls(f)).toEqual(ops(store.actions).map(([op, , params]) => ({ op, params })));
+      expect(teamCalls(f)).toEqual(ops(store.actions).map(([op, , params]) => ({ op, params: { ...params, shop: "b" } })));
     });
 
     it("keeps every team op held when the list fails after the switch: the shop on the screen may be one the runtime has left", async () => {
@@ -1365,10 +1365,80 @@ describe("store", () => {
       await store.actions.teamAdd("kami");
       await store.actions.teamRename("kami", "Nok");
       expect(teamCalls(f)).toEqual([
-        { op: "team.add", params: { member: "kami" } },
-        { op: "bots.rename", params: { bot: "kami", name: "Nok" } },
+        { op: "team.add", params: { member: "kami", shop: "a" } },
+        { op: "bots.rename", params: { bot: "kami", name: "Nok", shop: "a" } },
       ]);
       expect(store.getState().bots.find((b) => b.name === "kami")?.display_name).toBe("Nok");
+    });
+
+    it("opens Add a member pre-filled from chat and clears the draft on consumption or shop switch (item 327b)", async () => {
+      const { store } = await shops();
+      store.actions.openAddMember("nam");
+      expect(store.getState().ui.view).toBe("team");
+      expect(store.getState().ui.addMemberDraft).toMatchObject({ shop: "a", template: "nam" });
+      store.actions.clearAddMemberDraft();
+      expect(store.getState().ui.addMemberDraft).toBeNull();
+      // Pending draft for shop a is cleared if the owner switches to shop b before consuming it.
+      store.actions.openAddMember("pim");
+      expect(store.getState().ui.addMemberDraft).toMatchObject({ shop: "a", template: "pim" });
+      await store.actions.switchShop("b");
+      expect(store.getState().ui.addMemberDraft).toBeNull();
+    });
+
+    it("forwards addId on teamAdd and distinguishes lost-reply replay from another device's race win (item 327b)", async () => {
+      const { f, store } = await shops();
+      const baseReq = f.bridge.request;
+      let calls = 0;
+      f.bridge.request = vi.fn(async (op: string, params: Record<string, unknown> = {}) => {
+        if (op === "team.add") {
+          f.calls.push({ op, params });
+          calls += 1;
+          if (params.addId === "replay-1234" && calls === 1) throw Object.assign(new Error("dropped"), { code: "unavailable" });
+          if (params.addId === "replay-1234") return { ...teamOf("a"), members: ["nam"], alreadyAddedByThisRequest: true };
+          if (params.addId === "raced-1234") throw Object.assign(new Error("already on"), { code: "already_on" });
+        }
+        if (op === "team.state") return { ...teamOf("a"), members: ["nam"] };
+        return baseReq(op as never, params as never);
+      }) as unknown as typeof f.bridge.request;
+      const replayed = await store.actions.teamAdd("nam", "replay-1234");
+      expect(replayed).toMatchObject({ members: ["nam"], alreadyAddedByThisRequest: true });
+      const raced = await store.actions.teamAdd("nam", "raced-1234").catch((e) => e);
+      expect(raced).toBeInstanceOf(Error);
+      expect(raced.name).toBe("AddRaced");
+    });
+
+    it("drops a slow reloadBots response from an earlier workspace after switching shops (item 327b)", async () => {
+      const { f, store } = await shops();
+      const baseReq = f.bridge.request;
+      const slow = gate();
+      let holdNextBots = true;
+      f.bridge.request = vi.fn(async (op: string, params: Record<string, unknown> = {}) => {
+        if (op === "bots.list" && holdNextBots) {
+          holdNextBots = false;
+          await slow.wait;
+          return { bots: [{ name: "stale-from-a", display_name: "Stale A", model: "m", provider: "p", status: "online", running: false, reasoning: "" }] };
+        }
+        if (op === "bots.list") {
+          return { bots: [{ name: "fresh-b", display_name: "Fresh B", model: "m", provider: "p", status: "online", running: false, reasoning: "" }] };
+        }
+        return baseReq(op as never, params as never);
+      }) as unknown as typeof f.bridge.request;
+      const staleLoad = store.actions.reloadBots();
+      await store.actions.switchShop("b");
+      expect(store.getState().bots.map((b) => b.name)).toEqual(["fresh-b"]);
+      slow.open();
+      await staleLoad;
+      // The slow response from shop A must never overwrite shop B's roster.
+      expect(store.getState().bots.map((b) => b.name)).toEqual(["fresh-b"]);
+    });
+
+    it("opens Customize directly on Connections when requested and resets for ordinary Customize opens (item 327b)", async () => {
+      const { store } = await shops();
+      store.actions.openPage("customize", { tab: "connections" });
+      expect(store.getState().ui.view).toBe("customize");
+      expect(store.getState().ui.customizeTab).toBe("connections");
+      store.actions.openPage("customize");
+      expect(store.getState().ui.customizeTab).toBeNull();
     });
   });
 

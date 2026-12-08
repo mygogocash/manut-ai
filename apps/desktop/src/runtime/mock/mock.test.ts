@@ -6,6 +6,7 @@ import type { BridgeEvent } from "../../lib/protocol";
 import { createStore, selectAsks, selectSidebarBots } from "../../state/store";
 import { MockHost, MockRuntime } from "./index";
 import { BOT_SEED } from "./seed";
+import { OWN_SHOP } from "./shops";
 
 const T0 = 1_800_000_000;
 
@@ -217,6 +218,104 @@ describe("the in-process runtime", () => {
     expect(opts.providers).toHaveLength(1);
     expect(await rt.request("chat.set_model", { bot: "ton", model: "claude-sonnet-5-5", reasoning: "low" })).toEqual({ model: "claude-sonnet-5-5", provider: "anthropic", reasoning: "low" });
     await expect(rt.request("chat.set_model", { bot: "ton", provider: "nope" })).rejects.toMatchObject({ code: "bad_request" });
+  });
+
+  it("guards team and rename ops against a stale workspace shop id", async () => {
+    const cases: {
+      op: "bots.rename" | "team.state" | "team.pause" | "team.resume" | "team.pauseMember" | "team.resumeMember";
+      prepare?: (rt: MockRuntime) => Promise<void>;
+      params: (shop?: string) => Record<string, unknown>;
+      assertUnchanged: (rt: MockRuntime) => Promise<void>;
+      assertSucceeded: (rt: MockRuntime, res: unknown) => Promise<void>;
+    }[] = [
+      {
+        op: "bots.rename",
+        params: (shop) => (shop ? { bot: "ton", name: "New Ton", shop } : { bot: "ton", name: "New Ton" }),
+        assertUnchanged: async (rt) => {
+          const { bots } = await rt.request("bots.list", {});
+          expect(bots.find((b) => b.name === "ton")?.display_name).toBe("Ton");
+        },
+        assertSucceeded: async (rt) => {
+          const { bots } = await rt.request("bots.list", {});
+          expect(bots.find((b) => b.name === "ton")?.display_name).toBe("New Ton");
+        },
+      },
+      {
+        op: "team.state",
+        params: (shop) => (shop ? { shop } : {}),
+        assertUnchanged: async (rt) => {
+          expect(await rt.request("team.state", {})).toMatchObject({ paused: false, since: null, pausedMembers: {} });
+        },
+        assertSucceeded: async (_rt, res) => {
+          expect(res).toMatchObject({ paused: false, since: null, pausedMembers: {} });
+          expect((res as { members: string[] }).members.length).toBeGreaterThan(0);
+        },
+      },
+      {
+        op: "team.pause",
+        params: (shop) => (shop ? { shop } : {}),
+        assertUnchanged: async (rt) => {
+          expect(await rt.request("team.state", {})).toMatchObject({ paused: false, since: null });
+        },
+        assertSucceeded: async (rt) => {
+          expect(await rt.request("team.state", {})).toMatchObject({ paused: true, since: T0 });
+        },
+      },
+      {
+        op: "team.resume",
+        prepare: async (rt) => {
+          await rt.request("team.pause", { shop: OWN_SHOP });
+        },
+        params: (shop) => (shop ? { shop } : {}),
+        assertUnchanged: async (rt) => {
+          expect(await rt.request("team.state", {})).toMatchObject({ paused: true, since: T0 });
+        },
+        assertSucceeded: async (rt) => {
+          expect(await rt.request("team.state", {})).toMatchObject({ paused: false, since: null });
+        },
+      },
+      {
+        op: "team.pauseMember",
+        params: (shop) => (shop ? { member: "ton", shop } : { member: "ton" }),
+        assertUnchanged: async (rt) => {
+          expect((await rt.request("team.state", {})).pausedMembers).toEqual({});
+        },
+        assertSucceeded: async (rt) => {
+          expect((await rt.request("team.state", {})).pausedMembers).toEqual({ ton: T0 });
+        },
+      },
+      {
+        op: "team.resumeMember",
+        prepare: async (rt) => {
+          await rt.request("team.pauseMember", { member: "ton", shop: OWN_SHOP });
+        },
+        params: (shop) => (shop ? { member: "ton", shop } : { member: "ton" }),
+        assertUnchanged: async (rt) => {
+          expect((await rt.request("team.state", {})).pausedMembers).toEqual({ ton: T0 });
+        },
+        assertSucceeded: async (rt) => {
+          expect((await rt.request("team.state", {})).pausedMembers).toEqual({});
+        },
+      },
+    ];
+
+    for (const c of cases) {
+      const mismatched = await open();
+      if (c.prepare) await c.prepare(mismatched.rt);
+      const eventsBefore = mismatched.events.length;
+      const reqBad = mismatched.rt.request.bind(mismatched.rt) as unknown as (op: string, p: Record<string, unknown>) => Promise<unknown>;
+      await expect(reqBad(c.op, c.params("other-shop")), `${c.op} mismatch`).rejects.toMatchObject({ code: "shop_moved" });
+      expect(mismatched.events, `${c.op} mismatch events`).toHaveLength(eventsBefore);
+      await c.assertUnchanged(mismatched.rt);
+
+      for (const shop of [OWN_SHOP, undefined]) {
+        const ok = await open();
+        if (c.prepare) await c.prepare(ok.rt);
+        const reqOk = ok.rt.request.bind(ok.rt) as unknown as (op: string, p: Record<string, unknown>) => Promise<unknown>;
+        const res = await reqOk(c.op, c.params(shop));
+        await c.assertSucceeded(ok.rt, res);
+      }
+    }
   });
 
   it("every client of one runtime sees the same events, each with its own copy", async () => {
