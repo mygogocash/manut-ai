@@ -16,6 +16,7 @@ import { findTokens, toWire } from "../chat/parts/skillTokens";
 import { forBots, type ResumeSnap } from "../app/resume";
 import { getDraft } from "../app/drafts";
 import { followUp as savedFollowUp, type FollowUp } from "../chat/box/keys";
+import { mayPick } from "../chat/box/buddySkip";
 import { moveInSidebar } from "./order";
 import { LANG_KEY, setLang, t as tr, type Lang } from "../i18n";
 import { FIRST_RUN_ASK_KEY, FIRST_RUN_RESUME_KEY, flowReduce, ONBOARDED_KEY, problemsOf, startFlow, unanswered, type FlowEvent } from "../onboarding/flow";
@@ -871,6 +872,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     }
   };
   const setAgentBox = async (change: BoxChange, bot: string, thread?: string): Promise<string | null> => {
+    // Bypass goes only after its card was confirmed for this very chat in this workspace (item 356, chat/box/buddySkip.ts): a new
+    // thread handed Home's picks, or any other caller, is refused here and the chat stays as it was
+    if (!mayPick(state.shops?.current ?? null, thread ? folderKey(bot, thread) : bot, change.approval)) return tr("box.skip.refused");
     try {
       const { box } = await bridge.request("agent.set", { ...(thread ? { bot, session: thread } : { bot }), ...change });
       dispatch({ type: "agentBox", key: thread ? folderKey(bot, thread) : bot, box });
