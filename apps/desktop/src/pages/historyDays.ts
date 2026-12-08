@@ -203,7 +203,7 @@ export function historyDays(
     }))
     .filter((x) => lane === "all" || x.row.lane === lane);
   // the chats brought over from ChatGPT (item 311), kept on this Mac and read from there (chatgpt/store.ts)
-  const gpt = chatgptRows(chatgptHeadsNow(), query, lane, untitled, (id) => openChatgpt({ kind: "chat", id }), gptHits).rows;
+  const gpt = chatgptRows(chatgptHeadsNow(), query, lane, untitled, (id, found) => openChatgpt({ kind: "chat", id, ...(found ? { found } : {}) }), gptHits).rows;
   // The sort is stable, so a thread and a job of the same moment keep the threads first.
   return byDay([...threads, ...work, ...brought, ...gpt].sort((a, b) => b.ts - a.ts), nowMs).map((d) => {
     const band = dayBand(d, nowMs);
