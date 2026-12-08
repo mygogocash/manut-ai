@@ -72,6 +72,37 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe("Home's ask pill", () => {
+  it("is the Ask anything pill where a chat with Manut may be started, and opens the Manut view", async () => {
+    const w = await world();
+    draw("today", w);
+    await flush();
+    const pill = screen.getByTestId("home-composer");
+    expect(pill.textContent).toBe(s.shell.askAnything);
+    expect(screen.queryByTestId("home-composer-reason")).toBeNull();
+    fireEvent.click(pill);
+    expect(window.location.hash).toBe("#chat");
+  });
+
+  it("says why in one line while the API will not accept a message, and until that is read", async () => {
+    const off = await world(false);
+    const home = draw("today", off);
+    expect(screen.getByTestId("home-composer-reason").textContent).toBe(s.shell.cannotStart);
+    await flush();
+    expect(screen.getByTestId("home-composer-reason").textContent).toBe(s.shell.cannotStart);
+    expect(screen.queryByTestId("home-composer")).toBeNull();
+    home.unmount();
+  });
+
+  it("says why while the conversation's connection is down", async () => {
+    const w = await world();
+    draw("today", { ...w, live: false });
+    await flush();
+    expect(screen.getByTestId("home-composer-reason").textContent).toBe(s.shell.cannotStart);
+    expect(screen.queryByTestId("home-composer")).toBeNull();
+  });
+});
+
 describe("where voice is offered", () => {
   it("shows no Voice, Call or microphone where the browser cannot listen", async () => {
     const w = await world();

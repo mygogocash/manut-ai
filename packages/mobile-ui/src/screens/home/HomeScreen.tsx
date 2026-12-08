@@ -128,8 +128,10 @@ export function HomeScreen(props: HomeScreenProps) {
             <h3 id="hs-deck-title" className="pf-day hs-deck-title">
               {words["phone.deck"]}
             </h3>
-            {/* Scrolls sideways by touch and, being focusable, by the arrow keys. Each card snaps into place. */}
-            <ul className="hs-deck" tabIndex={0} aria-labelledby="hs-deck-title" data-testid="home-deck">
+            {/* Scrolls sideways by touch and, being focusable, by the arrow keys. Each card snaps into place. A lone card fills the
+                column and never overflows (`.hs-slide:only-child`), so there is nothing to scroll and no stop of its own: the
+                card's own controls are the stops. From two cards the list is a named stop (its heading names it) for the arrows. */}
+            <ul className="hs-deck" tabIndex={deck.length > 1 ? 0 : undefined} aria-labelledby="hs-deck-title" data-testid="home-deck">
               {deck.map((card) => (
                 <li key={card.id} className="hs-slide">
                   <Card card={card} open={props.open} />
