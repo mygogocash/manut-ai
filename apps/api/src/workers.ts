@@ -49,6 +49,7 @@ import {
   type Refused,
   type WorkerPort,
 } from "./job-flow";
+import { readWorkspaceAnswerStyle } from "./answer-style";
 import { usableFacts } from "./memory";
 import { operatorIdentity } from "./pilot";
 import { bangkokDay } from "./pilot-gate";
@@ -349,6 +350,8 @@ async function work(
 
   const facts = await usableFacts(env, tenant);
   if (!facts.ok) return fail(facts.error);
+  const answerStyle = await readWorkspaceAnswerStyle(env, tenant);
+  if (!answerStyle.ok) return fail("answer_style_unavailable");
   const built = buildRequest({
     shop: { name: inputs.shop.name },
     memory: { ...emptyState(), facts: facts.facts },
@@ -358,6 +361,7 @@ async function work(
     // The owner's note on a job done again: the owner's words, masked by the app's one masker, in the system prompt and never
     // in a customer's message (@manut/agent-prompts).
     ...(inputs.note !== undefined ? { ownerNote: inputs.note, mask: maskSecrets } : {}),
+    ...(answerStyle.style.updatedAt !== null ? { answerStyle: answerStyle.style, mask: maskSecrets } : {}),
   });
   if (!built.ok) return fail(built.reason);
   const answered = await port.callModel(built.request);
