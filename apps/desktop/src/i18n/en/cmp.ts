@@ -11,8 +11,9 @@ export const cmp = {
   "cmp.send": "Send",
   "cmp.regen": "Regenerate",
   "cmp.regenTip": "Send your last message again and write a new answer",
-  // The box's offline chip, length counter and + menu (item 324)
+  // The box's offline and server-trouble chips, length counter and + menu (item 324, 237v)
   "cmp.away": "Offline · kept as a draft",
+  "cmp.trouble": "Manut AI is having trouble · kept as a draft",
   "cmp.count": "{n} / {max}",
   "cmp.countSay": "{n} of {max} characters",
   "cmp.tooLong": "Longer than a message can be ({max} characters). Attach it as a file instead.",

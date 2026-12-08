@@ -13,8 +13,9 @@ export const cmp: Record<keyof typeof en, string> = {
   "cmp.send": "送信",
   "cmp.regen": "再生成",
   "cmp.regenTip": "最後のメッセージをもう一度送って、新しい回答を作ります",
-  // The box's offline chip, length counter and + menu (item 324)
+  // The box's offline and server-trouble chips, length counter and + menu (item 324, 237v)
   "cmp.away": "オフライン · 下書きとして保存",
+  "cmp.trouble": "Manut AI に問題が発生中 · 下書きとして保存",
   "cmp.count": "{n} / {max}",
   "cmp.countSay": "{max} 文字中 {n} 文字",
   "cmp.tooLong": "メッセージにできる長さ（{max} 文字）を超えています。ファイルとして添付してください。",
