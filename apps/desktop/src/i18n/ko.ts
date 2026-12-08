@@ -58,6 +58,7 @@ import { gate } from "./ko/gate";
 import { gathered } from "./ko/gathered";
 import { google } from "./ko/google";
 import { gpt } from "./ko/gpt";
+import { gptoffer } from "./ko/gptoffer";
 import { graph } from "./ko/graph";
 import { harness } from "./ko/harness";
 import { head } from "./ko/head";
@@ -259,6 +260,7 @@ export const ko: Record<Key, string> = {
   ...gathered,
   ...google,
   ...gpt,
+  ...gptoffer,
   ...graph,
   ...harness,
   ...head,
