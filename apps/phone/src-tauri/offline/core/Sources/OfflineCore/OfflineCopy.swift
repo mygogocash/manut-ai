@@ -38,6 +38,8 @@ public protocol OfflineSwitch: AnyObject {
   /// Whose copy is kept: the person and workspace of the last read kept, so the copy can be opened offline at launch,
   /// when the cloud cannot be asked who is signed in. Nil when nothing is kept.
   var scope: OfflineScope? { get set }
+  /// Scope of an in-flight scoped clear so an interrupted unlink or key wipe can still retry without wiping another workspace's copy.
+  var pendingClearScope: OfflineScope? { get set }
   /// Chat removals persisted before step 3 leaves the device until settlement and local cleanup finish.
   var pendingRemovals: [OfflinePendingRemoval] { get set }
 }
@@ -50,6 +52,8 @@ public final class DefaultsSwitch: OfflineSwitch {
   public static let key = "xyz.manut.ios.offline.on.v1"
   public static let personKey = "xyz.manut.ios.offline.person.v1"
   public static let workspaceKey = "xyz.manut.ios.offline.workspace.v1"
+  public static let pendingClearPersonKey = "xyz.manut.ios.offline.pendingClear.person.v1"
+  public static let pendingClearWorkspaceKey = "xyz.manut.ios.offline.pendingClear.workspace.v1"
   public static let pendingRemovalsKey = "xyz.manut.ios.offline.pendingRemovals.v1"
   public static let maxPendingRemovals = 64
   private let defaults: UserDefaults?
@@ -77,6 +81,25 @@ public final class DefaultsSwitch: OfflineSwitch {
       } else {
         defaults?.removeObject(forKey: Self.personKey)
         defaults?.removeObject(forKey: Self.workspaceKey)
+      }
+    }
+  }
+
+  public var pendingClearScope: OfflineScope? {
+    get {
+      guard let person = defaults?.string(forKey: Self.pendingClearPersonKey),
+        let workspace = defaults?.string(forKey: Self.pendingClearWorkspaceKey)
+      else { return nil }
+      let scope = OfflineScope(person: person, workspace: workspace)
+      return scope.valid ? scope : nil
+    }
+    set {
+      if let newValue {
+        defaults?.set(newValue.person, forKey: Self.pendingClearPersonKey)
+        defaults?.set(newValue.workspace, forKey: Self.pendingClearWorkspaceKey)
+      } else {
+        defaults?.removeObject(forKey: Self.pendingClearPersonKey)
+        defaults?.removeObject(forKey: Self.pendingClearWorkspaceKey)
       }
     }
   }
@@ -231,7 +254,11 @@ public final class OfflineCopy {
     lock.lock()
     defer { lock.unlock() }
     if let workspace {
-      guard let kept = toggle.scope, kept.workspace == workspace, person == nil || kept.person == person else {
+      let matchesKept = toggle.scope.map { $0.workspace == workspace && (person == nil || $0.person == person) } ?? false
+      let matchesPendingClear =
+        toggle.scope == nil
+        && (toggle.pendingClearScope.map { $0.workspace == workspace && (person == nil || $0.person == person) } ?? false)
+      guard matchesKept || matchesPendingClear else {
         return OfflineStatus(on: toggle.on, bytes: size())
       }
     } else if person != nil {
@@ -258,6 +285,7 @@ public final class OfflineCopy {
     let sealed = try Seal.seal(try Self.encoder.encode(snapshot), scope: scope, key: key)
     try write(sealed)
     toggle.scope = scope
+    toggle.pendingClearScope = nil
     return OfflineStatus(on: true, bytes: sealed.count)
   }
 
@@ -297,8 +325,12 @@ public final class OfflineCopy {
 
   private func forget() throws {
     // Whose copy it is goes first, before anything that can fail: `read` treats a file kept for no one as unreadable and
-    // never opens it, and the scope is persisted, so a removal or a key wipe that fails (or an app restart after it) can
-    // never leave the signed-out person's copy readable. The deletion is then retried by the next read or Clear.
+    // never opens it, while `pendingClearScope` durably records the matched scope until both file unlink and key wipe succeed,
+    // so an interrupted scoped clear retries cleanup on the next scoped clear without letting the old copy become readable
+    // again or erasing a replacement copy written for another scope.
+    if let current = toggle.scope {
+      toggle.pendingClearScope = current
+    }
     toggle.scope = nil
     do {
       try FileManager.default.removeItem(at: file)
@@ -308,6 +340,7 @@ public final class OfflineCopy {
       throw OfflineError.failed
     }
     try keys.wipe()
+    toggle.pendingClearScope = nil
   }
 
   /// Nil is for a copy that is absent or that is confirmed not to open. A failed read of a file that is there (a

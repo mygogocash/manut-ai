@@ -34,6 +34,7 @@ final class MemoryKeys: SealKeyStore {
 final class MemorySwitch: OfflineSwitch {
   var on = false
   var scope: OfflineScope?
+  var pendingClearScope: OfflineScope?
   var pendingRemovals: [OfflinePendingRemoval] = []
 }
 
@@ -436,6 +437,63 @@ extension OfflineCopyTests {
 
     try copy2.savePendingRemovals([])
     XCTAssertEqual(copy2.pendingRemovals(), [])
+  }
+
+  func testInterruptedScopedClearRetriesFileRemovalAndKeyWipeWithoutExposingCopyOrWipingReplacement() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("offline-interrupted-\(UUID().uuidString)", isDirectory: true)
+    let dir = root.appendingPathComponent("sealed", isDirectory: true)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer {
+      try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dir.path)
+      try? FileManager.default.removeItem(at: root)
+    }
+    let suite = "xyz.manut.offline.test.\(UUID().uuidString)"
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { UserDefaults().removePersistentDomain(forName: suite) }
+
+    let keys = MemoryKeys()
+    let sw = DefaultsSwitch(defaults: defaults)
+    sw.on = true
+    let file = dir.appendingPathComponent("copy.sealed")
+    let c = OfflineCopy(file: file, keys: keys, toggle: sw)
+    let scope1 = OfflineScope(person: "person_1", workspace: "shop_1")
+    _ = try c.put([OfflineEntry(kind: "thread", id: "t1", at: 1, body: #"{"title":"hi"}"#)], scope: scope1, now: 1)
+    XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+    XCTAssertNotNil(keys.held)
+
+    // Block file unlink so the first scoped clear clears toggle.scope and throws before wiping the key.
+    try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: dir.path)
+    XCTAssertThrowsError(try c.clear(workspace: "shop_1", person: "person_1")) {
+      XCTAssertEqual($0 as? OfflineError, .failed)
+    }
+    XCTAssertNil(sw.scope)
+    XCTAssertEqual(sw.pendingClearScope, scope1)
+    XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+    XCTAssertNotNil(keys.held, "key wipe did not finish when unlink threw")
+
+    // Re-restore write permissions, and test across a fresh OfflineCopy instance (restart) that the interrupted clear retries both file & key wipe.
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dir.path)
+    let cAfterRestart = OfflineCopy(file: file, keys: keys, toggle: DefaultsSwitch(defaults: defaults))
+    // Non-matching workspace must fail closed and leave pendingClearScope untouched.
+    _ = try cAfterRestart.clear(workspace: "shop_2", person: "person_1")
+    XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+    XCTAssertNotNil(keys.held)
+
+    // Matching scoped clear retries both unlink and key wipe.
+    _ = try cAfterRestart.clear(workspace: "shop_1", person: "person_1")
+    XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+    XCTAssertNil(keys.held)
+    XCTAssertNil(sw.pendingClearScope)
+
+    // Replacement safety: if an interrupted shop_1 clear is followed by put() for shop_2, retrying shop_1 never wipes shop_2.
+    _ = try cAfterRestart.put([OfflineEntry(kind: "thread", id: "t1", at: 2, body: #"{"title":"s1"}"#)], scope: scope1, now: 2)
+    try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: dir.path)
+    XCTAssertThrowsError(try cAfterRestart.clear(workspace: "shop_1", person: "person_1"))
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dir.path)
+    let scope2 = OfflineScope(person: "person_1", workspace: "shop_2")
+    _ = try cAfterRestart.put([OfflineEntry(kind: "thread", id: "t2", at: 3, body: #"{"title":"s2"}"#)], scope: scope2, now: 3)
+    _ = try cAfterRestart.clear(workspace: "shop_1", person: "person_1")
+    XCTAssertEqual(try cAfterRestart.read(scope: scope2)?.snapshot.entries.map(\.id), ["t2"])
   }
 }
 

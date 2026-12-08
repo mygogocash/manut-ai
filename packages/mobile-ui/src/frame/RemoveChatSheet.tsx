@@ -267,7 +267,6 @@ export function RemoveChatSheet({
       }
       if (!onlineRef.current) {
         removeNotAppliedRef.current?.(chatId, stepWorkspace, attemptId);
-        setError(w.offline);
         return;
       }
 

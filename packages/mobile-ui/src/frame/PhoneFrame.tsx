@@ -452,6 +452,8 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   activeWorkspaceRef.current = workspace?.id ?? null;
   const sayToast = toasts.say;
   const cleaningInFlight = useRef<Map<string, symbol>>(new Map());
+  const cleanupQueued = useRef<Set<string>>(new Set());
+  const retryCleanupRef = useRef<(shop: string, queueIfInFlight?: boolean) => void>(() => undefined);
   // Clear the sealed offline copy only when it still belongs to `forWorkspace` and `person` (checked synchronously in the
   // ledger or, when `keptCopyOf` is null after restart, under the native lock via `clearScope`, failing closed if absent).
   // Retain any `"cleanup"` pending-removal records until local cleanup completes cleanly.
@@ -520,16 +522,22 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
       } finally {
         if (lock && cleaningInFlight.current.get(forWorkspace) === lock) {
           cleaningInFlight.current.delete(forWorkspace);
+          if (cleanupQueued.current.delete(forWorkspace) && frameMounted.current) {
+            retryCleanupRef.current(forWorkspace, false);
+          }
         }
       }
     })();
   }, [copy, haptics, sayToast, pendingMap, syncPendingShops, persistPendingRemovals]);
-  const retryCleanup = useCallback((shop: string) => {
-    if (cleaningInFlight.current.has(shop)) return;
+  const retryCleanup = useCallback((shop: string, queueIfInFlight = false) => {
     const entry = pendingMap.get(shop);
     if (!entry) return;
     const cleanupItems = [...entry.ids.entries()].filter(([, item]) => item.stage === "cleanup");
     if (cleanupItems.length === 0) return;
+    if (cleaningInFlight.current.has(shop)) {
+      if (queueIfInFlight) cleanupQueued.current.add(shop);
+      return;
+    }
     const confirmedRemoval = cleanupItems.every(([, item]) => item.confirmed === true);
     eraseOfflineCopy(
       shop,
@@ -538,6 +546,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
       cleanupItems.map(([id]) => id),
     );
   }, [pendingMap, eraseOfflineCopy]);
+  retryCleanupRef.current = retryCleanup;
   const reconcileRef = useRef<(shop: string, add?: { id: string; person: string | null }, refreshList?: boolean) => Promise<void>>(async () => undefined);
   useEffect(() => {
     if (practice || !copy?.pendingRemovals) {
@@ -554,7 +563,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   useEffect(() => {
     if (!pendingHydrated || ranStartupCleanup.current) return;
     ranStartupCleanup.current = true;
-    for (const shop of [...pendingMap.keys()]) retryCleanup(shop);
+    for (const shop of [...pendingMap.keys()]) retryCleanup(shop, false);
   }, [pendingHydrated, pendingMap, retryCleanup]);
   const autoCheckedWs = useRef<string | null>(null);
   const visitedCleanupWs = useRef<string | null>(null);
@@ -566,9 +575,9 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     wasOnlineRef.current = online;
     if (pendingHydrated) {
       if (reconnected) {
-        for (const shop of [...pendingMap.keys()]) retryCleanup(shop);
-      } else if (workspaceId && visitedCleanupWs.current !== workspaceId) {
-        retryCleanup(workspaceId);
+        for (const shop of [...pendingMap.keys()]) retryCleanup(shop, true);
+      } else if (workspaceId && visitedCleanupWs.current !== null && visitedCleanupWs.current !== workspaceId) {
+        retryCleanup(workspaceId, true);
       }
       visitedCleanupWs.current = workspaceId;
     }
@@ -1163,9 +1172,9 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
         if (item.stage === "pending") {
           const nextCount = item.existsCount + 1;
           if (nextCount >= MAX_STILL_LISTED_READS) {
-            tracked.ids.set(id, { stage: "watch", existsCount: MAX_STILL_LISTED_READS, ownedBy: null });
+            tracked.ids.set(id, { ...item, stage: "watch", existsCount: MAX_STILL_LISTED_READS });
           } else {
-            tracked.ids.set(id, { stage: "pending", existsCount: nextCount, ownedBy: null });
+            tracked.ids.set(id, { ...item, stage: "pending", existsCount: nextCount });
           }
         }
       }
@@ -1287,16 +1296,18 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   const retryCloudThreads = (confirm?: { shop: string; id: string }) => {
     const shop = confirm?.shop ?? workspaceId;
     if (!pendingHydratedRef.current) {
+      const startedShop = shop;
       void ensureHydrated().then((ok) => {
         if (!ok || !frameMounted.current) return;
-        const activeShop = confirm?.shop ?? workspaceNow.current;
+        const activeShop = workspaceNow.current;
+        if (startedShop !== activeShop) return;
         if (confirm && activeShop !== null) {
-          const person = knownWorkspaces?.find((w) => w.id === activeShop)?.you ?? workspace?.you ?? null;
+          const person = accessNow.current.knownWorkspaces?.find((w) => w.id === activeShop)?.you ?? null;
           void reconcileUncertain(activeShop, { id: confirm.id, person }, true);
           return;
         }
         if (activeShop !== null) {
-          retryCleanup(activeShop);
+          retryCleanup(activeShop, true);
           const entry = pendingMap.get(activeShop);
           const hasProbeable = entry ? [...entry.ids.values()].some((v) => v.stage === "pending" || v.stage === "watch") : false;
           if (hasProbeable) {
@@ -1304,7 +1315,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
             return;
           }
         }
-        void reads.retryThreads();
+        void retryThreadsRef.current();
       });
       return;
     }
@@ -1314,7 +1325,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
       return;
     }
     if (shop !== null) {
-      retryCleanup(shop);
+      retryCleanup(shop, true);
       const entry = pendingMap.get(shop);
       const hasProbeable = entry ? [...entry.ids.values()].some((v) => v.stage === "pending" || v.stage === "watch") : false;
       if (hasProbeable) {
