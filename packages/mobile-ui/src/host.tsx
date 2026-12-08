@@ -11,6 +11,7 @@ import type { CloudTransport } from "./cloud/client";
 import type { CloudControlsFactory } from "./controls/cloudControls";
 import type { OfflineStore } from "./offline/model";
 import type { RemoveChatWords } from "./strings/removeChat";
+import type { ShareChatWords } from "./strings/shareChat";
 import type { HostSettings } from "./settings/model";
 import { createMemoryPrefsStore, type MobilePrefsStore } from "./prefsSchema";
 import type { PinnedTab } from "./shell/model";
@@ -64,6 +65,9 @@ export interface WorkspaceChats {
   offline?: boolean;
   /** Optional localized copy for the Remove action; defaults to `removeChatEn`. */
   removeWords?: Pick<RemoveChatWords, "remove" | "removeNamed" | "offline">;
+  /** Opens the share sheet for a cloud chat (owner only; omitted for helpers, who never see Share). Item 331k. */
+  share?: (chat: { readonly id: string; readonly title: string }) => void;
+  shareWords?: Pick<ShareChatWords, "share" | "shareNamed">;
 }
 
 export interface MobileHost {

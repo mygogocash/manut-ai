@@ -75,6 +75,8 @@ export {
 } from "./cloud/brief";
 export { cloudReadsEn, type CloudReadsWords } from "./strings/cloudReads";
 export { removeChatEn, type RemoveChatWords } from "./strings/removeChat";
+export { shareChatEn, type ShareChatWords } from "./strings/shareChat";
+export { cloudChatShare, SHARE_ASKS_HELD, type ChatShareApi, type ShareDone } from "./cloud/shareChat";
 export {
   cloudChatRemoval,
   isTerminalRemovalCode,
