@@ -8,7 +8,6 @@ import { encodeDecision, encodeRequest } from "@manut/approval-core";
 import { formatMoney } from "@manut/format";
 import {
   cloudEn,
-  cloudReadsEn,
   forgetHeldCloudDeletion,
   hasHeldCloudDeletion,
   offlineEn,
@@ -428,7 +427,7 @@ describe("signed-in owner live controls on the phone host (item 344d)", () => {
   it("switches workspaces via manut-prefs without localStorage, drops late budget reads, and clears on sign-out", async () => {
     // The helper has its own, different budget, so a late owner answer that overwrote it would show.
     const h = makePhoneHarness({ helperBudget: { spentSatang: 4_200, capSatang: 9_000 } });
-    await screen.findByTestId("cloud-manut");
+    await screen.findByTestId("companion-thread");
     await openMore();
 
     // Owner sees Scheduled, Customize and Sites tiles on More.
@@ -483,7 +482,7 @@ describe("signed-in owner live controls on the phone host (item 344d)", () => {
     h.view.unmount();
 
     const reloaded = makePhoneHarness({ initialPrefs: h.state.prefsDoc });
-    await screen.findByText(cloudReadsEn.helperNote);
+    await screen.findByTestId("companion-thread");
     await openMore();
     expect(screen.queryByTestId("more-tile-scheduled")).toBeNull();
     expect(screen.queryByTestId("more-tile-customize")).toBeNull();
@@ -501,7 +500,7 @@ describe("signed-in owner live controls on the phone host (item 344d)", () => {
 
   it("drives Scheduled (pause, night allowance via approval-core, 3-step removal) and Customize (remember, confirm, 3-step Forget)", async () => {
     const h = makePhoneHarness();
-    await screen.findByTestId("cloud-manut");
+    await screen.findByTestId("companion-thread");
     await openMore();
 
     // Scheduled
@@ -574,7 +573,7 @@ describe("signed-in owner live controls on the phone host (item 344d)", () => {
       vi.spyOn(console, level).mockImplementation((...args: unknown[]) => void logs.push(args));
     }
     const h = makePhoneHarness();
-    await screen.findByTestId("cloud-manut");
+    await screen.findByTestId("companion-thread");
     await openMore();
 
     // Sites: add a sign-in (password emptied & never leaked) and connect Google via external browser seam.
@@ -636,7 +635,7 @@ describe("signed-in owner live controls on the phone host (item 344d)", () => {
   it("recovers a stopped account deletion as account-only Data controls even when zero workspaces remain", async () => {
     const h = makePhoneHarness({ workspaces: [OWNER_WS] });
     h.state.deletionMode = "incomplete_once";
-    await screen.findByTestId("cloud-manut");
+    await screen.findByTestId("companion-thread");
     await openMore();
     fireEvent.click(screen.getByTestId("more-settings"));
     fireEvent.click(await screen.findByTestId("settings-data"));
@@ -668,7 +667,7 @@ describe("signed-in owner live controls on the phone host (item 344d)", () => {
     // Explicit Sign out clears heldCloudDeletion so a later account signing in never inherits it.
     const second = makePhoneHarness({ workspaces: [OWNER_WS] });
     second.state.deletionMode = "incomplete_once";
-    await screen.findByTestId("cloud-manut");
+    await screen.findByTestId("companion-thread");
     await openMore();
     fireEvent.click(screen.getByTestId("more-settings"));
     fireEvent.click(await screen.findByTestId("settings-data"));
@@ -700,7 +699,7 @@ describe("signed-in owner live controls on the phone host (item 344d)", () => {
   it("surfaces an honest warning toast when native offline erase fails after deleting a chat in Data controls", async () => {
     const h = makePhoneHarness({ workspaces: [OWNER_WS] });
     h.state.offlineClearFails = true;
-    await screen.findByTestId("cloud-manut");
+    await screen.findByTestId("companion-thread");
     await openMore();
     fireEvent.click(screen.getByTestId("more-settings"));
     fireEvent.click(await screen.findByTestId("settings-data"));
@@ -757,7 +756,7 @@ describe("signed-in owner live controls on the phone host (item 344d)", () => {
     const dottedOwner: CloudWorkspace = { id: "legacy.one", name: "Legacy Shop", ownerName: "Fon", role: "owner", you: "o-1", ready: true };
     const h = makePhoneHarness({ workspaces: [OWNER_WS, dottedOwner] });
     h.state.exportTooLarge = true;
-    await screen.findByTestId("cloud-manut");
+    await screen.findByTestId("companion-thread");
     await openMore();
     fireEvent.click(screen.getByTestId("more-settings"));
     fireEvent.click(await screen.findByTestId("settings-data"));
@@ -797,7 +796,7 @@ describe("signed-in owner live controls on the phone host (item 344d)", () => {
     // 3b. A removal for A that answers while B's offline write is still on its way must not wipe B's copy (the store may have
     //     committed it before its reply arrived), and the copy is erased only if that write then fails.
     const raced = makePhoneHarness({ workspaces: [OWNER_WS, dottedOwner] });
-    await screen.findByTestId("cloud-manut");
+    await screen.findByTestId("companion-thread");
     await openMore();
     fireEvent.click(screen.getByTestId("more-settings"));
     fireEvent.click(await screen.findByTestId("settings-data"));
@@ -856,7 +855,7 @@ describe("signed-in helper scoping, offline blocking, and Practice/signed-out re
       helperBudget: { spentSatang: 12_500, capSatang: 50_000 },
       initialPrefs: JSON.stringify({ pinnedTabs: ["scheduled"] }),
     });
-    await screen.findByText(cloudReadsEn.helperNote);
+    await screen.findByText(s.companion.noOwned);
     expect(screen.queryByTestId("shell-tab-pin:scheduled")).toBeNull();
     await openMore();
     expect(screen.queryByTestId("more-tile-scheduled")).toBeNull();
@@ -872,7 +871,7 @@ describe("signed-in helper scoping, offline blocking, and Practice/signed-out re
 
     // Helper WITHOUT sales grant gets owner_only on budget and sees no Budget group.
     const refused = makePhoneHarness({ workspaces: [HELPER_WS], helperBudget: null });
-    await screen.findByText(cloudReadsEn.helperNote);
+    await screen.findByText(s.companion.noOwned);
     await openMore();
     // The 403 owner_only answer is held back until after the sheet has drawn, then released: Budget must stay absent.
     const release = deferred<void>();
@@ -892,7 +891,7 @@ describe("signed-in helper scoping, offline blocking, and Practice/signed-out re
 
   it("blocks mutations cleanly when offline without sending POST requests", async () => {
     const h = makePhoneHarness({ workspaces: [OWNER_WS] });
-    await screen.findByTestId("cloud-manut");
+    await screen.findByTestId("companion-thread");
     await openMore();
     fireEvent.click(screen.getByTestId("more-tile-scheduled"));
     const nightCard = (await screen.findByText("Night order replies")).closest("li")!;

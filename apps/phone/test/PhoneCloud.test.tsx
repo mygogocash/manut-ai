@@ -600,11 +600,20 @@ describe("item 342c: shared Manut thread and inline approvals on the phone", () 
     expect(screen.getByTestId("companion-receipt").textContent).toBe(s.companion.sending);
     await act(async () => finish({ error: "offline" }));
     expect(screen.getByTestId("companion-receipt").textContent).toContain(s.companion.notConfirmed);
+    // An unconfirmed (offline) send may already have reached the server, so Try again is not offered.
+    expect(screen.queryByTestId("companion-again")).toBeNull();
+    // A transient refusal shows Didn't send with Try again; a final refusal after retrying shows Didn't send with no Try again.
+    api.state.sendReply = () => ({ status: 503, body: { error: "unavailable" } });
+    fireEvent.change(screen.getByLabelText(s.companion.messageLabel), { target: { value: "Retry this one" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: s.companion.send }));
+    });
+    const receipts = screen.getAllByTestId("companion-receipt");
+    expect(receipts.at(-1)?.textContent).toContain(s.companion.notSent);
     expect(screen.getByTestId("companion-again")).toBeTruthy();
-    // A final refusal shows Didn't send with no Try again.
     api.state.sendReply = () => ({ status: 403, body: { error: "feature_disabled", feature: "buddyChat" } });
     fireEvent.click(screen.getByTestId("companion-again"));
-    await waitFor(() => expect(screen.getByTestId("companion-receipt").textContent).toBe(`${s.companion.notSent}. ${s.companion.why.switched_off}`));
+    await waitFor(() => expect(screen.getAllByTestId("companion-receipt").at(-1)?.textContent).toBe(`${s.companion.notSent}. ${s.companion.why.switched_off}`));
     expect(screen.queryByTestId("companion-again")).toBeNull();
   });
 

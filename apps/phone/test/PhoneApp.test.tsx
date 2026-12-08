@@ -215,11 +215,11 @@ describe("signing in to Manut AI's cloud", () => {
     expect(view.container.innerHTML).not.toContain("123456");
     fireEvent.click(within(signedIn).getByRole("button", { name: cloudEn.signOut }));
     // Signed out with no Mac, the pairing screen is back, with the card offering to sign in.
+    expect(await screen.findByTestId("phone-try")).toBeTruthy();
     expect(await within(await screen.findByTestId("cloud-account")).findByRole("button", { name: cloudEn.start })).toBeTruthy();
     expect(jar.signedIn).toBe(false);
     expect(heard.slice(-2)).toEqual(["plugin:manut-api|request /v1/web/sign-out", "plugin:manut-api|clear"]);
     // Pairing and practice are still there, as before.
-    expect(await screen.findByTestId("phone-try")).toBeTruthy();
     expect(dialled).toEqual([]);
   });
 
