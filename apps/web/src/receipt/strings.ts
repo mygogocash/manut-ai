@@ -39,6 +39,15 @@ export type ReceiptStrings = {
   signInTitle: string;
   signInBody: string;
   signIn: string;
+  /// The line of a live receipt for what a receipt is made for so far: the workspace's own subscription to Manut AI.
+  subscriptionLine: string;
+  /// Who was paid, and the payment's own reference, each a whole string so a language can order its words.
+  fromLine: (business: string) => string;
+  referenceLine: (reference: string) => string;
+  /// What a receipt that cannot be opened says, the same for every reason (it does not exist, it is not this person's, the
+  /// link is wrong), so the page never confirms that one exists.
+  notFoundTitle: string;
+  notFoundBody: string;
 };
 
 const en: ReceiptStrings = {
@@ -65,6 +74,11 @@ const en: ReceiptStrings = {
   signInTitle: "Sign in to see this receipt",
   signInBody: "Receipts are not public.",
   signIn: "Sign in",
+  subscriptionLine: "Manut AI subscription",
+  fromLine: (business) => `From ${business}`,
+  referenceLine: (reference) => `Reference ${reference}`,
+  notFoundTitle: "This receipt can't be opened",
+  notFoundBody: "It may not exist, or it may belong to a workspace you do not own. Sign in as that workspace's owner to see it.",
 };
 
 const TABLES: Record<LinkLocale, ReceiptStrings> = { en, th, ja, ko, zh };

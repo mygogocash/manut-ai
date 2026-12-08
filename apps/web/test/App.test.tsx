@@ -68,19 +68,29 @@ describe("routing", () => {
     await waitFor(() => expect(document.title).toBe("Join a workspace"));
   });
 
-  it("draws the receipt and the hand-off to the app for sample data only: a live environment does not know their paths", () => {
-    for (const path of ["/receipt/demo-receipt", "/open/demo-open"]) {
-      window.history.replaceState(null, "", path);
-      const practice = render(<App setup={{ api: createFakeApi(), mode: "fake" }} />);
-      expect(screen.queryByRole("heading", { name: "This page does not exist" })).toBeNull();
-      expect(screen.getByRole("note").textContent).toMatch(/^Practice mode\./);
-      practice.unmount();
-      // A live API opens neither: the same words as any path that is not a page, and nothing about what it might have been.
-      const live = render(<App setup={{ api: createFakeApi(), mode: "live" }} />);
-      expect(screen.getByRole("heading", { level: 1, name: "This page does not exist" })).toBeTruthy();
-      expect(screen.queryByRole("article")).toBeNull();
-      live.unmount();
-    }
+  it("draws the hand-off to the app for sample data only: a live environment does not know its path", () => {
+    window.history.replaceState(null, "", "/open/demo-open");
+    const practice = render(<App setup={{ api: createFakeApi(), mode: "fake" }} />);
+    expect(screen.queryByRole("heading", { name: "This page does not exist" })).toBeNull();
+    expect(screen.getByRole("note").textContent).toMatch(/^Practice mode\./);
+    practice.unmount();
+    // A live API opens no hand-off: the same words as any path that is not a page, and nothing about what it might have been.
+    render(<App setup={{ api: createFakeApi(), mode: "live" }} />);
+    expect(screen.getByRole("heading", { level: 1, name: "This page does not exist" })).toBeTruthy();
+    expect(screen.queryByRole("article")).toBeNull();
+    window.history.replaceState(null, "", "/");
+  });
+
+  it("draws the receipt in practice from sample data, and live from the API's read, with no sample data there (item 331j)", async () => {
+    window.history.replaceState(null, "", "/receipt/demo-receipt");
+    const practice = render(<App setup={{ api: createFakeApi(), mode: "fake" }} />);
+    expect(await screen.findByRole("article", { name: "Receipt" })).toBeTruthy();
+    expect(screen.getByRole("note").textContent).toMatch(/^Practice mode\./);
+    practice.unmount();
+    // Live, a sample token is no receipt: the page's own "can't be opened", never the sample's amounts.
+    render(<App setup={{ api: createFakeApi(), mode: "live" }} />);
+    expect(await screen.findByRole("article", { name: "This receipt can't be opened" })).toBeTruthy();
+    expect(screen.queryByRole("table")).toBeNull();
     window.history.replaceState(null, "", "/");
   });
 
