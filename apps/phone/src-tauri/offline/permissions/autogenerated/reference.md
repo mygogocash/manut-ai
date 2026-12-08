@@ -10,6 +10,8 @@ The phone's sealed offline copy: whether it is on and its size, turning it on (w
 - `allow-clear`
 - `allow-put`
 - `allow-read`
+- `allow-pending-removals`
+- `allow-save-pending-removals`
 
 ## Permission Table
 
@@ -42,6 +44,32 @@ Enables the clear command without any pre-configured scope.
 <td>
 
 Denies the clear command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`manut-offline:allow-pending-removals`
+
+</td>
+<td>
+
+Enables the pending_removals command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`manut-offline:deny-pending-removals`
+
+</td>
+<td>
+
+Denies the pending_removals command without any pre-configured scope.
 
 </td>
 </tr>
@@ -94,6 +122,32 @@ Enables the read command without any pre-configured scope.
 <td>
 
 Denies the read command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`manut-offline:allow-save-pending-removals`
+
+</td>
+<td>
+
+Enables the save_pending_removals command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`manut-offline:deny-save-pending-removals`
+
+</td>
+<td>
+
+Denies the save_pending_removals command without any pre-configured scope.
 
 </td>
 </tr>

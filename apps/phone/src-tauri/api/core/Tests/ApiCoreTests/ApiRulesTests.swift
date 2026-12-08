@@ -128,5 +128,18 @@ final class ApiRulesTests: XCTestCase {
     let checked = try XCTUnwrap(ApiRules.check(method: "GET", path: "/v1/web/shops", body: nil))
     let request = try XCTUnwrap(ApiRules.urlRequest(checked, origin: devOrigin, cookie: nil))
     XCTAssertEqual(request.allHTTPHeaderFields, ["x-manut-web": "1", "Origin": "https://dev.manut.xyz"])
+    XCTAssertEqual(request.timeoutInterval, ApiRules.requestTimeout)
+  }
+
+  func testChatSendGetsTheBoundedChatDeadlineWhileOrdinaryRoutesKeepTheShortOne() throws {
+    XCTAssertEqual(ApiRules.requestTimeout, 30)
+    XCTAssertEqual(ApiRules.chatTimeout, 660)
+    let send = try XCTUnwrap(ApiRules.check(method: "POST", path: "/v1/web/chat/messages", body: "{\"shop\":\"t_1\",\"thread\":\"companion\",\"text\":\"hi\"}"))
+    XCTAssertTrue(send.isChatSend)
+    XCTAssertEqual(try XCTUnwrap(ApiRules.urlRequest(send, origin: devOrigin, cookie: nil)).timeoutInterval, 660)
+
+    let companionRead = try XCTUnwrap(ApiRules.check(method: "GET", path: "/v1/web/chat/companion?shop=t_1", body: nil))
+    XCTAssertFalse(companionRead.isChatSend)
+    XCTAssertEqual(try XCTUnwrap(ApiRules.urlRequest(companionRead, origin: devOrigin, cookie: nil)).timeoutInterval, 30)
   }
 }

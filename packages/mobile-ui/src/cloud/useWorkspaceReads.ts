@@ -12,7 +12,7 @@ import { keepRead, offlineErasures, type OfflineFeedItem, type OfflineMessage, t
 import { answerable, detailOf, isAsk, optionFor, readDecision, readListing, type Outcome, type ShopApproval } from "./asks";
 import type { CloudClient, CloudWorkspace } from "./client";
 import { openCompanion, readOlder, sendToCompanion, type CompanionMessage, type CompanionRefusal, type Pager } from "./companion";
-import { companionApi, endsSession, feedOf, feedSentence, readAnswer, taskThreadsOf, type CloudMessage, type CloudThread, type FeedPost, type FeedWords, type ReadOf } from "./reads";
+import { companionApi, endsSession, feedOf, feedSentence, readAnswer, taskThreadsOf, threadPresenceOf, type CloudMessage, type CloudThread, type FeedPost, type FeedWords, type ReadOf, type ThreadPresence } from "./reads";
 
 /** One read's state: not asked (a helper is never asked an owner's read), on its way, read, or why it failed. */
 export type Part<T> = { state: "none" } | { state: "loading" } | { state: "ok"; value: T } | { state: "failed"; offline: boolean };
@@ -68,6 +68,7 @@ export function offlineReadOf(words: KeepWords, read: {
   thread?: { id: string; title: string; messages: readonly CloudMessage[] };
   feed?: { words: FeedWords; posts: readonly FeedPost[] };
   asks?: readonly ShopApproval[];
+  settledAsks?: readonly string[];
 }): OfflineRead {
   const threads: OfflineThread[] = (read.threads ?? []).map((t) => ({ id: t.id, title: t.title, at: t.at }));
   const messages: OfflineMessage[] = [];
@@ -88,6 +89,9 @@ export function offlineReadOf(words: KeepWords, read: {
     const text = detailOf(a.record.request).text;
     if (text) feed.push({ id: `ask/${a.record.request.id}`, text, at: a.record.request.createdAt, ask: true });
   }
+  for (const requestId of read.settledAsks ?? []) {
+    feed.push({ id: `ask/${requestId}`, text: "", at: 0, ask: false, removed: true });
+  }
   return { threads, messages, feed };
 }
 
@@ -104,7 +108,7 @@ export interface WorkspaceReadsInput {
   /** The workspace to read, or null while there is none (signed out, or none ready): nothing is read. */
   workspace: CloudWorkspace | null;
   /** Asks the account to check the session (CloudAccount `check`), once a read found it over. */
-  ended: () => void;
+  ended: () => void | Promise<unknown>;
   offline: OfflineStore | null | undefined;
   keepWords: KeepWords;
   /** The feed's words; with none, the feed is not read. */
@@ -112,6 +116,10 @@ export interface WorkspaceReadsInput {
   /** The Face ID sheet's line, should keeping to the copy ask for it. */
   reason: string;
   clock?: () => number;
+  /** Skip reading the companion here when the host mounts `ManutThread` directly (item 342c), avoiding duplicate reads. */
+  skipCompanion?: boolean;
+  /** Skip reading open approvals here when the host reads them through `useCloudNeeds` (item 342c), avoiding duplicate reads. */
+  skipAsks?: boolean;
 }
 
 /** The most pages the feed read follows: the route's page is 50 posts, so ten reach back over 500, far more than a day, and
@@ -143,7 +151,7 @@ async function readFeed(client: CloudClient, shop: string): Promise<ReadOf<{ pos
 
 const EMPTY_OUTCOMES: ReadonlyMap<string, Outcome> = new Map();
 
-export function useWorkspaceReads({ client, workspace, ended, offline, keepWords, feedWords, reason, clock = Date.now }: WorkspaceReadsInput) {
+export function useWorkspaceReads({ client, workspace, ended, offline, keepWords, feedWords, reason, clock = Date.now, skipCompanion = false, skipAsks = false }: WorkspaceReadsInput) {
   const owner = workspace?.role === "owner";
   const [threads, setThreads] = useState<Part<CloudThread[]>>({ state: "none" });
   // The workspace the parts below were last loaded for. On the render where the active workspace has just changed, the
@@ -191,7 +199,7 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
     // One check for however many reads found the session over at once; the check itself goes to the account.
     if (endedOnce.current) return;
     endedOnce.current = true;
-    ended();
+    void ended();
   }, [ended]);
 
   /** The requests that wait, read for one workspace. `mine` is the generation it began under: a read that answers after the
@@ -214,24 +222,42 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
     keep({ asks: waiting }, since);
   }, [client, keep, over, erasedNow]);
 
-  /** The chats the workspace keeps, read for one workspace; the same read as the load's. */
-  const readThreads = useCallback(async (shop: string, mine: number, since: number = erasedNow()): Promise<void> => {
+  /** The newest chat-list read of the hook, so a read that a newer one overtook (two Try agains, or one beside the load's)
+   *  publishes nothing and is never returned as current, whichever caller started it. */
+  const threadsSeq = useRef(0);
+  /** The chats the workspace keeps, read for one workspace; refreshes the drawer list only (never proves a chat is gone, since
+   *  the route is capped at 50 threads). */
+  const readThreads = useCallback(async (shop: string, mine: number, since: number = erasedNow()): Promise<boolean> => {
+    const seq = ++threadsSeq.current;
     setThreads({ state: "loading" });
     const result = await client.threads(shop);
-    if (!live.current || mine !== generation.current) return;
+    if (!live.current || mine !== generation.current || seq !== threadsSeq.current) return false;
     const read = readAnswer(result, taskThreadsOf);
     if (!read.ok && read.why === "ended") over();
     setThreads(read.ok ? { state: "ok", value: read.value } : failedOf(read));
     if (read.ok) keep({ threads: read.value }, since);
+    return read.ok;
   }, [client, keep, over, erasedNow]);
 
   /** Reads only the chat list again (the drawer's Try again). The conversation and the box's unsent words are left alone,
    *  as the requests' retry leaves them (CodeRabbit on #571). */
-  const retryThreads = useCallback(async () => {
-    if (!workspace || !owner) return;
+  const retryThreads = useCallback(async (): Promise<boolean> => {
+    if (!workspace || !owner) return false;
     endedOnce.current = false;
-    await readThreads(workspace.id, generation.current);
+    return readThreads(workspace.id, generation.current);
   }, [workspace, owner, readThreads]);
+
+  /** Checks `GET /v1/web/chat/threads/{id}?shop=` to settle an uncertain removal; only 404 `thread_not_found` proves gone. */
+  const checkThread = useCallback(async (shop: string, id: string): Promise<Exclude<ThreadPresence, "ended">> => {
+    const mine = generation.current;
+    const presence = threadPresenceOf(await client.thread(shop, id), id);
+    if (!live.current || mine !== generation.current || shopNow.current !== shop) return "unknown";
+    if (presence === "ended") {
+      over();
+      return "unknown";
+    }
+    return presence;
+  }, [client, over]);
 
   /** Reads only the requests again (Try again, Check again). The conversation's send and earlier page are the person's own
    *  work in progress and are left alone: only the account or the workspace changing invalidates them. A fresh check of
@@ -280,21 +306,25 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
       setCompanion({ state: "none" });
     } else {
       setThreads({ state: "loading" });
-      setCompanion({ state: "loading" });
-      reads.push(
-        readThreads(shop, mine, since),
-        openCompanion(companionApi(client), shop).then((read) => {
-          if (!still()) return;
-          if (!read.ok) {
-            const why = companionWhy(read.why);
-            if (why === "ended") over();
-            setCompanion({ state: "failed", offline: why === "offline" });
-            return;
-          }
-          setCompanion({ state: "ok", value: read.value });
-          keep({ companion: read.value.messages }, since);
-        }),
-      );
+      reads.push(readThreads(shop, mine, since).then(() => undefined));
+      if (skipCompanion) {
+        setCompanion({ state: "none" });
+      } else {
+        setCompanion({ state: "loading" });
+        reads.push(
+          openCompanion(companionApi(client), shop).then((read) => {
+            if (!still()) return;
+            if (!read.ok) {
+              const why = companionWhy(read.why);
+              if (why === "ended") over();
+              setCompanion({ state: "failed", offline: why === "offline" });
+              return;
+            }
+            setCompanion({ state: "ok", value: read.value });
+            keep({ companion: read.value.messages }, since);
+          }),
+        );
+      }
     }
     if (feedWords) {
       setFeed({ state: "loading" });
@@ -314,9 +344,10 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
       setFeed({ state: "none" });
       setFeedPartial(false);
     }
-    reads.push(readAsks(shop, mine, since));
+    if (skipAsks) setAsks({ state: "none" });
+    else reads.push(readAsks(shop, mine, since));
     await Promise.all(reads);
-  }, [client, workspace, owner, feedWords, keep, over, readAsks, readThreads, erasedNow]);
+  }, [client, workspace, owner, feedWords, keep, over, readAsks, readThreads, erasedNow, skipCompanion, skipAsks]);
 
   // Read once for each workspace the session names; Retry reads again.
   // oxlint-disable-next-line react/exhaustive-deps
@@ -404,7 +435,7 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
     sendError,
     outcomes: fresh ? outcomes : (EMPTY_OUTCOMES as ReadonlyMap<string, Outcome>),
     deciding,
-    retry: load, retryThreads, retryAsks, readEarlier, send, decide,
+    retry: load, retryThreads, checkThread, retryAsks, readEarlier, send, decide,
   };
 }
 

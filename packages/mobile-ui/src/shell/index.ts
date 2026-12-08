@@ -28,3 +28,8 @@ export * from "../controls";
 export { AttachedChip, useAttach, type AttachWords } from "../chat/Attach";
 export { attachFile, attachText, FILE_MAX_CHARS, type Attachment, type AttachRefusal } from "../chat/attachRules";
 export { HomeComposer, HomeScreen, briefCard, composerState, greetName, leadWith, partOfDay, type HomeCard, type HomeScreenProps } from "../screens/home";
+// The shared lifelong Manut thread and inline approval cards (item 342c).
+export {
+  COMPANION_MESSAGE_MAX, companionShopOf, ManutThread, manutThreadApi, PASS_ON_MAX_CHARS, passable, timelineOf,
+  type Answered, type ManutThreadApi, type ManutThreadProps,
+} from "../cloud/ManutThread";

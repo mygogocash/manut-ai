@@ -259,6 +259,23 @@ describe("Home on a signed-in phone (#571)", () => {
     expect(await screen.findByTestId("home-clear")).toBeTruthy();
     expect(screen.queryByTestId("cloud-asks-failed")).toBeNull();
   });
+
+  it("counts a request listed open and settled as settled, and one listed only open as waiting", async () => {
+    const pending = (id: string) => ({
+      taskId: "task-1",
+      record: { status: "pending", request: { id, kind: "reply", options: [], revision: 1, createdAt: 1, expiresAt: 9e12, detail: { text: `Ask ${id}` } } },
+      standing: { state: "open", reason: "waiting" },
+    });
+    const settled = { ...pending("req-a"), record: { status: "pending", request: { ...pending("req-a").record.request, revision: 2 } }, standing: { state: "expired", reason: "expired", expiredAt: 2 } };
+    framed((r) => {
+      if (r.path !== "/v1/web/approvals") return undefined;
+      return { status: 200, body: { approvals: r.query?.state === "open" ? [pending("req-a"), pending("req-b")] : [settled], next: null } };
+    });
+    fireEvent.click(await screen.findByTestId("shell-tab-home"));
+    const card = await screen.findByTestId("phone-home-needs");
+    expect(card.textContent).toContain("1 waiting");
+    expect(card.textContent).toContain("Ask req-b");
+  });
 });
 
 describe("the offline copy's owner after overlapping writes (CodeRabbit on #766)", () => {

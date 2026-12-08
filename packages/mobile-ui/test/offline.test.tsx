@@ -3,7 +3,7 @@
 // deleting the copy, and the copy read back read-only with an "Offline, as of" line, where an ask is shown and never
 // answerable and nothing can be sent. A host with no store draws nothing.
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   cloudEn,
   entriesOf,
@@ -24,6 +24,7 @@ import {
 } from "../src";
 import { CloudAccount } from "../src/cloud/CloudAccount";
 import { OfflineStorage } from "../src/offline/OfflineStorage";
+import { clearScopedOffline, offlineErasures, offlineErasing, offlineWritesSettled } from "../src/offline/model";
 
 const SCOPE: OfflineScope = { person: "owner-1", workspace: "t_1" };
 const NOW = Date.UTC(2026, 11, 5, 9, 0);
@@ -121,6 +122,26 @@ describe("Settings › Storage", () => {
     expect(await keepRead(s.store, SCOPE, READ, NOW, w.reason)).toBe(false);
     expect(s.calls.filter((c) => c === "put")).toEqual([]);
     expect(s.state.entries).toEqual([]);
+  });
+
+  it("lets a put already sent finish before the settled signal, so a clear sent after it cannot be overtaken", async () => {
+    const s = memoryStore();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const slow: OfflineStore = { ...s.store, put: async (...a) => (await gate, s.store.put(...a)) };
+    s.state.on = true;
+    const kept = keepRead(slow, SCOPE, READ, NOW, w.reason);
+    let settled = false;
+    await vi.waitFor(() => expect(s.calls).toContain("status"));
+    // The write is in flight now: the signal must not come until it has answered.
+    void offlineWritesSettled(slow).then(() => (settled = true));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(settled).toBe(false);
+    release();
+    expect(await kept).toBe(true);
+    await vi.waitFor(() => expect(settled).toBe(true));
+    expect(s.calls.indexOf("put")).toBeGreaterThan(-1);
   });
 
   it("turns on only past Face ID, then shows the size used and keeps what is read", async () => {
@@ -470,5 +491,169 @@ describe("review answers on pull request 557", () => {
     expect(screen.getByText(cloudEn.signOutEnded)).toBeTruthy();
     await waitFor(() => expect(s.calls).toContain("clear"));
     expect(s.state.entries).toEqual([]);
+  });
+
+  it("serializes clearScopedOffline with matching-scope keepRead writes so older reads never restore the copy", async () => {
+    // 1. keepRead paused inside status() before clearScopedOffline: clearScopedOffline invalidates it before put() runs.
+    const s1 = memoryStore();
+    s1.state.on = true;
+    await keepRead(s1.store, SCOPE, READ, NOW, w.reason);
+    let releaseStatus!: () => void;
+    let enteredStatus!: () => void;
+    const statusEntered = new Promise<void>((r) => (enteredStatus = r));
+    const statusGate = new Promise<void>((r) => (releaseStatus = r));
+    const store1: OfflineStore = {
+      ...s1.store,
+      status: async () => {
+        enteredStatus();
+        await statusGate;
+        return { ok: true, value: { on: s1.state.on, bytes: 0 } };
+      },
+      clearScope: async (scope) => {
+        s1.calls.push(`clearScope:${scope.workspace}:${scope.person ?? ""}`);
+        if (s1.state.scope?.workspace === scope.workspace && (scope.person === null || s1.state.scope.person === scope.person)) {
+          return s1.store.clear();
+        }
+        return { ok: true, value: { on: s1.state.on, bytes: 0 } };
+      },
+    };
+    const staleRead = keepRead(store1, SCOPE, READ, NOW + 1, w.reason);
+    await statusEntered;
+    const cleared1 = clearScopedOffline(store1, SCOPE.person, SCOPE.workspace);
+    releaseStatus();
+    expect(await staleRead).toBe(false);
+    expect(await cleared1).toEqual({ ok: true });
+    expect(s1.state.entries).toEqual([]);
+
+    // 2. keepRead already inside put() when clearScopedOffline is called: clearScopedOffline waits for put() to settle, then clears.
+    const s2 = memoryStore();
+    s2.state.on = true;
+    let releasePut!: () => void;
+    let enteredPut!: () => void;
+    const putEntered = new Promise<void>((r) => (enteredPut = r));
+    const putGate = new Promise<void>((r) => (releasePut = r));
+    const store2: OfflineStore = {
+      ...s2.store,
+      put: async (scope, entries, now, reason) => {
+        enteredPut();
+        await putGate;
+        return s2.store.put(scope, entries, now, reason);
+      },
+      clearScope: async (scope) => {
+        s2.calls.push(`clearScope:${scope.workspace}:${scope.person ?? ""}`);
+        if (s2.state.scope?.workspace === scope.workspace && (scope.person === null || s2.state.scope.person === scope.person)) {
+          return s2.store.clear();
+        }
+        return { ok: true, value: { on: s2.state.on, bytes: 0 } };
+      },
+    };
+    const inFlightPut = keepRead(store2, SCOPE, READ, NOW + 2, w.reason);
+    await putEntered;
+    let clearFinished = false;
+    const cleared2 = clearScopedOffline(store2, SCOPE.person, SCOPE.workspace).then((res) => {
+      clearFinished = true;
+      return res;
+    });
+    await Promise.resolve();
+    expect(clearFinished).toBe(false);
+    releasePut();
+    await inFlightPut;
+    expect(await cleared2).toEqual({ ok: true });
+    expect(s2.state.entries).toEqual([]);
+
+    // 3. Another workspace's in-flight put() settles first and protects its copy from an earlier workspace's clearScopedOffline.
+    const s3 = memoryStore();
+    s3.state.on = true;
+    const otherScope: OfflineScope = { person: "owner-1", workspace: "t_2" };
+    let clearCalled = false;
+    let enteredOtherPut!: () => void;
+    let releaseOtherPut!: () => void;
+    const otherPutEntered = new Promise<void>((r) => (enteredOtherPut = r));
+    const otherPutGate = new Promise<void>((r) => (releaseOtherPut = r));
+    const store3: OfflineStore = {
+      ...s3.store,
+      put: async (scope, entries, now, reason) => {
+        enteredOtherPut();
+        await otherPutGate;
+        return s3.store.put(scope, entries, now, reason);
+      },
+      clearScope: async () => {
+        clearCalled = true;
+        return { ok: true, value: { on: true, bytes: 0 } };
+      },
+    };
+    const otherWrite = keepRead(store3, otherScope, READ, NOW + 3, w.reason);
+    await otherPutEntered;
+    const clearedOther = clearScopedOffline(store3, SCOPE.person, SCOPE.workspace);
+    releaseOtherPut();
+    expect(await otherWrite).toBe(true);
+    expect(await clearedOther).toEqual({ ok: true });
+    expect(clearCalled).toBe(false);
+    expect(s3.state.scope).toEqual(otherScope);
+    expect(s3.state.entries.length).toBeGreaterThan(0);
+
+    // 4. keepRead for workspace B queued beside workspace A (or started with a pre-clear `since` on another workspace)
+    //    STILL completes put() when clearScopedOffline clears workspace A, while workspace A's read is dropped and global
+    //    offlineErasing drops every workspace.
+    const s4 = memoryStore();
+    s4.state.on = true;
+    const scopeA = SCOPE;
+    const scopeB: OfflineScope = { person: "owner-1", workspace: "t_2" };
+    let enteredStatusA!: () => void;
+    let releaseStatusA!: () => void;
+    const statusAEntered = new Promise<void>((r) => (enteredStatusA = r));
+    const statusAGate = new Promise<void>((r) => (releaseStatusA = r));
+    let statusCalls = 0;
+    const store4: OfflineStore = {
+      ...s4.store,
+      status: async () => {
+        statusCalls += 1;
+        if (statusCalls === 1) {
+          enteredStatusA();
+          await statusAGate;
+        }
+        return { ok: true, value: { on: s4.state.on, bytes: 0 } };
+      },
+      clearScope: async (scope) => {
+        if (s4.state.scope?.workspace === scope.workspace && (scope.person === null || s4.state.scope.person === scope.person)) {
+          return s4.store.clear();
+        }
+        return { ok: true, value: { on: s4.state.on, bytes: 0 } };
+      },
+    };
+    const sinceBeforeClear = offlineErasures(store4);
+    const readA = keepRead(store4, scopeA, READ, NOW + 4, w.reason, sinceBeforeClear);
+    await statusAEntered;
+    const readBQueued = keepRead(store4, scopeB, READ, NOW + 5, w.reason, sinceBeforeClear);
+    const clearedA = clearScopedOffline(store4, scopeA.person, scopeA.workspace);
+    releaseStatusA();
+    expect(await readA).toBe(false);
+    expect(await readBQueued).toBe(true);
+    expect(await clearedA).toEqual({ ok: true });
+    expect(s4.state.scope).toEqual(scopeB);
+    expect(s4.state.entries.length).toBeGreaterThan(0);
+
+    // Even a read for workspace B whose `since` was captured before clearScopedOffline(A) still reaches put() afterwards.
+    const readBAfter = await keepRead(store4, scopeB, READ, NOW + 6, w.reason, sinceBeforeClear);
+    expect(readBAfter).toBe(true);
+
+    // Global offlineErasing still drops pending reads across all workspaces.
+    let enteredGlobalB!: () => void;
+    let releaseGlobalB!: () => void;
+    const globalBEntered = new Promise<void>((r) => (enteredGlobalB = r));
+    const globalBGate = new Promise<void>((r) => (releaseGlobalB = r));
+    const store5: OfflineStore = {
+      ...s4.store,
+      status: async () => {
+        enteredGlobalB();
+        await globalBGate;
+        return { ok: true, value: { on: s4.state.on, bytes: 0 } };
+      },
+    };
+    const readGlobalB = keepRead(store5, scopeB, READ, NOW + 6, w.reason);
+    await globalBEntered;
+    offlineErasing(store5);
+    releaseGlobalB();
+    expect(await readGlobalB).toBe(false);
   });
 });

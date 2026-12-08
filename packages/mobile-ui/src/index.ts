@@ -42,12 +42,23 @@ export {
   type CompanionApi, type CompanionMessage, type CompanionRefusal, type Pager, type Read, type Segment, type WebAnswer,
 } from "./cloud/companion";
 export {
-  answerable, askId, choicesOf, decodeApprovals, detailOf, isAsk, optionFor, parseAskId, readDecision, readListing,
-  type AskDetail, type Left, type Listing, type Outcome, type ShopApproval,
+  answerable, askId, choicesOf, decodeApprovals, detailOf, isAsk, optionFor, outcomeSettles, parseAskId, readDecision, readListing,
+  type AskDetail, type Left, type Listing, type Outcome, type PassedOn, type ShopApproval,
 } from "./cloud/asks";
 export {
-  companionApi, endsSession, FEED_KINDS, feedOf, feedSentence, readAnswer, taskThreadsOf, threadPageOf,
-  type CloudMessage, type CloudThread, type FeedKind, type FeedPost, type FeedWords, type ReadOf, type ThreadPage,
+  CloudOfflineError, cloudNeedsApi, decideAsk, isOver, mayAnswer, readInFull, readNeeds, searchableAsks, whoDecided,
+  type Ask, type NeedsApi, type NeedsRead, type ShopProblem,
+} from "./cloud/needs";
+export { answeredWords, AskCard, askParts, langOf, NeedsNotices, outcomeWords, type Tone } from "./cloud/AskCard";
+export {
+  COMPANION_MESSAGE_MAX, companionShopOf, ManutThread, manutThreadApi, PASS_ON_MAX_CHARS, passable, timelineOf,
+  type Answered, type ManutThreadApi, type ManutThreadProps,
+} from "./cloud/ManutThread";
+export { scopedAskKey, useCloudNeeds, type CloudAnswered, type CloudNeedsInput, type CloudNeedsState } from "./cloud/useCloudNeeds";
+export { appStringsFrom, PhoneManutThread, type PhoneManutThreadProps } from "./cloud/PhoneManutThread";
+export {
+  companionApi, endsSession, FEED_KINDS, feedOf, feedSentence, readAnswer, taskThreadsOf, threadPageOf, threadPresenceOf,
+  type CloudMessage, type CloudThread, type FeedKind, type FeedPost, type FeedWords, type ReadOf, type ThreadPage, type ThreadPresence,
 } from "./cloud/reads";
 export {
   CLOUD_SEARCH_MAX_HITS, CLOUD_SEARCH_MAX_SNIPPET, CLOUD_SEARCH_SCOPES, cloudSearchOf, readCloudSearch, readCloudSearchAnswer,
@@ -63,10 +74,25 @@ export {
   type Brief, type BriefSource, type BriefStorage, type ThreadEntry,
 } from "./cloud/brief";
 export { cloudReadsEn, type CloudReadsWords } from "./strings/cloudReads";
+export { removeChatEn, type RemoveChatWords } from "./strings/removeChat";
+export {
+  cloudChatRemoval,
+  isTerminalRemovalCode,
+  practiceChatRemoval,
+  REMOVAL_ID_MAX_CHARS,
+  REMOVAL_TITLE_MAX_CHARS,
+  REMOVAL_TTL_MS,
+  removalInputValid,
+  type ChatRemovalApi,
+  type ChatRemovalAsk,
+  type ChatRemovalDone,
+  type PracticeRemovalOptions,
+  type RemovalChat,
+} from "./cloud/removeChat";
 export { cloudEn, type CloudWords } from "./strings/cloud";
 export {
-  entriesOf, keepRead, offlineErasing, OFFLINE_MAX_BYTES, scopeOf, sizeText, viewOf,
-  type OfflineEntry, type OfflineFeedItem, type OfflineMessage, type OfflineOpened, type OfflineRead, type OfflineRefusal,
+  clearScopedOffline, entriesOf, keepRead, offlineErasing, OFFLINE_MAX_BYTES, scopeOf, sizeText, viewOf,
+  type OfflineClearScope, type OfflineEntry, type OfflineFeedItem, type OfflineMessage, type OfflineOpened, type OfflinePendingRemoval, type OfflineRead, type OfflineRefusal,
   type OfflineResult, type OfflineScope, type OfflineStatus, type OfflineStore, type OfflineThread, type OfflineView,
 } from "./offline/model";
 export { OfflineCopyView, OfflineStorage, useOfflineStorage } from "./offline/OfflineStorage";
