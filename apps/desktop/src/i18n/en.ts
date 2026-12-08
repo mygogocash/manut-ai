@@ -199,6 +199,7 @@ import { wfform } from "./en/wfform";
 import { wfstep } from "./en/wfstep";
 import { win } from "./en/win";
 import { worktrees } from "./en/worktrees";
+import { wsx } from "./en/wsx";
 import { zone } from "./en/zone";
 
 export const en = {
@@ -400,5 +401,6 @@ export const en = {
   ...wfstep,
   ...win,
   ...worktrees,
+  ...wsx,
   ...zone,
 };

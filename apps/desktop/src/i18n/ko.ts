@@ -198,6 +198,7 @@ import { wfform } from "./ko/wfform";
 import { wfstep } from "./ko/wfstep";
 import { win } from "./ko/win";
 import { worktrees } from "./ko/worktrees";
+import { wsx } from "./ko/wsx";
 import { zone } from "./ko/zone";
 
 export const ko: Record<Key, string> = {
@@ -399,5 +400,6 @@ export const ko: Record<Key, string> = {
   ...wfstep,
   ...win,
   ...worktrees,
+  ...wsx,
   ...zone,
 };

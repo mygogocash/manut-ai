@@ -589,6 +589,11 @@ export class TauriHost implements SessionHost, BuddyHost, OwnKeyHost {
     const got = await invoke<unknown>("save_csv_file", { name, text });
     return got === "saved" ? "saved" : "cancelled";
   }
+  async saveJson(name: string, text: string) {
+    const { invoke } = await this.core();
+    const got = await invoke<unknown>("save_json_file", { name, text });
+    return got === "saved" ? "saved" : "cancelled";
+  }
   async pastChats(agent: "claude" | "codex", cwds: string[]) {
     const { invoke } = await this.core();
     return invoke<PastChat[]>("past_chats_list", { agent, cwds });

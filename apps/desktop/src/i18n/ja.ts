@@ -198,6 +198,7 @@ import { wfform } from "./ja/wfform";
 import { wfstep } from "./ja/wfstep";
 import { win } from "./ja/win";
 import { worktrees } from "./ja/worktrees";
+import { wsx } from "./ja/wsx";
 import { zone } from "./ja/zone";
 
 export const ja: Record<Key, string> = {
@@ -399,5 +400,6 @@ export const ja: Record<Key, string> = {
   ...wfstep,
   ...win,
   ...worktrees,
+  ...wsx,
   ...zone,
 };

@@ -47,6 +47,7 @@ export interface MockCall {
     | "chat.close"
     | "file.save"
     | "saveCsv"
+    | "saveJson"
     | "file.remove"
     | "file.prune"
     | "history.save"
@@ -1800,6 +1801,14 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
    *  with it; none = the person saved). The file's name and text are kept in the call log for a spec to read. */
   async saveCsv(name: string, text: string) {
     this.log({ op: "saveCsv", name, data: text });
+    const answer = this.g.__manutSaveCsv;
+    if (answer === "cancelled") return "cancelled" as const;
+    if (answer && answer !== "saved") throw new Error(answer);
+    return "saved" as const;
+  }
+  /** As the shell's JSON save (csv_save.rs `save_json_with`, item 237u), answered by the same `__manutSaveCsv` switch. */
+  async saveJson(name: string, text: string) {
+    this.log({ op: "saveJson", name, data: text });
     const answer = this.g.__manutSaveCsv;
     if (answer === "cancelled") return "cancelled" as const;
     if (answer && answer !== "saved") throw new Error(answer);

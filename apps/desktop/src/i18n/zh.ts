@@ -198,6 +198,7 @@ import { wfform } from "./zh/wfform";
 import { wfstep } from "./zh/wfstep";
 import { win } from "./zh/win";
 import { worktrees } from "./zh/worktrees";
+import { wsx } from "./zh/wsx";
 import { zone } from "./zh/zone";
 
 export const zh: Record<Key, string> = {
@@ -399,5 +400,6 @@ export const zh: Record<Key, string> = {
   ...wfstep,
   ...win,
   ...worktrees,
+  ...wsx,
   ...zone,
 };

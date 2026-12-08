@@ -84,3 +84,9 @@ was opened and when it was last seen, as a helper session does.
 | Date | Decision | Why | By | Undo by |
 | --- | --- | --- | --- | --- |
 | 9 Dec 2026 | The design above | The brief asks for it first; each part reuses an existing route, record or page | Claude | This file |
+| 9 Dec 2026 | The copy is a "Save a copy first" button above "Send the link", offered and not required | The row asks for the export to be offered first; making it a gate would stop an owner whose copy cannot be saved (an old shell, a very large workspace) from deleting at all | Claude | `WorkspaceDeleteView` |
+| 9 Dec 2026 | A workspace name is up to 80 code points, not the canvas's 40 | 80 is the limit the API already keeps for a workspace's name (`MAX_NAME`, the make-your-workspace form); a second, shorter limit in one place would refuse names the switcher already shows | Claude | `MAX_NAME` and `MAX_WORKSPACE_NAME` |
+| 9 Dec 2026 | Mailing the deletion link is not an approval of its own | The mail goes only to the owner's own verified address and changes nothing; the deletion itself is the approval, settled once by approval-core when the owner opens the link | Claude | `workspace-settings.ts` |
+| 9 Dec 2026 | Practice refuses the deletion ask with `practice` | Practice has no account and no email, and saying "We sent the link" there would be false | Claude | `runtime/mock/host.ts` |
+| 9 Dec 2026 | Sign out everywhere else keeps this device, and this device has no Sign out in Security | The canvas says so, and the account menu's Sign out already ends this device; ending the session the page runs on would leave the page with nothing to show the answer on | Claude | `end-owner-others` |
+| 9 Dec 2026 | A lost rename answer reads the workspaces again and the field shows the name the API has | A rename whose answer was lost may have happened; the switcher's fresh read is the only honest answer | Claude | `runtime/http/workspace.ts` |
