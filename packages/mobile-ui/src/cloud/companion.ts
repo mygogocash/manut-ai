@@ -272,14 +272,13 @@ export async function sendToCompanion(api: CompanionApi, shop: string, text: str
     return { ok: false, why: unconfirmed ? "offline" : read.why };
   }
   const thread = segmentOf(read.value.thread);
-  // A 200 whose receipt names no segment does not say the message failed to commit: the server may have written it. It is
-  // said as unconfirmed ("offline", as a lost answer is), never as a definite refusal that invites a second send.
-  if (!thread) return { ok: false, why: "offline" };
-  const written = [messageOf(thread.id, read.value.message), messageOf(thread.id, read.value.answer)].filter((one): one is CompanionMessage => one !== null);
+  const sentMessage = thread ? messageOf(thread.id, read.value.message) : null;
+  const answer = thread ? messageOf(thread.id, read.value.answer) : null;
+  // A 200 whose receipt lacks a valid segment or exchange cannot prove the commit landed safely: treat as unconfirmed
+  // ("offline", never clearing the outgoing message or inviting a second POST).
+  if (!thread || !sentMessage || !answer) return { ok: false, why: "offline" };
+  const written = [sentMessage, answer];
   const held = new Set(pager.messages.map((one) => one.key));
-  // The answer this send wrote is named apart from the history, so a caller announces it and not another tab's later answer
-  // that a reread brought in.
-  const answer = messageOf(thread.id, read.value.answer);
   const fresh = written.filter((one) => !held.has(one.key));
   const appended = { ...pager, messages: [...pager.messages, ...fresh], live: thread.id, answer };
   // A pager that holds nothing takes the shortcut only for the conversation's first send, which is segment 1. A later

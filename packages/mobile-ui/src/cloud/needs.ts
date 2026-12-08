@@ -132,6 +132,13 @@ export async function readNeeds(api: NeedsApi, shops: readonly CloudWorkspace[])
         if (err instanceof CloudOfflineError) throw err;
         return { ok: false as const, why: "unavailable" as const };
       }
+      const body =
+        typeof answer.body === "object" && answer.body !== null && !Array.isArray(answer.body)
+          ? (answer.body as Record<string, unknown>)
+          : null;
+      // Preserve an explicit 401 signed_out as a batch-level sign-out immediately rather than collapsing it or combining it
+      // with another listing's private approvals.
+      if (answer.status === 401 && body?.error === "signed_out") throw new SignedOut();
       const listing = readListing(answer);
       if (listing.ok || listing.why !== "session_ended" || attempt > 0) return listing;
       const opening = reopen();

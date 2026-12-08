@@ -532,6 +532,7 @@ function Thread({
       const order = polled.current;
       void readCanSendWhy(api, shopId).then((read) => {
         if (gone || !mounted.current || began !== refusals.current) return;
+        if (order < applied.current) return;
         if (!read.ok) {
           // A session that ended is acted on as every other read does (the latch, then the account check), so Call and
           // Voice do not stay on after it; an ordinary failure keeps what was known (CodeRabbit on #759, rule 7).
@@ -539,7 +540,6 @@ function Thread({
           else if (read.why === "owner_only") ownerOnly();
           return;
         }
-        if (order < applied.current) return;
         applied.current = order;
         setSwitch(read.value);
       });

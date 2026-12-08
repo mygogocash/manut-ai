@@ -243,6 +243,7 @@ export function OwnerApp({ cloud: transport }: {
   const sessionSeq = useRef(0);
   // Orders overlapping confirmSession account checks so an older /v1/web/shops reply can never restore stale roles/shops.
   const checkSeq = useRef(0);
+  const activeCheck = useRef<{ seq: number; session: number; done: Promise<boolean> } | null>(null);
   // The Your Mac tab's backend, made once: practice mode's pretend Mac, or the relay on this origin.
   const [mac] = useState(() => macSetup(mode, s.mac.passkeyName));
   // The browser's push subscription for the workspace notifications row (item 349), made once.
@@ -324,6 +325,7 @@ export function OwnerApp({ cloud: transport }: {
     // A read begun before this sign-out must not set the signed-in view again when it ends.
     readSeq.current += 1;
     sessionSeq.current += 1;
+    activeCheck.current = null;
     setReading(false);
     // What the last person loaded must not wait in memory for the next one to sign in on this tab (as signOut() clears it).
     setNeeds(null);
@@ -347,15 +349,34 @@ export function OwnerApp({ cloud: transport }: {
     }
     const session = sessionSeq.current;
     const attempt = ++checkSeq.current;
-    const check = await cloud.workspaces();
-    if (session !== sessionSeq.current || attempt !== checkSeq.current) return false;
-    if (!check.ok) return false;
-    if (check.value.signedIn) {
-      refreshShops([...check.value.workspaces]);
-      return true;
-    }
-    sessionEnded();
-    return false;
+    const run = (async (): Promise<boolean> => {
+      const check = await cloud.workspaces();
+      if (session !== sessionSeq.current) return false;
+      if (attempt !== checkSeq.current) {
+        // Another check (or a newer workspace-list read) superseded this one within the same sign-in: never apply its
+        // stale workspaces, and follow the active check's outcome so valid recovery is not misreported as failed.
+        while (session === sessionSeq.current) {
+          const latest = activeCheck.current;
+          if (latest && latest.session === session && latest.seq === checkSeq.current && latest.seq !== attempt) {
+            const followed = await latest.done;
+            if (session !== sessionSeq.current) return false;
+            if (latest.seq === checkSeq.current) return followed;
+            continue;
+          }
+          break;
+        }
+        return check.ok && check.value.signedIn;
+      }
+      if (!check.ok) return false;
+      if (check.value.signedIn) {
+        refreshShops([...check.value.workspaces]);
+        return true;
+      }
+      sessionEnded();
+      return false;
+    })();
+    activeCheck.current = { seq: attempt, session, done: run };
+    return run;
   }
 
   async function read(): Promise<void> {
@@ -382,7 +403,11 @@ export function OwnerApp({ cloud: transport }: {
         setAnswered((current) => reconcileAnswered(current, listed));
       }
       setReadAt(Date.now());
-      if (next.shops) setPhase({ name: "in", shops: next.shops });
+      if (next.shops) {
+        checkSeq.current += 1;
+        activeCheck.current = null;
+        setPhase({ name: "in", shops: next.shops });
+      }
     } catch {
       if (seq === readSeq.current) setOffline(true);
     } finally {
@@ -454,6 +479,12 @@ export function OwnerApp({ cloud: transport }: {
   function refreshShops(nextShops: WebShop[]): void {
     const scopeNow = new Map(nextShops.map((w) => [w.id, w]));
     const prevShops = phaseNow.current.name === "in" ? phaseNow.current.shops : null;
+    const prevById = new Map((prevShops ?? []).map((w) => [w.id, w]));
+    const unread = nextShops.filter((w) => {
+      const prev = prevById.get(w.id);
+      return !prev || prev.role !== w.role || prev.ready !== w.ready || prev.you !== w.you;
+    });
+    const unreadIds = new Set(unread.map((w) => w.id));
     const scopeChanged =
       prevShops !== null &&
       (prevShops.length !== nextShops.length ||
@@ -477,8 +508,12 @@ export function OwnerApp({ cloud: transport }: {
         asks: current.asks.filter(keepAsk),
         recent: current.recent.filter(keepAsk),
         settledIds: current.settledIds.filter((k) => keep(k.slice(0, k.indexOf("/")))),
-        recentRead: current.recentRead.filter(keep),
-        problems: current.problems.filter((p) => keep(p.shop.id)),
+        recentRead: current.recentRead.filter((id) => keep(id) && !unreadIds.has(id)),
+        // Preserve cached problem markers for unchanged workspaces, and mark added or changed scopes unread until loaded.
+        problems: [
+          ...current.problems.filter((p) => keep(p.shop.id) && !unreadIds.has(p.shop.id)),
+          ...unread.map((shop) => ({ shop, why: "unavailable" as const })),
+        ],
         shops: current.shops ? current.shops.filter((w) => keep(w.id)) : null,
       };
     });
@@ -502,6 +537,7 @@ export function OwnerApp({ cloud: transport }: {
     // it cannot set the requests again or reopen the signed-in session.
     readSeq.current += 1;
     sessionSeq.current += 1;
+    activeCheck.current = null;
     setReading(false);
     setNeeds(null);
     setReadAt(null);
@@ -523,6 +559,7 @@ export function OwnerApp({ cloud: transport }: {
       }
       readSeq.current += 1;
       sessionSeq.current += 1;
+      activeCheck.current = null;
       setNeeds(null);
       setReadAt(null);
       setAnswered(new Map());

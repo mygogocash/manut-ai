@@ -153,6 +153,7 @@ describe("an answer still out when the person signs out", () => {
     let releaseFirstCheck: (reply: { signedIn: true; shops: (typeof OWNED)[] }) => void = () => undefined;
     let releaseSecondCheck: (reply: { signedIn: true; shops: (typeof OWNED)[] }) => void = () => undefined;
     let failApprovalsAfter = false;
+    const companionShops: string[] = [];
     const api = stubApi({
       webShops: async () => {
         shopsCalls += 1;
@@ -188,7 +189,10 @@ describe("an answer still out when the person signs out", () => {
           }),
         );
       },
-      webCompanion: async () => ({ status: 200, body: { current: { id: "cmp-1", segment: 1 }, earlier: [] } }),
+      webCompanion: async (shop) => {
+        companionShops.push(shop);
+        return { status: 200, body: { current: { id: "cmp-1", segment: 1 }, earlier: [] } };
+      },
       webChatThread: async () => ({ status: 200, body: { messages: [], next: null } }),
       webCompanionSend: async () => ({ status: 403, body: { error: "owner_only" } }),
     });
@@ -209,6 +213,8 @@ describe("an answer still out when the person signs out", () => {
       releaseSecondCheck({ signedIn: true, shops: [OWNED_B] });
       await Promise.resolve();
     });
+    await waitFor(() => expect(companionShops).toContain(OWNED_B.id));
+    const countAfterNewer = companionShops.length;
     await act(async () => {
       // Stale check returning [OWNED, OWNED_B] must be ignored because checkSeq advanced.
       releaseFirstCheck({ signedIn: true, shops: [OWNED, OWNED_B] });
@@ -216,5 +222,214 @@ describe("an answer still out when the person signs out", () => {
     });
     expect(document.body.textContent).not.toContain("Secret from removed A");
     expect(document.body.textContent).toContain("Still kept in B");
+    // Companion must stay on workspace B and never reopen workspace A after the stale reply resolves.
+    expect(companionShops.slice(countAfterNewer)).not.toContain(OWNED.id);
+    expect(companionShops.at(-1)).toBe(OWNED_B.id);
+  });
+
+  it("drops an older confirmSession reply started before readNeeds published a newer workspace list", async () => {
+    window.history.replaceState(null, "", "/app/?shell=1#chat");
+    const OWNED_B = { ...OWNED, id: "t_b", name: "Khao Soi" };
+    let shopsCalls = 0;
+    let triggerReopen = false;
+    let releaseStaleCheck: (reply: { signedIn: true; shops: (typeof OWNED)[] }) => void = () => undefined;
+    const companionShops: string[] = [];
+    const api = stubApi({
+      webShops: async () => {
+        shopsCalls += 1;
+        if (shopsCalls === 1) return { signedIn: true, shops: [OWNED, OWNED_B] };
+        if (shopsCalls === 2) {
+          return new Promise((resolve) => {
+            releaseStaleCheck = resolve;
+          });
+        }
+        return { signedIn: true, shops: [OWNED_B] };
+      },
+      webApprovals: async (_shop, state): Promise<WebAnswer> => {
+        if (triggerReopen) {
+          triggerReopen = false;
+          return { status: 401, body: { error: "session_ended" } };
+        }
+        return listing(state);
+      },
+      webCompanion: async (shop) => {
+        companionShops.push(shop);
+        return { status: 200, body: { current: { id: "cmp-1", segment: 1 }, earlier: [] } };
+      },
+      webChatThread: async () => ({ status: 200, body: { messages: [], next: null } }),
+      webCompanionSend: async () => ({ status: 401, body: { error: "session_ended" } }),
+    });
+    renderWithApi(<OwnerApp />, api);
+    await waitFor(() => expect(companionShops).toEqual([OWNED.id]));
+
+    // Start confirmSession from companion's session_ended while it stays pending.
+    fireEvent.change(screen.getByLabelText("Message Manut"), { target: { value: "Trigger check" } });
+    fireEvent.click(screen.getByTestId("chat-send"));
+    await waitFor(() => expect(shopsCalls).toBe(2));
+
+    // Meanwhile, trigger a Needs read that reopens via webShops and publishes [OWNED_B].
+    triggerReopen = true;
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(companionShops).toContain(OWNED_B.id));
+    const countAfterReopen = companionShops.length;
+
+    // Resolving the earlier check with [OWNED, OWNED_B] must NOT restore workspace A.
+    await act(async () => {
+      releaseStaleCheck({ signedIn: true, shops: [OWNED, OWNED_B] });
+      await Promise.resolve();
+    });
+    expect(companionShops.slice(countAfterReopen)).not.toContain(OWNED.id);
+    expect(companionShops.at(-1)).toBe(OWNED_B.id);
+  });
+
+  it("lets a superseded recovery check follow the active check's confirmation within the same sign-in", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      window.history.replaceState(null, "", "/app/?shell=1#chat");
+      let shopsCalls = 0;
+      let companionCalls = 0;
+      let sendCalls = 0;
+      let notifyFirstCheck: () => void = () => undefined;
+      const firstCheckStarted = new Promise<void>((resolve) => {
+        notifyFirstCheck = resolve;
+      });
+      let notifySecondCheck: () => void = () => undefined;
+      const secondCheckStarted = new Promise<void>((resolve) => {
+        notifySecondCheck = resolve;
+      });
+      let releaseFirstCheck: (reply: { signedIn: true; shops: (typeof OWNED)[] }) => void = () => undefined;
+      let releaseSecondCheck: (reply: { signedIn: true; shops: (typeof OWNED)[] }) => void = () => undefined;
+      const api = stubApi({
+        webShops: async () => {
+          shopsCalls += 1;
+          if (shopsCalls === 1) return { signedIn: true, shops: [OWNED] };
+          if (shopsCalls === 2) {
+            notifyFirstCheck();
+            return new Promise((resolve) => {
+              releaseFirstCheck = resolve;
+            });
+          }
+          notifySecondCheck();
+          return new Promise((resolve) => {
+            releaseSecondCheck = resolve;
+          });
+        },
+        webApprovals: async (_shop, state) => listing(state),
+        webCompanion: async () => {
+          companionCalls += 1;
+          if (companionCalls === 1) return { status: 200, body: { current: { id: "cmp-1", segment: 1 }, earlier: [] } };
+          // Switch poll returns owner_only while check #1 is pending; post-recovery reads return 200.
+          if (companionCalls === 2) return { status: 403, body: { error: "owner_only" } };
+          return { status: 200, body: { current: { id: "cmp-1", segment: 1 }, earlier: [] } };
+        },
+        webChatThread: async () => ({
+          status: 200,
+          body: { messages: [{ id: "m0", from: "buddy", text: "Initial note", at: new Date(T0 - 1000).toISOString() }], next: null },
+        }),
+        webCompanionSend: async () => {
+          sendCalls += 1;
+          if (sendCalls === 1) return { status: 401, body: { error: "session_ended" } };
+          return {
+            status: 200,
+            body: {
+              thread: { id: "cmp-1", segment: 1 },
+              message: { id: "m1", from: "owner", text: "Recovered", at: new Date(T0).toISOString() },
+              answer: { id: "m2", from: "buddy", text: "Hello again", at: new Date(T0 + 1000).toISOString() },
+            },
+          };
+        },
+      });
+      renderWithApi(<OwnerApp />, api);
+      await screen.findByText("Initial note");
+
+      // session_ended starts check #1, then the 30s switch poll returns owner_only and starts check #2 while check #1 is pending.
+      fireEvent.change(screen.getByLabelText("Message Manut"), { target: { value: "First" } });
+      fireEvent.click(screen.getByTestId("chat-send"));
+      await firstCheckStarted;
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30_000);
+      });
+      await secondCheckStarted;
+
+      // Resolve stale check #1 first, then confirm check #2 with the same workspace: recovery must clear Try again and unlock.
+      await act(async () => {
+        releaseFirstCheck({ signedIn: true, shops: [OWNED] });
+        await Promise.resolve();
+      });
+      await act(async () => {
+        releaseSecondCheck({ signedIn: true, shops: [OWNED] });
+        await Promise.resolve();
+      });
+      expect(screen.queryByTestId("companion-again")).toBeNull();
+      // Let the next switch poll confirm canSend is back on, then verify sending works.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30_000);
+        await Promise.resolve();
+      });
+      fireEvent.change(screen.getByLabelText("Message Manut"), { target: { value: "Recovered" } });
+      expect((screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(false);
+      fireEvent.click(screen.getByTestId("chat-send"));
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(screen.getByTestId("companion-thread").textContent).toContain("Hello again");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("marks newly added workspace scopes unread until their approvals load", async () => {
+    window.history.replaceState(null, "", "/app/?shell=1#today");
+    const OWNED_B = { ...OWNED, id: "t_b", name: "Khao Soi" };
+    let shopsCalls = 0;
+    let notifyExpandedStarted: () => void = () => undefined;
+    const expandedApprovalsStarted = new Promise<void>((resolve) => {
+      notifyExpandedStarted = resolve;
+    });
+    let releaseExpandedApprovals: (answer: WebAnswer) => void = () => undefined;
+    let gateExpandedApprovals = false;
+    const api = stubApi({
+      webShops: async () => {
+        shopsCalls += 1;
+        return { signedIn: true, shops: shopsCalls === 1 ? [OWNED] : [OWNED, OWNED_B] };
+      },
+      webApprovals: async (shop, state): Promise<WebAnswer> => {
+        if (gateExpandedApprovals && shop === OWNED_B.id && state === "open") {
+          notifyExpandedStarted();
+          return new Promise((resolve) => {
+            releaseExpandedApprovals = resolve;
+          });
+        }
+        return listing(state);
+      },
+      webCompanion: async () => ({ status: 200, body: { current: { id: "cmp-1", segment: 1 }, earlier: [] } }),
+      webChatThread: async () => ({ status: 200, body: { messages: [], next: null } }),
+      webCompanionSend: async () => ({ status: 403, body: { error: "owner_only" } }),
+    });
+    renderWithApi(<OwnerApp />, api);
+    await screen.findByText("Nothing needs you");
+
+    // Expand workspace scope via confirmSession while OWNED_B's approvals read stays pending.
+    gateExpandedApprovals = true;
+    fireEvent.click(screen.getByTestId("shell-tab-manut"));
+    fireEvent.change(await screen.findByLabelText("Message Manut"), { target: { value: "Expand" } });
+    fireEvent.click(screen.getByTestId("chat-send"));
+    await expandedApprovalsStarted;
+
+    fireEvent.click(screen.getByTestId("shell-tab-home"));
+    // Because OWNED_B has not finished loading yet, Home must NOT claim "Nothing needs you".
+    expect(document.body.textContent).not.toContain("Nothing needs you");
+
+    // Once OWNED_B's approvals read completes empty, "Nothing needs you" returns.
+    await act(async () => {
+      releaseExpandedApprovals(listing("open"));
+      await Promise.resolve();
+    });
+    await screen.findByText("Nothing needs you");
   });
 });

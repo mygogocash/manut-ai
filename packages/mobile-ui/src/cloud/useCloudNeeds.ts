@@ -9,11 +9,12 @@
 //   ask flag only (never option ids, revisions or recipients) and guarded by the erasure generation captured before the read.
 import type { OptionEffect } from "@manut/approval-core";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { keepRead, offlineErasures, type OfflineStore } from "../offline/model";
+import { keepRead, offlineErasures, onOfflineErased, type OfflineStore } from "../offline/model";
 import type { AppStrings } from "../strings/app";
 import { outcomeWords, type Tone } from "./AskCard";
-import { askId, outcomeSettles, type Outcome } from "./asks";
+import { askId, outcomeSettles, readListing, type Outcome } from "./asks";
 import type { CloudClient, CloudWorkspace } from "./client";
+import type { WebAnswer } from "./companion";
 import { cloudNeedsApi, decideAsk, isOver, mayAnswer, readInFull, readNeeds, type Ask, type NeedsRead } from "./needs";
 import { offlineReadOf, workspaceOf, type KeepWords } from "./useWorkspaceReads";
 
@@ -88,9 +89,10 @@ export function useCloudNeeds({ client, workspaces, live, s, ended, offline, off
   const readSeq = useRef(0);
   // Generation counter for sessions; sign-out invalidates every in-flight read and decision.
   const sessionSeq = useRef(0);
-  // Remembers which open request IDs were last written to the offline copy per workspace so settled asks omitted
-  // from a later listing can be removed even when no open asks remain.
-  const savedAsksRef = useRef<Map<string, Set<string>>>(new Map());
+  // Remembers which open request IDs actually committed to each store + scope so settled asks omitted from a later
+  // listing can be tombstoned even across overlapping reads, and serializes reconciliations with in-flight puts.
+  const savedAsksRef = useRef<WeakMap<OfflineStore, Map<string, Set<string>>>>(new WeakMap());
+  const offlineQueueRef = useRef<Promise<void>>(Promise.resolve());
   const lastReadRef = useRef<{ seq: number; session: number; scopeKey: string; since: number } | null>(null);
   const onlineNow = useRef(live);
   onlineNow.current = live;
@@ -120,6 +122,13 @@ export function useCloudNeeds({ client, workspaces, live, s, ended, offline, off
     };
   }, []);
 
+  useEffect(() => {
+    if (!offline) return;
+    return onOfflineErased(offline, () => {
+      savedAsksRef.current.delete(offline);
+    });
+  }, [offline]);
+
   const offlineScopeKey =
     offlineWorkspace === undefined ? "" : offlineWorkspace ? `${offlineWorkspace.id}:${offlineWorkspace.you ?? ""}` : "none";
 
@@ -127,64 +136,68 @@ export function useCloudNeeds({ client, workspaces, live, s, ended, offline, off
     (next: Extract<NeedsRead, { ok: true }>, list: readonly CloudWorkspace[], seq: number, session: number, scopeKey: string, since: number) => {
       const target = offlineWorkspaceNow.current === undefined ? workspaceOf(list) : offlineWorkspaceNow.current;
       const scope = target?.you ? { person: target.you, workspace: target.id } : null;
-      if (!target || !scope) return;
-      const settled = new Set(next.settledIds);
-      const targetAsks = next.asks
-        .filter((one) => one.shop.id === target.id && !settled.has(`${one.shop.id}/${one.approval.record.request.id}`))
-        .map((one) => one.approval);
-      const openIds = new Set(targetAsks.map((a) => a.record.request.id));
-      const settledAsks = new Set<string>();
-      const prefix = `${target.id}/`;
-      for (const key of next.settledIds) {
-        if (key.startsWith(prefix)) {
-          const reqId = key.slice(prefix.length);
-          if (reqId && !openIds.has(reqId)) settledAsks.add(reqId);
-        }
-      }
-      for (const entry of answeredNow.current.values()) {
-        if (entry.ask.shop.id === target.id && outcomeSettles(entry.outcome)) {
-          const reqId = entry.ask.approval.record.request.id;
-          if (!openIds.has(reqId)) settledAsks.add(reqId);
-        }
-      }
-      const complete = !next.problems.some((p) => p.shop.id === target.id);
-      if (complete) {
-        const prevSaved = savedAsksRef.current.get(target.id);
-        if (prevSaved) {
-          for (const reqId of prevSaved) {
-            if (!openIds.has(reqId)) settledAsks.add(reqId);
-          }
-        }
-      }
+      if (!offline || !target || !scope) return;
+      const storeScopeKey = `${scope.person}\n${scope.workspace}`;
       const stillSameScope = () =>
         mounted.current &&
         seq === readSeq.current &&
         session === sessionSeq.current &&
         scopeKey === wsKeyNow.current &&
         (offlineWorkspaceNow.current === undefined || offlineWorkspaceNow.current?.id === target.id);
-      void keepRead(
-        offline,
-        scope,
-        offlineReadOf(keepWordsRef.current, { asks: targetAsks, settledAsks: [...settledAsks] }),
-        clockRef.current(),
-        reason,
-        since,
-        stillSameScope,
-      ).then(
-        (kept) => {
-          if (!kept || !stillSameScope()) return;
-          if (complete) {
-            savedAsksRef.current.set(target.id, openIds);
-          } else {
-            // Preserve previously saved IDs when the listing is incomplete, dropping only IDs explicitly settled now.
-            const retained = new Set(savedAsksRef.current.get(target.id));
-            for (const reqId of settledAsks) retained.delete(reqId);
-            for (const reqId of openIds) retained.add(reqId);
-            savedAsksRef.current.set(target.id, retained);
+      const run = async () => {
+        if (!stillSameScope() || offlineErasures(offline) !== since) return;
+        const settled = new Set(next.settledIds);
+        const targetAsks = next.asks
+          .filter((one) => one.shop.id === target.id && !settled.has(`${one.shop.id}/${one.approval.record.request.id}`))
+          .map((one) => one.approval);
+        const openIds = new Set(targetAsks.map((a) => a.record.request.id));
+        const settledAsks = new Set<string>();
+        const prefix = `${target.id}/`;
+        for (const key of next.settledIds) {
+          if (key.startsWith(prefix)) {
+            const reqId = key.slice(prefix.length);
+            if (reqId && !openIds.has(reqId)) settledAsks.add(reqId);
           }
-        },
-        () => false,
-      );
+        }
+        for (const entry of answeredNow.current.values()) {
+          if (entry.ask.shop.id === target.id && outcomeSettles(entry.outcome)) {
+            const reqId = entry.ask.approval.record.request.id;
+            if (!openIds.has(reqId)) settledAsks.add(reqId);
+          }
+        }
+        const complete = !next.problems.some((p) => p.shop.id === target.id);
+        let storeMap = savedAsksRef.current.get(offline);
+        const prevSaved = storeMap?.get(storeScopeKey);
+        if (complete && prevSaved) {
+          for (const reqId of prevSaved) {
+            if (!openIds.has(reqId)) settledAsks.add(reqId);
+          }
+        }
+        const kept = await keepRead(
+          offline,
+          scope,
+          offlineReadOf(keepWordsRef.current, { asks: targetAsks, settledAsks: [...settledAsks] }),
+          clockRef.current(),
+          reason,
+          since,
+          stillSameScope,
+        ).catch(() => false);
+        // Track committed writes by store and scope even if a newer read arrived mid-put, as long as no erase intervened.
+        if (!kept || offlineErasures(offline) !== since) return;
+        storeMap = savedAsksRef.current.get(offline);
+        if (!storeMap) savedAsksRef.current.set(offline, (storeMap = new Map()));
+        if (complete) {
+          storeMap.set(storeScopeKey, openIds);
+        } else {
+          // Preserve previously saved IDs when the listing is incomplete, dropping only IDs explicitly settled now.
+          const retained = new Set(storeMap.get(storeScopeKey));
+          for (const reqId of settledAsks) retained.delete(reqId);
+          for (const reqId of openIds) retained.add(reqId);
+          storeMap.set(storeScopeKey, retained);
+        }
+      };
+      const queued = offlineQueueRef.current.then(run, run);
+      offlineQueueRef.current = queued;
     },
     [offline, reason],
   );
@@ -238,33 +251,72 @@ export function useCloudNeeds({ client, workspaces, live, s, ended, offline, off
       if (next.why === "offline") recoverAfterOffline();
       return;
     }
-    recoverOffline.current = false;
-    lastReadRef.current = { seq, session, scopeKey, since };
-    setNeedsState({ scope: scopeKey, read: next });
-    // A read that began after an unclear answer and lists the request still open is the proof it was not recorded: the
-    // outcome is cleared and the card may be answered again. A request not listed is settled or gone, and stays as it is.
     // The settled set is built from every recent listing before the display cut, and it serves the offline copy too, which
     // must not keep a request that settled as one still waiting (CodeRabbit on #759, rule 3).
     const settled = new Set(next.settledIds);
+    const cleared: string[] = [];
     if (unclearAt.current.size > 0) {
       const open = new Map(next.asks.map((one) => [scopedAskKey(one), one.shop.id] as const));
       const recentRead = new Set(next.recentRead);
-      const cleared: string[] = [];
-      // The recent listing is read after the open one, so a request in both was settled between the reads: its answer is
-      // kept, as the timeline's own match is on workspace and request id, not revision (CodeRabbit on #759). The hold is
-      // lifted only when that workspace's recent listing was read: a failed one proves nothing about the request.
+      const candidates = new Map<string, Set<string>>();
       for (const [key, after] of unclearAt.current) {
         const shopId = open.get(key);
-        if (seq > after && shopId !== undefined && recentRead.has(shopId) && !settled.has(requestOf(key))) cleared.push(key);
+        if (seq > after && shopId !== undefined && recentRead.has(shopId) && !settled.has(requestOf(key))) {
+          let set = candidates.get(shopId);
+          if (!set) candidates.set(shopId, (set = new Set()));
+          set.add(key);
+        }
       }
-      if (cleared.length > 0) {
-        for (const key of cleared) unclearAt.current.delete(key);
-        setAnswered((current) => {
-          const kept = new Map(current);
-          for (const key of cleared) if (kept.get(key)?.outcome.kind === "unclear") kept.delete(key);
-          return kept;
-        });
+      if (candidates.size > 0) {
+        // Confirm each candidate against a fresh post-recent open listing so a settled request omitted by a bounded
+        // recent listing never drops its unclear hold.
+        let sawSignedOut = false;
+        await Promise.all(
+          [...candidates.entries()].map(async ([shopId, keys]) => {
+            let ans: WebAnswer;
+            try {
+              ans = await api.approvals(shopId, "open");
+            } catch {
+              return;
+            }
+            const ansBody =
+              typeof ans.body === "object" && ans.body !== null && !Array.isArray(ans.body)
+                ? (ans.body as Record<string, unknown>)
+                : null;
+            if (ans.status === 401 && ansBody?.error === "signed_out") {
+              sawSignedOut = true;
+              return;
+            }
+            const listing = readListing(ans);
+            if (!listing.ok) return;
+            const liveKeys = new Set(
+              listing.approvals
+                .filter((a) => a.standing.state === "open")
+                .map((a) => `${shopId}/${askId(a)}`),
+            );
+            for (const key of keys) {
+              if (liveKeys.has(key)) cleared.push(key);
+            }
+          }),
+        );
+        if (!stillActive()) return;
+        if (sawSignedOut) {
+          setNeedsState({ scope: scopeKey, read: { ok: false, why: "signed_out" } });
+          void endedRef.current("signed_out");
+          return;
+        }
       }
+    }
+    recoverOffline.current = false;
+    lastReadRef.current = { seq, session, scopeKey, since };
+    setNeedsState({ scope: scopeKey, read: next });
+    if (cleared.length > 0) {
+      for (const key of cleared) unclearAt.current.delete(key);
+      setAnswered((current) => {
+        const kept = new Map(current);
+        for (const key of cleared) if (kept.get(key)?.outcome.kind === "unclear") kept.delete(key);
+        return kept;
+      });
     }
     if (readInFull(next)) {
       const listed = new Set(next.asks.map(scopedAskKey));
@@ -282,7 +334,7 @@ export function useCloudNeeds({ client, workspaces, live, s, ended, offline, off
       inFlight.current = null;
       inFlightShop.current = null;
       unclearAt.current.clear();
-      savedAsksRef.current.clear();
+      savedAsksRef.current = new WeakMap();
       lastReadRef.current = null;
       recoverOffline.current = false;
       setNeedsState(null);

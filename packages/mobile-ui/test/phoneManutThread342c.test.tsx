@@ -2320,11 +2320,23 @@ describe("PhoneFrame focus restoration and workspace-scoped daily briefs (#759 C
     await act(async () => {
       await prefs.update({ activeWorkspace: WS_B_OWNED.id });
     });
+    let companionPosts = 0;
     const sendOrig = host.cloud!.send;
     host.cloud!.send = async (r) => {
       if (r.path === "/v1/web/chat/messages") {
-        holdCheck = true;
-        return { status: 401, body: { error: "session_ended" } };
+        companionPosts += 1;
+        if (companionPosts === 1) {
+          holdCheck = true;
+          return { status: 401, body: { error: "session_ended" } };
+        }
+        return {
+          status: 200,
+          body: {
+            thread: { id: "cmp-2", segment: 2 },
+            message: { id: "m-post", from: "owner", text: "Wait for check", at: iso(T0 + 1000) },
+            answer: { id: "m-ans", from: "buddy", text: "Post-recovery reply", at: iso(T0 + 2000) },
+          },
+        };
       }
       return sendOrig(r);
     };
@@ -2336,8 +2348,11 @@ describe("PhoneFrame focus restoration and workspace-scoped daily briefs (#759 C
     await act(async () => {
       await prefs.update({ activeWorkspace: WS_A.id });
     });
-    // Still locked while account check has not answered!
+    // Still locked while account check has not answered, even with a nonempty draft and submit attempt.
+    fireEvent.change(screen.getByLabelText(appEn.companion.messageLabel), { target: { value: "Wait for check" } });
     expect((screen.getByRole("button", { name: appEn.companion.send }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.submit(screen.getByTestId("chat-composer"));
+    expect(companionPosts).toBe(1);
     expect(puts.some((p) => p.scope.workspace === WS_A.id)).toBe(false);
 
     holdCheck = false;
@@ -2346,6 +2361,12 @@ describe("PhoneFrame focus restoration and workspace-scoped daily briefs (#759 C
       await Promise.resolve();
     });
     await waitFor(() => expect(puts.some((p) => p.scope.workspace === WS_A.id)).toBe(true));
+    await waitFor(() => expect((screen.getByRole("button", { name: appEn.companion.send }) as HTMLButtonElement).disabled).toBe(false));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    });
+    expect(companionPosts).toBe(2);
+    await within(thread).findByText("Post-recovery reply");
   });
 
   it("retains saved approval IDs across incomplete open listings and drops pre-Clear cached listings on workspace switch", async () => {
@@ -2575,5 +2596,250 @@ describe("PhoneFrame focus restoration and workspace-scoped daily briefs (#759 C
       await Promise.resolve();
     });
     expect(document.activeElement).toBe(callBtn);
+  });
+
+  it("treats a 200 send receipt with missing or unreadable exchange records as unconfirmed without allowing a retry", async () => {
+    const pager = { messages: [], queue: [], cursor: null, done: true, live: null, canSend: true };
+    const { client } = makeClient(async (r) => {
+      if (r.path === "/v1/web/chat/messages") {
+        return { status: 200, body: { thread: { id: "cmp-1", segment: 1 } } };
+      }
+      if (r.path === "/v1/web/chat/companion") {
+        return { status: 200, body: { current: { id: "cmp-1", segment: 1 }, earlier: [] } };
+      }
+      if (r.path === "/v1/web/chat/threads/cmp-1") {
+        return { status: 200, body: { messages: [], next: null } };
+      }
+      return { status: 200, body: {} };
+    });
+    const res = await sendToCompanion(companionApi(client), WS_A.id, "Check receipt", pager);
+    expect(res).toEqual({ ok: false, why: "offline" });
+
+    // In ManutThread, the outgoing message stays visible with an unconfirmed notice and no retry button.
+    render(
+      <ManutThread
+        s={appEn}
+        api={manutThreadApi(client)}
+        shops={[WS_A]}
+        needs={{ ok: true, asks: [], recent: [], settledIds: [], recentRead: [], problems: [], unreadable: 0, shops: null }}
+        answered={new Map()}
+        busy={null}
+        live
+        onAnswer={() => undefined}
+        onPassedOn={() => undefined}
+      />,
+    );
+    await screen.findByLabelText(appEn.companion.messageLabel);
+    fireEvent.change(screen.getByLabelText(appEn.companion.messageLabel), { target: { value: "Incomplete receipt" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
+    });
+    expect(screen.getByTestId("companion-thread").textContent).toContain("Incomplete receipt");
+    expect(screen.getByTestId("companion-receipt").getAttribute("role")).toBe("status");
+    expect(screen.getByTestId("companion-receipt").textContent).toContain(appEn.companion.why.offline);
+    expect(screen.queryByTestId("companion-again")).toBeNull();
+  });
+
+  it("drops a stale switch poll session refusal that arrives after a newer poll succeeded", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      let companionCalls = 0;
+      let releaseStalePoll: (reply: CloudReply) => void = () => undefined;
+      const ended = vi.fn();
+      const seen: (boolean | null)[] = [];
+      const { client } = makeClient(async (r) => {
+        if (r.path === "/v1/web/chat/companion") {
+          companionCalls += 1;
+          if (companionCalls === 1) return { status: 200, body: { current: { id: "cmp-1", segment: 1 }, earlier: [], canSend: true } };
+          if (companionCalls === 2) {
+            return new Promise<CloudReply>((resolve) => {
+              releaseStalePoll = resolve;
+            });
+          }
+          return { status: 200, body: { current: { id: "cmp-1", segment: 1 }, earlier: [], canSend: true } };
+        }
+        if (r.path === "/v1/web/chat/threads/cmp-1") return { status: 200, body: { messages: [], next: null } };
+        return { status: 200, body: {} };
+      });
+      render(
+        <PhoneManutThread
+          s={appEn}
+          client={client}
+          workspaces={[WS_A]}
+          needsState={{ needs: { ok: true, asks: [], recent: [], settledIds: [], recentRead: [], problems: [], unreadable: 0, shops: null }, answered: new Map(), busy: null, retry: async () => undefined, answer: async () => undefined }}
+          live
+          visible
+          now={T0}
+          briefs={[]}
+          offline={null}
+          keepWords={{ you: "You", manut: "Manut" }}
+          reason="r"
+          ended={ended}
+          onCanSend={(_shop, can) => seen.push(can)}
+        />,
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(20);
+      });
+      expect(seen.at(-1)).toBe(true);
+
+      // Trigger poll #1 (hangs), then poll #2 (resolves first with canSend: true).
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30_000);
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30_000);
+      });
+      expect(companionCalls).toBe(3);
+      expect(seen.at(-1)).toBe(true);
+
+      // Resolving stale poll #1 with 401 session_ended must be ignored because poll #2 already applied.
+      await act(async () => {
+        releaseStalePoll({ status: 401, body: { error: "session_ended" } });
+        await Promise.resolve();
+      });
+      expect(ended).not.toHaveBeenCalled();
+      expect(seen.at(-1)).toBe(true);
+      expect(screen.queryByTestId("companion-again")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("returns signed_out immediately from readNeeds when one listing returns 401 signed_out even if reopen fails 503", async () => {
+    const res = await readNeeds(
+      {
+        approvals: async (_shop, state) =>
+          state === "open"
+            ? { status: 200, body: { state: "open", approvals: [approval("req-secret")] } }
+            : { status: 401, body: { error: "signed_out" } },
+        decide: async () => ({ status: 200, body: {} }),
+        reopen: async () => {
+          throw new Error("workspaces_failed");
+        },
+      },
+      [WS_A],
+    );
+    expect(res).toEqual({ ok: false, why: "signed_out" });
+  });
+
+  it("serializes offline approval reconciliations with in-flight puts so superseded puts are still tombstoned", async () => {
+    const entries = new Map<string, OfflineEntry>();
+    let releaseFirstPut: (() => void) | null = null;
+    let openApprovals = [approval("req-race")];
+    const done = { ok: true as const, value: { on: true, bytes: 100 } };
+    const store: OfflineStore = {
+      status: async () => done,
+      turnOn: async () => done,
+      turnOff: async () => done,
+      clear: async () => (entries.clear(), done),
+      put: async (_scope, batch) => {
+        if (releaseFirstPut === null && batch.some((e) => e.id === "ask/req-race")) {
+          await new Promise<void>((resolve) => {
+            releaseFirstPut = resolve;
+          });
+        }
+        for (const item of batch) {
+          entries.set(`${item.kind}:${item.id}`, item);
+        }
+        return done;
+      },
+      read: async () => ({ ok: true, value: { scope: { person: "o-a", workspace: WS_A.id }, savedAt: T0, entries: [...entries.values()] } }),
+    };
+    const { client } = makeClient(async (r) => {
+      if (r.path === "/v1/web/approvals" && r.method === "GET") {
+        return { status: 200, body: { state: r.query?.state, approvals: r.query?.state === "open" ? openApprovals : [] } };
+      }
+      return { status: 200, body: {} };
+    });
+    const hook = renderHook(() =>
+      useCloudNeeds({
+        client,
+        workspaces: [WS_A],
+        live: true,
+        s: appEn,
+        ended: async () => true,
+        offline: store,
+        keepWords: { you: "You", manut: "Manut" },
+        reason: "test",
+        clock: () => T0,
+      }),
+    );
+    // Wait until read #1's put containing `req-race` is in flight.
+    await waitFor(() => expect(releaseFirstPut).not.toBeNull());
+
+    // Start read #2 where `req-race` is gone from open AND omitted from recent while put #1 is still in flight.
+    openApprovals = [];
+    await act(async () => {
+      await hook.result.current.retry();
+    });
+
+    // Finish put #1 (which writes `req-race` to disk even though readSeq is now 2).
+    await act(async () => {
+      releaseFirstPut?.();
+      await Promise.resolve();
+    });
+
+    // Because reconciliation serialized and tracked the committed put, read #2 tombstones `req-race` from the store.
+    await waitFor(() =>
+      expect(viewOf({ savedAt: T0, entries: [...entries.values()] }).feed.some((f) => f.id === "ask/req-race")).toBe(false),
+    );
+  });
+
+  it("keeps unclear decision hold when a bounded recent listing omits R and confirming open check shows R no longer open", async () => {
+    let phase: "initial" | "after_unclear" | "settled_after_first_open" | "still_open" = "initial";
+    let settledCheckStep = 0;
+    const req = approval("req-unclear");
+    const { client } = makeClient(async (r) => {
+      if (r.path === "/v1/web/approvals" && r.method === "GET") {
+        if (r.query?.state === "open") {
+          if (phase === "initial") return { status: 200, body: { state: "open", approvals: [req] } };
+          if (phase === "after_unclear") return { status: 200, body: { state: "open", approvals: [] } };
+          if (phase === "settled_after_first_open") {
+            settledCheckStep += 1;
+            // First open call lists R open, then post-recent confirming open call sees R has settled.
+            return { status: 200, body: { state: "open", approvals: settledCheckStep === 1 ? [req] : [] } };
+          }
+          return { status: 200, body: { state: "open", approvals: [req] } };
+        }
+        return { status: 200, body: { state: "recent", approvals: [] } };
+      }
+      if (r.method === "POST") return { error: "offline" };
+      return { status: 200, body: {} };
+    });
+    const ask: Ask = { shop: WS_A, approval: decodeApprovals({ approvals: [req] }, [])[0]! };
+    const hook = renderHook(() =>
+      useCloudNeeds({
+        client,
+        workspaces: [WS_A],
+        live: true,
+        s: appEn,
+        ended: async () => true,
+        offline: null,
+        keepWords: { you: "You", manut: "Manut" },
+        reason: "test",
+        clock: () => T0,
+      }),
+    );
+    await waitFor(() => expect(hook.result.current.needs?.ok).toBe(true));
+    phase = "after_unclear";
+    await act(async () => {
+      await hook.result.current.answer(ask, "approve");
+    });
+    expect(hook.result.current.answered.get(scopedAskKey(ask))?.outcome.kind).toBe("unclear");
+
+    // R settles between initial open and recent (and recent omits it): confirming open check keeps the hold.
+    phase = "settled_after_first_open";
+    await act(async () => {
+      await hook.result.current.retry();
+    });
+    expect(hook.result.current.answered.get(scopedAskKey(ask))?.outcome.kind).toBe("unclear");
+
+    // When both initial and confirming open checks confirm R at the same revision is still open, the hold is lifted.
+    phase = "still_open";
+    await act(async () => {
+      await hook.result.current.retry();
+    });
+    expect(hook.result.current.answered.has(scopedAskKey(ask))).toBe(false);
   });
 });
