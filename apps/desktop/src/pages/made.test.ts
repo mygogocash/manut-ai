@@ -1,0 +1,150 @@
+// The Artifacts page's list of what the team made (item 237q, made.ts): reading, a failed read that is not an empty list, the next
+// page and its failure, the limit the page holds, and a late answer from the workspace shown before.
+import { beforeEach, describe, expect, it } from "vitest";
+import { setLang } from "../i18n";
+import { MADE_HELD_MAX, MADE_PAGE, type MadeItem, type MadeOps } from "../runtime/made";
+import { filterMade, MadeLoader, type MadeState } from "./made";
+
+type Answer = MadeOps["made.list"]["result"];
+
+const item = (n: number, kind: MadeItem["kind"] = "post"): MadeItem => ({
+  id: `i${n}`, kind, title: `Item ${n}`, who: "pim", at: 100_000 - n, status: "draft", body: { format: "text", text: "w" }, chat: null,
+});
+const answer = (items: MadeItem[], next: string | null = null, shop = "ws-a"): Answer => ({ shop, items, next, missing: [] });
+
+/** A read the test answers by hand, in the order it chooses. */
+function deferred() {
+  const calls: { after: string | null; resolve: (a: Answer) => void; reject: (e: unknown) => void }[] = [];
+  const read = (after: string | null) => new Promise<Answer>((resolve, reject) => calls.push({ after, resolve, reject }));
+  return { calls, read };
+}
+
+beforeEach(() => setLang("en"));
+
+describe("the list's states", () => {
+  it("reads, then lists, and an empty list is ready with no items", async () => {
+    const seen: MadeState["kind"][] = [];
+    const l = new MadeLoader(async () => answer([]), (s) => seen.push(s.kind));
+    await l.reload();
+    expect(seen).toEqual(["reading", "ready"]);
+    expect(l.state).toMatchObject({ kind: "ready", items: [], next: null });
+  });
+
+  it("says the read failed, with its words, and never shows it as an empty list", async () => {
+    const l = new MadeLoader(async () => { throw Object.assign(new Error("No connection"), { code: "offline" }); }, () => {});
+    await l.reload();
+    expect(l.state).toEqual({ kind: "failed", message: "No connection" });
+    const quiet = new MadeLoader(async () => { throw new Error(""); }, () => {});
+    await quiet.reload();
+    expect(quiet.state).toEqual({ kind: "failed", message: "Couldn't load what your team made." });
+  });
+});
+
+describe("the next page", () => {
+  it("adds the next page after the list, once, and a failed one keeps the list as it was", async () => {
+    const d = deferred();
+    const l = new MadeLoader(d.read, () => {});
+    const first = l.reload();
+    d.calls[0].resolve(answer([item(1), item(2)], "i2"));
+    await first;
+    const more = l.more();
+    void l.more(); // a second press while the first is on its way asks nothing more
+    expect(d.calls).toHaveLength(2);
+    expect(d.calls[1].after).toBe("i2");
+    d.calls[1].reject(new Error("lost"));
+    await more;
+    expect(l.state).toMatchObject({ kind: "ready", more: "failed", next: "i2" });
+    expect(l.state.kind === "ready" && l.state.items.map((i) => i.id)).toEqual(["i1", "i2"]);
+    const again = l.more();
+    d.calls[2].resolve(answer([item(2), item(3)]));
+    await again;
+    expect(l.state.kind === "ready" && l.state.items.map((i) => i.id)).toEqual(["i1", "i2", "i3"]);
+    expect(l.state).toMatchObject({ more: "idle", next: null });
+  });
+
+  it("holds at most MADE_HELD_MAX items, then asks for no more and says so", async () => {
+    const pages = Math.ceil((MADE_HELD_MAX + 1) / MADE_PAGE);
+    const all = Array.from({ length: pages * MADE_PAGE }, (_, i) => item(i));
+    const read = async (after: string | null) => {
+      const from = after ? all.findIndex((i) => i.id === after) + 1 : 0;
+      const items = all.slice(from, from + MADE_PAGE);
+      return answer(items, from + MADE_PAGE < all.length ? items[items.length - 1].id : null);
+    };
+    const l = new MadeLoader(read, () => {});
+    await l.reload();
+    for (let i = 0; i < pages + 2; i += 1) await l.more();
+    expect(l.state).toMatchObject({ kind: "ready", next: null, capped: true });
+    expect(l.state.kind === "ready" && l.state.items).toHaveLength(MADE_HELD_MAX);
+  });
+
+  it("is not capped when the workspace has exactly MADE_HELD_MAX items", async () => {
+    const all = Array.from({ length: MADE_HELD_MAX }, (_, i) => item(i));
+    const read = async (after: string | null) => {
+      const from = after ? all.findIndex((i) => i.id === after) + 1 : 0;
+      const items = all.slice(from, from + MADE_PAGE);
+      return answer(items, from + MADE_PAGE < all.length ? items[items.length - 1].id : null);
+    };
+    const l = new MadeLoader(read, () => {});
+    await l.reload();
+    while (l.state.kind === "ready" && l.state.next !== null) await l.more();
+    expect(l.state).toMatchObject({ next: null, capped: false });
+  });
+});
+
+describe("a late answer", () => {
+  it("from the workspace shown before is dropped when a reload for the new one answers first", async () => {
+    const d = deferred();
+    const l = new MadeLoader(d.read, () => {});
+    const old = l.reload();
+    const fresh = l.reload(); // the workspace switched
+    d.calls[1].resolve(answer([item(9)], null, "ws-b"));
+    await fresh;
+    d.calls[0].resolve(answer([item(1)], null, "ws-a"));
+    await old;
+    expect(l.state).toMatchObject({ kind: "ready", shop: "ws-b" });
+    expect(l.state.kind === "ready" && l.state.items.map((i) => i.id)).toEqual(["i9"]);
+  });
+
+  it("of a failed read after the switch does not replace the new list", async () => {
+    const d = deferred();
+    const l = new MadeLoader(d.read, () => {});
+    const old = l.reload();
+    const fresh = l.reload();
+    d.calls[1].resolve(answer([item(9)], null, "ws-b"));
+    await fresh;
+    d.calls[0].reject(new Error("late"));
+    await old;
+    expect(l.state.kind).toBe("ready");
+  });
+
+  it("of a next page is dropped once the page went away, and one read for another workspace is not added", async () => {
+    const d = deferred();
+    const l = new MadeLoader(d.read, () => {});
+    const first = l.reload();
+    d.calls[0].resolve(answer([item(1)], "i1"));
+    await first;
+    const more = l.more();
+    l.drop();
+    d.calls[1].resolve(answer([item(2)]));
+    await more;
+    expect(l.state.kind === "ready" && l.state.items.map((i) => i.id)).toEqual(["i1"]);
+
+    const l2 = new MadeLoader(d.read, () => {});
+    const r2 = l2.reload();
+    d.calls[2].resolve(answer([item(1)], "i1"));
+    await r2;
+    const m2 = l2.more();
+    d.calls[3].resolve(answer([item(5)], null, "ws-b"));
+    await m2;
+    expect(l2.state.kind === "ready" && l2.state.items.map((i) => i.id)).toEqual(["i1"]);
+  });
+});
+
+describe("the filter chips", () => {
+  it("show all, or one kind", () => {
+    const items = [item(1, "post"), item(2, "sheet"), item(3, "post")];
+    expect(filterMade(items, "all")).toHaveLength(3);
+    expect(filterMade(items, "post").map((i) => i.id)).toEqual(["i1", "i3"]);
+    expect(filterMade(items, "file")).toEqual([]);
+  });
+});

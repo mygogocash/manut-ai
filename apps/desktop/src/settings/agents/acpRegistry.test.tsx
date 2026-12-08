@@ -55,7 +55,8 @@ describe("each row", () => {
     expect(stateText(row("claude-acp"))).toBe("In Providers as Claude Code");
     expect(stateText(row("grok-build"))).toBe("In Providers as Grok");
     expect(stateText(row("vtcode"))).toBe("Set aside by the registry's own checks: Missing windows builds");
-    expect(stateText(row("auggie"))).toBe("Needs AUGMENT_DISABLE_AUTO_UPDATE, which Manut AI does not set");
+    // item 263c: an entry that names a variable manut never sets (PATH, HOME, ...) is not offered
+    expect(stateText({ ...row("goose"), state: "env", note: "PATH" })).toBe("Needs PATH, which Manut AI never sets for an agent");
     expect(stateText(row("kilo"))).toBe("Kilo Code is not offered.");
     expect(stateText({ ...row("goose"), state: "start" })).toBe("Starts with options Manut AI has not checked");
     expect(stateText({ ...row("goose"), state: "platform" })).toBe("Not for this computer");
@@ -143,7 +144,7 @@ describe("the confirm card from the registry, through the mock host", () => {
     const host = new MockHost(g);
     await expect(host.acpRegistryPreview("claude-acp")).rejects.toThrow("why:builtin");
     await expect(host.acpRegistryPreview("kilo")).rejects.toThrow("why:kilo");
-    await expect(host.acpRegistryPreview("auggie")).rejects.toThrow("why:registry");
+    await expect(host.acpRegistryPreview("factory-droid")).rejects.toThrow("why:registry");
     await expect(host.acpRegistryPreview("no-such-agent")).rejects.toThrow("why:registry");
     expect(registryError(new Error("why:registry"))).toBe("This registry entry cannot be added now.");
     expect(registryError(new Error("why:builtin"))).toBe("That name belongs to an agent Manut AI already offers.");
@@ -155,6 +156,36 @@ describe("the confirm card from the registry, through the mock host", () => {
     expect(after.agents.find((o) => o.id === "goose")).toMatchObject({ state: "yours", note: "goose" });
     await expect(host.acpRegistryPreview("goose")).rejects.toThrow("why:dup");
     expect((await host.customList()).agents.map((a) => a.id)).toEqual(["goose"]);
+  });
+
+  it("item 263c: an entry that names variables has a card once each is kept, and its entry names the registry's id", async () => {
+    const g: Record<string, unknown> = {};
+    const host = new MockHost(g);
+    const name = "AUGMENT_DISABLE_AUTO_UPDATE";
+    expect(row("auggie")).toMatchObject({ state: "offered", env: [{ name, suggested: "1" }] });
+    await expect(host.acpRegistryPreview("auggie")).rejects.toThrow("why:env");
+    expect(registryError(new Error("why:env"))).toBe("Keep a value for each of its variables first.");
+    // only a declared name, a real value, and the limit in bytes
+    await expect(host.acpEnvSave("auggie", "OTHER", "made-up")).rejects.toThrow("bad_name");
+    await expect(host.acpEnvSave("auggie", name, " ")).rejects.toThrow("bad_value");
+    await expect(host.acpEnvSave("auggie", name, "x".repeat(4097))).rejects.toThrow("bad_value");
+    await expect(host.acpEnvSave("no-such-agent", name, "made-up")).rejects.toThrow("bad_entry");
+    // a keychain that fails: a failure, never "nothing kept"
+    g.__manutAcpEnvFail = "keychain";
+    await expect(host.acpEnvKept("auggie")).rejects.toThrow("keychain");
+    await host.acpEnvSave("auggie", name, "x".repeat(4096));
+    // the stand-in holds the name alone
+    expect(JSON.stringify(g.__manutAcpEnv)).toBe(JSON.stringify({ auggie: [name] }));
+    expect(await host.acpEnvKept("auggie")).toEqual([name]);
+    const card = await host.acpRegistryPreview("auggie");
+    expect(card.entry).toMatchObject({ program: "auggie", args: ["--acp"], registry: "auggie" });
+    // Add refuses a hand-made agent tied by the page to an entry, and takes the card's
+    await expect(host.customConfirm({ ...card.entry, program: "goose" })).rejects.toThrow("why:shape");
+    await expect(host.customConfirm({ ...card.entry, registry: "goose" })).rejects.toThrow("why:shape");
+    await host.customConfirm(card.entry);
+    expect(g.__manutCustomFile).toEqual([card.entry]);
+    await host.acpEnvRemove("auggie", name);
+    expect(await host.acpEnvKept("auggie")).toEqual([]);
   });
 
   it("matches a person's own agent by its program, wherever it is", () => {
