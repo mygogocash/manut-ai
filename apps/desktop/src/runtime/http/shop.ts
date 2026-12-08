@@ -108,6 +108,9 @@ export interface TeamRoutine {
   allowance: { from: string; to: string; timeZone: string; grantedAt: number } | null;
   /** whether the API would take a grant: a reply routine whose trigger is a window crossing midnight. False when it did not say. */
   allowable: boolean;
+  /** whether the owner is offered that allowance now (item 237p): the routine's asks were approved unchanged often enough in a
+   *  row. It grants nothing. False when the API did not say, so an older API never shows a card. */
+  allowanceOffer: boolean;
 }
 
 /** One of Buddy's first-week questions the owner has not answered, as an owner session's `GET /v1/routines` lists it (item 238a,
@@ -463,6 +466,7 @@ export function decodeTeamRoutines(json: unknown, unreadable: unknown[]): TeamRo
       trigger: isObj(v.trigger) ? v.trigger : null,
       allowance: decodeAllowance(v.allowance),
       allowable: v.allowable === true,
+      allowanceOffer: v.allowanceOffer === true,
     });
   }
   return routines;

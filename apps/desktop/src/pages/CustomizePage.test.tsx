@@ -436,7 +436,7 @@ describe("the routines when they cannot be shown as a list", () => {
   });
 
   it("shows each half on its own, since the connected runtime shows routines but not memory", () => {
-    const rows: RoutineRow[] = [{ id: "s1", name: "Morning brief", when: "Every Monday at 08:30", action: null, asksFirst: null, enabled: true, next: BOOT + 3600, timeZone: "Asia/Bangkok", removable: false, nightReplies: null, nightRepliesAllowable: false, nightWindow: null }];
+    const rows: RoutineRow[] = [{ id: "s1", name: "Morning brief", when: "Every Monday at 08:30", action: null, asksFirst: null, enabled: true, next: BOOT + 3600, timeZone: "Asia/Bangkok", removable: false, nightReplies: null, nightRepliesAllowable: false, nightWindow: null, allowanceOffer: false }];
     const html = draw(memoryPane({ kind: "unavailable", code: "not_yet", message: "Not yet: nothing to show." }), routinesPane(ready(rows)));
     expect(html).toContain('data-testid="memory-unavailable"');
     expect(words(between(html, "routines"))).toContain("Every Monday at 08:30 Morning brief Next: Today 11:00");
@@ -444,7 +444,7 @@ describe("the routines when they cannot be shown as a list", () => {
 });
 
 describe("a routine as the runtime says it", () => {
-  const base: RoutineRow = { id: "r1", name: "Morning brief", when: "Every day at 08:00", action: "brief", asksFirst: false, enabled: true, next: BOOT + 86_400 - 7200, timeZone: "Asia/Bangkok", removable: true, nightReplies: null, nightRepliesAllowable: false, nightWindow: null };
+  const base: RoutineRow = { id: "r1", name: "Morning brief", when: "Every day at 08:00", action: "brief", asksFirst: false, enabled: true, next: BOOT + 86_400 - 7200, timeZone: "Asia/Bangkok", removable: true, nightReplies: null, nightRepliesAllowable: false, nightWindow: null, allowanceOffer: false };
   const one = (over: Partial<RoutineRow>) => draw(memoryPane(ready([])), routinesPane(ready([{ ...base, ...over }])));
 
   it("shows a paused routine as paused, with its switch off and no next run", () => {
@@ -823,7 +823,7 @@ describe("the owner's journey, through the page's own steps on the demo runtime"
 describe("the connected runtime's page", () => {
   it("shows memory as not yet and the shop's schedules as routines, and a switch says not yet in the runtime's words", async () => {
     const memoryNotYet = { kind: "unavailable", code: "not_yet", message: t("rt.notYetShow") } as const;
-    const rows: RoutineRow[] = [{ id: "sched-1", name: "Morning brief", when: "Every Monday at 08:30", action: null, asksFirst: null, enabled: true, next: BOOT + 3600, timeZone: "Asia/Bangkok", removable: false, nightReplies: null, nightRepliesAllowable: false, nightWindow: null }];
+    const rows: RoutineRow[] = [{ id: "sched-1", name: "Morning brief", when: "Every Monday at 08:30", action: null, asksFirst: null, enabled: true, next: BOOT + 3600, timeZone: "Asia/Bangkok", removable: false, nightReplies: null, nightRepliesAllowable: false, nightWindow: null, allowanceOffer: false }];
     const calls = {
       routineCreate: async (): Promise<never> => {
         throw { code: "not_yet", message: t("rt.notYet") };
@@ -869,7 +869,7 @@ describe("removing a routine, as the page draws it", () => {
   it("offers Remove on each of the team's routines, named for the routine, and on nothing the runtime cannot remove", async () => {
     const rt = await demo();
     const team = await routinesOf(rt);
-    const schedule: RoutineRow = { id: "sched-1", name: "Stock check", when: "Every day at 18:00", action: null, asksFirst: null, enabled: true, next: BOOT + 3600, timeZone: "Asia/Bangkok", removable: false, nightReplies: null, nightRepliesAllowable: false, nightWindow: null };
+    const schedule: RoutineRow = { id: "sched-1", name: "Stock check", when: "Every day at 18:00", action: null, asksFirst: null, enabled: true, next: BOOT + 3600, timeZone: "Asia/Bangkok", removable: false, nightReplies: null, nightRepliesAllowable: false, nightWindow: null, allowanceOffer: false };
     const html = draw(memoryPane(ready([])), routinesPane(ready([...team, schedule])));
     expect(count(html, 'data-testid="routine-remove"')).toBe(5);
     expect(count(html, 'data-testid="routine"')).toBe(6);
