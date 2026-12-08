@@ -33,6 +33,7 @@ import { addRule, updateKitProjects } from "../../code/project";
 import { computerAsk } from "../../computer/computer";
 import { computerWords } from "./computerCard";
 import { useAskDisplay } from "../../windows/useAskDisplay";
+import { AskAgain, canChange, ChangeEditor } from "./AskChange";
 
 export const slot = "cards";
 
@@ -212,6 +213,9 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
   // a helper writing the note that goes to the owner with the request (Ask <owner>), and whether it is on its way
   const [note, setNote] = useState<string | null>(null);
   const [passing, setPassing] = useState(false);
+  // Change's editor is open (item 237n); its Change button takes focus back when it closes
+  const [changing, setChanging] = useState(false);
+  const changeBtn = useRef<HTMLButtonElement>(null);
   // what became of an Approve pressed on a notification, which the app had no card on screen to show (askNote.ts)
   const noted = useAskNote(item.request_id);
   const ref = useRef<HTMLDivElement>(null);
@@ -233,8 +237,19 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
     // an ask Kit's dial answered by itself says how
     return <Line icon={denied ? "✕" : "✓"} text={kitDoneText(bot, item.request_id) ?? t(ALLOW_LABEL[item.resolved])} detail={detail} testid="card-line" landed={landed} ok={!denied} />;
   }
-  // the runtime's own words for why it stopped waiting ("Already decided by Mint at 19:42"), when it gave them
-  if (item.expired && !busy) return <Line icon="–" text={item.expiredNote || t(EXPIRED_LABEL[item.expired])} detail={detail} testid="card-line" />;
+  // the runtime's own words for why it stopped waiting ("Already decided by Mint at 19:42"), when it gave them; one that timed out and
+  // that its member can prepare again offers Ask again under the line (item 237n), which makes a new ask and never reopens this one
+  if (item.expired && !busy) {
+    const line = <Line icon="–" text={item.expiredNote || t(EXPIRED_LABEL[item.expired])} detail={detail} testid="card-line" />;
+    return item.expired === "timeout" && item.askAgain && !elsewhere ? (
+      <>
+        {line}
+        <AskAgain bot={bot} item={item} />
+      </>
+    ) : (
+      line
+    );
+  }
   if (!open && !busy) return <Line icon="–" text={t("card.notAnswered")} detail={detail} testid="card-line" />;
 
   /** `keep`: Always allow in this project, which allows this one ask once and then keeps the project's rule. */
@@ -391,12 +406,29 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
           </div>
         </form>
       )}
-      <div className="card-acts">
+      {changing && (
+        <ChangeEditor
+          bot={bot}
+          item={item}
+          onClose={() => {
+            setChanging(false);
+            // the editor is gone after this render; its Change button is back and takes the focus
+            requestAnimationFrame(() => changeBtn.current?.focus());
+          }}
+        />
+      )}
+      {!changing && <div className="card-acts">
         {(elsewhere ? [] : shown).map((b) => (
           <button key={b.key} type="button" className={`card-btn soft ${buttonId(b)}`} data-choice={buttonId(b)} disabled={!!busy || kept} onClick={() => void pick(b.choice, !!b.keep)}>
             {t(b.label)}
           </button>
         ))}
+        {/* Change: after the answers, so Not now stays the first stop of Tab; only where the runtime can revise this ask */}
+        {canChange(item) && !elsewhere && !kept && (
+          <button ref={changeBtn} type="button" className="card-btn soft" disabled={!!busy} onClick={() => setChanging(true)} data-testid="card-change">
+            {t("card.change")}
+          </button>
+        )}
         {item.passOn && note === null && !elsewhere && (
           <button type="button" className="card-btn soft" disabled={kept || passing} onClick={() => setNote("")} data-testid="card-ask-owner">
             {t("card.askOwner", { owner })}
@@ -420,7 +452,7 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
           </span>
         )}
         {(err ?? noted) && <span className="card-err">{t("card.notSent", { error: (err ?? noted) as string })}</span>}
-      </div>
+      </div>}
       {/* under the answers, so Not now stays the card's first stop of Tab (its summary is one); only the agent's words and the folder, never the exact action */}
       {plain.reworded && <AgentWords item={item} cwd={cwdLine} />}
     </div>

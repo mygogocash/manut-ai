@@ -1,0 +1,31 @@
+// A team member's own page, the rules apart from the drawing (the redesign's team flow, "Open a member"; item 237l): which jobs it
+// shows and how they are read. The page lists what the app already lists, the runtime's jobs, and keeps two states apart that a
+// list that came back empty would blur: "the read failed" and "there is nothing" (CodeRabbit rule 2).
+import type { JobRow } from "../runtime/mission";
+import { load, type Load } from "./load";
+
+/** How many of a member's newest jobs its page lists. The rest are in Recent work and on each job's own page. */
+export const MEMBER_JOBS_SHOWN = 5;
+
+/** A member's newest jobs, newest first, at most `MEMBER_JOBS_SHOWN`. */
+export function lastJobs(jobs: readonly JobRow[], member: string): JobRow[] {
+  return jobs
+    .filter((j) => j.bot === member)
+    .sort((a, b) => b.at - a.at)
+    .slice(0, MEMBER_JOBS_SHOWN);
+}
+
+/** The jobs of `member` in `shop`, or null when the answer is no longer wanted. An answer is dropped when a later read was started
+ *  (`latest`) or when another workspace is shown by the time it lands (`shown`), so a slow read of one workspace never draws in
+ *  another's page (rule 1 and rule 5). A refusal is returned as the refusal, never as an empty list. */
+export async function readMemberJobs(o: {
+  shop: string | null;
+  member: string;
+  ask: () => Promise<{ jobs: JobRow[] }>;
+  shown: () => string | null;
+  latest: () => boolean;
+}): Promise<Load<JobRow[]> | null> {
+  const r = await load(o.ask);
+  if (!o.latest() || o.shown() !== o.shop) return null;
+  return r.kind === "ready" ? { kind: "ready", value: lastJobs(r.value.jobs, o.member) } : r;
+}

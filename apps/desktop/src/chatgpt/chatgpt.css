@@ -125,3 +125,13 @@
   border: 1px solid var(--line-strong);
   color: var(--muted);
 }
+/* The message a search found (311c): a ring and a label, so the mark does not rest on colour alone */
+.gpt-msg.found {
+  outline: 2px solid var(--line-strong);
+  outline-offset: 2px;
+}
+.gpt-found {
+  color: var(--ink);
+  font-size: var(--fs-12);
+  font-weight: 600;
+}

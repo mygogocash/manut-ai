@@ -48,4 +48,6 @@ export const addm = {
   "addm.cap.send_books": "Send the books",
   "addm.cap.ask_refund": "Ask for a refund",
   "addm.cap.append_books": "Add a month's books to your sheet",
+  "addm.cap.route_work": "Hand each job to the right member",
+  "addm.cap.run_command": "Run commands on your computer",
 };

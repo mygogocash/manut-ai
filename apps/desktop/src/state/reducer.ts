@@ -152,6 +152,8 @@ export type Action =
   | { type: "event"; ev: BridgeEvent; now: number }
   | { type: "approval.resolved"; bot: string; request_id: string; choice: ApprovalChoice; by?: string; ask_gen?: number }
   | { type: "approval.passed"; bot: string; request_id: string; passed: PassedOnNote }
+  /** The runtime took a Change (item 237n): the ask waits at `revision` in these words. */
+  | { type: "approval.revised"; bot: string; request_id: string; ask_gen?: number; revision: number; words: string; command: string }
   | { type: "shops"; list: ShopRow[]; current: string | null; left: ShopLeft[] }
   | { type: "shops.dismiss"; id: string }
   | { type: "shops.switching"; to: string | null }
@@ -500,6 +502,19 @@ function onMessage(state: AppState, ev: Ev<"message">, now: number): AppState {
   return existed || onlyBlocks ? next : bumpUnread(next, bot);
 }
 
+/** An ask's revision when it can be changed (item 237n): a whole revision of 1 or more together with words that are text. Anything
+ *  else is an ask that offers no Change, so a broken event never shows an editor the runtime would refuse. */
+function revisionOf(ev: { words?: unknown; revision?: unknown }): number | undefined {
+  return typeof ev.words === "string" && Number.isSafeInteger(ev.revision) && (ev.revision as number) >= 1 ? (ev.revision as number) : undefined;
+}
+
+/** An open ask in its new words, when `next` is a later revision than the card shows. A settled or ended card keeps what it said, and
+ *  an older or repeated revision (a replay, or an event that arrives after the reply that already applied it) changes nothing. */
+function revisedAsk(item: ApprovalItem, next: { revision: number; words: string; command: string }): ApprovalItem {
+  if (item.resolved || item.expired || item.revision === undefined || next.revision <= item.revision) return item;
+  return { ...item, revision: next.revision, words: next.words, command: next.command };
+}
+
 function onApprovalRequest(state: AppState, ev: Ev<"approval.request">, now: number): AppState {
   const bot = ev.bot;
   return touchChat(state, bot, (c) => {
@@ -510,6 +525,9 @@ function onApprovalRequest(state: AppState, ev: Ev<"approval.request">, now: num
     // new content and the new stamp together, in place, so a press on it is never sent with the old ask's stamp (and the core
     // refuses it as superseded). The same stamp, or none, is the replay of the card already there.
     const reopened = known && typeof ev.ask_gen === "number" && ev.ask_gen !== known.ask_gen;
+    // The same ask at a higher revision is the same ask in new words (item 237n): its card takes them in place, still waiting.
+    const rev = revisionOf(ev);
+    if (known && !reopened && rev !== undefined) return withItems(c, c.items.map((i) => (i === known ? revisedAsk(known, { revision: rev, words: ev.words as string, command: ev.command }) : i)));
     if (known && !reopened) return ev.shop && !known.resolved && !known.expired ? withItems(c, c.items.map((i) => (i === known ? shopAskFields(known, ev) : i))) : c;
     // A shop's request is no turn's: it does not make a running turn wait, and no turn's end closes it.
     const base = ev.shop ? c : patchTurn(c, (t) => ({ ...t, status: tr("live.waitApproval") }));
@@ -532,6 +550,8 @@ function onApprovalRequest(state: AppState, ev: Ev<"approval.request">, now: num
         ...(c.turn || !bot.startsWith("agent:") ? {} : { outside: true }),
         ...(ev.outdated ? { outdated: true } : {}),
         ...(typeof ev.ask_gen === "number" ? { ask_gen: ev.ask_gen } : {}),
+        ...(rev !== undefined ? { words: ev.words, revision: rev } : {}),
+        ...(ev.ask_again === true ? { askAgain: true } : {}),
       },
       ev,
     );
@@ -856,6 +876,8 @@ function reduceCards(state: AppState, a: Action): AppState | undefined {
           }),
         ),
       );
+    case "approval.revised":
+      return touchChat(state, a.bot, (c) => withItems(c, c.items.map((i) => (i.kind === "approval" && i.request_id === a.request_id && i.ask_gen === a.ask_gen ? revisedAsk(i, a) : i))));
     case "approval.resolved":
       return touchChat(state, a.bot, (c) =>
         doneWaiting(

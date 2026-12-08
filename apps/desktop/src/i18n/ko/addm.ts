@@ -48,4 +48,6 @@ export const addm: Record<keyof typeof en, string> = {
   "addm.cap.send_books": "장부 보내기",
   "addm.cap.ask_refund": "환불 요청",
   "addm.cap.append_books": "한 달 치 장부를 시트에 추가",
+  "addm.cap.route_work": "작업을 알맞은 멤버에게 맡기기",
+  "addm.cap.run_command": "내 컴퓨터에서 명령 실행하기",
 };

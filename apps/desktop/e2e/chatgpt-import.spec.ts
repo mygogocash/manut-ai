@@ -74,6 +74,19 @@ for (const theme of ["light", "dark"] as const) {
     await page.getByTestId("history-find").fill("add up this");
     await expect(rows).toHaveCount(1);
     await expect(rows.first().getByTestId("history-line")).toContainText("Add up this week's sales");
+    // opening that row reads the chat at that message, marked and in view; the person can still scroll to the top
+    await rows.first().click();
+    await expect(page.getByTestId("gpt-read")).toHaveAttribute("data-step", "ready");
+    const found = page.locator('[data-testid="gpt-read-msgs"] li[data-found="true"]');
+    await expect(found).toHaveCount(1);
+    await expect(found).toContainText("Add up this week's sales");
+    await expect(found).toHaveAttribute("aria-current", "true");
+    await expect(found.getByTestId("gpt-read-found")).toHaveText("Found by your search");
+    await expect(found).toBeInViewport();
+    await page.getByTestId("gpt-read-msgs").evaluate((el) => (el.scrollTop = 0));
+    await expect(page.locator('[data-testid="gpt-read-msgs"] li').first()).toBeInViewport();
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("gpt-read")).toHaveCount(0);
     // a second import of the same file finds them all here already, and History still has three
     await page.getByTestId("history-find").fill("");
     await openSettings(page, "general");

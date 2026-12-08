@@ -129,6 +129,9 @@ export function clipboardKey(e: KeyLike, mac: boolean): "copy" | "paste" | null 
 
 /** A Cmd key on macOS that the app keeps (the menu's Copy, Paste and the rest): never sent to the program. */
 export function isAppKey(e: KeyLike, mac: boolean): boolean {
+  // Ctrl+Shift+P is the palette's key off macOS (item 354). It is no program's, and a program that asks for Kitty key encoding would
+  // otherwise have xterm encode it and stop it before the page's own listener ever saw it. Ctrl+K stays the program's.
+  if (!mac && e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey && isKey(e, "p")) return true;
   return mac && e.metaKey;
 }
 
