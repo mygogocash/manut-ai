@@ -21,6 +21,12 @@ for dir in /tmp/lead-cc "$out"; do
 done
 cd "$wt" || exit 1
 ulimit -n 65536 2>/dev/null || true
+# A resumed helper is its own session too: none of the lead's session variables, as claude-run.sh says why.
+for v in $(compgen -e); do
+  case "$v" in
+    CLAUDECODE | CLAUDE_* | T3CODE_* | ANTHROPIC_*) unset "$v" ;;
+  esac
+done
 export CLAUDE_CONFIG_DIR="$cfg"
 exec "$claude" -p --resume "$sid" --model "$model" --permission-mode dontAsk \
   --allowedTools "Bash,Read,Edit,Write,NotebookEdit,Glob,Grep" \
