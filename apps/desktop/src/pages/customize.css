@@ -593,3 +593,19 @@
   align-items: stretch;
   gap: 6px;
 }
+
+/* The desktop's own (item 237t): a routine's last run. A run that failed or was missed, and a last run that could not be read, say
+   so in the danger colour, as the canvas's StatesCustomize board draws a failed run's line red. */
+.brain .last.bad {
+  color: var(--aui-danger);
+}
+/* The card Manut answers the owner's words with: what it read, laid out as two short label and value pairs. */
+.brain [data-testid="routine-card"] dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 12px;
+  margin: 8px 0;
+}
+.brain [data-testid="routine-card"] dd {
+  margin: 0;
+}

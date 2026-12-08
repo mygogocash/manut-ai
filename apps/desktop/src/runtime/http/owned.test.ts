@@ -611,6 +611,53 @@ describe("the owner's night replies on a reply routine", () => {
   });
 });
 
+describe("a routine's last run, Run it again, and the owner's words (item 237t)", () => {
+  const ran = { routineId: "rt-0001-brief", instant: new Date(T0).toISOString(), status: "failed", reason: "messages_unavailable", member: "ton", at: new Date(T0).toISOString() };
+
+  it("keeps each routine's last run through the read: a run, never ran, and one it cannot read, told apart", async () => {
+    const { req } = await opened({ routines: [routineJson({ lastRun: ran }), nightReplyJson({ lastRun: null }), routineJson({ id: "rt-0003-odd", lastRun: { status: "exploded" } }), routineJson({ id: "rt-0004-none", lastRun: undefined })], schedules: [] });
+    const { routines } = await req("routine.list", {});
+    expect(routines.map((r: { id: string; lastRun: unknown }) => [r.id, r.lastRun])).toEqual([
+      ["rt-0001-brief", { status: "failed", at: T0 / 1000, reason: "messages_unavailable", job: null }],
+      ["rt-0002-night", null],
+      ["rt-0003-odd", "unknown"],
+      ["rt-0004-none", "unknown"],
+    ]);
+  });
+
+  it("runs a routine through POST /v1/routines/run with exactly { routineId, press }, and the same press is the same run", async () => {
+    const { api, req } = await opened({ routines: [routineJson()], schedules: [] });
+    const before = writes(api).length;
+    const first = await req("routine.run", { shop: SHOP_A.id, routine: "rt-0001-brief", press: "press-1" });
+    expect(writes(api).slice(before)).toEqual([["POST", "/v1/routines/run", OWNER_A, { routineId: "rt-0001-brief", press: "press-1" }]]);
+    expect(first.run).toEqual({ status: "done", at: NOW / 1000, reason: null, job: "task-run-1" });
+    expect((await req("routine.list", {})).routines[0].lastRun).toEqual(first.run);
+    expect(await req("routine.run", { shop: SHOP_A.id, routine: "rt-0001-brief", press: "press-1" })).toEqual(first);
+  });
+
+  it("says a refusal of Run it again in words, and refuses a routine the read does not list, or a helper's, with nothing sent", async () => {
+    const { api, req } = await opened({ routines: [routineJson({ paused: true })], schedules: [] });
+    expect(await refusal(req("routine.run", { shop: SHOP_A.id, routine: "rt-0001-brief", press: "p1" }))).toEqual({ code: "routine_paused", message: "Not started: the routine is off." });
+    api.on("POST", "/v1/routines/run", { status: 409, json: { error: "running" } });
+    expect(await refusal(req("routine.run", { shop: SHOP_A.id, routine: "rt-0001-brief", press: "p2" }))).toEqual({ code: "running", message: t("routines.run.running") });
+    const before = writes(api).length;
+    expect(await refusal(req("routine.run", { shop: SHOP_A.id, routine: "rt-9999-none", press: "p3" }))).toMatchObject({ code: "not_found" });
+    expect(await refusal(req("routine.run", { shop: SHOP_A.id, routine: "rt-0001-brief", press: "not a press" }))).toMatchObject({ code: "bad_request" });
+    await req("shops.switch", { shop: SHOP_B.id });
+    expect(await refusal(req("routine.run", { shop: SHOP_B.id, routine: "rt-0001-brief", press: "p4" }))).toMatchObject({ code: "owner_only" });
+    expect(writes(api).slice(before)).toEqual([]);
+  });
+
+  it("answers the owner's words with the honest needs-a-model line, never a card, and sends nothing", async () => {
+    const { api, req } = await opened({ routines: [routineJson()], schedules: [] });
+    const before = api.calls.length;
+    expect(await refusal(req("routine.propose", { shop: SHOP_A.id, words: "Every day at 9 post the menu" }))).toEqual({ code: "needs_model", message: t("routines.wordsNotYet") });
+    expect(api.calls.slice(before)).toEqual([]);
+    await req("shops.switch", { shop: SHOP_B.id });
+    expect(await refusal(req("routine.propose", { shop: SHOP_B.id, words: "Every day at 9 post the menu" }))).toMatchObject({ code: "owner_only" });
+  });
+});
+
 describe("reading an owned shop's work", () => {
   it("fails the whole read rather than show half a shop when its tasks, schedules or attention items cannot be read", async () => {
     for (const [path, answer] of [

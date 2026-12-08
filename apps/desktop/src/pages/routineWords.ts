@@ -1,0 +1,188 @@
+// Item 237t on Customize's routines half, kept apart from the page so it can be tested without one: a routine said in the owner's
+// own words, shown as a card to confirm; each routine's last run as a line; and Run it again, one run per press. Nothing here
+// decides what a routine is or runs one: the runtime reads the words (`routine.propose`, which on Connected says it needs a model),
+// keeps the routine only when the owner adds the card (`routine.create`), and runs it (`routine.run`), whose sends ask the owner
+// through approval-core as any run's do.
+import { lang, locale, t } from "../i18n";
+import { MAX_WORDS, runReasonWords, type RoutineLastRun, type RoutineProposal, type RoutineRow } from "../runtime/routines";
+import { unavailable } from "./load";
+
+// ---- the words and their card -------------------------------------------------------------------------------------------
+
+/** What the words box holds: the words, a read on its way, the card Manut answered, an add on its way, and the last thing said. */
+export interface WordsUi {
+  text: string;
+  reading: boolean;
+  /** the routine Manut read from the words, as a card to confirm. Nothing is kept until the owner adds it. */
+  proposal: RoutineProposal | null;
+  adding: boolean;
+  /** why the words were not read, or the card not added, in the runtime's words */
+  problem: string | null;
+  /** what was just added, for the live region */
+  added: string | null;
+}
+
+export const WORDS_START: WordsUi = { text: "", reading: false, proposal: null, adding: false, problem: null, added: null };
+
+export type WordsAction =
+  | { type: "type"; text: string }
+  | { type: "read" }
+  | { type: "proposed"; proposal: RoutineProposal }
+  | { type: "refused"; message: string }
+  /** Cancel, Escape: the card goes, the words stay to change, and the list is exactly as it was */
+  | { type: "cancel" }
+  | { type: "add" }
+  | { type: "added"; name: string }
+  | { type: "addFailed"; message: string }
+  /** another shop is shown, or the page closed: nothing typed or read for the last one stays */
+  | { type: "reset" };
+
+/** Moves the words box between typing, reading, the card and adding. One request at a time; while one is on its way the box holds
+ *  still, so the card is always the answer to the words shown. */
+export function wordsReduce(s: WordsUi, a: WordsAction): WordsUi {
+  const busy = s.reading || s.adding;
+  switch (a.type) {
+    case "type":
+      return busy ? s : { ...s, text: a.text, proposal: null, problem: null, added: null };
+    case "read":
+      return busy ? s : { ...s, reading: true, proposal: null, problem: null, added: null };
+    case "proposed":
+      return { ...s, reading: false, proposal: a.proposal, problem: null };
+    case "refused":
+      return { ...s, reading: false, proposal: null, problem: a.message };
+    case "cancel":
+      return s.adding ? s : { ...s, proposal: null, problem: null };
+    case "add":
+      return busy || !s.proposal ? s : { ...s, adding: true, problem: null };
+    // Added: the card and the words go, since they are now a routine in the list.
+    case "added":
+      return { ...WORDS_START, added: a.name };
+    // Not added: the card stays with why, so the owner can add it again or cancel.
+    case "addFailed":
+      return { ...s, adding: false, problem: a.message };
+    case "reset":
+      return WORDS_START;
+  }
+}
+
+/** What is wrong with the words before anything is sent, or null: none, or more than a routine's name may be, counted as the package
+ *  counts a name (code points). */
+export function wordsProblem(text: string): string | null {
+  const words = text.trim();
+  if (!words) return t("routines.words.empty");
+  if ([...words].length > MAX_WORDS) return t("routines.words.too_long", { max: MAX_WORDS });
+  return null;
+}
+
+/** The answer of a request the page may no longer want: what it answered, or its refusal's code and words. */
+export type Answer<T> = { ok: true; value: T } | { ok: false; code: string; message: string };
+
+export async function answerOf<T>(call: () => Promise<T>): Promise<Answer<T>> {
+  try {
+    return { ok: true, value: await call() };
+  } catch (e) {
+    const why = unavailable(e);
+    return why.kind === "unavailable" ? { ok: false, code: why.code, message: why.message } : { ok: false, code: "internal", message: "" };
+  }
+}
+
+/** A counter of turns: each request takes one, and its answer counts only while no later turn was taken. A workspace switch, the
+ *  page closing or a newer request takes a turn, so an answer from before is dropped (rules 1 and 5). */
+export class Turns {
+  private n = 0;
+  take(): () => boolean {
+    const turn = ++this.n;
+    return () => this.n === turn;
+  }
+  /** Drops every answer on its way. */
+  drop(): void {
+    this.n += 1;
+  }
+}
+
+// ---- the last run -------------------------------------------------------------------------------------------------------
+
+/** When a run was, in the viewer's own zone (`zone` is for tests, which keep off the host's), with the date and the 24-hour clock. */
+export function runTime(at: number, zone?: string): string {
+  const tag = lang() === "en" ? "en-GB" : locale();
+  return new Intl.DateTimeFormat(tag, { timeZone: zone, day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(at * 1000));
+}
+
+/** A routine's last run as its row says it: the words, whether it went badly (Failed, Missed, or the read failed), and the job See
+ *  the run opens. Never ran and could not be read are two lines; a row the runtime keeps no runs for (a schedule) has none. */
+export function lastRunLine(lastRun: RoutineRow["lastRun"], zone?: string): { text: string; bad: boolean; job: string | null } | null {
+  if (lastRun === undefined) return null;
+  if (lastRun === null) return { text: t("routines.last.never"), bad: false, job: null };
+  if (lastRun === "unknown") return { text: t("routines.last.unknown"), bad: true, job: null };
+  const when = runTime(lastRun.at, zone);
+  const why = (lastRun.reason && runReasonWords(lastRun.reason)) || t("routines.run.why.other");
+  const text =
+    lastRun.status === "done" ? t("routines.last.done", { when })
+      : lastRun.status === "failed" ? t("routines.last.failed", { when, why })
+        : lastRun.status === "skipped" ? t("routines.last.skipped", { when, why })
+          : lastRun.status === "missed" ? t("routines.last.missed", { when })
+            : t("routines.last.running", { when });
+  return { text, bad: lastRun.status === "failed" || lastRun.status === "missed", job: lastRun.job };
+}
+
+// ---- Run it again -------------------------------------------------------------------------------------------------------
+
+/** How a press of Run it again went: the run, a refusal in words, or a lost answer, when it may have started. */
+export type RunOutcome =
+  | { kind: "ran"; run: RoutineLastRun }
+  | { kind: "refused"; code: string; message: string }
+  | { kind: "lost"; message: string };
+
+/** Refusals that do not say whether the run started: the answer was lost on the way. */
+const LOST = new Set(["unavailable", "offline", "disconnected", "timeout", "unknown", "internal"]);
+
+/** The presses of Run it again, keyed by workspace and routine (rule 5). One press is on its way per routine at a time, so a double
+ *  press starts one run; a press whose answer was lost keeps its id, so pressing again is the same press, which the runtime runs at
+ *  most once (rule 3); an answer from a press the page dropped (a workspace switch) is not applied (rule 1). */
+export class RunPresses {
+  private busy = new Set<string>();
+  private kept = new Map<string, string>();
+  /** Moves on at each reset: a press from an older generation was for a page that is gone. */
+  private generation = 0;
+  constructor(private readonly newId: () => string) {}
+
+  private static key(shop: string | null, routine: string): string {
+    return JSON.stringify([shop, routine]);
+  }
+
+  /** Whether a press of this routine is on its way. */
+  running(shop: string | null, routine: string): boolean {
+    return this.busy.has(RunPresses.key(shop, routine));
+  }
+
+  /** Forgets every press on its way and every kept id: another workspace is shown, or the page closed. */
+  reset(): void {
+    this.generation += 1;
+    this.busy.clear();
+    this.kept.clear();
+  }
+
+  /** Presses Run it again: `busy` while one is already on its way for this routine, `dropped` when the page reset before the
+   *  answer, else how it went. */
+  async press(shop: string | null, routine: string, call: (press: string) => Promise<{ run: RoutineLastRun }>): Promise<RunOutcome | "busy" | "dropped"> {
+    const key = RunPresses.key(shop, routine);
+    if (this.busy.has(key)) return "busy";
+    const press = this.kept.get(key) ?? this.newId();
+    const generation = this.generation;
+    this.busy.add(key);
+    const answer = await answerOf(() => call(press));
+    // The reset already cleared this press's flag and kept ids, and a newer press of the same routine may hold the flag now.
+    if (generation !== this.generation) return "dropped";
+    this.busy.delete(key);
+    if (answer.ok) {
+      this.kept.delete(key);
+      return { kind: "ran", run: answer.value.run };
+    }
+    if (LOST.has(answer.code)) {
+      this.kept.set(key, press);
+      return { kind: "lost", message: t("routines.run.lost") };
+    }
+    this.kept.delete(key);
+    return { kind: "refused", code: answer.code, message: answer.message || t("routines.run.refused", { why: t("routines.run.why.other") }) };
+  }
+}

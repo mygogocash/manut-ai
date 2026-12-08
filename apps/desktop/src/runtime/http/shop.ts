@@ -26,6 +26,7 @@ import type { ShopRow } from "../../lib/protocol";
 import { decodeApprovals, type ShopApproval } from "./approvals";
 import type { ApiSession, Answer } from "./session";
 import { isObj } from "../../lib/guards";
+import { RUN_STATUSES, type RunStatus } from "../routines";
 
 /** One member's run of a task (an attempt, apps/api task-object.ts), as the task's export keeps it. */
 export interface ShopAttempt {
@@ -108,6 +109,18 @@ export interface TeamRoutine {
   allowance: { from: string; to: string; timeZone: string; grantedAt: number } | null;
   /** whether the API would take a grant: a reply routine whose trigger is a window crossing midnight. False when it did not say. */
   allowable: boolean;
+  /** its newest run as the API listed it (item 237t), null when it has never run, and "unknown" when the API sent none or one this
+   *  build cannot read. A read kept from before the field existed has none, which is read as "unknown" too. */
+  lastRun?: TeamRun | null | "unknown";
+}
+
+/** One run of a routine (`RoutineRun` in apps/api/src/routine-store.ts): its status, the instant it was meant for in ms, why as a code,
+ *  and the job's task once one started. */
+export interface TeamRun {
+  status: RunStatus;
+  instant: number;
+  reason: string | null;
+  taskId: string | null;
 }
 
 /** One of Buddy's first-week questions the owner has not answered, as an owner session's `GET /v1/routines` lists it (item 238a,
@@ -467,9 +480,27 @@ export function decodeTeamRoutines(json: unknown, unreadable: unknown[]): TeamRo
       trigger: isObj(v.trigger) ? v.trigger : null,
       allowance: decodeAllowance(v.allowance),
       allowable: v.allowable === true,
+      lastRun: decodeRun(v.lastRun),
     });
   }
   return routines;
+}
+
+/** A run's reason and task as the API keeps them: a code, and a task id (`routine-store.ts`'s own checks). */
+const RUN_CODE = /^[a-z][a-z0-9_]{0,63}$/;
+const RUN_TASK = /^[A-Za-z0-9._:-]{1,256}$/;
+
+/** A routine's last run as the API lists it: null for never, and "unknown" for anything this build cannot read whole, so a run it
+ *  cannot read is never shown as one that did not happen. */
+export function decodeRun(v: unknown): TeamRun | null | "unknown" {
+  if (v === null) return null;
+  if (!isObj(v)) return "unknown";
+  const status = RUN_STATUSES.find((one) => one === v.status);
+  const instant = ms(v.instant);
+  if (!status || instant === null) return "unknown";
+  const reason = typeof v.reason === "string" && RUN_CODE.test(v.reason) ? v.reason : null;
+  const taskId = typeof v.taskId === "string" && RUN_TASK.test(v.taskId) ? v.taskId : null;
+  return { status, instant, reason, taskId };
 }
 
 /** A routine's night-replies allowance as the API lists it, or null for none, one taken back, one for a scope this build does not

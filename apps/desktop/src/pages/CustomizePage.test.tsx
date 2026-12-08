@@ -12,7 +12,8 @@ import type { MemoryFact } from "../runtime/memory";
 import type { RoutineRow } from "../runtime/routines";
 import { MockHost, MockRuntime } from "../runtime/mock";
 import { HELPED_SHOP, OWN_SHOP } from "../runtime/mock/shops";
-import { CustomizeView, type MemoryPaneProps, type RoutinesPaneProps } from "./CustomizePage";
+import { CustomizeView, type MemoryPaneProps, type RoutinesPaneProps, type WordsPaneProps } from "./CustomizePage";
+import { WORDS_START, type WordsUi } from "./routineWords";
 import { pinComputerZone } from "../lib/zone";
 import { LOADING, type Load } from "./load";
 import { createStore } from "../state/store";
@@ -74,6 +75,7 @@ const routinesPane = (state: Load<RoutineRow[]>, over: Partial<RoutinesPaneProps
   onNight: noop,
   ...over,
 });
+const wordsPane = (ui: Partial<WordsUi> = {}): WordsPaneProps => ({ ui: { ...WORDS_START, ...ui }, dispatch: noop, onRead: noop, onAdd: noop });
 const form = (over: Partial<RoutineForm> = {}): RoutineForm => ({ ...FORM_START, weekdays: [...FORM_START.weekdays], ...over });
 
 function draw(memory: MemoryPaneProps, routines: RoutinesPaneProps, entries: { automations?: { count: number; open: () => void }; plugins?: { open: () => void } } = {}) {
@@ -192,11 +194,15 @@ describe("the board, as the canvas draws it, on the demo runtime", () => {
     expect(html).toMatch(/aria-label="Answer order-status questions"/);
   });
 
-  it("says a new routine in your own words needs a model, so it says not yet", async () => {
-    const text = words(between(await drawDemo(), "routines-words"));
+  it("offers a box to say a new routine in your own words, labelled, with its example, and no card until Manut answers", async () => {
+    const r = await demo();
+    const html = draw(memoryPane(ready(await factsOf(r))), routinesPane(ready(await routinesOf(r)), { words: wordsPane() }));
+    const text = words(between(html, "routines-words"));
     expect(text).toContain("Say a new one in your own words, for example: every Friday, post where tomorrow's market stall will be.");
-    expect(text).toContain("Not yet");
-    expect(text).toContain("needs a model");
+    expect(html).toMatch(/<label class="vh" for="routine-words">A new routine, in your own words<\/label>/);
+    expect(html).not.toContain('data-testid="routine-card"');
+    // In Practice the words are read, so the "needs a model" line is not drawn: that is the connected runtime's answer to a read.
+    expect(text).not.toContain("needs a model");
   });
 });
 
@@ -1143,5 +1149,58 @@ describe("Memory's doubts (item 237w), as the StatesSafety board draws them", ()
     expect(words(overruled)).toContain("Not used You picked the other one");
     expect(count(overruled, 'data-testid="fact-forget"')).toBe(1);
     expect(count(overruled, "<button")).toBe(1);
+  });
+});
+
+describe("item 237t: the card, the last run and Run it again, as drawn", () => {
+  const RUN = { running: [] as string[], onRun: noop, onSee: noop, note: null };
+  const row = async (over: Partial<RoutineRow>) => ({ ...(await routinesOf(await demo()))[0]!, ...over });
+
+  it("draws the card Manut answered with, saying a routine that sends asks each time it runs, with Add and the safe Cancel", () => {
+    const proposal = { name: "Every Friday post the stall", action: "send" as const, trigger: { kind: "weekly" as const, weekdays: [5], at: "16:00" }, when: "Every Friday at 16:00", timeZone: "Asia/Bangkok", asksFirst: true };
+    const html = draw(memoryPane(ready([])), routinesPane(ready([]), { words: wordsPane({ text: proposal.name, proposal }) }));
+    const card = between(html, "routine-card");
+    expect(html).toMatch(/role="group" aria-label="Check this routine before it is added" data-testid="routine-card"/);
+    expect(words(between(card, "routine-card-when", "routine-card-what"))).toContain("Every Friday at 16:00");
+    expect(words(between(card, "routine-card-what", "routine-card-asks"))).toContain("Every Friday post the stall");
+    expect(words(between(card, "routine-card-asks", "routine-card-add"))).toContain("Each time it runs, it asks you before it replies, sends, posts, pays or deletes anything.");
+    expect(card).toMatch(/autofocus=""[^>]*data-testid="routine-card-cancel"|data-testid="routine-card-cancel"[^>]*autofocus/i);
+    const brief = draw(memoryPane(ready([])), routinesPane(ready([]), { words: wordsPane({ proposal: { ...proposal, action: "brief", asksFirst: false } }) }));
+    expect(words(between(brief, "routine-card-asks", "routine-card-add"))).toContain("It only drafts: nothing leaves without you.");
+  });
+
+  it("holds the card's buttons while the add is on its way, and says why it was not added", () => {
+    const proposal = { name: "x", action: "brief" as const, trigger: { kind: "daily" as const, at: "09:00" }, when: "Every day at 09:00", timeZone: "Asia/Bangkok", asksFirst: false };
+    const html = draw(memoryPane(ready([])), routinesPane(ready([]), { words: wordsPane({ proposal, adding: true, problem: "Not added." }) }));
+    expect(html).toMatch(/disabled=""[^>]*data-testid="routine-card-add"/);
+    expect(words(between(html, "routine-words-problem"))).toContain("Not added.");
+  });
+
+  it("draws each row's last run, See the run for a run with a job, and Run it again once it has run, Run now before", async () => {
+    const ran = await row({ lastRun: { status: "done", at: NOW / 1000, reason: null, job: "routine-run-1" } });
+    const html = draw(memoryPane(ready([])), routinesPane(ready([ran]), { run: RUN, viewerZone: "Asia/Bangkok" }));
+    expect(words(between(html, "routine-last", "routine-run"))).toContain("Ran 22 Nov, 10:00 See the run");
+    expect(html).toContain(`aria-label="Run it again: ${ran.name}"`);
+    const never = draw(memoryPane(ready([])), routinesPane(ready([await row({ lastRun: null })]), { run: RUN }));
+    expect(words(between(never, "routine-last", "routine-run"))).toContain("Not run yet");
+    expect(never).not.toContain('data-testid="routine-see-run"');
+    expect(words(between(never, "routine-run", "routine-switch"))).toContain("Run now");
+  });
+
+  it("draws a failed run and an unreadable one as bad lines, and offers no run on a paused routine or a schedule", async () => {
+    const failed = await row({ lastRun: { status: "failed", at: NOW / 1000, reason: "job_error", job: null } });
+    const html = draw(memoryPane(ready([])), routinesPane(ready([failed]), { run: RUN, viewerZone: "Asia/Bangkok" }));
+    expect(html).toMatch(/class="small last bad" data-testid="routine-last">Failed 22 Nov, 10:00: the job stopped with an error/);
+    expect(draw(memoryPane(ready([])), routinesPane(ready([await row({ lastRun: "unknown" })]), { run: RUN }))).toContain("Could not read the last run");
+    expect(draw(memoryPane(ready([])), routinesPane(ready([await row({ enabled: false })]), { run: RUN }))).not.toContain('data-testid="routine-run"');
+    expect(draw(memoryPane(ready([])), routinesPane(ready([await row({ removable: false, lastRun: undefined })]), { run: RUN }))).not.toContain('data-testid="routine-run"');
+  });
+
+  it("holds Run it again while its press is on its way, and says what came of it in the row", async () => {
+    const r = await row({ lastRun: null });
+    const busy = draw(memoryPane(ready([])), routinesPane(ready([r]), { run: { ...RUN, running: [r.id] } }));
+    expect(busy).toMatch(/disabled=""[^>]*data-testid="routine-run"/);
+    const lost = draw(memoryPane(ready([])), routinesPane(ready([r]), { run: { ...RUN, note: { routine: r.id, text: "We could not confirm it started.", bad: true } } }));
+    expect(lost).toMatch(/role="alert" data-testid="routine-run-note">We could not confirm it started./);
   });
 });

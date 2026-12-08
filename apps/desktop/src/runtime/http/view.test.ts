@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { setLang } from "../../i18n";
 import { decodeApprovals, type ShopApproval } from "./approvals";
-import type { ShopAction, ShopSchedule, ShopSnapshot, ShopTask } from "./shop";
+import type { ShopAction, ShopSchedule, ShopSnapshot, ShopTask, TeamRoutine } from "./shop";
 import { approvalJson, OPTIONS, type ApprovalOver } from "./testkit";
 import { actionText, attentionRows, automationRows, cronOf, pendingAsks, stateText, taskOpen, team, TEAM, threadRows } from "./view";
 
@@ -254,5 +254,24 @@ describe("schedules as automations", () => {
       },
       expect.objectContaining({ id: "sched-2", enabled: false, paused: true, next_run_at: null, created_at: null }),
     ]);
+  });
+});
+
+describe("a team routine's last run on the Automations page (item 237t)", () => {
+  const routine = (lastRun: TeamRoutine["lastRun"]): TeamRoutine => ({ id: "rt-1", name: "Morning brief", action: "brief", member: "ton", when: "Every day at 08:00", timeZone: "Asia/Bangkok", asksFirst: false, paused: false, next: null, trigger: { kind: "daily", at: "08:00" }, allowance: null, allowable: false, lastRun });
+  const last = (lastRun: TeamRoutine["lastRun"]) => {
+    const row = automationRows(snap({ schedules: [], routines: [routine(lastRun)] }))[0]!;
+    return [row.last_run_at, row.last_status];
+  };
+
+  it("keeps a run that ended done or failed, rather than dropping it", () => {
+    expect(last({ status: "done", instant: T0, reason: null, taskId: "t1" })).toEqual([T0 / 1000, "done"]);
+    expect(last({ status: "failed", instant: T0, reason: "job_error", taskId: null })).toEqual([T0 / 1000, "failed"]);
+  });
+
+  it("says nothing for a run that was skipped, missed or is running, one never made, or one it cannot read: none is a failure", () => {
+    for (const status of ["skipped", "missed", "running"] as const) expect(last({ status, instant: T0, reason: null, taskId: null })).toEqual([null, null]);
+    expect(last(null)).toEqual([null, null]);
+    expect(last("unknown")).toEqual([null, null]);
   });
 });

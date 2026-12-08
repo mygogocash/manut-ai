@@ -10,7 +10,7 @@ import { SESSIONS_ENTRY } from "../sessions/entry";
 import { teamKey, teamLasts, type RuntimeAdapter } from "../runtime";
 import { factTextRefusal, type MemoryFact } from "../runtime/memory";
 import type { ActivityEvent, Job, JobNextAct, JobRow, OlderState, TeamState } from "../runtime/mission";
-import type { NewRoutine, RoutineRow } from "../runtime/routines";
+import type { NewRoutine, RoutineLastRun, RoutineProposal, RoutineRow } from "../runtime/routines";
 import { heldFiles, promptText } from "../chat/parts/attachFiles";
 import { findTokens, toWire } from "../chat/parts/skillTokens";
 import { forBots, type ResumeSnap } from "../app/resume";
@@ -218,6 +218,10 @@ export interface Actions {
   routineRemove(shop: string | null, routine: string, approval?: string): Promise<{ routine: string }>;
   routineAllowNightReplies(shop: string | null, routine: string): Promise<{ routine: RoutineRow }>;
   routineStopNightReplies(shop: string | null, routine: string): Promise<{ routine: RoutineRow }>;
+  /** the owner's words read as a routine to confirm; nothing is kept (item 237t) */
+  routinePropose(shop: string | null, words: string): Promise<{ proposal: RoutineProposal }>;
+  /** Run it again: one run per press (item 237t) */
+  routineRun(shop: string | null, routine: string, press: string): Promise<{ run: RoutineLastRun }>;
   /** The Artifacts page (item 83): the shop's public links, and a publish or a removal of one by the id of the ask the person
    *  settled with a yes (src/runtime/artifactAsks.ts). Nothing else can publish or remove a link. */
   artifactsList(): Promise<OpMap["artifacts.list"]["result"]>;
@@ -1627,6 +1631,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     routineRemove: (shop, routine, approval) => bridge.request("routine.remove", { shop, routine, approval }),
     routineAllowNightReplies: (shop, routine) => bridge.request("routine.allowNightReplies", { shop, routine }),
     routineStopNightReplies: (shop, routine) => bridge.request("routine.stopNightReplies", { shop, routine }),
+    routinePropose: (shop, words) => bridge.request("routine.propose", { shop, words }),
+    routineRun: (shop, routine, press) => bridge.request("routine.run", { shop, routine, press }),
     artifactsList: () => bridge.request("artifacts.list", {}),
     updatesList: (before) => bridge.request("updates.list", before === undefined ? {} : { before }),
     updatesSummary: () => bridge.request("updates.summary", {}),

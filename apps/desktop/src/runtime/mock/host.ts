@@ -9,7 +9,7 @@
 import { buddyPrompt } from "@manut/agent-prompts";
 import { maskSecrets } from "@manut/mask-secrets";
 import { InMemoryApprovalStore, openTransition, decideTransition, grantAllowance, revokeAllowance, type ApprovalRecord, type StandingAllowance } from "@manut/approval-core";
-import { createRoutine, describeTrigger, nextRun, type Routine } from "@manut/routine-rules";
+import { createRoutine, describeTrigger, nextRun, type ActionKind, type Routine } from "@manut/routine-rules";
 import {
   MAX_FACTS,
   MAX_TEXT,
@@ -43,7 +43,8 @@ import type { NodeSessionResult } from "../../harness/session";
 import { firstWords, type ThreadEvent, type ThreadOps } from "../../threads/types";
 import type { MemoryFact, MemorySource } from "../memory";
 import type { ActivityEvent, Job, JobNextAct, JobStage, PausedJob, TeamState } from "../mission";
-import { MAX_ROUTINES, newRoutineRefusal, type NewRoutineRefusal, type RoutineRow } from "../routines";
+import { MAX_ROUTINES, MAX_WORDS, newRoutineRefusal, type NewRoutineRefusal, type RoutineLastRun, type RoutineRow } from "../routines";
+import { proposeFromWords, type WordsRefusal } from "./routineWords";
 import {
   ACTIVITY_KEPT_MONTHS,
   ACTIVITY_SEED,
@@ -75,7 +76,7 @@ import { AgentBuddy, fileLine, NO_AGENTS, pageKeeping, type BuddyLine, type Budd
 import { aiChoice, ChoosingBuddy, KeyBuddy, onAiChoice } from "../ownKey";
 import { bytesOf } from "../../sessions/attach";
 import { getHost } from "../../sessions/host";
-import { t } from "../../i18n";
+import { t, type Key } from "../../i18n";
 import { OpError } from "../opError";
 
 export { OpError } from "../opError";
@@ -119,7 +120,8 @@ export const NEXT_DONE_MAX = 1_000;
 interface JobAsk {
   job: string;
   tool: string;
-  why: "retry" | "restart";
+  /** what the ask is for: a failed send tried again, a stopped job started again, or a routine's run whose work asks first */
+  why: "retry" | "restart" | "routine";
 }
 
 /** Whether a step of a job's trace sends something out of the app (an email, a message, a post): such a step never runs again
@@ -199,7 +201,23 @@ interface StoredRoutine {
   /** the owner's night-replies allowance, off until granted. Practice only remembers it: nothing is ever sent in Practice, so
    *  this never settles a reply, it only lets the page show how the real switch behaves. */
   allowance?: StandingAllowance;
+  /** its newest run (item 237t), absent until it first runs. Practice's routines run only when the owner presses Run it again. */
+  lastRun?: RoutineLastRun;
 }
+
+/** The owner's Run it again presses Practice remembers, so the same press delivered twice answers the run it started (rule 3). */
+const RUN_PRESSES_MAX = 100;
+
+/** What Practice's reader says when it cannot read the words as a routine. */
+const WORDS_REFUSAL: Readonly<Record<WordsRefusal, Key>> = {
+  empty: "routines.words.empty",
+  too_long: "routines.words.too_long",
+  unclear_when: "routines.words.unclear_when",
+  unclear_what: "routines.words.unclear_what",
+};
+
+/** Whose job a routine's run is in Practice, by its kind of work, as the API gives each kind to a member (routine-setup.ts). */
+const RUN_MEMBER: Readonly<Record<ActionKind, string>> = { reply: "nam", send: "pim", draft: "pim", brief: "ton", pay: "ton", delete: "ton" };
 
 /** A folder chat's or thread's turn runs under its own key; its events go out as the bot's, tagged `session`. */
 const turnKey = (bot: string, session: string) => `${bot}\u0000${session}`;
@@ -253,6 +271,7 @@ export class MockHost {
   private consumedRemovals = new Set<string>();
   /** The team's routines, in the order they were made. */
   private routines: StoredRoutine[] = [];
+  private runPresses = new Map<string, RoutineLastRun>();
   /** Practice's sample shops (shops.ts): the one every page shows, and their requests still waiting, by request id. */
   private shop = OWN_SHOP;
   private shopAsks = new Map<string, WaitingAsk>();
@@ -375,6 +394,7 @@ export class MockHost {
     this.google = new PracticeGoogle(boot, readPracticeGoogleStart());
     this.consent = new PracticeConsent(OWN_SHOP, boot);
     this.answerStyle = new PracticeAnswerStyle(OWN_SHOP, HELPED_SHOP, boot);
+    this.runPresses = new Map();
     this.routines = ROUTINE_SEED.map((input) => {
       const made = createRoutine(input);
       if (!made.ok) throw new Error(`the staged routine "${input.name}" was refused: ${made.reason}`);
@@ -698,7 +718,8 @@ export class MockHost {
   /** A step that sends asks the owner again, with a new request of its own (flows/approvals.md: never an earlier answer). */
   private askForJob(job: Job, tool: string, why: JobAsk["why"], at: number): void {
     const request = this.nextId("job-ask");
-    const ask = ownAsk(job.bot, /post/i.test(tool) ? "public_post" : "message", request, t("job.practice.ask", { title: job.title }), at);
+    const words = why === "routine" ? t("routines.run.ask", { title: job.title }) : t("job.practice.ask", { title: job.title });
+    const ask = ownAsk(job.bot, /post/i.test(tool) ? "public_post" : "message", request, words, at);
     this.shopAsks.set(request, ask);
     this.jobAsks.set(request, { job: job.id, tool, why });
     this.moveJob(job, "proposed", at);
@@ -720,6 +741,11 @@ export class MockHost {
         job.trace.push({ tool: asked.tool, found: t("job.practice.again"), ms: 0, costSatang: null, tokens: null, result: "running" });
         this.moveJob(job, "working", at);
       } else this.moveJob(job, "cancelled", at);
+      return;
+    }
+    // A routine's run that asked first: no sends nothing, and the run's job ends cancelled.
+    if (asked.why === "routine" && !yes) {
+      this.moveJob(job, "cancelled", at);
       return;
     }
     if (yes) {
@@ -825,7 +851,8 @@ export class MockHost {
 
   /** A routine as the runtime reports it now. A routine that is off has no next run, and the package gives none to an event
    *  (stock); it counts milliseconds and the protocol seconds. */
-  private routineView({ routine, enabled, allowance }: StoredRoutine): RoutineRow {
+  private routineView(stored: StoredRoutine): RoutineRow {
+    const { routine, enabled, allowance } = stored;
     const next = enabled ? nextRun(routine, this.nowMs()) : null;
     const on = allowance && allowance.revokedAt === undefined ? allowance : null;
     const grant = this.grantNight(routine);
@@ -842,7 +869,49 @@ export class MockHost {
       nightReplies: on && { from: on.window.from, to: on.window.to, timeZone: on.window.timeZone, since: on.grantedAt / 1000 },
       nightRepliesAllowable: grant !== null,
       nightWindow: grant && { from: grant.window.from, to: grant.window.to },
+      lastRun: stored.lastRun ? { ...stored.lastRun } : null,
     };
+  }
+
+  /** Run it again (item 237t): the routine's run now, as a Practice job of its member. Work that asks first (a reply, a send, a
+   *  payment, a delete) puts its ask in Needs you through the same Practice ask a job's send raises, and nothing goes until the
+   *  owner answers it; a brief or a draft is drafted at once. A press already done answers its run again and starts nothing; a
+   *  routine that is off, or whose member a pause holds, is refused with nothing written. */
+  private runRoutine(id: unknown, press: unknown): { run: RoutineLastRun } {
+    const key = this.needText(id, "routine");
+    const pressed = this.needText(press, "press");
+    const done = this.runPresses.get(pressed);
+    if (done) return { run: { ...done } };
+    const stored = this.routines.find((r) => r.routine.id === key);
+    if (!stored) throw new OpError("not_found", "No such routine.");
+    if (!stored.enabled) throw new OpError("routine_paused", t("routines.run.refused", { why: t("routines.run.why.routine_paused") }));
+    const { routine } = stored;
+    const bot = RUN_MEMBER[routine.action];
+    this.refusePaused(bot);
+    const at = this.now();
+    const job: Job = {
+      id: this.nextId("routine-run"),
+      title: routine.name,
+      bot,
+      stage: "working",
+      at,
+      goal: routine.name,
+      again: null,
+      steps: [{ stage: "working", at }],
+      summary: t("routines.run.practice"),
+      recipients: [],
+      costSatang: 0,
+      tookSeconds: 0,
+      trace: [{ tool: "routine.practice", found: t("routines.run.practice"), ms: 0, costSatang: null, tokens: null, result: "pass" }],
+    };
+    this.jobs.push(job);
+    if (routine.asksFirst) this.askForJob(job, routine.action === "send" ? "post" : routine.action, "routine", at);
+    else this.moveJob(job, "drafted", at);
+    const run: RoutineLastRun = { status: "done", at, reason: null, job: job.id };
+    stored.lastRun = run;
+    this.runPresses.set(pressed, run);
+    if (this.runPresses.size > RUN_PRESSES_MAX) this.runPresses.delete(this.runPresses.keys().next().value!);
+    return { run: { ...run } };
   }
 
   /** What approval-core would grant on this routine now, or null when it would refuse (a routine that does not reply, or whose
@@ -1742,6 +1811,14 @@ export class MockHost {
         this.routines.push(stored);
         return { routine: this.routineView(stored) };
       }),
+    // Practice has no model either: its own reader stands in for one (routineWords.ts), and what it cannot read it says.
+    "routine.propose": (p) =>
+      this.atTeam(p.shop, ROUTINES_WORDS, () => {
+        const read = proposeFromWords(typeof p.words === "string" ? p.words : "");
+        if (!read.ok) throw new OpError(read.reason, t(WORDS_REFUSAL[read.reason], { max: MAX_WORDS }));
+        return { proposal: read.proposal };
+      }),
+    "routine.run": (p) => this.atTeam(p.shop, ROUTINES_WORDS, () => this.runRoutine(p.routine, p.press)),
     "routine.pause": (p) => this.atTeam(p.shop, ROUTINES_WORDS, () => ({ routine: this.switchRoutine(p.routine, false) })),
     "routine.resume": (p) => this.atTeam(p.shop, ROUTINES_WORDS, () => ({ routine: this.switchRoutine(p.routine, true) })),
     // Removing a routine takes the same exact ask as the connected runtime's (item 238b): opened by Customize's Remove question,

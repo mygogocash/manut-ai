@@ -79,7 +79,7 @@ import { budgetHandlers } from "./budget";
 import { answerStyleHandlers } from "./answerStyle";
 import { consentHandlers } from "./consent";
 import { googleHandlers } from "./google";
-import { shopRoutines, teamRoutineRow } from "./customize";
+import { lastRunRow, shopRoutines, teamRoutineRow } from "./customize";
 import { closingFor, helperNames, RECENT_PATH, recentOf, type AskedOf, type DecidedContext } from "./decided";
 import { DeviceWatch, readDevices } from "./devices";
 import { FEED_DEBOUNCE_MS, FEED_TICKET_PATH, feedUrl, ShopFeeds, ticketOf, type Look, type OpenSocket } from "./feed";
@@ -96,9 +96,9 @@ import { chatLinkHandlers } from "./chatLinks";
 import { updateHandlers } from "./updates";
 import { isShopTemplateId, MADE_SHOPS_LIMIT, shopNameOf, type MakeShopRefusal } from "../makeShop";
 import type { OlderState, TeamState } from "../mission";
-import { MAX_ROUTINES, newRoutineRefusal, problemWords, triggerBody, type RoutineRow } from "../routines";
+import { MAX_ROUTINES, newRoutineRefusal, problemWords, RUN_PRESS, runReasonWords, triggerBody, type RoutineLastRun, type RoutineRow } from "../routines";
 import type { ApiSession, SignInState } from "./session";
-import { decodeTeam, decodeTeamRoutines, ROSTER_ORDER, readShop, readTaskPage, type ReadFailure, type ShopPart, type ShopRead, type ShopSnapshot, type ShopTeam, type ShopWork, type TeamRoutine } from "./shop";
+import { decodeRun, decodeTeam, decodeTeamRoutines, ROSTER_ORDER, readShop, readTaskPage, type ReadFailure, type ShopPart, type ShopRead, type ShopSnapshot, type ShopTeam, type ShopWork, type TeamRoutine } from "./shop";
 import { departureOf, listShops, ShopSessions, type Departure, type Left, type ShopAnswer } from "./shops";
 import { attentionRows, automationRows, memberName, onTeam, pendingAsks, routineRows, taskOpen, team, TEAM, threadRows } from "./view";
 import { activityOf, jobOf, jobRows, redoRefusal, teamStateOf } from "./work";
@@ -200,6 +200,14 @@ const ROUTINE_REMOVAL_DECISION_PATH = "/v1/routines/removal/decision";
 const routineWords = (code: string): string | null => (code === "full" ? t("routines.err.full", { max: MAX_ROUTINES }) : problemWords(code));
 /** The owner's night-replies allowance on a routine (item 237j): turned on, and taken back. */
 const ALLOW_ROUTINE_PATH = "/v1/routines/allowance";
+/** Run it again (item 237t): the owner's route, with exactly `{ routineId, press }`. */
+const RUN_ROUTINE_PATH = "/v1/routines/run";
+/** What the API's refusals of Run it again say: still running, or the hold that kept it from starting. */
+const runWords = (code: string): string | null => {
+  if (code === "running") return t("routines.run.running");
+  const why = runReasonWords(code);
+  return why === null ? null : t("routines.run.refused", { why });
+};
 const REVOKE_ROUTINE_PATH = "/v1/routines/allowance/revoke";
 /** What the API's two refusals of a grant say in words of the owner's: the routine does not reply, or does not run at night. */
 const allowanceWords = (code: string): string | null =>
@@ -1499,6 +1507,26 @@ export class HttpHost {
     return teamRoutineRow(routine);
   }
 
+  /** Run it again (item 237t): `POST /v1/routines/run` with exactly `{ routineId, press }`, for a routine the read lists for `shop`.
+   *  The press is the idempotency key, so sending it again after a lost answer is the same run. The answer is the run as it ended,
+   *  put on the routine in the kept read so the list shows it at once; anything else is refused in words, a hold by its reason. */
+  private async runRoutineNow(p: OpMap["routine.run"]["params"]): Promise<{ run: RoutineLastRun }> {
+    this.noTeam(p.shop);
+    const { shop, work } = this.ownedTeam(p.shop);
+    const routineId = p.routine;
+    if (typeof routineId === "string" && !work.routines.some((r) => r.id === routineId) && work.schedules.some((x) => x.id === routineId)) {
+      throw new OpError("not_yet", t("rt.notRoutine"));
+    }
+    if (typeof routineId !== "string" || !work.routines.some((r) => r.id === routineId)) throw notFound();
+    if (typeof p.press !== "string" || !RUN_PRESS.test(p.press)) throw new OpError("bad_request", t("rt.change.refused"));
+    const json = (await this.change(shop, RUN_ROUTINE_PATH, { routineId, press: p.press }, runWords)) as { run?: unknown } | null;
+    const run = decodeRun(json?.run);
+    // An answer that is no run is never shown as one: the read that follows says what the API holds.
+    if (run === null || run === "unknown") throw new OpError("unavailable", t("rt.change.unreadable"));
+    this.showTeam(shop.id, (w) => ({ ...w, routines: w.routines.map((r) => (r.id === routineId ? { ...r, lastRun: run } : r)) }));
+    return { run: lastRunRow(run) as RoutineLastRun };
+  }
+
   /** A person in no shops has no team to give routines to: only their own sign-in's schedules, which no session changes. The API
    *  answers a person's own sign-in 404, so nothing is sent for it. */
   private noTeam(named: unknown): void {
@@ -2202,6 +2230,14 @@ export class HttpHost {
       "routine.allowNightReplies": async (p) => ({ routine: await this.allowNightReplies(p.shop, p.routine, true) }),
       "routine.stopNightReplies": async (p) => ({ routine: await this.allowNightReplies(p.shop, p.routine, false) }),
       "routine.remove": (p) => this.removeRoutine(p),
+      // The connected runtime has no model to read the owner's words with until row 304b: it says so, for a team the person owns,
+      // and never makes a card up.
+      "routine.propose": async (p) => {
+        this.noTeam(p.shop);
+        this.ownedTeam(p.shop);
+        throw new OpError("needs_model", t("routines.wordsNotYet"));
+      },
+      "routine.run": (p) => this.runRoutineNow(p),
       // Customize › Connections: the shop's vault and outposts, with the owner's session (connections.ts).
       ...connectionHandlers(this.ownerLink()),
       // Customize › Connections: the shop's Google Sheet for Ton's books, with the owner's session (google.ts). A month Ton asked

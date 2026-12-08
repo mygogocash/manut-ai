@@ -58,6 +58,35 @@ export interface RoutineRow {
   /** the night the owner would agree to, from the routine's own window, for the words of the confirm before the allowance exists
    *  (`when` says only where a night starts, not where it ends). null when the routine is not allowable. */
   nightWindow: { from: string; to: string } | null;
+  /** how its newest run went (item 237t): the run, `null` when it has never run, or `"unknown"` when the runtime could not read it
+   *  (an API that sends none, or one this build cannot read), which the page says differently from never. Left out for a row that
+   *  has no runs the runtime can report (a shop schedule), which the page shows no line for. */
+  lastRun?: RoutineLastRun | null | "unknown";
+}
+
+/** The statuses a routine's run has (`RunStatus` in apps/api/src/routine-store.ts). */
+export const RUN_STATUSES = ["running", "done", "failed", "skipped", "missed"] as const;
+export type RunStatus = (typeof RUN_STATUSES)[number];
+
+/** One run of a routine as the list shows it: how it went, when it was meant for (seconds), why as the runtime's code (never words),
+ *  and the job it started, which See the run opens. */
+export interface RoutineLastRun {
+  status: RunStatus;
+  at: number;
+  reason: string | null;
+  job: string | null;
+}
+
+/** A routine Manut read from the owner's words, to show as a card the owner confirms (item 237t). It is only a proposal: nothing is
+ *  kept until the owner adds it with `routine.create`, which is sent `name`, `action` and `trigger` and never `asksFirst`. `when` is
+ *  the timing in the package's words, and `asksFirst` the package's own answer for this kind of work. */
+export interface RoutineProposal {
+  name: string;
+  action: ActionKind;
+  trigger: Trigger;
+  when: string;
+  timeZone: string;
+  asksFirst: boolean;
 }
 
 /** What a new routine is made of, as the form gives it. */
@@ -166,4 +195,27 @@ export interface RoutineOps {
   /** Takes a routine away, with its runs and its clock, consuming the settled yes `approval` names. Refused `approval_required`
    *  without one. The answer names the routine and holds none of it. Refused `not_found` for one the shop no longer has. */
   "routine.remove": { params: { shop: string | null; routine: string; approval?: string }; result: { routine: string } };
+  /** Reads the owner's words as a routine and answers it as a proposal to confirm (item 237t); nothing is kept. Refused `needs_model`
+   *  by a runtime with no model to read them (the connected one until row 304b), `unclear_when` or `unclear_what` when the words do
+   *  not say when it runs or what kind of work it is, and `too_long` past `MAX_WORDS`. */
+  "routine.propose": { params: { shop: string | null; words: string }; result: { proposal: RoutineProposal } };
+  /** Runs one routine now, for the owner (item 237t): Run it again. `press` is the id of the one press, so the same press sent twice
+   *  is one run. Refused `running` while its run is still running, and with the hold's reason (`routine_paused`, `team_paused`, ...)
+   *  when it would not start. Whatever the run drafts that replies, sends, posts, pays or deletes asks the owner as any run's does. */
+  "routine.run": { params: { shop: string | null; routine: string; press: string }; result: { run: RoutineLastRun } };
 }
+
+/** The id of one press of Run it again (`PRESS_ID` in apps/api/src/routine-store.ts). */
+export const RUN_PRESS = /^[a-zA-Z0-9._-]{1,64}$/;
+
+/** The reasons a run gives, or a refusal of Run it again gives, that have words of their own: the codes `RoutineRun.reason` lists in
+ *  apps/api/src/routine-store.ts and the switches' (`routines_off`, `cloud_off`). */
+const RUN_REASONS = new Set(["routine_paused", "team_paused", "member_off", "member_paused", "not_counted_in", "consent_required",
+  "nothing_to_answer", "messages_unavailable", "routines_off", "cloud_off", "job_error"]);
+
+/** Why a run did not go, in the owner's words, by its code; null for a code with none, which the page says in general words. */
+export const runReasonWords = (code: string): string | null => (RUN_REASONS.has(code) ? t(`routines.run.why.${code}` as Key) : null);
+
+/** The most a routine said in words may be: the package's longest name, counted as it counts one (code points), since the words
+ *  become the routine's name. */
+export const MAX_WORDS = 80;
