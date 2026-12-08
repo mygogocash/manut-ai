@@ -22,7 +22,7 @@ import { briefCardOf, dismissBrief, dismissedBriefs } from "../cloud/brief";
 import { detailOf } from "../cloud/asks";
 import { cloudChatRemoval, type RemovalChat } from "../cloud/removeChat";
 import { eraseWhenSettled, keptCopyOf, offlineErasing, offlineWritesSettled, otherWriteOn, sameCopy, type OfflinePendingRemoval } from "../offline/model";
-import { hasNativePendingRemovals, readFallbackPendingRemovals, writeFallbackPendingRemovals, type PendingRemovalStage } from "./pendingRemovals";
+import { MAX_PENDING_REMOVALS, hasNativePendingRemovals, readFallbackPendingRemovals, writeFallbackPendingRemovals, type PendingRemovalStage } from "./pendingRemovals";
 import { offlineEn } from "../strings/offline";
 import { cloudReadsEn } from "../strings/cloudReads";
 import { removeChatEn } from "../strings/removeChat";
@@ -296,6 +296,9 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     return init;
   });
   const [pendingHydrated, setPendingHydrated] = useState(() => practice || !hasNativePendingRemovals(copy));
+  const pendingHydratedRef = useRef(pendingHydrated);
+  pendingHydratedRef.current = pendingHydrated;
+  const hydrateInFlight = useRef<Promise<boolean> | null>(null);
   const persistChain = useRef<Promise<void>>(Promise.resolve());
   const snapshotPendingRemovals = useCallback((): OfflinePendingRemoval[] => {
     const out: OfflinePendingRemoval[] = [];
@@ -306,19 +309,6 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     }
     return out;
   }, [pendingMap]);
-  const persistPendingRemovals = useCallback(() => {
-    if (practice) return Promise.resolve();
-    const run = persistChain.current.then(async () => {
-      const snap = snapshotPendingRemovals();
-      if (hasNativePendingRemovals(copy)) {
-        await copy?.savePendingRemovals?.(snap).catch(() => undefined);
-      } else {
-        writeFallbackPendingRemovals(snap);
-      }
-    });
-    persistChain.current = run;
-    return run;
-  }, [practice, copy, snapshotPendingRemovals]);
   const syncPendingShops = useCallback(() => {
     const next = new Set<string>();
     for (const [shop, entry] of pendingMap) {
@@ -326,6 +316,65 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     }
     setPendingShops((was) => (was.size === next.size && [...was].every((s) => next.has(s)) ? was : next));
   }, [pendingMap]);
+  const ensureHydrated = useCallback(async (): Promise<boolean> => {
+    if (practice || !copy?.pendingRemovals) {
+      pendingHydratedRef.current = true;
+      setPendingHydrated(true);
+      return true;
+    }
+    if (pendingHydratedRef.current) return true;
+    if (hydrateInFlight.current) return hydrateInFlight.current;
+    const read = copy
+      .pendingRemovals()
+      .then(
+        (res) => {
+          if (!frameMounted.current) return false;
+          if (!res.ok) return false;
+          for (const rec of res.value) {
+            let entry = pendingMap.get(rec.workspace);
+            if (!entry) {
+              entry = { person: rec.person, ids: new Map(), seq: 0 };
+              pendingMap.set(rec.workspace, entry);
+            } else if (entry.person === null && rec.person !== null) {
+              entry.person = rec.person;
+            }
+            if (!entry.ids.has(rec.chatId)) {
+              entry.ids.set(rec.chatId, { stage: rec.stage, existsCount: rec.existsCount });
+            }
+          }
+          syncPendingShops();
+          pendingHydratedRef.current = true;
+          setPendingHydrated(true);
+          return true;
+        },
+        () => false,
+      )
+      .finally(() => {
+        hydrateInFlight.current = null;
+      });
+    hydrateInFlight.current = read;
+    return read;
+  }, [practice, copy, pendingMap, syncPendingShops]);
+  const persistPendingRemovals = useCallback((): Promise<boolean> => {
+    if (practice) return Promise.resolve(true);
+    const run = persistChain.current.then(async (): Promise<boolean> => {
+      if (hydrateInFlight.current) await hydrateInFlight.current;
+      if (!pendingHydratedRef.current) return false;
+      const snap = snapshotPendingRemovals();
+      if (snap.length > MAX_PENDING_REMOVALS) return false;
+      if (hasNativePendingRemovals(copy)) {
+        const res = await copy!.savePendingRemovals!(snap).catch(() => ({ ok: false as const }));
+        return res.ok;
+      }
+      return writeFallbackPendingRemovals(snap);
+    });
+    // Keep `persistChain` recoverable even if an individual save returns false or rejects.
+    persistChain.current = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }, [practice, copy, snapshotPendingRemovals]);
   useEffect(() => {
     if (!showReads) setRemovedThreads((was) => (was.size === 0 ? was : new Map()));
   }, [showReads]);
@@ -447,33 +496,14 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   const reconcileRef = useRef<(shop: string, add?: { id: string; person: string | null }, refreshList?: boolean) => Promise<void>>(async () => undefined);
   useEffect(() => {
     if (practice || !copy?.pendingRemovals) {
+      pendingHydratedRef.current = true;
       setPendingHydrated(true);
       return;
     }
-    let active = true;
-    void copy.pendingRemovals().then((res) => {
-      if (!active || !frameMounted.current) return;
-      if (res.ok) {
-        for (const rec of res.value) {
-          let entry = pendingMap.get(rec.workspace);
-          if (!entry) {
-            entry = { person: rec.person, ids: new Map(), seq: 0 };
-            pendingMap.set(rec.workspace, entry);
-          } else if (entry.person === null && rec.person !== null) {
-            entry.person = rec.person;
-          }
-          if (!entry.ids.has(rec.chatId)) {
-            entry.ids.set(rec.chatId, { stage: rec.stage, existsCount: rec.existsCount });
-          }
-        }
-        syncPendingShops();
-      }
-      setPendingHydrated(true);
-    });
-    return () => {
-      active = false;
-    };
-  }, [practice, copy, pendingMap, syncPendingShops]);
+    pendingHydratedRef.current = false;
+    setPendingHydrated(false);
+    void ensureHydrated();
+  }, [practice, copy, ensureHydrated]);
   // Retry any unfinished `"cleanup"` local offline erasures recovered after a restart once hydrated.
   const ranStartupCleanup = useRef(false);
   useEffect(() => {
@@ -492,7 +522,11 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
       autoCheckedWs.current = null;
       return;
     }
-    if (!pendingHydrated || !showReads || !reads.owner || !workspaceId) return;
+    if (!pendingHydrated) {
+      void ensureHydrated();
+      return;
+    }
+    if (!showReads || !reads.owner || !workspaceId) return;
     if (autoCheckedWs.current === workspaceId) return;
     autoCheckedWs.current = workspaceId;
     const entry = pendingMap.get(workspaceId);
@@ -500,7 +534,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     if (hasProbeable) {
       void reconcileRef.current(workspaceId, undefined, false);
     }
-  }, [online, pendingHydrated, workspaceId, showReads, reads.owner, pendingMap]);
+  }, [online, pendingHydrated, ensureHydrated, workspaceId, showReads, reads.owner, pendingMap]);
   // Confirmed sign-out (`sessionOver`) or losing owner access to a workspace ends its uncertainty after scoped cleanup
   // (never attributing deletion, and never wiping records while session check is still `"checking"` or `"unreachable"`).
   useEffect(() => {
@@ -952,9 +986,18 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     }
   };
   // Persists `{ person, workspace, chatId }` durably before step 3 leaves the device so a crash or kill leaves the outcome
-  // recoverable across restarts.
-  const recordPendingBeforeStep3 = async (chatId: string, shop: string, person: string | null) => {
+  // recoverable across restarts. Rejects cleanly (preserving existing records and keeping `persistChain` healthy) if
+  // hydration failed, capacity is full, or saving fails so Step 3 does not dispatch without durable tracking.
+  const recordPendingBeforeStep3 = async (chatId: string, shop: string, person: string | null): Promise<boolean> => {
+    const hydrated = await ensureHydrated();
+    if (!hydrated) return false;
     let tracked = pendingMap.get(shop);
+    const hadShop = tracked !== undefined;
+    const prevPerson = tracked?.person ?? null;
+    const prevItem = tracked?.ids.get(chatId);
+    if (prevItem === undefined && snapshotPendingRemovals().length >= MAX_PENDING_REMOVALS) {
+      return false;
+    }
     if (!tracked) {
       tracked = { person, ids: new Map(), seq: 0 };
       pendingMap.set(shop, tracked);
@@ -962,8 +1005,21 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
       tracked.person = person;
     }
     tracked.ids.set(chatId, { stage: "pending", existsCount: 0 });
+    const saved = await persistPendingRemovals();
+    if (!saved) {
+      if (prevItem !== undefined) {
+        tracked.ids.set(chatId, prevItem);
+        tracked.person = prevPerson;
+      } else {
+        tracked.ids.delete(chatId);
+        if (!hadShop && tracked.ids.size === 0) pendingMap.delete(shop);
+        else if (hadShop) tracked.person = prevPerson;
+      }
+      syncPendingShops();
+      return false;
+    }
     syncPendingShops();
-    await persistPendingRemovals();
+    return true;
   };
   const clearPendingNotApplied = (chatId: string, shop: string) => {
     const tracked = pendingMap.get(shop);
@@ -1139,6 +1195,27 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   };
   const retryCloudThreads = (confirm?: { shop: string; id: string }) => {
     const shop = confirm?.shop ?? workspaceId;
+    if (!pendingHydratedRef.current) {
+      void ensureHydrated().then((ok) => {
+        if (!ok || !frameMounted.current) return;
+        const activeShop = confirm?.shop ?? workspaceNow.current;
+        if (confirm && activeShop !== null) {
+          const person = knownWorkspaces?.find((w) => w.id === activeShop)?.you ?? workspace?.you ?? null;
+          void reconcileUncertain(activeShop, { id: confirm.id, person }, true);
+          return;
+        }
+        if (activeShop !== null) {
+          const entry = pendingMap.get(activeShop);
+          const hasProbeable = entry ? [...entry.ids.values()].some((v) => v.stage === "pending" || v.stage === "watch") : false;
+          if (hasProbeable) {
+            void reconcileUncertain(activeShop, undefined, true);
+            return;
+          }
+        }
+        void reads.retryThreads();
+      });
+      return;
+    }
     if (confirm && shop !== null) {
       const person = knownWorkspaces?.find((w) => w.id === shop)?.you ?? workspace?.you ?? null;
       void reconcileUncertain(shop, { id: confirm.id, person }, true);

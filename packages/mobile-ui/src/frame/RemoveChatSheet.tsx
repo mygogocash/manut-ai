@@ -54,8 +54,8 @@ export interface RemoveChatSheetProps {
   words?: RemoveChatWords;
   /** Called once step 3 succeeds and the chat is gone. */
   onRemoved: (id: string) => void;
-  /** Awaited after step-2 approval and before dispatching step 3 so the removal is durably recorded first. */
-  onBeforeRemove?: (id: string, workspace: string) => Promise<void> | void;
+  /** Awaited after step-2 approval and before dispatching step 3 so the removal is durably recorded first (returning false aborts step 3). */
+  onBeforeRemove?: (id: string, workspace: string) => Promise<boolean | void> | boolean | void;
   /** Called when step 3 fails definitively with a non-uncertain refusal that proves the server did not delete the chat. */
   onRemoveNotApplied?: (id: string, workspace: string) => void;
   /** Called if step 3 succeeded after the sheet already unmounted or switched workspaces, so local cleanup still runs. */
@@ -249,9 +249,18 @@ export function RemoveChatSheet({
         setPhase({ kind: "ready", ask, approved: true });
       }
 
-      await beforeRemoveRef.current?.(chatId, stepWorkspace);
+      let persisted: boolean | void = true;
+      try {
+        persisted = await beforeRemoveRef.current?.(chatId, stepWorkspace);
+      } catch {
+        persisted = false;
+      }
       if (!liveRef.current || genRef.current !== mine) {
-        removeNotAppliedRef.current?.(chatId, stepWorkspace);
+        if (persisted !== false) removeNotAppliedRef.current?.(chatId, stepWorkspace);
+        return;
+      }
+      if (persisted === false) {
+        setError(w.failed);
         return;
       }
 

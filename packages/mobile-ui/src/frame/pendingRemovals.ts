@@ -35,6 +35,23 @@ export function sanitizePendingRemovals(raw: unknown): OfflinePendingRemoval[] {
   return out;
 }
 
+/** Counts valid unique `(workspace, chatId)` records without truncating at `MAX_PENDING_REMOVALS`. */
+export function countValidPendingRemovals(raw: unknown): number {
+  if (!Array.isArray(raw)) return 0;
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (!isRecord(item)) continue;
+    const { workspace, person, chatId, stage, existsCount } = item;
+    if (typeof workspace !== "string" || !workspace || workspace.length > 200) continue;
+    if (person !== null && person !== undefined && (typeof person !== "string" || !person || person.length > 200)) continue;
+    if (typeof chatId !== "string" || !chatId || chatId.length > 200) continue;
+    if (stage !== "pending" && stage !== "watch" && stage !== "cleanup") continue;
+    if (typeof existsCount !== "number" || !Number.isSafeInteger(existsCount) || existsCount < 0 || existsCount > 10) continue;
+    seen.add(`${workspace}\0${chatId}`);
+  }
+  return seen.size;
+}
+
 function webStorage(): Storage | null {
   try {
     return globalThis.localStorage ?? null;
@@ -54,19 +71,23 @@ export function readFallbackPendingRemovals(): OfflinePendingRemoval[] {
   }
 }
 
-/** Writes fallback records only when non-empty (or clears an existing key once drained) so normal mounts never touch `localStorage`. */
-export function writeFallbackPendingRemovals(records: readonly OfflinePendingRemoval[]): void {
+/** Writes fallback records only when non-empty and within `MAX_PENDING_REMOVALS` (or clears once drained), returning
+ *  `false` on capacity overflow or storage refusal instead of silently saving a truncated snapshot. */
+export function writeFallbackPendingRemovals(records: readonly OfflinePendingRemoval[]): boolean {
   try {
     const store = webStorage();
-    if (!store) return;
+    if (!store) return false;
+    if (countValidPendingRemovals(records) > MAX_PENDING_REMOVALS) return false;
     const clean = sanitizePendingRemovals(records);
     if (clean.length === 0) {
       if (store.getItem(PENDING_REMOVALS_STORAGE_KEY) !== null) store.removeItem(PENDING_REMOVALS_STORAGE_KEY);
-      return;
+      return true;
     }
     store.setItem(PENDING_REMOVALS_STORAGE_KEY, JSON.stringify(clean));
+    return true;
   } catch {
-    // Blocked site data or private windows stay tracked in memory for this session.
+    // Storage refused or unavailable: report failure so Step 3 does not proceed unpersisted.
+    return false;
   }
 }
 

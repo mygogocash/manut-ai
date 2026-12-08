@@ -38,6 +38,7 @@ import {
 import { PhoneFrame, RemoveChatSheet } from "../src/frame";
 import { Drawer, type Page } from "../src/frame/Drawer";
 import type { PhoneChat } from "../src/frame/model";
+import { MAX_PENDING_REMOVALS, writeFallbackPendingRemovals } from "../src/frame/pendingRemovals";
 import { keepRead, offlineErasures } from "../src/offline/model";
 import { createMemoryPrefsStore } from "../src/prefsSchema";
 import { phoneStrings, phoneWords } from "./words";
@@ -2548,7 +2549,7 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
     expect(document.activeElement).toBe(survivingRow);
   });
 
-  it("leaves focus untouched when a gone row unmounts while focus is already on a surviving control", async () => {
+  it("leaves focus untouched when a gone row unmounts while focus is already on a surviving non-fallback control", async () => {
     stubMedia(true);
     const heldCheck = deferred<CloudReply>();
     const base = frameCloud({
@@ -2557,6 +2558,7 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
         t_1: [
           { id: "cht-1", title: "Restock jasmine rice" },
           { id: "cht-2", title: "Confirm Friday shift" },
+          { id: "cht-3", title: "Verify Tuesday schedule" },
         ],
       },
     });
@@ -2578,7 +2580,8 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
     const side = await removeFirstInSidebar();
     fireEvent.click(screen.getByTestId("phone-remove-later"));
     await waitFor(() => expect(screen.queryByTestId("phone-remove-sheet")).toBeNull());
-    const survivingRow = (await within(side).findByText("Confirm Friday shift")).closest("button")!;
+    // Focus the 3rd chat (cht-3), NOT the 1st-survivor fallback (cht-2), so fallback behavior would fail this assertion.
+    const survivingRow = (await within(side).findByText("Verify Tuesday schedule")).closest("button")!;
     survivingRow.focus();
     expect(document.activeElement).toBe(survivingRow);
 
@@ -2591,9 +2594,16 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
 
   it("persists unresolved removals before Step 3 dispatch, recovers as unknown across restarts, and retains records until local cleanup finishes", async () => {
     stubMedia(true);
+    const saveStarted = deferred<void>();
+    const saveGate = deferred<{ ok: true; value: null } | { ok: false; refusal: "failed" }>();
+    let holdInitialSave = true;
     const step3Dispatched = deferred<void>();
     const step3Held = deferred<CloudReply>();
+    let step3Count = 0;
     let probeMode: "500" | "gone" = "500";
+    let hold500Probe = false;
+    const probe500Started = deferred<void>();
+    const probe500Gate = deferred<CloudReply>();
     let clearShouldFail = true;
     let savedRecords: OfflinePendingRemoval[] = [];
     const clear = vi.fn(async () => (clearShouldFail ? { ok: false as const, refusal: "failed" as const } : { ok: true as const, value: { on: true, bytes: 0 } }));
@@ -2608,6 +2618,13 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
       clearScope: clear,
       pendingRemovals: async () => ({ ok: true, value: savedRecords }),
       savePendingRemovals: async (recs) => {
+        if (holdInitialSave) {
+          holdInitialSave = false;
+          saveStarted.resolve();
+          const res = await saveGate.promise;
+          if (res.ok) savedRecords = [...recs];
+          return res;
+        }
         savedRecords = [...recs];
         return { ok: true, value: null };
       },
@@ -2621,10 +2638,15 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
       ...base,
       send: async (r) => {
         if (r.method === "POST" && r.path === "/v1/web/chat/threads/remove") {
+          step3Count += 1;
           step3Dispatched.resolve();
           return step3Held.promise;
         }
         if (r.method === "GET" && r.path === "/v1/web/chat/threads/cht-1") {
+          if (probeMode === "500" && hold500Probe) {
+            probe500Started.resolve();
+            return probe500Gate.promise;
+          }
           return probeMode === "500"
             ? { status: 500, body: { error: "internal" } }
             : { status: 404, body: { error: "thread_not_found" } };
@@ -2639,20 +2661,35 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
     fireEvent.click(within(rows1[0]!).getByRole("button", { name: /Actions for Restock jasmine rice/ }));
     fireEvent.click(within(rows1[0]!).getByTestId("phone-chat-remove"));
     fireEvent.click(await screen.findByTestId("phone-remove-confirm"));
+
+    // Hold savePendingRemovals before resolving: Step 3 POST must NOT have reached the transport yet.
+    await saveStarted.promise;
+    expect(step3Count).toBe(0);
+    await act(async () => {
+      saveGate.resolve({ ok: true, value: null });
+    });
     await step3Dispatched.promise;
-    // Durable record is persisted BEFORE Step 3 settles.
+    expect(step3Count).toBe(1);
     expect(savedRecords).toEqual([{ workspace: "t_1", person: "o-1", chatId: "cht-1", stage: "pending", existsCount: 0 }]);
 
-    // Simulate terminating the app while Step 3 is mid-flight, then restarting while direct check returns 500.
+    // Simulate terminating the app while Step 3 is mid-flight, then restart with a held 500 direct probe.
     view1.unmount();
+    hold500Probe = true;
     const view2 = renderFrame(transport, offline);
     const side2 = await screen.findByRole("navigation", { name: f["phone.menu"] });
     await within(side2).findByTestId("phone-cloud-chats-pending");
-    // Unsettled outcome stays unknown and never erases the offline copy while probe is 500.
+    await probe500Started.promise;
+    await act(async () => {
+      probe500Gate.resolve({ status: 500, body: { error: "internal" } });
+      await Promise.resolve();
+    });
+    // Wait until the 500 probe result has settled before checking clear and savedRecords, and before unmount.
+    await within(side2).findByTestId("phone-cloud-chats-pending");
     expect(clear).not.toHaveBeenCalled();
     expect(savedRecords).toEqual([{ workspace: "t_1", person: "o-1", chatId: "cht-1", stage: "pending", existsCount: 0 }]);
 
     // Next restart sees 404 thread_not_found, but clearScope fails: record stays retained in "cleanup" until local cleanup succeeds.
+    hold500Probe = false;
     view2.unmount();
     probeMode = "gone";
     const view3 = renderFrame(transport, offline);
@@ -2668,10 +2705,11 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
     view4.unmount();
   });
 
-  it("keeps a durable watch trigger after 3 exists checks so a late step-3 delete still erases the offline copy", async () => {
+  it("keeps a durable watch trigger after 3 exists checks across both workspace switch and frame restart", async () => {
     stubMedia(true);
     let serverDeletedLate = false;
     let probeCalls = 0;
+    let savedRecords: OfflinePendingRemoval[] = [];
     const clear = vi.fn(async () => ({ ok: true as const, value: { on: true, bytes: 0 } }));
     const okStatus = async () => ({ ok: true as const, value: { on: true, bytes: 100 } });
     const offline: OfflineStore = {
@@ -2682,6 +2720,11 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
       read: async () => ({ ok: true, value: null }),
       clear,
       clearScope: clear,
+      pendingRemovals: async () => ({ ok: true, value: savedRecords }),
+      savePendingRemovals: async (recs) => {
+        savedRecords = [...recs];
+        return { ok: true, value: null };
+      },
     };
     const base = frameCloud({
       shops: [
@@ -2717,7 +2760,7 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
       readBudget: null,
       hasPendingDeletion: false,
     });
-    const { prefs } = renderFrame(transport, offline, { controls: stubControls });
+    const view1 = renderFrame(transport, offline, { controls: stubControls });
 
     const side = await screen.findByRole("navigation", { name: f["phone.menu"] });
     const rows = await within(side).findAllByTestId("phone-cloud-chat");
@@ -2727,7 +2770,7 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
     await waitFor(() => expect(screen.getByTestId("phone-remove-sheet").textContent).toContain(removeChatEn.uncertain));
     fireEvent.click(screen.getByTestId("phone-remove-later"));
     await waitFor(() => expect(screen.queryByTestId("phone-remove-sheet")).toBeNull());
-    // 1st exists probe happened on uncertainty; 2 more Retries reach MAX_STILL_LISTED_READS (3) and drop the Retry notice.
+    // 1st exists probe happened on uncertainty; 2 more Retries reach MAX_STILL_LISTED_READS (3) and shift to durable "watch".
     await waitFor(() => expect(probeCalls).toBe(1));
     fireEvent.click(await within(side).findByTestId("phone-cloud-chats-retry"));
     await waitFor(() => expect(probeCalls).toBe(2));
@@ -2735,18 +2778,161 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
     await waitFor(() => expect(probeCalls).toBe(3));
     await waitFor(() => expect(within(side).queryByTestId("phone-cloud-chats-pending")).toBeNull());
     expect(clear).not.toHaveBeenCalled();
+    expect(savedRecords).toEqual([{ workspace: "t_1", person: "o-1", chatId: "cht-1", stage: "watch", existsCount: 3 }]);
 
-    // Server now commits the late delete after the 3rd exists result. Switching workspaces and back triggers the watch probe.
+    // Remount the frame (restart) after the 3rd exists result: the restored watch record probes and cleans up on 404.
+    view1.unmount();
     serverDeletedLate = true;
-    await act(async () => {
-      await prefs.update({ activeWorkspace: "t_2" });
-    });
-    await within(side).findByText("Other shop task");
-    await act(async () => {
-      await prefs.update({ activeWorkspace: "t_1" });
-    });
+    const view2 = renderFrame(transport, offline, { controls: stubControls });
     await waitFor(() => expect(probeCalls).toBe(4));
     await waitFor(() => expect(clear).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(within(side).queryByText("Restock jasmine rice")).toBeNull());
+    await waitFor(() => expect(savedRecords).toEqual([]));
+    view2.unmount();
+
+    // Workspace-switch check on a fresh watch record also triggers the late-delete probe and cleanup.
+    serverDeletedLate = false;
+    probeCalls = 0;
+    const view3 = renderFrame(transport, offline, { controls: stubControls });
+    const side3 = await screen.findByRole("navigation", { name: f["phone.menu"] });
+    const rows3 = await within(side3).findAllByTestId("phone-cloud-chat");
+    fireEvent.click(within(rows3[0]!).getByRole("button", { name: /Actions for Restock jasmine rice/ }));
+    fireEvent.click(within(rows3[0]!).getByTestId("phone-chat-remove"));
+    fireEvent.click(await screen.findByTestId("phone-remove-confirm"));
+    await waitFor(() => expect(screen.getByTestId("phone-remove-sheet").textContent).toContain(removeChatEn.uncertain));
+    fireEvent.click(screen.getByTestId("phone-remove-later"));
+    await waitFor(() => expect(screen.queryByTestId("phone-remove-sheet")).toBeNull());
+    await waitFor(() => expect(probeCalls).toBe(1));
+    fireEvent.click(await within(side3).findByTestId("phone-cloud-chats-retry"));
+    await waitFor(() => expect(probeCalls).toBe(2));
+    fireEvent.click(await within(side3).findByTestId("phone-cloud-chats-retry"));
+    await waitFor(() => expect(probeCalls).toBe(3));
+    await waitFor(() => expect(within(side3).queryByTestId("phone-cloud-chats-pending")).toBeNull());
+
+    serverDeletedLate = true;
+    await act(async () => {
+      await view3.prefs.update({ activeWorkspace: "t_2" });
+    });
+    await within(side3).findByText("Other shop task");
+    await act(async () => {
+      await view3.prefs.update({ activeWorkspace: "t_1" });
+    });
+    await waitFor(() => expect(probeCalls).toBe(4));
+    await waitFor(() => expect(clear).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(within(side3).queryByText("Restock jasmine rice")).toBeNull());
+    view3.unmount();
+  });
+
+  it("refuses Step 3 when hydration or save fails or capacity (64 watch records) is full, and recovers cleanly", async () => {
+    stubMedia(true);
+    // 1. writeFallbackPendingRemovals rejects overflow (>64) instead of silently truncating.
+    const existing64: OfflinePendingRemoval[] = Array.from({ length: MAX_PENDING_REMOVALS }, (_, i) => ({
+      workspace: "t_other",
+      person: "o-1",
+      chatId: `old-${i}`,
+      stage: "watch",
+      existsCount: 3,
+    }));
+    expect(writeFallbackPendingRemovals(existing64)).toBe(true);
+    expect(
+      writeFallbackPendingRemovals([
+        ...existing64,
+        { workspace: "t_1", person: "o-1", chatId: "cht-1", stage: "pending", existsCount: 0 },
+      ]),
+    ).toBe(false);
+    expect(JSON.parse(localStorage.getItem("manut.chat.pendingRemovals.v1")!)).toHaveLength(MAX_PENDING_REMOVALS);
+    localStorage.clear();
+
+    // 2. Failed initial pendingRemovals hydration blocks Step 3 and replacement saves until hydration succeeds;
+    // failed savePendingRemovals stops Step 3 without permanently breaking persistChain; 64 existing records reject #65.
+    let hydrationOk = false;
+    let saveShouldFail = true;
+    let savedRecords: OfflinePendingRemoval[] = [
+      { workspace: "t_1", person: "o-1", chatId: "kept-watch", stage: "watch", existsCount: 3 },
+    ];
+    let step3Calls = 0;
+    const okStatus = async () => ({ ok: true as const, value: { on: true, bytes: 100 } });
+    const offline: OfflineStore = {
+      status: okStatus,
+      turnOn: okStatus,
+      turnOff: okStatus,
+      put: okStatus,
+      read: async () => ({ ok: true, value: null }),
+      clear: okStatus,
+      clearScope: okStatus,
+      pendingRemovals: async () => (hydrationOk ? { ok: true, value: savedRecords } : { ok: false, refusal: "failed" }),
+      savePendingRemovals: async (recs) => {
+        if (saveShouldFail) return { ok: false, refusal: "failed" };
+        savedRecords = [...recs];
+        return { ok: true, value: null };
+      },
+    };
+    const base = frameCloud({
+      shops: [{ id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-1", ready: true }],
+      threadsByShop: {
+        t_1: [{ id: "cht-1", title: "Restock jasmine rice" }],
+      },
+    });
+    const transport: CloudTransport = {
+      ...base,
+      send: async (r) => {
+        if (r.method === "POST" && r.path === "/v1/web/chat/threads/remove") step3Calls += 1;
+        return base.send(r);
+      },
+    };
+
+    const view1 = renderFrame(transport, offline);
+    const side = await screen.findByRole("navigation", { name: f["phone.menu"] });
+    const rows = await within(side).findAllByTestId("phone-cloud-chat");
+    fireEvent.click(within(rows[0]!).getByRole("button", { name: /Actions for Restock jasmine rice/ }));
+    fireEvent.click(within(rows[0]!).getByTestId("phone-chat-remove"));
+    fireEvent.click(await screen.findByTestId("phone-remove-confirm"));
+    // Hydration failed: Step 3 does not run and existing kept-watch record is untouched.
+    await waitFor(() => expect(screen.getByTestId("phone-remove-error").textContent).toBe(removeChatEn.failed));
+    expect(step3Calls).toBe(0);
+    expect(savedRecords).toEqual([{ workspace: "t_1", person: "o-1", chatId: "kept-watch", stage: "watch", existsCount: 3 }]);
+
+    // Now allow hydration to succeed while save still fails: hydration preserves kept-watch, and failed save stops Step 3.
+    hydrationOk = true;
+    fireEvent.click(screen.getByTestId("phone-remove-confirm"));
+    await waitFor(() => expect(screen.getByTestId("phone-remove-error").textContent).toBe(removeChatEn.failed));
+    expect(step3Calls).toBe(0);
+    expect(savedRecords).toEqual([{ workspace: "t_1", person: "o-1", chatId: "kept-watch", stage: "watch", existsCount: 3 }]);
+
+    // Recover save: persistChain was not poisoned, so clicking Confirm again saves both and completes Step 3.
+    saveShouldFail = false;
+    fireEvent.click(screen.getByTestId("phone-remove-confirm"));
+    await waitFor(() => expect(step3Calls).toBe(1));
+    await waitFor(() => expect(savedRecords).toEqual([{ workspace: "t_1", person: "o-1", chatId: "kept-watch", stage: "watch", existsCount: 3 }]));
+    view1.unmount();
+
+    // 3. When native storage already holds 64 watch records, admitting #65 fails without dropping any of the 64 records.
+    savedRecords = existing64;
+    const base2 = frameCloud({
+      shops: [
+        { id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-1", ready: true },
+        { id: "t_other", name: "Other shop", ownerName: "Fon", role: "owner", you: "o-1", ready: true },
+      ],
+      threadsByShop: {
+        t_1: [{ id: "cht-65", title: "Fresh chat sixty-five" }],
+      },
+    });
+    let step3CapCalls = 0;
+    const transport2: CloudTransport = {
+      ...base2,
+      send: async (r) => {
+        if (r.method === "POST" && r.path === "/v1/web/chat/threads/remove") step3CapCalls += 1;
+        return base2.send(r);
+      },
+    };
+    const view2 = renderFrame(transport2, offline);
+    const side2 = await screen.findByRole("navigation", { name: f["phone.menu"] });
+    const rows2 = await within(side2).findAllByTestId("phone-cloud-chat");
+    fireEvent.click(within(rows2[0]!).getByRole("button", { name: /Actions for Fresh chat sixty-five/ }));
+    fireEvent.click(within(rows2[0]!).getByTestId("phone-chat-remove"));
+    fireEvent.click(await screen.findByTestId("phone-remove-confirm"));
+    await waitFor(() => expect(screen.getByTestId("phone-remove-error").textContent).toBe(removeChatEn.failed));
+    expect(step3CapCalls).toBe(0);
+    expect(savedRecords).toHaveLength(MAX_PENDING_REMOVALS);
+    view2.unmount();
   });
 });
