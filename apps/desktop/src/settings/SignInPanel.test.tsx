@@ -88,7 +88,7 @@ afterEach(() => setLang("en"));
 describe("with no API to sign in to", () => {
   it("says so in the place's own words, and draws no form: Practice has nothing to sign in to", () => {
     const general = draw({ noApi: "signin.noApi" });
-    expect(words(general)).toBe("Signing in isn't set up on this computer yet. To work on your real account, choose Connected in Settings › Developer.");
+    expect(words(general)).toBe("Signing in isn't set up on this computer yet. To work on your real account, open Settings, go to the Developer page and choose Connected.");
     expect(general).toContain('data-testid="signin-noapi"');
     expect(general).not.toContain("the-form");
     // the first run's Welcome says what to do there, where Developer is not yet in reach
@@ -243,7 +243,7 @@ describe("Settings › General's group", () => {
     expect(rows.map((r) => /data-testid="([a-z-]+)"/.exec(r)?.[1])).toEqual(["signin-practice", "signin-connected", "signin-noapi"]);
     expect(rows[0]).toContain("signin-on");
     expect(rows[1]).not.toContain("signin-on");
-    expect(words(rows[2])).toContain("choose Connected in Settings › Developer");
+    expect(words(rows[2])).toContain("go to the Developer page and choose Connected");
     // not Developer's pretend sign-in: an owner who "signed in" there would sign in to nothing
     expect(html).not.toContain('data-testid="dev-email"');
     expect(words(html)).not.toContain("pretend code");

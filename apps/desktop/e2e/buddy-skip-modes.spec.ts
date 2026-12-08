@@ -65,7 +65,7 @@ test("Bypass asks once per chat by a card naming the folder and the servers, the
   await expect(card).toBeVisible();
   await expect(card).toContainText("Turn on Bypass for this chat?");
   await expect(page.getByTestId("skip-card-folder")).toHaveText("It works in /home/you/.manut/buddy/chat, and can reach your other files from there.");
-  await expect(page.getByTestId("skip-card-servers")).toHaveText("Your MCP servers connected to this chat: github and notion. Their tools then run without asking too, including any that send messages, post or pay.");
+  await expect(page.getByTestId("skip-card-servers")).toHaveText("Services connected to this chat through MCP: github and notion. They also act without asking, including to send messages, post or pay.");
   await expect(card).toContainText("Manut's computer use is turned off while Bypass is on.");
   await expect(page.getByTestId("skip-card-cancel")).toBeFocused();
   await shot(page, "356-2-card");
@@ -143,7 +143,7 @@ test("a Bypass start the shell refuses goes back to the level the chat was at, s
   await expect(chip(page)).toHaveText("Bypass");
   await page.getByTestId("composer").fill("go on");
   await page.getByTestId("composer").press("Enter");
-  await expect(page.getByTestId("bubble-bot").last()).toContainText("Bypass was not turned on: Bypass is turned on only from this chat's own approval menu in the main window");
+  await expect(page.getByTestId("bubble-bot").last()).toContainText("Bypass was not turned on: Bypass is turned on only from this chat's own approval menu in the main window You can try again.");
   await expect(page.getByTestId("bubble-bot").last()).toContainText("You said:");
   await expect(chip(page)).toHaveText("Ask");
   await expect(page.getByTestId("chat-skip-mark")).toHaveCount(0);

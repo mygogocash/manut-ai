@@ -156,7 +156,7 @@ test.describe("in Settings › General, in Practice", () => {
     await expect(group.getByTestId("signin-practice").getByTestId("signin-on")).toHaveText("On now");
     await expect(group.getByTestId("signin-connected")).toContainText("Your real account, or your business's. What your team does shows here");
     await expect(group.getByTestId("signin-connected").getByTestId("signin-on")).toHaveCount(0);
-    await expect(group.getByTestId("signin-noapi")).toContainText("To work on your real account, choose Connected in Settings › Developer.");
+    await expect(group.getByTestId("signin-noapi")).toContainText("To work on your real account, open Settings, go to the Developer page and choose Connected.");
     // not Developer's pretend sign-in, which would sign an owner in to nothing
     await expect(page.getByTestId("dev-email")).toHaveCount(0);
     // the group is under Your workspace and above the account

@@ -9,5 +9,5 @@ export const signin: Record<keyof typeof en, string> = {
   // Settings › General's Sign in group (src/settings/SignInPanel.tsx)
   "signin.group": "로그인",
   "signin.on": "사용 중",
-  "signin.noApi": "이 컴퓨터에는 아직 로그인이 설정되어 있지 않아요. 실제 계정으로 일하려면 설정 › 개발자에서 연결을 선택하세요.",
+  "signin.noApi": "이 컴퓨터에는 아직 로그인이 설정되어 있지 않아요. 실제 계정으로 일하려면 설정을 열고 개발자 페이지에서 연결을 선택하세요.",
 };
