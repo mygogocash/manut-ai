@@ -162,8 +162,9 @@ export interface TitleWords {
 export interface SessionHost extends HistoryHost {
   readonly kind: "tauri" | "mock";
   /** Stop anything an earlier page load left running (a webview reload keeps the shell alive), except the chats named in `keep`
-   *  by their SESSIONS id, which this page takes up again with `chatAdopt` (item 213). */
-  reset(keep?: string[], terminals?: string[]): Promise<void>;
+   *  by their SESSIONS id (item 213), the local terminals in `terminals` (item 214), and the lane previews whose folders are in
+   *  `previews` (item 269b), which this page takes up again. */
+  reset(keep?: string[], terminals?: string[], previews?: string[]): Promise<void>;
   /** The name under which a later page can take up terminal `id` with `daemonAdopt`, when the app keeps it through a page load
    *  itself (item 214), else null. `reset`'s `terminals` names the ones this page takes up; every other ends. */
   sessionLocalName?(id: number): Promise<string | null>;
