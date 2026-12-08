@@ -122,6 +122,7 @@ const API_AUDIT_ACTIONS = [
   "allowance.granted",
   "allowance.revoked",
   "reply.allowed",
+  "allowance.declined",
 ];
 
 const NOW = "2026-11-24T03:00:00.000Z";

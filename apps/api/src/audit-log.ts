@@ -212,6 +212,9 @@ export const AUDIT_ACTIONS = [
   "allowance.granted",
   "allowance.revoked",
   "reply.allowed",
+  // The owner's Not now on the allowance offered for a routine (item 237p): it grants and revokes nothing, and names only
+  // the routine.
+  "allowance.declined",
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 

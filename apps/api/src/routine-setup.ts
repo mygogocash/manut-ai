@@ -26,6 +26,7 @@ import {
   type RoutineRefusal,
   type Trigger,
 } from "@manut/routine-rules";
+import { allowanceOffer, tallyOf } from "@manut/member-grants";
 import { checkTemplate, templateById, type RoutineKind, type ShopTemplate } from "@manut/shop-templates";
 import { sortableId } from "./pilot-store";
 import { activeAllowance, heldFor, type RoutineRun, type RoutineState, type StoredRoutine, type Team } from "./routine-store";
@@ -68,6 +69,11 @@ export type RoutineView = {
   /// Whether the owner could turn one on: a reply routine whose window crosses midnight, as approval-core's
   /// `grantAllowance` takes. The app shows the switch only then.
   allowable: boolean;
+  /// Whether the owner is offered that allowance now (item 237p, `@manut/member-grants`' offer.ts): the routine's last asks
+  /// were approved unchanged often enough in a row, it could be granted, none holds, and no Not now is resting. It grants
+  /// nothing: the app's card opens the grant's own confirm. Every routine read is the owner's (routines.ts), so it is the
+  /// owner's answer.
+  allowanceOffer: boolean;
 };
 
 export type TeamView = {
@@ -183,6 +189,8 @@ export function routineView(routine: StoredRoutine, team: Team, lastRun: Routine
     lastRun,
     allowance: allowanceView(routine),
     allowable: allowable(routine),
+    allowanceOffer: allowanceOffer({ role: "owner", routine, ...(routine.allowance ? { allowance: routine.allowance } : {}),
+      tally: tallyOf(routine.offer), now: nowMs }).offer,
   };
 }
 
