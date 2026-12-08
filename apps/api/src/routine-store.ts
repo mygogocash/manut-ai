@@ -37,7 +37,7 @@ import { readJsonBody } from "./body";
 import { isValidTenant } from "./companies";
 import { rememberWithin } from "./memory-store";
 import { checkFace, cleanName, MAX_FACE_BODY_BYTES } from "./team-face";
-import { OWNER_SESSION } from "./people";
+import { OWNER_SESSION } from "./owner-session";
 import { shopSessionWorks } from "./people-store";
 import { memberRemoval, routineRemoval } from "./removal-approval";
 import { NOT_COUNTED_IN, teamWaits } from "./shop-waits";

@@ -24,8 +24,9 @@ import { handOutSubmit, settleSubmitReport, submitTitle } from "./browser-writes
 import { isValidTenant } from "./companies";
 import { workGate, type JobFlags } from "./job-flow";
 import {
-  callerOf, hasExactly, OWNER_SESSION, ownerActor, queryNamesSession, readShop, type Caller, type PeopleEnv,
+  callerOf, hasExactly, ownerActor, queryNamesSession, readShop, type Caller, type PeopleEnv,
 } from "./people";
+import { OWNER_SESSION } from "./owner-session";
 import { operatorIdentity } from "./pilot";
 import { base64url } from "./relay";
 import {

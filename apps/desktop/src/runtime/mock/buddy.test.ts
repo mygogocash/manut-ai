@@ -67,6 +67,8 @@ describe("Manut, with Claude Code installed and signed in", () => {
     expect(prompt).toContain("Rush work costs 25% more");
     // a customer's fact the owner has not confirmed is not handed to the agent
     expect(prompt).not.toContain("Closed on Mondays");
+    // nor is a fact in doubt (item 237w): either side of two that disagree, or one whose source changed
+    for (const doubted of ["Open until 6 pm", "Open until 8 pm", "A website takes about 3 weeks"]) expect(prompt).not.toContain(doubted);
     expect(agent.sent()).toEqual(["hi"]);
     const turn = events.filter((e) => e.bot === "buddy").map((e) => e.event);
     expect(turn).toEqual(["bot.status", "turn.start", "delta", "delta", "message", "turn.end", "bot.status"]);
@@ -950,5 +952,23 @@ describe("Bypass's card, once per chat and workspace (item 356)", () => {
     } finally {
       buddySkips.clear();
     }
+  });
+});
+
+describe("Manut's facts in Practice, once the owner settles a doubt (item 237w)", () => {
+  it("uses only the side the owner picked, and a fact to check once they say Still true", async () => {
+    const { rt, agent } = await open();
+    const facts = (await rt.request("memory.list", {})).facts;
+    const eight = facts.find((f) => f.text === "Open until 8 pm on weekdays")!;
+    const website = facts.find((f) => f.text === "A website takes about 3 weeks")!;
+    const shop = (await rt.request("memory.list", {})).shop;
+    await rt.request("memory.pick", { shop, fact: eight.id });
+    await rt.request("memory.confirm", { shop, fact: website.id });
+    await rt.request("chat.send", { bot: "buddy", text: "When do we close?" });
+    await vi.advanceTimersByTimeAsync(1_500);
+    const prompt = agent.starts[0].prompt;
+    expect(prompt).toContain("Open until 8 pm on weekdays");
+    expect(prompt).toContain("A website takes about 3 weeks");
+    expect(prompt).not.toContain("Open until 6 pm");
   });
 });

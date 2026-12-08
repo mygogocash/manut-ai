@@ -29,4 +29,7 @@ export const pal = {
   "pal.noneIn": "Nothing matches \"{q}\" in {n} chats",
   "pal.noneIn1": "Nothing matches \"{q}\" in 1 chat",
   "pal.askManut": "Ask Manut instead",
+  // the bottom terminal panel's row, worded by its state (item 354)
+  "pal.terminalsShow": "Show terminals",
+  "pal.terminalsHide": "Hide terminals",
 };

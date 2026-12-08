@@ -13,7 +13,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { openCode, openSettings } from "./start";
+import { codeTab, openCode, openSettings } from "./start";
 
 const ROOT = "/home/you/code/northlight-portal";
 const REPO = "you/northlight-portal";
@@ -80,8 +80,17 @@ const switchTo = (page: Page, view: View) =>
 const column = (page: Page) => page.getByTestId("page-code").locator(".col");
 const row = (page: Page, id: string) => page.getByTestId(`owner-lane-${id}`);
 const bandRow = (page: Page, id: string) => page.getByTestId(`lane-${id}`);
+/** The Developer view's tab each of its parts is on (item 351): the rest are on Lanes, or beside the tabs. */
+const TAB_OF: Readonly<Record<string, "terminals" | "phones" | "plans">> = { "side-sessions": "terminals", sims: "phones", "code-plans": "plans" };
+/** Each part is drawn, on its own tab where it has one, and the page is left on Lanes as it was found. */
 const shows = async (page: Page, ids: readonly string[]) => {
-  for (const id of ids) await expect(page.getByTestId(id), id).toBeVisible();
+  for (const id of ids.filter((x) => !TAB_OF[x])) await expect(page.getByTestId(id), id).toBeVisible();
+  const tabbed = ids.filter((x) => TAB_OF[x]);
+  for (const id of tabbed) {
+    await codeTab(page, TAB_OF[id]);
+    await expect(page.getByTestId(id), id).toBeVisible();
+  }
+  if (tabbed.length) await codeTab(page, "lanes");
 };
 const hides = async (page: Page, ids: readonly string[]) => {
   for (const id of ids) await expect(page.getByTestId(id), id).toHaveCount(0);

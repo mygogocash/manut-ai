@@ -6,7 +6,8 @@ coding engineer. A shop owner sees a note and a button; a developer sees the lan
 terminal.
 
 The desktop's Code page (`apps/desktop/src/pages/CodePage.tsx`) is the fork's coding sessions and terminals, grouped by
-folder (`src/sessions/`), then the Tasks row (`src/tasks/`). A coding session runs the developer's own agent (Claude
+folder (`src/sessions/`), and the Tasks row (`src/tasks/`), each reached from the Developer view's tabs since item 351 ("The Developer
+view as one workspace" below). A coding session runs the developer's own agent (Claude
 Code, Codex, oh-my-pi and others) in a folder on this Mac, through the shell (`src-tauri/src/agent_chat.rs`). pi and OmO are
 not offered or started until they have an approval path (item 170).
 
@@ -32,8 +33,10 @@ state that needs the owner: a real GitHub account, money, a real sign-in or real
 
 The Lanes band has List and Board, remembered on this Mac as `manut.lanes.view`. List starts as before. Board
 shows columns in the switcher’s order of what needs the person: Needs you, Not looked at, Working, Checked or
-Tests failed, In review, Merged, Removed. Empty columns say “No lanes here.” quietly. The columns scroll
-horizontally within the band when they do not fit.
+Tests failed, In review, Merged, Removed. Empty columns say “No lanes here.” quietly and are only 112px wide, so the
+columns that hold lanes keep their 280px. While Board is shown the room takes the page's whole width instead of its
+736px reading column (8 Dec 2026), so at 1440 wide all seven columns show; the columns scroll horizontally within
+the band when they still do not fit.
 
 The first three columns and the latest-movement order come from `code/switcherCycle.ts` (`bucketLanes`, item
 167c). The remaining lanes split by the request the app has read: merged first, then open or draft in In review,
@@ -131,7 +134,7 @@ reload and skipping through the cards. Browser execution and visual verification
 | State | Desktop | Where |
 | --- | --- | --- |
 | Open an existing project: from GitHub or a folder on this Mac; Kit reads it first and changes nothing | Part: a folder can be added and sessions start in it, and plan mode reads without changing. Since item 258, New project's panel also has Open a project from GitHub: a checked GitHub address (or `owner/repo`) cloned by the app's git, with fixed arguments and no shell string, into a new or empty folder inside home, with a running line and git's own words on failure; a private repository needs git's own sign-in. Tried only against a local bare repository, never a real GitHub account (Owner: a real GitHub account; a list of the person's own repositories waits on `gh` signed in) | `sessions/folders.ts`, `src-tauri/src/repo_clone.rs`, `code/NewProject.tsx`, `code/cloneFrom.ts` |
-| The main branch moved: "1 file needs both changes", Let Kit merge, Show me both | Has (this branch): the note "main changed while Kit worked. 1 file needs both changes." sits on the row of each lane whose own base moved, with the files, read in the lane's own folder. Show me both draws what the lane's base changed beside what Kit changed. Let Kit merge sends Kit the ask as a message, to the lane of the row it was pressed on when that lane runs as a chat in the project, else to the project's newest chat (none running: a new session with the ask in its box); Kit's steps then ask through their own cards. The developer's folder keeps a note under Kit's dial, read for the project's default base, while Kit works in it (a session with no folder of its own). See [How the main branch moving is read](#how-the-main-branch-moving-is-read) | `src-tauri/src/git_moved.rs`, `code/moved.ts`, `code/MainMoved.tsx`, `code/useMoved.ts`, `code/Lanes.tsx`, `code/askKit.ts` |
+| The main branch moved: "1 file needs both changes", Let Kit merge, Show me both | Has (this branch): the list's row of each lane whose own base moved has a small mark ("main changed while Kit worked" as its tooltip and label, item 353), and the note "main changed while Kit worked. 1 file needs both changes." is drawn once, at the top of the open lane (`code/LaneMovedBox.tsx`), with the files, read in the lane's own folder. The Board's card still draws the note. Let Kit merge is also in the row's menu, the same handler. Show me both draws what the lane's base changed beside what Kit changed. Let Kit merge sends Kit the ask as a message, to the lane of the row it was pressed on when that lane runs as a chat in the project, else to the project's newest chat (none running: a new session with the ask in its box); Kit's steps then ask through their own cards. The developer's folder keeps a note under Kit's dial, read for the project's default base, while Kit works in it (a session with no folder of its own). See [How the main branch moving is read](#how-the-main-branch-moving-is-read) | `src-tauri/src/git_moved.rs`, `code/moved.ts`, `code/MainMoved.tsx`, `code/useMoved.ts`, `code/Lanes.tsx`, `code/askKit.ts` |
 | A check failed after the pull request: "Pull request 12: lint failed. Tests passed." | Part: Tasks reads a pull request's checks through `gh`, and the lane's top bar says them beside Merge (item 167e) as a count ("2 failing", "1 running", "Checks passed", "No checks"), not each check by name as the board does (Owner: a real GitHub account to try it) | `tasks/TasksPage.tsx`, `tasks/board.ts` (`checksWord`), `code/LaneStep.tsx` |
 | Rewind: pick a turn; the files and the chat go back together | Has (this branch): see [Rewind to before a turn](#rewind-to-before-a-turn) | `sessions/RewindPanel.tsx`, `sessions/rewind.ts`, `src-tauri/src/turn_files.rs` |
 
@@ -258,7 +261,7 @@ The states whose rules are pure functions, with their tests, then the screens th
 - `apps/desktop/src/code/moved.ts`: what that means. The files both sides changed, the shell's answer checked before it is
   believed (and, for a lane, that it is about the lane's own branch), one side's diff as the diff view draws it, and the ask
   Let Kit merge sends. `useMoved.ts` reads it again while the page is open, for a lane's own base or the project's default,
-  `askKit.ts` sends the ask, `MainMoved.tsx` draws it, and `KitPanel.tsx` puts it on each lane's row.
+  `askKit.ts` sends the ask, `MainMoved.tsx` draws it (`LaneMovedBox.tsx` in the open lane, the Board's card, and the project's own note), and `LaneRowLine.tsx` shows a lane's row its mark.
 - `apps/desktop/src/code/preview.ts`: the secrets Kit's changed code reads, by name, and `previewEnv`, the one rule for
   what a preview runs with. `PreviewSample.tsx` draws the Sample row, on the Code page and (without its band, which the chip
   names) under Preview in the pane beside a lane; `needsOfChat` gives one session's.
@@ -784,6 +787,23 @@ Kit's card and Preview's Start show what a package.json script runs (`The build 
 lane's own package.json with any key masked. A session in the developer's own folder shows the name alone, since the
 shell reads only a lane's folder.
 
+### A lane in the list is one row (item 353)
+
+In List a lane is one row of one line, `LANE_ROW_PX` (40) tall (`code/LaneRowLine.tsx`; the card it replaces was about 300px, and
+each lane main had moved under repeated the main-moved box, so three lanes filled a screen). The row holds, in order: a chevron
+that shows the lane's details, the state tag, the title (one line, cut with an ellipsis, the whole title in its tooltip), the
+branch, `+N -M` from what the chat changed, a checks mark (the pull request's checks when the app has read them, else the lane's
+own last run; its words are its tooltip and label), a mark when main moved under the lane, the time since its last change, a lane
+that needs the person's one next step ("Answer Kit", the only button on the row), and the row's menu. Pressing the row, or Enter
+on it, opens the lane; the menu button is its own tab stop.
+
+The menu holds what the card's buttons did, by the same handlers: Let Kit merge (only while main moved under the lane), Put up
+for review (only while no request is open) or Merge for an open one, Remove (only while the agent is not at work), then the pane's
+Diff, Preview and Tests, and the entries it always had. Each keeps the ask or confirmation it has: Put up for review opens the
+draft under the row and sends nothing until Yes, and Remove opens its panel with the folder's numbers. The lines the card carried
+(who works on it, what its state means, the pull request, the ports, the names of the tests that failed, Bring it back) are behind
+the chevron, unchanged. The Board keeps the card.
+
 ### Starting a lane
 
 The Code page's + menu (the Terminals header's +, the empty section's New session, the background menu's New session, ⌘N and
@@ -837,6 +857,9 @@ The Code page's + menu (the Terminals header's +, the empty section's New sessio
 - **What opens in the lane (item 167g).** A chat draft, a lane once its first message goes, lists under its note what opens there,
   each with the person's key in 167d's caps and a press that does what the key does: Open a terminal, Open Details, Open the command
   palette and Show every shortcut (`code/LaneOpens.tsx`).
+- **The palette's lane commands (item 354).** ⇧⌘P (Ctrl+Shift+P off a Mac) opens the palette as ⌘K does. With a lane open it also offers
+  Put up for review (the header button's own flow, while that button is Put up for review) and, anywhere, Show or Hide terminals (⌃` by
+  default); see `docs/paradev-ux.md`, "The palette and the keys".
 - **Not signed in, said before the first message.** Where the app already reads a sign-in, the row (in both parts of the menu)
   says "Not signed in" beside the name, and its tooltip says to sign in with the agent's own command in a terminal
   (`claude auth login`, `codex login`) and that it can still start. The row stays pickable: signing in is the person's own
@@ -1678,7 +1701,9 @@ thing it starts is the lane's preview, when the person presses Start.
   side pane goes under the page under 920px: a top rule, at most 45% of the window's height, a scroll of its own, so the chat
   keeps its box for typing. The width is the session view's own (a container query), not the window's, since the side menu and
   the Plans panel take theirs first. `e2e/lane-pane.spec.ts` measures both.
-- **Width and keys (167f).** Drag the pane's left edge to keep a width on this Mac, between 240 and 880px and fitted to leave
+- **Width and keys (167f).** Drag the pane's left edge to keep a width for this workspace and project (item 351,
+  `src/code/workspaceSizes.ts`; it was one width for the Mac until then, and a project never sized starts from the last width set
+  anywhere), between 240 and 880px and fitted to leave
   the chat 360px. Double-click the edge, or press Return with it focused, to restore the automatic width described above
   (and the wider side-by-side Diff below). Left and Right resize it by 16px, Shift by 64px. The vertical edge hides in the
   narrow layout. The lane header's pane button and Command+L show or hide it. Command+Option+D/P/T show Diff, Preview and
@@ -1762,8 +1787,28 @@ thing it starts is the lane's preview, when the person presses Start.
   cannot be exposed through a listed link. The list is at most 20,000 input paths, 16 MiB of git output and 15 seconds
   including the checks, and says when cut. A session started in a subfolder reads that subfolder. The page draws the list as
   a tree, 200 rows at a time with Show more (item 255, below); Quick open searches the full bounded list. Refresh reads
-  again, as does a lane change event while the Files chip is shown. The file reader is above the tree and is focused and
-  scrolled into view after a successful pick.
+  again, as does a lane change event while the Files chip is shown.
+  - **Laid out as an editor's (item 352).** The view has two columns (`code/LaneFiles.tsx`, `code/filesplit.css`). The tree
+    column on the left is `FILES_TREE_PX` (240) wide and holds, top to bottom, a header of Quick open, Refresh and New file as
+    small icon buttons (their names are in `aria-label` and the tooltip, Quick open's with its key), the find field, and the
+    tree. While a search's hits are shown they take the tree's place with a Back to files button (Escape does the same), and
+    the query stays. The file column holds a row of tabs, then a toolbar of the open file's actions (Open in the editor,
+    Rename, Move, Delete, Edit; `FileEditor`), then the file; with no file open it says so in one line. The pure tab rules are
+    in `code/tabRules.ts`; the tabs are held by the lane's folder in `fileStore` (`FilesState.tabs`) for the app's session and
+    never in storage. A single click on a row or a found line opens a preview tab (its name in italics) that the next single
+    click replaces; a double click, a click on the preview tab's name, Quick open and an edit keep it. At most
+    `FILES_TABS_MAX` (8) tabs are kept: opening another closes the oldest tab with nothing unsaved, and when every tab has
+    unsaved edits nothing closes and the new file opens as a preview beyond the limit (so at most one tab is over it). A tab
+    with edits not yet saved (the buffer's words differ from the saved ones, or a save is going; `editBuffers.ts`) shows a dot
+    that a screen reader hears as words, and `closeFileTab` refuses to close it. Its x saves first when auto save is on and
+    otherwise asks: Save and close, Discard changes or Cancel (Escape), with Save focused; a save that fails leaves the tab open
+    and says so. A file renamed or moved keeps its tab under the new name; a deleted file's tab goes and the open file moves to
+    the tab beside it. A tab's keys are Left, Right, Home and End to move, and Delete to close; Command+W is not offered, as
+    `app/keys.ts` leaves it to the system. Below `FILES_FOLD_PX` (560) of the view's own width (measured on the view, not the
+    window) the tree folds behind a Files button in the tab row, which opens it over the file column with the focus in it; a
+    pick closes it and puts the focus in the file, Escape closes it and gives the focus back to the button. In a wide
+    window the lane pane takes its wide width while Files is shown so the two columns fit. The tree's keys and Quick open
+    work as in item 255.
   - **The tree and git's marks (item 255).** The page builds folders from the sorted list (`code/fileTree.ts`) and draws
     them as a WAI-ARIA tree (`code/FolderTree.tsx`, styled in `code/filetree.css`): folders first, then files, each by name
     without regard to letter case. A folder opens and shuts by a click, Enter or Space; the arrow keys, Home and End walk the
@@ -5077,3 +5122,33 @@ what each may do is as before, and no lane does anything new.
   as they were, and so does the Design panel (`designFrame.tsx`), which the lane's own window draws too and which may not import the kit.
 - **Not built here.** A commit box with a suggested message, Looks good, Put it online and Live (row 293), Thai (item 334) and the
   phone's room (item 330).
+
+## The Developer view as one workspace (item 351)
+
+Built on 8 Dec 2026 (`docs/design/351-dev-workspace.md`, with the before and after pictures in `docs/design/351-shots/`; calls in
+`docs/decisions/351-dev-workspace.md`). The Developer view was a 736px column whose bands (the lanes, the coding sessions, Tasks, the
+phone simulators, the coding plans) stacked down it. It is now laid out as AI IDEs lay theirs out. Simple view is as it was.
+
+- **The lanes' list is the side menu's.** It already lists each project's lanes, is there while a lane is open and resizes on its own
+  edge, so the Code page draws no second column of them. The page's Lanes tab is their overview (Kit's panel, with the merge, review
+  and kept lanes the side menu's one-line rows have no room for).
+- **The Code page** (`src/code/DevTabs.tsx`) fills the window's height below its top bar and does not scroll: a strip of tabs, Lanes,
+  Terminals (the coding sessions with their + menu), Phone simulators (only where the shell can list them) and Plans (only where the
+  runtime reads the plans' logins), with the Tasks row and New session's + at the strip's end, and under it the chosen tab's body,
+  which scrolls on its own. The + is on every tab, so New lane, ⇧⌘N and the palette open its menu (aligned to its right edge) without
+  leaving the tab; the Terminals list's header keeps its name and Collapse all.
+  The strip is a tab list: one Tab stop, the arrow keys and Home and End move and pick. The tab is kept per workspace (not per project: adding a folder from the Terminals tab changes the project shown), and a
+  tab whose tools have left the Mac falls back to the first.
+- **An open lane** is the chat in the centre with the pane on the right, as before (167f).
+- **The terminals** are the bottom panel on every page (`src/terminal/Panel.tsx`), which ⌃` shows (starting a first terminal when
+  there is none) and hides. Its top edge says its least (120px) and most (the window less 160px, and never past 1600px) to a screen
+  reader, and its height is kept per workspace and project, as the pane's width is.
+- **Sizes** (`src/code/workspaceSizes.ts`, `manut.code.workspace`): keyed by the shop shown and the project's folder, at most 64 pairs
+  with the least recently set dropped first. A project never sized starts from the Mac-wide value, which is still written to
+  `manut.lane.pane` and `manut.termpanel.h` on every set. A damaged store or value is the default; a number out of range is brought
+  inside it. The project is the open lane's folder, the Code page's shown project, or none elsewhere. The side menu keeps one width for
+  the Mac, since it is the app's and shown in every room.
+- **Tests.** `src/code/workspaceSizes.test.ts`, `src/pages/CodePage.test.tsx` (the tabs, one body at a time, the kept tab and a damaged
+  one) and `e2e/dev-workspace.spec.ts` (at 1440x900 and 1024x720 no two regions overlap and the window never scrolls; the newest chat line
+  stays in view when the panel opens and when the pane's edge moves; each edge by a drag and by its keys within its limits; each
+  project's sizes, and the workspace's tab, after a reload; ⌃` on the Code page; a keyboard-only pass of the strip; Simple view as it was).

@@ -62,6 +62,7 @@ describe("readShop", () => {
         state: "waitingForAuthorization",
         createdAt: T0,
         updatedAt: T0 + 120_000,
+        rev: 3,
         actions: [
           {
             id: "action-1",

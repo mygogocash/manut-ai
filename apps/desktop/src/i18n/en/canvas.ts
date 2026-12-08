@@ -23,6 +23,7 @@ export const canvas = {
   "canvas.st.failed": "Failed: {words}",
   "canvas.st.stopped": "Stopped: {words}",
   "canvas.st.planned": "Next: {words}",
+  "canvas.st.skipped": "Skipped: {words}",
   "canvas.askStep": "Waiting for your yes",
   "canvas.openNeeds": "Open the request",
   "canvas.needsHint": "The request is in Needs you. Nothing goes out until you answer it.",

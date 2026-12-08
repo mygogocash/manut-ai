@@ -4,7 +4,7 @@
 // ask, are confirmed by a card once per lane and turn the chip to the warning tone while on; Buddy's are Ask, Plan, Auto and,
 // since item 356, Bypass, confirmed once per chat in the same way, runtime/mock/buddy.ts `BUDDY_MODES`) and, in a coding chat, Kit's dial for the project (packages/member-grants
 // `KIT_LEVELS`), where going live asks at every level. It was a coding session's mode control (sessions/SessionView.tsx).
-import { useState, type ReactNode } from "react";
+import { useState, type ReactNode, type Ref } from "react";
 import "./box.css";
 import { ChevronDown, Popover } from "../../ui";
 import { CheckIcon } from "../model/CheckIcon";
@@ -43,6 +43,9 @@ export interface ApprovalMenuProps {
   testId: string;
   /** Where the menu opens: above the box (a chat's, at the foot of its column), or below it (a box high on a page, item 167g). */
   side?: "top" | "bottom";
+  /** The chip's own wrapper, for a caller that hands the focus back to the chip. It is a ref here and not a wrapper of the caller's
+   *  because a box row's layout and its spec see the row's direct children: a `display: contents` span around the chip hid it from both. */
+  wrapRef?: Ref<HTMLSpanElement>;
 }
 
 export function ApprovalMenu(p: ApprovalMenuProps) {
@@ -57,7 +60,7 @@ export function ApprovalMenu(p: ApprovalMenuProps) {
   // Bypass or Full access in force: the chip takes the warning tone and its word names the mode (item 355)
   const skip = !!p.agent && skipsEveryAsk(p.agent, cur);
   return (
-    <span className="ss-pick-w">
+    <span className="ss-pick-w" ref={p.wrapRef}>
       <button
         type="button"
         className={`ss-pick ss-mode bx-approval${cur && cur !== "default" && cur !== "ask" ? " set" : ""}${own ? " own" : ""}${skip ? " skip" : ""}`}

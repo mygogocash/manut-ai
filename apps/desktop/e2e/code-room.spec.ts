@@ -12,7 +12,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { openCode } from "./start";
+import { codeTab, openCode } from "./start";
 
 const ROOT = "/home/you/code/northlight-portal";
 const REPO = "you/northlight-portal";
@@ -87,6 +87,7 @@ test("the switch sits at the right of the top bar: Simple for this person, Devel
   await developer(page).click();
   await expect(developer(page)).toHaveAttribute("aria-checked", "true");
   await expect(column(page)).toHaveAttribute("data-view", "developer");
+  await codeTab(page, "terminals");
   await expect(page.getByTestId("side-sessions")).toBeVisible();
   expect(await stored(page)).toBe("developer");
   // kept on this Mac: a reload opens the room in the view chosen
@@ -133,19 +134,21 @@ test("a switch of the view starts the room at its top, not where the other view 
   const id = await startIn(page, "Order form for pre-orders");
   await send(page, id, "/kit pass");
   await openCode(page);
+  // the Developer view's tab body scrolls on its own (item 351), the Simple view's page body as other pages do
+  const dev = page.getByTestId("dev-ws-body");
   const body = page.getByTestId("page-code").locator(".mpage-body");
-  const scrolled = () => body.evaluate((b) => b.scrollTop);
-  await body.evaluate((b) => b.scrollTo({ top: b.scrollHeight }));
-  expect(await scrolled()).toBeGreaterThan(0);
+  const top = (el: typeof body) => el.evaluate((b) => b.scrollTop);
+  await dev.evaluate((b) => b.scrollTo({ top: b.scrollHeight }));
+  expect(await top(dev)).toBeGreaterThan(0);
   await simple(page).click();
   await expect(column(page)).toHaveAttribute("data-view", "owner");
-  expect(await scrolled()).toBe(0);
+  expect(await top(body)).toBe(0);
   await expect(card(page, id)).toBeInViewport();
   // and back: the developer's page from its top too, with the switch still where the press left it
   await body.evaluate((b) => b.scrollTo({ top: b.scrollHeight }));
   await developer(page).click();
   await expect(column(page)).toHaveAttribute("data-view", "developer");
-  expect(await scrolled()).toBe(0);
+  expect(await top(dev)).toBe(0);
   await expect(developer(page)).toBeFocused();
 });
 

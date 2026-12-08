@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { createStore, type Store } from "./store";
 import { MockHost, MockRuntime } from "../runtime/mock";
 import { HELPED_SHOP, OWN_SHOP } from "../runtime/mock/shops";
+import { MEMORY_SEED } from "../runtime/mock/seed";
 
 async function demoStore(): Promise<Store> {
   const store = createStore(new MockRuntime(new MockHost()), { firstRoster: "all", hiddenBots: () => [], resume: () => null });
@@ -55,7 +56,7 @@ describe("what the store asks of the runtime for what the team knows", () => {
       await expect(act()).rejects.toMatchObject({ code: "owner_only" });
     await expect(actions.memoryRemember("practice:someone-elses", "We ship on weekdays")).rejects.toMatchObject({ code: "not_found" });
     await expect(actions.memoryRemember(null, "We ship on weekdays")).rejects.toMatchObject({ code: "not_found" });
-    expect((await actions.memoryList()).facts).toHaveLength(5);
+    expect((await actions.memoryList()).facts).toHaveLength(MEMORY_SEED.length);
   });
 
   it("says a shop the person only helps at is its owner's, in place of a list", async () => {

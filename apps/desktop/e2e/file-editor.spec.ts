@@ -50,6 +50,8 @@ async function onDisk(page: Page, path = "src/main.ts") {
 /** How many times the shell was asked to write a file: the stand-in logs a save only when it wrote. */
 const saves = (page: Page) => page.evaluate(() => ((window as any).__manutSessionCalls ?? []).filter((c: any) => c.op === "lane.file.save").length as number);
 test.beforeEach(async ({ page }) => {
+  // Wide enough that the Files tree sits beside the file: a lane pane under 560px folds it behind a button (item 352).
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.clock.install();
   await page.addInitScript((root) => {
     localStorage.removeItem("manut.lane.pane");

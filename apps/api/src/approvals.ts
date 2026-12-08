@@ -42,10 +42,10 @@ import {
 import { readJsonBody } from "./body";
 import { helperBooksDetail, isBooksDetail } from "./books-detail";
 import { decideRequest, type JobFlags, type JobFlowEnv } from "./job-flow";
+import { OWNER_SESSION } from "./owner-session";
 import {
   callerOf,
   hasExactly,
-  OWNER_SESSION,
   passOnToOwner,
   queryNamesSession,
   readPeople,

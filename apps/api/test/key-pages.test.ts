@@ -1,7 +1,7 @@
 // A shop's history listed a page at a time to be counted or deleted (pilot-store.ts): every key under the prefix, once, in key
 // order, across pages, with nothing from beside the prefix.
 import { describe, expect, it } from "vitest";
-import { countPrefix, keyPages, LIST_PAGE } from "../src/pilot-store";
+import { countPrefix, keyPages, LIST_PAGE } from "../src/storage-ids";
 
 /** A storage whose `list` honours a prefix, a limit and a starting key, as a Durable Object's does. */
 function fakeStorage(keys: string[]) {
