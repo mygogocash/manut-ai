@@ -1287,15 +1287,6 @@ pub fn door_status<R: tauri::Runtime>(webview: tauri::Webview<R>, state: HostSta
     Ok(ROAD.door.lock_or_recover().as_ref().map(|d| d.set_status(state)).is_some())
 }
 
-/// One frame (standard base64) of the pairing door's stream: refused (`closed`) for a phone's session, which takes whole
-/// messages only, and for a stream the door did not open.
-#[tauri::command]
-pub fn door_send<R: tauri::Runtime>(webview: tauri::Webview<R>, stream: u32, data: String) -> Result<bool, String> {
-    crate::remote_relay::main_only(&webview)?;
-    let payload = from_b64(&data, MAX_PAYLOAD)?;
-    hub()?.page_frame(stream, &payload).map_err(String::from)
-}
-
 /// One whole message (standard base64) for the phone whose session `session` is open on `stream`, sealed in the shell.
 #[tauri::command]
 pub async fn door_message(webview: tauri::Webview, stream: u32, session: u64, message: String) -> Result<(), String> {

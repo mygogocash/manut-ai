@@ -131,23 +131,27 @@ describe("ShellRelayLink", () => {
     expect(shell.said.at(-1)).toEqual(["remote_relay_close", { stream: 7 }]);
   });
 
-  it("reads the pairing door's stream raw, and every stream ends when the socket drops or the road stops", async () => {
+  it("hands the page no raw stream, the pairing door's included, and every session ends when the socket drops or the road stops", async () => {
     const shell = fakeShell();
     const { link, events } = road(shell);
     link.start();
     await settle();
     shell.attach({ state: "ready", sessions: [], queued: [] });
     await settle();
+    // The pairing door's stream ends in the shell (item 206h): an `open` or a `frame` reaches nothing, and the page sends none.
     shell.emit({ t: "open", stream: 9, device: STRANGER });
     shell.emit({ t: "frame", stream: 9, payload: toBase64(encoder.encode("door")) });
-    expect(link.sendFrame(9, encoder.encode("reply"))).toBe(true);
+    expect(link.sendFrame(9, encoder.encode("reply"))).toBe(false);
+    expect(shell.said.some(([cmd]) => cmd === "remote_relay_frame")).toBe(false);
+    link.closeStream(9);
+    expect(shell.said.some(([cmd]) => cmd === "remote_relay_close")).toBe(false);
     shell.emit({ t: "session", stream: 7, device: DEVICE, session: 3 });
     // Anything not in its shape is not handed on.
     for (const bad of [{ t: "session", stream: -1, device: DEVICE, session: 3 }, { t: "session", stream: 8, device: "lower", session: 3 }, { t: "session", stream: 8, device: DEVICE, session: 0 },
       { t: "open", stream: 1.5, device: STRANGER }, { t: "frame", stream: 10, payload: "AAAA" }, { t: "nonsense" }, null, "text"]) shell.emit(bad);
-    expect(events.log.slice(2)).toEqual([["open", 9, STRANGER], ["frame", 9, "door"], ["session", 7, DEVICE, 3]]);
+    expect(events.log.slice(2)).toEqual([["session", 7, DEVICE, 3]]);
     shell.emit({ t: "state", state: "waiting" });
-    expect(events.log.slice(5)).toEqual([["state", "waiting"], ["close", 9, "closed"], ["close", 7, "closed"]]);
+    expect(events.log.slice(3)).toEqual([["state", "waiting"], ["close", 7, "closed"]]);
     link.stop();
     await settle();
     expect(shell.said.at(-1)).toEqual(["remote_relay_stop", undefined]);

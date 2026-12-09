@@ -280,15 +280,6 @@ pub fn local_door_status<R: tauri::Runtime>(webview: tauri::Webview<R>, state: H
     Ok(ROAD.with(|d| d.set_status(state)).is_some())
 }
 
-/// One frame (standard base64) of the pairing door's stream; refused (`closed`) for a desktop's session and for a stream
-/// the door did not open.
-#[tauri::command]
-pub fn local_door_send<R: tauri::Runtime>(webview: tauri::Webview<R>, stream: u32, data: String) -> Result<bool, String> {
-    crate::remote_relay::main_only(&webview)?;
-    let payload = crate::remote_door::from_b64(&data, crate::remote_door::MAX_PAYLOAD)?;
-    hub()?.page_frame(stream, &payload).map_err(String::from)
-}
-
 /// One whole message (standard base64) for the desktop whose session `session` is open on `stream`, sealed in the shell.
 #[tauri::command]
 pub async fn local_door_message(webview: tauri::Webview, stream: u32, session: u64, message: String) -> Result<(), String> {

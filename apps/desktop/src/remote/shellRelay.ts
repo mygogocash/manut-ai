@@ -2,8 +2,8 @@
 // talks to the page's own `RelayLink`, but the socket, the hello signed with the relay key, the devices, push addresses
 // and presence the relay must hear at every `ready`, and every phone's session live in the shell. The page is handed a
 // paired phone's session already open, and each of its messages whole (`onSession`, `onMessage`), and hands back each
-// message to send (`sendMessage`); it never holds a frame of a phone's session, its K or the session's keys. The pairing
-// door's streams are the one exception: the page still makes a new phone's K, so their raw frames still reach it.
+// message to send (`sendMessage`); it never holds a frame of a phone's session, its K or the session's keys. Since item
+// 206h the pairing door's streams end in the shell too (src-tauri/src/remote_pairing.rs): the page never hears of them.
 //
 // A reload of the page leaves the shell's socket and its sessions running. The page that starts next attaches to it and is
 // handed the sessions still open and what arrived while no page was attached, so a paired phone's session goes on.
@@ -62,8 +62,7 @@ export class ShellRelayLink implements RelayRoad {
   readonly #webPush = new Map<string, string>();
   readonly #apns = new Map<string, ApnsTarget>();
   #presence: { state: RelayPresence; at: number } | null = null;
-  /** The pairing door's streams, whose raw frames the page answers, and the phones' sessions, by stream. */
-  readonly #doors = new Set<number>();
+  /** The phones' sessions, by stream. */
   readonly #sessions = new Map<number, number>();
   #state: LinkState = "stopped";
   #running = false;
@@ -198,11 +197,10 @@ export class ShellRelayLink implements RelayRoad {
     if (this.isReady) this.#send({ t: "taken", v: 1, hook, id });
   }
 
-  /** A frame of the pairing door's stream; a phone's session takes whole messages only (`sendMessage`). */
-  sendFrame(stream: number, payload: Uint8Array): boolean {
-    if (!this.isReady || !this.#doors.has(stream)) return false;
-    void this.#deps.invoke("remote_relay_frame", { stream, payload: toBase64(payload) }).catch(() => undefined);
-    return true;
+  /** No stream of the shell's takes a raw frame from the page: a phone's session takes whole messages (`sendMessage`), and
+   *  the pairing door's stream is the shell's alone (item 206h). */
+  sendFrame(_stream: number, _payload: Uint8Array): boolean {
+    return false;
   }
 
   /** One whole message for the phone whose session `session` is open on `stream`, sealed in the shell. Rejects with the
@@ -213,7 +211,7 @@ export class ShellRelayLink implements RelayRoad {
   }
 
   closeStream(stream: number): void {
-    const known = this.#doors.delete(stream) || this.#sessions.delete(stream);
+    const known = this.#sessions.delete(stream);
     if (known) void this.#deps.invoke("remote_relay_close", { stream }).catch(() => undefined);
   }
 
@@ -277,23 +275,9 @@ export class ShellRelayLink implements RelayRoad {
           this.#events.onClose(stream, "closed");
         }
         return;
-      case "open":
-        if (!isStream(stream) || typeof event.device !== "string" || !DEVICE_ID.test(event.device)) return;
-        this.#doors.add(stream);
-        this.#events.onOpen(stream, event.device);
-        return;
-      case "frame":
-        if (!isStream(stream) || !this.#doors.has(stream) || typeof event.payload !== "string") return;
-        try {
-          this.#events.onFrame(stream, fromBase64(event.payload));
-        } catch {
-          this.closeStream(stream);
-          this.#events.onClose(stream, "closed");
-        }
-        return;
       case "close":
         if (!isStream(stream)) return;
-        if (this.#doors.delete(stream) || this.#sessions.delete(stream)) {
+        if (this.#sessions.delete(stream)) {
           this.#events.onClose(stream, typeof event.reason === "string" ? event.reason : "closed");
         }
         return;
@@ -304,8 +288,7 @@ export class ShellRelayLink implements RelayRoad {
 
   /** Every stream the page knows ends, as a page socket's do when it drops. */
   #dropStreams(reason: string): void {
-    const streams = [...this.#doors, ...this.#sessions.keys()];
-    this.#doors.clear();
+    const streams = [...this.#sessions.keys()];
     this.#sessions.clear();
     for (const stream of streams) this.#events.onClose(stream, reason);
   }

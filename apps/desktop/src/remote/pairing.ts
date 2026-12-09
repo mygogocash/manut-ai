@@ -96,7 +96,21 @@ interface Open {
   allowMay: () => string | null;
 }
 
-export class PairingDoor {
+/** What host.ts asks of a pairing: the page's own (`PairingDoor`), or the shell's (shellPairing.ts, item 206h), which is
+ *  never handed a stream. */
+export interface PairingRole {
+  readonly view: PairingView;
+  readonly doorId: string | null;
+  start(may?: () => string | null): Promise<boolean>;
+  cancel(): void;
+  takeStream(stream: number, device: string): boolean;
+  ownsStream(stream: number): boolean;
+  streamClosed(stream: number): void;
+  onFrame(stream: number, frame: Uint8Array): void;
+  typeCode(typed: string, grant?: Grant, may?: () => string | null): Promise<boolean>;
+}
+
+export class PairingDoor implements PairingRole {
   readonly #deps: PairingDeps;
   #open: Open | null = null;
   #view: PairingView = { phase: "idle" };

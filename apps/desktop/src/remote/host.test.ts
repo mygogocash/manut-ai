@@ -7,6 +7,7 @@ import { settle } from "./testkit/clock";
 import { PLAIN } from "./testkit/chats";
 import { macHarness, pairPhone, turnOn, waitFor } from "./testkit/harness";
 import type { DoorEvent, DoorShell } from "./door";
+import type { CoreGate } from "./coreGate";
 import { HOOK_ANSWER_MS, SETTLE_RETRY_MAX_MS, SETTLE_RETRY_MS } from "./host";
 import { HOOK_ASK, memoryHookSettleStore, newHookAsk, type HookDelivery, type HookDesk } from "../workflows/hooks";
 
@@ -1098,5 +1099,41 @@ describe("webhook addresses (item 109)", () => {
       expect(said(h)).toHaveLength(14);
       expect(said(h).slice(-2)).toEqual([{ t: "confirm", v: 1, id: A, ask: askA }, { t: "revert", v: 1, id: B, ask: askB }]);
     });
+  });
+});
+
+describe("pairing in the shell (item 206h)", () => {
+  it("asks the core's pairing, never the page's, and ends it with the switch", async () => {
+    const calls: string[] = [];
+    const core: CoreGate = {
+      admit: async () => ({ refused: "not_taken" }),
+      grace: async () => false,
+      renew: async () => false,
+      end: () => {},
+      reset: () => {},
+      pairing: (deps) => ({
+        view: { phase: "idle" },
+        doorId: null,
+        async start() {
+          calls.push("start");
+          deps.onView({ phase: "showing", link: "https://dev.manut.xyz/app/#pair=made-up", expiresAt: 1 });
+          return true;
+        },
+        cancel: () => calls.push("cancel"),
+        takeStream: () => false,
+        ownsStream: () => false,
+        streamClosed: () => {},
+        onFrame: () => {},
+        typeCode: async (typed) => { calls.push(`code ${typed}`); return true; },
+      }),
+    };
+    const h = macHarness({ core });
+    await turnOn(h);
+    expect(await h.remote.startPairing()).toBe(true);
+    expect(h.remote.snapshot().pairing).toEqual({ phase: "showing", link: "https://dev.manut.xyz/app/#pair=made-up", expiresAt: 1 });
+    expect(await h.remote.typeCode("1234")).toBe(true);
+    h.remote.turnOff();
+    expect(calls).toEqual(["start", "code 1234", "cancel"]);
+    expect(h.remote.snapshot().pairing).toEqual({ phase: "idle" });
   });
 });

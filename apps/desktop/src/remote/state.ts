@@ -150,7 +150,6 @@ function shellDoor(): DoorShell | undefined {
     off: () => invoke<void>("tailscale_door_off"),
     devices: (devices) => invoke<boolean>("door_devices", { devices }),
     status: (state) => invoke<boolean>("door_status", { state }),
-    send: (stream, data) => invoke<boolean>("door_send", { stream, data }),
     close: (stream) => invoke<boolean>("door_close", { stream }),
     message: (stream, session, message) => invoke<void>("door_message", { stream, session, message }),
   };
@@ -202,7 +201,6 @@ function shellLocalDoor(): DoorShell<string[]> | undefined {
     off: () => change(() => invoke<void>("local_door_off")),
     devices: (devices) => invoke<boolean>("local_door_devices", { devices }),
     status: (state) => invoke<boolean>("local_door_status", { state }),
-    send: (stream, data) => invoke<boolean>("local_door_send", { stream, data }),
     close: (stream) => invoke<boolean>("local_door_close", { stream }),
     message: (stream, session, message) => invoke<void>("local_door_message", { stream, session, message }),
   };
