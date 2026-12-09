@@ -366,6 +366,43 @@ pub(crate) fn exit_reason(tail: &str) -> String {
     exit_lines(tail).pop().unwrap_or_default()
 }
 
+/// The shortest value [`without_values`] looks for, in bytes. A value shorter than this (a switch such as `1` or `true`) is
+/// not a secret's shape, and masking every `1` in a reason would make it unreadable; such a value is left in the text.
+pub(crate) const REDACT_MIN_BYTES: usize = 8;
+
+/// `text` with every value of `values` the agent was started with (its account's and the ones kept for its registry entry,
+/// item 263c) replaced by the mask, so an agent that prints one of them to stderr never shows it on the page or in the
+/// journal. A value of several lines is also looked for line by line, as a reason is read line by line. Values under
+/// [`REDACT_MIN_BYTES`] stay. Run it on the whole held stderr before [`exit_why`] cuts it into lines (redact, then cut).
+pub(crate) fn without_values(text: &str, values: &[String]) -> String {
+    let mut parts: Vec<&str> = values.iter().map(String::as_str).chain(values.iter().flat_map(|v| v.lines())).map(str::trim).filter(|v| v.len() >= REDACT_MIN_BYTES).collect();
+    // the longest first, so a value that holds another is masked whole
+    parts.sort_by_key(|v| std::cmp::Reverse(v.len()));
+    parts.dedup();
+    let mut out = text.to_string();
+    for v in parts {
+        if out.contains(v) {
+            out = out.replace(v, crate::mask::mask_mark());
+        }
+    }
+    out
+}
+
+/// Cut a held stderr `tail` down to about `keep` bytes from its end, at the start of a line: a value cut in two at an
+/// arbitrary byte would leave its second half, which [`without_values`] no longer recognises, so the partial first line
+/// goes whole. With no line break in what is kept, nothing of it is kept.
+pub(crate) fn cut_tail(tail: &mut String, keep: usize) {
+    if tail.len() <= keep {
+        return;
+    }
+    let mut cut = tail.len() - keep;
+    while !tail.is_char_boundary(cut) {
+        cut += 1;
+    }
+    let cut = tail[cut..].find('\n').map_or(tail.len(), |i| cut + i + 1);
+    tail.drain(..cut);
+}
+
 /// What an exit's stderr says about why the program failed, for [`Adapter::explain`]: every useful line, so a
 /// sign-in hint anywhere in it is found (the reason shown is the last one). Nothing when the program ended with
 /// code 0: an orderly close, where a warning it printed at start is not why it ended.
@@ -891,5 +928,29 @@ mod tests {
         // and a text of nothing but these and white space says nothing, one with a character that shows does
         assert!(says_nothing("\u{1b}]0;title\u{7}  \n\u{1b}[0m\t"));
         assert!(!says_nothing("\u{1b}]0;title\u{7}  x"));
+    }
+
+    /// CodeRabbit's findings on merged #875: the values an agent was started with are masked in its stderr before it is
+    /// cut into a reason, a value of several lines line by line, one under the limit left, and the held tail is cut only
+    /// at a line's start, so a value cut in two never leaves its second half.
+    #[test]
+    fn kept_values_are_masked_before_the_cut_and_a_cut_starts_a_line() {
+        let mark = crate::mask::mask_mark();
+        let values = vec!["made-up-value-0123".to_string(), "true".to_string(), "first-line-aa\nsecond-line-bb".to_string(), "x".repeat(REDACT_MIN_BYTES - 1)];
+        let text = "Error: key made-up-value-0123 refused\nflag true\nsecond-line-bb\nxxxxxxx";
+        let got = without_values(text, &values);
+        assert_eq!(got, format!("Error: key {mark} refused\nflag true\n{mark}\nxxxxxxx"));
+        // exactly the limit is masked
+        assert_eq!(without_values("a 12345678 b", &["12345678".to_string()]), format!("a {mark} b"));
+        let mut tail = format!("lead made-up-value-0123\nError: last\n");
+        let keep = tail.len() - 10;
+        cut_tail(&mut tail, keep);
+        assert_eq!(tail, "Error: last\n");
+        let mut one = "no line break at all".to_string();
+        cut_tail(&mut one, 5);
+        assert_eq!(one, "");
+        let mut short = "short".to_string();
+        cut_tail(&mut short, 5);
+        assert_eq!(short, "short");
     }
 }

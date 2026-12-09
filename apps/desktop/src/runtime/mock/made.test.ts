@@ -55,3 +55,35 @@ describe("what the sample team made", () => {
     expect(kept?.body?.format === "rows" && kept.body.rows[0][0]).toBe("Invoice");
   });
 });
+
+describe("Practice's Rename and Delete (item 237q2)", () => {
+  it("renames a sample item only while its name is the one the person saw, by the one rule for a name", async () => {
+    const rt = await open();
+    const [first] = (await rt.request("made.list", {})).items;
+    expect(first.changeable).toBe(true);
+    expect(await rt.request("made.rename", { shop: OWN_SHOP, id: first.id, name: " Renamed ", was: first.title })).toEqual({ id: first.id, name: "Renamed" });
+    expect((await rt.request("made.list", {})).items.find((i) => i.id === first.id)?.title).toBe("Renamed");
+    await expect(rt.request("made.rename", { shop: OWN_SHOP, id: first.id, name: "Late", was: first.title })).rejects.toMatchObject({ code: "made_changed" });
+    await expect(rt.request("made.rename", { shop: OWN_SHOP, id: first.id, name: "", was: "Renamed" })).rejects.toMatchObject({ code: "invalid_name" });
+    await expect(rt.request("made.rename", { shop: HELPED_SHOP, id: first.id, name: "X", was: "Renamed" })).rejects.toMatchObject({ code: "shop_moved" });
+  });
+
+  it("deletes a sample item only after the ask's yes, once, and a no deletes nothing", async () => {
+    const rt = await open();
+    const items = (await rt.request("made.list", {})).items;
+    const live = items.find((i) => i.status === "live") ?? items[0];
+    const approval = await rt.request("made.removal", { shop: OWN_SHOP, id: live.id, name: live.title });
+    await expect(rt.request("made.remove", { ask: approval.id })).rejects.toMatchObject({ code: "not_settled" });
+    await rt.request("made.removalDecision", { approval, approve: true });
+    await expect(rt.request("made.removalDecision", { approval, approve: false })).rejects.toMatchObject({ code: "already_decided" });
+    expect(await rt.request("made.remove", { ask: approval.id })).toEqual({ id: live.id });
+    await expect(rt.request("made.remove", { ask: approval.id })).rejects.toMatchObject({ code: "not_settled" });
+    const after = (await rt.request("made.list", {})).items;
+    expect(after.map((i) => i.id)).toEqual(items.filter((i) => i.id !== live.id).map((i) => i.id));
+    const other = after[0];
+    const no = await rt.request("made.removal", { shop: OWN_SHOP, id: other.id, name: other.title });
+    await rt.request("made.removalDecision", { approval: no, approve: false });
+    await expect(rt.request("made.remove", { ask: no.id })).rejects.toMatchObject({ code: "not_settled" });
+    expect((await rt.request("made.list", {})).items).toHaveLength(after.length);
+  });
+});

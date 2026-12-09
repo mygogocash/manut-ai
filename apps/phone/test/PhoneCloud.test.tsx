@@ -218,6 +218,13 @@ function cloud(role: "owner" | "helper" = "owner") {
         state.threads = state.threads.filter((t) => t.id !== body.id);
         return { status: 200, body: { id: body.id } };
       }
+      case "GET /v1/web/chat-links":
+        return { status: 200, body: { publishing: "on", links: [] } };
+      case "POST /v1/web/chat-links/ask":
+        return {
+          status: 200,
+          body: { request: { id: "share-1", revision: 1, expiresAt: T0 + 600_000, kind: "public_post", detail: { action: "chat.link.create", threadId: "cht-1", title: "Restock jasmine rice", includeDetails: false, messages: 2, copiesNewest: 200, linkLastsMs: 7 * 24 * 3_600_000 } } },
+        };
       case "POST /v1/web/sign-out":
         state.signedIn = false;
         return { status: 200, body: { signedOut: true } };
@@ -740,6 +747,35 @@ describe("CodeRabbit's findings on #571 (item crfb)", () => {
     // The chat's read answered 401 and the account check found the phone signed out: the page says so and is not blank.
     expect(await screen.findByTestId("cloud-signed-out")).toBeTruthy();
     expect(screen.getByText(w.signedOutChat)).toBeTruthy();
+  });
+});
+
+describe("CodeRabbit's findings on merged #884", () => {
+  it("holds a paired Mac's approval back while the share sheet is open, and shows it once sharing closes", async () => {
+    const api = cloud("owner");
+    // The Mac's link opens only when the test says, so its approval arrives while the share sheet is already open.
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const floor = grantFloor(practiceBackend({ paired: true }));
+    const backend = { ...floor, connect: async (...args: Parameters<typeof floor.connect>) => { await gate; return floor.connect(...args); } };
+    render(<PhoneFrame s={s} words={phoneWords} backend={backend} practice={null} cloud={api.transport} offline={copy().store} />);
+    fireEvent.click(await screen.findByTestId("phone-menu"));
+    const drawer = await screen.findByRole("dialog", { name: f["phone.menu"] });
+    const row = await within(drawer).findByTestId("phone-cloud-chat");
+    fireEvent.click(within(row).getByRole("button", { name: /Actions for Restock jasmine rice/ }));
+    fireEvent.click(within(row).getByTestId("phone-chat-share"));
+    await screen.findByTestId("phone-share-confirm");
+    await act(async () => release());
+    // The Mac's chat, with its open approval, is on the page behind the share sheet: the approval is the sheet's candidate.
+    const thread = await screen.findByTestId("phone-thread", undefined, { timeout: 3000 });
+    await waitFor(() => expect(thread.querySelector("[data-ask]")).not.toBeNull(), { timeout: 3000 });
+    expect(screen.queryByTestId("phone-sheet")).toBeNull();
+    expect(screen.getByTestId("phone-share-sheet")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("phone-share-later"));
+    await waitFor(() => expect(screen.queryByTestId("phone-share-sheet")).toBeNull());
+    expect(await screen.findByTestId("phone-sheet")).toBeTruthy();
   });
 });
 

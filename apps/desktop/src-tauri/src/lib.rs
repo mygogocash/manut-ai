@@ -86,6 +86,7 @@ mod remote_door_link;
 mod remote_gate;
 mod remote_passkey;
 mod remote_pairing;
+mod remote_sim_acts;
 #[cfg(all(test, unix))]
 mod pty_bench;
 mod pty_open;
@@ -2754,6 +2755,21 @@ async fn save_csv_file(app: AppHandle, name: String, text: String) -> Result<csv
     .map_err(|e| e.to_string())?
 }
 
+/// Download on something the team made (item 237q2): the same save dialog as `save_csv_file`, for a file of one of
+/// `csv_save::TEXT_EXTS` holding exactly what Copy gives. The page sends a suggested name, the kind and the text, never a path.
+#[tauri::command]
+async fn save_text_file(app: AppHandle, name: String, ext: String, text: String) -> Result<csv_save::Saved, String> {
+    use tauri_plugin_dialog::DialogExt;
+    tauri::async_runtime::spawn_blocking(move || {
+        let filter = ext.clone();
+        csv_save::save_text_with(&name, &ext, &text, |suggested| {
+            app.dialog().file().set_file_name(suggested).add_filter(&filter, &[filter.as_str()]).blocking_save_file().and_then(|p| p.into_path().ok())
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// The workspace's export before a deletion (item 237u): the same save dialog and guarded write as the CSV above, with a `.json`
 /// name. The page sends a suggested name and the export's text, never a path.
 #[tauri::command]
@@ -3129,7 +3145,11 @@ pub fn run() {
             design_mode::main_window(app)?;
             app.manage(outpost::Outposts::new(app.handle().clone()));
             app.manage(Arc::new(preview_view::Views::new(app.handle().clone())));
-            app.manage(Arc::new(simulators::Simulators::real()));
+            // One set of simulators for the Code page's band and for a paired phone's acts, which the shell answers itself
+            // (item 206i, remote_sim_acts.rs), so both see the same starts and stops.
+            let sims = Arc::new(simulators::Simulators::real());
+            remote_sim_acts::install(sims.clone());
+            app.manage(sims);
             app.manage(Arc::new(tasks::Tasks::default()));
             app.manage(Arc::new(gh_me::Me::default()));
             // the asks that push a lane and open or merge its pull request, each settled once (review.rs)
@@ -3368,7 +3388,9 @@ fn chat_pages<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
                 remote_relay::detach_page();
                 // Item 206h: the page that showed the code is going, so the pairing ends with it.
                 remote_pairing::end_now();
-                // Item 206g: so do the doors' streams, the tailnet's and the local network's.
+                // Item 206g: so do the doors' streams, the tailnet's and the local network's. The page is counted first, so a
+                // door command the old page sent that is still waiting on Tailscale or a road change attaches nothing.
+                remote_door_link::page_loading();
                 remote_door::detach_page();
                 local_door::detach_page();
             }
@@ -3585,6 +3607,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         session_open_in_editor,
         session_files_in_folder,
         save_csv_file,
+        save_text_file,
         save_json_file,
         past_chats_list,
         past_chats_recent,

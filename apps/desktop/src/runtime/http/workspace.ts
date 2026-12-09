@@ -80,7 +80,10 @@ export function workspaceHandlers(link: OwnerLink, hooks: { renamed?: () => Prom
     if (answer.kind === "left") throw link.departed(shop, answer.departure);
     if (answer.kind === "refused") throw failed(answer.code || "refused");
     if (answer.kind === "signed_out") throw new OpError("signed_out", t("rt.signedOut"));
-    if (answer.kind === "offline") throw new OpError("offline", t("rt.offline"));
+    // A change that went out and met a dropped connection (curl's timeout or a lost reply also reads as offline) may have
+    // been done: it is unknown, as a change with no answer is, and the caller reads again. A read offline changed nothing,
+    // and a change refused before it was sent never gets here (`link.live()` throws first).
+    if (answer.kind === "offline" && !changing) throw new OpError("offline", t("rt.offline"));
     throw new OpError("unavailable", changing ? t("rt.change.noReply") : t("rt.unavailable"));
   };
   const target = (shop: unknown): string => {
@@ -97,7 +100,8 @@ export function workspaceHandlers(link: OwnerLink, hooks: { renamed?: () => Prom
       const name = workspaceNameOf(p.name);
       if (!name) throw failed("invalid_name");
       const answer = await link.write(shop, RENAME_PATH, { name });
-      const json = answer.kind === "unavailable" ? null : ok(answer, shop, true);
+      // Offline here is after the write was sent, so the rename may have been done: read again, as with no answer.
+      const json = answer.kind === "unavailable" || answer.kind === "offline" ? null : ok(answer, shop, true);
       if (!isObj(json) || !isObj(json.shop) || json.shop.id !== shop || typeof json.shop.name !== "string") {
         // The rename may or may not have happened, so the switcher reads the workspaces again and shows the name the API
         // has now, which is the page's only honest answer to "did it save" (the page says so in `wsx.renameUnknown`).

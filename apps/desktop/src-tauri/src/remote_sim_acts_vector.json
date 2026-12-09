@@ -1,0 +1,102 @@
+{
+  "options": [
+    {
+      "simulator": "android:Pixel_8_API_35",
+      "action": "boot",
+      "option": "answer:Qccyc0caeLpg8AIYNU35Wz5d3K34jbGNguEAZ4W5WYY"
+    },
+    {
+      "simulator": "android:Pixel_8_API_35",
+      "action": "shutdown",
+      "option": "answer:ORx4SvxGghk9vWjSjGKuPp49s1wCXS2lxWaqKpWHpXs"
+    },
+    {
+      "simulator": "ios:0A1B2C3D-0000-4000-8000-00000000ABCD",
+      "action": "boot",
+      "option": "answer:DuDm58uLQ90umMRBQaM1QmBmVZ7kD-rsiBAI0tjVEhE"
+    },
+    {
+      "simulator": "ios:0A1B2C3D-0000-4000-8000-00000000ABCD",
+      "action": "shutdown",
+      "option": "answer:boETd8Esz_Nq1vKhO2hcEo0IL9EyT5Bweu0TaoTCi0g"
+    },
+    {
+      "simulator": "android:a",
+      "action": "boot",
+      "option": "answer:OpMgzsNk7fVd4haJ8NZfweau_r3-4hxLkDYLH6gc5cY"
+    },
+    {
+      "simulator": "android:a",
+      "action": "shutdown",
+      "option": "answer:_gxQWM6ecd9c3pdtPFhmZ3bkBl8TBruKgz4z5GQxi_Q"
+    },
+    {
+      "simulator": "android:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "action": "boot",
+      "option": "answer:-LmlEQtKa_5UCUVkxgf7Idz9ywM1IVI8rDZha3hiXAs"
+    },
+    {
+      "simulator": "android:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "action": "shutdown",
+      "option": "answer:7HU310bPkGdlB13kUEZCB1f667tFhU_V1CFAIVR7kaA"
+    }
+  ],
+  "ids": [
+    {
+      "id": "android:Pixel_8_API_35",
+      "ok": true
+    },
+    {
+      "id": "ios:0A1B2C3D-0000-4000-8000-00000000ABCD",
+      "ok": true
+    },
+    {
+      "id": "android:a",
+      "ok": true
+    },
+    {
+      "id": "android:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "ok": true
+    },
+    {
+      "id": "android:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "ok": false
+    },
+    {
+      "id": "android:",
+      "ok": false
+    },
+    {
+      "id": "android:-wipe-data",
+      "ok": false
+    },
+    {
+      "id": "android:R58M1234567 ; id",
+      "ok": false
+    },
+    {
+      "id": "android:Pixel 8",
+      "ok": false
+    },
+    {
+      "id": "ios:booted",
+      "ok": false
+    },
+    {
+      "id": "ios:0a1b2c3d-0000-4000-8000-00000000abcd",
+      "ok": false
+    },
+    {
+      "id": "ios:0A1B2C3D-0000-4000-8000-00000000ABC",
+      "ok": false
+    },
+    {
+      "id": "Pixel_8_API_35",
+      "ok": false
+    },
+    {
+      "id": "",
+      "ok": false
+    }
+  ]
+}

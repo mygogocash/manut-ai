@@ -70,7 +70,9 @@ from an OpenAI (ChatGPT) or Anthropic account in Settings, and that developers c
   `POST /v1/buddy/hosted/chat` as `{ system, messages }`, the answer said as one turn when it comes.
 - **Streamed (item 304c).** When its link can stream, `HostedBuddy` posts to `POST /v1/buddy/hosted/stream` with an id of
   the message's own and shows each piece as it comes, then says the whole answer. A piece that comes after Stop, a switch
-  of workspace or a sign-out (`HostedScope`) is dropped and the request stopped. A cut or broken answer keeps what came and
+  of workspace or a sign-out (`HostedScope`) is dropped and the request stopped for good, even if the workspace is switched
+  back before the next piece. The scope is read at each piece and at the end, not watched, so a switch away and back again
+  between two pieces, with no piece in between, is not seen and the answer goes on in the first workspace. A cut or broken answer keeps what came and
   says why after it (`bai.h.cut`, `bai.h.broken`). `HostedLines` reads the API's lines within 64 KB a line and about 1.6 MB
   an answer. The connected link still answers whole: the shell's request command (`api_request`, curl) hands the page the
   whole body, so the words would arrive at once; a streaming shell command is "Left".

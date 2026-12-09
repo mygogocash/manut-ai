@@ -10,7 +10,7 @@
 // Each async step captures the workspace and a generation before its `await` and drops its answer when either has moved on: a
 // switch to another workspace, leaving the page, or a newer press. `WorkspaceNameView`, `WorkspaceDeleteView` and the step
 // functions draw and decide from what they are given, so the tests reach every state; the hooks keep the state and act.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { locale, t, type Key } from "../i18n";
 import type { ShopRow } from "../lib/protocol";
 import { createRuntime, type RuntimeAdapter } from "../runtime";
@@ -65,8 +65,19 @@ const RENAME_SAID: Partial<Record<RenamePhase, Key>> = {
   unknown: "wsx.renameUnknown",
 };
 
+/** Set by Keep or Back to General on the delete page, whose press takes the page and its focused button away: General's
+ *  "Delete workspace…" takes the focus as it is drawn again, the opener the person left from. A visit to the delete page
+ *  clears it, so it is never taken by a later, unrelated drawing of General. */
+let backToOpener = false;
+
 /** The group: the name as a field that saves on Enter or Save, and the row that opens the delete page. */
 export function WorkspaceNameView(p: WorkspaceNameProps) {
+  const opener = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    if (!backToOpener) return;
+    backToOpener = false;
+    opener.current?.focus();
+  }, []);
   const note = lengthNote(p.text);
   const busy = p.phase === "saving";
   const said = p.phase === "tooLong" && note.kind === "over" ? t("wsx.nameTooLong", { count: note.count }) : RENAME_SAID[p.phase] ? t(RENAME_SAID[p.phase]!) : null;
@@ -108,7 +119,7 @@ export function WorkspaceNameView(p: WorkspaceNameProps) {
           {said ?? (p.phase === "saved" ? t("wsx.saved") : note.kind === "left" ? t("wsx.nameLeft", { count: note.count }) : note.kind === "over" ? t("wsx.nameTooLong", { count: note.count }) : "")}
         </p>
         <Row title={t("wsx.delete")} hint={t("wsx.deleteHint")} testId="workspace-delete-row">
-          <button type="button" className="st-btn danger" onClick={p.onOpenDelete} data-testid="workspace-delete-open">
+          <button type="button" ref={opener} className="st-btn danger" onClick={p.onOpenDelete} data-testid="workspace-delete-open">
             {t("wsx.delete")}
           </button>
         </Row>
@@ -310,6 +321,14 @@ export interface WorkspaceDeleteProps {
   onSend: () => void;
   onKeep: () => void;
   zone?: string;
+  /** Send the link and Keep, for the page to move focus from Send to Keep before an answer takes Send away. */
+  sendRef?: RefObject<HTMLButtonElement | null>;
+  keepRef?: RefObject<HTMLButtonElement | null>;
+}
+
+/** Whether `send` leaves nothing to send again: Send the link is then taken away, and Keep says Back to General. */
+export function sendDone(send: SendState): boolean {
+  return send.kind === "sent" || send.kind === "already" || send.kind === "waiting" || send.kind === "confirmed" || send.kind === "practice" || send.kind === "noEmail";
 }
 
 export function WorkspaceDeleteView(p: WorkspaceDeleteProps) {
@@ -317,7 +336,7 @@ export function WorkspaceDeleteView(p: WorkspaceDeleteProps) {
   const sending = send.kind === "busy";
   // Once a link went (or is waiting, or the deletion is already confirmed) there is nothing to send again; after a lost
   // answer the press is "Ask again", which the API answers without a second mail when the first one went.
-  const done = send.kind === "sent" || send.kind === "already" || send.kind === "waiting" || send.kind === "confirmed" || send.kind === "practice" || send.kind === "noEmail";
+  const done = sendDone(send);
   const said = sendText(send, p.zone);
   const good = send.kind === "sent" || send.kind === "already";
   return (
@@ -359,11 +378,11 @@ export function WorkspaceDeleteView(p: WorkspaceDeleteProps) {
         </p>
         <div className="st-del-acts">
           {!done && (
-            <button type="button" className="st-btn danger" aria-disabled={sending || undefined} onClick={p.onSend} data-testid="workspace-send-link">
+            <button type="button" ref={p.sendRef} className="st-btn danger" aria-disabled={sending || undefined} onClick={p.onSend} data-testid="workspace-send-link">
               {sending ? t("wsx.del.sending") : send.kind === "unconfirmed" ? t("wsx.del.again") : t("wsx.del.send")}
             </button>
           )}
-          <button type="button" className="st-btn dark" autoFocus onClick={p.onKeep} data-testid="workspace-delete-keep">
+          <button type="button" ref={p.keepRef} className="st-btn dark" autoFocus onClick={p.onKeep} data-testid="workspace-delete-keep">
             {done ? t("wsx.del.back") : t("wsx.del.keep")}
           </button>
         </div>
@@ -394,6 +413,11 @@ function WorkspaceDelete({ row }: { row: ShopRow }) {
   const alive = useRef(true);
   const copyTurn = useRef(0);
   const sendTurn = useRef(0);
+  const sendRef = useRef<HTMLButtonElement | null>(null);
+  const keepRef = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    backToOpener = false;
+  }, []);
   useEffect(() => {
     // Set again here, because React's development mode runs the cleanup once and then the effect again on mount. A switch to
     // another workspace ends this one's presses too, key or no key.
@@ -431,7 +455,11 @@ function WorkspaceDelete({ row }: { row: ShopRow }) {
     } catch (e) {
       next = sendResult({ code: codeOf(e) });
     }
-    if (alive.current && sendTurn.current === mine) setSend(next);
+    if (!alive.current || sendTurn.current !== mine) return;
+    // An answer that leaves nothing to send takes Send away: focus goes to Keep (Back to General) first, never to the page.
+    // A retryable one keeps Send, and the focus on it.
+    if (sendDone(next) && document.activeElement === sendRef.current) keepRef.current?.focus();
+    setSend(next);
   };
 
   return (
@@ -442,7 +470,12 @@ function WorkspaceDelete({ row }: { row: ShopRow }) {
       send={send}
       onCopy={() => void saveCopy()}
       onSend={() => void sendLink()}
-      onKeep={() => s.openSettings("general")}
+      onKeep={() => {
+        backToOpener = true;
+        s.openSettings("general");
+      }}
+      sendRef={sendRef}
+      keepRef={keepRef}
     />
   );
 }

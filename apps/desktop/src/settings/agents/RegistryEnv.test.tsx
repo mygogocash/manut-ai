@@ -188,6 +188,86 @@ describe("a registry entry that names variables", () => {
     expect(document.activeElement).toBe(q("acpreg-keys-auggie"));
   });
 
+  it("keeps what was typed while a save was on its way, and empties the field only of the value it kept (#875)", async () => {
+    await render();
+    await answer(h.reads[0], []);
+    await click("acpreg-keys-auggie");
+    await type("first");
+    await click(`acpreg-env-save-${NAME}`);
+    await type("second");
+    await answer(h.saves[0].p, undefined);
+    expect(h.saves.map((s) => s.value)).toEqual(["first"]);
+    expect(input().value).toBe("second");
+  });
+
+  it("hands focus from Save and Remove to their field before they are disabled or taken away (#875)", async () => {
+    await render();
+    await answer(h.reads[0], [NAME]);
+    await click("acpreg-keys-auggie");
+    await type("made-up-value");
+    q(`acpreg-env-save-${NAME}`)!.focus();
+    await click(`acpreg-env-save-${NAME}`);
+    expect((q(`acpreg-env-save-${NAME}`) as HTMLButtonElement).disabled).toBe(true);
+    expect(document.activeElement).toBe(input());
+    await fail(h.saves[0].p, "keychain");
+    expect(document.activeElement).toBe(input());
+    q(`acpreg-env-remove-${NAME}`)!.focus();
+    await click(`acpreg-env-remove-${NAME}`);
+    expect(document.activeElement).toBe(input());
+    await answer(h.removes[0].p, undefined);
+    expect(q(`acpreg-env-remove-${NAME}`)).toBeNull();
+    expect(document.activeElement).toBe(input());
+  });
+
+  it("drops a removal that answers after a newer save of the same name, though the card closed and opened between (#875)", async () => {
+    await render();
+    await answer(h.reads[0], [NAME]);
+    await click("acpreg-keys-auggie");
+    await click(`acpreg-env-remove-${NAME}`);
+    await act(async () => {
+      input().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    await click("acpreg-keys-auggie");
+    await type("made-up-value");
+    await click(`acpreg-env-save-${NAME}`);
+    await answer(h.saves[0].p, undefined);
+    expect(q(`acpreg-env-state-${NAME}`)?.textContent).not.toBe("No value kept");
+    await answer(h.removes[0].p, undefined);
+    // The late removal is not applied as a snapshot: the row still shows the name kept, and Add… stays.
+    expect(q(`acpreg-env-state-${NAME}`)?.textContent).not.toBe("No value kept");
+    expect(q("acpreg-add-auggie")).not.toBeNull();
+  });
+
+  it("reads the names again when an older write answered after the latest began, and the latest then failed (#875)", async () => {
+    await render();
+    await answer(h.reads[0], [NAME]);
+    await click("acpreg-keys-auggie");
+    await click(`acpreg-env-remove-${NAME}`);
+    await act(async () => {
+      input().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    await click("acpreg-keys-auggie");
+    await type("made-up-value");
+    await click(`acpreg-env-save-${NAME}`);
+    await answer(h.removes[0].p, undefined);
+    expect(h.reads).toHaveLength(1);
+    await fail(h.saves[0].p, "keychain");
+    // What the keychain holds is not known from the answers alone: the row asks it.
+    expect(h.reads).toHaveLength(2);
+    expect(q("acpreg-env-auggie")).not.toBeNull();
+    await answer(h.reads[1], []);
+    expect(q(`acpreg-env-state-${NAME}`)?.textContent).toBe("No value kept");
+  });
+
+  it("an agent added by hand that runs the entry's program gets no Variables…, and says how to link it (#875)", async () => {
+    await render({ ...auggie, state: "yours", note: "Auggie CLI", hand: true, env: [] });
+    expect(h.reads).toHaveLength(0);
+    expect(q("acpreg-keys-auggie")).toBeNull();
+    expect(q("acpreg-why-auggie")?.textContent).toBe(
+      "Added by hand as Auggie CLI, so it gets no values kept here. To give it values, remove it from your agents and add it from this list.",
+    );
+  });
+
   it("the person's own agent keeps Variables… beside why it has no Add…, and an entry with none reads nothing", async () => {
     await render({ ...auggie, state: "yours", note: "Auggie CLI" });
     await answer(h.reads[0], [NAME]);

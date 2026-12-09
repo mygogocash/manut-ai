@@ -1,14 +1,17 @@
 // What the team made (item 237q; the canvas's Artifacts board, docs/design/redesign/flows/more.md "Artifacts"): every post, page,
 // sheet and file a member wrote, newest first, each traceable to the job and the chat it came from. The design is at the top of
-// docs/decisions/237q-artifacts-all.md. In short, nothing here is a new store: each runtime lists what it already keeps of its
-// jobs. Practice reads its sample jobs (runtime/mock/seed.ts, `made` on a job); the connected runtime reads the drafts its read
-// of the shop already holds (runtime/http/made.ts, the same tasks the activity log lists). A kind a runtime keeps nowhere is
-// named in `missing`, so the page says so rather than show an empty filter as if the team had made none.
+// docs/decisions/237q-artifacts-all.md. Practice reads its sample jobs (runtime/mock/seed.ts, `made` on a job); the connected
+// runtime reads the drafts its read of the workspace already holds (runtime/http/made.ts, the same tasks the activity log lists)
+// and, since item 237q2, the pages and sheets the API keeps (`GET /v1/made`, docs/decisions/237q2-artifacts-rest.md). A kind a
+// runtime keeps nowhere is named in `missing`, so the page says so rather than show an empty filter as if the team had made none.
 //
 // Listing changes nothing. Sharing an item is the publish ask's (artifactAsks.ts): `sharePlanOf` turns an item into the exact
-// page the ask shows, and nothing is published until that ask is settled with a yes. Copy copies what the item shows.
+// page the ask shows, and nothing is published until that ask is settled with a yes. Copy copies what the item shows, and
+// Download saves the same. Rename and Delete (item 237q2) are for an item the person may change (`changeable`); Delete goes
+// through the removal ask (removalIntent.ts), which names the exact item, and a post or a page that went out stays where it went.
 
-import { MAX_TITLE, utf8Bytes, type PageKind, type SharePlan } from "./artifacts";
+import { MAX_TITLE, titleOk, utf8Bytes, type PageKind, type SharePlan } from "./artifacts";
+import type { RemovalApproval } from "./removalIntent";
 
 /** What the team makes, in the order the filter chips show them. */
 export const MADE_KINDS = ["post", "page", "sheet", "file"] as const;
@@ -35,6 +38,9 @@ export interface MadeItem {
   body: MadeBody | null;
   /** the chat it came from: the member whose chat to open, and the job its canvas shows; null where there is none */
   chat: { bot: string; job: string | null } | null;
+  /** whether the person may rename and delete it (item 237q2): an item the runtime keeps as its own record, in a workspace the
+   *  person owns. A task's draft is the task's, and a helper sees and does not change, so neither is. Absent means no. */
+  changeable?: boolean;
 }
 
 /** The most items one read answers: the board's "50 at a time" (flows/more.md, Edge cases). */
@@ -44,14 +50,46 @@ export const MADE_HELD_MAX = 1000;
 
 export interface MadeOps {
   /** The viewed workspace's items, newest first, `MADE_PAGE` at a time: those after the item `after` names (null or absent for
-   *  the newest), and the id to ask after for the next page, or null at the end. `shop` is the workspace they were read for.
+   *  the newest), and what to ask after for the next page (an item's id in Practice, a cursor of time and id on Connected; the
+   *  page passes it back as it is), or null at the end. `shop` is the workspace they were read for.
    *  `missing` names the kinds this runtime keeps nowhere yet. `older` is `more` when the workspace has older work the runtime has
    *  not read yet (Show older, `jobs.older`), as `jobs.list` says it. */
   "made.list": {
     params: { after?: string | null };
     result: { shop: string | null; items: MadeItem[]; next: string | null; missing: MadeKind[]; older?: "more" | "end" };
   };
+  /** Renames item `id` of workspace `shop` to `name`, only while its name is still `was`, the name the person saw; refused
+   *  `made_changed` when it is not, `invalid_name` for a name `madeNameRefusal` refuses, `owner_only` for a helper. */
+  "made.rename": { params: { shop: string; id: string; name: string; was: string }; result: { id: string; name: string } };
+  /** Opens the removal ask for item `id`, named `name`, of workspace `shop`: an approval-core approval naming that item alone. */
+  "made.removal": { params: { shop: string; id: string; name: string }; result: RemovalApproval };
+  "made.removalDecision": { params: { approval: RemovalApproval; approve: boolean }; result: Record<string, never> };
+  /** Deletes the item ask `ask` named, once that ask was settled with a yes, and only once. */
+  "made.remove": { params: { ask: string }; result: { id: string } };
 }
+
+/** Why `name` cannot be an item's name, or null when it can: the one rule the API keeps for an item's name (`isMadeName`,
+ *  apps/api/src/made-store.ts), an artifact link's title rule, so any item can be shared under its own name. */
+export function madeNameRefusal(name: string): "empty" | "too_long" | "control" | null {
+  const trimmed = name.trim();
+  if (trimmed.length === 0) return "empty";
+  if (trimmed.length > MAX_TITLE) return "too_long";
+  return titleOk(trimmed) ? null : "control";
+}
+
+/** What Download saves (item 237q2): exactly what Copy gives (`copyText`), with the file's kind from what the item holds. A page
+ *  is saved as its code, as written: nothing is drawn or run to make the file. Null for an item with nothing to save yet. */
+export function downloadOf(item: Pick<MadeItem, "body" | "title">): { name: string; ext: MadeExt; text: string } | null {
+  const text = copyText(item);
+  if (text === null || !item.body) return null;
+  const ext: MadeExt = item.body.format === "rows" ? "tsv" : item.body.format === "html" ? "html" : item.body.format === "markdown" ? "md" : "txt";
+  // The shell takes the name as a suggestion and keeps only a plain file name of it; a title is never a path.
+  const name = item.title.replace(/[\\/:*?"<>|\x00-\x1f\x7f-\x9f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, MAX_TITLE).trim();
+  return { name: name || "manut", ext, text };
+}
+
+/** The file kinds Download saves, which the shell's save command takes (src-tauri/src/csv_save.rs, `TEXT_EXTS`). */
+export type MadeExt = "txt" | "md" | "html" | "tsv";
 
 /** Newest first, then by id, so two items made in the same second keep one order on every read. */
 export const madeOrder = (a: MadeItem, b: MadeItem): number => b.at - a.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);

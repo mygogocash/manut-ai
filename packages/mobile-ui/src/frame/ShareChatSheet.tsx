@@ -7,7 +7,7 @@
 // is said only when that answer carries the link's address. A lost answer is "we could not confirm": the sheet reads the open
 // links again before offering anything, and a second answer names the same ask, which the server settles once.
 import { Button, Pulse } from "@manut/ui-kit";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { CloudShareAsk } from "../cloud/client";
 import type { ChatShareApi, ShareDone } from "../cloud/shareChat";
 import { fill } from "../strings/frame";
@@ -88,6 +88,14 @@ export function ShareChatSheet({ chat, workspace, api, online, words: w = shareC
   const keepFocusInSheet = () => {
     if (box.current && document.activeElement instanceof Node && box.current.contains(document.activeElement)) box.current.focus();
   };
+
+  // Going offline disables Make link, Don't share and Ask again. The layout effect runs before the browser's focus fixup,
+  // so a focused one that was just disabled hands focus to the sheet rather than letting it drop to the page, as
+  // RemoveChatSheet.tsx does.
+  useLayoutEffect(() => {
+    const active = document.activeElement;
+    if (!online && box.current && active instanceof HTMLButtonElement && active.disabled && box.current.contains(active)) box.current.focus();
+  }, [online, phase.kind]);
 
   const endedBy = (done: ShareDone<unknown>): boolean => {
     if (done.ok || done.kind !== "ended") return false;
@@ -184,8 +192,23 @@ export function ShareChatSheet({ chat, workspace, api, online, words: w = shareC
     setBusy(kind);
     setError(null);
     try {
-      // The links before the decision are read first, so a lost answer's re-read has something true to compare with.
-      if (approve) await beforeRef.current;
+      // The links before the decision are read first, so a lost answer's re-read has something true to compare with. When
+      // that read failed, it is read once more now, before anything is sent: a yes sent with no baseline could never be
+      // checked after a lost answer, and a snapshot taken after the yes would hide the link it made.
+      if (approve) {
+        let before = (await beforeRef.current) ?? null;
+        if (!liveRef.current || genRef.current !== mine) return;
+        if (before === null) {
+          const retry = api.linksOn(chat.id).then((read) => (read.ok ? read.value : null), () => null);
+          beforeRef.current = retry;
+          before = await retry;
+          if (!liveRef.current || genRef.current !== mine) return;
+          if (before === null) {
+            setError(w.noBaseline);
+            return;
+          }
+        }
+      }
       if (!liveRef.current || genRef.current !== mine) return;
       const done = await api.decide(ask, approve);
       if (!liveRef.current || genRef.current !== mine) return;

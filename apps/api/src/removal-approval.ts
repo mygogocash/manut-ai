@@ -10,6 +10,8 @@ type RemovalDetails = {
   routine: { action: "routine.remove"; routineId: string; name: string };
   /// A member of the AI team taken off it (item 237e): the roster id and the name the owner was asked about.
   member: { action: "team.member.remove"; memberId: string; name: string };
+  /// A page or a sheet a member made and the app keeps (item 237q2): its id and the name the owner was asked about.
+  made: { action: "made.remove"; madeId: string; name: string };
 };
 export type RemovalDetail<K extends keyof RemovalDetails = keyof RemovalDetails> =
   { tenant: string; shopName: string } & RemovalDetails[K];
@@ -110,6 +112,12 @@ export const memoryRemoval = removalApproval<"memory">({
 /// conversation's title does (item 238b).
 export const routineRemoval = removalApproval<"routine">({
   prefix: "routine-removal", action: "routine.remove", idField: "routineId", label: "Remove routine",
+});
+/// Something a member made (item 237q2). Its name goes with it once it is deleted: a name is a member's words about the
+/// workspace's own work, so the consumed marker keeps only the id, as a forgotten fact keeps no text.
+export const madeRemoval = removalApproval<"made">({
+  prefix: "made-removal", action: "made.remove", idField: "madeId", label: "Delete",
+  blank: detail => ({ ...detail, name: "" }),
 });
 export const memberRemoval = removalApproval<"member">({
   prefix: "member-removal", action: "team.member.remove", idField: "memberId", label: "Remove from team",

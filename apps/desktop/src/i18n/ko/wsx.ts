@@ -32,7 +32,7 @@ export const wsx: Record<keyof typeof en, string> = {
   "wsx.del.copyHint": "이 워크스페이스에 저장된 모든 것을 이 컴퓨터에 파일 하나로 저장합니다.",
   "wsx.del.copying": "사본을 읽는 중…",
   "wsx.del.copied": "사본을 저장했습니다.",
-  "wsx.del.copyFailed": "사본을 저장하지 못했습니다. 아무것도 저장되지 않았습니다.",
+  "wsx.del.copyFailed": "사본을 저장하지 못했습니다. 선택한 파일에는 일부만 들어 있을 수 있습니다.",
   "wsx.del.copyNotYet": "이 버전의 앱은 파일을 저장할 수 없습니다. 사본을 저장하려면 업데이트하세요.",
   "wsx.del.copyTooLarge": "사본이 너무 커서 여기에 저장할 수 없습니다.",
   "wsx.del.mail": "확인 링크를 메일로 보냅니다. 링크를 열고 워크스페이스 이름을 입력하면 삭제됩니다. 링크는 한 시간 동안 한 번만 쓸 수 있습니다.",

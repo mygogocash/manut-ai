@@ -8,9 +8,6 @@
 // makes the copy from the conversation it keeps, so nothing the desktop holds can end up in a link. There is no other op that makes
 // one: the chat's Share… and anything else in this app have one way to a chat link, the ask.
 
-/** How long a link opens, in seconds: seven days (the API's `CHAT_LINK_MS`). */
-export const CHAT_LINK_SECONDS = 7 * 24 * 60 * 60;
-
 /** Whether making a link is open now, as the API says it: on, switched off by the operator, or with no web address for links. */
 export type ChatPublishing = "on" | "feature_disabled" | "web_origin_not_configured";
 

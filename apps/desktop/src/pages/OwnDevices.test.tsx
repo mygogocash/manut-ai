@@ -194,7 +194,16 @@ describe("the owner's own devices", () => {
   it("says a sign-in with no owner session has no devices, with no retry", async () => {
     draw(A);
     await refuse("workspace.devices", "owner_session_only");
-    expect(q("own-unavailable")?.textContent).toContain(t("wsx.dev.noOwn"));
+    expect(q("own-unavailable-text")?.textContent).toBe(t("wsx.dev.noOwn"));
     expect(q("own-retry")).toBeNull();
+  });
+
+  it("says why the list could not be read in the one polite region, once (#880)", async () => {
+    draw(A);
+    await refuse("workspace.devices", "owner_session_only");
+    const said = q("own-unavailable-text");
+    expect(said?.closest("[aria-live='polite']")).not.toBeNull();
+    expect(document.querySelectorAll("[aria-live]")).toHaveLength(1);
+    expect(document.body.textContent?.split(t("wsx.dev.noOwn")).length).toBe(2);
   });
 });
