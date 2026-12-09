@@ -379,7 +379,9 @@ pub(crate) fn without_values(text: &str, values: &[String]) -> String {
     // the longest first, so a value that holds another is masked whole
     parts.sort_by_key(|v| std::cmp::Reverse(v.len()));
     parts.dedup();
-    let mut out = text.to_string();
+    // Colour codes are taken out first: a value an agent printed with one inside it (`made-up-\x1b[31mvalue`) is the same
+    // value once `exit_lines` strips it, so it is looked for in the stripped text.
+    let mut out = strip_ansi(text);
     for v in parts {
         if out.contains(v) {
             out = out.replace(v, crate::mask::mask_mark());
@@ -401,6 +403,29 @@ pub(crate) fn cut_tail(tail: &mut String, keep: usize) {
     }
     let cut = tail[cut..].find('\n').map_or(tail.len(), |i| cut + i + 1);
     tail.drain(..cut);
+}
+
+/// Add what the program just wrote (`data`) to a held stderr `tail`, then cut it to `keep` bytes ([`cut_tail`]). When the
+/// cut drops a line that has not ended yet, `discarding` is set, and the rest of that line, which may arrive in later reads,
+/// is dropped up to its line break: kept, it would be a secret's second half that [`without_values`] no longer recognises.
+pub(crate) fn push_tail(tail: &mut String, discarding: &mut bool, data: &str, keep: usize) {
+    let mut data = data;
+    if *discarding {
+        match data.find('\n') {
+            Some(i) => {
+                data = &data[i + 1..];
+                *discarding = false;
+            }
+            None => return,
+        }
+    }
+    tail.push_str(data);
+    if tail.len() > keep {
+        cut_tail(tail, keep);
+        if tail.is_empty() && !data.ends_with('\n') {
+            *discarding = true;
+        }
+    }
 }
 
 /// What an exit's stderr says about why the program failed, for [`Adapter::explain`]: every useful line, so a
@@ -952,5 +977,20 @@ mod tests {
         let mut short = "short".to_string();
         cut_tail(&mut short, 5);
         assert_eq!(short, "short");
+    }
+
+    /// A value split by a colour code is still masked, and a line cut away across two reads leaves no second half.
+    #[test]
+    fn a_value_split_by_colour_codes_or_by_a_cut_line_is_not_kept() {
+        let mark = crate::mask::mask_mark();
+        let values = vec!["made-up-value-0123456789".to_string()];
+        let got = without_values("Error: bad value made-up-\x1b[31mvalue-0123456789\x1b[0m", &values);
+        assert_eq!(exit_why(Some(1), &got), format!("Error: bad value {mark}"));
+        let (mut tail, mut discarding) = (String::new(), false);
+        push_tail(&mut tail, &mut discarding, &format!("{}made-up-", "p".repeat(4088)), 4000);
+        assert!(discarding && tail.is_empty());
+        push_tail(&mut tail, &mut discarding, "value-0123456789\nError: last\n", 4000);
+        assert!(!discarding);
+        assert_eq!(tail, "Error: last\n");
     }
 }

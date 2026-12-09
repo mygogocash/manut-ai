@@ -172,6 +172,8 @@ const CHOICES: readonly ApprovalChoice[] = ["once", "session", "always", "deny"]
 /** How long the scripted reply's ask waits before it times out: a send's lifetime on the canvas (flows/approvals.md, "When an ask
  *  ends without you": sends 24h). A Change does not lengthen it. */
 export const REPLY_ASK_LIFETIME_MS = 24 * 3600 * 1000;
+/** How long Practice's working job takes over each of its planned steps, before `pace` scales it (item 325c). */
+export const PLANNED_STEP_MS = 6000;
 /** The words a reply ask holds now, from its record's detail. */
 const replyWords = (record: ApprovalRecord): string => {
   const words = (record.request.detail as { words?: unknown } | undefined)?.words;
@@ -298,6 +300,8 @@ export class MockHost {
   private folders = new Map<string, Folder>();
   private threadHistory = new Map<string, Msg[]>();
   private late = new Set<Timer>();
+  /** Moves on at every reset, so a planned-step timer from an earlier staged start knows it is late (item 325c). */
+  private planGen = 0;
   private seq = 0;
   /** Mission Control: the staged jobs and activity log (times counted from the start), and Pause everyone. `stopped`
    *  is the jobs that were running when it began, which stay "paused" until Resume everyone. */
@@ -432,8 +436,11 @@ export class MockHost {
         tookSeconds: j.tookSeconds,
         trace: j.trace.map((t) => ({ ...t })),
         ...(j.draft ? { draft: j.draft } : {}),
+        ...(j.planned?.length ? { plannedSteps: [...j.planned] } : {}),
       };
     });
+    this.planGen += 1;
+    for (const j of this.jobs) if (j.plannedSteps?.length) this.armPlanned(j.id, this.planGen);
     this.activity = ACTIVITY_SEED.map(({ ago, ...e }) => ({ ...e, text: e.text ? { ...e.text } : null, at: boot - ago }));
     this.memory = MEMORY_SEED.reduce((state, s) => {
       const at = Math.round((boot - s.ago) * 1000);
@@ -664,6 +671,37 @@ export class MockHost {
     return (!!this.paused || this.pausedAlone.has(bot)) && !!this.bots[bot] && !this.bots[bot].is_default;
   }
 
+  /** Schedules the next planned step of job `id`, for the staged start `gen`. A start that has since been reset (every timer is
+   *  cleared then, and `gen` has moved) does nothing, so a late timer never writes into the new start's jobs. */
+  private armPlanned(id: string, gen: number): void {
+    const h = setTimeout(() => {
+      this.late.delete(h);
+      if (gen !== this.planGen) return;
+      const job = this.jobs.find((j) => j.id === id);
+      // A job that ended or was stopped has no later steps (they never outlive it), and one held by a pause keeps its plan and
+      // waits for the hold to end.
+      if (!job?.plannedSteps?.length) return;
+      if (job.stage !== "working") {
+        if (job.stage === "paused" || this.heldSince(job) !== null) this.armPlanned(id, gen);
+        else delete job.plannedSteps;
+        return;
+      }
+      if (this.heldSince(job) !== null) {
+        this.armPlanned(id, gen);
+        return;
+      }
+      const [next, ...rest] = job.plannedSteps;
+      const running = job.trace.at(-1);
+      if (running?.result === "running") running.result = "pass";
+      job.trace.push({ tool: "practice.step", found: next, ms: 0, costSatang: null, tokens: null, result: "running" });
+      if (rest.length) {
+        job.plannedSteps = rest;
+        this.armPlanned(id, gen);
+      } else delete job.plannedSteps;
+    }, PLANNED_STEP_MS * this.pace);
+    this.late.add(h);
+  }
+
   /** When a job was held, if it was: by Pause everyone, or by its member's own pause. */
   private heldSince(j: Job): number | null {
     if (this.paused?.stopped.includes(j.id)) return this.paused.since;
@@ -773,6 +811,11 @@ export class MockHost {
   }
 
   private jobView(j: Job): Job {
+    // Planned steps never outlive the job's end: one that has ended is read without them, whatever the store still holds.
+    if (j.plannedSteps && !(["proposed", "approved", "working", "paused"] as JobStage[]).includes(j.stage)) {
+      const { plannedSteps: _gone, ...ended } = j;
+      j = ended;
+    }
     const since = this.heldSince(j);
     if (since === null) {
       // Practice has the road for every job that ended badly, so such a job lists what is left, even when that is nothing.
@@ -836,6 +879,7 @@ export class MockHost {
         tookSeconds: null,
         trace: [],
       };
+      delete run.plannedSteps;
       this.jobs.push(run);
       shown = run.id;
       if (tool) this.askForJob(run, tool, "restart", at);
@@ -1025,10 +1069,12 @@ export class MockHost {
   private runRoutine(id: unknown, press: unknown): { run: RoutineLastRun } {
     const key = this.needText(id, "routine");
     const pressed = this.needText(press, "press");
-    const done = this.runPresses.get(pressed);
-    if (done) return { run: { ...done } };
     const stored = this.routines.find((r) => r.routine.id === key);
     if (!stored) throw new OpError("not_found", "No such routine.");
+    // A press is remembered with its routine, as the API looks it up: the same id sent for another routine is its own press.
+    const memory = `${key}\u0000${pressed}`;
+    const done = this.runPresses.get(memory);
+    if (done) return { run: { ...done } };
     if (!stored.enabled) throw new OpError("routine_paused", t("routines.run.refused", { why: t("routines.run.why.routine_paused") }));
     const { routine } = stored;
     const bot = RUN_MEMBER[routine.action];
@@ -1054,7 +1100,7 @@ export class MockHost {
     else this.moveJob(job, "drafted", at);
     const run: RoutineLastRun = { status: "done", at, reason: null, job: job.id };
     stored.lastRun = run;
-    this.runPresses.set(pressed, run);
+    this.runPresses.set(memory, run);
     if (this.runPresses.size > RUN_PRESSES_MAX) this.runPresses.delete(this.runPresses.keys().next().value!);
     return { run: { ...run } };
   }
@@ -2028,6 +2074,7 @@ export class MockHost {
       if (job.stage !== "working" || this.heldSince(job) !== null) return { job: id, already: true };
       const at = this.now();
       job.stage = "cancelled";
+      delete job.plannedSteps;
       job.at = at;
       job.steps.push({ stage: "cancelled", at });
       job.tookSeconds = Math.max(0, Math.round(at - (job.steps[0]?.at ?? at)));
