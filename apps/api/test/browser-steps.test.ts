@@ -7,7 +7,7 @@ import { sha256Hex } from "../src/auth";
 import type { Env } from "../src/index";
 import { startAttempt, workerPort, type JobFlags, type WorkerPort } from "../src/job-flow";
 import { stepOrder, type BrowserStepView, type NewBrowserStep } from "../src/sign-in-vault";
-import { MAX_OUTPOST_ROWS, type AttemptJSON, type TaskEventJSON } from "../src/task-object";
+import { MAX_OUTPOST_ENDED_HEADROOM, MAX_OUTPOST_ROWS, type AttemptJSON, type TaskEventJSON } from "../src/task-object";
 import { tenantCall, tenantDelete } from "../src/tenant-data";
 
 // The step channel (docs/browser-control.md): how a worker's browser step reaches an outpost, and how what the
@@ -470,6 +470,19 @@ describe("an outpost's rows in the task object", () => {
     const one = crypto.randomUUID();
     await refusal(await post(s, attemptId, "outpost-events", { events: [start(one)] }), 409, "too_many_rows");
     expect(await rowRecord(s, one)).toBeUndefined();
+    // A step whose own start was refused above still reports its outcome whole (start and end in one batch): the
+    // row lands already ended, so it holds no run open, and the ended headroom is the limit on those.
+    const whole = crypto.randomUUID();
+    expect((await post(s, attemptId, "outpost-events", { events: [start(whole), end(whole)] })).status).toBe(200);
+    expect((await rowRecord(s, whole))?.endedAt).not.toBeNull();
+    for (let i = 1; i < MAX_OUTPOST_ENDED_HEADROOM; i += 1) {
+      const id = crypto.randomUUID();
+      const landed = await post(s, attemptId, "outpost-events", { events: [start(id), end(id)] });
+      expect([i, landed.status, await landed.text()]).toEqual([i, 200, expect.any(String)]);
+    }
+    const over = crypto.randomUUID();
+    await refusal(await post(s, attemptId, "outpost-events", { events: [start(over), end(over)] }), 409,
+      "too_many_rows");
     // An event for no row still lands at the limit.
     expect((await post(s, attemptId, "outpost-events", { events: [{ type: "spend", tokens: 1 }] })).status).toBe(200);
 

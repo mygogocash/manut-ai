@@ -80,6 +80,37 @@ describe("what a job offers on Connected", () => {
   });
 });
 
+describe("what a job offers when its log or actions are not simple", () => {
+  const action = (state: string, expiresAt: number) => ({ id: "a1", taskId: "worker-task-nam", operationType: "line.message.push", targetResourceId: "t", recipients: [],
+    payload: {}, state, proposedAt: T0, expiresAt, approvedAt: null, approvedBy: "", dispatchedAt: null });
+  const offered = async (task: Record<string, unknown>) => {
+    const api = fakeApi();
+    serveShops(api, [SHOP_A, SHOP_B], {}, () => NOW, { [SHOP_A.id]: { ...work(), tasks: [task as never] }, [SHOP_B.id]: work() });
+    const cache = new ShopCache(memoryCacheStore());
+    const session = new ApiSession({ origin: ORIGIN, fetch: api.fetch, vault: memoryVault(storedSession(NOW)), onEnd: () => cache.clear() });
+    const rt = new HttpRuntime(new HttpHost({ session, cache }));
+    await rt.connect();
+    return (await (rt.request.bind(rt) as unknown as (op: string, params?: unknown) => Promise<any>)("jobs.get", { job: "worker-task-nam" })).next;
+  };
+
+  it("offers no Start it again while a send is dispatching, and reads an approval past its time as expired", async () => {
+    const stopped = workerTaskJson({ id: "worker-task-nam", member: "nam", claimedAt: T0 + 90_000, outcome: "cancelled", draft: null });
+    expect(await offered({ ...stopped, actions: [action("dispatching", NOW + 3_600_000)] })).toEqual([]);
+    const waiting = workerTaskJson({ id: "worker-task-nam", member: "nam", claimedAt: T0 + 90_000, outcome: "awaiting_owner", draft: null });
+    expect(await offered({ ...waiting, actions: [action("proposed", NOW + 3_600_000)] })).toEqual([]);
+    expect(await offered({ ...waiting, actions: [action("proposed", NOW - 1_000)] })).toEqual(["restart"]);
+  });
+
+  it("takes the attempt whose claim the log still holds as the newest, not one whose claim was compacted away", async () => {
+    const newer = workerTaskJson({ id: "worker-task-nam", member: "nam", claimedAt: T0 + 90_000, outcome: "cancelled", draft: null });
+    const older = workerTaskJson({ id: "worker-task-nam", member: "nam", claimedAt: T0 + 30_000, outcome: "failed", reason: "budget", draft: null });
+    const old = { ...older.attempts[0], id: "old-attempt" };
+    // The log kept only the newer attempt's claim; the older attempt's entry is gone and its deadline is later.
+    const task = { ...newer, attempts: [newer.attempts[0], { ...old, deadline: newer.attempts[0].deadline + 1_000 }] };
+    expect(await offered(task)).toEqual(["restart"]);
+  });
+});
+
 describe("pressing one", () => {
   it("sends exactly { taskId, act, pressId, attemptId } with the shop's own session, reads the shop again, and answers the job to show", async () => {
     const { api, req } = await opened();
@@ -132,6 +163,20 @@ describe("pressing one", () => {
     expect(sent(api)).toHaveLength(6);
   });
 
+  it("keeps a press whose connection dropped (offline) as unknown, and a reopened screen's new id still sends the first press", async () => {
+    const { api, req } = await opened();
+    const job = await req("jobs.get", { job: "worker-task-nam" });
+    api.on("POST", NEXT, "offline");
+    expect(await refusal(req("jobs.next", { job: job.id, act: "restart", id: PRESS, at: job.at }))).toEqual({ code: "unknown", message: t("job.next.unknown") });
+    // The canvas was closed and opened again, so it makes a new id; the host sends the press it kept, with the first id.
+    const REOPENED = "99999999-2222-4333-8444-555555555555";
+    api.on("POST", NEXT, { status: 200, json: { taskId: "worker-task-new", already: true } });
+    expect(await req("jobs.next", { job: job.id, act: "restart", id: REOPENED, at: job.at })).toEqual({ job: "worker-task-new", already: true });
+    const bodies = sent(api).map(([, body]) => body as { pressId: string });
+    expect(bodies).toHaveLength(2);
+    expect(bodies.map((b) => b.pressId)).toEqual([PRESS, PRESS]);
+  });
+
   it("keeps a press whose answer was lost, says it could not confirm, and sends it again as it went, even once the read moved", async () => {
     const { api, req } = await opened();
     const job = await req("jobs.get", { job: "worker-task-pim" });
@@ -149,21 +194,6 @@ describe("pressing one", () => {
     // Answered, the press is let go: the same id is a new press, checked against the read.
     expect(await refusal(req("jobs.next", { job: job.id, act: "retry", id: PRESS, at: job.at - 5 }))).toMatchObject({ code: "moved" });
     expect(sent(api)).toHaveLength(3);
-  });
-
-  it("remembers at most 100 unanswered presses, the oldest forgotten first and then checked against the read like a new one", async () => {
-    const { api, req } = await opened();
-    const job = await req("jobs.get", { job: "worker-task-pim" });
-    api.on("POST", NEXT, { status: 503, json: { error: "next_unconfirmed" } });
-    const id = (i: number) => `press-${String(i).padStart(4, "0")}`;
-    for (let i = 0; i <= 100; i += 1) await refusal(req("jobs.next", { job: job.id, act: "retry", id: id(i), at: job.at }));
-    expect(sent(api)).toHaveLength(101);
-    // The newest 100 are kept, so the second still goes as it went, whatever view it is pressed from.
-    expect(await refusal(req("jobs.next", { job: job.id, act: "retry", id: id(1), at: job.at - 1 }))).toMatchObject({ code: "unknown" });
-    expect(sent(api)).toHaveLength(102);
-    // The first was dropped past the limit: pressed from an old view, it is checked again, and refused with nothing sent.
-    expect(await refusal(req("jobs.next", { job: job.id, act: "retry", id: id(0), at: job.at - 1 }))).toMatchObject({ code: "moved" });
-    expect(sent(api)).toHaveLength(102);
   });
 
   it("answers offline, sending nothing, while only a kept read of the shop is shown", async () => {

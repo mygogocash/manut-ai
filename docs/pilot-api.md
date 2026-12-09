@@ -1655,7 +1655,10 @@ or `failed` with the outpost's code. Otherwise the control plane ends it as
 | `step_expired` | The step's time ran out with no report landed, while the attempt still runs: the outpost went quiet |
 
 These ends land whether or not the attempt still runs, carry only the code, and never extend the lease. A report that
-comes after its row has ended is refused, 409 `step_closed`, and taken back, so the step's state and its row agree.
+comes after its row has ended is refused, 409 `step_closed` while its attempt still runs, or `attempt_ended` once the attempt
+has ended (which closed the row itself), and is taken back, so the step's state and its row agree. If the takeback's own
+`closeRow` fails (the task is unavailable), the row stays running until the alarm ends it at its close time, with
+`step_expired` while the attempt still runs, not the refusal's code.
 
 A read whose text holds the password of any of the shop's sign-ins is taken as `failed` with `text_withheld`, and the
 text is kept nowhere: the answer is `{ step: { stepId, state: "failed" } }`.
@@ -2967,8 +2970,11 @@ The owner tries a failed step again, skips it, or starts a stopped job again (it
 `A-Z a-z 0-9 _ -`; the desktop sends a UUID), and `attemptId` the task's newest attempt as the screen read it.
 
 - **What each job offers.** A member's job whose newest attempt failed (or is past its lease or deadline, so it can no longer
-  act) and was not skipped offers `retry` and `skip`. One the owner stopped (`cancelled`), or one that asked and whose every
-  request was since declined or ran out, offers `restart`. A job running, done, skipped, waiting for the owner, or whose send
+  act) and was not skipped offers `retry` and `skip`. One the owner stopped (`cancelled`) offers `restart` unless an action of the task is `dispatching`
+  (a send the owner approved, which a stop does not stop, may still go); one that asked and whose every request was since
+  declined or ran out offers `restart`. A request past its time without a decision counts as ran out, though its action is
+  still stored `proposed` (`effectiveActionState`). The newest attempt is the last claimed in the task's log; one whose claim
+  the log no longer holds (it keeps 100 entries) is older than any it does. A job running, done, skipped, waiting for the owner, or whose send
   went or may have gone offers nothing.
 - **Try this step again** runs the job again as a new attempt on the same task, as Do it again does with no note, with the
   owner's linked account named as starting it. Nothing is retried by itself: only this press runs it.
@@ -2981,7 +2987,9 @@ The owner tries a failed step again, skips it, or starts a stopped job again (it
   only), and keeps the newest 100 presses per task (`MAX_NEXT_PRESSES`), the oldest forgotten. A press taken before answers
   `already: true` with the job it showed, before any other check, so a second delivery after a lost answer does nothing more,
   even while the team is paused. A press whose run was refused before any attempt was claimed is let go, so the same id is a
-  new try; once its run's claim was made, it is never let go.
+  new try; once its run's claim was made, it is never let go. This holds while the task keeps the press: a press forgotten
+  past the newest 100, or one whose request never reached the API, is taken as a new press. Two different presses of Start it
+  again on one stopped attempt can each start a run, as the stopped attempt is kept as it was and holds nothing.
 - **The view it was made on.** The press is refused `moved` when `attemptId` is no longer the task's newest attempt, when the
   attempt was skipped since, or while another press holds it. A Try again holds the attempt for 60 seconds
   (`NEXT_HOLD_SECONDS`) until its run claims, and the claim itself (`POST /attempts` with `after` and `press`) is refused
@@ -4477,9 +4485,12 @@ when the owner deleted it since, which stays deleted. It does so even once the a
 never keeps a second item; an ended attempt that kept nothing is refused as ended (`stale_attempt`, `lease_expired`). A keep whose
 answer was lost is read again at once, and is `made_unknown` only when that read is lost too. 409 `stopped_before_kept` (with
 `ended`) means the owner's Stop fenced the attempt first ("Stopping a job"); the attempt's source key then holds the fence, and
-`POST /made/fence` answers `{ fenced: true }` or, when the keep landed first, `{ fenced: false, madeId }`. A fence is kept for 24 hours (`KEEP_FENCE_KEEP_MS`) and then pruned by the workspace's next fence or keep, at most 20 a call
-(`MAX_FENCE_PRUNE`), through an index by time; at most 1,000 are held at once (`MAX_FENCES`), the oldest dropped first and a Stop never
-refused. After the prune `POST /made/kept` answers 404 `not_kept` for that attempt, and the heartbeat still refuses its keep. A kept
+`POST /made/fence` answers `{ fenced: true }` or, when the keep landed first, `{ fenced: false, madeId }`. A fence is kept for 24 hours (`KEEP_FENCE_KEEP_MS`) and then pruned, in bounded batches of at most 20 (`MAX_FENCE_PRUNE`), through an
+index by time, by the workspace's next new fence or its next new keep that is accepted (a fence or keep repeated for an attempt that
+already has a source key, or a keep refused at the item cap, returns before pruning, so a particular fence may outlast the call that
+should reach it); at most 1,000 indexed fences are held at once (`MAX_FENCES`), the oldest other than the one just written dropped
+first and a Stop never refused. A fence written before the index existed (#970) is never pruned after 24 hours and does not count
+toward the 1,000; it stays until the workspace's wipe. After the prune `POST /made/kept` answers 404 `not_kept` for that attempt, and the heartbeat still refuses its keep. A kept
 item's source key is never pruned. `kind` is `page` with `body` exactly `{ format: "html" | "markdown", text }`
 (text not blank, no NUL or lone surrogate), or `sheet` with `body` exactly `{ format: "rows", rows }` (1 to 1,000 rows of 1 to 50
 string cells). Refusals: 400 `invalid_request` (`member` a roster code, `taskId` and `attemptId` ids, `name` by the rule below),

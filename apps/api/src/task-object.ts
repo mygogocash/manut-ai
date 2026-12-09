@@ -673,10 +673,20 @@ const MAX_OUTPOST_ROW_OPEN_MS = 10 * 60_000;
 /// lands after the close still finds the row ended. A report lands in the request that holds it, so this is ample.
 const OUTPOST_ROW_KEEP_MS = 10 * 60_000;
 /// Row records one task keeps at once, running or ended within their keep time. A batch that would open more is
-/// refused whole (`too_many_rows`); the step is handed out all the same, and its report lands its row whole.
+/// refused whole (`too_many_rows`); the step is handed out all the same, and its report lands its row whole: a row that
+/// starts and ends in one batch counts against `MAX_OUTPOST_ROWS + MAX_OUTPOST_ENDED_HEADROOM` instead.
 export const MAX_OUTPOST_ROWS = 100;
+/// How many rows beyond MAX_OUTPOST_ROWS a task keeps when they arrive already ended, so a report always lands.
+export const MAX_OUTPOST_ENDED_HEADROOM = 100;
 /// The longest call id a row is kept under.
 const MAX_ROW_ID = 128;
+
+/// An action's state as it stands in time: a request that ran out without a decision keeps its stored action `proposed`
+/// (`readRequest` computes its standing and writes nothing), so a `proposed` action past its time reads as `expired`.
+export function effectiveActionState(action: Pick<ActionProposalJSON, "state" | "expiresAt">, nowMs: number):
+  ActionProposalJSON["state"] {
+  return action.state === "proposed" && Date.parse(action.expiresAt) <= nowMs ? "expired" : action.state;
+}
 
 /// The call id of a tool event, or null for any other event or an id no row is kept under.
 function toolEventId(event: unknown): string | null {
@@ -1346,7 +1356,7 @@ export class TaskObject extends DurableObject {
   private planOutpostRowsSync(kv: SyncKvStorage, attemptId: string, events: unknown[], closeAt: number, nowMs: number):
     Map<string, OutpostRowJSON> | SyncAnswer {
     const changed = new Map<string, OutpostRowJSON>();
-    let added = 0;
+    const added = new Set<string>();
     for (const event of events) {
       const id = toolEventId(event);
       if (id === null) continue;
@@ -1356,14 +1366,22 @@ export class TaskObject extends DurableObject {
         if (endsCall(event)) return { status: 409, body: { error: "row_ended" } };
         continue;
       }
-      if (!row) added += 1;
+      if (!row) added.add(id);
       if (endsCall(event)) changed.set(id, { attemptId, closeAt: row?.closeAt ?? nowMs, endedAt: nowMs });
       else if (!row) changed.set(id, { attemptId, closeAt, endedAt: null });
     }
-    if (added === 0) return changed;
+    if (added.size === 0) return changed;
     this.pruneOutpostRowsSync(kv, nowMs);
     const kept = [...kv.list<OutpostRowJSON>({ prefix: OUTPOST_ROW })].length;
-    if (kept + added > MAX_OUTPOST_ROWS) return { status: 409, body: { error: "too_many_rows" } };
+    // A row that starts and ends in this one batch is stored whole (already ended), so it never keeps the alarm or a
+    // run open: it is how a step whose own start was refused at the limit still lands its outcome. It counts against a
+    // higher ceiling, so the limit stays a limit.
+    let ended = 0;
+    for (const id of added) if (changed.get(id)?.endedAt != null) ended += 1;
+    const running = added.size - ended;
+    if ((running > 0 && kept + running > MAX_OUTPOST_ROWS) || kept + running + ended > MAX_OUTPOST_ROWS + MAX_OUTPOST_ENDED_HEADROOM) {
+      return { status: 409, body: { error: "too_many_rows" } };
+    }
     return changed;
   }
 
@@ -2159,9 +2177,10 @@ export class TaskObject extends DurableObject {
   /// nothing went. A claim that still runs, or one whose send went or may have gone, is not.
   private restartableSync(kv: SyncKvStorage, attempt: AttemptJSON): boolean {
     if (attempt.status === "active") return false;
-    if (attempt.outcome === "cancelled") return true;
+    const nowMs = Date.now();
+    const actions = [...kv.list<ActionProposalJSON>({ prefix: "action:" })].map(([, action]) => effectiveActionState(action, nowMs));
+    if (attempt.outcome === "cancelled") return !actions.includes("dispatching");
     if (attempt.outcome !== "awaiting_owner") return false;
-    const actions = [...kv.list<ActionProposalJSON>({ prefix: "action:" })].map(([, action]) => action.state);
     return actions.length > 0 && actions.every((state) => state === "rejected" || state === "expired");
   }
 

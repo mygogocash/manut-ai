@@ -341,6 +341,34 @@ describe("Start it again", () => {
   });
 });
 
+describe("what a stopped or unanswered job offers", () => {
+  it("offers no restart while a send is dispatching, and reads an approval that ran out unanswered as expired", async () => {
+    noOutbound();
+    const o = await ownedShop();
+    const taskId = await stopped(o);
+    const attemptId = await newest(o.shop.tenant, taskId);
+    const action = (state: string, expiresAt: string) => ({ id: "act-1", state, expiresAt });
+    const put = (a: Record<string, unknown> | null) => runInDurableObject(taskStub(taskId), async (_i, state) => {
+      for (const [key] of await state.storage.list({ prefix: "action:" })) await state.storage.delete(key);
+      if (a) await state.storage.put(`action:${a.id}`, { operationType: "x", targetResourceId: "t", recipients: [], payload: {},
+        proposedAt: new Date(Date.now() - 1000).toISOString(), approvedAt: null, approvedBy: "", dispatchedAt: null,
+        taskId, ...a });
+    });
+    const press1 = () => ({ taskId, act: "restart", pressId: press(), attemptId });
+    await put(action("dispatching", new Date(Date.now() + 3_600_000).toISOString()));
+    expect(await next(o.owner.headers, press1())).toEqual({ status: 409, body: { error: "not_offered" } });
+    await put(null);
+    // Stopped while waiting, with the one request run out unanswered: stored `proposed` still, but past its time.
+    await runInDurableObject(taskStub(taskId), async (_i, state) => {
+      const key = `attempt:${attemptId}`;
+      const attempt = (await state.storage.get<Record<string, unknown>>(key))!;
+      await state.storage.put(key, { ...attempt, outcome: "awaiting_owner" });
+    });
+    await put(action("proposed", new Date(Date.now() - 1000).toISOString()));
+    expect((await next(o.owner.headers, press1())).status).toBe(200);
+  });
+});
+
 describe("what is refused, with nothing done", () => {
   it("refuses an act the job does not offer, and a view the job moved past", async () => {
     noOutbound();
