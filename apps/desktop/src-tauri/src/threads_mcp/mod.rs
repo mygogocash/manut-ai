@@ -16,11 +16,16 @@
 //! that calls `threads_mcp_listen`, which only the main window may call (`app_invoke`: a registered secondary reaches the bridge's
 //! commands and no other), and the shell sends on it to that page alone.
 
+// The door is the Mac app's: it asks the kernel who called, which no other system here does. Other builds are
+// never offered it, so they have no door, no page's channel and no card, and their commands answer as a door that has not started.
+#[cfg(any(target_os = "macos", test))]
 pub mod door;
 pub mod relay;
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+#[cfg(any(target_os = "macos", test))]
+use std::sync::{Arc, Mutex};
+use std::sync::OnceLock;
 
 use serde::Serialize;
 use serde_json::Value;
@@ -88,6 +93,7 @@ pub fn available() -> bool {
 
 /// What the shell sends the page on its channel: a call to show a card for, or the news that a call is gone. Tagged as `{ "event": "call",
 /// "data": { ... } }` and `{ "event": "gone", "data": "tm-1" }`, which `src/threadsMcp/shell.ts` reads.
+#[cfg(any(target_os = "macos", test))]
 #[derive(Clone, Debug, Serialize)]
 #[serde(tag = "event", content = "data", rename_all = "camelCase")]
 pub enum PageEvent {
@@ -97,8 +103,13 @@ pub enum PageEvent {
     Gone(String),
 }
 
+#[cfg(not(any(target_os = "macos", test)))]
+#[derive(Clone, Debug, Serialize)]
+pub enum PageEvent {}
+
 /// The page's side of the door: each call, on the channel the page gave `threads_mcp_listen`, which is main's page alone. With no channel
 /// the page is not ready and a call is answered so, and a channel that cannot be sent on (its page is gone) is no page either.
+#[cfg(any(target_os = "macos", test))]
 #[derive(Default)]
 pub struct TauriPage {
     held: Mutex<Held>,
@@ -106,12 +117,14 @@ pub struct TauriPage {
 
 /// The page's channel, and how many it has been given (item 163n): a call is known by the number of the channel it went on, which is
 /// read under the same lock as the send, so a channel that is replaced or let go is never confused with the one after it.
+#[cfg(any(target_os = "macos", test))]
 #[derive(Default)]
 struct Held {
     channel: Option<Channel<PageEvent>>,
     given: u64,
 }
 
+#[cfg(any(target_os = "macos", test))]
 impl TauriPage {
     /// The page listens on `channel` from now on, in place of any it gave before (a reloaded page gives a new one). The number of the
     /// channel it replaced, if any: what was handed on that one is the door's to answer (`Door::page_left`).
@@ -138,6 +151,7 @@ impl TauriPage {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
 impl door::Page for TauriPage {
     fn call(&self, call: &door::Call) -> Option<u64> {
         self.send(PageEvent::Call(call.clone()))
@@ -147,11 +161,13 @@ impl door::Page for TauriPage {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
 struct Started {
     door: Arc<door::Door>,
     page: Arc<TauriPage>,
 }
 
+#[cfg(any(target_os = "macos", test))]
 static STARTED: OnceLock<Started> = OnceLock::new();
 static HOME: OnceLock<PathBuf> = OnceLock::new();
 
@@ -175,6 +191,14 @@ pub fn start(home: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether the door has started: never, where there is no door.
+fn started() -> bool {
+    #[cfg(any(target_os = "macos", test))]
+    return STARTED.get().is_some();
+    #[cfg(not(any(target_os = "macos", test)))]
+    return false;
+}
+
 /// What Settings shows: the switch, whether this build offers it, and the command another program runs.
 #[derive(Clone, Debug, Serialize)]
 pub struct Shown {
@@ -186,7 +210,7 @@ pub struct Shown {
 }
 
 fn shown() -> Shown {
-    let available = available() && STARTED.get().is_some();
+    let available = available() && started();
     let on = available && HOME.get().is_some_and(|h| load(h).on);
     let command = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
     Shown { on, available, command, args: vec![relay::FLAG.into()] }
@@ -201,7 +225,7 @@ pub fn threads_mcp_settings() -> Shown {
 /// Settings turns it on or off.
 #[tauri::command]
 pub fn threads_mcp_set(on: bool) -> Result<Shown, String> {
-    if !(available() && STARTED.get().is_some()) {
+    if !(available() && started()) {
         return Err("not offered in this build".into());
     }
     let home = HOME.get().ok_or("no home folder")?;
@@ -213,11 +237,18 @@ pub fn threads_mcp_set(on: bool) -> Result<Shown, String> {
 /// gives a registered secondary the bridge and no other), so the channel is always main's page's.
 #[tauri::command]
 pub fn threads_mcp_listen(on_event: Channel<PageEvent>) -> bool {
-    listen_on(STARTED.get(), on_event)
+    #[cfg(any(target_os = "macos", test))]
+    return listen_on(STARTED.get(), on_event);
+    #[cfg(not(any(target_os = "macos", test)))]
+    return {
+        let _ = on_event;
+        false
+    };
 }
 
 /// The page's side given the channel, or false when the door has not started and there is no page to give it to. A channel it replaces
 /// belonged to a page that is gone (item 163n): what was handed on it is answered as not shown.
+#[cfg(any(target_os = "macos", test))]
 fn listen_on(started: Option<&Started>, on_event: Channel<PageEvent>) -> bool {
     let Some(s) = started else { return false };
     if let Some(replaced) = s.page.listen(on_event) {
@@ -230,11 +261,13 @@ fn listen_on(started: Option<&Started>, on_event: Channel<PageEvent>) -> bool {
 /// gave is let go, so no call is handed into the new page, which never made it, and every call handed on it is answered as not shown at
 /// once instead of after the program's ten minutes. Nothing when the door has not started.
 pub fn page_restarted() {
+    #[cfg(any(target_os = "macos", test))]
     if let Some(s) = STARTED.get() {
         let_go(s);
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn let_go(s: &Started) {
     if let Some(gone) = s.page.let_go() {
         s.door.page_left(gone);
@@ -245,11 +278,19 @@ fn let_go(s: &Started) {
 /// waits, so a card is settled once and a press on a closed card does nothing.
 #[tauri::command]
 pub fn threads_mcp_reply(id: String, text: String, error: bool) -> bool {
-    let Some(s) = STARTED.get() else { return false };
-    if text.chars().count() > door::REPLY_CHARS {
-        return s.door.reply(&id, door::Reply { text: "The answer was too long to send. Nothing was sent.".into(), error: true });
-    }
-    s.door.reply(&id, door::Reply { text, error })
+    #[cfg(any(target_os = "macos", test))]
+    return {
+        let Some(s) = STARTED.get() else { return false };
+        if text.chars().count() > door::REPLY_CHARS {
+            return s.door.reply(&id, door::Reply { text: "The answer was too long to send. Nothing was sent.".into(), error: true });
+        }
+        s.door.reply(&id, door::Reply { text, error })
+    };
+    #[cfg(not(any(target_os = "macos", test)))]
+    return {
+        let _ = (id, text, error);
+        false
+    };
 }
 
 #[cfg(test)]
