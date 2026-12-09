@@ -16,7 +16,9 @@ const LINK = "https://dev.manut.xyz/app/#pair=made-up";
 
 type Handler = (args?: Record<string, unknown>) => unknown;
 
-async function harness(handlers: Record<string, Handler> = {}) {
+/** `madeLater` hands the channel back as a promise, as the app's own factory does (state.ts imports Tauri's `Channel` when
+ *  it is first needed). */
+async function harness(handlers: Record<string, Handler> = {}, madeLater = false) {
   const keyring = memoryKeyring();
   await keyring.setSwitch(true);
   // The shell's read never carries K since item 206c: the page is given each phone without it.
@@ -54,7 +56,8 @@ async function harness(handlers: Record<string, Handler> = {}) {
     invoke,
     channel: (onEvent) => {
       listen = onEvent;
-      return { made: "channel" };
+      const made = { made: "channel" };
+      return madeLater ? Promise.resolve(made) : made;
     },
     vault,
     allowDevice: (id, hash) => allowed.push(`+${id} ${hash}`),
@@ -187,6 +190,25 @@ describe("pairing a phone in the shell, from the page", () => {
     expect(h.allowed.slice(-2)).toEqual([`-${DOOR}`, `-${PHONE}`]);
     expect(h.views.at(-1)).toEqual({ phase: "failed", reason: "expired" });
     expect(h.paired).toEqual([]);
+  });
+
+  it("hands the shell the channel itself when the app makes it later, never a promise of it", async () => {
+    const h = await harness({}, true);
+    expect(await h.pairing.start(h.may)).toBe(true);
+    const events = h.said[0]?.[1]?.events;
+    expect(events).not.toBeInstanceOf(Promise);
+    expect(events).toEqual({ made: "channel" });
+    h.emit({ phase: "checking" });
+    expect(h.views.at(-1)).toEqual({ phase: "checking", expiresAt: 120_000 });
+  });
+
+  it("asks nothing of the shell when cancelled while the channel was being made", async () => {
+    const h = await harness({}, true);
+    const starting = h.pairing.start();
+    h.pairing.cancel();
+    expect(await starting).toBe(false);
+    expect(h.cmds()).toEqual([]);
+    expect(h.views).toEqual([{ phase: "idle" }]);
   });
 
   it("drops the events of any other pairing and any of another shape", async () => {
