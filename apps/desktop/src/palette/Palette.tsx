@@ -17,7 +17,7 @@ import { peopleOffered, consentOffered } from "../pages/shopOffered";
 import { useJobList } from "../pages/RecentWork";
 import { useRowMarks } from "../sidebar/rows";
 import { openNewSessionMenu } from "../sessions/newMenu";
-import { closePalette, usePaletteOpen, usePaletteMode } from "./state";
+import { closePalette, paletteOpen, usePaletteOpen, usePaletteMode } from "./state";
 import { useLeaving } from "../ui/leave";
 import { getWorkflows, useWorkflows } from "../workflows/runner";
 import { standingOf } from "../workflows/allow";
@@ -219,7 +219,7 @@ function OpenPalette({ leaving, mode }: { leaving: boolean; mode: "commands" | "
   useEffect(() => input.current?.focus(), []);
   // a control that takes the focus late (the chat box) must not leave Escape with nobody to hear it
   const dialog = useRef<HTMLDivElement>(null);
-  useKeepFocus(dialog, input, !leaving);
+  useKeepFocus(dialog, input, paletteOpen);
 
   const scripts = useScripts();
   const { groups, searched } = useMemo((): { groups: Group[]; searched: number } => {

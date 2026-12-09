@@ -3,16 +3,17 @@
 // dialog, stop hearing Escape and the palette cannot be closed from the keyboard (a CI flake on 9 Dec 2026).
 import { useEffect, type RefObject } from "react";
 
-/** While `active`, give `field` the focus back whenever something outside `dialog` takes it. */
-export function useKeepFocus(dialog: RefObject<HTMLElement | null>, field: RefObject<HTMLElement | null>, active: boolean): void {
+/** Give `field` the focus back whenever something outside `dialog` takes it while `isOpen()` says the modal is open.
+ *  `isOpen` is read when the focus moves, not when React last drew: closing gives the focus back to the opener before the
+ *  overlay has drawn itself as leaving, and that move must not be taken back. */
+export function useKeepFocus(dialog: RefObject<HTMLElement | null>, field: RefObject<HTMLElement | null>, isOpen: () => boolean): void {
   useEffect(() => {
-    if (!active) return;
     const onFocusIn = (e: FocusEvent) => {
       const box = dialog.current;
-      if (!box || !(e.target instanceof Node) || box.contains(e.target)) return;
+      if (!isOpen() || !box || !(e.target instanceof Node) || box.contains(e.target)) return;
       field.current?.focus();
     };
     document.addEventListener("focusin", onFocusIn);
     return () => document.removeEventListener("focusin", onFocusIn);
-  }, [dialog, field, active]);
+  }, [dialog, field, isOpen]);
 }
