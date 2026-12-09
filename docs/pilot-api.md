@@ -2930,6 +2930,54 @@ runner did not make, included); 409 `running` while its newest attempt runs (sto
 `team_paused` and `member_off`; 503 `shop_unavailable`, `task_unavailable` or `unavailable` when an object cannot be read.
 Past the cap the attempt ends `budget`, as any job's does.
 
+## The owner's next step for a job
+
+The owner tries a failed step again, skips it, or starts a stopped job again (item 237o2, 9 Dec 2026;
+`apps/api/src/jobs-next.ts`; `docs/decisions/237o-job-next-steps.md` and `237o2-job-next-connected.md`).
+
+| Method and path | Body | Answer |
+| --- | --- | --- |
+| `POST /v1/jobs/next` | exactly `{ taskId, act, pressId, attemptId }` | Try again and Start it again: the run's result, as Do it again answers it, with `already: false` (`{ taskId, member, outcome, ..., already }`; a restart's `taskId` is its new task). Skip: `{ taskId, already: false }`. A press taken before: `{ taskId, already: true }`, `taskId` the job it showed |
+
+`act` is `retry`, `skip` or `restart`. `pressId` is the press's own id, made once on the screen (8 to 64 characters of
+`A-Z a-z 0-9 _ -`; the desktop sends a UUID), and `attemptId` the task's newest attempt as the screen read it.
+
+- **What each job offers.** A member's job whose newest attempt failed (or is past its lease or deadline, so it can no longer
+  act) and was not skipped offers `retry` and `skip`. One the owner stopped (`cancelled`), or one that asked and whose every
+  request was since declined or ran out, offers `restart`. A job running, done, skipped, waiting for the owner, or whose send
+  went or may have gone offers nothing.
+- **Try this step again** runs the job again as a new attempt on the same task, as Do it again does with no note, with the
+  owner's linked account named as starting it. Nothing is retried by itself: only this press runs it.
+- **Skip** marks the failed attempt `skippedAt` (closing it first, as the sweep would, if it had only lapsed). Nothing runs
+  and nothing is sent; the job reads Partly done. The task's listing (`GET /v1/tasks`) carries `skippedAt` on that attempt; a
+  client from before it reads the attempt as failed, as it was.
+- **Start it again** runs the job as a new run on a new task, which the API names (`worker-task-<uuid>`) and indexes; the
+  stopped task is kept as it was. A summary keeps the day the stopped job was about.
+- **Once.** The task object takes each press once, in one transaction with the checks below (`POST /next`, control plane
+  only), and keeps the newest 100 presses per task (`MAX_NEXT_PRESSES`), the oldest forgotten. A press taken before answers
+  `already: true` with the job it showed, before any other check, so a second delivery after a lost answer does nothing more,
+  even while the team is paused. A press whose run was refused before any attempt was claimed is let go, so the same id is a
+  new try; once its run's claim was made, it is never let go.
+- **The view it was made on.** The press is refused `moved` when `attemptId` is no longer the task's newest attempt, when the
+  attempt was skipped since, or while another press holds it. A Try again holds the attempt for 60 seconds
+  (`NEXT_HOLD_SECONDS`) until its run claims, and the claim itself (`POST /attempts` with `after` and `press`) is refused
+  `moved` unless that attempt is still the newest and still held by that press, read after the claim's last await.
+- **Approvals settle once.** A run that sends asks again: Ton's append raises a new owner-only request in the new attempt, and
+  a request the failed attempt asked is superseded by the new claim (`attempt_ended`), so an answer given before is never
+  reused. Only the owner's yes to the new request sends it.
+
+The switches, the shop's consent and Pause everyone are read before a Try again or a Start it again is taken and again as its
+run starts; the member's permissions inside the new attempt (`decide`), as every job's are.
+
+Refusals: 400 `invalid_request` for any other body or any query; 401 for no session; 403 `owner_only` for a helper's
+session; 403 `feature_disabled` or `consent_required` for Try again and Start it again, as any job; 404 `not_found` for a
+person's own sign-in (no shop), and for no job of this shop (another shop's, and a task the runner did not make, included);
+409 `moved` for a view the job moved past; 409 `not_offered` for an act the job does not offer now; 409 `not_redoable` for Try
+again or Start it again on a job whose task no longer holds what it was about (a reply made before its task kept its message
+id, item 238g2), which can still be skipped; 409 `team_paused`, `member_paused` and `member_off` for every act; 503
+`shop_unavailable`, `task_unavailable` or `unavailable` when an object cannot be read, and `next_unconfirmed` when the run
+stopped without an answer, which may have started: the press stays taken, and pressing it again answers `already`.
+
 ## Routines
 
 What Buddy's team does on its own schedule, per shop (`apps/api/src/routines.ts`, `routine-store.ts`,
