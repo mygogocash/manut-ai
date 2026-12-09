@@ -12,9 +12,10 @@ import type { ActionProposalJSON, AttemptJSON, DraftJSON, TaskDocJSON, TaskEvent
 /// without bound, so a task that was claimed again and again must not swell the page.
 export const MAX_LISTED_ATTEMPTS = 200;
 
-/// One run of a task as the list gives it: how it stands and when it must report by.
+/// One run of a task as the list gives it: how it stands and when it must report by, and when the owner skipped it (item
+/// 237o2), which a reader from before it never sees, so it reads the run as failed, as it was.
 type ListedAttempt = Pick<AttemptJSON, "id" | "executorId" | "status" | "outcome" | "reason" | "finishedAt" |
-  "deadline" | "leaseUntil">;
+  "deadline" | "leaseUntil" | "skippedAt">;
 
 /// One task as the list gives it. `events` is the part of its log the lists read (`listsRead`), oldest first, and
 /// `drafts` its newest draft, as a list of at most one.
@@ -60,6 +61,7 @@ export function listingOf(parts: { task: TaskDocJSON; events: readonly TaskEvent
       ...(attempt.finishedAt === undefined ? {} : { finishedAt: attempt.finishedAt }),
       deadline: attempt.deadline,
       leaseUntil: attempt.leaseUntil,
+      ...(attempt.skippedAt === undefined ? {} : { skippedAt: attempt.skippedAt }),
     })),
     attemptsTruncated: parts.attempts.length > MAX_LISTED_ATTEMPTS,
     drafts: newest ? [newest] : [],

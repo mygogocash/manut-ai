@@ -6,8 +6,8 @@
 // - Cancelled (stopped by the owner): Start it again.
 //
 // The canvas offers only what the runtime says it has a road for (`Job.next`): a button the runtime would only refuse pretends.
-// Where it has none (the connected runtime today), the canvas says so in a line instead, and the job's Do it again with a note,
-// when it has one, is the real way to run it again. Every offer is the owner's own press: nothing is ever retried by itself
+// Where it has none (on Connected, a task that is no member's job; item 237o2 gave a member's job the road), the canvas says so in
+// a line instead, and the job's Do it again with a note, when it has one, is the real way to run it again. Every offer is the owner's own press: nothing is ever retried by itself
 // (flows/approvals.md, Error), and a step that sends asks again through Needs you, with a new request.
 import type { Key } from "../i18n";
 import type { Job, JobNextAct, JobStage } from "../runtime/mission";

@@ -108,9 +108,9 @@ export interface Job extends JobRow {
    *  beside the chat shows at full size (item 325). Absent when it drafted nothing. A draft is never sent from there: anything
    *  that goes out asks first, through the approval the member's own work raises. */
   draft?: string;
-  /** what the runtime can do next for this job, where it has a road for it (`jobs.next`; item 237o). Absent where it has none:
-   *  the connected runtime cannot run one step again yet, and the canvas then says so rather than draw a button that would only
-   *  be refused. Empty where it has the road and nothing is left for this job (a failed step already skipped). */
+  /** what the runtime can do next for this job, where it has a road for it (`jobs.next`; items 237o, 237o2). Absent where it has
+   *  none (on Connected, a task that is no member's job), and the canvas then says so rather than draw a button that would only be
+   *  refused. Empty where it has the road and nothing is left for this job (a failed step already skipped, a job done). */
   next?: JobNextAct[];
   /** plain-word labels for steps the member plans to take next, when the runtime knows them (item 325b). Drawn hollow
    *  after the current step while the job is still going; absent when the runtime does not report upcoming steps, and
@@ -244,7 +244,9 @@ export interface MissionOps {
    *  is refused `moved` rather than acting on a job that has changed since. A step that sends, posts, pays or deletes never runs
    *  from here: it asks again, with a new request in Needs you, and an earlier answer is never reused. `job` is the job to show
    *  next (a restart is a new run, and the old one is kept). Refused `not_offered` for an act the job's `next` does not list,
-   *  `paused` while its member is held, and `not_yet` where the runtime has no road for it (the connected runtime, today). */
+   *  `paused` while its member is held (Connected: `team_paused`, `member_paused`, `member_off`), and `moved` on Connected too when the
+   *  API finds the job moved before the press reached it (`POST /v1/jobs/next`, item 237o2). A press whose answer was lost is `unknown`:
+   *  the screen keeps its id and may send it again, which the runtime does at most once. */
   "jobs.next": { params: { job: string; act: JobNextAct; id: string; at: number }; result: { job: string; already: boolean } };
   /** Adds a member to the viewed shop's team from its template (one of `TeamState.templates`). Optional `addId` lets a lost-reply
    *  retry tell our own add (`alreadyAddedByThisRequest: true`) from another device's race win (`409 already_on`, item 327b). */
