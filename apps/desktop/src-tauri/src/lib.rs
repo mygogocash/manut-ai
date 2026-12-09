@@ -43,6 +43,7 @@ mod lane_source;
 mod lock;
 mod machine;
 mod machine_keys;
+#[cfg(any(target_os = "macos", test))]
 mod machine_passkey;
 mod machine_project;
 mod mask;

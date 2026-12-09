@@ -1838,6 +1838,7 @@ impl Adapter for Acp {
     /// Idle when a close and a `session/resume` lose nothing: no turn, no card, no message waiting for the conversation or
     /// for a switch back to an asking mode, and a conversation the agent named and can open again (`session/resume` or
     /// `session/load`): one that can do neither starts a new conversation on Resume, so closing it would lose this one.
+    #[cfg(any(target_os = "macos", test))]
     fn safe_idle(&self) -> bool {
         !self.turn
             && self.pending.is_empty()
