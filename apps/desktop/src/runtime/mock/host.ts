@@ -120,7 +120,7 @@ interface Wait {
   /** Asked by the coding agent Buddy answers through: the agent's own request id, which the answer goes back to. */
   agent?: string;
   /** The member's power the ask is for, and the workspace it was asked in (item 237m): setting that power to Never withdraws it. */
-  power?: { bot: string; id: string; shop: string };
+  power?: { bot: string; id: string; shop: string; /** how many times the power had been set to Never when the ask was made */ gen: number };
 }
 
 /** The power of each member's staged ask (`/approve`, item 237m), as @manut/member-grants names it, so `decide` reads the member's
@@ -351,9 +351,13 @@ export class MockHost {
   private replyAsks = new Map<string, ApprovalRecord>();
   /** The reply asks that timed out, by request id: their chat and the words they had last, for Ask again. */
   private timedOut = new Map<string, { key: string; words: string }>();
-  /** Ask again's record, old request id to the new ask's id, written before the new ask is made, so a second Ask again for the same
-   *  old ask gives the same new one and never prepares it twice. */
-  private askedAgain = new Map<string, string>();
+  /** Ask again's record, old request id to the new ask's id and the turn making it, written before the new ask is made, so a second
+   *  Ask again for the same old ask gives the same new one and never prepares it twice. The record holds only while the new ask
+   *  exists (`turnAsks`) or its turn is still on its way to making it: a turn that ends first (a stop, a Pause) leaves an id no card
+   *  carries, which a later Ask again must not return (CodeRabbit on #846). */
+  private askedAgain = new Map<string, { id: string; turn: Turn }>();
+  /** The reply asks that have been made, by request id: what tells an Ask again record that its new ask really exists. */
+  private turnAsks = new Set<string>();
 
   constructor(opts: MockHostOptions = {}) {
     this.now = opts.now ?? (() => Date.now() / 1000);
@@ -383,6 +387,7 @@ export class MockHost {
     this.replyAsks.clear();
     this.timedOut.clear();
     this.askedAgain.clear();
+    this.turnAsks.clear();
     this.removalAsks.clear();
     this.consumedRemovals.clear();
     for (const t of Object.values(this.turns)) t.timers.forEach(clearTimeout);
@@ -1342,7 +1347,8 @@ export class MockHost {
   private scriptApproval(key: string, shop: string = this.shop, words: string = APPROVAL_SEED.words, request_id: string = this.nextId("approval")): void {
     const turn = this.turns[key];
     const bot = splitKey(key)[0];
-    const power = Object.hasOwn(STAGED_ASK_POWER, bot) ? { bot, id: STAGED_ASK_POWER[bot]!, shop } : undefined;
+    // `gen` is read when the ask is made, in the callback below, so a Never set while it was on its way counts
+    const power = Object.hasOwn(STAGED_ASK_POWER, bot) ? { bot, id: STAGED_ASK_POWER[bot]!, shop, gen: 0 } : undefined;
     this.schedule(key, [
       [100, () => this.ev(key, "status", { text: APPROVAL_SEED.status })],
       [
@@ -1354,6 +1360,7 @@ export class MockHost {
             this.say(key, this.neverLine(power.id));
             return this.endTurn(key, "done");
           }
+          if (power) power.gen = this.powers.revocations(power.shop, power.bot, power.id);
           const opened = openTransition(
             undefined,
             { id: request_id, kind: "message", options: CHOICES.map((c) => ({ id: c, label: c, effect: c === "deny" ? ("decline" as const) : ("approve" as const) })), turnId: turn.id, expiresAt: this.nowMs() + REPLY_ASK_LIFETIME_MS, detail: { words } },
@@ -1361,8 +1368,12 @@ export class MockHost {
           );
           if (!opened.next) return;
           this.replyAsks.set(request_id, opened.next);
+          this.turnAsks.add(request_id);
           this.pending.set(request_id, { key, kind: "approval", ...(power ? { power } : {}) });
-          this.ev(key, "approval.request", { request_id, title: APPROVAL_SEED.title, command: APPROVAL_SEED.commandOf(words), choices: [...CHOICES], words, revision: 1, ask_again: true });
+          // A thread's or a folder chat's ask is answered, not changed: the store refuses Change and Ask again on a routed chat
+          // (createStore.ts), so the event does not offer them there (CodeRabbit on #846).
+          const changeable = splitKey(key)[1] === undefined;
+          this.ev(key, "approval.request", { request_id, title: APPROVAL_SEED.title, command: APPROVAL_SEED.commandOf(words), choices: [...CHOICES], ...(changeable ? { words, revision: 1, ask_again: true } : {}) });
           turn.timers.push(setTimeout(() => this.timeOutReply(key, turn, request_id), REPLY_ASK_LIFETIME_MS));
         },
       ],
@@ -1373,6 +1384,13 @@ export class MockHost {
   private neverNow(p: NonNullable<Wait["power"]>): boolean {
     const d = decide(p.bot, p.id, PRACTICE_SIGN_IN, this.nowMs(), undefined, this.powers.read(p.shop, p.bot));
     return d.answer === "refused" && d.reason === "never";
+  }
+
+  /** Whether a waiting ask has been withdrawn: its power is Never now, or was set to Never after the ask was made, in any window. The
+   *  count has moved then, and setting the power back to Asks first brings new asks, never this one (CodeRabbit on #852; mission.ts says
+   *  a waiting ask cannot be approved after a Never). */
+  private withdrawnNow(p: NonNullable<Wait["power"]>): boolean {
+    return this.neverNow(p) || this.powers.revocations(p.shop, p.bot, p.id) !== p.gen;
   }
 
   /** What a member says when a power it was about to ask for is set to Never. */
@@ -1594,7 +1612,7 @@ export class MockHost {
       if (!wait || wait.key !== key || wait.kind !== "approval") throw new OpError("not_found", `no pending approval ${id}`);
       // Checked again as it is answered (item 237m): a Never set while the ask waited, here or in another window, means a yes does
       // nothing. A no is taken as usual.
-      if (wait.power && p.choice !== "deny" && this.neverNow(wait.power)) throw new OpError("never", this.withdrawNever(id, wait));
+      if (wait.power && p.choice !== "deny" && this.withdrawnNow(wait.power)) throw new OpError("never", this.withdrawNever(id, wait));
       const record = this.replyAsks.get(id);
       if (record) {
         // The reply's ask is decided by approval-core at the revision the answer names. An answer that names none was given to the
@@ -1641,13 +1659,14 @@ export class MockHost {
       this.refusePaused(splitKey(key)[0]);
       const id = this.needText(p.request_id, "request_id");
       const made = this.askedAgain.get(id);
-      if (made) return { request_id: made };
+      if (made && (this.turnAsks.has(made.id) || this.turns[key] === made.turn)) return { request_id: made.id };
+      if (made) this.askedAgain.delete(id);
       const old = this.timedOut.get(id);
       if (!old || old.key !== key) throw new OpError("not_found", `no timed-out ask ${id}`);
       if (this.turns[key]) throw new OpError("busy", `${splitKey(key)[0]} is busy`);
       const request_id = this.nextId("approval");
-      this.askedAgain.set(id, request_id);
       this.beginTurn(key, APPROVAL_SEED.title);
+      this.askedAgain.set(id, { id: request_id, turn: this.turns[key] });
       this.scriptApproval(key, this.shop, old.words, request_id);
       return { request_id };
     },

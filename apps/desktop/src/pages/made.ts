@@ -26,6 +26,8 @@ export type MadeState =
       more: "idle" | "reading" | "failed";
       /** the page holds `MADE_HELD_MAX` items and asks for no more */
       capped: boolean;
+      /** the collection the first page was cut from (`stamp`, runtime/made.ts); a later page from another one restarts the list */
+      stamp?: string;
     };
 
 export const errText = (e: unknown, fallback: Key): string => {
@@ -55,7 +57,7 @@ export class MadeLoader {
     try {
       const r = await this.read(null);
       if (gen !== this.gen) return;
-      this.set({ kind: "ready", shop: r.shop, missing: [...r.missing], older: r.older === "more", more: "idle", ...held([], r) });
+      this.set({ kind: "ready", shop: r.shop, missing: [...r.missing], older: r.older === "more", more: "idle", ...(r.stamp !== undefined ? { stamp: r.stamp } : {}), ...held([], r) });
     } catch (e) {
       if (gen !== this.gen) return;
       this.set({ kind: "failed", message: errText(e, "made.err.read") });
@@ -76,6 +78,12 @@ export class MadeLoader {
       // The list gives its next page back to the person, or Show more would stay off until a reload that may never come.
       if (r.shop !== now.shop) {
         this.set({ ...now, more: "idle" });
+        return;
+      }
+      // A page cut from another collection than the first (an item gained a newer draft, was added or went) may have moved an item before
+      // the cursor, which this page would then skip for good: the list starts again from the newest instead of going on from a stale one.
+      if (r.stamp !== undefined && now.stamp !== undefined && r.stamp !== now.stamp) {
+        void this.reload();
         return;
       }
       this.set({ ...now, more: "idle", older: r.older === "more", ...held(now.items, r) });

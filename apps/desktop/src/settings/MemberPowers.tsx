@@ -58,6 +58,31 @@ export function MemberPowers({ member, name, client }: { member: string; name: s
     };
   }, [member, shop, role, again]);
 
+  // A choice made in another window of the app is kept in the store they share, and this window shows the answer it read. Coming back
+  // to this window (focus) or the store changing (storage) reads again, quietly: what is shown is replaced only by a newer read of a
+  // list already shown, never while a change of ours is out, and an older refresh never overwrites a newer result (CodeRabbit on #852).
+  const touch = useRef(0);
+  const changing = useRef(false);
+  useEffect(() => {
+    if (role === "helper") return;
+    const refresh = async () => {
+      const c = own.current;
+      if (!c || changing.current) return;
+      const mine = gen.current;
+      const sent = ++touch.current;
+      const got = await readPowers(c, member, shop);
+      if (mine !== gen.current || sent !== touch.current || changing.current) return;
+      if (got.kind === "ready") setRead((was) => (was.kind === "ready" ? got : was));
+    };
+    const onChange = () => void refresh();
+    window.addEventListener("focus", onChange);
+    window.addEventListener("storage", onChange);
+    return () => {
+      window.removeEventListener("focus", onChange);
+      window.removeEventListener("storage", onChange);
+    };
+  }, [member, shop, role]);
+
   // Where the focus goes when the control that held it goes away: to Try again after an unsure change removed the select, and to the
   // group while Try again's read replaces the button.
   const groupRef = useRef<HTMLDivElement>(null);
@@ -78,6 +103,9 @@ export function MemberPowers({ member, name, client }: { member: string; name: s
     const c = own.current;
     if (!c || read.kind !== "ready" || busy) return;
     const mine = gen.current;
+    // a refresh on its way is out of date the moment a change is sent
+    touch.current += 1;
+    changing.current = true;
     setBusy(power);
     setProblem(null);
     try {
@@ -95,6 +123,7 @@ export function MemberPowers({ member, name, client }: { member: string; name: s
         setProblem({ power, text: t("powers.unsure") });
       }
     } finally {
+      changing.current = false;
       if (mine === gen.current) setBusy(null);
     }
   };
@@ -168,7 +197,8 @@ export function MemberPowers({ member, name, client }: { member: string; name: s
         </p>
       )}
       <span className="vh" role="status" aria-live="polite">
-        {problem?.text ?? ""}
+        {/* a failed read is said here as well as drawn, once per change (CodeRabbit on #852) */}
+        {problem?.text ?? (read.kind === "failed" ? t("powers.readFailed", { name }) : "")}
       </span>
     </>
   );

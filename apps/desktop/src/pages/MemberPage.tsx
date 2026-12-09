@@ -8,6 +8,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button, Tag } from "@manut/ui-kit";
 import { t } from "../i18n";
 import type { JobRow } from "../runtime/mission";
+import { focusIfLost } from "../lib/focusLost";
 import { getStore } from "../state/store";
 import { ArrowLeft, Avatar, IconButton } from "../ui";
 import { stageTag, whenText } from "./job";
@@ -24,6 +25,8 @@ export interface MemberPageProps {
   member: { name: string; displayName: string; role: string; status: MemberStatus };
   powers: readonly PowerRow[];
   jobs: Load<JobRow[]>;
+  /** The jobs read were only the runtime's newest across every member, so older ones of this member may be missing (memberJobs.ts). */
+  more?: boolean;
   nowMs: number;
   onBack: () => void;
   onMessage: () => void;
@@ -33,7 +36,7 @@ export interface MemberPageProps {
 
 const standingWord = (p: PowerRow) => t(p.standing === "allowed" ? "addm.allowed" : "addm.ask");
 
-export function MemberPageView({ member, powers, jobs, nowMs, onBack, onMessage, onOpenJob, onRetry }: MemberPageProps) {
+export function MemberPageView({ member, powers, jobs, more = false, nowMs, onBack, onMessage, onOpenJob, onRetry }: MemberPageProps) {
   const name = member.displayName;
   const back = (
     <IconButton label={t("member.back")} className="head-back" onClick={onBack} data-testid="member-back">
@@ -78,24 +81,22 @@ export function MemberPageView({ member, powers, jobs, nowMs, onBack, onMessage,
             </>
           )}
 
-          <h2 className="mp-h">{t("member.jobs")}</h2>
-          {jobs.kind === "loading" && (
-            <p className="mp-note" role="status" data-testid="member-jobs-loading">
-              {t("member.jobsLoading")}
-            </p>
-          )}
+          {/* tabIndex -1: Try again hands the focus to this heading before it is removed (CodeRabbit on #849) */}
+          <h2 className="mp-h" tabIndex={-1} data-testid="member-jobs-h">
+            {t("member.jobs")}
+          </h2>
+          {/* One polite region for the read's whole life, loading, failed or empty, so a change is said once and never as an interruption;
+              Try again is outside it, a control and not a status (CodeRabbit on #849) */}
+          <div className="mp-note" role="status" aria-live="polite" data-testid="member-jobs-status">
+            {jobs.kind === "loading" && <span data-testid="member-jobs-loading">{t("member.jobsLoading")}</span>}
+            {jobs.kind === "unavailable" && <span data-testid="member-jobs-failed">{t("member.jobsFailed", { name })}</span>}
+            {jobs.kind === "ready" && jobs.value.length === 0 && !more && <span data-testid="member-jobs-none">{t("member.jobsNone", { name })}</span>}
+            {jobs.kind === "ready" && more && <span data-testid="member-jobs-older">{t("member.jobsOlder", { name })}</span>}
+          </div>
           {jobs.kind === "unavailable" && (
-            <div className="mp-note" role="alert" data-testid="member-jobs-failed">
-              {t("member.jobsFailed", { name })}{" "}
-              <Button kind="quiet" onClick={onRetry} testId="member-jobs-retry">
-                {t("member.retry")}
-              </Button>
-            </div>
-          )}
-          {jobs.kind === "ready" && jobs.value.length === 0 && (
-            <p className="mp-note" data-testid="member-jobs-none">
-              {t("member.jobsNone", { name })}
-            </p>
+            <Button kind="quiet" onClick={onRetry} testId="member-jobs-retry">
+              {t("member.retry")}
+            </Button>
           )}
           {jobs.kind === "ready" && jobs.value.length > 0 && (
             <ul className="rows" data-testid="member-jobs">
@@ -125,7 +126,7 @@ export function MemberPageView({ member, powers, jobs, nowMs, onBack, onMessage,
  *  later read leaves an answer that lands late unused (`readMemberJobs`), and leaving the page drops the one on its way. */
 export function MemberPage({ shop, switching, row, onBack, onMessage }: { shop: string | null; switching: boolean; row: MemberPageProps["member"]; onBack: () => void; onMessage: () => void }) {
   const key = `${shop ?? ""}\u0000${row.name}`;
-  const [done, setDone] = useState<{ key: string; jobs: Load<JobRow[]> } | null>(null);
+  const [done, setDone] = useState<{ key: string; jobs: Load<JobRow[]>; more: boolean } | null>(null);
   const [reads, setReads] = useState(0);
   const turn = useRef(0);
   useEffect(() => {
@@ -141,13 +142,17 @@ export function MemberPage({ shop, switching, row, onBack, onMessage }: { shop: 
       latest: () => turn.current === mine,
       switching: () => getStore().getState().shops.switching !== null,
     }).then((r) => {
-      if (r) setDone({ key, jobs: r });
+      if (r) setDone({ key, jobs: r, more: "more" in r && r.more === true });
     });
     return () => {
       // unmount or another member: the read on its way is no longer wanted
       turn.current += 1;
     };
   }, [key, reads, shop, row.name, switching]);
+  // Entering the page removed the tile that was focused: Back takes the focus, unless the person already moved on (CodeRabbit on #849)
+  useEffect(() => {
+    focusIfLost(document.querySelector<HTMLElement>('[data-testid="member-back"]'));
+  }, []);
   // what was read for another workspace or member is never shown for this one
   const jobs = !switching && done?.key === key ? done.jobs : LOADING;
   return (
@@ -155,11 +160,14 @@ export function MemberPage({ shop, switching, row, onBack, onMessage }: { shop: 
       member={row}
       powers={powerRows(row.name)}
       jobs={jobs}
+      more={!switching && done?.key === key && done.more}
       nowMs={Date.now()}
       onBack={onBack}
       onMessage={onMessage}
       onOpenJob={(id) => getStore().actions.openJob(id)}
       onRetry={() => {
+        // the button is about to be removed with the failure: the focus goes to the heading first
+        document.querySelector<HTMLElement>('[data-testid="member-jobs-h"]')?.focus();
         setDone(null);
         setReads((n) => n + 1);
       }}
