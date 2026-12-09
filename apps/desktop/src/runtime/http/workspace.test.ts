@@ -74,6 +74,10 @@ describe("workspace.rename", () => {
     const lost = workspaceHandlers(fakeLink(() => ({ kind: "unavailable" })).link, { renamed: async () => void (reads += 1) });
     expect(await codeOf(lost["workspace.rename"]({ shop: SHOP, name: "New" }))).toBe("unavailable");
     expect(reads).toBe(1);
+    // A connection that dropped after the rename was sent is the same unknown: the workspaces are read again (#880).
+    const dropped = workspaceHandlers(fakeLink(() => ({ kind: "offline" })).link, { renamed: async () => void (reads += 1) });
+    expect(await codeOf(dropped["workspace.rename"]({ shop: SHOP, name: "New" }))).toBe("unavailable");
+    expect(reads).toBe(2);
   });
 });
 
@@ -171,5 +175,13 @@ describe("the owner's devices", () => {
     expect(await codeOf(refusal("this_device")["workspace.signOutDevice"]({ shop: SHOP, device: "a" }))).toBe("this_device");
     expect(await codeOf(refusal("unknown_device")["workspace.signOutDevice"]({ shop: SHOP, device: "z" }))).toBe("unknown_device");
     expect(await codeOf(workspaceHandlers(fakeLink(() => ({ kind: "unavailable" })).link)["workspace.signOutOthers"]({ shop: SHOP }))).toBe("unavailable");
+  });
+
+  it("calls a sign-out whose connection dropped after it was sent unknown, never offline, so the list is read again (#880)", async () => {
+    const dropped = workspaceHandlers(fakeLink(() => ({ kind: "offline" })).link);
+    expect(await codeOf(dropped["workspace.signOutDevice"]({ shop: SHOP, device: "b" }))).toBe("unavailable");
+    expect(await codeOf(dropped["workspace.signOutOthers"]({ shop: SHOP }))).toBe("unavailable");
+    // a read offline changed nothing and stays offline
+    expect(await codeOf(dropped["workspace.devices"]({}))).toBe("offline");
   });
 });

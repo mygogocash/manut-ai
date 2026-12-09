@@ -4,7 +4,7 @@
 // goes from the field to the shell once (acp_env.rs) and is never handed back; the field is emptied once the shell has
 // kept it, and kept as typed when it did not, so the person can try again. The note says plainly that the agent itself
 // receives each value. Docs: docs/decisions/263c-acp-env.md.
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { t } from "../../i18n";
 import { getHost } from "../../sessions/host";
 import { ACP_ENV_VALUE_MAX, type RegistryOffer } from "./acpRegistry";
@@ -37,17 +37,19 @@ export function envError(e: unknown, removing: boolean): string {
 
 /** Which of entry `entry`'s names are kept, read when `on` and again on `retry`. A read that answers after the entry
  *  changed, the row went away or a newer read started is dropped. */
-export function useEnvKept(entry: string, on: boolean): { read: EnvRead; retry: () => void; set: (kept: string[]) => void } {
+export function useEnvKept(entry: string, on: boolean): { read: EnvRead; retry: () => void; writes: EnvWrites } {
   const [read, setRead] = useState<EnvRead>({ status: "reading" });
   const [reads, setReads] = useState(0);
   const gen = useRef(0);
+  const quiet = useRef(false);
   useEffect(() => {
     const mine = ++gen.current;
     // this read's own life: the entry changing, the row going and a newer read each end it
     let live = true;
     const host = getHost();
     if (!on || !host.acpEnvKept) return;
-    setRead({ status: "reading" });
+    if (!quiet.current) setRead({ status: "reading" });
+    quiet.current = false;
     host.acpEnvKept(entry).then(
       (kept) => {
         if (live && gen.current === mine) setRead({ status: "read", kept });
@@ -62,16 +64,40 @@ export function useEnvKept(entry: string, on: boolean): { read: EnvRead; retry: 
     };
   }, [entry, on, reads]);
   const retry = useCallback(() => setReads((n) => n + 1), []);
-  const set = useCallback((kept: string[]) => {
-    // a write that settled is newer than any read still on its way
-    gen.current++;
-    setRead({ status: "read", kept });
+  // The writes of this row, counted here and not in the card, so a write still on its way when the card closed and opened
+  // again is still known as older. Only the latest write's answer is applied; when an older one answered after it started,
+  // or the latest failed, what the row shows may no longer be the keychain's, so the names are read again.
+  const latest = useRef(0);
+  const stale = useRef(false);
+  const begin = useCallback(() => ++latest.current, []);
+  const settle = useCallback((token: number, kept: string[] | null) => {
+    if (token !== latest.current) {
+      stale.current = true;
+      return;
+    }
+    if (!stale.current) {
+      // a write that settled is newer than any read still on its way; a failed one changed nothing
+      if (kept) {
+        gen.current++;
+        setRead({ status: "read", kept });
+      }
+      return;
+    }
+    stale.current = false;
+    // read again without first saying "reading", so an open card stays open over the row's last answer
+    quiet.current = true;
+    setReads((n) => n + 1);
   }, []);
-  return { read, retry, set };
+  const writes = useMemo(() => ({ begin, settle }), [begin, settle]);
+  return { read, retry, writes };
 }
 
+/** A row's writes: `begin` before a save or removal is sent, `settle` with its token once it answers, with the names kept
+ *  after it when it was done, or null when it failed. */
+export type EnvWrites = { begin: () => number; settle: (token: number, kept: string[] | null) => void };
+
 /** The card: each variable `o` names, kept or not, with its field. `kept` is the row's last answered read. */
-export function EnvCard({ o, kept, onKept, onClose }: { o: RegistryOffer; kept: string[]; onKept: (kept: string[]) => void; onClose: () => void }) {
+export function EnvCard({ o, kept, writes, onClose }: { o: RegistryOffer; kept: string[]; writes: EnvWrites; onClose: () => void }) {
   const titleId = useId();
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -81,6 +107,13 @@ export function EnvCard({ o, kept, onKept, onClose }: { o: RegistryOffer; kept: 
   const keptRef = useRef(kept);
   keptRef.current = kept;
   const first = useRef<HTMLInputElement | null>(null);
+  const fields = useRef(new Map<string, HTMLInputElement>());
+  // Save and Remove are disabled while a write is on its way, and a removal takes its Remove away: a focused button hands
+  // focus to its own field first, so it never drops to the page.
+  const focusField = (name: string) => {
+    const active = document.activeElement;
+    if (active instanceof HTMLButtonElement && active.closest(".areg-env")) fields.current.get(name)?.focus();
+  };
   useEffect(() => {
     live.current = true;
     first.current?.focus();
@@ -97,16 +130,19 @@ export function EnvCard({ o, kept, onKept, onClose }: { o: RegistryOffer; kept: 
       return;
     }
     if (!host.acpEnvSave) return;
+    focusField(name);
+    const token = writes.begin();
     setBusy(name);
     setErrors((e) => ({ ...e, [name]: "" }));
     try {
       await host.acpEnvSave(o.id, name, value);
       // the row learns the name is kept even when the card closed in the meantime: the keychain has it now
-      onKept([...new Set([...keptRef.current, name])]);
+      writes.settle(token, [...new Set([...keptRef.current, name])]);
       if (!live.current) return;
-      // kept: the field is emptied, and the page holds the name alone
-      setDrafts((d) => ({ ...d, [name]: "" }));
+      // kept: the field is emptied, and the page holds the name alone, unless the person typed something newer meanwhile
+      setDrafts((d) => (d[name] === value ? { ...d, [name]: "" } : d));
     } catch (e) {
+      writes.settle(token, null);
       if (!live.current) return;
       // not kept: the value stays in the field as typed, with why, for another try
       setErrors((x) => ({ ...x, [name]: envError(e, false) }));
@@ -118,12 +154,15 @@ export function EnvCard({ o, kept, onKept, onClose }: { o: RegistryOffer; kept: 
   const remove = async (name: string) => {
     const host = getHost();
     if (!host.acpEnvRemove) return;
+    focusField(name);
+    const token = writes.begin();
     setBusy(name);
     setErrors((e) => ({ ...e, [name]: "" }));
     try {
       await host.acpEnvRemove(o.id, name);
-      onKept(keptRef.current.filter((n) => n !== name));
+      writes.settle(token, keptRef.current.filter((n) => n !== name));
     } catch (e) {
+      writes.settle(token, null);
       if (!live.current) return;
       setErrors((x) => ({ ...x, [name]: envError(e, true) }));
     } finally {
@@ -170,7 +209,11 @@ export function EnvCard({ o, kept, onKept, onClose }: { o: RegistryOffer; kept: 
             <div className="areg-env-row">
               <input
                 id={fieldId}
-                ref={i === 0 ? first : undefined}
+                ref={(el) => {
+                  if (i === 0) first.current = el;
+                  if (el) fields.current.set(v.name, el);
+                  else fields.current.delete(v.name);
+                }}
                 type="password"
                 className="ag-in"
                 autoComplete="off"

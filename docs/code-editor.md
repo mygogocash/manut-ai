@@ -1233,9 +1233,13 @@ start, so a file changed by hand never starts what the page would refuse.
     `xyz.manut.desktop.acp-env`, account `<registry id>/<NAME>`), and is never handed back: the page asks only which names
     are kept (`acp_env_kept`). Add… shows only once every name is kept, and the shell refuses the card otherwise
     (`why:env`). The added agent records the registry's id (`CustomAgent::registry`); just before its process starts the
-    shell reads exactly the names the pinned entry declares, while the agent still runs the entry's program with its
-    arguments, into the process's environment. A missing value refuses the start and names the variable; a keychain that
-    cannot be read refuses it with a retry; a hand-added agent gets none.
+    shell reads exactly the names the pinned entry declares, while the agent still runs the entry's program, by its bare
+    name spelt exactly (never a path that ends in it, so it is found only in the folders the built-ins are found in), with
+    its arguments, into the process's environment. A missing value refuses the start and names the variable; a keychain
+    that cannot be read refuses it with a retry; a hand-added agent gets none, and its row shows no Variables… but says to
+    remove it and add it from the registry (`Offer::hand`). The values it was started with (and its account's) are masked
+    in its exit reason before stderr is cut into lines, and the held stderr is cut only at a line's start; a value under 8
+    bytes (`REDACT_MIN_BYTES`, a switch such as `true`) is left as it is.
   - **Held to the mode it opened in (item 263).** An agent from the registry is a person's own agent once added, with the
     same row (`custom_agents::adapter_row`), so it is held exactly as one added by hand: to the mode its conversation
     opened in, the agent's own default (`AcpAgent::holds_opening`). Any other mode it reports later is set back as a row
