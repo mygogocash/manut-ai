@@ -5,8 +5,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import replays from "../state/__fixtures__/real-agent-replay.json";
 import { initialState, reduce, type Action, type AppState } from "../state/store";
 import type { BridgeEvent } from "../lib/protocol";
-import type { Delivered, Entry, Hello, Subscribed } from "../sessions/journalProtocol.gen";
-import { createCoreFeed, FEED_ENTRIES, rowsOf, START_TRIES, withCore, type CoreReader } from "./coreFeed";
+import type { Delivered, Entry, Hello, Read, Subscribed } from "../sessions/journalProtocol.gen";
+import { createCoreFeed, FEED_ENTRIES, NOT_SHOWN, rowsOf, START_TRIES, withCore, type CoreAnswer, type CoreReader, type CoreReceipt } from "./coreFeed";
 import { projectLane } from "./laneProjection";
 import { LIMITS, type ViewItem } from "./protocol";
 import { PROTOCOL_VERSION, type SnapshotIdentity } from "./types";
@@ -24,6 +24,12 @@ function standIn(kept: Delivered[] = [], started = "run-1") {
     started,
     refuse: 0,
     missing: [] as string[],
+    older: [] as Entry[],
+    more: false,
+    page: 50,
+    readFails: false,
+    answers: [] as CoreAnswer[],
+    receipt: (_c: CoreAnswer): Promise<CoreReceipt> | CoreReceipt => ({ status: "accepted" }),
     /** An entry the core keeps now, sent to every live subscription. */
     keep(session: string, event: Record<string, unknown>) {
       const d: Delivered = { cursor: ++cursor, session, seq: cursor, at: T0 + cursor, event: event as Delivered["event"], replay: false };
@@ -47,6 +53,18 @@ function standIn(kept: Delivered[] = [], started = "run-1") {
         subs.push((d) => d.session === "s1" && onEvent(d));
         return { subscription: subs.length, from, missing: core.missing };
       },
+      // the journal's file: what an earlier run kept (`older`), the newest page before `before`
+      async read(session: string, before: number | undefined): Promise<Read> {
+        calls.push(`journal_read:${before ?? "-"}`);
+        if (core.readFails) throw new Error("the journal could not be read");
+        const all = core.older.filter((e) => e.session === session && (before === undefined || e.seq < before));
+        return { entries: all.slice(-core.page), more: all.length > core.page || core.more };
+      },
+      async answer(session: string, display: number, command: CoreAnswer): Promise<CoreReceipt> {
+        calls.push(`core_lane_answer:${session}:${display}:${command.request_id}:${command.ask_gen}:${command.option}`);
+        core.answers.push(command);
+        return core.receipt(command);
+      },
     } satisfies CoreReader,
   };
   return core;
@@ -60,6 +78,11 @@ const turn = (n: number, words: string): Record<string, unknown>[] => [
   { event: "turn.end", outcome: "done" },
 ];
 const kept = (events: Record<string, unknown>[]) => events.map((e, i) => at(i + 1, e));
+/** An agent's ask as the core keeps it: stamped with the generation of its record (`ask_gen`) before any page hears it. */
+const approval = (rid: string, gen: number | undefined, command = "rm -rf build"): Record<string, unknown> => ({
+  event: "approval.request", request_id: rid, title: "Run this command?", command, cwd: "/home/you/app", choices: ["deny", "once", "session"], ...(gen === undefined ? {} : { ask_gen: gen }),
+});
+const question = (rid: string, gen: number): Record<string, unknown> => ({ event: "clarify.request", request_id: rid, question: "Which greeting?", choices: ["hello", "hi"], ask_gen: gen });
 // the messages' words: a turn's line ("Worked for 0s") is drawn too, and is held to main's own in the test of the two windows' words
 const texts = (rows: readonly ViewItem[]) => rows.filter((r) => /^(local-|m|late|one-past)/.test(r.itemId)).map((r) => (r.kind === "text" ? r.text : `[${r.kind}]`));
 const settle = async () => {
@@ -78,13 +101,14 @@ describe("the window's feed of the core", () => {
     for (const e of turn(2, "five")) core.keep("s1", e);
     core.keep("s2", { event: "message", id: "y", text: "nor this" });
     expect(texts(feed.getSnapshot().rows)).toEqual(["question 1", "four", "question 2", "five"]);
-    expect(core.calls).toEqual(["core_hello", "core_subscribe:0"]);
+    // and one page of what an earlier run kept, before this run's first entry (item 221c)
+    expect(core.calls).toEqual(["core_hello", "core_subscribe:0", "journal_read:1"]);
   });
 
   it("does nothing with an entry heard a second time, however it comes", async () => {
     const core = standIn(kept(turn(1, "four")));
     let delivered: ((d: Delivered) => void) | null = null;
-    const reader: CoreReader = { hello: core.reader.hello, subscribe: (p, a, s, on) => ((delivered = on), core.reader.subscribe(p, a, s, on)) };
+    const reader: CoreReader = { ...core.reader, subscribe: (p, a, s, on) => ((delivered = on), core.reader.subscribe(p, a, s, on)) };
     const feed = createCoreFeed("s1", reader, { later: (f) => f() });
     await settle();
     const before = feed.getSnapshot();
@@ -94,15 +118,14 @@ describe("the window's feed of the core", () => {
     expect(texts(feed.getSnapshot().rows)).toEqual(["question 1", "four"]);
   });
 
-  it("acts on nothing when a turn's end is replayed: the core's two reads are all it ever asks", async () => {
-    const invoke = vi.fn();
-    const core = standIn(kept([...turn(1, "four"), { event: "approval.request", request_id: "r1", command: "rm -rf build" }, { event: "turn.end", outcome: "done" }]));
+  it("acts on nothing when a turn's end is replayed: the core's reads are all it ever asks", async () => {
+    const core = standIn(kept([...turn(1, "four"), { event: "turn.start" }, approval("r1", 3), { event: "turn.end", outcome: "done" }]));
     const feed = createCoreFeed("s1", core.reader, { later: (f) => f() });
     await settle();
-    expect(invoke).not.toHaveBeenCalled();
-    expect(core.calls).toEqual(["core_hello", "core_subscribe:0"]);
-    // the replayed ask is no card here: the fold keeps none, and an ask is answered only through main's card until 221c
+    expect(core.calls).toEqual(["core_hello", "core_subscribe:0", "journal_read:1"]);
+    // the replayed ask's turn is over, so it is words and no card: nothing in the window can answer it
     expect(feed.getSnapshot().rows.every((r) => r.kind === "text")).toBe(true);
+    expect(feed.getSnapshot().asks.size).toBe(0);
   });
 
   it("is the same after a reload of the window: a new page folds the whole catch-up again, with nothing lost or doubled", async () => {
@@ -122,6 +145,7 @@ describe("the window's feed of the core", () => {
     const core = standIn(kept(turn(1, "four")));
     let release!: () => void;
     const reader: CoreReader = {
+      ...core.reader,
       hello: () => new Promise<Hello>((done) => (release = () => void core.reader.hello().then(done))),
       subscribe: core.reader.subscribe,
     };
@@ -212,6 +236,220 @@ describe("the window's feed of the core", () => {
   });
 });
 
+// Item 221c: the window's asks drawn from the core and answered through it, what came before this run, and a cut said.
+describe("the window's asks, answered through the core", () => {
+  /** A chat whose turn waits on ask `rid` of generation `gen`. */
+  const waiting = (ask: Record<string, unknown>) => kept([...turn(1, "four"), { event: "user.message", id: "local-2", text: "clean up" }, { event: "turn.start" }, ask]);
+  const cards = (rows: readonly ViewItem[]) => rows.filter((r): r is Extract<ViewItem, { kind: "ask" }> => r.kind === "ask");
+  const DISPLAY = 7;
+  const open = async (events: Delivered[], set: (core: ReturnType<typeof standIn>) => void = () => {}) => {
+    const core = standIn(events);
+    set(core);
+    let n = 0;
+    const feed = createCoreFeed("s1", core.reader, { later: (f) => f(), display: DISPLAY, commandId: () => `press-${++n}` });
+    await settle();
+    return { core, feed };
+  };
+
+  it("draws an ask of this run as a card with its choices and the generation the core stamped, and answers it once through the core", async () => {
+    const { core, feed } = await open(waiting(approval("r1", 4)));
+    const [card] = cards(feed.getSnapshot().rows);
+    expect(card).toMatchObject({ itemId: "approval-r1", requestId: "r1", state: "open", presentationVersion: 4, title: "Run a command on this Mac?" });
+    expect(card!.options.map((o) => o.id)).toEqual(["deny", "once", "session"]);
+    expect([...feed.getSnapshot().asks]).toEqual(["approval-r1"]);
+    expect(await feed.answer("approval-r1", "once")).toBe("accepted");
+    // the session, the display the window was shown the lane under, the exact ask and its generation, and who decided is the person here
+    expect(core.answers).toEqual([{ command_id: "press-1", request_id: "r1", option: "once", seen_revision: 1, ask_gen: 4, by: "local:owner" }]);
+    expect(core.calls.filter((c) => c.startsWith("core_lane_answer"))).toEqual(["core_lane_answer:s1:7:r1:4:once"]);
+    // drawn settled with what was chosen, as main's card reads once its answer was taken, and no longer answerable here
+    expect(cards(feed.getSnapshot().rows)[0]).toMatchObject({ state: "settled", options: [{ id: "once", label: "Approved" }] });
+    expect(feed.getSnapshot().asks.size).toBe(0);
+    expect(await feed.answer("approval-r1", "deny")).toBe("unavailable");
+    expect(core.answers).toHaveLength(1);
+  });
+
+  it("sends a doubled press once: a second press while the first is going is no second answer", async () => {
+    let release!: () => void;
+    const { core, feed } = await open(waiting(approval("r1", 4)), (c) => {
+      c.receipt = () => new Promise<CoreReceipt>((done) => (release = () => done({ status: "accepted" })));
+    });
+    const first = feed.answer("approval-r1", "once");
+    expect(feed.getSnapshot().answers.answering).toEqual(["approval-r1:4"]);
+    expect(await feed.answer("approval-r1", "once")).toBe("unavailable");
+    expect(await feed.answer("approval-r1", "deny")).toBe("unavailable");
+    release();
+    expect(await first).toBe("accepted");
+    expect(core.answers).toHaveLength(1);
+    expect(feed.getSnapshot().answers.answering).toEqual([]);
+  });
+
+  it.each([
+    [{ status: "refused", code: "already_decided", decided_by: "phone:dev-7", option: "deny" }, "elsewhere"],
+    [{ status: "refused", code: "superseded" }, "gone"],
+    [{ status: "refused", code: "not_found" }, "gone"],
+    [{ status: "refused", code: "expired" }, "gone"],
+    [{ status: "refused", code: "not_shown" }, "not_taken"],
+    [{ status: "refused", code: "invalid" }, "not_taken"],
+    [{ status: "undelivered", why: "the agent's input closed" }, "undelivered"],
+  ] as [CoreReceipt, string][])("says what the core answered %o, keyed to the ask's generation, and sends nothing again by itself", async (receipt, note) => {
+    const { core, feed } = await open(waiting(approval("r1", 4)), (c) => (c.receipt = () => receipt));
+    expect(await feed.answer("approval-r1", "once")).toBe(note);
+    expect(feed.getSnapshot().answers.notes).toEqual({ "approval-r1:4": note });
+    // the card is not drawn settled: what settled it was not this window's answer
+    expect(cards(feed.getSnapshot().rows)[0]!.state).toBe("open");
+    expect(core.answers).toHaveLength(1);
+  });
+
+  it("tells a refusal before the core read the press from an answer that went and was lost, and never retries either", async () => {
+    for (const [thrown, note] of [[NOT_SHOWN, "not_taken"], ["no such session", "gone"], [new Error("ipc channel closed"), "unconfirmed"]] as const) {
+      const { core, feed } = await open(waiting(approval("r1", 4)), (c) => (c.receipt = () => Promise.reject(thrown)));
+      expect(await feed.answer("approval-r1", "once")).toBe(note);
+      await settle();
+      expect(core.answers).toHaveLength(1);
+    }
+  });
+
+  it("binds a press to the ask the agent opened again under the same request id, never the old one", async () => {
+    const { core, feed } = await open(waiting(approval("r1", 4)));
+    core.keep("s1", { event: "prompt.expired", request_id: "r1", reason: "cancelled" });
+    core.keep("s1", approval("r1", 9, "rm -rf dist"));
+    const [card] = cards(feed.getSnapshot().rows);
+    expect(card).toMatchObject({ presentationVersion: 9, state: "open" });
+    expect(card!.exactAction).toContain("rm -rf dist");
+    await feed.answer("approval-r1", "deny");
+    expect(core.answers[0]).toMatchObject({ request_id: "r1", ask_gen: 9, option: "deny" });
+  });
+
+  it("answers a question with the choice exactly as the agent gave it, or the person's own words", async () => {
+    const { core, feed } = await open(waiting(question("q1", 5)));
+    expect(cards(feed.getSnapshot().rows)[0]).toMatchObject({ askKind: "clarification", itemId: "clarify-q1", state: "open" });
+    expect(await feed.answer("clarify-q1", "c9")).toBe("unavailable");
+    expect(await feed.answer("clarify-q1", "c1")).toBe("accepted");
+    expect(core.answers[0]).toMatchObject({ request_id: "q1", option: "answer", answer: "hi", ask_gen: 5 });
+    expect(cards(feed.getSnapshot().rows)[0]).toMatchObject({ state: "settled", options: [{ id: "answered", label: "hi" }] });
+  });
+
+  it("offers only the choices the ask offers", async () => {
+    const { core, feed } = await open(waiting({ ...approval("r1", 4), choices: ["deny", "once"] }));
+    expect(await feed.answer("approval-r1", "session")).toBe("unavailable");
+    expect(await feed.answer("approval-r1", "always")).toBe("unavailable");
+    expect(core.answers).toEqual([]);
+  });
+
+  it("answers no ask the core did not stamp, nor one whose turn is over, and leaves out one of an earlier run", async () => {
+    const unstamped = await open(waiting(approval("r1", undefined)));
+    expect(cards(unstamped.feed.getSnapshot().rows)).toEqual([]);
+    expect(await unstamped.feed.answer("approval-r1", "once")).toBe("unavailable");
+    const over = await open(kept([...turn(1, "four"), { event: "turn.start" }, approval("r1", 4), { event: "turn.end", outcome: "interrupted" }]));
+    expect(cards(over.feed.getSnapshot().rows)).toEqual([]);
+    // an earlier run's ask, read from the file: its request id and generation are the core's numbers of another run
+    const earlier = await open(
+      [at(1, { event: "message", id: "m9", text: "this run" })].map((d) => ({ ...d, seq: 6 })),
+      (c) => (c.older = [{ cursor: 3, session: "s1", seq: 4, at: T0, event: { event: "turn.start" } }, { cursor: 4, session: "s1", seq: 5, at: T0, event: approval("r1", 1) as Entry["event"] }]),
+    );
+    const rows = earlier.feed.getSnapshot().rows;
+    expect(cards(rows)).toEqual([]);
+    // left out as main's restore leaves it out: an ask of a run that is over can never be answered
+    expect(rows.find((r) => r.itemId === "approval-r1")).toBeUndefined();
+    expect(texts(rows)).toEqual(["this run"]);
+    expect(earlier.feed.getSnapshot().asks.size).toBe(0);
+    for (const f of [unstamped, over, earlier]) expect(f.core.answers).toEqual([]);
+  });
+
+  it("answers nothing when it was given no display, or after it stopped, and a receipt that comes after the stop changes nothing", async () => {
+    const core = standIn(waiting(approval("r1", 4)));
+    const blind = createCoreFeed("s1", core.reader, { later: (f) => f() });
+    await settle();
+    expect(await blind.answer("approval-r1", "once")).toBe("unavailable");
+    let release!: () => void;
+    core.receipt = () => new Promise<CoreReceipt>((done) => (release = () => done({ status: "refused", code: "already_decided" })));
+    const feed = createCoreFeed("s1", core.reader, { later: (f) => f(), display: DISPLAY });
+    await settle();
+    const before = feed.getSnapshot();
+    const pressed = feed.answer("approval-r1", "once");
+    const going = feed.getSnapshot();
+    feed.stop();
+    release();
+    await pressed;
+    expect(feed.getSnapshot()).toBe(going);
+    expect(going.answers.notes).toEqual({});
+    expect(before.answers.answering).toEqual([]);
+    expect(await feed.answer("approval-r1", "once")).toBe("unavailable");
+    expect(core.answers).toHaveLength(1);
+  });
+});
+
+describe("what came before this run, and a cut", () => {
+  /** This run's entries of s1, numbered from seq `from`. */
+  const thisRun = (from: number, events: Record<string, unknown>[]) => events.map((e, i) => ({ ...at(i + 1, e), seq: from + i }));
+  const earlier = (n: number): Entry[] => Array.from({ length: n }, (_, i) => ({ cursor: i + 1, session: "s1", seq: i + 1, at: T0 + i, event: { event: "message", id: `old-${i + 1}`, text: `old ${i + 1}` } }));
+  const words = (rows: readonly ViewItem[]) => rows.map((r) => (r.kind === "text" ? r.text : `[${r.itemId}]`)).filter((w) => !w.startsWith("Worked"));
+
+  it("reads one page of the journal before this run's first entry and draws it above, and says nothing more when it reached the start", async () => {
+    const core = standIn(thisRun(4, [{ event: "message", id: "m1", text: "new" }]));
+    core.older = earlier(3);
+    const feed = createCoreFeed("s1", core.reader, { later: (f) => f() });
+    await settle();
+    expect(core.calls).toContain("journal_read:4");
+    expect(words(feed.getSnapshot().rows)).toEqual(["old 1", "old 2", "old 3", "new"]);
+    expect(feed.getSnapshot()).toMatchObject({ older: "none", cut: false });
+  });
+
+  it("says older history shows in main when the page did not reach the start, and when the read failed, keeping what it has", async () => {
+    const more = standIn(thisRun(11, [{ event: "message", id: "m1", text: "new" }]));
+    more.older = earlier(10);
+    more.page = 4;
+    const a = createCoreFeed("s1", more.reader, { later: (f) => f() });
+    await settle();
+    expect(words(a.getSnapshot().rows)).toEqual(["old 7", "old 8", "old 9", "old 10", "new"]);
+    expect(a.getSnapshot()).toMatchObject({ older: "in_main", cut: false });
+    // the window reads one page, never a second by itself
+    expect(more.calls.filter((c) => c.startsWith("journal_read"))).toEqual(["journal_read:11"]);
+
+    const broken = standIn(thisRun(11, [{ event: "message", id: "m1", text: "new" }]));
+    broken.readFails = true;
+    const b = createCoreFeed("s1", broken.reader, { later: (f) => f() });
+    await settle();
+    expect(words(b.getSnapshot().rows)).toEqual(["new"]);
+    expect(b.getSnapshot()).toMatchObject({ status: "live", older: "in_main" });
+  });
+
+  it("says nothing of older history for a session that begins in this run", async () => {
+    const core = standIn(kept(turn(1, "four")));
+    const feed = createCoreFeed("s1", core.reader, { later: (f) => f() });
+    await settle();
+    expect(feed.getSnapshot()).toMatchObject({ older: "none", cut: false });
+  });
+
+  it("says it was cut at a gap in the core's sequence, and not where the older page fills what the catch-up could not send", async () => {
+    const gap = standIn([...thisRun(1, [{ event: "message", id: "m1", text: "a" }]), ...thisRun(3, [{ event: "message", id: "m3", text: "c" }]).map((d) => ({ ...d, cursor: 2 }))]);
+    const a = createCoreFeed("s1", gap.reader, { later: (f) => f() });
+    await settle();
+    expect(a.getSnapshot().cut).toBe(true);
+
+    const filled = standIn(thisRun(4, [{ event: "message", id: "m4", text: "d" }]));
+    filled.missing = ["s1"];
+    filled.older = earlier(3);
+    const b = createCoreFeed("s1", filled.reader, { later: (f) => f() });
+    await settle();
+    expect(b.getSnapshot()).toMatchObject({ cut: false, older: "none" });
+    expect(words(b.getSnapshot().rows)).toEqual(["old 1", "old 2", "old 3", "d"]);
+  });
+
+  it(`counts the older page in its ${FEED_ENTRIES} entries: past them the oldest go and it says older history shows in main`, async () => {
+    const core = standIn(thisRun(11, Array.from({ length: FEED_ENTRIES - 9 }, (_, i) => ({ event: "message", id: `n${i}`, text: `n ${i}` }))));
+    core.older = earlier(10);
+    const feed = createCoreFeed("s1", core.reader, { later: (f) => f() });
+    await settle();
+    expect(feed.getSnapshot()).toMatchObject({ older: "in_main", cut: false });
+    const atLimit = standIn(thisRun(11, Array.from({ length: FEED_ENTRIES - 10 }, (_, i) => ({ event: "message", id: `n${i}`, text: `n ${i}` }))));
+    atLimit.older = earlier(10);
+    const whole = createCoreFeed("s1", atLimit.reader, { later: (f) => f() });
+    await settle();
+    expect(whole.getSnapshot()).toMatchObject({ older: "none", cut: false });
+  });
+});
+
 describe("the window's words and main's", () => {
   type Replay = { name: string; events: Record<string, unknown>[] };
   const identity: SnapshotIdentity = { version: PROTOCOL_VERSION, ownerEpoch: 1, scopeGeneration: 1, displayGeneration: 1, target: { kind: "lane", laneId: "s1" }, sequence: 1 };
@@ -237,6 +475,34 @@ describe("the window's words and main's", () => {
       expect(rows.map((x) => x.itemId).filter((id) => messages.includes(id))).toEqual(messages);
     });
   }
+
+  // Item 221c: an ask the window draws from the core reads as main's card of it reads in main's projection, word for word and choice for choice.
+  const asksOf = (events: Record<string, unknown>[]) => {
+    const key = "agent:s1";
+    let s: AppState = reduce(initialState(), { type: "chat.opened", bot: key, res: { session_id: key, messages: [], running: false, model: "", provider: "", reasoning: "" }, now: T0 });
+    events.forEach((ev, i) => {
+      s = reduce(s, { type: "event", ev: { ...ev, bot: key } as unknown as BridgeEvent, now: T0 + (i + 1) * 100 } as Action);
+    });
+    const stamper = { live: () => ({ renderReceipt: "main", presentationVersion: 1 }), settled: () => ({ renderReceipt: "settled", presentationVersion: 1 }), pending: () => false, questions: true };
+    const projected = projectLane(identity, { title: "", draft: "", shop: null, items: s.chats[key].items }, stamper);
+    if (!projected.ok || projected.value.view.kind !== "lane") throw new Error("not projected");
+    const entries: Entry[] = events.map((e, i) => ({ cursor: i + 1, session: "s1", seq: i + 1, at: T0 + (i + 1) * 100, event: e as Entry["event"] }));
+    // what both draw of a card, besides the stamp: main's is its receipt, the window's the core's generation
+    const read = (rows: readonly ViewItem[]) => rows.filter((r) => r.kind === "ask").map(({ renderReceipt: _r, presentationVersion: _p, ...rest }) => rest);
+    return { main: read(projected.value.view.items), window: read(rowsOf(entries, 0)) };
+  };
+  const asking = (ask: Record<string, unknown>) => [{ event: "user.message", id: "local-1", text: "go" }, { event: "turn.start" }, { event: "message", id: "m1", text: "I need to run this." }, ask];
+  it.each([
+    ["a command", { event: "approval.request", request_id: "r1", title: "Run this command?", command: "rm -rf ./build", cwd: "/home/you/app", choices: ["deny", "once", "session"], ask_gen: 2 }],
+    ["a plan", { event: "approval.request", request_id: "r2", title: "Start working on this plan?", command: "", cwd: "/home/you/app", choices: ["deny", "once"], plan: "1. Read\n2. Write", ask_gen: 3 }],
+    ["a command with a key in it", { event: "approval.request", request_id: "r3", title: "Run this command?", command: "curl -H 'Authorization: Bearer sk-live-0123456789abcdef0123456789' x", choices: ["deny", "once"], ask_gen: 4 }],
+    ["a question with choices", { event: "clarify.request", request_id: "q1", question: "Which greeting should go in greet.txt?", choices: ["hello", "hi"], ask_gen: 5 }],
+    ["a question with none", { event: "clarify.request", request_id: "q2", question: "What should the file say?", ask_gen: 6 }],
+  ])("%s: both windows read the same card", (_name, ask) => {
+    const { main, window } = asksOf(asking(ask));
+    expect(main).toHaveLength(1);
+    expect(window).toEqual(main);
+  });
 });
 
 describe("the lane's rows while main is not answering", () => {

@@ -3,7 +3,7 @@ import { showsCode, type CodeView } from "../code/viewChoice";
 import { t, type Key } from "../i18n";
 import { composing } from "../lib/ime";
 import type { WindowBridge } from "./bridge";
-import { withCore, type CoreFeed, type FeedState } from "./coreFeed";
+import { askKey, CLOSING_NOTES, withCore, type CoreAskNote, type CoreFeed, type FeedState } from "./coreFeed";
 import { useSavedCodeView } from "./codeViewRead";
 import { createIntentRunner, type IntentRunner } from "./intentRunner";
 import { createLaneActions, MAX_DRAFT_CHARS, type AskNote, type BoxNote, type LaneActions, type LaneState } from "./laneActions";
@@ -27,12 +27,35 @@ const BOX_NOTES: Record<BoxNote, Key> = {
   return_failed: "second.noteReturnFailed",
 };
 const ASK_NOTES: Record<AskNote, Key> = { not_taken: "second.askNotTaken", unconfirmed: "second.askUnconfirmed" };
+// What the window says of an answer it sent through the core (item 221c): the card's own words where main's card says the same.
+const CORE_NOTES: Record<CoreAskNote, Key> = {
+  elsewhere: "card.answeredElsewhere",
+  gone: "rt.ask.gone",
+  undelivered: "card.notDelivered",
+  not_taken: "second.askNotTaken",
+  unconfirmed: "second.askCoreUnconfirmed",
+};
+
+/** How one card is answered, and where its answer is: through main (`LaneActions`), or, while main is not answering and the card was drawn
+ *  from the core, through the core itself (item 221c). `closed` takes its buttons away: the core said it is over. */
+interface AskHow {
+  readonly busy: boolean;
+  readonly note: Key | null;
+  readonly closed: boolean;
+  readonly waiting: boolean;
+  answer(choiceId: string, text?: string): void;
+}
+
+/** The window's own reading of the core while its rows are drawn (item 221c): what it holds, and its answer through the core. */
+interface CoreCards {
+  readonly state: FeedState;
+  readonly answer: CoreFeed["answer"];
+}
 
 /** One ask as a card with its buttons: the card's title, the whole of what it asks for, and the choices main offers the window, in the words
  *  main gave them. An ask that is going or settled has no buttons and says which. Everything drawn is text, and nothing of the action is cut. */
-function AskCard({ row, state, waiting, actions }: { row: AskRow; state: LaneState; waiting: boolean; actions: LaneActions }) {
-  const busy = state.answering.includes(row.itemId);
-  const note = state.askNotes[row.itemId];
+function AskCard({ row, how }: { row: AskRow; how: AskHow }) {
+  const { busy, note, waiting } = how;
   // a question's own words (item 265): typed here and sent with its text option, kept while an answer that was not taken is tried again
   const question = row.askKind === "clarification";
   const own = question ? row.options.find((o) => o.id === OWN_WORDS) : undefined;
@@ -45,7 +68,7 @@ function AskCard({ row, state, waiting, actions }: { row: AskRow; state: LaneSta
           {row.exactAction}
         </pre>
       )}
-      {row.state === "open" && (
+      {row.state === "open" && !how.closed && (
         <div className="lane-ask-choices" role="group" aria-label={t("second.askChoices")}>
           {row.options
             .filter((option) => !(question && option.id === OWN_WORDS))
@@ -57,19 +80,19 @@ function AskCard({ row, state, waiting, actions }: { row: AskRow; state: LaneSta
                 className={`lane-act${!question && option.id === "once" ? " primary" : ""}`}
                 disabled={busy || waiting}
                 data-testid={`second-ask-${option.id}`}
-                onClick={() => void actions.answer(row.itemId, option.id)}
+                onClick={() => how.answer(option.id)}
               >
                 {option.label}
               </button>
             ))}
         </div>
       )}
-      {row.state === "open" && own && (
+      {row.state === "open" && !how.closed && own && (
         <form
           className="lane-ask-own"
           onSubmit={(e) => {
             e.preventDefault();
-            if (words.trim()) void actions.answer(row.itemId, OWN_WORDS, words.trim());
+            if (words.trim()) how.answer(OWN_WORDS, words.trim());
           }}
         >
           <input
@@ -103,7 +126,7 @@ function AskCard({ row, state, waiting, actions }: { row: AskRow; state: LaneSta
       )}
       {note && (
         <p className="lane-note" role="alert" data-testid="second-ask-note">
-          {t(ASK_NOTES[note])}
+          {t(note)}
         </p>
       )}
     </li>
@@ -112,7 +135,24 @@ function AskCard({ row, state, waiting, actions }: { row: AskRow; state: LaneSta
 
 /** The lane's transcript: the rows main sent, in order, as text, with each ask where it came in the conversation. Newest at the foot, and
  *  the list follows it while the person is at the foot, and stays where they scrolled to otherwise. */
-function Transcript({ view, state, waiting, actions }: { view: LaneSnapshot; state: LaneState; waiting: boolean; actions: LaneActions }) {
+function Transcript({ view, state, waiting, actions, core }: { view: LaneSnapshot; state: LaneState; waiting: boolean; actions: LaneActions; core: CoreCards | null }) {
+  // A card the window drew from the core while main is not answering is answered through the core (item 221c), bound to the generation it
+  // was drawn with; every other card goes through main, and waits while main does not answer.
+  const howOf = (row: AskRow): AskHow => {
+    if (core?.state.asks.has(row.itemId)) {
+      const key = askKey(row.itemId, row.presentationVersion);
+      const said = core.state.answers.notes[key];
+      return {
+        busy: core.state.answers.answering.includes(key),
+        note: said ? CORE_NOTES[said] : null,
+        closed: !!said && CLOSING_NOTES.has(said),
+        waiting: false,
+        answer: (choiceId, text) => void core.answer(row.itemId, choiceId, text),
+      };
+    }
+    const said = state.askNotes[row.itemId];
+    return { busy: state.answering.includes(row.itemId), note: said ? ASK_NOTES[said] : null, closed: false, waiting, answer: (choiceId, text) => void actions.answer(row.itemId, choiceId, text) };
+  };
   const list = useRef<HTMLOListElement>(null);
   const atFoot = useRef(true);
   useLayoutEffect(() => {
@@ -135,9 +175,21 @@ function Transcript({ view, state, waiting, actions }: { view: LaneSnapshot; sta
           {t("second.older", { n: view.offset })}
         </li>
       )}
+      {/* what the window's own reading of the core could not draw (item 221c): said, never left as a silent gap */}
+      {core?.state.older === "in_main" && (
+        <li className="lane-older" role="status" data-testid="second-older-in-main">
+          {t("second.olderInMain")}
+        </li>
+      )}
+      {core?.state.cut && (
+        <li className="lane-older" role="status" data-testid="second-feed-cut">
+          {t("second.feedCut")}
+        </li>
+      )}
       {view.items.map((row) =>
         row.kind === "ask" ? (
-          <AskCard key={row.itemId} row={row} state={state} waiting={waiting} actions={actions} />
+          // keyed by the generation too, so the words typed for an ask the agent replaced are not carried to the new one
+          <AskCard key={`${row.itemId}:${row.presentationVersion}`} row={row} how={howOf(row)} />
         ) : (
           <li key={row.itemId} className="lane-row" data-testid="second-row">
             {row.text}
@@ -202,7 +254,7 @@ function Box({ state, waiting, actions }: { state: LaneState; waiting: boolean; 
  *  person's choice of what to see of Kit's work (item 251b): the owner's view is the conversation and its box alone, so the pane beside
  *  the lane is drawn only in the developer's, as the main window draws it. The pane's own state is not touched by it: a switch to the
  *  developer's view shows the pane at once, from what main already published. */
-export function LaneView({ view, state, waiting, actions, pane, scope = "lane", codeView }: { view: LaneSnapshot; state: LaneState; waiting: boolean; actions: LaneActions; pane?: PaneActions | null; scope?: string; codeView: CodeView }) {
+export function LaneView({ view, state, waiting, actions, pane, scope = "lane", codeView, core = null }: { view: LaneSnapshot; state: LaneState; waiting: boolean; actions: LaneActions; pane?: PaneActions | null; scope?: string; codeView: CodeView; core?: CoreCards | null }) {
   const withPane = showsCode(codeView) && !!pane && !!view.side;
   return (
     <main className="second lane" data-testid="second-window" data-screen="ready" aria-busy={waiting}>
@@ -221,7 +273,7 @@ export function LaneView({ view, state, waiting, actions, pane, scope = "lane", 
       )}
       <div className={withPane ? "lane-body with-pane" : "lane-body"} data-code-view={codeView}>
         <div className="lane-col">
-          <Transcript view={view} state={state} waiting={waiting} actions={actions} />
+          <Transcript view={view} state={state} waiting={waiting} actions={actions} core={core} />
           <Box state={state} waiting={waiting} actions={actions} />
         </div>
         {/* the pane beside the lane (item 163h): drawn when main publishes one, from what it published, and only in the developer's view */}
@@ -274,14 +326,17 @@ export function LaneHost({ client, bridge, stale, feed = null }: { client: LaneC
     [kit],
   );
   const sent = held.snapshot?.view;
-  const view = stale && sent?.kind === "lane" && core.rows.length ? { ...sent, items: withCore(sent.items, core.rows) } : sent;
+  const drawn = stale && sent?.kind === "lane" && core.rows.length > 0;
+  const view = drawn ? { ...sent, items: withCore(sent.items, core.rows) } : sent;
+  // the cards drawn from the core, answered through it, and what the core could not give: only while its rows are drawn (item 221c)
+  const cards = drawn && reading ? { state: core, answer: reading.answer.bind(reading) } : null;
   // a view that is not a lane's (a terminal's, until item 163j) is an empty landmark, as the ready screen was
   if (!kit || view?.kind !== "lane") return <main className="second" data-testid="second-window" data-screen="ready" />;
-  return <LaneView view={view} state={state} waiting={stale} actions={kit.actions} pane={kit.pane} scope={held.snapshot!.identity.target.kind === "lane" ? held.snapshot!.identity.target.laneId : "lane"} codeView={codeView} />;
+  return <LaneView view={view} state={state} waiting={stale} actions={kit.actions} pane={kit.pane} scope={held.snapshot!.identity.target.kind === "lane" ? held.snapshot!.identity.target.laneId : "lane"} codeView={codeView} core={cards} />;
 }
 
 const NO_SUBSCRIPTION = () => () => {};
 const NO_STATE = (): LaneState => EMPTY;
 const NO_FEED = (): FeedState => QUIET;
-const QUIET: FeedState = Object.freeze({ status: "reading", rows: Object.freeze([]), cut: false });
+const QUIET: FeedState = Object.freeze({ status: "reading", rows: Object.freeze([]), cut: false, older: "none", asks: new Set<string>(), answers: { answering: [], notes: {} } });
 const EMPTY: LaneState = Object.freeze({ text: "", sending: false, stopping: false, returning: false, note: null, answering: [], askNotes: {}, locked: false });

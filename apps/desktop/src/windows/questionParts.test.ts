@@ -165,8 +165,11 @@ describe("respond.ts to laneProjection.ts cycle regression", () => {
     expect(reachesModule(respondFile, laneProjectionFile)).toBe(false);
     expect(reachesModule(questionPartsFile, respondFile)).toBe(false);
     expect(reachesModule(questionPartsFile, laneProjectionFile)).toBe(false);
-    // Confirm the remaining direction (laneProjection -> respond) still exists so the regression check is meaningful.
-    expect(reachesModule(laneProjectionFile, respondFile)).toBe(true);
+    // Since item 221c the card's buttons and words live in answerButtons.ts, which both read, so the projection no longer reaches respond.ts
+    // at all; the check stays meaningful because the walk does find the projection's way to the buttons.
+    expect(reachesModule(laneProjectionFile, respondFile)).toBe(false);
+    expect(reachesModule(laneProjectionFile, resolve(SRC_DIR, "chat/cards/answerButtons.ts"))).toBe(true);
+    expect(reachesModule(respondFile, resolve(SRC_DIR, "chat/cards/answerButtons.ts"))).toBe(true);
   });
 
   it("parses runtime imports and exports accurately while ignoring type-only imports and comments", () => {
