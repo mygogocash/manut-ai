@@ -100,17 +100,25 @@ describe("the side menu", () => {
   });
 
   it("lists the chats under their day, newest first, and says so when there are none", () => {
-    const now = Date.now() / 1000;
-    const recent: RecentItem[] = [
-      { key: "a", title: "Discount for a bulk order", open: noop, ts: now - 60 },
-      { key: "b", title: "Replies about late parcels", open: noop, ts: now - 60 },
-      { key: "c", title: "Christmas post", open: noop, ts: now - 40 * 86400 },
-    ];
-    const html = menu({ recent });
-    expect(words(html)).toMatch(/Today Discount for a bulk order Replies about late parcels Earlier Christmas post/);
-    expect(count(html, 'data-testid="menu-recent"')).toBe(3);
-    expect(words(menu({ recent: [] }))).toContain("No chats yet. New chat starts one.");
-    expect(menu({ recent: [], loading: true })).toMatch(/aria-busy="true" aria-label="Loading your chats" data-testid="menu-chats-loading"/);
+    // Local noon, whatever the host's zone: on the real clock, in the first minute after midnight a chat a minute old
+    // was read under Yesterday (a train's run on 9 Dec 2026 reached this test at 00:00 UTC).
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 11, 9, 12, 0, 0));
+    try {
+      const now = Date.now() / 1000;
+      const recent: RecentItem[] = [
+        { key: "a", title: "Discount for a bulk order", open: noop, ts: now - 60 },
+        { key: "b", title: "Replies about late parcels", open: noop, ts: now - 60 },
+        { key: "c", title: "Christmas post", open: noop, ts: now - 40 * 86400 },
+      ];
+      const html = menu({ recent });
+      expect(words(html)).toMatch(/Today Discount for a bulk order Replies about late parcels Earlier Christmas post/);
+      expect(count(html, 'data-testid="menu-recent"')).toBe(3);
+      expect(words(menu({ recent: [] }))).toContain("No chats yet. New chat starts one.");
+      expect(menu({ recent: [], loading: true })).toMatch(/aria-busy="true" aria-label="Loading your chats" data-testid="menu-chats-loading"/);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("marks a pinned chat and a settled chat, and gives each chat its menu button (item 76)", () => {

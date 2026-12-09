@@ -73,7 +73,11 @@ export class MadeLoader {
       const now = this.state;
       if (gen !== this.gen || now.kind !== "ready") return;
       // A page read for another workspace than the list's is not this list's: the switch that moved it starts a reload anyway.
-      if (r.shop !== now.shop) return;
+      // The list gives its next page back to the person, or Show more would stay off until a reload that may never come.
+      if (r.shop !== now.shop) {
+        this.set({ ...now, more: "idle" });
+        return;
+      }
       this.set({ ...now, more: "idle", older: r.older === "more", ...held(now.items, r) });
     } catch {
       const now = this.state;
