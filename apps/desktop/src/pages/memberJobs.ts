@@ -24,8 +24,12 @@ export async function readMemberJobs(o: {
   ask: () => Promise<{ jobs: JobRow[] }>;
   shown: () => string | null;
   latest: () => boolean;
+  /** Whether a switch of workspace is still unresolved. The runtime may already show the new workspace while `shown` still names the
+   *  old one (the confirming read of the list failed), so a read made then belongs to neither key: it is dropped. */
+  switching?: () => boolean;
 }): Promise<Load<JobRow[]> | null> {
+  if (o.switching?.()) return null;
   const r = await load(o.ask);
-  if (!o.latest() || o.shown() !== o.shop) return null;
+  if (!o.latest() || o.shown() !== o.shop || o.switching?.()) return null;
   return r.kind === "ready" ? { kind: "ready", value: lastJobs(r.value.jobs, o.member) } : r;
 }
