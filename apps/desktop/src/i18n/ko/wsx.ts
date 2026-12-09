@@ -72,6 +72,7 @@ export const wsx: Record<keyof typeof en, string> = {
   "wsx.dev.everywhereDone": "로그아웃한 다른 기기: {count}. 이 기기는 로그인 상태로 남습니다.",
   "wsx.dev.failedChange": "로그아웃하지 못했습니다. 바뀐 것은 없습니다.",
   "wsx.dev.unknownChange": "로그아웃을 확인하지 못해 목록을 다시 읽었습니다.",
+  "wsx.dev.notSignedOut": "로그아웃하지 못했습니다. 목록의 기기는 이 워크스페이스에 그대로 로그인되어 있습니다. 다시 시도하세요.",
   "wsx.dev.thisDevice": "이 기기에서 로그아웃하려면 계정 메뉴의 로그아웃을 쓰세요.",
   "wsx.dev.gone": "그 기기는 이미 로그아웃되었습니다.",
   "wsx.dev.noOwn": "이 워크스페이스 자체의 로그인에는 표시할 기기가 없습니다.",

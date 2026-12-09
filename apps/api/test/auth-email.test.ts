@@ -106,7 +106,7 @@ function authCall(stub: DurableObjectStub, path: string, body: unknown, headers:
     headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) }));
 }
 
-async function verify(accessToken: string): Promise<{ ok: boolean; tenant?: string; email?: string }> {
+async function verify(accessToken: string): Promise<{ ok: boolean; tenant?: string; email?: string; chain?: string }> {
   return (await (await authCall(auth(), "/verify", { token: accessToken })).json()) as { ok: boolean };
 }
 
@@ -159,7 +159,9 @@ describe("signing in with the code", () => {
       expect(Object.keys(session).sort()).toEqual(Object.keys(apple).sort());
       expect(session.expiresIn).toBe(apple.expiresIn);
       for (const token of [session.accessToken, session.refreshToken, session.csrf]) expect(token).toMatch(/^[0-9a-f]{64}$/);
-      expect(await verify(session.accessToken)).toEqual({ ok: true, tenant: session.tenant, email });
+      const first = await verify(session.accessToken);
+      // The sign-in's id (item 237u2) rides along, and stays the same through the refresh below.
+      expect(first).toEqual({ ok: true, tenant: session.tenant, email, chain: expect.stringMatching(/^[0-9a-f]{64}$/) });
 
       // The stored records are Apple's, field for field and lifetime for lifetime, with the address as the email.
       const kept = await runInDurableObject(auth(), async (_instance, state) => {
@@ -186,7 +188,7 @@ describe("signing in with the code", () => {
       const next = (await refreshed.json()) as Session;
       expect(Object.keys(next).sort()).toEqual(Object.keys(session).sort());
       expect(next.tenant).toBe(session.tenant);
-      expect(await verify(next.accessToken)).toEqual({ ok: true, tenant: session.tenant, email });
+      expect(await verify(next.accessToken)).toEqual({ ok: true, tenant: session.tenant, email, chain: first.chain });
       expect((await verify(session.accessToken)).ok).toBe(false);
       expect(await (await authCall(auth(), "/csrf-check", { token: next.accessToken, csrf: next.csrf })).json())
         .toEqual({ ok: true });

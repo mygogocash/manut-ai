@@ -30,11 +30,41 @@ pub type HelperSwitch = Box<dyn Fn() -> bool + Send>;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum LoginState {
+    #[cfg(any(target_os = "macos", test))]
     NotRegistered,
+    #[cfg(any(target_os = "macos", test))]
     Enabled,
+    #[cfg(any(target_os = "macos", test))]
     RequiresApproval,
+    #[cfg(any(target_os = "macos", test))]
     NotFound,
     Unavailable,
+}
+
+impl LoginState {
+    /// The login item is registered, running or waiting for the person's approval in System Settings.
+    #[cfg(any(target_os = "macos", test))]
+    fn is_registered(self) -> bool {
+        matches!(self, LoginState::Enabled | LoginState::RequiresApproval)
+    }
+
+    /// The login item is not registered, or the system does not know it.
+    #[cfg(any(target_os = "macos", test))]
+    fn is_gone(self) -> bool {
+        matches!(self, LoginState::NotRegistered | LoginState::NotFound)
+    }
+
+    // Where there is no login item the system only ever says `Unavailable`, the one state built there, so these two are
+    // false; the four states that say more are the Mac's alone, and a build that cannot make them does not name them.
+    #[cfg(not(any(target_os = "macos", test)))]
+    fn is_registered(self) -> bool {
+        false
+    }
+
+    #[cfg(not(any(target_os = "macos", test)))]
+    fn is_gone(self) -> bool {
+        false
+    }
 }
 
 pub trait LoginItem: Send {
@@ -145,19 +175,19 @@ impl Machine {
             return Err(Error::Unavailable);
         }
         let changed = if on {
-            if matches!(before, LoginState::Enabled | LoginState::RequiresApproval) {
+            if before.is_registered() {
                 false
             } else {
                 let _ = inner.login.register();
                 // macOS can refuse immediate execution while recording the request for the person's approval.
-                if !matches!(inner.login.status(), LoginState::Enabled | LoginState::RequiresApproval) {
+                if !inner.login.status().is_registered() {
                     return Err(Error::LoginItem);
                 }
                 true
             }
-        } else if matches!(before, LoginState::Enabled | LoginState::RequiresApproval) {
+        } else if before.is_registered() {
             let _ = inner.login.unregister();
-            if !matches!(inner.login.status(), LoginState::NotRegistered | LoginState::NotFound) {
+            if !inner.login.status().is_gone() {
                 return Err(Error::LoginItem);
             }
             true
