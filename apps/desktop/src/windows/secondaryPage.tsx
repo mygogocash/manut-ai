@@ -33,5 +33,7 @@ export function mountSecondary(root: HTMLElement, client: LaneClient, bridge: Pi
   return () => {
     tree.unmount();
     model.stop();
+    // what the core still sends on the feed's channel changes nothing once the screens are gone
+    feed?.stop();
   };
 }

@@ -192,6 +192,7 @@ describe("a secondary window's screens, drawn the way the shell starts it", () =
     light(null);
     const { mountSecondary } = await import("./secondaryPage");
     const listeners = new Set<() => void>();
+    const feed = { getSnapshot: () => ({ status: "reading" as const, rows: [], cut: false }), subscribe: () => () => {}, stop: vi.fn() };
     const stop = mountSecondary(
       root as unknown as HTMLElement,
       {
@@ -201,11 +202,14 @@ describe("a secondary window's screens, drawn the way the shell starts it", () =
         resync: async () => {},
       },
       { receipt: async () => ({ ok: false, reason: "not_available" }) },
+      feed,
     );
     expect(seen.rendered).toHaveLength(1);
     expect(listeners.size).toBe(1);
     stop();
     expect(listeners.size).toBe(0);
+    // and the lane's own reading of the core (item 221b) ends with it
+    expect(feed.stop).toHaveBeenCalledTimes(1);
     expect(seen.unmounted).toBe(1);
     expect(vi.getTimerCount()).toBe(0);
   });
