@@ -79,7 +79,7 @@ export function ApprovalMenu(p: ApprovalMenuProps) {
         <span className="ss-pick-n">{word}</span>
         <ChevronDown />
       </button>
-      <Popover open={open} onClose={() => setOpen(false)} side={p.side ?? "top"} align="right" width={280} label={t("box.approval")} className="ss-dpop">
+      <Popover open={open} onClose={() => setOpen(false)} side={p.side ?? "top"} align="left" fit width={280} label={t("box.approval")} className="ss-dpop">
         <ApprovalRows {...p} onPick={pick} />
       </Popover>
     </span>
