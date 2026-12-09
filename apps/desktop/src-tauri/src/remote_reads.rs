@@ -321,11 +321,13 @@ pub(crate) struct Said {
     pub message: Value,
     pub front: Option<String>,
     pub asks: Vec<(String, u64)>,
+    /// The rows a list answer carried, so the channel is sent their changes once it has them (item 222c).
+    pub listed: Option<crate::remote_rows::Listed>,
 }
 
 impl Said {
     pub(crate) fn plain(message: Value) -> Said {
-        Said { message, front: None, asks: Vec::new() }
+        Said { message, front: None, asks: Vec::new(), listed: None }
     }
 }
 
@@ -399,7 +401,12 @@ impl Reads {
             if let Some(front) = said.front.clone() {
                 reads.watch(&channel, front, reply.clone());
             }
-            reply.send(&bytes(&said.message));
+            let sent = reply.send(&bytes(&said.message));
+            // The rows' changes are sent from what the phone was sent, so the channel lists only once its list went: a row
+            // that moves before then is compared with the rows the answer carried at the next tick. A refusal carries none.
+            if let (true, Some(listed)) = (sent, said.listed) {
+                reads.list_sent(&channel, listed, reply.clone());
+            }
         });
         if spawned.is_err() {
             drop(Place(self));
@@ -438,7 +445,11 @@ impl Reads {
             return refuse(reason);
         }
         let answer = match read {
-            Request::List => Ok(Said::plain(json!({"t": "chats", "id": id, "chats": self.rows(), "partial": true}))),
+            Request::List => {
+                let listed = self.listed();
+                let chats: Vec<Value> = listed.rows.iter().map(crate::remote_rows::Row::json).collect();
+                Ok(Said { listed: Some(listed), ..Said::plain(json!({"t": "chats", "id": id, "chats": chats, "partial": true})) })
+            }
             Request::Chat { session, .. } => self.chat(id, session.as_deref()),
             Request::Act(_) => Err("unknown_request"),
         };
@@ -450,26 +461,22 @@ impl Reads {
         Some(answer.unwrap_or_else(|reason| Said::plain(refused(Some(id), name, reason))))
     }
 
-    /// The chats as a phone's list shows them: each recorded chat that has said anything, the newest first.
-    fn rows(&self) -> Vec<Value> {
-        let mut rows: Vec<(u64, Value)> = self
+    /// The chats as a phone's list shows them: each recorded chat that has said anything, the newest first, at most
+    /// `CHATS_MAX`. Each row's changes are pushed from these too (`remote_rows.rs`), so a phone is sent nothing the list
+    /// would not show it.
+    pub(crate) fn row_list(&self) -> Vec<crate::remote_rows::Row> {
+        let mut rows: Vec<crate::remote_rows::Row> = self
             .core
             .chats()
             .into_iter()
             .filter_map(|chat| {
                 let at = self.core.newest_at(&chat.session)?;
-                let row = json!({
-                    "chat": format!("{KEY_PREFIX}{}", chat.session),
-                    "title": mask_secrets(&chat.title),
-                    "state": state(&chat),
-                    "updatedAt": seconds(at),
-                });
-                Some((at, row))
+                Some(crate::remote_rows::Row { title: mask_secrets(&chat.title), state: state(&chat), at, session: chat.session })
             })
             .collect();
-        rows.sort_by(|a, b| b.0.cmp(&a.0));
+        rows.sort_by(|a, b| b.at.cmp(&a.at));
         rows.truncate(CHATS_MAX);
-        rows.into_iter().map(|(_, row)| row).collect()
+        rows
     }
 
     /// A recorded chat as it stands now, by its SESSIONS id.
@@ -507,7 +514,7 @@ impl Reads {
             }
             answer = whole(&shown);
         }
-        Ok(Said { message: answer, front: Some(session.to_owned()), asks: shown.asks.iter().filter_map(ask_shown).collect() })
+        Ok(Said { message: answer, front: Some(session.to_owned()), asks: shown.asks.iter().filter_map(ask_shown).collect(), listed: None })
     }
 
     /// Notes that `device` was sent the asks `asks` of the chat `session` (each request id with the generation it was shown
@@ -558,7 +565,7 @@ pub(crate) fn ask_shown(ask: &Value) -> Option<(String, u64)> {
     Some((ask.get("id")?.as_str()?.to_owned(), ask.get("revision")?.as_u64()?))
 }
 
-fn seconds(ms: u64) -> f64 {
+pub(crate) fn seconds(ms: u64) -> f64 {
     ms as f64 / 1000.0
 }
 

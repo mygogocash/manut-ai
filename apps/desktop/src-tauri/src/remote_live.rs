@@ -18,6 +18,9 @@
 //!   removed or narrowed past reading (the gate, from the keychain record), or a page attaches to its road; each is read when
 //!   the tick begins and again right before each send. A page then answers, and the phone's next catch-up takes its view.
 //!
+//! The same tick moves every other row of a phone's list (item 222c, `remote_rows.rs`), which this module's chat in front
+//! leaves out of its row events.
+//!
 //! Limits: at most `WATCHES_MAX` channels, the oldest let go past it (it hears nothing more and catches up when it asks); at
 //! most `EVENTS_MAX` changes pushed for one chat in one tick, and none past `ANSWER_BYTES_MAX` as JSON. A change not pushed
 //! still takes its number, so the phone sees a gap and asks for the whole chat, which `ANSWER_BYTES_MAX` bounds.
@@ -67,9 +70,24 @@ pub(crate) struct Live {
     projections: HashMap<String, Projection>,
     /// Numbers each projection made in this run, so no two share a journal name.
     made: u64,
-    order: u64,
+    pub(crate) order: u64,
     /// A thread of the shell's ticks while there is something to watch.
     ticking: bool,
+    /// The channels sent every row's changes (item 222c, `remote_rows.rs`).
+    pub(crate) rows: crate::remote_rows::Listers,
+}
+
+impl Live {
+    /// A journal name no projection or lister of this run has had.
+    pub(crate) fn journal(&mut self, run: &str) -> String {
+        self.made += 1;
+        format!("core:{run}:{}", self.made)
+    }
+
+    /// Each watched channel's chat in front.
+    pub(crate) fn watches_fronts(&self) -> HashMap<Channel, String> {
+        self.watches.iter().map(|(k, w)| (k.clone(), w.front.clone())).collect()
+    }
 }
 
 /// The changes that take a phone from `before` to `after` (project.ts `chatEvents`), and a closed copy of each ask that left.
@@ -110,19 +128,15 @@ impl Reads {
     pub(crate) fn project(&self, session: &str, view: ChatView, key: ChangeKey, ticket: u64) -> (ChatView, Value) {
         let (answered, cursor, pushed) = {
             let mut live = self.live.lock_or_recover();
-            let run: String = self.core.run().chars().take(40).collect();
-            let made = live.made + 1;
-            let mut fresh = false;
-            let projection = live.projections.entry(session.to_owned()).or_insert_with(|| {
-                fresh = true;
-                Projection { journal: format!("core:{run}:{made}"), seq: 0, view: view.clone(), key: key.clone(), ticket }
-            });
+            let fresh = !live.projections.contains_key(session);
+            if fresh {
+                let journal = live.journal(&self.run());
+                live.projections.insert(session.to_owned(), Projection { journal, seq: 0, view: view.clone(), key: key.clone(), ticket });
+            }
+            let Some(projection) = live.projections.get_mut(session) else { unreachable!("inserted above") };
             let pushed = if fresh { Vec::new() } else { advance(projection, view, key, ticket) };
             let answered = projection.view.clone();
             let cursor = json!({"journal": projection.journal, "seq": projection.seq});
-            if fresh {
-                live.made = made;
-            }
             (answered, cursor, pushed)
         };
         self.push(session, pushed);
@@ -131,7 +145,7 @@ impl Reads {
 
     /// The channel `channel` keeps `session` in front from now on, and is sent its changes while no page is attached.
     pub(crate) fn watch(self: &Arc<Self>, channel: &Channel, session: String, reply: Arc<dyn Reply>) {
-        let start = {
+        {
             let mut live = self.live.lock_or_recover();
             live.order += 1;
             let order = live.order;
@@ -140,6 +154,24 @@ impl Reads {
                 let Some(oldest) = live.watches.iter().min_by_key(|(_, w)| w.order).map(|(k, _)| k.clone()) else { break };
                 live.watches.remove(&oldest);
             }
+        }
+        self.tick_soon();
+    }
+
+    /// The run's name as a cursor carries it, at most 40 characters.
+    fn run(&self) -> String {
+        self.core.run().chars().take(40).collect()
+    }
+
+    /// A journal name for a new lister (`remote_rows.rs`).
+    pub(crate) fn new_journal(&self, live: &mut Live) -> String {
+        live.journal(&self.run())
+    }
+
+    /// Starts the thread of ticks, unless it runs already. It ends once no channel is watched and none lists.
+    pub(crate) fn tick_soon(self: &Arc<Self>) {
+        let start = {
+            let mut live = self.live.lock_or_recover();
             let start = self.ticker && !live.ticking;
             if start {
                 live.ticking = true;
@@ -152,7 +184,7 @@ impl Reads {
                 std::thread::sleep(LIVE_TICK);
                 reads.tick();
                 let mut live = reads.live.lock_or_recover();
-                if live.watches.is_empty() {
+                if live.watches.is_empty() && live.rows.is_empty() {
                     live.ticking = false;
                     live.projections.clear();
                     return;
@@ -172,11 +204,16 @@ impl Reads {
     }
 
     /// One look at every chat in front: each that changed is read again and its changes pushed. Channels that may no longer be
-    /// sent anything are let go first.
+    /// sent anything are let go first. Then every lister's rows (`remote_rows.rs`).
     pub(crate) fn tick(&self) {
         if !self.core.ready() {
             return;
         }
+        self.tick_fronts();
+        self.tick_rows();
+    }
+
+    fn tick_fronts(&self) {
         let watches: Vec<(Channel, Arc<dyn Reply>, String)> =
             self.live.lock_or_recover().watches.iter().map(|(k, w)| (k.clone(), w.reply.clone(), w.front.clone())).collect();
         let gone: Vec<Channel> = watches.iter().filter(|(k, r, _)| !self.keeps(k, r.as_ref())).map(|(k, _, _)| k.clone()).collect();
