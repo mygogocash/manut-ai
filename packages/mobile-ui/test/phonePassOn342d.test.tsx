@@ -305,7 +305,9 @@ describe("the hook, without the card's busy button in the way", () => {
     hook.rerender({ workspace: OTHER });
     await waitFor(() => expect(hook.result.current.asks.state).toBe("ok"));
     const second = (hook.result.current.asks as { value: Parameters<typeof hook.result.current.passOn>[0][] }).value[0]!;
-    await act(async () => void (await hook.result.current.passOn(second, "Over my limit")));
+    await act(async () => {
+      await hook.result.current.passOn(second, "Over my limit");
+    });
     expect(t.posts).toHaveLength(2);
     expect(t.posts[1]).toMatchObject({ body: { shop: "t_2" } });
   });

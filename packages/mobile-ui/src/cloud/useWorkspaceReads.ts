@@ -400,7 +400,7 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
       setFeedPartial(false);
     }
     if (skipAsks) setAsks({ state: "none" });
-    else reads.push(readAsks(shop, mine, since));
+    else reads.push(readAsks(shop, mine, since).then(() => undefined));
     await Promise.all(reads);
   }, [client, workspace, owner, feedWords, keep, over, readAsks, readThreads, erasedNow, skipCompanion, skipAsks]);
 
