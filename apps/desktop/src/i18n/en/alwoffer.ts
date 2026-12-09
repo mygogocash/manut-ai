@@ -7,7 +7,7 @@ export const alwoffer = {
   "alwoffer.covers": "Only replies that say where a project stands, within those hours. Money, refunds, posts and deletes still ask first.",
   "alwoffer.allow": "Allow for this routine",
   "alwoffer.notNow": "Not now",
-  "alwoffer.checkFailed": "Couldn't check this offer. Nothing was turned on. Try again.",
+  "alwoffer.checkFailed": "Couldn't check this offer. This did not turn anything on. Try again.",
   "alwoffer.declineFailed": "Couldn't confirm Not now. Try again.",
-  "alwoffer.gone": "That offer has closed. Nothing was turned on.",
+  "alwoffer.gone": "That offer has closed. This did not turn anything on.",
 };

@@ -3036,7 +3036,7 @@ routine is allowable, its member's work is a reply, none holds, no Not now or Tu
 counted asks in a row were approved unchanged. An ask counts when a person's decision on a reply carrying the runner's claim
 settles in the task object, which reports it to the shop object's `POST /routines/offer/tally` (`x-routines`), counted once by its
 request id: approved at revision 1 adds one, approved after a change or declined starts the count again, and the allowance's own
-settle counts nothing. Turning the allowance on empties the count. Each change is `allowance.granted`, `allowance.revoked` or
+settle counts nothing. The report is queued in the task object's storage in the decision's own transaction and removed only after the shop's object answers 2xx (or refuses it for good with a 4xx other than 408 and 429); a report that did not get through is sent again, oldest first, by the next decision, at most 200 waiting (the oldest dropped). Turning the allowance on empties the count. Each change is `allowance.granted`, `allowance.revoked` or
 `allowance.declined` in the audit log, naming the routine (and the allowance, for the first two).
 
 A run of such a routine, once Nam has drafted the reply and only past the connection's practice mode with both switches on: the

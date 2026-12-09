@@ -23,7 +23,7 @@ export function offersOf(rows: readonly RoutineRow[]): RoutineRow[] {
 }
 
 export interface OfferCalls {
-  routineList(): Promise<{ shop: string | null; routines: RoutineRow[] }>;
+  routineList(opts?: { fresh?: boolean }): Promise<{ shop: string | null; routines: RoutineRow[] }>;
 }
 
 /** What Allow found when it read the routines again: still offered for the workspace the card was read for (`open`), or not (`gone`,
@@ -35,7 +35,9 @@ export type OfferCheck =
 
 /** Reads the routines again before the grant's confirm opens (rule 4: an offer read before an await is checked again after it). */
 export async function checkOffer(calls: OfferCalls, shop: string | null, routine: string): Promise<OfferCheck> {
-  const listed = await calls.routineList();
+  // `fresh`: the offer may have been declined from another device, and a kept read, one offline or a snapshot a failed read fell back to
+  // would say it is still open (CodeRabbit on #860). A read that cannot be made fails the check, and nothing opens.
+  const listed = await calls.routineList({ fresh: true });
   if (listed.shop !== shop) return { kind: "moved" };
   const row = listed.routines.find((r) => r.id === routine);
   return row && isOffered(row) ? { kind: "open", row } : { kind: "gone", rows: listed.routines };

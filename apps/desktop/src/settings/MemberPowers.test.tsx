@@ -159,6 +159,53 @@ describe("a member's powers on its page (item 237m)", () => {
     expect(select("publish_posts")!.value).toBe("never");
   });
 
+  it("says a failed read in its polite status region as well", async () => {
+    const f = fakeClient();
+    act(() => root.render(<MemberPowers member="pim" name="Pim" client={f.client} />));
+    f.next("team.powers").no({ code: "unavailable", message: "down" });
+    await flush();
+    expect(host.querySelector('[role="status"]')!.textContent).toBe("Couldn't read what Pim may do.");
+  });
+
+  it("reads again when the window is focused again, and shows a choice made in another window", async () => {
+    const f = fakeClient();
+    act(() => root.render(<MemberPowers member="nam" name="Nam" client={f.client} />));
+    f.next("team.powers").ok(powers("nam", ["reply_customers"]));
+    await flush();
+    expect(select("reply_customers")!.value).toBe("never");
+    // another window chooses Asks first; this one learns of it on coming back, with no flash of loading
+    act(() => void window.dispatchEvent(new Event("focus")));
+    f.next("team.powers").ok(powers("nam"));
+    await flush();
+    expect(select("reply_customers")!.value).toBe("ask");
+    expect(host.querySelector('[aria-busy="true"]')).toBeNull();
+  });
+
+  it("drops an older refresh that lands after a newer one, and one that lands while a change of ours is out", async () => {
+    const f = fakeClient();
+    act(() => root.render(<MemberPowers member="nam" name="Nam" client={f.client} />));
+    f.next("team.powers").ok(powers("nam"));
+    await flush();
+    act(() => void window.dispatchEvent(new Event("focus")));
+    act(() => void window.dispatchEvent(new Event("focus")));
+    const older = f.next("team.powers");
+    const newer = f.next("team.powers");
+    newer.ok(powers("nam", ["reply_customers"]));
+    await flush();
+    older.ok(powers("nam"));
+    await flush();
+    expect(select("reply_customers")!.value).toBe("never");
+    // a refresh answered after our own change was sent changes nothing
+    act(() => void window.dispatchEvent(new Event("focus")));
+    const slow = f.next("team.powers");
+    pick("place_orders", "never");
+    f.next("team.setPower").ok(powers("nam", ["reply_customers", "place_orders"]));
+    await flush();
+    slow.ok(powers("nam"));
+    await flush();
+    expect(select("place_orders")!.value).toBe("never");
+  });
+
   it("drops a late answer for the member shown before", async () => {
     const f = fakeClient();
     act(() => root.render(<MemberPowers member="nam" name="Nam" client={f.client} />));

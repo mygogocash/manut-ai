@@ -33,8 +33,9 @@ import { isValidCompanyId } from "./companies";
 import { isValidLinePushProposal, LINE_PUSH_OPERATION, lineReplyText } from "./connectors/line";
 import { isPrunableAction, isPrunableAttempt } from "./retention";
 import { listingOf, MAX_LISTED_ATTEMPTS } from "./task-listing";
+import { drainTallies, enqueueTally, sentOf } from "./tally-queue";
 import { tenantCall, type TenantDataEnv } from "./tenant-data";
-import { tallyOutcome, type TallyOutcome } from "@manut/member-grants";
+import { tallyOutcome } from "@manut/member-grants";
 
 type TaskCriterionJSON = {
   id: string;
@@ -1537,7 +1538,8 @@ export class TaskObject extends DurableObject {
     // 237p). It is reported once the transaction has written it (`reportTallies`); the allowance's own settle counts nothing.
     const outcome = action.claim ? tallyOutcome(next) : null;
     if (outcome && action.claim) {
-      this.tallies.push({ tenant: action.tenant, routineId: action.claim.routineId, requestId: action.id, outcome });
+      // queued in this transaction, so it is kept with the decision it reports until the shop's object has counted it (tally-queue.ts)
+      enqueueTally(kv, { tenant: action.tenant, routineId: action.claim.routineId, requestId: action.id, outcome });
     }
     return { asked: true, result, record: next, action: decided };
   }
@@ -1663,27 +1665,20 @@ export class TaskObject extends DurableObject {
       : { settled: false, refused: settled.result.refused });
   }
 
-  /// Settled decisions on claimed replies waiting to be counted in the shop's object, filled by `settleSync` inside a
-  /// transaction and drained by `reportTallies` after it.
-  private tallies: { tenant: string; routineId: string; requestId: string; outcome: TallyOutcome }[] = [];
-
-  /// Reports each person's decision a route just settled on a routine's claimed reply to the routine's offer tally (item
-  /// 237p, routine-store.ts `POST /routines/offer/tally`), then answers the route's own response unchanged. The tally
-  /// counts each request id once, so a report sent twice changes nothing; a report that fails is one ask not counted, which
-  /// can only make the offer later, never grant anything.
+  /// Reports the decisions waiting in the queue (tally-queue.ts) to each routine's offer tally (item 237p, routine-store.ts
+  /// `POST /routines/offer/tally`), then answers the route's own response unchanged. A report is removed only after the tally answered
+  /// it, so one that failed, or was left by an earlier decision whose object went away, is sent again here, in order. The tally counts
+  /// each request id once, so a report sent twice changes nothing; one that never succeeds can only make the offer later or earlier,
+  /// never grant anything.
   private async reportTallies(answer: Response | Promise<Response>): Promise<Response> {
     const response = await answer;
-    const pending = this.tallies.splice(0);
-    for (const t of pending) {
-      try {
-        const sent = await tenantCall(this.tenantEnv, t.tenant, "/routines/offer/tally", { method: "POST",
-          headers: { "content-type": "application/json", "x-routines": "1" },
-          body: JSON.stringify({ tenant: t.tenant, routineId: t.routineId, requestId: t.requestId, outcome: t.outcome }) });
-        await sent.body?.cancel();
-      } catch {
-        // Not counted: see above.
-      }
-    }
+    await drainTallies(this.ctx.storage.kv, async (t) => {
+      const sent = await tenantCall(this.tenantEnv, t.tenant, "/routines/offer/tally", { method: "POST",
+        headers: { "content-type": "application/json", "x-routines": "1" },
+        body: JSON.stringify({ tenant: t.tenant, routineId: t.routineId, requestId: t.requestId, outcome: t.outcome }) });
+      await sent.body?.cancel();
+      return sentOf(sent.status);
+    });
     return response;
   }
 
