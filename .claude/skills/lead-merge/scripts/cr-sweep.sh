@@ -7,6 +7,9 @@
 # Usage: cr-sweep.sh [rounds]     (run it detached; it logs to /tmp/lead-cc/cr-sweep.log)
 here=$(cd "$(dirname "$0")" && pwd)
 qd=${MERGE_QUEUE_DIR:-/tmp/lead-cc}
+# A trailing slash would make `[ -L ]` follow a link ("/tmp/q-link/" is the folder it points at), so chmod would change
+# the target's mode; the slashes go first, and a path of slashes only is "/" (CodeRabbit on #605).
+qd=${qd%"${qd##*[!/]}"}; [ -n "$qd" ] || qd=/
 T="$HOME/.t3/worktrees/manut-ai"; W=$qd/cr-wait.txt; lock=$qd/merge-queue.lock
 # The folders are made private here, as claude-run.sh makes /tmp/lead-cc, and checked before the first round. A link is
 # refused first, since chmod would change the mode of whatever it points at.
@@ -78,9 +81,10 @@ for _ in $(seq 1 "${1:-400}"); do
         head=$(git -C "$T/$wt" rev-parse HEAD 2>/dev/null) || continue
         mark="$qd/cr-fixed-$pr-$head"
         if [ -e "$mark" ]; then continue; fi
-        touch "$mark" || continue
         brief="$qd/briefs/cr-$pr.md"
         sed "s/@PR@/$pr/g; s/@ITEM@/$item/g" "$here/cr-fix-brief.md" | write_into "$brief" || continue
+        # The marker comes after the brief is written, so a write that failed leaves the head to be tried again.
+        touch "$mark" || continue
         acct=${accounts[$((turn % ${#accounts[@]}))]}; turn=$((turn + 1))
         # CR_SWEEP_RUNNER stands in for claude-run.sh in the tests.
         LAUNCH_LOG="$qd/launch-cr.log" perl -MPOSIX=setsid -e 'fork and exit; setsid; open STDIN,"<","/dev/null"; open STDOUT,">>",$ENV{LAUNCH_LOG}; open STDERR,">>&STDOUT"; exec @ARGV' \

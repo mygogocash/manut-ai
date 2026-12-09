@@ -28,7 +28,9 @@ use std::sync::{Arc, LazyLock, Mutex};
 use serde_json::Value;
 
 use crate::lock::LockOrRecover;
-use crate::remote_door::{ChannelEvents, DeviceEntry, Door, Hellos, HostState};
+use crate::remote_door::{DeviceEntry, Door, Hellos, HostState};
+use crate::remote_door_link::{page_sink, Attached, Hub, ShellEnv};
+use crate::remote_streams::{Sink, Snapshot};
 
 /// The one port the door listens on, on every address: `47100` is the tailnet door's, and this is the next number.
 pub const PORT: u16 = 47101;
@@ -152,7 +154,8 @@ fn assigned() -> Vec<IpAddr> {
 /// closed before the next is made and two never exist.
 #[derive(Default)]
 struct Switch {
-    door: Mutex<Option<Door>>,
+    /// The door, and the addresses it listens on, which a page that attaches to it after a reload is told again.
+    door: Mutex<Option<(Door, Vec<String>)>>,
     /// The record of the local hellos taken, kept for as long as the switch (the app's run, for `ROAD`) and handed to every
     /// door it makes, so a hello one door took is refused by the next while it is in time (`remote_door::Nonces`).
     hellos: Hellos,
@@ -170,8 +173,19 @@ impl Switch {
             return Err("the local door needs the person's consent first".into());
         }
         let (door, addresses) = factory(self.hellos.clone())?;
-        *slot = Some(door);
+        *slot = Some((door, addresses.clone()));
         Ok(addresses)
+    }
+
+    /// Attaches `page` to the running door when it serves `host_id` and the page named the consent it shows: the door a
+    /// reload of the page left, whose phones go on. Its addresses and what the page is handed; None with no such door.
+    fn attach(&self, consent: u32, host_id: &str, page: Sink) -> Option<(Vec<String>, Snapshot)> {
+        if consent != CONSENT_VERSION {
+            return None;
+        }
+        let slot = self.door.lock_or_recover();
+        let (door, addresses) = slot.as_ref().filter(|(d, _)| d.serves(host_id, ""))?;
+        Some((addresses.clone(), door.hub()?.attach(page)))
     }
 
     /// Turns it off: every socket the door holds closes, and the port is free again.
@@ -180,7 +194,7 @@ impl Switch {
     }
 
     fn with<T>(&self, run: impl FnOnce(&Door) -> T) -> Option<T> {
-        self.door.lock_or_recover().as_ref().map(run)
+        self.door.lock_or_recover().as_ref().map(|(door, _)| run(door))
     }
 }
 
@@ -191,18 +205,57 @@ pub fn shutdown() {
     ROAD.off();
 }
 
-/// Settings, Sharing and access, the local road switched on after its consent sheet (and only while the main switch is
-/// on): the door opens on this machine's private addresses and hands the page each stream's `open`, frames and `close`
-/// over `on_event`. The answer is the addresses it listens on, which the page tells paired desktops inside the channel.
-/// Fails, and opens nothing, with no private address or with no consent.
+/// What turning the local road on gives the page: the addresses the door listens on, which the page tells paired desktops
+/// inside the channel, and the sessions still open on a door a reload of the page left running, with what waited.
+#[derive(serde::Serialize)]
+pub struct LocalOn {
+    pub addresses: Vec<String>,
+    pub attached: Attached,
+}
+
+/// The running door's hub, for the page's commands: refused (`closed`) with no door.
+fn hub() -> Result<Arc<Hub>, String> {
+    ROAD.with(|d| d.hub().cloned()).flatten().ok_or_else(|| crate::remote_channel::word::CLOSED.to_string())
+}
+
+/// Main's page began loading another: the door's streams let go of its channel and queue for the next (item 206g).
+pub fn detach_page() {
+    if let Ok(hub) = hub() {
+        hub.detach();
+    }
+}
+
+/// The switch went off, or a different origin was kept: every stream on the door ends, and the door refuses every hello
+/// until the switch is on again.
+pub fn end_sessions() {
+    if let Ok(hub) = hub() {
+        hub.end_all();
+    }
+}
+
+/// Settings, Sharing and access, the local road switched on after its consent sheet: only from main's page and only while
+/// the main switch is on (read now), the door opens on this machine's private addresses, and ends its phones' streams in
+/// the shell (`remote_door_link.rs`). A door already running for the same host is the one a reload of the page left: the
+/// page attaches to it, and every phone on it goes on. Fails, and opens nothing, with no private address or with no
+/// consent.
 #[tauri::command]
-pub async fn local_door_on(host_id: String, consent: u32, on_event: tauri::ipc::Channel<Value>) -> Result<Vec<String>, String> {
+pub async fn local_door_on(webview: tauri::Webview, host_id: String, consent: u32, on_event: tauri::ipc::Channel<Value>) -> Result<LocalOn, String> {
+    crate::remote_relay::main_only(&webview)?;
+    if !crate::remote_keys::gate().is_on() {
+        return Err(crate::remote_channel::word::OFF.into());
+    }
     tauri::async_runtime::spawn_blocking(move || {
-        ROAD.on(consent, |hellos| {
+        if let Some((addresses, attached)) = ROAD.attach(consent, &host_id, page_sink(on_event.clone())) {
+            return Ok(LocalOn { addresses, attached: attached.into() });
+        }
+        let hub = Hub::new(Arc::new(ShellEnv));
+        let attached = hub.attach(page_sink(on_event));
+        let addresses = ROAD.on(consent, |hellos| {
             let addresses = bind_set(&assigned());
-            let door = Door::start_local(&addresses, &host_id, Arc::new(ChannelEvents(on_event)), hellos)?;
+            let door = Door::start_local(&addresses, &host_id, hub.clone(), hellos)?.with_hub(hub.clone());
             Ok((door, addresses.iter().map(ToString::to_string).collect()))
-        })
+        })?;
+        Ok(LocalOn { addresses, attached: attached.into() })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -210,38 +263,72 @@ pub async fn local_door_on(host_id: String, consent: u32, on_event: tauri::ipc::
 
 /// The local road switched off: every socket of the door closes, the ones still waiting for a hello too.
 #[tauri::command]
-pub async fn local_door_off() -> Result<(), String> {
+pub async fn local_door_off(webview: tauri::Webview) -> Result<(), String> {
+    crate::remote_relay::main_only(&webview)?;
     tauri::async_runtime::spawn_blocking(|| ROAD.off()).await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-pub fn local_door_devices(devices: Vec<DeviceEntry>) -> bool {
-    ROAD.with(|d| d.set_devices(&devices)).is_some()
+pub fn local_door_devices<R: tauri::Runtime>(webview: tauri::Webview<R>, devices: Vec<DeviceEntry>) -> Result<bool, String> {
+    crate::remote_relay::main_only(&webview)?;
+    Ok(ROAD.with(|d| d.set_devices(&devices)).is_some())
 }
 
 #[tauri::command]
-pub fn local_door_status(state: HostState) -> bool {
-    ROAD.with(|d| d.set_status(state)).is_some()
+pub fn local_door_status<R: tauri::Runtime>(webview: tauri::Webview<R>, state: HostState) -> Result<bool, String> {
+    crate::remote_relay::main_only(&webview)?;
+    Ok(ROAD.with(|d| d.set_status(state)).is_some())
 }
 
-/// A frame for the desktop on `stream`, its payload in standard base64.
+/// One frame (standard base64) of the pairing door's stream; refused (`closed`) for a desktop's session and for a stream
+/// the door did not open.
 #[tauri::command]
-pub fn local_door_send(stream: u32, data: String) -> bool {
-    if data.len() > crate::remote_door::MAX_MESSAGE * 2 {
-        return false;
-    }
-    let Ok(payload) = data_encoding::BASE64.decode(data.as_bytes()) else { return false };
-    ROAD.with(|d| d.send(stream, payload)).unwrap_or(false)
+pub fn local_door_send<R: tauri::Runtime>(webview: tauri::Webview<R>, stream: u32, data: String) -> Result<bool, String> {
+    crate::remote_relay::main_only(&webview)?;
+    let payload = crate::remote_door::from_b64(&data, crate::remote_door::MAX_PAYLOAD)?;
+    hub()?.page_frame(stream, &payload).map_err(String::from)
 }
 
+/// One whole message (standard base64) for the desktop whose session `session` is open on `stream`, sealed in the shell.
 #[tauri::command]
-pub fn local_door_close(stream: u32) -> bool {
-    ROAD.with(|d| d.close_stream(stream)).unwrap_or(false)
+pub async fn local_door_message(webview: tauri::Webview, stream: u32, session: u64, message: String) -> Result<(), String> {
+    crate::remote_relay::main_only(&webview)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let bytes = crate::remote_door::from_b64(&message, crate::remote_channel::MAX_MESSAGE_BYTES)?;
+        hub()?.page_message(stream, session, &bytes).map_err(String::from)
+    })
+    .await
+    .map_err(|_| crate::remote_channel::word::INVALID.to_string())?
+}
+
+/// Ends one stream the page was handed; false for any other.
+#[tauri::command]
+pub fn local_door_close<R: tauri::Runtime>(webview: tauri::Webview<R>, stream: u32) -> Result<bool, String> {
+    crate::remote_relay::main_only(&webview)?;
+    Ok(hub().is_ok_and(|h| h.page_close(stream)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Item 206g: a page that reloaded attaches to the running door, so its desktops' sessions go on, but only for the same
+    /// host and with the consent the page shows; a door that was turned off is made anew.
+    #[test]
+    fn a_page_that_reloaded_attaches_to_the_running_door_only_for_its_host_and_its_consent() {
+        let switch = Switch::default();
+        let hub = Hub::new(Arc::new(ShellEnv));
+        let door = Door::stand_in_for(hub.clone(), Duration::from_secs(5), Duration::from_secs(60), Hellos::default()).with_hub(hub.clone());
+        switch.on(CONSENT_VERSION, |_| Ok((door, vec!["192.168.1.20:47101".into()]))).unwrap();
+        let sink = || -> Sink { Box::new(|_| true) };
+        assert!(switch.attach(CONSENT_VERSION + 1, &"A".repeat(43), sink()).is_none(), "another consent");
+        assert!(switch.attach(CONSENT_VERSION, &"B".repeat(43), sink()).is_none(), "another host");
+        let (addresses, attached) = switch.attach(CONSENT_VERSION, &"A".repeat(43), sink()).expect("the same host");
+        assert_eq!(addresses, vec!["192.168.1.20:47101".to_string()]);
+        assert!(attached.sessions.is_empty());
+        switch.off();
+        assert!(switch.attach(CONSENT_VERSION, &"A".repeat(43), sink()).is_none(), "a door turned off is gone");
+    }
     use std::net::TcpStream;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;

@@ -412,7 +412,12 @@ cr_clear() {
   # CR_GATE=off (the owner, 6 Dec 2026: "for pending pr if ci pass merge it"): green CI alone merges; CodeRabbit's
   # findings are still fixed afterwards, in follow-up pull requests.
   [ "${CR_GATE:-on}" = off ] && return 0
-  st=$(bash "$here/cr-state.sh" "$ready_pr" --ask 2>/dev/null) || st=""
+  # The verdict is bound to the head this pass picked: cr-state.sh answers "moved" unless GitHub still says the head is
+  # that commit, in the same read, so a branch that went to a reviewed B and back to A is not passed on B's review
+  # (CodeRabbit on #605).
+  local headarg=()
+  [ -z "${ready_head:-}" ] || headarg=(--head "$ready_head")
+  st=$(bash "$here/cr-state.sh" "$ready_pr" --ask ${headarg[@]+"${headarg[@]}"} 2>/dev/null) || st=""
   case "$st" in
     clean) return 0 ;;
     "open "*)
@@ -428,8 +433,13 @@ merge_checked() {
   cr_clear || return 0
   msg=$(msg_for "$ready_pr" "$ready_item" "$ready_title" checked)
   log "merging #$ready_pr ($ready_item): green on the current alpha"
-  if ! (cd "$lw" && LEAD_WORKTREE="$lw" EXPECT_HEAD="$ready_head" bash "$scripts/finish-item.sh" --ci "$ready_d" "$msg" > "$qd/finish-$ready_pr.log" 2>&1); then
+  local rc=0
+  (cd "$lw" && LEAD_WORKTREE="$lw" EXPECT_HEAD="$ready_head" bash "$scripts/finish-item.sh" --ci "$ready_d" "$msg" > "$qd/finish-$ready_pr.log" 2>&1) || rc=$?
+  if [ "$rc" -ne 0 ]; then
     [ "$(git -C "$lw" rev-parse HEAD)" = "$(git -C "$lw" rev-parse origin/alpha)" ] || { log "the merge worktree moved off alpha after #$ready_pr was refused: stop"; return 2; }
+    # Status 75 is finish-item.sh saying the branch moved after this pass picked its head: the entry stays queued, and the
+    # next pass checks the new head, instead of holding it (CodeRabbit on #605).
+    [ "$rc" -ne 75 ] || { log "#$ready_pr: its branch moved after this pass picked ${ready_head:0:8}; staying queued"; return 0; }
     hold "$ready" "not merged: $(unhinted < "$qd/finish-$ready_pr.log" | tail -3 | tr '\n' ' ')"; return 0
   fi
   git -C "$lw" push -q origin HEAD:alpha || { log "push of alpha failed after #$ready_pr: stop"; return 2; }
@@ -441,9 +451,13 @@ merge_checked() {
 merge_disjoint() {
   local msg out first
   msg=$(msg_for "$ready_pr" "$ready_item" "$ready_title" disjoint)
-  if ! out=$(cd "$lw" && LEAD_WORKTREE="$lw" MERGE_QUEUE_DIR="$qd" EXPECT_HEAD="$ready_head" bash "$scripts/merge-disjoint.sh" "$ready_br" "$ready_pr" "$msg" 2>&1); then
+  local rc=0
+  out=$(cd "$lw" && LEAD_WORKTREE="$lw" MERGE_QUEUE_DIR="$qd" EXPECT_HEAD="$ready_head" bash "$scripts/merge-disjoint.sh" "$ready_br" "$ready_pr" "$msg" 2>&1) || rc=$?
+  if [ "$rc" -ne 0 ]; then
     [ "$(git -C "$lw" rev-parse HEAD)" = "$(git -C "$lw" rev-parse origin/alpha)" ] && [ -z "$(git -C "$lw" status --porcelain)" ] \
       || { log "the merge worktree is not clean on alpha after #$ready_pr was not merged: stop"; return 2; }
+    # Status 75: the branch moved after this pass picked its head, so it stays queued for the next pass.
+    [ "$rc" -ne 75 ] || { log "#$ready_pr: its branch moved after this pass picked ${ready_head:0:8}; staying queued"; return 0; }
     first=$(printf '%s\n' "$out" | unhinted | tr '\n' ' ' | tr -s ' ' | cut -c1-300)
     log "#$ready_pr: green on its head ${ready_head:0:8} but not merged without a run (${first% }); taking alpha in"
     return 1
