@@ -10,6 +10,7 @@ export const acpreg: Record<keyof typeof en, string> = {
   "acpreg.addOf": "{name} 추가…",
   "acpreg.there": "프로바이더에 {name}(으)로 있어요",
   "acpreg.yours": "{name}(으)로 추가됨",
+  "acpreg.yoursByHand": "{name}(으)로 직접 추가되어 여기에 보관한 값을 받지 않습니다. 값을 주려면 에이전트에서 제거한 뒤 이 목록에서 다시 추가하세요.",
   "acpreg.quarantine": "레지스트리 자체 검사에서 보류됨: {why}",
   "acpreg.platform": "이 컴퓨터에서는 쓸 수 없어요",
   "acpreg.env": "{names} 설정이 필요한데, Manut AI는 에이전트에 이를 설정하지 않아요",

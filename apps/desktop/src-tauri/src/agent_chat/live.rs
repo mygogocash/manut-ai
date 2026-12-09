@@ -1253,6 +1253,9 @@ impl ChatSessions {
         let answered = Arc::new(AtomicBool::new(false));
         // why manut ended the session itself (the start deadline): the exit reports this instead of stderr
         let verdict: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+        // Every value the agent was started with (its account's, and those kept for its registry entry), held wiped on drop,
+        // for its exit reason to be masked with ([`super::subagents::without_values`]).
+        let kept: zeroize::Zeroizing<Vec<String>> = zeroize::Zeroizing::new(account_env.iter().map(|(_, v)| v.clone()).collect());
 
         write_lines(&stdin, &first.write)?;
         deliver(&sink, first.events);
@@ -1323,9 +1326,7 @@ impl ChatSessions {
                     let mut t = tail.lock().unwrap();
                     t.push_str(&String::from_utf8_lossy(&buf[..n]));
                     if t.len() > 4000 {
-                        let cut = t.len() - 2000;
-                        let cut = (cut..t.len()).find(|i| t.is_char_boundary(*i)).unwrap_or(t.len());
-                        t.drain(..cut);
+                        super::subagents::cut_tail(&mut t, 2000);
                     }
                 }
                 err_done.store(true, Ordering::SeqCst);
@@ -1376,7 +1377,8 @@ impl ChatSessions {
                 let (mid_turn, err, said) = {
                     let a = adapter.lock().unwrap();
                     // code 0 is an orderly close: what it printed at start (a config warning) is no reason
-                    let raw = exit_why(code, &tail.lock().unwrap());
+                    // the values it was started with never reach the page: masked in all of stderr before it is cut
+                    let raw = exit_why(code, &super::subagents::without_values(&tail.lock().unwrap(), &kept));
                     match verdict.lock().unwrap().take() {
                         // the start deadline ended it, and already said so
                         Some(why) => (a.in_turn(), why, true),
@@ -3739,6 +3741,24 @@ mod tests {
         let got = out.lock().unwrap().clone();
         assert!(got.iter().any(|o| matches!(o, ChatOut::Event(e) if s(e, "event") == "turn.end" && s(e, "error").contains("not logged in"))), "{got:?}");
         assert!(got.iter().any(|o| matches!(o, ChatOut::Exit(Some(2), e) if e.contains("not logged in"))), "{got:?}");
+    }
+
+    /// CodeRabbit's findings on merged #875: an agent that prints a value it was started with (a key kept for its registry
+    /// entry) to stderr and fails never shows that value in its exit reason, on the page or in the turn's end.
+    #[cfg(unix)]
+    #[test]
+    fn an_agents_exit_reason_never_carries_a_value_it_was_started_with() {
+        let c = ChatSessions::default();
+        let (out, sink) = collect();
+        let mut adapter: Box<dyn Adapter> = Box::new(Claude::default());
+        adapter.on_input(Input::send("x")).unwrap();
+        let tmp = std::env::temp_dir().canonicalize().unwrap();
+        let env = [("MADE_UP_KEY".to_string(), "made-up-value-0123456789".to_string())];
+        c.spawn(vec!["/bin/sh".into(), "-c".into(), "echo \"Error: bad key $MADE_UP_KEY\" >&2; exit 1".into()], &tmp, None, &env, adapter, sink).unwrap();
+        assert!(wait_for(|| out.lock().unwrap().iter().any(|o| matches!(o, ChatOut::Exit(..))), 10));
+        let got = format!("{:?}", out.lock().unwrap());
+        assert!(!got.contains("made-up-value"), "{got}");
+        assert!(got.contains("Error: bad key"), "{got}");
     }
 
     #[cfg(unix)]
