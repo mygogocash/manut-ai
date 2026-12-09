@@ -69,8 +69,11 @@ export function MachineEditorPanel({ m, remote, name, chat }: { m: MacStrings; r
   const chosen: RemoteEditorId | null = editors.length > 0 ? (editor !== "" && editors.includes(editor) ? editor : editors[0]!) : null;
   const chosenProject = chat === undefined && projects.length > 0 ? (projects.some((p) => p.id === project) ? project : projects[0]!.id) : "";
   const targetKey = chat !== undefined ? `chat:${chat}` : chosenProject ? `project:${chosenProject}` : "";
-  const projectGone = chat === undefined && project !== "" && !projects.some((p) => p.id === project);
-  const editorGone = editor !== "" && !editors.includes(editor);
+  // An empty list is "being read again" (a reconnect or a refresh blanks it before the answer lands), not "the machine dropped
+  // it", so a pick is cleared only when the machine lists others and not this one. `chosen` already falls back to the first
+  // listed while the pick is absent, and the pick returns with the list.
+  const projectGone = chat === undefined && project !== "" && projects.length > 0 && !projects.some((p) => p.id === project);
+  const editorGone = editor !== "" && editors.length > 0 && !editors.includes(editor);
   const openedGone = opened !== null && (!shown || opened.target !== targetKey || opened.editor !== chosen);
   const editorsKey = JSON.stringify(editors);
   const projectsKey = JSON.stringify(projects.map((p) => p.id));

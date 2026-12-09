@@ -21,7 +21,9 @@ tauri = { version = "2", features = ["tray-icon"] }
 serde = { version = "1", features = ["derive"] }
 # raw_value: the outpost reads a redeemed password as raw JSON borrowed from a buffer that is wiped, and writes it out
 # itself, so no copy is left that is not (outpost/api.rs). Tauri already builds serde_json with it.
-serde_json = { version = "1", features = ["raw_value"] }
+# float_roundtrip: a number is read as the nearest double, as JavaScript reads it, so the shell writes a phone's tap back
+# with the very digits the phone signed (remote_sim_acts/views.rs `js_number`, item 206j).
+serde_json = { version = "1", features = ["raw_value", "float_roundtrip"] }
 regex = "1"
 tauri-plugin-opener = "2"
 tauri-plugin-notification = "2"

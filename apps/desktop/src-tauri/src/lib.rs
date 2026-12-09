@@ -25,6 +25,7 @@ mod dsh_chat;
 mod fg;
 mod frame_hook;
 mod folder_open;
+mod folder_read;
 mod gh_me;
 mod git_branch;
 mod git_moved;
@@ -887,10 +888,10 @@ async fn remote_keys_set_level(id: String, level: remote_keys::Level, terminal: 
         .map_err(|_| "keychain".to_string())?
 }
 
-/// Forgets a phone at Unpair, its K and passkey with it.
+/// Forgets a phone at Unpair, its K and passkey with it, and a phone a failed pairing kept pending (item 206k).
 #[tauri::command]
 async fn remote_keys_remove_device(id: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || remote_keys::change(|doc| Ok(remote_keys::without_device(doc, &id))))
+    tauri::async_runtime::spawn_blocking(move || remote_keys::remove_device(&id))
         .await
         .map_err(|_| "keychain".to_string())?
 }
@@ -3152,8 +3153,14 @@ pub fn run() {
             // One set of simulators for the Code page's band and for a paired phone's acts, which the shell answers itself
             // (item 206i, remote_sim_acts.rs), so both see the same starts and stops.
             let sims = Arc::new(simulators::Simulators::real());
-            remote_sim_acts::install(sims.clone());
+            remote_sim_acts::install(sims.clone(), app.handle().clone());
             app.manage(sims);
+            // Item 206k: a pairing cut off between its keychain write and its last word left its phone pending; that phone was
+            // never told it paired, so it is cleared here, off the main thread. A sweep that fails leaves it pending (never
+            // paired), and the next start or pairing tries again.
+            let _ = std::thread::Builder::new().name("pairing-sweep".into()).spawn(|| {
+                let _ = remote_pairing::PAIRING.sweep_stale();
+            });
             app.manage(Arc::new(tasks::Tasks::default()));
             app.manage(Arc::new(gh_me::Me::default()));
             // the asks that push a lane and open or merge its pull request, each settled once (review.rs)
@@ -3750,6 +3757,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         voice::voice_stop,
         computer::computer_status,
         computer::computer_open,
+        folder_read::folder_probe,
         computer::snap::snapshot_settings,
         computer::snap::snapshot_set,
         computer::snap::snapshot_listen,
@@ -3766,6 +3774,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         simulators::simulators_erase,
         simulators::simulators_picture,
         simulators::simulators_input,
+        remote_sim_acts::views::remote_sim_holds,
         local_door::local_door_on,
         local_door::local_door_off,
         local_door::local_door_devices,

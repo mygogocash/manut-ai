@@ -24,7 +24,9 @@ export function previewViewHost(): ViewHost {
   };
 }
 
-/** A phone simulator as a view (item 110, docs/phone-simulators.md). It opens only on a device the shell lists as on, and
+/** A phone simulator as a view (item 110, docs/phone-simulators.md), for the web build's preview and the tests: since item
+ *  206j the desktop app answers a phone's view of a simulator in the shell (remote_sim_acts/views.rs), with these same rules,
+ *  and hands the page no simulator view host (state.ts). It opens only on a device the shell lists as on, and
  *  its pictures are the shell's (`simulators_picture`). Control and input are an Android device's alone: an iPhone
  *  simulator refuses control as `unsupported` (`simctl` has no tap or key), which ends that view. One view holds a device's
  *  control at a time (item 110a): another view's Take control of it is refused as busy, which arms nothing and leaves that

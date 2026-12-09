@@ -199,10 +199,13 @@ export function ShareChatSheet({ chat, workspace, api, online, words: w = shareC
         let before = (await beforeRef.current) ?? null;
         if (!liveRef.current || genRef.current !== mine) return;
         if (before === null) {
-          const retry = api.linksOn(chat.id).then((read) => (read.ok ? read.value : null), () => null);
-          beforeRef.current = retry;
-          before = await retry;
+          // The whole result is kept, not only its list: a signed-out answer here ends the session like any other read, and
+          // the sheet must close and clear the offline copy rather than show a private chat to whoever holds the device.
+          const read = await api.linksOn(chat.id).catch((): ShareDone<readonly string[]> => ({ ok: false, kind: "offline" }));
           if (!liveRef.current || genRef.current !== mine) return;
+          if (endedBy(read)) return;
+          before = read.ok ? read.value : null;
+          beforeRef.current = Promise.resolve(before);
           if (before === null) {
             setError(w.noBaseline);
             return;

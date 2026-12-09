@@ -353,11 +353,11 @@ fn read_answer(ask: &Value, request: &Value) -> Option<(Value, String)> {
         }
         let json = serde_json::to_string(&("answers", &bound)).ok()?;
         let answer: serde_json::Map<String, Value> = bound.into_iter().map(|(q, v)| (q, v.map_or(Value::Null, Value::String))).collect();
-        return Some((Value::Object(answer), crate::remote_sim_acts::option_of(&json)));
+        return Some((Value::Object(answer), crate::remote_sim_acts::option_of_json(&json)));
     }
     let given = fits(request.get("answer")?)?;
     let json = serde_json::to_string(&("text", given.as_str())).ok()?;
-    Some((Value::String(given), crate::remote_sim_acts::option_of(&json)))
+    Some((Value::String(given), crate::remote_sim_acts::option_of_json(&json)))
 }
 
 #[cfg(test)]

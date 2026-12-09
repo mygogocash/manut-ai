@@ -803,11 +803,18 @@ installed iPhone web app opens the socket, what Android Chrome asks, and how fas
   - A stream the relay opens for a phone the record keeps is answered in the shell, from the hello to every record, through
     `remote_channel.rs`. What the page sees, road by road: of a phone's session on the relay, that it opened (its stream,
     its device and the session's id, which the page's own commands refuse) and each whole message, never a frame, K or a
-    session key, and since item 206i never a simulator request or its answer (see "The simulator acts in the core"); of
+    session key, since item 206i never a simulator request or its answer, and since item 206j never a simulator's view
+    or its frames (see "The simulator acts in the core" and "A simulator's screen in the core"); of
     the pairing door's stream on the relay, nothing since item 206h (see "Pairing in the core"). The doors are the same
     since item 206g (the next entry).
   - The devices the relay lets in, each phone's push address and APNs token and the Mac's presence are kept in the shell
-    and said again at every `ready`. The page may ask the relay to carry only the Mac's own messages, each checked for
+    and said again at every `ready`. Since item 206k the page names every device it holds when it starts the socket
+    (`remote_relay_start`'s `devices`, at most 8, each id and token hash in the relay's form, and an empty list in the
+    webhook-only mode, which refuses any other), and a socket made then wants them from its first `ready`, so a link made
+    anew (a page start after a mode switch) revokes none of the saved phones before the page's own `device` messages reach
+    it. A phone the relay lists that the page no longer holds is still revoked there, and one the page revoked before the
+    start's answer is revoked again once the shell has it. A page that attaches to the socket already running leaves what
+    it wants as it is. The page may ask the relay to carry only the Mac's own messages, each checked for
     its shape (the webhook and push messages in the relay's own, since a message the relay cannot read closes the whole
     socket) and at most 16 KiB; the dial tries up to 8 resolved addresses within its 10 seconds; the webhook-only mode refuses a device, a push and a Live Activity count, and closes
     every stream the relay opens.
@@ -889,8 +896,20 @@ installed iPhone web app opens the socket, what Android Chrome asks, and how fas
     the step before (the second from when the keychain write is back). A No, a late word, a cancel or the switch going
     off while the keychain wrote forgets the phone again and tells it `refused`. A yes is told to the phone first, and the
     page hears `paired` only once the road took it; a phone whose stream ended meanwhile, or a road that refused it, is
-    forgotten and the page hears `failed`. Still open (CodeRabbit on #902): a quit between the two words, or a removal
-    the keychain refuses, leaves the record kept. Main's page beginning to load another ends the open pairing.
+    forgotten and the page hears `failed`. Main's page beginning to load another ends the open pairing.
+  - Pending until the last word (item 206k). `remote_pairing_keep` writes the new phone to a keychain item of its own
+    (account `remote-pending`, at most one phone), never to the paired phones' document, so the shell's gate, its
+    sessions and the page's read (`remote_keys_read`) leave it out: every request from it is refused as an unknown device.
+    The one exception is the page's read while the open pairing waits for its last word, which also shows that pairing's
+    own phone (without K), so the page can register its door. At `remote_pairing_finish` the shell moves the phone among
+    the paired phones (the pending item is written first without it, then the paired document with it), reads the switch,
+    the pairing and the record again once the write is back, and only then tells the phone `paired`; a move the keychain
+    refused, the switch gone, a cancel or an Unpair meanwhile forgets it and tells it `refused`. A quit between the two
+    words leaves the phone pending, never paired, and the app's start sweeps what is pending (sparing an open pairing's
+    own); so does each new pairing, which is refused (`invalid`) when its sweep cannot read or write the pending item.
+    A sweep that fails leaves the phone pending, and the next start or pairing tries again. Unpair
+    (`remote_keys_remove_device`) removes a phone from both items. The paired document's form is unchanged, so a build
+    from before the item still reads every paired phone and never sees a pending one.
   - Limits: a registration of at most 96 KiB, each of its base64url fields at most 24,000 characters, a name cut to 64
     characters; a stream for a device that is neither kept nor this pairing's door is closed at once. Every
     `remote_pairing_*` command checks in its own handler that its caller is the main window, and the shell reads its
@@ -925,6 +944,36 @@ installed iPhone web app opens the socket, what Android Chrome asks, and how fas
   - The `simulators_*` commands, which the Code page's band calls, now check in their own handlers that the caller is
     the main window, as well as lib.rs's caller guard. The web build's preview, and tests that hand in no shell, answer
     in the page as before (`serve.ts`).
+- **A simulator's screen in the core** (item 206j, `src-tauri/src/remote_sim_acts/views.rs`,
+  `docs/decisions/206j-sim-screen-shell.md`). In the desktop app a paired phone's view of a simulator is answered in the
+  shell too, beside 206i's acts:
+  - The stream table hands the shell a `view_open` that names a `simulator`, and a `view_input` or `view_close` of a view
+    whose name begins `sim-`, which is how the shell names its views (`sim-` and 32 hex digits). A preview's view (108g)
+    keeps the page's UUID and is the page's, as before. A view the shell closed is refused there as `not_taken`.
+  - Each request is admitted as 206i's are: the gate's table and the phone's keychain record, the switch, and the session
+    still the stream's, read when it is taken, after every wait and right before the act. When any of them refuses, every
+    view of that channel ends. Opening, Take control, a tap and typing ask for the passkey once in Work's grace, bound to
+    the channel and to `answerOption(JSON.stringify([name, payload]))` as the phone signs it (a tap's place written back
+    with JavaScript's own spelling of its numbers); a picture past the grace is refused `passkey_required` and never
+    challenged; letting go and closing are done with or without a passkey.
+  - A view opens only of a device the shell lists as on, one of each simulator a channel. Pictures are read at most once
+    a second and one at a time a view, only a changed one is sent, in 32 KiB parts by the frame's name. Take control is
+    an Android device's alone (an iPhone's ends the view), one view holds a device at a time (another is refused `busy`),
+    and a tap or typing needs the hold. `uncertain`, `busy` and `too_long` leave the hold; any other failure lets it go.
+  - A view ends when the phone closes it, after 15 seconds with no picture asked, when the switch goes off, when the phone
+    is removed or narrowed below Work, and when its session or stream closes (the stream table tells the acts, and a
+    sweep each second looks again). A picture or a tap under way when its view ended is answered as refused, never with
+    the frame.
+  - Limits: a frame at most 4 MiB and 4,096 pixels a side, one picture read and one tap or typing under way a view (a
+    second tap is `busy`), 4 views a phone over all its channels and 16 in the shell (`busy` past either), a tap's place
+    a fraction from 0 up to and not including 1, typing at most 4,096 UTF-8 bytes, a view's name 64 characters. The
+    requests share 206i's 32 places in the shell.
+  - What the page sees, road by road, now the same on all three: of a kept phone's session, that it opened and each whole
+    message in and out, except its simulator requests, its views of a simulator and their answers, of which it sees
+    nothing. Main's page is woken (`remote-sim-holds`, carrying nothing) to read which simulators a phone holds Take
+    control of (`remote_sim_holds`, main only), so the band can say so; never a frame, a phone's id or a tap.
+  - The web build's preview, and tests that hand in no shell, answer a simulator's view in the page as before
+    (`MachineViews`, `simulatorViewHost`). In the desktop app the page has no simulator view host any more.
 - **The phone's reads in the core** (item 222, first slice, `src-tauri/src/remote_reads.rs`,
   `docs/decisions/222-phone-reads-core.md`). In the desktop app, while no page is attached (main's page is loading
   another, or main has no page), a paired phone's `list`, `open` and `catchup` are answered in the shell from the core

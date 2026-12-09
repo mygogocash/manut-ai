@@ -143,7 +143,7 @@ test("a Bypass start the shell refuses goes back to the level the chat was at, s
   await expect(chip(page)).toHaveText("Bypass");
   await page.getByTestId("composer").fill("go on");
   await page.getByTestId("composer").press("Enter");
-  await expect(page.getByTestId("bubble-bot").last()).toContainText("Bypass was not turned on: Bypass is turned on only from this chat's own approval menu in the main window You can try again.");
+  await expect(page.getByTestId("bubble-bot").last()).toContainText("Bypass was not turned on. You can try again. Reason: Bypass is turned on only from this chat's own approval menu in the main window");
   await expect(page.getByTestId("bubble-bot").last()).toContainText("You said:");
   await expect(chip(page)).toHaveText("Ask");
   await expect(page.getByTestId("chat-skip-mark")).toHaveCount(0);

@@ -37,7 +37,7 @@ export const box: Record<keyof typeof en, string> = {
   "box.skip.after": "このチャットで確認するのは一度だけです。新しいチャットと、アプリ再起動後のこのチャットは Ask で始まります。",
   "box.skip.refused": "Bypass は、このチャットの承認メニューからカードで確認したときだけオンになります。",
   "box.bypassBusy": "Bypass はこのチャットを起動し直します。回答が終わるのを待つか停止してから、オンにしてください。",
-  "box.bypassNot": "Bypass をオンにできませんでした: {error} もう一度お試しいただけます。",
+  "box.bypassNot": "Bypass をオンにできませんでした。もう一度お試しいただけます。理由: {error}",
   "box.notChanged": "変更されませんでした: {error}",
   "box.group": "チャット欄",
   "box.after": "ホームから送ったあと",

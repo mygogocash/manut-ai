@@ -216,7 +216,7 @@ fn an_answer_takes_a_challenge_bound_to_the_exact_words_and_other_words_are_refu
     let request = json!({"t": "reply", "id": 5, "chat": "agent:s1", "ask": "q1", "revision": rev, "answer": "b"});
     let challenge = ask(&s, request.clone());
     assert_eq!(challenge["t"], "challenge");
-    assert_eq!(challenge["option"], crate::remote_sim_acts::option_of(r#"["text","b"]"#), "answerOption of the words");
+    assert_eq!(challenge["option"], crate::remote_sim_acts::option_of_json(r#"["text","b"]"#), "answerOption of the words");
     // Signed for "b", sent with "a": the binding differs, so the gate refuses it.
     let mut other = request.clone();
     other["answer"] = json!("a");
@@ -235,7 +235,7 @@ fn an_interviews_answers_are_read_in_the_asks_order_and_any_other_shape_is_malfo
     let ask_event = json!({"questions": [{"qid": "b"}, {"qid": "a"}]});
     let (value, option) = read_answer(&ask_event, &json!({"answers": {"a": "x", "b": null}})).unwrap();
     assert_eq!(value, json!({"a": "x", "b": null}));
-    assert_eq!(option, crate::remote_sim_acts::option_of(r#"["answers",[["b",null],["a","x"]]]"#));
+    assert_eq!(option, crate::remote_sim_acts::option_of_json(r#"["answers",[["b",null],["a","x"]]]"#));
     for bad in [json!({"answers": {"a": "x"}}), json!({"answers": {"a": "x", "b": null, "c": "y"}}), json!({"answers": {"a": "", "b": null}}), json!({"answers": ["x"]}), json!({"answer": "x"})] {
         assert!(read_answer(&ask_event, &bad).is_none(), "{bad}");
     }

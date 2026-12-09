@@ -1353,15 +1353,13 @@ impl ChatSessions {
             thread::spawn(move || {
                 let mut r = stderr;
                 let mut buf = [0u8; 4096];
+                let mut discarding = false;
                 while let Ok(n) = r.read(&mut buf) {
                     if n == 0 {
                         break;
                     }
                     let mut t = tail.lock().unwrap();
-                    t.push_str(&String::from_utf8_lossy(&buf[..n]));
-                    if t.len() > 4000 {
-                        super::subagents::cut_tail(&mut t, 2000);
-                    }
+                    super::subagents::push_tail(&mut t, &mut discarding, &String::from_utf8_lossy(&buf[..n]), 4000);
                 }
                 err_done.store(true, Ordering::SeqCst);
             });

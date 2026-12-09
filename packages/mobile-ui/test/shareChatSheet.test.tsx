@@ -436,6 +436,17 @@ describe("CodeRabbit's findings on merged #884", () => {
     expect(calls.decide).toHaveLength(1);
   });
 
+  it("ends the session when the baseline retry before a yes answers signed out, and sends no yes", async () => {
+    const reads: ShareDone<readonly string[]>[] = [{ ok: false, kind: "failed" }, { ok: false, kind: "ended", reason: "signed_out" }];
+    const onSessionEnded = vi.fn();
+    const { api, calls } = fakeApi({ links: async () => reads.shift()! });
+    const { close } = sheet(api, { onSessionEnded });
+    fireEvent.click(await screen.findByTestId("phone-share-confirm"));
+    await waitFor(() => expect(onSessionEnded).toHaveBeenCalledWith("signed_out"));
+    expect(close).toHaveBeenCalled();
+    expect(calls.decide).toHaveLength(0);
+  });
+
   it("hands focus to the sheet when going offline disables the focused Make link, and the same for Ask again", async () => {
     const { api } = fakeApi();
     const view = sheet(api);
@@ -460,7 +471,7 @@ describe("CodeRabbit's findings on merged #884", () => {
     sheet(api);
     await screen.findByTestId("phone-share-confirm");
     expect(screen.getByTestId("phone-share-details").textContent).toBe(
-      "Amounts, email addresses, phone numbers and account numbers are hidden. A name written on its own may still show.",
+      "Amounts, email addresses, phone numbers and account numbers it recognises are hidden. Other details, such as a number written with spaces, or a name written on its own, may still show.",
     );
   });
 });

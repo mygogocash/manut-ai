@@ -3,7 +3,8 @@
 // and a phone's request never reaches the page, so this serves the web build's preview and tests that hand in no shell;
 // the server still offers both in its `requests` while it has simulators, which is what tells the phone to show them. A
 // simulator's screen is not here: it is one of 108g's views (`view_open` with
-// `simulator`), served by views.ts through the simulator view host (viewsShell.ts).
+// `simulator`), served by views.ts through the simulator view host (viewsShell.ts) in the web build's preview and tests,
+// and by the shell in the desktop app since item 206j (src-tauri/src/remote_sim_acts/views.rs).
 //
 // A device may list the simulators, start one and shut one down. Erasing stays on the Mac (`sim_erase` is in
 // levels.ts's `STAYS_ON_MACHINE`): it takes away a simulator's apps and their data, which the person at the phone cannot
