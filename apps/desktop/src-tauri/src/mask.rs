@@ -59,9 +59,7 @@ struct Secrets {
     #[cfg(test)]
     sinks: Vec<String>,
     /// a character that does not show, or that reorders what does, and the mark that shows it instead (`{hex}`)
-    #[cfg(test)]
     hidden: Regex,
-    #[cfg(test)]
     hidden_mark: String,
 }
 
@@ -716,13 +714,11 @@ fn secrets() -> &'static Secrets {
             plain: regex(&get("plain"), "i", &names, &prefixes),
             #[cfg(test)]
             sinks: entries("sinks").iter().map(|e| e.as_str().expect("secrets.json sink").to_string()).collect(),
-            #[cfg(test)]
             hidden: Regex::new(&format!(
                 "[{}]",
                 entries("hidden").iter().map(|r| format!(r"\x{{{}}}-\x{{{}}}", r[0].as_str().expect("hidden from"), r[1].as_str().expect("hidden to"))).collect::<String>()
             ))
             .expect("secrets.json hidden"),
-            #[cfg(test)]
             hidden_mark: get("hiddenMark"),
         }
     })
@@ -774,7 +770,6 @@ fn up_to(s: &Secrets, v: &str) -> usize {
 
 /// `t` with every character that does not show, or that reorders what does, replaced by a visible mark (`⟨U+202E⟩`)
 /// (packages/mask-secrets `revealHidden`, item 121).
-#[cfg(test)]
 pub fn reveal_hidden(t: &str) -> String {
     let s = secrets();
     s.hidden.replace_all(t, |c: &regex::Captures| {

@@ -255,3 +255,57 @@ fn a_session_the_table_lost_is_not_handed_to_the_next_page_and_its_stream_ends()
     assert_eq!(road.closed, vec![7], "its stream ends, so the phone redials");
     assert_eq!(streams.session_of(7), None);
 }
+
+/// Item 222: while no page is attached, a phone's `list`, `open` and `catchup` are answered by the core's reads rather than
+/// waiting in the reload queue; once a page is attached they reach the page as before, and with no reads (a road made before
+/// its owner set them) they wait for the page as before.
+#[test]
+fn a_read_with_no_page_attached_is_the_cores_and_with_a_page_it_is_the_pages() {
+    let table = sessions();
+    let mut road = FakeRoad::default();
+    let mut streams = Streams::new();
+    let (reply, heard) = crate::remote_reads::tests::road_reply();
+    streams.set_acts(ActsHook {
+        acts: crate::remote_sim_acts::tests::road_acts(DEVICE),
+        reads: Some(crate::remote_reads::tests::road_reads(DEVICE)),
+        reply: Box::new(move |_, _| reply.clone()),
+    });
+    let (mut phone, _) = open(&mut streams, &mut road, &table, 7);
+    let on = || true;
+    assert_eq!(streams.queued(), 1, "the session's own event waits for the page");
+    for f in phone.seal(br#"{"t":"list","id":1}"#) {
+        streams.on_frame(7, &f, &on, &mut road, &table);
+    }
+    let answer = heard.recv_timeout(std::time::Duration::from_secs(5)).expect("the core answered");
+    assert_eq!(answer["t"], "chats");
+    assert_eq!(answer["chats"][0]["chat"], "agent:s1");
+    assert_eq!(streams.queued(), 1, "nothing of the read waits for a page");
+    // Anything else still waits for the page.
+    for f in phone.seal(br#"{"t":"allow","id":2,"chat":"agent:s1","ask":"r1","revision":1}"#) {
+        streams.on_frame(7, &f, &on, &mut road, &table);
+    }
+    assert_eq!(streams.queued(), 2);
+    // A page attaches: the next read is the page's, and the core says nothing.
+    let (sink, events) = page();
+    streams.attach(sink, &|_| false, &mut road, &table);
+    for f in phone.seal(br#"{"t":"open","id":3,"chat":"agent:s1"}"#) {
+        streams.on_frame(7, &f, &on, &mut road, &table);
+    }
+    assert_eq!(events.lock().unwrap().last().unwrap()["t"], "message");
+    assert!(heard.recv_timeout(std::time::Duration::from_millis(300)).is_err());
+}
+
+#[test]
+fn with_no_reads_a_read_waits_for_the_page_as_before() {
+    let table = sessions();
+    let mut road = FakeRoad::default();
+    let mut streams = Streams::new();
+    let (reply, heard) = crate::remote_reads::tests::road_reply();
+    streams.set_acts(ActsHook { acts: crate::remote_sim_acts::tests::road_acts(DEVICE), reads: None, reply: Box::new(move |_, _| reply.clone()) });
+    let (mut phone, _) = open(&mut streams, &mut road, &table, 7);
+    for f in phone.seal(br#"{"t":"list","id":1}"#) {
+        streams.on_frame(7, &f, &|| true, &mut road, &table);
+    }
+    assert_eq!(streams.queued(), 2);
+    assert!(heard.recv_timeout(std::time::Duration::from_millis(300)).is_err());
+}

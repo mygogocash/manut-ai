@@ -106,7 +106,11 @@ export class MadeLoader {
   removed(shop: string, id: string): void {
     const s = this.state;
     if (s.kind !== "ready" || s.shop !== shop) return;
-    this.set({ ...s, items: s.items.filter((i) => i.id !== id) });
+    const items = s.items.filter((i) => i.id !== id);
+    this.set({ ...s, items });
+    // The deleted item was the last one loaded and older ones are still to read: an empty list with a next page has no button
+    // to reach it, so the list is read again from the newest, which is what the next page's items now are.
+    if (items.length === 0 && s.next !== null) void this.reload();
   }
 
   /** Drops every read on its way: the page went away, or the workspace it was for is no longer shown. */
