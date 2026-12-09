@@ -3,6 +3,7 @@ import { createRoutine, nextRun, type Routine, type Trigger } from "@manut/routi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Env } from "../src/index";
 import { runRoutineOccurrence, type RoutineRun, type RoutinesView, type RoutineView, type TeamView } from "../src/routines";
+import { PRESS_SKEW_MS, PRESS_TTL_MS, PRESSES_KEPT } from "../src/routine-store";
 import { latestRoutineInstant, type ScheduleJSON, type ScheduleObject } from "../src/schedule-object";
 import type { ActionProposalJSON, DraftJSON } from "../src/task-object";
 import { scheduleStub, tenantCall } from "../src/tenant-data";
@@ -731,22 +732,22 @@ describe("the owner's Run it again (item 237t)", () => {
       { name: "Morning brief", action: "brief", trigger: { kind: "daily", at: "08:00" } });
     const id = created.body.routine.id;
     expect(created.body.routine.lastRun).toBeNull();
-
-    const ran = await asSession<{ run: RoutineRun }>(owner, "POST", "/v1/routines/run", { routineId: id, press: "press-1" });
+    const at = Date.now();
+    const ran = await asSession<{ run: RoutineRun }>(owner, "POST", "/v1/routines/run", { routineId: id, press: "press-1", pressedAt: at });
     expect(ran.status, JSON.stringify(ran.body)).toBe(200);
     expect(ran.body.run).toMatchObject({ routineId: id, status: "done", member: "ton", press: "press-1" });
     const taskId = ran.body.run.taskId!;
     expect((await taskExport(tenant, taskId)).drafts).toHaveLength(1);
 
     // The same press again, as a retry after a lost answer, answers the same run and starts no second job.
-    const again = await asSession<{ run: RoutineRun }>(owner, "POST", "/v1/routines/run", { routineId: id, press: "press-1" });
+    const again = await asSession<{ run: RoutineRun }>(owner, "POST", "/v1/routines/run", { routineId: id, press: "press-1", pressedAt: at });
     expect(again).toEqual({ status: 200, body: { run: expect.objectContaining({ taskId, press: "press-1" }) } });
     // A retry that reaches the store seconds later, at another instant, is still the same press: it finds the run the
     // press started, and claims no second one.
     const later = await tenantCall(bindings, tenant, "/routines/claim", { method: "POST",
       headers: { "content-type": "application/json", "x-routines": "1" },
       body: JSON.stringify({ tenant, routineId: id, instant: Date.now() + 5_000, late: false, gate: null, nowMs: Date.now(),
-        press: "press-1" }) });
+        press: "press-1", pressedAt: at }) });
     expect(await later.json()).toMatchObject({ outcome: "recorded", run: { taskId, press: "press-1" } });
     expect(await runsOf(tenant, id)).toHaveLength(1);
     expect(await taskIds(tenant)).toEqual([taskId]);
@@ -764,7 +765,7 @@ describe("the owner's Run it again (item 237t)", () => {
       headers: { "content-type": "application/json", "x-routines": "1" },
       body: JSON.stringify({ tenant, routineId: id, instant: Date.now() - MINUTE, late: false, gate: null, nowMs: Date.now() }) });
     expect(((await claimed.json()) as ClaimOutcome).outcome).toBe("claimed");
-    expect(await asSession(owner, "POST", "/v1/routines/run", { routineId: id, press: "press-2" }))
+    expect(await asSession(owner, "POST", "/v1/routines/run", { routineId: id, press: "press-2", pressedAt: Date.now() }))
       .toEqual({ status: 409, body: { error: "running" } });
     expect(await runsOf(tenant, id)).toHaveLength(1);
   });
@@ -774,7 +775,8 @@ describe("the owner's Run it again (item 237t)", () => {
     const owner = await tenantSession(tenant);
     const id = (await asSession<{ routine: RoutineView }>(owner, "POST", "/v1/routines",
       { name: "Morning brief", action: "brief", trigger: { kind: "daily", at: "08:00" } })).body.routine.id;
-    const first = await asSession<{ run: RoutineRun }>(owner, "POST", "/v1/routines/run", { routineId: id, press: "press-old" });
+    const at = Date.now();
+    const first = await asSession<{ run: RoutineRun }>(owner, "POST", "/v1/routines/run", { routineId: id, press: "press-old", pressedAt: at });
     expect(first.status).toBe(200);
     const taskId = first.body.run.taskId;
     const claim = (instant: number) => tenantCall(bindings, tenant, "/routines/claim", { method: "POST",
@@ -783,7 +785,7 @@ describe("the owner's Run it again (item 237t)", () => {
     for (let i = 1; i <= 30; i += 1) await claim(Date.now() + i * 2000 * 1000);
     expect((await runsOf(tenant, id)).some((run) => run.press === "press-old")).toBe(false);
     const tasks = await taskIds(tenant);
-    expect(await asSession(owner, "POST", "/v1/routines/run", { routineId: id, press: "press-old" }))
+    expect(await asSession(owner, "POST", "/v1/routines/run", { routineId: id, press: "press-old", pressedAt: at }))
       .toEqual({ status: 409, body: { error: "already_pressed" } });
     expect(await taskIds(tenant)).toEqual(tasks);
     expect(taskId).toBeDefined();
@@ -800,7 +802,7 @@ describe("the owner's Run it again (item 237t)", () => {
     // Claimed 29 minutes ago: still held. Claimed 31 minutes ago: its finish was lost, so its outcome is unknown.
     expect(((await (await claim(Date.now() - 29 * MINUTE, Date.now() - 29 * MINUTE)).json()) as ClaimOutcome).outcome)
       .toBe("claimed");
-    expect(await asSession(owner, "POST", "/v1/routines/run", { routineId: id, press: "press-held" }))
+    expect(await asSession(owner, "POST", "/v1/routines/run", { routineId: id, press: "press-held", pressedAt: Date.now() }))
       .toEqual({ status: 409, body: { error: "running" } });
   });
 
@@ -815,7 +817,7 @@ describe("the owner's Run it again (item 237t)", () => {
       body: JSON.stringify({ tenant, routineId: id, instant: lost, late: false, gate: null, nowMs: lost }) });
     expect(((await claimed.json()) as ClaimOutcome).outcome).toBe("claimed");
     const pressed = await asSession<{ run: { status: string } }>(owner, "POST", "/v1/routines/run",
-      { routineId: id, press: "press-after-lost" });
+      { routineId: id, press: "press-after-lost", pressedAt: Date.now() });
     expect(pressed.status).toBe(200);
     expect(await runsOf(tenant, id)).toHaveLength(2);
   });
@@ -857,7 +859,7 @@ describe("the owner's Run it again (item 237t)", () => {
       body: JSON.stringify({ tenant, routineId: id, instant, late: false, gate, nowMs: Date.now() }) });
     expect(((await (await claim(Date.now() - 5 * MINUTE, null)).json()) as ClaimOutcome).outcome).toBe("claimed");
     expect(((await (await claim(Date.now() - 2 * MINUTE, "switch_off")).json()) as ClaimOutcome).outcome).toBe("settled");
-    expect(await asSession(owner, "POST", "/v1/routines/run", { routineId: id, press: "press-9" }))
+    expect(await asSession(owner, "POST", "/v1/routines/run", { routineId: id, press: "press-9", pressedAt: Date.now() }))
       .toEqual({ status: 409, body: { error: "running" } });
     expect(await runsOf(tenant, id)).toHaveLength(2);
   });
@@ -868,7 +870,7 @@ describe("the owner's Run it again (item 237t)", () => {
     const id = (await asSession<{ routine: RoutineView }>(owner, "POST", "/v1/routines",
       { name: "Morning brief", action: "brief", trigger: { kind: "daily", at: "08:00" } })).body.routine.id;
     await asSession(owner, "POST", "/v1/routines/pause", { routineId: id });
-    expect(await asSession(owner, "POST", "/v1/routines/run", { routineId: id, press: "press-3" }))
+    expect(await asSession(owner, "POST", "/v1/routines/run", { routineId: id, press: "press-3", pressedAt: Date.now() }))
       .toEqual({ status: 409, body: { error: "routine_paused" } });
     expect(await runsOf(tenant, id)).toEqual([]);
     expect(await taskIds(tenant)).toEqual([]);
@@ -879,20 +881,129 @@ describe("the owner's Run it again (item 237t)", () => {
     const owner = await tenantSession(s.tenant);
     const id = (await asSession<{ routine: RoutineView }>(owner, "POST", "/v1/routines",
       { name: "Morning brief", action: "brief", trigger: { kind: "daily", at: "08:00" } })).body.routine.id;
-    for (const body of [{ routineId: id }, { press: "p" }, { routineId: id, press: "" }, { routineId: id, press: "a b" },
-      { routineId: id, press: "x".repeat(65) }, { routineId: id, press: "p", member: "nam" }, { routineId: "nope", press: "p" }]) {
+    const at = Date.now();
+    for (const body of [{ routineId: id }, { press: "p" }, { routineId: id, pressedAt: at }, { routineId: id, press: "", pressedAt: at },
+      { routineId: id, press: "a b", pressedAt: at }, { routineId: id, press: "x".repeat(65), pressedAt: at },
+      { routineId: id, press: "p", pressedAt: at, member: "nam" }, { routineId: "nope", press: "p", pressedAt: at },
+      { routineId: id, press: "p", pressedAt: String(at) }, { routineId: id, press: "p", pressedAt: 0 },
+      { routineId: id, press: "p", pressedAt: -1 }, { routineId: id, press: "p", pressedAt: at + 0.5 },
+      { routineId: id, press: "p", pressedAt: null }]) {
       expect([body, await asSession(owner, "POST", "/v1/routines/run", body)])
         .toEqual([body, { status: 400, body: { error: "invalid_request" } }]);
     }
+    // A client from before presses carried a time is told to update, and nothing runs.
+    expect(await asSession(owner, "POST", "/v1/routines/run", { routineId: id, press: "old-client" }))
+      .toEqual({ status: 400, body: { error: "update_required" } });
     // The press id's limit is 64 characters, and 64 is taken.
-    expect((await asSession(owner, "POST", "/v1/routines/run", { routineId: id, press: "x".repeat(64) })).status).toBe(200);
+    expect((await asSession(owner, "POST", "/v1/routines/run", { routineId: id, press: "x".repeat(64), pressedAt: Date.now() })).status).toBe(200);
     const helper = await joinHelper(s);
-    expect(await asSession(helper.headers, "POST", "/v1/routines/run", { routineId: id, press: "helper-press" }))
+    expect(await asSession(helper.headers, "POST", "/v1/routines/run", { routineId: id, press: "helper-press", pressedAt: Date.now() }))
       .toEqual({ status: 403, body: { error: "owner_only" } });
     const other = await tenantSession((await shop()).tenant);
-    expect(await asSession(other, "POST", "/v1/routines/run", { routineId: id, press: "other-press" }))
+    expect(await asSession(other, "POST", "/v1/routines/run", { routineId: id, press: "other-press", pressedAt: Date.now() }))
       .toEqual({ status: 404, body: { error: "not_found" } });
     expect((await runsOf(s.tenant, id)).map((run) => run.press)).toEqual(["x".repeat(64)]);
+  });
+});
+
+describe("a press of Run it again expires, and an expired press never starts again (crpress)", () => {
+  type Answer = { status: number; body: { outcome?: string; error?: string; run?: RoutineRun } };
+  /// A routine, and the store's own claim and finish for it, with the clock in the test's hands: `nowMs` is the store's now.
+  const setup = async () => {
+    const tenant = (await shop()).tenant;
+    const owner = await tenantSession(tenant);
+    const id = (await asSession<{ routine: RoutineView }>(owner, "POST", "/v1/routines",
+      { name: "Morning brief", action: "brief", trigger: { kind: "daily", at: "08:00" } })).body.routine.id;
+    const call = async (path: string, body: Record<string, unknown>): Promise<Answer> => {
+      const response = await tenantCall(bindings, tenant, path, { method: "POST",
+        headers: { "content-type": "application/json", "x-routines": "1" },
+        body: JSON.stringify({ tenant, routineId: id, ...body }) });
+      return { status: response.status, body: await response.json() };
+    };
+    /// One device's press reaching the store at `nowMs`, and its job's finish when the claim started one, as a job that
+    /// ended leaves it. Each press is its own second, so no two share a run key.
+    const press = async (pressId: string, pressedAt: number, nowMs: number): Promise<Answer> => {
+      const claimed = await call("/routines/claim", { instant: nowMs, late: false, gate: null, nowMs, press: pressId, pressedAt });
+      if (claimed.body.outcome === "claimed") {
+        await call("/routines/finish", { instant: nowMs, status: "done", nowMs });
+      }
+      return claimed;
+    };
+    return { tenant, owner, id, press, call };
+  };
+  // Whole seconds, so the run keys (which are by the second) never collide with the press times.
+  const T0 = Math.floor(Date.now() / 1000) * 1000;
+
+  it("refuses device A's retry after device B's 200 later presses, and never starts a second job", async () => {
+    const { tenant, id, press } = await setup();
+    // Device A presses, and its answer is lost: it keeps the id and the time.
+    expect((await press("press-a", T0, T0)).body.outcome).toBe("claimed");
+    // Device B presses again and again. A's record and B's first 199 fill the routine's 200 records inside their time, so
+    // B's 200th is refused rather than pushing A's record out.
+    for (let i = 1; i < PRESSES_KEPT; i += 1) {
+      const answer = await press(`press-b-${i}`, T0 + i * 1000, T0 + i * 1000);
+      expect([i, answer.body.outcome]).toEqual([i, "claimed"]);
+    }
+    expect(await press("press-b-last", T0 + PRESSES_KEPT * 1000, T0 + PRESSES_KEPT * 1000))
+      .toEqual({ status: 429, body: { error: "too_many_presses" } });
+    // A's run has left the 30 kept runs, but its press record has not.
+    expect((await runsOf(tenant, id)).some((run) => run.press === "press-a")).toBe(false);
+    const runs = (await runsOf(tenant, id)).length;
+    // Inside its time, up to exactly PRESS_TTL_MS: the same press, never a new one.
+    expect(await press("press-a", T0, T0 + (PRESSES_KEPT + 1) * 1000)).toEqual({ status: 409, body: { error: "already_pressed" } });
+    expect(await press("press-a", T0, T0 + PRESS_TTL_MS)).toEqual({ status: 409, body: { error: "already_pressed" } });
+    // One millisecond past its time: expired, refused before admission.
+    expect(await press("press-a", T0, T0 + PRESS_TTL_MS + 1)).toEqual({ status: 409, body: { error: "press_expired" } });
+    expect((await runsOf(tenant, id)).length).toBe(runs);
+    // Once A's and B's first presses have expired, B presses again: the expired records went and the new press is taken.
+    expect((await press("press-b-new", T0 + PRESS_TTL_MS + 1500, T0 + PRESS_TTL_MS + 1500)).body.outcome).toBe("claimed");
+    // And A's id, retried now, is still refused: expired, never taken as new.
+    expect(await press("press-a", T0, T0 + PRESS_TTL_MS + 2000)).toEqual({ status: 409, body: { error: "press_expired" } });
+  });
+
+  it("refuses the same id with another time, and writes nothing", async () => {
+    const { tenant, id, press } = await setup();
+    expect((await press("press-1", T0, T0)).body.outcome).toBe("claimed");
+    for (const other of [T0 + 1, T0 - 1]) {
+      expect(await press("press-1", other, T0 + 5000)).toEqual({ status: 409, body: { error: "press_mismatch" } });
+    }
+    // Its own time still answers its run.
+    expect((await press("press-1", T0, T0 + 6000)).body).toMatchObject({ outcome: "recorded", run: { press: "press-1" } });
+    expect(await runsOf(tenant, id)).toHaveLength(1);
+  });
+
+  it("takes a press exactly PRESS_TTL_MS old and refuses one a millisecond older", async () => {
+    const { tenant, id, press } = await setup();
+    const now = T0 + 10_000;
+    expect(await press("too-old", now - PRESS_TTL_MS - 1, now)).toEqual({ status: 409, body: { error: "press_expired" } });
+    expect(await runsOf(tenant, id)).toEqual([]);
+    expect((await press("just-in-time", now - PRESS_TTL_MS, now)).body.outcome).toBe("claimed");
+  });
+
+  it("takes a press dated PRESS_SKEW_MS ahead and refuses one a millisecond further", async () => {
+    const { tenant, id, press } = await setup();
+    const now = T0 + 20_000;
+    expect(await press("too-far", now + PRESS_SKEW_MS + 1, now)).toEqual({ status: 409, body: { error: "press_clock" } });
+    expect(await runsOf(tenant, id)).toEqual([]);
+    expect((await press("fast-clock", now + PRESS_SKEW_MS, now)).body.outcome).toBe("claimed");
+    // A record dated ahead is kept until its own time is over: a retry just inside it is still the same press.
+    expect((await press("fast-clock", now + PRESS_SKEW_MS, now + PRESS_SKEW_MS + PRESS_TTL_MS)).body)
+      .toMatchObject({ outcome: "recorded", run: { press: "fast-clock" } });
+    expect(await press("fast-clock", now + PRESS_SKEW_MS, now + PRESS_SKEW_MS + PRESS_TTL_MS + 1))
+      .toEqual({ status: 409, body: { error: "press_expired" } });
+  });
+
+  it("refuses an expired press through the owner's route, and a press with no time at the store", async () => {
+    const { owner, id, call } = await setup();
+    expect(await asSession(owner, "POST", "/v1/routines/run",
+      { routineId: id, press: "stale", pressedAt: Date.now() - PRESS_TTL_MS - MINUTE }))
+      .toEqual({ status: 409, body: { error: "press_expired" } });
+    // The store takes a press only with its time, and a time only with a press.
+    const now = Date.now();
+    expect(await call("/routines/claim", { instant: now, late: false, gate: null, nowMs: now, press: "no-time" }))
+      .toEqual({ status: 400, body: { error: "invalid_request" } });
+    expect(await call("/routines/claim", { instant: now, late: false, gate: null, nowMs: now, pressedAt: now }))
+      .toEqual({ status: 400, body: { error: "invalid_request" } });
   });
 });
 

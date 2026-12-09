@@ -176,8 +176,10 @@ export function nextOf(task: ShopTask, nowMs: number): JobNextAct[] | undefined 
   if (!WORKER_TASK.test(task.id) || memberOf(task) === TEAM || !run) return undefined;
   if (attemptLive(run, nowMs) || run.skippedAt !== null) return [];
   if (run.outcome === "failed" || run.status === "active") return ["retry", "skip"];
-  if (run.outcome === "cancelled") return ["restart"];
-  const states = task.actions.map((a) => a.state);
+  // An approval that ran out without a decision is still `proposed` in the task, so it reads as expired from its time.
+  const states = task.actions.map((a) => (a.state === "proposed" && a.expiresAt !== null && a.expiresAt <= nowMs ? "expired" : a.state));
+  // A stop ends the run but not a send the owner approved that is dispatching, which may still go: no restart then.
+  if (run.outcome === "cancelled") return states.includes("dispatching") ? [] : ["restart"];
   if (run.outcome === "awaiting_owner" && states.length > 0 && states.every((x) => DECLINED.has(x))) return ["restart"];
   return [];
 }

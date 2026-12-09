@@ -233,13 +233,19 @@ export async function routinesRoute(request: Request, url: URL, env: RoutineEnv,
     return allowanceChange(route, env, tenant, body, actor);
   }
   // Run it again (item 237t) is the owner's alone, from the owner's own session, as the allowance is: exactly
-  // `{ routineId, press }`, the press being the idempotency key of one owner's press. The operator's routes never reach it.
+  // `{ routineId, press, pressedAt }`, the press being the idempotency key of one owner's press and `pressedAt` the time it
+  // was made, which the store binds to the id and expires it by (docs/decisions/crpress-press-expiry.md). The operator's
+  // routes never reach it.
   if (route === "POST /v1/routines/run") {
-    if (!hasExactly(body, ["routineId", "press"]) || typeof body.routineId !== "string" || !ROUTINE_ID.test(body.routineId) ||
-        typeof body.press !== "string" || !PRESS_ID.test(body.press)) {
+    // A client from before presses carried a time is told to update rather than run under the old rules, whose evicted
+    // press id could start a job twice.
+    if (hasExactly(body, ["routineId", "press"])) return json({ error: "update_required" }, 400);
+    if (!hasExactly(body, ["routineId", "press", "pressedAt"]) || typeof body.routineId !== "string" ||
+        !ROUTINE_ID.test(body.routineId) || typeof body.press !== "string" || !PRESS_ID.test(body.press) ||
+        typeof body.pressedAt !== "number" || !Number.isSafeInteger(body.pressedAt) || body.pressedAt <= 0) {
       return json({ error: "invalid_request" }, 400);
     }
-    return runRoutineNow(env, tenant, { routineId: body.routineId, press: body.press }, actor);
+    return runRoutineNow(env, tenant, { routineId: body.routineId, press: body.press, pressedAt: body.pressedAt }, actor);
   }
   return change(route, env, tenant, body, actor);
 }
@@ -666,13 +672,14 @@ export async function runRoutineOccurrence(env: RoutineEnv, occurrence: RoutineO
 /// run), a run that would not start (paused, the team paused, a switch off) is refused with its reason and nothing written,
 /// and it never uses a standing allowance, so every reply, send, post, payment or delete it drafts waits for the owner's
 /// answer through approval-core as any job's does. Answers the run as it ended, or why it did not start.
-export async function runRoutineNow(env: RoutineEnv, tenant: string, input: { routineId: string; press: string },
-  startedBy: AuditActor, options: RunOptions = {}): Promise<Response> {
+export async function runRoutineNow(env: RoutineEnv, tenant: string,
+  input: { routineId: string; press: string; pressedAt: number }, startedBy: AuditActor, options: RunOptions = {}):
+  Promise<Response> {
   const flags = options.flags ?? (() => runFlags(env));
   const gate = await gateOf(env, tenant, flags);
   const instant = Date.now();
   const claimed = await claim(env, tenant, { routineId: input.routineId, instant, late: false, gate, nowMs: instant,
-    press: input.press });
+    press: input.press, pressedAt: input.pressedAt });
   if (!claimed) return json({ error: "routines_unavailable" }, 503);
   if ("refused" in claimed) return json({ error: claimed.refused }, claimed.status);
   if (claimed.outcome === "gone") return json({ error: "not_found" }, 404);

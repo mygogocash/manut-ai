@@ -246,7 +246,8 @@ export interface MissionOps {
    *  next (a restart is a new run, and the old one is kept). Refused `not_offered` for an act the job's `next` does not list,
    *  `paused` while its member is held (Connected: `team_paused`, `member_paused`, `member_off`), and `moved` on Connected too when the
    *  API finds the job moved before the press reached it (`POST /v1/jobs/next`, item 237o2). A press whose answer was lost is `unknown`:
-   *  the screen keeps its id and may send it again, which the runtime does at most once. */
+   *  the screen keeps its id and may send it again; the runtime sends the press it kept for the job as it first went, and the API answers
+   *  it once while it still keeps the press (its newest 100). A press that never reached the API has no record there. */
   "jobs.next": { params: { job: string; act: JobNextAct; id: string; at: number }; result: { job: string; already: boolean } };
   /** Adds a member to the viewed shop's team from its template (one of `TeamState.templates`). Optional `addId` lets a lost-reply
    *  retry tell our own add (`alreadyAddedByThisRequest: true`) from another device's race win (`409 already_on`, item 327b). */
