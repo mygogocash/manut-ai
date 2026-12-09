@@ -143,7 +143,9 @@ export function triggerBody(t: Trigger): Trigger {
 export interface RoutineOps {
   /** Every routine of the team, in the order they were made, and the shop they were read for (null while the person is in no
    *  shop). Refused `owner_only` for a shop the person only helps at. */
-  "routine.list": { params: Record<string, never>; result: { shop: string | null; routines: RoutineRow[] } };
+  /** `fresh`: a read made after this request, never the kept one: the Allow check of an offered allowance needs the API's word now, and a
+   *  read that cannot be made fails it (item 237p). */
+  "routine.list": { params: { fresh?: boolean }; result: { shop: string | null; routines: RoutineRow[] } };
   /** Makes a routine, switched on, for `shop` (as `routine.list` named it). `asksFirst` is optional: left out, a routine that
    *  replies, sends, pays or deletes asks first and a brief or a draft does not. Saying `false` for one that must ask is
    *  refused (`must_ask_first`), never quietly changed. */
