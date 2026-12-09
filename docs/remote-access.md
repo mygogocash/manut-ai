@@ -803,7 +803,8 @@ installed iPhone web app opens the socket, what Android Chrome asks, and how fas
   - A stream the relay opens for a phone the record keeps is answered in the shell, from the hello to every record, through
     `remote_channel.rs`. What the page sees, road by road: of a phone's session on the relay, that it opened (its stream,
     its device and the session's id, which the page's own commands refuse) and each whole message, never a frame, K or a
-    session key, and since item 206i never a simulator request or its answer (see "The simulator acts in the core"); of
+    session key, since item 206i never a simulator request or its answer, and since item 206j never a simulator's view
+    or its frames (see "The simulator acts in the core" and "A simulator's screen in the core"); of
     the pairing door's stream on the relay, nothing since item 206h (see "Pairing in the core"). The doors are the same
     since item 206g (the next entry).
   - The devices the relay lets in, each phone's push address and APNs token and the Mac's presence are kept in the shell
@@ -943,6 +944,58 @@ installed iPhone web app opens the socket, what Android Chrome asks, and how fas
   - The `simulators_*` commands, which the Code page's band calls, now check in their own handlers that the caller is
     the main window, as well as lib.rs's caller guard. The web build's preview, and tests that hand in no shell, answer
     in the page as before (`serve.ts`).
+- **A simulator's screen in the core** (item 206j, `src-tauri/src/remote_sim_acts/views.rs`,
+  `docs/decisions/206j-sim-screen-shell.md`). In the desktop app a paired phone's view of a simulator is answered in the
+  shell too, beside 206i's acts:
+  - The stream table hands the shell a `view_open` that names a `simulator`, and a `view_input` or `view_close` of a view
+    whose name begins `sim-`, which is how the shell names its views (`sim-` and 32 hex digits). A preview's view (108g)
+    keeps the page's UUID and is the page's, as before. A view the shell closed is refused there as `not_taken`.
+  - Each request is admitted as 206i's are: the gate's table and the phone's keychain record, the switch, and the session
+    still the stream's, read when it is taken, after every wait and right before the act. When any of them refuses, every
+    view of that channel ends. Opening, Take control, a tap and typing ask for the passkey once in Work's grace, bound to
+    the channel and to `answerOption(JSON.stringify([name, payload]))` as the phone signs it (a tap's place written back
+    with JavaScript's own spelling of its numbers); a picture past the grace is refused `passkey_required` and never
+    challenged; letting go and closing are done with or without a passkey.
+  - A view opens only of a device the shell lists as on, one of each simulator a channel. Pictures are read at most once
+    a second and one at a time a view, only a changed one is sent, in 32 KiB parts by the frame's name. Take control is
+    an Android device's alone (an iPhone's ends the view), one view holds a device at a time (another is refused `busy`),
+    and a tap or typing needs the hold. `uncertain`, `busy` and `too_long` leave the hold; any other failure lets it go.
+  - A view ends when the phone closes it, after 15 seconds with no picture asked, when the switch goes off, when the phone
+    is removed or narrowed below Work, and when its session or stream closes (the stream table tells the acts, and a
+    sweep each second looks again). A picture or a tap under way when its view ended is answered as refused, never with
+    the frame.
+  - Limits: a frame at most 4 MiB and 4,096 pixels a side, one picture read and one tap or typing under way a view (a
+    second tap is `busy`), 4 views a phone over all its channels and 16 in the shell (`busy` past either), a tap's place
+    a fraction from 0 up to and not including 1, typing at most 4,096 UTF-8 bytes, a view's name 64 characters. The
+    requests share 206i's 32 places in the shell.
+  - What the page sees, road by road, now the same on all three: of a kept phone's session, that it opened and each whole
+    message in and out, except its simulator requests, its views of a simulator and their answers, of which it sees
+    nothing. Main's page is woken (`remote-sim-holds`, carrying nothing) to read which simulators a phone holds Take
+    control of (`remote_sim_holds`, main only), so the band can say so; never a frame, a phone's id or a tap.
+  - The web build's preview, and tests that hand in no shell, answer a simulator's view in the page as before
+    (`MachineViews`, `simulatorViewHost`). In the desktop app the page has no simulator view host any more.
+- **The phone's reads in the core** (item 222, first slice, `src-tauri/src/remote_reads.rs`,
+  `docs/decisions/222-phone-reads-core.md`). In the desktop app, while no page is attached (main's page is loading
+  another, or main has no page), a paired phone's `list`, `open` and `catchup` are answered in the shell from the core
+  instead of waiting in the reload queue past the phone's deadline. With a page attached the page answers them, as before.
+  - The list is the chats the core records (Claude Code and Codex chats this process runs with a SESSIONS id), named
+    `agent:<id>` as the page names them, titled from the core's session list, `needs_you` while the core holds an ask of
+    theirs open, `working` while a turn of theirs runs, else `done`. Other chats come back with the page.
+  - `open` and `catchup` answer the whole chat, folded from the core's journal (already masked there): the person's
+    sends, the agent's answers, rewinds and dropped sends taken back, and the asks the core holds open, every text masked
+    again with hidden characters as visible marks. An answer of a turn whose blocks the app reads itself (helpers, reach,
+    share) is left out, and no step is said. The cursor names the core's journal run (`core:<run>`), so a catch-up from
+    either answerer's cursor at the other is the whole chat: nothing is lost or doubled.
+  - Nothing is answerable from this view: no approval offers anything, and a phone's `allow`, `reply` and `stop` still
+    wait for the page, whose passkey check and `core_answer` settle them (row 222b moves them).
+  - The switch, the session still open on its stream and the gate's admission from the phone's keychain record are read
+    when the request is taken and again after the journal read, right before the answer (`not_offered`,
+    `unknown_device`; a closed session is sent nothing). An unknown chat is `no_chat`, and a journal that could not be
+    read is `not_taken`, never an empty chat.
+  - Limits: 200 rows a list, 100 messages and 20 open asks a view, 4 MiB of journal read a view, 1 MiB an answer (the
+    oldest messages, then the oldest asks, left out until it fits), a command cut at 20,000 characters and marked `long`,
+    and 16 reads under way in the shell (`busy` past it, not queued). Nothing is logged, and the page is told nothing of
+    these reads.
 - **A text file with a message, and Seen** (item 343b, `docs/decisions/343b-mac-read-attach.md`). `send_file` carries
   the words and one text file, `{ name, text }`: a name of up to 120 characters on one line with no double quote, and 1
   to 20,000 characters of text (the cloud chat's own limits). It is `send`'s act, so it has `send`'s row in the table:

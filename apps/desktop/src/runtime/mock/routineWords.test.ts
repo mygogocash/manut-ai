@@ -19,6 +19,10 @@ describe("Practice's reading of a routine from the owner's words (item 237t)", (
       action: "draft", trigger: { kind: "monthly", day: "last", at: "09:00" } } });
     expect(read("Every night reply to order questions")).toMatchObject({ ok: true, proposal: {
       action: "reply", trigger: { kind: "window", from: "22:00", to: "08:00" }, when: "Every night after 22:00", asksFirst: true } });
+    // An explicit time starts the night there, and an invalid one is unclear, never the default window.
+    expect(read("Every night at 21:00 reply to order questions")).toMatchObject({ ok: true, proposal: {
+      trigger: { kind: "window", from: "21:00", to: "08:00" } } });
+    expect(read("Every night at 27 reply to order questions")).toEqual({ ok: false, reason: "unclear_when" });
     expect(read("Every Monday and Thursday at 12am answer reviews")).toMatchObject({ ok: true, proposal: {
       trigger: { kind: "weekly", weekdays: [1, 4], at: "00:00" } } });
   });

@@ -114,6 +114,9 @@ pub struct Streams {
 /// maker of the reply bound to stream `stream` and session `session` on this road.
 pub struct ActsHook {
     pub acts: Arc<Acts>,
+    /// Where a phone's `list`, `open` and `catchup` go while no page is attached (item 222): the core's reads, or none (a
+    /// test's road), when they wait for the page as before.
+    pub reads: Option<Arc<crate::remote_reads::Reads>>,
     pub reply: Box<dyn Fn(u32, u64) -> Arc<dyn Reply> + Send>,
 }
 
@@ -147,6 +150,13 @@ impl Streams {
     /// Lets this road carry the pairing's door.
     pub fn set_pairing(&mut self, hook: PairingHook) {
         self.pairing = Some(hook);
+    }
+
+    /// A session ended on `stream`: the simulator views it had open end with it (item 206j), so no frame goes on.
+    fn views_gone(&self, stream: u32, session: u64) {
+        if let Some(hook) = &self.acts {
+            hook.acts.session_ended(stream, session);
+        }
     }
 
     /// Tells the pairing its stream ended, when `gone` was one.
@@ -209,6 +219,7 @@ impl Streams {
         if let Some(id) = gone.session() {
             sessions.lock_or_recover().close(id);
             self.forget_queued(stream, id);
+            self.views_gone(stream, id);
         }
         self.pairing_gone(&gone);
         road.close(stream);
@@ -231,6 +242,7 @@ impl Streams {
             if let Some(id) = gone.session() {
                 sessions.lock_or_recover().close(id);
                 self.forget_queued(stream, id);
+                self.views_gone(stream, id);
             }
             self.pairing_gone(&gone);
             if gone.page_knows() {
@@ -360,10 +372,24 @@ impl Streams {
                 match opened {
                     Ok(Some(message)) => {
                         let message = zeroize::Zeroizing::new(message);
-                        // A simulator request is the shell's to answer (item 206i), and the page never sees it. What the acts
+                        // A simulator request, and a simulator's view (item 206j), is the shell's to answer (item 206i), and
+                        // the page never sees it. What the acts
                         // answer at once is sent here; anything else they answer later through the reply, which takes this
                         // lock again, so they never send from inside it.
                         if let Some(hook) = &self.acts {
+                            // A read while no page is attached is the core's to answer (item 222), rather than wait in the
+                            // reload queue past the phone's deadline. With a page attached the page answers it, as before.
+                            if self.page.is_none() {
+                                if let Some(reads) = hook.reads.as_ref().filter(|r| r.ready()) {
+                                    if let Some(request) = crate::remote_reads::claim(&message) {
+                                        let reply = (hook.reply)(stream, id);
+                                        if let Some(answer) = reads.take(&proved, &request, reply) {
+                                            let _ = self.page_message(stream, id, &answer, road, sessions);
+                                        }
+                                        return;
+                                    }
+                                }
+                            }
                             if let Some(request) = crate::remote_sim_acts::claim(&message) {
                                 let reply = (hook.reply)(stream, id);
                                 if let Some(answer) = hook.acts.take(&proved, stream, id, &request, reply) {
@@ -487,15 +513,18 @@ impl Streams {
         self.queue.clear();
         self.queue_bytes = 0;
         let mut table = sessions.lock_or_recover();
-        let gone: Vec<Stream> = self.streams.drain().map(|(_, s)| s).collect();
-        for s in &gone {
+        let gone: Vec<(u32, Stream)> = self.streams.drain().collect();
+        for (_, s) in &gone {
             if let Some(id) = s.session() {
                 table.close(id);
             }
         }
         drop(table);
-        for s in &gone {
+        for (stream, s) in &gone {
             self.pairing_gone(s);
+            if let Some(id) = s.session() {
+                self.views_gone(*stream, id);
+            }
         }
     }
 

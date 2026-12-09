@@ -42,5 +42,5 @@ export const ctl = {
   "ctl.skip.busy": "Bypass starts the lane again: wait for the turn to end, or stop it, then turn it on.",
   "ctl.skip.kept": "Bypass is not offered for a lane kept running in the background.",
   "ctl.skip.fresh": "Send a first message, then turn on Bypass: it starts the lane again on its conversation.",
-  "ctl.skip.notStarted": "Bypass was not turned on: {error} You can try again.",
+  "ctl.skip.notStarted": "Bypass was not turned on. You can try again. Reason: {error}",
 };

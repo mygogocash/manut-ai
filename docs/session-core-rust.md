@@ -509,6 +509,20 @@ need nothing in the outbox: they come back with the replay (item 267), which hol
 queue in the core, and the page posting Start helpers, a reach and a workflow's next step; the line about other follow-ups stays until
 they are in. The decisions are in `docs/decisions/218b-leftovers.md`.
 
+**What row 218c built (9 Dec 2026): a mock core for the browser specs.** `src/sessions/mockCore.ts`, wired from `host.mock.ts` only
+when a spec sets `__manutMockCore`, answers what the page reads from the core with the Rust core's own rules: `chatList` and
+`chatAdopt` (the chat's record replayed between `session.kept` and `session.live`, every event marked a replay, an exit after
+`session.live`, refused while a page listens), the journal with its sequence and cursor (`journalRead`, `journalPrune`; the person's
+message and every event but a `delta` or a replay), the outbox (`outboxTake` with `again`, `outboxDone`; the finished mark, the title,
+the branch, a title run for an answer that finished, and a `pull_link` carrying the turn's `gh pr create` or `glab mr create`
+commands) and the notice of a turn end, given once (`chatNotice`, `takeNotice` in `sessions.ts`). The core's process state lives in the
+tab's storage, so a reload keeps it and `__manutMockCoreRestart` plus a reload drops it as an app restart does; the journal lives in
+local storage and survives both. `e2e/mock-core.spec.ts` draws a chat through a reload, through a turn that ended while no page
+listened (`__manutMockCoreAway`) and through a restart. The mock differs from the Rust core where a browser page cannot read the
+difference: no running turn survives a reload, no `core_sessions` table, no `core_subscribe`, no acting effect or card, no Rewind point
+and no `core_answer` receipt. Each difference and each limit is a row in `docs/decisions/218c-mock-core.md`. The start-time measure on
+a built app is in the next section.
+
 **What row 221 built (4 Dec 2026), a first slice: a main reload no longer closes a lane's window.** The shell keeps the second window for
 the next page of main when it shows a lane that came up (`Registry::carry_secondary`, `OwnerStart::Carried` in `windows.rs`): the old page's
 mailbox is settled as 163m settles it, what it published is dropped, and the registration stays ready under the new owner epoch. The
@@ -718,7 +732,18 @@ applies.
 
 | Build | Cold or warm | First paint | Session list | Continuing chats' first events |
 | --- | --- | --- | --- | --- |
-| | | | | |
+| Release build of `e02a76ac4` (`pnpm tauri build --bundles app`, no updater files), no row's move built yet beyond 218b; Apple M5 Max, 36 GiB, macOS 27.2.1; a fresh throw-away home folder; launch 1 of 3 | First launch of a new home, the app not run since the build; not a cold start after a login | 148 ms (the load began 869 ms after the process started, so 1,017 ms from the process's start) | Not read: the app opens on Home, and the list is told only when the Code page draws it | None: a new home has no chat to continue |
+| Same build and home; launch 2 of 3 | Warm: started again 21 s after the first | 157 ms (load began at 197 ms, so 354 ms) | Not read | None |
+| Same build and home; launch 3 of 3 | Warm | 147 ms (load began at 220 ms, so 367 ms) | Not read | None |
+
+How the three were taken (item 218c, 9 Dec 2026): the app was built from `apps/desktop` and started from its bundle's own binary three
+times, each with `HOME` set to an empty folder made for it, so its counters and its sessions never touched the
+owner's `~/.manut/measures.json` (a changed `HOME` does not move the macOS keychain, which the app did not need to read to paint; it was not checked), and each run was ended after 18 s. The numbers are read from that folder's `.manut/measures.json`, the file
+Settings, Report a problem reads (`measures_read`), whose `firstPaintMs` is from the load beginning and `beganMs` from the process's start.
+The session list's number and each continuing chat's are `null` and empty, and can be read only with a person at the window: the list is
+told when the Code page draws it, which takes a press, and a continuing chat needs a chat the earlier run left (a kept lane or a chat of
+the app's own process) and an agent signed in, which a helper does not set up on the owner's Mac (the helper's rules: no clicking in
+another app, no spending the owner's plan). What would read them is step 3 above on the owner's Mac, or on the Paradev Mac with the owner's go.
 
 *A phone with the window hidden* (step 4; paste the printed table)
 

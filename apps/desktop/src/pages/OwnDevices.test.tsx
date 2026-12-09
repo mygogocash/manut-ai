@@ -160,6 +160,19 @@ describe("the owner's own devices", () => {
     expect(q("own-error")?.textContent).toBe(t("wsx.dev.notSignedOut"));
   });
 
+  it("says nothing changed when another device is signing this one out, and reads the list again", async () => {
+    draw(A);
+    await answer("workspace.devices", list(A, "phone"));
+    press(q("own-sign-out"));
+    press(q("own-yes"));
+    await refuse("workspace.signOutDevice", "sign_out_busy");
+    expect(q("own-error")?.textContent).toBe(t("wsx.dev.failedChange"));
+    expect(pending.filter((p) => p.op === "workspace.devices")).toHaveLength(1);
+    // The list read again shows what the workspace holds now.
+    await answer("workspace.devices", list(A, "phone"));
+    expect(ids()).toEqual(["here", "phone"]);
+  });
+
   it("says it could not confirm a lost answer and reads the list again", async () => {
     draw(A);
     await answer("workspace.devices", list(A, "phone"));

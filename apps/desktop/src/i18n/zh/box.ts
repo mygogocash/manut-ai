@@ -37,7 +37,7 @@ export const box: Record<keyof typeof en, string> = {
   "box.skip.after": "此聊天只询问一次。新聊天以及应用重启后的此聊天都以 Ask 开始。",
   "box.skip.refused": "只有在此聊天自己的审批菜单中通过卡片确认后，才会开启 Bypass。",
   "box.bypassBusy": "Bypass 会重新启动此聊天：请等回答结束或停止它，然后再开启。",
-  "box.bypassNot": "未能开启 Bypass：{error} 你可以再试一次。",
+  "box.bypassNot": "未能开启 Bypass。你可以再试一次。原因：{error}",
   "box.notChanged": "未更改：{error}",
   "box.group": "聊天输入框",
   "box.after": "从主页发送后",

@@ -126,6 +126,22 @@ test("Rename, Download and Delete… on an item, by keyboard, through the remova
   expect(api).toEqual([]);
 });
 
+test("deleting the only item under a chosen chip gives focus to Show all, never leaves it on the page", async ({ page }) => {
+  await openSheet(page);
+  // The sample has one sheet: with the Sheet chip chosen, its delete leaves the chip matching nothing.
+  await page.locator('[data-testid="made-chip"][data-chip="sheet"]').click();
+  await expect(page.getByTestId("made-item")).toHaveCount(1);
+  await page.getByTestId("made-item").focus();
+  await page.keyboard.press("Enter");
+  await pick(page, "delete");
+  await page.getByTestId("made-ask-no").focus();
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("made-change-note")).toHaveText("Deleted.");
+  await expect(page.getByTestId("made-nomatch")).toBeVisible();
+  await expect(page.getByTestId("made-showall")).toBeFocused();
+});
+
 test("Download saves what Copy gives through the shell's save command", async ({ page }) => {
   // The stand-in shell answers its save dialog as the person saving.
   await page.addInitScript(() => {

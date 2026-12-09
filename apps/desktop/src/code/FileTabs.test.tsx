@@ -67,7 +67,11 @@ describe("the question a tab with unsaved edits asks", () => {
     expect(store.closed).toEqual([]);
     expect(heldBuffer("/lane", "a.ts")).toBe(flow);
     expect(flow.get().text).toBe("my draft");
-    expect(host.querySelector('[role="alert"]')?.textContent).not.toBe("");
+    expect(host.querySelectorAll('[role="alert"]')).toHaveLength(1);
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe("Couldn't save a.ts. It's still open, with your changes. Try saving again.");
+    // the question is gone and focus is back on the tab the person can try again from
+    expect(q("lane-file-tab-ask")).toBeNull();
+    expect(document.activeElement).toBe(host.querySelector('[role="tab"]'));
   });
 
   it("ends the edit session and lets the buffer go once Save and close has saved", async () => {

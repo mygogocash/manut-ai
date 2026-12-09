@@ -38,7 +38,7 @@ export const box = {
   "box.skip.after": "Asked once for this chat. A new chat, and this chat after the app restarts, start in Ask.",
   "box.skip.refused": "Bypass is turned on only from this chat's own approval menu, after its card.",
   "box.bypassBusy": "Bypass starts this chat again: wait for the answer to finish, or stop it, then turn it on.",
-  "box.bypassNot": "Bypass was not turned on: {error} You can try again.",
+  "box.bypassNot": "Bypass was not turned on. You can try again. Reason: {error}",
   "box.notChanged": "Not changed: {error}",
   "box.group": "Chat box",
   "box.after": "After sending from Home",

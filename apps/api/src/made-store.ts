@@ -311,6 +311,9 @@ function remove(kv: SyncKvStorage, tenant: string, id: string, owner: string, ap
   if (!record) return { status: 404, body: { error: "not_found" } };
   if (permission.detail.name !== record.name) return { status: 409, body: { error: "made_changed" } };
   kv.put(madeRemoval.key(tenant, approval), madeRemoval.consumed(permission.stored, now));
+  // The owner may have opened more than one ask for this item: each holds the name, and only the consumed one was blanked.
+  // The others keep their decisions and replay markers and lose the words, so the deleted name does not outlive the item.
+  madeRemoval.forgetWords(kv, tenant, id);
   kv.delete(keys.record(tenant, id));
   kv.delete(keys.body(tenant, id));
   auditPutSync(kv, tenant, actor ? { actor, action: "made.removed", subject: { madeId: id }, outcome: "ok" } : null, "made.removed");

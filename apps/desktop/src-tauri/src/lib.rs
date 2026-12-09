@@ -25,6 +25,7 @@ mod dsh_chat;
 mod fg;
 mod frame_hook;
 mod folder_open;
+mod folder_read;
 mod gh_me;
 mod git_branch;
 mod git_moved;
@@ -88,6 +89,7 @@ mod remote_gate;
 mod remote_passkey;
 mod remote_pairing;
 mod remote_sim_acts;
+mod remote_reads;
 #[cfg(all(test, unix))]
 mod pty_bench;
 mod pty_open;
@@ -3149,7 +3151,7 @@ pub fn run() {
             // One set of simulators for the Code page's band and for a paired phone's acts, which the shell answers itself
             // (item 206i, remote_sim_acts.rs), so both see the same starts and stops.
             let sims = Arc::new(simulators::Simulators::real());
-            remote_sim_acts::install(sims.clone());
+            remote_sim_acts::install(sims.clone(), app.handle().clone());
             app.manage(sims);
             // Item 206k: a pairing cut off between its keychain write and its last word left its phone pending; that phone was
             // never told it paired, so it is cleared here, off the main thread. A sweep that fails leaves it pending (never
@@ -3251,6 +3253,8 @@ pub fn run() {
             // the page's work raised in the outbox
             let outbox = Arc::new(session_core::outbox::Outbox::default());
             chats.set_turn_end(Arc::new(session_core::turn_end::TurnEnd::new(outbox.clone(), Some(Box::new(turn_files::end_now)))));
+            // a paired phone's list, open and catch-up are answered from the core while no page is attached (item 222)
+            remote_reads::install(chats.clone(), journal.clone(), table.clone());
             app.manage(Shell {
                 logins: accounts::Logins::new(),
                 sessions: Sessions::for_app(user_home().unwrap_or_default()),
@@ -3751,6 +3755,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         voice::voice_stop,
         computer::computer_status,
         computer::computer_open,
+        folder_read::folder_probe,
         computer::snap::snapshot_settings,
         computer::snap::snapshot_set,
         computer::snap::snapshot_listen,
@@ -3767,6 +3772,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         simulators::simulators_erase,
         simulators::simulators_picture,
         simulators::simulators_input,
+        remote_sim_acts::views::remote_sim_holds,
         local_door::local_door_on,
         local_door::local_door_off,
         local_door::local_door_devices,
