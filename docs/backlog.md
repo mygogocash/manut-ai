@@ -6,16 +6,15 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 2, ready to build 1, waiting on another item 5, waiting on the owner 24, later 21, parked 4.
+In flight 1, ready to build 1, waiting on another item 5, waiting on the owner 24, later 21, parked 4.
 
-## In flight (2)
+## In flight (1)
 
 Started on a branch and not merged; the lead reviews each before it merges.
 
 | Item | Branch | What | Model |
 | --- | --- | --- | --- |
 | 221c | `feat/window-acts-core` | What 221b left (`docs/decisions/221b-window-core-rest.md`): the second window's commands sent to the core (an ask answered in the window through `core_answer` and ... | Opus |
-| 222b | `feat/phone-acts-core` | What 222 left (`docs/decisions/222-phone-reads-core.md`): the phone's Allow, No, answers and Stop answered in the shell while no page is attached (the passkey checked ... | Opus |
 
 ## Ready to build (1)
 
