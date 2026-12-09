@@ -248,8 +248,11 @@ pub struct Acts {
 /// `simulator`, and a `view_input` or `view_close` of a view this shell names (`views::VIEW_PREFIX`). Anything else, a
 /// preview's view included, goes to the page as before.
 pub fn claim(message: &[u8]) -> Option<Value> {
-    // Cheap first: a message that names neither `sim_` nor `view_` anywhere is never parsed here.
-    if !message.windows(4).any(|w| w == b"sim_") && !message.windows(5).any(|w| w == b"view_") {
+    // Cheap first: a message that names neither `sim_` nor `view_` anywhere is never parsed here. A message holding any JSON
+    // escape of the form backslash-u is parsed whatever it seems to name, since the escape can spell either name, and a
+    // name that reached the page that way would skip the shell's checks and limits (CodeRabbit on #908).
+    let escaped = message.windows(2).any(|w| w == [b'\\', b'u']);
+    if !escaped && !message.windows(4).any(|w| w == b"sim_") && !message.windows(5).any(|w| w == b"view_") {
         return None;
     }
     let value: Value = serde_json::from_slice(message).ok()?;

@@ -339,6 +339,25 @@ fn only_a_message_named_sim_is_claimed_and_everything_else_goes_to_the_page() {
     }
 }
 
+/// A name spelled with JSON escapes is the same name once decoded, so it meets the shell's checks and limits too and never
+/// reaches the page (CodeRabbit on #908).
+#[test]
+fn a_name_spelled_with_escapes_is_claimed_as_the_plain_one() {
+    // `%` stands for the backslash, so each case reads as the escape it holds: `%u0073` is the letter s.
+    let escape = |text: &str| text.replace('%', &char::from(92).to_string()).into_bytes();
+    for escaped in [
+        escape(r#"{"t":"%u0073im_list","id":1}"#),
+        escape(r#"{"t":"sim%u005fpower","id":1}"#),
+        escape(r#"{"t":"%u0076iew_close","id":1,"view":"sim-1"}"#),
+        escape(r#"{"t":"%u0076iew%u005fclose","id":1,"view":"%u0073im-1"}"#),
+    ] {
+        let plain: Value = serde_json::from_slice(&escaped).unwrap();
+        assert_eq!(claim(&escaped), claim(&serde_json::to_vec(&plain).unwrap()), "{}", String::from_utf8_lossy(&escaped));
+        assert!(claim(&escaped).is_some(), "{}", String::from_utf8_lossy(&escaped));
+    }
+    assert!(claim(&escape(r#"{"t":"%u006cist","id":1}"#)).is_none(), "an escaped name that is not the shell's still goes to the page");
+}
+
 // --- A listing -----------------------------------------------------------------------------------------------------------
 
 #[test]
