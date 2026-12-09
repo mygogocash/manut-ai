@@ -31,6 +31,7 @@ import { NO_SKIPS, type ImportFound } from "../importPast/offer";
 import type { KeyEvent, KeyTest, OwnKeyHost, Provider } from "../runtime/ownKey";
 import type { BuddyLine } from "../runtime/mock/buddy";
 import type { ChatInput, ChatEvent, PastChat, ConvState, PastMsg, BuddyChatInput, BuddyHost, TitleRequest, TitleWords, SessionHost } from "./host";
+import { CORE_AGENTS, MockCore } from "./mockCore";
 
 // ---- mock (browser, e2e) --------------------------------------------------------------------
 
@@ -105,7 +106,10 @@ export interface MockCall {
     | "daemon.adopt"
     | "daemon.stopAll"
     | "daemon.set"
-    | "daemon.quit";
+    | "daemon.quit"
+    | "outbox.take"
+    | "outbox.done"
+    | "notice.take";
   /** editor: the id of the editor the folder `cwd` was opened in */
   editor?: string;
   /** daemon.stopAll: the number the card named; daemon.quit: the answer and whether it was saved; daemon.set: what it set */
@@ -263,6 +267,14 @@ export interface MockDaemon {
 }
 
 export type MockGlobals = MockTurnGlobals & LocalKeepGlobals & {
+  /** e2e (item 218c): the host has a core of its own (`mockCore.ts`): Claude Code and Codex chats are recorded, a reload takes them up
+   *  again, and the journal and outbox answer as the app's process does. Off, the host has none, as before. */
+  __manutMockCore?: boolean;
+  /** e2e: what the agents of session `session` said while no page listened (a turn that ended during a reload), recorded as the
+   *  core's recorder records it and sent to nobody. Set by the host when the core is on. */
+  __manutMockCoreAway?: (session: string, events: ChatEvent[]) => void;
+  /** e2e: the app's process starts again: what the core held in memory is gone, its files stay. Takes effect at the next load. */
+  __manutMockCoreRestart?: () => void;
   /** e2e: the mock terminal helper (item 153f); none = the shell says nothing of one, as an older shell does */
   __manutMockDaemon?: MockDaemon;
   /** e2e: the shell asks at a quit (`daemon-quit-ask`): calls what listens, with how many terminals and agents run */
@@ -496,7 +508,58 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
       /* no storage */
     }
   }
-  constructor(private g: MockGlobals = globalThis as MockGlobals) {}
+  /** The mock core (item 218c), only when a spec turned it on; every method of the host that reads it is set here, so a host without
+   *  one has none, as the page expects of a host with no core. */
+  private core?: MockCore;
+  chatList?: SessionHost["chatList"];
+  chatAdopt?: SessionHost["chatAdopt"];
+  outboxTake?: SessionHost["outboxTake"];
+  outboxDone?: SessionHost["outboxDone"];
+  journalRead?: SessionHost["journalRead"];
+  journalPrune?: SessionHost["journalPrune"];
+  chatNotice?: SessionHost["chatNotice"];
+  constructor(private g: MockGlobals = globalThis as MockGlobals) {
+    if (!g.__manutMockCore || typeof sessionStorage === "undefined" || typeof localStorage === "undefined") return;
+    const core = new MockCore(sessionStorage, localStorage);
+    this.core = core;
+    g.__manutMockCoreAway = (session, events) => {
+      const id = core.chatOf(session);
+      if (id !== undefined) for (const ev of events) core.record(id, ev, true);
+    };
+    g.__manutMockCoreRestart = () => MockCore.restart(sessionStorage);
+    this.chatList = async () => core.list();
+    this.chatAdopt = async (id, session, onEvent) => {
+      const replay = core.adopt(id, session, onEvent);
+      // the replay comes first, before the call returns, as the shell sends it; the chat then goes on live through the core's recorder
+      for (const ev of replay) onEvent(ev);
+      const at = core.where(id)!;
+      const chat = new MockChat(at.agent as AgentId, (ev) => this.coreEmit(id, ev), core.agentSession(id), at.cwd, { seq: core.lastMessage(id) });
+      this.chats.set(id, chat);
+      return id;
+    };
+    // what the page takes from the core is logged by id, never by content, so a spec sees exactly which work each page ran
+    this.outboxTake = async (session, again) => {
+      const got = core.outboxTake(session, again);
+      this.log({ op: "outbox.take", session, keep: got.map((e) => e.id) });
+      return got;
+    };
+    this.outboxDone = async (ids) => {
+      this.log({ op: "outbox.done", keep: [...ids] });
+      core.outboxDone(ids);
+    };
+    this.journalRead = async (session, before) => core.journalRead(session, before);
+    this.journalPrune = async (keep) => core.journalPrune(keep);
+    this.chatNotice = async (id, seq) => {
+      const notice = core.takeNotice(id, seq);
+      this.log({ op: "notice.take", id, size: seq, answer: notice ? "given" : "none" });
+      return notice;
+    };
+  }
+  /** An event of a recorded chat's agent: the core records it, and sends it to the page that listens. */
+  private coreEmit(id: number, ev: ChatEvent) {
+    if (ev.event === "exit") this.core?.exit(id, typeof ev.code === "number" ? ev.code : null, typeof ev.error === "string" ? ev.error : "");
+    else this.core?.record(id, ev);
+  }
 
   private turns?: TurnFilesHost;
   /** Pretend folders and their snapshots (turnFiles.ts), made the first time a session keeps one. */
@@ -523,6 +586,8 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
     this.adopted.clear();
     for (const c of this.chats.values()) c.stop();
     this.chats.clear();
+    // the chats a page takes up again stay in the core, every other chat is closed, as `chat_close_all` closes them (item 218c)
+    this.core?.closeAll(keep ?? []);
   }
   async daemonEnabled() { return this.g.__manutMockDaemonOn === true; }
   async agents(): Promise<AgentInfo[]> {
@@ -1073,7 +1138,9 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
     // as `try_attach_lane` when the helper is asked and its list or attach fails partway: the start fails with the shell's own words
     if (session && keptInHelper(agent) && this.g.__manutMockDaemonOn && !this.g.__manutMockLaneUnreachable && this.g.__manutMockLaneFails) throw new Error(this.g.__manutMockLaneFails);
     if (fork) mode = agent === "claude" ? "default" : "ask";
-    const id = ++this.next;
+    // a Claude Code or Codex chat of a SESSIONS row is the core's to record, with an id the core gives (item 218c)
+    const recorded = !!this.core && !!session && CORE_AGENTS.includes(agent) && !fork && !(session && keptInHelper(agent) && this.g.__manutMockDaemonOn);
+    const id = recorded ? this.core!.nextId() : ++this.next;
     this.log({ op: "chat.start", id, agent, cwd, ...(resume ? { resume } : {}), ...(account ? { account } : {}), ...(session ? { session } : {}), ...(mode ? { mode } : {}), ...(fork ? { fork } : {}) });
     // as the shell's `start_lane_with`: a session still kept by the helper is handed back by any
     // start of that session, never started beside it; only an adoption-only start fails when there is none. A helper that cannot be
@@ -1097,7 +1164,8 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
     // as the shell's `start_bypass` (item 355): a mode that skips every ask starts only Claude Code's Bypass, on the lane's own
     // conversation, never a copy and never a kept lane; Codex's Full access is never a start's mode
     if (skipsEveryAsk(agent, mode) && (agent !== "claude" || !resume || fork || savedKept)) throw new Error(`${mode} is turned on only from the lane's own approval menu in the main window, and never at a start`);
-    const c = new MockChat(agent, onEvent, fork ? undefined : resume, cwd, {
+    if (recorded) this.core!.start(agent, session!, onEvent, cwd);
+    const c = new MockChat(agent, recorded ? (ev) => this.coreEmit(id, ev) : onEvent, fork ? undefined : resume, cwd, {
       mode: mode ?? MOCK_CAREFUL[agent],
       fork,
       noChat: !!this.g.__manutMockNoChat?.includes(agent),
@@ -1123,6 +1191,9 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
     }
     const c = this.chats.get(id);
     if (!c) throw new Error("no such session");
+    // the person's message joins the journal before the agent can answer it (`ChatSessions::input`); one the chat refuses is dropped
+    // by its `message.dropped`, as the page's fold reads it
+    if (input.kind === "send" && input.id) this.core?.userMessage(id, input.text, input.id);
     c.input(input);
   }
   async chatClose(id: number) {
@@ -1130,6 +1201,7 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
     if (this.keptChats.delete(id)) return;
     this.chats.get(id)?.stop();
     this.chats.delete(id);
+    this.core?.close(id);
   }
 
   // ---- Buddy's chat: the same stand-in agent, on a list of its own, as the shell keeps Buddy's chats apart --------
@@ -2222,8 +2294,10 @@ class MockChat {
     private emit: (ev: ChatEvent) => void,
     resume?: string,
     private cwd = "",
-    private how: { fork?: boolean; noChat?: boolean; gone?: boolean; unguarded?: boolean; signedOut?: boolean; suggest?: string; mode?: string; mcp?: { name: string; status: string }[] } = {},
+    private how: { seq?: number; fork?: boolean; noChat?: boolean; gone?: boolean; unguarded?: boolean; signedOut?: boolean; suggest?: string; mode?: string; mcp?: { name: string; status: string }[] } = {},
   ) {
+    // a chat taken up after a reload goes on numbering its answers where the process before it stopped, as one agent process does
+    this.seq = how.seq ?? 0;
     this.model = MOCK_MODELS[agent]?.[0]?.label ?? agentDef(agent).label;
     this.session = resume ?? `${agent}-mock-${Math.random().toString(16).slice(2, 10)}-0000-0000-000000000000`;
     if (agent === "claude" && !resume) this.session = "11111111-2222-4333-8444-555555555555";

@@ -509,6 +509,20 @@ need nothing in the outbox: they come back with the replay (item 267), which hol
 queue in the core, and the page posting Start helpers, a reach and a workflow's next step; the line about other follow-ups stays until
 they are in. The decisions are in `docs/decisions/218b-leftovers.md`.
 
+**What row 218c built (9 Dec 2026): a mock core for the browser specs.** `src/sessions/mockCore.ts`, wired from `host.mock.ts` only
+when a spec sets `__manutMockCore`, answers what the page reads from the core with the Rust core's own rules: `chatList` and
+`chatAdopt` (the chat's record replayed between `session.kept` and `session.live`, every event marked a replay, an exit after
+`session.live`, refused while a page listens), the journal with its sequence and cursor (`journalRead`, `journalPrune`; the person's
+message and every event but a `delta` or a replay), the outbox (`outboxTake` with `again`, `outboxDone`; the finished mark, the title,
+the branch, a title run for an answer that finished, and a `pull_link` carrying the turn's `gh pr create` or `glab mr create`
+commands) and the notice of a turn end, given once (`chatNotice`, `takeNotice` in `sessions.ts`). The core's process state lives in the
+tab's storage, so a reload keeps it and `__manutMockCoreRestart` plus a reload drops it as an app restart does; the journal lives in
+local storage and survives both. `e2e/mock-core.spec.ts` draws a chat through a reload, through a turn that ended while no page
+listened (`__manutMockCoreAway`) and through a restart. The mock differs from the Rust core where a browser page cannot read the
+difference: no running turn survives a reload, no `core_sessions` table, no `core_subscribe`, no acting effect or card, no Rewind point
+and no `core_answer` receipt. Each difference and each limit is a row in `docs/decisions/218c-mock-core.md`. The start-time measure on
+a built app is in the next section.
+
 **What row 221 built (4 Dec 2026), a first slice: a main reload no longer closes a lane's window.** The shell keeps the second window for
 the next page of main when it shows a lane that came up (`Registry::carry_secondary`, `OwnerStart::Carried` in `windows.rs`): the old page's
 mailbox is settled as 163m settles it, what it published is dropped, and the registration stays ready under the new owner epoch. The

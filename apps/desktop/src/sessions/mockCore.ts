@@ -1,0 +1,437 @@
+// A stand-in for the app's session core (`src-tauri/src/session_core/`, `agent_chat/adopt.rs`) for the browser specs' mock host (item
+// 218c). It answers what the page reads from the core with the Rust core's own rules: a chat's record that a later page takes up as a
+// replay, the journal with its sequence and cursor, the outbox of a turn end's work, and the notice of a turn end that is given once.
+// What the Rust core keeps in the app's process lives here in `process` (the page's tab storage: a reload keeps it, as a reload keeps
+// the app's process, and `restart` drops it, as a restart does); what it keeps in files lives in `disk` (the page's local storage: both
+// a reload and a restart keep it, as they keep `~/.manut/journal/`). The differences from the Rust core are in
+// `docs/decisions/218c-mock-core.md`; every number here is a named limit, with its behaviour at it.
+import { maskSecrets } from "../lib/secrets";
+import type { ChatEvent, HeldChat } from "./host";
+import type { Entry } from "./journalProtocol.gen";
+import type { Effect, Kind } from "./outbox.gen";
+import type { TurnNotice } from "./turnNotice";
+
+/** Where the core's process state is kept (the page's tab storage) and where its files are (the page's local storage). */
+export const CORE_PROCESS_KEY = "__manutMockCoreProcess";
+export const CORE_DISK_KEY = "__manutMockCoreJournal";
+
+/** Entries a session's journal keeps; past it the oldest go, as the file's bound drops them, and the sequence goes on. */
+export const MOCK_JOURNAL_ENTRIES = 200;
+/** Sessions the journal keeps a file for; an event of one more is not kept (and says so on the console), never another's dropped. */
+export const MOCK_JOURNAL_SESSIONS = 32;
+/** Entries one `journal_read` returns, newest first up to this many, so a long journal is read page by page. */
+export const MOCK_JOURNAL_PAGE = 50;
+/** Chat records the process holds; a start past it is refused, as a process past its chats cannot start one. */
+export const MOCK_CHATS = 16;
+/** Events a chat's record keeps (the Rust record's byte bound, counted in events); past it the oldest go, the chat says its history is
+ *  missing, and only its open asks and turn ends are kept apart from the bound. */
+export const MOCK_CHAT_EVENTS = 300;
+/** Turn ends kept apart from the bound whose work the outbox still holds. */
+export const MOCK_HELD_ENDS = 8;
+/** Turn ends' notices no page took; past it the oldest go. */
+export const MOCK_NOTICES = 8;
+/** How much of a turn's last message a notice keeps, in UTF-16 units. */
+export const MOCK_NOTICE_TEXT = 2_000;
+/** Effects one session holds in the outbox; past it the oldest go (each only reads or records, so it is the one to lose). */
+export const MOCK_SESSION_EFFECTS = 64;
+/** Commands one turn's pull request link carries, and how much of each one's output (from its end, in UTF-16 units). */
+export const MOCK_PULL_COMMANDS = 8;
+export const MOCK_PULL_OUTPUT = 4_096;
+
+/** The agents whose chats the core records and the page takes up again (`Adapter::adoptable`). */
+export const CORE_AGENTS: readonly string[] = ["claude", "codex"];
+
+export interface KeyStore {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+}
+
+interface ChatRec {
+  id: number;
+  session: string;
+  agent: string;
+  cwd: string;
+  /** a page listens on it now; a page that loads detaches it */
+  attached: boolean;
+  exit: { code: number | null; error: string } | null;
+  /** the ordinal of the last recorded event: `chat_seq` of a message and a turn end */
+  seq: number;
+  events: { n: number; e: ChatEvent }[];
+  dropped: boolean;
+  asks: Record<string, { n: number; e: ChatEvent }>;
+  ends: { n: number; e: ChatEvent }[];
+  notices: { n: number; notice: TurnNotice }[];
+  said: string;
+  pulls: ChatEvent[];
+}
+
+interface Held {
+  id: string;
+  session: string;
+  turn: number;
+  kind: Kind;
+  outcome: string;
+  /** the page (`pageSeq`) that took it, or 0 while it waits */
+  page: number;
+  payload: unknown;
+}
+
+interface Process {
+  started: string;
+  cursor: number;
+  pageSeq: number;
+  nextChat: number;
+  chats: ChatRec[];
+  effects: Held[];
+}
+
+type Journal = Record<string, { seq: number; entries: Entry[] }>;
+
+const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n) : s);
+const isAsk = (kind: string) => kind === "approval.request" || kind === "clarify.request";
+/** The id of a SESSIONS row (`s<digits>`), the only name a journal file has. */
+const validSession = (s: string) => /^s\d{1,12}$/.test(s);
+
+/** Mask every string of `v` but an id's, as item 205's masker is applied to each journal entry. */
+function masked(v: unknown, key = ""): unknown {
+  if (typeof v === "string") return key === "event" || key === "id" || key === "request_id" || key === "daemon_event" ? v : maskSecrets(v);
+  if (Array.isArray(v)) return v.map((x) => masked(x, key));
+  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, masked(x, k)]));
+  return v;
+}
+
+/** `turn_end::pull_candidate`: a command that ran with `gh pr create` or `glab mr create` among its words, and the end of its output. */
+export function pullCandidate(e: ChatEvent): ChatEvent | null {
+  if (e.event !== "tool.end" || e.ok === false || e.declined === true) return null;
+  const command = typeof e.command === "string" ? e.command : "";
+  const words = command.split(/[\s;&|()]+/).filter(Boolean);
+  const opens = words.some((_, i) => (words[i] === "gh" && words[i + 1] === "pr" && words[i + 2] === "create") || (words[i] === "glab" && words[i + 1] === "mr" && words[i + 2] === "create"));
+  if (!opens) return null;
+  const output = typeof e.output === "string" ? e.output : "";
+  return { event: "tool.end", command, output: output.slice(Math.max(0, output.length - MOCK_PULL_OUTPUT)) };
+}
+
+const READS: readonly Kind[] = ["finished", "agent_title", "branch", "title_run", "test_lines", "pull_link"];
+
+export class MockCore {
+  private proc: Process;
+  /** What a live page is sent: set while a page listens, as a chat's channel is. */
+  private out = new Map<number, (ev: ChatEvent) => void>();
+
+  constructor(
+    private process: KeyStore,
+    private disk: KeyStore,
+    private now: () => number = Date.now,
+  ) {
+    this.proc = this.load();
+    // a page loaded: the chats the last page listened on are let go of, and what it took from the outbox and never finished waits again
+    // (`Page::detach`, `Outbox::page_gone`)
+    this.proc.pageSeq += 1;
+    for (const c of this.proc.chats) c.attached = false;
+    this.releaseOlderPages();
+  }
+
+  private load(): Process {
+    try {
+      const raw = this.process.getItem(CORE_PROCESS_KEY);
+      const p = raw ? (JSON.parse(raw) as Process) : null;
+      if (p && typeof p.started === "string" && Array.isArray(p.chats) && Array.isArray(p.effects)) return p;
+    } catch {
+      /* a record that does not parse is a process that began again */
+    }
+    return { started: `run-${Math.random().toString(16).slice(2, 10)}`, cursor: 0, pageSeq: 0, nextChat: 0, chats: [], effects: [] };
+  }
+  private save() {
+    try {
+      this.process.setItem(CORE_PROCESS_KEY, JSON.stringify(this.proc));
+    } catch {
+      /* no storage: the core then holds nothing past this page */
+    }
+  }
+  /** The app's process starting again: what it held in memory is gone, what it wrote to files stays. */
+  static restart(process: KeyStore): void {
+    process.removeItem(CORE_PROCESS_KEY);
+  }
+
+  // ---- the journal (`session_core/journal.rs`) ---------------------------------------------------------------------
+  private readDisk(): Journal {
+    const raw = this.disk.getItem(CORE_DISK_KEY);
+    if (!raw) return {};
+    // a file that exists and does not parse is an error, never an empty journal (the Rust read's rule)
+    const j = JSON.parse(raw) as Journal;
+    if (!j || typeof j !== "object" || Array.isArray(j)) throw new Error("the journal could not be read");
+    return j;
+  }
+
+  /** Keep `event` of `session` and number it. Null for what is not kept: a session id that is none of the page's, a streamed `delta`,
+   *  a replay (the journal holds it already), or a session past `MOCK_JOURNAL_SESSIONS`. */
+  private append(session: string, event: ChatEvent): Entry | null {
+    if (!validSession(session) || typeof event.event !== "string" || event.event === "delta" || event.replay === true) return null;
+    let j: Journal;
+    try {
+      j = this.readDisk();
+    } catch {
+      // not a new journal: starting one over a file that could not be read would number the next entry 1 after the file's own
+      return null;
+    }
+    const file = j[session] ?? (Object.keys(j).length < MOCK_JOURNAL_SESSIONS ? { seq: 0, entries: [] } : null);
+    if (!file) return null;
+    this.proc.cursor += 1;
+    file.seq += 1;
+    const entry: Entry = { cursor: this.proc.cursor, session, seq: file.seq, at: this.now(), event: masked(event) as Entry["event"] };
+    file.entries.push(entry);
+    if (file.entries.length > MOCK_JOURNAL_ENTRIES) file.entries.splice(0, file.entries.length - MOCK_JOURNAL_ENTRIES);
+    j[session] = file;
+    try {
+      this.disk.setItem(CORE_DISK_KEY, JSON.stringify(j));
+    } catch {
+      return null;
+    }
+    return entry;
+  }
+
+  /** `journal_read`: the newest entries before seq `before` (all, when none), oldest first, `MOCK_JOURNAL_PAGE` at most. */
+  journalRead(session: string, before?: number): { entries: Entry[]; more: boolean } {
+    if (!validSession(session)) return { entries: [], more: false };
+    const all = this.readDisk()[session]?.entries ?? [];
+    const older = all.filter((e) => before === undefined || e.seq < before);
+    const entries = older.slice(-MOCK_JOURNAL_PAGE);
+    return { entries, more: entries.length > 0 && entries[0]!.seq > 1 };
+  }
+
+  /** `journal_prune`: forget every session not in `keep`. */
+  journalPrune(keep: readonly string[]): void {
+    const j = this.readDisk();
+    for (const k of Object.keys(j)) if (!keep.includes(k)) delete j[k];
+    this.disk.setItem(CORE_DISK_KEY, JSON.stringify(j));
+  }
+
+  // ---- chats: the record each one keeps for a page that loads later (`agent_chat/adopt.rs`) -------------------------------
+  private chat(id: number): ChatRec | undefined {
+    return this.proc.chats.find((c) => c.id === id);
+  }
+
+  /** The id the next `start` gives, so a caller can log it before the chat is made. */
+  nextId(): number {
+    return this.proc.nextChat + 1;
+  }
+
+  /** The folder and the agent's conversation id a chat was started with, for the stand-in agent a page that adopts it goes on with. */
+  where(id: number): { cwd: string; agent: string } | null {
+    const c = this.chat(id);
+    return c ? { cwd: c.cwd, agent: c.agent } : null;
+  }
+
+  /** The conversation id the agent reported for chat `id` (`session.info`'s `agent_session`), or undefined before it did. */
+  agentSession(id: number): string | undefined {
+    const c = this.chat(id);
+    for (const { e } of [...(c?.events ?? [])].reverse()) if (e.event === "session.info" && typeof e.agent_session === "string") return e.agent_session;
+    return undefined;
+  }
+
+  /** The highest `m<n>` id of an answer the chat's record holds, 0 for none: the stand-in agent a page takes the chat up with goes on from it. */
+  lastMessage(id: number): number {
+    const c = this.chat(id);
+    return Math.max(0, ...(c?.events ?? []).map(({ e }) => (e.event === "message" ? Number(/^m(\d+)$/.exec(String(e.id))?.[1]) || 0 : 0)));
+  }
+
+  /** A chat the page started for SESSIONS row `session`: its record is made and its id given. Throws past `MOCK_CHATS`. */
+  start(agent: string, session: string, deliver: (ev: ChatEvent) => void, cwd = ""): number {
+    if (this.proc.chats.length >= MOCK_CHATS) throw new Error(`the app is holding ${MOCK_CHATS} chats already`);
+    const id = ++this.proc.nextChat;
+    this.proc.chats.push({ id, session, agent, cwd, attached: true, exit: null, seq: 0, events: [], dropped: false, asks: {}, ends: [], notices: [], said: "", pulls: [] });
+    this.out.set(id, deliver);
+    this.save();
+    return id;
+  }
+
+  list(): HeldChat[] {
+    return this.proc.chats.map((c) => ({ id: c.id, session: c.session, agent: c.agent, exited: c.exit !== null }));
+  }
+
+  /** A chat's event as its recorder takes it (`Held::take`): numbered, its turn end's work raised, kept in the journal, and sent to
+   *  the page that listens (none while a page loads). Returns what was sent. */
+  record(id: number, ev: ChatEvent, away = false): ChatEvent {
+    const c = this.chat(id);
+    if (!c) return ev;
+    const e: ChatEvent = { ...ev };
+    this.append(c.session, e);
+    c.seq += 1;
+    const n = c.seq;
+    const kind = e.event;
+    if (kind === "turn.start") {
+      c.said = "";
+      c.pulls = [];
+    } else if (kind === "tool.end" && c.pulls.length < MOCK_PULL_COMMANDS) {
+      const p = pullCandidate(e);
+      if (p) c.pulls.push(p);
+    } else if (kind === "message") {
+      const text = typeof e.text === "string" ? e.text : "";
+      if (text.trim()) c.said = clip(text, MOCK_NOTICE_TEXT);
+      e.chat_seq = n;
+    } else if (kind === "turn.end") {
+      e.chat_seq = n;
+      e.outbox = this.ended(c.session, n, typeof e.outcome === "string" ? e.outcome : "", c.pulls);
+      c.pulls = [];
+      c.ends.push({ n, e: { ...e } });
+      const error = typeof e.error === "string" ? e.error : "";
+      c.notices.push({ n, notice: { outcome: String(e.outcome ?? ""), ...(error ? { error } : {}), text: c.said } });
+      c.said = "";
+      if (c.notices.length > MOCK_NOTICES) c.notices.splice(0, c.notices.length - MOCK_NOTICES);
+      this.trimEnds(c);
+    }
+    const rid = typeof e.request_id === "string" ? e.request_id : "";
+    if (isAsk(kind) && rid) c.asks[rid] = { n, e: { ...e } };
+    else if (["prompt.expired", "approval.resolved", "clarify.resolved"].includes(kind)) delete c.asks[rid];
+    c.events.push({ n, e: { ...e } });
+    if (c.events.length > MOCK_CHAT_EVENTS) {
+      c.events.splice(0, c.events.length - MOCK_CHAT_EVENTS);
+      c.dropped = true;
+    }
+    this.save();
+    if (!away && c.attached) this.out.get(id)?.(e);
+    return e;
+  }
+
+  /** The session of the chat that holds `session`, if the process has one: where a test's away events go. */
+  chatOf(session: string): number | undefined {
+    return this.proc.chats.find((c) => c.session === session)?.id;
+  }
+
+  /** The chat ended (the agent's exit): the record says so, and a page that adopts it is told. */
+  exit(id: number, code: number | null, error: string, away = false): void {
+    const c = this.chat(id);
+    if (!c) return;
+    c.exit = { code, error };
+    this.save();
+    if (!away && c.attached) this.out.get(id)?.({ event: "exit", code, error });
+  }
+
+  /** What the person sent, once the chat took it (`ChatSessions::input`): the journal alone keeps it, never the chat's record. */
+  userMessage(id: number, text: string, bubble: string): void {
+    const c = this.chat(id);
+    if (c) this.append(c.session, { event: "user.message", id: bubble, text });
+    this.save();
+  }
+
+  /** Keep only the newest `MOCK_HELD_ENDS` ends whose work the outbox holds, and every end whose notice still waits. */
+  private trimEnds(c: ChatRec) {
+    const waiting = c.notices.map((x) => x.n);
+    const holding = c.ends.map((x) => x.n).filter((n) => this.holds(c.session, n));
+    c.ends = c.ends.filter((x) => holding.includes(x.n) || waiting.includes(x.n));
+    let held = c.ends.filter((x) => holding.includes(x.n)).length;
+    c.ends = c.ends.filter((x) => {
+      if (holding.includes(x.n) && !waiting.includes(x.n) && held > MOCK_HELD_ENDS) {
+        held -= 1;
+        return false;
+      }
+      return true;
+    });
+  }
+
+  /** `chat_adopt`: the record as a replay, `session.kept` first and `session.live` last, then the exit if the chat ended. Refused while a
+   *  page listens on it. The caller then wires the chat's live events to `deliver`. */
+  adopt(id: number, session: string, deliver: (ev: ChatEvent) => void): ChatEvent[] {
+    const c = this.chat(id);
+    if (!c || c.session !== session) throw new Error("no such session");
+    if (c.attached) throw new Error("the chat is already taken up");
+    const at = (n: number) => ({ replay: true, daemon_event: `chat-${id}:${n}` });
+    const chosen: { n: number; e: ChatEvent }[] = c.dropped
+      ? [
+          ...Object.values(c.asks),
+          ...c.ends.filter((x) => this.holds(c.session, x.n) || c.notices.some((m) => m.n === x.n)),
+        ].sort((a, b) => a.n - b.n)
+      : c.events.filter(({ e }) => !isAsk(e.event) || c.asks[String(e.request_id)]?.n !== undefined);
+    const replay: ChatEvent[] = chosen.map(({ n, e }) => ({
+      ...e,
+      ...at(n),
+      // a turn end whose notice no page took: the adopting page takes it, once
+      ...(e.event === "turn.end" && c.notices.some((m) => m.n === n) ? { notice: true } : {}),
+    }));
+    c.attached = true;
+    this.out.set(id, deliver);
+    this.save();
+    const out: ChatEvent[] = [{ event: "session.kept", history_missing: c.dropped, idle: false, adopted: true, local: true }, ...replay, { event: "session.live" }];
+    if (c.exit) out.push({ event: "exit", code: c.exit.code, error: c.exit.error });
+    return out;
+  }
+
+  /** `chat_notice`: the notice of the turn end numbered `seq`, to the first page that asks and never again. */
+  takeNotice(id: number, seq: number): TurnNotice | null {
+    const c = this.chat(id);
+    const at = c?.notices.findIndex((x) => x.n === seq) ?? -1;
+    if (!c || at < 0) return null;
+    const [taken] = c.notices.splice(at, 1);
+    this.trimEnds(c);
+    this.save();
+    return taken!.notice;
+  }
+
+  /** The chat is closed: its record goes. */
+  close(id: number): void {
+    this.proc.chats = this.proc.chats.filter((c) => c.id !== id);
+    this.out.delete(id);
+    this.save();
+  }
+
+  /** A page's `reset`: every chat but those of the sessions in `keep` is closed, as `chat_close_all` closes them. */
+  closeAll(keep: readonly string[] = []): void {
+    for (const c of [...this.proc.chats]) if (!keep.includes(c.session)) this.close(c.id);
+  }
+
+  // ---- the outbox (`session_core/outbox.rs`) -----------------------------------------------------------------------------
+  /** `TurnEnd::ended`: the effects only the page can run, raised once each, and a pull link carrying the turn's commands. */
+  private ended(session: string, turn: number, outcome: string, pulls: ChatEvent[]): string[] {
+    const kinds: Kind[] = ["finished", "agent_title", "branch", ...(outcome === "done" ? (["title_run"] as Kind[]) : [])];
+    const ids = kinds.map((k) => this.raise(session, turn, k, outcome, null));
+    if (pulls.length) ids.push(this.raise(session, turn, "pull_link", outcome, { commands: pulls }));
+    return ids;
+  }
+  private raise(session: string, turn: number, kind: Kind, outcome: string, payload: unknown): string {
+    const id = `${session}:${turn}:${kind}`;
+    if (this.proc.effects.some((x) => x.id === id)) return id;
+    this.proc.effects.push({ id, session, turn, kind, outcome, page: 0, payload });
+    const mine = this.proc.effects.filter((x) => x.session === session);
+    // past the session's bound the oldest go: each only reads or records what is already so
+    for (const x of mine.slice(0, Math.max(0, mine.length - MOCK_SESSION_EFFECTS))) this.proc.effects = this.proc.effects.filter((y) => y !== x);
+    return id;
+  }
+  private holds(session: string, turn: number): boolean {
+    return this.proc.effects.some((x) => x.session === session && x.turn === turn);
+  }
+
+  /** `core_outbox_take`: what waits for `session`, each marked taken by this page before it is handed over. `again`: the last take got
+   *  no answer, so the reading work this page already holds is handed over once more. */
+  outboxTake(session: string, again = false): Effect[] {
+    const out: Effect[] = [];
+    for (const x of this.proc.effects) {
+      if (x.session !== session) continue;
+      if (x.page === 0 || (again && x.page === this.proc.pageSeq && READS.includes(x.kind))) {
+        x.page = this.proc.pageSeq;
+        out.push({ id: x.id, session: x.session, turn: x.turn, kind: x.kind, class: "reads", outcome: x.outcome, state: "taken", payload: x.payload, answer: null });
+      }
+    }
+    this.save();
+    return out;
+  }
+
+  /** `core_outbox_done`: the effects the page ran are forgotten. Unlike the Rust outbox it keeps no list of what was done: no end is
+   *  ever heard twice here (a replay is never journalled or raised again, and there is no daemon to hand an end over twice). */
+  outboxDone(ids: readonly string[]): void {
+    this.proc.effects = this.proc.effects.filter((x) => !ids.includes(x.id));
+    this.save();
+  }
+
+  /** A page's load: what the earlier page took and never finished waits again (only reads are ever raised here, which are safe to run
+   *  twice). Called by the constructor's page count: an effect taken by an older page than the current one is no longer held. */
+  releaseOlderPages(): void {
+    for (const x of this.proc.effects) if (x.page !== 0 && x.page < this.proc.pageSeq) x.page = 0;
+    this.save();
+  }
+
+  /** The greeting (`core_hello`): the process's own token and the newest cursor. */
+  hello(): { protocol: number; started: string; cursor: number; page: number } {
+    return { protocol: 1, started: this.proc.started, cursor: this.proc.cursor, page: this.proc.pageSeq };
+  }
+}
