@@ -598,6 +598,12 @@ impl ChatSessions {
         self.journaled.lock().unwrap().len()
     }
 
+    /// Chat `id`'s journal gate (a test holds it to stand for an input in flight).
+    #[cfg(test)]
+    pub(crate) fn gate_of(&self, id: u32) -> Arc<super::adopt::JournalGate> {
+        self.pages.lock().unwrap().get(&id).unwrap().journal_gate()
+    }
+
     /// Whether chat `id`'s record has let some event go past its bound (a test's wait).
     #[cfg(test)]
     pub(crate) fn history_dropped(&self, id: u32) -> bool {
@@ -686,8 +692,18 @@ impl ChatSessions {
         if !shows() {
             return LaneReceipt::refused("not_shown");
         }
-        match self.input(id, Input::Send { text: text.to_string(), images: vec![], id: command_id.to_string() }) {
+        // The checks above ran before the journal gate's wait: main's own send can hold the gate meanwhile and start a turn, and the
+        // adapter would then queue this message and answer `Sent`. So busy and `shows` are read again once the gate is ours, right
+        // before the send (rule 4); a refusal here sends nothing.
+        let late = std::cell::Cell::new(None);
+        let admit = || {
+            let why = if self.turns.is_busy(id) { "busy" } else if !shows() { "not_shown" } else { return Ok(()) };
+            late.set(Some(why));
+            Err(why.to_string())
+        };
+        match self.input_admitted(id, Input::Send { text: text.to_string(), images: vec![], id: command_id.to_string() }, &admit) {
             Ok(()) => LaneReceipt::Sent,
+            Err(_) if late.get().is_some() => LaneReceipt::refused(late.get().unwrap()),
             // the chat refused it before its agent read it (a write that failed is one the agent never got): nothing was sent
             Err(_) => LaneReceipt::refused("not_taken"),
         }
@@ -1549,6 +1565,12 @@ impl ChatSessions {
     /// ([`ChatSessions::answer`]) as one from this Mac's owner, so there is no way to an agent's ask but the one that settles
     /// once; the page sends its answers there itself (`core_answer`), with who decided and a command id of its own.
     pub fn input(&self, id: u32, input: Input) -> Result<(), String> {
+        self.input_admitted(id, input, &|| Ok(()))
+    }
+
+    /// [`ChatSessions::input`] with a last check, `admit`, read once the chat's journal gate is held and before anything is sent. An
+    /// `Err` from it sends nothing and journals nothing. A lane's own window uses it to refuse a send that a turn overtook.
+    fn input_admitted(&self, id: u32, input: Input, admit: &dyn Fn() -> Result<(), String>) -> Result<(), String> {
         // what the person sent joins the chat's journal (item 217) once the chat has taken it, since an agent's events never
         // repeat the person's message and a journal without them could not draw the chat again
         let sent = match &input {
@@ -1564,6 +1586,8 @@ impl ChatSessions {
             Some((gate, message)) => (Some(gate.hold()), Some(message)),
             None => (None, None),
         };
+        // dropping `holding` on a refusal settles the gate with no message, and what the agent said meanwhile is journalled
+        admit()?;
         let taken = self.input_now(id, input);
         #[cfg(test)]
         if let Some(f) = self.after_input.lock().unwrap().as_ref() {
@@ -1638,7 +1662,7 @@ impl ChatSessions {
     fn journal_decided(&self, id: u32, request_id: &str, ask_gen: u64, option: &str) {
         let page = self.journaled.lock().unwrap().get(&id).map(|(_, page)| page.clone());
         if let Some(page) = page {
-            page.journal_gate().record(json!({"event": "ask.decided", "request_id": request_id, "ask_gen": ask_gen, "option": option}));
+            page.journal_gate().record_in_order(json!({"event": "ask.decided", "request_id": request_id, "ask_gen": ask_gen, "option": option}));
         }
     }
 

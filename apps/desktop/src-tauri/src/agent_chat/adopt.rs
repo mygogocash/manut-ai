@@ -109,9 +109,14 @@ impl JournalGate {
         }
     }
 
-    /// Journal an event of the core's own about the chat (item 221d: an ask it decided), in order with the agent's.
-    pub(crate) fn record(&self, event: Value) {
+    /// Journal an event of the core's own about the chat (item 221d: an ask it decided), in order with the agent's. It is written
+    /// before this returns: it waits for an input being sent, then journals `event` with
+    /// what that input held back ahead of it, so a caller that acts next (delivers an answer) never acts on a decision the journal
+    /// does not hold yet. The gate is not held once this returns, so what the caller does next may record again.
+    pub(crate) fn record_in_order(self: &Arc<Self>, event: Value) {
+        let holding = self.hold();
         self.keep(event);
+        drop(holding);
     }
 
     /// An input is about to be sent. Waits while another input of the chat is being sent, which holds nothing the waiter needs,
@@ -1182,9 +1187,13 @@ mod tests {
         let late = c.answer(id, &press("card-1", Some(generation), "local:owner")).unwrap();
         assert_eq!(late, Receipt::Refused { code: "already_decided".into(), decided_by: Some("local:owner".into()), option: Some("once".into()) });
         assert!(wait_for(|| std::fs::read_to_string(&note).unwrap().lines().filter(|l| l.contains(" answered standin-ask-")).count() == 1, 10));
-        thread::sleep(Duration::from_millis(300));
-        assert_eq!(std::fs::read_to_string(&note).unwrap().lines().filter(|l| l.contains(" answered standin-ask-")).count(), 1, "one answer reached the agent");
+        // CodeRabbit on #969: closing stdin is the boundary. The agent reads its input in order, so by the time it says its input
+        // closed, any second answer sent before the close has been read and noted, and none can come after it.
         c.close(id);
+        assert!(wait_for(|| std::fs::read_to_string(&note).unwrap().lines().any(|l| l.ends_with("input closed")), 10), "the agent never saw its input close");
+        let noted = std::fs::read_to_string(&note).unwrap();
+        assert_eq!(noted.lines().filter(|l| l.contains(" answered standin-ask-")).count(), 1, "one answer reached the agent");
+        assert_eq!(noted.lines().filter(|l| l.contains("an answer came when no ask waited")).count(), 0, "no second answer reached it: {noted}");
         assert_eq!(c.lane_chat("s21"), None, "a closed chat is no lane's to answer through");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1703,6 +1712,65 @@ mod tests {
         assert_eq!(j.read("s8", None, READ_MAX).unwrap().entries.len(), 2);
     }
 
+    /// CodeRabbit on #978: a decision the core records waits for the input being sent, and is journalled before the caller goes on
+    /// to deliver the answer, after the message and what the agent said meanwhile.
+    #[test]
+    fn a_decision_is_journalled_after_the_input_in_flight_and_before_its_caller_goes_on() {
+        use crate::session_core::journal::{Journal, READ_MAX, SESSION_FILE, SESSION_MEMORY, TOTAL_MEMORY};
+        let j = Arc::new(Journal::with_bounds(None, SESSION_MEMORY, TOTAL_MEMORY, SESSION_FILE));
+        let p = Page::new("claude", Some("s8")).with_journal(Some(j.clone()));
+        let mut sink = p.recorder(|_| {});
+        let names = || j.read("s8", None, READ_MAX).unwrap().entries.iter().map(|e| s(&e.event, "event")).collect::<Vec<_>>();
+        let held = p.journal_gate().hold();
+        sink(line("meanwhile"));
+        let gate = p.journal_gate();
+        let (done, finished) = std::sync::mpsc::channel();
+        let decider = std::thread::spawn(move || {
+            gate.record_in_order(json!({"event": "ask.decided", "request_id": "r1", "ask_gen": 1, "option": "once"}));
+            done.send(()).unwrap();
+        });
+        assert!(finished.try_recv().is_err(), "the decision waits for the input in flight");
+        held.taken(json!({"event": "user.message", "id": "local-1", "text": "hi"}));
+        finished.recv_timeout(Duration::from_secs(10)).expect("the decision was journalled once the input settled");
+        decider.join().unwrap();
+        assert_eq!(names(), ["user.message", "message", "ask.decided"]);
+    }
+
+    /// CodeRabbit on #978: a lane's send that passed the busy check, then waited for the journal gate while main's own send began a
+    /// turn, is refused `busy` and reaches neither the agent nor the journal.
+    #[cfg(unix)]
+    #[test]
+    fn a_lane_send_that_a_turn_overtook_while_it_waited_for_the_gate_is_refused_busy() {
+        use crate::session_core::journal::READ_MAX;
+        use crate::session_core::lane_commands::LaneReceipt;
+        let base = std::env::temp_dir().join(format!("manut-lane-late-busy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let dir = base.canonicalize().unwrap();
+        let (c, j, id) = journalled_standin(&dir, "s25");
+        let gate = c.gate_of(id);
+        let held = gate.hold();
+        let (checked, passed) = std::sync::mpsc::channel();
+        let checked = Mutex::new(checked);
+        let shows = || {
+            let _ = checked.lock().unwrap().send(());
+            true
+        };
+        let receipt = std::thread::scope(|scope| {
+            let sender = scope.spawn(|| c.lane_send("s25", "w-late", "write note.txt", &shows));
+            passed.recv_timeout(Duration::from_secs(10)).expect("the send passed its first checks");
+            // main's send began a turn while the window's waited
+            c.turns.observe(id, &json!({"event": "turn.start"}));
+            drop(held);
+            sender.join().unwrap()
+        });
+        assert_eq!(receipt, LaneReceipt::refused("busy"));
+        assert!(!std::fs::read_to_string(dir.join("agent.note")).unwrap_or_default().contains("took message"), "nothing reached the agent");
+        assert!(j.read("s25", None, READ_MAX).unwrap().entries.iter().all(|e| s(&e.event, "event") != "user.message"), "nothing journalled");
+        c.close(id);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Item 221d: a lane's own window sends and stops through the one input path. A send is bound to the lane the window still shows,
     /// refused while a turn runs, and sends once for one command id however often it is sent; a Stop with no turn running stops
     /// nothing and says so; and an ask the core decided, from any surface, leaves one `ask.decided` line in the journal naming that
@@ -1757,8 +1825,11 @@ mod tests {
 
         // a second turn, and its ask decided on main's card: the journal says so once, for that ask's generation
         assert_eq!(c.lane_send("s23", "w-4", "write note.txt", &shows), LaneReceipt::Sent);
-        assert!(wait_for(|| count("sent standin-ask-") == 2, 10));
-        let ask = kinds().into_iter().filter(|e| s(e, "event") == "approval.request").next_back().unwrap();
+        // CodeRabbit on #978: the stand-in's note comes before Rust has read the turn's output, so the wait is on the journal itself,
+        // for the second ask, and the ask answered is the one that wait saw.
+        let asks = || kinds().into_iter().filter(|e| s(e, "event") == "approval.request").collect::<Vec<Value>>();
+        assert!(wait_for(|| asks().len() == 2, 10));
+        let ask = asks().pop().unwrap();
         let (rid, generation) = (s(&ask, "request_id"), ask["ask_gen"].as_u64().unwrap());
         let press = Answer { command_id: "card-1".into(), request_id: rid.clone(), option: "once".into(), answer: None, seen_revision: 1, ask_gen: Some(generation), by: "phone:dev-7".into() };
         assert_eq!(c.answer(id, &press).unwrap(), Receipt::Accepted);
