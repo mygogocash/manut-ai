@@ -188,6 +188,21 @@ pub(crate) fn road_acts(device: &str) -> Arc<Acts> {
     setup_for(device, Level::Work).acts
 }
 
+/// Begins `device`'s grace on channel `stream` of a road's acts, so a road's test can open a view with no passkey.
+pub(crate) fn road_grace(acts: &Acts, device: &str, stream: u32) {
+    let mut gate = acts.env.gate().lock().unwrap();
+    let gate = gate.as_mut().unwrap();
+    let session = stream.to_string();
+    let binding = Binding { device_id: device.into(), request_id: work_binding(device, &session), revision: 1, option_id: "o".into() };
+    gate.prove(&binding, gate.epoch(), Instant::now());
+    assert!(gate.renew(device, &session, gate.epoch(), Instant::now()));
+}
+
+/// The simulator views a road's acts hold open.
+pub(crate) fn road_views(acts: &Acts) -> usize {
+    acts.views_open()
+}
+
 /// The listing the stand-in simulators give, for a road's tests.
 pub(crate) fn road_listing() -> Value {
     listing(2)
@@ -208,6 +223,8 @@ fn setup_for(id: &str, level: Level) -> Setup {
 struct FakeReply {
     alive: AtomicBool,
     tx: Mutex<mpsc::Sender<Value>>,
+    /// Run once, the next time the session is looked at: what a test does at that very moment.
+    at_alive: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl Reply for FakeReply {
@@ -215,13 +232,17 @@ impl Reply for FakeReply {
         self.tx.lock().unwrap().send(serde_json::from_slice(message).unwrap()).is_ok()
     }
     fn alive(&self) -> bool {
+        let at_alive = self.at_alive.lock().unwrap().take();
+        if let Some(at_alive) = at_alive {
+            at_alive();
+        }
         self.alive.load(Ordering::SeqCst)
     }
 }
 
 fn reply() -> (Arc<FakeReply>, mpsc::Receiver<Value>) {
     let (tx, rx) = mpsc::channel();
-    (Arc::new(FakeReply { alive: AtomicBool::new(true), tx: Mutex::new(tx) }), rx)
+    (Arc::new(FakeReply { alive: AtomicBool::new(true), tx: Mutex::new(tx), at_alive: Mutex::new(None) }), rx)
 }
 
 /// Sends `request` on stream `stream` as `device`'s session 1, and returns what the session hears: the answer handed back

@@ -18,8 +18,8 @@
 //!   of (`holds`), as the band said before.
 //! - A view ends when the phone closes it, after `VIEW_LEASE` with no picture asked, when the switch goes off, when the
 //!   phone is removed or narrowed below Work, and when its stream or session closes (`Acts::session_ended`, and the sweep).
-//!   A picture that was being read when it ended is dropped (the view's generation), and so is one read for a phone the
-//!   gate no longer admits.
+//!   A picture that was being read when it ended is dropped (its view's name is gone, and a name is never given twice),
+//!   and so is one read for a phone the gate no longer admits.
 
 use super::*;
 use crate::simulators::Input;
@@ -259,8 +259,6 @@ struct View {
     simulator: String,
     /// The session the view was opened on, so the sweep can see it close.
     reply: Arc<dyn Reply>,
-    /// Never reused, so a picture or a tap that finishes after its view ended (and another took its place) is dropped.
-    generation: u64,
     held: bool,
     /// When a picture was last asked, or the view opened: the lease runs from it.
     lease: Instant,
@@ -276,7 +274,6 @@ struct ViewState {
     views: HashMap<String, View>,
     /// Views being opened: their channel and simulator, so a second opening of the same is refused while the first waits.
     opening: Vec<(Key, String)>,
-    next_generation: u64,
     /// Counts every change of the holds, so main's page keeps only the newest it read.
     holds_version: u64,
     sweeping: bool,
@@ -468,13 +465,10 @@ impl Acts {
                 }
                 state.sweeping = true;
             }
-            state.next_generation += 1;
-            let generation = state.next_generation;
             state.views.insert(name.clone(), View {
                 key: key.clone(),
                 simulator: simulator.to_owned(),
                 reply: reply.clone(),
-                generation,
                 held: false,
                 lease: Instant::now(),
                 read_at: None,
@@ -489,7 +483,7 @@ impl Acts {
 
     #[allow(clippy::too_many_arguments)]
     fn picture(&self, key: &Key, id: u64, view: &str, frame: Option<&str>, offset: usize, tools: &dyn Tools, reply: &dyn Reply) -> Result<Value, &'static str> {
-        let (generation, simulator) = {
+        let simulator = {
             let mut state = self.views.state.lock_or_recover();
             let v = state.views.get_mut(view).filter(|v| v.key == *key).ok_or("not_taken")?;
             let now = Instant::now();
@@ -505,14 +499,14 @@ impl Acts {
             }
             v.reading += 1;
             v.read_at = Some(now);
-            (v.generation, v.simulator.clone())
+            v.simulator.clone()
         };
         let shot = tools.picture(&simulator);
         // After the wait: the frame is the phone's only while the gate still admits it (a refusal ends the channel's views,
         // and this frame with them) and while its view stands.
         self.may_view(key, VIEW_INPUT, reply)?;
         let mut state = self.views.state.lock_or_recover();
-        let Some(v) = state.views.get_mut(view).filter(|v| v.generation == generation) else { return Err("not_taken") };
+        let Some(v) = state.views.get_mut(view) else { return Err("not_taken") };
         v.reading = v.reading.saturating_sub(1);
         v.read_at = Some(Instant::now());
         let (bytes, width, height) = shot.map_err(|_| "not_taken")?;
@@ -531,7 +525,7 @@ impl Acts {
 
     #[allow(clippy::too_many_arguments)]
     fn input(&self, key: &Key, id: u64, view: &str, input: &Input, tools: &dyn Tools, reply: &dyn Reply, epoch: u64) -> Result<Value, &'static str> {
-        let (generation, simulator) = {
+        let simulator = {
             let mut state = self.views.state.lock_or_recover();
             let v = state.views.get_mut(view).filter(|v| v.key == *key).ok_or("not_taken")?;
             // Input with no hold is dropped, and said to be: `done` would say a tap landed that nothing saw.
@@ -542,13 +536,13 @@ impl Acts {
                 return Err("busy");
             }
             v.inputs += 1;
-            (v.generation, v.simulator.clone())
+            v.simulator.clone()
         };
         let done = tools.input(&simulator, input);
         self.may_view(key, VIEW_INPUT, reply)?;
         let released = {
             let mut state = self.views.state.lock_or_recover();
-            let Some(v) = state.views.get_mut(view).filter(|v| v.generation == generation) else { return Err("not_taken") };
+            let Some(v) = state.views.get_mut(view) else { return Err("not_taken") };
             v.inputs = v.inputs.saturating_sub(1);
             match &done {
                 Ok(()) => false,
@@ -618,9 +612,11 @@ impl Acts {
             state.views.iter().map(|(name, v)| (name.clone(), v.key.clone(), v.reply.clone(), v.lease)).collect()
         };
         for (name, key, reply, lease) in views {
-            let lapsed = now.checked_duration_since(lease).is_some_and(|gone| gone >= VIEW_LEASE);
-            if lapsed || self.may(&key, VIEW_INPUT, reply.as_ref()).is_err() {
+            if self.may(&key, VIEW_INPUT, reply.as_ref()).is_err() {
                 self.close_view(&name);
+            } else if now.checked_duration_since(lease).is_some_and(|gone| gone >= VIEW_LEASE) {
+                // Only while its lease is still the one read above: a picture asked meanwhile renewed it.
+                self.close_where_named(|n, v| n == name && v.lease == lease);
             }
         }
     }
@@ -638,6 +634,20 @@ impl Acts {
     #[cfg(test)]
     pub(super) fn views_open(&self) -> usize {
         self.views.state.lock_or_recover().views.len()
+    }
+
+    /// When a view's lease began, so a test can sweep at its very edge.
+    #[cfg(test)]
+    pub(super) fn views_lease(&self, view: &str) -> Option<Instant> {
+        self.views.state.lock_or_recover().views.get(view).map(|v| v.lease)
+    }
+
+    /// Renews a view's lease now, as a picture asked does.
+    #[cfg(test)]
+    pub(super) fn views_touch(&self, view: &str) {
+        if let Some(v) = self.views.state.lock_or_recover().views.get_mut(view) {
+            v.lease = Instant::now();
+        }
     }
 
     /// Moves a view's last picture `by` into the past, so a test need not wait `PICTURE_EVERY`.

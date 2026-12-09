@@ -145,6 +145,8 @@ fn a_view_is_read_at_most_once_a_second_and_one_picture_at_a_time() {
     let (release, began) = s.tools.picture_hold.arm();
     let first = held(&s, 7, picture(&other));
     began.recv_timeout(WAIT).unwrap();
+    // A second past, so only the picture being read holds the next one back.
+    s.acts.views_age(&other, PICTURE_EVERY);
     assert_eq!(ask(&s, picture(&other)), json!({"t": "done", "id": 2, "picture": null}));
     release.send(()).unwrap();
     assert!(first.recv_timeout(WAIT).unwrap()["picture"].is_object());
@@ -163,6 +165,25 @@ fn the_same_picture_again_is_not_sent_again() {
     s.acts.views_age(&view, PICTURE_EVERY);
     assert!(ask(&s, picture(&view))["picture"].is_object());
     assert_eq!(pictures_read(&s), 3);
+}
+
+/// The passkey's check waits on the keychain: the switch turned off meanwhile stops Take control before it is taken.
+#[test]
+fn what_changed_while_the_passkey_was_stored_stops_the_act() {
+    let s = ready(7);
+    let view = open(&s, PIXEL);
+    s.env.gate.lock().unwrap().as_mut().unwrap().end(PHONE, "7");
+    let challenge = ask(&s, control(&view, true));
+    let mut with = control(&view, true);
+    with["passkey"] = answer_to(&s, &challenge, &Shape::default());
+    let (release, began) = s.env.store_hold.arm();
+    let pending = held(&s, 7, with);
+    began.recv_timeout(WAIT).unwrap();
+    s.env.on.store(false, Ordering::SeqCst);
+    release.send(()).unwrap();
+    assert_eq!(reason(&pending.recv_timeout(WAIT).unwrap()), "not_offered");
+    assert!(s.acts.holds().simulators.is_empty(), "no hold was taken");
+    assert_eq!(s.env.woken.load(Ordering::SeqCst), 0);
 }
 
 #[test]
@@ -479,12 +500,28 @@ fn a_view_with_no_picture_asked_for_its_lease_ends_and_lets_go() {
     let s = ready(7);
     let view = open(&s, PIXEL);
     assert_eq!(ask(&s, control(&view, true))["t"], "done");
-    s.acts.sweep(Instant::now() + VIEW_LEASE - Duration::from_millis(500));
+    let began = s.acts.views_lease(&view).unwrap();
+    s.acts.sweep(began + VIEW_LEASE - Duration::from_nanos(1));
     assert_eq!(s.acts.views_open(), 1, "inside the lease");
-    s.acts.sweep(Instant::now() + VIEW_LEASE);
+    s.acts.sweep(began + VIEW_LEASE);
     assert_eq!(s.acts.views_open(), 0);
     assert!(s.acts.holds().simulators.is_empty());
     assert_eq!(reason(&ask(&s, picture(&view))), "not_taken");
+}
+
+/// A picture asked while the sweep looks renews the lease the sweep read: the view stands.
+#[test]
+fn a_lease_renewed_while_the_sweep_looks_keeps_its_view() {
+    let s = ready(7);
+    let (r, rx) = reply();
+    assert!(s.acts.take(PHONE, 7, 1, &json!({"t": "view_open", "id": 1, "simulator": PIXEL}), r.clone()).is_none());
+    let view = rx.recv_timeout(WAIT).unwrap()["view"].as_str().unwrap().to_owned();
+    let began = s.acts.views_lease(&view).unwrap();
+    // Between the sweep's reading of the lease and its close, the session is looked at: the picture is asked then.
+    let (acts, touched) = (s.acts.clone(), view.clone());
+    *r.at_alive.lock().unwrap() = Some(Box::new(move || acts.views_touch(&touched)));
+    s.acts.sweep(began + VIEW_LEASE);
+    assert_eq!(s.acts.views_open(), 1);
 }
 
 #[test]
