@@ -578,6 +578,25 @@ fn a_message_past_the_outbox_is_refused_and_ends_its_stream() {
     assert_eq!(env.sessions.lock().unwrap().len(), 0);
 }
 
+/// A reply the shell itself sent (a simulator act's answer) that the road refuses ends its stream, and the page, which holds
+/// a channel and a server session for it, is told; a send the page made is not (CodeRabbit on #926).
+#[test]
+fn a_shell_reply_past_the_outbox_tells_the_page_its_stream_closed_but_a_page_send_does_not() {
+    let env = FakeEnv::new();
+    let (mut link, page) = up(&env, Mode::Phones);
+    let (_, session) = handshake(&mut link, &env, 7);
+    let (_, other) = handshake(&mut link, &env, 9);
+    page.take();
+    let whole = vec![0u8; MAX_MESSAGE_BYTES];
+    link.page_message(7, session, &whole, env.sessions()).unwrap();
+    link.page_message(7, session, &whole, env.sessions()).unwrap();
+    assert_eq!(link.reply_message(7, session, &whole, env.sessions()), Err(word::BUSY));
+    assert_eq!(page.take(), vec![json!({"t": "close", "stream": 7, "reason": "closed"})]);
+    // The same refusal of a page's own send is told to the page by its answer alone.
+    assert_eq!(link.page_message(9, other, &whole, env.sessions()), Err(word::BUSY));
+    assert!(page.take().is_empty(), "the page's own send needs no second notice");
+}
+
 #[test]
 fn the_socket_going_down_ends_every_session_and_the_page_hears_each_stream_close() {
     let env = FakeEnv::new();
@@ -836,9 +855,10 @@ fn a_control_message_the_relay_could_not_read_is_refused_alone_and_never_closes_
 
 #[test]
 fn a_dial_tries_the_next_address_when_the_first_takes_no_connection() {
-    // A port nothing listens on: bound, then let go, so a connection to it is refused at once.
-    let gone = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    // The live listener is bound first and kept, so the port let go of below cannot be handed to it. A port nothing listens
+    // on: bound, then let go, so a connection to it is refused at once.
     let live = TcpListener::bind("127.0.0.1:0").unwrap();
+    let gone = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
     let tcp = connect_any(&[gone, live.local_addr().unwrap()], Duration::from_secs(5)).expect("the second address answers");
     assert_eq!(tcp.peer_addr().unwrap(), live.local_addr().unwrap());
     assert!(connect_any(&[gone], Duration::from_secs(5)).is_none());

@@ -239,6 +239,25 @@ describe("a chat's record and its adoption", () => {
     expect(w.page().list()[0]!.exited).toBe(true);
   });
 
+  // Item 221c: as the Rust core does before any page hears an ask, so a lane's window can bind its press to the exact ask.
+  it("stamps each ask with its generation, the same for an ask emitted again while it waits and a new one for a request id used again", () => {
+    const w = world();
+    const a = w.page();
+    const id = a.start("claude", "s1", () => undefined);
+    const first = a.record(id, { event: "approval.request", request_id: "r1" });
+    const question = a.record(id, { event: "clarify.request", request_id: "q1" });
+    const again = a.record(id, { event: "approval.request", request_id: "r1" });
+    a.record(id, { event: "approval.resolved", request_id: "r1" });
+    const reused = a.record(id, { event: "approval.request", request_id: "r1" });
+    expect([first.ask_gen, question.ask_gen, again.ask_gen, reused.ask_gen]).toEqual([1, 2, 1, 3]);
+    // the journal keeps the stamp, and so does the replay a page that loads is given
+    expect(a.journalRead("s1").entries.filter((e) => e.event.event === "approval.request").map((e) => e.event.ask_gen)).toEqual([1, 1, 3]);
+    expect(w.page().adopt(id, "s1", () => undefined).filter((e) => e.event === "approval.request").map((e) => e.ask_gen).at(-1)).toBe(3);
+    // a page that loads goes on counting, as the app's process does
+    const b = w.page();
+    expect(b.record(id, { event: "clarify.request", request_id: "q2" }).ask_gen).toBe(4);
+  });
+
   it("past MOCK_CHAT_EVENTS says its history is missing and replays only open asks and the ends whose work waits", () => {
     const w = world();
     const a = w.page();

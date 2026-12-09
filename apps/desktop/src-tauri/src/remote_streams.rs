@@ -385,7 +385,7 @@ impl Streams {
                                     if let Some(request) = crate::remote_reads::claim(&message) {
                                         let reply = (hook.reply)(stream, id);
                                         if let Some(answer) = reads.take(&proved, id, &request, reply) {
-                                            let _ = self.page_message(stream, id, &answer, road, sessions);
+                                            let _ = self.reply_message(stream, id, &answer, road, sessions);
                                         }
                                         return;
                                     }
@@ -394,7 +394,7 @@ impl Streams {
                             if let Some(request) = crate::remote_sim_acts::claim(&message) {
                                 let reply = (hook.reply)(stream, id);
                                 if let Some(answer) = hook.acts.take(&proved, stream, id, &request, reply) {
-                                    let _ = self.page_message(stream, id, &answer, road, sessions);
+                                    let _ = self.reply_message(stream, id, &answer, road, sessions);
                                 }
                                 return;
                             }
@@ -444,6 +444,19 @@ impl Streams {
             }
         }
         Ok(())
+    }
+
+    /// A message the shell itself answered a phone with (a simulator act, a read the core answers): as `page_message`, but a
+    /// stream that this send ended is told to the page, which holds a channel and a server session for it that nothing else
+    /// would clear. Not done inside `end_stream`: a send that the page made ends its own stream and needs no notice. Only a
+    /// stream still held by `session` is told, so a number another session reuses is left alone (CodeRabbit on #926).
+    pub fn reply_message(&mut self, stream: u32, session: u64, message: &[u8], road: &mut dyn Road, sessions: &Mutex<Sessions>) -> Result<(), &'static str> {
+        let told = self.streams.get(&stream).is_some_and(|s| s.session() == Some(session) && s.page_knows());
+        let result = self.page_message(stream, session, message, road, sessions);
+        if result.is_err() && told && !self.streams.contains_key(&stream) {
+            self.emit(json!({"t": "close", "stream": stream, "reason": "closed"}), None);
+        }
+        result
     }
 
     /// The page ends a stream it was handed; nothing comes back for it. A number this road does not hold, or the pairing's

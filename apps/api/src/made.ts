@@ -130,13 +130,56 @@ export type NewMade = { member: string; taskId: string; attemptId: string; kind:
 /// Keeps what a member's job made in its workspace, once per attempt (made-store.ts, `POST /made/keep`). Answers the kept item,
 /// or the refusal: `too_many` at the workspace's cap, `too_large` over `MAX_MADE_BYTES` (made-store.ts), `invalid_request` or `invalid_body`.
 /// A second call for the same attempt answers the item the first kept (`again`), or null if the owner deleted it since.
-export async function keepMade(env: Pick<PeopleEnv, "TENANT">, tenant: string, made: NewMade):
-  Promise<{ ok: true; item: MadeView | null; again: boolean } | { ok: false; error: string; status: number }> {
-  const answer = await tenantCall(env, tenant, "/made/keep", { method: "POST",
-    headers: { "content-type": "application/json", "x-made": "1" }, body: JSON.stringify({ tenant, ...made }) }).catch(() => null);
-  if (!answer) return { ok: false, error: "made_unavailable", status: 503 };
+/// 409 `stopped_before_kept` when the owner's Stop fenced the attempt first (made-store.ts, "The fence against Stop"). A call whose
+/// answer was lost is `made_unknown`: the keep may have landed, so the caller reads `keptMade` before anything else.
+export async function keepMade(env: Pick<PeopleEnv, "TENANT">, tenant: string, made: NewMade): Promise<KeepAnswer> {
+  return madeCall(env, tenant, "/made/keep", { tenant, ...made });
+}
+
+type KeepAnswer = { ok: true; item: MadeView | null; again: boolean } | { ok: false; error: string; status: number };
+
+/// What an attempt's keep did, read without writing: its item (`again: true`, `item: null` once deleted), or the refusal:
+/// 409 `stopped_before_kept`, 404 `not_kept` (nothing landed for it), or `made_unknown` when the read's answer was lost.
+export async function keptMade(env: Pick<PeopleEnv, "TENANT">, tenant: string, attemptId: string): Promise<KeepAnswer> {
+  return madeCall(env, tenant, "/made/kept", { tenant, attemptId });
+}
+
+async function madeCall(env: Pick<PeopleEnv, "TENANT">, tenant: string, path: string, body: Record<string, unknown>):
+  Promise<KeepAnswer> {
+  const answer = await tenantCall(env, tenant, path, { method: "POST",
+    headers: { "content-type": "application/json", "x-made": "1" }, body: JSON.stringify(body) }).catch(() => null);
+  // The request may have reached the store and its answer been lost, so this is unknown, never "nothing was kept".
+  if (!answer) return { ok: false, error: "made_unknown", status: 503 };
   const read = (await answer.json().catch(() => null)) as Record<string, unknown> | null;
   if (answer.ok && read) return { ok: true, item: (read.item ?? null) as MadeView | null, again: read.again === true };
-  return { ok: false, error: typeof read?.error === "string" ? read.error : "made_unavailable", status: answer.status };
+  return { ok: false, error: typeof read?.error === "string" ? read.error : "made_unknown", status: answer.status };
+}
+
+/// How the owner's Stop left an attempt's keep: `fenced` (nothing landed, and nothing will), `kept` (its keep landed first and
+/// stands), or `unknown` (the store gave no answer in `KEEP_FENCE_TRIES` calls of at most `KEEP_FENCE_MS` each).
+export type KeepFence = "fenced" | "kept" | "unknown";
+
+/// How long Stop waits on the store for one fence call. Stop must always end the attempt, so a store that does not answer
+/// in time is given up on, never waited on for longer.
+export const KEEP_FENCE_MS = 2_000;
+/// How many fence calls Stop makes before it gives up and ends the attempt anyway. The fence is idempotent, so a second
+/// call after a lost answer is the re-read rule 7 asks for, and changes nothing the first did.
+export const KEEP_FENCE_TRIES = 2;
+
+/// The owner's Stop's fence (made-store.ts `POST /made/fence`), called before the attempt is ended: once it answers, no keep of
+/// the attempt can land, while one that landed first stands. Bounded by the two limits above.
+export async function fenceKeep(env: Pick<PeopleEnv, "TENANT">, tenant: string, attemptId: string): Promise<KeepFence> {
+  for (let tried = 0; tried < KEEP_FENCE_TRIES; tried++) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), KEEP_FENCE_MS); });
+    const call = tenantCall(env, tenant, "/made/fence", { method: "POST",
+      headers: { "content-type": "application/json", "x-made": "1" }, body: JSON.stringify({ tenant, attemptId }) })
+      .then(async (answer) => (answer.ok ? (await answer.json().catch(() => null)) as { fenced?: unknown } | null : null))
+      .catch(() => null);
+    const read = await Promise.race([call, late]).finally(() => clearTimeout(timer));
+    if (read?.fenced === true) return "fenced";
+    if (read?.fenced === false) return "kept";
+  }
+  return "unknown";
 }
 

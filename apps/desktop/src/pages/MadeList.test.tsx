@@ -240,8 +240,11 @@ describe("an open item's menu, rename form and removal ask (item 237q2)", () => 
     const there = draw({ state: ready({ items: [KEPT] }), open: "s1", changes: changes({ kind: "deleting", shop: "ws-a", id: "s1", name: "Price list", live: false, busy: false, error: null }) });
     expect(count(there, "made-ask")).toBe(1);
     expect(count(there, "made-orphan")).toBe(0);
-    // An emptied list shows it too, and a list being read again shows it when that read ends, not before.
+    // An emptied list shows it too, and so does a list being read again or one whose read failed: the form's draft and the ask's Keep
+    // must stay reachable until a read succeeds (CodeRabbit on #943).
     expect(count(draw({ state: ready({ items: [] }), changes: lost }), "made-orphan")).toBe(1);
-    expect(count(draw({ state: { kind: "reading" }, changes: lost }), "made-orphan")).toBe(0);
+    expect(count(draw({ state: { kind: "reading" }, changes: lost }), "made-orphan")).toBe(1);
+    expect(count(draw({ state: { kind: "failed", message: "No connection" }, changes: lost }), "made-orphan")).toBe(1);
+    expect(count(draw({ state: { kind: "failed", message: "No connection" }, changes: changes() }), "made-orphan")).toBe(0);
   });
 });

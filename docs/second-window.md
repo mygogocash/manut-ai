@@ -207,7 +207,14 @@ journal from the core itself (`windows/coreFeed.ts`, over `core_hello` and `core
 the window shows), with main's own fold and reducer, so the list holds the reducer and its pure helpers too; the walk leaves out a
 declaration that names only types, which the build erases, and still refuses the store, the route map, main's first state, the hosts and
 the answer paths by name. While main's snapshot is not answering (main's page reloading), the lane draws main's older rows, then the
-fold's, then main's asks. The view client listens for hints before its first read, reads on each hint, on focus, on coming
+fold's, then main's asks the fold does not hold. Since item 221c the fold holds this run's asks too, drawn as main's card draws them
+(`windows/askRows.ts`, which both projections call), and a card the window drew from the core is answered through the core itself:
+`core_lane_answer` names the session, the display the window was shown it under and the ask's generation, the shell checks the first
+two against its registry before and right before the answer, requires the third, records the person at this Mac as who decided, and
+goes through `ChatSessions::answer`, the one answer path main's `core_answer` takes. An ask decided elsewhere first is refused there
+and the card says "Answered elsewhere"; a press while one is going is no second press. Every other card still goes through main and
+waits for it. The window reads one page of the journal from before this run (`journal_read`, its own lane only) and says when older
+messages show only in main, or when part of the conversation could not be shown (a limit, or a gap in the core's sequence). The view client listens for hints before its first read, reads on each hint, on focus, on coming
 back online and every second, takes only full shell snapshots, and sends only 163b intents. Main binds one lane with
 `windows/owner.ts` (`bindOwnerLane`, which the display of 163g, `windows/display.ts`, calls with the registration that 163f's
 `windows_open_secondary` returns for the window it makes; nothing calls the display yet). `laneOwner.ts` publishes that lane through `windows_publish`, at most every 100 ms for a changing lane,

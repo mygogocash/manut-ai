@@ -246,6 +246,15 @@ impl Hub {
         }
     }
 
+    /// A message the shell answered a phone with: as `page_message`, and the page is told when this ends the stream
+    /// (`Streams::reply_message`), also when the door refused a frame of it.
+    pub fn reply_message(&self, stream: u32, session: u64, message: &[u8]) -> Result<(), &'static str> {
+        match self.run(true, |s, out, sessions| s.reply_message(stream, session, message, out, sessions)) {
+            (Ok(()), false) => Err(crate::remote_channel::word::CLOSED),
+            (result, _) => result,
+        }
+    }
+
     /// The page ends a stream it was handed; false for any other number, which is left alone.
     pub fn page_close(&self, stream: u32) -> bool {
         self.with(|s, out, sessions| s.page_close(stream, out, sessions))
@@ -325,7 +334,7 @@ struct HubReply {
 
 impl Reply for HubReply {
     fn send(&self, message: &[u8]) -> bool {
-        self.hub.upgrade().is_some_and(|hub| hub.page_message(self.stream, self.session, message).is_ok())
+        self.hub.upgrade().is_some_and(|hub| hub.reply_message(self.stream, self.session, message).is_ok())
     }
 
     fn alive(&self) -> bool {
@@ -341,6 +350,11 @@ impl Reply for HubReply {
 /// Main's page, counted: one more each time it begins loading another (`page_loading`). A door command captures it when
 /// it starts, and what it attaches is the page's only while the count is still that.
 static PAGE: AtomicU64 = AtomicU64::new(0);
+
+/// The start of the answer to `tailscale_door_on` when Tailscale refused to serve a door a reload left running. The door and
+/// its sessions are still there then, so the page must not stop them as it does a door whose fresh start failed
+/// (`DOOR_KEPT` in `src/remote/door.ts` is the same text).
+pub const DOOR_KEPT: &str = "door_kept: ";
 
 /// The page that is main's now.
 pub fn page_now() -> u64 {

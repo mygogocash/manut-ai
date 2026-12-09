@@ -538,6 +538,8 @@ impl State {
         }
         fresh.history_missing = missing;
         fresh.stderr = std::mem::take(&mut self.stderr);
+        // A stderr line still being dropped when the replay ends goes on being dropped (CodeRabbit on #934).
+        fresh.stderr_discarding = self.stderr_discarding;
         // The adapter made from the tape's seed has no server: the ones this lane was handed go on to it, after its replay.
         if let Some(servers) = self.servers.take() {
             fresh.hand_servers(servers);

@@ -1278,7 +1278,7 @@ impl Windows {
     pub fn allows(&self, label: &str, command: &str) -> bool {
         label == crate::MAIN
             || (self.lock().is_ok_and(|r| r.is_secondary(label))
-                && (BRIDGE_COMMANDS.contains(&command) || CORE_READ_COMMANDS.contains(&command)))
+                && (BRIDGE_COMMANDS.contains(&command) || CORE_WINDOW_COMMANDS.contains(&command)))
     }
     /// The lane the registered secondary `label` shows, as its SESSIONS id, with the display generation it shows it under (item 221b).
     /// None for any other caller, a window still coming up, and a terminal's or a pane's window. A subscription made under one answer
@@ -1295,9 +1295,11 @@ impl Windows {
         }
     }
 }
-/// What a second window may read of the session core (item 221b): the journal's greeting and a subscription to the one session it
-/// shows, which `core_subscribe` narrows by `Windows::shown_lane`. Nothing here writes, answers or acts.
-pub const CORE_READ_COMMANDS: &[&str] = &["core_hello", "core_subscribe"];
+/// What a second window may ask of the session core. Item 221b: the journal's greeting and a subscription to the one session it shows,
+/// which `core_subscribe` narrows by `Windows::shown_lane`. Item 221c: the older pages of that session's journal (`journal_read`, refused
+/// for any other session) and an answer to one of its asks (`core_lane_answer`), which checks the lane and its display before and
+/// right before the answer, and goes through the core's one answer path. Nothing else of the core: no other write, send or act.
+pub const CORE_WINDOW_COMMANDS: &[&str] = &["core_hello", "core_subscribe", "journal_read", "core_lane_answer"];
 // Adding any application command elsewhere never adds secondary authority.
 pub const BRIDGE_COMMANDS: &[&str] = &[
     "windows_bootstrap",
@@ -1665,7 +1667,11 @@ mod tests {
         assert_eq!(w.shown_lane(crate::MAIN), None);
         assert_eq!(w.shown_lane("outpost"), None);
         assert!(w.allows(SECONDARY, "core_subscribe") && w.allows(SECONDARY, "core_hello"));
-        assert!(!w.allows(SECONDARY, "core_answer") && !w.allows(SECONDARY, "journal_read") && !w.allows(SECONDARY, "core_outbox_take"));
+        assert!(w.allows(SECONDARY, "journal_read") && w.allows(SECONDARY, "core_lane_answer"));
+        // main's answer path, which names any chat, and every other of the core's commands stay main's
+        for other in ["core_answer", "core_outbox_take", "core_outbox_settle", "chat_input", "chat_adopt", "core_sessions_save", "journal_prune"] {
+            assert!(!w.allows(SECONDARY, other), "{other}");
+        }
         w.0.lock().unwrap().revoke_secondary();
         assert_eq!(w.shown_lane(SECONDARY), None, "given back");
         assert!(!w.allows(SECONDARY, "core_subscribe"));

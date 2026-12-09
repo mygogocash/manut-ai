@@ -19,6 +19,19 @@ function Row({ id, open }: { id: string; open: boolean }) {
   );
 }
 
+/** A row with two forms, the review's and Remove's, each with its own call, as LaneRowLine.tsx has them. */
+function TwoFormRow({ review, remove }: { review: boolean; remove: boolean }) {
+  useRowFocusBack(review, "a");
+  useRowFocusBack(remove, "a");
+  return createElement(
+    "div",
+    { className: "lane lane-rowed", "data-testid": "lane-a" },
+    createElement("span", { className: "lane-more-wrap" }, createElement("button", { type: "button", "data-testid": "more" }, "More")),
+    review && createElement("button", { type: "button", "data-testid": "review-cancel" }, "Cancel review"),
+    remove && createElement("button", { type: "button", "data-testid": "remove-cancel" }, "Cancel remove"),
+  );
+}
+
 describe("a form under a lane's row", () => {
   let el: HTMLDivElement;
   let root: Root;
@@ -47,6 +60,16 @@ describe("a form under a lane's row", () => {
     el.querySelector<HTMLElement>('[data-testid="cancel"]')!.focus();
     draw([{ id: "a", open: false }, { id: "b", open: false }]);
     expect(document.activeElement).toBe(more("b"));
+  });
+
+  it("gives focus back when one of two open forms closes, the other staying open (CodeRabbit on #888)", () => {
+    const two = (review: boolean, remove: boolean) => act(() => root.render(createElement(TwoFormRow, { review, remove })));
+    two(false, false);
+    two(true, true);
+    el.querySelector<HTMLElement>('[data-testid="review-cancel"]')!.focus();
+    two(false, true);
+    expect(el.querySelector('[data-testid="remove-cancel"]')).not.toBeNull();
+    expect(document.activeElement).toBe(more("a"));
   });
 
   it("leaves focus where the person moved it before the form closed", () => {

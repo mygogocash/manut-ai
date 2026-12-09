@@ -88,6 +88,7 @@ vi.mock("./RecentWork", async (original) => ({ ...(await original<typeof import(
 vi.mock("../palette/places", async (original) => ({ ...(await original<typeof import("../palette/places")>()), usePlace: () => undefined }));
 
 const { TeamPage } = await import("./TeamPage");
+const { clearToasts, toastNotes } = await import("../ui/toasts");
 
 const emit = () => {
   for (const l of fixture.listeners) l();
@@ -131,5 +132,22 @@ describe("TeamPage connections.list refresh failure (item 327b)", () => {
     });
     await vi.waitFor(() => expect(fixture.connHandler).toHaveBeenCalledTimes(2));
     await vi.waitFor(() => expect(host.querySelector('[data-testid="team-needs-signin-nam"]')).toBeNull());
+  });
+
+  it("says why Add was refused in the polite region when a draft arrives at the member limit (CodeRabbit on #915)", async () => {
+    clearToasts();
+    fixture.team.memberLimit = 1;
+    fixture.connHandler.mockResolvedValue({ shop: "pilot:a", signIns: [] });
+    fixture.st.ui.addMemberDraft = { shop: "pilot:a", template: "pim" } as never;
+    try {
+      await act(async () => root.render(<TeamPage />));
+      await vi.waitFor(() => expect(toastNotes().length).toBeGreaterThan(0));
+      expect(toastNotes()).toHaveLength(1);
+      expect(toastNotes()[0].text).toMatch(/member|limit|plan/i);
+    } finally {
+      fixture.st.ui.addMemberDraft = null;
+      delete fixture.team.memberLimit;
+      clearToasts();
+    }
   });
 });

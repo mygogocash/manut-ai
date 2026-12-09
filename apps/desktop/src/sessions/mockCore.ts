@@ -88,6 +88,9 @@ interface Process {
   nextChat: number;
   chats: ChatRec[];
   effects: Held[];
+  /** The newest generation an ask was stamped with (`AgentAsks::stamp`), counted across the process's chats; absent in a process kept
+   *  before item 221c, and read as 0. */
+  askGen?: number;
 }
 
 type Journal = Record<string, { seq: number; entries: Entry[] }>;
@@ -273,6 +276,15 @@ export class MockCore {
     // second effect or notice (the away hook may carry a page's replay back in)
     if (ev.replay === true) return ev;
     const e: ChatEvent = { ...ev };
+    // An ask is stamped with the generation of its record before anything keeps or hears it, as `observed` in `agent_chat/live.rs` stamps
+    // it (item 221c): the same ask emitted again while it waits keeps its generation, and a request id used again after its ask was over
+    // gets a new one, so a press on the old ask cannot stand for the new.
+    const asked = typeof e.request_id === "string" ? e.request_id : "";
+    if (isAsk(e.event) && asked) {
+      const waiting = c.asks[asked]?.e.ask_gen;
+      if (typeof waiting === "number") e.ask_gen = waiting;
+      else e.ask_gen = this.proc.askGen = (this.proc.askGen ?? 0) + 1;
+    }
     this.append(c.session, e);
     c.seq += 1;
     const n = c.seq;

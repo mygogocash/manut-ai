@@ -379,9 +379,17 @@ pub(crate) fn without_values(text: &str, values: &[String]) -> String {
     // the longest first, so a value that holds another is masked whole
     parts.sort_by_key(|v| std::cmp::Reverse(v.len()));
     parts.dedup();
-    // Colour codes are taken out first: a value an agent printed with one inside it (`made-up-\x1b[31mvalue`) is the same
-    // value once `exit_lines` strips it, so it is looked for in the stripped text.
-    let mut out = strip_ansi(text);
+    // Each value is masked in both forms (CodeRabbit on #934): in the raw text first, so a value an agent printed with a colour
+    // code inside it (`made-up-\x1b[31mvalue`) is found as the value was given when the agent printed it verbatim, and again
+    // once `exit_lines`' stripping has made the codes vanish, so a value that was given without codes but printed with them
+    // is found too.
+    let mut raw = text.to_string();
+    for v in &parts {
+        if raw.contains(*v) {
+            raw = raw.replace(*v, crate::mask::mask_mark());
+        }
+    }
+    let mut out = strip_ansi(&raw);
     for v in parts {
         if out.contains(v) {
             out = out.replace(v, crate::mask::mask_mark());
@@ -985,6 +993,10 @@ mod tests {
         let mark = crate::mask::mask_mark();
         let values = vec!["made-up-value-0123456789".to_string()];
         let got = without_values("Error: bad value made-up-\x1b[31mvalue-0123456789\x1b[0m", &values);
+        assert_eq!(exit_why(Some(1), &got), format!("Error: bad value {mark}"));
+        // A kept value that itself holds a colour code, printed verbatim, is masked whole too (CodeRabbit on #934).
+        let coloured = vec!["made-up-\x1b[31mvalue-0123456789\x1b[0m".to_string()];
+        let got = without_values("Error: bad value made-up-\x1b[31mvalue-0123456789\x1b[0m", &coloured);
         assert_eq!(exit_why(Some(1), &got), format!("Error: bad value {mark}"));
         let (mut tail, mut discarding) = (String::new(), false);
         push_tail(&mut tail, &mut discarding, &format!("{}made-up-", "p".repeat(4088)), 4000);

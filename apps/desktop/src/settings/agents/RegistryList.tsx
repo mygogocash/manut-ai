@@ -107,7 +107,7 @@ function RegistryRow({ o, busy, onAdd }: { o: RegistryOffer; busy: boolean; onAd
         {o.description && <span className="areg-data areg-d">{o.description}</span>}
       </div>
       <div className="st-v areg-acts">{action}</div>
-      {open && lastKept.current !== null && <EnvCard o={o} kept={read.status === "read" ? read.kept : lastKept.current} writes={writes} onClose={() => setOpen(false)} />}
+      {open && lastKept.current !== null && <EnvCard o={o} kept={read.status === "read" ? read.kept : lastKept.current} confirmed={read.status === "read"} writes={writes} onClose={() => setOpen(false)} />}
     </div>
   );
 }

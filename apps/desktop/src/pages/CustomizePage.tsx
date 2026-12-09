@@ -50,7 +50,7 @@ import {
   type RoutinesAction,
   type RoutinesUi,
 } from "./routines";
-import { isOffered } from "./offers";
+import { checkOffer } from "./offers";
 import { RoutineFormView } from "./RoutineFormView";
 export { RoutineFormView };
 import { lastRunLine, ranNote, RunPresses, Turns, WORDS_START, answerOf, wordsProblem, wordsReduce, type WordsAction, type WordsUi } from "./routineWords";
@@ -1067,19 +1067,23 @@ export function CustomizePage() {
   // night-replies confirm opens for that routine, as the owner's own press on its switch would open it, and only if the list is the
   // same workspace's and the routine can still take it. The hint is used once. Nothing is granted here: the confirm's Turn on does.
   const night = s.ui.customizeNight;
+  const nightTurn = useRef(0);
+  useEffect(() => () => { nightTurn.current += 1; }, []);
   useEffect(() => {
     if (!night) return;
     if (tab !== "memory") setTab("memory");
     if (rows.kind === "loading") return;
     s.clearCustomizeNight();
     if (rows.kind !== "ready" || rows.value.shop !== night.shop) return;
-    const row = rows.value.items.find((one) => one.id === night.routine);
-    // Still offered, not only still grantable: another owner's Not now between the Updates check and this read leaves the routine
+    // Still offered, not only still grantable: another owner's Not now between the Updates check and this page leaves the routine
     // grantable with no offer, and the documented handoff opens only while the routine is offered (docs/decisions/237p-allowance-offer.md,
-    // CodeRabbit on #860). The owner's own switch on the routine's card is unchanged.
-    if (row && isOffered(row)) {
-      routineQuestion({ type: "nightAsk", routine: row.id });
-    }
+    // CodeRabbit on #860). The list this page holds may be the snapshot read before that Not now, so the offer is read again, fresh,
+    // as Allow's own check does (`checkOffer`, CodeRabbit on #915). The answer is dropped if the page closed or another hint came while
+    // it was on its way. The owner's own switch on the routine's card is unchanged.
+    const turn = (nightTurn.current += 1);
+    void checkOffer(getStore().actions, night.shop, night.routine).then((found) => {
+      if (nightTurn.current === turn && found.kind === "open") routineQuestion({ type: "nightAsk", routine: found.row.id });
+    }, () => undefined);
     // `routineQuestion` and `s` are the page's own and the store's; the hint and the list are what this waits on.
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [night, rows]);

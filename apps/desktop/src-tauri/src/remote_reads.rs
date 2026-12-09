@@ -250,9 +250,10 @@ pub struct Reads {
 /// Reads the name of a message a road opened, and whether it is a request this module answers: an object whose `t` is
 /// `list`, `open`, `catchup`, `allow`, `reply` or `stop`. Anything else goes to the page, or waits for it, as before.
 pub fn claim(message: &[u8]) -> Option<Value> {
-    // Cheap first: a message naming none of the six is never parsed here.
+    // Cheap first: a message naming none of the six is never parsed here. A backslash can spell a name another way
+    // (`\u006cist` decodes to `list`), so such a message is parsed too.
     let named = |word: &[u8]| message.windows(word.len()).any(|w| w == word);
-    if !(named(b"list") || named(b"open") || named(b"catchup") || named(b"allow") || named(b"reply") || named(b"stop")) {
+    if !(message.contains(&b'\\') || named(b"list") || named(b"open") || named(b"catchup") || named(b"allow") || named(b"reply") || named(b"stop")) {
         return None;
     }
     let value: Value = serde_json::from_slice(message).ok()?;

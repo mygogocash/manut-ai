@@ -532,7 +532,9 @@ Main's drain and publish still carry the lane's view and its commands; terminal 
 slices: the window subscribing to the core for its lane (`core_subscribe` filtered by the webview's registration to the one session it
 shows, the window folding the journal with its own copy of the view's reducer, which 163's import rule for a secondary's page has to allow)
 and sending that session's commands to the core itself, and the browser specs of the reload. The decisions are in
-`docs/decisions/221-window-core.md`.
+`docs/decisions/221-window-core.md`. Items 221b and 221c built those: the window folds its lane's journal itself and answers the asks
+it drew from it through `core_lane_answer` (`docs/decisions/221b-window-core-rest.md`, `docs/decisions/221c-window-acts-core.md`); a
+send, a stop and a draft from the window still go through main.
 
 What row 212 measures, on a built app, with the same steps before and after each move:
 

@@ -38,23 +38,33 @@ export function useFolderRemove(worktree: string, status: LaneStatus) {
   // shell checks the folder's numbers but not the agent, so this hook is the one place that keeps a working lane's folder.
   const offeredNow = useRef(offered);
   offeredNow.current = offered;
+  // One number for the question's life: it goes up each time the question closes, whether the lane stopped being removable, Cancel
+  // was pressed or a press toggled it shut. A read or a refusal that began under an older number is dropped, so a lane that goes
+  // "checked, working, checked" while its answer is on the way does not get the question back without a new press (CodeRabbit on #888).
+  const life = useRef(0);
   useEffect(() => {
-    if (!offered) setShown(null);
+    if (!offered) {
+      life.current += 1;
+      setShown(null);
+    }
   }, [offered]);
 
   const press = async () => {
     if (!offeredNow.current) return;
     if (shown) {
+      life.current += 1;
       setShown(null);
       return;
     }
     setError(null);
+    const mine = life.current;
     try {
       const lane = await host.laneStatus!(worktree);
-      if (!offeredNow.current) return;
+      if (!offeredNow.current || life.current !== mine) return;
       // a folder that is gone already has nothing to ask about
       setShown({ lane, open: { worktree, changed: lane.exists ? (lane.changed ?? 0) : 0, ahead: lane.ahead, branch: false, busy: false, why: null } });
     } catch (e) {
+      if (life.current !== mine) return;
       setError(e instanceof Error ? e.message : String(e));
     }
   };
@@ -62,11 +72,14 @@ export function useFolderRemove(worktree: string, status: LaneStatus) {
   const confirm = async () => {
     if (!shown || shown.open.busy || !offeredNow.current) return;
     const open = shown.open;
+    const mine = life.current;
     setShown({ ...shown, open: { ...open, busy: true, why: null } });
     try {
       const got = await host.laneRemove!(worktree, askOf(open));
       const again = afterRemove(open, got);
       if (again) {
+        // The question was closed meanwhile (the lane went to work, or Cancel): nothing is shown again, and nothing was removed.
+        if (life.current !== mine) return;
         // what is there is not what the person saw: nothing was done, and the panel shows the numbers there are now
         setShown({ ...shown, open: again });
         return;
@@ -75,6 +88,7 @@ export function useFolderRemove(worktree: string, status: LaneStatus) {
       setGone(true);
       keptLanesChanged();
     } catch (e) {
+      if (life.current !== mine) return;
       setShown({ ...shown, open: failedRemove(open, e) });
     }
   };
@@ -98,7 +112,10 @@ export function useFolderRemove(worktree: string, status: LaneStatus) {
           home={home}
           onBranch={(on) => setShown({ ...shown, open: { ...shown.open, branch: on, why: null } })}
           onConfirm={() => void confirm()}
-          onCancel={() => setShown(null)}
+          onCancel={() => {
+            life.current += 1;
+            setShown(null);
+          }}
         />
       )}
     </>
