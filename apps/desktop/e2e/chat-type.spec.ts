@@ -133,7 +133,9 @@ test("the model in the box opens its menu above its chip and still changes the m
   const pop = page.getByTestId("model-pop");
   await expect(pop).toBeVisible();
   // upward from its own chip (9 Dec 2026, docs/decisions/box-menus.md); it once stood above the whole box, at the box's right edge
-  const [popBox, chipBox] = await Promise.all([pop.boundingBox(), pill.boundingBox()]);
+  // the menu itself, which now scrolls inside a bound (CodeRabbit on #939): its content may be taller than what shows
+  const menu = pop.locator("xpath=ancestor::*[contains(@class,'ui-pop')][1]");
+  const [popBox, chipBox] = await Promise.all([menu.boundingBox(), pill.boundingBox()]);
   expect(popBox!.y + popBox!.height).toBeLessThanOrEqual(chipBox!.y + 1);
   await page.keyboard.press("Escape");
   await expect(pop).toBeHidden();
