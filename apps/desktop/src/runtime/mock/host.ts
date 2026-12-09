@@ -119,7 +119,7 @@ interface Wait {
   /** Asked by the coding agent Buddy answers through: the agent's own request id, which the answer goes back to. */
   agent?: string;
   /** The member's power the ask is for, and the workspace it was asked in (item 237m): setting that power to Never withdraws it. */
-  power?: { bot: string; id: string; shop: string };
+  power?: { bot: string; id: string; shop: string; /** how many times the power had been set to Never when the ask was made */ gen: number };
 }
 
 /** The power of each member's staged ask (`/approve`, item 237m), as @manut/member-grants names it, so `decide` reads the member's
@@ -1226,7 +1226,8 @@ export class MockHost {
   private scriptApproval(key: string, shop: string = this.shop, words: string = APPROVAL_SEED.words, request_id: string = this.nextId("approval")): void {
     const turn = this.turns[key];
     const bot = splitKey(key)[0];
-    const power = Object.hasOwn(STAGED_ASK_POWER, bot) ? { bot, id: STAGED_ASK_POWER[bot]!, shop } : undefined;
+    // `gen` is read when the ask is made, in the callback below, so a Never set while it was on its way counts
+    const power = Object.hasOwn(STAGED_ASK_POWER, bot) ? { bot, id: STAGED_ASK_POWER[bot]!, shop, gen: 0 } : undefined;
     this.schedule(key, [
       [100, () => this.ev(key, "status", { text: APPROVAL_SEED.status })],
       [
@@ -1238,6 +1239,7 @@ export class MockHost {
             this.say(key, this.neverLine(power.id));
             return this.endTurn(key, "done");
           }
+          if (power) power.gen = this.powers.revocations(power.shop, power.bot, power.id);
           const opened = openTransition(
             undefined,
             { id: request_id, kind: "message", options: CHOICES.map((c) => ({ id: c, label: c, effect: c === "deny" ? ("decline" as const) : ("approve" as const) })), turnId: turn.id, expiresAt: this.nowMs() + REPLY_ASK_LIFETIME_MS, detail: { words } },
@@ -1261,6 +1263,13 @@ export class MockHost {
   private neverNow(p: NonNullable<Wait["power"]>): boolean {
     const d = decide(p.bot, p.id, PRACTICE_SIGN_IN, this.nowMs(), undefined, this.powers.read(p.shop, p.bot));
     return d.answer === "refused" && d.reason === "never";
+  }
+
+  /** Whether a waiting ask has been withdrawn: its power is Never now, or was set to Never after the ask was made, in any window. The
+   *  count has moved then, and setting the power back to Asks first brings new asks, never this one (CodeRabbit on #852; mission.ts says
+   *  a waiting ask cannot be approved after a Never). */
+  private withdrawnNow(p: NonNullable<Wait["power"]>): boolean {
+    return this.neverNow(p) || this.powers.revocations(p.shop, p.bot, p.id) !== p.gen;
   }
 
   /** What a member says when a power it was about to ask for is set to Never. */
@@ -1482,7 +1491,7 @@ export class MockHost {
       if (!wait || wait.key !== key || wait.kind !== "approval") throw new OpError("not_found", `no pending approval ${id}`);
       // Checked again as it is answered (item 237m): a Never set while the ask waited, here or in another window, means a yes does
       // nothing. A no is taken as usual.
-      if (wait.power && p.choice !== "deny" && this.neverNow(wait.power)) throw new OpError("never", this.withdrawNever(id, wait));
+      if (wait.power && p.choice !== "deny" && this.withdrawnNow(wait.power)) throw new OpError("never", this.withdrawNever(id, wait));
       const record = this.replyAsks.get(id);
       if (record) {
         // The reply's ask is decided by approval-core at the revision the answer names. An answer that names none was given to the
