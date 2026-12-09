@@ -8,6 +8,7 @@ import { useSavedCodeView } from "./codeViewRead";
 import { createIntentRunner, type IntentRunner } from "./intentRunner";
 import { createLaneActions, MAX_DRAFT_CHARS, type AskNote, type BoxNote, type LaneActions, type LaneState } from "./laneActions";
 import { createPaneActions, type PaneActions } from "./paneActions";
+import { createWindowDraft } from "./windowDraft";
 import { PaneView } from "./PaneView";
 import { onCloseRequest } from "./secondaryMenu";
 import type { Receipt, Result, Snapshot, ViewItem } from "./protocol";
@@ -25,6 +26,9 @@ const BOX_NOTES: Record<BoxNote, Key> = {
   not_kept: "second.fileNotKept",
   nothing_to_stop: "second.noteNothingToStop",
   return_failed: "second.noteReturnFailed",
+  busy: "second.noteBusy",
+  not_stopped: "second.noteNotStopped",
+  stop_unconfirmed: "second.noteStopUnconfirmed",
 };
 const ASK_NOTES: Record<AskNote, Key> = { not_taken: "second.askNotTaken", unconfirmed: "second.askUnconfirmed" };
 // What the window says of an answer it sent through the core (item 221c): the card's own words where main's card says the same.
@@ -254,7 +258,7 @@ function Box({ state, waiting, actions }: { state: LaneState; waiting: boolean; 
  *  person's choice of what to see of Kit's work (item 251b): the owner's view is the conversation and its box alone, so the pane beside
  *  the lane is drawn only in the developer's, as the main window draws it. The pane's own state is not touched by it: a switch to the
  *  developer's view shows the pane at once, from what main already published. */
-export function LaneView({ view, state, waiting, actions, pane, scope = "lane", codeView, core = null }: { view: LaneSnapshot; state: LaneState; waiting: boolean; actions: LaneActions; pane?: PaneActions | null; scope?: string; codeView: CodeView; core?: CoreCards | null }) {
+export function LaneView({ view, state, waiting, actions, pane, scope = "lane", codeView, core = null, acts = false }: { view: LaneSnapshot; state: LaneState; waiting: boolean; actions: LaneActions; pane?: PaneActions | null; scope?: string; codeView: CodeView; core?: CoreCards | null; acts?: boolean }) {
   const withPane = showsCode(codeView) && !!pane && !!view.side;
   return (
     <main className="second lane" data-testid="second-window" data-screen="ready" aria-busy={waiting}>
@@ -268,13 +272,14 @@ export function LaneView({ view, state, waiting, actions, pane, scope = "lane", 
       </header>
       {waiting && (
         <p className="lane-banner" role="status" data-testid="second-waiting">
-          {t("second.noteWaiting")}
+          {t(acts ? "second.noteWaitingCore" : "second.noteWaiting")}
         </p>
       )}
       <div className={withPane ? "lane-body with-pane" : "lane-body"} data-code-view={codeView}>
         <div className="lane-col">
           <Transcript view={view} state={state} waiting={waiting} actions={actions} core={core} />
-          <Box state={state} waiting={waiting} actions={actions} />
+          {/* while main is away and the window reads the core, Send and Stop go through it and do not wait (item 221d) */}
+          <Box state={state} waiting={waiting && !acts} actions={actions} />
         </div>
         {/* the pane beside the lane (item 163h): drawn when main publishes one, from what it published, and only in the developer's view */}
         {withPane && pane && <PaneView pane={pane} scope={scope} onNote={(words) => actions.append(words)} />}
@@ -304,12 +309,22 @@ export function LaneHost({ client, bridge, stale, feed = null }: { client: LaneC
   const codeView = useSavedCodeView();
   // the box and the pane beside it share one runner, so the window's operation ids count up together and its requests go in their turn, and
   // a return waits for an edit of a file that main does not hold yet as well as for the words in the box
+  // whether main is not answering, as of the last render: what a press reads to choose the core (item 221d)
+  const awayRef = useRef(stale);
+  useLayoutEffect(() => {
+    awayRef.current = stale;
+  }, [stale]);
   const [kit] = useState<{ actions: LaneActions; pane: PaneActions; runner: IntentRunner } | null>(() => {
     const view = held.snapshot?.view;
     if (view?.kind !== "lane") return null;
     const runner = createIntentRunner({ client, bridge });
     const pane = createPaneActions({ client, runner });
-    return { pane, runner, actions: createLaneActions({ client, bridge, draft: view.draft, runner, beforeReturn: () => pane.flush() }) };
+    // the words main has not taken are kept under the scope and the lane the shell showed this window (item 221d)
+    const identity = held.snapshot!.identity;
+    const kept = identity.target.kind === "lane" ? createWindowDraft(identity.scopeGeneration, identity.target.laneId) : null;
+    // while main is not answering, Send and Stop go through the core the window reads, read at each press (item 221d)
+    const core = feed ? { send: (text: string) => feed.send(text), stopTurn: () => feed.stopTurn() } : null;
+    return { pane, runner, actions: createLaneActions({ client, bridge, draft: view.draft, runner, beforeReturn: () => pane.flush(), core, away: () => awayRef.current, kept }) };
   });
   const actions = kit?.actions ?? null;
   // Close Window (⌘W) in this window is Return (item 163l): the box's words and an edit not yet in main go first, as the button's do, and
@@ -332,7 +347,7 @@ export function LaneHost({ client, bridge, stale, feed = null }: { client: LaneC
   const cards = drawn && reading ? { state: core, answer: reading.answer.bind(reading) } : null;
   // a view that is not a lane's (a terminal's, until item 163j) is an empty landmark, as the ready screen was
   if (!kit || view?.kind !== "lane") return <main className="second" data-testid="second-window" data-screen="ready" />;
-  return <LaneView view={view} state={state} waiting={stale} actions={kit.actions} pane={kit.pane} scope={held.snapshot!.identity.target.kind === "lane" ? held.snapshot!.identity.target.laneId : "lane"} codeView={codeView} core={cards} />;
+  return <LaneView view={view} state={state} waiting={stale} actions={kit.actions} pane={kit.pane} scope={held.snapshot!.identity.target.kind === "lane" ? held.snapshot!.identity.target.laneId : "lane"} codeView={codeView} core={cards} acts={stale && !!feed} />;
 }
 
 const NO_SUBSCRIPTION = () => () => {};

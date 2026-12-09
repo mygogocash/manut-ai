@@ -3,6 +3,8 @@ import type { WindowBridge } from "./bridge";
 import { createIntentRunner, type IntentRunner, type Outcome } from "./intentRunner";
 import type { Receipt, Result, Snapshot, ViewItem } from "./protocol";
 import type { ViewState } from "./viewClient";
+import type { CoreSendOutcome, CoreStopOutcome } from "./coreFeed";
+import type { WindowDraft } from "./windowDraft";
 
 export { DEADLINE_MS, SETTLE_MS, type Outcome } from "./intentRunner";
 
@@ -10,6 +12,10 @@ export { DEADLINE_MS, SETTLE_MS, type Outcome } from "./intentRunner";
 // bridge, not arbitrary remote method calls"). Nothing here sends a message, stops an agent or answers an ask: it asks main to, through
 // the shell's mailbox, and then reads what became of the request. The composer's words are the owner's draft: they are passed to main
 // as typed, and a move back to main finds them there.
+//
+// While main is not answering (its page reloads or crashed), Send and Stop go through the core instead (item 221d, `coreFeed.ts`), the
+// shell's one path for each, so neither waits on main; the words main has not taken are kept on this computer (`windowDraft.ts`) and go
+// to main once it answers.
 //
 // A message goes once. Each action is one operation with an id of its own; a press while one is going is no second operation; an intent the
 // shell refuses before it queued it, or main refuses before it began, had no effect and may be made again against what the view now
@@ -32,7 +38,7 @@ export const MAX_DRAFT_CHARS = 20_000;
 export const carriesMask = (words: string): boolean => words.includes(MASK);
 
 /** What a person is told beside the box, by the key `second.note*` of its words. */
-export type BoxNote = "not_sent" | "unconfirmed" | "not_saved" | "not_kept" | "nothing_to_stop" | "return_failed";
+export type BoxNote = "not_sent" | "unconfirmed" | "not_saved" | "not_kept" | "nothing_to_stop" | "return_failed" | "busy" | "not_stopped" | "stop_unconfirmed";
 /** What a person is told beside an ask's buttons. */
 export type AskNote = "not_taken" | "unconfirmed";
 
@@ -95,6 +101,14 @@ interface LaneActionsDeps {
   /** Called before the lane is asked back, after the words in the box have reached main: what else the window holds that main does not, which
    *  is the pane's unsaved edit. False when it could not be passed on, and then the lane is not returned, since the window would take it. */
   readonly beforeReturn?: () => Promise<boolean>;
+  /** The lane's own reading of the core (item 221d): while `away` says main is not answering, Send and Stop go through it, the one path
+   *  main's own take in the shell, so neither waits on main's page. None for a window with no core to read. */
+  readonly core?: { send(text: string): Promise<CoreSendOutcome>; stopTurn(): Promise<CoreStopOutcome> } | null;
+  /** Whether main is not answering now, read at the moment of each press. */
+  readonly away?: () => boolean;
+  /** Where the words main has not taken yet are kept, so a reload of either page loses none (`windowDraft.ts`). None in a test that
+   *  keeps nothing. */
+  readonly kept?: WindowDraft | null;
 }
 
 const none: readonly string[] = Object.freeze([]);
@@ -113,7 +127,12 @@ export function createLaneActions(deps: LaneActionsDeps): LaneActions {
   const runner = deps.runner ?? createIntentRunner({ client, bridge, now });
   const run = runner.run;
 
-  let state: LaneState = Object.freeze({ text: deps.draft, sending: false, stopping: false, returning: false, note: null, answering: none, askNotes: noNotes, locked: carriesMask(deps.draft) });
+  const locked = carriesMask(deps.draft);
+  // Words typed here that main never took (its page was away), kept on this computer (item 221d): newer than main's draft, so the box
+  // starts with them and passes them on. Never over a draft that carries the mask, which is for reading only.
+  const keptWords = locked ? null : (deps.kept?.read() ?? null);
+  const first = keptWords !== null && !carriesMask(keptWords) ? keptWords.slice(0, MAX_DRAFT_CHARS) : deps.draft;
+  let state: LaneState = Object.freeze({ text: first, sending: false, stopping: false, returning: false, note: null, answering: none, askNotes: noNotes, locked });
   const listeners = new Set<() => void>();
   const set = (patch: Partial<LaneState>) => {
     state = Object.freeze({ ...state, ...patch });
@@ -130,6 +149,18 @@ export function createLaneActions(deps: LaneActionsDeps): LaneActions {
   let pumping: Promise<boolean> | null = null;
   let failures = 0;
   let disposed = false;
+  // whether the last copy of the box's words was kept on this computer
+  let keptOk = false;
+  /** Keeps the words main does not hold yet, and clears the copy once it holds exactly what the box shows. */
+  const keep = () => {
+    if (disposed || state.locked || !deps.kept) return;
+    if (held !== null && state.text === held) {
+      deps.kept.clear();
+      keptOk = true;
+    } else keptOk = deps.kept.write(state.text);
+  };
+  /** Whether a press now goes through the core: main is not answering, and the window reads the core. Read at the press. */
+  const away = () => !!deps.core && !!deps.away?.();
 
   // ---- the box --------------------------------------------------------------------------------------------------------
 
@@ -162,12 +193,14 @@ export function createLaneActions(deps: LaneActionsDeps): LaneActions {
           held = words;
           failures = 0;
           if (state.note === "not_saved") set({ note: null });
+          keep();
           continue;
         }
         // The draft is the same words however often it is set, so setting it again is safe, unlike a send. A window that is not answering
         // is tried again every second, and said so once it has failed a few times in a row.
         failures += 1;
-        if (failures >= 3 && state.note !== "not_saved") set({ note: "not_saved" });
+        // while main is away and the words are kept on this computer they are not lost, and the waiting banner says main is away
+        if (failures >= 3 && state.note !== "not_saved" && !(away() && keptOk)) set({ note: "not_saved" });
         schedule(1000);
         return false;
       }
@@ -197,6 +230,31 @@ export function createLaneActions(deps: LaneActionsDeps): LaneActions {
     return Promise.race([settled, limit]).finally(() => clearTimeout(give));
   }
 
+  /** A send while main is away, through the core: what became of it is said as the core said it, and a lost answer is never sent again
+   *  by itself; the person may press Send again knowingly, which is a new send. */
+  async function sendThroughCore(words: string): Promise<Outcome> {
+    const said = await deps.core!.send(words);
+    const outcome: Outcome = said === "sent" ? { kind: "done" } : said === "unconfirmed" ? { kind: "unknown" } : { kind: "unavailable" };
+    // a page that went meanwhile changes nothing (rule 1)
+    if (disposed) return outcome;
+    if (said === "sent") {
+      held = null;
+      set({ sending: false, ...(state.text === words ? { text: "" } : {}) });
+      keep();
+    } else {
+      set({ sending: false, note: said === "busy" ? "busy" : said === "unconfirmed" ? "unconfirmed" : "not_sent" });
+    }
+    schedule(0);
+    return outcome;
+  }
+
+  /** A Stop while main is away, through the core. */
+  async function stopThroughCore(): Promise<Outcome> {
+    const said = await deps.core!.stopTurn();
+    if (!disposed) set({ stopping: false, note: said === "stopped" ? null : said === "nothing_to_stop" ? "nothing_to_stop" : said === "unconfirmed" ? "stop_unconfirmed" : "not_stopped" });
+    return said === "stopped" ? { kind: "done" } : said === "unconfirmed" ? { kind: "unknown" } : { kind: "unavailable" };
+  }
+
   const actions: LaneActions = {
     getState: () => state,
     subscribe(listener) {
@@ -208,7 +266,8 @@ export function createLaneActions(deps: LaneActionsDeps): LaneActions {
       const words = text.length > MAX_DRAFT_CHARS ? text.slice(0, MAX_DRAFT_CHARS) : text;
       if (words === state.text) return;
       // a note about the last send is about words that are not the words in the box any more
-      set({ text: words, ...(state.note === "not_sent" || state.note === "unconfirmed" ? { note: null } : {}) });
+      set({ text: words, ...(state.note === "not_sent" || state.note === "unconfirmed" || state.note === "busy" ? { note: null } : {}) });
+      keep();
       typed();
     },
     append(words) {
@@ -225,6 +284,8 @@ export function createLaneActions(deps: LaneActionsDeps): LaneActions {
       clearTimeout(timer);
       timer = undefined;
       typingSince = null;
+      // While main is away the words go through the core (item 221d), and do not wait for a draft main cannot take now
+      if (away()) return sendThroughCore(words);
       // the draft in flight, if any, ends first: it is the same words, and main's send uses the draft up
       if (pumping) await pumping;
       const outcome = await run(() => ({ kind: "send", text: words }));
@@ -232,6 +293,7 @@ export function createLaneActions(deps: LaneActionsDeps): LaneActions {
         // words typed since are the person's own and stay; the words that went are cleared, from the box and, by the next pump, from main
         held = null;
         set({ sending: false, ...(state.text === words ? { text: "" } : {}) });
+        keep();
       } else {
         set({ sending: false, note: outcome.kind === "unknown" ? "unconfirmed" : "not_sent" });
       }
@@ -241,6 +303,7 @@ export function createLaneActions(deps: LaneActionsDeps): LaneActions {
     async stop() {
       if (state.stopping) return { kind: "unavailable" };
       set({ stopping: true, note: null });
+      if (away()) return stopThroughCore();
       const outcome = await run(() => ({ kind: "interrupt" }));
       // main says there was nothing to stop when no turn runs, and did nothing
       set({ stopping: false, note: outcome.kind === "refused" && outcome.reason === "not_available" ? "nothing_to_stop" : null });
@@ -298,5 +361,7 @@ export function createLaneActions(deps: LaneActionsDeps): LaneActions {
       if (!deps.runner) runner.dispose();
     },
   };
+  // words kept from before that main does not hold go to it as the draft at once
+  if (dirty()) schedule(0);
   return actions;
 }
