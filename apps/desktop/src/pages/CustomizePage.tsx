@@ -16,6 +16,7 @@ import { RemovalIntent } from "../runtime/removalIntent";
 // because the switcher moved meanwhile. A shop the person only helps at is refused in the runtime's own words, which each half
 // shows in place of its list. The rules and words are memory.ts and routines.ts; this file draws them.
 import { useEffect, useReducer, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { MenuIcon as EntryIcon } from "../ui/MenuIcon";
 import "./customize.css";
 import { t } from "../i18n";
@@ -1017,7 +1018,9 @@ export function CustomizePage() {
     if (answer.ok) {
       const made = answer.value.routine;
       setRows((now) => (now.kind === "ready" && now.value.shop === shop ? { kind: "ready", value: { shop, items: withRoutine(now.value.items, made) } } : now));
-      wordsDispatch({ type: "added", name: made.name });
+      // The words box is disabled while `adding`, and the browser ignores focus on a disabled control: the enabling update is
+      // committed first, so the focus lands. Safe here: this runs in an async continuation, not during a render.
+      flushSync(() => wordsDispatch({ type: "added", name: made.name }));
       wordsInput.current?.focus();
       return;
     }
@@ -1047,7 +1050,7 @@ export function CustomizePage() {
     if (outcome.kind === "ran") {
       changes.current += 1;
       setRows((now) => (now.kind === "ready" && now.value.shop === shop
-        ? { kind: "ready", value: { shop, items: now.value.items.map((r) => (r.id === row.id ? { ...r, lastRun: outcome.run } : r)) } }
+        ? { kind: "ready", value: { shop, items: now.value.items.map((r) => (r.id === row.id && !(r.lastRun && r.lastRun !== "unknown" && r.lastRun.at > outcome.run.at) ? { ...r, lastRun: outcome.run } : r)) } }
         : now));
       setRunNote({ routine: row.id, ...ranNote(outcome.run, row.name) });
       return;
