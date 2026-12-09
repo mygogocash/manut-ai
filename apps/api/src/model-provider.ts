@@ -274,8 +274,11 @@ export function anthropicProvider(
           signal: AbortSignal.any([signal, AbortSignal.timeout(ANTHROPIC_TIMEOUT_MS)]),
         });
       } catch {
-        // As for `complete`: no answer arrived, so nothing is billed.
-        throw new ProviderError({ status: 503, retryable: true });
+        // As for `complete`, no answer arrived. But a call the caller's own disconnect aborted may already have been sent, and
+        // Anthropic bills a request that was on track to succeed even when the client goes away, so the meter must not
+        // record less (CodeRabbit on #934, model-meter.ts, "never records less"): it is billed here, which the gateway
+        // settles at the hold's worst case. A network failure or the timeout, with the caller still there, stays unbilled.
+        throw new ProviderError({ status: 503, retryable: true, billed: signal.aborted });
       }
       if (!response.ok || !response.body) {
         const retryable = retryableStatus(response);
