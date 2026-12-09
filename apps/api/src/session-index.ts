@@ -16,8 +16,15 @@
 /// looks for its tenant's records the old way, so no old session outlives its tenant's deletion while the pass runs.
 
 /// A chain's row in its tenant's index: its access record's hash, and the wipe generation it was minted at, so a wipe
-/// ends only the chains older than itself without reading their records.
-export type SessionIndexRow = { accessHash: string; generation: number };
+/// ends only the chains older than itself without reading their records. `chain` is the chain's own id (auth-object.ts,
+/// `SessionRec.chain`), which every refresh carries on, so one device's sign-in can be ended by it (`endTenantChains`,
+/// item 237u2). A row written before the id existed has none, and gets one at its chain's next refresh.
+export type SessionIndexRow = { accessHash: string; generation: number; chain?: string };
+
+/// Index rows one `endTenantChains` reads at most. A tenant holds one chain per device it signed in on in the last 30 days
+/// (a chain ends at its next refresh after that, and the sweep takes it), so a person never comes near this; a tenant
+/// past it is refused whole rather than have only part of a sign-out done.
+export const END_CHAINS_SCAN_ROWS = 2048;
 
 const ACCESS_PREFIX = "sat:";
 const REFRESH_PREFIX = "srt:";
@@ -164,6 +171,36 @@ export async function wipeTenantSessions(storage: Store, tenant: string, generat
     if (page.size < PAGE) break;
   }
   if ((await storage.get(INDEX_FILLED_KEY)) !== true) ended += await wipeUnindexed(storage, tenant, generation);
+  return ended;
+}
+
+/// Ends the chains of `tenant` whose ids are in `chains`, in the caller's transaction: each one's row, access record and
+/// refresh grant go together, so neither its access token nor its refresh token works again. Only `tenant`'s own rows are
+/// read, so another person's chain is never ended, whatever id is named. A chain that is not there (ended already, run
+/// out, or never this tenant's) is passed over, so asking again ends nothing more. Answers how many it ended, or null,
+/// with nothing deleted, when the tenant has more than `END_CHAINS_SCAN_ROWS` rows.
+///
+/// A refresh of one of these chains runs in a transaction of its own on the same object, so it commits wholly before
+/// this or wholly after: before, and its new row carries the chain's id and is ended here; after, and the grant it
+/// presents is gone, so it mints nothing (item 237u2).
+export async function endTenantChains(storage: Store, tenant: string, chains: ReadonlySet<string>): Promise<number | null> {
+  const prefix = sessionIndexPrefix(tenant);
+  const doomed: string[] = [];
+  let read = 0;
+  let ended = 0;
+  for (let after: string | undefined; ;) {
+    const page = await storage.list<SessionIndexRow>({ prefix, limit: PAGE, ...(after === undefined ? {} : { startAfter: after }) });
+    read += page.size;
+    if (read > END_CHAINS_SCAN_ROWS) return null;
+    for (const [key, row] of page) {
+      after = key;
+      if (typeof row.chain !== "string" || !chains.has(row.chain)) continue;
+      doomed.push(key, `${ACCESS_PREFIX}${row.accessHash}`, `${REFRESH_PREFIX}${key.slice(prefix.length)}`);
+      ended++;
+    }
+    if (page.size < PAGE) break;
+  }
+  await deleteKeys(storage, doomed);
   return ended;
 }
 

@@ -65,6 +65,11 @@ export const HELPER_SESSION_TTL_MS = 30 * 24 * 3600 * 1000;
 const HELPER_TOKEN = /^mhs1\.([A-Za-z0-9_-]{1,512})\.([0-9a-f]{64})$/;
 /// An owner session: the same shape under its own prefix, so the token says which of the shop's records holds it.
 const OWNER_TOKEN = /^mos1\.([A-Za-z0-9_-]{1,512})\.([0-9a-f]{64})$/;
+/// A sign-in's id as AuthObject writes it (`SessionRec.chain`).
+const SIGN_IN_ID = /^[0-9a-f]{64}$/;
+/// How many times a sign-out of the owner's own devices reads its plan again when the devices changed between the plan
+/// and the write that ends them (`ownSignOut`): a device opening a session at that moment, twice running, is all it meets.
+const OWN_SIGN_OUT_ROUNDS = 3;
 /// What the shop's object answers to a change it understood: the change, or a refusal of the rules'. Anything else is
 /// the object failing, and is not passed on as if it were an answer.
 const ANSWERED = new Set([200, 400, 403, 404, 409, 410]);
@@ -129,8 +134,10 @@ function usableSecret(secret: string | undefined): secret is string {
 // ---------------------------------------------------------------------------
 
 /// A person signed in with the lifted auth: their tenant, which is the verified provider subject (or, signed in by email,
-/// `email:` and the address's hash), and the email the sign-in verified when the session has one.
-export type SignedInPerson = { tenant: string; email?: string };
+/// `email:` and the address's hash), and the email the sign-in verified when the session has one. `signIn` is the id of
+/// the device's sign-in (auth-object.ts, `SessionRec.chain`), which an owner session it opens keeps, so signing that device
+/// out from Settings ends this sign-in too (item 237u2); absent for a session minted before it existed.
+export type SignedInPerson = { tenant: string; email?: string; signIn?: string };
 
 /// Who is signed in with the lifted auth: the tenant, and the email the sign-in verified when the session has one: the
 /// one Apple verified, or the address a sign-in code went to (auth-object.ts, email-code.ts). Null for no session, an
@@ -140,9 +147,11 @@ export async function signedInPerson(token: string, env: PeopleEnv): Promise<Sig
   const response = await authCall(env, "/verify", { method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ token }) });
   if (!response.ok) return null;
-  const result = (await response.json().catch(() => null)) as { ok?: unknown; tenant?: unknown; email?: unknown } | null;
+  const result = (await response.json().catch(() => null)) as
+    { ok?: unknown; tenant?: unknown; email?: unknown; chain?: unknown } | null;
   if (result?.ok !== true || typeof result.tenant !== "string" || !result.tenant) return null;
-  return { tenant: result.tenant, ...(typeof result.email === "string" ? { email: result.email } : {}) };
+  return { tenant: result.tenant, ...(typeof result.email === "string" ? { email: result.email } : {}),
+    ...(typeof result.chain === "string" && SIGN_IN_ID.test(result.chain) ? { signIn: result.chain } : {}) };
 }
 
 /// The identity a signed-in person can show an invite: the email their sign-in verified, or none. A helper is known in
@@ -537,16 +546,13 @@ const CHANGES: Readonly<Record<string, Change>> = {
   "devices/mine/sign-out": { keys: ["deviceId"], ownerOnly: true, exact: (body) => typeof body.deviceId === "string",
     write: async (env, shop, body, actor, authority) => {
       if (!authority?.ownerSessionHash) return json({ error: "owner_session_only" }, 403);
-      const response = await peopleCall(env, shop.tenant, "/people/end-owner-device", {
-        tokenHash: authority.ownerSessionHash, sessionId: body.deviceId, actor });
-      return answeredOrSignedOut(response);
+      return ownSignOut(env, shop.tenant, authority.ownerSessionHash, actor, body.deviceId as string);
     } },
-  // Sign out everywhere else (item 237u): `{}`. Every other live owner session of the account ends; this one stays.
+  // Sign out everywhere else (item 237u): `{}`. Every other live owner session of the account ends, with each one's
+  // account sign-in (item 237u2); this one stays, with its own.
   "devices/mine/sign-out-others": { keys: [], ownerOnly: true, write: async (env, shop, _body, actor, authority) => {
     if (!authority?.ownerSessionHash) return json({ error: "owner_session_only" }, 403);
-    const response = await peopleCall(env, shop.tenant, "/people/end-owner-others", {
-      tokenHash: authority.ownerSessionHash, actor });
-    return answeredOrSignedOut(response);
+    return ownSignOut(env, shop.tenant, authority.ownerSessionHash, actor, null);
   } },
   // `{ helperId, access, on }`, one switch at a time (`access` is `sales` or `chats`): what one helper may see beyond the
   // requests that wait. The other switch is never sent, so the API keeps what it holds. Each grant and each revoke is its
@@ -587,6 +593,85 @@ async function answeredOrSignedOut(response: Response): Promise<Response> {
   if (response.status !== 401) return answered(response);
   const body = (await response.json().catch(() => null)) as { error?: unknown } | null;
   return json({ error: body?.error === "unlinked" ? "unlinked" : "unauthorized" }, 401);
+}
+
+/// The owner signs one of their own other devices out (`deviceId`), or every other one (null), from Settings › Security
+/// (items 237u and 237u2): each such device's owner session here ends, and so does the account sign-in it was opened with,
+/// its access token and its refresh token, so it must sign in again. Three steps, since the sign-ins live in AuthObject
+/// and the sessions in the shop's object, and no transaction holds both:
+///
+/// 1. The plan (`owner-sign-out-plan`): what would end, checked as the write checks it, changing nothing.
+/// 2. Its account sign-ins end in AuthObject (`/end-sign-ins`), only under the linked account's own tenant. If that does
+///    not answer that it is done, nothing has been written in the shop and the answer is 503 `sign_out_unavailable`: the
+///    devices are signed in here as they were, and the page says it could not sign them out. The sign-ins may or may not
+///    have ended; asking again ends them, or finds them gone.
+/// 3. The write (`end-owner-device`, `end-owner-others`) checks the asking session, the device and the plan again and
+///    ends the sessions. A device that opened a session between 1 and 3 makes it refuse 409 `devices_changed`, and the
+///    plan is read again, up to `OWN_SIGN_OUT_ROUNDS` times. Once any sign-in has ended, a failure is 503
+///    `sign_out_unconfirmed`, which the page says it could not confirm and reads the list again.
+///
+/// A refresh racing step 2 cannot keep the device signed in: AuthObject's refresh and its ending are each one transaction on
+/// the same object, so a refresh either commits first and its new tokens are ended, or after and finds its grant gone. A
+/// request that checked the sign-in just before step 2 and opens an owner session after it is refused by the shop, which
+/// keeps the ended sign-ins for a day (people-store.ts, `endedSignIns`), or its session is ended by step 3.
+async function ownSignOut(env: PeopleEnv, tenant: string, tokenHash: string, actor: AuditActor, deviceId: string | null):
+  Promise<Response> {
+  const one = deviceId === null ? {} : { sessionId: deviceId };
+  const ended = new Set<string>();
+  for (let round = 0; round < OWN_SIGN_OUT_ROUNDS; round++) {
+    const planned = await peopleCall(env, tenant, "/people/owner-sign-out-plan", { tokenHash, ...one });
+    if (planned.status !== 200) return ended.size > 0 && !ANSWERED.has(planned.status) && planned.status !== 401
+      ? signOutUnconfirmed(planned) : answeredOrSignedOut(planned);
+    const plan = (await planned.json().catch(() => null)) as { subject?: unknown; signIns?: unknown } | null;
+    const signIns = Array.isArray(plan?.signIns) && plan.signIns.every((one) => typeof one === "string")
+      ? plan.signIns as string[] : null;
+    if (typeof plan?.subject !== "string" || !signIns) {
+      return ended.size > 0 ? json({ error: "sign_out_unconfirmed" }, 503) : json({ error: "sign_out_unavailable" }, 503);
+    }
+    const fresh = signIns.filter((signIn) => !ended.has(signIn));
+    if (fresh.length > 0) {
+      if (!(await endSignIns(env, plan.subject, fresh))) {
+        return json({ error: ended.size > 0 ? "sign_out_unconfirmed" : "sign_out_unavailable" }, 503);
+      }
+      for (const signIn of fresh) ended.add(signIn);
+    }
+    const response = await peopleCall(env, tenant, deviceId === null ? "/people/end-owner-others" : "/people/end-owner-device",
+      { tokenHash, ...one, signIns: [...ended], actor });
+    if (response.status === 409) {
+      const refusal = (await response.clone().json().catch(() => null)) as { error?: unknown } | null;
+      if (refusal?.error === "devices_changed") {
+        await response.body?.cancel();
+        continue;
+      }
+    }
+    if (ended.size > 0 && !ANSWERED.has(response.status) && response.status !== 401) return signOutUnconfirmed(response);
+    return answeredOrSignedOut(response);
+  }
+  return json({ error: "sign_out_unconfirmed" }, 503);
+}
+
+/// A failure after account sign-ins were ended: what the shop did is not known, so it is not "nothing changed".
+async function signOutUnconfirmed(response: Response): Promise<Response> {
+  await response.body?.cancel();
+  return json({ error: "sign_out_unconfirmed" }, 503);
+}
+
+/// Ends `signIns` of `subject` in AuthObject (auth-object.ts, `/end-sign-ins`): true only when it answered that it did.
+/// A throw, another status or an answer it cannot read is false, and the caller writes nothing in the shop.
+async function endSignIns(env: PeopleEnv, subject: string, signIns: string[]): Promise<boolean> {
+  try {
+    const response = await authCall(env, "/end-sign-ins", { method: "POST",
+      headers: { "content-type": "application/json", "x-admin": "1" },
+      body: JSON.stringify({ tenant: subject, chains: signIns }) });
+    if (response.status !== 200) {
+      await response.body?.cancel();
+      return false;
+    }
+    const done = (await response.json().catch(() => null)) as { ended?: unknown } | null;
+    return typeof done?.ended === "number";
+  } catch {
+    return false;
+  }
 }
 
 async function operatorRoute(request: Request, url: URL, env: PeopleEnv, ctx: ExecutionContext): Promise<Response> {
@@ -834,9 +919,10 @@ export async function openOwnerSession(env: PeopleEnv, person: SignedInPerson, s
   Promise<{ account: { id: string }; session: DeviceSession } | "not_the_owner" | null> {
   const session = await newSession(shop, "mos1");
   // The device's kind, for the owner's own devices on the Security page (item 237u): a label, as a helper session's is.
+  // The device's sign-in goes with it too, so signing this device out from Settings ends that sign-in (item 237u2).
   const response = await peopleCall(env, shop, "/people/open-owner-session", { subject: person.tenant,
     sessionId: session.sessionId, tokenHash: session.tokenHash, expiresAt: session.expiresAt,
-    ...(options.device ? { device: options.device } : {}) });
+    ...(options.device ? { device: options.device } : {}), ...(person.signIn ? { signIn: person.signIn } : {}) });
   if (!response.ok) {
     await response.body?.cancel();
     return response.status === 403 ? "not_the_owner" : null;
