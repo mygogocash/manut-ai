@@ -63,10 +63,6 @@ export class MockPreviewVault implements PreviewVault {
 
 let vault: PreviewVault | null = null;
 const getPreviewVault = (): PreviewVault => (vault ??= inTauri() ? new TauriPreviewVault() : new MockPreviewVault());
-/** For a test: the vault the page uses. */
-export const setPreviewVault = (v: PreviewVault | null): void => {
-  vault = v;
-};
 
 export interface VaultState {
   /** There is a folder to keep secrets for, so Save can be offered. */
