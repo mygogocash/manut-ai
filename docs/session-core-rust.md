@@ -533,8 +533,10 @@ slices: the window subscribing to the core for its lane (`core_subscribe` filter
 shows, the window folding the journal with its own copy of the view's reducer, which 163's import rule for a secondary's page has to allow)
 and sending that session's commands to the core itself, and the browser specs of the reload. The decisions are in
 `docs/decisions/221-window-core.md`. Items 221b and 221c built those: the window folds its lane's journal itself and answers the asks
-it drew from it through `core_lane_answer` (`docs/decisions/221b-window-core-rest.md`, `docs/decisions/221c-window-acts-core.md`); a
-send, a stop and a draft from the window still go through main.
+it drew from it through `core_lane_answer` (`docs/decisions/221b-window-core-rest.md`, `docs/decisions/221c-window-acts-core.md`); item
+221d sends and stops from the window through the core while main is away (`core_lane_send`, `core_lane_stop`), keeps the window's words on
+this computer until main takes them, and journals each decision of an ask (`ask.decided`) so the window reads a card settled elsewhere
+(`docs/decisions/221d-window-send-core.md`).
 
 What row 212 measures, on a built app, with the same steps before and after each move:
 

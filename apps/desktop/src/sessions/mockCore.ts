@@ -320,6 +320,18 @@ export class MockCore {
     if (!away && c.attached) this.out.get(id)?.({ event: "exit", code, error });
   }
 
+  /** An answer to chat `id`'s ask `requestId` was decided (`ChatSessions::answer`, item 221d): the journal keeps one `ask.decided` line
+   *  naming the exact ask by its generation, before the answer goes to the agent, so a lane's own window learns the ask is over. An ask
+   *  the core holds no record of (it is over already) adds nothing. The mock decides on the page's press alone: a second press of an
+   *  ask still waiting, which approval-core refuses in the Rust core, is not refused here. */
+  decided(id: number, requestId: string, option: string): void {
+    const c = this.chat(id);
+    const gen = c?.asks[requestId]?.e.ask_gen;
+    if (!c || typeof gen !== "number") return;
+    this.append(c.session, { event: "ask.decided", request_id: requestId, ask_gen: gen, option });
+    this.save();
+  }
+
   /** What the person sent, once the chat took it (`ChatSessions::input`): the journal alone keeps it, never the chat's record. */
   userMessage(id: number, text: string, bubble: string): void {
     const c = this.chat(id);

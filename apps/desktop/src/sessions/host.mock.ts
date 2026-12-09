@@ -1194,6 +1194,9 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
     // the person's message joins the journal before the agent can answer it (`ChatSessions::input`); one the chat refuses is dropped
     // by its `message.dropped`, as the page's fold reads it
     if (input.kind === "send" && input.id) this.core?.userMessage(id, input.text, input.id);
+    // and an answer is decided in the core, which journals it before the agent hears it (item 221d)
+    if (input.kind === "approve") this.core?.decided(id, input.request_id, input.choice);
+    if (input.kind === "clarify") this.core?.decided(id, input.request_id, "answer");
     c.input(input);
   }
   async chatClose(id: number) {
