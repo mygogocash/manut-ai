@@ -12,6 +12,7 @@ import { useEffect, useRef, useState } from "react";
 import { t } from "../../i18n";
 import { ASK_WORDS_MAX } from "../../lib/askWords";
 import { composing } from "../../lib/ime";
+import { focusIfLost } from "../../lib/focusLost";
 import { getStore, useStore, type ApprovalItem } from "../../state/store";
 import { askAgainOutcome, changeAndSettle } from "./respond";
 
@@ -127,6 +128,12 @@ export function AskAgain({ bot, item }: { bot: string; item: ApprovalItem }) {
       g.current += 1;
     };
   }, []);
+  // The new card replaces this button with the "Asked again" line while the button may hold the focus: the line takes it, unless the
+  // person has moved on (CodeRabbit on #846).
+  const note = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (arrived) focusIfLost(note.current);
+  }, [arrived]);
   const press = async () => {
     if (busy || asked) return;
     const mine = ++gen.current;
@@ -143,7 +150,7 @@ export function AskAgain({ bot, item }: { bot: string; item: ApprovalItem }) {
   };
   if (arrived) {
     return (
-      <div className="card-note" role="status" data-testid="card-asked-again">
+      <div ref={note} tabIndex={-1} className="card-note" role="status" data-testid="card-asked-again">
         {t("card.again.done")}
       </div>
     );

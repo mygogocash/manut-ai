@@ -115,6 +115,41 @@ describe("the in-process runtime", () => {
     expect(events.filter((e) => e.event === "turn.end")).toEqual([expect.objectContaining({ outcome: "done" })]);
   });
 
+  it("an ask made in a thread offers neither Change nor Ask again, since the store refuses both there (CodeRabbit on #846)", async () => {
+    const { rt, events } = await open();
+    const req = rt.request.bind(rt) as unknown as (op: string, p: Record<string, unknown>) => Promise<Record<string, unknown>>;
+    const thread = (await req("thread.create", { bot: "nam", key: "k1" })).thread as string;
+    await rt.request("chat.send", { bot: "nam", session: thread, text: "/approve" });
+    await vi.advanceTimersByTimeAsync(400);
+    const ask = events.find((e) => e.event === "approval.request");
+    if (ask?.event !== "approval.request") throw new Error("no approval was asked");
+    expect(ask.revision).toBeUndefined();
+    expect(ask.words).toBeUndefined();
+    expect(ask.ask_again).toBeUndefined();
+  });
+
+  it("Ask again whose new ask was never made, because its turn was stopped first, makes it on the next press", async () => {
+    const { rt, events } = await open();
+    await rt.request("chat.send", { bot: "nam", text: "/approve" });
+    await vi.advanceTimersByTimeAsync(400);
+    const first = events.find((e) => e.event === "approval.request");
+    if (first?.event !== "approval.request") throw new Error("no approval was asked");
+    // the ask times out (its lifetime passes), then Ask again begins a new turn whose ask is made 300 ms later
+    await vi.advanceTimersByTimeAsync(24 * 3600 * 1000);
+    expect(events.some((e) => e.event === "prompt.expired")).toBe(true);
+    const one = await rt.request("approval.ask_again", { bot: "nam", request_id: first.request_id });
+    // stopped before the new ask exists: no card carries that id
+    await rt.request("chat.interrupt", { bot: "nam" });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(events.filter((e) => e.event === "approval.request")).toHaveLength(1);
+    const two = await rt.request("approval.ask_again", { bot: "nam", request_id: first.request_id });
+    expect(two.request_id).not.toBe(one.request_id);
+    await vi.advanceTimersByTimeAsync(400);
+    expect(events.filter((e) => e.event === "approval.request").map((e) => (e.event === "approval.request" ? e.request_id : ""))).toEqual([first.request_id, two.request_id]);
+    // once it exists, a press again gives the same one
+    expect((await rt.request("approval.ask_again", { bot: "nam", request_id: first.request_id })).request_id).toBe(two.request_id);
+  });
+
   it("a denied approval ends the turn with nothing sent", async () => {
     const { rt, events } = await open();
     await rt.request("chat.send", { bot: "nam", text: "/approve" });

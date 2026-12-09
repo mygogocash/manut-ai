@@ -1,7 +1,7 @@
 // A team member's own page, the rules apart from the drawing (the redesign's team flow, "Open a member"; item 237l): which jobs it
 // shows and how they are read. The page lists what the app already lists, the runtime's jobs, and keeps two states apart that a
 // list that came back empty would blur: "the read failed" and "there is nothing" (CodeRabbit rule 2).
-import type { JobRow } from "../runtime/mission";
+import type { JobRow, OlderState } from "../runtime/mission";
 import { load, type Load } from "./load";
 
 /** How many of a member's newest jobs its page lists. The rest are in Recent work and on each job's own page. */
@@ -21,15 +21,20 @@ export function lastJobs(jobs: readonly JobRow[], member: string): JobRow[] {
 export async function readMemberJobs(o: {
   shop: string | null;
   member: string;
-  ask: () => Promise<{ jobs: JobRow[] }>;
+  ask: () => Promise<{ jobs: JobRow[]; older?: OlderState }>;
   shown: () => string | null;
   latest: () => boolean;
   /** Whether a switch of workspace is still unresolved. The runtime may already show the new workspace while `shown` still names the
    *  old one (the confirming read of the list failed), so a read made then belongs to neither key: it is dropped. */
   switching?: () => boolean;
-}): Promise<Load<JobRow[]> | null> {
+}): Promise<(Load<JobRow[]> & { more?: boolean }) | null> {
   if (o.switching?.()) return null;
   const r = await load(o.ask);
   if (!o.latest() || o.shown() !== o.shop || o.switching?.()) return null;
-  return r.kind === "ready" ? { kind: "ready", value: lastJobs(r.value.jobs, o.member) } : r;
+  if (r.kind !== "ready") return r;
+  const value = lastJobs(r.value.jobs, o.member);
+  // The connected runtime's first read is only its newest jobs across every member (`older: "more"`). When this member has fewer than
+  // a page of them in it, the rest of its work may be further back, so the page says "only the newest was read" and not "none yet"
+  // (CodeRabbit on #849, rule 7: say only what is known). With a full page the newest ones are certainly these.
+  return { kind: "ready", value, ...(r.value.older === "more" && value.length < MEMBER_JOBS_SHOWN ? { more: true } : {}) };
 }

@@ -236,7 +236,7 @@ export interface Actions {
   memoryRemoval(shop: string | null, fact: string, text: string): Promise<OpMap["memory.removal"]["result"]>;
   memoryRemovalDecision(shop: string | null, approval: OpMap["memory.removal"]["result"], approve: boolean): Promise<Record<string, never>>;
   memoryForget(shop: string | null, fact: string, approval?: string): Promise<{ fact: string }>;
-  routineList(): Promise<{ shop: string | null; routines: RoutineRow[] }>;
+  routineList(opts?: { fresh?: boolean }): Promise<{ shop: string | null; routines: RoutineRow[] }>;
   routineCreate(shop: string | null, params: NewRoutine): Promise<{ routine: RoutineRow }>;
   routinePause(shop: string | null, routine: string): Promise<{ routine: RoutineRow }>;
   routineResume(shop: string | null, routine: string): Promise<{ routine: RoutineRow }>;
@@ -1727,7 +1727,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     memoryRemoval: (shop, fact, text) => bridge.request("memory.removal", { shop, fact, text }),
     memoryRemovalDecision: (shop, approval, approve) => bridge.request("memory.removalDecision", { shop, approval, approve }),
     memoryForget: (shop, fact, approval) => bridge.request("memory.forget", { shop, fact, approval }),
-    routineList: () => bridge.request("routine.list", {}),
+    routineList: (opts) => bridge.request("routine.list", opts?.fresh ? { fresh: true } : {}),
     routineCreate: (shop, params) => bridge.request("routine.create", { shop, ...params }),
     routinePause: (shop, routine) => bridge.request("routine.pause", { shop, routine }),
     routineResume: (shop, routine) => bridge.request("routine.resume", { shop, routine }),

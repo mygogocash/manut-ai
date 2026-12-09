@@ -589,6 +589,33 @@ describe("the owner's night replies on a reply routine", () => {
     expect(off.routine).toMatchObject({ id: "rt-0002-night", nightReplies: null, nightRepliesAllowable: true });
   });
 
+  it("does not let a Not now answered late put back a routine a later change already showed (CodeRabbit on #860)", async () => {
+    const { api, req } = await opened({ routines: [routineJson(), nightReplyJson({ allowanceOffer: true })], schedules: [] });
+    await req("routine.list", {});
+    const delayed = api.hold("POST", "/v1/routines/allowance/decline");
+    const decline = req("routine.declineOffer", { shop: SHOP_A.id, routine: "rt-0002-night" });
+    // the owner turns it on while the Not now is on its way; that answer arrives first
+    await req("routine.allowNightReplies", { shop: SHOP_A.id, routine: "rt-0002-night" });
+    delayed.release();
+    await decline;
+    expect((await req("routine.list", {})).routines[1]).toMatchObject({ nightReplies: { from: "21:00", to: "08:00" } });
+  });
+
+  it("reads the routines anew when the Allow check asks for a fresh read, and fails it offline instead of answering from a kept one (CodeRabbit on #860)", async () => {
+    const { api, req } = await opened({ routines: [routineJson(), nightReplyJson({ allowanceOffer: true })], schedules: [] });
+    const reads = () => api.to("GET", "/v1/tasks").length;
+    await req("routine.list", {});
+    const before = reads();
+    // the ordinary read is the snapshot while it is fresh; the check's is a read made now
+    await req("routine.list", {});
+    expect(reads()).toBe(before);
+    expect((await req("routine.list", { fresh: true })).routines[1]).toMatchObject({ allowanceOffer: true });
+    expect(reads()).toBeGreaterThan(before);
+    api.on("GET", "/v1/shops", "offline");
+    expect((await req("routine.list", {})).routines[1]).toMatchObject({ allowanceOffer: true });
+    expect(await refusal(req("routine.list", { fresh: true }))).toMatchObject({ code: "offline" });
+  });
+
   it("says the API's two refusals in words, shows nothing as on, and refuses a routine the read does not list with nothing sent", async () => {
     const { api, req } = await night();
     expect(await refusal(req("routine.allowNightReplies", { shop: SHOP_A.id, routine: "rt-0001-brief" }))).toEqual({ code: "not_a_reply_routine", message: t("routines.night.err.notReply") });

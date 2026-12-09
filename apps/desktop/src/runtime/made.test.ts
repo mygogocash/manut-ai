@@ -10,6 +10,17 @@ const item = (n: number, over: Partial<MadeItem> = {}): MadeItem => ({
 });
 
 describe("a page of what the team made", () => {
+  it("names the collection a page was cut from, and a changed draft, an added item or a removed one gives another name (CodeRabbit on #863)", () => {
+    const a = item(1);
+    const b = item(2);
+    const base = pageOf([a, b], null).stamp;
+    expect(pageOf([b, a], null).stamp).toBe(base);
+    expect(pageOf([a, b], "i1").stamp).toBe(base);
+    expect(pageOf([{ ...a, at: a.at + 1 }, b], null).stamp).not.toBe(base);
+    expect(pageOf([a, b, item(3)], null).stamp).not.toBe(base);
+    expect(pageOf([a], null).stamp).not.toBe(base);
+  });
+
   it("answers MADE_PAGE items newest first and where to read next, and the rest after that, ending with null", () => {
     const all = Array.from({ length: MADE_PAGE + 1 }, (_, i) => item(i)).reverse();
     const first = pageOf(all, null);
