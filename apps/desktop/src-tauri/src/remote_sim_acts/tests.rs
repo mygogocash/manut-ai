@@ -135,6 +135,8 @@ pub(crate) struct FakeEnv {
     pub(crate) gate: Mutex<Option<Gate>>,
     tools: Option<Arc<FakeTools>>,
     store_hold: Hold,
+    /// Held while a challenge's nonce is made, after the request was admitted.
+    nonce_hold: Hold,
     /// How many times main's page was woken to read the holds.
     pub(crate) woken: std::sync::atomic::AtomicUsize,
 }
@@ -155,6 +157,10 @@ impl Env for FakeEnv {
     }
     fn holds_changed(&self) {
         self.woken.fetch_add(1, Ordering::SeqCst);
+    }
+    fn nonce(&self) -> Option<[u8; 32]> {
+        self.nonce_hold.pass();
+        crate::remote_door::random32()
     }
 }
 
@@ -220,7 +226,7 @@ fn setup_for(id: &str, level: Level) -> Setup {
     gate.learn(&Doc { v: 1, host: None, devices: vec![device(id, level, &phone)] });
     gate.begin(rp());
     let tools = Arc::new(FakeTools::default());
-    let env = Arc::new(FakeEnv { on: AtomicBool::new(true), gate: Mutex::new(Some(gate)), tools: Some(tools.clone()), store_hold: Hold::default(), woken: Default::default() });
+    let env = Arc::new(FakeEnv { on: AtomicBool::new(true), gate: Mutex::new(Some(gate)), tools: Some(tools.clone()), store_hold: Hold::default(), nonce_hold: Hold::default(), woken: Default::default() });
     let acts = Acts::new(env.clone());
     Setup { env, tools, acts, phone }
 }
@@ -453,7 +459,7 @@ fn with_the_switch_off_nothing_is_offered() {
 #[test]
 fn with_no_simulators_in_the_shell_nothing_is_offered() {
     let s = setup(Level::Work);
-    let env = Arc::new(FakeEnv { on: AtomicBool::new(true), gate: Mutex::new(s.env.gate.lock().unwrap().take()), tools: None, store_hold: Hold::default(), woken: Default::default() });
+    let env = Arc::new(FakeEnv { on: AtomicBool::new(true), gate: Mutex::new(s.env.gate.lock().unwrap().take()), tools: None, store_hold: Hold::default(), nonce_hold: Hold::default(), woken: Default::default() });
     let acts = Acts::new(env);
     let (r, rx) = reply();
     assert!(acts.take(PHONE, 7, 1, &json!({"t": "sim_list", "id": 1}), r).is_none());
@@ -632,6 +638,22 @@ fn the_switch_turned_off_while_the_passkey_is_stored_stops_the_act() {
     s.env.on.store(false, Ordering::SeqCst);
     release.send(()).unwrap();
     assert_eq!(reason(&rx.recv_timeout(WAIT).unwrap()), "not_offered");
+    assert!(s.tools.asked().is_empty());
+}
+
+/// The phone narrowed to Answer after it was admitted and before its challenge was issued: it is told `level`, and no
+/// challenge is made for it (CodeRabbit on #908). An unchanged Work grant is still challenged.
+#[test]
+fn a_phone_narrowed_before_its_challenge_is_issued_is_told_level() {
+    let s = setup(Level::Work);
+    assert_eq!(ask(&s, power(1, PIXEL, "boot"))["t"], "challenge", "an unchanged grant is challenged");
+    let (release, began) = s.env.nonce_hold.arm();
+    let (r, rx) = reply();
+    assert!(s.acts.take(PHONE, 7, 1, &power(2, PIXEL, "boot"), r).is_none());
+    began.recv_timeout(WAIT).unwrap();
+    s.env.gate.lock().unwrap().as_mut().unwrap().learn(&Doc { v: 1, host: None, devices: vec![device(PHONE, Level::Answer, &s.phone)] });
+    release.send(()).unwrap();
+    assert_eq!(reason(&rx.recv_timeout(WAIT).unwrap()), "level");
     assert!(s.tools.asked().is_empty());
 }
 

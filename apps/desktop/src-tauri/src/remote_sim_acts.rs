@@ -536,7 +536,7 @@ impl Acts {
                 if self.in_grace(key, needs) {
                     return self.power(key, id, simulator, *action, epoch, tools.as_ref(), reply);
                 }
-                self.challenge(key, id, request_id, option_id)
+                self.challenge(key, id, SIM_POWER, request_id, option_id, reply)
             }
         }
     }
@@ -558,12 +558,23 @@ impl Acts {
     }
 
     /// A challenge from the gate, bound to this channel and `option_id`.
-    fn challenge(&self, key: &Key, id: u64, request_id: String, option_id: String) -> Result<Value, &'static str> {
+    /// The switch, the session and the phone's grant are read again after the nonce is made, the grant under the same gate
+    /// lock that issues the challenge (CodeRabbit on #908): `Gate::issue` checks only that the phone is kept, so a phone
+    /// narrowed to Answer since `may` would otherwise be handed a passkey prompt whose answer is refused anyway.
+    fn challenge(&self, key: &Key, id: u64, name: &str, request_id: String, option_id: String, reply: &dyn Reply) -> Result<Value, &'static str> {
         let nonce = self.env.nonce().ok_or("busy")?;
+        if !self.env.switch_on() {
+            return Err("not_offered");
+        }
+        if !reply.alive() {
+            return Err("unknown_device");
+        }
         let binding = Binding { device_id: key.device.clone(), request_id: request_id.clone(), revision: 1, option_id: option_id.clone() };
         let issued = {
             let mut gate = self.env.gate().lock_or_recover();
-            gate.get_or_insert_with(Gate::new).issue(binding, nonce, Instant::now(), self.env.wall_ms())
+            let gate = gate.get_or_insert_with(Gate::new);
+            gate.admit(&key.device, name, Form::Full)?;
+            gate.issue(binding, nonce, Instant::now(), self.env.wall_ms())
         }
         .map_err(|why| if why == "busy" || why == "unknown_device" { why } else { "not_taken" })?;
         Ok(json!({"t": "challenge", "id": id, "binding": request_id, "revision": 1, "option": option_id, "nonce": issued.id, "expiresAt": issued.expires_at}))
